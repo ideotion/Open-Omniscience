@@ -1,0 +1,119 @@
+"""Row 1021 (R1062): subprocess helper for "Encrypt at next start". Each phase is its own process (the request is read once per
+process, at the first look). The LAST stdout line is a JSON verdict.
+
+Open Omniscience - Global Intelligence Platform for Investigative Journalism
+Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+
+PASS = "pw-at-start-test"
+
+
+def _emit(o: dict) -> None:
+    print(json.dumps(o))
+
+
+def _short_of_three_copies(monkey_free: bool) -> None:
+    """Free space between two and three copies of the largest store (the offer's case), read by stat as the app does."""
+    if not monkey_free:
+        return
+    import os
+
+    from src.database import encrypt_tool
+
+    def _size(path):
+        try:
+            return os.stat(path).st_size
+        except OSError:
+            return 0
+
+    def _free(where):
+        dbs = [os.path.join(where, n) for n in os.listdir(where) if n.endswith(".db")]
+        return int(2.5 * max([_size(d) + _size(d + "-wal") for d in dbs] or [1]))
+
+    encrypt_tool._disk_free = _free
+
+
+def phase_request() -> None:
+    """A plaintext store with rows; the offer; the request written (no secret in it)."""
+    from fastapi.testclient import TestClient
+
+    from src.api.main import app
+
+    with TestClient(app, base_url="http://localhost") as c:
+        c.post("/api/sources", json={"name": "probe source", "url": "https://example.org/feed", "source_type": "rss"})
+        _short_of_three_copies(True)
+        state = c.get("/api/system/lock-state").json()["state"]
+        offer = c.get("/api/system/encrypt-at-next-start").json()
+        no_consent = c.post("/api/system/encrypt-at-next-start", json={}).status_code
+        asked = c.post("/api/system/encrypt-at-next-start", json={"consent": True})
+        after = c.get("/api/system/lock-state").json()["state"]  # this session is never locked by its own request
+        n = len(c.get("/api/sources").json() or [])
+    from src.database import encrypt_at_start
+
+    m = encrypt_at_start._marker()
+    marker = m.read_text(encoding="utf-8") if m.exists() else None
+    _emit({"state": state, "offer": offer, "no_consent": no_consent, "asked": asked.status_code, "state_after": after,
+           "marker": marker, "sources": n})
+
+
+def phase_encrypt() -> None:
+    from fastapi.testclient import TestClient
+
+    from src.api.main import app
+    from src.api.unlock import main_db_path
+    from src.database.connect import is_encrypted_file
+
+    _short_of_three_copies(True)
+    with TestClient(app, base_url="http://localhost") as c:
+        st = c.get("/api/system/lock-state").json()
+        gated = c.get("/api/sources").status_code
+        root = c.get("/", follow_redirects=False)
+        no_token = c.post("/api/system/encrypt-at-start",
+                          json={"passphrase": PASS, "confirm": PASS, "consent": True}).status_code
+        tok = c.get("/api/legal/action-token").json()["token"]
+        hdr = {"X-OO-Action-Token": tok, "Origin": "http://localhost"}
+        mismatch = c.post("/api/system/encrypt-at-start", json={"passphrase": PASS, "confirm": "x", "consent": True},
+                          headers=hdr).status_code
+        done = c.post("/api/system/encrypt-at-start", json={"passphrase": PASS, "confirm": PASS, "consent": True}, headers=hdr)
+        after = c.get("/api/system/lock-state").json()["state"]
+        sources = c.get("/api/sources")
+    from src import sqlite_opens
+    from src.database import encrypt_at_start
+
+    body = done.json() if done.status_code == 200 else {"detail": done.text}
+    rep = (body.get("reports") or {}).get("corpus") or {}
+    _emit({"state": st["state"], "flag": st.get("encrypt_at_start"), "gated": gated,
+           "root": root.status_code == 307 and "/unlock" in root.headers.get("location", ""), "no_token": no_token,
+           "mismatch": mismatch, "done": done.status_code, "detail": body.get("detail"), "read_directly": rep.get("read_directly"),
+           "after": after, "file_encrypted": is_encrypted_file(main_db_path()), "marker_left": encrypt_at_start._marker().exists(),
+           "sources_status": sources.status_code, "sources": len(sources.json() or []) if sources.status_code == 200 else None,
+           "refused_opens": sqlite_opens.REFUSED_COUNT})
+
+
+def phase_skip() -> None:
+    from fastapi.testclient import TestClient
+
+    from src.api.main import app
+    from src.api.unlock import main_db_path
+    from src.database.connect import is_encrypted_file
+
+    with TestClient(app, base_url="http://localhost") as c:
+        st = c.get("/api/system/lock-state").json()["state"]
+        tok = c.get("/api/legal/action-token").json()["token"]
+        hdr = {"X-OO-Action-Token": tok, "Origin": "http://localhost"}
+        skip = c.post("/api/system/encrypt-at-start/skip", headers=hdr)
+        after = c.get("/api/system/lock-state").json()["state"]
+        sources = c.get("/api/sources").status_code
+    from src.database import encrypt_at_start
+
+    _emit({"state": st, "skip": skip.status_code, "after": after, "sources": sources,
+           "file_encrypted": is_encrypted_file(main_db_path()), "marker_left": encrypt_at_start._marker().exists()})
+
+
+if __name__ == "__main__":
+    {"request": phase_request, "encrypt": phase_encrypt, "skip": phase_skip}[sys.argv[1]]()

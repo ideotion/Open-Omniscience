@@ -2310,6 +2310,56 @@ def reencrypt_plain_to(src_plain: Path | str, dest: Path | str, key: str) -> Pat
     return dest_p
 
 
+#: Row 1021 (R1062): said when the direct export could not prove that no standard-library connection has the store open. No path.
+NOT_PROVEN_QUIET = (
+    "{name} was not encrypted at this start: the app could not prove that nothing else in it had the file open, so it stays "
+    "as it is"
+)
+
+
+class NotProvenQuiet(RuntimeError):
+    """Row 1021: the direct export was refused before any file was made: the quiet point was not proven."""
+
+
+def reencrypt_direct(src_plain: Path | str, dest: Path | str, key: str) -> Path:
+    """Row 1021 (R1062): :func:`reencrypt_plain_to` without the private copy, for the encryption at the next start. sqlcipher3 reads
+    the live plaintext store itself, which row 1020 forbids while a standard-library connection may have it open (the two libraries
+    do not see each other's POSIX locks). So this runs only while :mod:`src.sqlite_opens` proves that no standard-library connection
+    in this process has the store open, and holds every standard-library open of it refused until sqlcipher3 has closed it: the
+    proof and the hold are taken at one instant. Not proven: :class:`NotProvenQuiet`, before any file is made. Other processes see
+    the locks as usual. The store is opened ``mode=rw`` (a vanished store is an error, never a new file), it is this process's
+    only connection to it, and nothing is written to it."""
+    if not have_driver():  # pragma: no cover - core dependency
+        raise DatabaseLockedError("sqlcipher3 driver unavailable")
+    from sqlcipher3 import dbapi2 as sqc
+
+    from src import sqlite_opens
+    from src.monitoring.secret_scrub import passphrase_bytes
+
+    _guard_the_key()
+    passphrase_bytes(key)
+    src_p, dest_p = Path(src_plain), Path(dest)
+    with sqlite_opens.refusing(src_p) as proven:
+        if not proven:
+            raise NotProvenQuiet(sentence.said(NOT_PROVEN_QUIET, name=src_p.name))
+        from src.paths import refuse_if_erased
+
+        refuse_if_erased(src_p)  # R802: never opened in a folder an erase has started on
+        dest_p.parent.mkdir(parents=True, exist_ok=True)
+        dest_p.unlink(missing_ok=True)
+        with sqlite_opening():  # R789: sqlcipher3 opens are not audited
+            conn = sqc.connect(src_p.resolve().as_uri() + "?mode=rw", uri=True)  # plaintext: opens with no key
+        try:
+            conn.execute("PRAGMA temp_store = MEMORY")  # a sorter or temp table spilled to disk would be plaintext
+            conn.execute(f"ATTACH DATABASE ? AS enc KEY '{_sql_literal_escape(key)}'", (str(dest_p),))
+            _match_source_pragmas(conn, "enc")
+            _export(conn, "enc")
+            conn.execute("DETACH DATABASE enc")
+        finally:
+            conn.close()
+    return dest_p
+
+
 def _overwrite_private(work: Path, ident: tuple[int, int] | None, held: int | None) -> None:
     """Row 1020 (R1015): overwrite every regular file in a private plaintext folder before it is removed (the plaintext-removal
     rule: defence in depth only, as for the replaced store; SSDs and copy-on-write file systems may keep old blocks). Through the

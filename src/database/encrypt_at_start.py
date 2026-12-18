@@ -1,0 +1,125 @@
+"""Row 1021 (R1062): "Encrypt at next start", offered when the encryption's three copies do not fit and two do.
+
+Open Omniscience - Global Intelligence Platform for Investigative Journalism
+Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
+
+Since row 1020 a plaintext store is encrypted from a private copy the standard library makes of it, so the room needed is three
+copies of the store (the snapshot, that private copy, the encrypted copy). At the next start, before the app has opened anything,
+it can be proven that no standard-library connection has the store open (:mod:`src.sqlite_opens`), and the export may read the
+store itself: two copies. So when three do not fit and two do, the encrypt button offers to do it at the next start.
+
+The request is a file in the data folder (:data:`MARKER_NAME`) holding only a format number: no passphrase, no key, no name, no
+time. It is read ONCE per process, at the first look (:func:`asked`): the button that writes it never locks the session it is
+pressed in. At the next start, while it is there and the library is still plaintext, the app opens nothing and its page asks for
+the passphrase twice, saying plainly that the library is NOT encrypted yet, with "Start without encrypting" beside it (which removes
+the request and starts as usual): never a lock screen over plaintext. The passphrase is typed at that start and is never stored or
+carried across a restart. An interrupted run leaves the original as it was; what is encrypted is read from the files.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import logging
+import os
+import tempfile
+import threading
+from pathlib import Path
+
+_LOG = logging.getLogger("database.encrypt_at_start")
+
+MARKER_NAME = "encrypt-at-next-start.json"
+_FORMAT = 1
+#: The largest marker read; anything larger is not one of ours.
+_MAX_BYTES = 256
+
+_LOCK = threading.Lock()
+_ASKED: bool | None = None  # read once per process
+
+
+def _marker() -> Path:
+    from src.paths import data_dir
+
+    return data_dir() / MARKER_NAME
+
+
+def _read_marker() -> bool:
+    """Whether a well-formed marker is there: a regular file (no link followed), at most :data:`_MAX_BYTES`, ``{"v": 1}``."""
+    p = _marker()
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(p, flags)
+    except OSError:
+        return False
+    try:
+        import stat
+
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > _MAX_BYTES:
+            return False
+        data = os.read(fd, _MAX_BYTES + 1)
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+    try:
+        doc = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return False
+    return isinstance(doc, dict) and doc.get("v") == _FORMAT
+
+
+def asked() -> bool:
+    """Whether this start was asked to encrypt (the marker, read once per process; :func:`clear` turns it off)."""
+    global _ASKED
+    with _LOCK:
+        if _ASKED is None:
+            _ASKED = _read_marker()
+        return _ASKED
+
+
+def note_seen_at_boot() -> None:
+    """Read the marker now, at boot, before anything else asks: a marker written later in this session never changes it."""
+    asked()
+
+
+def request() -> None:
+    """Write the request for the next start (owner-only, written whole then renamed). Raises ``OSError`` when it cannot be."""
+    p = _marker()
+    fd, tmp = tempfile.mkstemp(prefix=".encrypt-at-next-start.", suffix=".tmp", dir=p.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"v": _FORMAT}, f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, p)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
+def withdraw() -> bool:
+    """Remove a request made in this session or earlier (the Settings "Cancel" and "Start without encrypting"). True when no
+    request is left on disk."""
+    try:
+        _marker().unlink()
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return False
+    return True
+
+
+def clear() -> bool:
+    """End this start's request: the marker removed and the state read once more as not asked. True when it is gone."""
+    global _ASKED
+    gone = withdraw()
+    with _LOCK:
+        _ASKED = False
+    return gone
+
+
+def requested_on_disk() -> bool:
+    """Whether a request is on disk now (for Settings: "it will be done at the next start")."""
+    return _read_marker()

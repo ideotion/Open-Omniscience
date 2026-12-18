@@ -1,0 +1,379 @@
+"""Row 1021 (R1062): "Encrypt at next start" with two copies instead of three, only where it is proven that no standard-library
+connection of the process has the store open, and with every standard-library open of it refused while sqlcipher3 reads it.
+
+Open Omniscience - Global Intelligence Platform for Investigative Journalism
+Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from src import sqlite_opens
+
+_REPO = Path(__file__).resolve().parents[1]
+_HELPER = _REPO / "tests" / "encrypt_at_start_helper.py"
+KEY = "pw-row1021-test"
+
+
+@pytest.fixture()
+def ledger(monkeypatch):
+    """The open ledger as a fresh process has it (the test process imported sqlite3 before ``src``, which makes it blind)."""
+    assert sqlite_opens._INSTALLED, "the hook is installed at the first import of src"
+    monkeypatch.setattr(sqlite_opens, "_BLIND", False)
+    monkeypatch.setattr(sqlite_opens, "_MAYBE_OPEN", set())
+    monkeypatch.setattr(sqlite_opens, "_REFUSED", {})
+    return sqlite_opens
+
+
+def _store(path: Path, rows: int = 200) -> Path:
+    with sqlite_opens.own_opens():
+        c = sqlite3.connect(path)
+        c.execute("PRAGMA journal_mode=WAL")
+        c.execute("CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT)")
+        c.executemany("INSERT INTO t(v) VALUES (?)", [(f"row {i}",) for i in range(rows)])
+        c.commit()
+        c.close()
+    return path
+
+
+# --- the ledger --------------------------------------------------------------------------------------------------------------
+
+
+def test_a_file_never_opened_is_proven_closed(ledger, tmp_path):
+    assert ledger.proven_closed(tmp_path / "never.db")
+
+
+def test_an_open_outside_an_own_scope_leaves_the_file_unproven_even_once_closed(ledger, tmp_path):
+    p = tmp_path / "a.db"
+    c = sqlite3.connect(p)
+    c.close()  # a close raises no event: it cannot be known here
+    assert not ledger.proven_closed(p)
+    assert ledger.proven_closed(tmp_path / "b.db")
+
+
+def test_an_own_open_closed_in_its_scope_keeps_the_proof(ledger, tmp_path):
+    p = tmp_path / "a.db"
+    with ledger.own_opens():
+        sqlite3.connect(p).close()
+    assert ledger.proven_closed(p)
+
+
+def test_an_own_open_left_open_at_the_end_of_its_scope_is_not_proven(ledger, tmp_path):
+    p = tmp_path / "a.db"
+    with ledger.own_opens():
+        c = sqlite3.connect(p)
+    try:
+        assert not ledger.proven_closed(p)
+    finally:
+        c.close()
+
+
+def test_an_open_on_another_thread_during_an_own_scope_is_not_counted_as_own(ledger, tmp_path):
+    p = tmp_path / "a.db"
+    with ledger.own_opens():
+        t = threading.Thread(target=lambda: sqlite3.connect(p).close())
+        t.start()
+        t.join()
+    assert not ledger.proven_closed(p)
+
+
+@pytest.mark.parametrize("how", ["uri", "link", "hardlink", "relative"])
+def test_every_name_of_the_file_counts(ledger, tmp_path, monkeypatch, how):
+    p = _store(tmp_path / "a.db")
+    if how == "uri":
+        sqlite3.connect(p.resolve().as_uri() + "?mode=ro", uri=True).close()
+    elif how == "link":
+        if os.name == "nt":
+            pytest.skip("symbolic links need a privilege on Windows")
+        (tmp_path / "alias.db").symlink_to(p)
+        sqlite3.connect(tmp_path / "alias.db").close()
+    elif how == "hardlink":
+        os.link(p, tmp_path / "second.db")
+        sqlite3.connect(tmp_path / "second.db").close()
+    else:
+        monkeypatch.chdir(tmp_path)
+        sqlite3.connect("a.db").close()
+    assert not ledger.proven_closed(p)
+
+
+def test_an_open_whose_target_cannot_be_told_leaves_everything_unproven(ledger, tmp_path):
+    ledger._hook("sqlite3.connect", (object(),))
+    assert not ledger.proven_closed(tmp_path / "x.db")
+
+
+def test_a_blind_ledger_proves_nothing(ledger, tmp_path, monkeypatch):
+    monkeypatch.setattr(sqlite_opens, "_BLIND", True)
+    assert not ledger.proven_closed(tmp_path / "x.db")
+    with ledger.refusing(tmp_path / "x.db") as proven:
+        assert proven is False
+
+
+def test_an_in_memory_store_is_not_a_file(ledger, tmp_path):
+    sqlite3.connect(":memory:").close()
+    assert ledger.proven_closed(tmp_path / "x.db")
+
+
+def test_a_refused_file_cannot_be_opened_by_any_name_and_others_can(ledger, tmp_path):
+    p = _store(tmp_path / "a.db")
+    other = tmp_path / "b.db"
+    with ledger.refusing(p) as proven:
+        assert proven is True
+        for name in (str(p), p.resolve().as_uri() + "?mode=ro"):
+            with pytest.raises(sqlite_opens.OpenRefused):
+                sqlite3.connect(name, uri=name.startswith("file:"))
+        os.link(p, tmp_path / "second.db")
+        with pytest.raises(sqlite_opens.OpenRefused):
+            sqlite3.connect(tmp_path / "second.db")
+        sqlite3.connect(other).close()
+    sqlite3.connect(p).close()  # the hold ends with the block
+
+
+# --- the direct export: proof, hold, and a stress test ------------------------------------------------------------------------
+
+
+def test_the_direct_export_refuses_a_store_that_is_not_proven_and_makes_nothing(ledger, tmp_path):
+    from src.database.connect import NotProvenQuiet, reencrypt_direct
+
+    p = _store(tmp_path / "a.db")
+    sqlite3.connect(p).close()
+    dest = tmp_path / "a.db.enc"
+    with pytest.raises(NotProvenQuiet):
+        reencrypt_direct(p, dest, KEY)
+    assert not dest.exists()
+
+
+def test_no_standard_library_open_reaches_the_store_while_it_is_exported(ledger, tmp_path, monkeypatch):
+    """The stress test R1062 asks for: threads keep opening the store through the standard library, under several names, for
+    the whole export; every one of them is refused, none reaches the file, and the encrypted copy holds every row."""
+    from src.database import connect as dbc
+
+    p = _store(tmp_path / "a.db", rows=2000)
+    os.link(p, tmp_path / "second.db")
+    names = [str(p), p.resolve().as_uri() + "?mode=ro", str(tmp_path / "second.db")]
+    exporting = threading.Event()
+    stop = threading.Event()
+    tally = {"refused": 0, "reached": 0}
+    lock = threading.Lock()
+
+    real_export = dbc._export
+
+    def _slow_export(conn, alias):
+        exporting.set()
+        time.sleep(0.6)  # the threads hammer the store meanwhile
+        real_export(conn, alias)
+        time.sleep(0.2)
+        stop.set()  # still inside the hold: every open counted was made while sqlcipher3 had the store open
+        for t in threads:
+            t.join()
+
+    def _hammer(i):
+        exporting.wait(5)
+        n = 0
+        while not stop.is_set():
+            name = names[(i + n) % len(names)]
+            n += 1
+            try:
+                sqlite3.connect(name, uri=name.startswith("file:")).close()
+            except sqlite_opens.OpenRefused:
+                with lock:
+                    tally["refused"] += 1
+                continue
+            with lock:
+                tally["reached"] += 1
+
+    monkeypatch.setattr(dbc, "_export", _slow_export)
+    threads = [threading.Thread(target=_hammer, args=(i,)) for i in range(4)]
+    for t in threads:
+        t.start()
+    try:
+        dbc.reencrypt_direct(p, tmp_path / "a.db.enc", KEY)
+    finally:
+        stop.set()
+        for t in threads:
+            t.join()
+    assert tally["refused"] > 20 and tally["reached"] == 0, tally
+    enc = dbc.connect(tmp_path / "a.db.enc", key=KEY, check_same_thread=False)
+    try:
+        assert enc.execute("SELECT count(*) FROM t").fetchone()[0] == 2000
+    finally:
+        enc.close()
+
+
+def test_the_room_check_counts_two_copies_at_start_and_three_otherwise(tmp_path, monkeypatch):
+    from src.database import encrypt_tool
+
+    p = tmp_path / "a.db"
+    p.write_bytes(b"\0" * 1000)
+    monkeypatch.setattr(encrypt_tool, "_disk_free", lambda where: 2500)
+    assert encrypt_tool.room_refusal("corpus", p, copies=2) is None
+    three = encrypt_tool.room_refusal("corpus", p)
+    assert three is not None and "three copies" in three
+    monkeypatch.setattr(encrypt_tool, "_disk_free", lambda where: 1500)
+    two = encrypt_tool.room_refusal("corpus", p, copies=2)
+    assert two is not None and "two copies" in two and "at this start" in two
+
+
+@pytest.mark.parametrize("proven", [True, False])
+def test_at_start_a_proven_store_is_read_directly_and_another_takes_three_copies(ledger, tmp_path, monkeypatch, proven):
+    from src.database import encrypt_tool
+
+    p = _store(tmp_path / "lane.db")
+    if not proven:
+        sqlite3.connect(p).close()
+    seen = {}
+
+    def _room(name, path, *, copies=3):
+        seen["copies"] = copies
+        return None
+
+    def _encrypt(path, key, **kw):
+        seen["direct"] = kw.get("direct")
+        return {"skipped": "file does not exist"}
+
+    monkeypatch.setattr(encrypt_tool, "room_refusal", _room)
+    monkeypatch.setattr(encrypt_tool, "encrypt_database", _encrypt)
+    encrypt_tool.encrypt_store("lane:wiki", p, KEY, at_start=True)
+    assert seen == ({"copies": 2, "direct": True} if proven else {"copies": 3, "direct": False})
+
+
+def test_at_start_a_library_that_is_not_proven_is_refused_before_anything_is_made(ledger, tmp_path, monkeypatch):
+    from src.database import encrypt_tool
+
+    p = _store(tmp_path / "open_omniscience.db")
+    sqlite3.connect(p).close()
+    before = sorted(x.name for x in tmp_path.iterdir())
+    with pytest.raises(encrypt_tool.EncryptToolError) as refused:
+        encrypt_tool.encrypt_store("corpus", p, KEY, library=True, at_start=True)
+    assert "could not prove" in str(refused.value)
+    assert sorted(x.name for x in tmp_path.iterdir()) == before
+
+
+def test_encrypt_database_reads_directly_when_proven_and_the_result_verifies(ledger, tmp_path):
+    from src.database.connect import connect, is_encrypted_file
+    from src.database.encrypt_tool import encrypt_database
+
+    p = _store(tmp_path / "store.db", rows=500)
+    report = encrypt_database(p, KEY, direct=True, keep_snapshot_on_failure=False)
+    assert report["encrypted"] is True and report["read_directly"] is True
+    assert is_encrypted_file(p) is True
+    c = connect(p, key=KEY, check_same_thread=False)
+    try:
+        assert c.execute("SELECT count(*) FROM t").fetchone()[0] == 500
+    finally:
+        c.close()
+    assert not list(tmp_path.glob("*.enc-*"))  # no export leftover
+
+
+# --- the request for the next start ------------------------------------------------------------------------------------------
+
+
+@pytest.fixture()
+def marker_dir(tmp_path, monkeypatch):
+    from src.database import encrypt_at_start
+
+    monkeypatch.setattr("src.paths.data_dir", lambda: tmp_path)
+    monkeypatch.setattr(encrypt_at_start, "_ASKED", None)
+    return tmp_path
+
+
+def test_the_request_holds_no_secret_and_is_read_once_per_process(marker_dir):
+    from src.database import encrypt_at_start
+
+    assert encrypt_at_start.asked() is False  # read at the first look: no request
+    encrypt_at_start.request()
+    marker = marker_dir / encrypt_at_start.MARKER_NAME
+    assert json.loads(marker.read_text(encoding="utf-8")) == {"v": 1}
+    if os.name != "nt":
+        assert (marker.stat().st_mode & 0o077) == 0
+    assert encrypt_at_start.asked() is False  # the session that asked is never locked by it
+    assert encrypt_at_start.requested_on_disk() is True
+    assert encrypt_at_start.clear() is True and not marker.exists()
+
+
+@pytest.mark.parametrize("content", ['{"v": 2}', "[1]", "not json", '{"v": 1}' + " " * 400])
+def test_only_a_well_formed_small_request_counts(marker_dir, content):
+    from src.database import encrypt_at_start
+
+    (marker_dir / encrypt_at_start.MARKER_NAME).write_text(content, encoding="utf-8")
+    assert encrypt_at_start.asked() is False
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symbolic links need a privilege on Windows")
+def test_a_request_that_is_a_link_does_not_count(marker_dir, tmp_path):
+    from src.database import encrypt_at_start
+
+    real = tmp_path / "elsewhere.json"
+    real.write_text('{"v": 1}', encoding="utf-8")
+    (marker_dir / encrypt_at_start.MARKER_NAME).symlink_to(real)
+    assert encrypt_at_start.asked() is False
+
+
+def test_the_lock_gate_serves_only_the_two_answers_at_a_start_asked_to_encrypt():
+    from src.api.unlock import LOCKED_STATES, allowed_while_locked
+
+    assert "encrypt-at-start" in LOCKED_STATES
+    for path in ("/api/system/encrypt-at-start", "/api/system/encrypt-at-start/skip"):
+        assert allowed_while_locked(path, "encrypt-at-start")
+        assert not allowed_while_locked(path, "locked") and not allowed_while_locked(path, "fresh")
+    assert allowed_while_locked("/api/system/lock-state", "encrypt-at-start")
+    for path in ("/api/sources", "/api/system/encrypt-db", "/api/system/encrypt-at-next-start"):
+        assert not allowed_while_locked(path, "encrypt-at-start")
+
+
+def test_the_start_page_says_the_library_is_not_encrypted_and_offers_to_start_without():
+    html = (_REPO / "src" / "static" / "unlock.html").read_text(encoding="utf-8")
+    js = (_REPO / "src" / "static" / "unlock.js").read_text(encoding="utf-8")
+    view = html.split('id="view-at-start"', 1)[1].split('id="view-open"', 1)[0]
+    assert "NOT encrypted yet" in view and 'id="btn-at-start-skip"' in view and "Start without encrypting" in view
+    assert 'type="password"' in view and "unavailable while it encrypts" in view
+    assert 's.state === "encrypt-at-start"' in js
+    assert '"/api/system/encrypt-at-start/skip", {}, await _actionHeaders()' in js
+
+
+# --- end to end, each start its own process ----------------------------------------------------------------------------------
+
+
+def _run(data_dir: Path, phase: str, plaintext: str) -> dict:
+    env = dict(os.environ, OO_DATA_DIR=str(data_dir), OO_NO_SCHEDULER="1", OO_DB_PLAINTEXT=plaintext, OO_DB_PASSPHRASE="",
+               PYTHONPATH=str(_REPO))
+    proc = subprocess.run([sys.executable, str(_HELPER), phase], capture_output=True, text=True, cwd=str(_REPO), env=env,
+                          timeout=240)
+    assert proc.returncode == 0, f"helper failed:\n{proc.stdout[-2000:]}\n{proc.stderr[-4000:]}"
+    return json.loads(proc.stdout.strip().splitlines()[-1])
+
+
+def test_asked_then_encrypted_at_the_next_start_with_two_copies(tmp_path):
+    d = tmp_path / "data"
+    d.mkdir()
+    asked = _run(d, "request", "1")
+    assert asked["state"] == "unlocked-plaintext" and asked["offer"]["offered"] is True
+    assert asked["offer"]["needed_now"] and asked["offer"]["needed_at_start"] and asked["offer"]["free"]
+    assert asked["no_consent"] == 400 and asked["asked"] == 200 and asked["state_after"] == "unlocked-plaintext"
+    assert json.loads(asked["marker"]) == {"v": 1}
+    done = _run(d, "encrypt", "")
+    assert done["state"] == "encrypt-at-start" and done["flag"] is True
+    assert done["gated"] == 503 and done["root"] is True
+    assert done["no_token"] == 403 and done["mismatch"] == 400
+    assert done["done"] == 200, done["detail"]
+    assert done["read_directly"] is True and done["file_encrypted"] is True and done["after"] == "unlocked-encrypted"
+    assert done["marker_left"] is False and done["sources_status"] == 200 and done["sources"] == asked["sources"]
+
+
+def test_asked_then_started_without_encrypting(tmp_path):
+    d = tmp_path / "data"
+    d.mkdir()
+    _run(d, "request", "1")
+    out = _run(d, "skip", "")
+    assert out["state"] == "encrypt-at-start" and out["skip"] == 200
+    assert out["after"] == "unlocked-plaintext" and out["sources"] == 200
+    assert out["file_encrypted"] is False and out["marker_left"] is False

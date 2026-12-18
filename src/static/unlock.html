@@ -209,6 +209,27 @@
     <p class="tm"><span>At-rest encryption protects a seized or copied file.</span> <span>It cannot protect a compromised running session.</span></p>
   </div>
 
+  <!-- Row 1021 (R1062): a PLAINTEXT library the operator asked to encrypt at this start. Nothing has opened it yet. Never a lock
+       screen: it says the library is NOT encrypted, and "Start without encrypting" starts the app as it is. -->
+  <div id="view-at-start" class="hidden">
+    <h1>Encrypt your library now?</h1>
+    <div class="note">
+      <p><b>Your library is NOT encrypted yet.</b></p>
+      <p>You asked to encrypt it at this start. Nothing in the app has opened it yet, so it can be encrypted with free space for two copies of it instead of three.</p>
+    </div>
+    <p>Type THE passphrase twice. It will be required at every start. There is no recovery and no decryption alternative.</p>
+    <p class="tm">The app is unavailable while it encrypts, which can take a long time for a large library. A plaintext snapshot is kept as your escape hatch, as when you encrypt from Settings. If anything stops it, the library stays as it was.</p>
+    <label for="as-pw1">Passphrase</label>
+    <input type="password" id="as-pw1" autocomplete="new-password">
+    <label for="as-pw2">Confirm passphrase</label>
+    <input type="password" id="as-pw2" autocomplete="new-password">
+    <label class="tm"><input type="checkbox" id="as-consent"> I understand there is no recovery</label>
+    <button id="btn-at-start">Encrypt now</button>
+    <button type="button" id="btn-at-start-skip" class="secondary">Start without encrypting</button>
+    <div class="err" id="as-msg"></div>
+    <p class="tm"><span>At-rest encryption protects a seized or copied file.</span> <span>It cannot protect a compromised running session.</span></p>
+  </div>
+
   <div id="view-open" class="hidden">
     <h1>Already unlocked</h1>
     <p>The corpus is open. You can return to the Console.</p>
@@ -217,7 +238,7 @@
 
   <div id="view-preparing" class="hidden">
     <h1>Preparing your corpus…</h1>
-    <p>Your corpus is unlocked. Getting it ready — this can take a moment on a large
+    <p id="prep-unlocked">Your corpus is unlocked. Getting it ready — this can take a moment on a large
        database, and only happens once per start.</p>
     <p class="tm">After an update, the first unlock may run one-time migrations and rebuild indexes — this can take several minutes on a large corpus, and happens only once.</p>
     <div class="prep-bar" aria-hidden="true"><div class="prep-fill"></div></div>

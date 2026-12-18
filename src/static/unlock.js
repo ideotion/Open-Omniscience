@@ -446,10 +446,27 @@
       } catch (e) { _lockWipeFailed("Uninstall failed: {error}", e); btn.disabled = false; }
     }
 
+    // Row 1021 (R1062): the server's refusals at a start asked to encrypt, in the page's language. The two with a store or a
+    // size in them are read back into their parts (as the app's own ooServerText does for the Settings refusals); the rest are
+    // whole sentences, translated as they are.
+    function atStartText(msg) {
+      const s = String(msg || "");
+      const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf
+        : ((x, v) => x.replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null) ? String(v[k]) : m));
+      const store = (lab) => (lab === "Corpus" || lab === "Custody log") ? t(lab) : lab;
+      const room = /^Not enough free space to encrypt the store "(.+?)" at this start: it needs about (\S+ \S+) \(two copies of the store and its write-ahead log\), only (\S+ \S+) free on its drive\. Nothing was changed for this store\.$/.exec(s);
+      if (room) return tf("Not enough free space to encrypt the store “{store}” at this start: it needs about {needed} (two copies of the store and its write-ahead log), only {free} free on its drive. Nothing was changed for this store.", { store: store(room[1]), needed: room[2], free: room[3] });
+      const quiet = /^(\S+) was not encrypted at this start: the app could not prove that nothing else in it had the file open, so it stays as it is$/.exec(s);
+      if (quiet) return tf("{name} was not encrypted at this start: the app could not prove that nothing else in it had the file open, so it stays as it is", { name: "\u2068" + quiet[1] + "\u2069" });
+      return t(s);
+    }
+
     async function boot() {
       try {
         const s = await (await fetch("/api/system/lock-state")).json();
         if (s.state === "fresh") { showLanguageStep(); return; }  // first launch: language first
+        // Row 1021 (R1062): a plaintext library this start was asked to encrypt; nothing is open until the answer
+        if (s.state === "encrypt-at-start") { $("view-at-start").classList.remove("hidden"); $("as-pw1").focus(); return; }
         if (s.state !== "locked") {
           // Row 1076: an unlocked store is opened in the background at start, and the app sends "/" here meanwhile. Show the
           // same progress the unlock shows, and enter the app the moment the store is queryable.
@@ -488,7 +505,7 @@
     async function waitReadyThenEnter(fresh, keepQuery) {
       // Row 1076: a deep link sent here while the store opened (for example "/?corpus=...") enters the app with its query.
       const dest = fresh ? "/?wikiwizard=1" : (keepQuery && location.search ? "/" + location.search : "/");
-      ["view-unlock", "view-create", "view-open"].forEach((v) => $(v).classList.add("hidden"));
+      ["view-unlock", "view-create", "view-open", "view-at-start"].forEach((v) => $(v).classList.add("hidden"));
       $("view-preparing").classList.remove("hidden");
       const phaseEl = $("prep-phase");
       const PHRASES = {
@@ -591,7 +608,7 @@
       // exact view instead of leaving the whole form -- and the error message
       // trapped inside it -- hidden forever (LC-VIEW-HIDDEN-ON-ERROR).
       _prepPriorView = priorView || null;
-      ["view-unlock", "view-create", "view-open"].forEach((v) => $(v).classList.add("hidden"));
+      ["view-unlock", "view-create", "view-open", "view-at-start"].forEach((v) => $(v).classList.add("hidden"));
       $("view-preparing").classList.remove("hidden");
       _prepStart = Date.now();
       const el = $("prep-elapsed");
@@ -612,16 +629,22 @@
       // synchronous init_db that runs inside fn() -- but tell _startPrep which view is
       // being hidden (btn.id says which form this is) so a failure can restore it.
       _startPrep(btn.id === "btn-unlock" ? "view-unlock" : "view-create");
+      if (btn.id.startsWith("btn-at-start")) _prepPriorView = "view-at-start";  // row 1021: a failure re-shows the start page
       _startRecoveryPoll();
+      // Row 1021: at a start asked to encrypt, the library is neither unlocked nor encrypted yet while this runs: said as it is
+      const atStart = btn.id === "btn-at-start" || btn.id === "btn-at-start-skip";
+      if ($("prep-unlocked")) $("prep-unlocked").classList.toggle("hidden", atStart);
+      if (btn.id === "btn-at-start") $("prep-phase").textContent = t("encrypting the library; the app is unavailable until this ends");
       try { await fn(); _stopRecoveryPoll(); await waitReadyThenEnter(btn.id === "btn-create"); }
       catch (e) {
         _stopRecoveryPoll();
         _stopPrep();
-        const box = btn.id === "btn-unlock" ? $("msg") : $("msg2");
+        const box = btn.id === "btn-unlock" ? $("msg") : (btn.id === "btn-create" ? $("msg2") : $("as-msg"));
         // e.message is the backend's raw detail string ("passphrases do not match",
         // "use at least 8 characters") -- run it through t() so it renders in the
         // user's chosen language like every other string on this page.
         box.textContent = e.message ? t(e.message) : t("Wrong passphrase — try again.");
+        if (box.id === "as-msg" && e.message) box.textContent = atStartText(e.message);  // row 1021: read back into its parts
         // Row 590 (R889): beside EVERY failed unlock, the same line in the same place, whatever the failure and whatever the store:
         // it reads nothing from the store or the response, so seeing it tells nobody whether an erase happened (R820/R823).
         if (btn.id === "btn-unlock") {
@@ -643,6 +666,14 @@
     const doUnlock = (btn) => go(btn, () => post("/api/system/unlock", { passphrase: $("pw").value }));
     const doCreate = (btn) => go(btn, () => post("/api/system/create-db",
       { passphrase: $("pw1").value, confirm: $("pw2").value }));
+    // Row 1021 (R1062): the two answers at a start asked to encrypt, sent from this page with the per-start token (a page of
+    // another site cannot choose the passphrase, or start the app unencrypted, for the operator).
+    const doAtStart = (btn) => {
+      if (!$("as-consent").checked) { $("as-msg").textContent = t("Tick the consent box first."); return; }
+      return go(btn, async () => post("/api/system/encrypt-at-start",
+        { passphrase: $("as-pw1").value, confirm: $("as-pw2").value, consent: true }, await _actionHeaders()));
+    };
+    const doAtStartSkip = (btn) => go(btn, async () => post("/api/system/encrypt-at-start/skip", {}, await _actionHeaders()));
 
     document.addEventListener("click", (ev) => {
       if (ev.isTrusted !== true) return;  // R673: a script's el.click() or dispatchEvent takes no step, as in oo-on (R443)
@@ -651,6 +682,8 @@
       if (id === "lw-uninstall") { lockUninstall(ev.target); return; }
       if (id === "btn-unlock") doUnlock(ev.target);
       if (id === "btn-create") doCreate(ev.target);
+      if (id === "btn-at-start") doAtStart(ev.target);
+      if (id === "btn-at-start-skip") doAtStartSkip(ev.target);
       // --- data-location step ---
       if (id === "dl-default" || id === "dl-custom")
         $("dl-custom-box").classList.toggle("hidden", !$("dl-custom").checked);
@@ -695,6 +728,7 @@
       const unlockBtn = $("btn-unlock"), createBtn = $("btn-create");
       if (!$("view-unlock").classList.contains("hidden")) { if (!unlockBtn.disabled) doUnlock(unlockBtn); }
       else if (!$("view-create").classList.contains("hidden")) { if (!createBtn.disabled) doCreate(createBtn); }
+      else if (!$("view-at-start").classList.contains("hidden")) { const b = $("btn-at-start"); if (!b.disabled) doAtStart(b); }
     });
 
     boot();
