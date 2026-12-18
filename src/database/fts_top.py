@@ -218,7 +218,8 @@ def plan_of(session: Any, match: str) -> Plan | None:
 # --------------------------------------------------------------------------- #
 
 
-def build_term(session: Any, term: str, *, depth: int | None = None, weights: tuple[float, float] | None = None) -> bool:
+def build_term(session: Any, term: str, *, depth: int | None = None, weights: tuple[float, float] | None = None,
+               min_hits: int = 0) -> bool:
     """Build (or build again) ``term``'s list from one ranked read of the word alone; True when written.
 
     The reads run in one read transaction, so the counts, lengths, totals, watermark and change mark describe one state of the
@@ -241,6 +242,8 @@ def build_term(session: Any, term: str, *, depth: int | None = None, weights: tu
         change_seq = int(session.execute(text(f"SELECT coalesce(max(seq), 0) FROM {CHANGES}")).scalar() or 0) if have else 0  # noqa: S608  # nosec B608 # a module constant
         watermark = int(session.execute(text("SELECT coalesce(max(id), 0) FROM article_fts_docsize")).scalar() or 0)
         hits = int(session.execute(text("SELECT count(*) FROM (SELECT rowid FROM article_fts WHERE article_fts MATCH :q)"), {"q": q}).scalar() or 0)
+        if hits < min_hits:
+            return False  # ranked fast without a list
         rows = session.execute(
             text("SELECT rowid, bm25(article_fts, :wt, :wb), bm25(article_fts, 1.0, 0.0), bm25(article_fts, 0.0, 1.0)"
                  " FROM article_fts WHERE article_fts MATCH :q ORDER BY bm25(article_fts, :wt, :wb), rowid LIMIT :n"),
@@ -386,9 +389,9 @@ def page(session: Any, plan: Plan, k: int, *, gate: str, weights: tuple[float, f
         text(f"SELECT DISTINCT article_id FROM {CHANGES} WHERE seq > :s LIMIT :n"), {"s": since, "n": MAX_CHANGED + 1}  # noqa: S608  # nosec B608 # a module constant
     )}
     if len(changed) > MAX_CHANGED:
-        stale.extend(terms)
-    if stale:
-        return no("stale", sorted(set(stale)))
+        return no("stale", terms)  # too many rows to read from their text: built again first
+    # A drifted list (statistics or new articles past the limits) still answers exactly, more slowly: it is built again.
+    stale = sorted(set(stale))
     # Listed counts per phrase; a listed row rewritten since is read again from its text below.
     counts: dict[int, dict[int, tuple[int, int]]] = {p.index: {} for p in plan.phrases}
     listed_len: dict[int, int] = {}
@@ -461,7 +464,7 @@ def page(session: Any, plan: Plan, k: int, *, gate: str, weights: tuple[float, f
         batch = [i for i, _ in pending[:64]]
         reads_done += len(batch)
         if reads_done > MAX_READS:
-            return no("too_many_reads")
+            return no("too_many_reads", stale)
         fresh = gr._read_candidates(reads, plan.phrases, batch, totals, {p.match: hits[p.index] for p in plan.phrases})
         for p in plan.phrases:
             got = fresh[1].get(p.match, {})
@@ -483,13 +486,13 @@ def page(session: Any, plan: Plan, k: int, *, gate: str, weights: tuple[float, f
         return no("short")
     kth = -merged[k - 1][1]
     if check_bound and not kth > unseen * (1 + MARGIN):
-        return no("bound")
+        return no("bound", stale)
     after = gr.file_totals(reads)
     if after is None or after.key != totals.key:
         return no("moved")
     _count("used")
     if outcome is not None:
-        outcome.append(Outcome(True, "used"))
+        outcome.append(Outcome(True, "used", tuple(stale)))
     return [i for i, _ in merged[:k]]
 
 
@@ -578,7 +581,7 @@ class Builder:
             try:
                 s = self._session()
                 try:
-                    if build_term(s, term):
+                    if build_term(s, term, min_hits=min_articles()):
                         self.built += 1
                 finally:
                     s.close()
@@ -621,19 +624,12 @@ def top_page(session: Any, query: str, k: int, *, cap: int, expand: Any = None, 
         return None  # the list's total is a real count here: the full ranking answers it (it is not slow at this size)
     outcome: list[Outcome] = []
     ids = page(session, plan, k, gate=gate, outcome=outcome)
-    if ids is None and outcome and outcome[0].stale_terms:
-        BUILDER.want(_worth_building(session, outcome[0].stale_terms))
+    for _ in range(2):  # the index moved during the read (a collector write): read again rather than rank every match
+        if ids is not None or not outcome or outcome[-1].reason != "moved":
+            break
+        session.rollback()
+        ids = page(session, plan, k, gate=gate, outcome=outcome)
+    if outcome and outcome[-1].stale_terms:
+        BUILDER.want(outcome[-1].stale_terms)  # the builder lists only words held by min_articles() or more
     return ids
 
-
-def _worth_building(session: Any, terms: Sequence[str]) -> list[str]:
-    """The terms held by at least :func:`min_articles` articles (a rare word is ranked fast without a list)."""
-    out = []
-    floor = min_articles()
-    for t in terms:
-        q = '"' + t.replace('"', '""') + '"'
-        n = session.execute(text("SELECT count(*) FROM (SELECT rowid FROM article_fts WHERE article_fts MATCH :q LIMIT :lim)"),
-                            {"q": q, "lim": floor}).scalar()
-        if int(n or 0) >= floor:
-            out.append(t)
-    return out

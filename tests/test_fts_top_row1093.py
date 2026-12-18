@@ -201,6 +201,7 @@ def test_the_app_list_is_the_same_with_and_without_the_lists(tmp_path, monkeypat
 def test_the_builder_builds_what_a_search_asked_for_when_idle(tmp_path, monkeypatch):
     _rng, eng = _library(tmp_path, monkeypatch, 17, n=60)
     monkeypatch.setattr("src.shared.import_owns_the_machine", lambda: False)
+    monkeypatch.setenv("OO_SEARCH_TOP_MIN", "1")
     b = fts_top.Builder(session_factory=lambda: Session(eng), quiet_s=0.0)
     b.want(["harbour", "rail"])
     assert b._thread is not None
