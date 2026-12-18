@@ -804,7 +804,7 @@ _TEMP_VOCAB = "temp.oo_fts_top_vocab"
 
 def wanted_terms(session: Any, *, cap: int | None = None, stop: threading.Event | None = None) -> list[str]:
     """The words to list: every index term held by at least :func:`min_articles` articles, the commonest first, at most
-    :data:`MAX_WORDS`. Chosen from the index alone, never from what was searched (R1021: with search history off nothing
+    ``cap`` (default :data:`MAX_WORDS`). Chosen from the index alone, never from what was searched (R1021: with search history off nothing
     about a query is written, and these lists are written).
 
     The cap is SHARED BETWEEN SCRIPTS as the prefixes' is (:func:`_share_cap`, Plan on row 1104 B): a script's commonest words
