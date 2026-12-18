@@ -2555,11 +2555,12 @@
         return t("Could not open this backup: the passphrase is wrong, or its files have been altered.");
       }
       // Row 1047 (audit D3-4): a restore that failed because a drive ran out of space (backup/merge.py classify_restore_error).
-      const _full = /^could not \w+ this backup: a drive ran out of space \(([0-9]+(?:\.[0-9]+)?) (B|KB|MB|GB|TB) free now on the drive of your data folder\)\. Free up space, then import again\.$/.exec(s.trim());
-      if (_full) {
-        return tf("Could not restore this backup: a drive ran out of space ({free} free now on the drive of your data folder). Free up space, then import again.", { free: size(_full[1], _full[2]) });
+      // A full disk quota is its own sentence: the drive itself may have room. No free-space figure: read after the failure,
+      // it is the room once the restore's partial files were removed.
+      if (/^could not restore this backup: a disk quota ran out\. Free up space within your quota, then import again\.$/.test(s.trim())) {
+        return t("Could not restore this backup: a disk quota ran out. Free up space within your quota, then import again.");
       }
-      if (/^could not \w+ this backup: a drive ran out of space\. Free up space, then import again\.$/.test(s.trim())) {
+      if (/^could not restore this backup: a drive ran out of space\. Free up space, then import again\.$/.test(s.trim())) {
         return t("Could not restore this backup: a drive ran out of space. Free up space, then import again.");
       }
       // R795 (row 330) and row 337: the early passphrase check's refusals (src/backup/stream_backup.py, and the import

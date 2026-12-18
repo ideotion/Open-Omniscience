@@ -44,7 +44,6 @@ import math
 import os
 import re
 import secrets
-import shutil
 import sqlite3
 import sys
 import threading
@@ -979,62 +978,43 @@ def _db_integrity_error_types() -> tuple[type, ...]:
 
 
 #: Row 1047 (audit D3-4): the OS codes and SQLite's own words for a full drive. SQLite's text is fixed English in every locale.
-_DISK_FULL_ERRNOS = frozenset(x for x in (getattr(errno, "ENOSPC", None), getattr(errno, "EDQUOT", None)) if x is not None)
-#: A full disk QUOTA: the drive's free space says nothing about it, so the sentence then carries no figure (read 1 on ed527ebbb).
+_DISK_FULL_ERRNOS = frozenset(x for x in (getattr(errno, "ENOSPC", None),) if x is not None)
+#: A full disk QUOTA is its own sentence: the drive itself may have room (read B on 7432d1565).
 _QUOTA_ERRNOS = frozenset(x for x in (getattr(errno, "EDQUOT", None),) if x is not None)
 _DISK_FULL_WINERRORS = frozenset({39, 112})  # ERROR_HANDLE_DISK_FULL, ERROR_DISK_FULL
 _SQLITE_FULL = 13
 
 
-def _quota_in_chain(exc: BaseException) -> bool:
-    """Whether a disk-quota error is in ``exc``'s chain (bounded walk, never raises)."""
+def _space_cause(exc: BaseException) -> str | None:
+    """``"quota"`` when a full disk quota is in ``exc``'s chain, ``"drive"`` for a full drive (an OS error by its code, or a
+    database driver's SQLITE_FULL by its code or its fixed words), else None. The chain is what a traceback shows: every
+    ``__cause__``, and ``__context__`` only where it was not suppressed. Bounded walk; never raises. The free space is not
+    said: read after the failure, it is the room once the restore's partial files were removed (read B on 7432d1565)."""
     seen: set[int] = set()
     todo: list[BaseException | None] = [exc]
-    while todo and len(seen) < 32:
-        link = todo.pop()
-        if link is None or id(link) in seen:
-            continue
-        seen.add(id(link))
-        with suppress(Exception):
-            if isinstance(link, OSError) and link.errno in _QUOTA_ERRNOS:
-                return True
-        todo.extend((link.__cause__, link.__context__))
-    return False
-
-
-def _disk_is_full(exc: BaseException) -> bool:
-    """Whether a full drive (or a full disk quota) is anywhere in ``exc``'s chain: an OS error by its code, or a database driver's
-    "database or disk is full" (SQLITE_FULL) by its code or its fixed words. Bounded walk; never raises."""
-    seen: set[int] = set()
-    todo: list[BaseException | None] = [exc]
+    found: str | None = None
     while todo and len(seen) < 32:
         link = todo.pop()
         if link is None or id(link) in seen:
             continue
         seen.add(id(link))
         try:
+            if isinstance(link, OSError) and link.errno in _QUOTA_ERRNOS:
+                return "quota"
             if isinstance(link, OSError) and (
                 link.errno in _DISK_FULL_ERRNOS or getattr(link, "winerror", None) in _DISK_FULL_WINERRORS
             ):
-                return True
-            if getattr(link, "sqlite_errorcode", None) == _SQLITE_FULL:
-                return True
-            if "database or disk is full" in str(link).lower():
-                return True
+                found = "drive"
+            elif getattr(link, "sqlite_errorcode", None) == _SQLITE_FULL:
+                found = "drive"
+            elif is_driver_error(link) and "database or disk is full" in str(link).lower():
+                found = "drive"
+            todo.append(link.__cause__)
+            if not link.__suppress_context__:
+                todo.append(link.__context__)
         except Exception:  # noqa: BLE001 - an unreadable link is not evidence
             pass
-        todo.extend((link.__cause__, link.__context__))
-    return False
-
-
-def _data_drive_free() -> str | None:
-    """The free space on the drive of the data folder now, in the page's size words, or None when it cannot be read."""
-    try:
-        from src.backup.folder_backup import human_bytes
-
-        return human_bytes(int(shutil.disk_usage(data_dir()).free))
-    except Exception:  # noqa: BLE001 - said without the figure
-        return None
+    return found
 
 
 def classify_restore_error(action: str, exc: Exception) -> str:
@@ -1092,13 +1072,10 @@ def classify_restore_error(action: str, exc: Exception) -> str:
         )
     # Row 1047 (audit D3-4): a drive that ran out of space is said as such, in plain words, with the free space now when it can
     # be read; the driver's own words ("database or disk is full", an errno) said nothing a person could act on.
-    if _disk_is_full(exc):
-        free = None if _quota_in_chain(exc) else _data_drive_free()
-        if free is not None:
-            return (
-                f"could not {action} this backup: a drive ran out of space ({free} free now on the drive of your data folder). "
-                f"Free up space, then import again."
-            )
+    space = _space_cause(exc)
+    if space == "quota":
+        return f"could not {action} this backup: a disk quota ran out. Free up space within your quota, then import again."
+    if space == "drive":
         return f"could not {action} this backup: a drive ran out of space. Free up space, then import again."
     if isinstance(exc, _db_integrity_error_types()):
         return (

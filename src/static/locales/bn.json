@@ -1531,7 +1531,7 @@
   "Could not remove these copies, which may be open in another program:": "এই কপিগুলো সরানো যায়নি, হয়তো অন্য কোনো প্রোগ্রামে খোলা আছে:",
   "Could not remove: {error}": "সরানো গেল না: {error}",
   "Could not resolve places:": "স্থানগুলি মেলানো যায়নি:",
-  "Could not restore this backup: a drive ran out of space ({free} free now on the drive of your data folder). Free up space, then import again.": "এই ব্যাকআপ পুনরুদ্ধার করা যায়নি: একটি ড্রাইভে জায়গা শেষ হয়ে গেছে (আপনার ডেটা ফোল্ডারের ড্রাইভে এখন {free} খালি আছে)। জায়গা খালি করুন, তারপর আবার ইমপোর্ট করুন।",
+  "Could not restore this backup: a disk quota ran out. Free up space within your quota, then import again.": "এই ব্যাকআপ পুনরুদ্ধার করা যায়নি: ডিস্ক কোটা শেষ হয়ে গেছে। আপনার কোটার মধ্যে জায়গা খালি করুন, তারপর আবার ইমপোর্ট করুন।",
   "Could not restore this backup: a drive ran out of space. Free up space, then import again.": "এই ব্যাকআপ পুনরুদ্ধার করা যায়নি: একটি ড্রাইভে জায়গা শেষ হয়ে গেছে। জায়গা খালি করুন, তারপর আবার ইমপোর্ট করুন।",
   "Could not resume:": "পুনরায় শুরু করা গেল না:",
   "Could not run:": "চালানো যায়নি:",
