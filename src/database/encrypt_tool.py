@@ -331,9 +331,12 @@ def _drain_wal(p: Path) -> None:
             conn.close()
     except sqlite3.DatabaseError as exc:
         # Row 1023: after a refusal inside the swap window (its side files already removed), SQLite can answer this checkpoint with
-        # a raw "disk I/O error". Said in this tool's fixed words, never the driver's: the store stays pending, tried at the next unlock.
+        # a raw "disk I/O error". Said in this tool's fixed words, never the driver's: the store stays pending, tried at the next
+        # unlock. An operational refusal (busy, locked, I/O) is the in-use case; any other (a damaged file, not a database) is not
+        # called "in use", it is said as a store that could not be read for the encryption (Opus read of #2706).
         _LOG.warning("the checkpoint before encrypting %s was refused (%s); it stays pending", p.name, type(exc).__name__)
-        raise EncryptToolError(sentence.said(_IN_USE_BEFORE_ENCRYPTING, name=p.name)) from None
+        words = _IN_USE_BEFORE_ENCRYPTING if isinstance(exc, sqlite3.OperationalError) else _SOURCE_UNREADABLE
+        raise EncryptToolError(sentence.said(words, name=p.name)) from None
     # busy == 1 with every frame copied (log == checkpointed) is a reader that kept the -wal from being TRUNCATED, not from being
     # copied: the main file then holds every committed row, and the fingerprint below sees any later write. Frames left uncopied
     # (or an answer that cannot be read) leave the store pending.

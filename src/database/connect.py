@@ -2337,19 +2337,20 @@ def _overwrite_private(work: Path, ident: tuple[int, int] | None, held: int | No
                 st = os.stat(name, dir_fd=held, follow_symlinks=False)
                 if not stat.S_ISREG(st.st_mode):
                     continue
-                seen, overwritten, _unlinked = _shred(work / name, keyed=False, at=_At(held, name), pin=(st.st_dev, st.st_ino))
+                seen, overwritten, unlinked = _shred(work / name, keyed=False, at=_At(held, name), pin=(st.st_dev, st.st_ino))
             else:
                 if _dir_identity(work) != ident:
                     return
                 st = os.lstat(work / name)
                 if not stat.S_ISREG(st.st_mode):
                     continue
-                seen, overwritten, _unlinked = _shred(work / name, keyed=False, pin=(st.st_dev, st.st_ino))
+                seen, overwritten, unlinked = _shred(work / name, keyed=False, pin=(st.st_dev, st.st_ino))
             if seen and not overwritten:
-                # Row 1022(b): the overwrite did not happen (a stop, or a second name holds the file: never written through); the
-                # file is still removed below, and the log says it was not overwritten first.
+                # Row 1022(b): the overwrite did not happen (a stop, or a second name holds the file: never written through). Said
+                # as removed only when ``_shred`` removed it; a file it could not remove is said by the folder's removal below.
                 _LOG.warning(
-                    "a private plaintext copy was removed without its overwrite (%s): %s",
+                    "a private plaintext copy was %s without its overwrite (%s): %s",
+                    "removed" if unlinked else "not overwritten and is not removed yet",
                     "another name holds the file" if overwritten is None else "the overwrite did not complete",
                     _masked_place(work.name, in_data=False),
                 )

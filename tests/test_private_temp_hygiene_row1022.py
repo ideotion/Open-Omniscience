@@ -53,6 +53,24 @@ def test_a_file_another_name_holds_is_said_as_such(tmp_path, monkeypatch, caplog
     assert "removed without its overwrite (another name holds the file)" in caplog.text
 
 
+def test_a_file_neither_overwritten_nor_removed_is_not_said_as_removed(tmp_path, monkeypatch, caplog):
+    import src.safety.crypto_erase as ce
+
+    monkeypatch.setattr(ce, "_shred", lambda path, **kw: (True, False, False))
+    monkeypatch.setattr(connect_mod, "_empty_and_remove", lambda *_a, **_k: False)
+    src = tmp_path / "custody_log.db"
+    _store(src)
+    with caplog.at_level(logging.WARNING, logger="database.connect"), pytest.raises(connect_mod.SnapshotLeftOnDisk), \
+            private_plain_copy(src):
+        pass
+    assert "not overwritten and is not removed yet" in caplog.text and "removed without its overwrite" not in caplog.text
+    left = _private_folders(tmp_path)
+    for f in left:  # the test's own leftover: removed here
+        for g in f.iterdir():
+            g.unlink()
+        f.rmdir()
+
+
 def test_an_overwritten_copy_says_nothing(tmp_path, caplog):
     src = tmp_path / "custody_log.db"
     _store(src)

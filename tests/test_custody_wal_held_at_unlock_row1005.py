@@ -563,8 +563,12 @@ def test_an_untouched_store_with_a_holder_still_open_is_encrypted_on_posix(tmp_p
     assert swapped and is_encrypted_file(p)
 
 
-@pytest.mark.parametrize("raised", [sqlite3.OperationalError("disk I/O error"), sqlite3.DatabaseError("database disk image is malformed")])
-def test_a_raw_sqlite_error_at_the_drain_is_said_in_fixed_words(tmp_path, monkeypatch, raised, caplog):
+@pytest.mark.parametrize(("raised", "said"), [
+    (sqlite3.OperationalError("disk I/O error"), "in use by another connection"),
+    (sqlite3.OperationalError("database is locked"), "in use by another connection"),
+    (sqlite3.DatabaseError("database disk image is malformed"), "could not be copied for encryption"),  # never called "in use"
+])
+def test_a_raw_sqlite_error_at_the_drain_is_said_in_fixed_words(tmp_path, monkeypatch, raised, said, caplog):
     """Row 1023: after a refusal inside the swap window (its side files removed), the drain's checkpoint can meet a raw SQLite
     error. It is refused in the tool's fixed words (the store stays pending), never with the driver's message."""
     p = tmp_path / "custody.db"
@@ -581,6 +585,6 @@ def test_a_raw_sqlite_error_at_the_drain_is_said_in_fixed_words(tmp_path, monkey
     with pytest.raises(encrypt_tool.EncryptToolError) as got:
         encrypt_tool._drain_wal(p)
     words = str(got.value)
-    assert "in use by another connection" in words and "custody.db" in words
+    assert said in words and "custody.db" in words
     assert str(raised) not in words and got.value.__cause__ is None and got.value.__suppress_context__
     assert type(raised).__name__ in caplog.text and str(raised) not in caplog.text
