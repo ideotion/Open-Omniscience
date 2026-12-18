@@ -215,8 +215,9 @@ def ensure(session: Any) -> None:
 def heal_delete_trigger(conn: Any) -> int:
     """Row 1106 (R1064), on every open (``fts.ensure_fts``, the unlock): a library whose lists were made before the delete
     trigger gets it now, with its indexes, and every row an already deleted article left behind is purged first, all in the
-    caller's transaction, so no erase or delete report after this open can find one. Two ``sqlite_master`` reads at most when
-    there is nothing to do (the trigger is there, or there are no lists); otherwise, once, the indexes are built and each
+    caller's transaction, so no erase or delete report after this open can find one. When there is nothing to do: one
+    ``sqlite_master`` read when the trigger is there; with no lists, two reads and a no-op ``DROP ... IF EXISTS`` per list
+    object. Otherwise, once, the indexes are built and each
     listed article checked (bounded by the caps: at most (MAX_WORDS + MAX_PREFIXES) x DEPTH rows; measured, all statements,
     6M list rows over 1M articles, 132k to purge: 5.7 s unencrypted, 16.9 s SQLCipher, 4 cores).
     Returns the number of rows purged, including rows of live articles rewritten since their list was built (they are read
@@ -227,12 +228,12 @@ def heal_delete_trigger(conn: Any) -> int:
     if {("trigger", "article_fts_top_ad"), ("index", ARTICLE_INDEX), ("index", CHANGES_INDEX)} <= have:
         return -1
     if _tables(conn) != 4:
-        # No lists yet (their first build makes the trigger with them), or tables of another layout, which ``ensure`` and
-        # ``forget_all`` drop: a trigger naming columns they lack would make every article delete fail. A list trigger left
-        # here (an older build dropped the tables but knew only its own triggers) guards nothing and would fail every
-        # article write, so it goes.
-        for name in TRIGGERS:
-            conn.execute(text(f"DROP TRIGGER IF EXISTS {name}"))
+        # No lists yet (their first build makes the trigger with them), or a partial set or tables of another layout: a
+        # trigger naming columns they lack would make every article delete fail, and such tables answer no page but may
+        # hold rows of deleted articles, so they go whole now (derived; the next build makes them again). A list trigger
+        # left with no tables (an older build dropped them but knew only its own triggers) goes too. At unlock, before
+        # the idle builder starts.
+        drop_all(conn)
         return -1
     conn.execute(text(_DELETE_DDL[0]))
     conn.execute(text(_DELETE_DDL[1]))
@@ -270,24 +271,39 @@ def drop_all(con: Any) -> None:
 def heal_or_drop(conn: Any) -> int:
     """:func:`heal_delete_trigger` for the unlock (``fts.ensure_fts``): a heal that fails (a full disk, a lock, an I/O error)
     must not keep the library shut, and must not leave lists with leftovers and no trigger either. It runs under a savepoint;
-    on failure the lists are dropped instead (derived, rebuilt when idle), so no row of a deleted article stays either way.
-    Only if that fails too does the error reach the caller. Returns as the heal does; -2 when the lists were dropped."""
-    from src.database.fts import _run
+    on a database error the lists are dropped instead, as one unit (derived, rebuilt when idle), so no row of a deleted
+    article stays either way. When SQLite has already rolled the whole transaction back there is no savepoint to return to:
+    the lists are still dropped, then the error is raised (the caller's earlier work in that transaction is gone too, and
+    the next open finds nothing left to heal). The drop's own failure is raised. Returns as the heal does; -2 when the lists
+    were dropped."""
+    import sqlite3
+
+    from sqlalchemy.exc import DBAPIError
+
+    from src.database.fts import _back_to_savepoint, _run
 
     _run(conn, "SAVEPOINT oo_top_heal")
     try:
         n = heal_delete_trigger(conn)
-        _run(conn, "RELEASE oo_top_heal")
-        return n
-    except Exception as e:  # noqa: BLE001 - any failure takes the drop path, and the drop's own failure is raised
-        _LOG.warning("search top lists: heal failed (%s); dropping the lists, rebuilt when idle", type(e).__name__)
+    except (sqlite3.DatabaseError, DBAPIError, OSError) as e:
+        kept = _back_to_savepoint(conn, "oo_top_heal")
+        _LOG.warning("search top lists: heal failed (%s%s); dropping the lists, rebuilt when idle", type(e).__name__,
+                     "" if kept else ", transaction lost")
+        _run(conn, "SAVEPOINT oo_top_drop")
         try:
-            _run(conn, "ROLLBACK TO oo_top_heal")
-            _run(conn, "RELEASE oo_top_heal")
-        except Exception:  # noqa: BLE001 - SQLite may have rolled the whole transaction back already
-            pass
-        drop_all(conn)
+            drop_all(conn)
+        except BaseException:
+            _back_to_savepoint(conn, "oo_top_drop")  # all or nothing: never the triggers gone and the tables left
+            raise
+        _run(conn, "RELEASE oo_top_drop")
+        if not kept:
+            raise
         return -2
+    except BaseException:
+        _back_to_savepoint(conn, "oo_top_heal")
+        raise
+    _run(conn, "RELEASE oo_top_heal")
+    return n
 
 
 def forget_all(con: Any) -> None:

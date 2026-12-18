@@ -204,8 +204,8 @@ def test_a_number_given_again_before_the_trigger_keeps_no_old_rows(tmp_path, mon
 
 
 def test_lists_of_another_layout_get_no_trigger(tmp_path, monkeypatch):
-    """A trigger naming columns the tables lack would make every article delete fail: the heal leaves such tables to the build,
-    which drops and makes them again."""
+    """A trigger naming columns the tables lack would make every article delete fail: the heal drops such tables whole
+    (derived; the next build makes them again) and adds no trigger."""
     _rng, eng = _library(tmp_path, monkeypatch, 137, n=50)
     with Session(eng) as s:
         s.execute(text(f"CREATE TABLE {fts_top.WORDS} (term TEXT PRIMARY KEY, bound REAL)"))
@@ -213,7 +213,7 @@ def test_lists_of_another_layout_get_no_trigger(tmp_path, monkeypatch):
         s.commit()
         assert fts_top.heal_delete_trigger(s.connection()) == -1
         s.commit()
-        assert not s.execute(text("SELECT 1 FROM sqlite_master WHERE name = 'article_fts_top_ad'")).fetchone()
+        assert not s.execute(text("SELECT 1 FROM sqlite_master WHERE name LIKE 'article_fts_top%'")).fetchone()
         aid = int(s.execute(text("SELECT min(id) FROM articles")).scalar())
         s.execute(text("DELETE FROM keyword_mentions WHERE article_id = :i"), {"i": aid})
         s.execute(text("DELETE FROM articles WHERE id = :i"), {"i": aid})  # deletes still work
@@ -364,4 +364,96 @@ def test_a_page_needs_the_delete_trigger(tmp_path, monkeypatch):
         s.commit()
         assert fts_top.page(s, plan, 10, gate=fts._user_gate()) is None
         s.rollback()
+    eng.dispose()
+
+
+def test_rows_of_an_article_rewritten_before_its_list_was_built_stay(tmp_path, monkeypatch):
+    """The reused-number purge takes only rows logged AFTER their list's build: an article rewritten before a list was built
+    (its entry kept because an older list still needs it) is listed correctly there, and losing those rows would let a page
+    treat it as unlisted under the bound."""
+    _rng, eng = _library(tmp_path, monkeypatch, 167, n=300)
+    with Session(eng) as s:
+        _built(s)
+        x = sorted(int(r[0]) for r in s.execute(text(f"SELECT article_id FROM {fts_top.TOP} WHERE term = 'port'")))[0]  # noqa: S608
+        s.execute(text("UPDATE articles SET content = content || ' port' WHERE id = :i"), {"i": x})
+        s.commit()
+        assert fts_top.build_term(s, "port")  # built after x's entry; the other lists are older, so the entry stays
+        s.commit()
+        assert x in _logged(s)
+        in_port = {r for r in _rows(s) if r[0] == "port" and r[1] == x}
+        assert in_port
+        s.execute(text("DROP TRIGGER article_fts_top_ad"))
+        s.execute(text(f"DROP INDEX {fts_top.ARTICLE_INDEX}"))
+        s.commit()
+    eng.dispose()
+    eng = app_sqlite_engine(Path(str(tmp_path / "lib167" / "open_omniscience.db")))
+    fts.ensure_fts(eng)
+    with Session(eng) as s:
+        assert in_port <= _rows(s) and _counts_agree(s)
+        plan = fts_top.plan_of(s, fts.build_match("port", grammar=True))
+        got = fts_top.page(s, plan, 10, gate=fts._user_gate())
+        s.rollback()
+        assert got is not None and _same_page(got, _full(s, plan.match, 10))
+    eng.dispose()
+
+
+def test_a_heal_whose_transaction_is_lost_drops_the_lists_and_says_so(tmp_path, monkeypatch):
+    """A full disk or an I/O error can make SQLite roll the whole transaction back: no savepoint is left, so the lists are
+    dropped and the error reaches the caller; the next open has nothing left to heal and opens."""
+    import sqlite3
+
+    _rng, eng = _library(tmp_path, monkeypatch, 173, n=120)
+    with Session(eng) as s:
+        _built(s)
+        s.execute(text("DROP TRIGGER article_fts_top_ad"))
+        s.commit()
+    eng.dispose()
+    real = fts_top.heal_delete_trigger
+
+    def lost(conn):
+        conn.exec_driver_sql("ROLLBACK")  # what SQLite does itself on SQLITE_FULL
+        raise sqlite3.OperationalError("database or disk is full")
+
+    monkeypatch.setattr(fts_top, "heal_delete_trigger", lost)
+    eng = app_sqlite_engine(Path(str(tmp_path / "lib173" / "open_omniscience.db")))
+    with pytest.raises(sqlite3.OperationalError):
+        fts.ensure_fts(eng)
+    monkeypatch.setattr(fts_top, "heal_delete_trigger", real)
+    fts.ensure_fts(eng)
+    with Session(eng) as s:
+        assert not s.execute(text("SELECT 1 FROM sqlite_master WHERE name LIKE 'article_fts_top%'")).fetchone()
+    eng.dispose()
+
+
+def test_a_drop_that_fails_leaves_the_lists_as_they_were(tmp_path, monkeypatch):
+    """The fallback drop is one unit: never the triggers gone and the tables left (rewrites would then go unlogged)."""
+    _rng, eng = _library(tmp_path, monkeypatch, 179, n=120)
+    with Session(eng) as s:
+        _built(s)
+        s.execute(text("DROP TRIGGER article_fts_top_ad"))
+        s.commit()
+    eng.dispose()
+
+    def boom(conn):
+        raise OSError("disk full")
+
+    def half(con):
+        from src.database.fts import _run
+
+        for name in fts_top.TRIGGERS:
+            _run(con, f"DROP TRIGGER IF EXISTS {name}")
+        raise OSError("still full")
+
+    monkeypatch.setattr(fts_top, "heal_delete_trigger", boom)
+    monkeypatch.setattr(fts_top, "drop_all", half)
+    eng = app_sqlite_engine(Path(str(tmp_path / "lib179" / "open_omniscience.db")))
+    with pytest.raises(OSError, match="still full"):
+        fts.ensure_fts(eng)
+    with eng.connect() as c:  # the unit itself, with a caller that commits what is left
+        with pytest.raises(OSError, match="still full"):
+            fts_top.heal_or_drop(c)
+        c.commit()
+    with Session(eng) as s:
+        names = {str(r[0]) for r in s.execute(text("SELECT name FROM sqlite_master WHERE type = 'trigger'"))}
+        assert {"article_fts_top_au", "article_fts_top_ai"} <= names
     eng.dispose()

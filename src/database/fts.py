@@ -908,7 +908,7 @@ def ensure_fts(engine: Engine, *, rebuild: str = "auto") -> str:
 
         ensure_title_index(conn)
         # Row 1106 (R1064): lists made before the delete trigger get it now, after their leftover rows of deleted articles
-        # are purged, in this transaction (sqlite_master reads only when there is nothing to do). A heal that fails drops
+        # are purged, under its own savepoint (a few catalogue reads when there is nothing to do). A heal that fails drops
         # the lists instead (derived, rebuilt when idle) rather than keep the library shut.
         from src.database.fts_top import heal_or_drop
 
