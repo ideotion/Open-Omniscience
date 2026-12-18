@@ -182,6 +182,11 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   (#2044). On an install that keeps its data unencrypted, that rebuild reads a private copy of the store, as
   encryption does, so on Linux and macOS it can no longer stop the app or lose what the app saves to that store
   meanwhile (#2682); it needs free room for one more copy of the store.
+- **Memory on a large library** (#2712): Home's rising keywords are read from the per-day keyword counts one day at
+  a time, keeping only the keywords it ranks, with the same numbers shown. An earlier build of this cycle loaded the
+  totals for every keyword of the last 90 days at once, twice over, and on a large library the app could be stopped
+  for running out of memory a few seconds after Home loaded. On a synthetic library of 8 million keywords, that read
+  now needs about 0.4 GB more memory instead of about 2.4 GB; 0.5.0 did not have it.
 
 ### Restore, erase and uninstall
 
