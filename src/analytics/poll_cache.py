@@ -542,10 +542,13 @@ def _kick_background_refresh(
             log_failure(_LOG, "alert poll-cache background refresh failed", exc, level=logging.WARNING)
         finally:
             _BUILD_LOCK.release()
-            # Row 1114: the convergence scan's working set is freed by now; give the pages back.
-            from src.scheduler.hygiene import release_after_burst
+            # Row 1114: the scan's working set and session are let go by now; give the pages back.
+            try:
+                from src.scheduler.hygiene import release_after_burst
 
-            release_after_burst("the alert strip's refresh")
+                release_after_burst("the alert strip's refresh")
+            except Exception:  # noqa: BLE001 - the trim (and its import) never replaces this work's outcome
+                pass
 
     try:
         threading.Thread(target=_run, name="alerts-poll-refresh", daemon=True).start()

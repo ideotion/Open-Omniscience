@@ -119,6 +119,14 @@ def _bg_refresh(cache_path: Path) -> None:
         _run_cache_path.reset(token)  # a dedicated thread's context dies with it; a pooled one would keep the pin for its next task
         with _refresh_lock:
             _refresh_state["refreshing"] = False
+        # Row 1114: the session is closed and the producers' working sets freed by now; give the pages back. Not on the
+        # request path (a refresh a request runs itself), where it would add to the answer's time.
+        try:
+            from src.scheduler.hygiene import release_after_burst
+
+            release_after_burst("a briefing refresh")
+        except Exception:  # noqa: BLE001 - the trim (and its import) never replaces this work's outcome
+            pass
 
 
 def _ensure_background_refresh() -> None:
@@ -531,10 +539,6 @@ def refresh_briefing(session, on_progress=None) -> dict:
     finally:
         with _refresh_lock:
             _marker_retry["at"] = _monotonic()
-        # Row 1114: the producers' working sets are freed by now; give the pages back.
-        from src.scheduler.hygiene import release_after_burst
-
-        release_after_burst("a briefing refresh")
 
 
 #: The producer whose cards a saved watch's firing becomes (``producers.watch_matches``, catalog label "A watch matched"): the kind

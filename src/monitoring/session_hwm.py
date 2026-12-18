@@ -80,6 +80,7 @@ from pathlib import Path
 from typing import Any
 
 from src.monitoring.route_frames import route_of
+from src.monitoring.route_frames import templates as route_templates
 from src.monitoring.secret_scrub import log_failure, record_text, scrubbed_name
 from src.paths import data_dir
 from src.safety.file_lock import atomic_replace
@@ -717,6 +718,7 @@ def thread_snapshot() -> list[dict[str, Any]]:
     by_ident = {t.ident: t for t in threading.enumerate()}
     me = threading.get_ident()
     out: list[dict[str, Any]] = []
+    routes = route_templates()  # row 1119: read once, not per thread
     for ident, frame in frames.items():
         thread = by_ident.get(ident)
         entry: dict[str, Any] = {"name": scrubbed_name(thread.name) if thread else f"thread {ident}"}
@@ -727,7 +729,7 @@ def thread_snapshot() -> list[dict[str, Any]]:
             entry["sampler"] = True
         stack = _stack_of(frame)
         entry["stack"] = stack
-        route = route_of(frame)
+        route = route_of(frame, routes)
         if route is not None:
             entry["route"] = route  # row 1119: the route's template only, never a value of the request
         if _is_waiting(stack[0]):
@@ -1234,9 +1236,10 @@ def _busiest_threads(
         ranked.append((delta, c if c is not None else 0.0, thread, frame, native))
     ranked.sort(key=lambda r: (r[0] is None, -(r[0] or 0.0), -r[1]))
     out: list[dict[str, Any]] = []
+    routes = route_templates()  # row 1119: read once, not per thread
     for delta, _c, thread, frame, native in ranked[:_LIGHT_THREADS]:
         entry: dict[str, Any] = {"name": scrubbed_name(thread.name), "tid": native, "stack": _stack_of(frame)}
-        route = route_of(frame)
+        route = route_of(frame, routes)
         if route is not None:
             entry["route"] = route  # row 1119: the route's template only
         if native in cpu:

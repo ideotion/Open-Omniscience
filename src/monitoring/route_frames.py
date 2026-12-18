@@ -6,8 +6,11 @@ Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 A memory snapshot lists every thread by name and frames (``session_hwm.thread_snapshot``); a request thread is an
 ``AnyIO worker thread`` whose innermost frame is usually inside SQLAlchemy or the driver, so a request holding a large
 result could not be tied to its route (row 1118 closed as not found for that reason). This module maps the code object of
-each route's endpoint function to the route's template, such as ``GET /api/articles/{article_id}``, and finds it by
-walking a thread's frames outward.
+each route's endpoint function to the route's template, such as ``GET /api/articles/{article_id}/view``, and finds it
+by walking a thread's frames outward. Routes inside included routers are flattened with their include prefix (FastAPI
+keeps an included router as one lazy entry in ``app.routes``). Only the endpoint's OWN code is mapped, never a
+decorator's wrapper, which many routes share; a function that serves two routes is left out. A thread that is in a
+wrapper, a dependency or a shared function carries no route rather than a wrong one.
 
 WHAT IT NEVER RECORDS, because the diagnostics bundle is shared by the user: path parameter values, the query string, a
 body, a search term or an article id. Nothing of a request is read at all: the template is the route's own static text,
@@ -32,65 +35,82 @@ _BUILT_FOR = -1
 
 
 def set_app(app: Any) -> None:
-    """The app whose routes are looked up (``src.api.main`` calls this once). The map is built on first use, when every
-    route exists."""
+    """The app whose routes are looked up (``src.api.main`` calls this once, after every router is included)."""
     global _APP, _BUILT_FOR
     with _LOCK:
         _APP = app
         _BUILT_FOR = -1
+    templates()  # built now, at startup, rather than at the first snapshot (often one taken when memory is short)
 
 
-def _template(route: Any) -> str | None:
+def _template(route: Any, prefix: str = "") -> str | None:
     path = getattr(route, "path", None)
     if not isinstance(path, str):
         return None
+    path = prefix + path
     methods = getattr(route, "methods", None) or ()
     verbs = ",".join(sorted(m for m in methods if isinstance(m, str) and m != "HEAD"))
     return f"{verbs} {path}" if verbs else path
 
 
-def _codes_of(fn: Any) -> list[types.CodeType]:
-    out: list[types.CodeType] = []
-    seen: set[int] = set()
-    f = fn
-    for _ in range(8):  # the endpoint, then what its decorators wrap
-        code = getattr(f, "__code__", None)
-        if isinstance(code, types.CodeType) and id(code) not in seen:
-            seen.add(id(code))
-            out.append(code)
-        nxt = getattr(f, "__wrapped__", None)
-        if nxt is None:
-            break
-        f = nxt
-    return out
+def _flat_routes(routes: Any, prefix: str = "", depth: int = 0) -> Any:
+    """Every route with the prefix it is served under: an included router (``_IncludedRouter`` in FastAPI 0.138, a
+    private class, so read by duck typing) is opened up with its include prefix."""
+    for route in routes or ():
+        inner = getattr(route, "original_router", None)
+        if inner is not None and depth < 8:
+            ctx = getattr(route, "include_context", None)
+            yield from _flat_routes(getattr(inner, "routes", ()), prefix + (getattr(ctx, "prefix", "") or ""), depth + 1)
+        else:
+            yield route, prefix
 
 
 def _templates() -> dict[types.CodeType, str]:
+    """The map from each endpoint's own code object to its route template, rebuilt when the number of served routes
+    changes."""
     global _TEMPLATES, _BUILT_FOR
     with _LOCK:
         app = _APP
         if app is None:
             return {}
-        routes = list(getattr(app, "routes", ()) or ())
-        if len(routes) == _BUILT_FOR:
+        flat = list(_flat_routes(getattr(app, "routes", ())))
+        if len(flat) == _BUILT_FOR:
             return _TEMPLATES
         built: dict[types.CodeType, str] = {}
-        for route in routes:
+        shared: set[types.CodeType] = set()
+        for route, prefix in flat:
             endpoint = getattr(route, "endpoint", None)
-            text = _template(route)
-            if endpoint is None or text is None or not inspect.isfunction(inspect.unwrap(endpoint)):
+            text = _template(route, prefix)
+            if endpoint is None or text is None:
                 continue
-            for code in _codes_of(endpoint):
-                built.setdefault(code, text)  # one function serving two routes keeps the first: deterministic
-        _TEMPLATES, _BUILT_FOR = built, len(routes)
+            own = inspect.unwrap(endpoint)
+            code = getattr(own, "__code__", None)
+            if not isinstance(code, types.CodeType):
+                continue
+            if code in built and built[code] != text:
+                shared.add(code)  # one function behind two routes: no route is named rather than the wrong one
+            built.setdefault(code, text)
+        for code in shared:
+            del built[code]
+        _TEMPLATES, _BUILT_FOR = built, len(flat)
         return built
 
 
-def route_of(frame: types.FrameType | None) -> str | None:
-    """The template of the route whose endpoint is running in the thread at ``frame`` (its innermost frame), or None.
-    Reads code objects only; never a local variable, an argument or the request. Never raises."""
+def templates() -> dict[types.CodeType, str]:
+    """The current map, for a caller that looks up many threads at once (read it once, before the thread loop). Never
+    raises."""
     try:
-        templates = _templates()
+        return _templates()
+    except Exception:  # noqa: BLE001 - instrumentation is never a failure
+        return {}
+
+
+def route_of(frame: types.FrameType | None, known: dict[types.CodeType, str] | None = None) -> str | None:
+    """The template of the route whose endpoint is running in the thread at ``frame`` (its innermost frame), or None.
+    ``known`` is :func:`templates` read once by the caller. Reads code objects only; never a local variable, an argument
+    or the request. Never raises."""
+    try:
+        templates = _templates() if known is None else known
         if not templates:
             return None
         f = frame

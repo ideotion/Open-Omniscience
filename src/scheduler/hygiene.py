@@ -94,39 +94,66 @@ def _malloc_trim() -> bool:
 
 
 #: Row 1114: the least time between two trims after a burst. A trim walks the allocator's arenas (tens of ms on a heap
-#: of a few GB) and the alert strip's refresh can follow a briefing within seconds; one trim gives back what both freed.
-#: A stated choice, not a measurement.
+#: of a few GB, more when it is fragmented). A burst that ends inside the gap is not dropped: ONE trim is owed and runs
+#: when the gap has passed, so the alert strip's refresh and a briefing that end seconds apart are both given back, by
+#: the first trim and then by the owed one. A stated choice, not a measurement.
 _BURST_TRIM_MIN_GAP_S = 30.0
 _burst_trim_lock = threading.Lock()
-_last_burst_trim: dict[str, float | None] = {"at": None}
+_last_burst_trim: dict[str, Any] = {"at": None, "owed": None}
+#: The clock the gap is read on and the timer an owed trim waits on: names of this module, so a test can set them without
+#: changing ``time`` or ``threading`` for the whole process.
+_monotonic = time.monotonic
+_timer = threading.Timer
+
+
+def _trim_measured(what: str) -> dict | None:
+    rss_before = _rss_mb()
+    if not _malloc_trim():
+        return None
+    rss_after = _rss_mb()
+    freed = round(rss_before - rss_after, 1) if rss_before is not None and rss_after is not None else None
+    _LOG.info("memory given back after %s: rss %s -> %s MB", what, rss_before, rss_after)
+    return {"after": what, "rss_mb_before": rss_before, "rss_mb_after": rss_after, "freed_mb": freed}
+
+
+def _run_owed_trim() -> None:
+    try:
+        with _burst_trim_lock:
+            what = _last_burst_trim["owed"]
+            _last_burst_trim["owed"] = None
+            _last_burst_trim["at"] = _monotonic()
+        if what is not None and hygiene_enabled():
+            _trim_measured(what)
+    except Exception as exc:  # noqa: BLE001 - a trim is an optimisation, never required
+        log_failure(_LOG, "owed memory release failed", exc, level=logging.DEBUG)
 
 
 def release_after_burst(what: str) -> dict | None:
     """Give the memory a burst freed back to the system (row 1114), after a briefing refresh, the alert strip's refresh, a
-    qualification run or a diagnostics export.
+    qualification run or a diagnostics export. Call it once the burst's locks and session are let go.
 
     Field evidence (12-16 diagnostics, glibc 2.41, 2 arenas): RSS stayed at 3.6 GB after a burst while the Python block
     count fell from 36 M to 9 M; ``malloc_trim`` ran only after collect passes and merges. This is the trim alone, no
     ``gc.collect`` (the burst's objects are freed by their counts when its frames return; a full collection of a large
     heap would cost more than the trim). Linux on glibc only; ``OO_PASS_HYGIENE=0`` or ``OO_PASS_MALLOC_TRIM=0`` turn it
-    off. At most one trim per :data:`_BURST_TRIM_MIN_GAP_S`. Returns the measured record, or None when nothing was
-    attempted. Never raises."""
+    off. At most one trim per :data:`_BURST_TRIM_MIN_GAP_S`; a burst that ends inside the gap gets one owed trim when
+    the gap has passed (on a timer thread). Returns the measured record of a trim run now, or None. Never raises."""
     try:
         if not hygiene_enabled():
             return None
-        now = time.monotonic()
+        now = _monotonic()
         with _burst_trim_lock:
             last = _last_burst_trim["at"]
             if last is not None and now - last < _BURST_TRIM_MIN_GAP_S:
+                if _last_burst_trim["owed"] is None:
+                    _last_burst_trim["owed"] = what
+                    timer = _timer(_BURST_TRIM_MIN_GAP_S - (now - last), _run_owed_trim)
+                    timer.daemon = True
+                    timer.name = "burst-trim-owed"
+                    timer.start()
                 return None
             _last_burst_trim["at"] = now
-        rss_before = _rss_mb()
-        if not _malloc_trim():
-            return None
-        rss_after = _rss_mb()
-        freed = round(rss_before - rss_after, 1) if rss_before is not None and rss_after is not None else None
-        _LOG.info("memory given back after %s: rss %s -> %s MB", what, rss_before, rss_after)
-        return {"after": what, "rss_mb_before": rss_before, "rss_mb_after": rss_after, "freed_mb": freed}
+        return _trim_measured(what)
     except Exception as exc:  # noqa: BLE001 - a trim is an optimisation, never required
         log_failure(_LOG, "memory release after a burst failed", exc, level=logging.DEBUG)
         return None

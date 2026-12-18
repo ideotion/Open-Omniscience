@@ -16,7 +16,7 @@ import json
 import threading
 
 import pytest
-from fastapi import FastAPI
+from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
 
 from src.monitoring import route_frames, session_history, session_hwm
@@ -37,11 +37,11 @@ def app_in_flight(monkeypatch):
         release.wait(30)
         return {"ok": True}
 
-    monkeypatch.setattr(route_frames, "_APP", None)
+    saved = route_frames._APP
     route_frames.set_app(app)
     yield app, entered, release
     release.set()
-    route_frames.set_app(None)
+    route_frames.set_app(saved)
 
 
 def _in_flight(app, entered, release, take):
@@ -118,6 +118,7 @@ def test_the_template_is_found_from_code_never_from_a_frame_s_values():
         route_frames._APP = type("A", (), {"routes": []})()
         route_frames._BUILT_FOR = 0
         assert route_frames.route_of(Frame(Code(), Frame(hit, None))) == "GET /x/{id}"
+        assert route_frames.route_of(Frame(Code(), Frame(hit, None)), {hit: "GET /y"}) == "GET /y"
     finally:
         route_frames._TEMPLATES, route_frames._APP, route_frames._BUILT_FOR = saved, saved_app, saved_built
 
@@ -130,3 +131,77 @@ def test_the_app_registers_its_routes():
     src = inspect.getsource(main)
     assert "_route_frames.set_app(app)" in src
     assert src.index("_route_frames.set_app(app)") > src.index("wire(app)")
+
+
+def test_routes_inside_included_routers_are_named_with_their_prefix(monkeypatch):
+    """FastAPI keeps an included router as one lazy entry in ``app.routes``: its routes are named with the include
+    prefix. A decorator's wrapper, shared by two routes, names neither (no wrong route); each endpoint's own code names
+    its own route; one function behind two routes names none."""
+    import functools
+
+    app = FastAPI()
+    inner = APIRouter()
+    outer = APIRouter()
+
+    def shared_wrapper(fn):
+        @functools.wraps(fn)
+        def wrapper(*a, **k):
+            return fn(*a, **k)
+
+        return wrapper
+
+    @inner.get("/one/{x}")
+    @shared_wrapper
+    def one(x: str):
+        return {}
+
+    @inner.get("/two/{x}")
+    @shared_wrapper
+    def two(x: str):
+        return {}
+
+    def both():
+        return {}
+
+    inner.add_api_route("/both-a", both)
+    inner.add_api_route("/both-b", both)
+    outer.include_router(inner, prefix="/inner")
+    app.include_router(outer, prefix="/api/outer")
+    saved = route_frames._APP
+    try:
+        route_frames.set_app(app)
+        known = route_frames.templates()
+    finally:
+        route_frames.set_app(saved)
+    by_name = {code.co_name: text for code, text in known.items()}
+    assert by_name.get("one") == "GET /api/outer/inner/one/{x}"
+    assert by_name.get("two") == "GET /api/outer/inner/two/{x}"
+    assert "wrapper" not in by_name, "a wrapper's code is never mapped"
+    assert "both" not in by_name, "a function behind two routes names neither"
+
+
+def test_the_real_app_s_router_routes_are_mapped():
+    """The shipped app keeps almost every route in included routers: the map must reach them (the first build of row
+    1119 mapped 16 of about 880)."""
+    from src.api import main
+
+    saved = route_frames._APP
+    try:
+        route_frames.set_app(main.app)
+        known = route_frames.templates()
+    finally:
+        route_frames.set_app(saved)
+    texts = set(known.values())
+    assert len(known) > 500, len(known)
+    assert any(t.startswith("GET /api/insights/") for t in texts)
+    assert "GET /api/articles/{article_id}/view" in texts
+
+
+def test_the_rendered_report_shows_the_route():
+    from src.monitoring import forensics
+
+    snap = {"at": "2026-12-18T00:00:00Z", "why": "memory short", "rss_mb": 900.0,
+            "threads": [{"name": "AnyIO worker thread", "tid": 7, "cpu_s": 3.0, "stack": ["sqlalchemy/engine.py:1 in fetch"],
+                         "route": "GET /api/insights/top"}]}
+    text = "\n".join(forensics._render_pressure([snap]))
+    assert "AnyIO worker thread [serving GET /api/insights/top]" in text
