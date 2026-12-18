@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import random
 import sqlite3
+import threading
 from pathlib import Path
 
 import pytest
@@ -302,7 +303,7 @@ def test_choosing_the_words_does_not_take_the_writer_gate(tmp_path, monkeypatch)
     eng.dispose()
 
 
-@pytest.mark.parametrize("what", ["rebuild", "swap", "first_build_rebuild"])
+@pytest.mark.parametrize("what", ["rebuild", "swap", "first_build_rebuild", "reused_number", "stopped"])
 def test_a_build_that_read_an_older_index_writes_nothing(tmp_path, monkeypatch, what):
     """Security read B (c521ca35a): a list read before a rebuild of the index, or before the library file was swapped,
     must not be written after it."""
@@ -314,11 +315,19 @@ def test_a_build_that_read_an_older_index_writes_nothing(tmp_path, monkeypatch, 
             assert fts_top.build_term(s, "rail")
         real_ensure = fts_top.ensure
         gen0 = library_generation.current()
+        stop = threading.Event()
 
         def moved_meanwhile(session):
             real_ensure(session)
             if what == "swap":
                 monkeypatch.setattr(library_generation, "current", lambda: gen0 + 1)
+            elif what == "reused_number":  # security read A (8f43d2a68): the top number freed and taken again, not yet logged
+                top = int(session.execute(text("SELECT max(id) FROM articles")).scalar())
+                session.execute(text("DELETE FROM keyword_mentions WHERE article_id = :i"), {"i": top})
+                session.execute(text("UPDATE articles SET content = 'harbour harbour harbour harbour' WHERE id = :i"), {"i": top})
+                session.commit()  # another writer's commit, in the test on the same connection
+            elif what == "stopped":
+                stop.set()
             else:  # the index rebuilt between the reads and the write (moves the generation, or the index's own totals)
                 fts.rebuild_index(session.connection())
 
@@ -326,7 +335,7 @@ def test_a_build_that_read_an_older_index_writes_nothing(tmp_path, monkeypatch, 
         if what == "first_build_rebuild":
             monkeypatch.setattr(fts_top, "_has_tables", lambda session: False)
         before = s.execute(text(f"SELECT count(*) FROM {fts_top.TOP} WHERE term = 'harbour'")).scalar() if what != "first_build_rebuild" else 0
-        assert not fts_top.build_term(s, "harbour")
+        assert not fts_top.build_term(s, "harbour", stop=stop)
         monkeypatch.undo()
         if what != "first_build_rebuild" or fts_top._has_tables(s):
             assert s.execute(text(f"SELECT count(*) FROM {fts_top.TOP} WHERE term = 'harbour'")).scalar() == before
@@ -350,4 +359,46 @@ def test_a_missing_trigger_or_another_tokenizer_falls_back(tmp_path, monkeypatch
         out = []
         assert fts_top.page(s, plan, 5, gate=fts._user_gate(), outcome=out) is None and out[-1].reason == "unwatched"
         s.rollback()
+    eng.dispose()
+
+
+def test_tables_of_another_layout_fall_back_and_are_made_again(tmp_path, monkeypatch):
+    """Security read A (8f43d2a68): tables of an unreleased build's layout gave an error on every common-word search."""
+    import src.api.main as m
+
+    _rng, eng = _library(tmp_path, monkeypatch, 47, n=120)
+    monkeypatch.setattr(m, "_MAX_FTS_CANDIDATES", 5)
+    with Session(eng) as s:
+        assert fts_top.build_term(s, "harbour")
+        s.execute(text(f"DROP TABLE {fts_top.STATE}"))
+        s.execute(text(f"CREATE TABLE {fts_top.STATE} (k INTEGER PRIMARY KEY, watermark INTEGER NOT NULL)"))
+        s.execute(text(f"INSERT INTO {fts_top.STATE} VALUES (1, 0)"))
+        s.commit()
+        before = fts_top.STATS.get("used", 0)
+        got = m._query_articles(s, query="harbour", source=None, start_date=None, end_date=None, language=None, tags=None,
+                                offset=0, limit=5, coverage={}, ids_only=True)
+        s.rollback()
+        assert len(got[0]) == 5 and fts_top.STATS.get("used", 0) == before
+        assert fts_top.build_term(s, "harbour")  # dropped and made again
+        assert fts_top._has_tables(s)
+        assert s.execute(text(f"SELECT count(*) FROM {fts_top.WORDS}")).scalar() == 1
+    eng.dispose()
+
+
+def test_turned_off_the_lists_are_emptied_once(tmp_path, monkeypatch):
+    """Security read B (8f43d2a68): with the lists off, a pass writes only when there is something to empty."""
+    _rng, eng = _library(tmp_path, monkeypatch, 53, n=60)
+    with Session(eng) as s:
+        assert fts_top.build_term(s, "harbour")
+    monkeypatch.setenv("OO_SEARCH_TOP", "0")
+    monkeypatch.setattr(fts_top.Builder, "_busy", staticmethod(lambda: False))
+    b = fts_top.Builder(session_factory=lambda: Session(eng))
+    forgot: list[int] = []
+    real = fts_top.forget_all
+    monkeypatch.setattr(fts_top, "forget_all", lambda con: (forgot.append(1), real(con)))
+    b.pass_once()
+    b.pass_once()
+    assert forgot == [1]
+    with Session(eng) as s:
+        assert s.execute(text(f"SELECT count(*) FROM {fts_top.TOP}")).scalar() == 0
     eng.dispose()

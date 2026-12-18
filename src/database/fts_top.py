@@ -114,13 +114,40 @@ _DDL = (
 )
 
 
+#: The columns each table must have; tables of another layout (an unreleased build's) are dropped and made again by
+#: :func:`ensure`, and until then no page is answered from them. They hold nothing that cannot be built again.
+_COLUMNS = {
+    WORDS: ("term", "wt", "wb", "rows", "tokens", "hits", "watermark", "change_seq", "bound", "depth", "n"),
+    TOP: ("term", "article_id", "title_n", "body_n", "len"),
+    CHANGES: ("seq", "article_id"),
+    STATE: ("k", "watermark", "gen", "tok"),
+}
+
+
+def _tables(session: Any) -> int:
+    """4 when every table is there with its layout, 0 when none is, -1 for anything else (a partial or other layout)."""
+    have = {str(r[0]) for r in session.execute(text(
+        f"SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('{WORDS}', '{TOP}', '{CHANGES}', '{STATE}')"))}  # noqa: S608  # nosec B608 # module constants
+    if not have:
+        return 0
+    if len(have) != 4:
+        return -1
+    for t, cols in _COLUMNS.items():
+        if tuple(str(r[1]) for r in session.execute(text(f"PRAGMA table_info({t})"))) != cols:
+            return -1
+    return 4
+
+
 def _has_tables(session: Any) -> bool:
-    row = session.execute(text(f"SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('{WORDS}', '{TOP}', '{CHANGES}', '{STATE}')")).scalar()  # noqa: S608  # nosec B608 # module constants
-    return int(row or 0) == 4
+    return _tables(session) == 4
 
 
 def ensure(session: Any) -> None:
-    """Create the tables and triggers where missing (only when a list is first built; the caller holds the writer gate)."""
+    """Create the tables and triggers where missing (only when a list is first built; the caller holds the writer gate). Tables
+    of another layout are dropped first."""
+    if _tables(session) == -1:
+        for t in _COLUMNS:
+            session.execute(text(f"DROP TABLE IF EXISTS {t}"))
     for ddl in _DDL:
         session.execute(text(ddl))
 
@@ -211,7 +238,7 @@ def plan_of(session: Any, match: str) -> Plan | None:
 
 
 def build_term(session: Any, term: str, *, depth: int | None = None, weights: tuple[float, float] | None = None,
-               min_hits: int = 0) -> bool:
+               min_hits: int = 0, stop: threading.Event | None = None) -> bool:
     """Build (or build again) ``term``'s list from one ranked read of the word alone; True when written.
 
     The reads describe one state of the index: the index's totals key (which any write to it moves) is the same before and
@@ -286,9 +313,13 @@ def build_term(session: Any, term: str, *, depth: int | None = None, weights: tu
         now_gen = _state(session)[0]
         # With no lists yet there is no generation to compare (a rebuild before the first list leaves none): the index must
         # then be exactly as read.
-        now_totals = gr.file_totals(reads) if gen is None else None
-        unseen = gen is None and (now_totals is None or now_totals.key != totals.key)
-        if (library_generation.current() != lib_gen or (gen is not None and now_gen != gen) or unseen
+        # The index must still be exactly as read: an insert between the reads and this gate could reuse the number at this
+        # build's watermark, which the insert trigger does not log until the watermark below is written.
+        now_totals = gr.file_totals(reads)
+        if (stop is not None and stop.is_set()) or now_totals is None or now_totals.key != totals.key:
+            session.rollback()
+            return False
+        if (library_generation.current() != lib_gen or (gen is not None and now_gen != gen)
                 or gr._tokenizer_of(reads) != tok):
             session.rollback()
             return False  # the index was rebuilt, re-tokenized or swapped since the reads
@@ -591,12 +622,13 @@ def wanted_terms(session: Any) -> list[str]:
         con.exec_driver_sql(f"DROP TABLE IF EXISTS {_TEMP_VOCAB}")
 
 
-def due_terms(session: Any) -> list[str]:
+def due_terms(session: Any, want: list[str] | None = None) -> list[str]:
     """The words whose list is missing, or worth building again (the statistics drifted past :data:`MAX_DRIFT`, too many new
     articles above its watermark, or too many rewritten ones): missing ones first."""
     from src.database import global_rank as gr
 
-    want = wanted_terms(session)
+    if want is None:
+        want = wanted_terms(session)
     if not want:
         return []
     totals = gr.file_totals(gr._SessionReads(session))
@@ -705,20 +737,23 @@ class Builder:
         s = self._session()
         try:
             if not enabled():
-                if _has_tables(s):
+                if _has_tables(s) and s.execute(text(f"SELECT EXISTS (SELECT 1 FROM {WORDS}) OR EXISTS (SELECT 1 FROM {CHANGES})")).scalar():  # noqa: S608  # nosec B608 # module constants
+                    s.rollback()
                     connection_first(s)
+                    con = s.connection()
                     with write_lock():
-                        forget_all(s.connection())
+                        forget_all(con)
                         s.commit()
                 return 0
             totals = gr.file_totals(gr._SessionReads(s))
             s.rollback()
             if totals is None or totals.key == self._last_key:
                 return 0
-            terms = due_terms(s)
+            want = wanted_terms(s)
+            terms = due_terms(s, want)
             s.rollback()
             if _has_tables(s):
-                keep = set(wanted_terms(s))
+                keep = set(want)
                 gone = [str(r[0]) for r in s.execute(text(f"SELECT term FROM {WORDS}"))  # noqa: S608  # nosec B608 # a module constant
                         if str(r[0]) not in keep]
                 s.rollback()
@@ -735,7 +770,9 @@ class Builder:
                     break
                 while self._busy() and not self._stop.is_set():
                     self._stop.wait(5.0)
-                if build_term(s, term):
+                if self._stop.is_set():
+                    break
+                if build_term(s, term, stop=self._stop):
                     n += 1
                     self.built += 1
             if not self._stop.is_set():
@@ -750,6 +787,24 @@ BUILDER = Builder()
 
 def top_page(session: Any, query: str, k: int, *, cap: int, expand: Any = None, near_default: int | None = None,
              exact: bool = False) -> list[int] | None:
+    """:func:`_top_page`, and None on a database error in the lists: a list is never needed, the search ranks every match."""
+    import sqlite3
+
+    from sqlalchemy.exc import DBAPIError
+
+    try:
+        return _top_page(session, query, k, cap=cap, expand=expand, near_default=near_default, exact=exact)
+    except (sqlite3.Error, DBAPIError) as exc:
+        from src.monitoring.engine_text import engine_text
+
+        _count("error")
+        _LOG.warning("search top lists not read: %s", engine_text(exc))
+        session.rollback()
+        return None
+
+
+def _top_page(session: Any, query: str, k: int, *, cap: int, expand: Any = None, near_default: int | None = None,
+              exact: bool = False) -> list[int] | None:
     """The user list's first ``k`` relevance-ordered ids for ``query`` from the lists, or None (the caller ranks every match).
 
     Only for a search whose list is capped (more than ``cap`` articles pass the user gate, so the list's total is the cap and

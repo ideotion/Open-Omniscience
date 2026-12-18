@@ -238,6 +238,12 @@ def _close_database_now() -> None:
         refuse_threads([(t, t.name) for t in threading.enumerate() if t.name.startswith(_COLLECTOR_THREADS)])
     except Exception:  # noqa: BLE001 - never stops the wipe  # nosec B110
         pass
+    try:
+        from src.database.fts_top import BUILDER
+
+        BUILDER.stop()  # row 1093: refused above, and never tries again
+    except Exception:  # noqa: BLE001 - never stops the wipe  # nosec B110
+        pass
 
 
 #: How many collection holds the wipe has taken in this process (never released; read by the test suite's isolation).
