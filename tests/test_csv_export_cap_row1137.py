@@ -103,3 +103,36 @@ def test_the_exact_count_gives_up_quietly_on_a_deadline(client, monkeypatch):
     monkeypatch.setattr(m, "_query_articles", slow)
     rows = _rows(client.get("/api/articles/export", params={"query": "harbour", "format": "csv"}))
     assert {(row[-2], row[-1]) for row in rows[1:]} == {("true", "")}
+
+
+def test_an_id_set_past_the_bound_says_the_cap_applied_and_states_no_total(client, monkeypatch):
+
+    ids = ",".join(str(i) for i in range(1, 1201))  # more than the export's bound of 1000
+    r = client.get("/api/articles/export", params={"ids": ids, "format": "csv"})
+    rows = _rows(r)
+    assert rows[1:] and {(row[-2], row[-1]) for row in rows[1:]} == {("true", "")}
+    assert "articles-capped.csv" in r.headers["Content-Disposition"]
+    rows = _rows(client.get("/api/articles/export", params={"ids": "1,2,2,3", "format": "csv"}))
+    assert {(row[-2], row[-1]) for row in rows[1:]} == {("false", "3")}  # the set asked for, whole (a repeat counted once)
+
+
+def test_rows_stay_loaded_after_a_count_that_gives_up(client, monkeypatch):
+    """A count that gives up rolls nothing back: the loaded rows are written as they are, not read again one by one."""
+    from sqlalchemy import event
+
+    import src.api.main as m
+    from src.database.maintenance import StatementTimeout
+
+    real = m._query_articles
+    statements: list[str] = []
+
+    def counting(db, *a, **kw):
+        if kw.get("count_all"):
+            event.listen(db.get_bind(), "before_cursor_execute", lambda *ev: statements.append(ev[2]))
+            raise StatementTimeout("past the deadline")
+        return real(db, *a, **kw)
+
+    monkeypatch.setattr(m, "_query_articles", counting)
+    rows = _rows(client.get("/api/articles/export", params={"query": "harbour", "format": "csv"}))
+    assert len(rows) - 1 == 3
+    assert not [q for q in statements if "FROM articles" in q and "WHERE articles.id =" in q], statements

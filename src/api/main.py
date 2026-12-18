@@ -3812,13 +3812,13 @@ def _export_exact_total(db, **kw) -> int | None:
             before = _cf.snapshot()
             _rows, total = _query_articles(db, limit=1, offset=0, count_all=True, coverage=seg_cov, **kw)
     except (MemoryShort, StatementTimeout, CountOverSegments):
-        db.rollback()
+        # No rollback, as count_articles: the count only read, and a rollback would expire the export's loaded rows (up to
+        # the cap), each then read again one by one while the file is written.
         return None
     except Exception as exc:  # noqa: BLE001 - the count is extra: a failed one leaves the column empty, never the export
         from src.monitoring.secret_scrub import log_failure
 
-        log_failure(logger, "export exact count", exc)
-        db.rollback()
+        log_failure(logger, "export exact count", exc, level=logging.WARNING)
         return None
     if not seg_cov and _cf.read_missed_segments(before):
         return None  # segment files exist and were not counted: not every file
@@ -3913,13 +3913,15 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
     export_capped: dict = {}  # R864: filled when more articles match than the search ranks
     export_cov: dict = {}  # R1044: filled when segment files were searched
     export_exact_total: int | None = None  # row 1137 (R1080): the "Matches Total" column, empty when not known
+    ids_cut = False  # row 1137: an explicit id set longer than the export's bound
 
     if ids:
         # An explicit id set bypasses the filter query entirely, exactly as
         # search_articles does, and excludes quarantined articles for the same reason: an
         # explicit set must not resurface one. Order follows the request so an export
         # matches the list the reader was looking at. Bounded at 1000, the same bound.
-        id_list = [int(x) for x in ids.split(",") if x.strip().lstrip("-").isdigit()][:1000]
+        asked = list(dict.fromkeys(int(x) for x in ids.split(",") if x.strip().lstrip("-").isdigit()))
+        id_list = asked[:1000]
         by_id = {
             a.id: a
             for a in (
@@ -3931,7 +3933,15 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             )
         }
         articles = [by_id[i] for i in id_list if i in by_id]
-        export_exact_total = len(articles)  # the set asked for, whole
+        # Row 1137 (R1080): an id set past the bound is cut (the file holds its first 1000: a cap applied); the file is
+        # the whole set only when nothing was cut and no segment file exists (this path reads the main file only, so a
+        # set's articles in a part would be missing from it).
+        from src.analytics import corpus_files as _cf_ids
+        from src.database import segment_search as _ss_ids
+
+        ids_cut = len(asked) > len(id_list)
+        if not ids_cut and _ss_ids.active() is None and not _cf_ids.segments_closed_with_files():
+            export_exact_total = len(articles)
     else:
         # limit=None -> export every matching row, faithful to the filter. The SAME call
         # /api/articles makes, with the same arguments, so the two cannot disagree.
@@ -4020,7 +4030,7 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
                 "Matches Total",
             ]
         )
-        cap_applied = "true" if export_capped else "false"
+        cap_applied = "true" if (export_capped or ids_cut) else "false"
         matches_total = "" if export_exact_total is None else str(export_exact_total)
         for a in articles:
             writer.writerow(
@@ -4047,7 +4057,7 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             media_type="text/csv",
             headers={
                 # R1080: a capped file says so in its name too.
-                "Content-Disposition": "attachment; filename=" + ("articles-capped.csv" if export_capped else "articles.csv"),
+                "Content-Disposition": "attachment; filename=" + ("articles-capped.csv" if (export_capped or ids_cut) else "articles.csv"),
                 # Versioned export contract (WP2/RM-15): provenance travels as
                 # headers so the CSV body stays plain columns.
                 **envelope_headers(kind="articles", query=envelope_query),
