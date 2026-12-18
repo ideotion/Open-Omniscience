@@ -185,7 +185,7 @@ def test_the_app_list_is_the_same_with_and_without_the_lists(tmp_path, monkeypat
         for q in _queries(rng)[:30]:
             for off, lim in ((0, 10), (10, 10), (0, 25)):
                 kw = {"query": q, "source": None, "start_date": None, "end_date": None, "language": None, "tags": None, "offset": off,
-                          "limit": lim, "coverage": {}, "ids_only": True}
+                          "limit": lim, "coverage": {}, "ids_only": True, "keyword_id": 1}  # the main search passes one
                 monkeypatch.setenv("OO_SEARCH_TOP", "0")
                 a = m._query_articles(s, **kw)
                 monkeypatch.setenv("OO_SEARCH_TOP", "1")
@@ -456,4 +456,47 @@ def test_a_stop_interrupts_a_build_that_is_reading(tmp_path, monkeypatch):
         assert not fts_top.build_term(s, "harbour", stop=b._stop)
         assert registered == [True] and interrupted == [spy] and not fts_top._READING
         assert not fts_top._has_tables(s) or not s.execute(text(f"SELECT count(*) FROM {fts_top.WORDS}")).scalar()  # nothing listed
+    eng.dispose()
+
+
+def test_the_fast_page_has_the_full_paths_shape(tmp_path, monkeypatch):
+    """Opus read (f6ec750dc): articles loaded (ids_only False), the cap marked in ``capped``, and an empty page."""
+    import src.api.main as m
+
+    _rng, eng = _library(tmp_path, monkeypatch, 67)
+    monkeypatch.setattr(m, "_MAX_FTS_CANDIDATES", 30)
+    with Session(eng) as s:
+        assert fts_top.build_term(s, "harbour")
+        base = {"query": "harbour", "source": None, "start_date": None, "end_date": None, "language": None, "tags": None,
+                "coverage": {}}
+        for off, lim in ((0, 10), (5, 0)):
+            out = {}
+            for on in ("0", "1"):
+                monkeypatch.setenv("OO_SEARCH_TOP", on)
+                capped: dict = {}
+                before = fts_top.STATS.get("used", 0)
+                rows, total = m._query_articles(s, **base, offset=off, limit=lim, ids_only=False, capped=capped)
+                out[on] = ([a.id for a in rows], total, capped.get("cap"), fts_top.STATS.get("used", 0) - before)
+                s.rollback()
+            assert out["0"][:3] == out["1"][:3], (off, lim)
+            assert out["1"][1] == 30 and out["1"][2] == 30
+            assert out["1"][3] == 1 or not lim
+    eng.dispose()
+
+
+def test_an_index_row_without_its_article_falls_back(tmp_path, monkeypatch):
+    """Opus read (f6ec750dc): a new index row whose article row is gone never takes a place on a page from the lists."""
+    rng, eng = _library(tmp_path, monkeypatch, 71, n=120)
+    with Session(eng) as s:
+        assert fts_top.build_term(s, "harbour")
+        s.commit()
+        g._insert_shared(sqlite3.connect(Path(eng.url.database)), [(None, a) for a in g._articles(rng, 3)])
+        top = int(s.execute(text("SELECT max(id) FROM articles")).scalar())
+        s.execute(text("INSERT INTO article_fts(rowid, title, content) VALUES (:i, 'harbour', 'harbour harbour harbour')"),
+                  {"i": top + 1})
+        s.commit()
+        plan = fts_top.plan_of(s, fts.build_match("harbour", grammar=True))
+        out: list = []
+        got = fts_top.page(s, plan, 5, gate=fts._user_gate(), outcome=out)
+        assert got is None and out[-1].reason == "orphan"
     eng.dispose()

@@ -2732,7 +2732,7 @@ def _query_articles(
                 # Row 1093 (R1057): the page from the per-word top lists when it can be proved to be the full ranking's page,
                 # for a capped relevance list with nothing else to filter; None ranks every match below, as before.
                 if (sort_by in (None, "relevance") and not filters and not _dgate and not adv.include_quarantined
-                        and limit is not None and offset is not None and keyword_id is None):
+                        and limit is not None and offset is not None):  # keyword_id serves only the keyword-count sort
                     from src.database import fts_top as _fts_top
 
                     _top = _fts_top.top_page(session, query, int(offset) + int(limit), cap=_MAX_FTS_CANDIDATES,
@@ -2741,9 +2741,10 @@ def _query_articles(
                         if capped is not None:
                             capped["cap"] = _MAX_FTS_CANDIDATES
                         page_ids = _top[int(offset) : int(offset) + int(limit)]
-                        result = (list(page_ids) if ids_only else _load_articles_in_order(session, page_ids)), _MAX_FTS_CANDIDATES
                         if _timer is not None:
                             _timer.phase("fts")
+                        result = (list(page_ids) if ids_only else _load_articles_in_order(session, page_ids)), _MAX_FTS_CANDIDATES
+                        if _timer is not None:
                             _timer.phase("load")
                         _record_search_timing(_timer)
                         return result

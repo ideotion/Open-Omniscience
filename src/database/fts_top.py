@@ -571,6 +571,8 @@ def page(session: Any, plan: Plan, k: int, *, gate: str, weights: tuple[float, f
     sql, bound = fts._ranked_sql(plan.match, "article_fts.rowid > :oo_top_w", {"oo_top_w": watermark}, weights=(wt, wb),
                                  exclude_quarantined=True, limit=k, with_score=True)
     tail = {int(r[0]): float(r[1]) for r in session.execute(text(sql), bound).fetchall()}
+    if len(_gated(session, list(tail), gate)) != len(tail):
+        return no("orphan")  # an index row whose article is gone (a damaged index): the full ranking leaves it out
     reads_done = 0
     while True:
         merged = sorted([*scores.items(), *tail.items()], key=lambda x: (x[1], x[0]))
@@ -715,7 +717,11 @@ class Builder:
         self.built = 0
 
     def start(self, *, delay_s: float | None = None) -> None:
+        if os.getenv("OO_SEARCH_TOP_AUTOSTART", "1") == "0":
+            return  # the test suite's switch (tests/conftest.py): no builder thread outlives a test
         with self._lock:
+            if self._thread is not None and self._thread.is_alive() and self._stop.is_set():
+                self._thread.join(5.0)  # stopped a moment ago (a shutdown, then an unlock): let it end, then start again
             if self._thread is not None and self._thread.is_alive():
                 return
             self._stop.clear()
@@ -858,8 +864,8 @@ def _top_page(session: Any, query: str, k: int, *, cap: int, expand: Any = None,
     index's statistics alone (:func:`wanted_terms`); a search never asks for one (R1021)."""
     from src.database import fts
 
-    if not enabled() or k <= 0 or k > DEPTH:
-        return None
+    if not enabled() or k <= 0 or k > DEPTH or k > cap or not _has_tables(session):
+        return None  # no lists (most libraries under 100,000 articles a word): nothing else is read
     match, neg, extra, _params, has = fts._grammar_sql(
         query, expand=expand, near_default=fts.NEAR_DEFAULT if near_default is None else near_default, exact=exact,
         outer="article_fts.rowid",
