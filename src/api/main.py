@@ -1556,12 +1556,6 @@ async def csrf_and_security_headers(request: Request, call_next):
 # Wire every API router (after the app + middleware exist). See _wiring.py.
 wire(app)
 
-# Row 1119: memory snapshots name the route TEMPLATE a request thread is serving (never a value of the request).
-from src.monitoring import route_frames as _route_frames  # noqa: E402
-
-_route_frames.set_app(app)
-
-
 # General health check endpoint
 @app.get("/api/health")
 async def health_check():
@@ -5584,6 +5578,13 @@ def _serve() -> None:
 
         note_fatal_exception(exc)
         raise
+
+
+# Row 1119: memory snapshots name the route TEMPLATE a request thread is serving (never a value of the request). Here,
+# after the last route of this module, so the map is built once at startup with every route in it.
+from src.monitoring import route_frames as _route_frames  # noqa: E402
+
+_route_frames.set_app(app)
 
 
 if __name__ == "__main__":

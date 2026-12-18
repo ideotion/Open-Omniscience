@@ -74,15 +74,20 @@ def _is_glibc() -> bool:
         return False
 
 
+def _trim_possible() -> bool:
+    """Whether ``malloc_trim`` can be called here: Linux on glibc, not turned off by ``OO_PASS_MALLOC_TRIM=0``."""
+    if os.getenv("OO_PASS_MALLOC_TRIM", "1") == "0":
+        return False
+    return sys.platform.startswith("linux") and _is_glibc()
+
+
 def _malloc_trim() -> bool:
     """glibc malloc_trim(0): return freed arena memory to the OS (Linux only).
 
     Returns True when the call was made (its own return value only says whether
     any memory was released; we log the measured RSS delta instead).
     """
-    if os.getenv("OO_PASS_MALLOC_TRIM", "1") == "0":
-        return False
-    if not sys.platform.startswith("linux") or not _is_glibc():
+    if not _trim_possible():
         return False
     try:
         import ctypes
@@ -93,17 +98,11 @@ def _malloc_trim() -> bool:
         return False
 
 
-#: Row 1114: the least time between two trims after a burst. A trim walks the allocator's arenas (tens of ms on a heap
-#: of a few GB, more when it is fragmented). A burst that ends inside the gap is not dropped: ONE trim is owed and runs
-#: when the gap has passed, so the alert strip's refresh and a briefing that end seconds apart are both given back, by
-#: the first trim and then by the owed one. A stated choice, not a measurement.
-_BURST_TRIM_MIN_GAP_S = 30.0
+#: Row 1114: whether a burst's trim is running, and the burst that ended while it ran. No timer and no extra thread: a
+#: burst that ends while another burst's trim runs leaves a note, and the running trim walks the arenas once more when it
+#: is done, so what the later burst freed is given back too. Bursts are minutes of work each, so trims cannot pile up.
 _burst_trim_lock = threading.Lock()
-_last_burst_trim: dict[str, Any] = {"at": None, "owed": None}
-#: The clock the gap is read on and the timer an owed trim waits on: names of this module, so a test can set them without
-#: changing ``time`` or ``threading`` for the whole process.
-_monotonic = time.monotonic
-_timer = threading.Timer
+_burst_trim: dict[str, Any] = {"running": False, "again": None}
 
 
 def _trim_measured(what: str) -> dict | None:
@@ -116,47 +115,45 @@ def _trim_measured(what: str) -> dict | None:
     return {"after": what, "rss_mb_before": rss_before, "rss_mb_after": rss_after, "freed_mb": freed}
 
 
-def _run_owed_trim() -> None:
-    try:
-        with _burst_trim_lock:
-            what = _last_burst_trim["owed"]
-            _last_burst_trim["owed"] = None
-            _last_burst_trim["at"] = _monotonic()
-        if what is not None and hygiene_enabled():
-            _trim_measured(what)
-    except Exception as exc:  # noqa: BLE001 - a trim is an optimisation, never required
-        log_failure(_LOG, "owed memory release failed", exc, level=logging.DEBUG)
-
-
 def release_after_burst(what: str) -> dict | None:
     """Give the memory a burst freed back to the system (row 1114), after a briefing refresh, the alert strip's refresh, a
-    qualification run or a diagnostics export. Call it once the burst's locks and session are let go.
+    qualification run or a diagnostics export. Call it once the burst's locks and session are let go, and only when the
+    burst did its work.
 
     Field evidence (12-16 diagnostics, glibc 2.41, 2 arenas): RSS stayed at 3.6 GB after a burst while the Python block
     count fell from 36 M to 9 M; ``malloc_trim`` ran only after collect passes and merges. This is the trim alone, no
     ``gc.collect`` (the burst's objects are freed by their counts when its frames return; a full collection of a large
     heap would cost more than the trim). Linux on glibc only; ``OO_PASS_HYGIENE=0`` or ``OO_PASS_MALLOC_TRIM=0`` turn it
-    off. At most one trim per :data:`_BURST_TRIM_MIN_GAP_S`; a burst that ends inside the gap gets one owed trim when
-    the gap has passed (on a timer thread). Returns the measured record of a trim run now, or None. Never raises."""
+    off. One trim runs at a time: a burst that ends while one runs is covered by one more walk of that trim. Returns the
+    measured record of the trim this call ran, or None. Never raises."""
     try:
-        if not hygiene_enabled():
+        if not hygiene_enabled() or not _trim_possible():
             return None
-        now = _monotonic()
         with _burst_trim_lock:
-            last = _last_burst_trim["at"]
-            if last is not None and now - last < _BURST_TRIM_MIN_GAP_S:
-                if _last_burst_trim["owed"] is None:
-                    _last_burst_trim["owed"] = what
-                    timer = _timer(_BURST_TRIM_MIN_GAP_S - (now - last), _run_owed_trim)
-                    timer.daemon = True
-                    timer.name = "burst-trim-owed"
-                    timer.start()
+            if _burst_trim["running"]:
+                _burst_trim["again"] = what
                 return None
-            _last_burst_trim["at"] = now
-        return _trim_measured(what)
+            _burst_trim["running"] = True
     except Exception as exc:  # noqa: BLE001 - a trim is an optimisation, never required
         log_failure(_LOG, "memory release after a burst failed", exc, level=logging.DEBUG)
         return None
+    first: dict | None = None
+    try:
+        while True:
+            rec = _trim_measured(what)
+            first = first if first is not None else rec
+            with _burst_trim_lock:
+                again = _burst_trim["again"]
+                _burst_trim["again"] = None
+                if again is None:
+                    _burst_trim["running"] = False
+                    return first
+            what = again
+    except Exception as exc:  # noqa: BLE001 - a trim is an optimisation, never required
+        with _burst_trim_lock:
+            _burst_trim["running"], _burst_trim["again"] = False, None
+        log_failure(_LOG, "memory release after a burst failed", exc, level=logging.DEBUG)
+        return first
 
 
 def release_pass_state() -> dict | None:

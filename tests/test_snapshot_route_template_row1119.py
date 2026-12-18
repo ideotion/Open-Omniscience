@@ -129,8 +129,9 @@ def test_the_app_registers_its_routes():
     from src.api import main
 
     src = inspect.getsource(main)
-    assert "_route_frames.set_app(app)" in src
-    assert src.index("_route_frames.set_app(app)") > src.index("wire(app)")
+    at = src.index("_route_frames.set_app(app)")
+    assert at > src.index("wire(app)")
+    assert at > src.rindex("\n@app."), "after the module's last route, so the startup build has every route"
 
 
 def test_routes_inside_included_routers_are_named_with_their_prefix(monkeypatch):
@@ -205,3 +206,32 @@ def test_the_rendered_report_shows_the_route():
                          "route": "GET /api/insights/top"}]}
     text = "\n".join(forensics._render_pressure([snap]))
     assert "AnyIO worker thread [serving GET /api/insights/top]" in text
+
+
+def test_an_endpoint_calling_another_s_function_is_named_by_the_dispatched_route():
+    """``/outer`` returns ``inner()``, another route's endpoint: a thread inside it serves ``/outer``."""
+    import sys
+
+    app = FastAPI()
+    seen: dict = {}
+
+    @app.get("/inner")
+    def inner():
+        known = route_frames.templates()
+        seen["route"] = route_frames.route_of(sys._getframe(), known)
+        return {}
+
+    @app.get("/outer")
+    def outer():
+        return inner()
+
+    saved = route_frames._APP
+    try:
+        route_frames.set_app(app)
+        client = TestClient(app)
+        assert client.get("/outer").status_code == 200
+        assert seen["route"] == "GET /outer"
+        assert client.get("/inner").status_code == 200
+        assert seen["route"] == "GET /inner"
+    finally:
+        route_frames.set_app(saved)

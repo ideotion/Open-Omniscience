@@ -9,8 +9,11 @@ result could not be tied to its route (row 1118 closed as not found for that rea
 each route's endpoint function to the route's template, such as ``GET /api/articles/{article_id}/view``, and finds it
 by walking a thread's frames outward. Routes inside included routers are flattened with their include prefix (FastAPI
 keeps an included router as one lazy entry in ``app.routes``). Only the endpoint's OWN code is mapped, never a
-decorator's wrapper, which many routes share; a function that serves two routes is left out. A thread that is in a
-wrapper, a dependency or a shared function carries no route rather than a wrong one.
+decorator's wrapper, which many routes share; a function that serves two routes is left out; when one endpoint calls
+another's function the outermost (the dispatched one) names the thread. A thread that is only in a wrapper, a
+dependency or a shared function carries no route rather than a wrong one. LIMIT: a worker thread that is not serving a
+request but calls an endpoint function directly (the diagnostics export runs the performance report) is named with that
+endpoint's route.
 
 WHAT IT NEVER RECORDS, because the diagnostics bundle is shared by the user: path parameter values, the query string, a
 body, a search term or an article id. Nothing of a request is read at all: the template is the route's own static text,
@@ -24,9 +27,9 @@ import threading
 import types
 from typing import Any
 
-#: How many frames outward from the innermost one are looked at. The endpoint sits a few frames above SQLAlchemy and the
-#: driver; past this a thread is not taken to be serving a route.
-_WALK_MAX = 120
+#: How many frames are looked at, from the innermost one outward. The whole stack of a request thread is far shorter; the
+#: bound only stops a runaway walk.
+_WALK_MAX = 2000
 
 _LOCK = threading.Lock()
 _APP: Any = None
@@ -83,7 +86,10 @@ def _templates() -> dict[types.CodeType, str]:
             text = _template(route, prefix)
             if endpoint is None or text is None:
                 continue
-            own = inspect.unwrap(endpoint)
+            try:
+                own = inspect.unwrap(endpoint)
+            except ValueError:  # a __wrapped__ cycle: this route is left out, not the whole map
+                continue
             code = getattr(own, "__code__", None)
             if not isinstance(code, types.CodeType):
                 continue
@@ -113,14 +119,17 @@ def route_of(frame: types.FrameType | None, known: dict[types.CodeType, str] | N
         templates = _templates() if known is None else known
         if not templates:
             return None
+        # The OUTERMOST endpoint frame is the route that was dispatched: an endpoint may call another endpoint's function
+        # (``/investigate`` returns ``read_root()``), and the inner one is not the route being served.
+        found = None
         f = frame
         for _ in range(_WALK_MAX):
             if f is None:
-                return None
+                break
             hit = templates.get(f.f_code)
             if hit is not None:
-                return hit
+                found = hit
             f = f.f_back
-        return None
+        return found
     except Exception:  # noqa: BLE001 - instrumentation is never a failure
         return None

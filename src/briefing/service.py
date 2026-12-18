@@ -100,6 +100,7 @@ def _bg_refresh(cache_path: Path) -> None:
             _refresh_state["total"] = total
 
     token = _run_cache_path.set(cache_path)
+    ran = False  # row 1114: a trim only after a refresh that ran (not after the log-pin early return)
     try:
         # A rebuild is a run of whole-corpus scans, the readers that hold the write-ahead log's checkpoint back (the 16 Oct 2026 pin
         # reports named them). While the LOG latch is engaged it does not start: the thread ends at once and the view says ``paused``,
@@ -111,6 +112,7 @@ def _bg_refresh(cache_path: Path) -> None:
             with _refresh_lock:
                 _refresh_state["paused"] = "wal"
             return
+        ran = True
         with session_scope() as session:
             refresh_briefing(session, on_progress=_progress)
     except Exception as exc:  # noqa: BLE001 - a background refresh must never crash the app
@@ -121,12 +123,13 @@ def _bg_refresh(cache_path: Path) -> None:
             _refresh_state["refreshing"] = False
         # Row 1114: the session is closed and the producers' working sets freed by now; give the pages back. Not on the
         # request path (a refresh a request runs itself), where it would add to the answer's time.
-        try:
-            from src.scheduler.hygiene import release_after_burst
+        if ran:
+            try:
+                from src.scheduler.hygiene import release_after_burst
 
-            release_after_burst("a briefing refresh")
-        except Exception:  # noqa: BLE001 - the trim (and its import) never replaces this work's outcome
-            pass
+                release_after_burst("a briefing refresh")
+            except Exception:  # noqa: BLE001 - the trim (and its import) never replaces this work's outcome
+                pass
 
 
 def _ensure_background_refresh() -> None:
