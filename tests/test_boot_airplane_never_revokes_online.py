@@ -152,5 +152,25 @@ def test_the_socket_guard_is_installed_either_way():
     src = inspect.getsource(M)
     body = src.split("def _run_startup_upkeep(", 1)[1]
     guard = body.index("install_airplane_socket_guard()")
-    cond = body.index("if crossed_online_since_boot():")
+    cond = body.index("crossed_online_since_boot():")
     assert guard < cond, "the guard must be installed before the conditional engage"
+
+
+@_needs_main
+def test_an_already_engaged_switch_is_not_engaged_again_by_the_upkeep(monkeypatch):
+    """Row 1026 (R1050): the unlock path engages airplane before this upkeep runs. Engaging it again would close an AI-egress
+    window the operator opened in between and stop the install it covers, which only an explicit stop may end."""
+    monkeypatch.delenv("OO_NO_SCHEDULER", raising=False)  # restored at teardown
+    _no_boot_sequence_thread(monkeypatch)
+    I.activate_kill_switch()  # what unlock.py did, synchronously
+    assert I.crossed_online_since_boot() is False
+    closes: list[str] = []
+    stops: list[str] = []
+    monkeypatch.setattr("src.ingest.egress_window.close_window", lambda *a, **k: closes.append("close"))
+    monkeypatch.setattr("src.llm.install_transport.stop_running_installs", lambda *a, **k: stops.append("stop"))
+
+    with patch("src.ingest.airplane.install_airplane_socket_guard"):
+        M._run_startup_upkeep()
+
+    assert I.kill_switch_active() is True
+    assert closes == [] and stops == [], "the upkeep closed a window or stopped an install the operator started"

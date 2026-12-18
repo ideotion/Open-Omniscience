@@ -526,6 +526,23 @@ def test_a_window_that_expires_with_nothing_running_leaves_no_past_deadline_stat
     assert not egress_window.past_deadline() and "past_deadline" not in egress_window.status()
 
 
+def test_before_the_reaper_looks_an_expired_window_never_claims_a_download_ran(monkeypatch):
+    """Final read: the deadline passes with nothing running and the reaper has not looked yet; a refused new step must not
+    say a download that had already started was allowed to finish."""
+    from src.ingest import activate_kill_switch, egress_window
+    from src.llm import install_transport as it
+
+    activate_kill_switch()
+    egress_window.open_window(egress_window.PURPOSE_AI_INSTALL, ttl_s=60)
+    clock = [egress_window._now()]
+    monkeypatch.setattr(egress_window, "_now", lambda: clock[0])
+    clock[0] += 120
+    assert not egress_window.window_open(egress_window.PURPOSE_AI_INSTALL)  # the expiry itself, no reap
+    assert not egress_window.past_deadline()
+    assert it.past_deadline_or("plain") == "plain"
+    egress_window.reap_idle(is_busy=lambda: False)
+
+
 def test_a_live_installer_child_alone_keeps_the_past_deadline_state(monkeypatch):
     """Security reads: the Ollama installer script counts as busy only through a hold, which goes with the window at its
     deadline; a live registered child is install work by itself, so the download is still shown and logged."""

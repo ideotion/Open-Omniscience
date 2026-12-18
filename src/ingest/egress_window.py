@@ -610,7 +610,9 @@ def _log_past_deadline(lapsed: _Lapsed, phase: str, how: str = "finished") -> No
 def past_deadline() -> bool:
     """R1050 (4): whether a window reached its deadline while its install still ran: a NEW install step is refused, and says so."""
     with _LOCK:
-        return _LAPSED is not None
+        # Only once the reaper saw that install still running: a window that expired with nothing running leaves a record
+        # until the next reap, and a refusal then must not speak of a download that never ran.
+        return _LAPSED is not None and _LAPSED.seen_busy
 
 
 # --------------------------------------------------------------------------- #
