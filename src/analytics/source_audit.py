@@ -383,17 +383,20 @@ def frozen_cohort(
     from src.analytics import serve_gate
 
     sampled = sample_articles is not None
-    # The whole corpus is held as flat columns, 52 bytes an article, not as a list of ArticleStat at
-    # about 640 (row 1115: 1.2 GB at the 1.88 M articles of the 2026-12-16 field diagnostics). Same
-    # stats, same order; only their URL is not kept, and no cohort statistic reads it. The sample
-    # is bounded by N already and keeps the list.
+    # The whole history is held as flat columns, 52 bytes an article, not as a list of ArticleStat at
+    # about 640 (row 1115: over 1 GB at the 1.88 M articles of the 2026-12-16 field diagnostics). Same
+    # stats, same order (both walk the table in id order); only their URL is not kept, and no cohort
+    # statistic reads it. The bounded sample and a ``since`` window keep the list: the window's
+    # statement returns rows in created_at order, which decides per-source language ties (read B on
+    # #2717), and its only caller is the on-demand paired report.
     stats: Iterable[sq.ArticleStat]
-    if sample_articles is not None:
-        stats = sq.collect_article_stats(
-            session, should_pause=should_pause, since=since, recent_limit=int(sample_articles),
-        )
+    if sample_articles is None and since is None:
+        stats = sq.collect_article_columns(session, should_pause=should_pause)
     else:
-        stats = sq.collect_article_columns(session, should_pause=should_pause, since=since)
+        stats = sq.collect_article_stats(
+            session, should_pause=should_pause, since=since,
+            recent_limit=int(sample_articles) if sample_articles is not None else None,
+        )
     cohort = cohort_from_stats(stats)
     per = per_source_metrics(
         session, cohort=cohort, stats=stats, should_pause=should_pause, since=since,
