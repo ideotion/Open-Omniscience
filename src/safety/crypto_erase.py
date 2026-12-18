@@ -850,6 +850,14 @@ def _rewrite_fd(fd: int, *, zeros: bool = False, capped: bool = True, limit: int
     return written, total, stop
 
 
+def rewrite_one_file(fd: int, where: str | None) -> tuple[int, int, str | None]:
+    """Rows 1046/1048 (R1035, R1036, R1039): the erase's own per-file rewrite (:func:`_rewrite_fd`, R797: data regions only, the
+    first page first, the disk reserve kept) for one leftover copy the user deletes by hand, through a descriptor the caller opened
+    read-write and matched to the file it judged. ``(written, total, stop)``; ``stop`` None only when every byte was written. Never
+    closes ``fd``. Never raises."""
+    return _rewrite_fd(fd, capped=True, where=where)
+
+
 #: R815: the files of one SQLite store, the main file first.
 _STORE_PARTS = ("", "-wal", "-journal", "-shm")
 

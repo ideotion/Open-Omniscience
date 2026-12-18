@@ -2249,9 +2249,13 @@ def safety_copies_list() -> dict:
     was made and whether it can be deleted now; the others counted only. ``busy`` names what is running, if anything, during
     which none can be deleted. File names only, never the folder's path."""
     from src.backup import own_net
+    from src.database import enc_leftover
 
     out = own_net.list_copies()
     out["busy"] = _safety_copy_busy()
+    # Row 1048 (R1036, R1039): the encrypted copies an interrupted encryption left beside the stores, offered beside the safety
+    # copies with the same Delete button; what each is comes from its own first bytes, never its name.
+    out["leftovers"] = enc_leftover.list_leftovers()
     return out
 
 
@@ -2270,3 +2274,16 @@ def safety_copy_delete(body: SafetyCopyDeleteBody) -> dict:
 
     # the function itself: asked first, and again under the delete's own lock just before the file is opened
     return own_net.remove_copy(body.name, busy=_safety_copy_busy)
+
+
+@router.post("/leftover-copies/delete")
+def leftover_copy_delete(body: SafetyCopyDeleteBody) -> dict:
+    """Delete ONE ``<store>.enc-<time>`` copy an interrupted encryption left (row 1048; R1036, R1039). POST only, through the
+    Origin check every state-changing request passes, and only with ``confirm: true`` (the page's confirmation names the file, its
+    size and what its first bytes say it is). Refused while an encryption or another listed job runs, or when the file is one of
+    the stores in use. A plaintext or unread one is overwritten first. Never a bulk delete."""
+    if not body.confirm:
+        raise HTTPException(status_code=400, detail="confirm=true is required: this deletes a copy of one of your stores.")
+    from src.database import enc_leftover
+
+    return enc_leftover.remove_leftover(body.name, busy=_safety_copy_busy)
