@@ -910,10 +910,13 @@ def record_conflict_load(record: dict) -> dict | None:
     dataset = record.get("dataset")
     if dataset not in _CONFLICT_DATASETS:
         return None
+    reasons: tuple[str, ...] = ()
     try:
         from src.conflict.fetch import FAILURE_REASONS
+
+        reasons = tuple(FAILURE_REASONS)
     except Exception:  # noqa: BLE001 - without the token list no reason is written
-        FAILURE_REASONS = ()
+        reasons = ()
     try:
         at = datetime.fromisoformat(str(record.get("at"))).isoformat()
     except (TypeError, ValueError):
@@ -921,7 +924,7 @@ def record_conflict_load(record: dict) -> dict | None:
     version = record.get("version")
     version = str(version) if isinstance(version, str) and _CONFLICT_VERSION.fullmatch(version) else None
     state = record.get("state") if record.get("state") in _CONFLICT_STATES else None
-    reason = record.get("reason") if record.get("reason") in FAILURE_REASONS else None
+    reason = record.get("reason") if record.get("reason") in reasons else None
     entry: dict = {
         "at": at, "origin": "fetch" if record.get("origin") == "fetch" else "file", "ok": record.get("ok") is True,
         "state": state, "reason": None if record.get("ok") is True else reason, "version": version,
