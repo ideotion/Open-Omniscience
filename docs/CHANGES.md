@@ -35,9 +35,10 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
 - **Watches on very broad searches** (row 1138): a watch whose search matches more than 20,000 articles can count
   too few new matches, or never fire, when its recent matches rank outside the best 20,000. This is in 0.2.0 to
   0.6.0, and a later release fixes it. Until then, narrow a broad watch so that it matches fewer than 20,000 articles.
-- **Large evidence and signed bundles** (row 1135): a bundle made from a scope that matches more than 20,000
-  articles holds only the best 20,000 of them. This is in 0.2.0 to 0.6.0, and a later release fixes it. Until then,
-  keep the scope under 20,000 articles, and make large bundles again once the fix is out.
+- **Evidence bundles and methods appendices from large searches** (rows 1135, 1136): a signed evidence bundle or a
+  methods appendix made from a search with more than 20,000 matches holds only the 20,000 best matches, and the
+  appendix's "Articles selected" counts only those. This is in 0.2.0 to 0.6.0, and a later release fixes it. Until
+  then, keep the search under 20,000 matches, and make any such bundle or appendix again once the fix is released.
 
 ### Updating from 0.5.0
 
