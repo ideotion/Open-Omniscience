@@ -60,8 +60,6 @@ _CLASS_C: dict[tuple[str, str], str] = {
         f"{_WORKER}: the scheduler's maintenance thread (src/scheduler/maintenance.py), not an init_db step",
     ("src/database/query.py", "grouped_counts"):
         f"{_LOOP}/{_WORKER}: analytics.emergence, on request or job threads",
-    ("src/database/enc_leftover.py", "remove_leftover"):
-        f"{_LOOP}: the leftover-copy Delete route (backup_v2.leftover_copy_delete, a sync handler on a request thread), row 1048",
     ("src/database/fts_top.py", "Builder.pass_once"):
         f"{_WORKER}: the search top-list builder thread (fts_top.Builder._builder_loop; tests call pass_once directly), row 1093",
     ("src/database/rebuild.py", "_run"):

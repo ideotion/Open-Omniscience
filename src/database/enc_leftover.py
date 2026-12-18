@@ -187,6 +187,12 @@ def list_leftovers() -> list[dict]:
     return out
 
 
+def _named(rows, name: str) -> list[tuple]:
+    """The leftovers whose folder-listing name is ``name`` (the lookup kept out of the caller's lock block, so its loop holds
+    nothing an interrupt could leave held)."""
+    return [(f, n) for f, n, _s in _candidates(rows) if n == name]
+
+
 def remove_leftover(name: str, busy: list[str] | Callable[[], list[str]] | None = None) -> dict:
     """Delete the ONE leftover ``name`` (R1039). ``busy`` names what is running, or is a function that does, asked again just
     before the file is opened; anything named, or an encryption running here, refuses. ``{"removed": True, "name", "freed",
@@ -212,7 +218,7 @@ def remove_leftover(name: str, busy: list[str] | Callable[[], list[str]] | None 
         return {**out, "message": BUSY, "busy": _running()}
     with _LOCK:
         rows = _stores()
-        found = [(f, n) for f, n, _s in _candidates(rows) if n == name]
+        found = _named(rows, name)
         if len(found) != 1:
             return {**out, "message": NOT_IDENTIFIED}
         folder_path, name = found[0]  # from here the name is the folder listing's own, never the request's
