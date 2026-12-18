@@ -135,6 +135,9 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
     # compared to the one fixed word ``interrupt``; it stores nothing and logs nothing, and the caller only decides whether to
     # move the segment view
     "src/database/segment_search.py": {"the caught exception 'exc' is used outside a scrubbing call": 3},
+    # row 1023: ``_held_by_another(exc)`` reads SQLite's own error name (else its fixed message) to choose between two of the tool's
+    # fixed sentences; nothing of the exception is stored, served or said (the log line goes through ``log_failure``)
+    "src/database/encrypt_tool.py": {"the caught exception 'exc' is used outside a scrubbing call": 3},
     "src/analytics/rollup_serve.py": {"the caught exception 'exc' is used outside a scrubbing call": 1},  # ``_library_replaced(exc)`` walks the exception's ``__cause__``/``__context__`` chain for the generation guard's class; it reads no text, stores nothing and logs nothing
     # RobotsUnavailable's own ``cause`` word, not an exception; and ``_carries_airplane_refusal(exc)`` (R620), which walks the exception's
     # ``__cause__``/``__context__``/``args``/``MaxRetryError.reason`` links for the guard's class: it reads no text, stores nothing and logs
@@ -181,7 +184,11 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
                                          "the caught exception 'exc' is used outside a scrubbing call": 1,  # re-raised as _Skip(exc.reason): SegmentUnavailable's fixed reason code only
                                          "the caught exception 'nr' is used outside a scrubbing call": 1},  # ReplacedNotRecorded carries the retired copy's name (``nr.retired``), which the encrypt then erases; its words are not used
     "src/backup/own_net.py": {"the caught exception 'exc' is used outside a scrubbing call": 3},  # row 428 (R835 (b)): a failed delete of one safety copy (opening the data folder, the last look at the name after a rewrite (row 1046), the unlink) says why with the OSError's ``strerror`` only -- the C library's fixed text for its errno, which never holds the path (that is ``filename``, read nowhere) -- or its class name when there is none; Plan-approved string 17
-    "src/database/enc_leftover.py": {"the caught exception 'exc' is used outside a scrubbing call": 3},  # row 1048 (R1039): the same failure points as own_net's delete (opening the folder, the last look at the name, the unlink), said with ``strerror`` only, never the path
+    "src/database/enc_leftover.py": {"the caught exception 'exc' is used outside a scrubbing call": 3,
+                                     # row 1107: ``_contended(fault)`` reads only the errno, to tell a held lock from a
+                                     # filesystem that cannot lock (the run's own retry and the Delete's look); nothing of it is
+                                     # kept, served or logged
+                                     "the caught exception 'fault' is used outside a scrubbing call": 2},  # row 1048 (R1039): the same failure points as own_net's delete (opening the folder, the last look at the name, the unlink), said with ``strerror`` only, never the path
     "src/database/drive_pin.py": {"the caught exception 'exc' is used outside a scrubbing call": 2},  # row 390: reads whether a SQLite or DuckDB error says the connection is ALREADY closed (nothing left to close or delete) rather than not knowing (pinned); its words are stored and logged nowhere
     "src/safety/crypto_erase.py": {"the caught exception 'exc' is used outside a scrubbing call": 11},  # R798 (row 333): ``_absent`` reads the class and errno of a failed lstat or stat to tell "not there" from "could not be looked at", and ``_listing`` hands a failed listing to the R798 callback, which takes only its ``filename`` (the folder, for the report and a masked log line); its words are not used. Row 402: ``_copy_folder`` and ``_db_copies`` hand a copy folder that cannot be opened or listed through its handle to the same callback. Row 387: ``_listing`` (through the data folder's handle), ``_open_below`` and ``_fd_files`` hand a folder the walk cannot open or list to the same callback, rebuilt from its errno and path only. Row 378: ``_shaped_folder`` hands a shaped folder it cannot open or list to the same callback, rebuilt from its errno and path only. Row 380: ``_keys_walk_fd`` hands a keys folder it cannot list through its handle to the same callback, rebuilt from its errno and path only
 }
@@ -371,6 +378,10 @@ _DATABASE_CLASSIFIED: dict[str, dict[tuple[str, str], int]] = {
         # Row 1020: the private copy's exit keeps the pending error only to tell an interrupt (which carries the copy's PATH on itself,
         # as above) from an error (replaced by the fixed SnapshotLeftOnDisk words); nothing of it is kept, served or logged
         ('private_plain_copy', 'pending = failed'): 1,
+        # Security read B of #2706: a stop inside the private copy's overwrite is held (the same object, never its words) until the
+        # removal and its not-removed report have run, then re-raised as it is; the same for a stop inside the removal itself
+        ('private_plain_copy', 'stopped_overwrite = stop'): 2,
+        ('private_plain_copy', 'pending = stop'): 2,
         # Row 335: a recorded number no longer ours is placed by its errno alone (EBADF: nothing there now); no text is read.
         ('_validate_ours_locked', 'if exc.errno != errno.EBADF:'): 1,
         # R799: only the errno is read, to tell a file system without hard links (the copy is then renamed) from any other refusal
