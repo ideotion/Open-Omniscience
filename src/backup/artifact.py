@@ -668,6 +668,11 @@ def _drop_newsletter_rows(con, *, vacuum: bool = True) -> int:
         if "article_id" in cols:
             _delete_in(cur, t, "article_id", art_ids)
     _delete_in(cur, "articles", "id", art_ids)
+    if "article_fts_top_words" in tables and "article_fts_top" in tables:
+        # Row 1106: the loop above took the top lists' rows before the articles, so the delete trigger found none to count
+        # down; each list's row count is set again from what it holds (else its pages read "moved" until rebuilt).
+        cur.execute("UPDATE article_fts_top_words SET n = (SELECT count(*) FROM article_fts_top t"
+                    " WHERE t.term = article_fts_top_words.term)")
     _recount_keywords(cur, touched)
     _recount_days(cur, tables, days)
     _merge_fts_index(con)

@@ -66,6 +66,8 @@ TABLES = (WORDS, TOP, CHANGES, STATE)
 TRIGGERS = ("article_fts_top_au", "article_fts_top_ai", "article_fts_top_ad")
 #: Row 1106 (R1064): the lists' rows of one article, found without a scan (the delete trigger below).
 ARTICLE_INDEX = "article_fts_top_article"
+#: Row 1106: the change log by article, so a delete takes the article's entries with a seek.
+CHANGES_INDEX = "article_fts_top_changes_article"
 
 #: Articles kept per word (tuning, row 1093: measured in the PR).
 DEPTH = 2000
@@ -150,15 +152,18 @@ _DDL = (
 )
 
 #: Row 1106 (R1064): an article's rows leave the lists IN THE SAME TRANSACTION as the article (a source delete, a cascade, any
-#: DELETE on ``articles``), so no list keeps a trace of it (its number, a word it held, its counts). The list's row count
-#: (``n``) goes down with it, so its page still reads as built (a deleted row is one fewer candidate; the bound on the rows not
-#: listed is unchanged). A log of deletes for the builder to purge later was refused (R1064): the log would itself be a trace.
+#: DELETE on ``articles``), so no list keeps a trace of it (its number, a word it held, its counts), and its entries leave the
+#: change log too (a number reused later at or below the watermark is logged again by ``article_fts_top_ai``). The list's row
+#: count (``n``) goes down with it, so its page still reads as built (a deleted row is one fewer candidate; the bound on the rows
+#: not listed is unchanged). A log of deletes for the builder to purge later was refused (R1064): the log would itself be a trace.
 _DELETE_DDL = (
     f"CREATE INDEX IF NOT EXISTS {ARTICLE_INDEX} ON {TOP}(article_id)",
+    f"CREATE INDEX IF NOT EXISTS {CHANGES_INDEX} ON {CHANGES}(article_id)",
     f"CREATE TRIGGER IF NOT EXISTS article_fts_top_ad AFTER DELETE ON articles BEGIN"  # nosec B608 # module constants only
     f" UPDATE {WORDS} SET n = n - (SELECT count(*) FROM {TOP} t WHERE t.term = {WORDS}.term AND t.article_id = old.id)"
     f" WHERE term IN (SELECT term FROM {TOP} WHERE article_id = old.id);"
-    f" DELETE FROM {TOP} WHERE article_id = old.id; END",
+    f" DELETE FROM {TOP} WHERE article_id = old.id;"
+    f" DELETE FROM {CHANGES} WHERE article_id = old.id; END",
 )
 
 
@@ -198,8 +203,11 @@ def ensure(session: Any) -> None:
             session.execute(text(f"DROP TRIGGER IF EXISTS {name}"))
         for t in _COLUMNS:
             session.execute(text(f"DROP TABLE IF EXISTS {t}"))
-    for ddl in _DDL + _DELETE_DDL:
+    for ddl in _DDL:
         session.execute(text(ddl))
+    # Through the heal, never the bare DDL: lists made before the delete trigger get their leftovers purged before it exists
+    # (the heal's "nothing to do" test is that the trigger and its indexes are there).
+    heal_delete_trigger(session)
 
 
 def heal_delete_trigger(conn: Any) -> int:
@@ -210,22 +218,34 @@ def heal_delete_trigger(conn: Any) -> int:
     (bounded by the caps: at most (MAX_WORDS + MAX_PREFIXES) x DEPTH rows; measured 2.2 s + 2.8 s for 6M rows, unencrypted).
     Returns the number of rows purged (-1: nothing to do)."""
     have = {(str(r[0]), str(r[1])) for r in conn.execute(text(
-        "SELECT type, name FROM sqlite_master WHERE (type = 'table' AND name IN (:w, :t)) OR (type = 'trigger' AND name = :g)"
-        " OR (type = 'index' AND name = :x)"), {"w": WORDS, "t": TOP, "g": "article_fts_top_ad", "x": ARTICLE_INDEX})}
-    if ("table", TOP) not in have or ("table", WORDS) not in have:
-        return -1  # no lists yet: their first build makes the trigger with them
-    if ("trigger", "article_fts_top_ad") in have and ("index", ARTICLE_INDEX) in have:
+        "SELECT type, name FROM sqlite_master WHERE (type = 'trigger' AND name = :g) OR (type = 'index' AND name IN (:x, :c))"),
+        {"g": "article_fts_top_ad", "x": ARTICLE_INDEX, "c": CHANGES_INDEX})}
+    if {("trigger", "article_fts_top_ad"), ("index", ARTICLE_INDEX), ("index", CHANGES_INDEX)} <= have:
+        return -1
+    if _tables(conn) != 4:
+        # No lists yet (their first build makes the trigger with them), or tables of another layout, which ``ensure`` and
+        # ``forget_all`` drop: a trigger naming columns they lack would make every article delete fail.
         return -1
     conn.execute(text(_DELETE_DDL[0]))
+    conn.execute(text(_DELETE_DDL[1]))
     # Through the new index: each listed article checked once (measured, 6M list rows over 1M articles: 2.8 s with 120,000
     # rows to purge; a NOT IN over every row took 14.8 s).
     gone = conn.execute(text(
         f"DELETE FROM {TOP} WHERE article_id IN (SELECT DISTINCT t.article_id FROM {TOP} t"  # noqa: S608  # nosec B608 # a module constant
-        " WHERE NOT EXISTS (SELECT 1 FROM articles a WHERE a.id = t.article_id))")).rowcount
+        " WHERE NOT EXISTS (SELECT 1 FROM articles a WHERE a.id = t.article_id))")).rowcount or 0
+    # A deleted article whose number was given again before the trigger existed: its old rows sit under a live number. Its
+    # reinsert was logged (``article_fts_top_ai``) after the list was built, and a list's own log entries are pruned only once
+    # every list is past them, so the rows of any article logged since its list's build go (pages read such rows from their
+    # text anyway).
+    gone += conn.execute(text(
+        f"DELETE FROM {TOP} WHERE EXISTS (SELECT 1 FROM {CHANGES} c JOIN {WORDS} w ON w.term = {TOP}.term"  # noqa: S608  # nosec B608 # module constants
+        f" WHERE c.article_id = {TOP}.article_id AND c.seq > w.change_seq)")).rowcount or 0
+    conn.execute(text(
+        f"DELETE FROM {CHANGES} WHERE NOT EXISTS (SELECT 1 FROM articles a WHERE a.id = {CHANGES}.article_id)"))  # noqa: S608  # nosec B608 # a module constant
     if gone:
         conn.execute(text(f"UPDATE {WORDS} SET n = (SELECT count(*) FROM {TOP} t WHERE t.term = {WORDS}.term)"))  # noqa: S608  # nosec B608 # module constants
-    conn.execute(text(_DELETE_DDL[1]))
-    return int(gone or 0)
+    conn.execute(text(_DELETE_DDL[2]))
+    return int(gone)
 
 
 def forget_all(con: Any) -> None:

@@ -587,7 +587,6 @@ _CORPUS_OBJECTS: dict[str, str] = {
     "article_fts_top_au": "trigger",  # row 1093 (R1057): logs rewritten articles for the per-word top lists
     "article_fts_top_ai": "trigger",
     "article_fts_top_ad": "trigger",  # row 1106 (R1064): a deleted article's list rows go with it
-    "article_fts_top_article": "index",
     "keyword_mentions_all": "view",
     "trg_keyword_day_dirty_ad": "trigger",
     "trg_keyword_day_dirty_au": "trigger",

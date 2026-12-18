@@ -16,7 +16,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from src.database import fts, fts_top, segment_open
+from src.database import fts, fts_norm, fts_top, segment_open
 from tests._app_engine import app_sqlite_engine
 from tests.test_fts_top_row1093 import _full, _library, _same_page
 
@@ -52,8 +52,13 @@ def _counts_agree(s: Session) -> bool:
     return int(bad or 0) == 0
 
 
+def _logged(s: Session) -> set[int]:
+    return {int(r[0]) for r in s.execute(text(f"SELECT DISTINCT article_id FROM {fts_top.CHANGES}"))}  # noqa: S608
+
+
 def _no_trace(s: Session, ids: set[int]) -> bool:
-    return not (_listed(s) & ids)
+    """No list row and no change-log entry names any of ``ids``."""
+    return not (_listed(s) & ids) and not (_logged(s) & ids)
 
 
 def test_a_single_article_delete_takes_its_list_rows_and_pages_stay_exact(tmp_path, monkeypatch):
@@ -111,8 +116,13 @@ def test_lists_made_before_the_trigger_lose_their_leftovers_at_the_next_open(tmp
         _built(s)
         s.execute(text("DROP TRIGGER article_fts_top_ad"))
         s.execute(text(f"DROP INDEX {fts_top.ARTICLE_INDEX}"))
+        s.execute(text(f"DROP INDEX {fts_top.CHANGES_INDEX}"))
         s.commit()
         victims = set(sorted(_listed(s))[:4])
+        for v in victims:  # rewritten first: their numbers are in the change log too
+            s.execute(text("UPDATE articles SET content = content || ' x' WHERE id = :i"), {"i": v})
+        s.commit()
+        assert victims <= _logged(s)
         for v in victims:
             s.execute(text("DELETE FROM articles WHERE id = :i"), {"i": v})
         s.commit()
@@ -123,12 +133,84 @@ def test_lists_made_before_the_trigger_lose_their_leftovers_at_the_next_open(tmp
     with Session(eng) as s:
         assert _no_trace(s, victims) and _counts_agree(s)
         names = {str(r[0]) for r in s.execute(text("SELECT name FROM sqlite_master WHERE type IN ('trigger', 'index')"))}
-        assert {"article_fts_top_ad", fts_top.ARTICLE_INDEX} <= names
+        assert {"article_fts_top_ad", fts_top.ARTICLE_INDEX, fts_top.CHANGES_INDEX} <= names
         assert fts_top.heal_delete_trigger(s.connection()) == -1  # once only
         aid = sorted(_listed(s))[0]
         s.execute(text("DELETE FROM articles WHERE id = :i"), {"i": aid})
         s.commit()
         assert _no_trace(s, {aid})
+    eng.dispose()
+
+
+def test_a_number_given_again_before_the_trigger_keeps_no_old_rows(tmp_path, monkeypatch):
+    """Before the trigger, deleting the article with the highest number let SQLite give that number to the next article: the
+    old article's rows sat under a live number, which the orphan purge cannot see. The heal takes the rows of every article
+    logged since its list was built."""
+    _rng, eng = _library(tmp_path, monkeypatch, 131, n=300)
+    with Session(eng) as s:
+        _built(s)
+        s.execute(text("DROP TRIGGER article_fts_top_ad"))
+        s.execute(text(f"DROP INDEX {fts_top.ARTICLE_INDEX}"))
+        s.commit()
+        top = max(_listed(s))  # make the highest number a listed one: articles above it go first, with their rows
+        s.execute(text("DELETE FROM keyword_mentions WHERE article_id > :t"), {"t": top})
+        s.execute(text(f"DELETE FROM {fts_top.TOP} WHERE article_id > :t"), {"t": top})  # noqa: S608
+        s.execute(text("DELETE FROM articles WHERE id > :t"), {"t": top})
+        s.execute(text(f"UPDATE {fts_top.WORDS} SET n = (SELECT count(*) FROM {fts_top.TOP} t"  # noqa: S608
+                       f" WHERE t.term = {fts_top.WORDS}.term)"))
+        assert int(s.execute(text("SELECT max(id) FROM articles")).scalar()) == top
+        row = s.execute(text("SELECT source_id, url, canonical_url, title, content, hash FROM articles WHERE id = :i"),
+                        {"i": top}).mappings().one()
+        s.execute(text("DELETE FROM keyword_mentions WHERE article_id = :i"), {"i": top})
+        s.execute(text("DELETE FROM articles WHERE id = :i"), {"i": top})
+        s.execute(text("INSERT INTO articles (source_id, url, canonical_url, title, content, hash, canon_version, created_at)"
+                       " VALUES (:source_id, :url || '?again', :canonical_url || '?again', 'other', 'nothing alike',"
+                       " :hash || 'x', 'url-v2', CURRENT_TIMESTAMP)"), dict(row))
+        s.commit()
+        assert int(s.execute(text("SELECT max(id) FROM articles")).scalar()) == top  # the number given again
+        old = {(str(t), int(a)) for t, a in s.execute(text(f"SELECT term, article_id FROM {fts_top.TOP} WHERE article_id = :i"),  # noqa: S608
+                                                         {"i": top})}
+        assert old
+    eng.dispose()
+    eng = app_sqlite_engine(Path(str(tmp_path / "lib131" / "open_omniscience.db")))
+    fts.ensure_fts(eng)
+    with Session(eng) as s:
+        assert top not in _listed(s) and _counts_agree(s)
+        for w in ("harbour", "port"):
+            plan = fts_top.plan_of(s, fts.build_match(w, grammar=True))
+            got = fts_top.page(s, plan, 10, gate=fts._user_gate())
+            s.rollback()
+            assert got is None or (_same_page(got, _full(s, plan.match, 10)) and top not in got), w
+    eng.dispose()
+
+
+def test_lists_of_another_layout_get_no_trigger(tmp_path, monkeypatch):
+    """A trigger naming columns the tables lack would make every article delete fail: the heal leaves such tables to the build,
+    which drops and makes them again."""
+    _rng, eng = _library(tmp_path, monkeypatch, 137, n=50)
+    with Session(eng) as s:
+        s.execute(text(f"CREATE TABLE {fts_top.WORDS} (term TEXT PRIMARY KEY, bound REAL)"))
+        s.execute(text(f"CREATE TABLE {fts_top.TOP} (term TEXT, article_id INTEGER)"))
+        s.commit()
+        assert fts_top.heal_delete_trigger(s.connection()) == -1
+        s.commit()
+        assert not s.execute(text("SELECT 1 FROM sqlite_master WHERE name = 'article_fts_top_ad'")).fetchone()
+        aid = int(s.execute(text("SELECT min(id) FROM articles")).scalar())
+        s.execute(text("DELETE FROM keyword_mentions WHERE article_id = :i"), {"i": aid})
+        s.execute(text("DELETE FROM articles WHERE id = :i"), {"i": aid})  # deletes still work
+        s.commit()
+    eng.dispose()
+
+
+def test_the_lists_and_their_indexes_leave_the_schema_check_clean(tmp_path, monkeypatch):
+    """The lists' tables and indexes are ensure_fts's own, not ORM objects: with lists built, the store's schema still matches
+    the migrations' head (else the stamp would never advance and a restore would replay migrations, rows 1029/708)."""
+    from src.database import migrate
+
+    _rng, eng = _library(tmp_path, monkeypatch, 139, n=100)
+    with Session(eng) as s:
+        _built(s)
+    assert migrate._schema_diffs_vs_head(eng) == []
     eng.dispose()
 
 
@@ -168,4 +250,32 @@ def test_a_delete_during_a_build_is_never_listed(tmp_path, monkeypatch):
         assert fts_top.build_term(s, "harbour")  # made again, without it
         s.commit()
         assert _no_trace(s, set(victim)) and _counts_agree(s)
+    eng.dispose()
+
+
+def test_the_newsletter_free_copy_keeps_each_list_count_true(tmp_path, monkeypatch):
+    """The backup copy without newsletters deletes their rows table by table, the lists' rows before the articles, so the
+    trigger counts nothing down: the copy sets each count again from the rows it holds."""
+    import sqlite3
+
+    from src.backup.artifact import _drop_newsletter_rows
+
+    _rng, eng = _library(tmp_path, monkeypatch, 141, n=200)
+    with Session(eng) as s:
+        _built(s)
+        victims = sorted(_listed(s))[:6]
+        s.execute(text("UPDATE articles SET newsletter_attached_via = 'mail' WHERE id IN (" + ",".join(map(str, victims)) + ")"))  # noqa: S608
+        s.commit()
+    eng.dispose()
+    con = sqlite3.connect(str(tmp_path / "lib141" / "open_omniscience.db"))
+    try:
+        fts_norm.register(con)  # as the export's own copy does (artifact.py, row 548)
+        con.execute("PRAGMA trusted_schema = ON")
+        assert _drop_newsletter_rows(con, vacuum=False) == len(victims)
+        con.commit()
+    finally:
+        con.close()
+    eng = app_sqlite_engine(Path(str(tmp_path / "lib141" / "open_omniscience.db")))
+    with Session(eng) as s:
+        assert _no_trace(s, set(victims)) and _counts_agree(s)
     eng.dispose()
