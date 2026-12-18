@@ -3799,6 +3799,32 @@ def count_articles(  # plain def -> threadpool, as the search it completes
     return {"total": total, "total_exact": True}
 
 
+def _export_exact_total(db, **kw) -> int | None:
+    """Row 1137 (R1080): the exact number of matches of a capped export, counted as ``/api/articles/count`` counts it (every
+    match, unranked and uncapped, same gate and filters, under the same deadline); None when that count is not made (past
+    the deadline, the memory guard, a corpus file not counted, any database error), so the file never states a guess."""
+    from src.analytics import corpus_files as _cf
+    from src.database.maintenance import MemoryShort, StatementTimeout, statement_deadline
+
+    seg_cov: dict = {}
+    try:
+        with statement_deadline(db, seconds=_search_count_deadline_s()):
+            before = _cf.snapshot()
+            _rows, total = _query_articles(db, limit=1, offset=0, count_all=True, coverage=seg_cov, **kw)
+    except (MemoryShort, StatementTimeout, CountOverSegments):
+        db.rollback()
+        return None
+    except Exception as exc:  # noqa: BLE001 - the count is extra: a failed one leaves the column empty, never the export
+        from src.monitoring.secret_scrub import log_failure
+
+        log_failure(logger, "export exact count", exc)
+        db.rollback()
+        return None
+    if not seg_cov and _cf.read_missed_segments(before):
+        return None  # segment files exist and were not counted: not every file
+    return int(total)
+
+
 @app.get("/api/articles/export")
 @limiter.limit("50/hour")
 def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, so it
@@ -3886,6 +3912,7 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
     ordering_label = str(ordering["by"]) + (f" {ordering['direction']}" if ordering["direction"] else "")
     export_capped: dict = {}  # R864: filled when more articles match than the search ranks
     export_cov: dict = {}  # R1044: filled when segment files were searched
+    export_exact_total: int | None = None  # row 1137 (R1080): the "Matches Total" column, empty when not known
 
     if ids:
         # An explicit id set bypasses the filter query entirely, exactly as
@@ -3904,6 +3931,7 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             )
         }
         articles = [by_id[i] for i in id_list if i in by_id]
+        export_exact_total = len(articles)  # the set asked for, whole
     else:
         # limit=None -> export every matching row, faithful to the filter. The SAME call
         # /api/articles makes, with the same arguments, so the two cannot disagree.
@@ -3911,6 +3939,9 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             query, enabled=expand and not adv.exact, ui_lang=ui_lang, senses=sense,
             cap=-1 if literal_cap else None,
         )
+        from src.analytics import corpus_files as _cf_export
+
+        export_seg_before = _cf_export.snapshot()
         articles, _total = _query_articles(
             db,
             query=query,
@@ -3931,6 +3962,13 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             capped=export_capped,
             coverage=export_cov,
         )
+        if export_capped:
+            export_exact_total = _export_exact_total(
+                db, query=query, source=source, start_date=start_date, end_date=end_date, language=language, tags=tags,
+                provenance=provenance, source_type=source_type, expand=expander, adv=adv,
+            )
+        elif _coverage_complete(export_cov) and not (not export_cov and _cf_export.read_missed_segments(export_seg_before)):
+            export_exact_total = len(articles)  # every match of every file is in the file
         if _across_parts(export_cov):  # _parts_capped implies it
             ordering = result_ordering(
                 query if has_ranked_part(query) else None, sort_by, sort_dir,
@@ -3975,8 +4013,15 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
                 # Row 457 (R847), after it for the same reason: the date the feed gave the item, only for an article whose
                 # page gave none of its own ("Published At" stays the article's own date, empty when it has none).
                 "Feed Entry Date (no date of its own)",
+                # Row 1137 (R1080), last for the same reason: the file alone says whether it holds every match. "Cap
+                # Applied" is true when more articles matched than the search ranks (the file holds the most relevant
+                # ones only); "Matches Total" is the exact number of matches when it could be counted, empty otherwise.
+                "Cap Applied",
+                "Matches Total",
             ]
         )
+        cap_applied = "true" if export_capped else "false"
+        matches_total = "" if export_exact_total is None else str(export_exact_total)
         for a in articles:
             writer.writerow(
                 [
@@ -3991,6 +4036,8 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
                     _c(a.hash or ""),
                     _c(a.fetched_host or ""),
                     (feed_date_fields(a.published_at, a.feed_entry_published_at)["feed_entry_published_at"] or ""),
+                    cap_applied,
+                    matches_total,
                 ]
             )
         from src.utils.export_envelope import envelope_headers
@@ -3999,7 +4046,8 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             iter([stream.getvalue()]),
             media_type="text/csv",
             headers={
-                "Content-Disposition": "attachment; filename=articles.csv",
+                # R1080: a capped file says so in its name too.
+                "Content-Disposition": "attachment; filename=" + ("articles-capped.csv" if export_capped else "articles.csv"),
                 # Versioned export contract (WP2/RM-15): provenance travels as
                 # headers so the CSV body stays plain columns.
                 **envelope_headers(kind="articles", query=envelope_query),
