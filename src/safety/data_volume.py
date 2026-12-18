@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import hmac
 import html
+import ipaddress
 import json
 import logging
 import os
@@ -369,6 +370,16 @@ def _new_nonce() -> str:
     return secrets.token_urlsafe(24)
 
 
+def _is_wildcard_bind(bound: str) -> bool:
+    """True for a bind on every interface (an empty host, or an unspecified address such as 0.0.0.0 or ::)."""
+    if not bound:
+        return True
+    try:
+        return ipaddress.ip_address(bound).is_unspecified
+    except ValueError:
+        return False
+
+
 def _host_allowed(host_header: str | None, bound_host: str, bound_port: int) -> str | None:
     """Row 1120: the Host header, lowered, when it names this server; else ``None``.
 
@@ -400,9 +411,7 @@ def _host_allowed(host_header: str | None, bound_host: str, bound_port: int) -> 
     listed = {e.strip().lower() for e in os.getenv("OO_ALLOWED_HOSTS", "").split(",") if e.strip()}
     if name in listed or f"[{name}]" in listed:
         return value
-    if bound in {"0.0.0.0", "::", ""}:
-        import ipaddress
-
+    if _is_wildcard_bind(bound):
         if name in _LOOPBACK_NAMES:
             return value
         try:
