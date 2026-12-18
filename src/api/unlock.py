@@ -286,6 +286,7 @@ def doctor() -> dict:
             "key_held": at_rest["key_held"],
             "looks_encrypted": at_rest["looks_encrypted"],  # R821: header only, never counted as encrypted
             "plaintext_snapshots": at_rest["plaintext_snapshots"],
+            "export_leftovers": at_rest.get("export_leftovers", []),  # row 1048: names only
         },
         "corpus": _corpus_line(),
         "custody_log": _line("custody", data_dir() / "custody_log.db"),

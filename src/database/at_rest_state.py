@@ -1407,7 +1407,15 @@ def status(main: Path | None = None) -> dict[str, Any]:
         "unchecked": unchecked,
         "stores": out_rows,
         "plaintext_snapshots": _plaintext_snapshots(rows),
+        "export_leftovers": _export_leftovers(),
     }
+
+
+def _export_leftovers() -> list[str]:
+    """Row 1048 (R1036, R1039): the ``<store>.enc-<time>`` copies an interrupted encryption left beside the stores, by file name."""
+    from src.database import enc_leftover
+
+    return enc_leftover.names()
 
 
 def _pending_of(rows: list[dict[str, Any]]) -> list[str]:
