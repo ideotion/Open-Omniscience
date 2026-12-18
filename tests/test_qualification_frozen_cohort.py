@@ -792,3 +792,40 @@ def test_the_furniture_loop_consults_the_pause_callback_per_source():
 
     with _m.patch.object(sa, "_source_article_ids", _ids), pytest.raises(sq.ScanPaused):
         sa.frozen_cohort(s, min_articles=TRIAL_MIN_ARTICLES, should_pause=_pause)
+
+
+def test_two_runs_draw_the_same_sample_whatever_plan_sqlite_picks(monkeypatch):
+    """R1073: the sample a source above the cap draws must not depend on the query plan. The read orders by id
+    explicitly, so ANALYZE (which can move an un-ordered read onto another index) changes nothing."""
+    monkeypatch.setattr(sq, "FINGERPRINT_SAMPLE_CAP", 2)  # every fixture source is above the cap: the sample draws
+    s, _bad, _good = _mixed_corpus()
+    _inject_shared_term(s, "readmore", ["bad.example"] + [f"healthy{i}.example" for i in range(5)])
+
+    def _run():
+        f = sa.frozen_cohort(s, min_articles=TRIAL_MIN_ARTICLES)
+        return f["furniture_df"], {k: v["furniture_share"] for k, v in f["per_source"].items()}
+
+    first = _run()
+    ids_before = {sid: sa._source_article_ids(s, sid) for sid in first[1]}  # noqa: SLF001
+    s.connection().exec_driver_sql("ANALYZE")
+    s.commit()
+    assert _run() == first
+    for sid, ids in ids_before.items():
+        assert sa._source_article_ids(s, sid) == ids == sorted(ids)  # noqa: SLF001
+    assert first[0].get("readmore", 0) >= 5  # anti-vacuity
+
+
+def test_a_source_at_or_under_the_cap_shows_exactly_the_figure_it_showed_before(monkeypatch):
+    """R1073: below the 800-article cap no sample is drawn, so the order the ids arrive in cannot matter -- the share
+    must be the old one whatever order the old un-ordered read happened to return (here: reversed)."""
+    s, _bad, _good = _mixed_corpus()
+    _inject_shared_term(s, "readmore", ["bad.example"] + [f"healthy{i}.example" for i in range(5)])
+    old_map = sa.sq_source_to_articles(s, source_ids=None)
+    assert max(len(v) for v in old_map.values()) <= sq.FINGERPRINT_SAMPLE_CAP
+    now = sa.frozen_cohort(s, min_articles=TRIAL_MIN_ARTICLES)
+    monkeypatch.setattr(sa, "_source_article_ids", lambda _s, sid: list(reversed(old_map.get(int(sid), []))))
+    before = sa.frozen_cohort(s, min_articles=TRIAL_MIN_ARTICLES)
+    assert {k: v["furniture_share"] for k, v in now["per_source"].items()} == {
+        k: v["furniture_share"] for k, v in before["per_source"].items()
+    }
+    assert any(v["furniture_share"] > 0 for v in now["per_source"].values())  # anti-vacuity
