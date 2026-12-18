@@ -550,3 +550,61 @@ def test_the_mark_is_written_before_the_unlink_is_tried(folder, monkeypatch):
     assert not first["removed"] and p.exists(), first
     done["rewritten"] = False
     assert own.overwritten_before(p.name, os.lstat(p)) is not None
+
+
+def test_a_stop_inside_the_rewrite_leaves_a_mark_that_keeps_the_file_plaintext(folder, monkeypatch):
+    """Delta read A on 2c99ace0a: the rewrite writes the first page first and can run for minutes; a stop inside it (here an
+    exception after the first bytes are already random) must leave a mark, so the next delete rewrites again and never says
+    "encrypted"."""
+    import src.safety.crypto_erase as ce
+    from src.backup import own_net as own
+    from src.database import enc_leftover as el
+
+    data, _live = folder
+    p = _leftover(data, "corpus.db", None)  # plaintext
+    real_over = own.overwrite_before_delete
+
+    def dies_midway(folder_, name, held):
+        with open(p, "r+b") as f:
+            f.write(os.urandom(4096))  # the first page, as the rewrite writes it first
+        raise RuntimeError("the process stopped here")
+
+    monkeypatch.setattr(own, "overwrite_before_delete", dies_midway)
+    with pytest.raises(RuntimeError):
+        el.remove_leftover(p.name)
+    monkeypatch.setattr(own, "overwrite_before_delete", real_over)
+    assert {c["name"]: c for c in el.list_leftovers()}[p.name]["kind"] == el.PLAINTEXT
+    rewrites = []
+    real = ce.rewrite_one_file
+    monkeypatch.setattr(ce, "rewrite_one_file", lambda fd, where: rewrites.append(1) or real(fd, where))
+    second = el.remove_leftover(p.name)
+    assert second["removed"] and rewrites == [1] and second["message"] != el.REMOVED_ENCRYPTED, second
+
+
+def test_a_safety_copy_delete_marks_before_the_unlink_is_tried(folder, monkeypatch):
+    """Delta read B on 2c99ace0a: the same ordering for a safety copy."""
+    from src.backup import own_net as own
+
+    data, live = folder
+    net = _copy(data, live)
+    real_lstat = own.Folder.lstat
+    real_over = own.overwrite_before_delete
+    done = {"rewritten": False}
+
+    def over(*a, **k):
+        got = real_over(*a, **k)
+        done["rewritten"] = True
+        return got
+
+    def lstat(self, name):
+        if name == net.name and done["rewritten"]:
+            raise OSError(5, "Input/output error")
+        return real_lstat(self, name)
+
+    monkeypatch.setattr(own, "overwrite_before_delete", over)
+    monkeypatch.setattr(own.Folder, "lstat", lstat)
+    first = own.remove_copy(net.name)
+    assert not first["removed"] and net.exists(), first
+    done["rewritten"] = False
+    mark = own.overwritten_before(net.name, os.lstat(net))
+    assert mark is not None and mark["outcome"] in ("whole", "partial")

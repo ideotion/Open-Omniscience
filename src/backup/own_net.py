@@ -80,7 +80,7 @@ VERIFIED_KEY = "~last-verified-run"
 #: R843: ``{"covers": <seq>}``, the highest serial when the last import run ended "done" WITHOUT a whole-file check of the
 #: corpus it left (``note_run_unchecked``). It frees nothing; it only says why the copies it covers are still held.
 UNCHECKED_KEY = "~last-done-unchecked"
-#: Rows 1046/1048 (security reads): ``{"<file name>": {"file": [identity after the rewrite], "outcome": "whole" | "partial",
+#: Rows 1046/1048 (security reads): ``{"<file name>": {"file": [identity after the rewrite], "outcome": "whole" | "partial" | "pending",
 #: "plain": true | null}}`` for a copy this app overwrote whose name could not then be removed, so a later delete rewrites it
 #: again and never reads its rewritten first bytes as "encrypted".
 OVERWRITTEN_KEY = "~overwritten"
@@ -763,6 +763,9 @@ def remove_copy(name: str, busy: list[str] | Callable[[], list[str]] | None = No
                 kind = prior.get("plain") if prior else header_kind(fd)
                 overwrite = None
                 if prior or kind is not False:
+                    # marked before the rewrite starts: it writes the first page first and can run for minutes, and a stop inside
+                    # it (quit, crash, power) must not leave random first bytes with no mark (delta read A on 2c99ace0a)
+                    note_overwritten(name, held, "pending", kind)
                     overwrite = overwrite_before_delete(folder, name, held)
                     if overwrite not in ("whole", "partial"):
                         return {**out, "message": overwrite}
@@ -824,12 +827,14 @@ def overwritten_before(name: str, st: os.stat_result) -> dict | None:
 
     Matched on device, file number and size only: a file's times move for reasons of their own (a POSIX change time on a
     chmod or link change, Windows times read through another path, row 591), and a missed mark would let the rewritten first
-    bytes read as "not SQLite" (security read A of #2709). The rewrite keeps the size, and the mark goes when the file does."""
+    bytes read as "not SQLite" (security read A of #2709). The rewrite keeps the size. A delete through this app drops the
+    mark; a safety copy's mark is also pruned once its file is gone. ``pending`` (a rewrite that started and was never seen to
+    end) is read like ``partial``: the file is rewritten again and keeps what it was first said to be."""
     mark = _marks().get(name)
     if not isinstance(mark, dict):
         return None
     got = mark.get("file")
-    if isinstance(got, list) and got[:3] == [st.st_dev, st.st_ino, st.st_size] and mark.get("outcome") in ("whole", "partial"):
+    if isinstance(got, list) and got[:3] == [st.st_dev, st.st_ino, st.st_size] and mark.get("outcome") in ("whole", "partial", "pending"):
         return mark
     return None
 

@@ -251,6 +251,8 @@ def remove_leftover(name: str, busy: list[str] | Callable[[], list[str]] | None 
                     return {**out, "message": RECENT}
                 kind = prior.get("plain") if prior else own_net.header_kind(fd)
                 if prior or kind is not False:
+                    # marked before the rewrite starts (a stop inside it must not leave random first bytes unmarked)
+                    own_net.note_overwritten(name, held, "pending", kind)
                     overwrite = own_net.overwrite_before_delete(folder, name, held)
                     if overwrite not in ("whole", "partial"):
                         msg = NOT_OVERWRITTEN if overwrite == own_net.NOT_OVERWRITTEN else NOT_IDENTIFIED
