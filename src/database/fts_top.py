@@ -725,7 +725,7 @@ class Builder:
             if self._thread is not None and self._thread.is_alive():
                 return
             self._stop.clear()
-            self._thread = threading.Thread(target=self._run, args=(self.START_DELAY_S if delay_s is None else delay_s,),
+            self._thread = threading.Thread(target=self._builder_loop, args=(self.START_DELAY_S if delay_s is None else delay_s,),
                                             name="oo-search-top", daemon=True)
             self._thread.start()
 
@@ -761,7 +761,7 @@ class Builder:
         except Exception:  # noqa: BLE001 - an unreadable scheduler is never "idle"
             return True
 
-    def _run(self, delay_s: float) -> None:
+    def _builder_loop(self, delay_s: float) -> None:
         self._stop.wait(delay_s)
         while not self._stop.is_set():
             self._wake.clear()

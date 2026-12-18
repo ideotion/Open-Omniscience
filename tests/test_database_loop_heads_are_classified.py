@@ -61,7 +61,7 @@ _CLASS_C: dict[tuple[str, str], str] = {
     ("src/database/query.py", "grouped_counts"):
         f"{_LOOP}/{_WORKER}: analytics.emergence, on request or job threads",
     ("src/database/fts_top.py", "Builder.pass_once"):
-        f"{_WORKER}: the search top-list builder thread (fts_top.BUILDER._run; tests call it directly), row 1093",
+        f"{_WORKER}: the search top-list builder thread (fts_top.Builder._builder_loop; tests call pass_once directly), row 1093",
     ("src/database/rebuild.py", "_run"):
         f"{_WORKER}: the rebuild-database BackgroundJob thread (REBUILD_JOB's worker; the route only starts it)",
     ("src/database/repair.py", "_disk_unread_pages"):
