@@ -323,16 +323,51 @@ def _drain_wal(p: Path) -> None:
     main file (SQLite's own TRUNCATE checkpoint, which keeps every row), so a ``-wal`` removed later holds nothing the export
     lacks. Refused, the store left pending, when another connection keeps the checkpoint from finishing."""
     # waits no longer than the side-file retries do (connect's default would wait 30 s, the custody append lock held meanwhile)
-    conn = connect(p, check_same_thread=False, timeout=SIDE_FILE_TRIES * SIDE_FILE_PAUSE_S)
+    import sqlite3
+
     try:
-        row = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
-    finally:
-        conn.close()
+        conn = connect(p, check_same_thread=False, timeout=SIDE_FILE_TRIES * SIDE_FILE_PAUSE_S)
+        try:
+            row = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        finally:
+            conn.close()
+    except sqlite3.DatabaseError as exc:
+        # Row 1023: after a refusal inside the swap window (its side files already removed), SQLite can answer this checkpoint with
+        # a raw "disk I/O error". Said in this tool's fixed words, never the driver's: the store stays pending, tried at the next
+        # unlock. An operational refusal (busy, locked, I/O) is the in-use case; any other (a damaged file, not a database) is not
+        # called "in use", it is said as a store that could not be read for the encryption (Opus read of #2706).
+        log_failure(_LOG, f"the checkpoint before encrypting {p.name} was refused; it stays pending", exc, level=logging.WARNING)
+        if _held_by_another(exc):
+            raise EncryptToolError(sentence.said(_IN_USE_BEFORE_ENCRYPTING, name=p.name)) from None
+        raise EncryptToolError(sentence.said(_SOURCE_UNREADABLE, name=p.name)) from None
     # busy == 1 with every frame copied (log == checkpointed) is a reader that kept the -wal from being TRUNCATED, not from being
     # copied: the main file then holds every committed row, and the fingerprint below sees any later write. Frames left uncopied
     # (or an answer that cannot be read) leave the store pending.
     if row is not None and row[0] != 0 and not (row[1] >= 0 and row[1] == row[2]):
         raise EncryptToolError(sentence.said(_IN_USE_BEFORE_ENCRYPTING, name=p.name))
+
+
+#: Row 1023: the SQLite error names said as "in use": a busy or locked store, WAL recovery contention, and the I/O error a refusal
+#: inside the swap window gives (reproduced: a holder open, its -shm removed, a TRUNCATE checkpoint answers SQLITE_IOERR_SHORT_READ;
+#: the plain SQLITE_IOERR kept for builds that do not extend it). A truncated main file answers the same short read, so a damaged
+#: store can still be said as in use (stays pending, the safe side). Every other ``SQLITE_IOERR_*`` (a disk, memory, mmap or lock
+#: fault) is said as unreadable, and so are SQLITE_READONLY_DBMOVED / SQLITE_IOERR_VNODE (a file replaced under the connection: the
+#: store stays pending either way, only the words differ).
+_IN_USE_ERROR_NAMES = frozenset({"SQLITE_BUSY", "SQLITE_LOCKED", "SQLITE_PROTOCOL", "SQLITE_IOERR", "SQLITE_IOERR_SHORT_READ"})
+
+
+def _held_by_another(exc: BaseException) -> bool:
+    """Row 1023 (security read B of #2706): only a busy or locked store, or the I/O error SQLite answers after a refusal inside
+    the swap window removed its side files, is said as in use; a read-only or unopenable store is not (it would never be "tried
+    again" with any other result), and neither is a failing disk or low memory (the other I/O codes: Opus reads A and B of the
+    final head). WAL recovery contention (SQLITE_PROTOCOL) is in use. Read from SQLite's own error name, else from its fixed
+    message; the message fallback (an error with no name) cannot tell the I/O codes apart, so it leans to "in use" for any disk I/O
+    error, the side that keeps the store pending."""
+    name = str(getattr(exc, "sqlite_errorname", "") or "")
+    if name:
+        return name in _IN_USE_ERROR_NAMES or name.startswith(("SQLITE_BUSY_", "SQLITE_LOCKED_"))
+    text = str(exc).lower()
+    return any(said in text for said in ("database is locked", "database table is locked", "locking protocol", "disk i/o error"))
 
 
 def _main_file_digest(p: Path) -> str:

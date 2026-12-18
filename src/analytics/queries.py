@@ -3119,14 +3119,22 @@ def trending(
     if not country and not _served:
         from src.analytics import day_counts
 
-        _r = day_counts.windowed_counts(session, lo=w_start, hi=w_end - timedelta(days=1), deadline=read_deadline)
-        _p = (
-            None if _r is None
-            else day_counts.windowed_counts(session, lo=b_start, hi=w_start - timedelta(days=1), deadline=read_deadline)
+        # Only the keywords the scoring loop reads are held (the live ``_counts`` below keeps the same two
+        # filters): every keyword of both windows at once was the 2026-12-16 out-of-memory kill on a field corpus.
+        _rk = day_counts.windowed_kept_counts(
+            session, lo=w_start, hi=w_end - timedelta(days=1), deadline=read_deadline,
+            keep=lambda _kid, rc: int(rc or 0) >= min_recent,
         )
-        if _r is not None and _p is not None:
-            recent, prior, _served, _served_days = _r, _p, True, True
-            recent_keywords = len(recent)
+        _pk = (
+            None if _rk is None
+            else day_counts.windowed_kept_counts(
+                session, lo=b_start, hi=w_start - timedelta(days=1), deadline=read_deadline,
+                keep=lambda kid, _pc: kid in _rk[0],
+            )
+        )
+        if _rk is not None and _pk is not None:
+            recent, prior, _served, _served_days = _rk[0], _pk[0], True, True
+            recent_keywords = _rk[1]
     if not _served:
         # The loop below skips a keyword under ``min_recent`` before reading anything
         # else about it, and reads a prior count only for a keyword it kept.

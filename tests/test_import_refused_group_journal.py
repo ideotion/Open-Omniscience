@@ -79,6 +79,10 @@ def _drive(data, monkeypatch, outcomes, n=3):
     monkeypatch.setattr(ImportQueueManager, "_persist_held_report", lambda self, it, by: None)
     monkeypatch.setattr(ImportQueueManager, "_tune_after_run", lambda self: None)
     q = ImportQueueManager(state_path=data / "import_queue.json")
+    # Row 1100: the queue under test IS the process's manager, as in the app (``get_import_queue``). A second one built while this
+    # one drives -- by any thread that asks "does an import run?" (keyword fan-out, bulk build), a straggler of an earlier test
+    # included -- loads the queue file as it stood mid-run, and the diagnostics then read that copy (seen on Windows CI).
+    monkeypatch.setattr(iq, "_MANAGER", q)
     q._items = [
         {"id": f"{i}-corpus", "kind": "corpus", "path": f"/private/backup-{i}", "label": f"private-label-{i}",
          "state": "queued", "started_at": None, "ended_at": None, "error": None, "summary": None}
@@ -271,6 +275,25 @@ def test_the_diagnostics_carry_the_queue_state_as_numbers_and_tokens_only(data, 
     flat = json.dumps(out)
     for private in ("private-label", "/private/backup", "another job still held", "NOT written"):
         assert private not in flat, private
+
+
+def test_a_thread_asking_mid_run_reads_the_running_queue_not_a_copy_of_its_file(data, monkeypatch):
+    """Row 1100: another thread asking for the queue while it drives (the keyword fan-out and the bulk build ask whether an import
+    runs) gets the driving manager itself, so the diagnostics read afterwards see each item's final state."""
+    from src.backup.import_queue import get_import_queue, queue_state_for_diagnostics
+
+    asked = []
+    start = _Mgr.start_restore
+
+    def asking(self, path, pw, **kw):
+        asked.append(get_import_queue())
+        return start(self, path, pw, **kw)
+
+    monkeypatch.setattr(_Mgr, "start_restore", asking)
+    _journal(data, _IDS[0], "ok")
+    q = _drive(data, monkeypatch, [_held("d1", _IDS[0]), _twin("d1", _IDS[1]), _REFUSED])
+    assert asked and all(m is q for m in asked)
+    assert queue_state_for_diagnostics()["by_state"] == {"discarded": 2, "error": 1}
 
 
 def test_a_bundle_taken_after_a_restart_settles_the_queue_before_it_reads_it(data):

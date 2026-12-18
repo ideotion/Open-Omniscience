@@ -14,7 +14,7 @@ it exact (R625: "do not rely on the backstop alone").
 from __future__ import annotations
 
 import dataclasses
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from sqlalchemy import event, text
@@ -414,6 +414,7 @@ def test_trending_answers_the_same_from_the_table_and_live(tmp_path, monkeypatch
     served = queries.trending(s, window_days=2, baseline_days=2, end=end, min_recent=1)
     assert served.get("basis", {}).get("source") == "day-counts"
     monkeypatch.setattr(day_counts, "windowed_counts", lambda *a, **k: None)
+    monkeypatch.setattr(day_counts, "windowed_kept_counts", lambda *a, **k: None)
     live = queries.trending(s, window_days=2, baseline_days=2, end=end, min_recent=1)
     assert "basis" not in live
     for key in ("terms", "scanned", "keywords_with_recent_mentions", "count"):
@@ -429,6 +430,7 @@ def test_a_country_filter_always_reads_live(tmp_path, monkeypatch):
     _build(eng)
     calls: list = []
     monkeypatch.setattr(day_counts, "windowed_counts", lambda *a, **k: calls.append(1))
+    monkeypatch.setattr(day_counts, "windowed_kept_counts", lambda *a, **k: calls.append(1))
     queries.trending(s, window_days=2, baseline_days=2, end=date(2026, 3, 5), country="fr")
     assert calls == []
 
@@ -754,3 +756,168 @@ def test_a_serve_error_inside_the_deadline_still_reads_live(tmp_path, monkeypatc
     with statement_deadline(s, seconds=60):
         assert day_counts.windowed_counts(s, lo=LO, hi=HI) is None
     assert "serve failed; reading live" in caplog.text
+
+
+# ---- the served read holds only what trending reads (the 2026-12-16 out-of-memory kill) ----------------------------
+
+
+def _kept(s, keep, lo=LO, hi=HI):
+    s.info.pop("keyword_day_counts", None)  # a fresh request
+    s.commit()
+    return day_counts.windowed_kept_counts(s, lo=lo, hi=hi, keep=keep)
+
+
+@pytest.mark.parametrize("stale_day", [False, True])
+def test_the_kept_read_is_the_full_read_filtered_in_the_same_order(tmp_path, monkeypatch, stale_day):
+    """Same values, same order, only the kept keys; ``groups`` counts EVERY keyword of the window, including ones only
+    a stale (live-read) day mentions. A tiny fetch chunk makes the stream cross many chunk boundaries."""
+    monkeypatch.setattr(day_counts, "_STREAM_CHUNK", 2)
+    eng, s, ex = _corpus(tmp_path, n=12)
+    _build(eng)
+    before = set(_served(s) or {})
+    if stale_day:
+        # A day read live: summed into the table's rows, and with words of its own the table has never seen.
+        a = Article(
+            url="https://x.test/new", canonical_url="https://x.test/new", source_id=1, title="T",
+            content="Glaciers retreated as volcanologists catalogued tephra; glaciers and tephra again. " + _TEXTS[0],
+            hash="new", country="fr", language="en",
+            published_at=datetime(2026, 3, 4, tzinfo=UTC), created_at=datetime.now(UTC),
+        )
+        s.add(a)
+        s.flush()
+        index_article(s, a, extractor=ex, country="fr")
+        s.commit()
+    full = _served(s)
+    assert full is not None and len(full) > 4
+    assert full == _live(s)
+    if stale_day:
+        assert set(full) - before, "the stale day must bring keys the table does not hold"
+    got = _kept(s, lambda _k, _v: True)
+    assert got is not None
+    assert got[0] == full and list(got[0]) == list(full) and got[1] == len(full)
+    floor = sorted(set(full.values()))[1]  # the second-smallest value: some keys fall under it
+    got = _kept(s, lambda _k, v: v >= floor)
+    want = {k: v for k, v in full.items() if v >= floor}
+    assert want and len(want) < len(full), "the scenario must filter something out"
+    assert got == (want, len(full))
+    assert list(got[0]) == list(want)
+    some = set(list(full)[::3])
+    assert _kept(s, lambda k, _v: k in some) == ({k: v for k, v in full.items() if k in some}, len(full))
+
+
+def test_the_kept_read_answers_none_exactly_when_the_full_read_does(tmp_path):
+    import time
+
+    eng, s, ex = _corpus(tmp_path)
+    _build(eng)
+    _add(s, ex, 902, 2)
+    s.info.pop("keyword_day_counts", None)
+    assert day_counts.windowed_kept_counts(s, lo=LO, hi=HI, keep=lambda *_: True, deadline=time.monotonic() - 1) is None
+    with eng.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        conn.exec_driver_sql("DELETE FROM derived_meta WHERE key = ?", (CORPUS_EPOCH_KEY,))
+        conn.exec_driver_sql("INSERT INTO derived_meta (key, value) VALUES (?, ?)", (CORPUS_EPOCH_KEY, "987654"))
+    assert _served(s) is None
+    assert _kept(s, lambda *_: True) is None
+
+
+def test_trending_never_asks_the_table_for_every_keyword(tmp_path, monkeypatch):
+    """Trending's served path reads through the kept read; the unfiltered one (every keyword of the window, the
+    allocation that killed a 4.8 GB machine) is not on its path any more."""
+    from src.analytics import queries
+
+    monkeypatch.setenv("OO_COLUMNAR_SERVE", "0")
+    eng, s, ex = _corpus(tmp_path, n=12)
+    _build(eng)
+
+    def _refuse(*_a, **_k):
+        raise AssertionError("trending asked for every keyword of a window")
+
+    monkeypatch.setattr(day_counts, "windowed_counts", _refuse)
+    res = queries.trending(s, window_days=2, baseline_days=2, end=date(2026, 3, 5), min_recent=2)
+    assert res.get("basis", {}).get("source") == "day-counts"
+    assert res["keywords_with_recent_mentions"] >= res["scanned"]
+
+
+def test_the_window_read_is_the_group_by_it_replaced(tmp_path):
+    """Same sums, same (ascending keyword id) order as the single ``GROUP BY`` the serve ran before 2026-12-18."""
+    eng, s, ex = _corpus(tmp_path, n=12)
+    _build(eng)
+    with eng.connect() as conn:  # a stored day that carries a time part: taken or left by the same text comparisons
+        conn.exec_driver_sql(
+            f"INSERT INTO {day_counts.TABLE} (observed_on, keyword_id, mentions) VALUES ('2026-03-02 00:00:00', 1, 5)"
+        )
+        conn.commit()
+    for lo, hi in ((LO, HI), (date(2026, 3, 2), date(2026, 3, 3)), (date(2026, 3, 4), date(2026, 3, 4)),
+                   (date(2026, 3, 1), date(2026, 3, 2))):
+        want = [
+            (int(k), int(v))
+            for k, v in s.execute(
+                text(
+                    f"SELECT keyword_id, SUM(mentions) FROM {day_counts.TABLE} WHERE observed_on >= :lo AND observed_on <= :hi "
+                    "GROUP BY keyword_id"
+                ),
+                {"lo": lo.isoformat(), "hi": hi.isoformat()},
+            )
+        ]
+        got = _served(s, lo, hi)
+        assert got is not None and list(got.items()) == want, (lo, hi)
+
+
+def test_no_statement_of_the_window_read_sorts_the_window(tmp_path):
+    """The memory the 2026-12-16 kill spent outside Python: a ``GROUP BY`` over the window built a temporary B-tree of
+    every row in it, in RAM (``temp_store=MEMORY``). Every statement the serve runs on the table must walk its key."""
+    eng, s, _ex = _corpus(tmp_path)
+    _build(eng)
+    seen: list[str] = []
+
+    @event.listens_for(eng, "before_cursor_execute")
+    def _grab(_conn, _cur, statement, _params, _ctx, _many):
+        if day_counts.TABLE in statement and statement.lstrip().upper().startswith("SELECT"):
+            seen.append(statement)
+
+    assert _served(s) is not None
+    event.remove(eng, "before_cursor_execute", _grab)
+    assert seen
+    with eng.connect() as conn:
+        for st in seen:
+            plan = " ".join(str(r[-1]) for r in conn.exec_driver_sql("EXPLAIN QUERY PLAN " + st, ("2026-03-02",) * st.count("?")))
+            assert "TEMP B-TREE" not in plan, (st, plan)
+
+
+def test_trending_holds_only_the_keywords_it_ranks(tmp_path, monkeypatch):
+    """Fails if the Home trends read grows with the keyword count again: what trending hands its ranking is exactly the
+    keywords over its floor, and their baseline, never every keyword of the two windows."""
+    from src.analytics import queries
+
+    monkeypatch.setenv("OO_COLUMNAR_SERVE", "0")
+    eng, s, ex = _corpus(tmp_path, n=12)
+    _build(eng)
+    a = Article(  # a day of words seen once, so the floor has something to leave out
+        url="https://x.test/once", canonical_url="https://x.test/once", source_id=1, title="T",
+        content="Quokkas, narwhals and axolotls appeared once in this unusual dispatch about lichens.",
+        hash="once", country="fr", language="en",
+        published_at=datetime(2026, 3, 4, tzinfo=UTC), created_at=datetime.now(UTC),
+    )
+    s.add(a)
+    s.flush()
+    index_article(s, a, extractor=ex, country="fr")
+    s.commit()
+    _build(eng)
+    held: dict = {}
+    real = queries._rising_in_rank_order
+
+    def _spy(recent, prior, **kw):
+        held["recent"], held["prior"] = dict(recent), dict(prior)
+        return real(recent, prior, **kw)
+
+    monkeypatch.setattr(queries, "_rising_in_rank_order", _spy)
+    end = date(2026, 3, 5)
+    s.info.pop("keyword_day_counts", None)
+    res = queries.trending(s, window_days=4, baseline_days=4, end=end, min_recent=2)
+    assert res.get("basis", {}).get("source") == "day-counts"
+    every = _live(s, end - timedelta(days=4), end - timedelta(days=1))
+    over = {k for k, v in every.items() if v >= 2}
+    assert len(over) < len(every), "the scenario must have keywords under the floor"
+    assert set(held["recent"]) == over
+    assert set(held["prior"]) <= over
+    assert res["keywords_with_recent_mentions"] == len(every)
