@@ -1560,17 +1560,19 @@ class _EmitState:
                 }
             )
 
-    def save_building(self) -> None:
-        _write_json_atomic(
-            self.building_path,
-            {
-                "kind": _BUILDING_KIND,
-                "key_check": self.key_check,
-                "volume_size": self.volume_size,
-                "chunk_size": self.chunk_size,
-                "volumes": self.volumes,
-            },
-        )
+    def save_building(self, *, finalizing: bool = False) -> None:
+        log: dict[str, Any] = {
+            "kind": _BUILDING_KIND,
+            "key_check": self.key_check,
+            "volume_size": self.volume_size,
+            "chunk_size": self.chunk_size,
+            "volumes": self.volumes,
+        }
+        if finalizing:
+            # R1043: written just before the finished manifest, so a log left beside a finished set (a stop between the
+            # manifest and the log's removal) is never read as an unfinished build by the volume start route
+            log["finalizing"] = True
+        _write_json_atomic(self.building_path, log)
 
 
 def _emit_member(st: _EmitState, mf: MemberFile) -> dict[str, Any]:
@@ -2245,6 +2247,7 @@ def write_stream_backup(
             # the canonical manifest atomically as the single commit point.
             vman.pop("signature", None)
             vman["signature"] = _sign_manifest(vman)
+            st.save_building(finalizing=True)
             _write_json_atomic(dest / MANIFEST_NAME, vman)
             final = vman
             _ms("stage_end", "export:finalizing")

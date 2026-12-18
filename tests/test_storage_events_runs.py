@@ -148,7 +148,7 @@ def test_a_class_name_is_kept_as_it_is(journal, name):
     assert _only("run_export")["error"] == name
 
 
-def test_facts_keep_numbers_flags_class_names_and_the_five_read_back_states_and_drop_everything_else(journal):
+def test_facts_keep_numbers_flags_class_names_and_the_six_read_back_states_and_drop_everything_else(journal):
     note = se.run_started("export")
     se.run_ended(
         note,
@@ -172,8 +172,8 @@ def test_facts_keep_numbers_flags_class_names_and_the_five_read_back_states_and_
 
 
 @pytest.mark.parametrize("state", sorted(se._RUN_VERIFY_STATES))
-def test_each_of_the_five_read_back_states_is_kept(journal, state):
-    assert state in {"verified", "failed", "off", "stopped", "unavailable"}
+def test_each_of_the_six_read_back_states_is_kept(journal, state):
+    assert state in {"verified", "reread", "failed", "off", "stopped", "unavailable"}
     note = se.run_started("export")
     se.run_ended(note, "ok", verify=state)
     assert _only("run_export")["verify"] == state

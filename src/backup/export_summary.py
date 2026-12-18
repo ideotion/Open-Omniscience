@@ -401,6 +401,13 @@ def verify_sentence(verify: dict[str, Any]) -> str:
     total = (verify or {}).get("total")
     if state == "verified":
         return f"Verified — all {total} volumes were re-read and matched their checksums."
+    if state == "reread":
+        # Row 1031 (R1025): a match read through the system's cache is not a "Verified".
+        return (
+            f"Written and re-read — all {total} volumes matched their checksums, but this system could not read past its "
+            "own cache, so a drive that stored different bytes may not show here. Parity and the checksums a restore "
+            "reads still check it."
+        )
     if state == "failed":
         bad_volumes = list((verify or {}).get("bad") or [])
         bad = ", ".join(bad_volumes) or "unnamed volumes"

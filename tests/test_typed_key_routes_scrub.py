@@ -280,6 +280,8 @@ def test_each_route_that_starts_a_job_with_a_typed_key_converts_an_error_it_did_
     """MUTATION TARGET: the block around the start, the ``detail=scrubbed(...)`` of either answer, or a key left out of the
     secrets of the block (the restore holds TWO, and a text scrubbed of one still carries the other)."""
     handler = getattr(v2, route)
+    # row 1057: the start makes its destination folder before the manager is reached; "/x" is not one to make here
+    monkeypatch.setattr(v2, "_volume_backup_target", lambda dest: (dest, None))
 
     _patch_manager(monkeypatch, where, getter, lambda *a, **k: OSError(_engine_error(*secrets)))
     _converted(lambda: handler(body()), caplog, *secrets, logger="api.backup_v2")
