@@ -6743,6 +6743,7 @@
   "This run did not compare sites (tick “Also compare each article's site with its source's site” before you start it). These counts were not measured, which is not the same as zero.": "この実行ではサイトを比較していません（開始前に「各記事のサイトを情報源のサイトとも比較する」にチェックを入れてください）。この数は測っていないもので、ゼロとは違います。",
   "This safety copy could not be identified, so nothing was deleted. You can delete it by hand from your data folder.": "この安全コピーを確認できなかったため、何も削除されていません。データフォルダーから手動で削除できます。",
   "This safety copy was made after the last import that completed and was checked. It can be deleted once a later import has completed and been checked.": "この安全コピーは、完了して確認された最後のインポートより後に作成されました。後のインポートが完了して確認された後に削除できます。",
+  "This saved search cannot run its query, so opening it is refused. Edit it:": "この保存済み検索はクエリを実行できないため、開くことができません。編集してください：",
   "This search matched the concept in every language the ring covers, not only the words you typed. Most terms are in no ring and are unaffected.": "この検索は、入力した語だけでなく、リングが含むすべての言語でこの概念に一致しました。ほとんどの語はどのリングにも属さず、影響を受けません。",
   "This sentence is no longer suggested, so once removed it cannot be kept again. Remove your decision?": "この文はもう候補になっていないため、一度削除すると再び保持できません。決定を削除しますか?",
   "This single-file download is capped at about 2 GiB. For a larger corpus use the Export / Back up… flow (Settings → Data & backup), which streams to a folder with no size limit.": "この単一ファイルのダウンロードは約2 GiBに制限されています。より大きなコーパスにはエクスポート／バックアップ…（設定 → データとバックアップ）を使ってください。サイズ制限なくフォルダーへストリーミングします。",

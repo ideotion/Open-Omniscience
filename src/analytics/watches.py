@@ -213,7 +213,7 @@ def _refuse_exclusion_shape(query: str | None) -> None:
         # One of the two fixed sentences (translation keys); anything else is not shown as typed.
         said = http_detail(exc)
         raise WatchQueryShapeError(said if said in (EXCLUSIONS_IN_OR, EXCLUSION_OF_EXCLUSIONS) else EXCLUSIONS_IN_OR) from None
-    except SearchQueryError:
+    except (SearchQueryError, RecursionError):
         pass
 
 
@@ -261,6 +261,8 @@ def list_watches(session: Session, *, history_limit: int = 5) -> list[dict]:
             _refuse_exclusion_shape(w.query)
         except WatchQueryShapeError as exc:
             row["query_refused"] = http_detail(exc)
+        except Exception:  # noqa: BLE001 - a disclosure must never break the list (a pathological query, say)
+            pass
         # Q510's other half: the row DISCLOSES the ring. A watch that silently widened
         # what interrupts the reader would be the informed-consent rule broken on the one
         # surface that reaches out to them rather than waiting to be opened.

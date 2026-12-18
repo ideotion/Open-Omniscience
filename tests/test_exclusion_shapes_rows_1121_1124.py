@@ -257,6 +257,19 @@ def test_a_watch_saved_before_with_an_exclusion_shape_is_marked_on_its_row(clien
     assert "query_refused" not in rows["fine"]
 
 
+def test_a_pathological_stored_watch_query_never_breaks_the_watch_list(client):
+    from src.database.models import Watch
+
+    db = next(app.dependency_overrides[get_db]())
+    try:
+        db.add(Watch(name="deep", query="(" * 2000 + "a" + ")" * 2000, threshold=3, window_days=7, enabled=True))
+        db.commit()
+    finally:
+        db.close()
+    got = client.get("/api/watches")
+    assert got.status_code == 200, got.text
+
+
 def test_the_ui_shows_an_exclusion_shape_as_a_refusal_and_marks_a_refused_watch():
     import json
     from pathlib import Path
@@ -267,7 +280,9 @@ def test_the_ui_shows_an_exclusion_shape_as_a_refusal_and_marks_a_refused_watch(
     insights = (static / "app-insights.js").read_text(encoding="utf-8")
     assert "w.query_refused" in insights
     key = "This watch cannot run its query, so it never fires. Edit it:"
+    saved_key = "This saved search cannot run its query, so opening it is refused. Edit it:"
+    assert saved_key in insights
     dump_key = "This query is made only of exclusions (NOT … or -word), so it names nothing to look for. Add a word to find."
     for f in sorted((static / "locales").glob("*.json")):
         keys = json.loads(f.read_text(encoding="utf-8"))
-        assert key in keys and dump_key in keys, f.name
+        assert key in keys and saved_key in keys and dump_key in keys, f.name
