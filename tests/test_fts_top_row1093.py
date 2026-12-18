@@ -402,3 +402,53 @@ def test_turned_off_the_lists_are_emptied_once(tmp_path, monkeypatch):
     with Session(eng) as s:
         assert s.execute(text(f"SELECT count(*) FROM {fts_top.TOP}")).scalar() == 0
     eng.dispose()
+
+
+def test_a_rebuild_over_tables_of_another_layout_drops_them(tmp_path, monkeypatch):
+    """Security read A (4290e8900): the full rebuild's forget step failed on an unreleased build's state table."""
+    _rng, eng = _library(tmp_path, monkeypatch, 59, n=60)
+    with Session(eng) as s:
+        assert fts_top.build_term(s, "harbour")
+        s.execute(text(f"DROP TABLE {fts_top.STATE}"))
+        s.execute(text(f"CREATE TABLE {fts_top.STATE} (k INTEGER PRIMARY KEY, watermark INTEGER NOT NULL)"))
+        s.commit()
+        fts.rebuild_index(s.connection())
+        s.commit()
+        assert fts_top._tables(s) == 0
+        assert fts_top.build_term(s, "harbour") and fts_top._has_tables(s)
+    eng.dispose()
+
+
+def test_a_stop_interrupts_a_build_that_is_reading(tmp_path, monkeypatch):
+    """Security read B (4290e8900): a quit interrupts the build's reads (``sqlite3_interrupt`` aborts the running statement)
+    instead of waiting for them, and the build then writes nothing."""
+    from src.database import global_rank as gr
+
+    _rng, eng = _library(tmp_path, monkeypatch, 61, n=200)
+    b = fts_top.Builder(session_factory=lambda: Session(eng))
+    interrupted: list[object] = []
+
+    class Spy:
+        def interrupt(self):
+            interrupted.append(self)
+
+    spy = Spy()
+    real_totals = gr.file_totals
+    registered: list[bool] = []
+
+    def totals_then_stop(reads):
+        if not registered:
+            registered.append(any(ev is b._stop for ev, _raw in fts_top._READING))
+            with fts_top._READING_LOCK:
+                fts_top._READING.append((b._stop, spy))
+            b.stop()
+            with fts_top._READING_LOCK:
+                fts_top._READING.remove((b._stop, spy))
+        return real_totals(reads)
+
+    monkeypatch.setattr(gr, "file_totals", totals_then_stop)
+    with Session(eng) as s:
+        assert not fts_top.build_term(s, "harbour", stop=b._stop)
+        assert registered == [True] and interrupted == [spy] and not fts_top._READING
+        assert not fts_top._has_tables(s) or not s.execute(text(f"SELECT count(*) FROM {fts_top.WORDS}")).scalar()  # nothing listed
+    eng.dispose()

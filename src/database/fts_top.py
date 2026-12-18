@@ -156,7 +156,12 @@ def forget_all(con: Any) -> None:
     """Empty every list (a full rebuild of the index): ``con`` is a DB-API or SQLAlchemy connection in the caller's transaction."""
     from src.database.fts import _run
 
-    have = {str(r[0]) for r in _run(con, "SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()}
+    have = {str(r[0]) for r in _run(con, "SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()} & set(_COLUMNS)
+    if have and (have != set(_COLUMNS) or any(
+            tuple(str(r[1]) for r in _run(con, f"PRAGMA table_info({t})").fetchall()) != cols for t, cols in _COLUMNS.items())):
+        for t in _COLUMNS:  # another layout (an unreleased build's): dropped, made again by the next build
+            _run(con, f"DROP TABLE IF EXISTS {t}")
+        return
     for t in (TOP, WORDS, CHANGES):
         if t in have:
             _run(con, f"DELETE FROM {t}")  # nosec B608 # module constants
@@ -259,7 +264,16 @@ def build_term(session: Any, term: str, *, depth: int | None = None, weights: tu
 
     session.rollback()
     lib_gen = library_generation.current()
+    if stop is not None and stop.is_set():
+        return False
+    reading = None
     try:
+        if stop is not None:  # a stop interrupts the reads (a quit never leaves a long read running into the shutdown)
+            reading = (stop, session.connection().connection.dbapi_connection)
+            with _READING_LOCK:
+                _READING.append(reading)
+            if stop.is_set():
+                return False
         totals = gr.file_totals(reads)
         if totals is None:
             return False
@@ -286,6 +300,9 @@ def build_term(session: Any, term: str, *, depth: int | None = None, weights: tu
                 lengths[int(rid)] = sum(gr._varints(bytes(sz or b"")))
         after = gr.file_totals(reads)
     finally:
+        if reading is not None:
+            with _READING_LOCK:
+                _READING.remove(reading)
         session.rollback()
     if after is None or after.key != totals.key or not rows:
         return False
@@ -347,6 +364,20 @@ def build_term(session: Any, term: str, *, depth: int | None = None, weights: tu
         _prune_changes(session)
         session.commit()
     return True
+
+
+#: The connections a build is reading on, with the stop that interrupts them (:meth:`Builder.stop`).
+_READING_LOCK = threading.Lock()
+_READING: list[tuple[threading.Event, Any]] = []
+
+
+def _interrupt_locked(stop: threading.Event) -> None:
+    """Interrupt the reading connections of the build that ``stop`` stops (``_READING_LOCK`` held, so each is still the build's)."""
+    for raw in [raw for ev, raw in _READING if ev is stop]:
+        try:
+            raw.interrupt()
+        except Exception:  # noqa: BLE001 - best effort: the build stops at its write anyway  # nosec B110
+            continue
 
 
 def _state(session: Any) -> tuple[int, str | None]:
@@ -690,6 +721,8 @@ class Builder:
     def stop(self) -> None:
         self._stop.set()
         self._wake.set()
+        with _READING_LOCK:  # held while the build reads on it, so the connection is still the build's
+            _interrupt_locked(self._stop)
 
     def _session(self) -> Any:
         if self._session_factory is not None:
@@ -721,6 +754,9 @@ class Builder:
             except Exception as exc:  # noqa: BLE001 - a list is never needed: the search keeps ranking every match
                 from src.monitoring.engine_text import engine_text
 
+                if self._stop.is_set():
+                    _LOG.debug("search top lists: stopped (%s)", engine_text(exc))
+                    break
                 _LOG.warning("search top lists not built: %s", engine_text(exc))
             self._wake.wait(self.PERIOD_S)
 
