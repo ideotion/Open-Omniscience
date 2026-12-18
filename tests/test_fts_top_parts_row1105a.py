@@ -417,7 +417,7 @@ def test_the_search_list_over_parts_takes_the_page_from_the_lists(tmp_path, monk
                     assert cov["searched"] == cov["total"] == 2 and cov["capped"]
                     if fts_top.STATS.get("parts_used", 0) == before:
                         continue  # not proved from the lists: the search ranked as before
-                    assert cov["relevance_exact"]
+                    assert cov["relevance_exact"] and cov["set_exact"]
                     want = sorted(scores, key=lambda i: (scores[i], i))[offset:]
                     assert _right(ids, {i: scores[i] for i in want}, limit), q
                     for i in ids:
