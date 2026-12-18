@@ -561,3 +561,81 @@ def test_an_untouched_store_with_a_holder_still_open_is_encrypted_on_posix(tmp_p
     with _holder_process(p):
         swapped, _retired = encrypt_tool._export_and_swap(p, _KEY, "t1005", False, [])
     assert swapped and is_encrypted_file(p)
+
+
+@pytest.mark.parametrize(("raised", "said"), [
+    (sqlite3.OperationalError("disk I/O error"), "in use by another connection"),
+    (sqlite3.OperationalError("database is locked"), "in use by another connection"),
+    (sqlite3.DatabaseError("database disk image is malformed"), "could not be copied for encryption"),  # never called "in use"
+    (sqlite3.OperationalError("attempt to write a readonly database"), "could not be copied for encryption"),
+    (sqlite3.OperationalError("unable to open database file"), "could not be copied for encryption"),
+])
+def test_a_raw_sqlite_error_at_the_drain_is_said_in_fixed_words(tmp_path, monkeypatch, raised, said, caplog):
+    """Row 1023: after a refusal inside the swap window (its side files removed), the drain's checkpoint can meet a raw SQLite
+    error. It is refused in the tool's fixed words (the store stays pending), never with the driver's message."""
+    p = tmp_path / "custody.db"
+    p.write_bytes(b"")
+
+    class _Conn:
+        def execute(self, *_a):
+            raise raised
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(encrypt_tool, "connect", lambda *a, **k: _Conn())
+    with pytest.raises(encrypt_tool.EncryptToolError) as got:
+        encrypt_tool._drain_wal(p)
+    words = str(got.value)
+    assert said in words and "custody.db" in words
+    assert str(raised) not in words and got.value.__cause__ is None and got.value.__suppress_context__
+    assert type(raised).__name__ in caplog.text and "custody.db" in caplog.text and str(raised) not in caplog.text  # driver words withheld
+
+
+def test_a_real_busy_store_is_said_in_use_by_sqlites_own_error_name(tmp_path):
+    """Row 1023: the classification reads SQLite's own error name where the driver gives one (a real lock, not a made-up message)."""
+    p = tmp_path / "held.db"
+    a = sqlite3.connect(str(p))
+    a.execute("CREATE TABLE t(x)")
+    a.commit()
+    a.execute("BEGIN EXCLUSIVE")
+    b = sqlite3.connect(str(p), timeout=0)
+    try:
+        with pytest.raises(sqlite3.OperationalError) as got:
+            b.execute("SELECT * FROM t").fetchall()
+    finally:
+        b.close()
+        a.rollback()
+        a.close()
+    assert str(got.value.sqlite_errorname).startswith("SQLITE_BUSY")  # the name branch is the one read, not the text fallback
+    assert encrypt_tool._held_by_another(got.value)
+
+
+class _Named(sqlite3.OperationalError):
+    """A driver error carrying SQLite's own error name, as Python 3.11+ sets it."""
+
+    def __init__(self, errorname: str):
+        super().__init__("some driver text")
+        self.sqlite_errorname = errorname
+
+
+@pytest.mark.parametrize(("errorname", "in_use"), [
+    ("SQLITE_BUSY", True), ("SQLITE_LOCKED", True), ("SQLITE_IOERR_SHMLOCK", False), ("SQLITE_BUSY_SNAPSHOT", True), ("SQLITE_LOCKED_SHAREDCACHE", True), ("SQLITE_PROTOCOL", True),
+    ("SQLITE_IOERR", True), ("SQLITE_IOERR_SHORT_READ", True), ("SQLITE_IOERR_SHMMAP", False), ("SQLITE_IOERR_SHMSIZE", False),
+    ("SQLITE_IOERR_SHMOPEN", False), ("SQLITE_IOERR_LOCK", False),
+    ("SQLITE_IOERR_READ", False), ("SQLITE_IOERR_WRITE", False), ("SQLITE_IOERR_NOMEM", False), ("SQLITE_IOERR_CORRUPTFS", False),
+    ("SQLITE_READONLY", False), ("SQLITE_CANTOPEN", False), ("SQLITE_CORRUPT", False),
+])
+def test_only_a_holder_or_the_swap_windows_short_read_is_said_in_use_by_name(errorname, in_use):
+    """Row 1023 (Opus reads A and B of the final head): a failing disk or low memory is not "in use by another connection" (a retry
+    at the next unlock would meet it again); WAL recovery contention is."""
+    assert encrypt_tool._held_by_another(_Named(errorname)) is in_use
+
+
+@pytest.mark.parametrize(("message", "in_use"), [
+    ("locking protocol", True), ("disk I/O error", True), ("database is locked", True),
+    ("attempt to write a readonly database", False), ("database disk image is malformed", False),
+])
+def test_an_unnamed_error_is_read_from_sqlites_fixed_message(message, in_use):
+    """Row 1023: an error that carries no SQLite error name (a wrapped one) is read from SQLite's fixed message."""
+    assert encrypt_tool._held_by_another(sqlite3.DatabaseError(message)) is in_use
