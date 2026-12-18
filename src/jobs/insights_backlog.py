@@ -35,6 +35,7 @@ from src.jobs.background import (
     BackgroundJob,
     Framed,
     JobContext,
+    StartHeldForRestore,
     note_stood_aside_for_import,
     register_job,
 )
@@ -162,6 +163,8 @@ def start() -> dict:
         return {"started": False, "reason": busy, "status": status}
     try:
         return {"started": True, "reason": None, "status": _JOB.start()}
+    except StartHeldForRestore:
+        return {"started": False, "reason": "import", "status": _JOB.status()}  # row 1110: held; the import's end starts it
     except RuntimeError:
         return {"started": False, "reason": "running", "status": _JOB.status()}
 

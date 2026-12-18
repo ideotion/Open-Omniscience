@@ -66,7 +66,7 @@ from sqlalchemy.orm import Session
 
 from src.analytics.quarantine_scope import NOT_COUNTED_SQL
 from src.database.writer import write_lock
-from src.jobs.background import BackgroundJob, Framed, JobContext, register_job
+from src.jobs.background import BackgroundJob, Framed, JobContext, StartHeldForRestore, register_job
 from src.monitoring.secret_scrub import log_failure
 
 _LOG = logging.getLogger(__name__)
@@ -733,6 +733,8 @@ def start_build(engine: Engine | None = None) -> str:
     try:
         DAY_COUNTS_JOB.start(**({"engine": engine} if engine is not None else {}))
         return "started"
+    except StartHeldForRestore:
+        return "waiting"  # row 1110: held while an import runs; its end starts the build
     except RuntimeError:
         return "running" if DAY_COUNTS_JOB.status().get("state") == "running" else "failed"
 

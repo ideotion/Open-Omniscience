@@ -66,6 +66,18 @@ def waiting_allowed(should_stop: Callable[[], bool]) -> Iterator[None]:
             clear()
 
 
+def give_back(should_stop: Callable[[], bool] | None) -> None:
+    """Row 1110: the run that set ``should_stop`` has no restore left: a restore from now on refuses rather than waits (its context
+    manager's exit then finds nothing of its own). Never raises."""
+    with suppress(Exception):
+        with _LOCK:
+            mine = should_stop is not None and _ALLOWED[0] is should_stop
+            if mine:
+                _ALLOWED[0] = None
+        if mine:
+            clear()
+
+
 def wait_policy() -> Callable[[], bool] | None:
     """The running import's ``should_stop`` when a restore may wait now, else None (the restore refuses as before)."""
     with _LOCK:
@@ -99,14 +111,21 @@ def _stopped(should_stop: Callable[[], bool]) -> bool:
 def beat(labels: list[str]) -> None:
     """The import is waiting for ``labels`` (job labels the app already shows and translates) right now. Never raises."""
     global _SINCE_WALL, _LAST_BEAT, _LABELS
+    said = _said(labels)  # built before any ``with``: no loop under one (tests/test_loop_heads_reach.py)
     with suppress(Exception):
         now = _mono()
-        said = [str(x) for x in labels if x]  # built before the lock: no loop under it (tests/test_loop_heads_reach.py)
         with _LOCK:
             if _LAST_BEAT is None or now - _LAST_BEAT > STALE_S:
                 _SINCE_WALL = _wall()  # a new wait
             _LABELS = said
             _LAST_BEAT = now
+
+
+def _said(labels: list[str]) -> list[str]:
+    try:
+        return [str(x) for x in labels]
+    except Exception:  # noqa: BLE001
+        return []
 
 
 def clear() -> None:

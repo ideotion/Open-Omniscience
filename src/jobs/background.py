@@ -33,8 +33,8 @@ import contextlib
 import logging
 import threading
 import time
-from contextlib import contextmanager
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from src.monitoring.secret_scrub import log_failure, record_text
@@ -219,8 +219,8 @@ class BackgroundJob:
         # 'cancelled'. Read by the worker through ``ctx.yielding``.
         self._yield = threading.Event()
         # Row 1110: set by the worker (``ctx.parked_while_held``) only AFTER it saw an exclusive window hold the machine and while it waits
-        # for that window to close, writing nothing; cleared before it goes on. The writer check leaves a parked job out, so an import
-        # does not wait for a job that is itself waiting for the import (the window is the import's for its whole run).
+        # for that window to close; cleared before it goes on. An import never WAITS for a parked job (it waits for the import's own
+        # window): it refuses for it by name, as R659 did (``parked_writer_labels``).
         self._parked = threading.Event()
         self._thread: threading.Thread | None = None
         self._state = "idle"  # idle | running | done | cancelled | paused (row 1110) | error
@@ -573,16 +573,12 @@ def _writer_pair(job: BackgroundJob) -> tuple[str, str] | None:
     try:
         if not job.is_writer or not job._alive():
             return None
-        # Row 1110: parked while the window holds the machine, writing nothing (``JobContext.parked_while_held``). The hold is read
-        # BEFORE the mark: the worker clears the mark and then reads the hold again, so it cannot leave unseen while this reads held.
-        if _exclusive_window_holds() and job._parked.is_set():
-            return None
     except Exception:  # noqa: BLE001 - unreadable state: named, see running_writer_jobs
         pass
     return (str(job.kind), str(job.label))
 
 
-def stop_jobs_for_restore(timeout: float) -> list[str]:
+def stop_jobs_for_restore(timeout: float, *, should_stop: Callable[[], bool] | None = None) -> list[str]:
     """Ask every running job flagged ``stops_for_restore`` to stop, and wait for them against ONE deadline (R659). Returns EVERY kind asked.
 
     For a committing restore, before it decides whether to refuse: such a job resumes from its own durable mark and the restore path starts
@@ -601,8 +597,8 @@ def stop_jobs_for_restore(timeout: float) -> list[str]:
             for j in asked:  # the shutdown count when the restore stopped it: a later shutdown is never undone by a restart
                 _STOPS_SEEN_AT_YIELD[j.kind] = stop_all_count()
         deadline = time.monotonic() + max(0.0, float(timeout))
-        for j in asked:
-            if _joined(j, deadline):
+        for j in asked:  # row 1110: an import run's join watches its Stop, and its ask stands while the run is there to restart it
+            if _joined(j, deadline, should_stop) or should_stop is not None:
                 continue
             j._yield.clear()
     except Exception:  # noqa: BLE001 - the restore then names whatever still runs
@@ -764,7 +760,7 @@ PAUSED_FOR_IMPORT = "Paused while an import runs; it starts again when the impor
 _IMPORT_PAUSE_LOCK = threading.Lock()
 #: ``open``: an import's pause stands. ``owner``: the import queue run's thread that owns it (None: a restore asked for directly).
 #: ``kinds``: every kind it paused or whose start it held, with its mark (:func:`_pause_mark`).
-_IMPORT_PAUSE: dict[str, Any] = {"open": False, "owner": None, "kinds": {}}
+_IMPORT_PAUSE: dict[str, Any] = {"open": False, "owner": None, "released": False, "kinds": {}}
 
 
 def _pause_mark(job: BackgroundJob) -> tuple[int, bool]:
@@ -777,16 +773,21 @@ def _pause_mark(job: BackgroundJob) -> tuple[int, bool]:
     return (stop_all_count(), cancelled)
 
 
-def _exclusive_window_holds() -> bool:
-    """Row 1110: does an import queue run hold the machine now for its WHOLE run (the hold a parked job waits on)? Only a run that may
-    wait (``writer_wait.wait_policy``) holds its window from its first item to its end; another holder (a diagnostics bundle, a repair, a
-    memory stop) can end in the middle of a restore and let a parked job write before the swap, so it does not count. Unreadable reads as
-    NOT held, so a parked job is named: naming one that waits costs a wait, leaving out one that writes costs its rows."""
+def parked_writer_labels() -> list[str]:
+    """Row 1110: the labels of the running writer jobs parked while an exclusive window holds the machine (``ctx.parked_while_held``: the
+    summary and translation queue). Such a job waits for the window, which an import holds for its whole run, so the import must never
+    wait for it: it refuses for it by name, as R659 did, and the job goes on when the window closes. Never raises."""
     try:
-        from src.backup import writer_wait
-        from src.scheduler.runner import get_scheduler
+        with _REG_LOCK:
+            jobs = list(_REGISTRY.values())
+        return [str(j.label) for j in kept(jobs, _is_parked_writer)]
+    except Exception:  # noqa: BLE001
+        return []
 
-        return writer_wait.wait_policy() is not None and bool(get_scheduler().holds_exclusive())
+
+def _is_parked_writer(job: BackgroundJob) -> bool:
+    try:
+        return bool(job.is_writer and job._alive() and job._parked.is_set())
     except Exception:  # noqa: BLE001
         return False
 
@@ -813,6 +814,7 @@ def _close_stale_pause_locked() -> dict[str, tuple[int, bool]]:
     kinds = dict(_IMPORT_PAUSE["kinds"])
     _IMPORT_PAUSE["open"] = False
     _IMPORT_PAUSE["owner"] = None
+    _IMPORT_PAUSE["released"] = False
     _IMPORT_PAUSE["kinds"].clear()
     with contextlib.suppress(Exception):
         _LOG.warning("an import pause outlived its import; the jobs it held start again now")
@@ -866,9 +868,12 @@ def pause_jobs_for_import(
         with _REG_LOCK:
             jobs = kept(list(_REGISTRY.values()), lambda j: j.pauses_for_import)
         with _IMPORT_PAUSE_LOCK:  # opened BEFORE the asks: a start between two asks is held, not run under the import
-            _IMPORT_PAUSE["open"] = True
-            if owner is not None:
+            if owner is not None or _IMPORT_PAUSE.get("released"):
+                # A run takes the pause; so does a restore that comes after a run gave back its claim (the run's end then closes
+                # nothing of it, and the restore's own end closes it).
                 _IMPORT_PAUSE["owner"] = owner
+                _IMPORT_PAUSE["released"] = False
+            _IMPORT_PAUSE["open"] = True
             asked = kept(jobs, _ask_to_stop)
             for j in asked:
                 _IMPORT_PAUSE["kinds"].setdefault(j.kind, _pause_mark(j))
@@ -880,6 +885,14 @@ def pause_jobs_for_import(
     except Exception:  # noqa: BLE001 - the caller then names whatever still runs
         pass
     return [j.kind for j in asked]
+
+
+def release_import_pause(owner: threading.Thread) -> None:
+    """Row 1110: the queue run ``owner`` gave back its restore claim (its last restore is over). The pause stays open until the run's end
+    (the jobs start again after the re-index drain's start), but a restore that comes in the meantime takes it over. Never raises."""
+    with contextlib.suppress(Exception), _IMPORT_PAUSE_LOCK:
+        if _IMPORT_PAUSE.get("owner") is owner:
+            _IMPORT_PAUSE["released"] = True
 
 
 def resume_jobs_after_import(owner: threading.Thread | None = None) -> list[str]:
@@ -898,6 +911,7 @@ def resume_jobs_after_import(owner: threading.Thread | None = None) -> list[str]
                 return []
             _IMPORT_PAUSE["open"] = False
             _IMPORT_PAUSE["owner"] = None
+            _IMPORT_PAUSE["released"] = False
             kinds = dict(_IMPORT_PAUSE["kinds"])
             _IMPORT_PAUSE["kinds"].clear()
     except Exception:  # noqa: BLE001
@@ -996,4 +1010,5 @@ def _reset_registry_for_tests() -> None:
     with _IMPORT_PAUSE_LOCK:
         _IMPORT_PAUSE["open"] = False
         _IMPORT_PAUSE["owner"] = None
+        _IMPORT_PAUSE["released"] = False
         _IMPORT_PAUSE["kinds"].clear()

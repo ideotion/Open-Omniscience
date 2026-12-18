@@ -12451,14 +12451,27 @@ def refuse_while_writer_jobs_run(*, may_wait: bool = True) -> None:
     # ``may_wait=False``: a restore merging into a CARRIED working copy (a checkpoint group's later item) or checking again after its
     # lease checks never waits: the copy was taken before what it would wait for wrote, so the swap would throw those writes away. It
     # refuses, as R659 did, and the group is discarded (the operator's work stays in the live file).
-    should_stop = writer_wait.wait_policy() if may_wait else None
-    blocking = _writer_check_once(should_stop)
+    # A job parked for the import's own window (the summary and translation queue) is never waited for: it refuses by name.
+    run_stop = writer_wait.wait_policy()
+    should_stop = run_stop if may_wait else None
+    blocking = _writer_check_once(should_stop, run_stop)
     while blocking is not None:
         # (``should_stop`` is never None here: a check that may not wait raised its refusal instead of answering)
         if should_stop is None or not writer_wait.wait_a_moment(should_stop, blocking):
             raise WaitStopped(writer_wait.STOPPED_WHILE_WAITING)
-        blocking = _writer_check_once(should_stop)
+        blocking = _writer_check_once(should_stop, run_stop)
     writer_wait.clear()
+
+
+def refuse_for_parked_writers() -> None:
+    """Row 1110: raise the R659 refusal, naming them, while a writer job is parked for an exclusive window (the summary and translation
+    queue): an import holds its window for its whole run, so waiting for such a job could never end. The job goes on when the window
+    closes; the operator can stop it and import again."""
+    from src.jobs.background import parked_writer_labels
+
+    parked = parked_writer_labels()
+    if parked:
+        raise WriterJobsRefused(sentence.said(_WRITER_JOBS_REFUSAL, jobs=sentence.judged("; ".join(parked))))
 
 
 class WaitStopped(WriterJobsRefused):
@@ -12466,10 +12479,11 @@ class WaitStopped(WriterJobsRefused):
     reports it as the refusal it is (nothing imported by it); its own class so the queue ends the run on it instead of the next item."""
 
 
-def _writer_check_once(should_stop: Callable[[], bool] | None) -> list[str] | None:
+def _writer_check_once(should_stop: Callable[[], bool] | None, run_stop: Callable[[], bool] | None = None) -> list[str] | None:
     """One pass of :func:`refuse_while_writer_jobs_run`: None when nothing blocks the restore any more; the labels of what still blocks
     it when the import may wait (``should_stop`` given); otherwise raises the refusal, as R659 did. A job it stopped and a job it paused
-    stay stopped while it waits (the import starts them again when it ends, whichever way it ends)."""
+    stay stopped while it waits (the import starts them again when it ends, whichever way it ends). ``run_stop``: the import run's Stop
+    (also for a check that may not wait): the joins watch it, and the asks stand, since the run's end starts the jobs again."""
     from src.backup import writer_wait
     from src.jobs.background import (
         pause_jobs_for_import,
@@ -12478,6 +12492,8 @@ def _writer_check_once(should_stop: Callable[[], bool] | None) -> list[str] | No
     )
 
     waiting = should_stop is not None
+    if waiting:
+        refuse_for_parked_writers()
     said = writer_jobs_refusal()
     if said:
         if not waiting:
@@ -12486,8 +12502,9 @@ def _writer_check_once(should_stop: Callable[[], bool] | None) -> list[str] | No
     # Row 1110: the jobs the app started by itself step aside at their next safe point; the re-index drain stops as R659 made it. A run
     # that waits joins them for one poll at a time, watching its Stop, and its ask stands while it waits (the loop asks again anyway).
     patience = writer_wait.POLL_S if waiting else _STOP_FOR_RESTORE_S
-    pause_jobs_for_import(patience, should_stop=should_stop)
-    _remember_stopped(stop_jobs_for_restore(patience))
+    deadline = time.monotonic() + patience  # ONE deadline for both (a refusing restore waits its patience once, never twice)
+    pause_jobs_for_import(patience, should_stop=run_stop)
+    _remember_stopped(stop_jobs_for_restore(max(0.0, deadline - time.monotonic()), should_stop=run_stop))
     running = running_writer_jobs()
     if not running:
         return None

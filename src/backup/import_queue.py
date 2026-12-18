@@ -492,12 +492,14 @@ def jobs_paused_for_import() -> Iterator[None]:
     machine (the Insights backlog) is recorded and started again with the others."""
     from src.jobs.background import pause_jobs_for_import, resume_jobs_after_import
 
-    owner = threading.current_thread()  # the run's own thread owns the pause: only this run's end closes it
+    owner: threading.Thread | None = None
     try:
+        owner = threading.current_thread()  # the run's own thread owns the pause: only this run's end closes it
         pause_jobs_for_import(_PAUSE_JOBS_S, owner=owner, should_stop=writer_wait.wait_policy())
         yield
     finally:
-        resume_jobs_after_import(owner)
+        if owner is not None:
+            resume_jobs_after_import(owner)
 
 
 def _wait_stopped_class() -> type[Exception]:
@@ -576,6 +578,7 @@ class ImportQueueManager:
         from src.jobs.background import stop_all_count
 
         self._stop_all_at_run: int = stop_all_count()
+        self._run_ender: Callable[[], bool] | None = None
         # Row 422 P1: the next corpus item's staging, taken under this item's merge (None = none in flight).
         self._prestage: _Prestage | None = None
         self._load_persisted()
@@ -1166,10 +1169,15 @@ class ImportQueueManager:
                     # Row 836: whether this item's own restore ends in a swap of the live corpus (False: a HELD item, whose
                     # merge stays in the working copy, ``merge.run_restore`` returns before its commit path). Saved with
                     # the "running" state, so a restart can tell a kill that cannot have changed the corpus from one that may.
-                    item["commits_itself"] = not hold
+                    # Row 1110: False while it waits for other work (nothing is merged or swapped then); set after the wait.
+                    item["commits_itself"] = False
                     self._save()
                 try:
                     self._wait_for_writers(item)  # row 1110: wait, never fail, for work the operator started
+                    if not hold:
+                        with self._lock:
+                            item["commits_itself"] = True
+                            self._save()
                     summary = self._run_item(item, hold=hold)
                     state = "stopped" if self._stop.is_set() else "done"
                     if summary.get("paused_part_way") and state == "done":
@@ -1340,6 +1348,12 @@ class ImportQueueManager:
             # exclusive window's close only resumes collection, counted, and may wait minutes on a pass winding down), so a restore
             # started once the run says it ended is never refused by it. ``_run``'s ``finally`` gives it back on every other way out.
             self._give_back_claim()
+            # Row 1110: no restore of this run is left: a restore that comes while this thread still closes the window takes the
+            # pause over and refuses rather than waits.
+            writer_wait.give_back(self._run_ender)
+            from src.jobs.background import release_import_pause
+
+            release_import_pause(threading.current_thread())
             self._save()
             completed = self._state == "done"
         return decided if completed else None
@@ -1893,7 +1907,11 @@ class ImportQueueManager:
         seq = stop_all_count()
         self._stop_all_at_run = seq
         stop = self._stop
-        return lambda: stop.is_set() or stop_all_count() != seq
+        def ender() -> bool:  # the run's own object: ``writer_wait.give_back`` and the wait setting's exit compare it
+            return stop.is_set() or stop_all_count() != seq
+
+        self._run_ender = ender
+        return ender
 
     def _wait_for_writers(self, item: dict) -> None:
         """Row 1110: before an item that restores into the corpus, wait while a job the operator started writes to it (or an export
@@ -1907,11 +1925,17 @@ class ImportQueueManager:
             # A checkpoint group holds merges in a copy taken before what this would wait for wrote: waiting would let the swap throw
             # those writes away. The restore's own check refuses instead, as R659 did, and the group is discarded.
             return
-        from src.backup.merge import WaitStopped, _blocking_labels, writer_jobs_refusal
+        from src.backup.merge import (
+            WaitStopped,
+            _blocking_labels,
+            refuse_for_parked_writers,
+            writer_jobs_refusal,
+        )
 
         stop = self._stop
         ender = writer_wait.wait_policy() or (lambda: stop.is_set() or self._stopped_all_since_run())
         while writer_jobs_refusal() is not None:
+            refuse_for_parked_writers()  # a job parked for this run's own window is never waited for (it waits for the run)
             if not writer_wait.wait_a_moment(ender, _blocking_labels()):
                 raise WaitStopped(writer_wait.STOPPED_WHILE_WAITING)
         writer_wait.clear()

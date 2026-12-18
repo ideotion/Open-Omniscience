@@ -3192,8 +3192,9 @@
       // row's own error is English only). The daily keyword counts' build (R625) draws its "day N of M" line. The
       // re-index drain and the keyword indexes' rebuild (R825) draw "rebuilding the keyword indexes: N of M", or why
       // it waits for memory or disk space.
+      // Row 1110: any job paused for an import says so (its keyed "Paused while an import runs" line), whatever its kind.
       if (j.kind === "wiki-walk" || j.kind === "article-indexes" || j.kind === "repair-database" || j.kind === "keyword-day-counts"
-          || j.kind === "reindex-resume" || j.kind === "keyword-indexes") {
+          || j.kind === "reindex-resume" || j.kind === "keyword-indexes" || (j.state === "paused" && !_isDownloadKind(j.kind))) {
         const line = j.detail ? _framedText(j.detail, j.detail_i18n, j.detail_vars, t) : "";
         return line ? `<div class="muted" style="font-size:11px">${esc(line)}</div>` : "";
       }

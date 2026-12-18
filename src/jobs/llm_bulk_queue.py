@@ -527,9 +527,9 @@ class LlmBulkQueue:
             from src.scheduler.runner import get_scheduler
 
             sched = get_scheduler()
-            # Row 1110: parked while the window holds the machine, writing nothing, so an import that waits for the operator's work
-            # does not wait for this queue, which waits for the import. Marked only after the hold was seen; the hold is read again
-            # AFTER the mark is cleared, so a window that opened meanwhile parks it again (the writer check reads the hold first).
+            # Row 1110: marked parked while the window holds the machine, so an import that waits for the operator's work refuses for
+            # this queue by name instead (it waits for the import: a wait could never end). Marked only after the hold was seen; the
+            # hold is read again AFTER the mark is cleared, so a window that opened meanwhile parks it again.
             while not _halt() and sched.holds_exclusive():
                 with ctx.parked_while_held():
                     self._park(_halt, sched, _say)

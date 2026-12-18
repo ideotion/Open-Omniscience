@@ -40,6 +40,7 @@ def registry(monkeypatch):
     with bg._IMPORT_PAUSE_LOCK:
         bg._IMPORT_PAUSE["open"] = False
         bg._IMPORT_PAUSE["owner"] = None
+        bg._IMPORT_PAUSE["released"] = False
         bg._IMPORT_PAUSE["kinds"].clear()
     with merge._STOPPED_LOCK:
         merge._STOPPED_FOR_RESTORE.clear()
@@ -50,6 +51,7 @@ def registry(monkeypatch):
     with bg._IMPORT_PAUSE_LOCK:
         bg._IMPORT_PAUSE["open"] = False
         bg._IMPORT_PAUSE["owner"] = None
+        bg._IMPORT_PAUSE["released"] = False
         bg._IMPORT_PAUSE["kinds"].clear()
     with merge._STOPPED_LOCK:
         merge._STOPPED_FOR_RESTORE.clear()
@@ -538,48 +540,46 @@ def _parking_job(monkeypatch, held: dict):
     return job, parked, left
 
 
-def test_a_job_parked_while_the_window_holds_is_not_waited_for(registry, monkeypatch):
+def test_a_job_parked_for_the_window_is_named_and_refused_never_waited_for(registry, monkeypatch):
+    """The summary queue parks while the import's window holds the machine: waiting for it could never end, so the run refuses for it
+    by name, as R659 did, and the queue goes on when the window closes."""
+    from src.backup import merge
+
     held = {"on": True}
     job, parked, left = _parking_job(monkeypatch, held)
     job.start_for_operator()
     try:
         assert parked.wait(2)
-        with writer_wait.waiting_allowed(lambda: False):  # an import queue run, which holds its window for the whole run
-            assert bg.running_writer_jobs() == []  # parked, writing nothing: the import does not wait for the job that waits for it
-        # Outside a queue run the hold may be someone else's (a diagnostics bundle, a repair) and end mid-restore: named.
-        assert bg.running_writer_jobs() == [("parking-queue", "Summary & translation queue")]
+        assert bg.running_writer_jobs() == [("parking-queue", "Summary & translation queue")], "still named everywhere"
+        assert bg.parked_writer_labels() == ["Summary & translation queue"]
         with writer_wait.waiting_allowed(lambda: False):
-            held["on"] = False
-            assert left.wait(2)
-            assert bg.running_writer_jobs() == [("parking-queue", "Summary & translation queue")]  # going on: named again
+            t0 = time.monotonic()
+            with pytest.raises(merge.WriterJobsRefused, match="Summary & translation queue") as refused:
+                merge.refuse_while_writer_jobs_run()
+            assert time.monotonic() - t0 < 5 and not isinstance(refused.value, merge.WaitStopped)
+        held["on"] = False
+        assert left.wait(2)
+        assert bg.parked_writer_labels() == [], "going on: no longer parked"
     finally:
         job.cancel()
         job._thread.join(2)
 
 
-def test_a_parked_mark_counts_only_while_a_window_holds(registry, monkeypatch):
+def test_the_queue_wait_refuses_for_a_parked_job(registry, monkeypatch, tmp_path):
+    from src.backup import merge
+    from src.backup.import_queue import ImportQueueManager
+
     held = {"on": True}
     job, parked, _left = _parking_job(monkeypatch, held)
     job.start_for_operator()
     try:
         assert parked.wait(2)
-        monkeypatch.setattr(bg, "_exclusive_window_holds", lambda: False)  # no hold read: the mark alone never leaves a job out
-        with writer_wait.waiting_allowed(lambda: False):
-            assert bg.running_writer_jobs() == [("parking-queue", "Summary & translation queue")]
+        mgr = ImportQueueManager(state_path=tmp_path / "q.json")
+        with writer_wait.waiting_allowed(lambda: False), pytest.raises(merge.WriterJobsRefused, match="Summary"):
+            mgr._wait_for_writers({"kind": "corpus"})
     finally:
         job.cancel()
         job._thread.join(2)
-
-
-def test_an_unreadable_hold_names_the_parked_job(registry, monkeypatch):
-    import src.scheduler.runner as runner
-
-    def boom():
-        raise RuntimeError("unreadable")
-
-    monkeypatch.setattr(runner, "get_scheduler", boom)
-    with writer_wait.waiting_allowed(lambda: False):
-        assert bg._exclusive_window_holds() is False
 
 
 def test_the_summary_queue_parks_through_the_mark():
@@ -722,3 +722,57 @@ def test_a_direct_restore_inside_someone_elses_window_still_closes_its_own_pause
     monkeypatch.setattr(runner, "exclusive_window_open", lambda: True)  # a diagnostics bundle's window, say
     merge.start_jobs_stopped_for_restore()
     assert not bg.import_pause_open() and app.resumed == 1
+
+
+def test_a_restore_after_the_run_gave_back_its_claim_takes_the_pause_over_and_refuses(registry):
+    """The run's end gives back its claim, then still closes its window: a restore that comes in that gap refuses rather than waits, and
+    the old run's end restarts nothing under it."""
+    from src.backup import merge
+
+    app = _AppJob()
+    app.start()
+    run = threading.Thread(target=lambda: None)
+
+    def ender() -> bool:
+        return False
+
+    with writer_wait.waiting_allowed(ender):
+        bg.pause_jobs_for_import(5, owner=run)
+        writer_wait.give_back(ender)
+        bg.release_import_pause(run)
+        assert writer_wait.wait_policy() is None, "a restore from now on refuses rather than waits"
+        job, release = _operator_job()
+        try:
+            with pytest.raises(merge.WriterJobsRefused, match="Your own job") as refused:
+                merge.refuse_while_writer_jobs_run()
+            assert not isinstance(refused.value, merge.WaitStopped)
+            bg.pause_jobs_for_import(0)  # the direct restore's own check, after the run's release: it takes the pause over
+            assert bg.resume_jobs_after_import(run) == [] and bg.import_pause_open(), "the old run's end restarts nothing under it"
+            assert bg.resume_jobs_after_import() == ["app-build"], "the restore's own end closes it"
+        finally:
+            release.set()
+            job.join(5)
+
+
+def test_the_heal_reports_paused_when_its_stop_is_withdrawn_after_it_stopped(monkeypatch):
+    """The rebuild stopped on an ask that is withdrawn afterwards: still reported paused, never failed (the answer is latched)."""
+    from src.analytics import bulk_build
+
+    answers = iter([True, False, False, False])
+
+    def rebuild(session, planned, *, on_progress=None, should_stop=None):
+        assert should_stop() is True  # stopped before the first index; the ask is withdrawn after
+        return []
+
+    class _S:
+        def connection(self):
+            return None
+
+    monkeypatch.setattr(bulk_build, "read_state", lambda session: {"planned": ["ix_a"]})
+    monkeypatch.setattr(bulk_build, "_existing_indexes", lambda conn: set())
+    monkeypatch.setattr(bulk_build, "rebuild_preflight", lambda *a, **k: {"sufficient": True})
+    monkeypatch.setattr(bulk_build, "mention_rows_bound", lambda session: 0)
+    monkeypatch.setattr(bulk_build, "_rebuild_missing", rebuild)
+    monkeypatch.setattr(bulk_build, "note_wait", lambda *a, **k: pytest.fail("a paused heal is never a failure"))
+    out = bulk_build.finish_window(_S(), should_stop=lambda: next(answers))
+    assert out.get("paused") is True and out["missing"] == ["ix_a"]
