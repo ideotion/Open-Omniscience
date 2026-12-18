@@ -52,7 +52,7 @@ def test_one_delegated_listener_and_no_inline_handler_on_the_new_button():
 
 
 def test_a_firing_row_says_when_its_set_is_fewer_than_its_count():
-    """Row 1138: a firing counts every match in its window but keeps the latest-ingested 20,000 ids, so the history row
+    """Row 1138: a firing counts every match in its window but keeps the latest-ingested 5,000 ids, so the history row
     names the smaller set beside its link, as the Home card does."""
     row = function_body(_INS, "wtHistRowHtml")
     assert "h.ids_capped" in row, "the server's flag: only the firing cap is disclosed as the cap"

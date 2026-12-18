@@ -245,7 +245,7 @@ def test_the_card_says_when_it_opens_fewer_articles_than_it_counts(db, monkeypat
     assert card.n == 4 and len(card.article_ids) == 2 and card.signal.get("ids_capped") is True
     assert "Articles the card opens (the latest ingested)" in labels
     assert card.caveat.endswith("opens the latest 2 ingested."), card.caveat  # beside the open action
-    caveat_frame = card.i18n["caveat"][0]
+    caveat_frame = card.i18n["caveat"][1]
     assert caveat_frame["v"] == {"n": 2}, caveat_frame  # a number, so each language writes it its own way
     assert W.watch_history(db, W.list_watches(db)[0]["id"])[0]["ids_capped"] is True
     from src.analytics import alerts
@@ -574,3 +574,74 @@ def test_a_merged_watch_starts_without_the_other_corpus_mark():
 
     merge = (Path(__file__).resolve().parents[1] / "src" / "backup" / "merge.py").read_text(encoding="utf-8")
     assert '" i.last_evaluated_at, i.last_matched_at, NULL, i.filters"' in merge
+
+
+
+def test_filters_stored_in_another_form_re_saved_keep_the_mark(db):
+    from sqlalchemy import text
+
+    for _ in range(2):
+        _art(db, strong=False, days_ago=1)
+    W.create_watch(db, name="W", query="flood", threshold=1, window_days=7, filters={"langs": ["en"]})
+    db.commit()
+    assert W.evaluate_watches(db)
+    db.commit()
+    db.execute(text("""UPDATE watches SET filters = '{ "langs" : [ "en" ] }'"""))  # an older writer's spelling
+    db.commit()
+    wid = W.list_watches(db)[0]["id"]
+    W.update_watch(db, wid, filters={"langs": ["en"]})
+    db.commit()
+    assert W.evaluate_watches(db) == []  # the same question: the mark stays
+    db.execute(text("""UPDATE watches SET filters = '["x"]'"""))  # not an object: compared as stored, never raises
+    db.commit()
+    W.update_watch(db, wid, filters={"langs": ["en"]})
+    db.commit()
+
+
+def test_a_failing_watch_still_has_its_mark_lowered(db, monkeypatch):
+    from sqlalchemy import text
+
+    ids = [_art(db, strong=False, days_ago=1) for _ in range(3)]
+    _fire(db, "flood", threshold=1)
+    db.execute(text("DELETE FROM articles WHERE id = :i"), {"i": ids[-1]})
+    db.commit()
+
+    def broken(*a, **k):
+        raise RuntimeError("this watch's own error")
+
+    monkeypatch.setattr(W, "_recent_matching", broken)
+    W.evaluate_watches(db)
+    db.commit()
+    w = db.query(W.Watch).one()
+    assert max(W._id_list(w.last_seen_ids)) == ids[-2]
+
+
+def test_the_alert_strip_counts_what_each_watch_opens_of_its_tier(db, monkeypatch):
+    from src.analytics import alerts
+
+    monkeypatch.setattr(alerts, "_ANALYSIS_OPENS", 3)
+    fired = [
+        {"id": 1, "name": "big", "query": "a", "n_articles": 3, "article_ids": [10, 11, 12], "ids_capped": False},
+        {"id": 2, "name": "small", "query": "b", "n_articles": 2, "article_ids": [1, 2], "ids_capped": False},
+        {"id": 3, "name": "mixed", "query": "c", "n_articles": 2, "article_ids": [12, 3], "ids_capped": False},
+    ]
+    monkeypatch.setattr(W, "recent_fired_watches", lambda *a, **k: fired)
+    tier = alerts.compute_alerts(db, snapshot={})["tiers"]["watch"]
+    by = {w["name"]: w for w in tier["watches"]}
+    assert tier["article_ids"][:3] == [12, 11, 10]
+    assert (by["big"]["n_opened"], by["big"]["ids_capped"]) == (3, False)
+    assert (by["small"]["n_opened"], by["small"]["ids_capped"]) == (0, True)
+    assert (by["mixed"]["n_opened"], by["mixed"]["ids_capped"]) == (1, True)
+    assert not any("_ids" in w for w in tier["watches"])
+
+
+def test_the_severity_alert_card_opens_and_says_the_latest_of_a_large_tier(db, monkeypatch):
+    from src.analytics import alerts
+    from src.briefing import producers
+
+    monkeypatch.setattr(alerts, "_ANALYSIS_OPENS", 2)
+    fired = [{"id": 1, "name": "w", "query": "a", "n_articles": 4, "article_ids": [4, 3, 2, 1], "ids_capped": False}]
+    monkeypatch.setattr(W, "recent_fired_watches", lambda *a, **k: fired)
+    cards = [c for c in producers.severity_alerts(db) if c.signal.get("tier") == "watch"]
+    assert cards and cards[0].article_ids == [4, 3]
+    assert cards[0].caveat.endswith("It opens the latest 2 ingested of the articles behind this tier.")

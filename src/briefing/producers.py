@@ -2532,8 +2532,9 @@ def watch_matches(session) -> list[Card]:
             rows.append(("Articles the card opens (the latest ingested)", str(len(ids))))
         # Past the cap the caveat beside the open action says what the set holds, not only the math; the number rides
         # as a number, so each language writes it its own way.
-        caveat_fx = {"caveat": [frame(_WATCH_CAVEAT + " It counts every match in its window and opens the latest {n} "
-                                      "ingested.", n=len(ids))]} if capped else {"caveat": [frame(_WATCH_CAVEAT)]}
+        caveat_fx = {"caveat": [frame(_WATCH_CAVEAT)] + (
+            [frame("It counts every match in its window and opens the latest {n} ingested.", n=len(ids))] if capped else []
+        )}
         cards.append(
             Card(
                 type="watch_match",
@@ -3193,7 +3194,7 @@ def severity_alerts(session) -> list[Card]:
     is ONLY ever a provider-declared red hazard alert; nothing is a fabricated urgency, and
     no figure is a score. Degrades to [] when there is nothing to show."""
     try:
-        from src.analytics.alerts import ALERT_CAVEAT, ALERT_METHOD, compute_alerts
+        from src.analytics.alerts import _ANALYSIS_OPENS, ALERT_CAVEAT, ALERT_METHOD, compute_alerts
 
         alerts = compute_alerts(session)
     except Exception as exc:  # noqa: BLE001 - an alert-scan problem must never blank the feed
@@ -3210,6 +3211,7 @@ def severity_alerts(session) -> list[Card]:
         hazards = data.get("hazards", [])
         watches = data.get("watches", [])
         convergences = data.get("convergences", [])
+        tier_ids = list(data.get("article_ids", []))
         # Row 502: the convergence count is the scan's total; the list beside it is capped.
         n_haz, n_watch = len(hazards), len(watches)
         n_conv = max(int(data.get("convergences_total") or 0), len(convergences))
@@ -3254,6 +3256,10 @@ def severity_alerts(session) -> list[Card]:
             Card(
                 type="severity_alert",
                 **_fx(
+                    caveat=[frame(ALERT_CAVEAT)] + (
+                        [frame("It opens the latest {n} ingested of the articles behind this tier.", n=_ANALYSIS_OPENS)]
+                        if len(tier_ids) > _ANALYSIS_OPENS else []
+                    ),
                     title=[
                         frame(
                             "{tier}: {n} alert signal(s)",
@@ -3274,11 +3280,11 @@ def severity_alerts(session) -> list[Card]:
                     "hazards_as_of": alerts.get("hazards_as_of"),
                 },
                 method=ALERT_METHOD,
-                caveat=ALERT_CAVEAT,
                 evidence=evidence,
                 # The corpus article ids behind the tier's watch/convergence evidence
-                # (hazard records are external feed items, not corpus articles).
-                article_ids=list(data.get("article_ids", [])),
+                # (hazard records are external feed items, not corpus articles), newest first and as many as the
+                # analysis window opens; past that the caveat says so (row 1138).
+                article_ids=tier_ids[:_ANALYSIS_OPENS],
                 n=count,
                 key=f"alert:{tier}",
                 trigger=_trigger(

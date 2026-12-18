@@ -490,7 +490,8 @@ def _stored_filters_blob(stored: str | None) -> str | None:
     if not stored:
         return None
     try:
-        return _filters_blob(json.loads(stored))
+        loaded = json.loads(stored)
+        return _filters_blob(loaded) if isinstance(loaded, dict) else stored
     except (ValueError, TypeError):
         return stored
 
@@ -510,8 +511,8 @@ def update_watch(session: Session, watch_id: int, **fields) -> Watch | None:
     if "filters" in fields and fields["filters"] is not None:
         blob = _filters_blob(fields["filters"])
         if blob != _stored_filters_blob(w.filters):
-            w.filters = blob
             w.last_seen_ids = None  # a different question: everything it matches is new to it (row 1146)
+        w.filters = blob
     if "window_days" in fields and fields["window_days"] is not None:
         w.window_days = max(1, int(fields["window_days"]))
     if "enabled" in fields and fields["enabled"] is not None:
@@ -653,6 +654,14 @@ def _stop_if_spent(session: Session) -> None:
         raise StatementTimeout("the watch pass reached its deadline between watches")
 
 
+def _lower_mark(w: Watch, top: int) -> None:
+    """Row 1146: when a watch's mark is above the store's highest id, the newest articles were deleted since it was set
+    and SQLite may hand their ids out again; lower it to the top, so an article that reuses one of them is new."""
+    seen = _id_list(w.last_seen_ids)
+    if seen and max(seen) > top:
+        w.last_seen_ids = json.dumps(sorted({a for a in seen if a <= top} | {top}))
+
+
 def _pass_cutoff(pass_now: datetime, window_days: object) -> datetime | None:
     """The naive cutoff of a window length for one pass, or None when no date can hold it (a stored length out of range
     or not a number): that watch then fails alone, as it always did."""
@@ -690,6 +699,7 @@ def _evaluate_each(session: Session, now_naive: datetime, matcher: Matcher, stop
         if prev is not None and prev != cutoff:
             windows.drop(prev)  # the watches of that length are done
         prev = cutoff
+        _lower_mark(w, pass_top)  # before the watch's own read, so a watch that fails still has its mark kept true
         try:
             if cutoff is None:
                 cutoff = (pass_now - timedelta(days=w.window_days)).replace(tzinfo=None)  # raises: this watch's error
@@ -717,11 +727,6 @@ def _evaluate_each(session: Session, now_naive: datetime, matcher: Matcher, stop
         # and fired the watch on every pass. Counted, never listed: recent can be every match in the window.
         seen = _id_list(w.last_seen_ids)
         mark = max(seen) if seen else None
-        if mark is not None and mark > pass_top:
-            # The newest articles were deleted since the mark was set, so the ids above the store's top may be handed
-            # out again: lower the mark to the top, and keep it lowered even if the watch does not fire this pass.
-            mark = pass_top
-            w.last_seen_ids = json.dumps(sorted({a for a in seen if a <= pass_top} | {pass_top}))
         n_new = len(recent) if mark is None else sum(1 for a in recent if a > mark)
         if len(recent) >= w.threshold and n_new:
             # Row 1138: the COUNT is every match in the window; the ids kept with a firing are the _MAX_FIRING_IDS highest
