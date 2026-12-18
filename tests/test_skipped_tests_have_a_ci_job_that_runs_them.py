@@ -78,6 +78,10 @@ KNOWN_UNCOVERED = {
     # [uiwalk] (playwright) needs a Chromium download as well; no job installs either, the UI click-through runs by hand per release
     "tests/test_analytics45_generate.py": "playwright",
     "tests/test_ui_walk_playwright.py": "playwright",
+    # row 1035: the bounded-decompression bombs per optional codec. No job installs the [compression] extra (zstandard, lz4), and
+    # blosc and python-snappy are no dependency at all (the store reads them only if the user installed them); the stdlib codecs'
+    # cases (zlib, bz2, lzma, gzip) in the same file run in every job
+    "tests/test_decompress_bounded_row1035.py": "blosc+lz4+snappy+zstandard",
 }
 
 _EXTRA_RE = re.compile(r'-e\s+["\']?\.\[([^\]]*)\]')
