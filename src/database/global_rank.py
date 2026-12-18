@@ -903,12 +903,14 @@ def _stream_counts(
 
 
 def _read_candidates(
-    con: Any, phrases: Sequence[Phrase], rows: list[int], totals: FileTotals, n_hits: dict[str, int],
+    con: Any, phrases: Sequence[Phrase], rows: list[int], totals: FileTotals, n_hits: dict[str, int], *,
+    from_text: bool = False,
 ) -> tuple[dict[int, int], dict[str, dict[int, tuple[int, int]]]]:
     """The lengths of ``rows`` and every phrase's instance counts in them, by the cheaper of two exact reads (measured
     at 1M articles, 2 CPUs: a scored pass costs about 1 us per row holding the phrase, an in-memory index of the
     candidates' values about 0.15 ms per candidate): one scored pass per phrase keeping only these rows, or the
-    candidates' indexed values put in a small in-memory index whose instance table is read."""
+    candidates' indexed values put in a small in-memory index whose instance table is read. ``from_text``: always the
+    second (row 1104 B: a page that must make no read of a prefix in the index)."""
     from src.database.fts import _indexed
 
     lengths: dict[int, int] = {}
@@ -919,7 +921,7 @@ def _read_candidates(
             "SELECT id, sz FROM article_fts_docsize WHERE id IN (SELECT value FROM json_each(:ids))", {"ids": part}
         ):
             lengths[int(rid)] = sum(_varints(bytes(sz or b"")))
-    if sum(n_hits[p.match] for p in phrases) <= _SCRATCH_COST * len(rows):
+    if not from_text and sum(n_hits[p.match] for p in phrases) <= _SCRATCH_COST * len(rows):
         for p in phrases:
             counts[p.match] = _stream_counts(con, totals, p, n_hits[p.match], lengths)
         return lengths, counts

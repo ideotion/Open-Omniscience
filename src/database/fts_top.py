@@ -33,6 +33,14 @@ ranking gives; otherwise :func:`page` returns None and the caller ranks every ma
   count is read exactly before it can reach the page. The page is returned only when its last score beats the bound by more
   than the rounding margin; the order is FTS5's (score, then article number).
 
+PREFIXES (row 1104). A prefix the index holds ONE word under ranks as that word, so it is answered from the word's list
+(part A). A prefix of 2 or 3 characters over several words has a list of its own, kept as ``prefix*`` (part B, chosen
+like the words from the index's statistics, :func:`wanted_prefixes`, under its own cap :data:`MAX_PREFIXES` shared between
+scripts). Every FTS5 read of such a prefix merges the posting lists of all its words (about 1 s for a two-letter prefix at
+1M articles, whatever the LIMIT or rowid range), so a prefix ALONE is answered with no such read: the cap is proved from the
+list's record (:func:`_capped_by_list`), the scores use the IDF the list was built under (the order of a one-phrase ranking
+does not depend on it), and the new articles are read from their text. With other words it keeps today's path.
+
 So a stale list costs only speed, and the page is the full ranking's page in every case (R1057). A fuzz test against the full
 ranking fails when the bound check is switched off (tests/test_fts_top_row1093.py).
 """
@@ -75,8 +83,32 @@ MAX_TAIL_FRACTION = 0.05
 #: Words listed at most; the oldest list built goes first (DEPTH 2,000 at 1M articles: about 47 KB a word, so ~47 MB in all).
 MAX_WORDS = 1000
 
+#: Prefix lengths (in characters of the index's own words) that get a list of their own (row 1104 B). A prefix of four or
+#: more characters covers few words and few articles in real text (measured: 0.15 s or less at 1M), so it ranks fast as is.
+PREFIX_LENGTHS = (2, 3)
+
+#: Prefix lists at most, a cap of their own so they never push a word's list out (row 1104 B, Plan: about 94 MB at 1M). It is
+#: shared between the scripts of the library's words by their share of the index (:func:`wanted_prefixes`).
+MAX_PREFIXES = 2000
+
+#: New articles a one-prefix page reads from their text rather than ranking them with FTS5 (row 1104 B: every FTS5 read of a
+#: prefix merges the posting lists of all its words, about 1 s for a two-letter prefix at 1M, so the page makes none).
+MAX_TAIL_READS = 256
+
 #: The bound must be beaten by this relative margin: rounding (fused multiply-add, R1047's TIE) can never decide a page.
 MARGIN = 1e-9
+
+
+def is_prefix(term: str) -> bool:
+    """A prefix list is kept under its prefix and a ``*`` (``th*``): the tokenizer never puts ``*`` inside a word."""
+    return term.endswith("*")
+
+
+def match_of(term: str) -> str:
+    """The MATCH of a listed term alone: the word as a phrase, or the prefix as a prefix phrase (``"th"*``)."""
+    if is_prefix(term):
+        return '"' + term[:-1].replace('"', '""') + '"*'
+    return '"' + term.replace('"', '""') + '"'
 
 
 def min_articles() -> int:
@@ -208,8 +240,12 @@ def _term_of(session: Any, phrase_match: str) -> tuple[str, str | None] | None:
         return None
     if not prefix:
         return toks[0], None
-    only = _only_word_under(session, toks[0])
-    return (only, toks[0]) if only is not None else None
+    under = _words_under(session, toks[0])
+    if len(under) == 1:
+        return under[0], toks[0]
+    if len(under) > 1 and len(toks[0]) in PREFIX_LENGTHS:
+        return toks[0] + "*", None  # row 1104 B: the prefix's own list, when it has one (the page says no_list otherwise)
+    return None
 
 
 _PREFIX_VOCAB = "temp.oo_fts_top_prefix_vocab"
@@ -224,7 +260,13 @@ def _counted(plan: Any, p: Any) -> str:
 
 
 def _only_word_under(session: Any, prefix: str) -> str | None:
-    """The one index word that starts with ``prefix``, or None (none, or two or more). One range read of the index's own
+    """The one index word that starts with ``prefix``, or None (none, or two or more)."""
+    under = _words_under(session, prefix)
+    return under[0] if len(under) == 1 else None
+
+
+def _words_under(session: Any, prefix: str) -> list[str]:
+    """The first two index words that start with ``prefix`` (fewer when there are fewer). One range read of the index's own
     vocabulary through a temp ``fts5vocab`` (it holds no data). It is made once per connection and kept: on the connection
     directly (no writer gate), and only when missing, so a search makes no schema change on a connection that has it."""
     con = session.connection()
@@ -237,8 +279,7 @@ def _only_word_under(session: Any, prefix: str) -> str | None:
         text(f"SELECT term FROM {_PREFIX_VOCAB} WHERE term >= :p ORDER BY term LIMIT 2"),  # noqa: S608  # nosec B608 # a module constant
         {"p": prefix},
     )]
-    under = [t for t in rows if t.startswith(prefix)]
-    return under[0] if len(under) == 1 else None
+    return [t for t in rows if t.startswith(prefix)]
 
 
 def _plain(tree: Any) -> bool:
@@ -280,6 +321,11 @@ def plan_of(session: Any, match: str) -> Plan | None:
         terms[p.index] = t[0]
         if t[1] is not None:
             prefixes[p.index] = t[1]
+    if len(phrases) > 1 and any(is_prefix(t) for t in terms.values()):
+        # Row 1104 B: a prefix over several words is answered from its list only alone. With other words the page must count
+        # the prefix's articles and rank the new ones with FTS5, and each such read merges every word's posting list: slower
+        # than today's one ranked read (measured at 1M: t5* harbour 12.7 s against 8.9 s).
+        return None
     return Plan(match, tree, list(phrases), terms, prefixes)
 
 
@@ -305,7 +351,7 @@ def build_term(session: Any, term: str, *, depth: int | None = None, weights: tu
     depth = DEPTH if depth is None else int(depth)
     wt, wb = weights if weights is not None else fts._bm25_weights()
     reads = gr._SessionReads(session)
-    q = '"' + term.replace('"', '""') + '"'
+    q = match_of(term)
     from src.database import library_generation
 
     session.rollback()
@@ -406,11 +452,12 @@ def build_term(session: Any, term: str, *, depth: int | None = None, weights: tu
                  " watermark = max(watermark, :w), tok = :tk"),
             {"w": watermark, "tk": tok},
         )
-        # The oldest lists go past MAX_WORDS (INSERT OR REPLACE gives a rebuilt word a new rowid, so rowid order is build order).
-        session.execute(text(f"DELETE FROM {TOP} WHERE term IN (SELECT term FROM {WORDS} ORDER BY rowid DESC LIMIT -1 OFFSET :m)"),  # noqa: S608  # nosec B608 # module constants
-                        {"m": MAX_WORDS})
-        session.execute(text(f"DELETE FROM {WORDS} WHERE term IN (SELECT term FROM {WORDS} ORDER BY rowid DESC LIMIT -1 OFFSET :m)"),  # noqa: S608  # nosec B608 # module constants
-                        {"m": MAX_WORDS})
+        # The oldest lists go past MAX_WORDS, and the oldest prefix lists past MAX_PREFIXES, each cap counting its own kind
+        # (INSERT OR REPLACE gives a rebuilt word a new rowid, so rowid order is build order).
+        for kind, cap in (("<>", MAX_WORDS), ("=", MAX_PREFIXES)):
+            over = (f"SELECT term FROM {WORDS} WHERE substr(term, -1) {kind} '*' ORDER BY rowid DESC LIMIT -1 OFFSET :m")  # nosec B608 # module constants
+            session.execute(text(f"DELETE FROM {TOP} WHERE term IN ({over})"), {"m": cap})  # noqa: S608  # nosec B608 # module constants
+            session.execute(text(f"DELETE FROM {WORDS} WHERE term IN ({over})"), {"m": cap})  # noqa: S608  # nosec B608 # module constants
         _prune_changes(session)
         session.commit()
     return True
@@ -514,10 +561,29 @@ def page(session: Any, plan: Plan, k: int, *, gate: str, weights: tuple[float, f
     if any(int(meta[t][9]) < k for t in terms):
         return no("deeper_than_list")
     avgdl = totals.tokens / totals.rows
-    # Counted here, never kept: nothing of the query outlives the search (R1021).
-    hits = {p.index: int(session.execute(text("SELECT count(*) FROM (SELECT rowid FROM article_fts WHERE article_fts MATCH :q)"),
-                                          {"q": _counted(plan, p)}).scalar() or 0) for p in plan.phrases}
-    idf_now = {p.index: gr.idf(totals.rows, hits[p.index]) for p in plan.phrases}
+    watermark = min(int(meta[t][6]) for t in terms)
+    # ONE PREFIX ALONE (row 1104 B): no FTS5 read of the prefix at all, since each one merges every word's posting list (the
+    # cost the list exists to avoid). The order of a one-phrase ranking does not depend on the phrase's IDF (every score is
+    # that one positive IDF times a term of the row's own counts and length), so the scores here use the IDF the list was
+    # built under, the bound included; and the new articles above the watermark (at most MAX_TAIL_READS) are scored from
+    # their text with the same IDF instead of being ranked by FTS5. Any other query counts its phrases as before.
+    tail_ids: list[int] = []
+    alone = len(plan.phrases) == 1 and plan.tree.kind == "phrase" and is_prefix(plan.terms[plan.phrases[0].index])
+    if alone:
+        tail_ids = [int(r[0]) for r in session.execute(
+            text("SELECT id FROM article_fts_docsize WHERE id > :w ORDER BY id LIMIT :n"), {"w": watermark, "n": MAX_TAIL_READS + 1})]
+        alone = len(tail_ids) <= MAX_TAIL_READS
+    if alone:
+        _count("one_prefix")
+        m0 = meta[plan.terms[plan.phrases[0].index]]
+        hits = {plan.phrases[0].index: int(m0[5])}
+        idf_now = {plan.phrases[0].index: gr.idf(int(m0[3]), int(m0[5]))}
+    else:
+        tail_ids = []
+        # Counted here, never kept: nothing of the query outlives the search (R1021).
+        hits = {p.index: int(session.execute(text("SELECT count(*) FROM (SELECT rowid FROM article_fts WHERE article_fts MATCH :q)"),
+                                              {"q": _counted(plan, p)}).scalar() or 0) for p in plan.phrases}
+        idf_now = {p.index: gr.idf(totals.rows, hits[p.index]) for p in plan.phrases}
     stale = []
     bound_of: dict[int, float] = {}
     for p in plan.phrases:
@@ -529,7 +595,6 @@ def page(session: Any, plan: Plan, k: int, *, gate: str, weights: tuple[float, f
         if grow > MAX_DRIFT or ratio > MAX_DRIFT:
             stale.append(plan.terms[p.index])
         bound_of[p.index] = float(m[8]) * grow * ratio
-    watermark = min(int(meta[t][6]) for t in terms)
     if totals.rows and (int(session.execute(text("SELECT count(*) FROM article_fts_docsize WHERE id > :w"), {"w": watermark}).scalar() or 0)
                         > MAX_TAIL_FRACTION * totals.rows):
         stale.extend(terms)
@@ -570,7 +635,7 @@ def page(session: Any, plan: Plan, k: int, *, gate: str, weights: tuple[float, f
     )}
     if again != meta or _state(session) != (gen, tok) or any(held.get(t, 0) != int(meta[t][10]) for t in terms):
         return no("moved")
-    cands = sorted(set(listed_len) | {i for i in changed if i <= watermark})
+    cands = sorted(set(listed_len) | {i for i in changed if i <= watermark} | set(tail_ids))
     keep = _gated(session, cands, gate)
     lengths: dict[int, int] = {}
     for at in range(0, len(keep), gr._CHUNK):
@@ -584,7 +649,9 @@ def page(session: Any, plan: Plan, k: int, *, gate: str, weights: tuple[float, f
             return no("length_moved", terms)  # a rewrite no trigger saw: never trusted
     keep = [i for i in keep if i in lengths]  # an article gone from the index
     known: dict[int, set[int]] = {i: {pi for pi in counts if i in counts[pi]} for i in keep}
-    rewritten = {i for i in keep if i in changed}  # its listed counts are gone; nothing bounds it: read before it can be ranked
+    # A rewritten row's listed counts are gone, and a new one (one prefix alone) has none: nothing bounds them, read before
+    # either can be ranked.
+    rewritten = {i for i in keep if i in changed or i > watermark}
     for i in rewritten:
         known[i] = set()
     positive = [p.index for p in plan.phrases]
@@ -611,12 +678,19 @@ def page(session: Any, plan: Plan, k: int, *, gate: str, weights: tuple[float, f
             upper[i] = float("inf")
         else:
             upper[i] = sum(term_score(pi, i) for pi in known[i]) + sum(bound_of[pi] for pi in positive if pi not in known[i])
-    # The new articles, ranked by FTS5 among themselves (they hold their own exact scores).
-    sql, bound = fts._ranked_sql(plan.match, "article_fts.rowid > :oo_top_w", {"oo_top_w": watermark}, weights=(wt, wb),
-                                 exclude_quarantined=True, limit=k, with_score=True)
-    tail = {int(r[0]): float(r[1]) for r in session.execute(text(sql), bound).fetchall()}
-    if len(_gated(session, list(tail), gate)) != len(tail):
-        return no("orphan")  # an index row whose article is gone (a damaged index): the full ranking leaves it out
+    tail: dict[int, float] = {}
+    if alone:
+        new_held = int(session.execute(text("SELECT count(*) FROM articles WHERE id IN (SELECT value FROM json_each(:ids))"),
+                                       {"ids": gr._ids_json(tail_ids)}).scalar() or 0) if tail_ids else 0
+        if new_held != len(tail_ids):
+            return no("orphan")  # an index row whose article is gone (a damaged index), as below
+    else:
+        # The new articles, ranked by FTS5 among themselves (they hold their own exact scores).
+        sql, bound = fts._ranked_sql(plan.match, "article_fts.rowid > :oo_top_w", {"oo_top_w": watermark}, weights=(wt, wb),
+                                     exclude_quarantined=True, limit=k, with_score=True)
+        tail = {int(r[0]): float(r[1]) for r in session.execute(text(sql), bound).fetchall()}
+        if len(_gated(session, list(tail), gate)) != len(tail):
+            return no("orphan")  # an index row whose article is gone (a damaged index): the full ranking leaves it out
     reads_done = 0
     while True:
         merged = sorted([*scores.items(), *tail.items()], key=lambda x: (x[1], x[0]))
@@ -631,7 +705,8 @@ def page(session: Any, plan: Plan, k: int, *, gate: str, weights: tuple[float, f
         reads_done += len(batch)
         if reads_done > MAX_READS:
             return no("too_many_reads", stale)
-        fresh = gr._read_candidates(reads, plan.phrases, batch, totals, {p.match: hits[p.index] for p in plan.phrases})
+        fresh = gr._read_candidates(reads, plan.phrases, batch, totals, {p.match: hits[p.index] for p in plan.phrases},
+                                    from_text=alone)
         for p in plan.phrases:
             got = fresh[1].get(p.match, {})
             for i in batch:
@@ -709,6 +784,75 @@ def wanted_terms(session: Any) -> list[str]:
         con.exec_driver_sql(f"DROP TABLE IF EXISTS {_TEMP_VOCAB}")
 
 
+def _script(ch: str) -> str:
+    """The script a word's first character is written in (``LATIN``, ``CYRILLIC``, ``ARABIC``, ``CJK``...), from its Unicode
+    name; digits are ``DIGIT``. Only used to share :data:`MAX_PREFIXES` between the library's scripts."""
+    import unicodedata
+
+    name = unicodedata.name(ch, "")
+    return name.split(" ", 1)[0] if name else "OTHER"
+
+
+def wanted_prefixes(session: Any, *, cap: int | None = None) -> list[str]:
+    """The prefixes to list (row 1104 B): every prefix of :data:`PREFIX_LENGTHS` characters that two or more index words start
+    with and whose words' article counts add up to at least :func:`min_articles` (the build then counts the articles holding
+    any of them and lists the prefix only when they are at least that many), as ``prefix*``.
+
+    Chosen from the index's statistics alone, like the words (R1021). The cap is SHARED BETWEEN SCRIPTS by their share of the
+    index (the sum of their words' article counts), so one language cannot starve another in a mixed library: each script first
+    gets its share of the cap, filled with its commonest prefixes, then any slot a script leaves unused goes to the commonest
+    prefixes left, whatever their script. Prefixes of one script (en, fr and de all write ``con``) serve every language
+    written in it."""
+    cap = MAX_PREFIXES if cap is None else int(cap)
+    if cap <= 0:
+        return []
+    con = session.connection()
+    con.exec_driver_sql(f"CREATE VIRTUAL TABLE IF NOT EXISTS {_TEMP_VOCAB} USING fts5vocab(main, article_fts, row)")
+    # One pass over the vocabulary (each read of an fts5vocab table reads the whole index: about 4 s at 1M articles).
+    by_first: dict[str, int] = {}
+    sums: dict[str, list[int]] = {}  # prefix -> [words, sum of their article counts]
+    try:
+        for term, docs in session.execute(text(f"SELECT term, doc FROM {_TEMP_VOCAB}")):  # noqa: S608  # nosec B608 # a module constant
+            if not term:  # a NULL or empty term (an index can hold one) names no prefix
+                continue
+            term, docs = str(term), int(docs or 0)
+            by_first[term[0]] = by_first.get(term[0], 0) + docs
+            for n in PREFIX_LENGTHS:
+                if len(term) < n:  # the guard-clause form: no loop here ends in a bare ``if`` (R163)
+                    continue
+                acc = sums.setdefault(term[:n], [0, 0])
+                acc[0] += 1
+                acc[1] += docs
+    finally:
+        con.exec_driver_sql(f"DROP TABLE IF EXISTS {_TEMP_VOCAB}")
+    weight: dict[str, int] = {}
+    for ch, docs in by_first.items():
+        sc = _script(ch)
+        weight[sc] = weight.get(sc, 0) + docs
+    floor = min_articles()
+    found = [(acc[1], pre + "*") for pre, acc in sums.items() if acc[0] >= 2 and acc[1] >= floor]
+    found.sort(key=lambda x: (-x[0], x[1]))
+    total = sum(weight.values()) or 1
+    share = {sc: int(cap * w // total) for sc, w in weight.items()}
+    chosen: list[str] = []
+    taken: set[str] = set()
+    used: dict[str, int] = {}
+    for _docs, term in found:  # each script's share first, its commonest prefixes first
+        sc = _script(term[0])
+        if used.get(sc, 0) < share.get(sc, 0):
+            used[sc] = used.get(sc, 0) + 1
+            chosen.append(term)
+            taken.add(term)
+    for _docs, term in found:  # then the slots left over, to the commonest prefixes left
+        if len(chosen) >= cap:
+            break
+        if term not in taken:
+            chosen.append(term)
+            taken.add(term)
+    order = {t: i for i, (_d, t) in enumerate(found)}
+    return sorted(chosen[:cap], key=lambda t: order[t])
+
+
 def due_terms(session: Any, want: list[str] | None = None) -> list[str]:
     """The words whose list is missing, or worth building again (the statistics drifted past :data:`MAX_DRIFT`, too many new
     articles above its watermark, or too many rewritten ones): missing ones first."""
@@ -734,8 +878,8 @@ def due_terms(session: Any, want: list[str] | None = None) -> list[str]:
             if m is None:
                 continue
             tail = int(session.execute(text("SELECT count(*) FROM article_fts_docsize WHERE id > :w"), {"w": int(m[4])}).scalar() or 0)
-            q = '"' + w.replace('"', '""') + '"'
-            hits = int(session.execute(text("SELECT count(*) FROM (SELECT rowid FROM article_fts WHERE article_fts MATCH :q)"), {"q": q}).scalar() or 0)
+            hits = int(session.execute(text("SELECT count(*) FROM (SELECT rowid FROM article_fts WHERE article_fts MATCH :q)"),
+                                       {"q": match_of(w)}).scalar() or 0)
             drift = max(avgdl / (float(m[2]) / float(m[1])), gr.idf(totals.rows, hits) / gr.idf(int(m[1]), int(m[3])))
             if (drift > MAX_DRIFT or tail > MAX_TAIL_FRACTION * totals.rows
                     or changes_max - int(m[5]) > MAX_CHANGED // 2):
@@ -750,6 +894,8 @@ class Builder:
 
     START_DELAY_S = 120.0
     PERIOD_S = 900.0
+    #: How often a builder that gave way to an import, a re-index or a collection pass looks again.
+    BUSY_POLL_S = 5.0
 
     def __init__(self, session_factory: Callable[[], Any] | None = None) -> None:
         self._last_key: bytes | None = None
@@ -759,6 +905,9 @@ class Builder:
         self._wake = threading.Event()
         self._session_factory = session_factory
         self.built = 0
+        #: Prefixes whose words add up past the threshold but whose articles were counted under it, per index state (a
+        #: prefix's words can share articles): not built, and not counted again until the index moves.
+        self._below: dict[bytes, set[str]] = {}
 
     def start(self, *, delay_s: float | None = None) -> None:
         if os.getenv("OO_SEARCH_TOP_AUTOSTART", "1") == "0":
@@ -827,7 +976,7 @@ class Builder:
         from src.database.writer import connection_first, write_lock
 
         while self._busy() and not self._stop.is_set():
-            self._stop.wait(5.0)
+            self._stop.wait(self.BUSY_POLL_S)
         if self._stop.is_set():
             return 0
         s = self._session()
@@ -845,7 +994,7 @@ class Builder:
             s.rollback()
             if totals is None or totals.key == self._last_key:
                 return 0
-            want = wanted_terms(s)
+            want = wanted_terms(s) + wanted_prefixes(s)
             terms = due_terms(s, want)
             s.rollback()
             if _has_tables(s):
@@ -865,12 +1014,16 @@ class Builder:
                 if self._stop.is_set():
                     break
                 while self._busy() and not self._stop.is_set():
-                    self._stop.wait(5.0)
+                    self._stop.wait(self.BUSY_POLL_S)
                 if self._stop.is_set():
                     break
-                if build_term(s, term, stop=self._stop):
+                if term in self._below.get(totals.key, ()):
+                    continue  # its articles were counted under the threshold on this same index: not counted again
+                if build_term(s, term, stop=self._stop, min_hits=min_articles() if is_prefix(term) else 0):
                     n += 1
                     self.built += 1
+                elif is_prefix(term) and not self._stop.is_set():
+                    self._below = {totals.key: self._below.get(totals.key, set()) | {term}}
             if not self._stop.is_set():
                 self._last_key = totals.key
             return n
@@ -899,6 +1052,28 @@ def top_page(session: Any, query: str, k: int, *, cap: int, expand: Any = None, 
         return None
 
 
+def _capped_by_list(session: Any, plan: Plan, cap: int, gate: str) -> bool:
+    """True when a one-prefix search provably holds more than ``cap`` articles the gate keeps, read from its list's record
+    without an FTS5 read of the prefix (row 1104 B: each merges every word's posting list). A lower bound: the articles the
+    prefix was in at the build, less every article that can have left it since (each logged rewrite twice over, as a rewrite
+    and as a freed number taken again at or below the watermark, and every row gone from at or below the watermark) and
+    every article the gate leaves out. False (count as before) for any other query or when the bound is not past the cap."""
+    from src.database import global_rank as gr
+
+    if len(plan.phrases) != 1 or plan.tree.kind != "phrase" or not is_prefix(plan.terms[plan.phrases[0].index]):
+        return False
+    m = session.execute(text(f"SELECT hits, rows, watermark, change_seq FROM {WORDS} WHERE term = :t"),  # noqa: S608  # nosec B608 # a module constant
+                        {"t": plan.terms[plan.phrases[0].index]}).fetchone()
+    totals = gr.file_totals(gr._SessionReads(session))
+    if m is None or totals is None:
+        return False
+    tail = int(session.execute(text("SELECT count(*) FROM article_fts_docsize WHERE id > :w"), {"w": int(m[2])}).scalar() or 0)
+    gone = max(0, int(m[1]) - (totals.rows - tail))
+    changed = int(session.execute(text(f"SELECT count(*) FROM {CHANGES} WHERE seq > :s"), {"s": int(m[3])}).scalar() or 0)  # noqa: S608  # nosec B608 # a module constant
+    left_out = int(session.execute(text("SELECT count(*) FROM articles a WHERE NOT (1" + gate.replace("article_fts.rowid", "a.id") + ")")).scalar() or 0)  # nosec B608 # the module gate fragment
+    return int(m[0]) - gone - 2 * changed - left_out > cap
+
+
 def _top_page(session: Any, query: str, k: int, *, cap: int, expand: Any = None, near_default: int | None = None,
               exact: bool = False) -> list[int] | None:
     """The user list's first ``k`` relevance-ordered ids for ``query`` from the lists, or None (the caller ranks every match).
@@ -920,12 +1095,13 @@ def _top_page(session: Any, query: str, k: int, *, cap: int, expand: Any = None,
     if plan is None:
         return None
     gate = fts._user_gate()
-    n = session.execute(
-        text("SELECT count(*) FROM (SELECT rowid FROM article_fts WHERE article_fts MATCH :q" + gate + " LIMIT :lim)"),  # nosec B608 # the module gate fragment
-        {"q": match, "lim": cap + 1},
-    ).scalar()
-    if int(n or 0) <= cap:
-        return None  # the list's total is a real count here: the full ranking answers it (it is not slow at this size)
+    if not _capped_by_list(session, plan, cap, gate):
+        n = session.execute(
+            text("SELECT count(*) FROM (SELECT rowid FROM article_fts WHERE article_fts MATCH :q" + gate + " LIMIT :lim)"),  # nosec B608 # the module gate fragment
+            {"q": match, "lim": cap + 1},
+        ).scalar()
+        if int(n or 0) <= cap:
+            return None  # the list's total is a real count here: the full ranking answers it (it is not slow at this size)
     outcome: list[Outcome] = []
     ids = page(session, plan, k, gate=gate, outcome=outcome)
     for _ in range(2):  # the index moved during the read (a collector write): read again rather than rank every match
