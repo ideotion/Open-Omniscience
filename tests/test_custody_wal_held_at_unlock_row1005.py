@@ -567,6 +567,8 @@ def test_an_untouched_store_with_a_holder_still_open_is_encrypted_on_posix(tmp_p
     (sqlite3.OperationalError("disk I/O error"), "in use by another connection"),
     (sqlite3.OperationalError("database is locked"), "in use by another connection"),
     (sqlite3.DatabaseError("database disk image is malformed"), "could not be copied for encryption"),  # never called "in use"
+    (sqlite3.OperationalError("attempt to write a readonly database"), "could not be copied for encryption"),
+    (sqlite3.OperationalError("unable to open database file"), "could not be copied for encryption"),
 ])
 def test_a_raw_sqlite_error_at_the_drain_is_said_in_fixed_words(tmp_path, monkeypatch, raised, said, caplog):
     """Row 1023: after a refusal inside the swap window (its side files removed), the drain's checkpoint can meet a raw SQLite
@@ -588,3 +590,21 @@ def test_a_raw_sqlite_error_at_the_drain_is_said_in_fixed_words(tmp_path, monkey
     assert said in words and "custody.db" in words
     assert str(raised) not in words and got.value.__cause__ is None and got.value.__suppress_context__
     assert type(raised).__name__ in caplog.text and str(raised) not in caplog.text
+
+
+def test_a_real_busy_store_is_said_in_use_by_sqlites_own_error_name(tmp_path):
+    """Row 1023: the classification reads SQLite's own error name where the driver gives one (a real lock, not a made-up message)."""
+    p = tmp_path / "held.db"
+    a = sqlite3.connect(str(p))
+    a.execute("CREATE TABLE t(x)")
+    a.commit()
+    a.execute("BEGIN EXCLUSIVE")
+    b = sqlite3.connect(str(p), timeout=0)
+    try:
+        with pytest.raises(sqlite3.OperationalError) as got:
+            b.execute("SELECT * FROM t").fetchall()
+    finally:
+        b.close()
+        a.rollback()
+        a.close()
+    assert encrypt_tool._held_by_another(got.value)

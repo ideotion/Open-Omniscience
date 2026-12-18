@@ -4,7 +4,8 @@
 2. A leftover beside a library kept outside the data folder is labelled as outside it (``.../``), never ``<data>/``.
 3. A copy stopped between ``mkdtemp`` and its first look at the folder removes that empty folder instead of reporting a plaintext
    copy left on disk.
-4. A relative or in-memory ``DATABASE_URL`` adds no folder to the sweep (its parent would be the folder the app started from).
+4. An in-memory (or file-less) ``DATABASE_URL`` adds no folder to the sweep (it made the folder the app started from sweepable);
+   a relative one adds the folder it is opened in, where its private copies are made (security read A of #2706).
 """
 
 from __future__ import annotations

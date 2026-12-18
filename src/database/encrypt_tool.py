@@ -335,13 +335,24 @@ def _drain_wal(p: Path) -> None:
         # unlock. An operational refusal (busy, locked, I/O) is the in-use case; any other (a damaged file, not a database) is not
         # called "in use", it is said as a store that could not be read for the encryption (Opus read of #2706).
         _LOG.warning("the checkpoint before encrypting %s was refused (%s); it stays pending", p.name, type(exc).__name__)
-        words = _IN_USE_BEFORE_ENCRYPTING if isinstance(exc, sqlite3.OperationalError) else _SOURCE_UNREADABLE
+        words = _IN_USE_BEFORE_ENCRYPTING if _held_by_another(exc) else _SOURCE_UNREADABLE
         raise EncryptToolError(sentence.said(words, name=p.name)) from None
     # busy == 1 with every frame copied (log == checkpointed) is a reader that kept the -wal from being TRUNCATED, not from being
     # copied: the main file then holds every committed row, and the fingerprint below sees any later write. Frames left uncopied
     # (or an answer that cannot be read) leave the store pending.
     if row is not None and row[0] != 0 and not (row[1] >= 0 and row[1] == row[2]):
         raise EncryptToolError(sentence.said(_IN_USE_BEFORE_ENCRYPTING, name=p.name))
+
+
+def _held_by_another(exc: BaseException) -> bool:
+    """Row 1023 (security read B of #2706): only a busy or locked store, or the I/O error SQLite answers after a refusal inside
+    the swap window removed its side files, is said as in use; a read-only or unopenable store is not (it would never be "tried
+    again" with any other result). Read from SQLite's own error name, else from its fixed message."""
+    name = str(getattr(exc, "sqlite_errorname", "") or "")
+    if name:
+        return name in ("SQLITE_BUSY", "SQLITE_LOCKED") or name.startswith(("SQLITE_BUSY_", "SQLITE_LOCKED_", "SQLITE_IOERR"))
+    text = str(exc).lower()
+    return "database is locked" in text or "database table is locked" in text or "disk i/o error" in text
 
 
 def _main_file_digest(p: Path) -> str:
