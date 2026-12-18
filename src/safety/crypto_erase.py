@@ -2532,7 +2532,8 @@ def _copy_patterns(folder: Path, base: Path, dbs: list[Path]) -> list[re.Pattern
         stem, suffix = re.escape(db.stem), re.escape(db.suffix)
         pats.append(re.compile(rf"{stem}\.(?:salvage|damaged|rebuild|pre-rebuild)-{_STAMP}(?:-\d+)?{suffix}{_COPY_TAIL}"))
         pats.append(re.compile(rf"pre-encrypt-{_STAMP}-{re.escape(db.name)}{_COPY_TAIL}"))
-        pats.append(re.compile(rf"{re.escape(db.name)}\.enc-{_STAMP}{_COPY_TAIL}"))
+        # row 1107: an encryption run's sidecar (``.held``) goes with its copy, so no name of the store is left behind
+        pats.append(re.compile(rf"{re.escape(db.name)}\.enc-{_STAMP}(?:{_COPY_TAIL}|\.held)"))
     if folder == base:
         pats.append(re.compile(rf"pre-restore-{_STAMP}\.db{_COPY_TAIL}"))
     return pats

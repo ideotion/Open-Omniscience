@@ -33,6 +33,7 @@ The key goes to SQLCipher only as a bound value, and no path or key is in any me
 from __future__ import annotations
 
 import logging
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -410,6 +411,24 @@ def _one(part: Part, key: str, main: Path) -> dict:
     return out
 
 
+def parts_may_hold_plaintext(main: Path) -> bool:
+    """Whether the parts of the library at ``main`` cannot be shown free of plaintext (row 1109, for a caller that must
+    refuse unless they are): a parts folder that exists but cannot be listed, an at-rest record that exists but cannot be
+    read (its pins could not be told), or any part :func:`plaintext_parts` names. Answers True when any of these reads
+    raises."""
+    from src.database import at_rest_state
+
+    try:
+        folder = main.parent / at_rest_state.SEGMENT_DIR
+        if folder.exists():
+            os.listdir(folder)  # raises when the folder cannot be listed: plaintext_parts would read that as no parts
+        if not at_rest_state.plaintext_pins_readable(main):
+            return True  # a record that exists but cannot be read may name a pinned plaintext copy
+        return bool(plaintext_parts(main))
+    except Exception:  # noqa: BLE001 - cannot tell: not shown free
+        return True
+
+
 def plaintext_parts(main: Path) -> list[str]:
     """The at-rest names of the parts that may still hold plaintext beside an encrypted shared file, for the status: a part
     file whose header is plaintext or could not be read, a retired copy (``.old-``) whose header is plaintext or could not be
@@ -438,24 +457,42 @@ def plaintext_parts(main: Path) -> list[str]:
 
 
 def _may_be_plaintext(path: Path) -> bool:
-    import os
+    """Whether the part file at ``path`` may hold plaintext: its header is not an encrypted one, or could not be read.
+
+    R789 (row 1109): on POSIX the header is read through :func:`connect.store_reader` at an explicit offset and no
+    descriptor on the part is closed here, since ``segment_open`` may hold connections, and their locks, on it; closing
+    any descriptor on a file drops every lock this process holds on it. A link is never followed (said to be pending);
+    a file that is not a regular one is not the app's (the opener refuses it; the erase covers the folder). Windows has
+    no such locks, and reads as it always did."""
     import stat
 
+    from src.database import connect as connect_mod
     from src.database import segment_open
 
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
     try:
-        fd = os.open(path, flags | getattr(os, "O_BINARY", 0))
+        st = os.lstat(path)
     except OSError:
         return True  # unread: said to be pending, never "complete" on a guess
+    if stat.S_ISLNK(st.st_mode):
+        return True
+    if not stat.S_ISREG(st.st_mode):
+        return False
+    if os.name == "nt":
+        try:
+            with open(path, "rb") as fh:
+                return segment_open._header_encrypted(fh.read(100)) is not True
+        except Exception:  # noqa: BLE001
+            return True
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            return False  # not a file of the app's (the opener refuses it; the erase covers the folder)
-        return segment_open._header_encrypted(os.read(fd, 100)) is not True
+        with connect_mod.store_reader(path) as fd:
+            head = connect_mod.read_at(fd, 100, 0)
+            got = os.fstat(fd)
+        if (got.st_dev, got.st_ino) != (st.st_dev, st.st_ino):
+            return True  # the name led to another file by the time of the read: not shown free
+        return segment_open._header_encrypted(head) is not True
     except Exception:  # noqa: BLE001
         return True
-    finally:
-        os.close(fd)
+
 
 def finish(key: str, main: Path) -> tuple[list[str], list[str]]:
     """The unlock-time finish (``at_rest_state.finish_pending``, R742) for the parts still plaintext beside the encrypted

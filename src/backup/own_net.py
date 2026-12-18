@@ -834,9 +834,18 @@ def _matches_record(name: str, st: os.stat_result, recorded, sqlite_head: Callab
     want = tuple(recorded)
     if want == _file_id(st):
         return True
-    if want[:3] != (st.st_dev, st.st_ino, st.st_size) or overwritten_before(name, st) is None:
+    mark = overwritten_before(name, st) if want[:3] == (st.st_dev, st.st_ino, st.st_size) else None
+    if mark is None:
         return False
-    return sqlite_head() is False
+    head = sqlite_head()
+    if head is False:
+        return True
+    # Row 1108: a ``pending`` mark left by a rewrite that never wrote (a stop between the mark and its first page): the head is
+    # still SQLite's and the file's modification time is the one the record holds, so no write reached it since it was made. It
+    # stays the copy (its change time may have moved, e.g. a chmod), never "unrecorded".
+    # The record's modification time (a stat by name, as this one) is the witness; the mark's own times come from a handle, which
+    # Windows can report differently (row 591), so they are not compared.
+    return head is True and mark.get("outcome") == "pending" and want[3] == st.st_mtime_ns
 
 
 def overwritten_before(name: str, st: os.stat_result) -> dict | None:
@@ -871,9 +880,10 @@ def note_overwritten(name: str, st: os.stat_result, outcome: str, plain: bool | 
     wrote nothing takes its ``pending`` mark back. Never raises. Returns whether the mark is on the disk: a ``pending`` mark that
     cannot be written refuses the rewrite (nothing is changed), so random first bytes never stand without a mark (Opus read
     on 5bad88759); a later ``whole``/``partial`` mark that cannot be written leaves the ``pending`` one in place."""
-    from src.safety.file_lock import atomic_replace, file_lock
-
     try:
+        # row 1108: the import inside the try, so "never raises" holds
+        from src.safety.file_lock import atomic_replace, file_lock
+
         path = _record_path()
         with file_lock(path):
             cur = _record_for_write()
@@ -897,9 +907,10 @@ def note_overwritten(name: str, st: os.stat_result, outcome: str, plain: bool | 
 
 def drop_overwritten(name: str) -> None:
     """The file ``name`` is gone: its mark goes too. Never raises."""
-    from src.safety.file_lock import atomic_replace, file_lock
-
     with suppress(Exception):
+        # row 1108: the import inside, so "never raises" holds
+        from src.safety.file_lock import atomic_replace, file_lock
+
         path = _record_path()
         with file_lock(path):
             cur = _record_for_write()
