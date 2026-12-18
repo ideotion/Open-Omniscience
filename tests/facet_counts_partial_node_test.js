@@ -38,7 +38,7 @@ const chips = (data) => new Function("_anArtFacetData", "_anArtFacetSel", "esc",
 const rows = {sources: [{source_id: 1, name: "A", n: 12}], languages: [{language: "en", n: 40}]};
 const cut = chips({...rows, partial: true, corpusN: 900});
 assert.ok(cut.includes("≥12") && cut.includes("≥40"), cut);
-assert.ok(cut.includes("an-art-facets-partial") && cut.includes("Counted among the 900 most relevant matched articles only"), cut);
+assert.ok(cut.includes("an-art-facets-partial") && cut.includes("Counted among the 900 articles this analysis read only"), cut);
 const whole = chips({...rows, partial: false, corpusN: 52});
 assert.ok(!whole.includes("≥") && !whole.includes("an-art-facets-partial"), whole);
 

@@ -1821,7 +1821,7 @@
       return `<div style="margin:4px 0 8px">`
         + (srcChips ? `<div style="margin-bottom:4px">${_anCtlLabel(t("source"), ".85em")} ${srcChips}</div>` : "")
         + (langChips ? `<div>${_anCtlLabel(t("language"), ".85em")} ${langChips}</div>` : "")
-        + (partial ? `<div class="hint muted" id="an-art-facets-partial">${esc(tf("Counted among the {n} most relevant matched articles only, so each count is a lower bound.", {n: _anArtFacetData.corpusN}))}</div>` : "")
+        + (partial ? `<div class="hint muted" id="an-art-facets-partial">${esc(tf("Counted among the {n} articles this analysis read only, so each count is a lower bound.", {n: _anArtFacetData.corpusN}))}</div>` : "")
         + `<button class="tiny" style="margin-top:4px" data-on-click="anApplyArticlesFilter()">${esc(t("Apply filter"))}</button>`
         + `</div>`;
     }
