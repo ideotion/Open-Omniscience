@@ -5,14 +5,17 @@ A bulk summarize/translate run and an AI keyword or custom-prompt run over a SEA
 language filters apply. The code said "uncapped", and a search matching more ran over what survived the filters among the best
 20,000 with nothing said. :func:`resolve_search` now:
 
-* runs over EVERY match when the exact count of the search with its filters is at most the cap (one more unranked pass, the
-  same gates as the list; the run stays bounded, as every article's text is held for it);
+* runs over EVERY match when the exact count of the search with its filters fits the run's bound (one more unranked pass under
+  the search count's own deadline and memory stop, the same gates as the list; the run stays bounded, as every article's text
+  is held for it);
 * otherwise keeps what it took and returns ``cut = {"cap": N, "matching": M, "taken": T}`` (M the exact count, ``None`` when it
-  could not be counted, as over corpus segment files that cannot be read): the runs put it on their start and done lines, the
-  queue keeps it on its entry, and the page says it before the run and in the result, x12;
-* refuses with :func:`cut_empty_refusal` (never "no matching articles") when the cut leaves nothing although articles match.
+  could not be counted; ``"listed": False`` when the matches fit the bound but could not be listed, as over corpus segment
+  files): the runs put it on their start and done lines, the queue keeps it on its entry, and the page says it before the run
+  and in the result, x12;
+* refuses with :func:`cut_empty_refusal` (never "no matching articles") when the cut took nothing although articles match.
 
-An explicit article id list, and a run with its own explicit ``limit``, are never cut by this.
+An explicit article id list is never cut. An explicit ``limit`` the run reached is the caller's bound; one the text search's
+cap kept it from reaching (a limit above the cap, or filters that pass fewer among the ranked) is said as a cut.
 """
 
 from __future__ import annotations
@@ -46,9 +49,8 @@ def cut_empty_refusal(cut: dict) -> str:
 def resolve_search(db: Session, *, cap: int | None, **search) -> tuple[list, int, dict | None]:
     """``(articles, total, cut)`` for a run over ``search`` (query + filters); ``cut`` is ``None`` when nothing was left out.
 
-    ``cap`` is the run's own explicit bound: at most the text search's, it is the caller's choice and no cut is said; above it
-    (or none), the text search's is the one that binds. ``cut["listed"]`` is False when every match fits the bound but could
-    not be listed for the run (a library stored in parts, or an article gone between the count and the load)."""
+    ``cap`` is the run's own explicit bound (``None``: none). The run's bound is the smaller of it and the text search's."""
+    from src.analytics import corpus_files as _cf
     from src.api.main import _load_articles_in_order, _query_articles, _search_count_deadline_s
     from src.database.maintenance import statement_deadline
 
@@ -56,14 +58,20 @@ def resolve_search(db: Session, *, cap: int | None, **search) -> tuple[list, int
     arts, total = _query_articles(db, **search, tags=None, limit=cap, offset=0, capped=capped)
     articles = list(arts)
     ranked_cap = capped.get("cap")
-    if not ranked_cap or (cap is not None and cap <= int(ranked_cap)):
-        return articles, total, None
+    if not ranked_cap or (cap is not None and len(articles) >= cap):
+        return articles, total, None  # nothing ranked away, or the caller's own bound was reached
+    bound = int(ranked_cap) if cap is None else min(int(cap), int(ranked_cap))
     ids: list[int] = []
     matching: int | None
     try:
-        # The same bound as the search page's own exact count (time and memory): past it, said as not counted.
+        # The same bounds as the search page's own exact count (time and memory): past them, said as not counted.
+        seg_cov: dict = {}
+        before = _cf.snapshot()
         with statement_deadline(db, seconds=_search_count_deadline_s()):
-            _rows, matching = _query_articles(db, **search, tags=None, limit=None, offset=0, count_all=True, ids_out=ids)
+            _rows, matching = _query_articles(db, **search, tags=None, limit=None, offset=0, count_all=True, ids_out=ids,
+                                              coverage=seg_cov)
+        if not seg_cov and _cf.read_missed_segments(before):
+            matching, ids = None, []  # segment files exist that this count did not read (row 409): not exact
     except Exception as exc:  # noqa: BLE001 - an exact count that cannot be made is said as not counted, never guessed
         from src.monitoring.secret_scrub import log_failure
 
@@ -71,12 +79,12 @@ def resolve_search(db: Session, *, cap: int | None, **search) -> tuple[list, int
         matching = None
     if matching is not None and matching <= len(articles):
         return articles, total, None  # the ranked list already held every match
-    if matching is not None and matching <= int(ranked_cap) and len(ids) == matching:
+    if matching is not None and matching <= bound and len(ids) == matching:
         # Every match fits the run's bound: the run covers all of them (newest first; a run has no use for rank order).
         full = _load_articles_in_order(db, sorted(ids, reverse=True))
         if len(full) == matching:
             return full, matching, None
     cut = {"cap": int(ranked_cap), "matching": None if matching is None else int(matching), "taken": len(articles)}
-    if matching is not None and matching <= int(ranked_cap):
+    if matching is not None and matching <= bound:
         cut["listed"] = False
     return articles, total, cut

@@ -180,8 +180,13 @@ def test_a_count_over_segment_files_gives_no_ids_and_keeps_the_ranked_list(db, m
 
 
 def test_an_explicit_limit_past_the_text_search_cap_is_said_as_cut(db):
-    # A limit at or below the cap is the caller's bound; above it the text search's binds, and is said.
+    # A limit the run reached is the caller's bound; above the cap the text search's binds, and is said.
     assert selection_cut.resolve_search(db, cap=CAP, **_search("quay"))[2] is None
+    # A limit within the cap that the filters kept the ranked list from reaching: every match runs when they fit it.
+    arts, _t, cut = selection_cut.resolve_search(db, cap=3, **_search("wharf", "Other"))
+    assert cut is None and len(arts) == 2
+    _arts, _t, cut = selection_cut.resolve_search(db, cap=4, **_search("harbor", "Other"))
+    assert cut == {"cap": CAP, "matching": CAP + 1, "taken": 0}
     _arts, _t, cut = selection_cut.resolve_search(db, cap=CAP + 100, **_search("quay"))
     assert cut == {"cap": CAP, "matching": CAP + 4, "taken": CAP}
 
@@ -209,6 +214,14 @@ def test_the_count_runs_under_the_search_counts_deadline(db, monkeypatch):
     real_q = main_mod._query_articles
     monkeypatch.setattr(main_mod, "_query_articles", too_slow)
     assert selection_cut.resolve_search(db, cap=None, **_search("quay"))[2] == {"cap": CAP, "matching": None, "taken": CAP}
+
+
+def test_segment_files_the_count_did_not_read_make_it_not_exact(db, monkeypatch):
+    from src.analytics import corpus_files
+
+    monkeypatch.setattr(corpus_files, "read_missed_segments", lambda before: True)
+    arts, _t, cut = selection_cut.resolve_search(db, cap=None, **_search("wharf", "Other"))
+    assert arts == [] and cut == {"cap": CAP, "matching": None, "taken": 0}
 
 
 def test_articles_without_content_are_not_called_a_cut(db, monkeypatch):
