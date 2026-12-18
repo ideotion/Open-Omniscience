@@ -414,6 +414,7 @@ def test_trending_answers_the_same_from_the_table_and_live(tmp_path, monkeypatch
     served = queries.trending(s, window_days=2, baseline_days=2, end=end, min_recent=1)
     assert served.get("basis", {}).get("source") == "day-counts"
     monkeypatch.setattr(day_counts, "windowed_counts", lambda *a, **k: None)
+    monkeypatch.setattr(day_counts, "windowed_kept_counts", lambda *a, **k: None)
     live = queries.trending(s, window_days=2, baseline_days=2, end=end, min_recent=1)
     assert "basis" not in live
     for key in ("terms", "scanned", "keywords_with_recent_mentions", "count"):
@@ -429,6 +430,7 @@ def test_a_country_filter_always_reads_live(tmp_path, monkeypatch):
     _build(eng)
     calls: list = []
     monkeypatch.setattr(day_counts, "windowed_counts", lambda *a, **k: calls.append(1))
+    monkeypatch.setattr(day_counts, "windowed_kept_counts", lambda *a, **k: calls.append(1))
     queries.trending(s, window_days=2, baseline_days=2, end=date(2026, 3, 5), country="fr")
     assert calls == []
 
@@ -754,3 +756,83 @@ def test_a_serve_error_inside_the_deadline_still_reads_live(tmp_path, monkeypatc
     with statement_deadline(s, seconds=60):
         assert day_counts.windowed_counts(s, lo=LO, hi=HI) is None
     assert "serve failed; reading live" in caplog.text
+
+
+# ---- the served read holds only what trending reads (the 2026-12-16 out-of-memory kill) ----------------------------
+
+
+def _kept(s, keep, lo=LO, hi=HI):
+    s.info.pop("keyword_day_counts", None)  # a fresh request
+    s.commit()
+    return day_counts.windowed_kept_counts(s, lo=lo, hi=hi, keep=keep)
+
+
+@pytest.mark.parametrize("stale_day", [False, True])
+def test_the_kept_read_is_the_full_read_filtered_in_the_same_order(tmp_path, monkeypatch, stale_day):
+    """Same values, same order, only the kept keys; ``groups`` counts EVERY keyword of the window, including ones only
+    a stale (live-read) day mentions. A tiny fetch chunk makes the stream cross many chunk boundaries."""
+    monkeypatch.setattr(day_counts, "_STREAM_CHUNK", 2)
+    eng, s, ex = _corpus(tmp_path, n=12)
+    _build(eng)
+    before = set(_served(s) or {})
+    if stale_day:
+        # A day read live: summed into the table's rows, and with words of its own the table has never seen.
+        a = Article(
+            url="https://x.test/new", canonical_url="https://x.test/new", source_id=1, title="T",
+            content="Glaciers retreated as volcanologists catalogued tephra; glaciers and tephra again. " + _TEXTS[0],
+            hash="new", country="fr", language="en",
+            published_at=datetime(2026, 3, 4, tzinfo=UTC), created_at=datetime.now(UTC),
+        )
+        s.add(a)
+        s.flush()
+        index_article(s, a, extractor=ex, country="fr")
+        s.commit()
+    full = _served(s)
+    assert full is not None and len(full) > 4
+    assert full == _live(s)
+    if stale_day:
+        assert set(full) - before, "the stale day must bring keys the table does not hold"
+    got = _kept(s, lambda _k, _v: True)
+    assert got is not None
+    assert got[0] == full and list(got[0]) == list(full) and got[1] == len(full)
+    floor = sorted(set(full.values()))[1]  # the second-smallest value: some keys fall under it
+    got = _kept(s, lambda _k, v: v >= floor)
+    want = {k: v for k, v in full.items() if v >= floor}
+    assert want and len(want) < len(full), "the scenario must filter something out"
+    assert got == (want, len(full))
+    assert list(got[0]) == list(want)
+    some = set(list(full)[::3])
+    assert _kept(s, lambda k, _v: k in some) == ({k: v for k, v in full.items() if k in some}, len(full))
+
+
+def test_the_kept_read_answers_none_exactly_when_the_full_read_does(tmp_path):
+    import time
+
+    eng, s, ex = _corpus(tmp_path)
+    _build(eng)
+    _add(s, ex, 902, 2)
+    s.info.pop("keyword_day_counts", None)
+    assert day_counts.windowed_kept_counts(s, lo=LO, hi=HI, keep=lambda *_: True, deadline=time.monotonic() - 1) is None
+    with eng.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        conn.exec_driver_sql("DELETE FROM derived_meta WHERE key = ?", (CORPUS_EPOCH_KEY,))
+        conn.exec_driver_sql("INSERT INTO derived_meta (key, value) VALUES (?, ?)", (CORPUS_EPOCH_KEY, "987654"))
+    assert _served(s) is None
+    assert _kept(s, lambda *_: True) is None
+
+
+def test_trending_never_asks_the_table_for_every_keyword(tmp_path, monkeypatch):
+    """Trending's served path reads through the kept read; the unfiltered one (every keyword of the window, the
+    allocation that killed a 4.8 GB machine) is not on its path any more."""
+    from src.analytics import queries
+
+    monkeypatch.setenv("OO_COLUMNAR_SERVE", "0")
+    eng, s, ex = _corpus(tmp_path, n=12)
+    _build(eng)
+
+    def _refuse(*_a, **_k):
+        raise AssertionError("trending asked for every keyword of a window")
+
+    monkeypatch.setattr(day_counts, "windowed_counts", _refuse)
+    res = queries.trending(s, window_days=2, baseline_days=2, end=date(2026, 3, 5), min_recent=2)
+    assert res.get("basis", {}).get("source") == "day-counts"
+    assert res["keywords_with_recent_mentions"] >= res["scanned"]
