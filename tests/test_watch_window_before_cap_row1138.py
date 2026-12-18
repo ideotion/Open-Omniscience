@@ -170,6 +170,7 @@ def test_a_firing_counts_every_match_but_keeps_a_bounded_id_list(db, monkeypatch
     recent = sorted(_art(db, strong=False, days_ago=1) for _ in range(7))
     fired = _fire(db, "flood", threshold=1)
     assert fired[0]["n_articles"] == 7 and fired[0]["article_ids"] == recent[-3:], fired
+    assert fired[0]["ids_capped"] is True  # the evaluate route's rows carry the flag too
     latest = W.recent_fired_watches(db)[0]
     assert latest["n_articles"] == 7 and latest["article_ids"] == recent[-3:]
 
@@ -242,7 +243,9 @@ def test_the_card_says_when_it_opens_fewer_articles_than_it_counts(db, monkeypat
     labels = [row["label"] for row in card.trigger["math"]]
     assert card.n == 4 and len(card.article_ids) == 2 and card.signal.get("ids_capped") is True
     assert "Articles the card opens (the latest ingested)" in labels
-    assert card.caveat.endswith("opens the 20,000 most recently added."), card.caveat  # beside the open action
+    assert card.caveat.endswith("opens the latest 2 ingested."), card.caveat  # beside the open action
+    caveat_frame = card.i18n["caveat"][0]
+    assert caveat_frame["v"] == {"n": 2}, caveat_frame  # a number, so each language writes it its own way
     assert W.watch_history(db, W.list_watches(db)[0]["id"])[0]["ids_capped"] is True
     from src.analytics import alerts
 
@@ -349,7 +352,7 @@ def test_only_the_firing_cap_excuses_a_card_that_opens_fewer_than_it_counts(db):
     db.commit()
     card = producers.watch_matches(db)[0]
     assert card.n == 3 and len(card.article_ids) == 1 and "ids_capped" not in card.signal
-    assert "20,000" not in card.caveat
+    assert "opens the latest" not in card.caveat
     assert card_audit._corpus_fidelity(card, {"total": 1, "resolved_total": 1})["n_matches_ids"] is False
 
 
@@ -399,3 +402,56 @@ def test_the_watches_of_one_length_run_together_and_fire_in_listed_order(db, mon
     db.commit()
     assert [f["name"] for f in fired] == ["a", "b", "c", "d"]
     assert len(built) == 2 and max(alive) <= 1, (built, alive)
+
+
+def test_a_window_reaching_back_before_the_year_1000_still_counts(db):
+    """A stored length of 600,000 days puts the cutoff in a three-digit year: the text bounds stay zero-padded, so a
+    modern date still sorts inside the window."""
+    from sqlalchemy import text
+
+    keep = {_art(db, strong=False, days_ago=1), _art(db, strong=False, days_ago=400)}
+    W.create_watch(db, name="long", query="flood", threshold=1, window_days=7)
+    db.execute(text("UPDATE watches SET window_days = 600000"))
+    db.commit()
+    fired = W.evaluate_watches(db)
+    assert len(fired) == 1 and set(fired[0]["article_ids"]) == keep, fired
+    assert W._stored_text(datetime(500, 1, 2), -1) == "0500-01-01 00:00:00"
+    assert W._stored_text(datetime.min, -1) == "0001-01-01 00:00:00"
+
+
+def test_unreadable_date_indexes_are_tried_and_logged_once_a_pass(db, monkeypatch, caplog):
+    import logging
+    import sqlite3
+
+    _art(db, strong=False, days_ago=1)
+    for name, days in (("a", 7), ("b", 60)):
+        W.create_watch(db, name=name, query="flood", threshold=1, window_days=days)
+    db.commit()
+    tries: list[int] = []
+
+    def broken(self, session, cutoff_naive, undated):
+        tries.append(1)
+        raise sqlite3.DatabaseError("database disk image is malformed")
+
+    monkeypatch.setattr(W._DateWindow, "__init__", broken)
+    with caplog.at_level(logging.WARNING, logger=W.__name__):
+        fired = W.evaluate_watches(db)
+    assert [f["name"] for f in fired] == ["a", "b"]
+    assert len(tries) == 1 and sum("read their rows instead" in r.getMessage() for r in caplog.records) == 1
+
+
+def test_the_shortest_windows_run_first(db, monkeypatch):
+    _art(db, strong=False, days_ago=1)
+    for name, days in (("year", 365), ("day", 1), ("week", 7), ("day2", 1)):
+        W.create_watch(db, name=name, query="flood", threshold=1, window_days=days)
+    db.commit()
+    ran: list[int] = []
+    real = W._recent_matching
+
+    def spy(session, query, window_days, matcher, adv=None, **kw):
+        ran.append(window_days)
+        return real(session, query, window_days, matcher, adv, **kw)
+
+    monkeypatch.setattr(W, "_recent_matching", spy)
+    W.evaluate_watches(db)
+    assert ran == [1, 1, 7, 365], ran

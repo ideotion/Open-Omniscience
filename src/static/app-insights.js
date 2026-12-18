@@ -1723,7 +1723,7 @@
             : "")
         // Row 1138: n counts every match in the window, the set keeps the latest-ingested 20,000; say so when it is fewer.
         + (h.ids_capped && h.article_ids
-            ? ` <span class="muted">(${esc(tf("opens the latest {n} ingested", {n: String(h.article_ids.length)}))})</span>`
+            ? ` <span class="muted">(${esc(tf("opens the latest {n} ingested", {n: fmtNum(h.article_ids.length, 0)}))})</span>`
             : "")
         + `</li>`;
     }

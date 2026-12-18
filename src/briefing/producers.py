@@ -2491,6 +2491,12 @@ def space_time_convergence(session) -> list[Card]:
     return cards
 
 
+_WATCH_CAVEAT = (
+    "A watch is a saved search reaching your own threshold — a prompt to "
+    "read, never a verdict that something happened or is important."
+)
+
+
 def watch_matches(session) -> list[Card]:
     """Surface watches that recently FIRED as "watch" Lead cards (ruling #3, ON by default).
 
@@ -2524,6 +2530,10 @@ def watch_matches(session) -> list[Card]:
         capped = _watches._ids_capped(n, ids)
         if capped:
             rows.append(("Articles the card opens (the latest ingested)", str(len(ids))))
+        # Past the cap the caveat beside the open action says what the set holds, not only the math; the number rides
+        # as a number, so each language writes it its own way.
+        caveat_fx = {"caveat": [frame(_WATCH_CAVEAT + " It counts every match in its window and opens the latest {n} "
+                                      "ingested.", n=len(ids))]} if capped else {"caveat": [frame(_WATCH_CAVEAT)]}
         cards.append(
             Card(
                 type="watch_match",
@@ -2537,6 +2547,7 @@ def watch_matches(session) -> list[Card]:
                             query=f["query"], n=n, new=new,
                         )
                     ],
+                    **caveat_fx,
                 ),
                 bucket="watch",
                 signal={
@@ -2551,15 +2562,6 @@ def watch_matches(session) -> list[Card]:
                     "A saved local watch fired: the count of articles matching your "
                     "query in its recent window crossed the threshold you set, with new "
                     "evidence since it last fired. No score, no network."
-                ),
-                # Past the cap the caveat beside the open action says what the set holds, not only the math.
-                caveat=(
-                    "A watch is a saved search reaching your own threshold — a prompt to "
-                    "read, never a verdict that something happened or is important. It "
-                    "counts every match in its window and opens the 20,000 most recently added."
-                ) if capped else (
-                    "A watch is a saved search reaching your own threshold — a prompt to "
-                    "read, never a verdict that something happened or is important."
                 ),
                 # The firing set (its latest-ingested 20,000 past that size), so the card opens the analysis window over it.
                 article_ids=ids,

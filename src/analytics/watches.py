@@ -215,6 +215,16 @@ def _date_indexes_forced(session: Session) -> bool:
     return _have(session, "idx_article_published_at", "idx_article_created_at")
 
 
+def _stored_text(cutoff_naive: datetime, days: int) -> str:
+    """The cutoff moved by ``days``, written as a stored date is (a four-digit year, zero-padded), clamped to the first
+    and last day a date can hold, so a window of any length compares as text the way its dates compare as dates."""
+    try:
+        d = cutoff_naive + timedelta(days=days)
+    except OverflowError:
+        d = datetime.min if days < 0 else datetime.max
+    return f"{d.year:04d}-{d.month:02d}-{d.day:02d} {d.hour:02d}:{d.minute:02d}:{d.second:02d}"
+
+
 class _Undated:
     """The articles with no published date, which the window judges by their ingest date: read once per pass and shared
     by every window length (row 1138). Those with no ingest date either are always recent; those whose published or
@@ -249,11 +259,12 @@ class _DateWindow:
     length, and only for a watch whose search matched something; dropped after the last watch of that length.
 
     An article committed after the window (or the pass's undated set) was read is in none of its ranges, so any id above
-    the highest id seen when the first of them was read goes to the row read instead of being judged "out"."""
+    the highest id seen when the first of them was read goes to the row read instead of being judged "out". An article
+    re-dated, or deleted and its id reused, during the pass is judged by the dates read for the window (the next pass
+    reads them again); a well-formed but impossible date beyond the upper bound (a 13th month) counts as in."""
 
     def __init__(self, session: Session, cutoff_naive: datetime, undated: _Undated) -> None:
-        lo = (cutoff_naive - timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S")
-        hi = (cutoff_naive + timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S")
+        lo, hi = _stored_text(cutoff_naive, -1), _stored_text(cutoff_naive, 1)
         self.undated = undated
         self.top = undated.top  # read before every range of the pass
         f = undated.forced
@@ -643,7 +654,9 @@ def _evaluate_each(session: Session, now_naive: datetime, matcher: Matcher, stop
     # one length run together (in their usual order otherwise), so one window is held at a time and dropped after the
     # last of them. A window length no date can hold stays that watch's own error, raised inside its try below.
     cutoffs = [_pass_cutoff(pass_now, w.window_days) for w in watches]
-    order = sorted(range(len(watches)), key=lambda k: (cutoffs[k] is None, cutoffs[k] or datetime.min))
+    # Shortest windows first (the latest cutoff; stable, so listed order within a length): the cheapest and most
+    # time-sensitive are not the ones a deadline leaves for the next pass. A length no date can hold runs last.
+    order = sorted(range(len(watches)), key=lambda k: cutoffs[k] or datetime.min, reverse=True)
     prev: datetime | None = None
     for k in order:
         w, cutoff = watches[k], cutoffs[k]
@@ -691,7 +704,7 @@ def _evaluate_each(session: Session, now_naive: datetime, matcher: Matcher, stop
             w.last_seen_ids = json.dumps(listed[-_MAX_SEEN:])
             row = {"id": w.id, "name": w.name, "query": w.query,
                    "n_articles": len(recent), "new_articles": n_new,
-                   "article_ids": listed}
+                   "article_ids": listed, "ids_capped": _ids_capped(len(recent), listed)}
             # The Lead card is where a firing reaches the reader, so the concept travels
             # with it -- otherwise the card names a count over a set the reader cannot
             # reconstruct from the query it also shows them.
@@ -730,7 +743,7 @@ def recent_fired_watches(session: Session, *, within_hours: int = 48, limit: int
             "matched_at": latest.matched_at.isoformat() if latest.matched_at else None,
             "article_ids": _id_list(latest.article_ids),
         }
-        row["ids_capped"] = _ids_capped(latest.n_articles, _id_list(latest.article_ids))
+        row["ids_capped"] = _ids_capped(latest.n_articles, row["article_ids"])  # type: ignore[arg-type]
         _c = watch_concept(session, w.query)
         _d = _c.disclosure() if _c is not None else None
         if _d is not None:
