@@ -499,6 +499,10 @@ def _leaf(item: dict) -> str:
     return hashlib.sha256(canonical_bytes(item)).hexdigest()
 
 
+class ScopeIncomplete(ValueError):
+    """A search scope's stated match count is not the number of articles written (row 1135): refused, never signed."""
+
+
 def build_manifest(
     articles, *, case_name: str | None = None, dossier: dict | None = None, scope: dict | None = None
 ) -> dict:
@@ -520,7 +524,7 @@ def build_manifest(
     if scope is not None:
         scope = {**scope, "match_count": scope.get("match_count", len(items))}
         if scope.get("complete") is not True or not _same_count(scope["match_count"], len(items)):
-            raise ValueError("refused: an evidence bundle is built only from every article its scope matched")
+            raise ScopeIncomplete("refused: an evidence bundle is built only from every article its scope matched")
     leaves = [_leaf(it) for it in items]
     merkle_root = compute_merkle_root(leaves) if leaves else None
     manifest: dict = {

@@ -23,12 +23,17 @@ import os
 from collections.abc import Iterator, Sequence
 
 from fastapi import HTTPException
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from src.analytics.quarantine_scope import _DELETING_SOURCES_SQL
 from src.database.fts import SearchQueryError, search_ids, search_total
 from src.database.models import Article
 from src.database.stand_in import not_a_stand_in_article
 from src.monitoring.secret_scrub import http_detail
+
+#: R856 (4)'s half of the search gate in the form ``fts._user_gate`` writes it (an article with no source is kept).
+_NOT_LEAVING = f"articles.id NOT IN (SELECT id FROM articles WHERE source_id IN ({_DELETING_SOURCES_SQL}))"  # nosec B608 # module constants only
 
 #: Rows loaded per read while a bundle or an appendix is built.
 CHUNK = 500
@@ -94,7 +99,12 @@ def query_scope_ids(db: Session, query: str, *, limit: int | None = None) -> lis
     except SearchQueryError as exc:
         raise HTTPException(status_code=400, detail=http_detail(exc, "Invalid query: ")) from exc
     if len(ids) > cap:
-        raise too_large(len(ids), cap)
+        # articles were stored between the count and the read: count again, so the refusal names the exact number
+        try:
+            recount = search_total(db, query, exclude_quarantined=True)
+        except SearchQueryError:  # pragma: no cover - the same query parsed a moment ago
+            recount = None
+        raise too_large(max(recount or 0, len(ids)), cap)
     return sorted(ids)
 
 
@@ -113,13 +123,14 @@ def iter_articles(
     """The articles for ``ids`` in id order, read ``chunk`` at a time; each chunk leaves the session once consumed.
 
     Stand-in rows (a repair's placeholders) are left out, as every selection always did. ``exclude_quarantined`` (a
-    search's scope) applies the search's own quarantine rule again, so an article set aside after the ids were read
-    is not written as a match; the caller then sees fewer articles than ids and refuses (:data:`SCOPE_CHANGED`)."""
+    search's scope) applies both halves of the search's own gate again (``fts._user_gate``: not quarantined, and not of a
+    source whose delete is open, R856 (4)), so an article set aside or leaving after the ids were read is not written as
+    a match; the caller then sees fewer articles than ids and refuses (:data:`SCOPE_CHANGED`)."""
     for start in range(0, len(ids), chunk):
         part = list(ids[start : start + chunk])
         q = db.query(Article).filter(Article.id.in_(part), not_a_stand_in_article())
         if exclude_quarantined:
-            q = q.filter(Article.quarantined.isnot(True))
+            q = q.filter(Article.quarantined.isnot(True), text(_NOT_LEAVING))
         rows = q.order_by(Article.id).all()
         yield from rows
         for row in rows:

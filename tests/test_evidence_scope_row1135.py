@@ -291,3 +291,42 @@ def test_a_query_given_with_ids_selects_the_ids_and_claims_no_search(key_path):
         methods = client.post("/api/reports/methods", json={"query": word, "article_ids": ids[:2]}).json()
     assert "scope" not in bundle["manifest"] and bundle["manifest"]["item_count"] == 2
     assert "Query (verbatim" not in methods["markdown"] and methods["article_count"] == 2
+
+
+def test_an_article_set_aside_or_leaving_between_the_read_and_its_chunk_refuses(key_path, monkeypatch):
+    """The chunked read applies both halves of the search's gate again; an article with quarantined NULL is kept."""
+    from sqlalchemy import text
+
+    word = _word()
+    ids = _seed(word, 3)
+    monkeypatch.setattr(evidence_scope, "search_total", lambda db, q, **kw: 3)
+    monkeypatch.setattr(evidence_scope, "search_ids", lambda db, q, **kw: list(ids))
+    with session_scope() as s:
+        s.get(Article, ids[1]).quarantined = None  # never judged: kept, as the search keeps it
+    with TestClient(app) as client:
+        ok = client.post("/api/reports/evidence", json={"query": word})
+        assert ok.status_code == 200 and ok.json()["manifest"]["scope"]["match_count"] == 3
+        with session_scope() as s:
+            s.get(Article, ids[0]).quarantined = True  # set aside after the search read it
+        assert client.post("/api/reports/evidence", json={"query": word}).status_code == 409
+        assert client.post("/api/reports/methods", json={"query": word}).status_code == 409
+        with session_scope() as s:
+            s.get(Article, ids[0]).quarantined = False
+            source_id = s.get(Article, ids[0]).source_id
+            s.execute(text("INSERT INTO derived_meta (key, value) VALUES (:k, '{}')"),
+                      {"k": f"segment_delete.source.{source_id}"})
+        try:
+            r = client.post("/api/reports/evidence", json={"query": word})
+            assert r.status_code == 409, "its source's delete opened after the search read it"
+        finally:
+            with session_scope() as s:
+                s.execute(text("DELETE FROM derived_meta WHERE key = :k"), {"k": f"segment_delete.source.{source_id}"})
+
+
+def test_a_set_that_grew_after_the_count_is_refused_with_a_fresh_exact_count(monkeypatch):
+    counts = iter([5, 9])
+    monkeypatch.setattr(evidence_scope, "search_total", lambda db, q, **kw: next(counts))
+    monkeypatch.setattr(evidence_scope, "search_ids", lambda db, q, **kw: list(range(kw["limit"])))
+    with pytest.raises(HTTPException) as exc:
+        evidence_scope.query_scope_ids(None, "x", limit=5)
+    assert exc.value.detail["matching"] == 9, "the refusal names the recount, not the cap + 1 lower bound"

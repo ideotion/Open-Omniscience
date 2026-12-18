@@ -20,6 +20,7 @@ from src.monitoring.secret_scrub import http_detail
 from src.reporting.evidence import (
     BUNDLE_VERSION,
     ITEM_FIELDS,
+    ScopeIncomplete,
     build_signed_bundle,
     load_or_create_signing_key,
     signing_key_state,
@@ -207,11 +208,12 @@ def _signed_scope(db, ids: list[int], scope: dict | None, key, case_name: str | 
 
     For a search, ``scope.match_count`` is the number of ids the search matched; an article removed or set aside
     between that read and its chunk would leave the file short of it, so that is refused (409), never signed."""
+    articles = iter_articles(db, ids, exclude_quarantined=scope is not None)
+    if scope is None:
+        return build_signed_bundle(articles, key, case_name=case_name)
     try:
-        return build_signed_bundle(
-            iter_articles(db, ids, exclude_quarantined=scope is not None), key, case_name=case_name, scope=scope
-        )
-    except ValueError as exc:
+        return build_signed_bundle(articles, key, case_name=case_name, scope=scope)
+    except ScopeIncomplete as exc:  # only the scope's own check: any other error stays what it is
         raise HTTPException(status_code=409, detail=SCOPE_CHANGED) from exc
 
 
