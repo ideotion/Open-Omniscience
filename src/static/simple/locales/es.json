@@ -183,6 +183,6 @@
   "{n} of {m} corpus files could not be searched.": "No se pudieron buscar {n} de {m} archivos del corpus.",
   "This kind of search does not cover the other parts of your corpus yet.": "Este tipo de búsqueda todavía no abarca las otras partes de su corpus.",
   "Ranked separately in each part of your library, so the order can differ from a single-file search; the set of results is the same.": "Ordenado por separado en cada parte de su biblioteca, por lo que el orden puede diferir del de una búsqueda en un solo archivo; el conjunto de resultados es el mismo.",
-  "Ranked separately in each part of your library, and only the best matches of each part were kept, so the order and which articles are shown and counted can differ from a single-file search.": "Clasificado por separado en cada parte de su biblioteca, y solo se conservaron las mejores coincidencias de cada parte, por lo que el orden y los artículos que se muestran y se cuentan pueden diferir de una búsqueda en un solo archivo."
+  "Ranked separately in each part of your library, and only the best matches of each part were kept, so the order and which articles are shown and counted can differ from a single-file search.": "Ordenado por separado en cada parte de su biblioteca, y solo se conservaron las mejores coincidencias de cada parte, por lo que el orden y los artículos que se muestran y se cuentan pueden diferir de una búsqueda en un solo archivo."
  }
 }

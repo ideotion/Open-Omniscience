@@ -405,9 +405,9 @@ def result_ordering(
     ``across_parts`` (R1044, row 1083): the ranked matches were merged from more than one corpus file, so a relevance order
     can differ from the one-file order (R1045); ``parts_statement`` says so (only for relevance: every other order is exact across files).
 
-    ``parts_capped`` (row 1123): a relevance list merged from more than one file passed the cap, so which matches were kept
-    can differ too (each file kept its own best before the merge): ``parts_statement`` says that instead, even when the
-    order of what was kept is the one-file order (row 1089)."""
+    ``parts_capped`` (row 1123): a relevance list merged from more than one file passed the cap and was not proved to be the
+    one-file list, so which matches were kept can differ too (each file kept its own best before the merge):
+    ``parts_statement`` says that instead."""
     if ids:
         return {"by": "request", "direction": None, "statement": _ORDER_STATEMENTS["request"]}
     by = sort_by or ("relevance" if query else "date")

@@ -316,8 +316,7 @@ def test_the_list_says_the_order_can_differ_only_when_relevance_spans_files(clie
 
 @pytest.mark.parametrize(("extra", "params", "want"), [
     ({"capped": True}, {"query": "harbour"}, _CAPPED),  # row 1123: each file kept its own best: the set can differ too
-    ({"capped": True, "relevance_exact": True}, {"query": "harbour"}, _CAPPED),  # the order of what was kept is exact, the set not
-    ({"capped": True, "set_exact": True, "relevance_exact": True}, {"query": "harbour"}, None),  # the page proved whole
+    ({"capped": True, "relevance_exact": True}, {"query": "harbour"}, None),  # row 1089 proved the rows asked for: as before
     ({"capped": True}, {"query": "harbour", "sort_by": "date"}, None),
     ({"capped": False}, {"query": "harbour"}, _PARTS),  # below the cap every match of every file is in: the set is the same
 ])
@@ -329,7 +328,7 @@ def test_above_the_cap_across_files_the_list_says_the_set_can_differ_too(client,
 
 @pytest.mark.parametrize("fmt", ["csv", "json"])
 def test_an_export_above_the_cap_across_files_carries_the_capped_statement(client, monkeypatch, fmt):
-    _fake_search(monkeypatch, {**_TWO_FILES, "capped": True, "relevance_exact": True})
+    _fake_search(monkeypatch, {**_TWO_FILES, "capped": True})
     r = client.get("/api/articles/export", params={"query": "harbour", "format": fmt})
     assert r.status_code == 200, r.text
     if fmt == "csv":

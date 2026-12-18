@@ -3321,11 +3321,12 @@ def _across_parts(coverage: dict | None) -> bool:
 
 
 def _parts_capped(coverage: dict | None) -> bool:
-    """Row 1123: a search over the shared file and at least one segment file passed the candidate cap, and the page was not
-    proved to be the one-file page (``set_exact``): each file kept its own best matches before the merge, so the set kept can
-    differ from one file's."""
+    """Row 1123: a search over the shared file and at least one segment file passed the candidate cap, and its rows were not
+    proved to be the one-file rows: each file kept its own best matches before the merge, so the set kept can differ from
+    one file's. ``relevance_exact`` on a capped list is that proof (row 1089's ``reorder`` gives it only when no row past the
+    cap can reach the rows asked for, the whole list for an export), so it says nothing then, as before."""
     c = coverage or {}
-    return int(c.get("searched") or 0) >= 1 and bool(c.get("capped")) and not c.get("set_exact")
+    return int(c.get("searched") or 0) >= 1 and bool(c.get("capped")) and not c.get("relevance_exact")
 
 
 def _segments_unread(coverage: dict) -> int:
