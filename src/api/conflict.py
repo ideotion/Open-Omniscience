@@ -8,8 +8,8 @@ ONE route egresses, and it is gated: ``POST /fetch`` downloads this app's fixed 
 with a 400 unless the caller says ``consent: true`` (invariant #14f): the UI passes the ONE network consent first. ``POST
 /import`` reads a release file the person downloaded themselves through the same checks, and sends nothing, so it works in
 airplane mode. Both run as the one background job, so the task manager shows the load and one load at a time is a fact of the
-job kind; Stop on the job ends it once a download has arrived (airplane mode ends the download itself) or at the next
-batch while reading, and the release held before stays live (``src/conflict/store.py``).
+job kind; Stop on the job ends it once a download has arrived (airplane mode ends the download itself) or, while reading, within
+10,000 rows read (skipped rows included) or at the next batch written, and the release held before stays live (``src/conflict/store.py``).
 """
 
 from __future__ import annotations
@@ -67,7 +67,9 @@ def _load_worker(ctx, *, origin: str, dataset: str | None = None, ticket: str | 
         ctx.set_progress(done=1, total=3, detail="reading")
         tally = ParseTally()
         with release.open() as stream:
-            events = parse_ged_csv(stream, dataset=release.dataset, version=release.version, tally=tally)
+            events = parse_ged_csv(
+                stream, dataset=release.dataset, version=release.version, tally=tally, stopping=lambda: ctx.stopping
+            )
             result = load_release(
                 SessionLocal, events, dataset=release.dataset, version=release.version, origin=origin, tally=tally,
                 stopping=lambda: ctx.stopping, progress=lambda n: ctx.set_progress(done=1, total=3, detail=f"{n} events read"),
@@ -85,7 +87,7 @@ def _load_worker(ctx, *, origin: str, dataset: str | None = None, ticket: str | 
     return result
 
 
-#: A WRITER (the maintenance hold-off must see it). Cancellable: the load checks Stop between batches, and a stopped load
+#: A WRITER (the maintenance hold-off must see it). Cancellable: the load checks Stop every 10,000 rows read and between batches, and a stopped load
 #: leaves the release held before live, so the Cancel button does what it says.
 _LOAD_JOB = register_job(
     BackgroundJob("conflict-load", "Loading UCDP conflict events", _load_worker, is_writer=True, cancellable=True)

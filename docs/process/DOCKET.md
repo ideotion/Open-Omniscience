@@ -1338,7 +1338,7 @@ The opt-in import into library parts (row 1084, R1040 design B) is built but has
 | 1081.17 | row 1093 merges small parts (Plan) | import thread | gate |
 | 1081.18 | row 1109 (R1070): the switch is never offered on an unencrypted library (decided from the main file's header and the running and unfinished encryptions, as `part_import.parts_refusal` decides, never from a setting); its text x12 says the faster import needs an encrypted library; 1081.16's end-to-end test runs on an encrypted library; the part-header read (`encrypt_segments._may_be_plaintext`) goes through `store_reader` and closes no descriptor on a part (R789; done in #2713, pinned by a test) | import thread | gate |
 
-## 2026-12-18 (web lane C8): rows 1149-1151, S08-01 (0.8 gate row A); spares 1152-1155 numbered by the lane
+## 2026-12-18 (web lane C8): rows 1149-1152, S08-01 (0.8 gate row A); spares 1153-1155 numbered by the lane
 
 | # | Item | Owner | Size |
 |---|---|---|---|

@@ -18,7 +18,7 @@
   //: Why a load stored nothing, from the server's fixed token (src/conflict/fetch.py FAILURE_REASONS).
   function _why(reason) {
     return {
-      kill_switch: _t("Refused: airplane mode is on."),
+      kill_switch: _t("Refused: airplane mode was on."),
       robots_disallowed: _t("Refused: ucdp.uu.se's robots.txt does not allow this file."),
       robots_unreadable: _t("Refused: ucdp.uu.se's robots.txt could not be read, so nothing was downloaded."),
       not_found: _t("ucdp.uu.se has no file at this release's address. Nothing else was tried; import the file yourself instead."),
@@ -29,7 +29,7 @@
       too_large: _t("The file is larger than a UCDP release can be here. Nothing was stored."),
       empty_release: _t("The file held no event that could be read. Whatever was held before is unchanged."),
       redirected: _t("ucdp.uu.se sent this release's address to another one, and it was not followed. Nothing was read or stored."),
-      protected_mode: _t("Stopped: protected mode or its proxy changed, so nothing more was sent."),
+      protected_mode: _t("Protected mode: no usable proxy, or the proxy setting changed during the download. Nothing was sent outside the proxy."),
       network: _t("The download failed (network). Nothing was stored."),
       stopped: _t("Stopped before the end, as asked. Whatever was held before is unchanged."),
       other: _t("The load failed. Whatever was held before is unchanged."),
@@ -45,7 +45,7 @@
       {nocoord: d.no_coordinates, nocountry: d.no_country, former: d.former_state}));
     const cfTally = d.tally || {};
     const unread = (cfTally.skipped_no_id || 0) + (cfTally.skipped_duplicate_id || 0) + (cfTally.ragged_rows || 0);
-    if (unread) heldOut.push(_tf("{n} rows of the file could not be read and were left out (counted, never guessed).", {n: unread}));
+    if (unread) heldOut.push(_tf("{n} rows of the file were left out: no readable id, an id already read, or cells that do not line up with the header (counted, never guessed).", {n: unread}));
     heldOut.push(d.origin === "fetch"
       ? _tf("Fetched from ucdp.uu.se on {date}.", {date: d.loaded_at ? ooIsoDate(d.loaded_at) : "?"})
       : _tf("Imported from a file on {date}.", {date: d.loaded_at ? ooIsoDate(d.loaded_at) : "?"}));

@@ -8319,7 +8319,9 @@ _CONFLICT_EVENT_INSERT = (
     "i.where_description, i.where_prec, i.event_clarity, i.date_start, i.date_end, i.date_prec, "
     "i.latitude, i.longitude, i.deaths_low, i.deaths_best, i.deaths_high, i.deaths_a, i.deaths_b, "
     "i.deaths_civilians, i.deaths_unknown, i.number_of_sources, i.source_original"
-    " FROM inc.conflict_events i"
+    # NOT INDEXED: an index in the staged file stores its own copy of an expression's value, and SQLite may read that copy
+    # rather than compute the filter again, so a forged index could carry a row past it. The table itself is always read.
+    " FROM inc.conflict_events i NOT INDEXED"
 )
 
 
@@ -8380,14 +8382,18 @@ def _utf8_or_none(value):
 
 
 def _is_utf8_text(value) -> int:
-    """SQLite helper for the event filter: 1 when a text value's bytes are UTF-8 (a forged one would break later reads)."""
+    """SQLite helper for the event filter: 1 when a value read as bytes is UTF-8 (a forged one would break later reads).
+
+    Only the bytes the filter hands it (``CAST(... AS BLOB)``) or NULL are judged; any other argument, which only an
+    expression in a staged schema could pass, is 0, so the function never allocates on a caller's number or raises.
+    """
     if value is None:
         return 1
-    if isinstance(value, str):
-        return 1
+    if not isinstance(value, bytes):
+        return 0
     try:
-        bytes(value).decode("utf-8")
-    except (UnicodeDecodeError, TypeError):
+        value.decode("utf-8")
+    except UnicodeDecodeError:
         return 0
     return 1
 
@@ -8426,14 +8432,19 @@ def _iso_or_none(value):
 
 
 def _tally_or_none(value):
-    """An incoming parse tally only when it is a JSON object of counts; otherwise NULL."""
+    """An incoming parse tally only when it is the counts a load writes (ParseTally's own keys, each 0..MAX_COUNT); else NULL."""
+    from src.conflict.ucdp import MAX_COUNT, ParseTally
+
     if not isinstance(value, str) or len(value) > 4096:
         return None
     try:
         got = json.loads(value)
     except ValueError:
         return None
-    return value if isinstance(got, dict) and all(type(v) is int and v >= 0 for v in got.values()) else None
+    keys = set(ParseTally().as_dict())
+    if not isinstance(got, dict) or not set(got) <= keys:
+        return None
+    return value if all(type(v) is int and 0 <= v <= MAX_COUNT for v in got.values()) else None
 
 
 def _merge_conflict_events(con, batch_id, results) -> None:
@@ -8476,7 +8487,7 @@ def _merge_conflict_events(con, batch_id, results) -> None:
             d.deferred += 1
             d.note = "an incoming conflict release that is not a UCDP GED or Candidate version was not carried"
             continue
-        n = _count(con, "SELECT COUNT(*) FROM inc.conflict_events i WHERE i.dataset = ? AND i.version = ?" + _CONFLICT_EVENT_VALID,  # nosec B608 # two literals joined; the values are bound
+        n = _count(con, "SELECT COUNT(*) FROM inc.conflict_events i NOT INDEXED WHERE i.dataset = ? AND i.version = ?" + _CONFLICT_EVENT_VALID,  # nosec B608 # two literals joined; the values are bound
                    (ds, version))
         if ds in local:
             if local[ds] == version:
@@ -8510,7 +8521,7 @@ def _merge_conflict_events(con, batch_id, results) -> None:
         d.new += inserted
         # The country code is derived again from UCDP's number and the event's date, never taken from the backup.
         con.execute(_conflict_iso2_sql(), (ds, version))
-        not_carried = _count(con, "SELECT COUNT(*) FROM inc.conflict_events WHERE dataset = ? AND version = ?", (ds, version)) - n
+        not_carried = _count(con, "SELECT COUNT(*) FROM inc.conflict_events NOT INDEXED WHERE dataset = ? AND version = ?", (ds, version)) - n
         if not_carried:
             d.deferred += not_carried
             d.note = f"{not_carried} incoming conflict events outside the bounds a load writes were not carried"

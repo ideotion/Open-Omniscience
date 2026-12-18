@@ -813,3 +813,62 @@ def test_a_restore_survives_text_that_is_not_utf8_and_a_dataset_listed_twice(tmp
 
 def test_a_nul_in_a_cell_is_never_stored():
     assert S._cut("a\x00b", 10) == "ab"  # every text a load writes passes through _cut
+
+
+def test_a_forged_expression_index_cannot_carry_a_row_past_the_restore_filter(tmp_path):
+    """The staged file's indexes are never read for the incoming events: SQLite may take an indexed expression's value from
+    the index instead of computing it, so a backup that stored ``oo_utf8(...) = 1`` in an index would otherwise pass."""
+    import sqlite3
+
+    from src.backup.merge import merge_corpus
+
+    inc, live = tmp_path / "inc.db", tmp_path / "live.db"
+    _load(_corpus(inc), _csv(3), "GEDEvent_v26_1.csv")
+    con = sqlite3.connect(inc)
+    con.create_function("oo_utf8", 1, lambda v: 1, deterministic=True)  # the forger's own, always yes
+    con.execute("CREATE INDEX zz ON conflict_events(dataset, version, event_id, oo_utf8(CAST(conflict_name AS BLOB)))")
+    con.execute("UPDATE conflict_events SET conflict_name = CAST(x'61ff62' AS TEXT) WHERE event_id = 1")
+    con.commit()
+    con.close()
+    _corpus(live)
+    results, _ = merge_corpus(inc, live, _META)
+    assert (results["conflict_events"]["new"], results["conflict_events"]["deferred"]) == (2, 1)
+    with _corpus(live)() as s:
+        assert sorted(e.event_id for e in s.query(ConflictEvent).all()) == [2, 3]
+
+
+def test_the_utf8_check_judges_only_bytes():
+    from src.backup.merge import _is_utf8_text
+
+    assert _is_utf8_text(None) == 1 and _is_utf8_text("é".encode()) == 1
+    assert _is_utf8_text(b"a\xffb") == 0
+    for other in (10**10, -1, 1.5, "text"):  # only a staged schema's own expression could pass these
+        assert _is_utf8_text(other) == 0
+
+
+def test_a_restored_tally_is_only_the_counts_a_load_writes():
+    from src.backup.merge import _tally_or_none
+    from src.conflict.ucdp import MAX_COUNT
+
+    good = json.dumps(ParseTally(rows=3, events=2).as_dict())
+    assert _tally_or_none(good) == good
+    assert _tally_or_none(json.dumps({"rows": 3, "planted": 1})) is None
+    assert _tally_or_none(json.dumps({"rows": MAX_COUNT + 1})) is None
+    assert _tally_or_none('{"rows": ' + "9" * 4000 + "}") is None
+    assert _tally_or_none(json.dumps({"rows": -1})) is None and _tally_or_none("[]") is None
+
+
+def test_stop_is_heard_while_reading_rows_that_never_become_events():
+    from src.conflict import ucdp
+
+    body = HEADER + b"\n" + b"x\n" * (ucdp.STOP_CHECK_ROWS * 3)
+    asked = []
+
+    def stopping():
+        asked.append(1)
+        return True
+
+    tally = ParseTally()
+    with pytest.raises(InterruptedError):
+        list(parse_ged_csv(io.BytesIO(body), dataset="ged", version="26.1", tally=tally, stopping=stopping))
+    assert len(asked) == 1 and tally.rows == ucdp.STOP_CHECK_ROWS - 1
