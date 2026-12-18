@@ -246,7 +246,7 @@ def remove_leftover(name: str, busy: list[str] | Callable[[], list[str]] | None 
                     return {**out, "message": IS_A_STORE}
                 # R1039 (2), across processes too: the command-line encryption runs in a process of its own, whose export this
                 # process cannot count; a leftover written to within the last minutes may still be its live output
-                prior = own_net.overwritten_before(name, held)  # this app's own rewrite moved its time: never "recent" for that
+                prior = own_net.overwritten_before(name, at)  # by name, as the mark was written (row 591: a handle's times can differ on Windows); this app's own rewrite moved its time: never "recent" for that
                 if not prior and time.time() - held.st_mtime < RECENT_S:
                     return {**out, "message": RECENT}
                 kind = prior.get("plain") if prior else own_net.header_kind(fd)

@@ -320,8 +320,25 @@ def _unlink_fails_once(monkeypatch):
     monkeypatch.setattr(own.Folder, "unlink", unlink)
 
 
+def _handle_times_differ(monkeypatch, module):
+    """Row 591's Windows behaviour, on any OS: a stat of an open handle gives other times than a stat by name."""
+    from tests.os_scope import scope_os
+
+    real = os.fstat
+
+    def fstat(fd):
+        st = real(fd)
+        fields = list(st)
+        fields[8] += 3  # st_mtime (whole seconds); the _ns fields follow it below
+        out = os.stat_result(fields, {"st_mtime_ns": st.st_mtime_ns + 3_000_000_000, "st_ctime_ns": st.st_ctime_ns + 7})
+        return out
+
+    scope_os(monkeypatch, module, fstat=fstat)
+
+
+@pytest.mark.parametrize("handle_times_differ", [False, True])
 @pytest.mark.parametrize("partial", [False, True])
-def test_a_retry_after_a_failed_unlink_rewrites_again_and_never_says_encrypted(folder, monkeypatch, partial):
+def test_a_retry_after_a_failed_unlink_rewrites_again_and_never_says_encrypted(folder, monkeypatch, partial, handle_times_differ):
     import src.safety.crypto_erase as ce
     from src.database import enc_leftover as el
 
@@ -338,12 +355,15 @@ def test_a_retry_after_a_failed_unlink_rewrites_again_and_never_says_encrypted(f
     assert {c["name"]: c for c in el.list_leftovers()}[p.name]["kind"] == el.PLAINTEXT, "what it was first said to be"
     rewrites = []
     monkeypatch.setattr(ce, "rewrite_one_file", lambda fd, where: rewrites.append(1) or orig(fd, where))
+    if handle_times_differ:
+        _handle_times_differ(monkeypatch, el)
     second = el.remove_leftover(p.name)
     assert second["removed"] and rewrites == [1] and second["message"] == el.OVERWRITTEN and not p.exists()
     assert second["message"] != el.REMOVED_ENCRYPTED
 
 
-def test_a_safety_copy_retry_keeps_its_plaintext_word(folder, monkeypatch):
+@pytest.mark.parametrize("handle_times_differ", [False, True])
+def test_a_safety_copy_retry_keeps_its_plaintext_word(folder, monkeypatch, handle_times_differ):
     import src.safety.crypto_erase as ce
     from src.backup import own_net as own
 
@@ -356,6 +376,8 @@ def test_a_safety_copy_retry_keeps_its_plaintext_word(folder, monkeypatch):
     rewrites = []
     real = ce.rewrite_one_file
     monkeypatch.setattr(ce, "rewrite_one_file", lambda fd, where: rewrites.append(1) or real(fd, where))
+    if handle_times_differ:
+        _handle_times_differ(monkeypatch, own)
     second = own.remove_copy(net.name)
     assert second["removed"] and rewrites == [1] and second["note"] == own.LIMIT_PLAIN
     assert own.OVERWRITTEN_KEY not in own.read_record() or net.name not in own.read_record()[own.OVERWRITTEN_KEY]

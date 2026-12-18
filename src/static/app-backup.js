@@ -3952,9 +3952,12 @@
       }
       if (r && r.removed) _uxDeletedToast(r);
       else if (r) {
-        toast(r.reason
-          ? tf("The leftover copy could not be deleted: {reason}.", { reason: String(r.reason) })
-          : t(String(r.message || "The leftover copy could not be deleted.")), "err");
+        // the server's sentence first (it says when the file was already overwritten), then the system's reason (final read)
+        toast(r.message
+          ? t(String(r.message)) + (r.reason ? " (" + String(r.reason) + ")" : "")
+          : (r.reason
+            ? tf("The leftover copy could not be deleted: {reason}.", { reason: String(r.reason) })
+            : t("The leftover copy could not be deleted.")), "err");
       }
       _uxSafetyCopiesLoad();
     }
@@ -3984,9 +3987,12 @@
           ? tf("Safety copy deleted. Free space on that drive went up by {size}.", { size: humanBytes(r.freed) })
           : t("Safety copy deleted."));
       } else if (r) {
-        toast(r.reason
-          ? tf("The safety copy could not be deleted: {reason}.", { reason: String(r.reason) })
-          : t(String(r.message || "The safety copy could not be deleted.")), "err");
+        // the server's sentence first (it says when the file was already overwritten), then the system's reason (final read)
+        toast(r.message
+          ? t(String(r.message)) + (r.reason ? " (" + String(r.reason) + ")" : "")
+          : (r.reason
+            ? tf("The safety copy could not be deleted: {reason}.", { reason: String(r.reason) })
+            : t("The safety copy could not be deleted.")), "err");
       }
       _uxSafetyCopiesLoad();
     }

@@ -750,7 +750,7 @@ def remove_copy(name: str, busy: list[str] | Callable[[], list[str]] | None = No
                 # the erase's own per-file rewrite before its name goes (R797's words for the outcome); an encrypted one is removed.
                 # A file this app already rewrote (a delete whose unlink failed) is rewritten again and keeps what it was first
                 # said to be: its rewritten first bytes are never read as "encrypted" (security reads A and B).
-                prior = overwritten_before(name, held)
+                prior = overwritten_before(name, at)  # by name, as the mark was written: a handle's times can differ on Windows (row 591)
                 kind = prior.get("plain") if prior else header_kind(fd)
                 overwrite = None
                 if prior or kind is not False:
