@@ -638,3 +638,84 @@ def test_a_restore_checks_what_it_carries(tmp_path):
         assert (ged.events, ged.loaded_at, ged.tally_json) == (2, None, None)
         assert s.get(ConflictDataset, "candidate") is None
         assert S.status(s)["datasets"]["ged"]["events"] == 2, "the dataset row reads back"
+
+
+def test_a_zip_whose_directory_is_larger_than_its_declared_count_says_is_refused_first():
+    good = bytearray(_zip("GEDEvent_v26_1.csv", _csv(2)))
+    at = good.rfind(b"PK\x05\x06")
+    good[at + 12:at + 16] = (R.MAX_ZIP_DIRECTORY_BYTES + 1).to_bytes(4, "little")  # the size Python's reader walks by
+    with pytest.raises(R.ReleaseRefused, match="directory"):
+        R.check_release(bytes(good))
+
+
+def test_a_record_kept_short_per_line_by_quoted_line_breaks_is_still_bounded(monkeypatch):
+    monkeypatch.setattr(R, "MAX_LINE_BYTES", 4096)
+    data = HEADER + b"\n" + _csv(2).split(b"\n", 1)[1] + b"1," + b'"\n",' * 5000 + b"\n"
+    with pytest.raises(R.ReleaseRefused, match="record"):
+        rel = R.check_release(data, "GEDEvent_v26_1.csv")
+        with rel.open() as s:
+            list(parse_ged_csv(s, dataset=rel.dataset, version=rel.version))
+    # Quoted cells with line breaks and doubled quotes inside a normal release are read as before.
+    ok = R.check_release(_csv(3).replace(b"Khartoum", b'"Khar\ntoum ""old"""', 1), "GEDEvent_v26_1.csv")
+    with ok.open() as s:
+        got = list(parse_ged_csv(s, dataset=ok.dataset, version=ok.version))
+    assert len(got) == 3 and got[0].where_description == 'Khar\ntoum "old"'
+
+
+def test_the_session_follows_no_redirect_at_all():
+    assert F._session().max_redirects == 0
+
+
+def test_refusals_by_the_kill_switch_are_named_wherever_they_come_from(monkeypatch):
+    import requests
+
+    import src.conflict.fetch as fetch_mod
+    from src.ingest.fetch_verdict import KILL_SWITCH_REFUSAL
+    from src.safety.fetcher import NetworkBlocked, RedirectRefused
+
+    assert F.failure_reason(NetworkBlocked(KILL_SWITCH_REFUSAL)) == "kill_switch"
+    assert F.failure_reason(RedirectRefused("too many redirects")) == "redirected"
+    wrapped = requests.exceptions.ConnectionError("Failed to establish a new connection: airplane mode is engaged")
+    monkeypatch.setattr(fetch_mod, "kill_switch_active", lambda: True)
+    assert F.failure_reason(wrapped) == "kill_switch"
+    monkeypatch.setattr(fetch_mod, "kill_switch_active", lambda: False)
+    assert F.failure_reason(wrapped) == "network"
+    assert F.failure_reason(RuntimeError("ucdp said: network refused: airplane mode is engaged")) == "other", "R298: start only"
+
+
+def test_a_restore_checks_each_values_type_and_the_load_time_shape(tmp_path):
+    from sqlalchemy import text
+
+    from src.backup.merge import merge_corpus
+
+    inc, live = tmp_path / "inc.db", tmp_path / "live.db"
+    _load(_corpus(inc), _csv(4), "GEDEvent_v26_1.csv")
+    with _corpus(inc)() as s:
+        s.execute(text("UPDATE conflict_datasets SET loaded_at = '20260101' WHERE dataset = 'ged'"))
+        s.execute(text("UPDATE conflict_events SET deaths_best = 'abc' WHERE event_id = 1"))
+        s.execute(text("UPDATE conflict_events SET date_start = x'ff00ff' WHERE event_id = 2"))
+        s.execute(text("UPDATE conflict_events SET event_id = 'x3' WHERE event_id = 3"))
+        s.commit()
+    _corpus(live)
+    results, _ = merge_corpus(inc, live, _META)
+    assert results["conflict_events"]["new"] == 1
+    with _corpus(live)() as s:
+        assert s.get(ConflictDataset, "ged").loaded_at is None
+        assert S.status(s)["datasets"]["ged"]["events"] == 1
+
+
+def test_an_import_whose_release_is_too_large_answers_413(client):
+    big = bytearray(_zip("GEDEvent_v26_1.csv", _csv(2)))
+    for sig, at_size in ((b"PK\x03\x04", 22), (b"PK\x01\x02", 24)):
+        at = big.find(sig)
+        big[at + at_size:at + at_size + 4] = (R.MAX_CSV_BYTES + 1).to_bytes(4, "little")
+    r = client.post("/api/conflict/import?name=x.zip", content=bytes(big), headers={"Content-Type": "application/zip"})
+    assert r.status_code == 413
+
+
+def test_reloading_the_version_an_empty_pointer_named_replaces_nothing(factory):
+    with factory() as s:
+        s.add(ConflictDataset(dataset="ged", version="26.1", origin="file", events=5, attribution="x"))
+        s.commit()
+    got = _load(factory, _csv(2), "GEDEvent_v26_1.csv")
+    assert (got["replaced_version"], got["replaced_events"]) == (None, None)

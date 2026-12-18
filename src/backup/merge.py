@@ -8326,8 +8326,27 @@ _CONFLICT_EVENT_INSERT = (
 #: The bounds the load path holds an event to (src/conflict/store.py, src/conflict/ucdp.py): an incoming row outside them is
 #: not carried, so a forged backup cannot plant what a load would never write. A literal; appended after the WHERE.
 _CONFLICT_EVENT_VALID = (
-    " AND i.event_id IS NOT NULL"
-    " AND (i.iso2 IS NULL OR (length(i.iso2) = 2 AND i.iso2 GLOB '[A-Z][A-Z]'))"
+    # SQLite is dynamically typed and sorts any text or blob above every number, so each value's TYPE is checked first; a
+    # comparison alone would let 'abc' or x'ff' pass ">= 0" (the forged-backup reads of PR #2724).
+    " AND typeof(i.event_id) = 'integer'"
+    " AND typeof(i.violence_type) IN ('integer', 'null') AND typeof(i.conflict_id) IN ('integer', 'null')"
+    " AND typeof(i.country_gw) IN ('integer', 'null') AND typeof(i.where_prec) IN ('integer', 'null')"
+    " AND typeof(i.event_clarity) IN ('integer', 'null') AND typeof(i.date_prec) IN ('integer', 'null')"
+    " AND typeof(i.number_of_sources) IN ('integer', 'null')"
+    " AND typeof(i.deaths_low) IN ('integer', 'null') AND typeof(i.deaths_best) IN ('integer', 'null')"
+    " AND typeof(i.deaths_high) IN ('integer', 'null') AND typeof(i.deaths_a) IN ('integer', 'null')"
+    " AND typeof(i.deaths_b) IN ('integer', 'null') AND typeof(i.deaths_civilians) IN ('integer', 'null')"
+    " AND typeof(i.deaths_unknown) IN ('integer', 'null')"
+    " AND typeof(i.latitude) IN ('real', 'integer', 'null') AND typeof(i.longitude) IN ('real', 'integer', 'null')"
+    " AND typeof(i.conflict_name) IN ('text', 'null') AND typeof(i.dyad_name) IN ('text', 'null')"
+    " AND typeof(i.side_a) IN ('text', 'null') AND typeof(i.side_b) IN ('text', 'null')"
+    " AND typeof(i.country) IN ('text', 'null') AND typeof(i.region) IN ('text', 'null')"
+    " AND typeof(i.adm_1) IN ('text', 'null') AND typeof(i.adm_2) IN ('text', 'null')"
+    " AND typeof(i.where_description) IN ('text', 'null') AND typeof(i.source_original) IN ('text', 'null')"
+    " AND (i.date_start IS NULL OR (typeof(i.date_start) = 'text'"
+    " AND i.date_start GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'))"
+    " AND (i.date_end IS NULL OR (typeof(i.date_end) = 'text' AND i.date_end GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'))"
+    " AND (i.iso2 IS NULL OR (typeof(i.iso2) = 'text' AND length(i.iso2) = 2 AND i.iso2 GLOB '[A-Z][A-Z]'))"
     " AND (i.latitude IS NULL OR i.latitude BETWEEN -90 AND 90) AND (i.longitude IS NULL OR i.longitude BETWEEN -180 AND 180)"
     " AND coalesce(i.deaths_low, 0) >= 0 AND coalesce(i.deaths_best, 0) >= 0 AND coalesce(i.deaths_high, 0) >= 0"
     " AND coalesce(i.deaths_a, 0) >= 0 AND coalesce(i.deaths_b, 0) >= 0 AND coalesce(i.deaths_civilians, 0) >= 0"
@@ -8337,15 +8356,19 @@ _CONFLICT_EVENT_VALID = (
     " AND length(coalesce(i.country, '')) <= 120 AND length(coalesce(i.region, '')) <= 60"
     " AND length(coalesce(i.adm_1, '')) <= 200 AND length(coalesce(i.adm_2, '')) <= 200"
     " AND length(coalesce(i.where_description, '')) <= 500 AND length(coalesce(i.source_original, '')) <= 500"
-    " AND length(coalesce(i.date_start, '')) <= 10 AND length(coalesce(i.date_end, '')) <= 10"
 )
 
 
+#: The one load-time shape this app writes (SQLAlchemy's SQLite DateTime text): anything else is carried as NULL.
+_LOADED_AT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?")
+
+
 def _iso_or_none(value):
-    """An incoming load time the reader can parse, or NULL: a forged one would break every later read of the dataset row."""
+    """An incoming load time in the exact form a load writes, or NULL: a forged one (or one SQLite would store as a number)
+    would break every later read of the dataset row."""
     from datetime import datetime as _dt
 
-    if not isinstance(value, str) or len(value) > 40:
+    if not isinstance(value, str) or not _LOADED_AT.fullmatch(value):
         return None
     try:
         _dt.fromisoformat(value)

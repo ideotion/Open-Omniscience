@@ -33,8 +33,9 @@ from typing import IO
 MAX_FILE_BYTES = 128 * 1024 * 1024
 #: The largest CSV read out of a ZIP. GED 26.1 holds 417,968 events at roughly 700 bytes each (about 300 MB).
 MAX_CSV_BYTES = 768 * 1024 * 1024
-#: The longest physical line read. A UCDP row is about 700 bytes; a line past this is not a release, and the bound keeps a
-#: hostile file from making the reader hold one enormous line (or one row of millions of empty cells) in memory.
+#: The longest CSV record read (a line, or several when quoted cells hold line breaks). A UCDP row is about 700 bytes; a
+#: record past this is not a release, and the bound keeps a hostile file from making the reader hold one enormous record (or
+#: one row of millions of empty cells) in memory.
 MAX_LINE_BYTES = 1024 * 1024
 #: The most entries a ZIP may list (folders included) before anything is built from its directory.
 MAX_ZIP_ENTRIES = 4
@@ -70,11 +71,18 @@ _ZIP_READ_ERRORS = (zipfile.BadZipFile, zipfile.LargeZipFile, RuntimeError, NotI
 
 
 class _LineBounded(io.RawIOBase):
-    """A stream that refuses a physical line longer than ``MAX_LINE_BYTES`` (and a malformed ZIP member) by name."""
+    """A stream that refuses a CSV record longer than ``MAX_LINE_BYTES`` (and a malformed ZIP member) by name.
+
+    A record ends at a line break outside quotes, so the bound holds for a record whose quoted cells hold line breaks too:
+    a hostile ``1,"\\n","\\n",…`` cannot keep every physical line short while one record grows to millions of cells. The
+    quote count is kept across chunks (a doubled quote inside a cell flips it twice, so it leaves the parity unchanged)."""
+
+    _MARKS = re.compile(rb'["\n]')
 
     def __init__(self, raw: IO[bytes]) -> None:
         self._raw = raw
         self._run = 0
+        self._quoted = False
 
     def readable(self) -> bool:
         return True
@@ -86,10 +94,18 @@ class _LineBounded(io.RawIOBase):
             raise ReleaseRefused("the CSV in the ZIP cannot be read (damaged, encrypted or compressed in a way UCDP does not use)") from None
         n = len(chunk)
         b[:n] = chunk
-        nl = chunk.rfind(b"\n")
-        self._run = (n - nl - 1) if nl >= 0 else self._run + n
+        end = -1  # the last record end in this chunk
+        if b'"' in chunk or self._quoted:
+            for m in self._MARKS.finditer(chunk):
+                if m.group() == b'"':
+                    self._quoted = not self._quoted
+                elif not self._quoted:
+                    end = m.start()
+        else:
+            end = chunk.rfind(b"\n")
+        self._run = (n - end - 1) if end >= 0 else self._run + n
         if self._run > MAX_LINE_BYTES:
-            raise ReleaseRefused(f"a line of the file is longer than {MAX_LINE_BYTES} bytes; a UCDP release's lines are far shorter")
+            raise ReleaseRefused(f"a record of the file is longer than {MAX_LINE_BYTES} bytes; a UCDP release's records are far shorter")
         return n
 
     def close(self) -> None:
@@ -99,11 +115,22 @@ class _LineBounded(io.RawIOBase):
             super().close()
 
 
+#: The largest central directory read: four entries with names far longer than UCDP's fit in a fraction of this.
+MAX_ZIP_DIRECTORY_BYTES = 64 * 1024
+
+
 def _zip_entry_count(data: bytes) -> int | None:
-    """The entry count the ZIP's end record declares, read before its directory is built (``None`` when there is none)."""
+    """The entry count the ZIP's end record declares, read before its directory is built (``None`` when there is none, when
+    the directory it declares is larger than :data:`MAX_ZIP_DIRECTORY_BYTES`, or when it is a ZIP64 archive). The directory's
+    SIZE is checked too, because Python's reader walks the directory by its size and never by the declared count."""
     tail = data[-(22 + 65535):]
     at = tail.rfind(b"PK\x05\x06")
     if at < 0 or len(tail) - at < 22:
+        return None
+    if at >= 20 and tail[at - 20:at - 16] == b"PK\x06\x07":
+        return None  # a ZIP64 locator: its own record declares the directory, and no UCDP release needs one
+    size_cd = int.from_bytes(tail[at + 12:at + 16], "little")
+    if size_cd > MAX_ZIP_DIRECTORY_BYTES:
         return None
     return int.from_bytes(tail[at + 10:at + 12], "little")
 
@@ -157,7 +184,7 @@ def check_release(data: bytes, name: str | None = None) -> Release:
     if data[:4] == b"PK\x03\x04":
         declared = _zip_entry_count(data)
         if declared is None or declared > MAX_ZIP_ENTRIES:
-            raise ReleaseRefused("the ZIP's directory is missing or lists more entries than a UCDP release holds")
+            raise ReleaseRefused("the ZIP's directory is missing, larger than a UCDP release's or lists more entries than one holds")
         try:
             zf = zipfile.ZipFile(io.BytesIO(data))
             infos = zf.infolist()

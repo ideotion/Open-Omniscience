@@ -166,7 +166,8 @@ def load_release(
             raise EmptyRelease("the file held no event that could be read; the release held before is kept")
         with session_factory() as s:
             row = s.get(ConflictDataset, dataset)
-            replaced = (row.version, row.events) if row is not None else (None, None)
+            # A reload of the version the pointer already named (it had no rows) replaced nothing.
+            replaced = (row.version, row.events) if row is not None and row.version != version else (None, None)
             if row is None:
                 row = ConflictDataset(dataset=dataset)
                 s.add(row)

@@ -164,7 +164,7 @@ async def conflict_import(request: Request) -> dict:
         # Off the event loop: the ZIP's directory and the CSV's first line are read here.
         release = await run_in_threadpool(check_release, data, name)
     except ReleaseRefused as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from None
+        raise HTTPException(status_code=413 if exc.reason == "too_large" else 422, detail=str(exc)) from None
     if _LOAD_JOB.status().get("state") == "running":
         return {"started": False, "job": _LOAD_JOB.status()}
     ticket = f"{release.dataset}-{release.version}"

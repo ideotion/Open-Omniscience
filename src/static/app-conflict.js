@@ -27,13 +27,13 @@
       wrong_version: _t("The file is not the release this app asked for. Nothing was stored."),
       not_a_release: _t("The file is not a UCDP GED or Candidate release. Nothing was stored."),
       too_large: _t("The file is larger than a UCDP release can be here. Nothing was stored."),
-      empty_release: _t("The file held no event that could be read. The release held before is kept."),
-      redirected: _t("ucdp.uu.se sent this release's address to another one. Nothing was read or stored."),
+      empty_release: _t("The file held no event that could be read. Whatever was held before is unchanged."),
+      redirected: _t("ucdp.uu.se sent this release's address to another one, and it was not followed. Nothing was read or stored."),
       protected_mode: _t("Stopped: protected mode or its proxy changed, so nothing more was sent."),
       network: _t("The download failed (network). Nothing was stored."),
-      stopped: _t("Stopped before the end, as asked. The release held before is kept."),
-      other: _t("The load failed. The release held before is kept."),
-    }[reason] || _t("The load failed. The release held before is kept.");
+      stopped: _t("Stopped before the end, as asked. Whatever was held before is unchanged."),
+      other: _t("The load failed. Whatever was held before is unchanged."),
+    }[reason] || _t("The load failed. Whatever was held before is unchanged.");
   }
 
   function _heldLines(ds, d) {
@@ -167,11 +167,13 @@
       const res = await fetch("/api/conflict/import?name=" + encodeURIComponent(f.name),
         {method: "POST", body: f, headers: {"Content-Type": "application/octet-stream"}});
       const d = await res.json().catch(() => ({}));
-      if (res.status === 413) { ooLive(cfImpStatus, () => _why("too_large")); return; }
       if (!res.ok) {
         // What was found is the server's own words (row 1149 condition 2): shown, labelled as English, after the keyed line.
         const found = typeof d.detail === "string" ? d.detail : "";
-        ooLive(cfImpStatus, () => _why("not_a_release") + (found ? " " + ooSaidText({reason: found}, "reason") : ""));
+        const said = found ? " " + ooSaidText({reason: found}, "reason") : "";
+        if (res.status === 413) ooLive(cfImpStatus, () => _why("too_large") + said);
+        else if (res.status === 422 || res.status === 415) ooLive(cfImpStatus, () => _why("not_a_release") + said);
+        else ooLive(cfImpStatus, () => _t("Conflict import failed:") + " " + ooSaidText({reason: found || ("HTTP " + res.status)}, "reason"));
         return;
       }
       if (d.started === false) {

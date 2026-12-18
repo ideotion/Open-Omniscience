@@ -11,8 +11,8 @@ or an unexpected header is refused with a plain message naming what was found, a
 
 THE HOST. ``ucdp.uu.se`` alone, ``https`` only, held to ``/downloads/ged/`` and ``/downloads/candidateged/``; robots.txt is
 read first and fails closed (:func:`src.safety.fetcher.require_robots_allow`). A redirect to any other host is refused before
-it is sent, and so is a redirect to any other address on the same host: the file read is the one at the fixed URL or
-nothing, since its robots verdict and the version its name carries are both about that URL. UCDP's API host (``ucdpapi.pcr.uu.se``) now asks for an access token, so under V1-2 it is never contacted.
+it is sent, and so is a redirect to any other address on the same host (the session follows no redirect at all): the file
+read is the one at the fixed URL or nothing, since its robots verdict and the version its name carries are both about that URL. UCDP's API host (``ucdpapi.pcr.uu.se``) now asks for an access token, so under V1-2 it is never contacted.
 
 WHAT LEAVES THE COMPUTER. One robots.txt read and one GET of a fixed public file. Nothing from the library, no key, no name and
 no contact detail; the User-Agent is the app's descriptive bot agent (``OpenOmniscienceBot/<version>``) and, in protected
@@ -70,7 +70,10 @@ class FetchRefused(ValueError):
 def _session() -> Any:
     from src.safety.fetcher import guarded_session
 
-    return guarded_session(allowed_hosts=UCDP_HOSTS, allowed_path_prefixes=UCDP_PATHS)
+    session = guarded_session(allowed_hosts=UCDP_HOSTS, allowed_path_prefixes=UCDP_PATHS)
+    # No redirect is followed, not even on this host: the first 3xx is refused before a second request is sent.
+    session.max_redirects = 0
+    return session
 
 
 def _content_type(resp: Any) -> str:
@@ -118,10 +121,26 @@ def download(dataset: str, *, session: Any = None, robots: Callable[[str], None]
     return bytes(resp.content), url.rsplit("/", 1)[-1]
 
 
+def _chain(exc: BaseException):
+    seen: set[int] = set()
+    cur: BaseException | None = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        yield cur
+        cur = cur.__cause__ or cur.__context__
+
+
 def failure_reason(exc: BaseException) -> str:
-    """The fixed token for why a load stored nothing (never the exception's own words)."""
+    """The fixed token for why a load stored nothing (never the exception's own words).
+
+    Only a refusal BY the kill switch is named as one (invariant #14e's corollary, both ways): our own refusal sentences are
+    recognised at the START of an exception's text (R298), anywhere in its chain, and a transport error counts as the switch's
+    only while the switch is on. An import, or a file that fails its checks, is never blamed on the setting."""
     from src.conflict.files import ReleaseRefused
     from src.conflict.store import EmptyRelease
+    from src.ingest import BlockedTarget
+    from src.ingest.fetch_verdict import is_kill_switch_refusal
+    from src.safety.fetcher import ConnectTargetRefused, RedirectRefused
 
     if isinstance(exc, FetchRefused):
         return exc.reason
@@ -131,13 +150,18 @@ def failure_reason(exc: BaseException) -> str:
         return exc.reason
     if isinstance(exc, InterruptedError):
         return "stopped"
-    # Only a refusal BY the kill switch is named as one (invariant #14e's corollary, both ways): an import fails for its
-    # own reasons while airplane mode is on, and those are never blamed on the setting.
-    if NETWORK_REFUSED in str(exc) or "AirplaneModeError" in {c.__name__ for c in type(exc).__mro__}:
-        return "kill_switch"
-    names = {c.__name__ for c in type(exc).__mro__}
+    chain = list(_chain(exc))
+    for e in chain:
+        text = str(e)
+        names = {c.__name__ for c in type(e).__mro__}
+        if "AirplaneModeError" in names or text.startswith(NETWORK_REFUSED) or is_kill_switch_refusal(text):
+            return "kill_switch"
+    for e in chain:
+        if isinstance(e, (RedirectRefused, BlockedTarget, ConnectTargetRefused)):
+            return "redirected"
+    names = set().union(*({c.__name__ for c in type(e).__mro__} for e in chain))
     if names & {"TransportStopped", "TransportUnavailable"}:
         return "protected_mode"
     if names & {"ConnectionError", "Timeout", "RequestException", "OSError"}:
-        return "network"
+        return "kill_switch" if kill_switch_active() else "network"
     return "other"
