@@ -88,7 +88,8 @@ MAX_WORDS = 1000
 PREFIX_LENGTHS = (2, 3)
 
 #: Prefix lists at most, a cap of their own so they never push a word's list out (row 1104 B, Plan: about 94 MB at 1M). It is
-#: shared between the scripts of the library's words by their share of the index (:func:`wanted_prefixes`).
+#: shared between the scripts of the library's words by their share of the index (:func:`wanted_prefixes`). Measured: about
+#: 40 KB a list at 1M, so about 86 MB at the cap (the Plan's estimate was 94 MB).
 MAX_PREFIXES = 2000
 
 #: New articles a one-prefix page reads from their text rather than ranking them with FTS5 (row 1104 B: every FTS5 read of a
@@ -583,7 +584,10 @@ def page(session: Any, plan: Plan, k: int, *, gate: str, weights: tuple[float, f
     if alone:
         tail_ids = [int(r[0]) for r in session.execute(
             text("SELECT id FROM article_fts_docsize WHERE id > :w ORDER BY id LIMIT :n"), {"w": watermark, "n": MAX_TAIL_READS + 1})]
-        alone = len(tail_ids) <= MAX_TAIL_READS
+        if len(tail_ids) > MAX_TAIL_READS:
+            # Too many new rows to read from text, and the counting path would merge the prefix's posting lists twice
+            # (slower than no list): the full ranking answers until the list is built again (Opus read, row 1104 B).
+            return no("stale", terms)
     if alone:
         _count("one_prefix")
         m0 = meta[plan.terms[plan.phrases[0].index]]
@@ -742,6 +746,10 @@ def page(session: Any, plan: Plan, k: int, *, gate: str, weights: tuple[float, f
     kth = -merged[k - 1][1]
     if check_bound and not kth > unseen * (1 + MARGIN):
         return no("bound", stale)
+    if alone and any(0.0 < abs(a[1] - b[1]) <= MARGIN * abs(b[1]) for a, b in zip(merged[:k], merged[1 : k + 1], strict=False)):
+        # Scores here carry the build's IDF, FTS5's the current one: two rows within rounding of each other could round
+        # equal under one and not the other, and the article-number tie-break then orders them differently (Opus read).
+        return no("near_tie")
     after = gr.file_totals(reads)
     if after is None or after.key != totals.key:
         return no("moved")
@@ -1113,6 +1121,17 @@ def top_page(session: Any, query: str, k: int, *, cap: int, expand: Any = None, 
         return None
 
 
+def _lone_prefix_backlog(session: Any, plan: Plan) -> bool:
+    """A prefix alone whose list has more than :data:`MAX_TAIL_READS` new rows above its watermark (its page refuses)."""
+    if len(plan.phrases) != 1 or plan.tree.kind != "phrase" or not is_prefix(plan.terms[plan.phrases[0].index]):
+        return False
+    w = session.execute(text(f"SELECT watermark FROM {WORDS} WHERE term = :t"), {"t": plan.terms[plan.phrases[0].index]}).scalar()  # noqa: S608  # nosec B608 # a module constant
+    if w is None:
+        return False
+    return session.execute(text("SELECT count(*) FROM (SELECT 1 FROM article_fts_docsize WHERE id > :w LIMIT :n)"),
+                           {"w": int(w), "n": MAX_TAIL_READS + 1}).scalar() > MAX_TAIL_READS
+
+
 def _capped_by_list(session: Any, plan: Plan, cap: int, gate: str) -> bool:
     """True when a one-prefix search provably holds more than ``cap`` articles the gate keeps, read from its list's record
     without an FTS5 read of the prefix (row 1104 B: each merges every word's posting list). A lower bound: the articles the
@@ -1164,6 +1183,9 @@ def _top_page(session: Any, query: str, k: int, *, cap: int, expand: Any = None,
     if plan is None:
         return None
     gate = fts._user_gate()
+    if _lone_prefix_backlog(session, plan):
+        _count("stale")
+        return None  # its page would refuse anyway: no count of the prefix first (each merges every word's posting list)
     if not _capped_by_list(session, plan, cap, gate):
         n = session.execute(
             text("SELECT count(*) FROM (SELECT rowid FROM article_fts WHERE article_fts MATCH :q" + gate + " LIMIT :lim)"),  # nosec B608 # the module gate fragment

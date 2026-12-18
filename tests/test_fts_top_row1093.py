@@ -919,3 +919,29 @@ def test_prefixes_are_summed_run_by_run_in_bounded_memory(tmp_path, monkeypatch)
         assert fts_top.wanted_prefixes(s, cap=10_000, stop=stop) == []
         assert not fts_top._READING  # the pass left nothing registered
     eng.dispose()
+
+
+def test_a_prefix_alone_with_too_many_new_rows_falls_back_without_reading_the_prefix(tmp_path, monkeypatch):
+    """Opus read (1352681c3): past MAX_TAIL_READS new rows the page refuses, and it does so before any count of the prefix
+    (each merges every word's posting list), so the search is never slower than with no list."""
+    rng, eng = _library(tmp_path, monkeypatch, 79, n=300)
+    monkeypatch.setattr(fts_top, "MAX_TAIL_READS", 3)
+    with Session(eng) as s:
+        assert fts_top.build_term(s, "w1*")
+        s.commit()
+        g._insert_shared(sqlite3.connect(Path(eng.url.database)), [(None, a) for a in g._articles(rng, 5)])
+        seen: list[str] = []
+        raw = s.connection().connection.dbapi_connection
+        raw.set_trace_callback(seen.append)
+        try:
+            got = fts_top.top_page(s, "w1*", 10, cap=20)
+        finally:
+            raw.set_trace_callback(None)
+        s.rollback()
+        assert got is None
+        mine = [q for q in seen if not q.lstrip().startswith("--")]
+        assert not [q for q in mine if "MATCH" in q.upper()]
+        plan = fts_top.plan_of(s, fts.build_match("w1*", grammar=True))
+        out: list = []
+        assert fts_top.page(s, plan, 5, gate=fts._user_gate(), outcome=out) is None and out[-1].reason == "stale"
+    eng.dispose()
