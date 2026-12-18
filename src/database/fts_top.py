@@ -42,8 +42,6 @@ from __future__ import annotations
 import logging
 import os
 import threading
-import time
-from collections import OrderedDict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -73,6 +71,9 @@ MAX_DRIFT = 1.10
 
 #: New articles above the watermark beyond which the list is built again (they are ranked by FTS5 at each search).
 MAX_TAIL_FRACTION = 0.05
+
+#: Words listed at most; the oldest list built goes first (DEPTH 2,000 at 1M articles: about 47 KB a word, so ~47 MB in all).
+MAX_WORDS = 1000
 
 #: The bound must be beaten by this relative margin: rounding (fused multiply-add, R1047's TIE) can never decide a page.
 MARGIN = 1e-9
@@ -147,33 +148,20 @@ def note_rewritten(con: Any, ids: Sequence[int]) -> None:
 # Which queries the lists can answer
 # --------------------------------------------------------------------------- #
 
-_TERMS: OrderedDict[tuple[str, str], str | None] = OrderedDict()
-_TERMS_LOCK = threading.Lock()
-
-
 def _term_of(session: Any, phrase_match: str) -> str | None:
-    """The one index term a phrase's MATCH is, or None (a column filter, ``^``, a prefix, several words)."""
+    """The one index term a phrase's MATCH is, or None (a column filter, ``^``, a prefix, several words). Nothing of the query
+    is kept after the search."""
     from src.database import global_rank as gr
 
     col, first, body, prefix = gr._phrase_parts(phrase_match)
     if col is not None or first or prefix or not body or any(ch.isspace() for ch in body):
         return None
-    tok = gr._tokenizer_of(gr._SessionReads(session))
-    key = (tok, body)
-    with _TERMS_LOCK:
-        if key in _TERMS:
-            return _TERMS[key]
-    sc = gr._Scratch(tok)
+    sc = gr._Scratch(gr._tokenizer_of(gr._SessionReads(session)))
     try:
         toks = sc.tokens(body)
     finally:
         sc.close()
-    out = toks[0] if len(toks) == 1 else None
-    with _TERMS_LOCK:
-        _TERMS[key] = out
-        while len(_TERMS) > 4096:
-            _TERMS.popitem(last=False)
-    return out
+    return toks[0] if len(toks) == 1 else None
 
 
 def _plain(tree: Any) -> bool:
@@ -298,6 +286,11 @@ def build_term(session: Any, term: str, *, depth: int | None = None, weights: tu
             text(f"INSERT INTO {STATE}(k, watermark) VALUES (1, :w) ON CONFLICT(k) DO UPDATE SET watermark = max(watermark, :w)"),  # noqa: S608  # nosec B608 # a module constant
             {"w": watermark},
         )
+        # The oldest lists go past MAX_WORDS (INSERT OR REPLACE gives a rebuilt word a new rowid, so rowid order is build order).
+        session.execute(text(f"DELETE FROM {TOP} WHERE term IN (SELECT term FROM {WORDS} ORDER BY rowid DESC LIMIT -1 OFFSET :m)"),  # noqa: S608  # nosec B608 # module constants
+                        {"m": MAX_WORDS})
+        session.execute(text(f"DELETE FROM {WORDS} WHERE term IN (SELECT term FROM {WORDS} ORDER BY rowid DESC LIMIT -1 OFFSET :m)"),  # noqa: S608  # nosec B608 # module constants
+                        {"m": MAX_WORDS})
         # Changes older than every list's build are read by no list any more.
         session.execute(text(f"DELETE FROM {CHANGES} WHERE seq <= (SELECT coalesce(min(change_seq), 0) FROM {WORDS})"))  # noqa: S608  # nosec B608 # module constants
         session.commit()
@@ -519,42 +512,89 @@ def _gated(session: Any, ids: list[int], gate: str) -> list[int]:
 
 
 # --------------------------------------------------------------------------- #
-# The background builder (R1057)
+# Which words are listed, and the background builder (R1057)
 # --------------------------------------------------------------------------- #
 
 
-class Builder:
-    """Builds the lists a search asked for, one word at a time, only while the machine is idle (R1057): never during an
-    import or re-index, giving the writer gate back between words, stoppable. What it was asked is held in memory only;
-    a list a search still lacks after a restart is asked for again by that search."""
+def wanted_terms(session: Any) -> list[str]:
+    """The words to list: every index term held by at least :func:`min_articles` articles, the commonest first, at most
+    :data:`MAX_WORDS`. Chosen from the index alone, never from what was searched (R1021: with search history off nothing
+    about a query is written, and these lists are written)."""
+    session.execute(text("CREATE VIRTUAL TABLE IF NOT EXISTS temp.oo_fts_top_vocab USING fts5vocab(main, article_fts, row)"))
+    try:
+        return [str(r[0]) for r in session.execute(
+            text("SELECT term FROM temp.oo_fts_top_vocab WHERE doc >= :f ORDER BY doc DESC, term LIMIT :n"),
+            {"f": min_articles(), "n": MAX_WORDS},
+        )]
+    finally:
+        session.execute(text("DROP TABLE IF EXISTS temp.oo_fts_top_vocab"))
 
-    def __init__(self, session_factory: Callable[[], Any] | None = None, quiet_s: float = 3.0) -> None:
+
+def due_terms(session: Any) -> list[str]:
+    """The words whose list is missing, or worth building again (the statistics drifted past :data:`MAX_DRIFT`, too many new
+    articles above its watermark, or too many rewritten ones): missing ones first."""
+    from src.database import global_rank as gr
+
+    want = wanted_terms(session)
+    if not want:
+        return []
+    totals = gr.file_totals(gr._SessionReads(session))
+    if totals is None:
+        return []
+    listed = {}
+    if _has_tables(session):
+        listed = {str(r[0]): r for r in session.execute(text(f"SELECT term, rows, tokens, hits, watermark, change_seq FROM {WORDS}"))}  # noqa: S608  # nosec B608 # a module constant
+    missing = [w for w in want if w not in listed]
+    again = []
+    if listed:
+        changes_max = int(session.execute(text(f"SELECT coalesce(max(seq), 0) FROM {CHANGES}")).scalar() or 0)  # noqa: S608  # nosec B608 # a module constant
+        avgdl = totals.tokens / totals.rows
+        for w in want:
+            m = listed.get(w)
+            if m is None:
+                continue
+            tail = int(session.execute(text("SELECT count(*) FROM article_fts_docsize WHERE id > :w"), {"w": int(m[4])}).scalar() or 0)
+            q = '"' + w.replace('"', '""') + '"'
+            hits = int(session.execute(text("SELECT count(*) FROM (SELECT rowid FROM article_fts WHERE article_fts MATCH :q)"), {"q": q}).scalar() or 0)
+            drift = max(avgdl / (float(m[2]) / float(m[1])), gr.idf(totals.rows, hits) / gr.idf(int(m[1]), int(m[3])))
+            if (drift > MAX_DRIFT or tail > MAX_TAIL_FRACTION * totals.rows
+                    or changes_max - int(m[5]) > MAX_CHANGED // 2):
+                again.append(w)
+    return missing + again
+
+
+class Builder:
+    """Builds the lists while the machine is idle (R1057): never during an import or re-index, never at opening (it waits
+    :data:`START_DELAY_S` after it is started), giving the writer gate back between words, stoppable. It looks again after
+    an import or re-index (:meth:`poke`) and otherwise every :data:`PERIOD_S`. It learns nothing from searches."""
+
+    START_DELAY_S = 120.0
+    PERIOD_S = 900.0
+
+    def __init__(self, session_factory: Callable[[], Any] | None = None) -> None:
         self._lock = threading.Lock()
-        self._wanted: OrderedDict[str, None] = OrderedDict()
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
+        self._wake = threading.Event()
         self._session_factory = session_factory
-        self._quiet_s = quiet_s
-        self._last_search = 0.0
         self.built = 0
 
-    def want(self, terms: Sequence[str]) -> None:
+    def start(self, *, delay_s: float | None = None) -> None:
         with self._lock:
-            self._last_search = time.monotonic()
-            for t in terms:
-                self._wanted[t] = None
-                self._wanted.move_to_end(t)
-            while len(self._wanted) > 256:
-                self._wanted.popitem(last=False)
-            if self._thread is None or not self._thread.is_alive():
-                self._stop.clear()
-                self._thread = threading.Thread(target=self._run, name="oo-search-top", daemon=True)
-                self._thread.start()
+            if self._thread is not None and self._thread.is_alive():
+                return
+            self._stop.clear()
+            self._thread = threading.Thread(target=self._run, args=(self.START_DELAY_S if delay_s is None else delay_s,),
+                                            name="oo-search-top", daemon=True)
+            self._thread.start()
+
+    def poke(self) -> None:
+        """An import or re-index finished: look again once the machine is idle."""
+        self._wake.set()
 
     def stop(self) -> None:
         self._stop.set()
-        with self._lock:
-            self._wanted.clear()
+        self._wake.set()
 
     def _session(self) -> Any:
         if self._session_factory is not None:
@@ -563,37 +603,49 @@ class Builder:
 
         return SessionLocal()
 
-    def _busy(self) -> bool:
+    @staticmethod
+    def _busy() -> bool:
         from src.shared import import_owns_the_machine
 
-        return bool(import_owns_the_machine()) or (time.monotonic() - self._last_search) < self._quiet_s
+        return bool(import_owns_the_machine())
 
-    def _run(self) -> None:
+    def _run(self, delay_s: float) -> None:
+        self._stop.wait(delay_s)
         while not self._stop.is_set():
-            if self._busy():
-                self._stop.wait(1.0)
-                continue
-            with self._lock:
-                if not self._wanted:
-                    return
-                term = next(iter(self._wanted))
-                del self._wanted[term]
+            self._wake.clear()
             try:
-                s = self._session()
-                try:
-                    if build_term(s, term, min_hits=min_articles()):
-                        self.built += 1
-                finally:
-                    s.close()
+                self.pass_once()
             except Exception as exc:  # noqa: BLE001 - a list is never needed: the search keeps ranking every match
                 from src.monitoring.engine_text import engine_text
 
-                _LOG.warning("search top list not built: %s", engine_text(exc))
-                return
+                _LOG.warning("search top lists not built: %s", engine_text(exc))
+            self._wake.wait(self.PERIOD_S)
+
+    def pass_once(self) -> int:
+        """Build every due list once (idle only); the number built."""
+        if not enabled():
+            return 0
+        while self._busy() and not self._stop.is_set():
+            self._stop.wait(5.0)
+        s = self._session()
+        try:
+            terms = due_terms(s)
+            s.rollback()
+            n = 0
+            for term in terms:
+                if self._stop.is_set():
+                    break
+                while self._busy() and not self._stop.is_set():
+                    self._stop.wait(5.0)
+                if build_term(s, term):
+                    n += 1
+                    self.built += 1
+            return n
+        finally:
+            s.close()
 
 
 BUILDER = Builder()
-
 
 def top_page(session: Any, query: str, k: int, *, cap: int, expand: Any = None, near_default: int | None = None,
              exact: bool = False) -> list[int] | None:
@@ -629,7 +681,5 @@ def top_page(session: Any, query: str, k: int, *, cap: int, expand: Any = None, 
             break
         session.rollback()
         ids = page(session, plan, k, gate=gate, outcome=outcome)
-    if outcome and outcome[-1].stale_terms:
-        BUILDER.want(outcome[-1].stale_terms)  # the builder lists only words held by min_articles() or more
     return ids
 

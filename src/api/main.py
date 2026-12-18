@@ -430,6 +430,13 @@ def _run_startup_upkeep() -> None:
     from src.analytics.sample_confirm import resume_if_requested
 
     resume_if_requested()
+    # Row 1093 (R1057): the search top lists are built in the background, idle only, from two minutes after this on.
+    try:
+        from src.database.fts_top import BUILDER as _top_lists
+
+        _top_lists.start()
+    except Exception as exc:  # noqa: BLE001 - the lists are never needed: every search can rank every match
+        log_failure(logger, "search top lists not started", exc, level=logging.WARNING)
 
     # R827 R7(a) / R830 stop rule (3): an import activation checked only on the tables it wrote, whose whole-file
     # check never ran (the process stopped first), is checked once here, read-only, in the background. A failure

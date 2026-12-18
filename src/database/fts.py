@@ -1303,6 +1303,10 @@ def optimize_after_bulk(session: Session, *, should_stop: Callable[[], bool] | N
     except Exception as exc:  # noqa: BLE001 - a tuning step must never break the caller
         session.rollback()
         log_failure(_LOG, "planner optimize failed", exc, level=logging.WARNING)
+    # Row 1093 (R1057): a bulk write moved the statistics; the search top lists are looked at again once the machine is idle.
+    from src.database.fts_top import BUILDER
+
+    BUILDER.poke()
     return out
 
 

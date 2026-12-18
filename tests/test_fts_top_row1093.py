@@ -183,8 +183,8 @@ def test_the_app_list_is_the_same_with_and_without_the_lists(tmp_path, monkeypat
         seen = 0
         for q in _queries(rng)[:30]:
             for off, lim in ((0, 10), (10, 10), (0, 25)):
-                kw = dict(query=q, source=None, start_date=None, end_date=None, language=None, tags=None, offset=off,
-                          limit=lim, coverage={}, ids_only=True)
+                kw = {"query": q, "source": None, "start_date": None, "end_date": None, "language": None, "tags": None, "offset": off,
+                          "limit": lim, "coverage": {}, "ids_only": True}
                 monkeypatch.setenv("OO_SEARCH_TOP", "0")
                 a = m._query_articles(s, **kw)
                 monkeypatch.setenv("OO_SEARCH_TOP", "1")
@@ -198,17 +198,51 @@ def test_the_app_list_is_the_same_with_and_without_the_lists(tmp_path, monkeypat
     eng.dispose()
 
 
-def test_the_builder_builds_what_a_search_asked_for_when_idle(tmp_path, monkeypatch):
+def test_the_builder_lists_common_words_from_the_index_alone(tmp_path, monkeypatch):
     _rng, eng = _library(tmp_path, monkeypatch, 17, n=60)
     monkeypatch.setattr("src.shared.import_owns_the_machine", lambda: False)
-    monkeypatch.setenv("OO_SEARCH_TOP_MIN", "1")
-    b = fts_top.Builder(session_factory=lambda: Session(eng), quiet_s=0.0)
-    b.want(["harbour", "rail"])
-    assert b._thread is not None
-    b._thread.join(30)
-    assert b.built == 2
+    monkeypatch.setenv("OO_SEARCH_TOP_MIN", "30")
     with Session(eng) as s:
-        terms = {str(r[0]) for r in s.execute(text(f"SELECT term FROM {fts_top.WORDS}")).fetchall()}
-    assert terms == {"harbour", "rail"}
+        expected = set(fts_top.wanted_terms(s))
+        assert expected and all(
+            int(s.execute(text("SELECT count(*) FROM article_fts WHERE article_fts MATCH :q"), {"q": f'"{w}"'}).scalar()) >= 30
+            for w in expected)
+    b = fts_top.Builder(session_factory=lambda: Session(eng))
+    assert b.pass_once() == len(expected)
+    assert b.pass_once() == 0  # nothing due on a quiet library
+    with Session(eng) as s:
+        assert {str(r[0]) for r in s.execute(text(f"SELECT term FROM {fts_top.WORDS}"))} == expected
     eng.dispose()
 
+
+def test_searching_never_changes_which_lists_exist(tmp_path, monkeypatch):
+    """R1021: the lists are written, so nothing about a query may choose them. A search for a word with no list, and one with
+    a list, leave the table and the builder exactly as they were."""
+    import src.api.main as m
+
+    _rng, eng = _library(tmp_path, monkeypatch, 23, n=200)
+    monkeypatch.setattr(m, "_MAX_FTS_CANDIDATES", 5)
+    with Session(eng) as s:
+        assert fts_top.build_term(s, "harbour")
+        before = s.execute(text(f"SELECT * FROM {fts_top.WORDS} ORDER BY term")).fetchall()
+        before_rows = s.execute(text(f"SELECT count(*) FROM {fts_top.TOP}")).scalar()
+        wake = fts_top.BUILDER._wake.is_set()
+        for q in ("harbour", "rail", "crane OR pilot", "w5", "zzzunseenword"):
+            m._query_articles(s, query=q, source=None, start_date=None, end_date=None, language=None, tags=None, offset=0,
+                              limit=5, coverage={}, ids_only=True)
+            s.rollback()
+        assert s.execute(text(f"SELECT * FROM {fts_top.WORDS} ORDER BY term")).fetchall() == before
+        assert s.execute(text(f"SELECT count(*) FROM {fts_top.TOP}")).scalar() == before_rows
+        assert fts_top.BUILDER._wake.is_set() == wake
+        assert fts_top.BUILDER._thread is None or not fts_top.BUILDER._thread.is_alive()
+    eng.dispose()
+
+def test_only_the_newest_lists_are_kept(tmp_path, monkeypatch):
+    _rng, eng = _library(tmp_path, monkeypatch, 19, n=60)
+    monkeypatch.setattr(fts_top, "MAX_WORDS", 2)
+    with Session(eng) as s:
+        for w in ("harbour", "rail", "port"):
+            assert fts_top.build_term(s, w)
+        assert {str(r[0]) for r in s.execute(text(f"SELECT term FROM {fts_top.WORDS}"))} == {"rail", "port"}
+        assert {str(r[0]) for r in s.execute(text(f"SELECT DISTINCT term FROM {fts_top.TOP}"))} == {"rail", "port"}
+    eng.dispose()
