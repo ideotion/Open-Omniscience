@@ -272,7 +272,7 @@
     }
     function kpiBarsHtml(snap, h) {
       const t = h.t;
-      const esc = h.esc;
+      const {esc} = h;
       const metrics = (snap && Array.isArray(snap.metrics)) ? snap.metrics : null;
       if (!metrics) return `<div class="muted">${esc(t("No measures could be read."))}</div>`;
       const head = `<div class="card-caveat"${snap.caveat ? ` title="${esc(t(snap.caveat))}"` : ""}>`
