@@ -17,8 +17,8 @@ So they need more than the Origin check every state-changing call passes, which 
 * the ``X-OO-Action-Token`` header must hold this token, made fresh at each start and handed out only by
   ``GET /api/legal/action-token`` (and the documents payload the first-launch page already reads).
 
-A page on another origin can read that answer only if CORS ``allow_origins`` lists it (by default http://localhost:8000 and
-http://127.0.0.1:8000, which is this app when it runs on 8000); even then its POST is refused, because its Origin is not this
+A page on another origin cannot read that answer: both GETs refuse a request from another site or origin
+(``src.api.cross_site.refuse_cross_site_get``, row 1078), and CORS would leave the answer unreadable besides; even with the token its POST is refused, because its Origin is not this
 server's, and the custom header makes the attempt preflight, which does not allow the header. A local program that is not a
 browser can send any Origin and read the token: that is outside what this check is for (such a program can already remove the
 files itself).
@@ -55,6 +55,10 @@ def from_this_page(request: Request) -> bool:
     given = request.headers.get(ACTION_TOKEN_HEADER, "")
     return hmac.compare_digest(given.encode("utf-8", "surrogatepass"), _TOKEN.encode("ascii"))
 
+
+#: Row 1078: the refusal of a state-changing request without the token (any route). The three wipe actions keep REFUSED.
+MISSING = ("refused: this request did not carry the app's action token (X-OO-Action-Token); in the app, reload the page; "
+           "a script reads it from GET /api/legal/action-token")
 
 #: Row 1078: the answer header that tells a page its token is stale (the server restarted), so it reads the new one and sends
 #: the request again; the refusal comes before any route runs, so sending it again repeats nothing.

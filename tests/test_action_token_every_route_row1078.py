@@ -70,7 +70,7 @@ def test_every_state_changing_route_refuses_a_request_without_the_token(bare_cli
         url = _concrete(path)
         for headers in ({}, same_origin, {**same_origin, action_token.ACTION_TOKEN_HEADER: "not-the-token"}):
             r = bare_client.request(method, url, headers=headers, json={})
-            if r.status_code != 403 or r.headers.get(action_token.REFUSED_HEADER) != "1" or r.json().get("detail") != action_token.REFUSED:
+            if r.status_code != 403 or r.headers.get(action_token.REFUSED_HEADER) != "1" or r.json().get("detail") != action_token.MISSING:
                 let_through.append((method, path, sorted(headers), r.status_code))
     assert not let_through, f"state-changing routes reachable without the token: {let_through[:20]} ({len(let_through)})"
 

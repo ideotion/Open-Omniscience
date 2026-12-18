@@ -376,7 +376,7 @@ cd $HOME\Open-Omniscience
 并对单个订阅源或 URL 执行*采集（Ingest）*。
 
 **通过 API：**
-任何会更改内容的请求（POST、PUT、PATCH、DELETE）都必须在 `X-OO-Action-Token` 请求头中携带应用的**操作令牌**，否则会被拒绝（403）。应用每次启动都会生成新令牌；本机上的程序需先读取它（第 1078 行），应用自己的页面会替您完成。在 shell 中：
+任何会更改内容的请求（POST、PUT、PATCH、DELETE）都必须在 `X-OO-Action-Token` 请求头中携带应用的**操作令牌**，否则会被拒绝（403）。应用每次启动都会生成新令牌；本机上的程序需先读取它，应用自己的页面会替您完成。在 shell 中：
 ```bash
 # 每次应用启动读取一次令牌（重启后再读一次）
 H="X-OO-Action-Token: $(curl -s http://127.0.0.1:8000/api/legal/action-token | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
@@ -418,7 +418,7 @@ curl 'http://127.0.0.1:8000/api/articles/export?format=csv&query=climate'
 搜索结果都有 **摘要** 和 **翻译** 按钮。API：
 ```bash
 curl http://127.0.0.1:8000/api/llm/health          # {available, installed_models}
-curl -X POST -H "$H" http://127.0.0.1:8000/api/llm/articles/1/summarize -d '{}'  # persisted with provenance
+curl -X POST -H "$H" http://127.0.0.1:8000/api/llm/articles/1/summarize -H 'Content-Type: application/json' -d '{}'  # persisted with provenance
 ```
 如果 Ollama 没有运行，这些接口会返回 HTTP 503 并附带清楚的说明——而不是一份假摘要。
 
@@ -462,7 +462,7 @@ curl -X PUT -H "$H" http://127.0.0.1:8000/api/custody/settings \
   -H 'Content-Type: application/json' -d '{"pqc_enabled": true}'
 curl -X POST -H "$H" http://127.0.0.1:8000/api/custody/log -H 'Content-Type: application/json' \
   -d '{"item_id":"article:1","item_hash":"<sha256>","action":"ingest"}'
-curl 'http://127.0.0.1:8000/api/custody/export' > custody-bundle.json  # offline-verifiable
+curl -X POST -H "$H" 'http://127.0.0.1:8000/api/custody/export' > custody-bundle.json  # offline-verifiable
 python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified
 ```
 完整的模型、威胁模型和隐私注意事项：[USER_MANUAL.md](USER_MANUAL.md)。

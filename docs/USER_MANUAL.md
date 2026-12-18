@@ -2276,7 +2276,7 @@ how costly each one is (for instance 100/hr for a heavy read, 50/hr for a write 
 20/hr for a delete, 10/hr for a bulk import); the rest carry none. A call from this machine's own
 UI (loopback) gets ten times each limit. Past a limit the answer is `429` with `Retry-After`.
 
-**Every request that changes something** (`POST`, `PUT`, `PATCH`, `DELETE`) must carry the app's per-start action token in the `X-OO-Action-Token` header, or it is refused with `403` (row 1078). The app's own pages and the terminal panel send it; a script reads it first from `GET /api/legal/action-token` and reads it again after the app restarts. `docs/QUICKSTART.md` shows the one shell line.
+**Every request that changes something** (`POST`, `PUT`, `PATCH`, `DELETE`) must carry the app's per-start action token in the `X-OO-Action-Token` header, or it is refused with `403`. The app's own pages and the terminal panel send it; a script reads it first from `GET /api/legal/action-token` and reads it again after the app restarts. `docs/QUICKSTART.md` shows the one shell line.
 
 A condensed inventory (see `/openapi.json`, or `/docs` with `OO_API_DOCS=1`, for the authoritative, always-current schema and
 `docs/ARCHITECTURE.md` for prose):

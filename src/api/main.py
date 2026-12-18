@@ -1520,7 +1520,7 @@ async def csrf_and_security_headers(request: Request, call_next):
         if not _action_token.token_matches(request):
             return JSONResponse(
                 status_code=403,
-                content={"detail": _action_token.REFUSED},
+                content={"detail": _action_token.MISSING},
                 headers={**_NO_STORE, _action_token.REFUSED_HEADER: "1"},
             )
     response = await call_next(request)

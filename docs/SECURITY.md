@@ -700,8 +700,8 @@ down is a RECORD of that date and carries its own disposition table.)*
   DNS-rebinding guard); `OO_ALLOWED_HOSTS` (comma-separated hostnames, no port; an IPv6 literal is written with its brackets, as `[fe80::1]`) is the escape
   hatch for serving the app under another name and widens both checks; every response (other than the Swagger/ReDoc pages that `OO_API_DOCS=1` brings back)
   that reaches the header step carries `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and a `default-src 'self'` CSP with
-  `frame-ancestors 'none'`. The one exception is the Origin check's own 403 (a short JSON body), which is returned before the header step and
-  carries none of them (measured 27 Oct, audit 0.5.0 read of the origin ratchet). CORS ships `allow_credentials=False`.
+  `frame-ancestors 'none'`. The exceptions are the Origin check's own 403 and, since row 1078, the action-token check's 403 (short JSON
+  bodies), which are returned before the header step and carry none of them (measured 27 Oct, audit 0.5.0 read of the origin ratchet). CORS ships `allow_credentials=False`.
 - **What stands between a cross-site page and a state-changing request (stated 2026-10-26, audit 0.5.0
   item 35).** Three layers, in the order a request meets them. (1) The `Origin` / `Referer` check
   above is the outermost of the three, so it runs before the `Host` guard: a foreign host or port, or an `Origin: null`, is
@@ -794,13 +794,15 @@ imply a protection we cannot deliver.
   audited primitives used elsewhere — no bespoke crypto. A wrong passphrase or any tampering
   fails *loudly* (`EncryptionError`); a correctly-decrypted but non-Open-Omniscience payload
   is refused before it can overwrite the corpus.
-- **Every state-changing request carries the per-start action token (row 1078, R1037; 0.7).** Every `POST`, `PUT`, `PATCH`
+- **Every state-changing method carries the per-start action token (row 1078, R1037; 0.7).** Every `POST`, `PUT`, `PATCH`
   and `DELETE`, on every route, must carry the `X-OO-Action-Token` header holding the token this run of the app made at start
   (`src/api/action_token.py`), or it is refused with 403 before any route runs (`src/api/main.py::csrf_and_security_headers`,
   one check for every path, with no exemption list). Before this, a request with no `Origin` and no `Referer` passed on that
   alone, and a page the user merely visits can send one (a no-cors request, or a navigation that drops the header), so it could
-  change settings or start work. Such a page cannot read the token: `GET /api/legal/action-token` answers a page on another
-  origin only if the CORS policy lists that origin, and the token's custom header forces a preflight the policy refuses. The
+  change settings or start work. Such a page cannot read the token: `GET /api/legal/action-token` and `GET /api/legal/documents` refuse a request from
+  another site or origin (`src/api/cross_site.py::refuse_cross_site_get`: `Sec-Fetch-Site`, then `Origin` or `Referer`, with its
+  stated limit for old browsers that send none, whose page still cannot read the answer), and the CORS policy would leave the
+  answer unreadable besides; nor can it send the token's custom header, which forces a preflight the policy refuses. The
   app's own pages add the token through `/static/oo-token.js`, loaded first on every page that runs a script; the terminal panel
   reads it the same way. A program on this computer reads it first (`docs/QUICKSTART.md` shows the shell line) and must read it
   again after the app restarts. The limit: a local program that is not a browser can read it, which this check does not claim
@@ -815,7 +817,7 @@ imply a protection we cannot deliver.
   machine can delete the files. The limit: anyone who can drive this machine's browser while the server runs can wipe the
   install without the passphrase. All three are accepted only from the app's own page, locked or not
   (`src/api/action_token.py`): an `Origin` that names this server must be SENT (a client that sends none is refused, where
-  other state-changing calls need only the token, below) and the `X-OO-Action-Token` header must hold a token made fresh at each start and
+  other state-changing calls need only the token, above) and the `X-OO-Action-Token` header must hold a token made fresh at each start and
   handed out only by `GET /api/legal/action-token` (and the first-launch documents payload). A page on another origin cannot
   pass the Origin check, and its custom header forces a preflight the CORS policy refuses; a local non-browser program can
   forge both, which this check does not claim to stop (it can delete the files directly). The token travels only in a header,
@@ -1237,7 +1239,7 @@ ethical-fetch path and the evidence-verification guarantees above.
 > | S-003 | CSRF on no-body POSTs | **Closed.** A middleware refuses any state-changing method whose `Origin`/`Referer` does not name this server, host and port (403), and since row 1078 (0.7) any that does not carry the per-start action token (403). A separate `Host`-header guard refuses a DNS-rebinding host with 421. | `src/api/main.py::csrf_and_security_headers` |
 > | S-004 | CSV formula injection | **Closed.** Exported cells beginning `= + - @` or a control char are prefixed with `'`. | `src/utils/security.py::csv_safe_cell`, `tests/test_security_hardening.py` |
 > | S-005 | `javascript:` URI in an `href` | **Closed.** A strict http(s) scheme allowlist runs on every ingested URL rendered as a link, server-side and in the reader. | `src/utils/security.py::safe_href` (call sites: `src/api/main.py`, `src/api/law.py`, `src/services/duckduckgo.py`) |
-> | S-006 | No CSP / security headers | **Closed, including the residual (2026-09-28).** `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and a `default-src 'self'` CSP with `frame-ancestors 'none'` ship on every non-Swagger response that reaches the header step (the Origin check's own 403 does not, see the line above). The residual (NET-04) was `script-src 'unsafe-inline'`, held there by 656 inline `on*=` handlers and six inline `<script>` blocks. 0.5 row I (Q1127 = a) retired all of them: handlers became `data-on-*` bindings that `/static/oo-on.js` parses against an allowlist and never evaluates, and each inline block became a file. `script-src` is now `'self'` alone, so no nonce was needed. `style-src` keeps `'unsafe-inline'`, which was not ruled. | `src/api/main.py::_CSP`, `tests/test_inline_handler_ratchet.py`, `tests/test_security_hardening.py::test_script_src_allows_no_inline_script` |
+> | S-006 | No CSP / security headers | **Closed, including the residual (2026-09-28).** `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and a `default-src 'self'` CSP with `frame-ancestors 'none'` ship on every non-Swagger response that reaches the header step (the Origin check's and the action-token check's own 403s do not, see the line above). The residual (NET-04) was `script-src 'unsafe-inline'`, held there by 656 inline `on*=` handlers and six inline `<script>` blocks. 0.5 row I (Q1127 = a) retired all of them: handlers became `data-on-*` bindings that `/static/oo-on.js` parses against an allowlist and never evaluates, and each inline block became a file. `script-src` is now `'self'` alone, so no nonce was needed. `style-src` keeps `'unsafe-inline'`, which was not ruled. | `src/api/main.py::_CSP`, `tests/test_inline_handler_ratchet.py`, `tests/test_security_hardening.py::test_script_src_allows_no_inline_script` |
 > | S-007 | CORS `allow_credentials=True` | **Closed.** The app passes `allow_credentials=False`. (`src/config/settings.py` still declares a `cors_allow_credentials` default of `True`; nothing reads it — recorded here rather than changed, because removing a config field is a surface change, not a security fix.) | `src/api/main.py` CORS middleware |
 > | S-008 | XXE (residual) | **Posture asserted.** Both untrusted-XML readers parse through `defusedxml`. | `src/wiki/dumpread.py`, `src/ingest/sitemap.py` |
 > | S-011 | At-rest file permissions | **Closed at the level that bounds access.** The whole data dir is `chmod 0700` on creation, which is what stops another local user reading the corpus, keys and custody log; individual files keep their umask mode inside it. Best-effort and POSIX-only by design — full at-rest encryption remains the host's job (Qubes/LUKS), as the report itself says. | `src/paths.py::_ensure` |

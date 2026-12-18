@@ -379,7 +379,7 @@ manually from **Settings → Advanced → Collection / Sources**.
 
 **Via the API:** every request that changes something (POST, PUT, PATCH, DELETE) must carry the
 app's **action token** in the `X-OO-Action-Token` header, or it is refused (403). The app makes a new
-token each time it starts, and a program on this computer reads it first (row 1078); the app's own pages
+token each time it starts, and a program on this computer reads it first; the app's own pages
 do this for you. In a shell:
 ```bash
 # read the token once per app start (again after the app restarts)
@@ -422,7 +422,7 @@ consent. The top-bar LLM pill shows live status (click it to open Settings → A
 search result has **Summarize** and **Translate** buttons. API:
 ```bash
 curl http://127.0.0.1:8000/api/llm/health          # {available, installed_models}
-curl -X POST -H "$H" http://127.0.0.1:8000/api/llm/articles/1/summarize -d '{}'  # persisted with provenance
+curl -X POST -H "$H" http://127.0.0.1:8000/api/llm/articles/1/summarize -H 'Content-Type: application/json' -d '{}'  # persisted with provenance
 ```
 If Ollama isn't running, these return HTTP 503 with a clear message — not a fake summary.
 

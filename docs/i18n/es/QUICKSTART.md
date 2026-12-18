@@ -380,7 +380,7 @@ de métodos, evidencia firmada). Aún puede añadir una fuente e *Ingerir (Inges
 desde **Ajustes → Avanzado → Recopilación / Fuentes**.
 
 **Mediante la API:**
-Toda petición que cambia algo (POST, PUT, PATCH, DELETE) debe llevar el **token de acción** de la aplicación en la cabecera `X-OO-Action-Token`; si no, se rechaza (403). La aplicación crea uno nuevo en cada arranque; un programa en este equipo lo lee primero (fila 1078); las páginas de la aplicación lo hacen por usted. En una shell:
+Toda petición que cambia algo (POST, PUT, PATCH, DELETE) debe llevar el **token de acción** de la aplicación en la cabecera `X-OO-Action-Token`; si no, se rechaza (403). La aplicación crea uno nuevo en cada arranque; un programa en este equipo lo lee primero; las páginas de la aplicación lo hacen por usted. En una shell:
 ```bash
 # leer el token una vez por arranque de la aplicación (otra vez tras reiniciarla)
 H="X-OO-Action-Token: $(curl -s http://127.0.0.1:8000/api/legal/action-token | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
@@ -422,7 +422,7 @@ al pedir el consentimiento. La pastilla LLM de la barra superior muestra el esta
 resultado de búsqueda tiene los botones **Resumir** y **Traducir**. API:
 ```bash
 curl http://127.0.0.1:8000/api/llm/health          # {available, installed_models}
-curl -X POST -H "$H" http://127.0.0.1:8000/api/llm/articles/1/summarize -d '{}'  # persisted with provenance
+curl -X POST -H "$H" http://127.0.0.1:8000/api/llm/articles/1/summarize -H 'Content-Type: application/json' -d '{}'  # persisted with provenance
 ```
 Si Ollama no está en ejecución, estas llamadas devuelven HTTP 503 con un mensaje claro, no un resumen falso.
 
@@ -466,7 +466,7 @@ curl -X PUT -H "$H" http://127.0.0.1:8000/api/custody/settings \
   -H 'Content-Type: application/json' -d '{"pqc_enabled": true}'
 curl -X POST -H "$H" http://127.0.0.1:8000/api/custody/log -H 'Content-Type: application/json' \
   -d '{"item_id":"article:1","item_hash":"<sha256>","action":"ingest"}'
-curl 'http://127.0.0.1:8000/api/custody/export' > custody-bundle.json  # offline-verifiable
+curl -X POST -H "$H" 'http://127.0.0.1:8000/api/custody/export' > custody-bundle.json  # offline-verifiable
 python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified
 ```
 Modelo completo, modelo de amenazas y advertencias de privacidad: [USER_MANUAL.md](USER_MANUAL.md).

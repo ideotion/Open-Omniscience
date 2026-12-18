@@ -376,7 +376,7 @@ cd $HOME\Open-Omniscience
 1 つのフィードや URL を手動で*取り込む（Ingest）*こともできます。
 
 **API 経由では：**
-何かを変更するリクエスト（POST、PUT、PATCH、DELETE）はすべて、アプリの**操作トークン**を `X-OO-Action-Token` ヘッダーに付ける必要があり、付けていなければ拒否されます（403）。アプリは起動のたびに新しいトークンを作ります。このコンピューター上のプログラムは最初にそれを読み取ります（行 1078）。アプリのページは自動で行います。シェルでは:
+何かを変更するリクエスト（POST、PUT、PATCH、DELETE）はすべて、アプリの**操作トークン**を `X-OO-Action-Token` ヘッダーに付ける必要があり、付けていなければ拒否されます（403）。アプリは起動のたびに新しいトークンを作ります。このコンピューター上のプログラムは最初にそれを読み取ります。アプリのページは自動で行います。シェルでは：
 ```bash
 # アプリの起動ごとに一度トークンを読む（再起動後は読み直す）
 H="X-OO-Action-Token: $(curl -s http://127.0.0.1:8000/api/legal/action-token | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
@@ -418,7 +418,7 @@ curl 'http://127.0.0.1:8000/api/articles/export?format=csv&query=climate'
 検索結果には **要約** と **翻訳** のボタンがあります。API：
 ```bash
 curl http://127.0.0.1:8000/api/llm/health          # {available, installed_models}
-curl -X POST -H "$H" http://127.0.0.1:8000/api/llm/articles/1/summarize -d '{}'  # persisted with provenance
+curl -X POST -H "$H" http://127.0.0.1:8000/api/llm/articles/1/summarize -H 'Content-Type: application/json' -d '{}'  # persisted with provenance
 ```
 Ollama が動いていない場合、これらは偽の要約ではなく、わかりやすいメッセージ付きの HTTP 503 を返します。
 
@@ -462,7 +462,7 @@ curl -X PUT -H "$H" http://127.0.0.1:8000/api/custody/settings \
   -H 'Content-Type: application/json' -d '{"pqc_enabled": true}'
 curl -X POST -H "$H" http://127.0.0.1:8000/api/custody/log -H 'Content-Type: application/json' \
   -d '{"item_id":"article:1","item_hash":"<sha256>","action":"ingest"}'
-curl 'http://127.0.0.1:8000/api/custody/export' > custody-bundle.json  # offline-verifiable
+curl -X POST -H "$H" 'http://127.0.0.1:8000/api/custody/export' > custody-bundle.json  # offline-verifiable
 python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified
 ```
 完全なモデル、脅威モデル、プライバシーに関する注意点：[USER_MANUAL.md](USER_MANUAL.md)。

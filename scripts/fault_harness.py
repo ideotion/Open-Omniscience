@@ -311,19 +311,16 @@ def _assert_report(mode: str, rep: dict[str, Any]) -> list[str]:
 LOCK_HOLD_S = 45  # past the app's 30 s busy_timeout and the journal's 30 s hold threshold (writer.HOLD_RECORD_S)
 
 
-#: Row 1078: the app's per-start token per port, read once (in memory only).
-_TOKENS: dict[int, str] = {}
-
-
 def _http(port: int, method: str, path: str, body: dict[str, Any] | None = None, timeout: float = 120) -> tuple[Any, float]:
     headers = {"Content-Type": "application/json"}
+    if method.upper() != "GET":  # row 1078 (R1037): a write carries the app's per-start token, read fresh (never stale), before timing
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/legal/action-token", timeout=30) as r:
+                headers["X-OO-Action-Token"] = json.loads(r.read())["token"]
+        except (OSError, ValueError, KeyError) as exc:  # HTTPError is an OSError: named as the token read's, not the write's
+            return f"token read failed: {getattr(exc, 'code', type(exc).__name__)}", 0.0
     t = time.monotonic()
     try:
-        if method.upper() != "GET":  # row 1078 (R1037): a state-changing request carries the app's per-start token
-            if port not in _TOKENS:
-                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/legal/action-token", timeout=30) as r:
-                    _TOKENS[port] = json.loads(r.read())["token"]
-            headers["X-OO-Action-Token"] = _TOKENS[port]
         req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=json.dumps(body).encode() if body is not None else None,
                                      method=method, headers=headers)
         with urllib.request.urlopen(req, timeout=timeout) as r:
