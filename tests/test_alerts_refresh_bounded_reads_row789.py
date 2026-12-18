@@ -165,13 +165,13 @@ def _probe_between_statements(monkeypatch, eng, path, raws) -> dict:
     seen: dict = {}
     real = convergence._window_dates_for_articles
 
-    def slow_step(session, article_ids):
+    def slow_step(session, article_ids, **kw):
         _commit_a_frame(path)
         seen["checked_out"] = eng.pool.checkedout()
         seen["in_transaction"] = [bool(c.in_transaction) for c in raws]
         seen["reset_blocked"] = _reset_is_blocked(path)
         seen["thread"] = threading.current_thread().name
-        return real(session, article_ids)
+        return real(session, article_ids, **kw)
 
     monkeypatch.setattr(convergence, "_window_dates_for_articles", slow_step)
     return seen
