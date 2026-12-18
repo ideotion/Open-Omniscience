@@ -242,6 +242,12 @@ def test_the_card_says_when_it_opens_fewer_articles_than_it_counts(db, monkeypat
     labels = [row["label"] for row in card.trigger["math"]]
     assert card.n == 4 and len(card.article_ids) == 2 and card.signal.get("ids_capped") is True
     assert "Articles the card opens (the latest ingested)" in labels
+    assert card.caveat.endswith("opens the 20,000 most recently added."), card.caveat  # beside the open action
+    assert W.watch_history(db, W.list_watches(db)[0]["id"])[0]["ids_capped"] is True
+    from src.analytics import alerts
+
+    entry = alerts.compute_alerts(db, snapshot={})["tiers"]["watch"]["watches"][0]
+    assert entry["ids_capped"] is True and entry["n_opened"] == 2 and entry["n_articles"] == 4
     fidelity = card_audit._corpus_fidelity(card, {"total": 2, "resolved_total": 2})
     assert fidelity["n_matches_ids"] is None
 
@@ -343,4 +349,53 @@ def test_only_the_firing_cap_excuses_a_card_that_opens_fewer_than_it_counts(db):
     db.commit()
     card = producers.watch_matches(db)[0]
     assert card.n == 3 and len(card.article_ids) == 1 and "ids_capped" not in card.signal
+    assert "20,000" not in card.caveat
     assert card_audit._corpus_fidelity(card, {"total": 1, "resolved_total": 1})["n_matches_ids"] is False
+
+
+def test_a_watch_whose_window_no_date_can_hold_fails_alone(db, caplog):
+    """A stored window length out of range (a restore, an edit) is that watch's own error, as it always was: the pass
+    goes on to the others and logs it."""
+    import logging
+
+    from sqlalchemy import text
+
+    keep = {_art(db, strong=False, days_ago=1)}
+    W.create_watch(db, name="bad", query="flood", threshold=1, window_days=7)
+    W.create_watch(db, name="good", query="flood", threshold=1, window_days=7)
+    db.execute(text("UPDATE watches SET window_days = 10000000 WHERE name = 'bad'"))
+    db.commit()
+    with caplog.at_level(logging.WARNING, logger=W.__name__):
+        fired = W.evaluate_watches(db)
+    db.commit()
+    assert [f["name"] for f in fired] == ["good"] and set(fired[0]["article_ids"]) == keep
+    assert all(w["last_evaluated_at"] is not None for w in W.list_watches(db))
+    assert any("could not be evaluated" in r.getMessage() for r in caplog.records)
+
+
+def test_the_watches_of_one_length_run_together_and_fire_in_listed_order(db, monkeypatch):
+    """One window is held at a time: a pass over 7, 60, 7, 60 builds each length's window once and drops it before the
+    next is built; the firings still come back in the order the watches are listed."""
+    for _ in range(2):
+        _art(db, strong=False, days_ago=1)
+    for name, days in (("a", 7), ("b", 60), ("c", 7), ("d", 60)):
+        W.create_watch(db, name=name, query="flood", threshold=1, window_days=days)
+    db.commit()
+    alive: list[int] = []
+    built: list[datetime] = []
+    real_window, real_init = W._PassWindows.window, W._DateWindow.__init__
+
+    def spy(self, session, cutoff_naive):
+        alive.append(len(self.by_cutoff))
+        return real_window(self, session, cutoff_naive)
+
+    def count(self, session, cutoff_naive, undated):
+        built.append(cutoff_naive)
+        real_init(self, session, cutoff_naive, undated)
+
+    monkeypatch.setattr(W._PassWindows, "window", spy)
+    monkeypatch.setattr(W._DateWindow, "__init__", count)
+    fired = W.evaluate_watches(db)
+    db.commit()
+    assert [f["name"] for f in fired] == ["a", "b", "c", "d"]
+    assert len(built) == 2 and max(alive) <= 1, (built, alive)

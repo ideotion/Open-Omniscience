@@ -2521,7 +2521,7 @@ def watch_matches(session) -> list[Card]:
         # Row 1138: n counts every match in the window; a firing keeps the latest-ingested 20,000 ids, so past that the
         # card opens fewer than it counts, and says so. Only that cap is excused: any other gap between n and the ids
         # stays for the card audit to show.
-        capped = isinstance(n, int) and n > len(ids) and len(ids) >= _watches._MAX_FIRING_IDS
+        capped = _watches._ids_capped(n, ids)
         if capped:
             rows.append(("Articles the card opens (the latest ingested)", str(len(ids))))
         cards.append(
@@ -2552,7 +2552,12 @@ def watch_matches(session) -> list[Card]:
                     "query in its recent window crossed the threshold you set, with new "
                     "evidence since it last fired. No score, no network."
                 ),
+                # Past the cap the caveat beside the open action says what the set holds, not only the math.
                 caveat=(
+                    "A watch is a saved search reaching your own threshold — a prompt to "
+                    "read, never a verdict that something happened or is important. It "
+                    "counts every match in its window and opens the 20,000 most recently added."
+                ) if capped else (
                     "A watch is a saved search reaching your own threshold — a prompt to "
                     "read, never a verdict that something happened or is important."
                 ),

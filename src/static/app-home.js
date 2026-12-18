@@ -1217,7 +1217,11 @@
         (T.watches || []).forEach(w => {
           const nm = esc(w.name || w.query || "");
           const n = (w.n_articles != null) ? ` <span class="muted">${esc(String(w.n_articles))} ${esc(t("articles"))}</span>` : "";
-          items.push(`<li>${nm}${n}</li>`);
+          // Row 1138: past 20,000 matches "Open corpus" holds the latest-ingested 20,000 of this count.
+          const cap = w.ids_capped
+            ? ` <span class="muted">(${esc(_tfn("opens the latest {n} ingested", { n: String(w.n_opened) }))})</span>`
+            : "";
+          items.push(`<li>${nm}${n}${cap}</li>`);
         });
         (T.convergences || []).forEach(c => {
           const pl = [c.place || "", c.place_country || ""].filter(Boolean).map(esc).join(", ");

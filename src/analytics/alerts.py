@@ -414,6 +414,9 @@ def compute_alerts(
                 "query": w.get("query"),
                 "n_articles": w.get("n_articles"),
                 "matched_at": w.get("matched_at"),
+                # Row 1138: past 20,000 matches the tier opens the latest-ingested 20,000 of this watch's count
+                "ids_capped": bool(w.get("ids_capped")),
+                "n_opened": len(w.get("article_ids") or []),
             }
         )
         tiers["watch"]["article_ids"].update(int(a) for a in (w.get("article_ids") or []))

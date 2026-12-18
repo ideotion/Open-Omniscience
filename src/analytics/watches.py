@@ -55,6 +55,12 @@ _MAX_SEEN = 500
 # capped ("a cap may bound which EXAMPLES are listed; it must never bound a displayed NUMBER", 2026-07-18), and the
 # card says when it opens fewer than it counts. The old search returned at most this many.
 _MAX_FIRING_IDS = 20_000
+
+
+def _ids_capped(n: object, ids: list[int]) -> bool:
+    """Whether a firing opens fewer articles than it counts because of the :data:`_MAX_FIRING_IDS` cap (row 1138): the
+    one gap every surface showing a firing discloses. Any other gap is not excused."""
+    return isinstance(n, int) and n > len(ids) and len(ids) >= _MAX_FIRING_IDS
 # Chunk size for the Article.id IN(...) date lookup in _recent_matching (audit finding
 # 2026-07-17): the ids it reads can number far more than 999 (every match in the window
 # for a filtered watch since row 1138; up to _MAX_CANDIDATES before) -- well past SQLite's historical ~999
@@ -187,8 +193,9 @@ class _IdSet:
 _NO_IDS = _IdSet(())
 
 #: A stored date the date indexes may settle: it starts with a four-digit year, a two-digit month and a two-digit day.
-#: Anything else (an unpadded day, a word, an empty text) is sent to the row read, where the watch's own rule reads it
-#: as it always did.
+#: An empty text, and any other text that sorts at or above the window's lower bound (an unpadded day, a word), is sent
+#: to the row read, where the watch's own rule reads it as it always did; one that sorts below the bound (a number, a
+#: leading space) is judged before the window, where the old rule failed the whole watch on it.
 _WELL_FORMED = "GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'"
 
 
@@ -304,12 +311,16 @@ class _PassWindows:
 
     def __init__(self) -> None:
         self.undated: _Undated | None = None
+        self.unreadable = False  # the date indexes failed once this pass: every later window reads rows too
         self.by_cutoff: dict[datetime, _DateWindow | _RowRead] = {}
 
     def window(self, session: Session, cutoff_naive: datetime) -> _DateWindow | _RowRead:
         found = self.by_cutoff.get(cutoff_naive)
         if found is not None:
             return found
+        if self.unreadable:
+            self.by_cutoff[cutoff_naive] = _ROW_READ
+            return _ROW_READ
         try:
             if self.undated is None:
                 self.undated = _Undated(session)
@@ -319,6 +330,7 @@ class _PassWindows:
                 raise  # the pass's deadline (R695): the watch stays unstamped
             log_failure(_LOG, "watch pass: the date indexes could not be read; the watches read their rows instead",
                         exc, level=logging.WARNING)
+            self.unreadable = True
             made = _ROW_READ
         self.by_cutoff[cutoff_naive] = made
         return made
@@ -447,10 +459,11 @@ def _watch_dict(w: Watch) -> dict:
 
 
 def _match_dict(m: WatchMatch) -> dict:
+    ids = _id_list(m.article_ids)
     return {
         "matched_at": m.matched_at.isoformat() if m.matched_at else None,
         "n_articles": m.n_articles, "new_articles": m.new_articles,
-        "article_ids": _id_list(m.article_ids),
+        "article_ids": ids, "ids_capped": _ids_capped(m.n_articles, ids),
     }
 
 
@@ -608,6 +621,15 @@ def _stop_if_spent(session: Session) -> None:
         raise StatementTimeout("the watch pass reached its deadline between watches")
 
 
+def _pass_cutoff(pass_now: datetime, window_days: object) -> datetime | None:
+    """The naive cutoff of a window length for one pass, or None when no date can hold it (a stored length out of range
+    or not a number): that watch then fails alone, as it always did."""
+    try:
+        return (pass_now - timedelta(days=window_days)).replace(tzinfo=None)  # type: ignore[arg-type]
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def _evaluate_each(session: Session, now_naive: datetime, matcher: Matcher, stop: type[BaseException]) -> list[dict]:
     """:func:`evaluate_watches`' loop over the enabled watches. A ``stop`` (a deadline's) propagates; any other error is one
     bad watch's."""
@@ -617,16 +639,21 @@ def _evaluate_each(session: Session, now_naive: datetime, matcher: Matcher, stop
     ).scalars().all()
     pass_now = datetime.now(UTC)
     windows = _PassWindows()
-    # One cutoff per window length for the whole pass, so the watches sharing it share one _DateWindow, dropped after
-    # the last of them.
-    cutoffs = [(pass_now - timedelta(days=w.window_days)).replace(tzinfo=None) for w in watches]
-    last_use = {c: k for k, c in enumerate(cutoffs)}
-    for k, w in enumerate(watches):
+    # One cutoff per window length for the whole pass, so the watches sharing it share one _DateWindow. The watches of
+    # one length run together (in their usual order otherwise), so one window is held at a time and dropped after the
+    # last of them. A window length no date can hold stays that watch's own error, raised inside its try below.
+    cutoffs = [_pass_cutoff(pass_now, w.window_days) for w in watches]
+    order = sorted(range(len(watches)), key=lambda k: (cutoffs[k] is None, cutoffs[k] or datetime.min))
+    prev: datetime | None = None
+    for k in order:
+        w, cutoff = watches[k], cutoffs[k]
         _stop_if_spent(session)
-        cutoff = cutoffs[k]
-        if k and last_use[cutoffs[k - 1]] == k - 1:  # the previous watch was the last of its window length
-            windows.drop(cutoffs[k - 1])
+        if prev is not None and prev != cutoff:
+            windows.drop(prev)  # the watches of that length are done
+        prev = cutoff
         try:
+            if cutoff is None:
+                cutoff = (pass_now - timedelta(days=w.window_days)).replace(tzinfo=None)  # raises: this watch's error
             adv = watch_filters(w)
             if adv.is_default:
                 recent = _recent_matching(session, w.query, w.window_days, matcher,
@@ -642,6 +669,7 @@ def _evaluate_each(session: Session, now_naive: datetime, matcher: Matcher, stop
         except Exception as exc:  # noqa: BLE001 - one bad watch query must never break the pass
             if _deadline_stopped(exc):
                 raise  # the deadline surfaces here as the driver's interrupt; statement_deadline names it on the way out (R695)
+            log_failure(_LOG, "watch pass: one watch could not be evaluated", exc, level=logging.WARNING)
             w.last_evaluated_at = now_naive
             continue
         w.last_evaluated_at = now_naive
@@ -672,6 +700,8 @@ def _evaluate_each(session: Session, now_naive: datetime, matcher: Matcher, stop
             if _d is not None:
                 row["cross_language"] = _d
             fired.append(row)
+    pos = {w.id: k for k, w in enumerate(watches)}
+    fired.sort(key=lambda r: pos[r["id"]])  # the order the watches are listed in, whatever order they ran in
     return fired
 
 
@@ -700,6 +730,7 @@ def recent_fired_watches(session: Session, *, within_hours: int = 48, limit: int
             "matched_at": latest.matched_at.isoformat() if latest.matched_at else None,
             "article_ids": _id_list(latest.article_ids),
         }
+        row["ids_capped"] = _ids_capped(latest.n_articles, _id_list(latest.article_ids))
         _c = watch_concept(session, w.query)
         _d = _c.disclosure() if _c is not None else None
         if _d is not None:
