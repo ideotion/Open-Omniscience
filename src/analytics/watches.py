@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
-from typing import Any, Callable
+from typing import Callable
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -79,7 +79,7 @@ def watch_concept(session: Session, query: str):
         return None
 
 
-def _fts_matcher(session: Session, query: str) -> list[int] | None:
+def _fts_matcher(session: Session, query: str, *, dated_since: str | None = None) -> list[int] | None:
     """The production matcher: FTS5 ids for ``query`` (None = no positive constraint).
 
     Quarantined articles are excluded. A watch does not merely display a result --
@@ -107,7 +107,8 @@ def _fts_matcher(session: Session, query: str) -> list[int] | None:
     from src.database.fts import search_ids
 
     return search_ids(
-        session, query, exclude_quarantined=True, expand=watch_concept(session, query)
+        session, query, exclude_quarantined=True, expand=watch_concept(session, query),
+        **_windowed(dated_since),
     )
 
 
@@ -121,14 +122,26 @@ def _filtered_matcher(adv) -> Matcher:
     applies where the reader asked for it, when the saved search is re-opened."""
     from src.database.fts import search_ids
 
-    def _m(session: Session, query: str) -> list[int] | None:
+    def _m(session: Session, query: str, *, dated_since: str | None = None) -> list[int] | None:
         return search_ids(
             session, query, exclude_quarantined=True,
             expand=None if adv.exact else watch_concept(session, query),
-            near_default=adv.near, exact=adv.exact,
+            near_default=adv.near, exact=adv.exact, **_windowed(dated_since),
         )
 
+    _m.takes_window = True  # type: ignore[attr-defined]
     return _m
+
+
+def _windowed(dated_since: str | None) -> dict:
+    """The search arguments of a windowed watch read (row 1138, R1081): the window inside the search, every match in
+    it, no ranking. Without a window, the search as it always was (best 20,000 by relevance)."""
+    if dated_since is None:
+        return {}
+    return {"dated_since": dated_since, "limit": -1, "ranked": False}
+
+
+_fts_matcher.takes_window = True  # type: ignore[attr-defined]
 
 
 def _id_list(blob: str | None) -> list[int]:
@@ -311,30 +324,34 @@ def _recent_matching(
     the same chunked lookup that reads the dates, so a watch saved from a filtered view
     fires on that view, never on the wider query.
     """
-    ids = matcher(session, query)
+    cutoff = datetime.now(UTC) - timedelta(days=window_days)
+    cutoff_naive = cutoff.replace(tzinfo=None)  # stored datetimes are naive UTC
+    if getattr(matcher, "takes_window", False):
+        # Row 1138 (R1081): the window goes INSIDE the search, before any limit, so every match in it is counted. A day
+        # early, as stored text: the exact rule below then decides each one.
+        lo = (cutoff_naive - timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S")
+        ids = matcher(session, query, dated_since=lo)  # type: ignore[call-arg]
+    else:
+        ids = matcher(session, query)
     if not ids:  # None (no positive constraint) or [] (matched nothing) -> nothing fires
         return []
     conds = adv.conditions(session) if adv is not None and not adv.is_default else []
     if conds:
         conds.append(Article.quarantined.isnot(True))
-    cutoff = datetime.now(UTC) - timedelta(days=window_days)
-    cutoff_naive = cutoff.replace(tzinfo=None)  # stored datetimes are naive UTC
-    rows: list[Any] = []
+    # Each chunk's dates are judged as it is read, so a broad window holds the ids and the recent list, never every
+    # chunk's rows at once (row 1138 lifted the 20,000 cap on what comes back).
+    recent = []
     for i in range(0, len(ids), _IN_CHUNK):
         chunk = ids[i : i + _IN_CHUNK]
-        rows.extend(
-            session.execute(
-                select(Article.id, Article.published_at, Article.created_at)
-                .where(Article.id.in_(chunk), *conds)
-            ).all()
-        )
-    recent = []
-    for aid, pub, created in rows:
-        when = pub or created
-        if when is not None and when.tzinfo is not None:
-            when = when.replace(tzinfo=None)  # normalise: stored UTC is naive
-        if when is None or when >= cutoff_naive:
-            recent.append(aid)
+        rows = session.execute(
+            select(Article.id, Article.published_at, Article.created_at).where(Article.id.in_(chunk), *conds)
+        ).all()
+        for aid, pub, created in rows:
+            when = pub or created
+            if when is not None and when.tzinfo is not None:
+                when = when.replace(tzinfo=None)  # normalise: stored UTC is naive
+            if when is None or when >= cutoff_naive:
+                recent.append(aid)
     return recent
 
 
