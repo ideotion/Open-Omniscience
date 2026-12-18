@@ -519,7 +519,7 @@ def build_manifest(
     items = [_article_item(a) for a in articles]
     if scope is not None:
         scope = {**scope, "match_count": scope.get("match_count", len(items))}
-        if scope.get("complete") is not True or scope["match_count"] != len(items):
+        if scope.get("complete") is not True or not _same_count(scope["match_count"], len(items)):
             raise ValueError("refused: an evidence bundle is built only from every article its scope matched")
     leaves = [_leaf(it) for it in items]
     merkle_root = compute_merkle_root(leaves) if leaves else None
@@ -563,6 +563,11 @@ def build_signed_bundle(
 # --------------------------------------------------------------------------- #
 # Independent verification (no app/DB needed -- just the bundle + crypto)
 # --------------------------------------------------------------------------- #
+
+
+def _same_count(stated: object, actual: int) -> bool:
+    """A stated count equals ``actual`` only as a whole number: ``True`` or ``1.0`` is not a count (bool is an int)."""
+    return type(stated) is int and stated == actual
 
 
 def verify_bundle(bundle: dict, *, trusted_public_key: str | None = None) -> tuple[bool, str]:
@@ -615,14 +620,16 @@ def verify_bundle(bundle: dict, *, trusted_public_key: str | None = None) -> tup
     # 3. Row 1135 (R1078): the counts the manifest states must describe the items it carries. ``item_count`` has
     # always been written as the number of items, so a bundle made before this check still passes it (an altered
     # item fails the Merkle step above first). ``scope`` (a search's query, its exact match count, and that the set
-    # is complete) is only in bundles made since; a signer who left articles out cannot also claim the whole scope.
-    if "item_count" in manifest and manifest.get("item_count") != len(items):
+    # is complete) is only in bundles made since. What this proves is that the signed claim agrees with the items; it
+    # does not prove the claim true (only the signer's library could), and an older bundle, which has no ``scope``,
+    # cannot be told apart from a cut one: that is said wherever the result is shown.
+    if "item_count" in manifest and not _same_count(manifest.get("item_count"), len(items)):
         return False, "item count mismatch (the manifest states a different number of items than it carries)"
     scope = manifest.get("scope")
     if scope is not None:
         if not isinstance(scope, dict) or scope.get("complete") is not True:
             return False, "scope is not marked complete (a bundle must hold every article its search matched)"
-        if scope.get("match_count") != len(items):
+        if not _same_count(scope.get("match_count"), len(items)):
             return False, "scope count mismatch (the search matched a different number of articles than the bundle holds)"
 
     if trusted_public_key is None:

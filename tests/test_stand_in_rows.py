@@ -585,10 +585,12 @@ def test_each_selection_of_a_signed_output_asks_the_search_for_articles_that_are
 
     monkeypatch.setattr(evidence_scope, "search_ids", handing_over_the_stand_in)
     monkeypatch.setattr(evidence_scope, "search_total", counting_it_too)
-    assert _bundle_ids(client.post("/api/reports/evidence", json={"query": "anything"})) == [1]
+    # row 1135: the stand-in is still never written; since a search bundle must hold every id the search matched, one
+    # the article query drops is refused (409) rather than signed short
+    r = client.post("/api/reports/evidence", json={"query": "anything"})
+    assert r.status_code == 409 and "library changed" in r.json()["detail"]
     assert client.post("/api/reports/evidence/plan", json={"query": "anything"}).json()["articles"] == 1
-    methods = client.post("/api/reports/methods", json={"query": "anything"}).json()
-    assert methods["article_count"] == 1
+    assert client.post("/api/reports/methods", json={"query": "anything"}).status_code == 409
     assert seen == [True, True, True], seen
 
 

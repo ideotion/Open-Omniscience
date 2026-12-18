@@ -25,7 +25,14 @@ from src.reporting.evidence import (
     signing_key_state,
     verify_bundle,
 )
-from src.reporting.evidence_scope import CHUNK, explicit_ids, iter_articles, query_scope_ids
+from src.reporting.evidence_scope import (
+    CHUNK,
+    SCOPE_CHANGED,
+    any_stored,
+    explicit_ids,
+    iter_articles,
+    query_scope_ids,
+)
 from src.reporting.methods import METHODS_SCHEMA, build_methods_markdown
 
 router = APIRouter(prefix="/api/reports", tags=["reporting"])
@@ -78,17 +85,10 @@ def export_evidence(req: EvidenceRequest, db: Session = Depends(get_db)) -> dict
         # Row 1135 (R1078): every article of the scope or a refusal naming the exact count, never the best 20,000;
         # read in chunks, so the scope's stored text is never held at once.
         ids, scope = _selection(req, db)
-        if not _count_articles_and_sources(db, ids)[0]:
+        if not any_stored(db, ids):
             raise HTTPException(status_code=404, detail="No matching articles to export.")
 
-    try:
-        key = load_or_create_signing_key()
-    except (ValueError, OSError) as exc:
-        # a key file that is there but unusable: say so, instead of a bare 500 (the review
-        # screen names this state before the person gets here)
-        raise HTTPException(
-            status_code=409, detail=http_detail(exc, "The evidence signing key cannot be used: ")
-        ) from exc
+    key = _signing_key()
     if dossier is not None:
         return build_signed_bundle(articles, key, case_name=req.case_name, dossier=dossier.block)
     return _signed_scope(db, ids, scope, key, req.case_name)
@@ -173,7 +173,7 @@ def _selection(req, db) -> tuple[list[int], dict | None]:
         return explicit_ids(req.article_ids), None
     if req.query:
         ids = query_scope_ids(db, req.query)
-        return ids, {"query": req.query, "complete": True}
+        return ids, {"query": req.query, "complete": True, "match_count": len(ids)}
     raise HTTPException(status_code=400, detail="Provide article_ids or query.")
 
 
@@ -190,12 +190,29 @@ def _count_articles_and_sources(db, ids: list[int]) -> tuple[int, int]:
     return total, len(sources)
 
 
+def _signing_key():
+    """This install's evidence key, or a 409 naming why it cannot be used (never a bare 500)."""
+    try:
+        return load_or_create_signing_key()
+    except (ValueError, OSError) as exc:
+        # a key file that is there but unusable: say so, instead of a bare 500 (the review
+        # screen names this state before the person gets here)
+        raise HTTPException(
+            status_code=409, detail=http_detail(exc, "The evidence signing key cannot be used: ")
+        ) from exc
+
+
 def _signed_scope(db, ids: list[int], scope: dict | None, key, case_name: str | None) -> dict:
     """Sign the selection, read in chunks: each article's text is hashed and let go before the next chunk is read.
 
-    For a search, the manifest's ``scope.match_count`` is the number of articles written, which is every match read
-    (an article deleted between that read and its chunk is no longer there to write, and the count says so)."""
-    return build_signed_bundle(iter_articles(db, ids), key, case_name=case_name, scope=scope)
+    For a search, ``scope.match_count`` is the number of ids the search matched; an article removed or set aside
+    between that read and its chunk would leave the file short of it, so that is refused (409), never signed."""
+    try:
+        return build_signed_bundle(
+            iter_articles(db, ids, exclude_quarantined=scope is not None), key, case_name=case_name, scope=scope
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=SCOPE_CHANGED) from exc
 
 
 class _Counted:
@@ -228,7 +245,7 @@ def export_methods(req: MethodsRequest, db: Session = Depends(get_db)) -> dict:
     # Row 1135/1136 (R1078/R1079): the same selection as the evidence bundle, every match or a refusal naming the
     # exact count; read in chunks, so the appendix never holds the scope's stored text at once.
     ids, scope = _selection(req, db)
-    if not _count_articles_and_sources(db, ids)[0]:
+    if not any_stored(db, ids):
         raise HTTPException(status_code=404, detail="No matching articles.")
 
     corpus_total = (
@@ -236,7 +253,7 @@ def export_methods(req: MethodsRequest, db: Session = Depends(get_db)) -> dict:
     )  # a stand-in is no article of the corpus
     row = db.query(func.min(Article.published_at), func.max(Article.published_at)).first()
     lo, hi = row if row is not None else (None, None)
-    counted = _Counted(iter_articles(db, ids))
+    counted = _Counted(iter_articles(db, ids, exclude_quarantined=scope is not None))
     markdown = build_methods_markdown(
         counted,
         query=req.query if scope is not None else None,
@@ -249,6 +266,8 @@ def export_methods(req: MethodsRequest, db: Session = Depends(get_db)) -> dict:
         ),
         ids_given=None if scope is not None else len(set(req.article_ids or [])),
     )
+    if scope is not None and counted.n != len(ids):
+        raise HTTPException(status_code=409, detail=SCOPE_CHANGED)
     out: dict = {
         "schema": METHODS_SCHEMA,
         "case_name": req.case_name,
@@ -256,6 +275,6 @@ def export_methods(req: MethodsRequest, db: Session = Depends(get_db)) -> dict:
         "markdown": markdown,
     }
     if req.include_bundle:
-        key = load_or_create_signing_key()
+        key = _signing_key()
         out["bundle"] = _signed_scope(db, ids, scope, key, req.case_name)
     return out

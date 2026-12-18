@@ -33,11 +33,11 @@ from src.reporting import evidence as ev
 from src.reporting import evidence_scope
 
 
-def _seed(word: str, n: int) -> list[int]:
+def _seed(word: str, n: int, domain: str | None = None) -> list[int]:
     init_db()
     ids: list[int] = []
     with session_scope() as s:
-        domain = f"evscope-{uuid.uuid4().hex[:8]}.example"
+        domain = domain or f"evscope-{uuid.uuid4().hex[:8]}.example"
         src = Source(name=f"Scope {domain}", domain=domain, language="en")
         s.add(src)
         s.flush()
@@ -92,8 +92,10 @@ def test_past_the_limit_every_route_refuses_with_the_exact_count_and_writes_noth
             r = client.post(path, json={"query": word})
             assert r.status_code == 413, (path, r.text)
             d = r.json()["detail"]
-            assert d["reason"] == "scope_too_large" and d["matching"] == 6 and d["limit"] == 5, d
-            assert "6" in d["error"] and "Nothing was written" in d["error"]
+            assert d["reason"] == "scope_too_large" and d["kind"] == "query", d
+            assert d["matching"] == 6 and d["limit"] == 5, d
+            assert d["error"].startswith("This search matches 6 articles") and "Nothing was written" in d["error"]
+            assert "date range" not in d["error"], "these routes take no date filter, so the advice must not offer one"
         r = client.post("/api/reports/methods", json={"query": word, "include_bundle": True})
         assert r.status_code == 413
     assert not key_path.exists(), "a refused export must not create the signing key"
@@ -104,7 +106,9 @@ def test_an_explicit_id_list_past_the_limit_is_refused_not_cut(key_path, monkeyp
     monkeypatch.setattr(evidence_scope, "MAX_ARTICLES", 3)
     with TestClient(app) as client:
         r = client.post("/api/reports/evidence", json={"article_ids": ids})
-    assert r.status_code == 413 and r.json()["detail"]["matching"] == 4
+    d = r.json()["detail"]
+    assert r.status_code == 413 and d["matching"] == 4 and d["kind"] == "ids"
+    assert d["error"].startswith("This selection holds 4 articles"), "no search ran, so none is named"
 
 
 def test_the_scope_is_read_unranked_with_no_relevance_cut(monkeypatch):
@@ -142,15 +146,21 @@ def test_a_set_that_grew_past_the_limit_after_the_count_is_still_refused(monkeyp
 
 
 def test_articles_are_read_in_chunks_and_let_go(monkeypatch):
+    """Even while the caller still holds every article it was handed, the session lets each chunk go once it is
+    consumed (the weak identity map alone would not show that: the strong references here keep them alive)."""
+    from sqlalchemy import inspect
+
     ids = _seed(_word(), 5)
     db = SessionLocal()
     try:
         held = []
-        for a in evidence_scope.iter_articles(db, ids, chunk=2):
-            held.append(len(db.identity_map))
-            assert a.id in ids
-        assert max(held) <= 2 + 1, held  # a chunk (and at most a source row), never the whole scope
-        assert len(db.identity_map) <= 1
+        for k, a in enumerate(evidence_scope.iter_articles(db, ids, chunk=2)):
+            held.append(a)
+            assert a.id == ids[k]
+            done_chunks = k // 2  # chunks fully consumed before this article's chunk
+            assert all(inspect(h).detached for h in held[: done_chunks * 2]), k
+            assert not inspect(a).detached, "the article being read is still attached (its source loads lazily)"
+        assert all(inspect(h).detached for h in held)
     finally:
         db.close()
 
@@ -172,6 +182,18 @@ def test_verification_checks_the_stated_counts_even_when_the_signature_is_good()
     ok, reason = ev.verify_bundle(_signed(lambda m: m["scope"].update(complete=False)))
     assert not ok and "not marked complete" in reason
     ok, reason = ev.verify_bundle(_signed(lambda m: m.update(item_count=4)))
+    assert not ok and "item count mismatch" in reason
+    for not_a_count in (3.0, "3", None):
+        ok, reason = ev.verify_bundle(_signed(lambda m, v=not_a_count: m["scope"].update(match_count=v)))
+        assert not ok and "scope count mismatch" in reason, not_a_count
+
+
+def test_a_boolean_is_not_a_count():
+    key = Ed25519PrivateKey.generate()
+    item = {"id": 1}
+    manifest = {"bundle_version": ev.BUNDLE_VERSION, "item_count": True, "items": [item],
+                "merkle_root": ev.compute_merkle_root([ev._leaf(item)])}
+    ok, reason = ev.verify_bundle(ev.sign_manifest(manifest, key))
     assert not ok and "item count mismatch" in reason
 
 
@@ -208,3 +230,64 @@ def test_the_review_and_both_export_buttons_say_the_refusal_in_the_readers_langu
     assert js.count("evidenceScopeRefusal(e, _evTf())") == 2
     assert "evidenceScopeRefusal(e, _evTf())" in (root / "app-ai-tools.js").read_text(encoding="utf-8")
     assert "plan.scope_complete" in js
+
+
+def test_a_scope_larger_than_one_read_chunk_is_whole(key_path):
+    word = _word()
+    ids = _seed(word, evidence_scope.CHUNK + 23)
+    with TestClient(app) as client:
+        plan = client.post("/api/reports/evidence/plan", json={"query": word}).json()
+        bundle = client.post("/api/reports/evidence", json={"query": word}).json()
+        methods = client.post("/api/reports/methods", json={"query": word}).json()
+    assert plan["articles"] == len(ids) and plan["sources"] == 1
+    assert sorted(it["id"] for it in bundle["manifest"]["items"]) == sorted(ids)
+    assert bundle["manifest"]["scope"]["match_count"] == len(ids)
+    assert methods["article_count"] == len(ids)
+
+
+def test_a_field_only_query_counts_and_reads_the_same_set(key_path):
+    domain = f"evfield-{uuid.uuid4().hex[:8]}.example"
+    ids = _seed(_word(), 4, domain=domain)
+    q = f"source:{domain.split('.')[0]}"
+    with TestClient(app) as client:
+        plan = client.post("/api/reports/evidence/plan", json={"query": q}).json()
+        bundle = client.post("/api/reports/evidence", json={"query": q}).json()
+    assert plan["articles"] == 4, plan
+    assert sorted(it["id"] for it in bundle["manifest"]["items"]) == sorted(ids)
+    assert bundle["manifest"]["scope"] == {"query": q, "complete": True, "match_count": 4}
+
+
+def test_a_quarantined_match_is_left_out_of_count_and_items_alike(key_path):
+    word = _word()
+    ids = _seed(word, 4)
+    with session_scope() as s:
+        s.get(Article, ids[0]).quarantined = True
+    with TestClient(app) as client:
+        plan = client.post("/api/reports/evidence/plan", json={"query": word}).json()
+        bundle = client.post("/api/reports/evidence", json={"query": word}).json()
+    assert plan["articles"] == 3
+    assert sorted(it["id"] for it in bundle["manifest"]["items"]) == sorted(ids[1:])
+    assert bundle["manifest"]["scope"]["match_count"] == 3
+
+
+def test_an_article_gone_between_the_read_and_its_chunk_refuses_rather_than_signs_short(key_path, monkeypatch):
+    """The search read ids that are no longer all there to write (removed, or set aside, in between)."""
+    word = _word()
+    ids = _seed(word, 3)
+    monkeypatch.setattr(evidence_scope, "search_total", lambda db, q, **kw: 4)
+    monkeypatch.setattr(evidence_scope, "search_ids", lambda db, q, **kw: [*ids, 99_999_998])
+    with TestClient(app) as client:
+        r = client.post("/api/reports/evidence", json={"query": word})
+        m = client.post("/api/reports/methods", json={"query": word})
+    assert r.status_code == 409 and "library changed" in r.json()["detail"]
+    assert m.status_code == 409
+
+
+def test_a_query_given_with_ids_selects_the_ids_and_claims_no_search(key_path):
+    word = _word()
+    ids = _seed(word, 3)
+    with TestClient(app) as client:
+        bundle = client.post("/api/reports/evidence", json={"query": word, "article_ids": ids[:2]}).json()
+        methods = client.post("/api/reports/methods", json={"query": word, "article_ids": ids[:2]}).json()
+    assert "scope" not in bundle["manifest"] and bundle["manifest"]["item_count"] == 2
+    assert "Query (verbatim" not in methods["markdown"] and methods["article_count"] == 2

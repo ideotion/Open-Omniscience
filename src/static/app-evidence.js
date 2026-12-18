@@ -162,9 +162,14 @@
     // read or written. Said in the reader's language; any other failure keeps its own message.
     function evidenceScopeRefusal(err, tf) {
       const d = err && err.detail;
+      if (err && err.status === 409 && typeof d === "string" && d.indexOf("refused: the library changed") === 0) {
+        return tf("The library changed while this was being made, so it would not hold every article the search matched. Nothing was written; try again.", {});
+      }
       if (!err || err.status !== 413 || !d || d.reason !== "scope_too_large") return null;
-      return tf("This search matches {n} articles; one evidence bundle or methods appendix holds at most {max}. Narrow the search (a date range, a source or more words) and try again. Nothing was written.",
-        {n: _evNum(d.matching), max: _evNum(d.limit)});
+      const vars = {n: _evNum(d.matching), max: _evNum(d.limit)};
+      return d.kind === "ids"
+        ? tf("This selection holds {n} articles; one evidence bundle or methods appendix holds at most {max}. Select fewer articles and try again. Nothing was written.", vars)
+        : tf("This search matches {n} articles; one evidence bundle or methods appendix holds at most {max}. Narrow the search (more words, or source: for one source) and try again. Nothing was written.", vars);
     }
 
     // The two "Export signed evidence" buttons land here with their selection (a query, or

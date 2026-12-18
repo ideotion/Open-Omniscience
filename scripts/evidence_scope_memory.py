@@ -43,6 +43,10 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     tmp = tempfile.mkdtemp(prefix="oo-evscope-")
+    # Only the temporary folder: a DATABASE_URL in the caller's shell would otherwise win over OO_DATA_DIR and point
+    # the bench at a real library (src/database/session.py reads it first).
+    for name in ("DATABASE_URL", "OO_DB_PASSPHRASE"):
+        os.environ.pop(name, None)
     os.environ["OO_DATA_DIR"] = tmp
     os.environ["OO_DB_PLAINTEXT"] = "1"
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -55,6 +59,9 @@ def main(argv: list[str] | None = None) -> int:
     from src.reporting import evidence_scope
     from src.reporting.evidence import build_signed_bundle
 
+    db_file = Path(engine.url.database or "").resolve()
+    if not db_file.is_relative_to(Path(tmp).resolve()):
+        raise SystemExit(f"refused: the bench database is not under its temporary folder ({tmp})")
     init_db()
     t0 = time.monotonic()
     with engine.begin() as con:

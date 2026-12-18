@@ -48,20 +48,33 @@ MAX_ARTICLES = _max_articles()
 SCOPE_TOO_LARGE = "scope_too_large"
 
 
-def too_large(matching: int, limit: int) -> HTTPException:
-    """The refusal: the exact count, the limit, and that nothing was written. The UI shows its own words for it (x12)."""
+def too_large(matching: int, limit: int, *, kind: str = "query") -> HTTPException:
+    """The refusal: the exact count, the limit, and that nothing was written. The UI shows its own words for it (x12).
+
+    ``kind`` says what was counted: ``"query"`` (a search's matches) or ``"ids"`` (an explicit list, where no search
+    ran), so neither is described as the other."""
+    if kind == "ids":
+        what = f"This selection holds {matching:,} articles"
+        how = "Select fewer articles and try again."
+    else:
+        what = f"This search matches {matching:,} articles"
+        how = "Narrow the search (more words, or source: for one source) and try again."
     return HTTPException(
         status_code=413,
         detail={
             "reason": SCOPE_TOO_LARGE,
+            "kind": kind,
             "matching": int(matching),
             "limit": int(limit),
-            "error": (
-                f"This search matches {matching:,} articles; one evidence bundle or methods appendix holds at most "
-                f"{limit:,}. Narrow the search (a date range, a source or more words) and try again. Nothing was written."
-            ),
+            "error": f"{what}; one evidence bundle or methods appendix holds at most {limit:,}. {how} Nothing was written.",
         },
     )
+
+
+SCOPE_CHANGED = (
+    "refused: the library changed while this was being made (an article of the selection was removed or set aside), "
+    "so it would not hold every article the search matched. Nothing was written; try again."
+)
 
 
 def query_scope_ids(db: Session, query: str, *, limit: int | None = None) -> list[int]:
@@ -90,23 +103,35 @@ def explicit_ids(ids: Sequence[int], *, limit: int | None = None) -> list[int]:
     cap = MAX_ARTICLES if limit is None else limit
     unique = sorted({int(i) for i in ids})
     if len(unique) > cap:
-        raise too_large(len(unique), cap)
+        raise too_large(len(unique), cap, kind="ids")
     return unique
 
 
-def iter_articles(db: Session, ids: Sequence[int], *, chunk: int = CHUNK) -> Iterator[Article]:
+def iter_articles(
+    db: Session, ids: Sequence[int], *, chunk: int = CHUNK, exclude_quarantined: bool = False
+) -> Iterator[Article]:
     """The articles for ``ids`` in id order, read ``chunk`` at a time; each chunk leaves the session once consumed.
 
-    Stand-in rows (a repair's placeholders) are left out, as every selection always did."""
+    Stand-in rows (a repair's placeholders) are left out, as every selection always did. ``exclude_quarantined`` (a
+    search's scope) applies the search's own quarantine rule again, so an article set aside after the ids were read
+    is not written as a match; the caller then sees fewer articles than ids and refuses (:data:`SCOPE_CHANGED`)."""
     for start in range(0, len(ids), chunk):
         part = list(ids[start : start + chunk])
-        rows = (
-            db.query(Article)
-            .filter(Article.id.in_(part), not_a_stand_in_article())
-            .order_by(Article.id)
-            .all()
-        )
+        q = db.query(Article).filter(Article.id.in_(part), not_a_stand_in_article())
+        if exclude_quarantined:
+            q = q.filter(Article.quarantined.isnot(True))
+        rows = q.order_by(Article.id).all()
         yield from rows
         for row in rows:
             db.expunge(row)
         del rows
+
+
+def any_stored(db: Session, ids: Sequence[int], *, chunk: int = CHUNK) -> bool:
+    """Whether any of ``ids`` is a stored article (stand-ins left out): one indexed probe per chunk, stopping at the
+    first hit, so an empty selection is refused with 404 before a key is made, without reading or counting the rest."""
+    for start in range(0, len(ids), chunk):
+        part = list(ids[start : start + chunk])
+        if db.query(Article.id).filter(Article.id.in_(part), not_a_stand_in_article()).first() is not None:
+            return True
+    return False
