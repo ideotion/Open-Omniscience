@@ -318,6 +318,65 @@ def test_the_prefix_cap_is_shared_between_scripts(tmp_path, monkeypatch):
     assert chosen == [p for p in everything if p in set(chosen)]  # listed commonest first
 
 
+def test_the_word_cap_is_shared_between_scripts(tmp_path, monkeypatch):
+    """Plan on row 1104 B, condition (2) for MAX_WORDS: a small script's commonest words get lists even where a large script's
+    words, all commoner, would otherwise fill the cap; still chosen from the index alone (fts5vocab)."""
+    rng, eng = _library(tmp_path, monkeypatch, 47, n=300)
+    cyr = [a + b for a in ("при", "пра", "по", "го", "ра", "си", "ко", "мо") for b in ("вет", "бор", "мер", "да", "во")]  # 40 words
+    rows = []
+    for a in g._articles(rng, 100):  # enough of the index for a share of the cap, each word rarer than the top Latin ones
+        a["content"] = " ".join(rng.choice(cyr) for _ in range(rng.randint(80, 200)))
+        a["title"] = None
+        rows.append((None, a))
+    g._insert_shared(sqlite3.connect(Path(eng.url.database)), rows)
+    monkeypatch.setenv("OO_SEARCH_TOP_MIN", "5")
+    with Session(eng) as s:
+        everything = fts_top.wanted_terms(s, cap=100_000)
+        chosen = fts_top.wanted_terms(s, cap=30)
+        assert fts_top.wanted_terms(s, cap=len(everything)) == everything  # room for all: the commonest-first list itself
+        # Security read B (569b88d46): the one bounded pass chooses what a plain sort of every qualifying word would.
+        con = s.connection()
+        con.exec_driver_sql("CREATE VIRTUAL TABLE temp.chk USING fts5vocab(main, article_fts, row)")
+        rows = [(str(t), int(d)) for t, d in s.execute(text("SELECT term, doc FROM temp.chk")) if t]
+        con.exec_driver_sql("DROP TABLE temp.chk")
+        weight: dict[str, int] = {}
+        for t, d in rows:
+            weight[fts_top._script(t[0])] = weight.get(fts_top._script(t[0]), 0) + d
+        found = sorted((-d, t) for t, d in rows if d >= 5)
+        for cap in (3, 7, 30, 31):
+            assert fts_top.wanted_terms(s, cap=cap) == fts_top._share_cap([(-d, t) for d, t in found], weight, cap), cap
+        stop = threading.Event()
+        stop.set()
+        assert fts_top.wanted_terms(s, cap=30, stop=stop) == []
+        assert not fts_top._READING  # the pass left nothing registered
+    eng.dispose()
+    commonest = everything[:30]
+    cyrillic = [w for w in chosen if fts_top._script(w[0]) == "CYRILLIC"]
+    assert not [w for w in commonest if fts_top._script(w[0]) == "CYRILLIC"]  # by commonness alone they would get none
+    assert len(chosen) == 30 and cyrillic and set(chosen) <= set(everything)
+    assert chosen == [w for w in everything if w in set(chosen)]  # listed commonest first
+
+
+def test_a_scripts_share_counts_its_rarer_words_too(tmp_path, monkeypatch):
+    """Security read A (08ac94096): a script's share of the word cap is its share of the whole index, rare words included, as
+    for the prefixes: here Greek's two common words get slots only because its many rare words weigh it."""
+    rng, eng = _library(tmp_path, monkeypatch, 53, n=300)
+    rows = []
+    for i, a in enumerate(g._articles(rng, 50)):
+        rare = " ".join(f"σπανιο{i}λεξη{j}" for j in range(60))  # held by one article each: under the floor
+        a["content"] = "αλφα βητα " + rare
+        a["title"] = None
+        rows.append((None, a))
+    g._insert_shared(sqlite3.connect(Path(eng.url.database)), rows)
+    monkeypatch.setenv("OO_SEARCH_TOP_MIN", "5")
+    with Session(eng) as s:
+        everything = fts_top.wanted_terms(s, cap=100_000)
+        chosen = fts_top.wanted_terms(s, cap=30)
+    eng.dispose()
+    assert {"αλφα", "βητα"} <= set(everything) and not {"αλφα", "βητα"} & set(everything[:30])  # not common enough alone
+    assert {"αλφα", "βητα"} <= set(chosen)
+
+
 def test_the_builder_gives_way_to_a_collection_pass(tmp_path, monkeypatch):
     """Plan's condition (3) (R1057): a collection pass that starts while lists are being built stops the building between
     two lists until it ends; no list is built while it runs."""
