@@ -225,6 +225,94 @@
       }
     }
 
+    // S08-02 S2 / R1085: the KPI BARS in Settings → Diagnostics, read from the same one GET as the System tab's panel. Each
+    // measure shows the bar it is judged against BESIDE what was recorded for it, the method on hover (#17). A bar is a
+    // number only when a recorded run set it (the snapshot's `bar`, with its provenance on hover); otherwise "no bar set
+    // yet". A measure no run has recorded reads "not measured yet", never 0 and never "unknown" (which would hide that
+    // nothing ran). K13's lanes and verticals each get their own line, with their own bar. No total, no tally, no score.
+    function _kpiBarCell(bar, h) {
+      const t = h.t;
+      const {tf, esc, label} = h;
+      const ok = bar && typeof bar.value === "number" && isFinite(bar.value) && bar.provenance;
+      if (!ok) {
+        return `<span title="${esc(t("A bar is set only from values that real runs recorded, never from a guess."))}">`
+          + label(esc(t("bar")), esc(t("no bar set yet"))) + `</span>`;
+      }
+      const p = bar.provenance;
+      const prov = tf("Set from the run {run} on {corpus}, {date}, on {machine} ({release}).",
+        {run: p.run, corpus: p.corpus, date: p.date, machine: p.machine, release: p.release});
+      return `<span title="${esc(prov)}">` + label(esc(t("bar")),
+        `<b>${esc(h.fmt(bar.value))}${bar.unit ? " " + esc(bar.unit) : ""}</b>`) + `</span>`;
+    }
+    function _kpiRecordedCell(value, n, asOf, h) {
+      const t = h.t;
+      const {tf, esc, label} = h;
+      if (!(typeof value === "number" && isFinite(value))) return label(esc(t("recorded")), esc(t("not measured yet")));
+      const bits = [label(esc(t("recorded")), `<b>${esc(h.fmt(value))}</b>`)];
+      if (typeof n === "number" && isFinite(n)) bits.push(esc(tf("n = {n}", {n: h.fmt(n)})));
+      if (asOf) bits.push(label(esc(t("as of")), esc(h.date(asOf))));
+      return bits.join(" · ");
+    }
+    function kpiBarsHtml(snap, h) {
+      const t = h.t;
+      const esc = h.esc;
+      const metrics = (snap && Array.isArray(snap.metrics)) ? snap.metrics : null;
+      if (!metrics) return `<div class="muted">${esc(t("No measures could be read."))}</div>`;
+      const head = `<div class="card-caveat"${snap.caveat ? ` title="${esc(t(snap.caveat))}"` : ""}>`
+        + esc(t("Each measure stands alone: there is no overall score. “Not measurable here” means its instrument has not run on this machine, not that it failed."))
+        + `</div>`;
+      const rows = metrics.map(m => {
+        const method = kpiFramesText(m.method_i18n, m.method, h);
+        let body = `<div class="kpi-bar-row" style="margin:6px 0"${method ? ` title="${esc(method)}"` : ""}>`
+          + `<div><b>${esc(m.id || "")}</b> ${esc(m.name ? t(m.name) : "")}</div>`
+          + `<div class="muted" style="font-size:11.5px">${_kpiBarCell(m.bar, h)} · ${_kpiRecordedCell(m.value, m.n, m.as_of, h)}</div>`;
+        if (Array.isArray(m.verticals)) {
+          body += m.verticals.map(b => {
+            const name = _KPI_VERTICAL[b.vertical] ? t(_KPI_VERTICAL[b.vertical]) : String(b.vertical || "");
+            const bm = kpiFramesText(b.method_i18n, b.method, h) || kpiFramesText(b.reason_i18n, b.reason, h);
+            const rec = b.state === "recorded"
+              ? (b.as_of ? h.label(esc(t("recorded")), esc(h.date(b.as_of))) : esc(t("recorded")))
+              : h.label(esc(t("recorded")), esc(t("not measured yet")));
+            return `<div class="kpi-bar-block" style="margin:3px 0 3px 14px;font-size:11.5px"${bm ? ` title="${esc(bm)}"` : ""}>`
+              + `${esc(name)} <span class="muted">· ${_kpiBarCell(b.bar, h)} · ${rec}</span></div>`;
+          }).join("");
+        }
+        return body + `</div>`;
+      }).join("");
+      return head + rows;
+    }
+    // The last snapshot the bars were drawn from: a language switch redraws from it (kpiBarsRepaint, from app-boot's one
+    // oo:langchange listener), never with a new read.
+    let _kpiBarsSnap = null;
+    function _kpiBarsPaint(host, snap) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : (x => x);
+      const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf
+        : ((s, v) => String(s).replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null) ? String(v[k]) : m));
+      host.innerHTML = kpiBarsHtml(snap, {t, tf, esc, label: ooLabelHtml,
+        fmt: (typeof fmtNum === "function") ? fmtNum : String,
+        date: v => ooIsoDate(v)});
+    }
+    function kpiBarsRepaint() {
+      const host = document.getElementById("diag-kpi-bars");
+      if (host && _kpiBarsSnap) _kpiBarsPaint(host, _kpiBarsSnap);
+    }
+    async function renderKpiBars(btn) {
+      const host = document.getElementById("diag-kpi-bars");
+      if (!host) return;
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : (x => x);
+      if (btn) btn.disabled = true;
+      _kpiBarsSnap = null;
+      host.innerHTML = `<div class="muted">${esc(t("Loading…"))}</div>`;
+      try {
+        _kpiBarsSnap = await api("/api/diagnostics/kpi");
+        _kpiBarsPaint(host, _kpiBarsSnap);
+      } catch (e) {
+        host.innerHTML = `<div class="note err">${esc(t("Could not load:"))} ${esc(e.message || e)}</div>`;
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
     // Fetch (lazily, cached) + paint the footprint into a host. Paints the cache instantly on
     // re-open, then re-measures only when forced. Called on Library-tab open + System-tab open.
     async function renderStorageFootprint(hostId, force) {

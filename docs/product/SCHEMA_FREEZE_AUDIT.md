@@ -120,6 +120,46 @@ production caller keeps passing the staged artifact's real kind.
 restore of a pre-audit backup into the post-audit schema is `not-measurable-here` in the sandbox; it is an operator step
 of the 0.8 close, beside row B's owed alpha-3 run.
 
+## 2b. Re-audit at `1306e89ea` (2026-12-18, 0.8 row B, S08-02 S5)
+
+**Status: a REPORT (R1088). The two items marked PROPOSAL are the coordinator's to rule; no code comes with them, and
+nothing below changes F1 to F8.** Read against everything that landed after `d8d5d6a06`, with the data-loss lens (can an
+update or a restore lose or hide a row the user had?) and the negative-space lens (what path does the freeze not see?).
+
+**Checked, exit codes captured.** `alembic upgrade head` (exit 0) and `alembic check` (exit 0, «No new upgrade
+operations detected») on a fresh plaintext store at head `d1085a5c3e7b`; `tests/test_schema_audit.py`,
+`tests/test_schema_freeze_audit.py` and `tests/test_restore_future_member.py` green (12 passed). The inventory is current.
+
+| # | path | what landed after `d8d5d6a06` | class (F2) | data-loss read |
+|---|---|---|---|---|
+| 1 | Alembic #86 to #94 | `index_engines`, `screening_pending`, `corpus_segments`, `corpus_id_counter`, `feed_proposals`, `article_sample_checks` (new tables); `stage_version` and `carried_from_batch` on both stamp tables, `corpus_segments.generation`, `source_qualification_attempts.failing_criteria`, `articles.feed_entry_published_at`, `feed_fetch_state.recent_outcomes` (nullable columns); `idx_feed_proposal_status` | additive, all nine | none: no UPDATE, DELETE, drop or rename in any `upgrade()` |
+| 2 | Boot self-heals | `ensure_stamp_provenance_columns`, `ensure_corpus_segment_generation_column`, `ensure_article_feed_entry_date_column`, `ensure_qualification_attempt_failing_column`, the `recent_outcomes` heal | additive (`ADD COLUMN`, nullable) | none |
+| 3 | Boot data steps | `_bring_data_to_floor` (`src/database/migrate.py`, row 1029, R1034): a store stamped below the data floor whose schema a boot has healed now runs the data steps of #9, #12 and #15 at boot, in one transaction, writing every source value it clears to a kept record first | **not additive** (the same rewrites as #12 and #15) | ruled (R1034); the cleared values are kept, with a notice. A third non-additive boot path beside the two §1 names; F4's «no NEW boot rewrite after the freeze» is unaffected, since it landed before it |
+| 4 | Lane stores | `medical_retraction_checks`, `wiki_gap_refetch` (new tables); `osm_countries.machine_json` (nullable) | additive (`add_missing_columns`) | none |
+| 5 | Raw DDL | `article_fts_top`, `_changes`, `_state`, `_words` (rows 1093/1104: per-word top lists, rebuilt when idle); the in-memory `scratch_*` FTS tables of `global_rank`; `segment_meta` in a part file | derived (F3); in-memory; see row 6 | none: each top-list table is recomputed from `articles` |
+| 6 | **Library part files** (row 409, rows 1081 to 1090: a FIFTH path §1 does not list) | a part holds the eight per-article tables (`segment_schema.SEGMENT_TABLES`) plus `segment_meta`, made from the models; every open compares the file's schema with what this build would make, **exactly** (`segment_open.check_schema`), and refuses the part (`"schema"`) on any difference | see the finding | **FINDING (PROPOSAL K8-1)** below |
+| 7 | Format identifiers | none moved; `article_sample_checks` rides the existing backup, restore, wipe and export paths (row 1085) | F6 holds | none |
+
+**PROPOSAL K8-1 — the parts are not covered by «additive».** Measured on this head: a part made from `segment_ddl()`
+passes `check_schema`; the same part after ONE `ALTER TABLE articles ADD COLUMN blob_addr TEXT` (the column F5 declares
+additive for the blob store) fails it. So once parts exist, any F2-additive change to `articles`, `keyword_mentions`,
+`article_mentioned_dates`, `article_mentioned_places`, `article_entities`, the two stamp tables, `article_links` or
+`segment_meta` makes every existing part unopenable after the update: its articles drop out of search and reading
+until a build that matches it again. Row 1081.10 (an older `segment_meta` accepted on open) is one case of this, not the
+whole of it. **Cost today: none.** The parts switch is hidden and no install holds a part (the 1081 gate list), so an
+existing 88 GB library loses nothing and rebuilds nothing on update. **Proposed:** a gate row 1081.19, before the switch is
+offered: on open, a part whose only differences from this build's schema are F2-additive (a missing nullable or
+defaulted column, a missing index) is brought to the current schema in the part's own transaction, under the corpus key;
+any other difference is still refused, as R909's exact check intends (no foreign expression is evaluated). The
+alternative, «after the freeze no column is ever added to the eight tables», would make the blob store's
+`articles.blob_addr` impossible and is not recommended.
+
+**PROPOSAL K8-2 — record row 3 in §1.** A wording change only: §1 point 2 names two non-additive boot self-heals; the
+R1034 floor steps are a third. Nothing to build.
+
+**Still the operator's (F8):** a real restore of a pre-audit backup into this schema, `not-measurable-here` in the
+sandbox.
+
 ## 3. The audited list and its cross-check
 
 The list below is every table and column of the main database and the lane stores as audited on 2026-11-20. It is what
