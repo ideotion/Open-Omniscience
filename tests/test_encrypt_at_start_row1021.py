@@ -475,18 +475,29 @@ def test_an_open_that_fails_after_the_library_was_encrypted_drops_the_key_and_sa
     def _fail(*_a, **_k):
         raise RuntimeError("init_db failed")
 
-    held = []
+    from src import ingest
+    from src.api import main as app_main
+    from src.api import startup_status
+
+    held, offline = [], []
     monkeypatch.setattr(unlock, "_finish_unlock", _fail)
     monkeypatch.setattr(connect, "set_passphrase", lambda v: held.append(v))
     monkeypatch.setattr(unlock, "_close_serves_of_the_cleared_key", lambda: None)
+    monkeypatch.setattr(ingest, "activate_kill_switch", lambda: offline.append(1))
+    monkeypatch.setattr(app_main, "_boot_open_state", None)
+    said_status = []
+    monkeypatch.setattr(startup_status, "set_startup", lambda *a, **k: said_status.append((a, k)))
     with pytest.raises(HTTPException) as said:
         unlock._open_after_the_answer(encrypted=True)
     assert said.value.status_code == 500 and said.value.detail == unlock.AT_START_ENCRYPTED_NOT_OPENED
     assert held == [None]  # the next look is the lock screen, never an app that reads as open
+    assert offline == [1] and app_main._boot_open_state is None  # offline; the lock gate (not the opening gate) closes it
+    assert said_status[-1][1]["error"] == unlock.AT_START_ENCRYPTED_NOT_OPENED  # a reload is told the same words
     held.clear()
     with pytest.raises(HTTPException) as said:
         unlock._open_after_the_answer(encrypted=False)
     assert said.value.detail == unlock.AT_START_NOT_OPENED and held == []
+    assert offline == [1, 1] and app_main._boot_open_state == "failed"  # no lock screen follows: the opening gate stays closed
 
 
 def test_the_unlock_is_refused_while_a_start_waits_for_its_answer_or_runs(monkeypatch):
@@ -586,5 +597,8 @@ def test_lock_state_says_while_the_encryption_runs(monkeypatch):
 
     monkeypatch.setattr(unlock, "main_db_path", lambda: Path("/nonexistent/open_omniscience.db"))
     assert unlock.encrypt_at_start_running() is False
+    assert unlock.lock_state()["encrypting"] is False
     with encrypt_at_start.run_window():
         assert unlock.encrypt_at_start_running() is True
+        st = unlock.lock_state()
+        assert st["state"] == "encrypt-at-start" and st["encrypting"] is True

@@ -525,6 +525,13 @@
         if (s && s.state === "error" && !s.queryable) {
           // Row 1076: the store could not be opened at start; polling on would only wait out the cap
           phaseEl.textContent = t("The database could not be opened. Restart the app; the diagnostics log names the step.");
+          // Row 1021: an encryption at start that could not open its library dropped the key: the lock screen opens it
+          const ls = await _lockState();
+          if (ls && ls.state === "locked" && s.error) {
+            $("view-preparing").classList.add("hidden");
+            $("msg").textContent = t(String(s.error));
+            $("view-unlock").classList.remove("hidden");
+          }
           return;
         }
         // Enter as soon as the corpus is queryable (or fully ready) — the upkeep
@@ -638,6 +645,7 @@
       const atStart = btn.id === "btn-at-start" || btn.id === "btn-at-start-skip";
       if ($("prep-unlocked")) $("prep-unlocked").classList.toggle("hidden", atStart);
       if (btn.id === "btn-at-start") $("prep-phase").textContent = t("encrypting the library; the app is unavailable until this ends");
+      if (btn.id === "btn-at-start-skip") $("prep-phase").textContent = t("opening the database");
       try { await fn(); _stopRecoveryPoll(); await waitReadyThenEnter(btn.id === "btn-create"); }
       catch (e) {
         _stopRecoveryPoll();
@@ -661,6 +669,8 @@
         // error inside it) reappears, instead of a blank page.
         $("view-preparing").classList.add("hidden");
         if (_prepPriorView) $(_prepPriorView).classList.remove("hidden");
+        // a library that could not be proven quiet stays so for this process: only "Start without encrypting" or a restart helps
+        if (btn.id === "btn-at-start" && /could not prove that nothing else in it had the file open/.test(String(e.message || ""))) btn.disabled = true;
         if (atStart) await _afterAtStartFailure(box.textContent);
       }
     }
@@ -677,7 +687,14 @@
       _startPrep("view-at-start");
       if ($("prep-unlocked")) $("prep-unlocked").classList.add("hidden");
       $("prep-phase").textContent = t("encrypting the library; the app is unavailable until this ends");
-      while (s && s.state === "encrypt-at-start" && s.encrypting) { await _sleep(2000); s = await _lockState(); }
+      for (let misses = 0; ;) {
+        await _sleep(2000);
+        const next = await _lockState();
+        if (!next) { if (++misses < 15) continue; s = null; break; }  // a dropped poll is not the end of the run
+        misses = 0;
+        s = next;
+        if (!(s.state === "encrypt-at-start" && s.encrypting)) break;
+      }
       _stopPrep();
       $("view-preparing").classList.add("hidden");
       return s;
@@ -687,26 +704,33 @@
       if (!s || s.state === "encrypt-at-start") { $("view-at-start").classList.remove("hidden"); return; }
       for (const id of ["as-pw1", "as-pw2"]) { if ($(id)) $(id).value = ""; }  // the answer is over: the typed passphrase leaves the page
       $("view-at-start").classList.add("hidden");
+      let st = null;
+      try { st = await (await fetch("/api/system/startup-status")).json(); } catch (_e) { st = null; }
+      const said = words || (st && st.state === "error" && st.error ? t(String(st.error)) : "");
       if (s.state === "locked") {
-        $("msg").textContent = words;
+        $("msg").textContent = said;
         $("view-unlock").classList.remove("hidden");
         $("pw").focus();
         return;
       }
-      let st = null;
-      try { st = await (await fetch("/api/system/startup-status")).json(); } catch (_e) { st = null; }
       const opened = !st || st.state !== "error";
       if (s.state === "unlocked-encrypted" && opened) {
         _startPrep(null);
-        await sayBeforeEntering(t("The library is now encrypted with the passphrase typed on this page: keep it, it is required at every start."));
+        $("prep-phase").textContent = t("opening the database");
+        await sayBeforeEntering(t("The library is now encrypted with the passphrase typed at this start: keep it, it is required at every start."));
         await waitReadyThenEnter(false);
         return;
       }
-      if (opened) { await waitReadyThenEnter(false); return; }  // started without encrypting (here or in another tab): the app opens
-      // the request is gone and the library did not open: the words say to restart; neither answer applies any more
+      if (opened) {
+        // started without encrypting (here or in another tab): the app opens; an answer of this page that met it is told so
+        if (words) { _startPrep(null); $("prep-phase").textContent = t("opening the database"); await sayBeforeEntering(t("The library was not encrypted: this start was answered elsewhere, without encrypting.")); }
+        await waitReadyThenEnter(false);
+        return;
+      }
+      // the request is gone and the library did not open: only the words that say so stay on the page (restart, or the migration)
       $("view-at-start").classList.remove("hidden");
-      if (!words && st && st.error && $("as-msg")) $("as-msg").textContent = t(String(st.error));
-      for (const id of ["btn-at-start", "btn-at-start-skip", "as-pw1", "as-pw2", "as-consent"]) { if ($(id)) $(id).disabled = true; }
+      for (const el of Array.from($("view-at-start").children)) { if (el.id !== "as-msg") el.classList.add("hidden"); }
+      if ($("as-msg")) $("as-msg").textContent = said;
     }
 
     // The two submit actions, shared by the buttons' click and Enter in the fields: Enter used to
@@ -731,7 +755,8 @@
       return go(btn, async () => {
         const r = await post("/api/system/encrypt-at-start",
           { passphrase: $("as-pw1").value, confirm: $("as-pw2").value, consent: true }, await _actionHeaders());
-        if (r && r.partial) await sayBeforeEntering(t(partialWords));
+        // the run is over: never "encrypting" beside what it left
+        if (r && r.partial) { $("prep-phase").textContent = t("opening the database"); await sayBeforeEntering(t(partialWords)); }
       });
     };
     const doAtStartSkip = (btn) => go(btn, async () => {

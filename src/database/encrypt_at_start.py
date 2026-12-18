@@ -128,7 +128,7 @@ def waiting() -> bool:
     db = DB_FILE
     if not db or db == ":memory:":
         return False
-    return connect.is_encrypted_file(db) is False
+    return connect.is_encrypted_file(db) is not True  # only a header read as ciphertext lifts the wait (fail closed)
 
 
 def request() -> None:

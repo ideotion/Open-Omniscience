@@ -1,7 +1,8 @@
 """Why the twelve unlock.js lines stay on the frozen-renderer list (row 367, Plan's ruling).
 
 ``configs/i18n_frozen_renderers.txt`` keeps ``unlock.js dlCheck``, ``dlContinue``, ``dlRestartRequired``, ``go``, ``tick``
-and ``waitReadyThenEnter``, and (row 1034) the lock-screen wipe's ``_lockWipeFailed``, ``lockPanic`` and ``lockUninstall``: they write translated words once, and nothing on the lock page could ask them to redraw.
+and ``waitReadyThenEnter``, (row 1034) the lock-screen wipe's ``_lockWipeFailed``, ``lockPanic`` and ``lockUninstall``, and (row 1021) the encrypt-at-start
+view's ``doAtStart``, ``_afterAtStartFailure`` and ``_waitOutTheRun``: they write translated words once, and nothing on the lock page could ask them to redraw.
 That is safe only while the lock page changes language ONCE, in the first-launch language step, before any of those
 twelve has drawn anything: it has no language switcher, and its one ``setLang`` is inside ``pickLanguage``. If either
 fact changes, those lines freeze in the wrong language and must be held through ooLive like the app's own.
@@ -66,8 +67,8 @@ def test_the_six_lines_are_still_the_ones_this_reason_covers():
     rows = sorted(line.split()[1] for line in listed.splitlines() if line.startswith("unlock.js "))
     assert rows == [
         "_afterAtStartFailure",  # row 1021: the at-start page after a failed answer, same page, same reason
-        "_lockWipeFailed",
-        "_waitOutTheRun",  # row 1021: the phase line while the encryption at start runs  # row 1034: the lock-screen wipe lines, drawn on the same page under the same reason
+        "_lockWipeFailed",  # row 1034: the lock-screen wipe lines, drawn on the same page under the same reason
+        "_waitOutTheRun",  # row 1021: the phase line while the encryption at start runs
         "dlCheck",
         "dlContinue",
         "dlRestartRequired",

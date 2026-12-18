@@ -577,22 +577,24 @@ AT_START_ENCRYPTED_NOT_OPENED = (
 AT_START_NOT_OPENED = "The app could not open the library. Restart the app."
 
 
-def _close_until_restart(encrypted: bool) -> None:
-    """After a failed open at a start asked to encrypt: the app goes offline, and where no key was held (the library is plaintext,
-    so no lock screen follows) the opening gate stays closed and says the open failed, as after a failed open at boot."""
+def _close_until_restart(encrypted: bool, words: str) -> None:
+    """After a failed open at a start asked to encrypt: the app goes offline and the start-up status says ``words`` (so a reload
+    or a second tab is told what the answering page was told). Where no key was held (the library is plaintext, so no lock screen
+    follows) the opening gate stays closed and says the open failed, as after a failed open at boot."""
+    from src.api.startup_status import set_startup
+
     try:
         from src.ingest import activate_kill_switch
 
         activate_kill_switch()
     except Exception as exc:  # noqa: BLE001 - the gate below is what keeps the app closed
         log_failure(_LOG, "could not engage airplane mode after a failed open at start", exc, level=logging.WARNING)
+    set_startup("error", "opening the database", error=words, queryable=False)
     if encrypted:
-        return  # the key is dropped: the lock gate is closed, and an unlock opens the app the usual way
+        return  # the key is dropped: the lock gate is closed, and an unlock opens the app the usual way (and says its own status)
     from src.api import main as app_main
-    from src.api.startup_status import set_startup
 
     app_main._boot_open_state = "failed"
-    set_startup("error", "opening the database", error=AT_START_NOT_OPENED, queryable=False)
 
 
 def _open_after_the_answer(*, encrypted: bool) -> None:
@@ -620,19 +622,13 @@ def _open_after_the_answer(*, encrypted: bool) -> None:
             dispose_engine()
         except Exception as dispose_exc:  # noqa: BLE001 - a later unlock disposes the engine again before it connects
             log_failure(_LOG, "engine dispose after a failed open at start failed", dispose_exc, level=logging.DEBUG)
-        _close_until_restart(encrypted)
-        if waits_for_migration:
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    "a country-form migration of this store started and did not finish, so it cannot be opened yet. Close "
-                    "everything that has the store open and run `open-omniscience migrate-countries` in a terminal: it "
-                    "resumes where it stopped, and it names the verified safety copy taken before the run began."
-                ),
-            ) from None
-        raise HTTPException(
-            status_code=500, detail=AT_START_ENCRYPTED_NOT_OPENED if encrypted else AT_START_NOT_OPENED
-        ) from None
+        words = (
+            "a country-form migration of this store started and did not finish, so it cannot be opened yet. Close "
+            "everything that has the store open and run `open-omniscience migrate-countries` in a terminal: it "
+            "resumes where it stopped, and it names the verified safety copy taken before the run began."
+        ) if waits_for_migration else (AT_START_ENCRYPTED_NOT_OPENED if encrypted else AT_START_NOT_OPENED)
+        _close_until_restart(encrypted, words)
+        raise HTTPException(status_code=409 if waits_for_migration else 500, detail=words) from None
 
 
 @router.post("/encrypt-at-start/skip", dependencies=[Depends(require_this_page)])
@@ -658,6 +654,7 @@ def encrypt_at_start_now(body: AtStartBody) -> dict:
     from src.database import at_rest_state, encrypt_at_start
     from src.database.connect import (
         SnapshotLeftOnDisk,
+        get_passphrase,
         invalidate_header_cache,
         is_encrypted_file,
         key_generation,
@@ -716,8 +713,11 @@ def encrypt_at_start_now(body: AtStartBody) -> dict:
                     # Inside the run window, so the gate stays closed until this is done. Whatever ended the run: once the
                     # library was handed over it is ciphertext, so the request is done; before that nothing changed, and the page
                     # asks again.
-                    main = main_db_path()
-                    swapped = key_generation() != gen_before or (main is not None and is_encrypted_file(main) is True)
+                    # the hand-over sets a key; a clear (the panic wipe) also moves the generation but holds none
+                    swapped = key_generation() != gen_before and get_passphrase() is not None
+                    with contextlib.suppress(Exception):  # the header only adds evidence; a failed read never undoes the above
+                        main = main_db_path()
+                        swapped = swapped or (main is not None and is_encrypted_file(main) is True)
                     if swapped:
                         _close_plaintext_serves()  # none is built before this answer; closed all the same, as after the encrypt button
                         invalidate_header_cache()  # the lock state reads the swapped file's header now, not the cached plaintext one
@@ -884,6 +884,7 @@ def lock_state() -> dict:
     from src.database import at_rest_state
     from src.database.connect import have_driver, plaintext_mode
 
+    encrypting = encrypt_at_start_running()  # read first: a run that ends between the two reads is never "waiting, not running"
     state = app_lock_state()
     return {
         "state": state,
@@ -894,7 +895,7 @@ def lock_state() -> dict:
         # Row 1021: a plaintext library this start was asked to encrypt; the page says it is NOT encrypted yet
         "encrypt_at_start": state == "encrypt-at-start",
         # Row 1021: and whether that encryption is running now (the page waits for it to end, never offers the answers again)
-        "encrypting": encrypt_at_start_running(),
+        "encrypting": encrypting and state == "encrypt-at-start",
         "plaintext_mode": plaintext_mode(),
         "driver": have_driver(),
         # Threat model, stated wherever the lock surfaces (CLAUDE.md ruling):
