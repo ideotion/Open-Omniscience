@@ -75,6 +75,7 @@ def test_a_plaintext_library_held_by_a_stdlib_connection_gets_no_part_and_says_w
     staged = tmp_path / "staged.db"
     shutil.copyfile(backup, staged)
     staged_key.seal_plaintext(staged)
+    monkeypatch.setattr("src.backup.sqlite_backup.live_db_path", lambda: main)  # phase 1 reads THIS test's main file
     held = sqlite3.connect(main)  # the app's own stdlib connection to the live main file
     held.execute("BEGIN")
     held.execute("SELECT count(*) FROM articles").fetchone()  # a read transaction: it holds the file's shared lock
@@ -102,7 +103,8 @@ def test_a_plaintext_library_held_by_a_stdlib_connection_gets_no_part_and_says_w
             staged, {"ids": [1, 2, 3], "source_map": {}}, batch_id=int(batch_id), main_path=main
         )
         assert report["refused"] is True and report["loaded"] == 0 and report["not_imported"] == 3, report
-        assert report["not_imported_reason"] == part_import.NOT_ENCRYPTED
+        # Phase 2's articles were already left out of the main file: its words say they were not imported, never "main file".
+        assert report["not_imported_reason"] == part_import.LOAD_REFUSED[part_import.NOT_ENCRYPTED]
         assert not opened, f"a refused load opened {opened}"
         assert main.read_bytes() == before, "a refused load wrote to the main file"
         assert not _part_files(data)
@@ -135,6 +137,20 @@ def test_the_guard_reads_the_file_never_a_setting(tmp_path, monkeypatch):
     assert part_import.parts_refusal(plain) == part_import.ENCRYPTING
     monkeypatch.setattr(encrypt_tool, "export_running", lambda: False)
 
+    monkeypatch.setattr(connect_mod, "is_encrypted_file", lambda p: True)
+    folder = plain.parent / at_rest_state.SEGMENT_DIR
+    folder.mkdir()
+    real_listdir = os.listdir
+
+    def unlistable(path="."):
+        if Path(path) == folder:
+            raise PermissionError("not listable")
+        return real_listdir(path)
+
+    monkeypatch.setattr(os, "listdir", unlistable)
+    assert part_import.parts_refusal(plain) == part_import.ENCRYPTION_UNFINISHED
+    monkeypatch.setattr(os, "listdir", real_listdir)
+
     def boom(_p):
         raise OSError("unreadable")
 
@@ -153,6 +169,61 @@ def test_an_encrypted_main_file_with_no_part_left_plaintext_is_allowed(tmp_path,
     con.close()
     assert is_encrypted_file(main) is True
     assert part_import.parts_refusal(main) is None
+
+
+_KEY = "row-1109 encrypted library"
+
+
+@posix_only
+@needs_driver
+def test_an_encrypted_library_takes_a_keyed_staged_copy_into_a_part_with_no_mixed_open(data, backup, tmp_path, monkeypatch):
+    """The configuration parts are written in from now on, end to end with the guard live: an encrypted main file and the
+    import's keyed staged copy. Every connection to the main file is the encrypting driver's own keyed one (never a keyless
+    ``sqlcipher_host`` open of a plaintext file), and the part is written encrypted."""
+    from src.backup import staged_key
+    from src.database import connect as connect_mod
+    from src.database.encrypt_tool import encrypt_database
+
+    main = data / "open_omniscience.db"
+    _schema(main)
+    previous = connect_mod.get_passphrase()
+    connect_mod.set_passphrase(_KEY)
+    staged = tmp_path / "staged.db"
+    real_start = segment_open.start_in_background
+    try:
+        encrypt_database(main, _KEY)
+        assert connect_mod.is_encrypted_file(main) is True
+        monkeypatch.setattr("src.backup.sqlite_backup.live_db_path", lambda: main)
+        monkeypatch.setattr("src.api.unlock.main_db_path", lambda: main)
+        monkeypatch.setattr(segment_open, "_shared_is_encrypted", lambda: True)
+        monkeypatch.setattr(segment_open, "start_in_background", lambda factory=None: real_start(
+            factory or (lambda: connect_mod.connect(main, check_same_thread=False))))
+        shutil.copyfile(backup, staged)
+        staged_key.seal_plaintext(staged)
+        hosted: list[Path] = []
+        real = connect_mod.connect
+
+        def spy(path, *a, **kw):
+            if kw.get("sqlcipher_host") and connect_mod.is_encrypted_file(Path(path)) is not True:
+                hosted.append(Path(path))  # a keyless encrypting open of a PLAINTEXT file (an encrypted one opens keyed)
+            return real(path, *a, **kw)
+
+        monkeypatch.setattr(connect_mod, "connect", spy)
+        working = main.with_name("part-working.db")
+        shutil.copyfile(main, working)
+        sink: dict = {}
+        _counts, batch_id = merge_corpus(staged, working, _BATCH_META, library_part=sink)
+        os.replace(working, main)
+        report = part_import.load_library_parts(staged, sink, batch_id=int(batch_id), main_path=main)
+        assert sink["ids"] and report["loaded"] == len(sink["ids"]) and "error" not in report, report
+        parts = _part_files(data)
+        assert parts and all(connect_mod.is_encrypted_file(p) is True for p in parts)
+        assert not [p for p in hosted if p.resolve() == main.resolve()], "the main file was opened keyless through sqlcipher3"
+    finally:
+        assert segment_open.wait_started(30)
+        segment_open.close_all()
+        staged_key.forget(staged)
+        connect_mod.set_passphrase(previous)
 
 
 def _calls_in_order(func, first: str, then: tuple[str, ...]) -> None:
@@ -203,5 +274,6 @@ def test_every_refusal_is_said_in_all_twelve_languages():
     folder = Path(part_import.__file__).resolve().parents[1] / "static" / "locales"
     for loc in ("ar", "bn", "de", "en", "es", "fr", "hi", "id", "ja", "pt", "ru", "zh"):
         table = json.loads((folder / f"{loc}.json").read_text(encoding="utf-8"))
-        for words in (part_import.NOT_ENCRYPTED, part_import.ENCRYPTING, part_import.ENCRYPTION_UNFINISHED):
+        for words in (part_import.NOT_ENCRYPTED, part_import.ENCRYPTING, part_import.ENCRYPTION_UNFINISHED,
+                      *part_import.LOAD_REFUSED.values()):
             assert table.get(words), f"{loc} lacks: {words}"

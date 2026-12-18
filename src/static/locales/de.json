@@ -9502,5 +9502,8 @@
   "🛒 Draft (": "🛒 Entwurf (",
   "the library is not encrypted, and library parts need an encrypted library: every article goes into the main file": "die Bibliothek ist nicht verschlüsselt, und Bibliotheksteile setzen eine verschlüsselte Bibliothek voraus: jeder Artikel kommt in die Hauptdatei",
   "the library is being encrypted right now: every article goes into the main file": "die Bibliothek wird gerade verschlüsselt: jeder Artikel kommt in die Hauptdatei",
-  "the library's encryption is not finished: every article goes into the main file": "die Verschlüsselung der Bibliothek ist nicht abgeschlossen: jeder Artikel kommt in die Hauptdatei"
+  "the library's encryption is not finished: every article goes into the main file": "die Verschlüsselung der Bibliothek ist nicht abgeschlossen: jeder Artikel kommt in die Hauptdatei",
+  "the library is not encrypted, and library parts need an encrypted library: these articles were not imported; import the backup again to add them": "die Bibliothek ist nicht verschlüsselt, und Bibliotheksteile setzen eine verschlüsselte Bibliothek voraus: diese Artikel wurden nicht importiert; importieren Sie die Sicherung erneut, um sie hinzuzufügen",
+  "the library is being encrypted right now: these articles were not imported; import the backup again to add them": "die Bibliothek wird gerade verschlüsselt: diese Artikel wurden nicht importiert; importieren Sie die Sicherung erneut, um sie hinzuzufügen",
+  "the library's encryption is not finished: these articles were not imported; import the backup again to add them": "die Verschlüsselung der Bibliothek ist nicht abgeschlossen: diese Artikel wurden nicht importiert; importieren Sie die Sicherung erneut, um sie hinzuzufügen"
 }

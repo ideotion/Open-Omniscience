@@ -43,6 +43,17 @@ def _parts_allowed_on_this_plaintext_main(monkeypatch):
     tests check what a load WRITES, on a plaintext main file read through the standard library only (their staged copies
     are not keyed, so no encrypting connection opens beside it): the guard is set aside here, and only here."""
     monkeypatch.setattr(part_import, "parts_refusal", lambda main: None)
+    from src.database import connect as connect_mod
+
+    real = connect_mod.connect
+
+    def no_keyless_encrypting_open(path, *a, **kw):
+        # The bypass holds only while no connection here is the mixed open the guard exists for (a keyed staged copy would
+        # make the load read this plaintext main file through sqlcipher3, beside the standard library's connections).
+        assert not kw.get("sqlcipher_host"), "a keyed staged copy reached the guard-less tests: put it with the guard live"
+        return real(path, *a, **kw)
+
+    monkeypatch.setattr(connect_mod, "connect", no_keyless_encrypting_open)
 
 
 @pytest.fixture(scope="module")

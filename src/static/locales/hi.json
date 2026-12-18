@@ -9502,5 +9502,8 @@
   "🛒 Draft (": "🛒 ड्राफ़्ट (",
   "the library is not encrypted, and library parts need an encrypted library: every article goes into the main file": "लाइब्रेरी एन्क्रिप्ट नहीं है, और लाइब्रेरी के हिस्सों के लिए एन्क्रिप्ट की गई लाइब्रेरी चाहिए: हर लेख मुख्य फ़ाइल में जाता है",
   "the library is being encrypted right now: every article goes into the main file": "लाइब्रेरी अभी एन्क्रिप्ट की जा रही है: हर लेख मुख्य फ़ाइल में जाता है",
-  "the library's encryption is not finished: every article goes into the main file": "लाइब्रेरी का एन्क्रिप्शन पूरा नहीं हुआ है: हर लेख मुख्य फ़ाइल में जाता है"
+  "the library's encryption is not finished: every article goes into the main file": "लाइब्रेरी का एन्क्रिप्शन पूरा नहीं हुआ है: हर लेख मुख्य फ़ाइल में जाता है",
+  "the library is not encrypted, and library parts need an encrypted library: these articles were not imported; import the backup again to add them": "लाइब्रेरी एन्क्रिप्ट नहीं है, और लाइब्रेरी के हिस्सों के लिए एन्क्रिप्ट की गई लाइब्रेरी चाहिए: ये लेख आयात नहीं किए गए; इन्हें जोड़ने के लिए बैकअप फिर से आयात करें",
+  "the library is being encrypted right now: these articles were not imported; import the backup again to add them": "लाइब्रेरी अभी एन्क्रिप्ट की जा रही है: ये लेख आयात नहीं किए गए; इन्हें जोड़ने के लिए बैकअप फिर से आयात करें",
+  "the library's encryption is not finished: these articles were not imported; import the backup again to add them": "लाइब्रेरी का एन्क्रिप्शन पूरा नहीं हुआ है: ये लेख आयात नहीं किए गए; इन्हें जोड़ने के लिए बैकअप फिर से आयात करें"
 }

@@ -9502,5 +9502,8 @@
   "🛒 Draft (": "🛒 المسودة (",
   "the library is not encrypted, and library parts need an encrypted library: every article goes into the main file": "المكتبة غير مشفرة، وأجزاء المكتبة تتطلب مكتبة مشفرة: كل مقال يذهب إلى الملف الرئيسي",
   "the library is being encrypted right now: every article goes into the main file": "يجري تشفير المكتبة الآن: كل مقال يذهب إلى الملف الرئيسي",
-  "the library's encryption is not finished: every article goes into the main file": "لم يكتمل تشفير المكتبة: كل مقال يذهب إلى الملف الرئيسي"
+  "the library's encryption is not finished: every article goes into the main file": "لم يكتمل تشفير المكتبة: كل مقال يذهب إلى الملف الرئيسي",
+  "the library is not encrypted, and library parts need an encrypted library: these articles were not imported; import the backup again to add them": "المكتبة غير مشفرة، وأجزاء المكتبة تتطلب مكتبة مشفرة: لم يتم استيراد هذه المقالات؛ استورد النسخة الاحتياطية مرة أخرى لإضافتها",
+  "the library is being encrypted right now: these articles were not imported; import the backup again to add them": "يجري تشفير المكتبة الآن: لم يتم استيراد هذه المقالات؛ استورد النسخة الاحتياطية مرة أخرى لإضافتها",
+  "the library's encryption is not finished: these articles were not imported; import the backup again to add them": "لم يكتمل تشفير المكتبة: لم يتم استيراد هذه المقالات؛ استورد النسخة الاحتياطية مرة أخرى لإضافتها"
 }

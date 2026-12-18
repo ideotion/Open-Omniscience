@@ -9502,5 +9502,8 @@
   "🛒 Draft (": "🛒 Черновик (",
   "the library is not encrypted, and library parts need an encrypted library: every article goes into the main file": "библиотека не зашифрована, а для частей библиотеки нужна зашифрованная библиотека: каждая статья попадает в основной файл",
   "the library is being encrypted right now: every article goes into the main file": "библиотека сейчас шифруется: каждая статья попадает в основной файл",
-  "the library's encryption is not finished: every article goes into the main file": "шифрование библиотеки не завершено: каждая статья попадает в основной файл"
+  "the library's encryption is not finished: every article goes into the main file": "шифрование библиотеки не завершено: каждая статья попадает в основной файл",
+  "the library is not encrypted, and library parts need an encrypted library: these articles were not imported; import the backup again to add them": "библиотека не зашифрована, а для частей библиотеки нужна зашифрованная библиотека: эти статьи не импортированы; импортируйте резервную копию ещё раз, чтобы добавить их",
+  "the library is being encrypted right now: these articles were not imported; import the backup again to add them": "библиотека сейчас шифруется: эти статьи не импортированы; импортируйте резервную копию ещё раз, чтобы добавить их",
+  "the library's encryption is not finished: these articles were not imported; import the backup again to add them": "шифрование библиотеки не завершено: эти статьи не импортированы; импортируйте резервную копию ещё раз, чтобы добавить их"
 }

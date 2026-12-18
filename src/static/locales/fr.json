@@ -9502,5 +9502,8 @@
   "🛒 Draft (": "🛒 Brouillon (",
   "the library is not encrypted, and library parts need an encrypted library: every article goes into the main file": "la bibliothèque n’est pas chiffrée, et les parties de bibliothèque exigent une bibliothèque chiffrée : chaque article va dans le fichier principal",
   "the library is being encrypted right now: every article goes into the main file": "la bibliothèque est en cours de chiffrement : chaque article va dans le fichier principal",
-  "the library's encryption is not finished: every article goes into the main file": "le chiffrement de la bibliothèque n’est pas terminé : chaque article va dans le fichier principal"
+  "the library's encryption is not finished: every article goes into the main file": "le chiffrement de la bibliothèque n’est pas terminé : chaque article va dans le fichier principal",
+  "the library is not encrypted, and library parts need an encrypted library: these articles were not imported; import the backup again to add them": "la bibliothèque n’est pas chiffrée, et les parties de bibliothèque exigent une bibliothèque chiffrée : ces articles n’ont pas été importés ; importez de nouveau la sauvegarde pour les ajouter",
+  "the library is being encrypted right now: these articles were not imported; import the backup again to add them": "la bibliothèque est en cours de chiffrement : ces articles n’ont pas été importés ; importez de nouveau la sauvegarde pour les ajouter",
+  "the library's encryption is not finished: these articles were not imported; import the backup again to add them": "le chiffrement de la bibliothèque n’est pas terminé : ces articles n’ont pas été importés ; importez de nouveau la sauvegarde pour les ajouter"
 }

@@ -9502,5 +9502,8 @@
   "🛒 Draft (": "🛒 草稿 (",
   "the library is not encrypted, and library parts need an encrypted library: every article goes into the main file": "ライブラリは暗号化されておらず、ライブラリのパートには暗号化されたライブラリが必要です：すべての記事はメインファイルに入ります",
   "the library is being encrypted right now: every article goes into the main file": "ライブラリは現在暗号化中です：すべての記事はメインファイルに入ります",
-  "the library's encryption is not finished: every article goes into the main file": "ライブラリの暗号化が完了していません：すべての記事はメインファイルに入ります"
+  "the library's encryption is not finished: every article goes into the main file": "ライブラリの暗号化が完了していません：すべての記事はメインファイルに入ります",
+  "the library is not encrypted, and library parts need an encrypted library: these articles were not imported; import the backup again to add them": "ライブラリは暗号化されておらず、ライブラリのパートには暗号化されたライブラリが必要です：これらの記事はインポートされませんでした。追加するにはバックアップをもう一度インポートしてください",
+  "the library is being encrypted right now: these articles were not imported; import the backup again to add them": "ライブラリは現在暗号化中です：これらの記事はインポートされませんでした。追加するにはバックアップをもう一度インポートしてください",
+  "the library's encryption is not finished: these articles were not imported; import the backup again to add them": "ライブラリの暗号化が完了していません：これらの記事はインポートされませんでした。追加するにはバックアップをもう一度インポートしてください"
 }

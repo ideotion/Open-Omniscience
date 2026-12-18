@@ -114,6 +114,14 @@ def _now() -> str:
 NOT_ENCRYPTED = "the library is not encrypted, and library parts need an encrypted library: every article goes into the main file"
 ENCRYPTING = "the library is being encrypted right now: every article goes into the main file"
 ENCRYPTION_UNFINISHED = "the library's encryption is not finished: every article goes into the main file"
+#: The same three, said by phase 2: its articles were already left out of the main file, so they were not imported at all.
+LOAD_REFUSED = {
+    NOT_ENCRYPTED: "the library is not encrypted, and library parts need an encrypted library: these articles were not "
+                   "imported; import the backup again to add them",
+    ENCRYPTING: "the library is being encrypted right now: these articles were not imported; import the backup again to add them",
+    ENCRYPTION_UNFINISHED: "the library's encryption is not finished: these articles were not imported; import the backup again "
+                           "to add them",
+}
 
 
 def parts_refusal(main: Path) -> str | None:
@@ -142,8 +150,14 @@ def parts_refusal(main: Path) -> str | None:
     except Exception:  # noqa: BLE001 - a header that cannot be read is not shown encrypted
         return NOT_ENCRYPTED
     try:
+        import os
+
+        from src.database.at_rest_state import SEGMENT_DIR
         from src.database.encrypt_segments import plaintext_parts
 
+        folder = Path(main).parent / SEGMENT_DIR
+        if folder.exists():
+            os.listdir(folder)  # a parts folder that cannot be listed is not shown free of plaintext parts (it raises here)
         if plaintext_parts(Path(main)):
             return ENCRYPTION_UNFINISHED
     except Exception:  # noqa: BLE001 - cannot tell: refused
@@ -181,7 +195,12 @@ def plan_library_part(con: Any, batch_id: int, results: dict) -> None:
         return
     from src.backup.sqlite_backup import live_db_path
 
-    refused = parts_refusal(live_db_path())  # row 1109 (R1070): asked before any article is bound for a part
+    try:
+        main = live_db_path()
+    except Exception:  # noqa: BLE001 - no main file to read: refused, and the merge goes on the normal way
+        main = None
+    # Row 1109 (R1070): asked before any article is bound for a part.
+    refused = parts_refusal(main) if main is not None else NOT_ENCRYPTED
     if refused is not None:
         plan["reason"] = refused
         return
@@ -405,10 +424,11 @@ def load_library_parts(
     main = main_path if main_path is not None else live_db_path()
     refused = parts_refusal(main)  # row 1109 (R1070): asked again here, before any connection to the main file opens
     if refused is not None:
-        # Nothing is opened or written: the owed record phase 1 wrote keeps its planned count (the safe side), and these
-        # articles are in neither file until the backup is imported again, which this report says.
+        # Nothing is opened or written: the owed record phase 1 wrote keeps its planned count (the safe side; writing the reason
+        # into it would need the connection just refused, so the reason is in this run's report only), and these articles are
+        # in neither file until the backup is imported again, which the report says.
         out["not_imported"] = len(ids)
-        out["not_imported_reason"] = refused
+        out["not_imported_reason"] = LOAD_REFUSED[refused]
         out["refused"] = True
         return out
     try:
@@ -753,5 +773,5 @@ def _reader(main: Path, staged_corpus: Path, plan: dict, batch_id: int, key: str
         raise
 
 
-__all__ = ["OPTION", "PART_CAP", "SINK", "PartImportError", "ensure_plan_table", "keyed_elsewhere", "load_library_parts",
-           "plan_library_part"]
+__all__ = ["ENCRYPTING", "ENCRYPTION_UNFINISHED", "LOAD_REFUSED", "NOT_ENCRYPTED", "OPTION", "PART_CAP", "SINK",
+           "PartImportError", "ensure_plan_table", "keyed_elsewhere", "load_library_parts", "parts_refusal", "plan_library_part"]

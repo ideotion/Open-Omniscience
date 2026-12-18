@@ -9502,5 +9502,8 @@
   "🛒 Draft (": "🛒 Draf (",
   "the library is not encrypted, and library parts need an encrypted library: every article goes into the main file": "pustaka tidak terenkripsi, dan bagian pustaka memerlukan pustaka terenkripsi: setiap artikel masuk ke berkas utama",
   "the library is being encrypted right now: every article goes into the main file": "pustaka sedang dienkripsi saat ini: setiap artikel masuk ke berkas utama",
-  "the library's encryption is not finished: every article goes into the main file": "enkripsi pustaka belum selesai: setiap artikel masuk ke berkas utama"
+  "the library's encryption is not finished: every article goes into the main file": "enkripsi pustaka belum selesai: setiap artikel masuk ke berkas utama",
+  "the library is not encrypted, and library parts need an encrypted library: these articles were not imported; import the backup again to add them": "pustaka tidak terenkripsi, dan bagian pustaka memerlukan pustaka terenkripsi: artikel-artikel ini tidak diimpor; impor cadangan lagi untuk menambahkannya",
+  "the library is being encrypted right now: these articles were not imported; import the backup again to add them": "pustaka sedang dienkripsi saat ini: artikel-artikel ini tidak diimpor; impor cadangan lagi untuk menambahkannya",
+  "the library's encryption is not finished: these articles were not imported; import the backup again to add them": "enkripsi pustaka belum selesai: artikel-artikel ini tidak diimpor; impor cadangan lagi untuk menambahkannya"
 }

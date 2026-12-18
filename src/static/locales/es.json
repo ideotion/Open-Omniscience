@@ -9502,5 +9502,8 @@
   "🛒 Draft (": "🛒 Borrador (",
   "the library is not encrypted, and library parts need an encrypted library: every article goes into the main file": "la biblioteca no está cifrada, y las partes de la biblioteca requieren una biblioteca cifrada: cada artículo va al archivo principal",
   "the library is being encrypted right now: every article goes into the main file": "la biblioteca se está cifrando ahora mismo: cada artículo va al archivo principal",
-  "the library's encryption is not finished: every article goes into the main file": "el cifrado de la biblioteca no ha terminado: cada artículo va al archivo principal"
+  "the library's encryption is not finished: every article goes into the main file": "el cifrado de la biblioteca no ha terminado: cada artículo va al archivo principal",
+  "the library is not encrypted, and library parts need an encrypted library: these articles were not imported; import the backup again to add them": "la biblioteca no está cifrada, y las partes de la biblioteca requieren una biblioteca cifrada: estos artículos no se importaron; importe de nuevo la copia de seguridad para añadirlos",
+  "the library is being encrypted right now: these articles were not imported; import the backup again to add them": "la biblioteca se está cifrando ahora mismo: estos artículos no se importaron; importe de nuevo la copia de seguridad para añadirlos",
+  "the library's encryption is not finished: these articles were not imported; import the backup again to add them": "el cifrado de la biblioteca no ha terminado: estos artículos no se importaron; importe de nuevo la copia de seguridad para añadirlos"
 }
