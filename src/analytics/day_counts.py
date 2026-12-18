@@ -695,6 +695,10 @@ def windowed_kept_counts(
     the same order, and how many keywords had any mention in the window -- or ``None`` to read live, exactly when
     :func:`windowed_counts` would answer ``None``. The values kept are the same exact sums.
 
+    ``deadline`` is also checked between the chunks of the window read (it was checked only before each stale day
+    until 2026-12-18): a served read that runs past trending's budget answers ``None`` and trending reports the
+    window as over budget, as it already did when the budget ran out on a stale day.
+
     Trending's served path asked for EVERY keyword of both windows and then read only the ones over its floor (and
     their baseline): on a field corpus that held millions of keywords at once (the 2026-12-16 out-of-memory kill).
     The live path (``windowed_group_counts``) already filtered with the same ``keep`` shape; this gives the served
