@@ -138,10 +138,10 @@ operations detected») on a fresh plaintext store at head `d1085a5c3e7b`; `tests
 |---|---|---|---|---|
 | 1 | Alembic #86 to #94 | `index_engines`, `screening_pending`, `corpus_segments`, `corpus_id_counter`, `feed_proposals`, `article_sample_checks` (new tables); `stage_version` and `carried_from_batch` on both stamp tables, `corpus_segments.generation`, `source_qualification_attempts.failing_criteria`, `articles.feed_entry_published_at`, `feed_fetch_state.recent_outcomes` (nullable columns); `idx_feed_proposal_status` | additive, all nine | none: no UPDATE, DELETE, drop or rename in any `upgrade()` |
 | 2 | Boot self-heals | `ensure_stamp_provenance_columns`, `ensure_corpus_segment_generation_column`, `ensure_article_feed_entry_date_column`, `ensure_qualification_attempt_failing_column`, the `recent_outcomes` heal | additive (`ADD COLUMN`, nullable) | none |
-| 3 | Boot data steps | `_bring_data_to_floor` (`src/database/migrate.py`, row 1029, R1034): a store stamped below the data floor whose schema a boot has healed now runs the data steps of #9, #12 and #15 at boot, in one transaction, writing every source value it clears to a kept record first | **not additive** (the same rewrites as #12 and #15) | ruled (R1034); the cleared values are kept, with a notice. A third non-additive boot path beside the two §1 names; F4's «no NEW boot rewrite after the freeze» is unaffected, since it landed before it |
+| 3 | Boot data steps | `_bring_data_to_floor` (`src/database/migrate.py`, row 1029, R1034): a store stamped below the data floor whose schema a boot has healed now runs the data steps of #9, #12 and #15 at boot, in one transaction, writing each source's cleared country or rating to a kept record in that same transaction (two exceptions, stated in the code: the country re-encodings of tables other than `sources` are not itemised, and the fabricated `external_sources.credibility_score = 50.0` is cleared without a record) | **not additive** (the same rewrites as #12 and #15) | ruled (R1034); the cleared values are kept, with a notice. A third non-additive boot path beside the two §1 names; F4's «no NEW boot rewrite after the freeze» is unaffected, since it landed before it |
 | 4 | Lane stores | `medical_retraction_checks`, `wiki_gap_refetch` (new tables); `osm_countries.machine_json` (nullable) | additive (`add_missing_columns`) | none |
 | 5 | Raw DDL | `article_fts_top`, `_changes`, `_state`, `_words` (rows 1093/1104: per-word top lists, rebuilt when idle); the in-memory `scratch_*` FTS tables of `global_rank`; `segment_meta` in a part file | derived (F3); in-memory; see row 6 | none: each top-list table is recomputed from `articles` |
-| 6 | **Library part files** (row 409, rows 1081 to 1090: a FIFTH path §1 does not list) | a part holds the eight per-article tables (`segment_schema.SEGMENT_TABLES`) plus `segment_meta`, made from the models; every open compares the file's schema with what this build would make, **exactly** (`segment_open.check_schema`), and refuses the part (`"schema"`) on any difference | see the finding | **FINDING (PROPOSAL K8-1)** below |
+| 6 | **Library part files** (row 409, rows 1081 to 1090: a FIFTH path §1 does not list) | a part holds the eight per-article tables (`segment_schema.SEGMENT_TABLES`), `segment_meta`, and its own search indexes (`article_fts*`, `article_fts_title*` and their shadow tables), made from the models and the search DDL; every open compares the file's schema with what this build would make, **exactly** (`segment_open.check_schema`), and refuses the part (`"schema"`) on any difference | see the finding | **FINDING (PROPOSAL K8-1)** below |
 | 7 | Format identifiers | none moved; `article_sample_checks` rides the existing backup, restore, wipe and export paths (row 1085) | F6 holds | none |
 
 **PROPOSAL K8-1 — the parts are not covered by «additive».** Measured on this head: a part made from `segment_ddl()`
@@ -167,6 +167,11 @@ byte for byte as it was and refused with a plain message. (d) A part made by a N
 refused, never altered. (e) Each upgrade is recorded (part, from, to) and shown in diagnostics. (f) No re-extraction,
 no stage or indexer bump. Coordinator-class gates (two security reads and two independent reads on the exact final
 head). The alternative, freezing the eight tables for good, is refused.
+
+**Noted after the ruling (the independent read of 2026-12-18), for the coordinator:** a part's search indexes are part
+of its exact schema too, so a derived change F3 allows after the freeze (the R39 tokenizer rebuild, any change to the
+search DDL) would also leave every existing part refused. 1081.19 as ruled covers schemas an earlier build made; how a
+part's search index is rebuilt under condition (f) is not yet said, and is with the coordinator.
 
 **K8-2 — row 3 recorded in §1 (RULED: approved, wording only).** §1 point 2 now names the R1034 floor steps as the
 third non-additive boot path. Nothing to build.

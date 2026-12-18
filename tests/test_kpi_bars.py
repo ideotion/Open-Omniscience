@@ -30,7 +30,7 @@ _STRINGS = [
     "Show the measures",
     "Reads the measures this install has recorded, in one quick read: nothing is scanned and nothing goes online. Hover a "
     "measure for its method.",
-    "bar", "no bar set yet", "not measured yet", "recorded", "as of", "n = {n}",
+    "KPI bar", "no bar set yet", "value", "The target the V1 board states for this measure.", "not measured yet", "recorded", "as of", "n = {n}",
     "A bar is set only from values that real runs recorded, never from a guess.",
     "Set from the run {run} on {corpus}, {date}, on {machine} ({release}).",
 ]

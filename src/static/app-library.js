@@ -226,31 +226,42 @@
     }
 
     // S08-02 S2 / R1085: the KPI BARS in Settings → Diagnostics, read from the same one GET as the System tab's panel. Each
-    // measure shows the bar it is judged against BESIDE what was recorded for it, the method on hover (#17). A bar is a
-    // number only when a recorded run set it (the snapshot's `bar`, with its provenance on hover); otherwise "no bar set
-    // yet". A measure no run has recorded reads "not measured yet", never 0 and never "unknown" (which would hide that
-    // nothing ran). K13's lanes and verticals each get their own line, with their own bar. No total, no tally, no score.
-    function _kpiBarCell(bar, h) {
+    // measure shows the bar it is judged against BESIDE its value and verdict, the method on hover (#17). Three kinds of bar,
+    // never confused: a number a recorded run set (the snapshot's `bar`, its provenance on hover); the target the V1 board
+    // already states (K1, K2, K11 …: the one the verdict is judged against, shown as the System tab shows it); and "no bar
+    // set yet" where the target is still the open V1-6 ruling. A value no run recorded reads "not measured yet", never 0.
+    // K13's lanes and verticals each get their own line, with their own bar. No total, no tally, no score.
+    function _kpiBarCell(bar, target, h) {
       const t = h.t;
       const {tf, esc, label} = h;
       const ok = bar && typeof bar.value === "number" && isFinite(bar.value) && bar.provenance;
-      if (!ok) {
-        return `<span title="${esc(t("A bar is set only from values that real runs recorded, never from a guess."))}">`
-          + label(esc(t("bar")), esc(t("no bar set yet"))) + `</span>`;
+      if (ok) {
+        const p = bar.provenance;
+        const prov = tf("Set from the run {run} on {corpus}, {date}, on {machine} ({release}).",
+          {run: p.run, corpus: p.corpus, date: p.date, machine: p.machine, release: p.release});
+        return `<span title="${esc(prov)}">` + label(esc(t("KPI bar")),
+          `<b>${esc(h.fmt(bar.value))}${bar.unit ? " " + esc(bar.unit) : ""}</b>`) + `</span>`;
       }
-      const p = bar.provenance;
-      const prov = tf("Set from the run {run} on {corpus}, {date}, on {machine} ({release}).",
-        {run: p.run, corpus: p.corpus, date: p.date, machine: p.machine, release: p.release});
-      return `<span title="${esc(prov)}">` + label(esc(t("bar")),
-        `<b>${esc(h.fmt(bar.value))}${bar.unit ? " " + esc(bar.unit) : ""}</b>`) + `</span>`;
+      if (typeof target === "string" && target && !target.includes("pending-ruling")) {
+        return `<span title="${esc(t("The target the V1 board states for this measure."))}">`
+          + label(esc(t("KPI bar")), esc(t(target))) + `</span>`;
+      }
+      return `<span title="${esc(t("A bar is set only from values that real runs recorded, never from a guess."))}">`
+        + label(esc(t("KPI bar")), esc(t("no bar set yet"))) + `</span>`;
     }
-    function _kpiRecordedCell(value, n, asOf, h) {
+    function _kpiRecordedCell(m, h) {
       const t = h.t;
       const {tf, esc, label} = h;
-      if (!(typeof value === "number" && isFinite(value))) return label(esc(t("recorded")), esc(t("not measured yet")));
-      const bits = [label(esc(t("recorded")), `<b>${esc(h.fmt(value))}</b>`)];
-      if (typeof n === "number" && isFinite(n)) bits.push(esc(tf("n = {n}", {n: h.fmt(n)})));
-      if (asOf) bits.push(label(esc(t("as of")), esc(h.date(asOf))));
+      const verdict = _KPI_VERDICT[m.verdict] ? t(_KPI_VERDICT[m.verdict]) : "";
+      const value = m.value;
+      const bits = (typeof value === "number" && isFinite(value))
+        ? [label(esc(t("value")), `<b>${esc(h.fmt(value))}</b>`)]
+        : [label(esc(t("value")), esc(t("not measured yet")))];
+      if (typeof value === "number" && isFinite(value)) {
+        if (typeof m.n === "number" && isFinite(m.n)) bits.push(esc(tf("n = {n}", {n: h.fmt(m.n)})));
+        if (m.as_of) bits.push(label(esc(t("as of")), esc(h.date(m.as_of))));
+      }
+      if (verdict) bits.push(esc(verdict));
       return bits.join(" · ");
     }
     function kpiBarsHtml(snap, h) {
@@ -263,18 +274,20 @@
         + `</div>`;
       const rows = metrics.map(m => {
         const method = kpiFramesText(m.method_i18n, m.method, h);
-        let body = `<div class="kpi-bar-row" style="margin:6px 0"${method ? ` title="${esc(method)}"` : ""}>`
+        // The method rides the measure's own two lines; a K13 block carries its own title (empty when it has none), so a
+        // block never shows its parent's method as if it were its own.
+        let body = `<div class="kpi-bar-row" style="margin:6px 0"><div title="${esc(method)}">`
           + `<div><b>${esc(m.id || "")}</b> ${esc(m.name ? t(m.name) : "")}</div>`
-          + `<div class="muted" style="font-size:11.5px">${_kpiBarCell(m.bar, h)} · ${_kpiRecordedCell(m.value, m.n, m.as_of, h)}</div>`;
+          + `<div class="muted" style="font-size:11.5px">${_kpiBarCell(m.bar, m.target, h)} · ${_kpiRecordedCell(m, h)}</div></div>`;
         if (Array.isArray(m.verticals)) {
           body += m.verticals.map(b => {
             const name = _KPI_VERTICAL[b.vertical] ? t(_KPI_VERTICAL[b.vertical]) : String(b.vertical || "");
             const bm = kpiFramesText(b.method_i18n, b.method, h) || kpiFramesText(b.reason_i18n, b.reason, h);
             const rec = b.state === "recorded"
               ? (b.as_of ? h.label(esc(t("recorded")), esc(h.date(b.as_of))) : esc(t("recorded")))
-              : h.label(esc(t("recorded")), esc(t("not measured yet")));
-            return `<div class="kpi-bar-block" style="margin:3px 0 3px 14px;font-size:11.5px"${bm ? ` title="${esc(bm)}"` : ""}>`
-              + `${esc(name)} <span class="muted">· ${_kpiBarCell(b.bar, h)} · ${rec}</span></div>`;
+              : h.label(esc(t("value")), esc(t("not measured yet")));
+            return `<div class="kpi-bar-block" style="margin:3px 0 3px 14px;font-size:11.5px" title="${esc(bm)}">`
+              + `${esc(name)} <span class="muted">· ${_kpiBarCell(b.bar, null, h)} · ${rec}</span></div>`;
           }).join("");
         }
         return body + `</div>`;
@@ -308,6 +321,7 @@
         _kpiBarsPaint(host, _kpiBarsSnap);
       } catch (e) {
         host.innerHTML = `<div class="note err">${esc(t("Could not load:"))} ${esc(e.message || e)}</div>`;
+        _kpiBarsSnap = null;
       } finally {
         if (btn) btn.disabled = false;
       }

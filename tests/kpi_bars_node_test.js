@@ -38,7 +38,7 @@ function constDecl(name) {
   return APP.slice(at, j) + ";";
 }
 
-const src = constDecl("_KPI_VERTICAL") + extract("kpiFramesText") + extract("_kpiBarCell") + extract("_kpiRecordedCell")
+const src = constDecl("_KPI_VERDICT") + constDecl("_KPI_VERTICAL") + extract("kpiFramesText") + extract("_kpiBarCell") + extract("_kpiRecordedCell")
   + extract("kpiBarsHtml") + "\nreturn kpiBarsHtml;";
 const kpiBarsHtml = new Function(src)();
 
@@ -56,8 +56,8 @@ const nm = {id: "K5", name: "Keyword noise", value: null, n: null, as_of: null, 
 let html = kpiBarsHtml({metrics: [nm], caveat: "NO composite"}, H);
 let txt = text(html);
 assert.ok(txt.includes("K5 Keyword noise"), txt);
-assert.ok(txt.includes("bar: no bar set yet"), txt);
-assert.ok(txt.includes("recorded: not measured yet"), txt);
+assert.ok(txt.includes("KPI bar: no bar set yet"), txt);
+assert.ok(txt.includes("value: not measured yet · not measurable here"), txt);
 assert.ok(!/\b0\b/.test(txt.replace("K5", "")), "nothing recorded is never drawn as 0: " + txt);
 assert.ok(html.includes('title="no keyword-engine run has recorded its list"'), "the method rides a hover title");
 assert.ok(html.includes('title="A bar is set only from values that real runs recorded, never from a guess."'));
@@ -69,20 +69,20 @@ assert.ok(!txt.includes("pending-ruling"), txt);
 const rec = {id: "K7", name: "Date recall", value: 0.62, n: 1500, as_of: "2026-12-01T10:00:00+00:00", bar: null,
   verdict: "measured-no-bar", target: "pending-ruling-V1-6", method: "share of articles"};
 txt = text(kpiBarsHtml({metrics: [rec]}, H));
-assert.ok(txt.includes("bar: no bar set yet · recorded: 0.62 · n = 1500 · as of: 2026-12-01"), txt);
+assert.ok(txt.includes("KPI bar: no bar set yet · value: 0.62 · n = 1500 · as of: 2026-12-01 · measured, no target set yet"), txt);
 
 // 3. A bar set from a recorded run: the number, its unit, and the run it came from on hover.
 const barred = Object.assign({}, rec, {bar: {value: 0.6, unit: "share", provenance: {run: "dates-2026-12-01",
   corpus: "the maintainer's corpus", date: "2026-12-01", machine: "reference VM", release: "0.7.0"}}});
 html = kpiBarsHtml({metrics: [barred]}, H);
 txt = text(html);
-assert.ok(txt.includes("bar: 0.6 share · recorded: 0.62"), txt);
+assert.ok(txt.includes("KPI bar: 0.6 share · value: 0.62"), txt);
 assert.ok(html.includes("title=\"Set from the run dates-2026-12-01 on the maintainer&#39;s corpus, 2026-12-01, on reference VM (0.7.0).\""), html);
 // A bar without provenance is refused, drawn as no bar at all.
 const unproven = Object.assign({}, rec, {bar: {value: 0.6, unit: "share"}});
-assert.ok(text(kpiBarsHtml({metrics: [unproven]}, H)).includes("bar: no bar set yet"));
+assert.ok(text(kpiBarsHtml({metrics: [unproven]}, H)).includes("KPI bar: no bar set yet"));
 const nanBar = Object.assign({}, rec, {bar: {value: "0.6", provenance: barred.bar.provenance}});
-assert.ok(text(kpiBarsHtml({metrics: [nanBar]}, H)).includes("bar: no bar set yet"), "a bar that is not a number is refused");
+assert.ok(text(kpiBarsHtml({metrics: [nanBar]}, H)).includes("KPI bar: no bar set yet"), "a bar that is not a number is refused");
 
 // 4. K13: each lane and vertical on its own line with its own bar; not recorded reads "not measured yet".
 const k13 = {id: "K13", name: "Vertical coverage", value: 1, n: 3, as_of: "2026-11-18", verdict: "measured-no-bar",
@@ -94,11 +94,26 @@ const k13 = {id: "K13", name: "Vertical coverage", value: 1, n: 3, as_of: "2026-
   ]};
 html = kpiBarsHtml({metrics: [k13]}, H);
 txt = text(html);
-assert.ok(txt.includes("Law · bar: no bar set yet · recorded: 2026-11-18"), txt);
-assert.ok(txt.includes("OpenStreetMap · bar: no bar set yet · recorded: not measured yet"), txt);
-assert.ok(txt.includes("Wikipedia · bar: 40 editions · recorded"), txt);
+assert.ok(txt.includes("Law · KPI bar: no bar set yet · recorded: 2026-11-18"), txt);
+assert.ok(txt.includes("OpenStreetMap · KPI bar: no bar set yet · value: not measured yet"), txt);
+assert.ok(txt.includes("Wikipedia · KPI bar: 40 editions · recorded"), txt);
 assert.ok(html.includes('title="no OpenStreetMap country has been cut"'), "a block's reason rides its hover");
 assert.ok(html.includes('title="the law report"'));
+
+
+// 4b. A measure the V1 board already judges against a stated target shows THAT target as its bar, with its verdict, never
+// "no bar set yet" (the System tab shows the same target for the same snapshot).
+const ruled = {id: "K11", name: "i18n completeness", value: 100, n: 12, as_of: null, verdict: "green", bar: null,
+  target: "min 100% ×12", method: "minimum locale key-coverage"};
+html = kpiBarsHtml({metrics: [ruled]}, H);
+txt = text(html);
+assert.ok(txt.includes("KPI bar: min 100% ×12 · value: 100 · n = 12 · meets its target"), txt);
+assert.ok(!txt.includes("no bar set yet"), txt);
+assert.ok(html.includes('title="The target the V1 board states for this measure."'));
+// A K13 block with no method has an EMPTY title of its own, so its parent's method never shows on it.
+html = kpiBarsHtml({metrics: [{id: "K13", name: "V", value: null, verdict: "not-measurable-here", target: "pending-ruling-V1-6",
+  method: "PARENT", verticals: [{vertical: "climate", state: "not-measured"}]}]}, H);
+assert.ok(/<div class="kpi-bar-block"[^>]*title=""/.test(html), html);
 
 // 5. No metrics: an honest line, never an empty div.
 assert.ok(text(kpiBarsHtml({}, H)).includes("No measures could be read."));
