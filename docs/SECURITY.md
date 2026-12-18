@@ -811,6 +811,13 @@ imply a protection we cannot deliver.
   to stop. The token travels only in a header, never in a URL; it is not logged or written to a diagnostics bundle.
   `tests/test_action_token_every_route_row1078.py` sends every state-changing route a request without it, so a new route is
   covered the day it is added.
+- **The waiting page's Quit is accepted only from that page (row 1120; 0.7).** When the data folder's drive is not connected,
+  the app does not start its API: a small separate server (`src/safety/data_volume.py::wait_for_volume`) serves a waiting page
+  with a Quit button on the app's address, and the app's own CSRF and token checks do not see it. Its `POST /quit` ends the
+  process, so it is accepted only when the `Host` names the address and port it bound (or another loopback name on a loopback
+  bind), an `Origin` is sent and equals that server, and the form's hidden value, made fresh at each start, matches. Before
+  (up to 0.6.0), any page the user visited could make the waiting process exit; nothing was read or changed. Every other
+  request to that server only reads the page or a status.
 - **A locked app can be wiped without its passphrase (row 1034, R1032; 0.7).** `POST /api/safety/panic`,
   `POST /api/safety/uninstall` and `POST /api/legal/decline` answer while the store is locked (exact paths in
   `src/api/unlock.py:ALLOWED_EXACT_WHILE_LOCKED`; the uninstall's plan preview stays behind the lock, since it names folders),
