@@ -8978,7 +8978,7 @@
   "{n} articles not analysed yet": "[one]{n} article pas encore analysé[many]{n} d'articles pas encore analysés[other]{n} articles pas encore analysés",
   "{n} articles not screened yet": "[one]{n} article pas encore filtré[many]{n} d'articles pas encore filtrés[other]{n} articles pas encore filtrés",
   "{n} articles planned": "{n} articles prévus",
-  "{n} articles: analysis kept from another version because a sample of their language matched here. Settings, Storage can confirm them in the background.": "{n} articles : analyse gardée d'une autre version car un échantillon de leur langue a concordé ici. Paramètres, Stockage peut les confirmer en arrière-plan.",
+  "{n} articles: analysis kept from another version because a sample of their language matched here. You can confirm them in the background in Settings, Storage.": "{n} articles : analyse gardée d'une autre version car un échantillon de leur langue a concordé ici. Vous pouvez les confirmer en arrière-plan dans Paramètres, Stockage.",
   "{n} blocked by the site's robots.txt": "{n} bloqué(s) par le robots.txt du site",
   "{n} bytes": "{n} octets",
   "{n} bytes of wikitext, read when the walk reached the page.": "{n} octets de wikitexte, lus quand le parcours a atteint la page.",

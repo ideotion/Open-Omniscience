@@ -43,14 +43,17 @@ _YIELDED = -1
 
 _HALF_STAMP = {"kw": "article_index_stamps", "www": "article_www_stamps"}
 
-#: A mark is LIVE while its half's stamp still says "carried by a sample" (``carried_from_batch < 0``). Any ordinary pass over the article
-#: (the drain, Clean up keywords, a single re-index) rewrites the stamp with NULL, and the mark then says nothing: every reader counts
-#: live marks only; the confirm removes the rest when it walks them. ``m`` is the ``article_sample_checks`` alias.
+#: A mark is LIVE until an ordinary pass over the article (the drain, Clean up keywords, a single re-index) has re-stamped its half:
+#: that pass writes ``carried_from_batch`` NULL, and the mark then says nothing. A half with NO stamp (a pass that removed it without
+#: re-analysing, or an identity it could not compute) keeps its mark live: some of its rows may still be the carried ones. Every reader
+#: counts live marks only, and the confirm removes a mark exactly when it stops being live. ``m`` is the ``article_sample_checks`` alias.
 LIVE_MARK_SQL = (
     "(CASE m.half"
-    " WHEN 'kw' THEN EXISTS (SELECT 1 FROM article_index_stamps s WHERE s.article_id = m.article_id AND s.carried_from_batch < 0)"
-    " WHEN 'www' THEN EXISTS (SELECT 1 FROM article_www_stamps s WHERE s.article_id = m.article_id AND s.carried_from_batch < 0)"
-    " ELSE 0 END)"
+    " WHEN 'kw' THEN NOT EXISTS (SELECT 1 FROM article_index_stamps s WHERE s.article_id = m.article_id"
+    " AND (s.carried_from_batch IS NULL OR s.carried_from_batch >= 0))"
+    " WHEN 'www' THEN NOT EXISTS (SELECT 1 FROM article_www_stamps s WHERE s.article_id = m.article_id"
+    " AND (s.carried_from_batch IS NULL OR s.carried_from_batch >= 0))"
+    " ELSE 1 END)"
 )
 
 
@@ -162,6 +165,7 @@ class SampleConfirm:
             self._state = "running"
             self._skip = set()
             self._after = 0
+            self._restart = False  # a start left over from a thread that ended abnormally is this start, not one more walk
             self._thread = threading.Thread(target=self._run, name="oo-sample-confirm", daemon=True)
             try:
                 self._thread.start()
@@ -285,6 +289,7 @@ class SampleConfirm:
 
     def _run(self) -> None:
         """The thread: one walk, then (under the lock, in the same step that ends the thread) a fresh walk if a start landed meanwhile."""
+        clean_exit = False
         try:
             while True:
                 self._walk()
@@ -299,10 +304,17 @@ class SampleConfirm:
                         self._tally = dict.fromkeys(self._tally, 0)
                         continue
                     self._running = False
+                    clean_exit = True
                     return
         finally:
-            with self._lock:
-                self._running = False
+            if not clean_exit:
+                # Only an abnormal exit gets here with the flag still set: after a clean one, a start() may already own a new thread.
+                with self._lock:
+                    if self._thread is threading.current_thread():
+                        self._running = False
+                        self._restart = False
+                        if self._state == "running":
+                            self._state = "error"  # never "running" with no thread behind it
 
     def _walk(self) -> None:
         self._dirty = False
