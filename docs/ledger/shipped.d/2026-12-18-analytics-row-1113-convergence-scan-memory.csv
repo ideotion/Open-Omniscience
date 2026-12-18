@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-18,analytics,row 1113 convergence scan memory,shipped,PR #2720,src/analytics/convergence.py; tests/test_convergence_memory_row1113.py,"find_convergences streams place rows into per-place id arrays and keeps dates in two sorted arrays; the lookback is applied in SQL. Golden test against the old scan: equal answers in 15 cases. Peak RSS on 300k synthetic plaintext articles: 684 to 107 MiB (alert strip), 830 to 295 MiB (whole history)."
