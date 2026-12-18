@@ -458,6 +458,8 @@
       if (room) return tf("Not enough free space to encrypt the store “{store}” at this start: it needs about {needed} (two copies of the store and its write-ahead log), only {free} free on its drive. Nothing was changed for this store.", { store: store(room[1]), needed: room[2], free: room[3] });
       const quiet = /^(.+?) was not encrypted at this start: the app could not prove that nothing else in it had the file open, so it stays as it is$/.exec(s);
       if (quiet) return tf("{name} was not encrypted at this start: the app could not prove that nothing else in it had the file open, so it stays as it is", { name: "\u2068" + quiet[1] + "\u2069" });
+      const notRead = /^The store "(.+?)" was not encrypted at this start: whether its drive has the free space it needs could not be checked \((.+?)\)\. Nothing was changed for this store\.$/.exec(s);
+      if (notRead) return tf("The store “{store}” was not encrypted at this start: whether its drive has the free space it needs could not be checked ({reason}). Nothing was changed for this store.", { store: store(notRead[1]), reason: t(notRead[2]) });
       return t(s);
     }
 
@@ -658,7 +660,26 @@
         // error inside it) reappears, instead of a blank page.
         $("view-preparing").classList.add("hidden");
         if (_prepPriorView) $(_prepPriorView).classList.remove("hidden");
+        if (atStart) await _afterAtStartFailure(box.textContent);
       }
+    }
+
+    // Row 1021: after a failed answer at a start asked to encrypt, the start page is shown again only while the server still says
+    // this start waits for the answer; otherwise (the library was encrypted and could not open, the request is gone, the connection
+    // dropped while the run went on) the page that matches the state now is shown, with the words the failure left.
+    async function _afterAtStartFailure(words) {
+      let s = null;
+      try { s = await (await fetch("/api/system/lock-state")).json(); } catch (_e) { s = null; }
+      if (!s || s.state === "encrypt-at-start") return;
+      if (s.state === "locked") {
+        $("view-at-start").classList.add("hidden");
+        $("msg").textContent = words;
+        $("view-unlock").classList.remove("hidden");
+        $("pw").focus();
+        return;
+      }
+      // the request is gone and the library did not open: the words say to restart; neither answer applies any more
+      for (const id of ["btn-at-start", "btn-at-start-skip", "as-pw1", "as-pw2", "as-consent"]) { if ($(id)) $(id).disabled = true; }
     }
 
     // The two submit actions, shared by the buttons' click and Enter in the fields: Enter used to

@@ -467,6 +467,10 @@ def _refresh_segment_run_token(when: str) -> None:
         db = Path(DB_FILE) if DB_FILE and DB_FILE != ":memory:" else None
         if db is None or not db.exists() or on_frozen_drive(db) or locked_state(db) not in ("unlocked-plaintext", "unlocked-encrypted"):
             return
+        from src.database import encrypt_at_start
+
+        if encrypt_at_start.waiting():  # row 1021: a start asked to encrypt opens nothing before the page's answer
+            return
         with session_scope() as s:
             refresh_run_token(s)
     except Exception as exc:  # noqa: BLE001 - never blocks a start or a close

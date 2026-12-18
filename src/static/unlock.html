@@ -215,10 +215,10 @@
     <h1>Encrypt your library now?</h1>
     <div class="note">
       <p><b>Your library is NOT encrypted yet.</b></p>
-      <p>You asked to encrypt it at this start. Nothing in the app should have opened it yet, so it can be encrypted with free space for two copies of it instead of three. If the app cannot prove that nothing has it open, it refuses and changes nothing.</p>
+      <p>You asked to encrypt it at this start. Nothing in the app should have opened it yet, so it can be encrypted with free space for two copies of it instead of three. If the app cannot prove that nothing has it open, the library is not encrypted and nothing is changed. The other stores (such as the custody log) are encrypted the same way where that is proven; otherwise they need three copies, and one that does not fit is finished at a later unlock.</p>
     </div>
     <p>Type THE passphrase twice. It will be required at every start. There is no recovery and no decryption alternative.</p>
-    <p class="tm">The app is unavailable while it encrypts, which can take a long time for a large library. A plaintext snapshot is kept as your escape hatch, as when you encrypt from Settings. If it stops part-way, the library stays as it was, but the plaintext snapshot and an unfinished copy may be left beside it; Settings lists them.</p>
+    <p class="tm">The app is unavailable while it encrypts, which can take a long time for a large library. A plaintext snapshot is kept as your escape hatch, as when you encrypt from Settings. If it stops before the library is encrypted, the library stays as it was, but the plaintext snapshot and an unfinished copy may be left beside it; Settings lists them. If it stops after, the library is encrypted with this passphrase and the next start asks for it.</p>
     <label for="as-pw1">Passphrase</label>
     <input type="password" id="as-pw1" autocomplete="new-password">
     <label for="as-pw2">Confirm passphrase</label>

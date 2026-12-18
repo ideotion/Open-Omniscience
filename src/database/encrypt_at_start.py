@@ -113,6 +113,12 @@ def run_window():
         _RUNNING.clear()
 
 
+def waiting() -> bool:
+    """Whether this start's answer is still awaited or running: the library has not been opened by this process yet, so a helper that
+    would open it (a close-time checkpoint, a run token, a suspend checkpoint) leaves it alone (row 1021)."""
+    return running() or asked()
+
+
 def request() -> None:
     """Write the request for the next start (owner-only, written whole then renamed). Raises ``OSError`` when it cannot be."""
     p = _marker()

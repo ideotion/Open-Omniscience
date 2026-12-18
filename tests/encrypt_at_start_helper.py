@@ -95,6 +95,27 @@ def phase_encrypt() -> None:
            "refused_opens": sqlite_opens.REFUSED_COUNT})
 
 
+def phase_no_room() -> None:
+    """The answer refused for room before anything was made (not even two copies fit)."""
+    from fastapi.testclient import TestClient
+
+    from src.api.main import app
+    from src.api.unlock import main_db_path
+    from src.database import encrypt_at_start, encrypt_tool
+    from src.database.connect import is_encrypted_file
+
+    encrypt_tool._disk_free = lambda _where: 1
+    with TestClient(app, base_url="http://localhost") as c:
+        st = c.get("/api/system/lock-state").json()["state"]
+        tok = c.get("/api/legal/action-token").json()["token"]
+        hdr = {"X-OO-Action-Token": tok, "Origin": "http://localhost"}
+        done = c.post("/api/system/encrypt-at-start", json={"passphrase": PASS, "confirm": PASS, "consent": True}, headers=hdr)
+        after = c.get("/api/system/lock-state").json()["state"]
+        sources = c.get("/api/sources").status_code
+    _emit({"state": st, "done": done.status_code, "after": after, "sources_status": sources,
+           "file_encrypted": is_encrypted_file(main_db_path()), "marker_left": encrypt_at_start._marker().exists()})
+
+
 def phase_skip() -> None:
     from fastapi.testclient import TestClient
 
@@ -116,4 +137,4 @@ def phase_skip() -> None:
 
 
 if __name__ == "__main__":
-    {"request": phase_request, "encrypt": phase_encrypt, "skip": phase_skip}[sys.argv[1]]()
+    {"request": phase_request, "encrypt": phase_encrypt, "no_room": phase_no_room, "skip": phase_skip}[sys.argv[1]]()

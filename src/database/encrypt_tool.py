@@ -65,6 +65,10 @@ NO_ROOM_AT_START = (
     'Not enough free space to encrypt the store "{store}" at this start: it needs about {needed} (two copies of the store and '
     "its write-ahead log), only {free} free on its drive. Nothing was changed for this store."
 )
+ROOM_NOT_READ_AT_START = (
+    'The store "{store}" was not encrypted at this start: whether its drive has the free space it needs could not be checked '
+    "({reason}). Nothing was changed for this store."
+)
 ROOM_NOT_READ = (
     'The store "{store}" was not encrypted: whether its drive has the free space it needs could not be checked ({reason}). '
     'Nothing was changed for this store. Press "Encrypt corpus & custody log" again once this is fixed.'
@@ -106,20 +110,21 @@ def room_refusal(name: str, path: Path | str, *, copies: int = 3) -> str | None:
 
     p = Path(path)
     label = _store_label(name)
+    not_read = ROOM_NOT_READ if copies == 3 else ROOM_NOT_READ_AT_START
     try:
         size = os.stat(p).st_size
     except OSError:
-        return ROOM_NOT_READ.format(store=label, reason=ROOM_REASONS["size"])
+        return not_read.format(store=label, reason=ROOM_REASONS["size"])
     try:
         size += os.stat(str(p) + "-wal").st_size
     except FileNotFoundError:
         pass  # no log file: nothing beyond the file itself is copied
     except OSError:
-        return ROOM_NOT_READ.format(store=label, reason=ROOM_REASONS["log"])
+        return not_read.format(store=label, reason=ROOM_REASONS["log"])
     try:
         free = _disk_free(p.parent)
     except OSError:
-        return ROOM_NOT_READ.format(store=label, reason=ROOM_REASONS["free"])
+        return not_read.format(store=label, reason=ROOM_REASONS["free"])
     # row 1020 (R1015): the snapshot, the private copy the export reads, the encrypted copy; row 1021 (R1062): at the next start,
     # where no other connection is proven, no private copy (``copies=2``)
     needed = copies * size

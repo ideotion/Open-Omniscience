@@ -333,6 +333,8 @@ class ActivityLog:
 
 def _lock_key(snap: Snapshot) -> str:
     """The lock state as a word of its own, so a change of LANGUAGE is never read as a change of state (it compares keys, not text)."""
+    if snap.lock_state == "encrypt-at-start":
+        return "at-start"  # row 1021: a plaintext library waits for the answer in the UI (encrypt now, or start without)
     if snap.locked:
         return "locked"
     if snap.lock_state == "unlocked-plaintext":
@@ -347,6 +349,8 @@ def _lock_text(snap: Snapshot) -> tuple[str, str] | None:
     key = _lock_key(snap)
     if key == "locked":
         return _t("Locked: open the UI to unlock. Collection and jobs start after you unlock."), "warn"
+    if key == "at-start":
+        return _t("Waiting for an answer in the UI: encrypt the library now, or start without encrypting. Nothing is open until then."), "warn"
     if key == "plain":
         return _t("Unlocked (the database is not encrypted)."), "ok"
     if key == "encrypted":
@@ -510,7 +514,7 @@ def _rule(title: str, width: int, right: str = "") -> str:
 
 def _status_line(snap: Snapshot) -> str:
     key = _lock_key(snap)
-    lock = {"locked": _t("Locked: open the UI to unlock"), "plain": _t("not encrypted"), "encrypted": _t("encrypted"),
+    lock = {"locked": _t("Locked: open the UI to unlock"), "at-start": _t("Waiting: open the UI to encrypt or start"), "plain": _t("not encrypted"), "encrypted": _t("encrypted"),
             "looks": _t("looks encrypted")}.get(key, "?")
     net = {True: _t("online"), False: _t("offline"), None: "?"}[snap.online]
     coll = _t("collecting") if snap.collecting else _t("collection stopped")
@@ -538,7 +542,7 @@ def build_screen(snap: Snapshot, width: int, state: PanelState, url: str, now: f
                          "warn"))
         head.append(("", "normal"))
     else:
-        head.append((_status_line(snap), "warn" if snap.locked else "normal"))
+        head.append((_status_line(snap), "warn" if snap.locked or _lock_key(snap) == "at-start" else "normal"))
         running = [j for j in snap.running if j.kind not in ("fetch",)]
         queued = [j for j in snap.jobs if j.state == "queued"]
         if not snap.jobs_known:

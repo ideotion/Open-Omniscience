@@ -343,8 +343,8 @@ def test_the_start_page_says_the_library_is_not_encrypted_and_offers_to_start_wi
 # --- end to end, each start its own process ----------------------------------------------------------------------------------
 
 
-def _run(data_dir: Path, phase: str, plaintext: str) -> dict:
-    env = dict(os.environ, OO_DATA_DIR=str(data_dir), OO_NO_SCHEDULER="1", OO_DB_PLAINTEXT=plaintext, OO_DB_PASSPHRASE="",
+def _run(data_dir: Path, phase: str, plaintext: str, passphrase: str = "") -> dict:
+    env = dict(os.environ, OO_DATA_DIR=str(data_dir), OO_NO_SCHEDULER="1", OO_DB_PLAINTEXT=plaintext, OO_DB_PASSPHRASE=passphrase,
                PYTHONPATH=str(_REPO))
     proc = subprocess.run([sys.executable, str(_HELPER), phase], capture_output=True, text=True, cwd=str(_REPO), env=env,
                           timeout=240)
@@ -404,6 +404,8 @@ def test_an_attach_which_raises_no_event_is_still_seen_through_the_descriptors(l
     ("file:a?mode=memory", True),
     ("file::memory:", True),
     ("file:/x.db?mode=ro", False),
+    ("file:/x.db?mode=memory&mode=ro", False),  # SQLite applies a repeated mode in order: the last one reads the file
+    ("file:/x.db?mode=ro&mode=memory", True),
 ])
 def test_only_the_mode_parameter_makes_an_in_memory_store(name, memory):
     from src.paths import sqlite_target
@@ -429,7 +431,7 @@ def test_start_without_encrypting_is_refused_while_the_encryption_runs(monkeypat
 
     monkeypatch.setattr(unlock, "main_db_path", lambda: Path("/nonexistent/open_omniscience.db"))
     finished = []
-    monkeypatch.setattr(unlock, "_start_upkeep_after_the_answer", lambda: finished.append(1))
+    monkeypatch.setattr(unlock, "_open_after_the_answer", lambda **_k: finished.append(1))
     with encrypt_at_start.run_window(), pytest.raises(HTTPException) as refused:
         unlock.encrypt_at_start_skip()
     assert refused.value.status_code == 409 and not finished
@@ -447,3 +449,81 @@ def test_a_request_left_beside_an_encrypted_library_is_removed_at_boot(marker_di
     monkeypatch.setattr("src.database.connect.is_encrypted_file", lambda p: True)
     encrypt_at_start.drop_beside_an_encrypted_library(lib)
     assert not encrypt_at_start.requested_on_disk()
+
+
+# --- from the reads on 4d0da1a49 ---------------------------------------------------------------------------------------------
+
+
+def test_a_refusal_before_the_swap_changes_nothing_even_with_a_key_from_the_environment(tmp_path):
+    """A key held from OO_DB_PASSPHRASE beside a plaintext library is not "the library was handed over": a refusal for room keeps
+    the request, the start page and the plaintext library, and opens nothing."""
+    d = tmp_path / "data"
+    d.mkdir()
+    _run(d, "request", "1")
+    out = _run(d, "no_room", "", passphrase="an-unrelated-env-key")
+    assert out["state"] == "encrypt-at-start" and out["done"] == 507, out
+    assert out["after"] == "encrypt-at-start" and out["marker_left"] is True and out["file_encrypted"] is False
+    assert out["sources_status"] == 503
+
+
+def test_an_open_that_fails_after_the_library_was_encrypted_drops_the_key_and_says_so(monkeypatch):
+    from fastapi import HTTPException
+
+    from src.api import unlock
+    from src.database import connect
+
+    def _fail(*_a, **_k):
+        raise RuntimeError("init_db failed")
+
+    held = []
+    monkeypatch.setattr(unlock, "_finish_unlock", _fail)
+    monkeypatch.setattr(connect, "set_passphrase", lambda v: held.append(v))
+    monkeypatch.setattr(unlock, "_close_serves_of_the_cleared_key", lambda: None)
+    with pytest.raises(HTTPException) as said:
+        unlock._open_after_the_answer(encrypted=True)
+    assert said.value.status_code == 500 and said.value.detail == unlock.AT_START_ENCRYPTED_NOT_OPENED
+    assert held == [None]  # the next look is the lock screen, never an app that reads as open
+    held.clear()
+    with pytest.raises(HTTPException) as said:
+        unlock._open_after_the_answer(encrypted=False)
+    assert said.value.detail == unlock.AT_START_NOT_OPENED and held == []
+
+
+def test_the_unlock_is_refused_while_a_start_waits_for_its_answer_or_runs(monkeypatch):
+    from fastapi import HTTPException
+
+    from src.api import unlock
+
+    monkeypatch.setattr(unlock, "app_lock_state", lambda: "encrypt-at-start")
+    with pytest.raises(HTTPException) as refused:
+        unlock.unlock(unlock.PassphraseBody(passphrase="whatever-passphrase"))
+    assert refused.value.status_code == 409
+
+
+def test_settings_says_a_request_only_beside_a_plaintext_library(monkeypatch):
+    from src.api import unlock
+    from src.database import encrypt_at_start
+
+    monkeypatch.setattr(encrypt_at_start, "requested_on_disk", lambda: True)
+    monkeypatch.setattr(unlock, "main_db_path", lambda: Path("/nonexistent/open_omniscience.db"))
+    monkeypatch.setattr(unlock, "app_lock_state", lambda: "unlocked-encrypted")
+    assert unlock._at_start_offer()["requested"] is False
+
+
+def test_the_close_checkpoint_leaves_a_library_whose_start_answer_is_awaited_alone(monkeypatch, tmp_path):
+    from src.database import connect, encrypt_at_start, shutdown_checkpoint
+
+    db = _store(tmp_path / "lib.db")
+    monkeypatch.setattr(connect, "locked_state", lambda _p: "unlocked-plaintext")
+    monkeypatch.setattr(shutdown_checkpoint, "_on_gone_drive", lambda _p: False)
+    monkeypatch.setattr(encrypt_at_start, "asked", lambda: True)
+    out = shutdown_checkpoint.checkpoint_before_dispose(db)
+    assert out["outcome"] == "skipped" and out["why"] == "encrypt-at-start"
+
+
+def test_the_terminal_panel_says_the_start_waits_for_an_answer():
+    from src.tui import panel
+
+    snap = panel.Snapshot(reachable=True, lock_state="encrypt-at-start", locked=True)
+    assert panel._lock_key(snap) == "at-start"
+    assert panel._lock_text(snap) is not None and "?" not in panel._status_line(snap).split("  ·  ")[0]
