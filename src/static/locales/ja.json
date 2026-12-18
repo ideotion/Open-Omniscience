@@ -8690,7 +8690,13 @@
   "the last wiki coverage report counted no edition with pages seen or a stored text": "最後の wiki カバレッジレポートは、閲覧済みページまたは保存済みテキストを持つ版を 1 つも数えなかった",
   "the law lane could not be read on this install": "このインストールでは法令レーンを読み取れませんでした",
   "the ledger's first boot": "台帳の最初の起動",
+  "the library is being encrypted right now: every article goes into the main file": "ライブラリは現在暗号化中です：すべての記事はメインファイルに入ります",
+  "the library is being encrypted right now: these articles were not imported; import the backup again to add them": "ライブラリは現在暗号化中です：これらの記事はインポートされませんでした。追加するにはバックアップをもう一度インポートしてください",
   "the library is being rebuilt at the current storage settings; encrypt it once the rebuild has finished": "ライブラリは現在のストレージ設定で再構築中です。再構築が終わってから暗号化してください",
+  "the library is not encrypted, and library parts need an encrypted library: every article goes into the main file": "ライブラリは暗号化されておらず、ライブラリのパートには暗号化されたライブラリが必要です：すべての記事はメインファイルに入ります",
+  "the library is not encrypted, and library parts need an encrypted library: these articles were not imported; import the backup again to add them": "ライブラリは暗号化されておらず、ライブラリのパートには暗号化されたライブラリが必要です：これらの記事はインポートされませんでした。追加するにはバックアップをもう一度インポートしてください",
+  "the library's encryption is not finished: every article goes into the main file": "ライブラリの暗号化が完了していません：すべての記事はメインファイルに入ります",
+  "the library's encryption is not finished: these articles were not imported; import the backup again to add them": "ライブラリの暗号化が完了していません：これらの記事はインポートされませんでした。追加するにはバックアップをもう一度インポートしてください",
   "the licence lines that apply": "適用されるライセンス表記",
   "the machine was short of memory": "マシンのメモリが不足した",
   "the measured sign CONTRADICTS your declaration.": "測定された符号は宣言と矛盾します。",
@@ -9499,11 +9505,5 @@
   "＋ zoom": "＋ 拡大",
   "－ zoom": "－ 縮小",
   "📍 places": "📍 場所",
-  "🛒 Draft (": "🛒 草稿 (",
-  "the library is not encrypted, and library parts need an encrypted library: every article goes into the main file": "ライブラリは暗号化されておらず、ライブラリのパートには暗号化されたライブラリが必要です：すべての記事はメインファイルに入ります",
-  "the library is being encrypted right now: every article goes into the main file": "ライブラリは現在暗号化中です：すべての記事はメインファイルに入ります",
-  "the library's encryption is not finished: every article goes into the main file": "ライブラリの暗号化が完了していません：すべての記事はメインファイルに入ります",
-  "the library is not encrypted, and library parts need an encrypted library: these articles were not imported; import the backup again to add them": "ライブラリは暗号化されておらず、ライブラリのパートには暗号化されたライブラリが必要です：これらの記事はインポートされませんでした。追加するにはバックアップをもう一度インポートしてください",
-  "the library is being encrypted right now: these articles were not imported; import the backup again to add them": "ライブラリは現在暗号化中です：これらの記事はインポートされませんでした。追加するにはバックアップをもう一度インポートしてください",
-  "the library's encryption is not finished: these articles were not imported; import the backup again to add them": "ライブラリの暗号化が完了していません：これらの記事はインポートされませんでした。追加するにはバックアップをもう一度インポートしてください"
+  "🛒 Draft (": "🛒 草稿 ("
 }

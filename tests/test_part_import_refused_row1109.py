@@ -22,6 +22,7 @@ from src.backup import part_import
 from src.backup.merge import merge_corpus
 from src.database import at_rest_state, segment_open, segment_write
 from src.database.connect import have_driver
+from tests.os_scope import scope_os
 from tests.test_derived_carry import _BATCH_META, _backup, _schema
 
 posix_only = pytest.mark.skipif(os.name != "posix", reason="segment files and inode checks (POSIX)")
@@ -156,9 +157,11 @@ def test_the_guard_reads_the_file_never_a_setting(tmp_path, monkeypatch):
             raise PermissionError("not listable")
         return real_listdir(path)
 
-    monkeypatch.setattr(os, "listdir", unlistable)
+    from src.database import encrypt_segments
+
+    scope_os(monkeypatch, encrypt_segments, listdir=unlistable)
     assert part_import.parts_refusal(plain) == part_import.ENCRYPTION_UNFINISHED
-    monkeypatch.setattr(os, "listdir", real_listdir)
+    scope_os(monkeypatch, encrypt_segments, listdir=real_listdir)
 
     def boom(_p):
         raise OSError("unreadable")

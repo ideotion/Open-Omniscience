@@ -154,15 +154,10 @@ def parts_refusal(main: Path) -> str | None:
         except Exception:  # noqa: BLE001 - whether one runs cannot be told: refused all the same
             return NOT_ENCRYPTED
     try:
-        import os
+        from src.database.encrypt_segments import parts_may_hold_plaintext
 
-        from src.database.at_rest_state import SEGMENT_DIR
-        from src.database.encrypt_segments import plaintext_parts
-
-        folder = Path(main).parent / SEGMENT_DIR
-        if folder.exists():
-            os.listdir(folder)  # a parts folder that cannot be listed is not shown free of plaintext parts (it raises here)
-        if plaintext_parts(Path(main)):
+        # A parts folder that cannot be listed, or any part that may still be plaintext, is refused.
+        if parts_may_hold_plaintext(Path(main)):
             return ENCRYPTION_UNFINISHED
     except Exception:  # noqa: BLE001 - cannot tell: refused
         return ENCRYPTION_UNFINISHED

@@ -8690,7 +8690,13 @@
   "the last wiki coverage report counted no edition with pages seen or a stored text": "der letzte Wiki-Abdeckungsbericht zählte keine Ausgabe mit gesehenen Seiten oder einem gespeicherten Text",
   "the law lane could not be read on this install": "Die Gesetzesspur konnte auf dieser Installation nicht gelesen werden",
   "the ledger's first boot": "dem ersten Start des Registers",
+  "the library is being encrypted right now: every article goes into the main file": "die Bibliothek wird gerade verschlüsselt: jeder Artikel kommt in die Hauptdatei",
+  "the library is being encrypted right now: these articles were not imported; import the backup again to add them": "die Bibliothek wird gerade verschlüsselt: diese Artikel wurden nicht importiert; importieren Sie die Sicherung erneut, um sie hinzuzufügen",
   "the library is being rebuilt at the current storage settings; encrypt it once the rebuild has finished": "die Bibliothek wird gerade mit den aktuellen Speichereinstellungen neu aufgebaut; verschlüsseln Sie sie, sobald der Neuaufbau beendet ist",
+  "the library is not encrypted, and library parts need an encrypted library: every article goes into the main file": "die Bibliothek ist nicht verschlüsselt, und Bibliotheksteile setzen eine verschlüsselte Bibliothek voraus: jeder Artikel kommt in die Hauptdatei",
+  "the library is not encrypted, and library parts need an encrypted library: these articles were not imported; import the backup again to add them": "die Bibliothek ist nicht verschlüsselt, und Bibliotheksteile setzen eine verschlüsselte Bibliothek voraus: diese Artikel wurden nicht importiert; importieren Sie die Sicherung erneut, um sie hinzuzufügen",
+  "the library's encryption is not finished: every article goes into the main file": "die Verschlüsselung der Bibliothek ist nicht abgeschlossen: jeder Artikel kommt in die Hauptdatei",
+  "the library's encryption is not finished: these articles were not imported; import the backup again to add them": "die Verschlüsselung der Bibliothek ist nicht abgeschlossen: diese Artikel wurden nicht importiert; importieren Sie die Sicherung erneut, um sie hinzuzufügen",
   "the licence lines that apply": "die geltenden Lizenzhinweise",
   "the machine was short of memory": "dem Rechner der Arbeitsspeicher knapp wurde",
   "the measured sign CONTRADICTS your declaration.": "das gemessene Vorzeichen WIDERSPRICHT deiner Erklärung.",
@@ -9499,11 +9505,5 @@
   "＋ zoom": "＋ Zoom",
   "－ zoom": "－ Zoom",
   "📍 places": "📍 Orte",
-  "🛒 Draft (": "🛒 Entwurf (",
-  "the library is not encrypted, and library parts need an encrypted library: every article goes into the main file": "die Bibliothek ist nicht verschlüsselt, und Bibliotheksteile setzen eine verschlüsselte Bibliothek voraus: jeder Artikel kommt in die Hauptdatei",
-  "the library is being encrypted right now: every article goes into the main file": "die Bibliothek wird gerade verschlüsselt: jeder Artikel kommt in die Hauptdatei",
-  "the library's encryption is not finished: every article goes into the main file": "die Verschlüsselung der Bibliothek ist nicht abgeschlossen: jeder Artikel kommt in die Hauptdatei",
-  "the library is not encrypted, and library parts need an encrypted library: these articles were not imported; import the backup again to add them": "die Bibliothek ist nicht verschlüsselt, und Bibliotheksteile setzen eine verschlüsselte Bibliothek voraus: diese Artikel wurden nicht importiert; importieren Sie die Sicherung erneut, um sie hinzuzufügen",
-  "the library is being encrypted right now: these articles were not imported; import the backup again to add them": "die Bibliothek wird gerade verschlüsselt: diese Artikel wurden nicht importiert; importieren Sie die Sicherung erneut, um sie hinzuzufügen",
-  "the library's encryption is not finished: these articles were not imported; import the backup again to add them": "die Verschlüsselung der Bibliothek ist nicht abgeschlossen: diese Artikel wurden nicht importiert; importieren Sie die Sicherung erneut, um sie hinzuzufügen"
+  "🛒 Draft (": "🛒 Entwurf ("
 }

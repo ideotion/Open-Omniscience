@@ -8690,7 +8690,13 @@
   "the last wiki coverage report counted no edition with pages seen or a stored text": "آخر تقرير لتغطية الويكي لم يعدّ أي طبعة فيها صفحات مرئية أو نص مخزّن",
   "the law lane could not be read on this install": "تعذّرت قراءة مسار القوانين على هذا التثبيت",
   "the ledger's first boot": "أول إقلاع في السجل",
+  "the library is being encrypted right now: every article goes into the main file": "يجري تشفير المكتبة الآن: كل مقال يذهب إلى الملف الرئيسي",
+  "the library is being encrypted right now: these articles were not imported; import the backup again to add them": "يجري تشفير المكتبة الآن: لم يتم استيراد هذه المقالات؛ استورد النسخة الاحتياطية مرة أخرى لإضافتها",
   "the library is being rebuilt at the current storage settings; encrypt it once the rebuild has finished": "يُعاد بناء المكتبة بإعدادات التخزين الحالية؛ شفّرها بعد انتهاء إعادة البناء",
+  "the library is not encrypted, and library parts need an encrypted library: every article goes into the main file": "المكتبة غير مشفرة، وأجزاء المكتبة تتطلب مكتبة مشفرة: كل مقال يذهب إلى الملف الرئيسي",
+  "the library is not encrypted, and library parts need an encrypted library: these articles were not imported; import the backup again to add them": "المكتبة غير مشفرة، وأجزاء المكتبة تتطلب مكتبة مشفرة: لم يتم استيراد هذه المقالات؛ استورد النسخة الاحتياطية مرة أخرى لإضافتها",
+  "the library's encryption is not finished: every article goes into the main file": "لم يكتمل تشفير المكتبة: كل مقال يذهب إلى الملف الرئيسي",
+  "the library's encryption is not finished: these articles were not imported; import the backup again to add them": "لم يكتمل تشفير المكتبة: لم يتم استيراد هذه المقالات؛ استورد النسخة الاحتياطية مرة أخرى لإضافتها",
   "the licence lines that apply": "سطور الترخيص المنطبقة",
   "the machine was short of memory": "ذاكرة الجهاز كانت شحيحة",
   "the measured sign CONTRADICTS your declaration.": "الإشارة المقاسة تناقض إعلانك.",
@@ -9499,11 +9505,5 @@
   "＋ zoom": "＋ تكبير",
   "－ zoom": "－ تصغير",
   "📍 places": "📍 أماكن",
-  "🛒 Draft (": "🛒 المسودة (",
-  "the library is not encrypted, and library parts need an encrypted library: every article goes into the main file": "المكتبة غير مشفرة، وأجزاء المكتبة تتطلب مكتبة مشفرة: كل مقال يذهب إلى الملف الرئيسي",
-  "the library is being encrypted right now: every article goes into the main file": "يجري تشفير المكتبة الآن: كل مقال يذهب إلى الملف الرئيسي",
-  "the library's encryption is not finished: every article goes into the main file": "لم يكتمل تشفير المكتبة: كل مقال يذهب إلى الملف الرئيسي",
-  "the library is not encrypted, and library parts need an encrypted library: these articles were not imported; import the backup again to add them": "المكتبة غير مشفرة، وأجزاء المكتبة تتطلب مكتبة مشفرة: لم يتم استيراد هذه المقالات؛ استورد النسخة الاحتياطية مرة أخرى لإضافتها",
-  "the library is being encrypted right now: these articles were not imported; import the backup again to add them": "يجري تشفير المكتبة الآن: لم يتم استيراد هذه المقالات؛ استورد النسخة الاحتياطية مرة أخرى لإضافتها",
-  "the library's encryption is not finished: these articles were not imported; import the backup again to add them": "لم يكتمل تشفير المكتبة: لم يتم استيراد هذه المقالات؛ استورد النسخة الاحتياطية مرة أخرى لإضافتها"
+  "🛒 Draft (": "🛒 المسودة ("
 }

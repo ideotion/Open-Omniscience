@@ -8690,7 +8690,13 @@
   "the last wiki coverage report counted no edition with pages seen or a stored text": "el último informe de cobertura wiki no contó ninguna edición con páginas vistas o un texto almacenado",
   "the law lane could not be read on this install": "no se pudo leer la vía de leyes en esta instalación",
   "the ledger's first boot": "el primer arranque del registro",
+  "the library is being encrypted right now: every article goes into the main file": "la biblioteca se está cifrando ahora mismo: cada artículo va al archivo principal",
+  "the library is being encrypted right now: these articles were not imported; import the backup again to add them": "la biblioteca se está cifrando ahora mismo: estos artículos no se importaron; importe de nuevo la copia de seguridad para añadirlos",
   "the library is being rebuilt at the current storage settings; encrypt it once the rebuild has finished": "la biblioteca se está reconstruyendo con los ajustes de almacenamiento actuales; cífrela cuando termine la reconstrucción",
+  "the library is not encrypted, and library parts need an encrypted library: every article goes into the main file": "la biblioteca no está cifrada, y las partes de la biblioteca requieren una biblioteca cifrada: cada artículo va al archivo principal",
+  "the library is not encrypted, and library parts need an encrypted library: these articles were not imported; import the backup again to add them": "la biblioteca no está cifrada, y las partes de la biblioteca requieren una biblioteca cifrada: estos artículos no se importaron; importe de nuevo la copia de seguridad para añadirlos",
+  "the library's encryption is not finished: every article goes into the main file": "el cifrado de la biblioteca no ha terminado: cada artículo va al archivo principal",
+  "the library's encryption is not finished: these articles were not imported; import the backup again to add them": "el cifrado de la biblioteca no ha terminado: estos artículos no se importaron; importe de nuevo la copia de seguridad para añadirlos",
   "the licence lines that apply": "las líneas de licencia que se aplican",
   "the machine was short of memory": "la máquina se quedó corta de memoria",
   "the measured sign CONTRADICTS your declaration.": "el signo medido CONTRADICE tu declaración.",
@@ -9499,11 +9505,5 @@
   "＋ zoom": "＋ zoom",
   "－ zoom": "－ zoom",
   "📍 places": "📍 lugares",
-  "🛒 Draft (": "🛒 Borrador (",
-  "the library is not encrypted, and library parts need an encrypted library: every article goes into the main file": "la biblioteca no está cifrada, y las partes de la biblioteca requieren una biblioteca cifrada: cada artículo va al archivo principal",
-  "the library is being encrypted right now: every article goes into the main file": "la biblioteca se está cifrando ahora mismo: cada artículo va al archivo principal",
-  "the library's encryption is not finished: every article goes into the main file": "el cifrado de la biblioteca no ha terminado: cada artículo va al archivo principal",
-  "the library is not encrypted, and library parts need an encrypted library: these articles were not imported; import the backup again to add them": "la biblioteca no está cifrada, y las partes de la biblioteca requieren una biblioteca cifrada: estos artículos no se importaron; importe de nuevo la copia de seguridad para añadirlos",
-  "the library is being encrypted right now: these articles were not imported; import the backup again to add them": "la biblioteca se está cifrando ahora mismo: estos artículos no se importaron; importe de nuevo la copia de seguridad para añadirlos",
-  "the library's encryption is not finished: these articles were not imported; import the backup again to add them": "el cifrado de la biblioteca no ha terminado: estos artículos no se importaron; importe de nuevo la copia de seguridad para añadirlos"
+  "🛒 Draft (": "🛒 Borrador ("
 }

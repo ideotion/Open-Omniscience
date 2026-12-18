@@ -33,6 +33,7 @@ The key goes to SQLCipher only as a bound value, and no path or key is in any me
 from __future__ import annotations
 
 import logging
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -408,6 +409,21 @@ def _one(part: Part, key: str, main: Path) -> dict:
     if not recorded:
         out["record"] = "not written"
     return out
+
+
+def parts_may_hold_plaintext(main: Path) -> bool:
+    """Whether the parts of the library at ``main`` cannot be shown free of plaintext (row 1109, for a caller that must
+    refuse unless they are): a parts folder that exists but cannot be listed, or any part :func:`plaintext_parts` names.
+    Answers True when either read raises."""
+    from src.database import at_rest_state
+
+    try:
+        folder = main.parent / at_rest_state.SEGMENT_DIR
+        if folder.exists():
+            os.listdir(folder)  # raises when the folder cannot be listed: plaintext_parts would read that as no parts
+        return bool(plaintext_parts(main))
+    except Exception:  # noqa: BLE001 - cannot tell: not shown free
+        return True
 
 
 def plaintext_parts(main: Path) -> list[str]:
