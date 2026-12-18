@@ -2471,10 +2471,11 @@ def private_plain_copy(src: Path | str, *, for_rebuild: bool = False, should_sto
                     _overwrite_private(work, ident, held, in_data=_in_data_folder(work))
                 except BaseException as stop:
                     # Security read B of #2706: a stop inside the overwrite is held until the removal below has run and a copy
-                    # it could not remove has been said, then passed on as it is.
+                    # it could not remove has been said, then passed on as it is. It is the one raised, so it is also the one
+                    # the report below reads and tags (a body's earlier error stays its ``__context__``), never replaced by
+                    # SnapshotLeftOnDisk.
                     stopped_overwrite = stop
-                    if pending is None:
-                        pending = stop
+                    pending = stop
                 finally:  # an interrupt during the overwrite still removes the copy
                     if ident is not None:
                         gone = _empty_and_remove(work, ident, held)

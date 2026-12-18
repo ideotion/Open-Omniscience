@@ -107,6 +107,33 @@ def test_a_stop_inside_the_overwrite_still_reports_a_copy_it_could_not_remove(tm
     left.rmdir()
 
 
+@pytest.mark.parametrize("body", [ValueError("the body's own error"), KeyboardInterrupt()])
+def test_a_stop_in_the_overwrite_after_a_failed_body_is_the_one_raised_and_tagged(tmp_path, monkeypatch, caplog, body):
+    """Reads of #2706 at 862ae0712: the body failed (an error, or a first stop), then a stop landed in the overwrite and the copy
+    stayed on disk. That stop is passed on as the same object, never replaced by SnapshotLeftOnDisk, and it carries the copy."""
+    import src.safety.crypto_erase as ce
+
+    stop = SystemExit(3)
+
+    def stopped(path, **kw):
+        raise stop
+
+    monkeypatch.setattr(ce, "_shred", stopped)
+    monkeypatch.setattr(connect_mod, "_empty_and_remove", lambda *a, **k: False)
+    src = tmp_path / "custody_log.db"
+    _store(src)
+    with caplog.at_level(logging.WARNING, logger="database.connect"), pytest.raises(SystemExit) as got, \
+            private_plain_copy(src):
+        raise body
+    assert got.value is stop and got.value.__context__ is body
+    assert "could not be removed" in caplog.text and str(tmp_path) not in caplog.text
+    left = got.value.oo_snapshot_left
+    assert left.name.startswith(SNAPSHOT_WORK_PREFIX)
+    for f in left.iterdir():  # the test's own clean-up of the copy the stubbed removal left
+        f.unlink()
+    left.rmdir()
+
+
 def test_a_file_another_name_holds_is_said_as_such(tmp_path, monkeypatch, caplog):
     import src.safety.crypto_erase as ce
 
