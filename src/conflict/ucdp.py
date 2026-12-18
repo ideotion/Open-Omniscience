@@ -391,7 +391,8 @@ def parse_ged_csv(
 #: hostile file from making the reader build one record of millions of cells (row 1149, the PR #2724 reads).
 MAX_RECORD_CHARS = 1024 * 1024
 
-#: How many rows the reader goes through between two questions to ``stopping`` (a few milliseconds of parsing).
+#: How many rows the reader goes through between two questions to ``stopping``: a few milliseconds for UCDP-shaped rows; a
+#: file of rows near MAX_RECORD_CHARS takes longer between questions, within the size caps (seconds, not minutes).
 STOP_CHECK_ROWS = 10_000
 
 

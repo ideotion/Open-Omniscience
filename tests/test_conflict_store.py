@@ -872,3 +872,33 @@ def test_stop_is_heard_while_reading_rows_that_never_become_events():
     with pytest.raises(InterruptedError):
         list(parse_ged_csv(io.BytesIO(body), dataset="ged", version="26.1", tally=tally, stopping=stopping))
     assert len(asked) == 1 and tally.rows == ucdp.STOP_CHECK_ROWS - 1
+
+
+def test_a_forged_column_collation_cannot_widen_the_restore_filter(tmp_path):
+    """A staged column declared NOCASE or RTRIM would make "=" match what a load never writes; every comparison is binary."""
+    import sqlite3
+
+    from src.backup.merge import merge_corpus
+
+    inc, live = tmp_path / "inc.db", tmp_path / "live.db"
+    _load(_corpus(inc), _csv(3), "GEDEvent_v26_1.csv")
+    con = sqlite3.connect(inc)
+    sql = con.execute("SELECT sql FROM sqlite_master WHERE name = 'conflict_events'").fetchone()[0]
+    forged = sql.replace("dataset VARCHAR(16)", "dataset VARCHAR(16) COLLATE NOCASE").replace(
+        "date_start VARCHAR(10)", "date_start VARCHAR(10) COLLATE RTRIM")
+    assert forged != sql and "COLLATE NOCASE" in forged and "COLLATE RTRIM" in forged
+    con.execute("ALTER TABLE conflict_events RENAME TO ce_old")
+    con.execute(forged)
+    con.execute("INSERT INTO conflict_events SELECT * FROM ce_old")
+    con.execute("DROP TABLE ce_old")
+    con.execute("UPDATE conflict_events SET dataset = 'GED' WHERE event_id = 1")
+    con.execute("UPDATE conflict_events SET date_start = date_start || '          ' WHERE event_id = 2")
+    con.commit()
+    con.close()
+    _corpus(live)
+    results, _ = merge_corpus(inc, live, _META)
+    # The padded date is counted as not carried; the "GED" row belongs to no release this backup names, like any leftover.
+    assert (results["conflict_events"]["new"], results["conflict_events"]["deferred"]) == (1, 1)
+    with _corpus(live)() as s:
+        assert [(e.dataset, e.event_id) for e in s.query(ConflictEvent).all()] == [("ged", 3)]
+        assert s.get(ConflictDataset, "ged").events == 1

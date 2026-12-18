@@ -8331,7 +8331,8 @@ _CONFLICT_EVENT_VALID = (
     # SQLite is dynamically typed and sorts any text or blob above every number, so each value's TYPE is checked first; a
     # comparison alone would let 'abc' or x'ff' pass ">= 0". Text is checked for an embedded NUL, which length() and GLOB
     # stop at; integers are held to the range a load writes (src/conflict/ucdp.py MAX_COUNT); dates must be real days.
-    # iso2 is not carried at all: it is derived again from the number and the date (_CONFLICT_ISO2_FROM_GW).
+    # iso2 is not carried at all: it is derived again from the number and the date (_CONFLICT_ISO2_FROM_GW). Every text
+    # comparison says COLLATE BINARY: a staged column's own collation (NOCASE, RTRIM) would otherwise decide what "=" means.
     " AND typeof(i.event_id) = 'integer' AND i.event_id BETWEEN 1 AND 1000000000000"
     " AND (i.violence_type IS NULL OR (typeof(i.violence_type) = 'integer' AND i.violence_type IN (1, 2, 3)))"
     " AND (i.conflict_id IS NULL OR (typeof(i.conflict_id) = 'integer' AND i.conflict_id BETWEEN 0 AND 1000000000000))"
@@ -8360,10 +8361,10 @@ _CONFLICT_EVENT_VALID = (
     " AND (i.adm_2 IS NULL OR (typeof(i.adm_2) = 'text' AND oo_utf8(CAST(i.adm_2 AS BLOB)) AND instr(i.adm_2, char(0)) = 0 AND length(i.adm_2) <= 200))"
     " AND (i.where_description IS NULL OR (typeof(i.where_description) = 'text' AND oo_utf8(CAST(i.where_description AS BLOB)) AND instr(i.where_description, char(0)) = 0 AND length(i.where_description) <= 500))"
     " AND (i.source_original IS NULL OR (typeof(i.source_original) = 'text' AND oo_utf8(CAST(i.source_original AS BLOB)) AND instr(i.source_original, char(0)) = 0 AND length(i.source_original) <= 500))"
-    " AND (i.date_start IS NULL OR (typeof(i.date_start) = 'text' AND oo_utf8(CAST(i.date_start AS BLOB)) AND instr(i.date_start, char(0)) = 0 AND date(i.date_start) = i.date_start"
-    " AND i.date_start >= '0001-01-01'))"
-    " AND (i.date_end IS NULL OR (typeof(i.date_end) = 'text' AND oo_utf8(CAST(i.date_end AS BLOB)) AND instr(i.date_end, char(0)) = 0 AND date(i.date_end) = i.date_end"
-    " AND i.date_end >= '0001-01-01'))"
+    " AND (i.date_start IS NULL OR (typeof(i.date_start) = 'text' AND oo_utf8(CAST(i.date_start AS BLOB)) AND instr(i.date_start, char(0)) = 0 AND length(CAST(i.date_start AS BLOB)) = 10"
+    " AND date(i.date_start) = i.date_start COLLATE BINARY AND i.date_start >= '0001-01-01' COLLATE BINARY))"
+    " AND (i.date_end IS NULL OR (typeof(i.date_end) = 'text' AND oo_utf8(CAST(i.date_end AS BLOB)) AND instr(i.date_end, char(0)) = 0 AND length(CAST(i.date_end AS BLOB)) = 10"
+    " AND date(i.date_end) = i.date_end COLLATE BINARY AND i.date_end >= '0001-01-01' COLLATE BINARY))"
 )
 
 
@@ -8487,7 +8488,7 @@ def _merge_conflict_events(con, batch_id, results) -> None:
             d.deferred += 1
             d.note = "an incoming conflict release that is not a UCDP GED or Candidate version was not carried"
             continue
-        n = _count(con, "SELECT COUNT(*) FROM inc.conflict_events i NOT INDEXED WHERE i.dataset = ? AND i.version = ?" + _CONFLICT_EVENT_VALID,  # nosec B608 # two literals joined; the values are bound
+        n = _count(con, "SELECT COUNT(*) FROM inc.conflict_events i NOT INDEXED WHERE i.dataset = ? COLLATE BINARY AND i.version = ? COLLATE BINARY" + _CONFLICT_EVENT_VALID,  # nosec B608 # two literals joined; the values are bound
                    (ds, version))
         if ds in local:
             if local[ds] == version:
@@ -8513,7 +8514,7 @@ def _merge_conflict_events(con, batch_id, results) -> None:
         inserted = _insert_tracked(
             con, batch_id, "conflict_events",
             _CONFLICT_EVENT_INSERT  # noqa: S608  # nosec B608 # a literal; the WHERE values are checked against a fixed shape above
-            + f" WHERE i.dataset = '{ds}' AND i.version = '{version}'"
+            + f" WHERE i.dataset = '{ds}' COLLATE BINARY AND i.version = '{version}' COLLATE BINARY"
             + _CONFLICT_EVENT_VALID
             + _WINDOW_MARK,
             src="conflict_events",
@@ -8521,10 +8522,14 @@ def _merge_conflict_events(con, batch_id, results) -> None:
         d.new += inserted
         # The country code is derived again from UCDP's number and the event's date, never taken from the backup.
         con.execute(_conflict_iso2_sql(), (ds, version))
-        not_carried = _count(con, "SELECT COUNT(*) FROM inc.conflict_events NOT INDEXED WHERE dataset = ? AND version = ?", (ds, version)) - n
+        # Counted against what was INSERTED, so a row the window never reached is named too, never silently left behind.
+        not_carried = _count(
+            con, "SELECT COUNT(*) FROM inc.conflict_events NOT INDEXED WHERE dataset = ? COLLATE BINARY AND version = ? COLLATE BINARY",
+            (ds, version),
+        ) - inserted
         if not_carried:
             d.deferred += not_carried
-            d.note = f"{not_carried} incoming conflict events outside the bounds a load writes were not carried"
+            d.note = f"{not_carried} incoming conflict events were not carried (outside the bounds a load writes, or an id repeated)"
         # The count is what was carried (a backup that repeats an event id carries it once), never the incoming claim.
         con.execute("UPDATE main.conflict_datasets SET events = ? WHERE dataset = ?", (inserted, ds))
     results["conflict_events"] = d
