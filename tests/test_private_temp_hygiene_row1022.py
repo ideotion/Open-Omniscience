@@ -1,0 +1,115 @@
+"""Row 1022(b) (security reads of #2682, private plaintext copy hygiene): four low items.
+
+1. A file of a private copy removed without its overwrite (a stop, a second name) is said in the log, not passed over silently.
+2. A leftover beside a library kept outside the data folder is labelled as outside it (``.../``), never ``<data>/``.
+3. A copy stopped between ``mkdtemp`` and its first look at the folder removes that empty folder instead of reporting a plaintext
+   copy left on disk.
+4. A relative or in-memory ``DATABASE_URL`` adds no folder to the sweep (its parent would be the folder the app started from).
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+from pathlib import Path
+
+import pytest
+
+from src.database import connect as connect_mod
+from src.database.connect import SNAPSHOT_WORK_PREFIX, private_plain_copy
+from tests.test_export_private_copy_row1020 import _private_folders, _store
+
+
+def test_a_file_removed_without_its_overwrite_is_said_in_the_log(tmp_path, monkeypatch, caplog):
+    import src.safety.crypto_erase as ce
+
+    real = ce._shred
+    told = []
+
+    def not_overwritten(path, **kw):
+        seen, _over, unlinked = real(path, **kw)
+        told.append(path.name)
+        return (seen, False, unlinked)
+
+    monkeypatch.setattr(ce, "_shred", not_overwritten)
+    src = tmp_path / "custody_log.db"
+    _store(src)
+    with caplog.at_level(logging.WARNING, logger="database.connect"), private_plain_copy(src):
+        pass
+    assert told and _private_folders(tmp_path) == []
+    assert "removed without its overwrite (the overwrite did not complete)" in caplog.text
+    assert str(tmp_path) not in caplog.text
+
+
+def test_a_file_another_name_holds_is_said_as_such(tmp_path, monkeypatch, caplog):
+    import src.safety.crypto_erase as ce
+
+    real = ce._shred
+    monkeypatch.setattr(ce, "_shred", lambda path, **kw: (real(path, **kw)[0], None, True))
+    src = tmp_path / "custody_log.db"
+    _store(src)
+    with caplog.at_level(logging.WARNING, logger="database.connect"), private_plain_copy(src):
+        pass
+    assert "removed without its overwrite (another name holds the file)" in caplog.text
+
+
+def test_an_overwritten_copy_says_nothing(tmp_path, caplog):
+    src = tmp_path / "custody_log.db"
+    _store(src)
+    with caplog.at_level(logging.WARNING, logger="database.connect"), private_plain_copy(src):
+        pass
+    assert "without its overwrite" not in caplog.text
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the sweep removes nothing where the owner cannot be read")
+def test_a_leftover_outside_the_data_folder_is_not_labelled_as_in_it(tmp_path, monkeypatch, caplog):
+    data, elsewhere = tmp_path / "data", tmp_path / "elsewhere"
+    data.mkdir()
+    elsewhere.mkdir()
+    monkeypatch.setattr("src.paths.data_dir", lambda: data)
+    monkeypatch.setattr(connect_mod, "_live_library_folder", lambda: Path(os.path.realpath(elsewhere)))
+    for where in (data, elsewhere):
+        left = where / (SNAPSHOT_WORK_PREFIX + "left")
+        left.mkdir(mode=0o700)
+        (left / "copy.db").write_bytes(b"plaintext" * 10)
+        old = 1_000_000_000
+        os.utime(left / "copy.db", (old, old))
+        os.utime(left, (old, old))
+    with caplog.at_level(logging.INFO, logger="database.connect"):
+        assert connect_mod.sweep_snapshot_leftovers(elsewhere) == 1
+        outside = caplog.text
+        caplog.clear()
+        assert connect_mod.sweep_snapshot_leftovers(data) == 1
+        inside = caplog.text
+    assert "removed a snapshot folder" in outside and ".../" in outside and "<data>/" not in outside
+    assert "<data>/" in inside
+
+
+def test_a_copy_stopped_before_it_looked_at_its_folder_leaves_no_folder_and_names_no_copy(tmp_path, monkeypatch, caplog):
+    src = tmp_path / "custody_log.db"
+    _store(src)
+
+    def stopped(_work):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(connect_mod, "_dir_identity", stopped)
+    with caplog.at_level(logging.ERROR, logger="database.connect"), pytest.raises(KeyboardInterrupt) as got, private_plain_copy(src):
+        pass
+    assert _private_folders(tmp_path) == []
+    assert "could not be removed" not in caplog.text
+    assert not hasattr(got.value, "oo_snapshot_left")
+
+
+@pytest.mark.parametrize("url", ["sqlite:///:memory:", "sqlite:///relative.db", "sqlite://"])
+def test_a_relative_or_in_memory_library_adds_no_folder_to_the_sweep(monkeypatch, url):
+    import src.database.session as session_mod
+
+    monkeypatch.setattr(session_mod, "DATABASE_URL", url)
+    assert connect_mod._live_library_folder() is None
+
+
+def test_an_absolute_library_still_adds_its_folder(tmp_path, monkeypatch):
+    import src.database.session as session_mod
+
+    monkeypatch.setattr(session_mod, "DATABASE_URL", f"sqlite:///{tmp_path / 'lib.db'}")
+    assert connect_mod._live_library_folder() == Path(os.path.realpath(tmp_path))

@@ -2104,7 +2104,11 @@ def _live_library_folder() -> Path | None:
         from src.api.unlock import main_db_path
 
         live = main_db_path()
-        return Path(os.path.realpath(live.parent)) if live is not None else None
+        # Row 1022(b): a relative or in-memory DATABASE_URL names no folder of its own (its parent would be whatever folder the app
+        # was started from), so it adds none to the sweep: only the data folder is swept then.
+        if live is None or not live.is_absolute() or live.name in ("", ":memory:"):
+            return None
+        return Path(os.path.realpath(live.parent))
     except Exception:  # noqa: BLE001 - no live library: only the data folder is swept
         return None
 
@@ -2123,7 +2127,8 @@ def sweep_snapshot_leftovers(folder: Path | str) -> int:
 
         root = Path(os.path.realpath(data_dir()))
         here = Path(os.path.realpath(folder))
-        if here != root and root not in here.parents and here != _live_library_folder():
+        in_data = here == root or root in here.parents
+        if not in_data and here != _live_library_folder():
             return 0
         entries = [e.name for e in os.scandir(here) if e.name.startswith(SNAPSHOT_WORK_PREFIX)]
     except Exception:  # noqa: BLE001 - a sweep never stops a snapshot or the start
@@ -2148,11 +2153,12 @@ def sweep_snapshot_leftovers(folder: Path | str) -> int:
                     why = "changed recently (a copy may still be running)"
             if why is None and _overwrite_and_remove(path, (st.st_dev, st.st_ino)):
                 removed += 1
-                _LOG.info("removed a snapshot folder a stopped copy left: %s", _masked_place(name))
+                _LOG.info("removed a snapshot folder a stopped copy left: %s", _masked_place(name, in_data=in_data))
                 continue
-            _LOG.warning("a snapshot folder was left as it is (%s): %s", why or "it could not be removed", _masked_place(name))
+            _LOG.warning("a snapshot folder was left as it is (%s): %s", why or "it could not be removed",
+                         _masked_place(name, in_data=in_data))
         except Exception:  # noqa: BLE001 - one entry never stops the others
-            _LOG.warning("a snapshot folder was left as it is (it could not be read): %s", _masked_place(name))
+            _LOG.warning("a snapshot folder was left as it is (it could not be read): %s", _masked_place(name, in_data=in_data))
     return removed
 
 
@@ -2331,14 +2337,22 @@ def _overwrite_private(work: Path, ident: tuple[int, int] | None, held: int | No
                 st = os.stat(name, dir_fd=held, follow_symlinks=False)
                 if not stat.S_ISREG(st.st_mode):
                     continue
-                _shred(work / name, keyed=False, at=_At(held, name), pin=(st.st_dev, st.st_ino))
+                seen, overwritten, _unlinked = _shred(work / name, keyed=False, at=_At(held, name), pin=(st.st_dev, st.st_ino))
             else:
                 if _dir_identity(work) != ident:
                     return
                 st = os.lstat(work / name)
                 if not stat.S_ISREG(st.st_mode):
                     continue
-                _shred(work / name, keyed=False, pin=(st.st_dev, st.st_ino))
+                seen, overwritten, _unlinked = _shred(work / name, keyed=False, pin=(st.st_dev, st.st_ino))
+            if seen and not overwritten:
+                # Row 1022(b): the overwrite did not happen (a stop, or a second name holds the file: never written through); the
+                # file is still removed below, and the log says it was not overwritten first.
+                _LOG.warning(
+                    "a private plaintext copy was removed without its overwrite (%s): %s",
+                    "another name holds the file" if overwritten is None else "the overwrite did not complete",
+                    _masked_place(work.name, in_data=False),
+                )
         except Exception:  # noqa: BLE001 - one entry never stops the others; the removal below says what stays
             _LOG.warning("a private plaintext copy could not be overwritten before its removal: %s", _masked_place(work.name, in_data=False))
 
@@ -2420,7 +2434,15 @@ def private_plain_copy(src: Path | str, *, for_rebuild: bool = False, should_sto
                 try:
                     _overwrite_private(work, ident, held)
                 finally:  # an interrupt during the overwrite still removes the copy
-                    gone = _empty_and_remove(work, ident, held) if ident is not None else not os.path.lexists(work)
+                    if ident is not None:
+                        gone = _empty_and_remove(work, ident, held)
+                    else:
+                        # Row 1022(b): stopped between ``mkdtemp`` and the first look at the folder: nothing was copied into it
+                        # yet. ``rmdir`` removes only an empty folder (never a link's target), so an empty one is not said as a
+                        # plaintext copy left on disk.
+                        with contextlib.suppress(OSError):
+                            os.rmdir(work)
+                        gone = not os.path.lexists(work)
         finally:
             if work is not None:
                 with _active_lock:

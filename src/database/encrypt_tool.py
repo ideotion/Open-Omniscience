@@ -321,11 +321,19 @@ def _drain_wal(p: Path) -> None:
     main file (SQLite's own TRUNCATE checkpoint, which keeps every row), so a ``-wal`` removed later holds nothing the export
     lacks. Refused, the store left pending, when another connection keeps the checkpoint from finishing."""
     # waits no longer than the side-file retries do (connect's default would wait 30 s, the custody append lock held meanwhile)
-    conn = connect(p, check_same_thread=False, timeout=SIDE_FILE_TRIES * SIDE_FILE_PAUSE_S)
+    import sqlite3
+
     try:
-        row = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
-    finally:
-        conn.close()
+        conn = connect(p, check_same_thread=False, timeout=SIDE_FILE_TRIES * SIDE_FILE_PAUSE_S)
+        try:
+            row = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        finally:
+            conn.close()
+    except sqlite3.DatabaseError as exc:
+        # Row 1023: after a refusal inside the swap window (its side files already removed), SQLite can answer this checkpoint with
+        # a raw "disk I/O error". Said in this tool's fixed words, never the driver's: the store stays pending, tried at the next unlock.
+        _LOG.warning("the checkpoint before encrypting %s was refused (%s); it stays pending", p.name, type(exc).__name__)
+        raise EncryptToolError(sentence.said(_IN_USE_BEFORE_ENCRYPTING, name=p.name)) from None
     # busy == 1 with every frame copied (log == checkpointed) is a reader that kept the -wal from being TRUNCATED, not from being
     # copied: the main file then holds every committed row, and the fingerprint below sees any later write. Frames left uncopied
     # (or an answer that cannot be read) leave the store pending.
