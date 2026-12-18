@@ -23,6 +23,7 @@ from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
 from src.api import action_token
+from tests.js_source_helper import python_function_source
 
 _ROOT = Path(__file__).resolve().parent.parent
 _CHANGING = {"POST", "PUT", "PATCH", "DELETE"}
@@ -96,7 +97,9 @@ def test_reads_need_no_token(bare_client):
 def test_the_check_is_one_unconditional_line_in_the_middleware():
     """No exemption list, no path test: every state-changing request meets it. A future exemption has to change this test."""
     src = (_ROOT / "src/api/main.py").read_text(encoding="utf-8")
-    body = src[src.index("async def csrf_and_security_headers") : src.index("response = await call_next(request)", src.index("async def csrf_and_security_headers"))]
+    whole = python_function_source(src, "csrf_and_security_headers")
+    body, sep, _ = whole.partition("response = await call_next(request)")
+    assert sep, "the middleware no longer calls the route where this test expects"
     assert "if request.method in _STATE_CHANGING:" in body
     assert "        if not _action_token.token_matches(request):\n" in body
     assert "request.url.path" not in body, "the token check must not depend on the path"
