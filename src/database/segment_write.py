@@ -883,6 +883,7 @@ class BulkLoad:
                     if getattr(con, "in_transaction", False):
                         con.execute("ROLLBACK")
                     raise
+                _part_lists(con)
                 if _identity_of_name(self._path) != self._ident:
                     raise SegmentError("the segment's name led to another file while it was loaded; it is not sealed")
                 commit_segment(con, self._r, next_id=self._next, screened_with=screened_with)
@@ -956,6 +957,18 @@ class BulkLoad:
         with _REGISTRY_LOCK:
             _BULK_LOADING.discard(self._r.seg_no)
             _rewrite_claim()
+
+
+def _part_lists(con: Any) -> None:
+    """Row 1105 A: the part's search top lists, made while it is sealed (``fts_top_parts.build_part_lists``, one transaction
+    of their own). A failure leaves the part without lists, which is a valid part: searches over it rank its matches as
+    before."""
+    from src.database.fts_top_parts import build_part_lists
+
+    try:
+        build_part_lists(con)
+    except Exception as exc:  # noqa: BLE001 - derived lists: the part is sealed without them
+        log_failure(_LOG, "a library part's search lists were not made", exc, level=logging.WARNING)
 
 
 def open_bulk_load(shared_con: Any, *, key: str | None = None, size: int | None = None) -> BulkLoad:

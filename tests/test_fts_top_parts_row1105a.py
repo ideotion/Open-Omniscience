@@ -1,0 +1,479 @@
+"""Row 1105 A (R1069): search top lists inside each library part, and a page over every part from them.
+
+- A fuzz test over libraries split into a main file and two parts, with lists in some files and not others, a small list
+  depth (so the bounds decide), and articles added, rewritten and deleted after the lists were built: every page the lists
+  answer is the page one file holding the whole library gives. Its twin, with the bound check off, gets pages wrong (so the
+  bound is what makes them right).
+- A part gets no prefix lists, and a query with a prefix over parts is left to the search as before.
+- A part with lists passes the part schema check; with one list object missing or changed it does not.
+- A delete in a part takes its list rows in the same transaction (row 1106's trigger, R1064 inside the part).
+- A bulk-loaded part gets its lists when it is sealed, and opens.
+"""
+
+from __future__ import annotations
+
+import random
+import sqlite3
+from pathlib import Path
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+import tests.test_search_golden_one_file_vs_split_row1083 as g
+import tests.test_search_relevance_one_order_row1089 as r89
+from src.database import fts, fts_norm, fts_top, fts_top_parts, segment_open
+from src.database import global_rank as gr
+from tests._app_engine import app_sqlite_engine
+
+_WORDS = ["harbour", "rail", "crane", "pilot", "grain", "price", "storm", "w3", "w12"]
+_MULTI = ["w1*", "w2*", "st*"]
+
+
+@pytest.fixture(autouse=True)
+def _closed_after():
+    yield
+    segment_open.close_all()
+
+
+def _queries(rng: random.Random) -> list[str]:
+    qs = list(_WORDS) + list(_MULTI)
+    for _ in range(12):
+        a, b = rng.sample(_WORDS, 2)
+        qs += [f"{a} {b}", f"{a} OR {b}"]
+    return qs
+
+
+def _whole_scores(whole: Path, match: str) -> dict[int, float]:
+    """FTS5's own scores in the one file holding the whole library, through the user gate."""
+    eng = app_sqlite_engine(whole / "open_omniscience.db")
+    try:
+        with eng.connect() as c:
+            wt, wb = fts._bm25_weights()
+            return {int(r[0]): float(r[1]) for r in c.execute(text(
+                "SELECT rowid, bm25(article_fts, :wt, :wb) FROM article_fts WHERE article_fts MATCH :q" + fts._user_gate()),  # nosec B608
+                {"q": match, "wt": wt, "wb": wb})}
+    finally:
+        eng.dispose()
+
+
+def _right(got: list[int], scores: dict[int, float], k: int) -> bool:
+    """``got`` is the one-file page: the same scores in the same places (a near-tie, 1e-12, may be listed either way)."""
+    want = sorted(scores, key=lambda i: (scores[i], i))[:k]
+    if len(got) != len(want) or any(i not in scores for i in got):
+        return False
+    for a, b in zip(got, want, strict=True):
+        if abs(scores[a] - scores[b]) > 1e-12 * abs(scores[b]):
+            return False
+    return True
+
+
+def _part_paths(split: Path) -> list[Path]:
+    return sorted((split / "corpus").glob("seg-*.db"))
+
+
+def _lists_in_part(path: Path) -> int:
+    con = sqlite3.connect(path, isolation_level=None)
+    fts_norm.register(con)
+    try:
+        return fts_top_parts.build_part_lists(con)
+    finally:
+        con.close()
+
+
+def _move_part(path: Path, rng: random.Random) -> None:
+    """In a part, after its lists: rows deleted and rewritten (the part's own triggers see them)."""
+    con = sqlite3.connect(path, isolation_level=None)
+    fts_norm.register(con)
+    try:
+        ids = [int(r[0]) for r in con.execute("SELECT id FROM articles ORDER BY id")]
+        con.execute("BEGIN")
+        for i in rng.sample(ids, 12):
+            con.execute("DELETE FROM keyword_mentions WHERE article_id = ?", (i,))
+            con.execute("DELETE FROM articles WHERE id = ?", (i,))
+        con.execute("COMMIT")
+    finally:
+        con.close()
+
+
+def _library(tmp_path: Path, monkeypatch, seed: int, rng: random.Random, *, lists: tuple[bool, bool, bool]):
+    split, whole = r89._build(tmp_path, monkeypatch, seed, key=None)
+    monkeypatch.setenv("OO_SEARCH_TOP_PART_MIN", "3")
+    monkeypatch.setenv("OO_SEARCH_TOP_MIN", "100000")  # a file with no list ranks its matches itself
+    for path, want in zip(_part_paths(split), lists[1:], strict=True):
+        if want:
+            assert _lists_in_part(path) > 0
+            _move_part(path, rng)
+    return split, whole
+
+
+def _run(tmp_path, monkeypatch, seed: int, *, check: bool, lists: tuple[bool, bool, bool] | None = None) -> tuple[int, int]:
+    rng = random.Random(seed * 7919 + 1)  # not the builder's sequence (its articles would come again)
+    monkeypatch.setattr(fts_top, "DEPTH", rng.choice([6, 12, 25]))
+    drawn = (rng.random() < 0.8, rng.random() < 0.8, rng.random() < 0.7)
+    lists = drawn if lists is None else lists
+    split, whole = _library(tmp_path, monkeypatch, seed, rng, lists=lists)
+    monkeypatch.setenv("OO_DATA_DIR", str(split))
+    sset = g._open(split)
+    eng = app_sqlite_engine(split / "open_omniscience.db")
+    used = wrong = 0
+    try:
+        with Session(eng) as s:
+            if lists[0]:
+                for w in _WORDS + _MULTI:
+                    fts_top.build_term(s, w)
+                # after the build: new rows above the watermark, a rewrite and a delete in the main file
+                arts = g._articles(rng, 15)
+                top = int(s.execute(text("SELECT MAX(COALESCE(id_hi, id_lo)) FROM corpus_segments")).scalar() or 0)
+                new = list(zip(range(top + 1, top + 1 + len(arts)), arts, strict=True))  # above every part's range
+                s.commit()
+                g._insert_shared(sqlite3.connect(split / "open_omniscience.db"), new)
+                first = [int(r[0]) for r in s.execute(text("SELECT id FROM articles ORDER BY id LIMIT 60"))]
+                for i in rng.sample(first, 4):
+                    s.execute(text("UPDATE articles SET content = :c WHERE id = :i"),
+                              {"c": " ".join(rng.choice(_WORDS) for _ in range(rng.randint(5, 40))), "i": i})
+                s.execute(text("DELETE FROM keyword_mentions WHERE article_id = :i"), {"i": first[-1]})
+                s.execute(text("DELETE FROM articles WHERE id = :i"), {"i": first[-1]})
+                s.commit()
+            else:
+                new = []
+            # the one-file library gets the same writes (it is the reference)
+            _mirror(split, whole, new)
+            for q in _queries(rng):
+                match = fts.build_match(q, grammar=True)
+                plan = fts_top.plan_of(s, match)
+                if plan is None:
+                    continue
+                scores = _whole_scores(whole, match)
+                for k in (1, 3, 5, 10, 20):
+                    got = fts_top_parts.parts_page(s, sset, plan, k, check_bound=check)
+                    s.rollback()
+                    if got is not None and any(fts_top.is_prefix(t) for t in plan.terms.values()):
+                        raise AssertionError(q)  # parts have no prefix lists
+                    if got is None:
+                        continue
+                    used += 1
+                    ids, where = got
+                    if not _right(ids, scores, k):
+                        wrong += 1
+                    for i in ids:
+                        owner = next((seg.seg_no for seg in sset.segments if seg.id_lo <= i <= seg.id_hi), 0)
+                        assert where.get(i, 0) == owner, (q, i)
+    finally:
+        eng.dispose()
+        sset.close()
+    fts_top.STATS.clear()
+    return used, wrong
+
+
+def _mirror(split: Path, whole: Path, new: list) -> None:
+    """Make the one-file library hold exactly the split library's articles (the deletes, rewrites and new rows above)."""
+    rows: dict[int, tuple] = {}
+    for p in [split / "open_omniscience.db", *_part_paths(split)]:
+        con = sqlite3.connect(p)
+        try:
+            for r in con.execute("SELECT id, title, content FROM articles"):
+                rows[int(r[0])] = (r[1], r[2])
+        finally:
+            con.close()
+    if new:
+        g._insert_shared(sqlite3.connect(whole / "open_omniscience.db"), new)
+    e = app_sqlite_engine(whole / "open_omniscience.db")
+    try:
+        with Session(e) as w:
+            have = {int(r[0]): (r[1], r[2]) for r in w.execute(text("SELECT id, title, content FROM articles"))}
+            for i in sorted(set(have) - set(rows)):
+                w.execute(text("DELETE FROM keyword_mentions WHERE article_id = :i"), {"i": i})
+                w.execute(text("DELETE FROM articles WHERE id = :i"), {"i": i})
+            for i, (t, c) in rows.items():
+                if i in have and have[i] != (t, c):
+                    w.execute(text("UPDATE articles SET title = :t, content = :c WHERE id = :i"), {"t": t, "c": c, "i": i})
+            w.commit()
+            assert {int(r[0]) for r in w.execute(text("SELECT id FROM articles"))} == set(rows)
+    finally:
+        e.dispose()
+
+
+@pytest.mark.parametrize("seed", [3, 11, 29, 47])
+@pytest.mark.parametrize("lists", [None, (False, True, True), (True, False, False), (False, False, True)])
+def test_every_page_over_parts_from_the_lists_is_the_one_file_page(tmp_path, monkeypatch, seed, lists):
+    """``lists``: which files have lists (main, part 1, part 2); None draws it. A file without one ranks its own matches."""
+    used, wrong = _run(tmp_path, monkeypatch, seed, check=True, lists=lists)
+    assert used > 0
+    assert wrong == 0
+
+
+def test_one_word_pages_take_counts_from_the_ranking_and_stay_right(tmp_path, monkeypatch):
+    """A one-word query reads no candidate again: its counts come from the per-column scores read with the ranking."""
+    from src.database import global_rank as gr
+
+    real, single = gr._read_candidates, []
+
+    def counted(con, phrases, *a, **kw):
+        if len(phrases) == 1:
+            single.append(len(a[0]) if a else 0)
+        return real(con, phrases, *a, **kw)
+
+    monkeypatch.setattr(gr, "_read_candidates", counted)
+    used, wrong = _run(tmp_path, monkeypatch, 11, check=True, lists=(False, False, False))
+    assert used > 0
+    assert wrong == 0
+    assert single == []
+
+
+def test_a_score_the_counts_do_not_give_back_is_read_again():
+    from types import SimpleNamespace
+
+    from src.database import global_rank as gr
+
+    p = SimpleNamespace(index=0, match="w")
+    plan = SimpleNamespace(phrases=[p], match="w")
+    totals = SimpleNamespace(rows=1000, tokens=20000)
+    f = fts_top_parts._File(1, None, "", totals, {0: 50}, {0: {}}, {7: 20, 8: 20})
+    local_idf, avgdl = gr.idf(1000, 50), 20.0
+
+    def one(t: int, b: int, w: tuple[float, float]) -> float:
+        a = gr._freq(t, b, w)
+        return -local_idf * ((a * (gr.K1 + 1.0)) / (a + gr.K1 * (1 - gr.B + gr.B * 20 / avgdl)))
+
+    f.unread = {7, 8}
+    f.scored = {7: (one(1, 2, (2.0, 1.0)), one(1, 0, (1.0, 0.0)), one(0, 2, (0.0, 1.0))),
+                8: (one(1, 2, (2.0, 1.0)) * 1.001, one(1, 0, (1.0, 0.0)), one(0, 2, (0.0, 1.0)))}
+    fts_top_parts._counts_from_scores(f, plan, (2.0, 1.0))
+    assert f.counts[0] == {7: (1, 2)}
+    assert f.unread == {8}
+
+
+def test_without_the_bound_check_pages_over_parts_go_wrong(tmp_path, monkeypatch):
+    wrong = 0
+    for seed in (3, 11, 29, 47):
+        d = tmp_path / str(seed)
+        d.mkdir()
+        wrong += _run(d, monkeypatch, seed, check=False)[1]
+        if wrong:
+            break
+    assert wrong > 0  # the bound is what makes the pages right
+
+
+def test_a_part_gets_word_lists_only(tmp_path, monkeypatch):
+    """No prefix list in a part: each would cost a read merging every word under the prefix at the seal."""
+    path = _a_part(tmp_path, monkeypatch)
+    monkeypatch.setenv("OO_SEARCH_TOP_PART_MIN", "3")
+    con = sqlite3.connect(path, isolation_level=None)
+    fts_norm.register(con)
+    try:
+        assert fts_top_parts.build_part_lists(con) > 0
+        terms = [str(r[0]) for r in con.execute(f"SELECT term FROM {fts_top.WORDS}")]
+        assert terms and not any(fts_top.is_prefix(t) for t in terms)
+    finally:
+        con.close()
+
+
+def _a_part(tmp_path, monkeypatch) -> Path:
+    split, _whole = r89._build(tmp_path, monkeypatch, 7, key=None)
+    return _part_paths(split)[0]
+
+
+def test_the_part_schema_check_takes_the_lists_whole_or_not_at_all(tmp_path, monkeypatch):
+    path = _a_part(tmp_path, monkeypatch)
+    monkeypatch.setenv("OO_SEARCH_TOP_PART_MIN", "3")
+    con = sqlite3.connect(path, isolation_level=None)
+    fts_norm.register(con)
+    try:
+        assert segment_open.check_schema(con)  # no lists
+        assert fts_top_parts.build_part_lists(con) > 0
+        assert segment_open.check_schema(con)  # every list object
+        con.execute("DROP TRIGGER article_fts_top_ad")
+        assert not segment_open.check_schema(con)  # one missing
+        con.execute(fts_top.list_ddl()[-1])
+        assert segment_open.check_schema(con)
+        con.execute("DROP INDEX article_fts_top_article")
+        con.execute(f"CREATE INDEX article_fts_top_article ON {fts_top.TOP}(term)")
+        assert not segment_open.check_schema(con)  # one changed
+    finally:
+        con.close()
+
+
+def test_a_delete_in_a_part_takes_its_list_rows(tmp_path, monkeypatch):
+    path = _a_part(tmp_path, monkeypatch)
+    monkeypatch.setenv("OO_SEARCH_TOP_PART_MIN", "3")
+    con = sqlite3.connect(path, isolation_level=None)
+    fts_norm.register(con)
+    try:
+        assert fts_top_parts.build_part_lists(con) > 0
+        aid, before = con.execute(f"SELECT article_id, count(*) FROM {fts_top.TOP} GROUP BY article_id ORDER BY 2 DESC LIMIT 1").fetchone()
+        n_before = dict(con.execute(f"SELECT term, n FROM {fts_top.WORDS}").fetchall())
+        terms = [str(r[0]) for r in con.execute(f"SELECT term FROM {fts_top.TOP} WHERE article_id = ?", (aid,))]
+        con.execute("BEGIN")
+        con.execute("DELETE FROM keyword_mentions WHERE article_id = ?", (aid,))
+        con.execute("DELETE FROM articles WHERE id = ?", (aid,))
+        assert con.execute(f"SELECT count(*) FROM {fts_top.TOP} WHERE article_id = ?", (aid,)).fetchone()[0] == 0
+        con.execute("COMMIT")
+        n_after = dict(con.execute(f"SELECT term, n FROM {fts_top.WORDS}").fetchall())
+        assert before == len(terms) > 0
+        for t in n_before:
+            assert n_after[t] == n_before[t] - terms.count(t)
+            assert n_after[t] == con.execute(f"SELECT count(*) FROM {fts_top.TOP} WHERE term = ?", (t,)).fetchone()[0]
+    finally:
+        con.close()
+
+
+def test_a_sealed_part_gets_its_lists_and_opens(tmp_path, monkeypatch):
+    from src.database import segment_write
+
+    d = tmp_path / "lib"
+    con = g._store(d, monkeypatch)
+    monkeypatch.setenv("OO_SEARCH_TOP_PART_MIN", "3")
+    rng = random.Random(4)
+    load = segment_write.open_bulk_load(con, size=5000)
+    with load.transaction() as t:
+        t.add_articles(g._articles(rng, 200))
+    seg = load.seal()
+    con.close()
+    part = sqlite3.connect(d / "corpus" / seg.file_name)
+    try:
+        assert part.execute(f"SELECT count(*) FROM {fts_top.WORDS}").fetchone()[0] > 0
+        assert part.execute(f"SELECT count(*) FROM {fts_top.TOP}").fetchone()[0] > 0
+        assert segment_open.check_schema(part)
+        # every listed row gives back FTS5's own score in the part
+        wt, wb = fts._bm25_weights()
+        totals = gr.file_totals(part)
+        term, hits = part.execute(f"SELECT term, hits FROM {fts_top.WORDS} WHERE term NOT LIKE '%*' LIMIT 1").fetchone()
+        fts_scores = {int(r[0]): float(r[1]) for r in part.execute(
+            "SELECT rowid, bm25(article_fts, ?, ?) FROM article_fts WHERE article_fts MATCH ?", (wt, wb, fts_top.match_of(term)))}
+        avgdl = totals.tokens / totals.rows
+        for aid, tn, bn, ln in part.execute(f"SELECT article_id, title_n, body_n, len FROM {fts_top.TOP} WHERE term = ?", (term,)):
+            a = gr._freq(int(tn), int(bn), (wt, wb))
+            mine = -gr.idf(totals.rows, int(hits)) * ((a * (gr.K1 + 1.0)) / (a + gr.K1 * (1 - gr.B + gr.B * int(ln) / avgdl)))
+            assert abs(mine - fts_scores[int(aid)]) <= 1e-12 * abs(fts_scores[int(aid)])
+    finally:
+        part.close()
+    sset = g._open(d)
+    try:
+        assert not sset._unavailable, sset._unavailable
+    finally:
+        sset.close()
+
+
+def test_the_search_list_over_parts_takes_the_page_from_the_lists(tmp_path, monkeypatch):
+    """Through the app's own list query: a capped relevance page over the main file and two parts comes from the lists, is
+    the one-file page, and says what the segment path says (every part searched, capped at the cap, one-file order)."""
+    import src.api.main as m
+
+    rng = random.Random(61)
+    monkeypatch.setattr(fts_top, "DEPTH", 40)
+    monkeypatch.setattr(m, "_MAX_FTS_CANDIDATES", 30)
+    monkeypatch.setattr(fts, "_MAX_CANDIDATES", 30)  # the path the lists replace caps there too: both say the same
+    split, whole = _library(tmp_path, monkeypatch, 61, rng, lists=(True, True, True))
+    monkeypatch.setenv("OO_DATA_DIR", str(split))
+    sset = g._open(split)
+    assert not sset._unavailable
+    eng = app_sqlite_engine(split / "open_omniscience.db")
+    fts_top.STATS.clear()
+    try:
+        with Session(eng) as s:
+            for w in _WORDS:
+                assert fts_top.build_term(s, w)
+            s.commit()
+            _mirror(split, whole, [])  # the deletes made in the parts
+            monkeypatch.setattr(segment_open, "_CURRENT", sset)
+            for q in ("harbour", "rail", "harbour rail", "crane OR pilot"):
+                scores = _whole_scores(whole, fts.build_match(q, grammar=True))
+                for offset, limit in ((0, 10), (5, 10), (0, 1)):
+                    cov: dict = {}
+                    where: dict = {}
+                    cap: dict = {}
+                    before = fts_top.STATS.get("parts_used", 0)
+                    rows, total = m._query_articles(s, query=q, source=None, start_date=None, end_date=None, language=None,
+                                                    tags=None, offset=offset, limit=limit, coverage=cov, where_out=where,
+                                                    capped=cap)
+                    ids = [r.id for r in rows]
+                    assert total == 30 and cap == {"cap": 30}
+                    assert cov["searched"] == cov["total"] == 2 and cov["capped"]
+                    if fts_top.STATS.get("parts_used", 0) == before:
+                        continue  # not proved from the lists: the search ranked as before
+                    assert cov["relevance_exact"]
+                    want = sorted(scores, key=lambda i: (scores[i], i))[offset:]
+                    assert _right(ids, {i: scores[i] for i in want}, limit), q
+                    for i in ids:
+                        owner = next((seg.seg_no for seg in sset.segments if seg.id_lo <= i <= seg.id_hi), 0)
+                        assert where.get(i, 0) == owner
+    finally:
+        eng.dispose()
+        sset.close()
+    assert fts_top.STATS.get("parts_used", 0) >= 6, fts_top.STATS
+
+
+@pytest.mark.skipif(not __import__("src.database.connect", fromlist=["have_driver"]).have_driver(), reason="sqlcipher3 not installed")
+@pytest.mark.skipif(__import__("os").name != "posix", reason="inode pins (POSIX)")
+def test_encrypting_a_part_keeps_its_lists_and_the_copy_opens(tmp_path, monkeypatch):
+    """Stage 8's encrypt over parts copies a part whole (``sqlcipher_export``): its lists come with it, encrypted, and the
+    copy passes the part's checks."""
+    import json
+    import os
+
+    from src.database import at_rest_state
+    from src.database.segments import Reservation, Segment
+
+    d = tmp_path / "data"
+    d.mkdir()
+    (d / at_rest_state.RECORD_NAME).write_text(json.dumps({"version": 1, "stores": {}}), encoding="utf-8")
+    monkeypatch.setenv("OO_DATA_DIR", str(d))
+    import src.api.unlock as unlock
+
+    monkeypatch.setattr(unlock, "main_db_path", lambda **_: d / "open_omniscience.db")
+    monkeypatch.setattr(segment_open, "SEGMENT_WRITES_ENABLED", True)
+    monkeypatch.setattr(segment_open, "start_background_open", lambda *a, **k: None)
+    monkeypatch.setattr(segment_open, "_shared_is_encrypted", lambda: False)
+    pw = "row-1105a-test-passphrase-not-secret"
+    p = segment_open.create_segment(Reservation(1, "seg-1.db", 1000, 1999))
+    con = sqlite3.connect(p, isolation_level=None)
+    for ddl in fts_top.list_ddl():
+        con.execute(ddl)
+    con.execute(f"INSERT INTO {fts_top.STATE}(k, watermark, tok) VALUES (1, 0, 'x')")
+    con.close()
+    st = os.lstat(p)
+    seg = Segment(1, "seg-1.db", "closed", 1000, 1999)
+    monkeypatch.setattr(segment_open, "_shared_is_encrypted", lambda: True)
+    with segment_open.exclusive_files(reopen=False):
+        rw = segment_open.rewrite_segment(seg, key_to=pw, plaintext_pin=(st.st_dev, st.st_ino))
+        segment_open.replace_segment(rw, key=pw, retire=True)
+    assert (d / "corpus" / "seg-1.db").read_bytes()[:15] != b"SQLite format 3"
+    con = segment_open.open_segment(seg, key=pw)  # every reader check, the schema among them
+    try:
+        assert con.execute(f"SELECT watermark, tok FROM {fts_top.STATE}").fetchone() == (0, "x")
+        assert {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'trigger'")} >= set(fts_top.TRIGGERS)
+    finally:
+        con.close()
+    segment_open.close_all()
+
+
+from tests.test_segment_delete import _two_segments, data, session, shared  # noqa: E402,F401 - the segment delete's fixtures
+
+
+def test_a_source_delete_over_parts_takes_the_list_rows_of_its_articles(data, session, shared, monkeypatch):  # noqa: F811
+    """The app's own source delete across parts (``segment_delete``, R1064 inside a part): in the part that has lists, the
+    deleted articles' list rows go in the part's own delete transaction, the counts follow, and the part still opens."""
+    from src.database.source_manager import SourceManager
+
+    _two_segments(shared)
+    monkeypatch.setenv("OO_SEARCH_TOP_PART_MIN", "1")
+    part = data / "corpus" / "seg-1.db"
+    con = sqlite3.connect(part, isolation_level=None)
+    fts_norm.register(con)
+    try:
+        assert fts_top_parts.build_part_lists(con) > 0
+        gone = {int(r[0]) for r in con.execute("SELECT id FROM articles WHERE source_id = 7")}
+        assert gone & {int(r[0]) for r in con.execute(f"SELECT article_id FROM {fts_top.TOP}")}
+    finally:
+        con.close()
+    assert SourceManager(session=session).delete_source(7) is True
+    con = sqlite3.connect(f"file:{part}?mode=ro", uri=True)
+    try:
+        assert con.execute("SELECT count(*) FROM articles WHERE source_id = 7").fetchone()[0] == 0
+        assert not gone & {int(r[0]) for r in con.execute(f"SELECT article_id FROM {fts_top.TOP}")}
+        for term, n in con.execute(f"SELECT term, n FROM {fts_top.WORDS}").fetchall():
+            assert n == con.execute(f"SELECT count(*) FROM {fts_top.TOP} WHERE term = ?", (term,)).fetchone()[0]
+        assert segment_open.check_schema(con)
+    finally:
+        con.close()

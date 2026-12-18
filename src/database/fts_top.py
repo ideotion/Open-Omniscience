@@ -169,6 +169,12 @@ _DELETE_DDL = (
 )
 
 
+
+def list_ddl() -> tuple[str, ...]:
+    """Every statement the lists are made with, in order (row 1105 A: a library part is made with exactly these when it gets
+    lists, and the part's schema check accepts them, present all together or not at all)."""
+    return _DDL + _DELETE_DDL
+
 #: The columns each table must have; tables of another layout (an unreleased build's) are dropped and made again by
 #: :func:`ensure`, and until then no page is answered from them. They hold nothing that cannot be built again.
 _COLUMNS = {
@@ -548,24 +554,10 @@ def build_term(session: Any, term: str, *, depth: int | None = None, weights: tu
         session.rollback()
     if after is None or after.key != totals.key or not rows:
         return False
-    avgdl = totals.tokens / totals.rows
-    local_idf = gr.idf(totals.rows, hits)
-    entries: list[tuple[int, int, int, int]] = []
-    for rid, s, s_title, s_body in rows[:depth]:
-        d = lengths.get(int(rid))
-        if d is None:
-            return False
-        try:
-            t_n = gr._count_from(float(s_title), local_idf, float(d), avgdl)
-            b_n = gr._count_from(float(s_body), local_idf, float(d), avgdl)
-        except ArithmeticError:
-            return False
-        a = gr._freq(t_n, b_n, (wt, wb))
-        mine = -1.0 * (local_idf * ((a * (gr.K1 + 1.0)) / (a + gr.K1 * (1 - gr.B + gr.B * d / avgdl))))
-        if abs(mine - float(s)) > 1e-12 * max(1e-12, abs(float(s))):
-            return False  # the counts do not give back FTS5's score: never listed
-        entries.append((int(rid), t_n, b_n, d))
-    bound = -float(rows[depth][1]) if len(rows) > depth else 0.0
+    got = _entries(rows, lengths, totals, hits, (wt, wb), depth)
+    if got is None:
+        return False
+    entries, bound = got
     connection_first(session)
     with write_lock():
         ensure(session)
@@ -607,6 +599,33 @@ def build_term(session: Any, term: str, *, depth: int | None = None, weights: tu
         _prune_changes(session)
         session.commit()
     return True
+
+
+def _entries(rows: Sequence[Any], lengths: dict[int, int], totals: Any, hits: int, weights: tuple[float, float],
+             depth: int) -> tuple[list[tuple[int, int, int, int]], float] | None:
+    """A list's rows ``(article, title count, body count, length)`` and its BOUND, from one ranked read of the word alone
+    (``rowid``, its bm25 and its two one-column scores, best first, ``depth + 1`` rows at most) and the rows' lengths; None
+    when a row's counts do not give back FTS5's own score to 1e-12 (the list is then never written)."""
+    from src.database import global_rank as gr
+
+    avgdl = totals.tokens / totals.rows
+    local_idf = gr.idf(totals.rows, hits)
+    entries: list[tuple[int, int, int, int]] = []
+    for rid, s, s_title, s_body in rows[:depth]:
+        d = lengths.get(int(rid))
+        if d is None:
+            return None
+        try:
+            t_n = gr._count_from(float(s_title), local_idf, float(d), avgdl)
+            b_n = gr._count_from(float(s_body), local_idf, float(d), avgdl)
+        except ArithmeticError:
+            return None
+        a = gr._freq(t_n, b_n, weights)
+        mine = -1.0 * (local_idf * ((a * (gr.K1 + 1.0)) / (a + gr.K1 * (1 - gr.B + gr.B * d / avgdl))))
+        if abs(mine - float(s)) > 1e-12 * max(1e-12, abs(float(s))):
+            return None  # the counts do not give back FTS5's score: never listed
+        entries.append((int(rid), t_n, b_n, d))
+    return entries, (-float(rows[depth][1]) if len(rows) > depth else 0.0)
 
 
 #: The connections a build is reading on, with the stop that interrupts them (:meth:`Builder.stop`).
@@ -938,7 +957,8 @@ def _gated(session: Any, ids: list[int], gate: str) -> list[int]:
 _TEMP_VOCAB = "temp.oo_fts_top_vocab"
 
 
-def wanted_terms(session: Any, *, cap: int | None = None, stop: threading.Event | None = None) -> list[str]:
+def wanted_terms(session: Any, *, cap: int | None = None, stop: threading.Event | None = None,
+                 floor: int | None = None) -> list[str]:
     """The words to list: every index term held by at least :func:`min_articles` articles, the commonest first, at most
     ``cap`` (default :data:`MAX_WORDS`). Chosen from the index alone, never from what was searched (R1021: with search history off nothing
     about a query is written, and these lists are written).
@@ -948,11 +968,12 @@ def wanted_terms(session: Any, *, cap: int | None = None, stop: threading.Event 
 
     One pass over the vocabulary in bounded memory (security read B): the scripts' weights are summed as it goes, and each
     script keeps at most its ``cap`` commonest words (no script can take more than ``cap``), whatever the floor lets through.
-    ``stop`` interrupts the pass (none is chosen then)."""
+    ``stop`` interrupts the pass (none is chosen then). ``floor`` (default :func:`min_articles`): a library part's own
+    (row 1105 A, :data:`fts_top_parts.part_min`)."""
     cap = MAX_WORDS if cap is None else int(cap)
     if cap <= 0:
         return []
-    floor = min_articles()
+    floor = min_articles() if floor is None else int(floor)
     weight: dict[str, int] = {}
     best: dict[str, list[tuple[int, str]]] = {}  # script -> its commonest qualifying words seen so far, at most 2 * cap
     script_of: dict[str, str] = {}
@@ -1007,7 +1028,8 @@ def _script(ch: str) -> str:
     return name.split(" ", 1)[0] if name else "OTHER"
 
 
-def wanted_prefixes(session: Any, *, cap: int | None = None, stop: threading.Event | None = None) -> list[str]:
+def wanted_prefixes(session: Any, *, cap: int | None = None, stop: threading.Event | None = None,
+                    floor: int | None = None) -> list[str]:
     """The prefixes to list (row 1104 B): every prefix of :data:`PREFIX_LENGTHS` characters that two or more index words start
     with and whose words' article counts add up to at least :func:`min_articles` (the build then counts the articles holding
     any of them and lists the prefix only when they are at least that many), as ``prefix*``.
@@ -1020,11 +1042,11 @@ def wanted_prefixes(session: Any, *, cap: int | None = None, stop: threading.Eve
 
     Bounded memory (security read B: a CJK index has millions of distinct short prefixes): the vocabulary comes in term order,
     so the words under a prefix are one run, summed with one running total per length and kept only when past the floor.
-    ``stop`` interrupts the pass (none is chosen then)."""
+    ``stop`` interrupts the pass (none is chosen then). ``floor`` as :func:`wanted_terms`'s."""
     cap = MAX_PREFIXES if cap is None else int(cap)
     if cap <= 0:
         return []
-    floor = min_articles()
+    floor = min_articles() if floor is None else int(floor)
     con = session.connection()
     con.exec_driver_sql(f"CREATE VIRTUAL TABLE IF NOT EXISTS {_TEMP_VOCAB} USING fts5vocab(main, article_fts, row)")
     # One pass over the vocabulary (each read of an fts5vocab table reads the whole index: about 4 s at 1M articles).
