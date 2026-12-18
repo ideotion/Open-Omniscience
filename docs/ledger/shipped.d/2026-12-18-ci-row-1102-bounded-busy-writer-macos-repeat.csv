@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-18,ci,"row 1102 bounded busy-writer stress test, macOS repeat dispatch input",shipped,PR #2705,tests/test_export_source_read_only_row1017.py;tests/conftest.py;.github/workflows/ci.yml,"The row 1017 busy writer rewrites 400 rows (same size and pace) so the store no longer grows and slow runners stay under the 600 s per-test limit. Dispatch inputs macos_files/macos_repeat (1-500, via OO_TEST_REPEAT) run named tests repeatedly on macOS; skipped when unset, not required."
