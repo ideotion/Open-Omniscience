@@ -537,3 +537,28 @@ def test_a_word_added_under_the_prefix_refuses_the_page(tmp_path, monkeypatch):
         s.rollback()
         assert fts_top.plan_of(s, fts.build_match("harb*", grammar=True)) is None  # two words now: today's path
     eng.dispose()
+
+
+def test_a_word_holding_the_highest_character_after_the_prefix_is_seen(tmp_path, monkeypatch):
+    """Security read A (0a05fef8a): unicode61 keeps U+10FFFF in a token, and a bound of prefix + U+10FFFF missed such a word,
+    so harb* looked like one word. The vocabulary read and the scratch counts (global_rank) both see it now."""
+    from src.database import global_rank as gr
+
+    rng, eng = _library(tmp_path, monkeypatch, 83, n=60)
+    a = g._articles(rng, 1)[0]
+    a["content"] = "harb\U0010ffffx " * 5
+    g._insert_shared(sqlite3.connect(Path(eng.url.database)), [(None, a)])
+    with Session(eng) as s:
+        assert fts_top._only_word_under(s, "harb") is None
+        assert fts_top.plan_of(s, fts.build_match("harb*", grammar=True)) is None
+    eng.dispose()
+    assert gr.prefix_successor("harb") == "harc"
+    assert gr.prefix_successor("ab\U0010ffff") == "ac"
+    assert gr.prefix_successor("\U0010ffff") is None
+    assert gr.prefix_successor("a\ud7ff") == "a\ue000"
+    sc = gr._Scratch("tokenize = 'unicode61 remove_diacritics 2'")
+    try:
+        sc.con.execute("INSERT INTO scratch_rows(rowid, title, content) VALUES (1, '', ?)", ("harbour harb\U0010ffffx",))
+        assert gr._instances(sc, None, False, ["harb"], True) == {1: [0, 2]}
+    finally:
+        sc.close()

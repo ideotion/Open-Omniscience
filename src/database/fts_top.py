@@ -225,16 +225,18 @@ def _counted(plan: Any, p: Any) -> str:
 
 def _only_word_under(session: Any, prefix: str) -> str | None:
     """The one index word that starts with ``prefix``, or None (none, or two or more). One range read of the index's own
-    vocabulary (a temp ``fts5vocab`` holds no data; made on the connection so no writer gate is taken)."""
+    vocabulary through a temp ``fts5vocab`` (it holds no data). It is made once per connection and kept: on the connection
+    directly (no writer gate), and only when missing, so a search makes no schema change on a connection that has it."""
     con = session.connection()
-    con.exec_driver_sql(f"CREATE VIRTUAL TABLE IF NOT EXISTS {_PREFIX_VOCAB} USING fts5vocab(main, article_fts, row)")
-    try:
-        rows = [str(r[0]) for r in session.execute(
-            text(f"SELECT term FROM {_PREFIX_VOCAB} WHERE term >= :p AND term < :hi ORDER BY term LIMIT 3"),  # noqa: S608  # nosec B608 # a module constant
-            {"p": prefix, "hi": prefix + "\U0010ffff"},
-        )]
-    finally:
-        con.exec_driver_sql(f"DROP TABLE IF EXISTS {_PREFIX_VOCAB}")
+    have = session.execute(text("SELECT 1 FROM temp.sqlite_master WHERE name = :n"), {"n": _PREFIX_VOCAB.split(".", 1)[1]}).first()
+    if have is None:
+        con.exec_driver_sql(f"CREATE VIRTUAL TABLE IF NOT EXISTS {_PREFIX_VOCAB} USING fts5vocab(main, article_fts, row)")
+    # The words starting with the prefix are one run from it in binary order, so the second row says whether there is a second
+    # word (no upper bound: prefix + U+10FFFF would miss a word holding that character next).
+    rows = [str(r[0]) for r in session.execute(
+        text(f"SELECT term FROM {_PREFIX_VOCAB} WHERE term >= :p ORDER BY term LIMIT 2"),  # noqa: S608  # nosec B608 # a module constant
+        {"p": prefix},
+    )]
     under = [t for t in rows if t.startswith(prefix)]
     return under[0] if len(under) == 1 else None
 
