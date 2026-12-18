@@ -1002,6 +1002,9 @@ def rebuild_index(con) -> int:
     register(_dbapi(con))
     caps = _store_caps(con)
     _run(con, REBUILD_MARK)
+    from src.database.fts_top import forget_all
+
+    forget_all(con)  # row 1093: the per-word top lists describe the index being replaced
     if caps:
         _run(con, "DELETE FROM main.article_fts_norm")
     # The first page has no lower bound: a rowid may be 0 or negative, and a keyset that
@@ -1300,6 +1303,10 @@ def optimize_after_bulk(session: Session, *, should_stop: Callable[[], bool] | N
     except Exception as exc:  # noqa: BLE001 - a tuning step must never break the caller
         session.rollback()
         log_failure(_LOG, "planner optimize failed", exc, level=logging.WARNING)
+    # Row 1093 (R1057): a bulk write moved the statistics; the search top lists are looked at again once the machine is idle.
+    from src.database.fts_top import BUILDER
+
+    BUILDER.poke()
     return out
 
 
