@@ -5788,7 +5788,7 @@
   "Stopped: offline. Airplane mode was switched on, so the Ollama installer does not go on downloading. The install was interrupted and may be incomplete: go online and run it again.": "停止：オフライン。機内モードがオンになったため、Ollama のインストーラーはダウンロードを続けません。インストールは中断され、不完全な可能性があります。オンラインにして、もう一度実行してください。",
   "Stopped: offline. Airplane mode was switched on, so this download does not go on. What it had downloaded is not used as finished. Go online and start it again to finish.": "停止：オフライン。機内モードがオンになったため、このダウンロードは続行しません。ダウンロード済みの部分は完了したものとして使われません。オンラインにして、もう一度開始して完了させてください。",
   "Stopped: protected mode is on and no proxy is usable, so nothing was sent.": "停止しました: 保護モードがオンで使えるプロキシがないため、何も送信していません。",
-  "Stopped: protected mode is on with no usable proxy, or protected mode, its proxy or the safety settings changed during the download, so nothing more was sent.": "停止：保護モードがオンで使えるプロキシがないか、ダウンロード中に保護モード、そのプロキシ、または安全設定が変わったため、それ以上は何も送信していません。",
+  "Stopped: protected mode is on with no usable proxy, protected mode or its proxy changed during the download, or the safety settings could not be read, so nothing more was sent.": "停止：保護モードがオンで使えるプロキシがないか、ダウンロード中に保護モードまたはそのプロキシが変わったか、安全設定を読み取れなかったため、それ以上は何も送信していません。",
   "Stopped: several requests in a row to Crossref failed. The papers not asked yet stay not checked.": "停止しました: Crossref への複数のリクエストが続けて失敗しました。まだ問い合わせていない論文は未確認のままです。",
   "Stopped: the safety settings could not be read during tracking, so nothing more was fetched. Click Track now again once they can be read.": "停止：追跡中に安全設定を読み取れなかったため、それ以上は取得していません。読み取れるようになったら、もう一度「追跡を開始」をクリックしてください。",
   "Stopped: the transport changed during tracking. Click Track now again to go on over the transport now in force.": "停止：追跡中に接続方法が変わりました。現在の接続方法で続けるには、もう一度「追跡を開始」をクリックしてください。",

@@ -5788,7 +5788,7 @@
   "Stopped: offline. Airplane mode was switched on, so the Ollama installer does not go on downloading. The install was interrupted and may be incomplete: go online and run it again.": "已停止：离线。飞行模式已开启，因此 Ollama 安装程序不会继续下载。安装已中断，可能不完整：请联网后重新运行。",
   "Stopped: offline. Airplane mode was switched on, so this download does not go on. What it had downloaded is not used as finished. Go online and start it again to finish.": "已停止：离线。飞行模式已开启，因此此下载不会继续。已下载的部分不会被当作已完成使用。请联网后重新开始以完成下载。",
   "Stopped: protected mode is on and no proxy is usable, so nothing was sent.": "已停止：保护模式已开启且没有可用的代理，因此未发送任何内容。",
-  "Stopped: protected mode is on with no usable proxy, or protected mode, its proxy or the safety settings changed during the download, so nothing more was sent.": "已停止：保护模式已开启但没有可用的代理，或者下载期间保护模式、其代理或安全设置发生了变化，因此没有再发送任何内容。",
+  "Stopped: protected mode is on with no usable proxy, protected mode or its proxy changed during the download, or the safety settings could not be read, so nothing more was sent.": "已停止：保护模式已开启但没有可用的代理，下载期间保护模式或其代理发生了变化，或者无法读取安全设置，因此没有再发送任何内容。",
   "Stopped: several requests in a row to Crossref failed. The papers not asked yet stay not checked.": "已停止：连续多次向 Crossref 的请求失败。尚未查询的论文仍为未检查。",
   "Stopped: the safety settings could not be read during tracking, so nothing more was fetched. Click Track now again once they can be read.": "已停止：跟踪期间无法读取安全设置，因此没有再获取任何内容。可以读取后，请再次点击“立即追踪”。",
   "Stopped: the transport changed during tracking. Click Track now again to go on over the transport now in force.": "已停止：跟踪期间连接方式已更改。请再次点击“立即追踪”，以通过当前生效的连接方式继续。",

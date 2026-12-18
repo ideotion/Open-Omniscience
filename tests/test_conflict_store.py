@@ -902,3 +902,29 @@ def test_a_forged_column_collation_cannot_widen_the_restore_filter(tmp_path):
     with _corpus(live)() as s:
         assert [(e.dataset, e.event_id) for e in s.query(ConflictEvent).all()] == [("ged", 3)]
         assert s.get(ConflictDataset, "ged").events == 1
+
+
+def test_a_forged_id_column_the_windows_never_reach_leaves_no_empty_pointer(tmp_path):
+    """Every id NULL (a staged table whose id is no rowid): nothing is inserted, so no dataset row claims a release."""
+    import sqlite3
+
+    from src.backup.merge import merge_corpus
+
+    inc, live = tmp_path / "inc.db", tmp_path / "live.db"
+    _load(_corpus(inc), _csv(3), "GEDEvent_v26_1.csv")
+    con = sqlite3.connect(inc)
+    sql = con.execute("SELECT sql FROM sqlite_master WHERE name = 'conflict_events'").fetchone()[0]
+    forged = sql.replace("id INTEGER NOT NULL", "id INTEGER", 1).replace("PRIMARY KEY (id)", "UNIQUE (dataset, version, event_id, id)")
+    assert forged != sql
+    con.execute("ALTER TABLE conflict_events RENAME TO ce_old")
+    con.execute(forged)
+    con.execute("INSERT INTO conflict_events SELECT * FROM ce_old")
+    con.execute("DROP TABLE ce_old")
+    con.execute("UPDATE conflict_events SET id = NULL")
+    con.commit()
+    con.close()
+    _corpus(live)
+    results, _ = merge_corpus(inc, live, _META)
+    assert (results["conflict_events"]["new"], results["conflict_events"]["deferred"]) == (0, 4)
+    with _corpus(live)() as s:
+        assert s.get(ConflictDataset, "ged") is None and s.query(ConflictEvent).count() == 0

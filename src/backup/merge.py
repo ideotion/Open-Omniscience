@@ -8474,7 +8474,7 @@ def _merge_conflict_events(con, batch_id, results) -> None:
     for raw in _q(
         con,
         "SELECT CAST(dataset AS BLOB), CAST(version AS BLOB), CAST(origin AS BLOB), CAST(loaded_at AS BLOB), events,"
-        " CAST(tally_json AS BLOB) FROM inc.conflict_datasets ORDER BY dataset",
+        " CAST(tally_json AS BLOB) FROM inc.conflict_datasets ORDER BY CAST(dataset AS BLOB)",
     ):
         ds, version, origin, loaded_at, _events, tally = (_utf8_or_none(v) if i != 4 else v for i, v in enumerate(raw))
         if ds in seen:  # a forged table without its key: one release per dataset, the first one read
@@ -8491,10 +8491,15 @@ def _merge_conflict_events(con, batch_id, results) -> None:
         n = _count(con, "SELECT COUNT(*) FROM inc.conflict_events i NOT INDEXED WHERE i.dataset = ? COLLATE BINARY AND i.version = ? COLLATE BINARY" + _CONFLICT_EVENT_VALID,  # nosec B608 # two literals joined; the values are bound
                    (ds, version))
         if ds in local:
+            # Events, not rows: a backup that repeats an event id does not count it twice.
+            n_ids = _count(
+                con, "SELECT COUNT(DISTINCT i.event_id) FROM inc.conflict_events i NOT INDEXED WHERE i.dataset = ? COLLATE BINARY"  # nosec B608 # literals joined; values bound
+                " AND i.version = ? COLLATE BINARY" + _CONFLICT_EVENT_VALID, (ds, version),
+            )
             if local[ds] == version:
-                d.duplicate += n
+                d.duplicate += n_ids
             else:
-                d.conflict += n
+                d.conflict += n_ids
                 d.conflicts.append({"dataset": ds, "incoming_version": version, "local_version": local[ds]})
             continue
         if n == 0:
@@ -8502,14 +8507,6 @@ def _merge_conflict_events(con, batch_id, results) -> None:
             d.deferred += 1
             d.note = "an incoming conflict release with no readable events was not carried"
             continue
-        _insert_tracked(
-            con, batch_id, "conflict_datasets",
-            "INSERT INTO main.conflict_datasets (dataset, version, origin, loaded_at, events, tally_json, replaced_version,"
-            " replaced_events, attribution) SELECT ?, ?, ?, ?, ?, ?, NULL, NULL, ?",
-            (ds, version, origin if origin in ("fetch", "file") else "file", _iso_or_none(loaded_at), n, _tally_or_none(tally),
-             attribution(ds, version)),
-            key_column="dataset",
-        )
         con.execute("DELETE FROM main.conflict_events WHERE dataset = ?", (ds,))  # leftovers of an unfinished local load
         inserted = _insert_tracked(
             con, batch_id, "conflict_events",
@@ -8519,6 +8516,15 @@ def _merge_conflict_events(con, batch_id, results) -> None:
             + _WINDOW_MARK,
             src="conflict_events",
         )
+        if inserted:  # else nothing the windows reached passed (a forged id column): no pointer claims a release not held
+            _insert_tracked(
+                con, batch_id, "conflict_datasets",
+                "INSERT INTO main.conflict_datasets (dataset, version, origin, loaded_at, events, tally_json, replaced_version,"
+                " replaced_events, attribution) SELECT ?, ?, ?, ?, ?, ?, NULL, NULL, ?",
+                (ds, version, origin if origin in ("fetch", "file") else "file", _iso_or_none(loaded_at), n, _tally_or_none(tally),
+                 attribution(ds, version)),
+                key_column="dataset",
+            )
         d.new += inserted
         # The country code is derived again from UCDP's number and the event's date, never taken from the backup.
         con.execute(_conflict_iso2_sql(), (ds, version))
@@ -8529,7 +8535,10 @@ def _merge_conflict_events(con, batch_id, results) -> None:
         ) - inserted
         if not_carried:
             d.deferred += not_carried
-            d.note = f"{not_carried} incoming conflict events were not carried (outside the bounds a load writes, or an id repeated)"
+            d.note = f"incoming conflict events not carried (outside the bounds a load writes, or an id repeated): {not_carried}"
+        if not inserted:
+            d.deferred += 1
+            d.note = "an incoming conflict release with no readable events was not carried"
         # The count is what was carried (a backup that repeats an event id carries it once), never the incoming claim.
         con.execute("UPDATE main.conflict_datasets SET events = ? WHERE dataset = ?", (inserted, ds))
     results["conflict_events"] = d

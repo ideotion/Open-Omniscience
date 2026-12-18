@@ -29,7 +29,7 @@
       too_large: _t("The file is larger than a UCDP release can be here. Nothing was stored."),
       empty_release: _t("The file held no event that could be read. Whatever was held before is unchanged."),
       redirected: _t("ucdp.uu.se sent this release's address to another one, and it was not followed. Nothing was read or stored."),
-      protected_mode: _t("Stopped: protected mode is on with no usable proxy, or protected mode, its proxy or the safety settings changed during the download, so nothing more was sent."),
+      protected_mode: _t("Stopped: protected mode is on with no usable proxy, protected mode or its proxy changed during the download, or the safety settings could not be read, so nothing more was sent."),
       network: _t("The download failed (network). Nothing was stored."),
       stopped: _t("Stopped before the end, as asked. Whatever was held before is unchanged."),
       other: _t("The load failed. Whatever was held before is unchanged."),
