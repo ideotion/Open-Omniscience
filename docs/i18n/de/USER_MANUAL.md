@@ -122,6 +122,14 @@ Bei **späteren Starts** ist der Speicher bereits angelegt, Sie gelangen also di
 **Entsperr**-Abfrage für dieselbe Passphrase. Headless-/skriptgesteuerte Läufe übergeben sie mit
 `OO_DB_PASSPHRASE`; unverschlüsselter Betrieb bleibt eine ausdrückliche Entscheidung (`OO_DB_PLAINTEXT=1`).
 
+**Während die Bibliothek geöffnet wird.** Eine große Bibliothek kann nach dem Entsperren eine
+Weile zum Öffnen brauchen. Die App antwortet sofort mit einer Seite **Ihr Korpus wird
+vorbereitet…**, die den laufenden Schritt nennt (Datenbank öffnen, Suchstatistiken
+aktualisieren, Quellenkatalog laden, Korpus zählen), und öffnet die App von selbst, sobald die
+Bibliothek bereit ist; ein aufgerufener Link mit einer Suche darin bleibt erhalten. Lässt sich
+die Datenbank nicht öffnen, sagt die Seite das und bittet Sie, die App neu zu starten; das
+Diagnoseprotokoll nennt den Schritt, der fehlschlug.
+
 ### Die geführte Einrichtung & der Startbildschirm
 
 Sobald Sie drin sind, kann Sie eine einmalige **geführte Einrichtung** in der App (ein Dialog in Schritten) durch
@@ -380,6 +388,20 @@ der Befehlspalette (Ctrl/⌘-K) zu jedem Werkzeug.
   alte große Begrüßung und die Zeile „Schnellaktionen“ wurden entfernt — Start öffnet direkt mit dem
   Briefing.)*
 
+**Wenn ein Gefahren-Feed ausfällt.** Die Kopfzeile des Bereichs **Warnungen** zeigt, wann die
+Gefahren-Momentaufnahme erstellt wurde und wie alt sie ist. Ist der Erdbeben-Feed (USGS) oder der
+Katastrophen-Feed (GDACS) bei der letzten Aktualisierung fehlgeschlagen, bleiben seine früheren
+Einträge erhalten, und die Kopfzeile sagt, welcher Feed fehlschlug und von wann die gezeigten
+Einträge sind, oder dass keiner seiner Einträge gezeigt wird. Ohne jede Momentaufnahme steht
+dort *Keine lokale Gefahren-Momentaufnahme — Stille bedeutet nicht Sicherheit.*
+
+**Eine Datei, die die App nicht lesen konnte.** Lässt sich die Datei mit Ihren Anmerkungen, Ihren
+angewendeten Zusammenfassungen, Ihren verworfenen Karten oder Ihren Verwerfungsgründen nicht
+lesen, behandelt die App sie nicht als leer. Sie benennt sie in Ihrem Datenordner in
+`<Name>.unreadable-<Datum und Uhrzeit>` um, beginnt eine neue Datei, und eine Zeile auf der
+Startseite nennt die Kopie. Nichts darin wird gelöscht. Die Kopie ist nicht Teil einer Sicherung;
+verschieben oder löschen Sie sie, sobald Sie sie angesehen haben, dann verschwindet die Zeile.
+
 ### 3.0a Aktivität & der Task-Manager
 
 **Wofür es da ist:** alles sehen — und steuern —, was die App im
@@ -547,6 +569,26 @@ Alles ist indexgestützt und wird nur auf diesem Rechner durchsucht; eine halb g
 Abfrage ist nie ein Fehler. Wählen Sie *„Vollständige Boolesche Suche ausführen“*, gelangen Sie in
 diesen Tab mit vorausgefüllter Abfrage, sodass jede oben genannte Fähigkeit nur einen Schritt
 entfernt bleibt.
+
+**Was eine Suche ablehnt und was sie auslässt.** Eine Suche, die nur aus Ausschlüssen besteht
+(`NOT election`, `-election`), nennt nichts, wonach gesucht werden soll; sie wird daher mit einer
+klaren Meldung abgelehnt, in der Liste wie im Export: Fügen Sie ein Suchwort oder einen Filter
+wie `source:` hinzu (`climate NOT opinion` funktioniert). Ist ein Datumsbereich gesetzt, kann ein
+Artikel ohne Veröffentlichungsdatum nicht hineinfallen: Die Zählzeile sagt dann, wie viele
+solcher Artikel ebenfalls passten und ausgelassen wurden (oder *mindestens* wie viele, oder dass
+die Zahl nicht über alle Dateien Ihrer Bibliothek gezählt wurde).
+
+Der **Suchverlauf** ist aus, bis Sie ihn einschalten, im Unterreiter **Erweitert** der Analyse →
+**Suchverlauf** → *Einen Verlauf meiner Suchen führen*. Er wird nur auf diesem Rechner gehalten,
+in Ihrer Bibliothek, nie exportiert und nie in einer Diagnosedatei; **Verlauf löschen** entfernt
+jeden Eintrag. Solange er aus ist, leben Ihre offenen Suchreiter nur im Speicher der Seite: Sie
+schließen sich mit ihr, und Reiter, die eine frühere Version im Speicher des Browsers abgelegt
+hat, werden entfernt. Die einfache Ansicht behält dann nur die Ansicht und die Länder- und
+Sprachbereiche, nicht Ihre Suchwörter.
+
+**Ein Link zu einer externen Seite fragt zuerst.** Ein Klick darauf, mit der linken oder der
+mittleren Taste, fragt zuerst *Diesen externen Link im Browser öffnen?* und zeigt die volle
+Adresse; die Artikel- und Gesetzesleser fragen ebenso vor jeder Live-Anfrage.
 
 ### 3.1a Analyse — das Korpusfenster
 
@@ -1228,6 +1270,22 @@ erhalten jeweils ein eigenes Abzeichen. Aktualisierungsdateien enthalten nur die
 Fachartikel, die die NLM kürzlich überarbeitet hat, daher werden die meisten von Ihren
 Artikeln zitierten Fachartikel **noch nicht gefunden**: Ihre Anzahl wird angezeigt, und ein
 hier nicht gefundener Fachartikel fehlt deshalb nicht in PubMed.
+
+**Rückzugsprüfung mit Crossref.** Die Aktualisierungsdateien enthalten nur neuere Revisionen;
+ein vor Jahren zurückgezogener Artikel kann hier daher als gewöhnlicher Zeitschrifteneintrag
+erscheinen. Unter der PubMed-Schaltfläche fragt **Rückzüge mit Crossref prüfen** bei
+`api.crossref.org` nach, ob die hier gehaltenen Artikel zurückgezogen oder korrigiert wurden;
+Crossref führt die Hinweise, die Verlage und Retraction Watch ihm melden. **Was Ihren Rechner
+verlässt:** die DOIs der hier gehaltenen Artikel (sie zeigen, welche Artikel Ihre Meldungen
+zitieren), eine Anfrage je DOI, standardmäßig 200 pro Durchlauf und höchstens 1.000; Crossref
+sieht außerdem die Internetadresse dieses Rechners und die Uhrzeit jeder Anfrage. Kein
+Schlüssel, kein Name und keine Kontaktangabe wird gesendet. Die Prüfung geht durch das
+Einwilligungsfenster und wird im Flugmodus abgelehnt. Jeder Artikel zeigt dann die Antwort von
+Crossref neben der Klasse, die sein PubMed-Eintrag angibt, nie an ihrer Stelle: Rückzug
+gelistet, anderer Hinweis gelistet, keiner gelistet oder nicht bei Crossref. *Keiner gelistet*
+ist, was Crossref an jenem Tag führte, kein Beweis, dass der Artikel Bestand hat, und ein nie
+geprüfter Artikel heißt *nicht geprüft*, nie *nicht zurückgezogen*. Ändert sich die Antwort
+von Crossref, bleibt die frühere mit ihrem Datum erhalten.
 
 ### 3.7 Wikipedia *(unter Einstellungen → Wikipedia)*
 
@@ -1945,6 +2003,36 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
 
   Die Governance und die roten Linien zur doppelten Verwendbarkeit (Dual Use), die all dem Grenzen setzen, stehen in
   [`GOVERNANCE.md`](GOVERNANCE.md) (auch unter **Hilfe & Doku**).
+
+**Import: die Analyse einer anderen Version behalten.** Für eine Sicherung, die von einer anderen
+Version der App analysiert wurde (anderes Python, Unicode oder andere Wortzerlegungsbibliothek),
+bietet der Importdialog *Analyse einer anderen Version behalten, wo eine Stichprobe
+übereinstimmt* an, standardmäßig nicht angehakt. Ohne die Option werden diese Artikel hier neu
+analysiert, was den größten Teil der Importzeit ausmacht. Mit ihr werden bis zu 300 zufällige
+Artikel pro Sprache neu analysiert und verglichen; wo jeder übereinstimmt, bleibt die Analyse
+dieser Sprache erhalten, und jeder solche Artikel wird markiert. Eine Stichprobe kann nicht
+beweisen, dass jeder Artikel übereinstimmt: Bei 300 übereinstimmenden Artikeln liegt der
+abweichende Anteil wahrscheinlich unter 1 % (95 % Konfidenz). **Einstellungen → Daten &
+Sicherung → Speicher → Per Stichprobe geprüfte Analyse** zählt die markierten Artikel, und
+**Bestätigen** analysiert sie im Hintergrund neu; ein Stopp behält die Markierung der noch
+nicht bestätigten.
+
+**Importieren… → Sicherheitskopien** listet die vollständigen Kopien Ihrer Bibliothek, die die
+App anlegte, bevor ein Import etwas änderte, und die Kopien, die eine nicht abgeschlossene
+Verschlüsselung neben einer Datenbank zurückließ, jeweils mit Größe und einer Schaltfläche
+**Löschen**. Eine übrig gebliebene Kopie, die womöglich nicht verschlüsselt ist, wird vor dem
+Löschen überschrieben (auf einer SSD oder einem Copy-on-Write-Dateisystem kann das Laufwerk noch
+alte Kopien ihrer Blöcke behalten). Nichts davon lässt sich löschen, solange eine
+Verschlüsselung, ein Import, eine Wiederherstellung, eine Sicherung, ein Snapshot oder eine
+Löschung läuft, und eine Kopie, die eine Verschlüsselung noch anlegt, wird nie gelöscht.
+
+**KI-Installationen und Flugmodus.** Offline gehen (Flugmodus oder der Netz-Notschalter) stoppt
+den Download einer KI-Installation sofort; der Auftrag sagt, dass er stoppte, weil die App offline
+ging, und dass die Installation unvollständig sein kann: Starten Sie sie online erneut. Eine
+Installation, die innerhalb des Fensters begann, das Sie für KI-Downloads erlaubt haben, kann
+nach dessen Frist zu Ende laufen: Die Einwilligung sagt das, bevor Sie zustimmen, und eine
+Leiste oben zeigt dann, dass sie noch herunterlädt, mit **Stoppen**. Nur dieser Download läuft
+weiter; jede andere Anfrage wird abgelehnt.
 
 ### 3.10 Hilfe & Doku
 
@@ -3159,6 +3247,18 @@ SEC EDGAR). Beim ersten Start werden diese als gewöhnliche **aufnehmbare, durch
 Eine kuratierte Teilmenge stabiler, bekannter **konsolidierter Rechtstexte** (z. B. der britische Human
 Rights Act, die EU-DSGVO, die US-Verfassung) ist von Haus aus für die **Änderungsverfolgung**
 registriert.
+
+**Bundesstaaten, Provinzen und andere Gliedstaaten.** Ein Gesetz kann zu einer Untergliederung
+eines Landes gehören: Eine Katalogzeile kann `subdivision:` mit ihrem ISO-3166-2-Code (etwa
+`DE-BY`) angeben, oder eine OpenStreetMap-Relations-ID, wo es keinen Code gibt, und der
+Gesetzesleser zeigt dann eine Zeile **Gliedstaat**. Der Bericht zur Gesetzesabdeckung
+(`law-coverage.json` in der Diagnosedatei) hat einen subnationalen Abschnitt für fünf Familien
+(US-Bundesstaaten, deutsche Länder, kanadische Provinzen, Schweizer Kantone und indische
+Bundesstaaten), 130 Gebiete zusammen mit den übrigen Einheiten erster Ebene derselben Länder,
+jedes in einem von vier Zuständen: verfolgt, geprüft aber noch nicht verfolgt, ungeprüft oder
+ohne zulässige Quelle. Auf einer neuen Installation ist keines verfolgt oder geprüft: robots-Dateien und
+Lizenzen der Kandidatenquellen sind noch nicht gelesen, und ein Kandidat zählt nie
+als geprüft. Dieser Abschnitt hat noch keine eigene Ansicht.
 
 ### Wie die Verfolgung funktioniert (nutzt den Wikipedia-Motor erneut)
 
