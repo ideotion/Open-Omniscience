@@ -842,7 +842,13 @@ def test_the_window_read_is_the_group_by_it_replaced(tmp_path):
     """Same sums, same (ascending keyword id) order as the single ``GROUP BY`` the serve ran before 2026-12-18."""
     eng, s, ex = _corpus(tmp_path, n=12)
     _build(eng)
-    for lo, hi in ((LO, HI), (date(2026, 3, 2), date(2026, 3, 3)), (date(2026, 3, 4), date(2026, 3, 4))):
+    with eng.connect() as conn:  # a stored day that carries a time part: taken or left by the same text comparisons
+        conn.exec_driver_sql(
+            f"INSERT INTO {day_counts.TABLE} (observed_on, keyword_id, mentions) VALUES ('2026-03-02 00:00:00', 1, 5)"
+        )
+        conn.commit()
+    for lo, hi in ((LO, HI), (date(2026, 3, 2), date(2026, 3, 3)), (date(2026, 3, 4), date(2026, 3, 4)),
+                   (date(2026, 3, 1), date(2026, 3, 2))):
         want = [
             (int(k), int(v))
             for k, v in s.execute(
