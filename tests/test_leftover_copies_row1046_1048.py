@@ -608,3 +608,50 @@ def test_a_safety_copy_delete_marks_before_the_unlink_is_tried(folder, monkeypat
     done["rewritten"] = False
     mark = own.overwritten_before(net.name, os.lstat(net))
     assert mark is not None and mark["outcome"] in ("whole", "partial")
+
+
+def test_a_safety_copy_stopped_inside_its_rewrite_is_still_listed_and_deletable(folder, monkeypatch):
+    """Delta read B on e73f5b675: a stop inside the rewrite moves the copy's times before the record can follow them; the
+    pending mark (same device, file number and size) keeps it the recorded copy, so it is listed, said plaintext, and its
+    next delete rewrites it again rather than refusing it as unidentified."""
+    import src.safety.crypto_erase as ce
+    from src.backup import own_net as own
+
+    data, live = folder
+    net = _copy(data, live)
+    real_over = own.overwrite_before_delete
+
+    def dies_midway(folder_, name, held):
+        with open(net, "r+b") as f:
+            f.write(os.urandom(4096))
+        st = os.stat(net)
+        os.utime(net, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))  # the times moved, whatever the clock's grain
+        raise RuntimeError("the process stopped here")
+
+    monkeypatch.setattr(own, "overwrite_before_delete", dies_midway)
+    with pytest.raises(RuntimeError):
+        own.remove_copy(net.name)
+    monkeypatch.setattr(own, "overwrite_before_delete", real_over)
+    listed = own.list_copies()
+    assert listed["unrecorded"] == 0
+    assert {c["name"]: c for c in listed["copies"]}[net.name]["plaintext"] is True
+    rewrites = []
+    real = ce.rewrite_one_file
+    monkeypatch.setattr(ce, "rewrite_one_file", lambda fd, where: rewrites.append(1) or real(fd, where))
+    second = own.remove_copy(net.name)
+    assert second["removed"] and rewrites == [1] and second["note"] == own.LIMIT_PLAIN and not net.exists(), second
+
+
+@pytest.mark.parametrize("which", ["copy", "leftover"])
+def test_a_rewrite_that_wrote_nothing_takes_its_pending_mark_back(folder, monkeypatch, which):
+    """Delta reads A and B on e73f5b675: a rewrite refused before it wrote anything leaves no pending mark behind."""
+    from src.backup import own_net as own
+    from src.database import enc_leftover as el
+
+    data, live = folder
+    p = _copy(data, live) if which == "copy" else _leftover(data, "corpus.db", None)
+    monkeypatch.setattr(own, "overwrite_before_delete", lambda *a, **k: own.NOT_OVERWRITTEN)
+    out = own.remove_copy(p.name) if which == "copy" else el.remove_leftover(p.name)
+    assert not out["removed"] and p.exists(), out
+    assert own.overwritten_before(p.name, os.lstat(p)) is None
+    assert p.name not in own._marks()

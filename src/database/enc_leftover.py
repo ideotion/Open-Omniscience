@@ -247,6 +247,7 @@ def remove_leftover(name: str, busy: list[str] | Callable[[], list[str]] | None 
                 # R1039 (2), across processes too: the command-line encryption runs in a process of its own, whose export this
                 # process cannot count; a leftover written to within the last minutes may still be its live output
                 prior = own_net.overwritten_before(name, at)  # by name, as the mark was written (row 591: a handle's times can differ on Windows); this app's own rewrite moved its time: never "recent" for that
+                # a pending mark is a rewrite that may have written only its first page: still this app's own time change
                 if not prior and time.time() - held.st_mtime < RECENT_S:
                     return {**out, "message": RECENT}
                 kind = prior.get("plain") if prior else own_net.header_kind(fd)
@@ -255,6 +256,7 @@ def remove_leftover(name: str, busy: list[str] | Callable[[], list[str]] | None 
                     own_net.note_overwritten(name, held, "pending", kind)
                     overwrite = own_net.overwrite_before_delete(folder, name, held)
                     if overwrite not in ("whole", "partial"):
+                        own_net._undo_pending(name, held, prior, kind)
                         msg = NOT_OVERWRITTEN if overwrite == own_net.NOT_OVERWRITTEN else NOT_IDENTIFIED
                         return {**out, "message": msg}
                     # marked now, before anything below can stop the delete (security read A of #2709)

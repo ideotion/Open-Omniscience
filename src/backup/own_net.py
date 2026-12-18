@@ -667,7 +667,7 @@ def list_copies() -> dict:
             out["count"] += 1
             out["bytes"] += st.st_size
             got = _recorded(record.get(name))
-            if got is None or tuple(got[0]) != _file_id(st):
+            if got is None or not _matches_record(name, st, got[0]):
                 out["unrecorded"] += 1
                 continue
             held = _held(record, name)
@@ -746,7 +746,7 @@ def remove_copy(name: str, busy: list[str] | Callable[[], list[str]] | None = No
                 # The record's whole identity is compared with a stat by NAME, as it was taken (note_made) and as the list
                 # compares it: on Windows a stat by name and a stat of an open handle can disagree on the times (row 591,
                 # seen on windows-2025 runners), so the handle is matched to the name by device and file number only.
-                if not stat.S_ISREG(at.st_mode) or not stat.S_ISREG(held.st_mode) or _file_id(at) != tuple(got[0]):
+                if not stat.S_ISREG(at.st_mode) or not stat.S_ISREG(held.st_mode) or not _matches_record(name, at, got[0]):
                     return {**out, "message": NOT_IDENTIFIED}
                 if (at.st_dev, at.st_ino) != (held.st_dev, held.st_ino):
                     return {**out, "message": NOT_IDENTIFIED}
@@ -768,6 +768,7 @@ def remove_copy(name: str, busy: list[str] | Callable[[], list[str]] | None = No
                     note_overwritten(name, held, "pending", kind)
                     overwrite = overwrite_before_delete(folder, name, held)
                     if overwrite not in ("whole", "partial"):
+                        _undo_pending(name, held, prior, kind)
                         return {**out, "message": overwrite}
                     # the rewrite moved the file's times: the record follows it, so a delete that then fails can be tried again
                     with suppress(Exception):
@@ -822,6 +823,16 @@ def _marks() -> dict:
     return got if isinstance(got, dict) else {}
 
 
+def _matches_record(name: str, st: os.stat_result, recorded) -> bool:
+    """Whether ``st`` is the copy the record names: its whole identity, or, for a copy this app was rewriting (a mark on it),
+    the same device, file number and size (a stop inside the rewrite moved its times before the record could follow;
+    delta read B on e73f5b675)."""
+    want = tuple(recorded)
+    if want == _file_id(st):
+        return True
+    return want[:3] == (st.st_dev, st.st_ino, st.st_size) and overwritten_before(name, st) is not None
+
+
 def overwritten_before(name: str, st: os.stat_result) -> dict | None:
     """The mark :func:`note_overwritten` left for the file ``name`` when it is still that very file (``st``), else None.
 
@@ -839,10 +850,20 @@ def overwritten_before(name: str, st: os.stat_result) -> dict | None:
     return None
 
 
+def _undo_pending(name: str, st: os.stat_result, prior: dict | None, plain: bool | None) -> None:
+    """A rewrite that wrote nothing: the ``pending`` mark goes, and an earlier mark of the same file comes back as it was."""
+    if prior is not None:
+        note_overwritten(name, st, str(prior.get("outcome") or "partial"), plain)
+    else:
+        drop_overwritten(name)
+
+
 def note_overwritten(name: str, st: os.stat_result, outcome: str, plain: bool | None) -> None:
-    """Record that ``name`` (now ``st``) was rewritten by a delete, before that delete tries the unlink, so every way the delete
-    can stop afterwards leaves the mark (security read A of #2709); a delete that removes the file drops it. Never raises: a
-    mark that cannot be written leaves the next delete reading the rewritten first bytes (stated limit)."""
+    """Record that a delete is rewriting (``pending``, written just before the rewrite starts) or has rewritten (``whole`` or
+    ``partial``, written as soon as the rewrite returns) the file ``name`` (``st``), so a stop at any point after the first
+    byte is written leaves the mark (security reads of #2709); a delete that removes the file drops it, and a rewrite that
+    wrote nothing takes its ``pending`` mark back. Never raises: a mark that cannot be written leaves the next delete reading
+    the rewritten first bytes (stated limit)."""
     from src.safety.file_lock import atomic_replace, file_lock
 
     with suppress(Exception):
@@ -854,6 +875,9 @@ def note_overwritten(name: str, st: os.stat_result, outcome: str, plain: bool | 
             # a safety copy's mark goes once its file is gone; a leftover beside a store elsewhere keeps its own until its delete
             marks = {k: v for k, v in marks.items() if k == name or not re.match(COPY_NAME, k) or (path.parent / k).exists()}
             prev = marks.get(name) if isinstance(marks.get(name), dict) else {}
+            # what a mark of an EARLIER file under this name said is not inherited (delta read A on e73f5b675)
+            if prev and not (isinstance(prev.get("file"), list) and prev["file"][:3] == [st.st_dev, st.st_ino, st.st_size]):
+                prev = {}
             # a partial pass is never upgraded by a later mark of the same file: "whole" only when this pass wrote it all
             marks[name] = {"file": list(_file_id(st)), "outcome": outcome,
                            "plain": prev.get("plain", plain) if prev else plain}
