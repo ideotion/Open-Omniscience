@@ -170,7 +170,7 @@ def test_a_job_the_restore_stopped_yields_rather_than_cancels_and_is_started_aga
 def test_the_restores_start_the_stopped_jobs_again_in_their_finally():
     vj = (ROOT / "src/backup/volume_job.py").read_text("utf-8")
     fin = vj[vj.index("refuse_while_writer_jobs_run(") :]
-    assert "start_jobs_stopped_for_restore()" in fin[: fin.index("resume_after_exclusive_operation(was_paused")], "volume restore's finally"
+    assert "start_jobs_stopped_for_restore(resume_paused=False)" in fin[: fin.index("resume_after_exclusive_operation(was_paused")], "volume restore's finally"
     legacy = (ROOT / "src/api/backup_v2.py").read_text("utf-8")
     body = python_function_source(legacy, "restore_legacy_path")
     assert body.count("start_jobs_stopped_for_restore()") == 2, "the staging failure and the finally"

@@ -906,7 +906,6 @@ def test_a_direct_restore_starts_the_drain_before_the_paused_jobs(monkeypatch):
     monkeypatch.setattr(runner, "exclusive_window_open", lambda: False)
     monkeypatch.setattr(background, "start_jobs_after_refusal", lambda kinds: calls.append("drain") or [])
     monkeypatch.setattr(background, "resume_jobs_after_import", lambda owner=None: calls.append("resume"))
-    monkeypatch.setattr(merge, "_machine_held", lambda: False)
     merge.start_jobs_stopped_for_restore()
     assert calls[:2] == ["drain", "resume"]
 
@@ -924,12 +923,17 @@ def test_a_direct_restore_still_holding_the_machine_leaves_the_resume_to_its_cal
     monkeypatch.setattr(runner, "exclusive_window_open", lambda: False)
     monkeypatch.setattr(background, "start_jobs_after_refusal", lambda kinds: calls.append("drain") or [])
     monkeypatch.setattr(background, "resume_jobs_after_import", lambda owner=None: calls.append("resume"))
-    monkeypatch.setattr(merge, "_machine_held", lambda: True)
-    merge.start_jobs_stopped_for_restore()
+    merge.start_jobs_stopped_for_restore(resume_paused=False)
+    assert calls == ["drain"]
+    monkeypatch.setattr(runner, "exclusive_window_open", lambda: True)  # inside another holder's window too
+    merge.start_jobs_stopped_for_restore(resume_paused=False)
     assert calls == ["drain"]
     src = inspect.getsource(volume_job)
-    released = src.index("resume_after_exclusive_operation(was_paused, claim=hold_claim)")
-    assert src.index("resume_jobs_after_import()", released) > released
+    final = src.index("start_jobs_stopped_for_restore(resume_paused=False)")
+    released = src.index("resume_after_exclusive_operation(was_paused, claim=hold_claim)", final)
+    resumed = src.index("resume_jobs_after_import()", released)
+    block = src[final:resumed]
+    assert "finally:" not in block and "\n            except" not in block, "the resume sits in the same finally as the release"
 
 
 def test_a_run_ended_by_a_parked_refusal_reads_as_an_error_not_a_stop():

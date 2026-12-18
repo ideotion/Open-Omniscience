@@ -12559,17 +12559,6 @@ def writer_jobs_refusal() -> str | None:
     return None
 
 
-def _machine_held() -> bool:
-    """Does an exclusive hold (a restore's collection pause) hold the machine now? Unreadable reads as not held (the resume then runs
-    now; a job that declines under a hold is started again by its own later trigger)."""
-    try:
-        from src.scheduler.runner import get_scheduler
-
-        return bool(get_scheduler().holds_exclusive())
-    except Exception:  # noqa: BLE001
-        return False
-
-
 def window_parking_refusal() -> str | None:
     """Row 1110: the refusal an import queue start raises while a writer runs that itself waits for an import's window (the summary and
     translation queue), naming it; None when none runs. Never raises."""
@@ -12597,7 +12586,7 @@ def _remember_stopped(kinds: list[str]) -> None:
         _STOPPED_FOR_RESTORE.update(kinds)
 
 
-def start_jobs_stopped_for_restore() -> list[str]:
+def start_jobs_stopped_for_restore(*, resume_paused: bool = True) -> list[str]:
     """Start again the jobs a committing restore stopped, whatever its outcome (R659): called where a restore ends (the volume restore's
     and the single-file restore's ``finally``) and by a refusal. A successful import with its re-index deferred has already started the
     drain (``hand_off_reindex``; this start then finds it running and does nothing); a refused, failed or stopped restore, or one that
@@ -12613,15 +12602,18 @@ def start_jobs_stopped_for_restore() -> list[str]:
 
         if exclusive_window_open():
             # Inside an import run, the run starts the drain once, when it ends. Row 1110: a restore asked for directly inside another
-            # holder's window still closes its own pause (a pause an import queue run owns is left alone: no owner given here).
-            resume_jobs_after_import()
+            # holder's window still closes its own pause (a pause an import queue run owns is left alone: no owner given here), unless
+            # the caller resumes it itself after its own hold (``resume_paused=False``).
+            if resume_paused:
+                resume_jobs_after_import()
             return []
         started = start_jobs_after_refusal(kinds)
         # Row 1110: a restore asked for directly ends here whichever way it ended: the jobs the app started and it paused, or whose start
-        # it held, start again now, AFTER the drain's start (the daily counts and the heal defer to a running drain). Not while the
-        # restore still holds the machine (the volume restore's collection pause, released just after this): started under it, the
-        # Insights indexing would decline and not be asked again, so that caller resumes them once its hold is released.
-        if not _machine_held():
+        # it held, start again now, AFTER the drain's start (the daily counts and the heal defer to a running drain). Not when the
+        # caller still holds the machine (``resume_paused=False``: the volume restore, whose collection pause is released just after
+        # this): started under it, the Insights indexing would decline and not be asked again, so that caller resumes them itself once
+        # its hold is released.
+        if resume_paused:
             resume_jobs_after_import()
         # R825: a store swapped in with an open index window (the working copy carries the drain's marker) gets
         # its keyword indexes back: by the drain started again (it adopts the marker), else by the background

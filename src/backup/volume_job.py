@@ -1275,7 +1275,9 @@ class VolumeBackupManager:
             finally:
                 from src.backup.merge import start_jobs_stopped_for_restore
 
-                start_jobs_stopped_for_restore()  # the jobs this restore stopped (R659), whatever its outcome; never raises
+                # The jobs this restore stopped (R659), whatever its outcome; never raises. The ones it paused (row 1110) start below,
+                # once its own hold is released.
+                start_jobs_stopped_for_restore(resume_paused=False)
                 try:
                     resume_after_exclusive_operation(was_paused, claim=hold_claim)
                 except Exception as exc:  # noqa: BLE001 - the resume is a courtesy, never load-bearing

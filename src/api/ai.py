@@ -769,7 +769,8 @@ def _langdetect_worker(
         if not continuous:
             break
     tally["remaining_unclassified"] = tally["none"]
-    # Row 1110: a run that stepped aside for an import is "paused" (it starts again when the import ends), never "cancelled".
+    # Row 1110: a run that stepped aside for an import is "paused" (it starts again with the next collection pass after the import),
+    # never "cancelled".
     stopped_as = "paused" if getattr(ctx, "pausing_for_import", False) else "cancelled"
     _save_langdetect_state({**tally, "state": stopped_as if tally.get("aborted") else "done"})
     return tally
