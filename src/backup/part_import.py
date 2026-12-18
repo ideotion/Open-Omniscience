@@ -138,17 +138,19 @@ def parts_refusal(main: Path) -> str | None:
     from src.database.connect import is_encrypted_file
 
     try:
-        from src.database import encrypt_tool
-
-        if encrypt_tool.export_running():
-            return ENCRYPTING
-    except Exception:  # noqa: BLE001 - cannot tell whether an encryption runs: refused, the safe side
-        return ENCRYPTING
-    try:
-        if is_encrypted_file(Path(main)) is not True:
-            return NOT_ENCRYPTED
+        encrypted = is_encrypted_file(Path(main)) is True
     except Exception:  # noqa: BLE001 - a header that cannot be read is not shown encrypted
-        return NOT_ENCRYPTED
+        encrypted = False
+    if not encrypted:
+        # Refused either way; the words say whether an encryption is running in this process (the library's own export
+        # leaves its header plaintext until the swap). Asked only here: on an encrypted main file a running export is
+        # another store's, which changes nothing about how the main file is opened.
+        try:
+            from src.database import encrypt_tool
+
+            return ENCRYPTING if encrypt_tool.export_running() else NOT_ENCRYPTED
+        except Exception:  # noqa: BLE001 - whether one runs cannot be told: refused all the same
+            return NOT_ENCRYPTED
     try:
         import os
 
@@ -302,7 +304,9 @@ _UNIQUE_IN_PART: dict[str, str] = {
 
 #: Row 1084: the durable record, in the main file, that a batch's part-bound articles are owed to a part. Written in the
 #: working copy before the swap (so it goes live with it), cleared when phase 2 ends; one left behind means a crash between
-#: the swap and the last seal, and :func:`owed_part_imports` says which batch to import again.
+#: the swap and the last seal, a load that stopped, or (row 1109) a load the guard refused because the library changed
+#: between the merge and the load (that record keeps its planned count and no reason: the reason is in the run's report),
+#: and :func:`owed_part_imports` says which batch to import again.
 OWED_PREFIX = "library_part_owed:"
 
 
@@ -321,7 +325,8 @@ def _note_owed(con: Any, batch_id: int, n: int, reason: str | None = None) -> No
 
 
 def owed_part_imports(con: Any) -> list[dict]:
-    """The batches whose part-bound articles never reached a part (a crash after the swap): import them again."""
+    """The batches whose part-bound articles never reached a part (a crash after the swap, a stopped or refused load):
+    import them again."""
     import json
 
     out = []
@@ -410,7 +415,8 @@ def load_library_parts(
 ) -> dict[str, Any]:
     """Phase 2: write ``plan``'s articles (phase 1's ``results["_library_part"]``) into new parts. Returns the report:
     ``loaded`` (articles written), ``junk`` (of them, stamped by the screening), ``parts`` (one entry per sealed part),
-    ``not_imported`` (articles phase 1 left out of the main file that no part took, with the reason)."""
+    ``not_imported`` (articles phase 1 left out of the main file that no part took, with the reason); ``refused`` True when
+    :func:`parts_refusal` refused the load before anything was opened (row 1109)."""
     from src.analytics.criteria_calibration import CRITERIA_VERSION
 
     out: dict[str, Any] = {"loaded": 0, "junk": 0, "parts": [], "not_imported": 0, "screened_with": CRITERIA_VERSION}

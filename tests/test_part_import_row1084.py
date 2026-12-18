@@ -46,14 +46,20 @@ def _parts_allowed_on_this_plaintext_main(monkeypatch):
     from src.database import connect as connect_mod
 
     real = connect_mod.connect
+    hosted: list[str] = []
 
     def no_keyless_encrypting_open(path, *a, **kw):
         # The bypass holds only while no connection here is the mixed open the guard exists for (a keyed staged copy would
         # make the load read this plaintext main file through sqlcipher3, beside the standard library's connections).
-        assert not kw.get("sqlcipher_host"), "a keyed staged copy reached the guard-less tests: put it with the guard live"
+        # Recorded and failed at teardown, since the load's own ``except Exception`` would swallow an assertion here.
+        if kw.get("sqlcipher_host"):
+            hosted.append(str(path))
+            raise RuntimeError("a keyed staged copy reached the guard-less tests")
         return real(path, *a, **kw)
 
     monkeypatch.setattr(connect_mod, "connect", no_keyless_encrypting_open)
+    yield
+    assert not hosted, f"a keyed staged copy reached the guard-less tests (put it with the guard live): {hosted}"
 
 
 @pytest.fixture(scope="module")

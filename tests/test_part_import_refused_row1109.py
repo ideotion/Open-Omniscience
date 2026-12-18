@@ -133,8 +133,17 @@ def test_the_guard_reads_the_file_never_a_setting(tmp_path, monkeypatch):
     monkeypatch.setattr(encrypt_segments, "plaintext_parts", lambda main: ["corpus:seg-1"])
     assert part_import.parts_refusal(plain) == part_import.ENCRYPTION_UNFINISHED
     monkeypatch.setattr(encrypt_segments, "plaintext_parts", lambda main: [])
+    # Another store's export beside an encrypted main file changes nothing about how the main file opens: allowed.
     monkeypatch.setattr(encrypt_tool, "export_running", lambda: True)
-    assert part_import.parts_refusal(plain) == part_import.ENCRYPTING
+    assert part_import.parts_refusal(plain) is None
+    monkeypatch.setattr(connect_mod, "is_encrypted_file", lambda p: False)
+    assert part_import.parts_refusal(plain) == part_import.ENCRYPTING  # the library's own export: its header still plaintext
+
+    def cannot_tell():
+        raise RuntimeError("cannot tell")
+
+    monkeypatch.setattr(encrypt_tool, "export_running", cannot_tell)
+    assert part_import.parts_refusal(plain) == part_import.NOT_ENCRYPTED
     monkeypatch.setattr(encrypt_tool, "export_running", lambda: False)
 
     monkeypatch.setattr(connect_mod, "is_encrypted_file", lambda p: True)
@@ -171,6 +180,47 @@ def test_an_encrypted_main_file_with_no_part_left_plaintext_is_allowed(tmp_path,
     assert part_import.parts_refusal(main) is None
 
 
+@posix_only
+def test_a_load_refused_after_the_merge_allowed_it_says_not_imported_and_keeps_the_owed_record(data, backup, monkeypatch):
+    """The order the release line describes: phase 1 allowed (the library looked encrypted then), the library changed, phase
+    2 refused. Nothing is opened for the load; the report says the articles were not imported; the owed record phase 1 wrote
+    (now in the live main file) keeps its count, so the batch to import again is still named after the report is gone."""
+    from src.database import connect as connect_mod
+
+    main = data / "open_omniscience.db"
+    _schema(main)
+    monkeypatch.setattr("src.backup.sqlite_backup.live_db_path", lambda: main)
+    real = segment_open.start_in_background
+    monkeypatch.setattr(segment_open, "start_in_background", lambda factory=None: real(
+        factory or (lambda: sqlite3.connect(main, isolation_level=None, check_same_thread=False))))
+    try:
+        monkeypatch.setattr(part_import, "parts_refusal", lambda m: None)  # phase 1: allowed
+        working = main.with_name("part-working.db")
+        shutil.copyfile(main, working)
+        sink: dict = {}
+        _counts, batch_id = merge_corpus(backup, working, _BATCH_META, library_part=sink)
+        os.replace(working, main)
+        assert sink["ids"]
+        monkeypatch.setattr(part_import, "parts_refusal", lambda m: part_import.NOT_ENCRYPTED)  # the library changed
+        opened: list[Path] = []
+        real_connect = connect_mod.connect
+        monkeypatch.setattr(connect_mod, "connect", lambda path, *a, **kw: (opened.append(Path(path)), real_connect(path, *a, **kw))[1])
+        report = part_import.load_library_parts(backup, sink, batch_id=int(batch_id), main_path=main)
+        assert not opened
+        assert report["refused"] is True and report["loaded"] == 0 and report["not_imported"] == len(sink["ids"])
+        assert report["not_imported_reason"] == part_import.LOAD_REFUSED[part_import.NOT_ENCRYPTED]
+        con = sqlite3.connect(main)
+        try:
+            owed = part_import.owed_part_imports(con)
+        finally:
+            con.close()
+        assert [o["batch"] for o in owed] == [int(batch_id)] and owed[0]["articles"] == len(sink["ids"]), owed
+        assert not _part_files(data)
+    finally:
+        assert segment_open.wait_started(30)
+        segment_open.close_all()
+
+
 _KEY = "row-1109 encrypted library"
 
 
@@ -178,8 +228,8 @@ _KEY = "row-1109 encrypted library"
 @needs_driver
 def test_an_encrypted_library_takes_a_keyed_staged_copy_into_a_part_with_no_mixed_open(data, backup, tmp_path, monkeypatch):
     """The configuration parts are written in from now on, end to end with the guard live: an encrypted main file and the
-    import's keyed staged copy. Every connection to the main file is the encrypting driver's own keyed one (never a keyless
-    ``sqlcipher_host`` open of a plaintext file), and the part is written encrypted."""
+    import's keyed staged copy reach an encrypted part, with no connect() of a PLAINTEXT file through the encrypting driver
+    on the way (the spy records any; this proves the allowed path works, the refusal tests above prove the guard)."""
     from src.backup import staged_key
     from src.database import connect as connect_mod
     from src.database.encrypt_tool import encrypt_database
@@ -204,7 +254,7 @@ def test_an_encrypted_library_takes_a_keyed_staged_copy_into_a_part_with_no_mixe
         real = connect_mod.connect
 
         def spy(path, *a, **kw):
-            if kw.get("sqlcipher_host") and connect_mod.is_encrypted_file(Path(path)) is not True:
+            if kw.get("sqlcipher_host") and connect_mod.is_encrypted_file(Path(path)) is False:
                 hosted.append(Path(path))  # a keyless encrypting open of a PLAINTEXT file (an encrypted one opens keyed)
             return real(path, *a, **kw)
 
@@ -218,7 +268,7 @@ def test_an_encrypted_library_takes_a_keyed_staged_copy_into_a_part_with_no_mixe
         assert sink["ids"] and report["loaded"] == len(sink["ids"]) and "error" not in report, report
         parts = _part_files(data)
         assert parts and all(connect_mod.is_encrypted_file(p) is True for p in parts)
-        assert not [p for p in hosted if p.resolve() == main.resolve()], "the main file was opened keyless through sqlcipher3"
+        assert not hosted, f"a plaintext file was opened keyless through sqlcipher3: {hosted}"
     finally:
         assert segment_open.wait_started(30)
         segment_open.close_all()
@@ -256,7 +306,9 @@ def test_one_guard_is_asked_before_any_part_is_planned_opened_or_written():
     main file's connections open; phase 1 before any article is bound; and the only builder of a part in ``src`` is the
     load (a new one must ask the guard too, and be added here)."""
     _calls_in_order(part_import.load_library_parts, "parts_refusal", ("_live_shared", "_reader", "shared_factory"))
-    _calls_in_order(part_import.plan_library_part, "parts_refusal", ("_hashes_in_parts",))
+    _calls_in_order(part_import.plan_library_part, "parts_refusal", ("_hashes_in_parts", "_note_owed", "_inc_has_table"))
+    plan_src = _dedent(part_import.plan_library_part)
+    assert plan_src.index("parts_refusal(") < plan_src.index("INSERT INTO temp.part_bound"), "an article is bound before the guard"
     src = Path(part_import.__file__).resolve().parents[1]
     builders = sorted(
         str(p.relative_to(src)) for p in src.rglob("*.py")
