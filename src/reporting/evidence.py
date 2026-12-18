@@ -499,14 +499,28 @@ def _leaf(item: dict) -> str:
     return hashlib.sha256(canonical_bytes(item)).hexdigest()
 
 
-def build_manifest(articles, *, case_name: str | None = None, dossier: dict | None = None) -> dict:
+def build_manifest(
+    articles, *, case_name: str | None = None, dossier: dict | None = None, scope: dict | None = None
+) -> dict:
     """Build the unsigned manifest (items + Merkle root + metadata).
+
+    ``articles`` may be any iterable (row 1135 hands in a chunked reader, so the stored text of a large
+    scope is never held at once; each article's text is hashed and let go).
 
     ``dossier`` (S08-01 S2) is written as ``manifest.dossier``. It is not a Merkle leaf: the
     signature is over the whole canonical manifest, so it is covered by the signature, and
     :func:`verify_bundle` checks it with no change. A bundle without it is byte-for-byte the
-    bundle this function always wrote."""
+    bundle this function always wrote.
+
+    ``scope`` (row 1135, R1078): for a selection made by a search, ``{"query": ..., "complete": True}``; the
+    manifest records it with ``match_count``, the exact number of articles written, which the caller has
+    made every match (``src.reporting.evidence_scope``). A given ``match_count`` that differs from the items
+    written is refused here, and :func:`verify_bundle` checks the same equality."""
     items = [_article_item(a) for a in articles]
+    if scope is not None:
+        scope = {**scope, "match_count": scope.get("match_count", len(items))}
+        if scope.get("complete") is not True or scope["match_count"] != len(items):
+            raise ValueError("refused: an evidence bundle is built only from every article its scope matched")
     leaves = [_leaf(it) for it in items]
     merkle_root = compute_merkle_root(leaves) if leaves else None
     manifest: dict = {
@@ -519,6 +533,8 @@ def build_manifest(articles, *, case_name: str | None = None, dossier: dict | No
     }
     if dossier is not None:
         manifest["dossier"] = dossier
+    if scope is not None:
+        manifest["scope"] = scope
     return manifest
 
 
@@ -534,9 +550,14 @@ def sign_manifest(manifest: dict, key: Ed25519PrivateKey) -> dict:
 
 
 def build_signed_bundle(
-    articles, key: Ed25519PrivateKey, *, case_name: str | None = None, dossier: dict | None = None
+    articles,
+    key: Ed25519PrivateKey,
+    *,
+    case_name: str | None = None,
+    dossier: dict | None = None,
+    scope: dict | None = None,
 ) -> dict:
-    return sign_manifest(build_manifest(articles, case_name=case_name, dossier=dossier), key)
+    return sign_manifest(build_manifest(articles, case_name=case_name, dossier=dossier, scope=scope), key)
 
 
 # --------------------------------------------------------------------------- #
@@ -565,8 +586,12 @@ def verify_bundle(bundle: dict, *, trusted_public_key: str | None = None) -> tup
     if trusted_public_key is not None and bundle_key != trusted_public_key:
         return False, "signed by an untrusted key (does not match the pinned public key)"
 
+    items = manifest.get("items", [])
+    if not isinstance(items, list):
+        return False, "malformed bundle: not the shape this app exports"
+
     # 1. Recompute the Merkle root from the full items as presented.
-    leaves = [_leaf(it) for it in manifest.get("items", [])]
+    leaves = [_leaf(it) for it in items]
     recomputed = compute_merkle_root(leaves) if leaves else None
     if recomputed != manifest.get("merkle_root"):
         return False, "merkle root mismatch (an item was altered/added/removed)"
@@ -586,6 +611,19 @@ def verify_bundle(bundle: dict, *, trusted_public_key: str | None = None) -> tup
         return False, "malformed signature or public key"
     except InvalidSignature:
         return False, "signature does not match (manifest altered or wrong key)"
+
+    # 3. Row 1135 (R1078): the counts the manifest states must describe the items it carries. ``item_count`` has
+    # always been written as the number of items, so a bundle made before this check still passes it (an altered
+    # item fails the Merkle step above first). ``scope`` (a search's query, its exact match count, and that the set
+    # is complete) is only in bundles made since; a signer who left articles out cannot also claim the whole scope.
+    if "item_count" in manifest and manifest.get("item_count") != len(items):
+        return False, "item count mismatch (the manifest states a different number of items than it carries)"
+    scope = manifest.get("scope")
+    if scope is not None:
+        if not isinstance(scope, dict) or scope.get("complete") is not True:
+            return False, "scope is not marked complete (a bundle must hold every article its search matched)"
+        if scope.get("match_count") != len(items):
+            return False, "scope count mismatch (the search matched a different number of articles than the bundle holds)"
 
     if trusted_public_key is None:
         return (

@@ -1059,7 +1059,10 @@
         document.body.appendChild(a); a.click(); a.remove();
         URL.revokeObjectURL(a.href);
         toast(`Methods appendix downloaded (${r.article_count} articles).`);
-      } catch (e) { toast(_failMsg("Methods export failed: {error}", e), "err"); }
+      } catch (e) {
+        const refused = (typeof evidenceScopeRefusal === "function" && typeof _evTf === "function") ? evidenceScopeRefusal(e, _evTf()) : null;
+        toast(refused || _failMsg("Methods export failed: {error}", e), "err");
+      }
     }
 
     // The "AI" pill (B4, 2026-07-24 field-feedback Session B — was the "LLM" pill,

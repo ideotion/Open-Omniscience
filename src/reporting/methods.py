@@ -35,9 +35,26 @@ def build_methods_markdown(
     notes: str | None,
     corpus_total: int,
     corpus_range: tuple[str | None, str | None],
+    ids_given: int | None = None,
 ) -> str:
-    """Render the appendix. ``articles`` are ORM Article rows (already selected)."""
+    """Render the appendix. ``articles`` are ORM Article rows (already selected), in id order, any iterable.
+
+    Row 1136 (R1079): the count printed is always the exact number of articles in the table, and the appendix says
+    which set that is. A query's selection is every article it matched (row 1135: the selection refuses a scope it
+    cannot hold, naming the count, rather than cutting it), so no "at least" figure is needed and none is printed.
+    ``ids_given``: for an explicit id list, how many ids the request named, so ids that are not stored articles are
+    accounted for rather than silently dropped."""
     now = datetime.now(UTC).isoformat(timespec="seconds")
+    if isinstance(articles, list | tuple):
+        articles = sorted(articles, key=lambda x: x.id)
+    rows: list[str] = []
+    for i, a in enumerate(articles, 1):
+        pub = a.published_at.date().isoformat() if a.published_at else ""
+        src = (getattr(a.source, "name", "") or "").replace("|", "\\|")
+        title = (a.title or "(untitled)").replace("|", "\\|")
+        url = a.url.replace("|", "\\|")
+        rows.append(f"| {i} | {title} | {src} | {pub} | {url} | `{a.hash}` |")
+    n = len(rows)
     lines: list[str] = []
     lines.append(f"# Methods appendix — {case_name or 'untitled analysis'}")
     lines.append("")
@@ -47,10 +64,13 @@ def build_methods_markdown(
     lines.append("## Selection")
     if query:
         lines.append(f"- **Query (verbatim, Boolean FTS):** `{query}`")
+        lines.append(f"- **Articles selected:** {n} (exact: every article the query matched, all listed below; "
+                     f"none chosen by relevance)")
     else:
-        lines.append(f"- **Selection:** {len(articles)} explicitly listed article id(s) "
-                     f"(no query).")
-    lines.append(f"- **Articles selected:** {len(articles)}")
+        given = ids_given if ids_given is not None else n
+        lines.append(f"- **Selection:** {given} explicitly listed article id(s) (no query).")
+        lines.append(f"- **Articles selected:** {n} (exact: the listed ids that are stored articles, all listed below"
+                     + (f"; {given - n} of the ids named no stored article" if given > n else "") + ")")
     lines.append(f"- **Corpus at generation time:** {corpus_total} stored articles"
                  + (f", published {corpus_range[0]} → {corpus_range[1]}"
                     if corpus_range[0] else ""))
@@ -61,12 +81,7 @@ def build_methods_markdown(
     lines.append("")
     lines.append("| # | Title | Source | Published | URL | Content SHA-256 |")
     lines.append("|---|-------|--------|-----------|-----|-----------------|")
-    for i, a in enumerate(sorted(articles, key=lambda x: x.id), 1):
-        pub = a.published_at.date().isoformat() if a.published_at else ""
-        src = (getattr(a.source, "name", "") or "").replace("|", "\\|")
-        title = (a.title or "(untitled)").replace("|", "\\|")
-        url = a.url.replace("|", "\\|")
-        lines.append(f"| {i} | {title} | {src} | {pub} | {url} | `{a.hash}` |")
+    lines.extend(rows)
     lines.append("")
     lines.append("## Verification")
     lines.append("")

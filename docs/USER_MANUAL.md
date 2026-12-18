@@ -3634,6 +3634,8 @@ hash, bound by a **domain‑separated Merkle root** and an **Ed25519 signature**
 Verify offline with `scripts/verify_evidence.py <bundle.json> [signer_pubkey]`.
 Exposed at `POST /api/reports/evidence` and `/api/reports/evidence/verify`.
 
+A bundle made from a search holds **every** article the search matched, never only the most relevant ones: the manifest records the query, the exact number of matches and that the set is complete, and verification checks that number against the items. A search that matches more than 100,000 articles (`OO_EVIDENCE_MAX_ARTICLES`) is refused before anything is written, with the exact count, so you can narrow it; the methods appendix follows the same rule and always prints the exact count. Before 0.7, a bundle made from a search with more than 20,000 matches held only the best 20,000 and did not say so: re-make such a bundle.
+
 The signing key lives in `keys/evidence_ed25519.pem` under your data folder. On an encrypted
 store it is wrapped under your passphrase (a key made before is wrapped, unchanged, the first time
 an export loads it with the store unlocked), so a copy of the data folder alone cannot sign as

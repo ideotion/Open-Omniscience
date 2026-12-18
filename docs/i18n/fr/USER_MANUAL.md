@@ -3623,6 +3623,8 @@ de contenu, liés par une **racine de Merkle à séparation de domaine** et une 
 Vérifiez hors ligne avec `scripts/verify_evidence.py <bundle.json> [signer_pubkey]`.
 Exposé à `POST /api/reports/evidence` et `/api/reports/evidence/verify`.
 
+Un paquet fait à partir d'une recherche contient **tous** les articles trouvés, jamais seulement les plus pertinents : le manifeste enregistre la requête, le nombre exact de résultats et le fait que l'ensemble est complet, et la vérification compare ce nombre aux éléments. Une recherche qui trouve plus de 100 000 articles (`OO_EVIDENCE_MAX_ARTICLES`) est refusée avant toute écriture, avec le nombre exact, pour que vous puissiez l'affiner ; l'annexe méthodologique suit la même règle et affiche toujours le nombre exact. Avant la 0.7, un paquet fait à partir d'une recherche de plus de 20 000 résultats ne contenait que les 20 000 meilleurs sans le dire : refaites un tel paquet.
+
 La clé de signature se trouve dans `keys/evidence_ed25519.pem` sous votre dossier de données. Sur un
 stockage chiffré, elle est enveloppée sous votre phrase secrète (une clé créée auparavant est enveloppée, telle quelle, la première fois
 qu'un export la charge avec le stockage déverrouillé), si bien qu'une copie du seul dossier de données ne peut pas signer à votre place ;
