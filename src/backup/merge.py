@@ -8323,6 +8323,48 @@ _CONFLICT_EVENT_INSERT = (
 )
 
 
+#: The bounds the load path holds an event to (src/conflict/store.py, src/conflict/ucdp.py): an incoming row outside them is
+#: not carried, so a forged backup cannot plant what a load would never write. A literal; appended after the WHERE.
+_CONFLICT_EVENT_VALID = (
+    " AND i.event_id IS NOT NULL"
+    " AND (i.iso2 IS NULL OR (length(i.iso2) = 2 AND i.iso2 GLOB '[A-Z][A-Z]'))"
+    " AND (i.latitude IS NULL OR i.latitude BETWEEN -90 AND 90) AND (i.longitude IS NULL OR i.longitude BETWEEN -180 AND 180)"
+    " AND coalesce(i.deaths_low, 0) >= 0 AND coalesce(i.deaths_best, 0) >= 0 AND coalesce(i.deaths_high, 0) >= 0"
+    " AND coalesce(i.deaths_a, 0) >= 0 AND coalesce(i.deaths_b, 0) >= 0 AND coalesce(i.deaths_civilians, 0) >= 0"
+    " AND coalesce(i.deaths_unknown, 0) >= 0"
+    " AND length(coalesce(i.conflict_name, '')) <= 300 AND length(coalesce(i.dyad_name, '')) <= 300"
+    " AND length(coalesce(i.side_a, '')) <= 300 AND length(coalesce(i.side_b, '')) <= 300"
+    " AND length(coalesce(i.country, '')) <= 120 AND length(coalesce(i.region, '')) <= 60"
+    " AND length(coalesce(i.adm_1, '')) <= 200 AND length(coalesce(i.adm_2, '')) <= 200"
+    " AND length(coalesce(i.where_description, '')) <= 500 AND length(coalesce(i.source_original, '')) <= 500"
+    " AND length(coalesce(i.date_start, '')) <= 10 AND length(coalesce(i.date_end, '')) <= 10"
+)
+
+
+def _iso_or_none(value):
+    """An incoming load time the reader can parse, or NULL: a forged one would break every later read of the dataset row."""
+    from datetime import datetime as _dt
+
+    if not isinstance(value, str) or len(value) > 40:
+        return None
+    try:
+        _dt.fromisoformat(value)
+    except ValueError:
+        return None
+    return value
+
+
+def _tally_or_none(value):
+    """An incoming parse tally only when it is a JSON object of counts; otherwise NULL."""
+    if not isinstance(value, str) or len(value) > 4096:
+        return None
+    try:
+        got = json.loads(value)
+    except ValueError:
+        return None
+    return value if isinstance(got, dict) and all(isinstance(v, int) for v in got.values()) else None
+
+
 def _merge_conflict_events(con, batch_id, results) -> None:
     """UCDP's conflict events (row 1149, 0.8 row A): each dataset's LIVE release is carried when this library holds none.
 
@@ -8351,7 +8393,8 @@ def _merge_conflict_events(con, batch_id, results) -> None:
             d.deferred += 1
             d.note = "an incoming conflict release that is not a UCDP GED or Candidate version was not carried"
             continue
-        n = _count(con, "SELECT COUNT(*) FROM inc.conflict_events WHERE dataset = ? AND version = ?", (ds, version))
+        n = _count(con, "SELECT COUNT(*) FROM inc.conflict_events i WHERE i.dataset = ? AND i.version = ?" + _CONFLICT_EVENT_VALID,  # nosec B608 # two literals joined; the values are bound
+                   (ds, version))
         if ds in local:
             if local[ds] == version:
                 d.duplicate += n
@@ -8359,21 +8402,31 @@ def _merge_conflict_events(con, batch_id, results) -> None:
                 d.conflict += n
                 d.conflicts.append({"dataset": ds, "incoming_version": version, "local_version": local[ds]})
             continue
+        if n == 0:
+            # A pointer with no readable rows behind it would claim a release this library does not hold.
+            d.deferred += 1
+            d.note = "an incoming conflict release with no readable events was not carried"
+            continue
         _insert_tracked(
             con, batch_id, "conflict_datasets",
             "INSERT INTO main.conflict_datasets (dataset, version, origin, loaded_at, events, tally_json, replaced_version,"
             " replaced_events, attribution) SELECT ?, ?, ?, ?, ?, ?, NULL, NULL, ?",
-            (ds, version, origin if origin in ("fetch", "file") else "file", loaded_at, n, tally, attribution(ds, version)),
+            (ds, version, origin if origin in ("fetch", "file") else "file", _iso_or_none(loaded_at), n, _tally_or_none(tally),
+             attribution(ds, version)),
             key_column="dataset",
         )
         con.execute("DELETE FROM main.conflict_events WHERE dataset = ?", (ds,))  # leftovers of an unfinished local load
-        d.new += _insert_tracked(
+        inserted = _insert_tracked(
             con, batch_id, "conflict_events",
             _CONFLICT_EVENT_INSERT  # noqa: S608  # nosec B608 # a literal; the WHERE values are checked against a fixed shape above
             + f" WHERE i.dataset = '{ds}' AND i.version = '{version}'"
+            + _CONFLICT_EVENT_VALID
             + _WINDOW_MARK,
             src="conflict_events",
         )
+        d.new += inserted
+        # The count is what was carried (a backup that repeats an event id carries it once), never the incoming claim.
+        con.execute("UPDATE main.conflict_datasets SET events = ? WHERE dataset = ?", (inserted, ds))
     results["conflict_events"] = d
 
 

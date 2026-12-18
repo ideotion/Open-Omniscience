@@ -28,6 +28,7 @@
       not_a_release: _t("The file is not a UCDP GED or Candidate release. Nothing was stored."),
       too_large: _t("The file is larger than a UCDP release can be here. Nothing was stored."),
       empty_release: _t("The file held no event that could be read. The release held before is kept."),
+      redirected: _t("ucdp.uu.se sent this release's address to another one. Nothing was read or stored."),
       protected_mode: _t("Stopped: protected mode or its proxy changed, so nothing more was sent."),
       network: _t("The download failed (network). Nothing was stored."),
       stopped: _t("Stopped before the end, as asked. The release held before is kept."),
@@ -71,7 +72,7 @@
       conflictRepaint();
     } catch (e) {
       const err = e.message;
-      ooLive(cfCounts, () => _t("Conflict events status failed:") + " " + err);
+      ooLive(cfCounts, () => _t("Conflict events status failed:") + " " + ooSaidText({reason: err}, "reason"));
     }
   }
 
@@ -98,7 +99,7 @@
       const b = document.getElementById("conflict-fetch-" + ds);
       if (b && rel[ds]) {
         const v = rel[ds].version;
-        ooLive(b, () => ds === "ged" ? _tf("Fetch GED {version}", {version: v}) : _tf("Fetch Candidate {version}", {version: v}));
+        ooLive(b, () => ds === "ged" ? _tf("Fetch GED {version}", {version: v}) : _tf("Fetch Candidate {version} (preliminary)", {version: v}));
       }
     }
     const last = _lastStatus.last || {};
@@ -112,16 +113,23 @@
       ooLive(followEl, () => _t("Still running in the background — check the task manager for the result."));
       return;
     }
-    if (job.state === "error" || job.state === "cancelled") {
+    const r = job.result || {};
+    // A load that returned a result finished, even when Stop was pressed after its release went live (the old rows' cleanup):
+    // what it returned is what happened, so it is never reported as a failure.
+    if (!r.state && (job.state === "error" || job.state === "cancelled")) {
       let reason = "other";
       try { reason = ((await api("/api/conflict/status")).last || {}).reason || "other"; } catch (_e) { /* keep "other" */ }
-      ooLive(followEl, () => _why(reason));
+      // What the server found (a content type, a version, the missing columns) follows, labelled as its own English words.
+      const found = typeof job.error === "string" && reason !== "stopped" && reason !== "kill_switch" ? job.error : "";
+      ooLive(followEl, () => _why(reason) + (found ? " " + ooSaidText({reason: found}, "reason") : ""));
       loadConflict();
       return;
     }
-    const r = job.result || {};
     if (r.state === "already_held") {
       ooLive(followEl, () => _tf("Version {version} is already the one held. Nothing changed.", {version: r.version}));
+    } else if (r.state === "older_than_held") {
+      ooLive(followEl, () => _tf("Version {version} is older than version {held}, which is held. Nothing changed.",
+        {version: r.version, held: r.held_version}));
     } else {
       ooLive(followEl, () => _tf("Loaded {name} version {version}: {n} events.", {name: _name(r.dataset), version: r.version, n: r.events || 0}));
     }
@@ -133,7 +141,7 @@
     // The ONE consent (invariant #14), naming the host and what leaves; already online, the same words are asked again.
     const ask = ds === "ged"
       ? _t("Download UCDP's GED release (about 39 MB) from ucdp.uu.se. Nothing from your library is sent; UCDP sees this computer's internet address and the time of the request")
-      : _t("Download UCDP's Candidate release (about 2 MB) from ucdp.uu.se. Nothing from your library is sent; UCDP sees this computer's internet address and the time of the request");
+      : _t("Download UCDP's preliminary Candidate release (about 2 MB) from ucdp.uu.se. Nothing from your library is sent; UCDP sees this computer's internet address and the time of the request");
     if (typeof ensureOnline !== "function" || !await ensureOnline(ask, {confirmIfOnline: ask})) return;
     if (cfStatus) ooLive(cfStatus, () => _t("Downloading from ucdp.uu.se in the background…"));
     try {
@@ -145,7 +153,7 @@
       await _follow(cfStatus);
     } catch (e) {
       const err = e.message;
-      ooLive(cfStatus, () => _t("Conflict fetch failed:") + " " + err);
+      ooLive(cfStatus, () => _t("Conflict fetch failed:") + " " + ooSaidText({reason: err}, "reason"));
     }
   }
 
@@ -174,7 +182,7 @@
       await _follow(cfImpStatus);
     } catch (e) {
       const err = e.message;
-      ooLive(cfImpStatus, () => _t("Conflict import failed:") + " " + err);
+      ooLive(cfImpStatus, () => _t("Conflict import failed:") + " " + ooSaidText({reason: err}, "reason"));
     }
   }
 

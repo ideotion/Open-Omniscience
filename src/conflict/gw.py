@@ -11,6 +11,12 @@ Czechoslovakia) has no ISO code of today: it maps to nothing, and its events kee
 country rail. A successor that continues the same number in Gleditsch and Ward's list (260 Germany, 345 Serbia as the
 continuation of Yugoslavia, 365 Russia, 678 Yemen, 816 Vietnam) maps to today's state, as UCDP codes it. A code this table
 does not know maps to nothing and is counted, never matched by name.
+
+A NUMBER THAT ONCE COVERED MORE THAN TODAY'S STATE. 365 is the Soviet Union until 26 December 1991, 345 is Yugoslavia until
+27 April 1992 and 530 is Ethiopia with Eritrea until 24 May 1993: an event dated before those days happened in the larger
+state (a 1990 event in Georgia carries 365), so it maps to nothing and is counted with the former states, never put on
+Russia's, Serbia's or Ethiopia's rail. From those days on the number is today's state. Stated limit: 345 from 1992 to 2006 is
+Serbia and Montenegro, and its events map to Serbia.
 """
 
 from __future__ import annotations
@@ -21,7 +27,8 @@ GW_TO_ISO2: dict[int, str] = {
     57: "VC", 58: "AG", 60: "KN", 70: "MX", 80: "BZ", 90: "GT", 91: "HN", 92: "SV", 93: "NI", 94: "CR", 95: "PA", 100: "CO",
     101: "VE", 110: "GY", 115: "SR", 130: "EC", 135: "PE", 140: "BR", 145: "BO", 150: "PY", 155: "CL", 160: "AR", 165: "UY",
     200: "GB", 205: "IE", 210: "NL", 211: "BE", 212: "LU", 220: "FR", 221: "MC", 223: "LI", 225: "CH", 230: "ES", 232: "AD",
-    235: "PT", 260: "DE", 290: "PL", 305: "AT", 310: "HU", 316: "CZ", 317: "SK", 325: "IT", 331: "SM", 338: "MT", 339: "AL",
+    235: "PT", 255: "DE", 260: "DE", 290: "PL", 305: "AT", 310: "HU", 316: "CZ", 317: "SK", 325: "IT", 331: "SM",
+    338: "MT", 339: "AL", 340: "RS",
     341: "ME", 343: "MK", 344: "HR", 345: "RS", 346: "BA", 347: "XK", 349: "SI", 350: "GR", 352: "CY", 355: "BG", 359: "MD",
     360: "RO", 365: "RU", 366: "EE", 367: "LV", 368: "LT", 369: "UA", 370: "BY", 371: "AM", 372: "GE", 373: "AZ", 375: "FI",
     380: "SE", 385: "NO", 390: "DK", 395: "IS", 402: "CV", 403: "ST", 404: "GW", 411: "GQ", 420: "GM", 432: "ML", 433: "SN",
@@ -41,6 +48,16 @@ GW_TO_ISO2: dict[int, str] = {
 FORMER_STATES: frozenset[int] = frozenset({265, 315, 680, 817})
 
 
-def iso2_for(gw: int | None) -> str | None:
-    """The ISO alpha-2 code of today's state for a Gleditsch-Ward number, or ``None`` (a former state, or an unknown code)."""
-    return GW_TO_ISO2.get(gw) if gw is not None else None
+#: The numbers that named a larger, former state until a date (ISO, exclusive): before it they map to nothing.
+PREDECESSOR_UNTIL: dict[int, str] = {365: "1991-12-26", 345: "1992-04-27", 530: "1993-05-24"}
+
+
+def iso2_for(gw: int | None, date_start: str | None = None) -> str | None:
+    """The ISO alpha-2 code of today's state for a Gleditsch-Ward number on ``date_start``, or ``None`` (a former state, an
+    event before the day its number became today's state, an event of such a number with no date, or an unknown code)."""
+    if gw is None:
+        return None
+    until = PREDECESSOR_UNTIL.get(gw)
+    if until is not None and (not date_start or date_start < until):
+        return None
+    return GW_TO_ISO2.get(gw)

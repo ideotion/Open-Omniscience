@@ -16,14 +16,16 @@ replaces a GED one or the other way round, and every reader says which it read, 
 
 from __future__ import annotations
 
+import contextlib
 import json
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 
-from sqlalchemy import case, delete, func, insert, select
+from sqlalchemy import and_, case, delete, func, insert, or_, select
 from sqlalchemy.orm import Session
 
-from src.conflict.gw import FORMER_STATES, iso2_for
+from src.conflict.files import ReleaseRefused
+from src.conflict.gw import FORMER_STATES, PREDECESSOR_UNTIL, iso2_for
 from src.conflict.ucdp import CAVEAT, DATASETS, METHOD, ConflictEvent, ParseTally
 from src.database.models import ConflictDataset
 from src.database.models import ConflictEvent as EventRow
@@ -32,6 +34,8 @@ from src.database.models import ConflictEvent as EventRow
 BATCH = 2000
 #: Old or abandoned rows removed per commit, so no single write holds the library for long.
 DELETE_BATCH = 5000
+#: The most events one release may hold here: GED 26.1 holds 417,968; a file past this is not a release.
+MAX_EVENTS = 3_000_000
 
 LICENCE = "CC BY 4.0"
 LICENCE_URL = "https://creativecommons.org/licenses/by/4.0/"
@@ -55,7 +59,7 @@ def _row(ev: ConflictEvent) -> dict:
         "violence_type": int(code) if ev.violence_kind is not None and code is not None else None,
         "conflict_id": ev.conflict_id, "conflict_name": _cut(ev.conflict_name, 300), "dyad_name": _cut(ev.dyad_name, 300),
         "side_a": _cut(ev.side_a, 300), "side_b": _cut(ev.side_b, 300), "country": _cut(ev.country, 120),
-        "country_gw": ev.country_gw, "iso2": iso2_for(ev.country_gw), "region": _cut(ev.region, 60),
+        "country_gw": ev.country_gw, "iso2": iso2_for(ev.country_gw, ev.date_start), "region": _cut(ev.region, 60),
         "adm_1": _cut(ev.adm_1, 200), "adm_2": _cut(ev.adm_2, 200), "where_description": _cut(ev.where_description, 500),
         "where_prec": ev.where_prec, "event_clarity": ev.event_clarity, "date_start": ev.date_start, "date_end": ev.date_end,
         "date_prec": ev.date_prec, "latitude": ev.latitude, "longitude": ev.longitude,
@@ -64,6 +68,13 @@ def _row(ev: ConflictEvent) -> dict:
         "deaths_civilians": ev.deaths_by_side.get("civilians"), "deaths_unknown": ev.deaths_by_side.get("unknown"),
         "number_of_sources": ev.number_of_sources, "source_original": _cut(ev.source_original, 500),
     }
+
+
+def _former_state():
+    """An event in a state that no longer exists: a former state's number, or a number dated before it became today's state."""
+    return or_(EventRow.country_gw.in_(FORMER_STATES), *[
+        and_(EventRow.country_gw == gw, or_(EventRow.date_start.is_(None), EventRow.date_start < until))
+        for gw, until in sorted(PREDECESSOR_UNTIL.items())])
 
 
 def _cut(text: str | None, limit: int) -> str | None:
@@ -93,6 +104,11 @@ def _drop_rows(session_factory: Callable[[], Session], dataset: str, keep: str |
             removed += len(ids)
 
 
+def version_key(version: str) -> tuple[int, ...]:
+    """A UCDP version as numbers, so 26.0.10 sorts after 26.0.9 and 26.1 after every 26.0.x."""
+    return tuple(int(p) for p in version.split("."))
+
+
 def load_release(
     session_factory: Callable[[], Session],
     events: Iterable[ConflictEvent],
@@ -116,8 +132,16 @@ def load_release(
         live = current_version(s, dataset)
     # Leftovers of a load that never finished (a crash): no reader ever saw them.
     leftovers = _drop_rows(session_factory, dataset, keep=live) if live is not None else _drop_rows(session_factory, dataset, None)
+    if live is not None and version_key(version) < version_key(live):
+        # A release older than the one held never replaces it (the ruling: a NEWER release replaces the held one).
+        return {"state": "older_than_held", "dataset": dataset, "version": version, "held_version": live,
+                "leftovers_removed": leftovers}
     if live == version:
-        return {"state": "already_held", "dataset": dataset, "version": version, "leftovers_removed": leftovers}
+        with session_factory() as s:
+            held_rows = int(s.execute(select(func.count()).select_from(EventRow).where(_live(dataset, version))).scalar() or 0)
+        if held_rows:
+            return {"state": "already_held", "dataset": dataset, "version": version, "leftovers_removed": leftovers}
+        # A pointer with no rows behind it (a forged or damaged restore) holds nothing: the release is loaded again.
     written = 0
     try:
         batch: list[dict] = []
@@ -125,6 +149,8 @@ def load_release(
             if ev.dataset != dataset or ev.version != version:
                 raise ValueError("an event of another release reached this load")
             batch.append(_row(ev))
+            if written + len(batch) > MAX_EVENTS:
+                raise ReleaseRefused(f"the file holds more than {MAX_EVENTS} events, far more than a UCDP release", "too_large")
             if len(batch) >= BATCH:
                 if stopping():
                     raise InterruptedError("stopped")
@@ -150,7 +176,10 @@ def load_release(
             row.attribution = attribution(dataset, version)
             s.commit()
     except BaseException:
-        _drop_rows(session_factory, dataset, None, only=version)
+        # The load's own error is the one reported: a cleanup that fails too (the store locked, the disk full) is left for
+        # the next load's leftover sweep rather than raised over it.
+        with contextlib.suppress(Exception):
+            _drop_rows(session_factory, dataset, None, only=version)
         raise
     removed = _drop_rows(session_factory, dataset, keep=version)
     return {
@@ -183,7 +212,7 @@ def status(session: Session) -> dict:
             select(
                 func.sum(case((EventRow.latitude.is_(None), 1), else_=0)),
                 func.sum(case((EventRow.iso2.is_(None), 1), else_=0)),
-                func.sum(case((EventRow.country_gw.in_(FORMER_STATES), 1), else_=0)),
+                func.sum(case((_former_state(), 1), else_=0)),
                 func.min(EventRow.date_start), func.max(EventRow.date_start), func.count(func.distinct(EventRow.iso2)),
             ).where(live)
         ).one()

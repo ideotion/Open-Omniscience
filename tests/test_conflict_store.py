@@ -105,7 +105,7 @@ def test_a_bare_candidate_csv_passes_with_its_name():
     (b"<!DOCTYPE html><html><body>Not found</body></html>", "GEDEvent_v26_1.csv", "HTML page"),
     (b"", "GEDEvent_v26_1.csv", "empty file"),
     (b'{"error": "token required"}', "GEDEvent_v26_1.csv", "not a UCDP release"),
-    (b"PK\x03\x04garbage", None, "cannot be read"),
+    (b"PK\x03\x04garbage", None, "directory is missing"),
     (_csv(2), "events.csv", "not named like"),
     (_csv(2), None, "not named like"),
     (HEADER.replace(b",best,", b",bestish,") + b"\n1\n", "GEDEvent_v26_1.csv", "lacks the columns best"),
@@ -117,7 +117,7 @@ def test_what_is_not_a_release_is_refused_saying_what_was_found(data, name, says
 
 
 def test_a_zip_of_several_files_or_a_misnamed_member_is_refused():
-    with pytest.raises(R.ReleaseRefused, match="holds 2 files"):
+    with pytest.raises(R.ReleaseRefused, match="holds 2 entries"):
         R.check_release(_zip("GEDEvent_v26_1.csv", _csv(1), ("readme.txt", b"x")))
     with pytest.raises(R.ReleaseRefused, match="not named like"):
         R.check_release(_zip("other.csv", _csv(1)))
@@ -237,10 +237,21 @@ def test_every_mapped_code_is_a_known_iso_country_and_former_states_map_to_nothi
     from src.catalog.countries import to_iso2
 
     assert all(to_iso2(c) == c.lower() for c in GW_TO_ISO2.values()), [c for c in GW_TO_ISO2.values() if to_iso2(c) != c.lower()]
-    assert len(set(GW_TO_ISO2.values())) == len(GW_TO_ISO2)
-    assert all(iso2_for(g) is None for g in FORMER_STATES) and iso2_for(None) is None and iso2_for(1) is None
-    assert {iso2_for(2), iso2_for(365), iso2_for(490), iso2_for(625), iso2_for(626), iso2_for(666), iso2_for(369)} == {
-        "US", "RU", "CD", "SD", "SS", "IL", "UA"}
+    # Two numbers per country only where Gleditsch and Ward's list has two (Germany 255/260, Serbia 340/345).
+    from collections import Counter
+
+    assert {c for c, n in Counter(GW_TO_ISO2.values()).items() if n > 1} == {"DE", "RS"}
+    assert all(iso2_for(g, "2020-01-01") is None for g in FORMER_STATES) and iso2_for(None) is None and iso2_for(1) is None
+    day = "2024-05-01"
+    assert {iso2_for(g, day) for g in (2, 365, 490, 625, 626, 666, 369)} == {"US", "RU", "CD", "SD", "SS", "IL", "UA"}
+
+
+def test_a_number_that_once_named_a_larger_state_maps_to_nothing_before_its_successor_began():
+    # A 1990 event in Georgia carries 365 (the Soviet Union): it is not put on Russia's rail.
+    assert iso2_for(365, "1990-04-09") is None and iso2_for(365, "1991-12-26") == "RU"
+    assert iso2_for(345, "1991-06-27") is None and iso2_for(345, "1999-03-24") == "RS"
+    assert iso2_for(530, "1992-01-01") is None and iso2_for(530, "1998-05-06") == "ET"
+    assert iso2_for(365, None) is None, "no date: the larger state cannot be ruled out"
 
 
 # --------------------------------------------------------------------------- #
@@ -494,3 +505,136 @@ def test_a_forged_incoming_release_name_is_not_carried(tmp_path):
     results, _ = merge_corpus(inc, live, _META)
     assert results["conflict_events"]["new"] == 0 and results["conflict_events"]["deferred"] == 1
     assert _rows(_corpus(live)) == ([], 0)
+
+
+# --------------------------------------------------------------------------- #
+# Findings of the PR #2724 reads: hostile files, redirects, older releases, forged backups
+# --------------------------------------------------------------------------- #
+
+
+def _patched_zip(data: bytes, *, flag: int | None = None, method: int | None = None) -> bytes:
+    """``data`` with the one member's flag bits or compression method rewritten in both headers."""
+    b = bytearray(data)
+    for sig, flag_at, method_at in ((b"PK\x03\x04", 6, 8), (b"PK\x01\x02", 8, 10)):
+        at = b.find(sig)
+        if flag is not None:
+            b[at + flag_at:at + flag_at + 2] = flag.to_bytes(2, "little")
+        if method is not None:
+            b[at + method_at:at + method_at + 2] = method.to_bytes(2, "little")
+    return bytes(b)
+
+
+@pytest.mark.parametrize("mangle", ["encrypted", "method", "deflate"])
+def test_an_unreadable_zip_member_is_refused_by_name_never_a_crash(mangle):
+    good = _zip("GEDEvent_v26_1.csv", _csv(50))
+    if mangle == "encrypted":
+        bad = _patched_zip(good, flag=1)
+    elif mangle == "method":
+        bad = _patched_zip(good, method=99)
+    else:  # one byte of the compressed stream flipped, right after the local header and its name
+        b = bytearray(good)
+        b[30 + len("GEDEvent_v26_1.csv") + 2] ^= 0xFF
+        bad = bytes(b)
+    with pytest.raises(R.ReleaseRefused) as got:
+        rel = R.check_release(bad)
+        with rel.open() as s:  # a stream damaged past its header fails on the read, still by name
+            while s.read(65536):
+                pass
+    assert got.value.reason == "not_a_release"
+
+
+def test_a_zip_listing_many_entries_is_refused_before_its_directory_is_built():
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("GEDEvent_v26_1.csv", _csv(2))
+        for i in range(20):
+            z.writestr(f"d{i}/", b"")
+    with pytest.raises(R.ReleaseRefused, match="more entries"):
+        R.check_release(buf.getvalue())
+
+
+def test_a_line_longer_than_any_release_line_is_refused_while_reading(monkeypatch):
+    monkeypatch.setattr(R, "MAX_LINE_BYTES", 4096)
+    data = HEADER + b"\n" + _csv(3).split(b"\n", 1)[1] * 20 + b"," * 10_000 + b"\n"
+    with pytest.raises(R.ReleaseRefused, match="longer than") as got:
+        rel = R.check_release(data, "GEDEvent_v26_1.csv")
+        with rel.open() as s:
+            list(parse_ged_csv(s, dataset=rel.dataset, version=rel.version))
+    assert F.failure_reason(got.value) == "not_a_release"
+
+
+def test_a_release_of_more_events_than_any_ucdp_release_is_refused(factory, monkeypatch):
+    monkeypatch.setattr(S, "MAX_EVENTS", 3)
+    with pytest.raises(R.ReleaseRefused) as got:
+        _load(factory, _csv(5), "GEDEvent_v26_1.csv")
+    assert got.value.reason == "too_large" and _rows(factory) == ([], 0)
+
+
+def test_the_ratio_refusal_is_not_reported_as_a_large_file():
+    assert F.failure_reason(R.ReleaseRefused("claims far more than its compressed size")) == "not_a_release"
+    assert F.failure_reason(R.ReleaseRefused("x", "too_large")) == "too_large"
+
+
+def test_an_import_failing_in_airplane_mode_is_not_blamed_on_airplane_mode(monkeypatch):
+    import src.conflict.fetch as fetch_mod
+
+    monkeypatch.setattr(fetch_mod, "kill_switch_active", lambda: True)
+    assert F.failure_reason(zipfile.BadZipFile("Bad CRC-32")) == "other"
+    assert F.failure_reason(MemoryError()) == "other"
+    from src.ingest.fetch_verdict import NETWORK_REFUSED
+
+    assert F.failure_reason(RuntimeError(NETWORK_REFUSED)) == "kill_switch"
+
+
+def test_a_redirect_even_on_the_same_host_is_refused(monkeypatch):
+    resp = _Resp(body=b"PK\x03\x04", ctype="text/csv")
+    resp.url = "https://ucdp.uu.se/downloads/candidateged/GEDEvent_v26_0_9.csv"
+    _fake_get(monkeypatch, resp)
+    with pytest.raises(F.FetchRefused) as got:
+        F.download("candidate", session=object(), robots=lambda u: None)
+    assert got.value.reason == "redirected"
+    resp.url = F.RELEASES["candidate"]["url"]
+    assert F.download("candidate", session=object(), robots=lambda u: None)[1] == "GEDEvent_v26_0_10.csv"
+
+
+def test_an_older_release_never_replaces_a_newer_one(factory):
+    _load(factory, _csv(3), "GEDEvent_v26_0_11.csv")
+    got = _load(factory, _csv(2, start=50), "GEDEvent_v26_0_10.csv")
+    assert got["state"] == "older_than_held" and got["held_version"] == "26.0.11"
+    assert _rows(factory) == ([("candidate", "26.0.11")], 3)
+    assert S.version_key("26.0.10") > S.version_key("26.0.9") and S.version_key("26.1") > S.version_key("26.0.12")
+
+
+def test_a_pointer_with_no_rows_behind_it_is_loaded_again(factory):
+    with factory() as s:
+        s.add(ConflictDataset(dataset="ged", version="26.1", origin="file", events=0, attribution="x"))
+        s.commit()
+    got = _load(factory, _csv(2), "GEDEvent_v26_1.csv")
+    assert got["state"] == "loaded" and _rows(factory) == ([("ged", "26.1")], 2)
+
+
+def test_a_restore_checks_what_it_carries(tmp_path):
+    from sqlalchemy import text
+
+    from src.backup.merge import merge_corpus
+
+    inc, live = tmp_path / "inc.db", tmp_path / "live.db"
+    _load(_corpus(inc), _csv(4), "GEDEvent_v26_1.csv")
+    _load(_corpus(inc), _csv(2, start=500), "GEDEvent_v26_0_10.csv")
+    with _corpus(inc)() as s:
+        s.execute(text("UPDATE conflict_datasets SET loaded_at = 'garbage', tally_json = '[1]' WHERE dataset = 'ged'"))
+        # One event a load would never write (an impossible latitude, a negative toll): not carried, not counted.
+        s.execute(text("UPDATE conflict_events SET latitude = 999 WHERE dataset = 'ged' AND event_id = 1"))
+        s.execute(text("UPDATE conflict_events SET deaths_best = -5 WHERE dataset = 'ged' AND event_id = 2"))
+        s.execute(text("DELETE FROM conflict_events WHERE dataset = 'candidate'"))  # a pointer with no rows behind it
+        s.commit()
+    _corpus(live)
+    results, _ = merge_corpus(inc, live, _META)
+    r = results["conflict_events"]
+    assert r["new"] == 2 and r["deferred"] == 1
+    f = _corpus(live)
+    with f() as s:
+        ged = s.get(ConflictDataset, "ged")
+        assert (ged.events, ged.loaded_at, ged.tally_json) == (2, None, None)
+        assert s.get(ConflictDataset, "candidate") is None
+        assert S.status(s)["datasets"]["ged"]["events"] == 2, "the dataset row reads back"

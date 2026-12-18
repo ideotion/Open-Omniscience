@@ -53,6 +53,8 @@ def _load_worker(ctx, *, origin: str, dataset: str | None = None, ticket: str | 
         if origin == "fetch":
             ctx.set_progress(done=0, total=3, detail="downloading")
             data, name = F.download(dataset or "")
+            if ctx.stopping:
+                raise InterruptedError("stopped")
             release = check_release(data, name)
             want = F.RELEASES[dataset or ""]["version"]
             if (release.dataset, release.version) != (dataset, want):
@@ -139,6 +141,8 @@ async def conflict_import(request: Request) -> dict:
 
     The body is the file itself (``application/octet-stream``), its name in the ``name`` query parameter; it is read to at most
     the release bound and refused past it, before any check."""
+    from starlette.concurrency import run_in_threadpool
+
     from src.conflict.files import MAX_FILE_BYTES, ReleaseRefused, check_release
 
     media_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
@@ -157,7 +161,8 @@ async def conflict_import(request: Request) -> dict:
     data = bytes(buf)
     del buf
     try:
-        release = check_release(data, name)
+        # Off the event loop: the ZIP's directory and the CSV's first line are read here.
+        release = await run_in_threadpool(check_release, data, name)
     except ReleaseRefused as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
     if _LOAD_JOB.status().get("state") == "running":

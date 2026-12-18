@@ -11,10 +11,12 @@ or an unexpected header is refused with a plain message naming what was found, a
 
 THE HOST. ``ucdp.uu.se`` alone, ``https`` only, held to ``/downloads/ged/`` and ``/downloads/candidateged/``; robots.txt is
 read first and fails closed (:func:`src.safety.fetcher.require_robots_allow`). A redirect to any other host is refused before
-it is sent. UCDP's API host (``ucdpapi.pcr.uu.se``) now asks for an access token, so under V1-2 it is never contacted.
+it is sent, and so is a redirect to any other address on the same host: the file read is the one at the fixed URL or
+nothing, since its robots verdict and the version its name carries are both about that URL. UCDP's API host (``ucdpapi.pcr.uu.se``) now asks for an access token, so under V1-2 it is never contacted.
 
 WHAT LEAVES THE COMPUTER. One robots.txt read and one GET of a fixed public file. Nothing from the library, no key, no name and
-no contact detail; the User-Agent is the app's generic one and, in protected mode, the generic browser agent (R657). UCDP sees
+no contact detail; the User-Agent is the app's descriptive bot agent (``OpenOmniscienceBot/<version>``) and, in protected
+mode, the generic browser agent (R657). UCDP sees
 this computer's address and the time, as any server does; the consent text says so.
 
 THE URLS ARE NOT VERIFIED FROM THE BUILD SANDBOX, which cannot reach the host: they come from UCDP's download center as
@@ -52,7 +54,7 @@ _CSV_TYPES = ("text/csv", "text/plain", "application/csv", "application/octet-st
 
 #: Why a load stored nothing: one fixed token each, for the status line and the diagnostics (never an exception's text).
 FAILURE_REASONS = (
-    "kill_switch", "robots_disallowed", "robots_unreadable", "not_found", "http_error", "wrong_content_type", "wrong_version",
+    "kill_switch", "robots_disallowed", "robots_unreadable", "not_found", "http_error", "wrong_content_type", "wrong_version", "redirected",
     "not_a_release", "too_large", "empty_release", "protected_mode", "network", "stopped", "other",
 )
 
@@ -101,6 +103,9 @@ def download(dataset: str, *, session: Any = None, robots: Callable[[str], None]
         resp = _bounded_get(http, url, max_chars=MAX_FILE_BYTES // 4)
     except BodyTooLarge:
         raise FetchRefused("too_large", f"the file went past {MAX_FILE_BYTES} bytes; reading stopped") from None
+    final = getattr(resp, "url", None)
+    if isinstance(final, str) and final and final != url:
+        raise FetchRefused("redirected", "ucdp.uu.se sent this release's address to another one; nothing was read or stored")
     status = int(resp.status_code)
     if status == 404:
         raise FetchRefused("not_found", "ucdp.uu.se has no file at this release's address (404); nothing else was tried")
@@ -123,10 +128,12 @@ def failure_reason(exc: BaseException) -> str:
     if isinstance(exc, EmptyRelease):
         return "empty_release"
     if isinstance(exc, ReleaseRefused):
-        return "too_large" if "more than" in str(exc) else "not_a_release"
+        return exc.reason
     if isinstance(exc, InterruptedError):
         return "stopped"
-    if kill_switch_active() or NETWORK_REFUSED in str(exc):
+    # Only a refusal BY the kill switch is named as one (invariant #14e's corollary, both ways): an import fails for its
+    # own reasons while airplane mode is on, and those are never blamed on the setting.
+    if NETWORK_REFUSED in str(exc) or "AirplaneModeError" in {c.__name__ for c in type(exc).__mro__}:
         return "kill_switch"
     names = {c.__name__ for c in type(exc).__mro__}
     if names & {"TransportStopped", "TransportUnavailable"}:
