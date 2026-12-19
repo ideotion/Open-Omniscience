@@ -583,3 +583,44 @@ def test_delta_refuses_a_new_symlinked_ledger_fragment(tmp_path, monkeypatch):
     monkeypatch.chdir(repo)
     files = pg._delta_files(g("rev-parse", "main"), g("rev-parse", "HEAD"))(reviewed)
     assert "LINK:docs/ledger/lessons.d/x.md" in files
+
+
+def test_delta_sees_a_revert_inside_a_merge(tmp_path, monkeypatch):
+    """Round 7 B: a merge after the reviewed SHA keeps the reviewed copy of a file main fixed."""
+    repo, g = _scratch(tmp_path, "evilmerge")
+    g("checkout", "-q", "-b", "pr")
+    (repo / "src" / "ingest" / "other.py").write_text("o = 1\n", encoding="utf-8")
+    g("add", "-A")
+    g("commit", "-qm", "reviewed")
+    reviewed = g("rev-parse", "HEAD")
+    g("checkout", "-q", "main")
+    (repo / "src" / "ingest" / "f.py").write_text("x = 2  # the fix\n", encoding="utf-8")
+    g("commit", "-qam", "fix")
+    g("checkout", "-q", "pr")
+    g("merge", "-q", "--no-commit", "--no-ff", "main")
+    g("checkout", reviewed, "--", "src/ingest/f.py")
+    g("commit", "-qm", "merge keeping the old guard")
+    monkeypatch.chdir(repo)
+    files = pg._delta_files(g("rev-parse", "main"), g("rev-parse", "HEAD"))(reviewed)
+    assert "src/ingest/f.py" in files
+
+
+def test_cookie_behind_odd_line_breaks_and_more_markers():
+    for sep in ("\x0b", "\x0c", "\x1c", "\u2028"):
+        t = f"#!/usr/bin/env python3{sep}\n# coding: utf-7\n+AGk-mport socket\n"
+        assert pg.text_marker("src/x.py", t), repr(sep)
+    for path, text in (("a.js", 'import x from "https://e.example/a.js"\n'),
+                       ("a.mjs", "import '//e.example/a.js'\n"),
+                       ("a.html", '<script type="module">import "https://e.example/m.js"</script>'),
+                       ("a.py", "from xmlrpc import client\n"),
+                       ("a.py", "from asyncio import open_connection\n")):
+        assert pg.text_marker(path, text), (path, text)
+    assert not pg.text_marker("a.js", 'import x from "./local.js"\n')
+    cls, reasons = pg.classify({"src/util/_x.cpython-313.pyc": (None, None), "x.pth": (None, None)})
+    assert cls == pg.COORDINATOR and len(reasons) == 2
+
+
+def test_locale_constants_are_not_keys_only():
+    assert not pg._keys_only_added('{"a": "1"}', '{"a": "1", "b": Infinity}')
+    assert not pg._keys_only_added('{"a": "1"}', '{"a": "1", "b": NaN}')
+    assert pg._keys_only_added('{"a": "1"}', '{"a": "1", "b": "2"}')

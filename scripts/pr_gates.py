@@ -110,18 +110,20 @@ CONTENT_MARKERS: dict[str, tuple[re.Pattern[str], ...]] = {
         # "import a, socket", "x = 1; import socket", "from urllib import request", "from http import client".
         re.compile(
             r"(?:^|[;:])[ \t]*+(?:import[ \t]++[\w., \t]*?|from[ \t]++)\b(?:requests|httpx|urllib|urllib3|http|aiohttp"
-            r"|websockets|ftplib|smtplib|imaplib|poplib|telnetlib|socket|ssl|opentimestamps|paramiko|pycurl)\b",
+            r"|websockets|ftplib|smtplib|imaplib|poplib|telnetlib|socket|ssl|xmlrpc|opentimestamps|paramiko|pycurl)\b",
             re.M,
         ),
         re.compile(r"\b(?:guarded_session|EthicalFetcher|activate_kill_switch|clear_kill_switch"
-                   r"|import_module|__import__|socketserver|asyncio\.open_connection|webbrowser)\b"),
+                   r"|import_module|__import__|socketserver|open_connection|multiprocessing\.connection|webbrowser)\b"),
         # A plain file that calls into the egress, AI or privacy code is egress code too.
         re.compile(r"(?:^|[;:])[ \t]*+(?:from|import)[ \t]++src\.(?:ingest|llm|privacy)\b", re.M),
     ),
     ".js": (re.compile(r"\bensureOnline\s*+\("), re.compile(r"\bconsent\s*+:\s*+true\b"),
             re.compile(r"\b(?:sendBeacon|WebSocket|EventSource|XMLHttpRequest)\b"),
-            re.compile(r"\b(?:fetch|import)\s*+\(\s*+[\'\"`](?:https?:)?//", re.I)),
+            re.compile(r"\b(?:fetch|import)\s*+\(\s*+[\'\"`](?:https?:)?//", re.I),
+            re.compile(r"\b(?:import|from)\s*+[\'\"`](?:https?:)?//", re.I)),
     ".html": (re.compile(r"\bensureOnline\s*+\("), re.compile(r"\bconsent\s*+:\s*+true\b"),
+              re.compile(r"\b(?:import|from)\s*+[\'\"`](?:https?:)?//", re.I),
               re.compile(r"(?:src|href)\s*+=\s*+[\'\"]?(?:https?:)?//", re.I)),
     ".css": (re.compile(r"url\(\s*+[\'\"]?(?:https?:)?//|@import", re.I),),
 }
@@ -210,8 +212,9 @@ _PLAIN_CODINGS = {"utf-8", "utf8", "utf_8", "ascii", "us-ascii", "latin-1", "lat
 
 
 def _odd_coding(text: str) -> bool:
-    """PEP 263: a coding cookie on line 1 or 2 that names anything but UTF-8, ASCII or Latin-1."""
-    head = "\n".join(text.lstrip("\ufeff").splitlines()[:2])
+    """PEP 263: a coding cookie that names anything but UTF-8, ASCII or Latin-1. Read in the first
+    1,000 characters whatever the line breaks, so no separator can move the cookie out of view."""
+    head = re.sub(r"[\r\x0b\x0c\x1c-\x1e\x85\u2028\u2029]", "\n", text.lstrip("\ufeff")[:1000])
     return any(m.group(1).lower() not in _PLAIN_CODINGS for m in _CODING.finditer(head))
 
 
@@ -235,6 +238,10 @@ def text_marker(path: str, text: str | None) -> bool:
     return any(p.search(text) for p in markers)
 
 
+#: Files Python loads or runs that no text marker can read.
+_OPAQUE_EXT = (".pyc", ".pyo", ".pyd", ".so", ".pth", ".dll", ".dylib")
+
+
 def classify(changed: dict) -> tuple[str, list[str]]:
     """``changed`` maps each path to (base side, head side): a text, None (added or removed), or a
     list of texts (every version of the file seen on that side)."""
@@ -246,6 +253,9 @@ def classify(changed: dict) -> tuple[str, list[str]]:
             continue
         # Each side is one text or a list of texts (every version of the file the check saw); each
         # version is judged on its own, so a large or odd one can never hide another.
+        if os.path.splitext(path)[1].lower() in _OPAQUE_EXT:
+            reasons.append(f"{path}: compiled code or a path file Python runs")
+            continue
         texts = [t for side in changed[path] for t in (side if isinstance(side, list) else [side])]
         if _LINK in texts:
             reasons.append(f"{path}: symlink or submodule")
@@ -446,8 +456,10 @@ def _changed_files(base: str, head: str) -> dict[str, tuple[list[str], list[str]
 def _keys_only_added(before: str | None, after: str | None) -> bool:
     import json
     try:
-        old = json.loads(before) if before else {}
-        new = json.loads(after) if after else None
+        def strict(c: str):
+            raise ValueError(c)   # NaN/Infinity: the browser's JSON.parse refuses the whole file
+        old = json.loads(before, parse_constant=strict) if before else {}
+        new = json.loads(after, parse_constant=strict) if after else None
     except (ValueError, RecursionError):
         return False
     if not isinstance(old, dict) or not isinstance(new, dict):
@@ -507,7 +519,9 @@ def _delta_files(base: str, head: str):
                 touched.add(path)
                 files.append(_delta_kind(path, om, nm, ob != _ZERO,
                                          lambda ob=ob: _blob(ob, cache), lambda nb=nb: _blob(nb, cache)))
-        for path in net:
+        # Main's own change since the reviewed SHA's merge base too: a merge that keeps the reviewed
+        # copy of a file main changed leaves sha..head empty for it, yet reverts main's change.
+        for path in dict.fromkeys([*net, *_names(mb_sha, mb)]):
             if not path:
                 continue
             # A file came from merging main, and is not the PR's delta, only when no PR commit after
