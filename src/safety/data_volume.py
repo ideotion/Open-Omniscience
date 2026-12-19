@@ -301,6 +301,17 @@ def _restart_process() -> None:
 _ACCEPT_PARTS_MAX = 8
 
 
+@functools.lru_cache(maxsize=1)
+def _locale_codes() -> frozenset[str]:
+    """Row 1217: the two-letter codes the locales folder holds, listed once; only these reach ``_locale_strings``, so a
+    request naming codes with no file cannot push the real ones out of its cache."""
+    root = Path(__file__).resolve().parents[1] / "static" / "locales"
+    try:
+        return frozenset(f.stem for f in root.glob("*.json") if len(f.stem) == 2 and f.stem.isascii() and f.stem.isalpha())
+    except OSError:
+        return frozenset()
+
+
 @functools.lru_cache(maxsize=16)
 def _locale_strings(code: str) -> dict[str, str] | None:
     """Row 1217: one locale file's strings, read once per process (the waiting server answers every refused request in the
@@ -325,6 +336,8 @@ def _locale_map(accept: str) -> tuple[str, dict[str, str]]:
             continue
         if code == "en":
             return "en", {}
+        if code not in _locale_codes():
+            continue
         strings = _locale_strings(code)
         if strings is not None:
             return code, strings
