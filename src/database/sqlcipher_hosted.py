@@ -37,8 +37,9 @@ class HostedConnection(_sqc.Connection):
         """Collected unclosed: close the handle FIRST, then release (``__del__`` runs before the object's SQLite handle is
         freed, so a release can never come while that handle is still open). A close that fails here (a
         ``check_same_thread`` connection collected on another thread) keeps the marking: the handle is freed just after,
-        but the file stays refused to the standard library for the rest of the process rather than ever shared; no caller
-        today leaves such a connection unclosed. It is logged."""
+        but the file stays refused to the standard library for the rest of the process rather than ever shared (and so
+        would a later file given the same device and inode numbers, once this one is gone); no caller today leaves such a
+        connection unclosed. It is logged."""
         release = self._oo_release
         if release is None:
             return

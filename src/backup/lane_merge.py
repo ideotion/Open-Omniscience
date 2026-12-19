@@ -96,8 +96,9 @@ class LaneMergeError(RuntimeError):
 
 
 class LaneMemberInUse(LaneMergeError):
-    """Row 156: another program held the staged lane member at ATTACH. Not a key question and not the
-    backup's fault: the lane stays owed and the try is not counted against ``MAX_LANE_ATTEMPTS``."""
+    """Row 156: another program held the staged lane member at ATTACH (row 1019: or a standard connection of this app
+    held it beside the encrypting driver). Not a key question and not the backup's fault: the lane stays owed and the
+    try is not counted against ``MAX_LANE_ATTEMPTS``."""
 
 
 def member_name(kind: str) -> str:

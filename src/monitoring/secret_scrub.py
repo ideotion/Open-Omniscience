@@ -791,7 +791,7 @@ def is_driver_error(exc: BaseException) -> bool:
     try:
         words = type(exc).__dict__.get("_oo_fixed_words")
         if (type(exc).__module__ == "src.database.connect" and isinstance(words, tuple) and len(exc.args) == 1
-                and exc.args[0] in words and not getattr(exc, "__notes__", None)):
+                and type(exc.args[0]) is str and exc.args[0] in words and not getattr(exc, "__notes__", None)):
             return False  # row 1019's SharedOpenRefused, its words still exactly one of its own fixed sentences
         for cls in type(exc).__mro__:
             top = (cls.__module__ or "").split(".")[0]

@@ -1675,6 +1675,9 @@ _hosted_depth = threading.local()
 #: is always a VERIFIED hosting (a second open of the same file may then skip the reads: no standard-library connection
 #: was beside the first, and none has opened since, the audit hook refusing them).
 _HOSTING_OPENS = threading.Lock()
+#: Files whose count in ``_HOSTED`` was left by a refused open whose close failed (the connection stays open, the marking
+#: kept): that hosting was never verified, so the next hosted open of the file reads the descriptors again.
+_UNVERIFIED: set[_Ident] = set()
 #: Releases, queued first and applied by whoever holds ``_HOSTED_LOCK`` next: a close can run inside garbage collection
 #: (a finalizer) while another thread holds the lock, and a release applied late only refuses a little longer.
 _RELEASES: collections.deque[_Ident] = collections.deque()
@@ -1758,6 +1761,7 @@ def _drain_releases_locked() -> None:
             _HOSTED[ident] = n
         else:
             _HOSTED.pop(ident, None)
+            _UNVERIFIED.discard(ident)
 
 
 def _refuse_hosted_open(event: str, args: tuple) -> None:
@@ -1873,7 +1877,7 @@ def open_hosted(path: Path | str, opener: Any) -> Any:
         with _hosted_locked():
             _drain_releases_locked()
             # Verified (one hosted open at a time): no standard-library connection beside the first, none opened since.
-            already = _HOSTED.get(ident, 0) > 0
+            already = _HOSTED.get(ident, 0) > 0 and ident not in _UNVERIFIED
             _HOSTED[ident] = _HOSTED.get(ident, 0) + 1
         conn = None
         try:
@@ -1885,12 +1889,14 @@ def open_hosted(path: Path | str, opener: Any) -> Any:
                     raise SharedOpenRefused()
             conn = opener(HostedConnection)
             conn._oo_release = release  # from here every successful close releases it, collected or not
+            if _file_ident(path) != ident:
+                raise SharedOpenRefused()  # the name led to another file by the end of the open: that one was never checked
             if not already:
                 seen = _descriptors_on(ident)
                 if seen == -1:
                     raise SharedOpenRefused(cannot_tell=True)
                 if seen not in (None, 1):
-                    raise SharedOpenRefused()  # a holder beside its own descriptor
+                    raise SharedOpenRefused()  # a holder beside its own descriptor, or (0) not the file that was checked
         except BaseException:
             if conn is None:
                 release()
@@ -1898,7 +1904,8 @@ def open_hosted(path: Path | str, opener: Any) -> Any:
                 try:
                     conn.close()
                 except Exception:  # noqa: BLE001 - still open: left marked; the connection's __del__ releases after its close
-                    pass
+                    with _hosted_locked():
+                        _UNVERIFIED.add(ident)  # never verified: the next hosted open of the file checks again
                 else:
                     release()  # closed (whether or not its release was attached yet); once only
             raise

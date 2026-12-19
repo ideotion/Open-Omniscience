@@ -646,3 +646,93 @@ def test_the_standard_open_hook_applies_a_queued_release_before_it_refuses(tmp_p
         assert list(connect_mod._RELEASES) == [connect_mod._file_ident(p)]
     sqlite3.connect(p).close()  # the hook drains first: no refusal
     assert not connect_mod._RELEASES
+
+
+@needs_driver
+@posix_only
+def test_a_marking_left_by_a_refused_open_whose_close_failed_is_checked_again(tmp_path, monkeypatch):
+    """A refused open whose close fails stays marked (refused, never shared) but was never verified: the next hosted open
+    of the file reads the descriptors again rather than taking the marking as a checked hosting."""
+    from sqlcipher3 import dbapi2 as sqc
+
+    p = _plain(tmp_path / "store.db")
+    reads: list[int] = []
+    real = connect_mod._descriptors_on
+    answers = iter([0, 2])  # first read: alone; second read: a holder arrived during the open
+
+    def counted(ident):
+        reads.append(1)
+        return next(answers, None) if len(reads) <= 2 else real(ident)
+
+    monkeypatch.setattr(connect_mod, "_descriptors_on", counted)
+    kept: list = []
+
+    def opener(factory):
+        class Stuck(factory):
+            fail = True
+
+            def close(self):
+                if Stuck.fail:
+                    raise sqc.ProgrammingError("simulated failed close")
+                super().close()
+
+        kept.append(sqc.connect(str(p), factory=Stuck))
+        return kept[-1]
+
+    with pytest.raises(SharedOpenRefused):
+        connect_mod.open_hosted(p, opener)
+    assert hosted_holds(p), "a failed close must keep the marking"
+    try:
+        before = len(reads)
+        with pytest.raises(SharedOpenRefused):  # the stuck connection's own descriptor is on it: refused
+            connect_mod.open_hosted(p, lambda f: sqc.connect(str(p), factory=f))
+        assert len(reads) > before, "the unverified marking was taken as a checked hosting"
+    finally:
+        type(kept[0]).fail = False
+        kept[0].close()
+    assert not hosted_holds(p)
+    assert connect_mod._file_ident(p) not in connect_mod._UNVERIFIED
+
+
+@needs_driver
+@posix_only
+def test_a_name_that_leads_to_another_file_by_the_end_of_the_open_is_refused(tmp_path):
+    """The file checked is the one named before the open; if the name leads elsewhere once the driver has opened it, the
+    opened file was never checked: refused and closed. That holds for a second open of a file already hosted too, which
+    skips the descriptor reads (the first hosting was checked, not the file the name now leads to)."""
+    from sqlcipher3 import dbapi2 as sqc
+
+    p = _plain(tmp_path / "store.db")
+    other = _plain(tmp_path / "other.db")
+    first = connect_mod.connect(p, sqlcipher_host=True)  # hosted and checked
+    old = connect_mod._file_ident(p)
+    made: list = []
+
+    def opener(factory):
+        os.replace(other, p)  # the name now leads to another file
+        made.append(sqc.connect(str(p), factory=factory))
+        return made[-1]
+
+    try:
+        with pytest.raises(SharedOpenRefused):
+            connect_mod.open_hosted(p, opener)
+        with pytest.raises(sqc.ProgrammingError):
+            made[0].execute("SELECT 1")  # closed
+        assert connect_mod._HOSTED.get(old) == 1, "the refused open's count was not given back"
+    finally:
+        first.close()
+    assert old not in connect_mod._HOSTED
+
+
+def test_words_that_only_compare_equal_are_not_its_own():
+    """A string that compares equal to a fixed sentence but prints otherwise is not vouched for."""
+    from src.database.connect import _HELD_BESIDE
+    from src.monitoring.secret_scrub import is_driver_error
+
+    class Sly(str):
+        def __str__(self) -> str:
+            return "/home/someone/store.db"
+
+    e = SharedOpenRefused()
+    e.args = (Sly(_HELD_BESIDE),)
+    assert is_driver_error(e)
