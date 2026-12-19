@@ -47,6 +47,8 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from src.utils.drive_flush import drive_flush
+
 log = logging.getLogger(__name__)
 
 #: Held by every change to a key file's name in this process, from the private copy to the folder flush
@@ -99,6 +101,7 @@ def write_new(path: Path, data: bytes) -> None:
             fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
+            drive_flush(fh.fileno())  # row 1074: on macOS, the drive's own cache too
     except BaseException:
         path.unlink(missing_ok=True)
         raise
@@ -238,6 +241,7 @@ def _scrub_replaced(fd: int | None, old: os.stat_result, what: str) -> None:
         os.lseek(fd, 0, os.SEEK_SET)
         os.write(fd, b"\0" * old.st_size)
         os.fsync(fd)
+        drive_flush(fd)  # row 1074: on macOS, the drive's own cache too
     except OSError as exc:
         log.warning("%s: the replaced key file's bytes could not be overwritten (%s)", what, type(exc).__name__)
 

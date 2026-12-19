@@ -2522,8 +2522,8 @@
     const _OO_SPACE_RES = [
       // artifact.py: preflight_free_space
       [new RegExp("Not enough free space for the (.+?): needs about " + _OO_SIZE_RE + ", only "
-        + _OO_SIZE_RE + " free at (.+?)\\. Free up space or choose another location, or use the "
-        + "large-data/volume backup for a big corpus\\."), "what"],
+        + _OO_SIZE_RE + " free at (.+?)\\. Free up space or choose another location(, or use the "
+        + "large-data/volume backup for a big corpus)?\\."), "what"],
       // folder_backup.py: the large-data folder backup's own check
       [new RegExp("Not enough free space at (.+?): needs " + _OO_SIZE_RE + ", only "
         + _OO_SIZE_RE + " free\\."), "folder"],
@@ -2755,8 +2755,13 @@
           ? tf("Not enough free memory to merge into an encrypted corpus: needs about {needed}, only {free} available. Close other programs and import again. Nothing was written to your corpus.", {
               needed: size(m[1], m[2]), free: size(m[3], m[4]),
             })
-          : kind === "what"
+          : kind === "what" && m[7]
           ? tf("{what}: not enough free space — needs about {needed}, only {free} free at {path}. Free up space or choose another location, or use the large-data/volume backup for a big corpus.", {
+              what: _OO_SPACE_WHAT[m[1]] ? t(_OO_SPACE_WHAT[m[1]]) : m[1],
+              needed: size(m[2], m[3]), free: size(m[4], m[5]), path: iso(m[6]),
+            })
+          : kind === "what"  // row 1073: a restore or the volume backup is not told to use the volume backup
+          ? tf("{what}: not enough free space — needs about {needed}, only {free} free at {path}. Free up space or choose another location.", {
               what: _OO_SPACE_WHAT[m[1]] ? t(_OO_SPACE_WHAT[m[1]]) : m[1],
               needed: size(m[2], m[3]), free: size(m[4], m[5]), path: iso(m[6]),
             })

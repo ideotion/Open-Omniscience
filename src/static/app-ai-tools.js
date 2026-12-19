@@ -1060,7 +1060,7 @@
         URL.revokeObjectURL(a.href);
         toast(`Methods appendix downloaded (${r.article_count} articles).`);
       } catch (e) {
-        const refused = (typeof evidenceScopeRefusal === "function" && typeof _evTf === "function") ? evidenceScopeRefusal(e, _evTf()) : null;
+        const refused = (typeof evidenceScopeRefusal === "function" && typeof _evTf === "function") ? evidenceScopeRefusal(e, _evTf(), {noReview: true}) : null;
         toast(refused || _failMsg("Methods export failed: {error}", e), "err");
       }
     }
