@@ -4971,7 +4971,7 @@
   "Refused: airplane mode is on. Turn the network on to fetch Wikidata items.": "拒否されました: 機内モードが有効です。Wikidata 項目を取得するにはネットワークをオンにしてください。",
   "Refused: airplane mode or protected mode stopped the fetch. Nothing was changed.": "拒否されました。機内モードまたは保護モードが取得を止めました。何も変更していません。",
   "Refused: airplane mode was on.": "拒否：機内モードがオンでした。",
-  "Refused: the request's length was missing, invalid or too long for a Quit.": "拒否されました：リクエストの長さがない、無効、または「終了」には大きすぎます。",
+  "Refused: the request's length was missing, invalid or too long for a Quit.": "拒否されました：リクエストの長さが指定されていないか、無効か、「終了」には大きすぎます。",
   "Refused: this server answers only at the address and port it was started on (shown in its terminal; by default http://127.0.0.1:8000), over plain http.": "拒否されました：このサーバーは、起動時のアドレスとポート（ターミナルに表示。既定は http://127.0.0.1:8000）で、通常の http でのみ応答します。",
   "Refused: ucdp.uu.se's robots.txt could not be read, so nothing was downloaded.": "拒否：ucdp.uu.se の robots.txt を読めなかったため、何もダウンロードしていません。",
   "Refused: ucdp.uu.se's robots.txt does not allow this file.": "拒否：ucdp.uu.se の robots.txt はこのファイルを許可していません。",

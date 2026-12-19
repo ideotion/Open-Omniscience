@@ -4967,7 +4967,7 @@
   "Refreshing…": "正在刷新…",
   "Refused fields": "被拒绝的字段",
   "Refused — bytes did not match the checksum this backup recorded, so they were NOT restored": "已拒绝 — 字节与此备份记录的校验和不符，因此未予恢复",
-  "Refused: Quit is accepted only from this page (its own address, Origin and page value). Reload the page and try again; if it keeps failing, stop the app from its terminal.": "已拒绝：“退出”只接受来自本页面的请求（其自身的地址、Origin 和页面值）。请重新加载页面后重试；如果仍然失败，请在应用的终端中停止它。",
+  "Refused: Quit is accepted only from this page (its own address, Origin and page value). Reload the page and try again; if it keeps failing, stop the app from its terminal.": "已拒绝：仅接受来自本页面的“退出”请求（其自身的地址、Origin 和页面值）。请重新加载页面后重试；如果仍然失败，请在应用的终端中停止它。",
   "Refused: airplane mode is on. Turn the network on to fetch Wikidata items.": "已拒绝：飞行模式已开启。请打开网络以获取 Wikidata 条目。",
   "Refused: airplane mode or protected mode stopped the fetch. Nothing was changed.": "已拒绝：飞行模式或保护模式阻止了获取。未做任何更改。",
   "Refused: airplane mode was on.": "已拒绝：当时飞行模式已开启。",
