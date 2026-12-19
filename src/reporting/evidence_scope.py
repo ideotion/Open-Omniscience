@@ -20,6 +20,7 @@ allocations, by tracemalloc, in scripts/evidence_scope_memory.py).
 
 from __future__ import annotations
 
+import hashlib
 import os
 from collections.abc import Iterator, Sequence
 
@@ -119,6 +120,11 @@ def explicit_ids(ids: Sequence[int], *, limit: int | None = None) -> list[int]:
     if len(unique) > cap:
         raise too_large(len(unique), cap, kind="ids")
     return unique
+
+
+def ids_sha256(ids: Sequence[int]) -> str:
+    """Row 1202: the digest of a selection's ids, ascending, comma-joined: what the review showed, as the save checks it."""
+    return hashlib.sha256(",".join(str(int(i)) for i in sorted(ids)).encode("ascii")).hexdigest()
 
 
 LISTED_ALL_LEFT_OUT = "listed_all_left_out"

@@ -191,6 +191,11 @@ assert.deepStrictEqual(R.evidenceSaveBody(LS, { articles: 2, left_out: { quarant
   { article_ids: [3, 4], case_name: null, expected: { articles: 2, left_out: { quarantined: 1, source_being_deleted: 0 } } });
 assert.deepStrictEqual(R.evidenceSaveBody(LS, { articles: 2 }).expected.left_out, { quarantined: 0, source_being_deleted: 0 });
 assert.strictEqual(R.evidenceSaveBody(SCOPE_Q, PLAN), SCOPE_Q);
+// row 1202: the reviewed set's digest rides along when the plan gives one, and a malformed one is not sent
+const DG = "a".repeat(64);
+assert.strictEqual(R.evidenceSaveBody(LS, { articles: 2, ids_sha256: DG }).expected.ids_sha256, DG);
+assert.ok(!("ids_sha256" in R.evidenceSaveBody(LS, { articles: 2, ids_sha256: "<b>" }).expected));
+assert.ok(!("ids_sha256" in R.evidenceSaveBody(LS, { articles: 2 }).expected));
 // a dossier's save is checked against its review too
 const DS = { dossier_qid: "Q9", lang: "en" };
 assert.deepStrictEqual(R.evidenceSaveBody(DS, { articles: 4, left_out: { quarantined: 1, source_being_deleted: 2 } }).expected,

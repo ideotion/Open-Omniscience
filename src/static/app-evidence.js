@@ -88,8 +88,11 @@
       const listed = scope && Array.isArray(scope.article_ids) && scope.article_ids.length;
       if (!scope || !plan || !(listed || scope.dossier_qid)) return scope;
       const lo = plan.left_out || {};
-      return Object.assign({}, scope, {expected: {articles: Number(plan.articles) || 0,
-        left_out: {quarantined: Number(lo.quarantined) || 0, source_being_deleted: Number(lo.source_being_deleted) || 0}}});
+      const expected = {articles: Number(plan.articles) || 0,
+        left_out: {quarantined: Number(lo.quarantined) || 0, source_being_deleted: Number(lo.source_being_deleted) || 0}};
+      // row 1202: the reviewed set itself, so a swap that keeps the counts is refused too
+      if (typeof plan.ids_sha256 === "string" && /^[0-9a-f]{64}$/.test(plan.ids_sha256)) expected.ids_sha256 = plan.ids_sha256;
+      return Object.assign({}, scope, {expected});
     }
 
     // scope is the selection the file will be written for: the case name it carries is the

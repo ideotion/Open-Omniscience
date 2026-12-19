@@ -35,6 +35,7 @@ from src.reporting.evidence_scope import (
     any_stored,
     explicit_ids,
     gate_listed_ids,
+    ids_sha256,
     iter_articles,
     listed_all_left_out,
     query_scope_ids,
@@ -60,6 +61,10 @@ class EvidenceExpected(BaseModel):
 
     articles: int = Field(ge=0)
     left_out: EvidenceLeftOut
+    # row 1202: the SHA-256 of the reviewed ids (``ids_sha256`` of the plan); a set that changed while its counts did not
+    # is refused too. Optional, so a caller that sends counts only is checked on counts.
+    ids_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
 
 
 class EvidenceRequest(BaseModel):
@@ -160,6 +165,8 @@ def plan_evidence(req: EvidenceRequest, db: Session = Depends(get_db)) -> dict:
         "scope_complete": scope is not None,
         # row 1178: listed articles left out (quarantined, or from a source being deleted), shown before signing
         "left_out": (listed or {}).get("left_out") or {"quarantined": 0, "source_being_deleted": 0},
+        # row 1202: the reviewed set itself, for a list or a dossier, so the save is checked against it and not only its counts
+        **({"ids_sha256": ids_sha256(ids)} if listed is not None else {}),
         "sources": int(n_sources),
         "sources_note": FEEDS_NOT_OUTLETS,
         "item_fields": list(ITEM_FIELDS),
@@ -200,9 +207,14 @@ class MethodsRequest(BaseModel):
 def _check_expected(req, ids, left_out) -> None:
     """Row 1178: a save that sends back what the review showed (``expected``) is refused (409) when the selection no
     longer gives exactly that: the library changed between the review and the save, and the file would hold a set the
-    reader did not see. An explicit list and a dossier both send it; a request without it is not checked."""
+    reader did not see. An explicit list and a dossier both send it; a request without it is not checked. With
+    ``ids_sha256`` (row 1202) the set itself is compared, so a swap that keeps the counts is refused too."""
     exp = getattr(req, "expected", None)
-    if exp is not None and (exp.articles != len(ids) or exp.left_out.model_dump() != dict(left_out or {})):
+    if exp is None:
+        return
+    if exp.articles != len(ids) or exp.left_out.model_dump() != dict(left_out or {}):
+        raise HTTPException(status_code=409, detail=LIST_CHANGED)
+    if exp.ids_sha256 is not None and exp.ids_sha256 != ids_sha256(ids):  # row 1202: same counts, another set
         raise HTTPException(status_code=409, detail=LIST_CHANGED)
 
 

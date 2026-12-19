@@ -32,6 +32,7 @@ from src.database.models import Article, Source
 from src.database.session import init_db, session_scope
 from src.reporting import evidence as ev
 from src.reporting import evidence_scope
+from tests.js_source_helper import function_body
 
 
 def _seed(n: int) -> list[int]:
@@ -242,7 +243,7 @@ def test_the_review_says_the_counts_and_the_refusals_in_the_readers_language():
     assert "function evidenceLeftOutHtml(" in js and "evidenceLeftOutHtml(plan, tf)" in js
     assert 'd.reason === "listed_all_left_out"' in js and "(a listed article" in js
     # a save refused because the list changed reads the review again, so the next save sends the current counts
-    save = js[js.index("async function evidenceSave("):js.index("function _evidenceWire(")]
+    save = function_body(js, "evidenceSave")
     assert "evidenceSaveBody(_evScope, _evPlan)" in save and "if (_evListChanged(e))" in save
     assert '"/api/reports/evidence/plan"' in save and "_evPlan = plan; _evPaint();" in save
     import json
@@ -271,3 +272,33 @@ def test_an_id_outside_the_sqlite_range_is_refused_not_a_500(key_path):
                 assert r.status_code == 422, (route, bad, r.status_code)
         assert client.post("/api/reports/evidence/plan", json={"article_ids": [ids[0], 2**63 - 1]}).status_code == 200
     assert not key_path.exists()
+
+
+def test_a_swap_that_keeps_the_counts_is_refused_by_the_reviewed_set_row1202(key_path):
+    """Row 1202: the plan gives the SHA-256 of the reviewed ids and the save sends it back, so a list whose set changed
+    while its counts did not (one article set aside, another brought back) is refused (409) and nothing is signed."""
+    ids = _seed(3)
+    with session_scope() as s:
+        s.get(Article, ids[0]).quarantined = True
+    try:
+        with TestClient(app) as client:
+            plan = client.post("/api/reports/evidence/plan", json={"article_ids": ids}).json()
+            assert plan["ids_sha256"] == evidence_scope.ids_sha256(ids[1:])
+            expected = {"articles": plan["articles"], "left_out": plan["left_out"], "ids_sha256": plan["ids_sha256"]}
+            with session_scope() as s:  # the swap: the counts stay 2 kept, 1 set aside
+                s.get(Article, ids[0]).quarantined = False
+                s.get(Article, ids[1]).quarantined = True
+            r = client.post("/api/reports/evidence", json={"article_ids": ids, "expected": expected})
+            assert r.status_code == 409 and r.json()["detail"] == evidence_scope.LIST_CHANGED
+            assert not key_path.exists()
+            bad = client.post("/api/reports/evidence", json={"article_ids": ids, "expected": {**expected, "ids_sha256": "x"}})
+            assert bad.status_code == 422
+            fresh = client.post("/api/reports/evidence/plan", json={"article_ids": ids}).json()
+            ok = client.post("/api/reports/evidence", json={"article_ids": ids, "expected": {
+                "articles": fresh["articles"], "left_out": fresh["left_out"], "ids_sha256": fresh["ids_sha256"]}})
+            assert ok.status_code == 200
+            assert sorted(it["id"] for it in ok.json()["manifest"]["items"]) == sorted([ids[0], ids[2]])
+    finally:
+        with session_scope() as s:
+            for i in ids:
+                s.get(Article, i).quarantined = False
