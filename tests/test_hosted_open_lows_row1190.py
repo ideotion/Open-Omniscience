@@ -29,7 +29,7 @@ def _plain(path: Path) -> Path:
     return path
 
 
-def _stuck_opener(p: Path, kept: list, error: BaseException, before=None):
+def _stuck_opener(p: Path, kept: list, error: BaseException, before=None, on_close=None):
     from sqlcipher3 import dbapi2 as sqc
 
     def opener(factory):
@@ -37,6 +37,8 @@ def _stuck_opener(p: Path, kept: list, error: BaseException, before=None):
             fail = True
 
             def close(self):
+                if on_close is not None:
+                    on_close()
                 if Stuck.fail:
                     raise error
                 super().close()
@@ -57,7 +59,12 @@ def test_an_interrupted_close_of_a_refused_open_keeps_the_marking_unverified(tmp
     p = _plain(tmp_path / "store.db")
     answers = iter([0, 2])  # first read: alone; second read: a holder arrived during the open -> refused, then close
     real = connect_mod._descriptors_on
-    monkeypatch.setattr(connect_mod, "_descriptors_on", lambda ident: next(answers, None) or real(ident))
+
+    def reads(ident):
+        v = next(answers, None)
+        return real(ident) if v is None else v
+
+    monkeypatch.setattr(connect_mod, "_descriptors_on", reads)
     kept: list = []
     with pytest.raises(KeyboardInterrupt):  # the interrupt is not swallowed
         connect_mod.open_hosted(p, _stuck_opener(p, kept, KeyboardInterrupt()))
@@ -66,8 +73,9 @@ def test_an_interrupted_close_of_a_refused_open_keeps_the_marking_unverified(tmp
         assert hosted_holds(p), "a failed close must keep the marking"
         assert ident in connect_mod._UNVERIFIED, "an interrupted close left a never-checked marking read as checked"
     finally:
-        type(kept[0]).fail = False
-        kept[0].close()
+        if kept:
+            type(kept[0]).fail = False
+            kept[0].close()
     assert not hosted_holds(p)
     assert ident not in connect_mod._UNVERIFIED
 
@@ -82,17 +90,24 @@ def test_a_name_swap_refusal_whose_close_fails_marks_the_file_the_name_led_to(tm
     checked = connect_mod._file_ident(p)
     swapped = connect_mod._file_ident(other)
     kept: list = []
+    at_close: list[bool] = []
     with pytest.raises(SharedOpenRefused):
         connect_mod.open_hosted(p, _stuck_opener(p, kept, RuntimeError("simulated failed close"),
-                                                 before=lambda: os.replace(other, p)))
+                                                 before=lambda: os.replace(other, p),
+                                                 on_close=lambda: at_close.append(hosted_holds(p))))
+    stray = None
     try:
+        assert at_close == [True], "the swapped-in file was not marked before the refusal's close"
         assert connect_mod._HOSTED.get(checked) == 1 and connect_mod._HOSTED.get(swapped) == 1
         assert {checked, swapped} <= connect_mod._UNVERIFIED
         with pytest.raises(SharedOpenRefused):
-            sqlite3.connect(p)  # the name now leads to the swapped-in file, which the open connection is on
+            stray = sqlite3.connect(p)  # the name now leads to the swapped-in file, which the open connection is on
     finally:
-        type(kept[0]).fail = False
-        kept[0].close()
+        if kept:
+            type(kept[0]).fail = False
+            kept[0].close()
+        if stray is not None:
+            stray.close()
     assert checked not in connect_mod._HOSTED and swapped not in connect_mod._HOSTED
     assert not ({checked, swapped} & connect_mod._UNVERIFIED)
     sqlite3.connect(p).close()  # released: it opens
@@ -142,3 +157,44 @@ def test_the_seal_tells_this_apps_holder_from_a_system_that_cannot_tell(tmp_path
         staged_key.seal_plaintext(p)
     assert str(e.value) == staged_key.NOT_PREPARED
     assert not staged_key.is_keyed(p) and not p.with_name(p.name + ".sealing").exists()
+
+
+@needs_driver
+@posix_only
+def test_a_name_swap_refusal_whose_close_succeeds_leaves_neither_file_marked(tmp_path):
+    p = _plain(tmp_path / "store.db")
+    other = _plain(tmp_path / "other.db")
+    checked = connect_mod._file_ident(p)
+    swapped = connect_mod._file_ident(other)
+    kept: list = []
+    at_close: list[bool] = []
+    with pytest.raises(SharedOpenRefused):
+        connect_mod.open_hosted(p, _stuck_opener(p, kept, RuntimeError("unused"), before=lambda: os.replace(other, p),
+                                                 on_close=lambda: (at_close.append(hosted_holds(p)), setattr(type(kept[0]), "fail", False))))
+    assert at_close == [True]
+    assert checked not in connect_mod._HOSTED and swapped not in connect_mod._HOSTED
+    assert not ({checked, swapped} & connect_mod._UNVERIFIED)
+
+
+@needs_driver
+def test_a_check_that_cannot_run_is_a_counted_failure_never_a_key_question(tmp_path, monkeypatch):
+    """Row 1190: an unexpected error from the keyless-ATTACH check, now inside the key loop, is never read as a wrong key
+    ("encrypted and none of the passphrases open it", false for a plaintext member): it is "could not be checked"."""
+    from sqlcipher3 import dbapi2 as sqc
+
+    from src.backup import lane_merge
+
+    p = _plain(tmp_path / "member.db")
+
+    def boom(_conn, _path):
+        raise OSError("simulated")
+
+    monkeypatch.setattr(connect_mod, "keyless_attach_refusal", boom)
+    keyed = sqc.connect(":memory:")
+    try:
+        with pytest.raises(lane_merge.LaneMergeError) as caught:
+            lane_merge._attach(keyed, p, [None])
+        assert not isinstance(caught.value, lane_merge.LaneMemberInUse)
+        assert "could not be checked" in str(caught.value)
+    finally:
+        keyed.close()

@@ -209,9 +209,12 @@ def _refuse_beside_other_library(conn: Any, path: Path) -> None:
     """Row 1019: refuse a keyless ATTACH of the plaintext member ``path`` while the other SQLite library of this process
     holds it (:func:`src.database.connect.keyless_attach_refusal`, one of two fixed sentences, never a path or a driver's
     text): this app's own connection is "in use, try again"; a system that cannot tell is an ordinary failed try, counted."""
-    from src.database.connect import keyless_attach_refusal
+    from src.database.connect import SharedOpenRefused, keyless_attach_refusal
 
-    refusal = keyless_attach_refusal(conn, path)
+    try:
+        refusal = keyless_attach_refusal(conn, path)
+    except Exception:  # noqa: BLE001 - row 1190: a check that could not run is "could not be checked", counted, never a key question
+        refusal = SharedOpenRefused(cannot_tell=True)
     if refusal is not None:
         if refusal.cannot_tell:  # retrying will not help: an ordinary failed try, counted
             raise LaneMergeError(str(refusal))

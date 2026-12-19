@@ -1885,7 +1885,6 @@ def open_hosted(path: Path | str, opener: Any) -> Any:
             already = _HOSTED.get(ident, 0) > 0 and ident not in _UNVERIFIED
             _HOSTED[ident] = _HOSTED.get(ident, 0) + 1
         conn = None
-        swapped: _Ident | None = None  # row 1190: the file the name led to instead, when that refused the open
         try:
             if not already:
                 seen = _descriptors_on(ident)
@@ -1897,7 +1896,11 @@ def open_hosted(path: Path | str, opener: Any) -> Any:
             conn._oo_release = release  # from here every successful close releases it, collected or not
             now = _file_ident(path)
             if now != ident:
-                swapped = now
+                if now is not None:
+                    # Row 1190: the connection may be on THAT file, never checked and never marked: marked at once (never
+                    # verified), so no standard-library open lands beside it while the refusal closes the connection; that
+                    # close (or a later one, if it fails) releases both files.
+                    _mark_swapped(conn, now, release)
                 raise SharedOpenRefused()  # the name led to another file by the end of the open: that one was never checked
             if not already:
                 seen = _descriptors_on(ident)
@@ -1914,7 +1917,8 @@ def open_hosted(path: Path | str, opener: Any) -> Any:
                 except BaseException as close_exc:  # still open: left marked; its __del__ releases after its close
                     # Row 1190: any failure of the close, an interrupt included, keeps the marking UNVERIFIED (before, only
                     # an ``Exception`` did, and an interrupted close left a never-checked marking read as checked).
-                    _keep_unclosed_marked(conn, ident, swapped, release)
+                    with _hosted_locked():
+                        _UNVERIFIED.add(ident)  # never verified: the next hosted open of the file checks again
                     if not isinstance(close_exc, Exception):
                         raise
                 else:
@@ -1923,18 +1927,12 @@ def open_hosted(path: Path | str, opener: Any) -> Any:
     return conn
 
 
-def _keep_unclosed_marked(conn: Any, ident: _Ident, swapped: _Ident | None, release: Any) -> None:
-    """Row 1190: a refused hosted open whose close failed leaves its connection open. The file checked stays marked, as
-    never verified (the next hosted open of it reads the descriptors again). When the refusal was a name that led to
-    another file by the end of the open, the connection may be on THAT file, which was never marked: it is marked too
-    (never verified), and the connection's eventual successful close releases both. Stated limit: ``swapped`` is where the
-    name led just after the open, the best this process can tell of the file the driver opened."""
-    with _hosted_locked():
-        _UNVERIFIED.add(ident)  # never verified: the next hosted open of the file checks again
-        if swapped is None or swapped == ident:
-            return
-        _HOSTED[swapped] = _HOSTED.get(swapped, 0) + 1
-        _UNVERIFIED.add(swapped)
+def _mark_swapped(conn: Any, swapped: _Ident, release: Any) -> None:
+    """Row 1190: a hosted open whose name led to ANOTHER file (``swapped``) by the end of the open is refused; until its
+    connection has closed, that file is marked as hosted and never verified, and the connection's successful close (its own,
+    or the one its ``__del__`` makes) releases both files, each once. Stated limits: ``swapped`` is where the name led just
+    after the open, the best this process can tell of the file the driver opened (a name that then led nowhere marks
+    nothing); and a standard-library connection ALREADY on that file is not seen, only new opens of it are refused."""
     once = threading.Lock()
 
     def release_both() -> None:
@@ -1942,7 +1940,10 @@ def _keep_unclosed_marked(conn: Any, ident: _Ident, swapped: _Ident | None, rele
         if once.acquire(blocking=False):
             _release_hosted(swapped)
 
-    conn._oo_release = release_both
+    with _hosted_locked():
+        _HOSTED[swapped] = _HOSTED.get(swapped, 0) + 1
+        _UNVERIFIED.add(swapped)
+        conn._oo_release = release_both  # in the same section as the count, so the count never stands without its release
 
 
 def refuse_keyless_attach_beside_standard(conn: Any, path: Path | str) -> None:
