@@ -40,8 +40,8 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   appendix's "Articles selected" counts only those. This is in 0.2.0 to 0.6.0, and a later release fixes it. Until
   then, keep the search under 20,000 matches, and make any such bundle or appendix again once the fix is released.
 - **Memory during the background source check** (row 1111): on a very large library, the background check that
-  qualifies sources can still use a lot of memory, because it reads the whole history of every source at once. The
-  next release reads it one source at a time.
+  qualifies sources can still use a lot of memory, because it loads the list of every article of every source it
+  checks at once. This is in 0.3.0 to 0.6.0, and a later release fixes it.
 
 ### Updating from 0.5.0
 
@@ -186,9 +186,9 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   (#2044). On an install that keeps its data unencrypted, that rebuild reads a private copy of the store, as
   encryption does, so on Linux and macOS it can no longer stop the app or lose what the app saves to that store
   meanwhile (#2682); it needs free room for one more copy of the store.
-- **Memory on a large library** (#2712): Home's rising keywords are read from the per-day keyword counts one day at
-  a time, keeping only the keywords it ranks, with the same numbers shown. An earlier build of this cycle loaded the
-  totals for every keyword of the last 90 days at once, twice over, and on a large library the app could be stopped
+- **Memory on a large library** (#2712): Home's rising keywords are read from the per-day keyword counts day by
+  day, merged as they stream, keeping only the keywords it ranks, with the same numbers shown. An earlier build of
+  this cycle loaded the totals for every keyword of the whole window at once, twice over, and on a large library the app could be stopped
   for running out of memory a few seconds after Home loaded. On a synthetic library of 8 million keywords, that read
   now needs about 0.4 GB more memory instead of about 2.4 GB; 0.5.0 did not have it.
 
