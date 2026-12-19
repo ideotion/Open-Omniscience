@@ -666,7 +666,10 @@ def _windowed(
             cur_total = 0
             # ``deadline`` is NOT checked inside this read, as it was not inside the GROUP BY it replaces: trending's
             # budget is shared by every preset of a request, and a long window would come back "over budget" on a slow
-            # machine every time, with a complete table (read B on #2712). The enclosing statement deadline still applies.
+            # machine every time, with a complete table (read B on #2712). Row 1187: what bounds it is the caller's
+            # ``statement_deadline``, where one is armed: the Insights routes (``api.insights._deadlined``) and the Home
+            # briefing producers (``briefing.registry``, when given a budget) arm one, which interrupts this read; a
+            # caller that arms none runs it with no deadline at all.
             for k, v in heapq.merge(*(_day_rows(d) for d in days), key=lambda r: r[0]):
                 kid = int(k)
                 if kid != cur_kid:
@@ -870,4 +873,5 @@ __all__ = [
     "start_build",
     "start_build_if_needed",
     "windowed_counts",
+    "windowed_kept_counts",
 ]
