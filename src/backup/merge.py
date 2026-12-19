@@ -2470,7 +2470,12 @@ def _refuse_unwindowable_keys(con: sqlite3.Connection) -> None:
     for table, key in _WINDOW_KEYS.items():
         # SQLite finds a table by its name ignoring ASCII case, as the steps' own statements do, so SQLite is asked.
         if not _q(con, "SELECT 1 FROM inc.sqlite_master WHERE type = 'table' AND name = ? COLLATE NOCASE", (table,)):
-            continue
+            # Row 1195: the schema upgrade before the merge makes every table this build has, so a staged corpus still
+            # without one is not the app's; the step would fail on it part-way with a driver's "no such table".
+            raise MergeError(sentence.said(
+                "the backup's corpus has no table {table}, which this app always makes; it was not read",
+                table=table,
+            ))
         # One aggregate per statement: SQLite seeks for a lone MIN or MAX and scans the table for the two together.
         lo, lo_value = _q(con, f'SELECT typeof(MIN("{key}")), MIN("{key}") FROM inc."{table}"')[0]  # noqa: S608  # nosec B608 # table and key from the app's own fixed map above, never input
         hi = _q(con, f'SELECT typeof(MAX("{key}")) FROM inc."{table}"')[0][0]  # noqa: S608  # nosec B608 # table and key from the app's own fixed map above, never input
@@ -11348,10 +11353,11 @@ def merge_custody(staged_custody: Path, origin_fingerprint: str) -> dict:
     try:
         try:
             check_staged_schema(src)  # foreign input: no row of it is read past an object the app does not make
-        except StagedKeyError as exc:
-            from src.monitoring.secret_scrub import record_text
+        except StagedKeyError:
+            from src.backup.staged_key import CUSTODY_REFUSED
 
-            return {"entries": 0, "imported": 0, "duplicate": 0, "chains": [], "refused": record_text(exc)}  # fixed words
+            # Row 1196: in words that name the custody log, never the corpus (the store the refusal sentences name).
+            return {"entries": 0, "imported": 0, "duplicate": 0, "chains": [], "refused": CUSTODY_REFUSED}  # fixed words
         src_tables = {
             r[0] for r in src.execute("SELECT name FROM sqlite_master WHERE type='table'")
         }

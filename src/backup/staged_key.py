@@ -663,6 +663,10 @@ _COLLATE = re.compile(
 #: A table name plain enough to be named in a refusal; any other name is left out of it.
 _PLAIN_TABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
 
+#: Row 1196: a backup's custody log refused by :func:`check_staged_schema` is left out and the import goes on; the
+#: refusal sentences above name the corpus, so the custody log's own refusal is said in words that name it.
+CUSTODY_REFUSED = "the backup's custody log holds something this app does not make, so it was left out and not read"
+
 _SCHEMA_UNREAD = "the backup's corpus holds a table whose columns could not be read; it was not read"
 
 def _unknown_collation(name: object) -> StagedSchemaRefused:

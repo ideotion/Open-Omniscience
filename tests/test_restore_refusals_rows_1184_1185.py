@@ -464,3 +464,70 @@ def test_a_module_name_is_read_whole(module):
     m = staged_key._USING.match(staged_key._without_comments(f"CREATE VIRTUAL TABLE article_fts USING {module}(a)"))
     assert m is None or m.group(1).lower() != "fts5"
     assert staged_key._USING.match("CREATE VIRTUAL TABLE article_fts USING fts5 (a)").group(1) == "fts5"
+
+
+# --- rows 1195 and 1196 -----------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("checked", [True, False], ids=["checked", "control"])
+def test_a_missing_window_table_is_refused_before_any_write(tmp_path, monkeypatch, checked):
+    from src.backup import merge as merge_mod
+
+    work, inc = tmp_path / "work.db", tmp_path / "inc.db"
+    _build(work, 1)
+    _build(inc, 3)
+    con = sqlite3.connect(inc)
+    con.execute("DROP TABLE article_mentioned_dates")
+    con.commit()
+    con.close()
+    before = _merge_state(work)
+    if not checked:
+        real = merge_mod._q
+
+        def _q_hiding(c, sql, params=()):
+            if "sqlite_master" in sql and params == ("article_mentioned_dates",):
+                return [(1,)]  # the presence check passes: the step then meets the missing table itself
+            return real(c, sql, params)
+
+        monkeypatch.setattr(merge_mod, "_q", _q_hiding)
+        with pytest.raises(sqlite3.OperationalError, match="no such table"):
+            merge_mod.merge_corpus(inc, work, _META, cache_mb=8)
+        return
+    with pytest.raises(merge_mod.MergeError) as e:
+        merge_mod.merge_corpus(inc, work, _META, cache_mb=8)
+    assert str(e.value) == ("the backup's corpus has no table article_mentioned_dates, which this app always makes; "
+                            "it was not read")
+    assert _merge_state(work) == before
+
+
+def test_a_refused_custody_log_is_named_as_such(tmp_path):
+    from src.backup import merge as merge_mod
+
+    cust = tmp_path / "custody.db"
+    con = sqlite3.connect(cust)
+    con.execute("CREATE TABLE custody_entries (seq INTEGER, v TEXT COLLATE nocase)")
+    con.commit()
+    con.close()
+    _rewrite_schema(cust, "custody_entries", lambda sql: sql.replace("nocase", "nosuch"))
+    out = merge_mod.merge_custody(cust, "t")
+    assert out["refused"] == staged_key.CUSTODY_REFUSED
+    assert "custody log" in out["refused"] and "corpus" not in out["refused"]
+
+
+def test_the_page_says_both_x12():
+    import json
+
+    from tests.test_clickthrough_b13_leftovers import _run_server_text
+
+    out = _run_server_text(["the backup's corpus has no table article_links, which this app always makes; it was not read"],
+                           translate=True)
+    assert out[0].startswith("T[The backup has no table ") and "article_links" in out[0], out
+    keys = ("The backup has no table {table}, which this app always makes, so it was not imported. Nothing was changed.",
+            "The backup's custody log was left out: it holds something this app does not make, so it was not read. "
+            "The rest of the backup was imported.")
+    for p in sorted((Path(__file__).resolve().parents[1] / "src" / "static" / "locales").glob("*.json")):
+        d = json.loads(p.read_text(encoding="utf-8"))
+        for k in keys:
+            assert d.get(k) and set(re.findall(r"\{\w+\}", d[k])) == set(re.findall(r"\{\w+\}", k)), (p.name, k)
+    js = (Path(__file__).resolve().parents[1] / "src" / "static" / "app-backup.js").read_text(encoding="utf-8")
+    assert "rep.custody && rep.custody.refused" in js and keys[1] in js
