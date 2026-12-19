@@ -5581,6 +5581,13 @@ def _serve() -> None:
         raise
 
 
+# Row 1119: memory snapshots name the route TEMPLATE a request thread is serving (never a value of the request). Here,
+# after the last route of this module, so the map is built once at startup with every route in it.
+from src.monitoring import route_frames as _route_frames  # noqa: E402
+
+_route_frames.set_app(app)
+
+
 if __name__ == "__main__":
     # ``python -m src.api.main`` (and ``--ephemeral``, which relaunches itself that way) runs THIS
     # file as ``__main__``, so a runtime ``from src.api.main import ...`` elsewhere (insights.py's

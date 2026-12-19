@@ -1539,6 +1539,8 @@
   "Could not remove these copies, which may be open in another program:": "Salinan berikut tidak dapat dihapus, mungkin sedang dibuka di program lain:",
   "Could not remove: {error}": "Tidak dapat menghapus: {error}",
   "Could not resolve places:": "Tempat tidak dapat dicocokkan:",
+  "Could not restore this backup: a disk quota ran out. Free up space within your quota, then import again.": "Cadangan ini tidak dapat dipulihkan: kuota disk habis. Kosongkan ruang dalam kuota Anda, lalu impor lagi.",
+  "Could not restore this backup: a drive ran out of space. Free up space, then import again.": "Cadangan ini tidak dapat dipulihkan: sebuah drive kehabisan ruang. Kosongkan ruang, lalu impor lagi.",
   "Could not resume:": "Tidak dapat melanjutkan:",
   "Could not run:": "Tidak dapat menjalankan:",
   "Could not save note: {error}": "Tidak dapat menyimpan catatan: {error}",

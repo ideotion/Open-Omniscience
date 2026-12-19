@@ -380,10 +380,15 @@ metode, bukti bertanda tangan). Anda tetap bisa menambahkan sumber dan *Menelan 
 secara manual dari **Pengaturan → Lanjutan → Pengumpulan / Sumber**.
 
 **Melalui API:**
-Setiap permintaan yang mengubah sesuatu (POST, PUT, PATCH, DELETE) harus membawa **token aksi** aplikasi di header `X-OO-Action-Token`, jika tidak akan ditolak (403). Aplikasi membuat token baru setiap kali dijalankan; program di komputer ini membacanya dulu, halaman aplikasi melakukannya untuk Anda. Di shell:
+Setiap permintaan yang mengubah sesuatu (POST, PUT, PATCH, DELETE) harus membawa **token aksi** aplikasi di header `X-OO-Action-Token`; jika tidak, permintaan akan ditolak (403). Aplikasi membuat token baru setiap kali dijalankan; program di komputer ini harus membacanya terlebih dahulu. Halaman aplikasi melakukannya secara otomatis. Di shell:
 ```bash
 # baca token sekali setiap kali aplikasi dijalankan (baca lagi setelah aplikasi dimulai ulang)
 H="X-OO-Action-Token: $(curl -s http://127.0.0.1:8000/api/legal/action-token | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
+```
+```powershell
+# Windows PowerShell: baca token, lalu berikan -Headers $H pada setiap penulisan
+$H = @{ "X-OO-Action-Token" = (Invoke-RestMethod http://127.0.0.1:8000/api/legal/action-token).token }
+Invoke-RestMethod -Method Post -Headers $H http://127.0.0.1:8000/api/sources/1/ingest
 ```
 Setiap penulisan di bawah meneruskannya dengan `-H "$H"`; pembacaan (GET) tidak memerlukan apa pun.
 ```bash

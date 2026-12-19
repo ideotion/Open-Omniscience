@@ -690,7 +690,16 @@ def _bulk_qualification_worker(ctx, *, batch_size=None):
     # always wins; omitting it resolves to the active power profile (Optimized == the
     # prior hard-coded 20, byte-identical) so a capable box can digest more per batch.
     resolved = batch_size if batch_size is not None else qualification_batch_size()
-    return run_bulk_qualification(ctx, batch_size=resolved)
+    try:
+        return run_bulk_qualification(ctx, batch_size=resolved)
+    finally:
+        # Row 1114: the run's working set is freed by now, however it ended; give the pages back.
+        try:
+            from src.scheduler.hygiene import release_after_burst
+
+            release_after_burst("a qualification run")
+        except Exception:  # noqa: BLE001 - the trim (and its import) never replaces this work's outcome
+            pass
 
 
 _BULK_QUALIFICATION_JOB = register_job(

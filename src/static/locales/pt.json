@@ -1539,6 +1539,8 @@
   "Could not remove these copies, which may be open in another program:": "Não foi possível remover estas cópias, que podem estar abertas em outro programa:",
   "Could not remove: {error}": "Não foi possível remover: {error}",
   "Could not resolve places:": "Não foi possível resolver os lugares:",
+  "Could not restore this backup: a disk quota ran out. Free up space within your quota, then import again.": "Não foi possível restaurar este backup: uma cota de disco se esgotou. Libere espaço dentro da sua cota e importe novamente.",
+  "Could not restore this backup: a drive ran out of space. Free up space, then import again.": "Não foi possível restaurar este backup: uma unidade ficou sem espaço. Libere espaço e importe novamente.",
   "Could not resume:": "Não foi possível retomar:",
   "Could not run:": "Não foi possível executar:",
   "Could not save note: {error}": "Não foi possível gravar a nota: {error}",
