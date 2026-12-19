@@ -1785,7 +1785,7 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
   - **Setiap ekspor adalah cadangan baru yang lengkap.** Tidak ada yang dipakai ulang dari cadangan sebelumnya, jadi sebuah
     ekspor memakan waktu dan ruang sebesar semua yang Anda pilih — dan sebagai gantinya setiap
     byte di folder itu ditulis oleh satu putaran itu saja.
-  - **Verifikasi setelah menulis (Verify after writing)** (aktif secara bawaan). Saat volume terakhir selesai ditulis, setiap volume
+  - **Baca ulang setiap volume setelah ditulis dan periksa** (aktif secara bawaan). Saat volume terakhir selesai ditulis, setiap volume
     dibaca kembali dari tujuan dan checksum-nya dibandingkan dengan yang dicatat saat
     ditulis. Ini membaca setiap byte untuk kedua kalinya, yang kira-kira melipatgandakan lama sebuah
     ekspor pada drive yang lambat; inilah satu-satunya hal yang dapat mendeteksi drive yang menerima
