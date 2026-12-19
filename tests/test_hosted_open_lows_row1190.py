@@ -23,14 +23,21 @@ posix_only = pytest.mark.skipif(os.name != "posix", reason="descriptor listing (
 @pytest.fixture(autouse=True)
 def _hosting_state_restored():
     """A failing test must not leave process-wide markings keyed by a tmp file's (device, inode) behind for later tests:
-    only what THIS test added and left is taken away (passing tests assert their own release first), nothing else."""
-    before = set(connect_mod._HOSTED)
+    each count is put back to what it was before the test (passing tests assert their own release first). Stated limit:
+    a connection a failed test left open releases later, into whatever then holds its (device, inode)."""
+    counts, unverified = dict(connect_mod._HOSTED), set(connect_mod._UNVERIFIED)
     yield
     with connect_mod._hosted_locked():
         connect_mod._drain_releases_locked()
-        for ident in set(connect_mod._HOSTED) - before:
-            connect_mod._HOSTED.pop(ident, None)
-            connect_mod._UNVERIFIED.discard(ident)
+        for ident in set(connect_mod._HOSTED) | set(counts):
+            if ident in counts:
+                connect_mod._HOSTED[ident] = counts[ident]
+            else:
+                connect_mod._HOSTED.pop(ident, None)
+            if ident in unverified:
+                connect_mod._UNVERIFIED.add(ident)
+            else:
+                connect_mod._UNVERIFIED.discard(ident)
 
 
 def _plain(path: Path) -> Path:
@@ -221,7 +228,8 @@ def test_a_check_that_cannot_run_is_a_counted_failure_never_a_key_question(tmp_p
 @posix_only
 def test_a_close_that_released_and_then_raised_leaves_no_stale_unverified_mark(tmp_path, monkeypatch):
     """An interrupt AFTER the refusal's close succeeded and gave the marking back: nothing is still hosted, so nothing
-    is marked as unverified (a stale mark would refuse the next pair of hosted opens of the file)."""
+    is marked as unverified (a stale mark would refuse the next pair of hosted opens of the file). Guards a branch this
+    row adds (on the base, the interrupt was not caught at all)."""
     from sqlcipher3 import dbapi2 as sqc
 
     p = _plain(tmp_path / "store.db")

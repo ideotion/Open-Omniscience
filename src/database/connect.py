@@ -1899,9 +1899,9 @@ def open_hosted(path: Path | str, opener: Any) -> Any:
             now = _file_ident(path)
             if now != ident:
                 if now is not None:
-                    # Row 1190: the connection may be on THAT file, never checked and never marked: marked at once (never
-                    # verified), so no standard-library open lands beside it while the refusal closes the connection; that
-                    # close (or a later one, if it fails) releases both files.
+                    # Row 1190: the connection may be on THAT file, never checked and never marked: marked as soon as the
+                    # open returns (never verified), so no new standard-library open lands beside it while the refusal
+                    # closes the connection; that close (or a later one, if it fails) releases both files.
                     _mark_swapped(conn, now, release)
                 raise SharedOpenRefused()  # the name led to another file by the end of the open: that one was never checked
             if not already:
@@ -1938,7 +1938,8 @@ def _mark_swapped(conn: Any, swapped: _Ident, release: Any) -> None:
     connection has closed, that file is marked as hosted (and as never verified, unless it was already hosted and verified),
     and the connection's successful close (its own, or the one its ``__del__`` makes) releases both files, each once. Stated limits: ``swapped`` is where the name led just
     after the open, the best this process can tell of the file the driver opened (a name that then led nowhere marks
-    nothing); a standard-library connection ALREADY on that file is not seen, only new opens of it are refused; and an
+    nothing); a standard-library connection ALREADY on that file is not seen, only new opens of it are refused (and the
+    refusal's close of the sqlcipher3 connection, which has run no statement, happens beside it); and an
     asynchronous interrupt inside the locked section below can leave the file counted with nothing to give it back (refused
     until the app restarts) or marked unverified at a count of zero (one extra descriptor read): the refusing side, both."""
     once = threading.Lock()
