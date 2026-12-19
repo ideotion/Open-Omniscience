@@ -219,7 +219,7 @@ _DIRECT_SQLCIPHER_CONNECTS = {
     "database/segment_open.py": (2, "in-memory connections"),
     "database/verify.py": (1, "in-memory probe"),
     "monitoring/machine_record.py": (2, "in-memory probes"),
-    "monitoring/merge_diag.py": (2, "the diagnostic's in-memory probe and its own scratch copy"),
+    "monitoring/merge_diag.py": (3, "the diagnostic's in-memory probe and the two scratch files it makes and closes"),
     "backup/lane_merge.py": (1, "in-memory host for the ATTACHed staged lanes"),
 }
 #: Every ATTACH that can be keyless (sqlcipher3 opening the attached file as PLAINTEXT), per file, and why it is safe.
@@ -229,8 +229,17 @@ _KEYLESS_ATTACHES = {
     "database/segment_open.py": (1, "a part rewrite's fresh destination (keyless only for a plaintext rewrite), made here"),
     "backup/lane_merge.py": (1, "_attach's plaintext candidate: guarded by refuse_keyless_attach_beside_standard"),
 }
-_OPENER = re.compile(r"\b(sqc|sqlcipher3|drv|driver|dbapi2)\.connect\(")
-_KEYLESS = re.compile(r"""ATTACH DATABASE .*KEY ('{2}|\\'\\')|ATTACH DATABASE .*KEY \?.*(""|else ""|\[""\])""")
+#: Every ATTACH with no KEY clause, per file, and why it is safe.
+_NO_KEY_ATTACHES = {
+    "database/connect.py": (1, "attach()'s standard-library branch: guarded by refuse_keyless_attach_beside_standard"),
+    "backup/merge.py": (1, "_attach_scratch: a fresh scratch file it creates beside the working copy"),
+    "monitoring/merge_diag.py": (1, "the probe's own scratch copy, made and closed by it"),
+    "analytics/columnar.py": (4, "DuckDB ATTACHes (its own ENCRYPTION_KEY option), not SQLite"),
+}
+_OPENER = re.compile(r"(?<![\w.])_?(sqc|sqlcipher3?|drv|driver|dbapi2|mod)\s*\.\s*connect\b")
+_KEYLESS = re.compile(r"""(?i)ATTACH\s+(DATABASE\s+)?.*\bKEY\s*('{2}|\\'\\'|\?.*(""|else ""))""")
+#: An ATTACH with no KEY clause: on a keyless sqlcipher3 connection it opens the file as plaintext too.
+_NO_KEY = re.compile(r"""(?i)["']ATTACH\s+(DATABASE\s+)?[?'{]""")
 
 
 def test_every_keyless_sqlcipher3_open_of_a_plaintext_file_goes_through_the_hosting():
@@ -247,6 +256,7 @@ def test_every_keyless_sqlcipher3_open_of_a_plaintext_file_goes_through_the_host
     src = Path(connect_mod.__file__).resolve().parents[1]
     connects: dict[str, int] = {}
     attaches: dict[str, int] = {}
+    no_key: dict[str, int] = {}
     for p in sorted(src.rglob("*.py")):
         rel = p.relative_to(src).as_posix()
         text = p.read_text(encoding="utf-8")
@@ -256,10 +266,13 @@ def test_every_keyless_sqlcipher3_open_of_a_plaintext_file_goes_through_the_host
                 connects[rel] = connects.get(rel, 0) + 1
             if _KEYLESS.search(code):
                 attaches[rel] = attaches.get(rel, 0) + 1
+            if _NO_KEY.search(code) and not re.search(r"(?i)\bKEY\b", code):
+                no_key[rel] = no_key.get(rel, 0) + 1
         if rel == "backup/lane_merge.py":  # its keyless candidate is a list, not on the ATTACH line
             attaches[rel] = attaches.get(rel, 0) + text.count('else [""]')
     assert connects == {k: n for k, (n, _why) in _DIRECT_SQLCIPHER_CONNECTS.items()}, connects
     assert attaches == {k: n for k, (n, _why) in _KEYLESS_ATTACHES.items()}, attaches
+    assert no_key == {k: n for k, (n, _why) in _NO_KEY_ATTACHES.items()}, no_key
 
 
 # --- the reads' findings on 40ac91cff ---------------------------------------------------------------------------------- #
@@ -341,15 +354,61 @@ def test_two_hosted_opens_of_one_file_do_not_pass_each_other_beside_a_standard_h
 
 
 @needs_driver
-def test_a_release_from_garbage_collection_takes_no_lock(tmp_path):
-    """The finalizer only queues its release (it may run inside garbage collection while this thread holds the lock),
-    and the next look at the marking applies it."""
+@posix_only
+def test_a_connection_collected_unclosed_is_closed_before_its_file_is_released(tmp_path):
+    """Garbage collection of a hosted connection held in a cycle with an object whose ``__del__`` opens the same file
+    through the standard library: that open is refused, or it comes after the sqlcipher3 handle is closed (never two
+    descriptors on the file at once). A weak-reference finalizer would release first and let it in beside the handle."""
     p = _plain(tmp_path / "store.db")
-    con = connect_mod.connect(p, sqlcipher_host=True)
-    with connect_mod._HOSTED_LOCK:
-        del con
-        gc.collect()  # would wait on itself for ever if the finalizer took the lock
-        assert connect_mod._RELEASES, "the collected connection's release was not queued"
+    ident = connect_mod._file_ident(p)
+    seen: dict[str, object] = {}
+
+    class Peer:
+        def __del__(self):
+            try:
+                s = sqlite3.connect(p)
+            except SharedOpenRefused:
+                seen["refused"] = True
+                return
+            seen["descriptors"] = connect_mod._descriptors_on(ident)
+            s.close()
+
+    conn = connect_mod.connect(p, sqlcipher_host=True, check_same_thread=False)
+    peer = Peer()
+    peer.conn, conn.peer = conn, peer  # one garbage cycle holding both
+    del conn, peer
+    gc.collect()
+    assert seen.get("refused") or seen.get("descriptors") == 1, seen
+    assert not hosted_holds(p)
+
+
+@needs_driver
+def test_a_release_never_waits_on_the_lock(tmp_path):
+    """A close can run inside garbage collection while another thread holds the lock: the release is queued and applied
+    by the next holder, never waited for."""
+    import threading
+
+    p = _plain(tmp_path / "store.db")
+    con = connect_mod.connect(p, sqlcipher_host=True, check_same_thread=False)
+    taken, go = threading.Event(), threading.Event()
+
+    def hold() -> None:
+        with connect_mod._HOSTED_LOCK:
+            taken.set()
+            go.wait(5)
+
+    t = threading.Thread(target=hold)
+    t.start()
+    try:
+        assert taken.wait(5)
+        closer = threading.Thread(target=con.close)
+        closer.start()
+        closer.join(5)
+        assert not closer.is_alive(), "the release waited on the lock"
+        assert connect_mod._RELEASES, "the release was not queued"
+    finally:
+        go.set()
+        t.join()
     assert not hosted_holds(p)
     assert not connect_mod._RELEASES
 
@@ -415,8 +474,9 @@ def test_a_refused_standard_open_leaves_no_open_counted_in_flight(tmp_path):
     p = _plain(tmp_path / "store.db")
     con = connect_mod.connect(p, sqlcipher_host=True)
     try:
+        before = len(connect_mod._audit_pending.get(threading.get_ident(), []))  # an earlier failed open may be counted
         with pytest.raises(SharedOpenRefused):
             sqlite3.connect(p)
-        assert not connect_mod._audit_pending.get(threading.get_ident())
+        assert len(connect_mod._audit_pending.get(threading.get_ident(), [])) == before
     finally:
         con.close()

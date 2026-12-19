@@ -20,8 +20,8 @@ from sqlcipher3 import dbapi2 as _sqc
 
 
 class HostedConnection(_sqc.Connection):
-    """A sqlcipher3 connection whose :meth:`close` releases its file's hosting once the close succeeded (once; a finalizer
-    releases it too if it is never closed). This class opens nothing itself: :func:`src.database.connect.open_hosted` hands
+    """A sqlcipher3 connection whose :meth:`close` releases its file's hosting once the close succeeded (once; when it is
+    collected unclosed, :meth:`__del__` closes it and then releases). This class opens nothing itself: :func:`src.database.connect.open_hosted` hands
     it to the driver's ``connect`` as the factory."""
 
     _oo_release: Callable[[], None] | None = None
@@ -32,3 +32,18 @@ class HostedConnection(_sqc.Connection):
         release, self._oo_release = self._oo_release, None
         if release is not None:
             release()
+
+    def __del__(self) -> None:
+        """Collected unclosed: close the handle FIRST, then release (``__del__`` runs before the object's memory and its
+        SQLite handle are freed, and before weak references are cleared, so nothing can open the file beside a handle
+        still open). A close that fails here (another thread's ``check_same_thread`` connection) keeps the marking: the
+        file stays refused for the rest of the process rather than shared, and it is logged."""
+        if self._oo_release is None:
+            return
+        try:
+            self.close()
+        except Exception:  # noqa: BLE001 - kept marked: refused, never shared
+            import logging
+
+            logging.getLogger(__name__).warning("a database connection was dropped unclosed and could not be closed; "
+                                                "its file stays refused to the other SQLite library until the app restarts")
