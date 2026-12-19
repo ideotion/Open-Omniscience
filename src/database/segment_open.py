@@ -64,6 +64,7 @@ from src.database.segments import (
     segment_identity,
 )
 from src.monitoring.secret_scrub import log_failure
+from src.utils.drive_flush import drive_flush
 
 #: The plaintext SQLite header's first 16 bytes.
 _SQLITE_MAGIC = b"SQLite format 3\x00"
@@ -804,6 +805,7 @@ def _remove_copy(d: _RecoveryDir, name: str) -> bool:
             if os.write(fd, os.urandom(n)) != n:
                 raise OSError("page 1 was not overwritten in full")  # left for the next sweep, never unlinked half-done
             os.fsync(fd)
+            drive_flush(fd)  # row 1074: on macOS, the drive's own cache too
     finally:
         os.close(fd)
     d.confirm()
@@ -886,6 +888,7 @@ def _copy_through(src_fd: int, d: _RecoveryDir, name: str, size: int) -> tuple[i
     try:
         _copy_bytes(read_at, src_fd, out, size)
         os.fsync(out)
+        drive_flush(out)  # row 1074: on macOS, the drive's own cache too
         st = os.fstat(out)
         return st.st_dev, st.st_ino  # the file written: the check later opens it by name and compares
     finally:
@@ -2214,6 +2217,7 @@ def _overwrite_whole(name: str, dfd: int | None, folder: Path, ident: tuple[int,
                 break
             done += os.write(fd, zero[: min(_COPY_CHUNK, st.st_size - done)])
         os.fsync(fd)
+        drive_flush(fd)  # row 1074: on macOS, the drive's own cache too
         return True
     finally:
         os.close(fd)
@@ -2428,11 +2432,13 @@ def _replace(old: str, new: str, dfd: int | None, folder: Path) -> None:
 def _sync_folder(dfd: int | None, folder: Path) -> None:
     if dfd is not None:
         os.fsync(dfd)
+        drive_flush(dfd)  # row 1074: on macOS, the drive's own cache too
         return
     if os.name == "posix":
         fd = os.open(folder, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
         try:
             os.fsync(fd)
+            drive_flush(fd)  # row 1074: on macOS, the drive's own cache too
         finally:
             os.close(fd)
 

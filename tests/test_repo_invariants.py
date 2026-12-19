@@ -2251,6 +2251,10 @@ def test_ui_invariants():
     assert '<input id="wiki-lang"' not in html
     # 3. constant top-bar footprints
     assert ".act-host:empty { visibility:hidden; }" in html, "act-host slot must stay reserved"
+    # R1076 (rows 1128/1129): the empty host keeps its slot (never display:none, which made the line above assert dead CSS); its
+    # computed 160 px at every width above 600 px is measured in Chromium by tests/test_topbar_layout_row1038.py.
+    assert ".act-host:empty { display:none; }" not in html, "the empty host keeps its 160 px slot (R1076)"
+    assert ".activity .act-host { flex:0 0 160px; width:160px; min-width:160px;" in html, "the host's slot is a fixed 160 px (#3)"
     assert "#llm { min-width" in html, "LLM pill needs a fixed footprint"
     # 3 (row 440): the import pill keeps a FIXED width and is the FIRST element of the status
     # cluster, so a changing number, or the pill appearing or leaving, moves nothing to its right.
@@ -2262,9 +2266,14 @@ def test_ui_invariants():
     # compact by a constant -- measured in Chromium at 375-1600 px (tests/test_topbar_layout_row1038.py).
     assert ".activity[hidden] { display:inline-flex; visibility:hidden; }" in html, "the activity chip keeps its slot (#3)"
     assert ".imp-pill[hidden] { display:inline-flex; visibility:hidden; }" in html, "the import pill keeps its slot (#3)"
-    assert ".activity[hidden] { display:none; }" not in html and ".imp-pill[hidden] { display:none; }" not in html
-    assert ".activity { width:270px;" in html, "the activity chip needs a fixed width (#3)"
-    assert "@media (max-width:1320px) {\n      .activity { width:30px;" in html
+    # R1076: only below 600 px, scoped to the top bar, may a hidden chip or pill take no room (never an unscoped rule).
+    _css_nc = re.sub(r"/\*.*?\*/", "", html, flags=re.S)
+    _phone = "@media (max-width:599px) {\n      .topbar .activity[hidden], .topbar .imp-pill[hidden] { display:none; }"
+    assert not re.search(r"(?:activity|imp-pill)\[hidden\][^{}]*\{[^}]*display\s*:\s*none", _css_nc.replace(_phone, "")), (
+        "a hidden chip or pill gives up its slot only in the scoped max-width:599px block (R1076)")
+    assert "@media (max-width:599px) {\n      .topbar .activity[hidden], .topbar .imp-pill[hidden] { display:none; }" in html
+    assert ".activity { width:300px;" in html, "the activity chip needs a fixed width (#3)"
+    assert ".activity { width:30px; justify-content:center;" in html.split("@media (max-width:599px) {", 1)[1].split("\n    }", 1)[0]
     assert "@media (max-width:1100px) {\n      .imp-pill { width:30px; flex:0 0 30px;" in html
     _cluster = re.sub(r"<!--.*?-->", "", html.split('id="statusCluster">', 1)[1], flags=re.S)
     _first = re.search(r"<\w+[^>]*\bid=\"([\w-]+)\"", _cluster)

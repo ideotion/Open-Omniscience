@@ -315,7 +315,12 @@ def test_the_volume_restore_takes_its_claim_right_before_the_try_that_gives_it_b
         if not isinstance(body, list):
             continue
         for i, stmt in enumerate(body):
-            if isinstance(stmt, ast.Try) and not stmt.finalbody and "claim=hold_claim" in ast.unparse(stmt.body[0]):
+            # The pause's own try (the claim is taken in its body) is followed by a statement; row 1110's release try, which
+            # also names claim=hold_claim but sits last in its finally, is not that try.
+            if (
+                isinstance(stmt, ast.Try) and not stmt.finalbody and i + 1 < len(body)
+                and "claim=hold_claim" in ast.unparse(stmt.body[0])
+            ):
                 after = body[i + 1]
                 found.append(isinstance(after, ast.Try) and "resume_after_exclusive_operation" in ast.unparse(after.finalbody))
     assert found == [True], found

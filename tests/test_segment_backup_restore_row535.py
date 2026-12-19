@@ -756,7 +756,7 @@ def test_a_copy_s_space_check_asks_for_the_segments_still_to_be_written_and_thei
     import src.backup.artifact as artifact
 
     asked: list[int] = []
-    monkeypatch.setattr(artifact, "preflight_free_space", lambda dest, needed, what="": asked.append(needed))
+    monkeypatch.setattr(artifact, "preflight_free_space", lambda dest, needed, what="", **_kw: asked.append(needed))
     mib = 1024 * 1024
     sb._preflight_snapshot(tmp_path, 100 * mib, 50 * mib, 0.1, side_written=True)
     sb._preflight_snapshot(tmp_path, 100 * mib, 50 * mib, 0.1, side_written=True, segment_bytes=200 * mib)

@@ -68,7 +68,7 @@ from sqlalchemy.orm import Session
 
 from src.analytics.quarantine_scope import NOT_COUNTED_SQL
 from src.database.writer import write_lock
-from src.jobs.background import BackgroundJob, Framed, JobContext, register_job
+from src.jobs.background import BackgroundJob, Framed, JobContext, StartHeldForRestore, register_job
 from src.monitoring.secret_scrub import log_failure
 
 _LOG = logging.getLogger(__name__)
@@ -766,7 +766,11 @@ def _worker(ctx: JobContext, *, engine: Engine | None = None) -> dict[str, Any]:
     return build(engine, ctx)
 
 
-DAY_COUNTS_JOB = register_job(BackgroundJob(JOB_KIND, LABEL, _worker, is_writer=True, cancellable=True))
+# Row 1110: started by the boot and the idle maintenance: an import pauses it and starts it again when it ends (it resumes from its cursor
+# only while the corpus epoch is unchanged; after a committed import the build starts over, as it would have anyway).
+DAY_COUNTS_JOB = register_job(
+    BackgroundJob(JOB_KIND, LABEL, _worker, is_writer=True, cancellable=True, resume_after_import=lambda: start_build_if_needed())
+)
 
 
 #: Row 460 (2026-11-28): the job whose run ends with a corpus-epoch bump. The field's Linux A spent 35,291 s of the single-writer gate
@@ -824,6 +828,8 @@ def start_build(engine: Engine | None = None) -> str:
     try:
         DAY_COUNTS_JOB.start(**({"engine": engine} if engine is not None else {}))
         return "started"
+    except StartHeldForRestore:
+        return "waiting"  # row 1110: held while an import runs; its end starts the build
     except RuntimeError:
         return "running" if DAY_COUNTS_JOB.status().get("state") == "running" else "failed"
 

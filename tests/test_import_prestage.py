@@ -607,7 +607,7 @@ def test_the_reader_asks_the_free_space_again_before_every_volume_under_a_reserv
     asked: list[int] = []
     real = A.preflight_free_space
 
-    def _spy(target, needed, *, what):
+    def _spy(target, needed, *, what, **_kw):
         asked.append(needed)
         if len(asked) > 2:  # the merge in flight took the space after the staging began
             raise A.BackupSpaceError(f"Not enough free space for the {what}: needs about 2 GB, only 1 GB free at /d.")

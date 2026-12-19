@@ -952,7 +952,11 @@ class VolumeBackupManager:
                 # Before the verify and reassembly, so a refusal costs no staging: a corpus a country migration left half done (R788,
                 # row 325) first, since the writer check stops the jobs it may stop and starts them again only when it refuses itself.
                 refuse_half_migrated_store()
-                refuse_while_writer_jobs_run()  # (R659)
+                # (R659) Row 1110: an item merging into a checkpoint group's carried copy never waits (the copy predates the wait).
+                # A backup staged ahead (row 422) is on disk already: never kept through a wait either.
+                refuse_while_writer_jobs_run(
+                    may_wait=prestaged is None and not (working_copy is not None and Path(working_copy).exists())
+                )
                 if prestaged is not None:
                     # Staged under the previous item's merge by the same reader (row 422 P1): the same checks, earlier.
                     staged = prestaged
@@ -1271,18 +1275,27 @@ class VolumeBackupManager:
             finally:
                 from src.backup.merge import start_jobs_stopped_for_restore
 
-                start_jobs_stopped_for_restore()  # the jobs this restore stopped (R659), whatever its outcome; never raises
+                # The jobs this restore stopped (R659), whatever its outcome; never raises. The ones it paused (row 1110) start below,
+                # once its own hold is released.
+                start_jobs_stopped_for_restore(resume_paused=False)
                 try:
-                    resume_after_exclusive_operation(was_paused, claim=hold_claim)
-                except Exception as exc:  # noqa: BLE001 - the resume is a courtesy, never load-bearing
-                    log_failure(
-                        _LOG,
-                        "resuming background collection after the restore failed",
-                        exc,
-                        passphrase,
-                        corpus_passphrase,
-                        level=logging.WARNING,
-                    )
+                    try:
+                        resume_after_exclusive_operation(was_paused, claim=hold_claim)
+                    except Exception as exc:  # noqa: BLE001 - the resume is a courtesy, never load-bearing
+                        log_failure(
+                            _LOG,
+                            "resuming background collection after the restore failed",
+                            exc,
+                            passphrase,
+                            corpus_passphrase,
+                            level=logging.WARNING,
+                        )
+                finally:
+                    # Row 1110: the jobs this restore paused start again once its hold is released, whatever the release did (not
+                    # inside an import run: that run's pause has an owner, which this leaves alone). Never raises.
+                    from src.jobs.background import resume_jobs_after_import
+
+                    resume_jobs_after_import()
         except RestoreRefused as exc:
             # NOT the operator: a swap barrier refused because another job still held
             # the corpus. Same disposable-staging, byte-identical-live-corpus outcome
