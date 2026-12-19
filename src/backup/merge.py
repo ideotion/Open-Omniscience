@@ -2467,10 +2467,9 @@ def _refuse_unwindowable_keys(con: sqlite3.Connection) -> None:
     index (or of the table, for a rowid key), so the check costs two seeks per table, never a scan. A range of whole
     numbers that is merely sparse still passes: how many windows it takes is not this check's subject.
     """
-    # SQLite finds a table by its name ignoring case, as the steps' own statements do, so presence is asked the same way.
-    present = {str(r[0]).lower() for r in _q(con, "SELECT name FROM inc.sqlite_master WHERE type = 'table'")}
     for table, key in _WINDOW_KEYS.items():
-        if table not in present:
+        # SQLite finds a table by its name ignoring ASCII case, as the steps' own statements do, so SQLite is asked.
+        if not _q(con, "SELECT 1 FROM inc.sqlite_master WHERE type = 'table' AND name = ? COLLATE NOCASE", (table,)):
             continue
         # One aggregate per statement: SQLite seeks for a lone MIN or MAX and scans the table for the two together.
         lo, lo_value = _q(con, f'SELECT typeof(MIN("{key}")), MIN("{key}") FROM inc."{table}"')[0]  # noqa: S608  # nosec B608 # table and key from the app's own fixed map above, never input

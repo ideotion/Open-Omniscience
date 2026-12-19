@@ -278,7 +278,7 @@ def test_the_python_sentences_are_the_ones_the_page_reads():
     "CREATE TABLE t(a TEXT DEFAULT '/*', b TEXT CHECK (b <> 'x' COLLATE evil))",
     "CREATE TABLE t(a TEXT, b TEXT); CREATE INDEX i ON t(a) WHERE a = '--' AND b COLLATE evil = 'x'",
     "CREATE TABLE t(a TEXT, b TEXT); CREATE INDEX i ON t(('--' = a COLLATE evil))",
-    "CREATE TABLE t(a TEXT COLLATE 'evil')",
+    "CREATE TABLE t(a TEXT, b TEXT CHECK (b <> 'y' COLLATE 'evil'))",
 ], ids=["check-dash", "check-slash", "partial-index", "expression-index", "literal-name"])
 def test_a_collation_behind_a_quoted_comment_marker_is_refused(tmp_path, ddl):
     """A ``--`` or ``/*`` inside a string literal is not a comment, so it hides nothing that follows it."""
@@ -317,7 +317,7 @@ def test_a_schema_name_stored_as_bytes_is_refused(tmp_path):
     con.execute("UPDATE sqlite_master SET name = CAST(name AS BLOB) WHERE name = 'sources'")
     con.commit()
     con.close()
-    with pytest.raises(staged_key.StagedSchemaRefused, match="whose name is not text"):
+    with pytest.raises(staged_key.StagedSchemaRefused, match="whose name or text is not text"):
         staged_key.disarm_staged(inc)
 
 
@@ -367,3 +367,17 @@ def test_the_key_reads_seek_and_never_scan(tmp_path):
                 assert plan.startswith("SEARCH"), (q, plan)
     finally:
         con.close()
+
+
+def test_a_schema_text_stored_as_bytes_is_refused(tmp_path):
+    """A partial index's WHERE is seen by no probe, only by the text scan: its text stored as bytes must not slip past."""
+    inc = tmp_path / "inc.db"
+    _build(inc, 0)
+    con = sqlite3.connect(inc)
+    con.execute("CREATE INDEX zz ON articles(title) WHERE title COLLATE nocase = 1")
+    con.execute("PRAGMA writable_schema=ON")
+    con.execute("UPDATE sqlite_master SET sql = CAST(replace(sql, 'nocase', 'evil') AS BLOB) WHERE name = 'zz'")
+    con.commit()
+    con.close()
+    with pytest.raises(staged_key.StagedSchemaRefused, match="whose name or text is not text"):
+        staged_key.disarm_staged(inc)

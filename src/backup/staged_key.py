@@ -724,7 +724,8 @@ def _check_collations(conn: Any, schema: str, typ: str, name: object, sql: str, 
             conn.execute(f'SELECT "{column}" {source}').fetchall()
         except db_errors():
             # The same statement with the collation named BINARY: when that one prepares, the column's own collation is
-            # what failed. Told apart this way, never by the driver's words; any other failure goes on as it was.
+            # what failed. Told apart this way, never by the driver's words; when it fails too, the column could not be
+            # read at all, and that is refused in fixed words.
             try:
                 conn.execute(f'SELECT "{column}" COLLATE BINARY {source}').fetchall()
             except db_errors():
@@ -741,14 +742,15 @@ def check_staged_schema(conn: Any, schema: str = "main") -> None:
     assert schema.isidentifier(), schema
     known = _known_objects()
     rows = conn.execute(
-        f'SELECT type, name, sql, rootpage, tbl_name, typeof(name) = \'text\' AND typeof(tbl_name) = \'text\' FROM "{schema}".sqlite_master'  # noqa: S608  # nosec B608 # schema asserted an identifier above
+        f'SELECT type, name, sql, rootpage, tbl_name, typeof(name) = \'text\' AND typeof(tbl_name) = \'text\' AND typeof(sql) IN (\'text\', \'null\') FROM "{schema}".sqlite_master'  # noqa: S608  # nosec B608 # schema asserted an identifier above
     ).fetchall()
     for typ, name, sql, rootpage, tbl_name, named in rows:
         typ = str(typ)
         if not named:
-            # A name stored as bytes or a number still loads (SQLite compares the text), but every check below reads the
-            # name as text and would ask about another object, so nothing of it would be checked (row 1185's security read).
-            raise StagedSchemaRefused("the backup's corpus holds a schema object whose name is not text; it was not read")
+            # A name or a text stored as bytes still loads (SQLite reads the bytes as text), but every check below reads
+            # them as Python text, which is another string, so nothing of the object would be checked (row 1185's
+            # security reads). SQLite itself only ever writes them as text.
+            raise StagedSchemaRefused("the backup's corpus holds a schema object whose name or text is not text; it was not read")
         lname = str(name or "").lower()
         if typ not in ("table", "index", "trigger", "view"):
             raise StagedSchemaRefused("the backup's corpus holds a schema object of an unknown kind; it was not read")
