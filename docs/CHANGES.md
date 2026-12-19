@@ -18,13 +18,15 @@ a real PubMed fetch and Crossref check, a second and third OpenStreetMap country
 the street view's frame budget on the reference machine, and the live robots, terms and licence check of each
 subnational law source with one regional law ingested end to end. No subnational jurisdiction is tracked or
 verified yet. Speed figures below come from synthetic libraries on build machines and say so beside each one.
-The translated text is written by AI and says so. **The two per-release checks ran on main's code `af8162445` (2026-12-19), in a sandbox:** the no-telemetry claim was
-re-checked (the socket-importer ratchet and the airplane socket guard pass, 84 tests; since 0.6.0 no module was added
-to the ratchet's allowlist, and the two new hosts, `api.crossref.org` and `ucdp.uu.se`, are each reached only on a
-consented click), and the encrypted click-through walked two seeded encrypted states in through the real unlock
-screen, each measured encrypted at rest before and after; 173 of 176 coverage rows verified; the other 3 are harness
-skips, as at 0.6.0, not failures: the AI pill's "starting" and "serving" states need a local AI backend the sandbox
-does not have, and the post-import content drill needs a prepared import artifact the run was not given; and nothing it found was caused by encryption.
+The translated text is written by AI and says so.
+**The two per-release checks ran on main's code
+`af8162445` (2026-12-19), in a sandbox:** the no-telemetry claim was re-checked (the socket-importer ratchet and
+the airplane socket guard pass, 84 tests; since 0.6.0 no module was added to the ratchet's allowlist, and the two
+new hosts, `api.crossref.org` and `ucdp.uu.se`, are each reached only on a consented click), and the encrypted
+click-through walked two seeded encrypted states in through the real unlock screen, each measured encrypted at rest
+before and after; 173 of 176 coverage rows verified and 3 blocked, as at 0.6.0, none of them a failure: the AI
+pill's "starting" and "serving" states need a local AI backend the sandbox does not have, and the post-import
+content drill needs a prepared import artifact the run was not given. Nothing it found was caused by encryption.
 The per-item lines this section is drawn
 from are in `docs/process/release-notes-0.7.0-lines.md` (and `release-notes-0.8.0-lines.md` for the early 0.8
 work below); the release notes generated from `docs/ledger/shipped.csv` carry the PR numbers.
@@ -79,13 +81,14 @@ work below); the release notes generated from `docs/ledger/shipped.csv` carry th
 - **Going offline stops an AI model install** (row 1026): airplane mode, the kill switch or going offline used to
   leave an install download running while the app showed it was offline; now each stops it at once. An install you
   started while the AI download window was open keeps downloading past the window's deadline until it finishes, you
-  close the window, press the window's Stop or go offline; the window and the network indicator say so and show Stop, and the
-  network log records it. (Known: row 1126, above.)
+  close the window, press the window's Stop or go offline; the window and the network indicator say so and show Stop,
+  and the network log records it. (Known: row 1126, above.)
 - **Middle-click** (row 1037) on an external link now asks before it opens, as a click does.
-- **Signed evidence** (rows 1135, 1136, 1189, 1202, 1180 part): bundles and appendices made from a search hold
-  every match and say so, or are refused past 100,000 matches; a save from a list or a dossier is checked against
-  the very articles the review showed, not only their count; an article id too large for the database is refused
-  as an invalid request; the review says that date, source and language filters are not applied. (Leaving out set-aside articles, rows 1178 and 1188, shipped in 0.6.0.)
+- **Signed evidence** (rows 1135, 1136, 1189, 1202, 1180 part): bundles and appendices made from a search hold every
+  match and say so, or are refused past 100,000 matches; a save from a list or a dossier is checked against the very
+  articles the review showed, not only their count; an article id too large for the database is refused as an invalid
+  request; the review says that date, source and language filters are not applied. (Leaving out set-aside articles,
+  rows 1178 and 1188, shipped in 0.6.0.)
 - **Stated warnings** (rows 1062, 1068): the newsletter import says "known tracker parameters are stripped;
   per-recipient tokens can remain", and the manual and startup log warn that `OO_HOST` set off loopback gives
   every device that can reach it full control.
@@ -162,11 +165,10 @@ work below); the release notes generated from `docs/ledger/shipped.csv` carry th
 ### Imports
 
 - **Imports wait instead of failing, in most cases** (row 1110): five background jobs pause at a safe point while an
-  import runs and start again after it (indexing for Insights possibly when Insights next opens, the language detection with the
-  next collection pass); the import waits for
-  other writers and says what it waits for. Some work is still refused, naming the job: the summary and translation
-  queue, the later backups of a group the Import queue commits together, and work that starts after a backup is
-  unpacked.
+  import runs and start again after it (indexing for Insights then, or when Insights next opens if other work is
+  still running; the language detection with the next collection pass); the import waits for other writers and says
+  what it waits for. Some work is still refused, naming the job: the summary and translation queue, the later backups
+  of a group the Import queue commits together, and work that starts after a backup is unpacked.
 - **Keep analysis where a sample matches** (row 1085): a new import option, off unless ticked, re-analyses up to 300
   random articles per language from a backup made by another version and keeps that language's analysis where every
   one matches, marking each article (likely under 1% differing, 95% confidence). On a synthetic 20,000-article backup
