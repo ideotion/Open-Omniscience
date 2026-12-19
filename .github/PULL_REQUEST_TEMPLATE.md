@@ -25,6 +25,21 @@ a feature must do what it claims, or it doesn't ship (see docs/DESIGN.md §3).
 - [ ] New user-facing chrome strings are keyed in all 12 locales (`python scripts/i18n_report.py --min 100`)
 - [ ] Docs updated where behaviour changed
 
+## Gates
+
+<!-- R1095: checked by .github/workflows/pr-gates.yml (scripts/pr_gates.py) once the PR is ready.
+Each row names the PR head SHA it covered. The class comes from the touched paths: coordinator-class
+(restore, erase/wipe, keys/encryption, consent, egress/network, schema/migrations, workflows) needs the
+two Security rows. Add "Strings x12" when src/static/locales/ changes. A "Delta" row naming R735, R814
+or R1059 lets a row cover an earlier head when only the files that ruling allows changed since. -->
+
+| Gate | Result | Head |
+|---|---|---|
+| Class | plain | |
+| Dispatched CI | run <id> | <sha> |
+| Opus 1 | | <sha> |
+| Opus 2 | | <sha> |
+
 ## Notes for reviewers
 
 <!-- Anything not verifiable in CI (e.g. browser/UI behaviour), screenshots, trade-offs. -->

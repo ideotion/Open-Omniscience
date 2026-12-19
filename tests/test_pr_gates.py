@@ -1,0 +1,178 @@
+"""Row 1182 (R1095): the PR gates table check, its class detection and its workflow."""
+
+from __future__ import annotations
+
+import fnmatch
+import importlib.util
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+_spec = importlib.util.spec_from_file_location("pr_gates", ROOT / "scripts" / "pr_gates.py")
+pg = importlib.util.module_from_spec(_spec)
+sys.modules["pr_gates"] = pg
+_spec.loader.exec_module(pg)
+
+HEAD = "27201b519519cfcf5ea45d3a717125fb53fe50c1"
+OLD = "1726218d63f7219a6809bee3dfbb6b8a433e5733"
+
+#: Zero slack: the list may grow (raise this in the same PR), never shrink unnoticed.
+GLOB_COUNT = 27
+CATEGORIES = {"restore", "erase/wipe", "keys/encryption", "consent/egress", "schema/migrations", "workflows"}
+
+
+def _tracked() -> list[str]:
+    return subprocess.run(["git", "ls-files"], cwd=ROOT, check=True, capture_output=True, text=True).stdout.split()
+
+
+def test_categories_and_glob_count_pinned():
+    assert set(pg.COORDINATOR_GLOBS) == CATEGORIES
+    assert sum(len(g) for g in pg.COORDINATOR_GLOBS.values()) == GLOB_COUNT
+
+
+def test_every_glob_matches_a_tracked_file():
+    files = _tracked()
+    for cat, globs in pg.COORDINATOR_GLOBS.items():
+        for g in globs:
+            assert any(fnmatch.fnmatchcase(f, g) for f in files), (cat, g)
+
+
+def test_every_socket_capable_module_is_coordinator_class():
+    """Derived from the repo: whatever src/ module imports a socket-capable library or the guarded
+    fetch path is coordinator-class, by its path or by its text."""
+    hits = 0
+    for f in _tracked():
+        if not f.endswith(".py") or not (f.startswith("src/") or f.startswith("scripts/")):
+            continue
+        text = (ROOT / f).read_text(encoding="utf-8", errors="replace")
+        if pg.CONTENT_MARKERS[".py"][0].search(text) or pg.CONTENT_MARKERS[".py"][1].search(text):
+            hits += 1
+            cls, _ = pg.classify({f: (text, text)})
+            assert cls == pg.COORDINATOR, f
+    assert hits >= 20
+
+
+def test_consent_ui_files_are_coordinator_class():
+    for f in _tracked():
+        if f.startswith("src/static/") and f.endswith((".js", ".html")):
+            text = (ROOT / f).read_text(encoding="utf-8", errors="replace")
+            if "ensureOnline(" in text:
+                assert pg.classify({f: (text, text)})[0] == pg.COORDINATOR, f
+
+
+def test_sentinels():
+    for f in ("src/backup/merge.py", "migrations/versions/x.py", "src/database/models.py",
+              "src/database/encrypt_tool.py", "src/safety/panic.py", "src/ingest/airplane.py",
+              ".github/workflows/ci.yml", "src/api/unlock.py"):
+        assert pg.classify({f: (None, "x")})[0] == pg.COORDINATOR, f
+    for f in ("docs/USER_MANUAL.md", "src/civic/elections.py", "src/database/keyword_x.py"):
+        assert pg.classify({f: ("x", "x")})[0] == pg.PLAIN, f
+
+
+def test_removing_a_consent_call_is_still_coordinator_class():
+    base = "function go(){ ensureOnline('x').then(run); }"
+    head = "function go(){ run(); }"
+    assert pg.classify({"src/static/app-x.js": (base, head)})[0] == pg.COORDINATOR
+    assert pg.classify({"src/x.py": ("import requests\n", "")})[0] == pg.COORDINATOR
+
+
+def _body(rows: str) -> str:
+    return "## Summary\nx\n\n## Gates\n| Gate | Result | Head |\n|---|---|---|\n" + rows + "\n## Test plan\n"
+
+
+PLAIN_ROWS = (f"| Class | plain | |\n| Dispatched CI | run 50427194241 green | {HEAD[:9]} |\n"
+              f"| Opus 1 | no blocking | {HEAD[:9]} |\n| Opus 2 | no blocking | {HEAD} |\n")
+SEC_ROWS = f"| Security 1 | none | {HEAD[:9]} |\n| Security 2 | none | {HEAD[:9]} |\n"
+DOCS = {"docs/a.md": ("x", "y")}
+EGRESS = {"src/ingest/__init__.py": ("x", "y")}
+
+
+def test_complete_plain_table_passes():
+    r = pg.check(_body(PLAIN_ROWS), HEAD, DOCS)
+    assert r.problems == [] and r.derived_class == pg.PLAIN
+
+
+def test_missing_table_fails():
+    assert "no gates table" in pg.check("## Summary\nnothing\n", HEAD, DOCS).problems[0]
+
+
+def test_plain_table_on_coordinator_paths_fails():
+    r = pg.check(_body(PLAIN_ROWS + SEC_ROWS), HEAD, EGRESS)
+    assert any("says plain" in p for p in r.problems)
+
+
+def test_coordinator_needs_both_security_rows():
+    rows = PLAIN_ROWS.replace("| plain |", "| coordinator |")
+    r = pg.check(_body(rows), HEAD, EGRESS)
+    assert {p for p in r.problems if p.startswith("missing row")} == {"missing row: security 1", "missing row: security 2"}
+    assert pg.check(_body(rows + SEC_ROWS), HEAD, EGRESS).problems == []
+
+
+def test_declared_coordinator_on_plain_paths_needs_its_reads():
+    rows = PLAIN_ROWS.replace("| plain |", "| coordinator |")
+    assert any("security" in p for p in pg.check(_body(rows), HEAD, DOCS).problems)
+
+
+def test_strings_row_needed_when_locales_change():
+    ch = {"src/static/locales/fr.json": ("{}", "{}")}
+    assert "missing row: strings x12" in pg.check(_body(PLAIN_ROWS), HEAD, ch).problems
+    ok = PLAIN_ROWS + f"| Strings ×12 | read | {HEAD[:9]} |\n"
+    assert pg.check(_body(ok), HEAD, ch).problems == []
+
+
+def test_old_sha_fails():
+    rows = PLAIN_ROWS.replace(f"| Opus 2 | no blocking | {HEAD} |", f"| Opus 2 | no blocking | {OLD[:9]} |")
+    r = pg.check(_body(rows), HEAD, DOCS)
+    assert any("names 1726218d6" in p for p in r.problems)
+
+
+def test_row_without_sha_or_run_id_fails():
+    rows = PLAIN_ROWS.replace(f"| run 50427194241 green | {HEAD[:9]} |", "| green | |")
+    r = pg.check(_body(rows), HEAD, DOCS)
+    assert "the Dispatched CI row names no run id" in r.problems
+    assert "row 'dispatched ci' names no head SHA" in r.problems
+
+
+def test_documented_lines_file_delta_passes_and_only_that():
+    rows = PLAIN_ROWS.replace(HEAD[:9], OLD[:9]).replace(HEAD, OLD) + "| Delta | R1059, lines file only | |\n"
+    lines_only = lambda sha: ["docs/process/release-notes-0.8.0-lines.md"]  # noqa: E731
+    assert pg.check(_body(rows), HEAD, DOCS, lines_only).problems == []
+    more = lambda sha: ["docs/process/release-notes-0.8.0-lines.md", "src/app.py"]  # noqa: E731
+    assert pg.check(_body(rows), HEAD, DOCS, more).problems
+    # No Delta row: the same old SHA fails.
+    assert pg.check(_body(rows.replace("| Delta | R1059, lines file only | |\n", "")), HEAD, DOCS, lines_only).problems
+    # An edited ledger fragment is not a new one.
+    r735 = rows.replace("R1059", "R735")
+    edited = lambda sha: ["EDITED-LEDGER-FRAGMENT:docs/ledger/shipped.d/x.csv"]  # noqa: E731
+    assert pg.check(_body(r735), HEAD, DOCS, edited).problems
+
+
+def test_body_is_never_evaluated():
+    src = (ROOT / "scripts" / "pr_gates.py").read_text(encoding="utf-8")
+    for banned in ("eval(", "exec(", "shell=True", "os.system", "yaml.load(", "pickle"):
+        assert banned not in src, banned
+
+
+def test_no_workflow_interpolates_the_pr_body_into_a_run_line():
+    for wf in (ROOT / ".github" / "workflows").glob("*.yml"):
+        data = yaml.safe_load(wf.read_text(encoding="utf-8"))
+        for job in (data.get("jobs") or {}).values():
+            for step in job.get("steps") or []:
+                run = step.get("run") or ""
+                assert not re.search(r"\$\{\{\s*github\.event\.(pull_request|issue|comment)\.(body|title)", run), (wf.name, run)
+
+
+def test_gates_workflow_shape():
+    data = yaml.safe_load((ROOT / ".github" / "workflows" / "pr-gates.yml").read_text(encoding="utf-8"))
+    on = data.get("on", data.get(True))
+    assert "pull_request" in on and "pull_request_target" not in on
+    assert {"opened", "edited", "synchronize", "ready_for_review"} <= set(on["pull_request"]["types"])
+    assert data["permissions"] == {"contents": "read"}
+    steps = data["jobs"]["gates"]["steps"]
+    check = next(s for s in steps if s.get("name") == "Check the gates table")
+    assert check["env"]["PR_BODY"] == "${{ github.event.pull_request.body }}"
+    assert "--body-env PR_BODY" in check["run"]

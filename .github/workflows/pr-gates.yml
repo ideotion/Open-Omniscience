@@ -1,0 +1,58 @@
+# The PR gates table check (row 1182, R1095).
+#
+# Open Omniscience - Global Intelligence Platform for Investigative Journalism
+# Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
+#
+# Fails a ready PR whose body has no gates table, one incomplete for the PR's class (decided from
+# the touched paths, never from the table), or one naming a SHA other than the head. A draft PR
+# gets the same report as warnings. Runs again when the body is edited, so updating the table
+# after a new push re-checks it.
+#
+# THE PR BODY IS UNTRUSTED. It reaches the script only through the PR_BODY environment variable
+# (an env: mapping, which the runner passes as data); it is never written into a run: line, and
+# the script parses it with plain string operations. The job has read-only permissions, runs on
+# pull_request (never pull_request_target), and runs the base branch's own copy of the script,
+# so a PR cannot change the check that judges it.
+name: PR gates
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review, converted_to_draft]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-gates-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  gates:
+    name: Gates table names the head
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Take the base branch's copy of the check
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git show "$BASE_SHA:scripts/pr_gates.py" > "$RUNNER_TEMP/pr_gates.py" 2>/dev/null \
+            || cp scripts/pr_gates.py "$RUNNER_TEMP/pr_gates.py"
+      - name: Set up Python 3.13
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Check the gates table
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          IS_DRAFT: ${{ github.event.pull_request.draft }}
+        run: |
+          if [ "$IS_DRAFT" = "true" ]; then DRAFT=--draft; else DRAFT=; fi
+          python -I "$RUNNER_TEMP/pr_gates.py" --head "$HEAD_SHA" --base "$BASE_SHA" --body-env PR_BODY $DRAFT
