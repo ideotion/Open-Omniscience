@@ -286,3 +286,16 @@ def test_the_ui_shows_an_exclusion_shape_as_a_refusal_and_marks_a_refused_watch(
     for f in sorted((static / "locales").glob("*.json")):
         keys = json.loads(f.read_text(encoding="utf-8"))
         assert key in keys and saved_key in keys and dump_key in keys, f.name
+
+
+def test_the_ai_prompt_run_reads_an_object_refusal_through_the_shared_reader():
+    """#2743 second read: the AI prompt run panel showed an exclusion_shape / query_too_complex refusal (an object
+    detail) as "[object Object]"; it now reads an object detail through ``_apiErrorMessage``."""
+    import re
+    from pathlib import Path
+
+    analysis = (Path(__file__).resolve().parent.parent / "src" / "static" / "app-analysis.js").read_text(encoding="utf-8")
+    body = analysis[analysis.index("const resp = await fetch(url, {"):]
+    body = body[: body.index("run.task = resp.headers.get")]
+    assert re.search(r'typeof j\.detail === "object"\)\s*\?\s*_apiErrorMessage\(j, resp\)', body)
+    assert "if (j.detail) detail = j.detail;" not in body

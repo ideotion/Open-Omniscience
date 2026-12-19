@@ -4101,7 +4101,12 @@
         });
         if (!resp.ok || !resp.body) {
           let detail = "HTTP " + resp.status;
-          try { const j = await resp.json(); if (j.detail) detail = j.detail; } catch (e) { /* keep status */ }
+          try {
+            const j = await resp.json();
+            // Rows 1121/1198: an object detail ({error, code, i18n}: exclusion_shape, query_too_complex) is read by the
+            // shared reader, never shown as "[object Object]"; a plain-string detail goes on to ooServerText as before.
+            if (j.detail) detail = (typeof j.detail === "object") ? _apiErrorMessage(j, resp) : j.detail;
+          } catch (e) { /* keep status */ }
           // Rows 1140/1141: a fixed server refusal (a cut that left the run nothing) in the reader's language.
           _aiProgSet(ctx, () => `<span class="note err">${esc(typeof ooServerText === "function" ? ooServerText(detail) : detail)}</span>`);
           if (startBtn) startBtn.disabled = false; return;
