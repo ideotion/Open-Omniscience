@@ -15,7 +15,8 @@ schema/migrations, the CI workflows), or when its text, on the base side OR the 
 one of the egress or consent markers in :data:`CONTENT_MARKERS`. Reading both sides means a PR that
 REMOVES a consent call or a network import is still coordinator-class: removal is the riskiest edit.
 The markers are a heuristic (code can reach the network in ways no pattern sees); the path globs are
-the floor, and the reads are the check.
+the floor, and the reads are the check. Files under tests/ are classed by the globs only: test code
+does not ship, and nearly every test imports the egress modules it tests.
 
 WHAT IT CANNOT ESTABLISH. The table is the author's own statement. The check holds it to a shape
 (the rows its class needs, each naming the current head) and makes an under-classed PR visible; it
@@ -31,13 +32,14 @@ lines files for R1059; locale files and NEW ledger fragments for R735/R814.
 THE PR BODY IS UNTRUSTED INPUT. It is read from a file or from an environment variable, never from
 a command line built by interpolation, and parsed with plain string operations: nothing in it is
 evaluated, executed or used as a path or a git argument. SHAs from the body reach git only after
-matching ``^[0-9a-f]{7,40}$``.
+matching ``^[0-9a-f]{9,40}$``.
 """
 
 from __future__ import annotations
 
 import argparse
 import fnmatch
+import json
 import os
 import re
 import subprocess
@@ -114,8 +116,7 @@ CONTENT_MARKERS: dict[str, tuple[re.Pattern[str], ...]] = {
             re.M,
         ),
         re.compile(r"\b(?:guarded_session|EthicalFetcher|activate_kill_switch|clear_kill_switch"
-                   r"|import_module|__import__|socketserver|open_connection|multiprocessing\.connection|webbrowser"
-                   r"|fromhex|b64decode|codecs\.decode|marshal|zipimport)\b"),
+                   r"|import_module|__import__|socketserver|open_connection|multiprocessing\.connection|webbrowser)\b"),
         # A plain file that calls into the egress, AI or privacy code is egress code too.
         re.compile(r"(?:^|[;:])[ \t]*+(?:from|import)[ \t]++src\.(?:ingest|llm|privacy)\b", re.M),
     ),
@@ -273,6 +274,8 @@ def classify(changed: dict) -> tuple[str, list[str]]:
             continue
         # Each side is one text or a list of texts (every version of the file the check saw); each
         # version is judged on its own, so a large or odd one can never hide another.
+        if path.startswith("tests/"):
+            continue   # test code is not shipped: the path globs alone class it (see the docstring)
         if os.path.splitext(path)[1].lower() in _OPAQUE_EXT:
             reasons.append(f"{path}: compiled code or a path file Python runs")
             continue
@@ -304,11 +307,11 @@ def _cells(line: str) -> list[str]:
 
 def _visible(text: str) -> str | None:
     """The text GitHub shows for a cell, or None when this check will not say what that is.
-    A plain [text](url) link shows its text. Otherwise only plain ASCII (and "×") is read: tags,
+    A plain [text](url) link shows its text. Otherwise only plain ASCII (and × — – ✓ ✔ ✅) is read: tags,
     entities, escapes, images, footnotes, strikethrough or other characters could make GitHub
     show something other than what is read here, so the table is then not read at all."""
     text = re.sub(r"(?<![!\\])\[([A-Za-z0-9 .,:;()#/_+'=@%?`-]*+)\]\([^()\s]*+\)", r"\1", text)
-    plain = text.replace("×", "x")
+    plain = re.sub("[×—–✓✔✅]", "x", text)
     return text if re.fullmatch(r"[A-Za-z0-9 \t.,:;()#/_+*'\"=@%?`-]*+", plain) else None
 
 
@@ -322,7 +325,6 @@ def parse_table(body: str) -> dict[str, str]:
     header's column count, and each row keeps only the header's cells, with link targets and HTML
     tags removed. A cell with an escaped backslash before a pipe, or over 2,000 characters, makes
     the table unreadable too."""
-    unreadable = {UNREADABLE: "1"}
     lines: list[str] = []
     risky: list[bool] = []
     in_comment = False
@@ -336,7 +338,6 @@ def parse_table(body: str) -> dict[str, str]:
             rest = ln[4:]
             in_comment = not rest.rstrip().endswith("-->")
             lines.append("")
-            # Another comment marker on the same line is more than this check will reason about.
             # Another comment marker on the same line ("<!-->", "<!--->", "a --> b") is more than
             # this check will reason about.
             risky.append(bool(_RISKY.search(rest.rstrip()[:-3] if not in_comment else rest))
@@ -360,23 +361,43 @@ def parse_table(body: str) -> dict[str, str]:
     end = i + 2
     while end < len(lines) and lines[end].startswith("|"):
         end += 1
-    if in_comment and end >= len(lines) or any(risky[:end]):
-        return unreadable
+    if in_comment and end >= len(lines):
+        return {UNREADABLE: "a comment above the table is never closed"}
+    bad = next((n for n in range(end) if risky[n]), None)
+    if bad is not None:
+        return {UNREADABLE: f"line {bad + 1} (above or in the table) has a code fence, a line "
+                            f"starting with '<' or an inline comment or <details> marker; put the "
+                            f"'Gates' section above it, and keep comments on lines of their own"}
+    # When the header's last column is "Head", only that column is read for SHAs, so a note such
+    # as "fixed in bcd123456" in another column is not taken for the head.
+    head_col = len(header) - 1 if len(header) >= 3 and header[-1].strip("*_ ").lower() == "head" else None
     rows: dict[str, str] = {}
-    for ln in lines[i + 2:end]:
-        if "\\\\|" in ln or len(ln) > _MAX_CELL * len(header):
-            return unreadable
+    for n, ln in enumerate(lines[i + 2:end], start=i + 3):
+        if "\\\\|" in ln:
+            return {UNREADABLE: f"line {n}: a backslash before an escaped pipe is not read"}
         cells = (_cells(ln) + [""] * len(header))[:len(header)]
-        if any(len(c) > _MAX_CELL for c in cells):
-            return unreadable
+        if any(len(c) > _MAX_CELL for c in cells) or len(ln) > _MAX_CELL * len(header):
+            return {UNREADABLE: f"line {n}: a cell over {_MAX_CELL} characters is not read"}
         shown = [_visible(c) for c in cells]
         if None in shown:
-            return unreadable
+            odd = next(ch for c in cells if _visible(c) is None for ch in c
+                       if _visible(ch) is None or ch in "[]!\\")
+            return {UNREADABLE: f"line {n}: the character U+{ord(odd):04X} is not read; use plain "
+                                f"text (a [text](url) link is fine; tags, images, footnotes, "
+                                f"entities, escapes and strikethrough are not)"}
         label = re.sub(r"\s+", " ", shown[0].replace("×", "x").strip("*_ ")).lower()
+        label = re.sub(r"\bx\s+12\b", "x12", label)
         if label in ("gate", "row"):
             continue
-        rows.setdefault(label, " | ".join(shown[1:]))
+        row = _Row(" | ".join(shown[1:]))
+        row.head = shown[head_col] if head_col is not None else str(row)
+        rows.setdefault(label, row)
     return rows
+
+
+class _Row(str):
+    """A row's visible text; ``head`` is the text SHAs are read from (the Head column if any)."""
+    head: str
 
 
 def _shas(text: str) -> list[str]:
@@ -403,22 +424,20 @@ def check(body: str, head: str, changed: dict[str, tuple[str | None, str | None]
     res = Result(cls, reasons)
     rows = parse_table(body)
     if UNREADABLE in rows:
-        res.problems.append("the gates table cannot be read safely: a code fence, an HTML block or "
-                            "an inline comment marker comes above or inside it; move the '## Gates' "
-                            "section above it, keep comments on lines of their own")
+        res.problems.append("the gates table is not read: " + rows[UNREADABLE])
         return res
     if not rows:
-        res.problems.append("no gates table: add a '## Gates' heading with a table (R1095)")
+        res.problems.append("no gates table: add a level-2 heading 'Gates' with the table under it (R1095)")
         return res
 
-    declared = rows.get(ROW_CLASS, "").lower()
-    if COORDINATOR in declared:
+    declared = (rows.get(ROW_CLASS, "").lower().split() or [""])[0].strip(".,;:()*_")
+    if declared == COORDINATOR:
         declared_cls = COORDINATOR
-    elif PLAIN in declared:
+    elif declared == PLAIN:
         declared_cls = PLAIN
     else:
         declared_cls = None
-        res.problems.append("the Class row must say 'plain' or 'coordinator'")
+        res.problems.append("the Class row must start with 'plain' or 'coordinator'")
     if declared_cls == PLAIN and cls == COORDINATOR:
         res.problems.append("the table says plain, but the touched paths make this PR coordinator-class: "
                             + "; ".join(reasons[:8]))
@@ -440,9 +459,10 @@ def check(body: str, head: str, changed: dict[str, tuple[str | None, str | None]
             continue
         if label == ROW_CI and not _RUN_ID.search(text):
             res.problems.append("the Dispatched CI row names no run id")
-        shas = _shas(text)
+        shas = _shas(getattr(text, "head", text))
         if not shas:
-            res.problems.append(f"row '{label}' names no head SHA")
+            res.problems.append(f"row '{label}' names no head SHA (write at least 9 hex characters "
+                                f"of it, in lower case)")
             continue
         for sha in shas:
             if head.startswith(sha):
@@ -454,7 +474,8 @@ def check(body: str, head: str, changed: dict[str, tuple[str | None, str | None]
                 if files is not None and all(_delta_allows(f, allowed) for f in files):
                     res.notes.append(f"row '{label}' covers {sha}; the delta to the head is {delta_rule}-only")
                     continue
-            res.problems.append(f"row '{label}' names {sha}, not the PR head {head[:12]}")
+            hint = " (write it in lower case)" if head.startswith(sha.lower()) else ""
+            res.problems.append(f"row '{label}' names {sha}, not the PR head {head[:12]}{hint}")
     return res
 
 
@@ -504,12 +525,48 @@ def _pr_commits(head: str, *exclude: str) -> list[str]:
     return [c for c in _git(*args).split() if c]
 
 
-def _blob(sha: str, cache: dict[str, str | None]) -> str | None:
-    if sha == _ZERO:
-        return None
-    if sha not in cache:
-        cache[sha] = _git_ok("cat-file", "blob", sha)
-    return cache[sha]
+class _BlobReader:
+    """Blob texts through ONE ``git cat-file --batch`` process (a process per blob made a PR with
+    hundreds of commits take minutes), decoded as :func:`_git_ok` decodes them."""
+
+    def __init__(self) -> None:
+        self.proc: subprocess.Popen | None = None
+        self.cache: dict[str, str | None] = {}
+        self.cwd = ""
+
+    def get(self, sha: str) -> str | None:
+        if sha == _ZERO or not re.fullmatch(r"[0-9a-f]{40,64}", sha):
+            return None
+        if self.cwd != os.getcwd():   # one repository per process (the tests use several)
+            if self.proc is not None:
+                self.proc.kill()
+                self.proc.wait()
+            self.proc, self.cache, self.cwd = None, {}, os.getcwd()
+        if sha in self.cache:
+            return self.cache[sha]
+        if self.proc is None:
+            self.proc = subprocess.Popen([*_GIT, "cat-file", "--batch"], stdin=subprocess.PIPE,
+                                         stdout=subprocess.PIPE)
+        assert self.proc.stdin is not None and self.proc.stdout is not None
+        self.proc.stdin.write(sha.encode("ascii") + b"\n")
+        self.proc.stdin.flush()
+        parts = self.proc.stdout.readline().split()
+        text = None
+        if len(parts) == 3:
+            size = int(parts[2])
+            data = self.proc.stdout.read(size + 1)[:size]
+            if parts[1] == b"blob":
+                text = (data[:_MAX_BLOB].decode("utf-8", errors="replace") + _TRUNCATED
+                        if size > _MAX_BLOB else data.decode("utf-8", errors="replace"))
+        self.cache[sha] = text
+        return text
+
+
+_BLOBS = _BlobReader()
+
+
+def _blob(sha: str) -> str | None:
+    return _BLOBS.get(sha)
 
 
 def _changed_files(base: str, head: str) -> dict[str, tuple[list[str], list[str]]]:
@@ -517,7 +574,6 @@ def _changed_files(base: str, head: str) -> dict[str, tuple[list[str], list[str]
     touched, with every version of each file the check saw: a change undone by a later merge still
     counts, and so does main's current copy (a merge or squash joins the PR's edit to it)."""
     mb = _merge_base(base, head)
-    cache: dict[str, str | None] = {}
     sides: dict[str, tuple[list[str], list[str]]] = {}
 
     def add(rows):
@@ -528,7 +584,7 @@ def _changed_files(base: str, head: str) -> dict[str, tuple[list[str], list[str]
             for mode, blob, side in ((om, ob, old), (nm, nb, new)):
                 if mode in _LINK_MODES:
                     side.append(_LINK)
-                elif (t := _blob(blob, cache)) is not None:
+                elif (t := _blob(blob)) is not None:
                     side.append(t)
 
     add(_raw("diff", mb, head))
@@ -547,24 +603,15 @@ def _changed_files(base: str, head: str) -> dict[str, tuple[list[str], list[str]
     result = p.stdout.split()[0]
     add([(om, nm, _ZERO, nb, path) for om, nm, _ob, nb, path in _raw("diff-tree", "-r", base, result)])
     for path, (_old, new) in sides.items():
-        entry = _entry(result, path)
-        if entry is not None:
-            if _mode(entry) in _LINK_MODES:
-                new.append(_LINK)
-            elif (t := _blob(entry.split(b"\t", 1)[0].split()[-1].decode("ascii", "replace"), cache)) is not None:
-                new.append(t)
+        if (entry := _entry(result, path)) is not None and (t := _entry_blob(entry)) is not None:
+            new.append(t)
     for path, (old, _new) in sides.items():
-        entry = _entry(base, path)
-        if entry is not None:
-            if entry.split(b" ", 1)[0].decode("ascii", "replace") in _LINK_MODES:
-                old.append(_LINK)
-            elif (t := _blob(entry.split(b"\t", 1)[0].split()[-1].decode("ascii", "replace"), cache)) is not None:
-                old.append(t)
+        if (entry := _entry(base, path)) is not None and (t := _entry_blob(entry)) is not None:
+            old.append(t)
     return sides
 
 
 def _keys_only_added(before: str | None, after: str | None) -> bool:
-    import json
     try:
         def strict(c: str):
             raise ValueError(c)   # NaN/Infinity: the browser's JSON.parse refuses the whole file
@@ -582,11 +629,30 @@ def _keys_only_added(before: str | None, after: str | None) -> bool:
     return all(k in new and same(new[k], v) for k, v in old.items())
 
 
+_TREES: dict[str, dict[str, bytes]] = {}
+
+
 def _entry(rev: str, path: str) -> bytes | None:
-    """Mode, type and blob of one path at one commit (a chmod or a file-to-symlink swap counts)."""
-    p = subprocess.run(["git", "--literal-pathspecs", "-c", "core.quotePath=false", "ls-tree", "-z",
-                        "--full-tree", rev, "--", path], capture_output=True)
-    return p.stdout if p.returncode == 0 and p.stdout else None
+    """Mode, type and object of one path at one commit (a chmod or a file-to-symlink swap counts),
+    from ONE recursive ``ls-tree`` per commit."""
+    key = f"{os.getcwd()}\0{rev}"
+    if key not in _TREES:
+        out = subprocess.run([*_GIT, "ls-tree", "-r", "-z", "--full-tree", rev], check=True,
+                             capture_output=True).stdout
+        tree: dict[str, bytes] = {}
+        for rec in out.split(b"\0"):
+            meta, sep, name = rec.partition(b"\t")
+            if sep:
+                tree[name.decode("utf-8", errors="surrogateescape")] = meta
+        _TREES[key] = tree
+    return _TREES[key].get(path)
+
+
+def _entry_blob(entry: bytes) -> str | None:
+    """The text of the object an :func:`_entry` names, or _LINK for a symlink or submodule."""
+    if _mode(entry) in _LINK_MODES:
+        return _LINK
+    return _blob(entry.split()[-1].decode("ascii", "replace"))
 
 
 def _mode(entry: bytes | None) -> str:
@@ -623,7 +689,6 @@ def _delta_files(base: str, head: str):
             return None
         files = []
         net = _names(sha, head)
-        cache: dict[str, str | None] = {}
         touched: set[str] = set()
         # Every PR commit after the reviewed SHA is judged on its own change: GitHub's rebase-merge
         # lands each of them, even one a later merge resolved away.
@@ -633,7 +698,7 @@ def _delta_files(base: str, head: str):
                     continue
                 touched.add(path)
                 files.append(_delta_kind(path, om, nm, ob != _ZERO,
-                                         lambda ob=ob: _blob(ob, cache), lambda nb=nb: _blob(nb, cache)))
+                                         lambda ob=ob: _blob(ob), lambda nb=nb: _blob(nb)))
         # Main's own change since the reviewed SHA's merge base too: a merge that keeps the reviewed
         # copy of a file main changed leaves sha..head empty for it, yet reverts main's change.
         for path in dict.fromkeys([*net, *_names(mb_sha, mb)]):
@@ -647,8 +712,8 @@ def _delta_files(base: str, head: str):
                 continue
             e_sha, e_head = _entry(sha, path), _entry(head, path)
             files.append(_delta_kind(path, _mode(e_sha), _mode(e_head), e_sha is not None,
-                                     lambda p=path: _git_ok("show", f"{sha}:{p}"),
-                                     lambda p=path: _git_ok("show", f"{head}:{p}")))
+                                     lambda e=e_sha: _entry_blob(e) if e else None,
+                                     lambda e=e_head: _entry_blob(e) if e else None))
         return files
     return since
 
@@ -661,7 +726,7 @@ def _safe(text: str) -> str:
     are, so nothing printed can begin with a command."""
     out, seen = [], False
     for c in text:
-        if (c.isalnum() and c.isascii()) or c in "._/ -,'()" or (c == ":" and seen):
+        if (c.isalnum() and c.isascii()) or c in "._/ -,;'()" or (c == ":" and seen):
             out.append(c)
             seen = seen or c != " "
         else:

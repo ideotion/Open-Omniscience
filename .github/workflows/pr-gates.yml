@@ -21,6 +21,7 @@
 # Rebase-merge replays each PR commit and drops its merges, so it can land a change no tree the
 # reviewers read still held: the check names such a path in the class, and the merge method for
 # this repository should be merge-commit or squash (the maintainer's setting).
+# The job reads the body from the event: edit the body to re-check; "Re-run" reuses the old one.
 name: PR gates
 
 on:
@@ -38,7 +39,7 @@ jobs:
   gates:
     name: Gates table names the head
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
