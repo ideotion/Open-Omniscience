@@ -2454,6 +2454,13 @@ _WINDOW_KEYS: dict[str, str] = {
 _INT64_MIN = -(2**63)
 
 
+def _window_table_columns(table: str) -> tuple[str, ...]:
+    """The columns this build's model gives a windowed table, lower-cased (rows 1195 and 1200)."""
+    from src.database.models import Base
+
+    return tuple(str(c.name).lower() for c in Base.metadata.tables[table].columns)
+
+
 def _refuse_unwindowable_keys(con: sqlite3.Connection) -> None:
     """Refuse, before the merge writes anything, a staged table whose window key holds a value that is not a whole number
     (row 1184).
@@ -2476,19 +2483,24 @@ def _refuse_unwindowable_keys(con: sqlite3.Connection) -> None:
                 "the backup's corpus has no table {table}, which this app always makes; it was not read",
                 table=table,
             ))
-        # A key column the table lacks would read as the text of its own name (SQLite's double-quoted string fallback).
-        if not any(str(c[1]).lower() == key for c in _q(con, f'PRAGMA inc.table_info("{table}")')):
-            raise MergeError(sentence.said(
-                "the backup's corpus table {table} has no column {column}, which this app always makes; it was not read",
-                table=table,
-                column=key,
-            ))
+        # Rows 1195 and 1200: every column this build's model gives the table, which is every column the merge's steps
+        # can read from it (the upgrade before the merge makes them all). A missing one failed part-way with a driver's
+        # "no such column", and a missing key read as the text of its own name (SQLite's double-quoted string fallback).
+        have = {str(c[1]).lower() for c in _q(con, f'PRAGMA inc.table_info("{table}")')}
+        for column in _window_table_columns(table):
+            if column not in have:
+                raise MergeError(sentence.said(
+                    "the backup's corpus table {table} has no column {column}, which this app always makes; it was not read",
+                    table=table,
+                    column=column,
+                ))
         # The windows walk the key in order (``_keyset_hi``): without an index on it (a forged table that drops its
         # primary key) every window would scan and sort the whole table, quadratic in its rows. SQLite's own plan says.
+        # No WHERE in the probe: a partial index could serve a fixed bound and none of the windows' later ones.
         plan = " ".join(
-            str(r[3]) for r in _q(con, f'EXPLAIN QUERY PLAN SELECT "{key}" FROM inc."{table}" WHERE "{key}" > 0 ORDER BY "{key}" LIMIT 1')  # noqa: S608  # nosec B608 # table and key from the app's own fixed map above, never input
+            str(r[3]) for r in _q(con, f'EXPLAIN QUERY PLAN SELECT "{key}" FROM inc."{table}" ORDER BY "{key}" LIMIT 1')  # noqa: S608  # nosec B608 # table and key from the app's own fixed map above, never input
         )
-        if not plan.startswith("SEARCH") or "TEMP B-TREE" in plan:
+        if "TEMP B-TREE" in plan:
             raise MergeError(sentence.said(
                 "the backup's corpus table {table} has no index on {column}, which this app always makes; it was not read",
                 table=table,

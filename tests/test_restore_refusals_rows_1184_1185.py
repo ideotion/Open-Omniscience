@@ -613,3 +613,52 @@ def test_a_window_key_without_an_index_is_refused_by_name(tmp_path):
     assert str(e.value) == ("the backup's corpus table article_keywords has no index on article_id, which this app always "
                             "makes; it was not read")
     assert _merge_state(work) == before
+
+
+def test_a_partial_index_on_the_window_key_is_not_an_index(tmp_path):
+    """Delta read: a partial index served a probe with a fixed bound and none of the windows' later bounds."""
+    from src.backup import merge as merge_mod
+
+    work, inc = tmp_path / "work.db", tmp_path / "inc.db"
+    _build(work, 1)
+    _build(inc, 2)
+    con = sqlite3.connect(inc)
+    con.execute("DROP TABLE article_keywords")
+    con.execute("CREATE TABLE article_keywords (article_id INTEGER, keyword_id INTEGER, frequency INTEGER, "
+                "first_position INTEGER, last_position INTEGER, relevance_score FLOAT, created_at DATETIME)")
+    con.execute("CREATE INDEX pidx ON article_keywords(article_id) WHERE article_id > 0")
+    con.commit()
+    con.close()
+    with pytest.raises(merge_mod.MergeError, match="table article_keywords has no index on article_id"):
+        merge_mod.merge_corpus(inc, work, _META, cache_mb=8)
+
+
+def test_a_window_table_missing_a_column_the_merge_reads_is_refused_by_name(tmp_path):
+    """Row 1200: a non-key column the merge reads (frequency) is checked like the key."""
+    from src.backup import merge as merge_mod
+
+    work, inc = tmp_path / "work.db", tmp_path / "inc.db"
+    _build(work, 1)
+    _build(inc, 2)
+    con = sqlite3.connect(inc)
+    con.execute("DROP TABLE article_keywords")
+    con.execute("CREATE TABLE article_keywords (article_id INTEGER, keyword_id INTEGER, first_position INTEGER, "
+                "last_position INTEGER, relevance_score FLOAT, created_at DATETIME, PRIMARY KEY (article_id, keyword_id))")
+    con.commit()
+    con.close()
+    before = _merge_state(work)
+    with pytest.raises(merge_mod.MergeError) as e:
+        merge_mod.merge_corpus(inc, work, _META, cache_mb=8)
+    assert str(e.value) == ("the backup's corpus table article_keywords has no column frequency, which this app always "
+                            "makes; it was not read")
+    assert _merge_state(work) == before
+
+
+def test_the_app_schema_has_every_window_column(tmp_path):
+    from src.backup import merge as merge_mod
+
+    inc = tmp_path / "inc.db"
+    _build(inc, 1)
+    for table in merge_mod._WINDOW_KEYS:
+        have = {r[1].lower() for r in _rows(inc, f'PRAGMA table_info("{table}")')}
+        assert set(merge_mod._window_table_columns(table)) <= have, table
