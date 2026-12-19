@@ -16,6 +16,8 @@
 # SCRIPT that judges it. LIMIT: on pull_request GitHub runs this workflow FILE as the PR has it, so
 # a PR that edits this file can change the job itself. Such a PR is coordinator-class (its path),
 # and only a review rule on .github/ (CODEOWNERS or a ruleset, the maintainer's setting) closes it.
+# The same holds for a PR retargeted at a branch cut before this check existed: there the base
+# has no script and the step below is skipped; a required check should name main as the base.
 name: PR gates
 
 on:

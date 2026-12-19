@@ -216,9 +216,14 @@ def test_draft_warns_ready_fails(tmp_path, capsys, monkeypatch):
 
 
 def test_untrusted_path_cannot_start_a_workflow_command():
-    for bad in ("x\n::set-env name=A::b", "a##[warning]b", "\x1b[31m", "é::"):
+    for bad in ("x\n::set-env name=A::b", "a##[warning]b", "\x1b[31m", "é::", "::error::x",
+                "   ::error::x", "\t::warning::x", "#[x"):
         out = pg._safe(bad)
-        assert "::" not in out and "##[" not in out and "\n" not in out and "\x1b" not in out
+        assert not out.lstrip().startswith("::") and "##[" not in out and "#" not in out
+        assert "\n" not in out and "\x1b" not in out and "\t" not in out
+    # The script's own wording stays readable.
+    assert pg._safe("missing row: dispatched CI, Opus 1 (on the head)") == \
+        "missing row: dispatched CI, Opus 1 (on the head)"
 
 
 def test_unusual_file_names_are_still_classified(tmp_path):
@@ -342,3 +347,77 @@ def test_run_id_regex_is_linear():
     t = time.perf_counter()
     pg._RUN_ID.search("run" + " " * 200_000 + "x")
     assert time.perf_counter() - t < 1.0
+
+
+def test_criss_cross_merge_bases_are_refused(tmp_path, capsys, monkeypatch):
+    """Read B, round 4: a PR branch that merges two sibling main commits and resolves a
+    coordinator file back to its old text must not be judged against whichever base git picks."""
+    repo = tmp_path / "cc"
+    repo.mkdir()
+    def g(*a):
+        return subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *a], cwd=repo,
+                              check=True, capture_output=True, text=True).stdout.strip()
+    g("init", "-q", "-b", "main")
+    (repo / "src" / "ingest").mkdir(parents=True)
+    (repo / "src" / "ingest" / "F.py").write_text("v = 1\n", encoding="utf-8")
+    (repo / "docs").mkdir()
+    (repo / "docs" / "f.md").write_text("a\n", encoding="utf-8")
+    g("add", "-A")
+    g("commit", "-q", "-m", "root")
+    root = g("rev-parse", "HEAD")
+    g("checkout", "-q", "-b", "p2", root)
+    (repo / "src" / "ingest" / "F.py").write_text("v = 2\n", encoding="utf-8")
+    g("commit", "-qam", "p2 fix")
+    g("checkout", "-q", "-b", "p1", root)
+    (repo / "docs" / "g.md").write_text("b\n", encoding="utf-8")
+    g("add", "-A")
+    g("commit", "-qm", "p1")
+    # main merges p2 then p1; the PR branch merges p1 then p2 and reverts F.
+    g("checkout", "-q", "main")
+    g("merge", "-q", "--no-ff", "--no-edit", "p2")
+    g("merge", "-q", "--no-ff", "--no-edit", "p1")
+    g("checkout", "-q", "-b", "pr", "p1")
+    g("merge", "-q", "--no-ff", "--no-edit", "p2")
+    (repo / "src" / "ingest" / "F.py").write_text("v = 1\n", encoding="utf-8")
+    (repo / "docs" / "f.md").write_text("changed\n", encoding="utf-8")
+    g("commit", "-qam", "revert F quietly")
+    head = g("rev-parse", "HEAD")
+    base = g("rev-parse", "main")
+    assert len(g("merge-base", "--all", base, head).split()) == 2
+    monkeypatch.chdir(repo)
+    try:
+        pg._changed_files(base, head)
+    except pg.MultipleMergeBases:
+        pass
+    else:
+        raise AssertionError("criss-cross history was judged")
+    body = tmp_path / "b.md"
+    body.write_text(_body(PLAIN_ROWS.replace(HEAD, head).replace(HEAD[:9], head[:9])), encoding="utf-8")
+    args = ["--head", head, "--base", base, "--body-file", str(body)]
+    assert pg.main(args) == 1
+    assert pg.main([*args, "--draft"]) == 1
+    assert "more than one merge base" in capsys.readouterr().out
+
+
+def test_git_failure_is_a_plain_error(tmp_path, capsys, monkeypatch):
+    repo = tmp_path / "e"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    monkeypatch.chdir(repo)
+    body = tmp_path / "b.md"
+    body.write_text("x", encoding="utf-8")
+    assert pg.main(["--head", "a" * 40, "--base", "b" * 40, "--body-file", str(body)]) == 1
+    assert "::error::a git command failed" in capsys.readouterr().out
+
+
+def test_protocol_relative_and_other_request_shapes_are_markers():
+    """Read B, round 4: protocol-relative URLs, XMLHttpRequest, dynamic import, ssl."""
+    for path, text in (("a.css", "b{background:url(//h.example/x.png)}"),
+                       ("a.html", '<img src="//h.example/x">'), ("a.html", "<a href='//h.example'>"),
+                       ("a.js", "const x = new XMLHttpRequest();"),
+                       ("a.js", 'await import("https://h.example/m.js")'),
+                       ("a.js", "fetch('//h.example/x')"), ("a.py", "import ssl\n")):
+        assert pg.text_marker(path, text), (path, text)
+    for path, text in (("a.html", '<a href="/local/page">'), ("a.js", "import('./local.js')"),
+                       ("a.css", "b{background:url(img/x.png)}")):
+        assert not pg.text_marker(path, text), (path, text)

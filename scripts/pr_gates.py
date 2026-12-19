@@ -110,7 +110,7 @@ CONTENT_MARKERS: dict[str, tuple[re.Pattern[str], ...]] = {
         # "import a, socket", "x = 1; import socket", "from urllib import request", "from http import client".
         re.compile(
             r"(?:^|[;:])[ \t]*+(?:import[ \t]++[\w., \t]*?|from[ \t]++)\b(?:requests|httpx|urllib|urllib3|http|aiohttp"
-            r"|websockets|ftplib|smtplib|imaplib|poplib|telnetlib|socket|opentimestamps|paramiko|pycurl)\b",
+            r"|websockets|ftplib|smtplib|imaplib|poplib|telnetlib|socket|ssl|opentimestamps|paramiko|pycurl)\b",
             re.M,
         ),
         re.compile(r"\b(?:guarded_session|EthicalFetcher|activate_kill_switch|clear_kill_switch"
@@ -119,11 +119,11 @@ CONTENT_MARKERS: dict[str, tuple[re.Pattern[str], ...]] = {
         re.compile(r"(?:^|[;:])[ \t]*+(?:from|import)[ \t]++src\.(?:ingest|llm|privacy)\b", re.M),
     ),
     ".js": (re.compile(r"\bensureOnline\s*+\("), re.compile(r"\bconsent\s*+:\s*+true\b"),
-            re.compile(r"\b(?:sendBeacon|WebSocket|EventSource)\b"),
-            re.compile(r"\bfetch\s*+\(\s*+[\'\"`]https?:", re.I)),
+            re.compile(r"\b(?:sendBeacon|WebSocket|EventSource|XMLHttpRequest)\b"),
+            re.compile(r"\b(?:fetch|import)\s*+\(\s*+[\'\"`](?:https?:)?//", re.I)),
     ".html": (re.compile(r"\bensureOnline\s*+\("), re.compile(r"\bconsent\s*+:\s*+true\b"),
-              re.compile(r"(?:src|href)\s*+=\s*+[\'\"]?https?:", re.I)),
-    ".css": (re.compile(r"url\(\s*+[\'\"]?https?:|@import", re.I),),
+              re.compile(r"(?:src|href)\s*+=\s*+[\'\"]?(?:https?:)?//", re.I)),
+    ".css": (re.compile(r"url\(\s*+[\'\"]?(?:https?:)?//|@import", re.I),),
 }
 CONTENT_MARKERS[".pyw"] = CONTENT_MARKERS[".py"]
 for _ext in (".mjs", ".cjs", ".jsx", ".ts"):
@@ -341,8 +341,21 @@ def check(body: str, head: str, changed: dict[str, tuple[str | None, str | None]
 
 # --------------------------------------------------------------------------- git side
 
+class MultipleMergeBases(Exception):
+    """The PR's history has more than one best common ancestor with the base (a criss-cross merge).
+    git would pick one of them, and a file resolved to the side it did not pick would be hidden from
+    both the class and the delta, so the check refuses to judge until main's tip is merged in."""
+
+
+def _merge_base(a: str, b: str) -> str:
+    bases = _git("merge-base", "--all", a, b).split()
+    if len(bases) != 1:
+        raise MultipleMergeBases(f"{len(bases)} merge bases")
+    return bases[0]
+
+
 def _changed_files(base: str, head: str) -> dict[str, tuple[str | None, str | None]]:
-    mb = _git("merge-base", base, head).strip()
+    mb = _merge_base(base, head)
     out: dict[str, tuple[str | None, str | None]] = {}
     for path in _names(mb, head):
         if path:
@@ -368,11 +381,14 @@ def _delta_files(base: str, head: str):
             return None
         if _git_ok("merge-base", "--is-ancestor", sha, head) is None:
             return None
-        mb = _git("merge-base", base, head).strip()
+        mb = _merge_base(base, head)
         # The reviewed SHA must be one of the PR's own commits, never a commit already on main.
         if _git_ok("merge-base", "--is-ancestor", sha, mb) is not None:
             return None
-        mb_sha = _git("merge-base", base, sha).strip()
+        try:
+            mb_sha = _merge_base(base, sha)
+        except MultipleMergeBases:
+            return None
         files = []
         for path in _names(sha, head):
             if not path:
@@ -399,8 +415,19 @@ def _delta_files(base: str, head: str):
 
 def _safe(text: str) -> str:
     """Untrusted text (a path from the PR) printed so it can never start a workflow command, in
-    either the "::cmd::" or the older "##[cmd]" form: anything outside a plain set is escaped."""
-    return "".join(c if (c.isalnum() and c.isascii()) or c in "._/ -" else f"\\x{ord(c):02x}" for c in text)
+    either the "::cmd::" or the older "##[cmd]" form: anything outside a plain set is escaped.
+    A colon stays readable once a visible character precedes it: the runner reads a command only
+    at the start of a line (after leading spaces), every newline is escaped, and "#" and "[" always
+    are, so nothing printed can begin with a command."""
+    out, seen = [], False
+    for c in text:
+        if (c.isalnum() and c.isascii()) or c in "._/ -,'()" or (c == ":" and seen):
+            out.append(c)
+            seen = seen or c != " "
+        else:
+            out.append(f"\\x{ord(c):02x}")
+            seen = True
+    return "".join(out)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -420,7 +447,17 @@ def main(argv: list[str] | None = None) -> int:
     else:
         body = os.environ.get(a.body_env, "")[:_MAX_BODY]
 
-    res = check(body, a.head, _changed_files(a.base, a.head), _delta_files(a.base, a.head))
+    try:
+        res = check(body, a.head, _changed_files(a.base, a.head), _delta_files(a.base, a.head))
+    except MultipleMergeBases:
+        # Fails even on a draft: the class itself cannot be known, so there is nothing to report.
+        print("::error::the PR has more than one merge base with the base branch (a criss-cross "
+              "merge): merge the current main tip into the PR, then push")
+        return 1
+    except subprocess.CalledProcessError:
+        print("::error::a git command failed while reading the PR history (base or head commit not "
+              "fetched, or unrelated histories): the check cannot judge this PR")
+        return 1
     print(f"class from the touched paths: {res.derived_class}")
     for r in res.class_reasons[:40]:
         print(f"  {_safe(r)}")
