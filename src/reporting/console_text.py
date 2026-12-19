@@ -99,3 +99,23 @@ def console_field(value: object, limit: int = FIELD_MAX, *, whole_hex: bool = Tr
         kept += 1
         used += width
     return text[:kept] + f" ... (+{len(text) - kept} more characters, shown whole in the file)"
+
+
+def console_wrap(text: object, *, first: str, rest: str, width: int = 79) -> list[str]:
+    """Row 1227: ``text`` (raw, escaped later by the caller's ``console_safe``) as lines of at most ``width`` terminal
+    columns, the first led by ``first`` and every other by ``rest``. ``rest`` must start with a space, so no row the
+    terminal draws for a bundle's text can begin at column 0 (where a forged ``VERIFIED`` would read as a verdict);
+    nothing is cut, so a long issue keeps every word."""
+    if not rest.startswith(" "):
+        raise ValueError("continuation lines must be indented")
+    lines: list[str] = []
+    prefix, used, chunk = first, display_width(first), []
+    for ch in str(text):
+        w = _char_width(ch)
+        if chunk and used + w > width:
+            lines.append(prefix + "".join(chunk))
+            prefix, used, chunk = rest, display_width(rest), []
+        chunk.append(ch)
+        used += w
+    lines.append(prefix + "".join(chunk))
+    return lines

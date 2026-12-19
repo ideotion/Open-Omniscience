@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-19,custody,rows 1227/1228: custody verifier wraps lines that quote the bundle; unsigned ML-DSA variant labelled,shipped,PR pending,scripts/verify_custody.py;src/reporting/console_text.py;tests/test_custody_verifier_display_row1227.py,"ISSUES and notes quoting bundle text are wrapped by terminal width with indented continuations, so no forged VERIFIED row; an ML-DSA variant with no ML-DSA key is shown as unsigned, not checked."

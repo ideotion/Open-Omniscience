@@ -1,0 +1,61 @@
+"""
+Open Omniscience - Global Intelligence Platform for Investigative Journalism
+Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
+
+Rows 1227 and 1228 (Plan 12-19, from the row 1214 security reads). scripts/verify_custody.py printed its ISSUES and
+its notes with the bundle's own text quoted whole (an item id, a signature algorithm, a format, a key), so on a
+terminal a crafted bundle could make a row begin with "VERIFIED : True" right under the real "False". Every such line
+is now wrapped by the script with each continuation indented, so no row of bundle text begins at column 0. And an
+ML-DSA variant with no ML-DSA key in the bundle is shown as the bundle's unsigned text, never as a checked signer.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from src.reporting.console_text import console_wrap, display_width
+from tests.test_evidence_search_reading_row1214 import _FORGED, _terminal_rows
+
+_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _run(tmp_path, bundle, *extra, env=None) -> str:
+    p = tmp_path / "c.json"
+    p.write_text(json.dumps(bundle), encoding="utf-8")
+    return subprocess.run([sys.executable, str(_ROOT / "scripts" / "verify_custody.py"), str(p), *extra],
+                          capture_output=True, text=True, encoding="utf-8", cwd=_ROOT, env=env).stdout
+
+
+def _one_real_verdict(out: str, width: int) -> None:
+    rows = [row for line in out.splitlines() for row in _terminal_rows(line, width)]
+    verdicts = [r for r in rows if r.startswith("VERIFIED")]
+    assert len(verdicts) == 1 and "True" not in verdicts[0], out
+
+
+@pytest.mark.parametrize("pad", [26, 46, 66, 0, 5])
+@pytest.mark.parametrize("unit", ["x", "中", "\u4dc0"])
+def test_an_item_id_quoted_in_an_issue_never_begins_a_row(tmp_path, pad, unit):
+    out = _run(tmp_path, {"entries": [], "item_id": unit * pad + _FORGED})
+    for width in (80, 100, 120):
+        _one_real_verdict(out, width)
+
+
+def test_every_issue_line_fits_and_every_continuation_is_indented():
+    lines = console_wrap("x" * 30 + _FORGED * 6, first="  - ", rest="    ")
+    assert len(lines) > 1
+    assert all(display_width(line) <= 79 for line in lines)
+    assert all(line.startswith("    ") for line in lines[1:])
+    assert "".join(line[4:] for line in lines) == "x" * 30 + _FORGED * 6, "nothing is cut"
+    with pytest.raises(ValueError):
+        console_wrap("x", first="a", rest="b")
+
+
+def test_a_variant_with_no_ml_dsa_key_is_shown_as_unsigned_text(tmp_path):
+    out = _run(tmp_path, {"entries": [], "signer": {"ed25519_pub": "00", "ml_dsa_variant": "ML-DSA-87, checked"}})
+    assert "signer ml-dsa  : none (no ML-DSA key in this bundle; the variant it names is unsigned, not checked)" in out
+    assert "  named variant: ML-DSA-87, checked" in out

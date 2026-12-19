@@ -50,7 +50,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.custody.log import ACCEPTED_UNENDORSED_NOTE, scope_note, verify_export_report  # noqa: E402
-from src.reporting.console_text import console_field, console_safe, use_stream  # noqa: E402
+from src.reporting.console_text import console_field, console_safe, console_wrap, use_stream  # noqa: E402
 
 
 def _say(line: object, *, file=None) -> None:
@@ -103,21 +103,34 @@ def main(argv: list[str]) -> int:
     _say(f"item_id        : {console_field(shown.get('item_id'), limit=62, whole_hex=False)}")
     _say(f"entry_count    : {console_field(shown.get('entry_count'), limit=62, whole_hex=False)}")
     _say(f"signer ed25519 : {console_field(signer.get('ed25519_pub'), limit=62)}")
-    _say(f"signer ml-dsa  : {console_field(signer.get('ml_dsa_variant'), limit=62, whole_hex=False)}")
+    # row 1228: with no ML-DSA key in the bundle, nothing checks the variant: it is the bundle's own unsigned text
+    has_ml_key = isinstance(signer.get("ml_dsa_pub"), str) and bool(signer.get("ml_dsa_pub"))
+    if has_ml_key or signer.get("ml_dsa_variant") is None:
+        _say(f"signer ml-dsa  : {console_field(signer.get('ml_dsa_variant'), limit=62, whole_hex=False)}")
+    else:
+        _say("signer ml-dsa  : none (no ML-DSA key in this bundle; the variant it names is unsigned, not checked)")
+        _say(f"  named variant: {console_field(signer.get('ml_dsa_variant'), limit=62, whole_hex=False)}")
     _say(f"  ml-dsa key   : {console_field(signer.get('ml_dsa_pub'), limit=62)}")
     if ok:  # what a "verified" covers, said only beside one
-        _say(f"scope          : {scope_note(bundle, report['notes'])}")
+        # row 1227: a line that may quote the bundle is wrapped by this script, every continuation indented, so no
+        # row of the bundle's text starts at column 0 where it could read as a verdict
+        for line in console_wrap(scope_note(bundle, report["notes"]), first="scope          : ", rest=" " * 17):
+            _say(line)
         for n in report["notes"]:
-            _say(f"key rotation   : {n}")
+            for line in console_wrap(n, first="key rotation   : ", rest=" " * 17):
+                _say(line)
         # R714: an old-format bundle is never reported as equal to a new one.
-        _say(f"format         : {report['format_note'] or 'the signed head commits to every entry hash'}")
+        for line in console_wrap(report["format_note"] or "the signed head commits to every entry hash",
+                                 first="format         : ", rest=" " * 17):
+            _say(line)
     unendorsed = ok and report["accepted_unendorsed"]
     _say(f"VERIFIED       : {ok}" + (" (old format: weaker guarantee)" if ok and report["format_note"] else "")
           + (f" -- UNENDORSED KEY CHANGE ACCEPTED: {ACCEPTED_UNENDORSED_NOTE}" if unendorsed else ""))
     if issues:
         _say("ISSUES:")
         for i in issues:
-            _say(f"  - {i}")
+            for line in console_wrap(i, first="  - ", rest="    "):
+                _say(line)
     if not ok:
         return 1
     if unendorsed:
