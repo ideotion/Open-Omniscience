@@ -181,3 +181,45 @@ def test_the_dump_search_names_the_reason(tmp_path):
     assert out["items"] == [] and out["reason"] == "query-too-complex" and out["detail"] == QUERY_TOO_DEEP, out
     js = (_ROOT / "src" / "static" / "app-map.js").read_text(encoding="utf-8")
     assert 'reason === "query-too-complex"' in js
+
+
+def test_the_list_refuses_before_it_parses_the_query(client, monkeypatch):
+    """The API layer's own check: the list refuses before field_only_where (the first parse) is reached."""
+    def _must_not_parse(*_a, **_k):
+        raise AssertionError("the query was parsed before the API layer refused it")
+
+    monkeypatch.setattr(fts, "field_only_where", _must_not_parse)
+    got = client.get("/api/articles", params={"query": "apple " * 400})
+    assert got.status_code == 422 and got.json()["detail"]["error"] == QUERY_TOO_LONG, got.text
+
+
+def test_the_claim_check_refuses_by_name(client):
+    got = client.get("/api/claims/workspace", params={"claim": "glaciers melt", "query": _nested(QUERY_MAX_DEPTH + 1)})
+    assert got.status_code == 422, got.text
+    assert got.json()["detail"] == {"error": QUERY_TOO_DEEP, "code": fts.QUERY_LIMIT_CODE, "i18n": True}
+
+
+def test_the_search_tab_shows_a_refusal_not_a_failure():
+    """Driven under node: the real _isExclusionsOnly / _articleFailureMessage of app-analysis.js."""
+    import shutil
+    import subprocess
+
+    from tests.js_source_helper import function_source
+
+    if shutil.which("node") is None:
+        pytest.skip("node not available")
+    src = (_ROOT / "src" / "static" / "app-analysis.js").read_text(encoding="utf-8")
+    fns = "\n".join(function_source(src, n) for n in ("_searchRetryAfterSeconds", "_isRateLimited", "_isExclusionsOnly", "_articleFailureMessage"))
+    js = f"""
+global.OOI18N = {{t: (s) => "T:" + s, tf: (s, v) => s}};
+global.window = {{OOI18N: global.OOI18N}};
+{fns}
+const e = new Error("stale words");
+e.status = 422;
+e.detail = {{error: {json.dumps(QUERY_TOO_DEEP)}, code: "query_too_complex", i18n: true}};
+console.log(JSON.stringify({{refusal: _isExclusionsOnly(e), msg: _articleFailureMessage(e)}}));
+"""
+    r = subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert r.returncode == 0, r.stderr
+    out = json.loads(r.stdout.strip())
+    assert out == {"refusal": True, "msg": "T:" + QUERY_TOO_DEEP}, out

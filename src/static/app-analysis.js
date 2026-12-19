@@ -3258,8 +3258,10 @@
     // Retry-After is present (then the message says only "later").
     function _isExclusionsOnly(e) {
       // Row 1121: an exclusion no search can run (code exclusion_shape) is a refusal of the query too, never a failure.
-      return !!(e && e.status === 400 && e.detail && typeof e.detail === "object"
-        && (e.detail.code === "exclusions_only" || e.detail.code === "exclusion_shape"));
+      // Row 1198: so is a query too long or nested too deep (a 422, code query_too_complex).
+      return !!(e && e.detail && typeof e.detail === "object"
+        && ((e.status === 400 && (e.detail.code === "exclusions_only" || e.detail.code === "exclusion_shape"))
+          || (e.status === 422 && e.detail.code === "query_too_complex")));
     }
     function _articleFailureMessage(e) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
@@ -3271,6 +3273,9 @@
       if (e && e.status === 400 && e.detail && typeof e.detail === "object" && e.detail.code === "exclusions_only") return t("Query not searchable as typed: it is made only of exclusions (NOT …), so it names nothing to look for. Add a word to find, or a filter such as source:.");
       // Row 1121: the server names which exclusion cannot be run; its sentence is a translation key.
       if (e && e.status === 400 && e.detail && typeof e.detail === "object" && e.detail.code === "exclusion_shape"
+        && typeof e.detail.error === "string") return t(e.detail.error);
+      // Row 1198: a query too long or nested too deep; the server's sentence is a translation key, read live.
+      if (e && e.status === 422 && e.detail && typeof e.detail === "object" && e.detail.code === "query_too_complex"
         && typeof e.detail.error === "string") return t(e.detail.error);
       if (_isRateLimited(e)) {
         const secs = _searchRetryAfterSeconds(e);
