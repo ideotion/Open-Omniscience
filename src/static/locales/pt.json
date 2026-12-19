@@ -4078,6 +4078,7 @@
   "Not verified — verify-after-write was turned off for this export.": "Não verificada — a verificação após a escrita estava desligada nesta exportação.",
   "Not verified. The problems found:": "Não verificado. Os problemas encontrados:",
   "Not widened, because each has several meanings: {terms}": "Não ampliado, porque cada um tem vários significados: {terms}",
+  "Not widened, because each is a single letter (as in Search): {terms}": "Não ampliado, porque cada um é uma única letra (como na Pesquisa): {terms}",
   "Not yet confirmed in Bitcoin: until it is, this is not a proof of time. Verify the .ots proof independently with the ots client or a Bitcoin node.": "Ainda não confirmado no Bitcoin: até lá, isto não é uma prova de data. Verifique a prova .ots de forma independente com o cliente ots ou um nó Bitcoin.",
   "Not yet looked at": "Ainda não visto",
   "Not yet recorded: how many of these have never been attempted.": "Ainda não registado: quantas destas nunca foram tentadas.",

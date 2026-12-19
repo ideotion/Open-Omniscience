@@ -113,8 +113,10 @@
       // read B: "no word has forms" only when no word was left as typed for its several meanings either
       let out = terms.length
         ? `<p class="muted">${esc(tf("Also searched in other languages, as in Search: {terms}", {terms: terms.join(" · ")}))}</p>`
-        : (several.length || (r.senses_not_applied || []).length || (r.not_expanded_single_letter || []).length ? "" : `<p class="muted">${esc(t("No word of this search has forms in other languages, so only the words as typed are searched."))}</p>`);
+        : (several.length || (r.not_expanded_single_letter || []).length ? "" : `<p class="muted">${esc(t("No word of this search has forms in other languages, so only the words as typed are searched."))}</p>`);
       if (several.length) out += `<p class="muted">${esc(tf("Not widened, because each has several meanings: {terms}", {terms: several.map((w) => "\u2068" + w + "\u2069").join(", ")}))}</p>`;
+      const letters = r.not_expanded_single_letter || [];
+      if (letters.length) out += `<p class="muted">${esc(tf("Not widened, because each is a single letter (as in Search): {terms}", {terms: letters.map((w) => "\u2068" + w + "\u2069").join(", ")}))}</p>`;
       // read B: a meaning chosen in Search that the word does not have was ignored there, and the review says so too
       (r.senses_not_applied || []).forEach((pin) => {
         const word = String(pin).replace(/:[^:]*$/, "");

@@ -4078,6 +4078,7 @@
   "Not verified — verify-after-write was turned off for this export.": "सत्यापित नहीं — इस निर्यात के लिए लिखने-के-बाद सत्यापन बंद था।",
   "Not verified. The problems found:": "सत्यापित नहीं। मिली समस्याएँ:",
   "Not widened, because each has several meanings: {terms}": "विस्तार नहीं किया गया, क्योंकि हर एक के कई अर्थ हैं: {terms}",
+  "Not widened, because each is a single letter (as in Search): {terms}": "विस्तार नहीं किया गया, क्योंकि हर एक केवल एक अक्षर है (खोज की तरह): {terms}",
   "Not yet confirmed in Bitcoin: until it is, this is not a proof of time. Verify the .ots proof independently with the ots client or a Bitcoin node.": "अभी Bitcoin में पुष्टि नहीं हुई: जब तक पुष्टि नहीं होती, यह समय का प्रमाण नहीं है। .ots प्रमाण को ots क्लाइंट या किसी Bitcoin नोड से स्वतंत्र रूप से जाँचें।",
   "Not yet looked at": "अभी देखा नहीं गया",
   "Not yet recorded: how many of these have never been attempted.": "अभी दर्ज नहीं: इनमें से कितनों का कभी प्रयास नहीं हुआ।",

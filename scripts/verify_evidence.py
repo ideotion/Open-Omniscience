@@ -24,6 +24,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.reporting.console_text import console_field, console_safe  # noqa: E402
 from src.reporting.evidence import verify_bundle  # noqa: E402
 
+#: Row 1214: a value printed alone after a 17-column label is cut to this many columns, so the line fits 79.
+_VALUE_MAX = 62
+
+
+def _value(value: object) -> str:
+    """A bundle value that is not a key or a hash, for the end of its own line (see the scope block)."""
+    return console_field(value, limit=_VALUE_MAX, whole_hex=False)
+
 #: Row 1214: the most expanded terms printed from a bundle's reading (the rest are counted).
 _READING_TERMS_SHOWN = 50
 
@@ -67,14 +75,20 @@ def main(argv: list[str]) -> int:
     if scope is not None and not isinstance(scope, dict):
         _say("scope          : present but malformed (the check below fails it)")
     elif isinstance(scope, dict):
-        _say(f"scope          : query {console_field(scope.get('query'), whole_hex=False)}, {console_field(scope.get('match_count'))} "
-             f"matched, complete={console_field(scope.get('complete'))} (as stated by the signer)")
+        # row 1214 (security reads): each value the bundle supplies sits ALONE at the end of its own line, cut so that
+        # label and value fit 79 columns, so no bundle text can begin a visual row of its own (only this script's fixed
+        # "... (+N more" note can wrap); none of these is a key or a hash, so none is shown whole for being hex
+        _say("scope          : stated by the signer (checked against the items below, not proof of the library)")
+        _say(f"  query        : {_value(scope.get('query'))}")
+        _say(f"  matched      : {_value(scope.get('match_count'))}")
+        _say(f"  complete     : {_value(scope.get('complete'))}")
         # row 1214: how the signer's Search read the query (cross-language expansion and the forms it added)
         reading = scope.get("reading")
         if isinstance(reading, dict):
-            _say(f"reading        : cross-language expansion {'on' if reading.get('expand') is True else 'off'}, "
-                 f"exact={console_field(reading.get('exact'))}, near={console_field(reading.get('near'))} "
+            _say(f"reading        : cross-language expansion {'on' if reading.get('expand') is True else 'off'} "
                  "(as stated by the signer)")
+            _say(f"  exact        : {_value(reading.get('exact'))}")
+            _say(f"  near         : {_value(reading.get('near'))}")
             # a bundle is untrusted input: a malformed list is said so, never a traceback before the verdict, and a
             # long one is cut on screen with the number left out
             terms = reading.get("expanded_terms")
@@ -84,8 +98,8 @@ def main(argv: list[str]) -> int:
                 shown = [t for t in (terms or []) if isinstance(t, dict)]
                 for t in shown[:_READING_TERMS_SHOWN]:
                     langs = t.get("languages")
-                    _say(f"  expanded     : {console_field(t.get('term'), whole_hex=False)} -> "
-                         + (console_field(langs, whole_hex=False) if isinstance(langs, dict) else "languages malformed"))
+                    _say(f"  expanded     : {_value(t.get('term'))}")
+                    _say(f"    languages  : {_value(langs) if isinstance(langs, dict) else 'malformed'}")
                 if len(shown) > _READING_TERMS_SHOWN:
                     _say(f"  expanded     : ... and {len(shown) - _READING_TERMS_SHOWN} more term(s), not shown")
         elif reading is not None:

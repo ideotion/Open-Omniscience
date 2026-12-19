@@ -4078,6 +4078,7 @@
   "Not verified — verify-after-write was turned off for this export.": "Не проверено — проверка после записи была отключена для этого экспорта.",
   "Not verified. The problems found:": "Не подтверждено. Найденные проблемы:",
   "Not widened, because each has several meanings: {terms}": "Не расширено, потому что у каждого несколько значений: {terms}",
+  "Not widened, because each is a single letter (as in Search): {terms}": "Не расширено, потому что каждое — одна буква (как в Поиске): {terms}",
   "Not yet confirmed in Bitcoin: until it is, this is not a proof of time. Verify the .ots proof independently with the ots client or a Bitcoin node.": "Ещё не подтверждено в Bitcoin: пока этого нет, это не доказательство времени. Проверьте доказательство .ots независимо с помощью клиента ots или узла Bitcoin.",
   "Not yet looked at": "Ещё не просмотрено",
   "Not yet recorded: how many of these have never been attempted.": "Пока не записано: сколько из них ни разу не пробовали.",

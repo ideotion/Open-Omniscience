@@ -291,7 +291,10 @@ assert.ok(wide.includes("Not widened, because each has several meanings: bank"),
 assert.ok(rd({ expand: true, expanded_terms: [] }).includes("No word of this search has forms in other languages"));
 const missed = rd({ expand: true, expanded_terms: [], senses_not_applied: ["bank:Q1"] });
 assert.ok(missed.includes("bank: The sense you chose is not one this word belongs to, so it was ignored.") &&
-  !missed.includes("No word of this search"), "a meaning Search ignored is named in the review, as Search names it");
+  missed.includes("No word of this search"), "a meaning Search ignored is named in the review, as Search names it");
+const letter = rd({ expand: true, expanded_terms: [], not_expanded_single_letter: ["d"] });
+assert.ok(letter.includes("Not widened, because each is a single letter (as in Search): d") &&
+  !letter.includes("No word of this search"), "a lone letter is named, never hidden behind silence or a false 'no forms'");
 const onlySeveral = rd({ expand: true, expanded_terms: [], not_expanded_several_senses: ["bank"] });
 assert.ok(onlySeveral.includes("Not widened") && !onlySeveral.includes("No word of this search"),
   "a word left as typed for its meanings has forms: the review never says no word has any");

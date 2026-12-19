@@ -4078,6 +4078,7 @@
   "Not verified — verify-after-write was turned off for this export.": "যাচাই হয়নি — এই এক্সপোর্টে লেখার-পরে-যাচাই বন্ধ ছিল।",
   "Not verified. The problems found:": "যাচাই হয়নি। যে সমস্যাগুলো পাওয়া গেছে:",
   "Not widened, because each has several meanings: {terms}": "বিস্তৃত করা হয়নি, কারণ প্রতিটির একাধিক অর্থ আছে: {terms}",
+  "Not widened, because each is a single letter (as in Search): {terms}": "বিস্তৃত করা হয়নি, কারণ প্রতিটি একটি মাত্র অক্ষর (অনুসন্ধানের মতোই): {terms}",
   "Not yet confirmed in Bitcoin: until it is, this is not a proof of time. Verify the .ots proof independently with the ots client or a Bitcoin node.": "Bitcoin-এ এখনও নিশ্চিত হয়নি: নিশ্চিত না হওয়া পর্যন্ত এটি সময়ের প্রমাণ নয়। .ots প্রমাণটি ots ক্লায়েন্ট বা কোনো Bitcoin নোড দিয়ে স্বাধীনভাবে যাচাই করুন।",
   "Not yet looked at": "এখনও দেখা হয়নি",
   "Not yet recorded: how many of these have never been attempted.": "এখনও নথিবদ্ধ হয়নি: এর মধ্যে কতগুলি কখনও চেষ্টা করা হয়নি।",

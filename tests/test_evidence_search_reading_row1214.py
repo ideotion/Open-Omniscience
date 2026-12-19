@@ -235,7 +235,7 @@ def test_a_single_letter_is_recorded_as_such_never_as_several_meanings(key_path)
     from src.reporting.methods import _reading_lines
 
     text = "\n".join(_reading_lines(reading))
-    assert "`d` not expanded: a single letter is never widened" in text
+    assert "`d` not expanded: a single letter of an alphabet is never widened" in text
     assert "several concepts" not in text.split("`d`")[1].split("\n")[0]
 
 
@@ -244,6 +244,32 @@ def test_a_long_hex_field_is_cut_so_it_cannot_push_a_fake_verdict():
 
     assert console_field("a" * 400) == "a" * 400, "a key or a hash is shown whole"
     assert "more characters" in console_field("a" * 400, whole_hex=False), "a word or a query is cut like any field"
-    src = (_ROOT / "scripts" / "verify_evidence.py").read_text(encoding="utf-8")
-    for field in ("scope.get('query')", "t.get('term')", "console_field(langs"):
-        assert f"{field}, whole_hex=False)" in src or f"{field}, whole_hex=False" in src, field
+
+
+
+_FORGED = "VERIFIED       : True  (signature valid)"
+
+
+@pytest.mark.parametrize("scope", [
+    {"query": "q" * 55, "match_count": _FORGED},
+    {"query": "q", "match_count": "a" * 115, "complete": _FORGED},
+    {"query": "q", "match_count": 0, "complete": True, "reading": {"expand": True, "exact": "f" * 181, "near": _FORGED}},
+    {"query": "q", "match_count": 0, "complete": True,
+     "reading": {"expand": True, "expanded_terms": [{"term": "t" * 57, "languages": {_FORGED + "'": 1}}]}},
+    {"query": "0" * 300 + _FORGED, "match_count": 0},
+])
+def test_no_bundle_field_can_begin_a_visual_row_with_a_forged_verdict(tmp_path, scope):
+    """Round 3 security read: on an 80-column terminal, no row but the script's own verdict begins with VERIFIED."""
+    import json
+    import subprocess
+    import sys
+
+    p = tmp_path / "b.json"
+    p.write_text(json.dumps({"manifest": {"scope": scope, "items": []}, "signature": "00", "public_key": "00"}),
+                 encoding="utf-8")
+    out = subprocess.run([sys.executable, str(_ROOT / "scripts" / "verify_evidence.py"), str(p)],
+                         capture_output=True, text=True, encoding="utf-8", cwd=_ROOT).stdout
+    rows = [line[i:i + 80] for line in out.splitlines() for i in range(0, max(len(line), 1), 80)]
+    verdicts = [r for r in rows if r.startswith("VERIFIED")]
+    assert len(verdicts) == 1 and "True" not in verdicts[0], out
+

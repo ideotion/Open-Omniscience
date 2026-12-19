@@ -4078,6 +4078,7 @@
   "Not verified — verify-after-write was turned off for this export.": "未検証 — このエクスポートでは書き込み後の検証が無効でした。",
   "Not verified. The problems found:": "検証できませんでした。見つかった問題：",
   "Not widened, because each has several meanings: {terms}": "それぞれ複数の意味があるため広げていません：{terms}",
+  "Not widened, because each is a single letter (as in Search): {terms}": "それぞれ1文字のため広げていません（検索と同じ）：{terms}",
   "Not yet confirmed in Bitcoin: until it is, this is not a proof of time. Verify the .ots proof independently with the ots client or a Bitcoin node.": "まだ Bitcoin で確認されていません。確認されるまでは時刻の証明ではありません。.ots 証明は ots クライアントまたは Bitcoin ノードで独立に検証してください。",
   "Not yet looked at": "未確認",
   "Not yet recorded: how many of these have never been attempted.": "未記録：このうち何件が未試行かはまだ記録されていません。",
