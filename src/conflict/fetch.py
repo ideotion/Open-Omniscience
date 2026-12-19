@@ -117,7 +117,7 @@ def download(dataset: str, *, session: Any = None, robots: Callable[[str], None]
     kind = _content_type(resp)
     allowed = _ZIP_TYPES if url.endswith(".zip") else _CSV_TYPES
     if kind and kind not in allowed:
-        raise FetchRefused("wrong_content_type", "ucdp.uu.se sent a content type that is not a release file's; nothing was stored")
+        raise FetchRefused("wrong_content_type", "ucdp.uu.se sent a file of a type a release never has; nothing was stored")
     return bytes(resp.content), url.rsplit("/", 1)[-1]
 
 

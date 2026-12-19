@@ -62,6 +62,11 @@ HEAVY_INDEX_BUILDS: dict[str, tuple[tuple[str, str, tuple[str, ...], str | None]
         ("idx_article_title_nocase", "articles", ("title",), None),
     ),
     "a7c3e5f19b20": (("idx_article_link_article_url", "article_links", ("article_id", "normalized_url"), None),),
+    # Row 1150: the conflict rail's covering index, on the UCDP events the person loaded (up to a few million rows).
+    "f1150a7c2b9e": ((
+        "ix_conflict_event_country_tally", "conflict_events",
+        ("dataset", "version", "iso2", "date_start", "violence_type", "deaths_low", "deaths_best", "deaths_high"), None,
+    ),),
 }
 
 #: The tables whose size does NOT follow the corpus (settings, registries, catalogues and the operator's own lists):
