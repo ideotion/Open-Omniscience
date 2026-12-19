@@ -1096,8 +1096,11 @@ def _checked_connect(
             cipher_page_size=SEGMENT_PAGE_SIZE,
             sqlcipher_host=sqlcipher_host,
         )
-    except (StoreHeldError, SharedOpenRefused):
-        # SharedOpenRefused (row 1019): a standard connection of this process holds the file a hosted open needs alone.
+    except SharedOpenRefused as exc:
+        # Row 1019: a standard connection of this process holds the file a hosted open needs alone ("in_use", passes), or
+        # this system cannot list its own open files ("unreadable": trying again does not help).
+        raise SegmentUnavailable(seg.seg_no, "unreadable" if exc.cannot_tell else "in_use") from None
+    except StoreHeldError:
         raise SegmentUnavailable(seg.seg_no, "in_use") from None
     except WrongPassphraseError as exc:
         # The factory names every failed keyed open a wrong passphrase, chained from the error that got past page 1: a hot

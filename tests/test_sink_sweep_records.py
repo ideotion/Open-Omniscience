@@ -93,8 +93,9 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
     # phrase (and, after a wrong-passphrase error, its chained cause) to tell a crash's hot journal from a live writer's.
     # Stage 4d's final read: the remembered failure keeps its detail as well as its reason, and a copy that could not be
     # MADE (``_CopyNotMade``) is re-raised with those two fixed fields only, never remembered. R871: ``open_staged_segment``
-    # hands its exception to ``_held_or_unreadable`` (the SQLite result code only), as the opener does.
-    "src/database/segment_open.py": {"the caught exception 'exc' is used outside a scrubbing call": 20},
+    # hands its exception to ``_held_or_unreadable`` (the SQLite result code only), as the opener does. Row 1019: a hosted
+    # open's refusal is read for its ``cannot_tell`` flag only (a bool) to choose between "unreadable" and "in_use".
+    "src/database/segment_open.py": {"the caught exception 'exc' is used outside a scrubbing call": 21},
     # R871: the settle reads a refusal's fixed reason code (``SegmentUnavailable.reason``) to tell a passing one from a real one.
     "src/database/segment_write.py": {"the caught exception 'exc' is used outside a scrubbing call": 2},
     # Row 535 (R873/R887): the restore's fold of a backup's segments reads only fixed fields of its refusals: a failed open's

@@ -1628,27 +1628,37 @@ def _fd_on(fds: list[str], ident: tuple[int, int]) -> bool:
 # --------------------------------------------------------------------------------------------------------------------- #
 #  Row 1019 (R1061): a plaintext file opened through the encrypting driver is held by it alone
 # --------------------------------------------------------------------------------------------------------------------- #
-class SharedOpenRefused(sqlite3.OperationalError):
-    """Row 1019 (R1061): a plaintext file was not opened through one SQLite library while this process holds it through the
-    other. sqlcipher3 and the standard library each carry their own SQLite, and two SQLite libraries in one process do not
-    see each other's POSIX locks (row 1020: a sqlcipher3 open can truncate the ``-shm`` under a standard-library connection,
-    SIGBUS; a close can remove the ``-wal`` it still uses). A ``sqlite3.OperationalError``, so every caller that handles a
-    failed open handles this one. Its words are one of two fixed sentences, never a path or a driver's text, so a record
-    may keep them (``secret_scrub.is_driver_error`` reads ``_oo_fixed_words``)."""
-
-    _oo_fixed_words = True
-
-    def __init__(self, *, cannot_tell: bool = False) -> None:
-        self.cannot_tell = cannot_tell
-        super().__init__(_CANNOT_TELL if cannot_tell else _HELD_BESIDE)
-
-
 #: Row 1019: the refusal when another connection of this process holds the file (fixed words, never a path).
 _HELD_BESIDE = ("a database file is open on another connection of this app through the other SQLite library, so it was not "
                 "opened beside it; try again once that work has finished")
 #: Row 1019: the refusal when this process's open descriptors could not be read (fixed words, never a path).
 _CANNOT_TELL = ("it could not be checked whether another connection of this app holds this database file through the other "
                 "SQLite library, so it was not opened")
+
+
+class SharedOpenRefused(sqlite3.OperationalError):
+    """Row 1019 (R1061): a plaintext file was not opened through one SQLite library while this process holds it through the
+    other. sqlcipher3 and the standard library each carry their own SQLite, and two SQLite libraries in one process do not
+    see each other's POSIX locks (row 1020: a sqlcipher3 open can truncate the ``-shm`` under a standard-library connection,
+    SIGBUS; a close can remove the ``-wal`` it still uses). A ``sqlite3.OperationalError``, so every caller that handles a
+    failed open handles this one. Its words are one of two fixed sentences, never a path or a driver's text, so a record
+    may keep them: ``secret_scrub.is_driver_error`` keeps them only while ``args`` is exactly one of ``_oo_fixed_words`` and no
+    note was added. Raised inside the handling of a driver error, the record withholds the chain as it does for any driver
+    error (stated limit: safe side)."""
+
+    _oo_fixed_words: tuple[str, ...] = (_HELD_BESIDE, _CANNOT_TELL)
+
+    def __init__(self, *, cannot_tell: bool = False) -> None:
+        self.cannot_tell = cannot_tell
+        super().__init__(_CANNOT_TELL if cannot_tell else _HELD_BESIDE)
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        # BaseException rebuilds as cls(*args); this one takes no positional message, so copy and pickle go by the kind.
+        return (_rebuild_shared_open_refused, (self.cannot_tell,))
+
+
+def _rebuild_shared_open_refused(cannot_tell: bool) -> SharedOpenRefused:
+    return SharedOpenRefused(cannot_tell=cannot_tell)
 
 
 #: Row 1019: the identity of a file: (device, inode), or (device, real path) on a volume that reports no inode numbers
@@ -1788,6 +1798,9 @@ def _forget_pending_open() -> None:
 
 
 def _add_hosted_hook_once() -> None:
+    """Install the refusal of standard opens of a hosted file, on every system: on Windows too, where the two libraries
+    do see each other's locks, the refusal stays on purpose (one rule everywhere; the files hosted are the app's own
+    working copies, which nothing else opens meanwhile, so it costs nothing there)."""
     global _HOSTED_HOOK_ADDED, _hook_target
     with _HOSTED_LOCK:
         if _HOSTED_HOOK_ADDED:

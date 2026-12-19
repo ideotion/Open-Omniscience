@@ -179,6 +179,12 @@ def test_a_library_part_rewrite_is_refused_while_a_standard_connection_holds_the
             assert _names(d) == before, "a refused rewrite left a file"
         finally:
             held.close()
+        with monkeypatch.context() as m:  # a system that cannot list its own open files: unreadable, not in use
+            m.setattr(connect_mod, "_descriptors_on", lambda ident: -1)
+            with segment_open.exclusive_files(reopen=False), pytest.raises(segment_open.SegmentUnavailable) as e:
+                segment_open.rewrite_segment(_seg(1), key_to=_PW)
+            assert e.value.reason == "unreadable", repr(e.value)
+            assert _names(d) == before
         with segment_open.exclusive_files(reopen=False):
             rw = segment_open.rewrite_segment(_seg(1), key_to=_PW)  # alone, it rewrites
             segment_open._discard_rewrite(rw.path.parent, rw.path.name, rw.ident)
@@ -475,6 +481,27 @@ def test_a_keyless_attach_of_a_plaintext_file_a_standard_connection_holds_is_ref
 
 
 @needs_driver
+def test_a_lane_member_that_cannot_be_checked_is_a_counted_failure_not_in_use(tmp_path, monkeypatch):
+    """Where this system cannot list its own open files, waiting does not help: the lane merge counts the try (so the
+    lane reaches its limit) rather than calling the member in use (which is never counted). (A library part reads as
+    unreadable there: the part rewrite test.)"""
+    from sqlcipher3 import dbapi2 as sqc
+
+    from src.backup import lane_merge
+
+    p = _plain(tmp_path / "member.db")
+    keyed = sqc.connect(":memory:")
+    monkeypatch.setattr(connect_mod, "_descriptors_on", lambda ident: -1)
+    try:
+        with pytest.raises(lane_merge.LaneMergeError) as caught:
+            lane_merge._attach(keyed, p, [None])
+        assert not isinstance(caught.value, lane_merge.LaneMemberInUse)
+        assert "could not be checked" in str(caught.value)
+    finally:
+        keyed.close()
+
+
+@needs_driver
 @posix_only
 def test_a_refused_standard_open_leaves_no_open_counted_in_flight(tmp_path):
     """R789's hook counts every ``sqlite3.connect`` as in flight until its handle exists; a refused one never gets a
@@ -551,6 +578,7 @@ def test_a_release_inside_a_held_section_is_applied_after_it_and_never_lost(tmp_
     with connect_mod._hosted_locked():
         c1.close()
         assert connect_mod._RELEASES, "the nested release was applied in the middle of the section"
+    assert not connect_mod._RELEASES, "the outermost section's end did not apply the queued release"
     assert hosted_holds(p), "c2 still holds it"
     c2.close()
     assert not hosted_holds(p)
@@ -572,6 +600,24 @@ def test_the_refusal_keeps_its_own_words_in_a_record():
         pass
 
     assert is_driver_error(Other())
+    changed = SharedOpenRefused()
+    changed.args = ("/home/someone/store.db key=x",)  # words that are no longer its own are withheld
+    assert is_driver_error(changed) and "/home/someone" not in record_text(changed)
+    noted = SharedOpenRefused()
+    noted.add_note("/home/someone/store.db")  # a note would print beside the words
+    assert is_driver_error(noted)
+
+
+def test_the_refusal_survives_copy_and_pickle_with_its_kind():
+    """BaseException rebuilds as ``cls(*args)``; this one takes no positional message, so it says how to rebuild itself
+    (a refusal sent back from a worker process keeps its kind)."""
+    import copy
+    import pickle
+
+    for e in (SharedOpenRefused(), SharedOpenRefused(cannot_tell=True)):
+        for back in (copy.copy(e), copy.deepcopy(e), pickle.loads(pickle.dumps(e))):
+            assert type(back) is SharedOpenRefused
+            assert back.cannot_tell is e.cannot_tell and back.args == e.args
 
 
 @needs_driver
@@ -595,6 +641,8 @@ def test_the_standard_open_hook_applies_a_queued_release_before_it_refuses(tmp_p
     con.close()  # queued: the lock is held elsewhere
     go.set()
     t.join()
-    assert connect_mod._RELEASES
+    gc.collect()  # no stray finalizer may drain the queue between here and the assert
+    with connect_mod._HOSTED_LOCK:
+        assert list(connect_mod._RELEASES) == [connect_mod._file_ident(p)]
     sqlite3.connect(p).close()  # the hook drains first: no refusal
     assert not connect_mod._RELEASES
