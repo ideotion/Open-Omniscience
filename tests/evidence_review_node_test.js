@@ -40,7 +40,7 @@ function extract(name) {
   return SRC.slice(at, j);
 }
 
-const FNS = ["_evNum", "evidenceMembersHtml", "evidenceDossierHtml", "evidenceReviewHtml", "evidenceDoneHtml"];
+const FNS = ["_evNum", "evidenceMembersHtml", "evidenceDossierHtml", "evidenceReviewHtml", "evidenceDoneHtml", "evidenceScopeRefusal"];
 const src =
   "function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;'); }\n" +
   FNS.map(extract).join("\n") + "\n" +
@@ -154,5 +154,22 @@ const dhostile = R.evidenceDossierHtml({ dossier: Object.assign({}, DPLAN.dossie
   attribution: [{ text: "<b>x</b>", because: '"><img>' }] }) }, t, tf);
 assert.ok(!dhostile.includes("<img") && !dhostile.includes("<b>x"), dhostile);
 assert.ok(!/\b(score[sd]?|rating|rank(ed|ing)?|grade[sd]?|credib\w*|trustworth\w*|reliab\w*|verified)\b/i.test(dv), dv);
+
+// Row 1135 (R1078): a scope too large for one file is refused with its exact count, in the reader's words; a list of
+// ids is not called a search; a selection the library changed under says so; anything else keeps its own message.
+const refusal = (status, detail) => R.evidenceScopeRefusal(Object.assign(new Error("x"), { status, detail }), tf);
+const big = refusal(413, { reason: "scope_too_large", kind: "query", matching: 1050000, limit: 100000 });
+assert.ok(big.startsWith("This search matches 1050000 articles") && big.includes("at most 100000")
+  && big.includes("Nothing was written") && !big.includes("date range"), big);
+const listed = refusal(413, { reason: "scope_too_large", kind: "ids", matching: 7, limit: 5 });
+assert.ok(listed.startsWith("This selection holds 7 articles") && !listed.includes("search"), listed);
+assert.ok(refusal(409, "refused: the library changed while this was being made (x)").startsWith("The library changed"));
+assert.strictEqual(refusal(413, { reason: "something_else", matching: 1, limit: 1 }), null);
+assert.strictEqual(refusal(500, { reason: "scope_too_large", matching: 1, limit: 1 }), null);
+assert.strictEqual(refusal(409, "The evidence signing key cannot be used: x"), null);
+assert.strictEqual(R.evidenceScopeRefusal(null, tf), null);
+const completeLine = "Every article the search matched is in the file; none is left out for relevance.";
+assert.ok(visible(R.evidenceReviewHtml(Object.assign({}, PLAN, { scope_complete: true }), t, tf, null)).includes(completeLine));
+assert.ok(!visible(R.evidenceReviewHtml(PLAN, t, tf, null)).includes(completeLine), "an id list makes no such claim");
 
 console.log("evidence review node test: all checks passed");

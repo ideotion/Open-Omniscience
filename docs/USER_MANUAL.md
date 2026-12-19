@@ -120,6 +120,13 @@ On **later launches** the store is already created, so you go straight to a sing
 **unlock** prompt for the same passphrase. Headless/scripted runs supply it with
 `OO_DB_PASSPHRASE`; plaintext operation stays an explicit choice (`OO_DB_PLAINTEXT=1`).
 
+**While the library opens.** A large library can take a while to open after the unlock. The
+app answers at once with a **Preparing your corpus…** page that names the step it is on
+(opening the database, refreshing search statistics, loading the source catalog, counting
+your corpus) and opens the app by itself when the library is ready; a link you followed
+with a search in it is kept. If the database cannot be opened, the page says so and asks
+you to restart the app; the diagnostics log names the step that failed.
+
 ### The guided setup & the Home screen
 
 Once you're in, a one-time in-app **guided setup** (a stepped dialog) can walk you
@@ -380,6 +387,19 @@ the command palette (Ctrl/⌘-K).
   old hero greeting and the "Quick actions" row were removed — Home opens straight on the
   Briefing.)*
 
+**When a hazard feed fails.** The header of the **Alerts** panel shows when the hazard
+snapshot was taken and how old it is. If the earthquake feed (USGS) or the disaster feed
+(GDACS) failed at the last refresh, its earlier records stay, and the header says which
+feed failed and the date of the records shown, or that none of its records are shown.
+With no snapshot at all it reads *No local hazard snapshot — silence is not safety.*
+
+**A file the app could not read.** If the file holding your annotations, your applied
+collapses, your dismissed cards or your dismissal reasons cannot be read, the app does not
+treat it as empty. It renames it to `<name>.unreadable-<date and time>` in your data
+folder, starts a fresh file, and a line on Home names the copy. Nothing in it is deleted.
+The copy is not part of a backup; move or delete it once you have looked at it, and the
+line goes away.
+
 ### 3.0a Activity & the Task manager
 
 **What it's for:** seeing — and steering — everything the app is doing in the
@@ -539,6 +559,24 @@ Everything is index-backed and searched on this machine only; a half-typed
 query is never an error. Choosing *"Run the full Boolean search"* lands you in
 this tab with the query prefilled, so every capability above stays one step
 away.
+
+**What a search refuses, and what it leaves out.** A search made only of exclusions
+(`NOT election`, `-election`) names nothing to look for, so it is refused with a plain
+message, in the list and in the export alike: add a word to find, or a filter such as
+`source:` (`climate NOT opinion` works). When a date range is set, an article with no
+publication date cannot fall inside it: the count line then says how many such articles
+also matched and were left out (or *at least* how many, or that the number was not counted
+across your library's files).
+
+**Search history** is off unless you turn it on, in the analysis's **Advanced** subtab →
+**Search history** → *Keep a history of my searches*. It is kept inside your library on this machine (a backup of the library carries it), never in an export of articles and never in a diagnostics file; **Clear the history**
+deletes every entry. While it is off, your open search tabs live only in the page's
+memory: they close with the page, and tabs an earlier version saved in the browser's
+storage are removed. Simple view then keeps only the view, the sort order and the country and language scopes, not your words.
+
+**A link to an outside site asks first.** A click on it, with the left or the middle
+button, first asks *Open this external link in your browser?* and shows the full address;
+the article and law readers ask the same way before any live request.
 
 ### 3.1a Analysis — the corpora window
 
@@ -1225,6 +1263,20 @@ reviewed) or **Retracted**. An erratum, an expression of concern, a retraction n
 record withdrawn from PubMed each get their own badge. Update files carry only the papers
 NLM revised recently, so most papers your articles cite will **not be found yet**: their
 count is shown, and a paper not found here is not missing from PubMed.
+
+**Retraction check with Crossref.** The update files carry only recent revisions, so a
+paper retracted years ago can read here as a plain journal record. Under the PubMed
+button, **Check retractions with Crossref** asks `api.crossref.org` whether the papers kept
+here were retracted or corrected; Crossref lists the notices publishers and Retraction
+Watch report to it. **What leaves your computer:** the DOIs of the papers kept here (they
+show which papers your articles cite), one request each, 200 per run by default and at
+most 1,000; Crossref also sees this computer's internet address and the time of each
+request. No key, no name and no contact detail is sent. The check passes the consent popup
+and is refused while airplane mode is on. Each paper then shows Crossref's answer beside
+the class its PubMed record states, never in its place: a retraction listed, another
+notice listed, none listed, or not in Crossref. *None listed* is what Crossref held that
+day, not proof the paper stands, and a paper never checked reads *not checked*, never *not
+retracted*. When Crossref's answer changes, the earlier answer is kept with its date.
 
 ### 3.7 Wikipedia *(in Settings → Wikipedia)*
 
@@ -2051,6 +2103,31 @@ Official **figures** are not here at all — they are data, so they live under
   Governance and the dual-use red lines that bound all of this are in
   [`GOVERNANCE.md`](GOVERNANCE.md) (also in **Help & docs**).
 
+**Import: keeping analysis made by another version.** For a backup analysed by another
+version of the app (another Python, Unicode or word-splitting library), the import dialog
+offers *Keep analysis from another version where a sample matches*, unticked by default.
+Without it, those articles are analysed again here, which is most of an import's time.
+With it, up to 300 random articles per language are analysed again and compared; where
+every one matches, that language's analysis is kept and each such article is marked. A
+sample cannot prove that every article matches: with 300 matching articles, the share that
+differs is likely below 1% (95% confidence). **Settings → Data & backup → Storage →
+Analysis checked by sample** counts the marked articles, and **Confirm them** analyses
+them again in the background; a stop keeps the marks of those not yet confirmed.
+
+**Import… → Safety copies** lists the full copies of your library the app took before an
+import changed anything, and the copies an encryption that did not finish left beside a
+store, each with its size; a copy that may be deleted now has a **Delete** button (the copy made after the last import that completed and was checked stays until a later one has). A leftover copy that may not be
+encrypted is overwritten before it is deleted (on an SSD or a copy-on-write file system
+the drive may still keep old copies of its blocks). Nothing here can be deleted while an import, restore, backup, snapshot or erase is running; a leftover copy also waits while an encryption runs, and a copy an encryption is still making is never deleted.
+
+**AI installs and airplane mode.** Going offline (airplane mode or the network kill switch)
+stops an AI install's download at once; the job says it stopped because the app went
+offline and that the install may be incomplete, so run it again once online. An install
+started inside the window you allowed for AI downloads may finish after that window's
+deadline: the consent says so before you agree, and a bar at the top then shows that it is
+still downloading, with **Stop**. Only that download goes on; every other request is
+refused.
+
 ### 3.10 Help & docs
 
 **What it's for:** reading the documentation **inside the app**, offline. A
@@ -2275,6 +2352,8 @@ hosts, so a developer who wants them starts the app with `OO_API_DOCS=1`. Promet
 how costly each one is (for instance 100/hr for a heavy read, 50/hr for a write or an export,
 20/hr for a delete, 10/hr for a bulk import); the rest carry none. A call from this machine's own
 UI (loopback) gets ten times each limit. Past a limit the answer is `429` with `Retry-After`.
+
+**Every request that changes something** (`POST`, `PUT`, `PATCH`, `DELETE`) must carry the app's per-start action token in the `X-OO-Action-Token` header, or it is refused with `403`. The app's own pages and the terminal panel send it; a script reads it first from `GET /api/legal/action-token` and reads it again after the app restarts. `docs/QUICKSTART.md` shows the one shell line.
 
 A condensed inventory (see `/openapi.json`, or `/docs` with `OO_API_DOCS=1`, for the authoritative, always-current schema and
 `docs/ARCHITECTURE.md` for prose):
@@ -3278,6 +3357,15 @@ A curated subset of stable, well-known **consolidated-law documents** (e.g. the 
 Rights Act, the EU GDPR, the US Constitution) is registered for **change-tracking** out
 of the box.
 
+**States, provinces and other subdivisions.** A law can belong to a subdivision of a
+country: a catalogue row may say `subdivision:` with its ISO 3166-2 code (such as
+`DE-BY`), or an OpenStreetMap relation id where no code exists, and the law reader then
+shows a **Subdivision** line. The law coverage report (`law-coverage.json` in the
+Diagnostics file) has a subnational section for five families (US states, German Länder,
+Canadian provinces, Swiss cantons and Indian states), 130 jurisdictions, each in one of four states: tracked, verified but not yet tracked, unverified, or no eligible source; the same countries' other first-level units are reported apart. On a fresh install none is tracked or
+verified: the candidate sources' robots and licences have not been read yet, and a
+candidate is never counted as verified. This section has no screen of its own yet.
+
 ### How tracking works (reuses the Wikipedia engine)
 
 For each tracked document, the first successful fetch is the immutable **baseline**
@@ -3545,6 +3633,8 @@ A point‑in‑time export of selected articles, each with its provenance and a 
 hash, bound by a **domain‑separated Merkle root** and an **Ed25519 signature**.
 Verify offline with `scripts/verify_evidence.py <bundle.json> [signer_pubkey]`.
 Exposed at `POST /api/reports/evidence` and `/api/reports/evidence/verify`.
+
+A bundle made from a search holds **every** article the search matched, never only the most relevant ones: the manifest records the query, the exact number of matches and that the set is complete, and verification checks that number against the items. A search that matches more than 100,000 articles (`OO_EVIDENCE_MAX_ARTICLES`) is refused before anything is written, with the exact count, so you can narrow it; the methods appendix follows the same rule and always prints the exact count. Before 0.7, a bundle made from a search with more than 20,000 matches held only the best 20,000 and did not say so: re-make such a bundle. The same holds for a methods appendix made then. Verification checks that a bundle agrees with itself (the signer's statement against the items it holds); it cannot tell whether a bundle made before 0.7, which has no such record, was cut. The limit is read when the app starts.
 
 The signing key lives in `keys/evidence_ed25519.pem` under your data folder. On an encrypted
 store it is wrapped under your passphrase (a key made before is wrapped, unchanged, the first time

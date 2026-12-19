@@ -922,6 +922,7 @@
     // ===================================================================== //
     const _OO_ERR_EP = "/api/diagnostics/frontend-error";
     const _ooErrSeen = new Map();   // signature -> last-sent ms (client-side throttle)
+    // "Raw" = not this reporter's own wrapping; it is the page's fetch, so it carries the row 1078 token (/static/oo-token.js).
     const _ooRawFetch = window.fetch ? window.fetch.bind(window) : null;
     function _ooReportError(kind, message, source, endpoint, lineno) {
       try {
@@ -2552,6 +2553,15 @@
       // this backup: ". Both shapes, whole-message only, so nothing else is rewritten.
       if (/^(?:could not \w+ this backup: )?wrong passphrase or the file has been altered\.?$/i.test(s.trim())) {
         return t("Could not open this backup: the passphrase is wrong, or its files have been altered.");
+      }
+      // Row 1047 (audit D3-4): a restore that failed because a drive ran out of space (backup/merge.py classify_restore_error).
+      // A full disk quota is its own sentence: the drive itself may have room. No free-space figure: read after the failure,
+      // it is the room once the restore's partial files were removed.
+      if (/^could not restore this backup: a disk quota ran out\. Free up space within your quota, then import again\.$/.test(s.trim())) {
+        return t("Could not restore this backup: a disk quota ran out. Free up space within your quota, then import again.");
+      }
+      if (/^could not restore this backup: a drive ran out of space\. Free up space, then import again\.$/.test(s.trim())) {
+        return t("Could not restore this backup: a drive ran out of space. Free up space, then import again.");
       }
       // R795 (row 330) and row 337: the early passphrase check's refusals (src/backup/stream_backup.py, and the import
       // queue's in src/backup/import_queue.py) and the two crypto refusals of rows 312 and 329 (src/safety/crypto.py).

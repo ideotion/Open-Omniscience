@@ -38,7 +38,9 @@ the one place it cannot go is the drive that just disappeared.
 
 from __future__ import annotations
 
+import hmac
 import html
+import ipaddress
 import json
 import logging
 import os
@@ -309,7 +311,7 @@ def _locale_map(accept: str) -> tuple[str, dict[str, str]]:
     return "en", {}
 
 
-def waiting_page(state: dict[str, Any], accept: str = "") -> str:
+def waiting_page(state: dict[str, Any], accept: str = "", nonce: str = "") -> str:
     lang, tr = _locale_map(accept)
 
     def t(s: str) -> str:
@@ -344,47 +346,167 @@ def waiting_page(state: dict[str, Any], accept: str = "") -> str:
         f"<h1>{e(t('Your data drive is not connected'))}</h1><p>{e(body)}</p>"
         + (f'<p class="cav">{e(extra)}</p>' if extra else "")
         + f"<p><small>{e(wiped)}</small></p>"
-        f'<form method="post" action="/quit"><button type="submit">{e(t("Quit"))}</button></form>'
+        f'<form method="post" action="/quit"><input type="hidden" name="nonce" value="{e(nonce)}">'
+        f'<button type="submit">{e(t("Quit"))}</button></form>'
         "</body></html>"
     )
 
 
-def wait_for_volume(state: dict[str, Any]) -> None:
-    """Serve the waiting page on the app's own address until the marker is back, then
-    re-execute; the Quit button exits. Never returns."""
-    record_incident("boot_without_drive", path=str(configured_folder()), detail=state.get("detail"))
-    host = os.getenv("OO_HOST", "127.0.0.1")
-    port = int(os.getenv("OO_PORT", "8000"))
-    current = {"state": state}
-    quit_flag = threading.Event()
+_LOOPBACK_NAMES = frozenset({"127.0.0.1", "localhost", "::1"})
+_QUIT_BODY_MAX = 1024
+_QUIT_REFUSED = (
+    b"Refused: Quit is accepted only from this page (its own address, Origin and page value). "
+    b"Reload the page and try again; if it keeps failing, stop the app from its terminal."
+)
+_HOST_REFUSED = (
+    b"Refused: this server answers only at the address and port it was started on (shown in its terminal; by default "
+    b"http://127.0.0.1:8000), over plain http."
+)
+_BODY_REFUSED = b"Refused: the request's length was missing, invalid or too long for a Quit."
+
+
+def _new_nonce() -> str:
+    """Row 1120: the waiting page's Quit nonce, made fresh at each start (never stored, logged or put in a URL)."""
+    return secrets.token_urlsafe(24)
+
+
+def _is_wildcard_bind(bound: str) -> bool:
+    """True for a bind on every interface (an empty host, or an unspecified address such as 0.0.0.0 or ::)."""
+    if not bound:
+        return True
+    try:
+        return ipaddress.ip_address(bound).is_unspecified
+    except ValueError:
+        return False
+
+
+def _host_allowed(host_header: str | None, bound_host: str, bound_port: int) -> str | None:
+    """Row 1120: the Host header, lowered, when it names this server; else ``None``.
+
+    The port must be the bound one (a Host without a port means 80, as browsers send it). A loopback bind answers to the
+    loopback names; a wildcard bind (``OO_HOST=0.0.0.0`` or ``::``) to the loopback names and to any IP address literal, never to
+    an unlisted DNS name, so a page that rebinds a name of its own to this address is refused; any other bind to its own address.
+    Every bind also answers to the names the operator listed in ``OO_ALLOWED_HOSTS`` (the app's own Host guard reads the same
+    list), but here only on the bound port over plain http: the app ignores the port, so a listed name behind a proxy on another
+    port reaches the app and not this page."""
+    if not host_header:
+        return None
+    value = host_header.strip().lower()
+    if value.startswith("["):
+        name, closed, rest = value[1:].partition("]")
+        if not closed or (rest and not rest.startswith(":")):
+            return None
+        if ":" not in name:
+            return None  # brackets hold an IPv6 address only
+        port_s = rest[1:] if rest else "80"
+    elif value.count(":") == 1:
+        name, _, port_s = value.rpartition(":")
+    elif ":" not in value:
+        name, port_s = value, "80"
+    else:
+        return None
+    if not (port_s.isascii() and port_s.isdigit() and len(port_s) <= 5 and int(port_s) == bound_port):
+        return None
+    bound = bound_host.strip("[]").lower()
+    listed = {e.strip().lower() for e in os.getenv("OO_ALLOWED_HOSTS", "").split(",") if e.strip()}
+    if name in listed or f"[{name}]" in listed:
+        return value
+    if _is_wildcard_bind(bound):
+        if name in _LOOPBACK_NAMES:
+            return value
+        try:
+            ipaddress.ip_address(name)
+        except ValueError:
+            return None
+        return value
+    names = ({bound} | _LOOPBACK_NAMES) if bound in _LOOPBACK_NAMES else {bound}
+    return value if name in names else None
+
+
+def _quit_allowed(host_header: str | None, origin: str | None, body: bytes, bound_host: str, bound_port: int, nonce: str) -> bool:
+    """Row 1120 (Plan, R696): the waiting page's ``POST /quit`` ends the process, so it is accepted only from the page itself.
+
+    All three must hold: (a) the Host header names this server (:func:`_host_allowed`); (b) an ``Origin`` is SENT and equals
+    ``http://`` + that Host (a missing Origin is refused: a modern browser sends one on a form POST, since this page sets no
+    Referrer-Policy that would make it ``null``); (c) the form's hidden ``nonce``, made fresh at each start, matches
+    (constant-time). A page the user merely visits can send the POST but cannot read the nonce, and its Origin is not this
+    server's. The limit: a program on this computer, a browser extension allowed on this address, or, on a wildcard bind, any
+    device that can reach it can read the page and send the same request; this stops other web pages."""
+    value = _host_allowed(host_header, bound_host, bound_port)
+    if value is None or not origin:
+        return False
+    if origin.strip().lower() != "http://" + value:
+        return False
+    from urllib.parse import parse_qs
+
+    try:
+        given = parse_qs(body.decode("ascii"), max_num_fields=4).get("nonce", [""])[0]
+    except (UnicodeDecodeError, ValueError):
+        return False
+    return bool(nonce) and hmac.compare_digest(given.encode("ascii", "replace"), nonce.encode("ascii"))
+
+
+def _waiting_handler(current: dict[str, Any], quit_flag: threading.Event, bound_host: str, bound_port: int, nonce: str):
+    """The waiting page's request handler (a factory, so tests drive it without the never-returning wait loop)."""
 
     class _Handler(BaseHTTPRequestHandler):
+        timeout = 5  # a client that declares a body and never sends it does not hold a thread
+
         def _send(self, code: int, body: bytes, ctype: str) -> None:
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Frame-Options", "DENY")
             self.end_headers()
             self.wfile.write(body)
 
         def do_GET(self) -> None:  # noqa: N802 - http.server's name
+            if _host_allowed(self.headers.get("Host"), bound_host, bound_port) is None:
+                # Row 1120: a name rebound to this address reads neither the page (its nonce) nor the drive's state.
+                self._send(403, _HOST_REFUSED, "text/plain; charset=utf-8")
+                return
             if self.path.startswith("/api/"):
                 # 200 so the launcher opens the browser at once rather than after 20 s.
                 body = json.dumps({"status": "waiting_for_data_drive", "data_volume": current["state"]["state"]})
                 self._send(200 if self.path.startswith("/api/health") else 503, body.encode(), "application/json")
                 return
-            page = waiting_page(current["state"], self.headers.get("Accept-Language", ""))
+            page = waiting_page(current["state"], self.headers.get("Accept-Language", ""), nonce)
             self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
 
         def do_POST(self) -> None:  # noqa: N802
-            if self.path == "/quit":
-                self._send(200, b"Open Omniscience has stopped.", "text/plain; charset=utf-8")
-                quit_flag.set()
+            if self.path != "/quit":
+                self._send(404, b"", "text/plain")
                 return
-            self._send(404, b"", "text/plain")
+            try:
+                length = int(self.headers.get("Content-Length") or "0")
+            except ValueError:
+                length = -1
+            if not 0 <= length <= _QUIT_BODY_MAX:
+                self._send(403, _BODY_REFUSED, "text/plain; charset=utf-8")
+                return
+            body = self.rfile.read(length) if length else b""
+            if not _quit_allowed(self.headers.get("Host"), self.headers.get("Origin"), body, bound_host, bound_port, nonce):
+                self._send(403, _QUIT_REFUSED, "text/plain; charset=utf-8")
+                return
+            self._send(200, b"Open Omniscience has stopped.", "text/plain; charset=utf-8")
+            quit_flag.set()
 
         def log_message(self, *_a: Any) -> None:
             return
+
+    return _Handler
+
+
+def wait_for_volume(state: dict[str, Any]) -> None:
+    """Serve the waiting page on the app's own address until the marker is back, then
+    re-execute; the Quit button exits (row 1120: only from this page). Never returns."""
+    record_incident("boot_without_drive", path=str(configured_folder()), detail=state.get("detail"))
+    host = os.getenv("OO_HOST", "127.0.0.1")
+    port = int(os.getenv("OO_PORT", "8000"))
+    current = {"state": state}
+    quit_flag = threading.Event()
+    _Handler = _waiting_handler(current, quit_flag, host, port, _new_nonce())
 
     try:
         server = ThreadingHTTPServer((host, port), _Handler)

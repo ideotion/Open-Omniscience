@@ -195,6 +195,74 @@ COMPRESSION_MAGIC = b"OMNC"  # Open Omniscience Compression
 # struct '<4sBBHQ32s' = 4 + 1 + 1 + 2 + 8 + 32 = 48 bytes (was wrongly 44).
 HEADER_SIZE = 48
 
+#: Row 1035 (audit D1-4): the most a stored value may say it decompresses to. A header claiming more is refused before any
+#: inflating, and every codec below inflates at most the size its header names (plus one byte, to see a lie), so a crafted
+#: value in a restored or merged backup (833 bytes of bz2 -> 2 GB) cannot balloon the process. The largest value the app
+#: writes is an article or page text, far below this.
+MAX_DECOMPRESSED_BYTES = 256 * 1024 * 1024
+
+
+#: The most a bounded decompressor asks a codec for at once: a codec that sizes its output buffer from the request (zstd's
+#: stream reader, lz4's frame decompressor) would otherwise allocate the whole bound for a value of a few bytes (read 2 on #2711).
+_CHUNK = 1 << 20
+
+
+def _read_up_to(reader: Any, n: int) -> bytes:
+    """``n`` bytes from a stream reader, or fewer at its end, asked for in chunks of at most :data:`_CHUNK`."""
+    parts: list[bytes] = []
+    got = 0
+    while got < n:
+        chunk = reader.read(min(n - got, _CHUNK))
+        if not chunk:
+            break
+        parts.append(chunk)
+        got += len(chunk)
+    return b"".join(parts)
+
+
+def _lz4_up_to(data: bytes, n: int) -> bytes:
+    """At most ``n`` bytes of an lz4 frame, asked for in chunks of at most :data:`_CHUNK`."""
+    import lz4.frame
+
+    dec = lz4.frame.LZ4FrameDecompressor()
+    parts = [dec.decompress(data, max_length=min(n, _CHUNK))]
+    got = len(parts[0])
+    while got < n and not dec.eof:
+        chunk = dec.decompress(b"", max_length=min(n - got, _CHUNK))
+        if not chunk:
+            break
+        parts.append(chunk)
+        got += len(chunk)
+    return b"".join(parts)
+
+
+def _gzip_up_to(data: bytes, n: int) -> bytes:
+    """At most ``n`` bytes of a ONE-member gzip stream, the only kind :meth:`Compressor.compress` writes. Anything after that
+    member is refused: a value of many empty members made a member-by-member reader do work growing with the square of their
+    count (reads of #2711), and ``gzip.decompress`` did the same."""
+    dec = zlib.decompressobj(31)
+    out = dec.decompress(data, n)
+    if dec.eof and dec.unused_data:
+        raise ValueError("a stored gzip value holds one member; this one has more after it")
+    return out
+
+
+def _too_big() -> bytes:
+    raise ValueError("the codec's own header states more than the value's size")
+
+
+def _snappy_length(data: bytes) -> int:
+    """The uncompressed length a raw snappy block states in its leading varint."""
+    value = shift = 0
+    for i, byte in enumerate(data[:10]):
+        value |= (byte & 0x7F) << shift
+        if not byte & 0x80:
+            return value
+        shift += 7
+        if i == 9:
+            break
+    raise ValueError("snappy length prefix is not readable")
+
 
 # =============================================================================
 # Compression Implementations
@@ -220,16 +288,19 @@ class Compressor:
         CompressionAlgorithm.NONE: {
             "compress": lambda data, config: data,
             "decompress": lambda data, config: data,
+            "bounded": lambda data, config, n: data[:n],
             "available": True,
         },
         CompressionAlgorithm.ZLIB: {
             "compress": lambda data, config: zlib.compress(data, config.level, config.zlib_wbits),
             "decompress": lambda data, config: zlib.decompress(data, config.zlib_wbits),
+            "bounded": lambda data, config, n: zlib.decompressobj(config.zlib_wbits).decompress(data, n),
             "available": True,
         },
         CompressionAlgorithm.BZ2: {
             "compress": lambda data, config: bz2.compress(data, config.level),
             "decompress": lambda data, config: bz2.decompress(data),
+            "bounded": lambda data, config, n: bz2.BZ2Decompressor().decompress(data, max_length=n),
             "available": True,
         },
         CompressionAlgorithm.LZMA: {
@@ -237,6 +308,7 @@ class Compressor:
                 data, format=lzma.FORMAT_XZ, preset=config.level
             ),
             "decompress": lambda data, config: lzma.decompress(data, format=lzma.FORMAT_XZ),
+            "bounded": lambda data, config, n: lzma.LZMADecompressor(format=lzma.FORMAT_XZ).decompress(data, max_length=n),
             "available": True,
         },
     }
@@ -283,6 +355,7 @@ class Compressor:
                     level=config.level, threads=int(getattr(config, "threads", 0) or 0)
                 ).compress(data),
                 "decompress": lambda data, config: zstd.ZstdDecompressor().decompress(data),
+                "bounded": lambda data, config, n: _read_up_to(zstd.ZstdDecompressor().stream_reader(data), n),
                 "available": True,
             }
         except ImportError:
@@ -303,6 +376,7 @@ class Compressor:
                     data, compression_level=config.level
                 ),
                 "decompress": lambda data, config: lz4.frame.decompress(data),
+                "bounded": lambda data, config, n: _lz4_up_to(data, n),
                 "available": True,
             }
         except ImportError:
@@ -325,6 +399,10 @@ class Compressor:
                     shuffle=config.blosc_shuffle,
                 ),
                 "decompress": lambda data, config: blosc.decompress(data),
+                # a blosc chunk states its uncompressed size in header bytes 4-8 and decompresses into exactly that much
+                "bounded": lambda data, config, n: (
+                    blosc.decompress(data) if len(data) >= 16 and struct.unpack_from("<I", data, 4)[0] <= n else _too_big()
+                ),
                 "available": True,
             }
         except ImportError:
@@ -341,6 +419,7 @@ class Compressor:
             self._ALGORITHMS[CompressionAlgorithm.GZIP] = {
                 "compress": lambda data, config: gzip.compress(data, compresslevel=config.level),
                 "decompress": lambda data, config: gzip.decompress(data),
+                "bounded": lambda data, config, n: _gzip_up_to(data, n),
                 "available": True,
             }
         except ImportError:
@@ -356,6 +435,8 @@ class Compressor:
             self._ALGORITHMS[CompressionAlgorithm.SNAPPY] = {
                 "compress": lambda data, config: snappy.compress(data),
                 "decompress": lambda data, config: snappy.decompress(data),
+                # a raw snappy block states its uncompressed length first
+                "bounded": lambda data, config, n: snappy.decompress(data) if _snappy_length(data) <= n else _too_big(),
                 "available": True,
             }
         except ImportError:
@@ -407,6 +488,12 @@ class Compressor:
             data_bytes = data.encode("utf-8")
         else:
             data_bytes = data
+
+        # Row 1035: what is written must stay readable, and a reader refuses a value over the cap
+        if len(data_bytes) > MAX_DECOMPRESSED_BYTES:
+            raise CompressionError(
+                f"Refused: {len(data_bytes)} bytes is past the {MAX_DECOMPRESSED_BYTES} limit a stored value may have"
+            )
 
         # Get the compression function
         compress_func = self._ALGORITHMS[effective_algorithm]["compress"]
@@ -475,8 +562,16 @@ class Compressor:
                 f"Algorithm {algorithm.value} is not available for decompression"
             )
 
-        # Get the decompression function
-        decompress_func = self._ALGORITHMS[algorithm]["decompress"]
+        # Row 1035: a header naming more than the cap is refused before anything is inflated
+        if original_size > MAX_DECOMPRESSED_BYTES:
+            raise CompressionError(
+                f"Refused: the value says it decompresses to {original_size} bytes, past the {MAX_DECOMPRESSED_BYTES} limit"
+            )
+
+        # Get the decompression function: the bounded one, which inflates at most original_size + 1 bytes
+        bounded = self._ALGORITHMS[algorithm].get("bounded")
+        if bounded is None:
+            raise CompressionError(f"Algorithm {algorithm.value} has no bounded decompressor")
 
         # Create config for this algorithm
         algo_config = CompressionConfig(algorithm=algorithm, level=level)
@@ -486,7 +581,7 @@ class Compressor:
 
         # Decompress the data
         try:
-            decompressed_data = decompress_func(actual_compressed_data, algo_config)
+            decompressed_data = bounded(actual_compressed_data, algo_config, original_size + 1)
         except Exception as e:
             raise CompressionError(f"Decompression failed: {record_text(e)}") from e
 
