@@ -98,6 +98,13 @@ def classify(old: dict | None, new: dict | None) -> str:
     return UNCHANGED if ov == nv else CHANGED
 
 
+def _bar_value(bar):
+    """The bar's number, or None when no bar is set (or the entry is not a bar)."""
+    if isinstance(bar, dict) and _numeric(bar.get("value")):
+        return bar["value"]
+    return None
+
+
 def diff_snapshots(old: dict, new: dict) -> dict:
     """Per-metric cycle report (machine JSON). No overall score — per-category counts only."""
     old_by = {m.get("id"): m for m in old.get("metrics", []) if isinstance(m, dict)}
@@ -115,6 +122,12 @@ def diff_snapshots(old: dict, new: dict) -> dict:
             "new_value": (n or {}).get("value"),
             "old_verdict": (o or {}).get("verdict"),
             "new_verdict": (n or {}).get("verdict"),
+            # S08-02 S2: the bar each side was shown beside (None = no bar set). A bar that moved between the two
+            # snapshots is reported on its own, never folded into the classification: a value judged against a new bar
+            # has not improved or regressed by that fact.
+            "old_bar": _bar_value((o or {}).get("bar")),
+            "new_bar": _bar_value((n or {}).get("bar")),
+            "bar_changed": _bar_value((o or {}).get("bar")) != _bar_value((n or {}).get("bar")),
         })
     counts: dict[str, int] = {}
     for r in rows:
@@ -128,7 +141,9 @@ def diff_snapshots(old: dict, new: dict) -> dict:
         "method": "per-metric improved/regressed/unchanged/same-measurement/not-measurable/"
                   "not-comparable from the declared direction-of-goodness; no blended verdict, "
                   "no score. same-measurement = both sides quote one persisted measurement "
-                  "(identical as_of), so the pair is not evidence that the metric held steady.",
+                  "(identical as_of), so the pair is not evidence that the metric held steady. "
+                  "A bar that moved is listed beside the row (bar_changed), never counted as a change "
+                  "of the value.",
     }
 
 
@@ -142,6 +157,7 @@ def format_report(report: dict) -> str:
             f"  {str(r['id']):4} {str(r['classification']):15} "
             f"{str(r['old_value']):>10} -> {str(r['new_value']):<10}  "
             f"({r['direction']})  {r['name'] or ''}"
+            + (f"  [bar {r['old_bar']} -> {r['new_bar']}]" if r.get("bar_changed") else "")
         )
     lines.append("-" * 72)
     lines.append("  " + " · ".join(f"{k}: {v}" for k, v in sorted(report["counts"].items())))

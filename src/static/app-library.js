@@ -263,10 +263,10 @@
       const bits = (typeof value === "number" && isFinite(value))
         ? [label(esc(t("value")), `<b>${esc(h.fmt(value))}</b>`)]
         : [label(esc(t("value")), esc(t("not measured yet")))];
-      if (typeof value === "number" && isFinite(value)) {
-        if (typeof m.n === "number" && isFinite(m.n)) bits.push(esc(tf("n = {n}", {n: h.fmt(m.n)})));
-        if (m.as_of) bits.push(label(esc(t("as of")), esc(h.date(m.as_of))));
-      }
+      // n and the date travel with what was recorded, value or not (a run that counted 0 cases still says so); this
+      // surface says "not measured yet" where the System tab's older panel says "unknown" (R1085 names this surface's word).
+      if (typeof m.n === "number" && isFinite(m.n)) bits.push(esc(tf("n = {n}", {n: h.fmt(m.n)})));
+      if (m.as_of) bits.push(label(esc(t("as of")), esc(h.date(m.as_of))));
       if (verdict) bits.push(esc(verdict));
       return bits.join(" · ");
     }

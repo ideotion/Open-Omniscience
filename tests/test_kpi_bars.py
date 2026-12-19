@@ -88,6 +88,20 @@ def test_a_bar_on_a_measure_with_a_stated_target_is_refused(monkeypatch) -> None
     assert not K.run_kpi_selftest()["passed"]
 
 
+@pytest.mark.parametrize("key", ["K99", "k7", "K7.law", "K13.lawx", "K13.", "", "K13.law.x"])
+def test_a_bar_under_a_key_the_board_does_not_have_fails_the_selftest(monkeypatch, key) -> None:
+    """A misspelt key serves nothing and would sit in the table unseen: the self-test names it."""
+    monkeypatch.setattr(K, "_BARS", {key: {"value": 1, "provenance": dict(_PROV)}})
+    assert K.bar_for(key) is None
+    assert not K.run_kpi_selftest()["passed"]
+
+
+def test_the_k13_bar_keys_follow_the_blocks_the_board_builds() -> None:
+    k13 = next(m for m in K.kpi_snapshot()["metrics"] if m["id"] == "K13")
+    assert tuple(b["vertical"] for b in k13["verticals"]) == K.K13_BLOCKS
+    assert all(K._bar_key_known(f"K13.{v}") for v in K.K13_BLOCKS)
+
+
 def test_a_bar_with_its_provenance_is_served_beside_the_value(monkeypatch) -> None:
     monkeypatch.setattr(K, "_BARS", {"K7": {"value": 0.6, "unit": "share", "provenance": dict(_PROV)},
                                      "K13.law": {"value": 12, "provenance": dict(_PROV)}})

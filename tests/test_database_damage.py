@@ -633,7 +633,11 @@ def test_the_incident_record_keeps_no_value_and_no_passphrase(registry, tmp_path
     registry.on_engine_error(ctx, FILE_CORPUS)
     _settle(registry)
     raw = (tmp_path / "database-damage.json").read_text(encoding="utf-8")
-    assert SECRET not in raw and "hunter2" not in raw and "31337" not in raw
+    assert SECRET not in raw and "hunter2" not in raw
+    # Row 1183: the number in the statement's comment is looked for in the recorded statement SHAPES only. Searched in the
+    # whole record it also matched the incident id's timestamp whenever the test ran at hh:13:37 (…T231337Z).
+    shapes = re.findall(r'"statement_shape": "([^"]*)"', raw)
+    assert shapes and all("31337" not in s for s in shapes), shapes
     assert "INSERT INTO articles" in raw
 
 

@@ -157,3 +157,16 @@ def test_the_report_names_same_measurement_in_its_method_and_counts():
     assert r["counts"] == {"same-measurement": 1}
     assert "same-measurement" in r["method"]
     assert "same-measurement" in kd.format_report(r)
+
+
+def test_a_bar_that_moved_is_listed_and_never_counted_as_a_change():
+    m = _mod()
+    old = _snap([dict(_m("K7", 0.5, "up", "measured-no-bar"), bar=None)])
+    new = _snap([dict(_m("K7", 0.5, "up", "measured-no-bar"),
+                      bar={"value": 0.6, "provenance": {"run": "r"}})])
+    row = m.diff_snapshots(old, new)["metrics"][0]
+    assert row["old_bar"] is None and row["new_bar"] == 0.6 and row["bar_changed"] is True
+    assert row["classification"] == "unchanged"
+    assert "[bar None -> 0.6]" in m.format_report(m.diff_snapshots(old, new))
+    same = m.diff_snapshots(old, old)["metrics"][0]
+    assert same["bar_changed"] is False
