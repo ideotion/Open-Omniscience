@@ -2461,6 +2461,11 @@ def _window_table_columns(table: str) -> tuple[str, ...]:
     return tuple(str(c.name).lower() for c in Base.metadata.tables[table].columns)
 
 
+#: Windowed tables whose step looks for them itself and merges nothing when the backup has none (row 1149,
+#: ``_merge_conflict_events``): the preflight leaves their absence to that step and checks them only when present.
+_WINDOW_TABLES_A_STEP_MAY_LACK = frozenset({"conflict_events"})
+
+
 def _refuse_unwindowable_keys(con: sqlite3.Connection) -> None:
     """Refuse, before the merge writes anything, a staged table whose window key holds a value that is not a whole number
     (row 1184).
@@ -2477,6 +2482,8 @@ def _refuse_unwindowable_keys(con: sqlite3.Connection) -> None:
     for table, key in _WINDOW_KEYS.items():
         # SQLite finds a table by its name ignoring ASCII case, as the steps' own statements do, so SQLite is asked.
         if not _q(con, "SELECT 1 FROM inc.sqlite_master WHERE type = 'table' AND name = ? COLLATE NOCASE", (table,)):
+            if table in _WINDOW_TABLES_A_STEP_MAY_LACK:
+                continue  # its step reads the table's absence itself and carries nothing (row 1149's conflict tables)
             # Row 1195: the schema upgrade before the merge makes every table this build has, so a staged corpus still
             # without one is not the app's; the step would fail on it part-way with a driver's "no such table".
             raise MergeError(sentence.said(

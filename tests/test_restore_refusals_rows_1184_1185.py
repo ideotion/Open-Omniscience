@@ -662,3 +662,25 @@ def test_the_app_schema_has_every_window_column(tmp_path):
     for table in merge_mod._WINDOW_KEYS:
         have = {r[1].lower() for r in _rows(inc, f'PRAGMA table_info("{table}")')}
         assert set(merge_mod._window_table_columns(table)) <= have, table
+
+
+def test_the_conflict_table_may_be_absent_but_is_checked_when_present(tmp_path):
+    """Row 1149's step merges nothing from a backup without conflict_events, so the preflight leaves its absence alone;
+    a conflict_events table that is there gets the same checks as every windowed table."""
+    from src.backup import merge as merge_mod
+
+    assert merge_mod._WINDOW_TABLES_A_STEP_MAY_LACK == frozenset({"conflict_events"})
+    assert merge_mod._WINDOW_TABLES_A_STEP_MAY_LACK <= set(merge_mod._WINDOW_KEYS)
+    work, inc = tmp_path / "work.db", tmp_path / "inc.db"
+    _build(work, 1)
+    _build(inc, 2)
+    con = sqlite3.connect(inc)
+    sql = con.execute("SELECT sql FROM sqlite_master WHERE name = 'conflict_events'").fetchone()[0]
+    con.execute("DROP TABLE conflict_events")
+    con.execute(sql.replace("PRIMARY KEY (id)", "UNIQUE (dataset, version, event_id, id)"))
+    con.commit()
+    con.close()
+    before = _merge_state(work)
+    with pytest.raises(merge_mod.MergeError, match="table conflict_events has no index on id"):
+        merge_mod.merge_corpus(inc, work, _META, cache_mb=8)
+    assert _merge_state(work) == before
