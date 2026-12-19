@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 
 _SCHEMA = "oo-kpi-1"
@@ -99,10 +100,33 @@ def classify(old: dict | None, new: dict | None) -> str:
 
 
 def _bar_value(bar):
-    """The bar's number, or None when no bar is set (or the entry is not a bar)."""
-    if isinstance(bar, dict) and _numeric(bar.get("value")):
+    """The bar's number, or None when no bar is set (or the entry is not a finite number)."""
+    if isinstance(bar, dict) and _numeric(bar.get("value")) and math.isfinite(bar["value"]):
         return bar["value"]
     return None
+
+
+def _bar_key(bar):
+    """What makes two bars the same bar: its number, its unit and the run that set it."""
+    if _bar_value(bar) is None:
+        return None
+    prov = bar.get("provenance") if isinstance(bar.get("provenance"), dict) else {}
+    return (bar["value"], str(bar.get("unit") or ""), str(prov.get("run") or ""))
+
+
+def _block_bars(metric):
+    """K13's blocks each carry their own bar: {block name: the block's bar entry}."""
+    out = {}
+    for b in (metric or {}).get("verticals") or []:
+        if isinstance(b, dict) and b.get("vertical"):
+            out[str(b["vertical"])] = b.get("bar")
+    return out
+
+
+def _moved_block_bars(old, new):
+    ob, nb = _block_bars(old), _block_bars(new)
+    return {k: {"old_bar": _bar_value(ob.get(k)), "new_bar": _bar_value(nb.get(k))}
+            for k in sorted(set(ob) | set(nb)) if _bar_key(ob.get(k)) != _bar_key(nb.get(k))}
 
 
 def diff_snapshots(old: dict, new: dict) -> dict:
@@ -127,7 +151,8 @@ def diff_snapshots(old: dict, new: dict) -> dict:
             # has not improved or regressed by that fact.
             "old_bar": _bar_value((o or {}).get("bar")),
             "new_bar": _bar_value((n or {}).get("bar")),
-            "bar_changed": _bar_value((o or {}).get("bar")) != _bar_value((n or {}).get("bar")),
+            "bar_changed": _bar_key((o or {}).get("bar")) != _bar_key((n or {}).get("bar")),
+            "block_bars_changed": _moved_block_bars(o, n),
         })
     counts: dict[str, int] = {}
     for r in rows:
@@ -142,9 +167,14 @@ def diff_snapshots(old: dict, new: dict) -> dict:
                   "not-comparable from the declared direction-of-goodness; no blended verdict, "
                   "no score. same-measurement = both sides quote one persisted measurement "
                   "(identical as_of), so the pair is not evidence that the metric held steady. "
-                  "A bar that moved is listed beside the row (bar_changed), never counted as a change "
+                  "A bar that moved (its number, unit or setting run), the measure's or a K13 block's, is "
+                  "listed beside the row (bar_changed, block_bars_changed), never counted as a change "
                   "of the value.",
     }
+
+
+def _shown(bar_value) -> str:
+    return "no bar" if bar_value is None else str(bar_value)
 
 
 def format_report(report: dict) -> str:
@@ -157,7 +187,9 @@ def format_report(report: dict) -> str:
             f"  {str(r['id']):4} {str(r['classification']):15} "
             f"{str(r['old_value']):>10} -> {str(r['new_value']):<10}  "
             f"({r['direction']})  {r['name'] or ''}"
-            + (f"  [bar {r['old_bar']} -> {r['new_bar']}]" if r.get("bar_changed") else "")
+            + (f"  [bar {_shown(r['old_bar'])} -> {_shown(r['new_bar'])}]" if r.get("bar_changed") else "")
+            + "".join(f"  [{k} bar {_shown(v['old_bar'])} -> {_shown(v['new_bar'])}]"
+                      for k, v in (r.get("block_bars_changed") or {}).items())
         )
     lines.append("-" * 72)
     lines.append("  " + " · ".join(f"{k}: {v}" for k, v in sorted(report["counts"].items())))

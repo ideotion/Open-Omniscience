@@ -634,10 +634,12 @@ def test_the_incident_record_keeps_no_value_and_no_passphrase(registry, tmp_path
     _settle(registry)
     raw = (tmp_path / "database-damage.json").read_text(encoding="utf-8")
     assert SECRET not in raw and "hunter2" not in raw
-    # Row 1183: the number in the statement's comment is looked for in the recorded statement SHAPES only. Searched in the
-    # whole record it also matched the incident id's timestamp whenever the test ran at hh:13:37 (…T231337Z).
-    shapes = re.findall(r'"statement_shape": "([^"]*)"', raw)
-    assert shapes and all("31337" not in s for s in shapes), shapes
+    # Row 1183: the number in the statement's comment must reach no field of the record. The clock's own digits are taken
+    # out first: searched as they stand, the incident id and the times matched it whenever the test ran at hh:13:37
+    # (…T231337Z-<n>, …T23:13:37). The shapes must exist, so the search can never pass on an empty record.
+    timeless = re.sub(r"\d{8}T\d{6}Z(?:-\d+)?|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[+-]\d{2}:\d{2}|Z)?", "<time>", raw)
+    assert json.loads(raw) and re.search(r'"statement_shape": "', raw), raw
+    assert "31337" not in timeless, timeless
     assert "INSERT INTO articles" in raw
 
 

@@ -179,6 +179,25 @@ under the import hold), each part's search index is rebuilt from that part's own
 at a time, only when idle, visible and stoppable; every article stays readable, and search says how many articles are
 not yet searchable until the last part is done.
 
+**Security read of 2026-12-19 on the two rows above (PR #2742), with the coordinator, NOT yet ruled.** The written route
+leaves these open for whoever builds 1081.19 and 1081.21: (1) the copy stays under the corpus key, never plaintext on disk
+at any moment (a byte copy of the ciphertext, its at-rest state equal to the original's as read from the header, temp
+files kept in memory); (2) copy FIRST, then run every check on the copy, and just before the rename confirm the original
+is unchanged (same file, size and time, or a digest taken at copy time), else refuse; (3) the copy lives in the part's own
+directory, created exclusively under one fixed app-only name and never through a link, with a per-part lock so one opener
+never deletes another's copy, and its removal takes the copy's own `-journal`, `-wal` and `-shm`; (4) the stray `-journal`,
+`-wal` and `-shm` refusal comes before ANY open of the part, read-only included, and the read-only open cannot create one
+(immutable, query-only); (5) the exact compare covers every schema row (tables, indexes, triggers, views), the upgrade
+connection keeps `trusted_schema` off and never loads an extension, and the search tables' stored settings are data, not
+trusted; (6) 1081.21 drops the part's search tables, settings included, and recreates them from this build's DDL and
+tokenizer, re-reading only the stored article text; (7) a part held open when the rename comes (a reader, a pin) is named:
+none may hold it, or the behaviour is stated (Windows refuses the rename); (8) the directory is fsynced after the rename;
+(9) the free-space check names its margin (the copy, the migration's journal, and for 1081.21 the index's growth);
+(10) a part path that is a link or not a regular file is refused; (11) 1081.21's "every article stays readable" needs the
+open path that reads a part whose only difference is its search objects, still exact on everything else, since today
+such a part is refused whole; (12) a stop discards the copy under the leftover rule and never renames a partial index into
+place.
+
 **K8-2 — row 3 recorded in §1 (RULED: approved, wording only).** §1 point 2 now names the R1034 floor steps as the
 third non-additive boot path. Nothing to build.
 

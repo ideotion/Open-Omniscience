@@ -167,6 +167,29 @@ def test_a_bar_that_moved_is_listed_and_never_counted_as_a_change():
     row = m.diff_snapshots(old, new)["metrics"][0]
     assert row["old_bar"] is None and row["new_bar"] == 0.6 and row["bar_changed"] is True
     assert row["classification"] == "unchanged"
-    assert "[bar None -> 0.6]" in m.format_report(m.diff_snapshots(old, new))
+    assert "[bar no bar -> 0.6]" in m.format_report(m.diff_snapshots(old, new))
     same = m.diff_snapshots(old, old)["metrics"][0]
-    assert same["bar_changed"] is False
+    assert same["bar_changed"] is False and same["block_bars_changed"] == {}
+
+
+def test_a_k13_block_bar_that_moved_is_listed_and_a_reset_from_another_run_counts():
+    m = _mod()
+    prov_a, prov_b = {"run": "a"}, {"run": "b"}
+    def k13(law_bar, osm_bar):
+        return _snap([dict(_m("K13", 2, "up", "measured-no-bar"),
+                           verticals=[{"vertical": "law", "bar": law_bar}, {"vertical": "osm", "bar": osm_bar}])])
+    old = k13(None, {"value": 3, "provenance": prov_a})
+    new = k13({"value": 12, "provenance": prov_a}, {"value": 3, "provenance": prov_b})
+    row = m.diff_snapshots(old, new)["metrics"][0]
+    assert row["block_bars_changed"] == {"law": {"old_bar": None, "new_bar": 12},
+                                         "osm": {"old_bar": 3, "new_bar": 3}}
+    assert row["classification"] == "unchanged"
+    report = m.format_report(m.diff_snapshots(old, new))
+    assert "[law bar no bar -> 12]" in report and "[osm bar 3 -> 3]" in report
+
+
+def test_a_nan_bar_in_a_hand_made_snapshot_is_no_bar():
+    m = _mod()
+    s = _snap([dict(_m("K7", 0.5, "up", "measured-no-bar"), bar={"value": float("nan")})])
+    row = m.diff_snapshots(s, s)["metrics"][0]
+    assert row["new_bar"] is None and row["bar_changed"] is False
