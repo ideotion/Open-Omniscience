@@ -1608,6 +1608,7 @@
   "Counters, summaries, orphan keyword rows, free pages": "Compteurs, synthèses, lignes de mots-clés orphelines, pages libres",
   "Counting every keyword mention in the background since {t}; the other figures are exact now.": "Comptage de chaque occurrence de mot-clé en arrière-plan depuis {t} ; les autres chiffres sont exacts dès maintenant.",
   "Counting keyword mentions per day: {day} of {days}": "Décompte des mentions de mots-clés par jour : {day} sur {days}",
+  "Counting the articles this search matches took too long, so nothing was written. Narrow the search (more words, or source: for one source) and try again.": "Le comptage des articles correspondant à cette recherche a pris trop de temps, donc rien n'a été écrit. Affinez la recherche (d'autres mots, ou source: pour une seule source) puis réessayez.",
   "Counting…": "Comptage…",
   "Countries": "Pays",
   "Countries / floor": "Pays / seuil",

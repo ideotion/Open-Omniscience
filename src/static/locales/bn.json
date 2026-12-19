@@ -1608,6 +1608,7 @@
   "Counters, summaries, orphan keyword rows, free pages": "কাউন্টার, সারসংক্ষেপ, অনাথ কীওয়ার্ড সারি, খালি পাতা",
   "Counting every keyword mention in the background since {t}; the other figures are exact now.": "{t} থেকে প্রতিটি কীওয়ার্ড উল্লেখ ব্যাকগ্রাউন্ডে গণনা হচ্ছে; অন্য সংখ্যাগুলো এখনই নির্ভুল।",
   "Counting keyword mentions per day: {day} of {days}": "প্রতিদিনের কীওয়ার্ড উল্লেখ গণনা হচ্ছে: {days}-এর মধ্যে {day}",
+  "Counting the articles this search matches took too long, so nothing was written. Narrow the search (more words, or source: for one source) and try again.": "এই অনুসন্ধানের সাথে মেলা নিবন্ধগুলো গুনতে অনেক বেশি সময় লেগেছে, তাই কিছুই লেখা হয়নি। অনুসন্ধান সংকুচিত করুন (আরও শব্দ, বা একটি উৎসের জন্য source:) এবং আবার চেষ্টা করুন।",
   "Counting…": "গণনা হচ্ছে…",
   "Countries": "দেশসমূহ",
   "Countries / floor": "দেশ / সীমা",

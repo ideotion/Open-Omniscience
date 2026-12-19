@@ -282,6 +282,9 @@
     // Row 1135 (R1078): a search scope too large for one file is refused with its exact count, before anything is
     // read or written. Said in the reader's language; any other failure keeps its own message. ``opts.noReview``: the
     // methods appendix has no review step, so a changed list is said as the articles selected, not what a review showed.
+    // Row 1179: the server's whole refusal when the search's count ran past the statement deadline (evidence_scope.SCOPE_COUNT_TIMEOUT).
+    const _EV_COUNT_TIMEOUT = "Counting the articles this search matches took too long, so nothing was written. Narrow the search (more words, or source: for one source) and try again.";
+
     function evidenceScopeRefusal(err, tf, opts) {
       const d = err && err.detail;
       const part = _evChangedPart(err);
@@ -309,6 +312,7 @@
       if (err && err.status === 409 && typeof d === "string" && d.indexOf(keyLead) === 0) {
         return tf("The evidence signing key could not be used, so nothing was signed and no new key was made. The reason: {reason}", {reason: d.slice(keyLead.length)});
       }
+      if (err && err.status === 503 && d === _EV_COUNT_TIMEOUT) return tf(_EV_COUNT_TIMEOUT, {});
       if (!err || err.status !== 413 || !d || d.reason !== "scope_too_large") return null;
       const vars = {n: _evNum(d.matching), max: _evNum(d.limit)};
       return d.kind === "ids"

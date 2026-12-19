@@ -1608,6 +1608,7 @@
   "Counters, summaries, orphan keyword rows, free pages": "计数器、汇总、孤立关键词行、空闲页",
   "Counting every keyword mention in the background since {t}; the other figures are exact now.": "自 {t} 起在后台统计所有关键词提及次数；其他数字已是准确值。",
   "Counting keyword mentions per day: {day} of {days}": "正在按日统计关键词提及：第 {day} 天，共 {days} 天",
+  "Counting the articles this search matches took too long, so nothing was written. Narrow the search (more words, or source: for one source) and try again.": "统计与此搜索匹配的文章耗时过长，因此未写入任何内容。请缩小搜索范围（增加词语，或用 source: 限定一个来源）后重试。",
   "Counting…": "统计中…",
   "Countries": "国家",
   "Countries / floor": "国家 / 下限",

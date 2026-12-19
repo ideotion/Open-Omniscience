@@ -1608,6 +1608,7 @@
   "Counters, summaries, orphan keyword rows, free pages": "العدّادات والملخّصات وصفوف الكلمات المفتاحية اليتيمة والصفحات الفارغة",
   "Counting every keyword mention in the background since {t}; the other figures are exact now.": "يجري عدّ كل ذكر للكلمات المفتاحية في الخلفية منذ {t}؛ الأرقام الأخرى دقيقة الآن.",
   "Counting keyword mentions per day: {day} of {days}": "عدّ إشارات الكلمات المفتاحية يومًا بيوم: {day} من {days}",
+  "Counting the articles this search matches took too long, so nothing was written. Narrow the search (more words, or source: for one source) and try again.": "استغرق عدّ المقالات التي يطابقها هذا البحث وقتًا طويلًا، لذلك لم يُكتب شيء. ضيّق البحث (كلمات إضافية، أو source: لمصدر واحد) ثم أعد المحاولة.",
   "Counting…": "جارٍ الحساب…",
   "Countries": "البلدان",
   "Countries / floor": "البلدان / الحد",

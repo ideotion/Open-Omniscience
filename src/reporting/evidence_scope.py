@@ -39,8 +39,10 @@ from src.database.fts import (
     search_ids,
     search_total,
 )
+from src.database.maintenance import MemoryShort, StatementTimeout, statement_deadline
 from src.database.models import Article
 from src.database.stand_in import not_a_stand_in_article
+from src.monitoring.secret_scrub import http_detail
 
 #: R856 (4)'s half of the search gate in the form ``fts._user_gate`` writes it (an article with no source is kept).
 # Row 1178 (lane R's read): filtered on the row's own source_id, so each chunk reads only the (tiny) open-delete intent
@@ -132,6 +134,20 @@ def refuse_not_text(*values: object) -> None:
             raise HTTPException(status_code=422, detail=NOT_TEXT)
 
 
+SCOPE_COUNT_TIMEOUT = (
+    "Counting the articles this search matches took too long, so nothing was written. "
+    "Narrow the search (more words, or source: for one source) and try again."
+)
+
+
+def _bounded_refusal(exc: StatementTimeout) -> HTTPException:
+    """Row 1179: a scope count stopped by the statement deadline (or the memory stop) is a 503 that says so; nothing is
+    written, as for every other refusal before the key."""
+    if isinstance(exc, MemoryShort):
+        return HTTPException(status_code=503, detail=http_detail(exc))
+    return HTTPException(status_code=503, detail=SCOPE_COUNT_TIMEOUT)
+
+
 def query_scope_ids(
     db: Session,
     query: str,
@@ -147,7 +163,8 @@ def query_scope_ids(
     query with no text constraint matches nothing here, as before (``search_ids`` answered ``None``). Row 1214 (R1101):
     ``expand``, ``near_default`` and ``exact`` are the reading Search used (its cross-language hook, its NEAR distance,
     its exact mode), so the scope is the article set Search showed for the query; the count, the read and the recount
-    all use the same reading, so they describe one set."""
+    all use the same reading, so they describe one set. Row 1179: the count and the read run under the statement
+    deadline (``OO_STATEMENT_TIMEOUT_S``) and the memory stop; past either, a 503 refusal, never a hung request."""
     cap = MAX_ARTICLES if limit is None else limit
     try:
         # row 1214 (read A): a query of field filters with no positive text part (``source:x NOT climate``) is a browse
@@ -156,23 +173,33 @@ def query_scope_ids(
     except SearchQueryError as exc:  # row 1198: the same named refusal as the search below
         raise search_query_http_error(exc, "Invalid query: ") from exc
     if fo is not None:
-        return _field_only_scope_ids(db, fo, cap)
+        try:
+            with statement_deadline(db):
+                return _field_only_scope_ids(db, fo, cap)
+        except StatementTimeout as exc:
+            raise _bounded_refusal(exc) from exc
     try:
-        total = search_total(db, query, exclude_quarantined=True, expand=expand, near_default=near_default, exact=exact)
-        if total is None:
-            return []
-        if total > cap:
-            raise too_large(total, cap)
-        # cap + 1: an article stored between the count and this read cannot slip a cut set past the check below
-        ids = search_ids(db, query, limit=cap + 1, ranked=False, exclude_quarantined=True, expand=expand,
-                         near_default=near_default, exact=exact) or []
+        with statement_deadline(db):
+            total = search_total(db, query, exclude_quarantined=True, expand=expand, near_default=near_default,
+                                 exact=exact)
+            if total is None:
+                return []
+            if total > cap:
+                raise too_large(total, cap)
+            # cap + 1: an article stored between the count and this read cannot slip a cut set past the check below
+            ids = search_ids(db, query, limit=cap + 1, ranked=False, exclude_quarantined=True, expand=expand,
+                             near_default=near_default, exact=exact) or []
     except SearchQueryError as exc:  # row 1198: too long / too deep is the named 422, as on every search route
         raise search_query_http_error(exc, "Invalid query: ") from exc
+    except StatementTimeout as exc:
+        raise _bounded_refusal(exc) from exc
     if len(ids) > cap:
         # articles were stored between the count and the read: count again, so the refusal names the exact number
         try:
-            recount = search_total(db, query, exclude_quarantined=True, expand=expand, near_default=near_default, exact=exact)
-        except SearchQueryError:  # pragma: no cover - the same query parsed a moment ago
+            with statement_deadline(db):
+                recount = search_total(db, query, exclude_quarantined=True, expand=expand, near_default=near_default,
+                                       exact=exact)
+        except (SearchQueryError, StatementTimeout):  # pragma: no cover - the same query parsed a moment ago
             recount = None
         raise too_large(max(recount or 0, len(ids)), cap)
     return sorted(ids)

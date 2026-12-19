@@ -1608,6 +1608,7 @@
   "Counters, summaries, orphan keyword rows, free pages": "काउंटर, सारांश, अनाथ कीवर्ड पंक्तियाँ, खाली पन्ने",
   "Counting every keyword mention in the background since {t}; the other figures are exact now.": "{t} से हर कीवर्ड उल्लेख की गिनती पृष्ठभूमि में चल रही है; बाकी आँकड़े अभी सटीक हैं।",
   "Counting keyword mentions per day: {day} of {days}": "कीवर्ड के उल्लेख प्रतिदिन गिने जा रहे हैं: {days} में से {day}",
+  "Counting the articles this search matches took too long, so nothing was written. Narrow the search (more words, or source: for one source) and try again.": "इस खोज से मेल खाने वाले लेखों की गिनती में बहुत समय लगा, इसलिए कुछ भी नहीं लिखा गया। खोज को सीमित करें (और शब्द, या एक स्रोत के लिए source:) और फिर से प्रयास करें।",
   "Counting…": "गणना हो रही…",
   "Countries": "देश",
   "Countries / floor": "देश / सीमा",
