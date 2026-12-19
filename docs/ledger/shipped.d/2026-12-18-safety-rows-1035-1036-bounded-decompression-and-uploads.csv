@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-18,safety,"rows 1035 1036 bounded stored-value decompression and upload reads",shipped,PR #2711,src/utils/compression.py;src/api/source_io.py;src/api/diagnostics/qualification_merge.py,"Every codec inflates at most the size its header names plus one byte; a header over MAX_DECOMPRESSED_BYTES (256 MiB) is refused before inflating; the sources CSV import and the qualification merge read at most cap + 1 bytes of an upload (A-019 shape). Affected 0.2.0-0.6.0 (merge 0.4.0-0.6.0)."
