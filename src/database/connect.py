@@ -1676,8 +1676,8 @@ _hosted_depth = threading.local()
 #: was beside the first, and none has opened since, the audit hook refusing them).
 _HOSTING_OPENS = threading.Lock()
 #: Files whose count in ``_HOSTED`` was left by a refused open whose close failed (the connection stays open, the marking
-#: kept), or that a refused open's name led to instead (row 1190, from the refusal until that connection closes): that
-#: hosting was never verified, so the next hosted open of the file reads the descriptors again.
+#: kept), or that a refused open's name led to instead (row 1190, from the refusal until that connection closes, unless the
+#: file was already hosted and verified): that hosting was never verified, so the next hosted open of it checks again.
 _UNVERIFIED: set[_Ident] = set()
 #: Releases, queued first and applied by whoever holds ``_HOSTED_LOCK`` next: a close can run inside garbage collection
 #: (a finalizer) while another thread holds the lock, and a release applied late only refuses a little longer.
@@ -1921,7 +1921,9 @@ def open_hosted(path: Path | str, opener: Any) -> Any:
                     # an ``Exception`` did, and an interrupted close left a never-checked marking read as checked).
                     with _hosted_locked():
                         _drain_releases_locked()
-                        if _HOSTED.get(ident, 0) > 0:  # still marked (a close that released, then raised, is not)
+                        # still marked (a close that released, then raised, is not); conservative where another hosting of
+                        # the file stays open: it is then re-checked too, and refused while that one holds it
+                        if _HOSTED.get(ident, 0) > 0:
                             _UNVERIFIED.add(ident)  # never verified: the next hosted open of the file checks again
                     if not isinstance(close_exc, Exception):
                         raise
@@ -1933,12 +1935,14 @@ def open_hosted(path: Path | str, opener: Any) -> Any:
 
 def _mark_swapped(conn: Any, swapped: _Ident, release: Any) -> None:
     """Row 1190: a hosted open whose name led to ANOTHER file (``swapped``) by the end of the open is refused; until its
-    connection has closed, that file is marked as hosted and never verified, and the connection's successful close (its own,
-    or the one its ``__del__`` makes) releases both files, each once. Stated limits: ``swapped`` is where the name led just
+    connection has closed, that file is marked as hosted (and as never verified, unless it was already hosted and verified),
+    and the connection's successful close (its own, or the one its ``__del__`` makes) releases both files, each once. Stated limits: ``swapped`` is where the name led just
     after the open, the best this process can tell of the file the driver opened (a name that then led nowhere marks
-    nothing); and a standard-library connection ALREADY on that file is not seen, only new opens of it are refused."""
+    nothing); a standard-library connection ALREADY on that file is not seen, only new opens of it are refused; and an
+    asynchronous interrupt inside the locked section below can leave the file counted with nothing to give it back (refused
+    until the app restarts) or marked unverified at a count of zero (one extra descriptor read): the refusing side, both."""
     once = threading.Lock()
-    taken: list[bool] = []  # set once the count below is taken: an interrupt before it leaves nothing to give back
+    taken: list[bool] = []  # set AFTER the count is taken (the other order could give back another holder's count)
 
     def release_both() -> None:
         release()

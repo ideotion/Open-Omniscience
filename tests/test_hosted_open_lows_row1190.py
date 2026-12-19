@@ -20,6 +20,19 @@ needs_driver = pytest.mark.skipif(not have_driver(), reason="sqlcipher3 not inst
 posix_only = pytest.mark.skipif(os.name != "posix", reason="descriptor listing (/proc/self/fd, /dev/fd)")
 
 
+@pytest.fixture(autouse=True)
+def _hosting_state_restored():
+    """A failing test must not leave process-wide markings keyed by a tmp file's (device, inode) behind for later tests."""
+    hosted, unverified = dict(connect_mod._HOSTED), set(connect_mod._UNVERIFIED)
+    yield
+    with connect_mod._hosted_locked():
+        connect_mod._drain_releases_locked()
+        connect_mod._HOSTED.clear()
+        connect_mod._HOSTED.update(hosted)
+        connect_mod._UNVERIFIED.clear()
+        connect_mod._UNVERIFIED.update(unverified)
+
+
 def _plain(path: Path) -> Path:
     con = sqlite3.connect(path)
     con.execute("CREATE TABLE t (x)")
@@ -234,3 +247,32 @@ def test_a_close_that_released_and_then_raised_leaves_no_stale_unverified_mark(t
         connect_mod.open_hosted(p, opener)
     assert not hosted_holds(p)
     assert ident not in connect_mod._UNVERIFIED
+
+
+@needs_driver
+@posix_only
+def test_a_swap_onto_a_file_already_hosted_keeps_its_verified_standing(tmp_path):
+    """The swapped-in file is hosted and verified by a live connection: the refused open adds its count and takes it back,
+    the file stays out of the unverified set, and a standard open of it stays refused throughout."""
+    p = _plain(tmp_path / "store.db")
+    other = _plain(tmp_path / "other.db")
+    holder = connect_mod.connect(other, sqlcipher_host=True)  # hosted and checked
+    swapped = connect_mod._file_ident(other)
+    kept: list = []
+    seen: list[tuple] = []
+
+    def on_close():
+        seen.append((connect_mod._HOSTED.get(swapped), swapped in connect_mod._UNVERIFIED))
+        type(kept[0]).fail = False
+
+    try:
+        with pytest.raises(SharedOpenRefused):
+            connect_mod.open_hosted(p, _stuck_opener(p, kept, RuntimeError("unused"),
+                                                     before=lambda: os.replace(other, p), on_close=on_close))
+        assert seen == [(2, False)]
+        assert connect_mod._HOSTED.get(swapped) == 1 and swapped not in connect_mod._UNVERIFIED
+        with pytest.raises(SharedOpenRefused):
+            sqlite3.connect(p)  # the name leads to the hosted file
+    finally:
+        holder.close()
+    assert swapped not in connect_mod._HOSTED
