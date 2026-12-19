@@ -33,7 +33,9 @@ CALLS = {"type", "isinstance", "log_failure", "note_error", "log_failure_once", 
          # Retry-After header only; ``download_failure_label`` keeps the class name and the status code, never the words
          "is_transient", "retry_after_s", "download_failure_label", "http_status_of", "_plan_retry",
          # row 236: the local-AI clients' error text -- record_text with every address in it masked (its other call sites are classified)
-         "error_text"}
+         "error_text",
+         # row 1198: the search routes' one refusal mapping (src/api/search_refusal.py); it hands the exception to http_detail only
+         "search_query_http_error"}
 #: Packages the earlier slices named one by one; every OTHER package of ``src/`` and the top-level modules are read by slice 5's glob (the
 #: sweep reads the whole program). ``static`` holds no Python; a module added to any package is read from its first commit.
 _SWEEP_DONE = {"scheduler", "wiki", "backup", "ingest", "database", "monitoring", "api", "static", "__pycache__"}

@@ -191,7 +191,20 @@ def watch_filters(w: Watch):
 
 
 class WatchQueryShapeError(ValueError):
-    """Row 1121: a watch query holding an exclusion no search can run; its text is a translation key (x12)."""
+    """Row 1121: a watch query holding an exclusion no search can run; its text is a translation key (x12). Row 1198:
+    also a query too long or nested too deep (:func:`watch_refusal_code` names which)."""
+
+
+def watch_refusal_code(sentence: str) -> str:
+    """Row 1198: the API code for a :class:`WatchQueryShapeError`'s sentence (one of the fixed translation keys)."""
+    from src.database.fts import (
+        EXCLUSION_SHAPE_CODE,
+        QUERY_LIMIT_CODE,
+        QUERY_TOO_DEEP,
+        QUERY_TOO_LONG,
+    )
+
+    return QUERY_LIMIT_CODE if sentence in (QUERY_TOO_LONG, QUERY_TOO_DEEP) else EXCLUSION_SHAPE_CODE
 
 
 def _refuse_exclusion_shape(query: str | None) -> None:
@@ -200,13 +213,22 @@ def _refuse_exclusion_shape(query: str | None) -> None:
     from src.database.fts import (
         EXCLUSION_OF_EXCLUSIONS,
         EXCLUSIONS_IN_OR,
+        QUERY_TOO_DEEP,
+        QUERY_TOO_LONG,
         ExclusionShapeError,
+        QueryTooComplexError,
         SearchQueryError,
         parse_query,
     )
 
     try:
         parse_query(query, grammar=True)
+    except QueryTooComplexError as exc:
+        from src.monitoring.secret_scrub import http_detail
+
+        # Row 1198: a watch whose query is too long or nested too deep would fail every pass; refused when saved.
+        said = http_detail(exc)
+        raise WatchQueryShapeError(said if said in (QUERY_TOO_LONG, QUERY_TOO_DEEP) else QUERY_TOO_LONG) from None
     except ExclusionShapeError as exc:
         from src.monitoring.secret_scrub import http_detail
 

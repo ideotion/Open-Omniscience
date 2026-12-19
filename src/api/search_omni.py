@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session
 from src.database.fts import (
     MAX_CANDIDATES,
     ExclusionShapeError,
+    QueryTooComplexError,
     SearchQueryError,
     search_ids,
     search_total,
@@ -81,9 +82,10 @@ def _fts_hits(db: Session, q: str, expand: object | None = None) -> tuple[list[i
     try:
         ids = search_ids(db, q, exclude_quarantined=True, expand=expand)  # type: ignore[arg-type]
         return ([], q, False) if ids is None else (ids, q, True)
-    except ExclusionShapeError:
+    except (ExclusionShapeError, QueryTooComplexError):
         # Row 1121: not half-typed but an exclusion no search can run ("-a OR -b"); the phrase retry would find the
-        # very words excluded, so it is unsearchable, as "-a -b" is.
+        # very words excluded, so it is unsearchable, as "-a -b" is. Row 1198: brackets nested too deep are not
+        # half-typed either; the omnibar never blanks, so it says "not searchable as typed" rather than refusing.
         return [], q, False
     except SearchQueryError:
         phrase = '"' + q.replace('"', " ") + '"'
@@ -302,7 +304,7 @@ def _dump_hits(q: str) -> tuple[list[dict], bool, bool]:
     except Exception as exc:  # noqa: BLE001 - a dump-index hiccup must never break the omnibar
         log_failure(_LOG, f"omni dump search failed for {q!r}", exc, level=logging.WARNING)
         return [], False, False
-    if res.get("reason") in ("no-index", "search-error", "exclusion-shape", "exclusions-only"):
+    if res.get("reason") in ("no-index", "search-error", "exclusion-shape", "exclusions-only", "query-too-complex"):
         # no-index: nothing indexed yet. search-error: even the phrase retry failed
         # (a genuinely un-FTS-able query) -> no dump results, honestly, never a fake zero.
         return [], res.get("reason") != "no-index", False

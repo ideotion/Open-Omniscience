@@ -62,7 +62,7 @@ def list_watches(db: Session = Depends(get_db)) -> dict:
 
 @router.post("")
 def create_watch(body: WatchBody, db: Session = Depends(get_db)) -> dict:
-    from src.analytics.watches import WatchQueryShapeError
+    from src.analytics.watches import WatchQueryShapeError, watch_refusal_code
     from src.analytics.watches import create_watch as _create
 
     try:
@@ -72,7 +72,8 @@ def create_watch(body: WatchBody, db: Session = Depends(get_db)) -> dict:
             filters=body.filters,
         )
     except WatchQueryShapeError as exc:
-        raise HTTPException(status_code=422, detail={"error": http_detail(exc), "code": "exclusion_shape", "i18n": True}) from exc
+        said = http_detail(exc)
+        raise HTTPException(status_code=422, detail={"error": said, "code": watch_refusal_code(said), "i18n": True}) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=http_detail(exc)) from exc
     db.commit()
@@ -82,13 +83,14 @@ def create_watch(body: WatchBody, db: Session = Depends(get_db)) -> dict:
 
 @router.patch("/{watch_id}")
 def update_watch(watch_id: int, body: WatchPatch, db: Session = Depends(get_db)) -> dict:
-    from src.analytics.watches import WatchQueryShapeError
+    from src.analytics.watches import WatchQueryShapeError, watch_refusal_code
     from src.analytics.watches import update_watch as _update
 
     try:
         w = _update(db, watch_id, **body.model_dump(exclude_none=True))
     except WatchQueryShapeError as exc:
-        raise HTTPException(status_code=422, detail={"error": http_detail(exc), "code": "exclusion_shape", "i18n": True}) from exc
+        said = http_detail(exc)
+        raise HTTPException(status_code=422, detail={"error": said, "code": watch_refusal_code(said), "i18n": True}) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=http_detail(exc)) from exc
     if w is None:

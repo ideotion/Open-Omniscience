@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from src.api.search_refusal import search_query_http_error
 from src.database.fts import SearchQueryError, search_ids
 from src.database.models import Article
 from src.database.outlet import FEEDS_NOT_OUTLETS
@@ -84,9 +85,7 @@ def export_evidence(req: EvidenceRequest, db: Session = Depends(get_db)) -> dict
         try:
             ids = search_ids(db, req.query, exclude_quarantined=True)
         except SearchQueryError as exc:
-            raise HTTPException(
-                status_code=400, detail=http_detail(exc, "Invalid query: ")
-            ) from exc
+            raise search_query_http_error(exc, "Invalid query: ") from exc
         articles = (
             db.query(Article).filter(Article.id.in_(ids or []), not_a_stand_in_article()).all()
         )
@@ -185,9 +184,7 @@ def _selected_ids(req, db) -> list[int]:
         try:
             return list(search_ids(db, req.query, exclude_quarantined=True) or [])
         except SearchQueryError as exc:
-            raise HTTPException(
-                status_code=400, detail=http_detail(exc, "Invalid query: ")
-            ) from exc
+            raise search_query_http_error(exc, "Invalid query: ") from exc
     raise HTTPException(status_code=400, detail="Provide article_ids or query.")
 
 
@@ -203,9 +200,7 @@ def _select_articles(req, db) -> list:
         try:
             ids = search_ids(db, req.query, exclude_quarantined=True)
         except SearchQueryError as exc:
-            raise HTTPException(
-                status_code=400, detail=http_detail(exc, "Invalid query: ")
-            ) from exc
+            raise search_query_http_error(exc, "Invalid query: ") from exc
         return db.query(Article).filter(Article.id.in_(ids or []), not_a_stand_in_article()).all()
     raise HTTPException(status_code=400, detail="Provide article_ids or query.")
 

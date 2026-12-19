@@ -1,0 +1,183 @@
+"""Row 1198: a search of many "(" ran the recursive-descent parser out of Python's stack (a RecursionError, so a 500),
+and no search route bounded the query's length. A query longer than ``QUERY_MAX_CHARS`` or nesting brackets deeper than
+``QUERY_MAX_DEPTH`` is now a named refusal: a 422 whose sentence is a translation key (x12). The bound holds in the parser
+itself as well as at the API layer, so a route that never checks still refuses rather than failing.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy.orm import sessionmaker
+
+from src.api.main import app
+from src.api.search_refusal import refuse_query_limits, search_query_http_error
+from src.database import fts
+from src.database.fts import (
+    QUERY_MAX_CHARS,
+    QUERY_MAX_DEPTH,
+    QUERY_TOO_DEEP,
+    QUERY_TOO_LONG,
+    QueryTooComplexError,
+    SearchQueryError,
+    build_match,
+    ensure_fts,
+    parse_query,
+)
+from src.database.models import Article, Base, Source
+from src.database.session import get_db
+from src.wiki import dump_index
+from tests._app_engine import app_sqlite_engine
+
+_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _nested(depth: int, word: str = "apple") -> str:
+    return "(" * depth + word + ")" * depth
+
+
+def test_five_hundred_open_brackets_are_a_named_refusal_not_a_recursion_error():
+    """The reported query. Before the fix this raised RecursionError from the parser."""
+    for grammar in (True, False):
+        with pytest.raises(QueryTooComplexError) as got:
+            parse_query("(" * 500, grammar=grammar)
+        assert str(got.value) == QUERY_TOO_DEEP
+
+
+def test_the_depth_bound_is_exact():
+    assert build_match(_nested(QUERY_MAX_DEPTH), grammar=True) == '"apple"'
+    with pytest.raises(QueryTooComplexError):
+        parse_query(_nested(QUERY_MAX_DEPTH + 1), grammar=True)
+
+
+def test_the_length_bound_is_exact():
+    assert parse_query("a" * QUERY_MAX_CHARS, grammar=True).ast is not None
+    with pytest.raises(QueryTooComplexError) as got:
+        parse_query("a" * (QUERY_MAX_CHARS + 1), grammar=True)
+    assert str(got.value) == QUERY_TOO_LONG
+
+
+def test_brackets_inside_quotes_are_text_not_nesting():
+    assert parse_query('"' + "(" * 100 + ' apple"', grammar=True).ast is not None
+
+
+def test_the_parser_holds_the_bound_without_the_text_check():
+    """The bound is the parser's own, whatever a caller checked first (an unbalanced quote hides brackets from the scan)."""
+    tokens = fts._tokenize(_nested(QUERY_MAX_DEPTH + 8), True)
+    with pytest.raises(QueryTooComplexError):
+        fts._Parser(tokens, True).parse()
+    fts.check_query_limits('"' + _nested(QUERY_MAX_DEPTH + 8))  # the scan sees only quoted text here ...
+    with pytest.raises(QueryTooComplexError):
+        parse_query('"' + _nested(QUERY_MAX_DEPTH + 8), grammar=True)  # ... and the parser still refuses
+
+
+def test_the_refusal_is_a_search_query_error():
+    assert issubclass(QueryTooComplexError, SearchQueryError)  # every older catch site still refuses it
+
+
+def test_the_sentences_name_the_bounds():
+    assert f"{QUERY_MAX_CHARS:,}" in QUERY_TOO_LONG
+    assert f" {QUERY_MAX_DEPTH} " in QUERY_TOO_DEEP
+
+
+def test_both_sentences_are_keys_in_every_language():
+    for f in sorted((_ROOT / "src" / "static" / "locales").glob("*.json")):
+        keys = json.loads(f.read_text(encoding="utf-8"))
+        assert QUERY_TOO_LONG in keys and QUERY_TOO_DEEP in keys, f.name
+
+
+def test_the_http_mapping():
+    deep = search_query_http_error(QueryTooComplexError(QUERY_TOO_DEEP))
+    assert deep.status_code == 422
+    assert deep.detail == {"error": QUERY_TOO_DEEP, "code": fts.QUERY_LIMIT_CODE, "i18n": True}
+    shape = search_query_http_error(fts.ExclusionShapeError(fts.EXCLUSIONS_IN_OR))
+    assert shape.status_code == 400 and shape.detail["code"] == fts.EXCLUSION_SHAPE_CODE
+    other = search_query_http_error(SearchQueryError("unbalanced parentheses: missing ')'"), "Invalid query: ")
+    assert other.status_code == 400 and isinstance(other.detail, str) and other.detail.startswith("Invalid query: ")
+    refuse_query_limits("apple")
+    refuse_query_limits(None)
+    with pytest.raises(Exception) as got:
+        refuse_query_limits("x" * (QUERY_MAX_CHARS + 1))
+    assert got.value.status_code == 422 and got.value.detail["error"] == QUERY_TOO_LONG
+
+
+@pytest.fixture()
+def client(tmp_path):
+    engine = app_sqlite_engine(tmp_path / "api.db", future=True, connect_args={"check_same_thread": False})
+    Base.metadata.create_all(engine)
+    ensure_fts(engine)
+    session_factory = sessionmaker(bind=engine, future=True)
+    with session_factory() as s:
+        src = Source(name="Alpha", domain="alpha.example")
+        s.add(src)
+        s.flush()
+        s.add(Article(url="https://alpha.example/1", canonical_url="https://alpha.example/1", source_id=src.id,
+                      title="apple", content="apple", hash="1".ljust(64, "0"), language="en"))
+        s.commit()
+
+    def _override_get_db():
+        db = session_factory()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = _override_get_db
+    with TestClient(app) as c:
+        yield c
+    app.dependency_overrides.clear()
+
+
+@pytest.mark.parametrize(
+    ("query", "sentence"),
+    [("(" * 500, QUERY_TOO_DEEP), (_nested(QUERY_MAX_DEPTH + 1), QUERY_TOO_DEEP), ("apple " * 400, QUERY_TOO_LONG)],
+)
+def test_the_list_refuses_by_name(client, query, sentence):
+    got = client.get("/api/articles", params={"query": query})
+    assert got.status_code == 422, got.text
+    assert got.json()["detail"] == {"error": sentence, "code": fts.QUERY_LIMIT_CODE, "i18n": True}
+
+
+def test_the_list_still_answers_at_the_bound(client):
+    got = client.get("/api/articles", params={"query": _nested(QUERY_MAX_DEPTH)})
+    assert got.status_code == 200, got.text
+    assert [r["title"] for r in got.json()["results"]] == ["apple"]
+
+
+def test_a_watch_past_a_bound_is_refused_when_saved(client):
+    got = client.post("/api/watches", json={"name": "w", "query": "(" * 100 + "apple", "threshold": 3, "window_days": 7})
+    assert got.status_code == 422, got.text
+    assert got.json()["detail"] == {"error": QUERY_TOO_DEEP, "code": fts.QUERY_LIMIT_CODE, "i18n": True}
+    ok = client.post("/api/watches", json={"name": "w", "query": "apple", "threshold": 3, "window_days": 7})
+    assert ok.status_code == 200, ok.text
+    bad = client.patch(f"/api/watches/{ok.json()['id']}", json={"query": _nested(QUERY_MAX_DEPTH + 1)})
+    assert bad.status_code == 422 and bad.json()["detail"]["error"] == QUERY_TOO_DEEP, bad.text
+    # A watch query was already held to the same length by its model; the two bounds are one number.
+    from src.api.watches import WatchBody, WatchPatch
+
+    for model in (WatchBody, WatchPatch):
+        assert any(getattr(m, "max_length", None) == QUERY_MAX_CHARS for m in model.model_fields["query"].metadata)
+
+
+def test_the_omnibar_says_not_searchable_and_never_retries_as_a_phrase(client):
+    from src.api.search_omni import _fts_hits
+
+    db = next(app.dependency_overrides[get_db]())
+    try:
+        assert _fts_hits(db, "(" * 150) == ([], "(" * 150, False)
+    finally:
+        db.close()
+    got = client.get("/api/search/omni", params={"q": "(" * 150})
+    assert got.status_code == 200, got.text
+
+
+def test_the_dump_search_names_the_reason(tmp_path):
+    path = tmp_path / "dump_index.db"
+    dump_index._open(path).close()
+    out = dump_index.search("(" * 100 + "foo", index_file=path)
+    assert out["items"] == [] and out["reason"] == "query-too-complex" and out["detail"] == QUERY_TOO_DEEP, out
+    js = (_ROOT / "src" / "static" / "app-map.js").read_text(encoding="utf-8")
+    assert 'reason === "query-too-complex"' in js

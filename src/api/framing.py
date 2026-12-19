@@ -15,6 +15,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
 from src.analytics.quarantine_scope import not_counted, split_not_screened
+from src.api.search_refusal import search_query_http_error
 from src.awareness.framing import compare_framing
 from src.database.fts import SearchQueryError, search_ids
 from src.database.maintenance import StatementTimeout, statement_deadline
@@ -69,7 +70,7 @@ def framing(
                 try:
                     ids = search_ids(db, query, exclude_quarantined=True)
                 except SearchQueryError as exc:
-                    raise HTTPException(status_code=400, detail=http_detail(exc, "Invalid query: ")) from exc
+                    raise search_query_http_error(exc, "Invalid query: ") from exc
                 if not ids:
                     return {
                         "query": query,

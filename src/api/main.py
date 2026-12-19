@@ -76,6 +76,7 @@ from src.api.search_filters import (
     published_until,
     result_ordering,
 )
+from src.api.search_refusal import refuse_query_limits, search_query_http_error
 from src.catalog.provenance import (
     NEWSLETTER_DOMAINS,
     PROVENANCE_CLASSES,
@@ -2844,10 +2845,8 @@ def _query_articles(
     )
     from src.api.search_filters import AdvancedSearch
     from src.database.fts import (
-        EXCLUSION_SHAPE_CODE,
         EXCLUSIONS_ONLY_CODE,
         EXCLUSIONS_ONLY_NOTICE,
-        ExclusionShapeError,
         field_only_where,
         is_exclusions_only,
     )
@@ -2877,15 +2876,13 @@ def _query_articles(
     # BROWSE with one more condition, so it takes the uncapped browse path below rather
     # than search_ids' bounded candidate list (the displayed total must never be a cap).
     if query:
+        refuse_query_limits(query)  # row 1198: too long or nested too deep, refused (422) before any work
         try:
             _fo = field_only_where(query, near_default=adv.near, exact=adv.exact)
-        except ExclusionShapeError as exc:
-            # Row 1121: an exclusion no search can run; its sentence is a translation key, as row 1122's refusal is.
-            raise HTTPException(
-                status_code=400, detail={"error": http_detail(exc), "code": EXCLUSION_SHAPE_CODE, "i18n": True}
-            ) from exc
         except SearchQueryError as exc:
-            raise HTTPException(status_code=400, detail=http_detail(exc, "Invalid search query: ")) from exc
+            # Row 1121: an exclusion no search can run, and row 1198: a query too long or nested too deep, are named
+            # refusals whose sentences are translation keys; any other parse error keeps its old 400.
+            raise search_query_http_error(exc) from exc
         if _fo is not None:
             from sqlalchemy import text as _sql_text
 
@@ -2986,12 +2983,8 @@ def _query_articles(
                     _fts_truncated = True
                     if capped is not None:
                         capped["cap"] = _MAX_FTS_CANDIDATES
-        except ExclusionShapeError as exc:
-            raise HTTPException(
-                status_code=400, detail={"error": http_detail(exc), "code": EXCLUSION_SHAPE_CODE, "i18n": True}
-            ) from exc
         except SearchQueryError as exc:
-            raise HTTPException(status_code=400, detail=http_detail(exc, "Invalid search query: ")) from exc
+            raise search_query_http_error(exc) from exc
         if _timer is not None:
             _timer.phase("fts")
 

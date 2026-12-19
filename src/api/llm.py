@@ -34,6 +34,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from src.analytics.quarantine_scope import deleting_ids_select
+from src.api.search_refusal import search_query_http_error
 from src.database.fts import MAX_CANDIDATES, SearchQueryError, search_ids
 from src.database.models import Article, ArticleAnalysis
 from src.database.session import get_db
@@ -2553,7 +2554,7 @@ def synthesize_articles(
             # known at no extra query, and the extra id is dropped, so the members chosen are the cap's as before.
             ids = search_ids(db, req.query, MAX_CANDIDATES + 1, exclude_quarantined=True) or []
         except SearchQueryError as exc:
-            raise HTTPException(status_code=400, detail=http_detail(exc, "Invalid query: ")) from exc
+            raise search_query_http_error(exc, "Invalid query: ") from exc
         # How the members are chosen (maintainer asked): the query path takes the
         # search-relevance order from FTS, then the TOP N (the model bound). The
         # frontend lets the user pick the exact members (sent as article_ids) so this

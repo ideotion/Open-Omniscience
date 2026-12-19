@@ -121,6 +121,47 @@ class SearchQueryError(ValueError):
     """Raised when a search query cannot be parsed (e.g. unbalanced parentheses)."""
 
 
+#: Row 1198: the longest search, in characters. A search that long is pasted text, not a typed question; the same bound
+#: the claim checker's query takes (src/api/claims.py).
+QUERY_MAX_CHARS = 2000
+#: Row 1198: the deepest nesting of brackets a search may have. The parser recurses once per level, so a query of many
+#: "(" ran out of Python's stack (a RecursionError, a 500); every reader's search sits far below this.
+QUERY_MAX_DEPTH = 32
+#: Row 1198: the two refusals, translation keys (x12). The numbers are the two bounds above (a test keeps them equal).
+QUERY_TOO_LONG = "This search is too long. A search can have at most 2,000 characters."
+QUERY_TOO_DEEP = "This search has too many brackets inside one another. A search can nest brackets at most 32 deep."
+#: The code the API gives either refusal (a 422).
+QUERY_LIMIT_CODE = "query_too_complex"
+
+
+class QueryTooComplexError(SearchQueryError):
+    """Row 1198: the query is longer than :data:`QUERY_MAX_CHARS` or nests brackets deeper than
+    :data:`QUERY_MAX_DEPTH`. Its text is :data:`QUERY_TOO_LONG` or :data:`QUERY_TOO_DEEP`. Not a half-typed query: a
+    caller that retries a bad query as a quoted phrase (the omnibar) must not, since the phrase is as long."""
+
+
+def check_query_limits(query: str | None) -> None:
+    """Row 1198: refuse a query past either bound before any work is done on it (:class:`QueryTooComplexError`).
+    The depth counted here is that of the brackets outside quotes; the parser counts again as it descends."""
+    if not query:
+        return
+    if len(query) > QUERY_MAX_CHARS:
+        raise QueryTooComplexError(QUERY_TOO_LONG)
+    depth = 0
+    quoted = False
+    for ch in query:
+        if ch == '"':
+            quoted = not quoted
+        elif quoted:
+            continue
+        elif ch == "(":
+            depth += 1
+            if depth > QUERY_MAX_DEPTH:
+                raise QueryTooComplexError(QUERY_TOO_DEEP)
+        elif ch == ")" and depth:
+            depth -= 1
+
+
 @dataclass
 class _Term:
     value: str  # the raw text (phrase contents or a single word)
@@ -253,6 +294,7 @@ class _Parser:
         self._tokens = tokens
         self._i = 0
         self._grammar = grammar
+        self._depth = 0  # row 1198: brackets open around the current atom
 
     def _peek(self):
         return self._tokens[self._i] if self._i < len(self._tokens) else None
@@ -308,7 +350,12 @@ class _Parser:
     def _parse_atom(self):
         tok = self._next()
         if tok == "(":
+            # Row 1198: the bound holds in the parser itself, whatever a caller checked before.
+            if self._depth >= QUERY_MAX_DEPTH:
+                raise QueryTooComplexError(QUERY_TOO_DEEP)
+            self._depth += 1
             inner = self._parse_or()
+            self._depth -= 1
             if self._peek() != ")":
                 raise SearchQueryError("unbalanced parentheses: missing ')'")
             self._next()  # consume ')'
@@ -593,6 +640,7 @@ def parse_query(query: str | None, *, grammar: bool = True) -> ParsedQuery:
     anywhere but the top level (:data:`_SQL_FIELD_PLACEMENT`)."""
     if not query or not query.strip():
         return ParsedQuery(None)
+    check_query_limits(query)  # row 1198: too long or nested too deep is a named refusal, never a RecursionError
     tokens = _tokenize(query, grammar)
     if not tokens:
         return ParsedQuery(None)

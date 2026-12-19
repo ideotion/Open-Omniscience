@@ -5531,7 +5531,7 @@
               ? t("The query could not be parsed — try plain words or AND/OR/NOT.")
               : reason === "exclusions-only"
                 ? t("This query is made only of exclusions (NOT … or -word), so it names nothing to look for. Add a word to find.")
-                : reason === "exclusion-shape" && d.detail
+                : (reason === "exclusion-shape" || reason === "query-too-complex") && d.detail
                   ? t(d.detail)
               : t("No matches in your indexed dump bodies."))}</div>`);
           return;
