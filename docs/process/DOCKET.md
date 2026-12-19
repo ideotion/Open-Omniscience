@@ -1368,10 +1368,10 @@ The opt-in import into library parts (row 1084, R1040 design B) is built but has
 | 1151 | CONFLICT DIAGNOSTICS (S08-01 S3): the K13 block for the conflict lane in Settings > Diagnostics and the diagnostics bundle, with method and n, no bar | lane C8 | S |
 | 1152 | CONFLICT RELEASE REMOVAL, coordinator-class (deletion; from the PR #2724 reads): a held release is never reloaded under the same version, so an incomplete or planted release (a short file named GED 26.1, or one carried by a forged backup) stays held until a newer release; proposal: a confirmed local "Remove this release" action per dataset (pointer and rows, batched), no egress, x12, two security reads. Needs the coordinator's ruling before it is built | lane C8 | S |
 
-## 2026-12-19 (lane H8, row 1191): rows 1106-1191 back-filled from Plan's working docket
+## 2026-12-19 (lane H8, row 1191): rows 1106-1191 back-filled from Plan's working docket (rows with no content there are named below the header)
 
 Owner and status as Plan's working file states them on 2026-12-19; a lane re-confirms a row on fresh main before working on it.
-Rows 1149-1152 are in lane C8's section above and are not repeated here.
+Rows 1127-1132, 1140, 1141 and 1149-1152 are already in the sections above and are not repeated here. Rows 1153-1155, 1158-1163 and 1167-1175 are not in this docket: Plan's working file gives them no content (1153-1155 are lane C8's spares).
 
 | Row | What | Owner and status | Size |
 |---|---|---|---|
@@ -1393,19 +1393,11 @@ Rows 1149-1152 are in lane C8's section above and are not repeated here.
 | 1124 | Audit regression G-4: the minus rewrite reaches the wiki dump search. | lane S3, queued (1121/1122/1124) | |
 | 1125 | Audit regression G-5: the /tasks page ignores install-past-deadline. | lane P, queued (with 1126) | |
 | 1126 | Audit regression G-6: SIGTERM leaves the Ollama installer downloading (coordinator class). R1075: installer exit handling + next-start sweep. | lane P; reads round 2 on 34698dbb9 clean of high/medium; final delta read on 66635268f pending (12-18 14:56Z) | |
-| 1127 | Audit regression G-7: new messages English, x12. | lane L2, #2733 (head ba4371151, run 50444856473; OK on green incl macOS) | |
-| 1128 | Audit regression G-8: the invariant #3 test asserts dead CSS; .act-host:empty display:none vs "keeps its 160 px slot". R1076: invariant #3 letter restored. | lane L2, #2733 (head ba4371151, run 50444856473; OK on green incl macOS) | |
-| 1129 | Audit regression G-9: the top bar is taller at narrow widths. R1076. | lane L2, #2733 (head ba4371151, run 50444856473; OK on green incl macOS) | |
-| 1130 | Audit regression G-10: translated manuals say "caches". | lane L2, #2733 (head ba4371151, run 50444856473; OK on green incl macOS) | |
-| 1131 | Audit regression G-11. | lane L2, #2733 (head ba4371151, run 50444856473; OK on green incl macOS) | info |
-| 1132 | Audit regression G-12: the language POST body is never read. | lane L2, #2733 (head ba4371151, run 50444856473; OK on green incl macOS) | |
 | 1133 | Exact capped set over parts for words without lists. | import thread, later | |
 | 1134 | Sweep: no chart, trend or downstream figure consumes a capped count as a total without the mark (R1077(1)); on the switch-on gate list. Found R1077(1) does NOT hold: 10 consumers use a capped count/set as complete (split into rows 1135-1144). | import thread, done (SWEEP-row1134.md) | |
 | 1137 | CSV cap mark only in headers (coordinator class). R1080: cap_applied + matches_total. | import thread; no later status | |
 | 1138 | Watches/alerts apply recency after the top-20k cut; affects all releases v0.2.0-v0.5.0 + 4d07f5413. R1081: window before the cut + versions; R1082: 0.6.0 "Known in this release" entry. Row 1146 folded in. | lane S3, #2721 (with 1146) table OK'd on d51bed2a5, conditional on run 50437532757 green incl macOS (12-19 03:32Z) | |
 | 1139 | Commodity correlation uses a capped count/set as complete. Plain; condition: peak RSS at 1M matches vs capped in the PR body, ids/counts only, >~100 MB => stream/SQL aggregate. | lane M2, after 1019 | |
-| 1140 | Bulk summarize/translate queue uses a capped count/set as complete. | lane L2, after its rows | |
-| 1141 | AI keyword extract/prompt runs use a capped count/set as complete. | lane L2, after its rows | |
 | 1142 | Framing total_n uses a capped count as complete. Plain; same peak-RSS condition as 1139. | lane M2, after 1019 | |
 | 1143 | Facet chips/drill counts inside the best 900. | import thread, with 1137 after ruling | |
 | 1144 | Home card diagnostics use a capped count as complete. Plain; same peak-RSS condition as 1139; its line notes MISMATCH may change. | lane M2, after 1019 | |
@@ -1432,7 +1424,7 @@ Rows 1149-1152 are in lane C8's section above and are not repeated here.
 | 1188 | Dossier bundles (release branch and main) signed quarantined/pending-delete articles. | lane L2; release port (sha 60f7a9cd33e8, 4 reads) in release head fa5ed5fd0, now 50ba78cbd; main fix rides L2's 1178 PR | |
 | 1189 | An id >= 2^63 gives a 500 (main). | lane L2, rides L2's main PR with 1178 | low |
 | 1190 | Row 1019 follow-up lows. | lane M2, queue | low |
-| 1191 | Register catch-up: RULINGS_INDEX/rulings.d R1008-R1098 + DOCKET 1106-1191 statuses. | lane H8, #2739 | |
+| 1191 | Register catch-up: RULINGS_INDEX/rulings.d R1008-R1098 + DOCKET 1106-1191 statuses (rows with no content named in the section note). | lane H8, #2739 | |
 
 Rows already in this docket: the newest owner/status Plan's working file gives, where it differs from the row above.
 
@@ -1441,4 +1433,6 @@ Rows already in this docket: the newest owner/status Plan's working file gives, 
 - 1120: "L2 #2726 (row 1120) MERGED 15378dcc4 from c862f52b4" (12-19 01:29Z).
 - 1135: "L2 #2730 (rows 1135/1136, R1078/R1079) MERGED bb98995e6 from 7a851e873" (12-19 03:18Z).
 - 1136: "L2 #2730 (rows 1135/1136, R1078/R1079) MERGED bb98995e6 from 7a851e873" (12-19 03:18Z).
+- 1140: Plan's working file says "lane L2, after its rows"; the row above says lane L, #2733 (for Plan to settle).
+- 1141: as 1140.
 - 1145: "P #2727 (row 1145 test race) MERGED 96e9d6ae6 from 803d60df1" (12-19 01:03Z).
