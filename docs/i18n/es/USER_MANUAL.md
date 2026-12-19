@@ -1634,6 +1634,8 @@ python scripts/verify_custody.py custody_bundle.json [--pin]
 python scripts/verify_evidence.py bundle.json [signer_pubkey]
 ```
 
+**El código de salida es el resultado.** Cada verificador sin conexión (`verify_custody.py`, `verify_evidence.py`, `verify_claim_trail.py`) termina con una línea `RESULT` construida solo a partir de su código de salida; cualquier otra línea que parezca un veredicto es texto citado del paquete.
+
 El diseño completo, y exactamente lo que cada mecanismo demuestra y lo que **no** demuestra, está
 en [`docs/USER_MANUAL.md`](USER_MANUAL.md). *(Una revisión prevista para que
 esta pestaña sea a prueba de errores y en gran parte automática se recoge en

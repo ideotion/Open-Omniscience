@@ -565,7 +565,7 @@ def verify_trail_bundle(data: bytes, *, pinned: dict | None = None) -> dict:
 
     problems: list[dict] = []
 
-    def out(identity=None, members=0, reason=None):
+    def out(identity=None, members=0, reason=None, signed_with=None):
         return {
             "verified": not problems,
             "problems": problems,
@@ -573,6 +573,9 @@ def verify_trail_bundle(data: bytes, *, pinned: dict | None = None) -> dict:
             "signature": reason,
             "key_checked": "pinned" if pinned else "the key the bundle carries",
             "identity": identity,
+            # row 1228: the keys the signature itself carries (what the check used); ``identity`` is SIGNATURE.json's
+            # own unsigned statement, never shown as the checked signer
+            "signed_with": signed_with or {},
             "members": members,
         }
 
@@ -683,7 +686,19 @@ def verify_trail_bundle(data: bytes, *, pinned: dict | None = None) -> dict:
             ok, reason = False, "the signature file or the manifest is malformed"
         if not ok:
             problems.append({"code": "signature", "detail": reason})
-    return out(identity, len(listed), reason)
+    return out(identity, len(listed), reason, _signed_with(sig_doc.get("signature")))
+
+
+def _signed_with(sig: object) -> dict:
+    """Row 1228: the Ed25519 key and the ML-DSA variant a signature itself carries, each only when it has the shape a
+    signature has (a bundle is untrusted input: never a crash, never a value of another type)."""
+    if not isinstance(sig, dict):
+        return {}
+    ed, ml = sig.get("ed25519"), sig.get("ml_dsa")
+    ed_pub = ed.get("pub") if isinstance(ed, dict) else None
+    variant = ml.get("variant") if sig.get("algorithm") == "hybrid" and isinstance(ml, dict) else None
+    return {"ed25519_pub": ed_pub if isinstance(ed_pub, str) else None,
+            "ml_dsa_variant": variant if isinstance(variant, str) else None}
 
 
 _ISSUE_LINES = {

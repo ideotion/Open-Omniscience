@@ -1614,6 +1614,8 @@ python scripts/verify_custody.py custody_bundle.json [--pin]
 python scripts/verify_evidence.py bundle.json [signer_pubkey]
 ```
 
+**Der Exit-Code ist das Ergebnis.** Jedes Offline-Prüfprogramm (`verify_custody.py`, `verify_evidence.py`, `verify_claim_trail.py`) endet mit einer `RESULT`-Zeile, die allein aus seinem Exit-Code gebildet wird; jede andere Zeile, die wie ein Urteil aussieht, ist aus dem Bündel zitierter Text.
+
 Der vollständige Entwurf — und genau, was jeder Mechanismus beweist und was er **nicht** beweist — steht
 in [`docs/USER_MANUAL.md`](USER_MANUAL.md). *(Eine geplante Überarbeitung, die
 diesen Reiter narrensicher und weitgehend automatisch machen soll, ist festgehalten in

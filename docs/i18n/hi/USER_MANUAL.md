@@ -1578,6 +1578,8 @@ python scripts/verify_custody.py custody_bundle.json [--pin]
 python scripts/verify_evidence.py bundle.json [signer_pubkey]
 ```
 
+**एग्ज़िट कोड ही नतीजा है।** हर ऑफ़लाइन जाँचने वाला (`verify_custody.py`, `verify_evidence.py`, `verify_claim_trail.py`) एक `RESULT` पंक्ति पर ख़त्म होता है, जो केवल उसके एग्ज़िट कोड से बनती है; फ़ैसले जैसी दिखने वाली कोई भी दूसरी पंक्ति बंडल से उद्धृत पाठ है।
+
 पूरा design — और हर व्यवस्था ठीक-ठीक क्या साबित करती है और क्या **नहीं** करती —
 [`docs/USER_MANUAL.md`](USER_MANUAL.md) में है। *(इस टैब को बिल्कुल आसान और
 काफ़ी हद तक स्वचालित बनाने का एक नियोजित बड़ा बदलाव

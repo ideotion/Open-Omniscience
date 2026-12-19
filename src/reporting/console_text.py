@@ -132,3 +132,9 @@ def console_wrap(text: object, *, first: str, rest: str, width: int = 79) -> lis
         used += w
     lines.append(prefix + "".join(chunk))
     return lines
+
+
+def result_line(code: int, meaning: str, *, label: int = 15) -> str:
+    """Row 1227 (coordinator ruling): every offline verifier ends with this line, built from its own exit code and
+    fixed words only, never from the bundle, so the last line on the screen is always the checker's own verdict."""
+    return f"{'RESULT':<{label}}: {meaning} (exit code {code})"

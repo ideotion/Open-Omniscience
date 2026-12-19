@@ -50,7 +50,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.custody.log import ACCEPTED_UNENDORSED_NOTE, scope_note, verify_export_report  # noqa: E402
-from src.reporting.console_text import console_field, console_safe, console_wrap, use_stream  # noqa: E402
+from src.reporting.console_text import (  # noqa: E402
+    console_field,
+    console_safe,
+    console_wrap,
+    result_line,
+    use_stream,
+)
 
 
 def _say(line: object, *, file=None) -> None:
@@ -83,7 +89,10 @@ def main(argv: list[str]) -> int:
         # A file cut mid-record is not JSON at all: refused by name, never a traceback.
         _say("VERIFIED       : False")
         _say("ISSUES:")
-        _say(f"  - not a readable custody bundle ({type(exc).__name__}: {exc}); a file cut mid-record reads like this")
+        for line in console_wrap(f"not a readable custody bundle ({type(exc).__name__}: {exc}); a file cut mid-record "
+                                 "reads like this", first="  - ", rest="    "):
+            _say(line)
+        _say(result_line(1, "NOT VERIFIED"))
         return 1
     if not isinstance(bundle, dict):
         bundle = {"entries": bundle}
@@ -145,10 +154,17 @@ def main(argv: list[str]) -> int:
             for line in console_wrap(i, first="  - ", rest="    "):
                 _say(line)
     if not ok:
-        return 1
-    if unendorsed:
-        return 4  # R716: never a plain "verified" when an unendorsed key change was accepted
-    return 3 if report["format_note"] else 0  # R714: never the same answer for the weaker format
+        code, meaning = 1, "NOT VERIFIED"
+    elif unendorsed:
+        # R716: never a plain "verified" when an unendorsed key change was accepted
+        code, meaning = 4, "verified only by accepting an unendorsed key change"
+    elif report["format_note"]:
+        code, meaning = 3, "verified, older and weaker bundle format"  # R714: never the same answer
+    else:
+        code, meaning = 0, "VERIFIED"
+    # row 1227 (coordinator ruling): the verdict again, last, from the exit code alone: no bundle text is on this line
+    _say(result_line(code, meaning))
+    return code
 
 
 if __name__ == "__main__":

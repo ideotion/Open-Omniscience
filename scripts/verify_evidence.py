@@ -21,7 +21,7 @@ from pathlib import Path
 # Allow running from a checkout without installation.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from src.reporting.console_text import console_field, console_safe, use_stream  # noqa: E402
+from src.reporting.console_text import console_field, console_safe, result_line, use_stream  # noqa: E402
 from src.reporting.evidence import verify_bundle  # noqa: E402
 
 #: Row 1214: a value printed alone after a 17-column label is cut to this many terminal columns (wide characters count
@@ -128,6 +128,8 @@ def main(argv: list[str]) -> int:
              f"{console_field(left_out.get('source_being_deleted'))} from a source being deleted (as stated by the signer)")
     _say(f"public_key     : {_key(bundle.get('public_key') if isinstance(bundle, dict) else None)}")
     _say(f"VERIFIED       : {ok}  ({reason})")
+    # row 1227 (coordinator ruling): the verdict again, last, from the exit code alone: no bundle text is on this line
+    _say(result_line(0 if ok else 1, "VERIFIED" if ok else "NOT VERIFIED"))
     return 0 if ok else 1
 
 

@@ -1544,6 +1544,8 @@ python scripts/verify_custody.py custody_bundle.json [--pin]
 python scripts/verify_evidence.py bundle.json [signer_pubkey]
 ```
 
+**終了コードが結果です。** オフラインの各検証ツール（`verify_custody.py`、`verify_evidence.py`、`verify_claim_trail.py`）は、終了コードだけから作られる `RESULT` 行で終わります。判定のように見えるほかの行は、バンドルから引用されたテキストです。
+
 設計の全体像 — そして各仕組みが何を証明し、何を証明 **しない** のか — は
 [`docs/USER_MANUAL.md`](USER_MANUAL.md) にあります。*（このタブを誰にでも扱えて、ほぼ自動で動くものに
 する全面改修の計画は、[`docs/ROADMAP.md`](archive/roadmaps/DESIGN_MEMORY_pre-0.2.md) に

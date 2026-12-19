@@ -1604,6 +1604,8 @@ python scripts/verify_custody.py custody_bundle.json [--pin]
 python scripts/verify_evidence.py bundle.json [signer_pubkey]
 ```
 
+**O código de saída é o resultado.** Cada verificador offline (`verify_custody.py`, `verify_evidence.py`, `verify_claim_trail.py`) termina com uma linha `RESULT` construída apenas a partir do seu código de saída; qualquer outra linha que pareça um veredito é texto citado do pacote.
+
 O projeto completo — e exatamente o que cada mecanismo prova e **não** prova — está
 em [`docs/USER_MANUAL.md`](USER_MANUAL.md). *(Uma reformulação planejada para tornar
 esta aba à prova de leigos e em grande parte automática está registrada em
