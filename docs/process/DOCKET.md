@@ -1326,6 +1326,9 @@ Found while building and reading draft PRs #2564 (row 409 claims), #2565 (row 40
 | 1195 | restore, coordinator-class (Plan 12-19): a backup missing a window table, or whose window key has no usable index, failed part-way or merged in quadratic time. Fix: refused by name before any write, x12 (conflict_events may be absent: its own step reads that). | lane P, #2738 | small |
 | 1196 | restore wording, low (Plan 12-19): a refused custody log was reported in corpus words. Fix: the refusal names the custody log, and the import summary says it was left out, x12. | lane P, #2738 | small |
 | 1200 | restore, low (Plan 12-19, folded into 1195): a window table missing a non-key column the merge reads failed with an opaque driver error. Fix: every model column checked, refused by name x12. | lane P, #2738 | small |
+| 1207 | restore, medium (security read of #2738; older than it): the merge's row-size sample put the backup's own column names into its SQL without quoting them. Fix: quoted as identifiers. | lane P, #2738 | small |
+| 1208 | restore, low (security delta read of #2738; older than it): the check for an incoming index led by article_id put the backup's own index names into a PRAGMA without quoting them, so a crafted name could answer for another index. Fix: quoted as identifiers. | lane P, #2738 | small |
+| 1209 | restore wording, low (reads of #2738; older than it): the refusal of an unknown definition kind, and a legacy single-file queue item's refusal after "400: ", still show in English. | lane P, after 1199 | small |
 
 ## 2026-12-17 (web lane S3, audit round 2): rows 1049, 1050, 1051, 1054, 1055, 1065, 1066, 1067, 1076 (#2695)
 
