@@ -304,3 +304,27 @@ def test_a_dossier_save_that_no_longer_matches_its_review_is_refused_row1178(cli
     db.commit()
     ok = client.post("/api/reports/evidence", json={"dossier_qid": ZED, "lang": "en", "expected": expected})
     assert ok.status_code == 200 and ok.json()["manifest"]["item_count"] == plan["articles"]
+
+
+def test_a_joined_article_set_aside_after_the_gate_refuses_rather_than_signs_row1188(client, db, seeded, lanes, key_path, monkeypatch):  # noqa: F811,E501
+    """Row 1188: the dossier's joined articles are gated, then read through the re-gated read; one set aside between
+    the two refuses (409) rather than being signed."""
+    from src.database.models import Article
+    from src.reporting import evidence_scope as es
+
+    real = es.gate_listed_ids
+
+    def gate_then_quarantine(session, given, **kw):
+        kept, left = real(session, given, **kw)
+        db.get(Article, seeded["a3"]).quarantined = True
+        db.commit()
+        return kept, left
+
+    monkeypatch.setattr(es, "gate_listed_ids", gate_then_quarantine)
+    try:
+        r = client.post("/api/reports/evidence", json={"dossier_qid": ZED, "lang": "en"})
+    finally:
+        monkeypatch.undo()
+        db.get(Article, seeded["a3"]).quarantined = False
+        db.commit()
+    assert r.status_code == 409 and r.json()["detail"] == es.LIST_CHANGED
