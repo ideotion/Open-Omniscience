@@ -122,6 +122,13 @@ Pada **peluncuran berikutnya**, penyimpanan sudah dibuat, jadi Anda langsung men
 permintaan **buka kunci** untuk frasa sandi yang sama. Jalankan tanpa antarmuka/terskrip memberikannya melalui
 `OO_DB_PASSPHRASE`; operasi tanpa enkripsi (plaintext) tetap merupakan pilihan eksplisit (`OO_DB_PLAINTEXT=1`).
 
+**Saat pustaka dibuka.** Pustaka yang besar bisa memerlukan waktu untuk terbuka setelah dibuka
+kuncinya. Aplikasi langsung menjawab dengan halaman **Menyiapkan korpus Anda…** yang menyebut
+langkah yang sedang berjalan (membuka basis data, menyegarkan statistik pencarian, memuat katalog
+sumber, menghitung korpus Anda), lalu membuka aplikasi sendiri begitu pustaka siap; tautan yang
+Anda ikuti dan memuat pencarian tetap dipertahankan. Jika basis data tidak dapat dibuka, halaman
+mengatakannya dan meminta Anda memulai ulang aplikasi; log diagnostik menyebut langkah yang gagal.
+
 ### Penyiapan terpandu & layar Beranda
 
 Setelah Anda masuk, **penyiapan terpandu** satu kali di dalam aplikasi (dialog bertahap) dapat memandu Anda
@@ -381,6 +388,19 @@ palet perintah (Ctrl/⌘-K).
   besar lama dan baris "Tindakan cepat" telah dihapus — Beranda langsung terbuka pada
   Ringkasan.)*
 
+**Saat umpan bahaya gagal.** Kepala panel **Peringatan** menunjukkan kapan snapshot bahaya diambil
+dan berapa umurnya. Jika umpan gempa bumi (USGS) atau umpan bencana (GDACS) gagal pada penyegaran
+terakhir, catatan sebelumnya tetap ada, dan kepala panel menyebut umpan mana yang gagal serta
+tanggal catatan yang ditampilkan, atau bahwa tidak ada catatannya yang ditampilkan. Tanpa snapshot
+sama sekali, tertulis *Tidak ada snapshot bahaya lokal — hening bukan berarti aman.*
+
+**Berkas yang tidak dapat dibaca aplikasi.** Jika berkas yang menyimpan anotasi Anda, penciutan yang
+Anda terapkan, kartu yang Anda abaikan, atau alasan pengabaian tidak dapat dibaca, aplikasi tidak
+menganggapnya kosong. Aplikasi mengganti namanya menjadi `<nama>.unreadable-<tanggal dan waktu>` di
+folder data Anda, memulai berkas baru, dan satu baris di Beranda menyebut salinannya. Tidak ada
+isinya yang dihapus. Salinan itu bukan bagian dari cadangan; pindahkan atau hapus setelah Anda
+memeriksanya, dan baris itu akan hilang.
+
 ### 3.0a Aktivitas & Pengelola tugas
 
 **Kegunaannya:** melihat — dan mengarahkan — semua yang dikerjakan aplikasi di
@@ -540,6 +560,24 @@ Semuanya didukung indeks dan dicari hanya di mesin ini; kueri yang baru
 setengah diketik tidak pernah dianggap galat. Memilih *"Jalankan pencarian Boolean lengkap"* membawa Anda ke
 tab ini dengan kueri sudah terisi, sehingga setiap kemampuan di atas tetap hanya berjarak satu
 langkah.
+
+**Apa yang ditolak pencarian, dan apa yang ditinggalkannya.** Pencarian yang hanya berisi pengecualian
+(`NOT election`, `-election`) tidak menyebut apa pun untuk dicari, jadi ditolak dengan pesan yang
+jelas, di daftar maupun di ekspor: tambahkan kata yang dicari, atau filter seperti `source:`
+(`climate NOT opinion` berfungsi). Saat rentang tanggal ditetapkan, artikel tanpa tanggal terbit
+tidak mungkin masuk ke dalamnya: baris hitungan lalu menyebut berapa artikel semacam itu yang juga
+cocok dan ditinggalkan (atau *setidaknya* berapa, atau bahwa jumlahnya tidak dihitung di seluruh
+berkas pustaka Anda).
+
+**Riwayat pencarian** mati sampai Anda menyalakannya, di subtab **Lanjutan** analisis → **Riwayat
+pencarian** → *Simpan riwayat pencarian saya*. Riwayat disimpan di dalam pustaka Anda di mesin ini (cadangan pustaka ikut membawanya), tidak pernah masuk ekspor artikel dan tidak pernah masuk berkas diagnostik; **Hapus riwayat**
+menghapus setiap entri. Selama mati, tab pencarian Anda yang terbuka hanya hidup di memori halaman:
+tab itu tertutup bersama halaman, dan tab yang disimpan versi sebelumnya di penyimpanan peramban
+dihapus. Tampilan sederhana lalu hanya menyimpan tampilan, urutan, serta cakupan negara dan bahasa, bukan kata-kata Anda.
+
+**Tautan ke situs luar bertanya dulu.** Mengekliknya, dengan tombol kiri atau tengah, lebih dulu
+menanyakan *Buka tautan eksternal ini di peramban Anda?* dan menampilkan alamat lengkapnya; pembaca
+artikel dan pembaca hukum bertanya dengan cara yang sama sebelum permintaan langsung apa pun.
 
 ### 3.1a Analisis — jendela korpus
 
@@ -1217,6 +1255,21 @@ pemberitahuan penarikan, dan catatan yang ditarik dari PubMed masing-masing mend
 sendiri. Berkas pembaruan hanya memuat makalah yang baru-baru ini direvisi NLM, sehingga
 sebagian besar makalah yang dikutip artikel Anda **belum ditemukan**: jumlahnya ditampilkan,
 dan makalah yang tidak ditemukan di sini tidak berarti tidak ada di PubMed.
+
+**Pemeriksaan penarikan dengan Crossref.** Berkas pembaruan hanya memuat revisi terbaru, jadi makalah
+yang ditarik bertahun-tahun lalu bisa tampil di sini sebagai catatan jurnal biasa. Di bawah tombol
+PubMed, **Periksa penarikan dengan Crossref** menanyakan kepada `api.crossref.org` apakah makalah
+yang disimpan di sini ditarik atau dikoreksi; Crossref mencantumkan pemberitahuan yang dilaporkan
+penerbit dan Retraction Watch kepadanya. **Yang keluar dari komputer Anda:** DOI makalah yang
+disimpan di sini (menunjukkan makalah mana yang dikutip artikel Anda), satu permintaan per DOI,
+bawaan 200 per jalan dan paling banyak 1.000; Crossref juga melihat alamat internet komputer ini dan
+waktu setiap permintaan. Tidak ada kunci, nama, atau data kontak yang dikirim. Pemeriksaan melewati
+jendela persetujuan dan ditolak selama mode pesawat menyala. Setiap makalah lalu menampilkan jawaban
+Crossref di samping kelas yang dinyatakan catatan PubMed-nya, tidak pernah menggantikannya:
+penarikan tercantum, pemberitahuan lain tercantum, tidak ada yang tercantum, atau tidak ada di
+Crossref. *Tidak ada yang tercantum* adalah yang dimiliki Crossref hari itu, bukan bukti bahwa
+makalah itu bertahan, dan makalah yang belum pernah diperiksa terbaca *belum diperiksa*, tidak pernah
+*tidak ditarik*. Saat jawaban Crossref berubah, jawaban sebelumnya disimpan beserta tanggalnya.
 
 ### 3.7 Wikipedia *(di Pengaturan → Wikipedia)*
 
@@ -1935,6 +1988,31 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
 
   Tata kelola dan batas merah penggunaan ganda yang membatasi semua ini ada di
   [`GOVERNANCE.md`](GOVERNANCE.md) (juga di **Bantuan & dokumen**).
+
+**Impor: mempertahankan analisis yang dibuat versi lain.** Untuk cadangan yang dianalisis oleh versi
+lain aplikasi (Python, Unicode, atau pustaka pemisah kata yang berbeda), dialog impor menawarkan
+*Pertahankan analisis dari versi lain jika sampelnya cocok*, tidak dicentang secara bawaan. Tanpanya,
+artikel-artikel itu dianalisis ulang di sini, yang menghabiskan sebagian besar waktu impor.
+Dengannya, hingga 300 artikel acak per bahasa dianalisis ulang dan dibandingkan; jika semuanya
+cocok, analisis bahasa itu dipertahankan dan setiap artikel tersebut ditandai. Sampel tidak dapat
+membuktikan bahwa setiap artikel cocok: dengan 300 artikel yang cocok, bagian yang berbeda
+kemungkinan di bawah 1% (keyakinan 95%). **Pengaturan → Data & cadangan → Penyimpanan → Analisis
+yang diperiksa dengan sampel** menghitung artikel yang ditandai, dan **Konfirmasikan** menganalisisnya
+ulang di latar belakang; menghentikannya mempertahankan tanda pada yang belum dikonfirmasi.
+
+**Impor… → Salinan pengaman** mencantumkan salinan lengkap pustaka Anda yang dibuat aplikasi
+sebelum sebuah impor mengubah apa pun, dan salinan yang ditinggalkan enkripsi yang tidak selesai di
+samping sebuah penyimpanan, masing-masing dengan ukurannya; salinan yang sudah boleh dihapus memiliki tombol **Hapus** (salinan yang dibuat setelah impor terakhir yang selesai dan diperiksa tetap ada sampai impor berikutnya selesai dan diperiksa). Salinan sisa yang
+mungkin tidak terenkripsi ditimpa sebelum dihapus (pada SSD atau sistem berkas copy-on-write, drive
+mungkin masih menyimpan salinan lama blok-bloknya). Tidak ada yang dapat dihapus di sini selama impor, pemulihan, pencadangan, snapshot, atau penghapusan sedang berjalan; salinan sisa juga menunggu selama enkripsi berjalan, dan salinan yang masih dibuat oleh enkripsi tidak pernah dihapus.
+
+**Instalasi AI dan mode pesawat.** Beralih ke luring (mode pesawat atau sakelar pemutus jaringan)
+langsung menghentikan unduhan instalasi AI; tugas itu menyebut bahwa ia berhenti karena aplikasi
+beralih ke luring dan bahwa instalasi mungkin tidak lengkap: jalankan lagi setelah daring. Instalasi
+yang dimulai di dalam jendela waktu yang Anda izinkan untuk unduhan AI dapat selesai setelah batas
+waktu jendela itu: teks persetujuan mengatakannya sebelum Anda setuju, lalu sebuah bilah di atas
+menunjukkan bahwa unduhan masih berjalan, dengan **Hentikan**. Hanya unduhan itu yang berlanjut;
+setiap permintaan lain ditolak.
 
 ### 3.10 Bantuan & dokumen
 
@@ -3151,6 +3229,15 @@ SEC EDGAR). Pada peluncuran pertama, semuanya dimasukkan sebagai sumber biasa ya
 Subkumpulan **dokumen hukum terkonsolidasi** yang stabil dan terkenal yang telah dikurasi (mis. Human
 Rights Act Inggris, GDPR Uni Eropa, Konstitusi AS) didaftarkan untuk **pelacakan perubahan** sejak
 awal.
+
+**Negara bagian, provinsi, dan subdivisi lain.** Sebuah undang-undang dapat termasuk dalam subdivisi
+suatu negara: baris katalog dapat menyebut `subdivision:` dengan kode ISO 3166-2-nya (misalnya
+`DE-BY`), atau ID relasi OpenStreetMap jika tidak ada kode, lalu pembaca hukum menampilkan baris
+**Subdivisi**. Laporan cakupan hukum (`law-coverage.json` dalam berkas diagnostik) memiliki bagian
+subnasional untuk lima keluarga (negara bagian AS, Länder Jerman, provinsi Kanada, kanton Swiss, dan
+negara bagian India), 130 yurisdiksi, masing-masing dalam salah satu dari empat keadaan: dilacak, terverifikasi tetapi belum dilacak, belum terverifikasi, atau tanpa sumber yang memenuhi syarat; unit tingkat pertama lain dari negara-negara yang sama dilaporkan terpisah. Pada instalasi baru tidak ada yang
+dilacak atau terverifikasi: berkas robots dan lisensi sumber kandidat belum dibaca, dan kandidat
+tidak pernah dihitung sebagai terverifikasi. Bagian ini belum memiliki layar sendiri.
 
 ### Cara kerja pelacakan (memakai ulang mesin Wikipedia)
 

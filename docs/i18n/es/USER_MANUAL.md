@@ -126,6 +126,14 @@ solicitud de **desbloqueo** con la misma frase de contraseña. Las ejecuciones s
 scripts la proporcionan con `OO_DB_PASSPHRASE`; funcionar sin cifrado sigue siendo una elección
 explícita (`OO_DB_PLAINTEXT=1`).
 
+**Mientras se abre la biblioteca.** Una biblioteca grande puede tardar en abrirse después del
+desbloqueo. La aplicación responde enseguida con una página **Preparando tu corpus…** que
+nombra el paso en curso (abrir la base de datos, actualizar las estadísticas de búsqueda,
+cargar el catálogo de fuentes, contar su corpus) y abre la aplicación por sí sola cuando la
+biblioteca está lista; un enlace seguido que llevaba una búsqueda se conserva. Si la base de
+datos no se puede abrir, la página lo dice y le pide que reinicie la aplicación; el registro
+de diagnóstico nombra el paso que falló.
+
 ### La configuración guiada y la pantalla de Inicio
 
 Una vez dentro, una **configuración guiada (guided setup)** única dentro de la aplicación (un
@@ -396,6 +404,20 @@ la paleta de comandos (Ctrl/⌘-K).
   simplemente muestra un estado vacío honesto, sin tarjeta de bienvenida. *(Se eliminaron el antiguo
   saludo de portada y la fila de «Acciones rápidas»: Inicio se abre directamente en el Resumen.)*
 
+**Cuando falla una fuente de peligros.** El encabezado del panel **Alertas** muestra cuándo se
+tomó la instantánea de peligros y su antigüedad. Si la fuente de terremotos (USGS) o la de
+desastres (GDACS) falló en la última actualización, sus registros anteriores se mantienen, y el
+encabezado dice qué fuente falló y la fecha de los registros mostrados, o que no se muestra
+ninguno de sus registros. Sin ninguna instantánea, indica *No hay instantánea local de
+peligros: el silencio no es seguridad.*
+
+**Un archivo que la aplicación no pudo leer.** Si el archivo que guarda sus anotaciones, sus
+agrupaciones aplicadas, sus tarjetas descartadas o sus motivos de descarte no se puede leer,
+la aplicación no lo trata como vacío. Lo renombra a `<nombre>.unreadable-<fecha y hora>` en su
+carpeta de datos, empieza un archivo nuevo y una línea en Inicio nombra la copia. No se borra
+nada de ella. La copia no forma parte de una copia de seguridad; muévala o bórrela cuando la
+haya revisado, y la línea desaparece.
+
 ### 3.0a Actividad y el Administrador de tareas
 
 **Para qué sirve:** ver —y dirigir— todo lo que la aplicación hace en segundo plano, desde
@@ -563,6 +585,26 @@ grupo indicado en su encabezado. Todo se apoya en índices y se busca solo en es
 consulta a medio escribir nunca es un error. Elegir *«Ejecutar la búsqueda booleana completa»* le
 lleva a esta pestaña con la consulta ya rellenada, así que todas las capacidades anteriores quedan a
 un paso.
+
+**Lo que una búsqueda rechaza y lo que deja fuera.** Una búsqueda hecha solo de exclusiones
+(`NOT election`, `-election`) no nombra nada que buscar, así que se rechaza con un mensaje
+claro, tanto en la lista como en la exportación: añada una palabra que encontrar o un filtro
+como `source:` (`climate NOT opinion` funciona). Cuando hay un intervalo de fechas, un artículo
+sin fecha de publicación no puede caer dentro: la línea del recuento dice entonces cuántos de
+esos artículos también coincidían y se dejaron fuera (o *al menos* cuántos, o que el número no
+se contó en todos los archivos de su biblioteca).
+
+El **Historial de búsqueda** está desactivado mientras no lo active, en la subpestaña
+**Avanzado** del análisis → **Historial de búsqueda** → *Guardar un historial de mis búsquedas*.
+Se guarda dentro de su biblioteca en esta máquina (una copia de seguridad de la biblioteca lo lleva), nunca en una exportación de artículos y nunca en un archivo de diagnóstico; **Borrar el historial** elimina cada entrada. Mientras está
+desactivado, sus pestañas de búsqueda abiertas viven solo en la memoria de la página: se
+cierran con ella, y las pestañas que una versión anterior guardó en el almacenamiento del
+navegador se eliminan. La vista simple guarda entonces solo la vista, el orden y los ámbitos de país e idioma, no sus palabras.
+
+**Un enlace a un sitio externo pregunta primero.** Un clic en él, con el botón izquierdo o el
+central, pregunta primero *¿Abrir este enlace externo en su navegador?* y muestra la dirección
+completa; los lectores de artículos y de leyes preguntan igual antes de cualquier petición en
+vivo.
 
 ### 3.1a Análisis: la ventana de corpus
 
@@ -1246,6 +1288,22 @@ cada uno su propia insignia. Los archivos de actualización solo contienen los a
 la NLM revisó recientemente, así que la mayoría de los artículos que citan sus artículos
 **aún no se encontrarán**: se muestra cuántos son, y un artículo que no se encuentra aquí no
 falta por ello en PubMed.
+
+**Comprobación de retractaciones con Crossref.** Los archivos de actualización solo traen
+revisiones recientes, así que un artículo retractado hace años puede aparecer aquí como un
+simple registro de revista. Bajo el botón de PubMed, **Comprobar retractaciones con Crossref**
+pregunta a `api.crossref.org` si los artículos guardados aquí fueron retractados o corregidos;
+Crossref lista los avisos que le comunican las editoriales y Retraction Watch. **Lo que sale de
+su ordenador:** los DOI de los artículos guardados aquí (muestran qué artículos citan sus
+noticias), una petición por cada uno, 200 por pasada por defecto y 1.000 como máximo; Crossref
+ve además la dirección de internet de este ordenador y la hora de cada petición. No se envía
+ninguna clave, ningún nombre ni ningún dato de contacto. La comprobación pasa por la ventana de
+consentimiento y se rechaza mientras el modo avión está activo. Cada artículo muestra luego la
+respuesta de Crossref junto a la clase que indica su registro de PubMed, nunca en su lugar:
+retractación listada, otro aviso listado, ninguno listado, o no está en Crossref. *Ninguno
+listado* es lo que Crossref tenía ese día, no la prueba de que el artículo se sostiene, y un
+artículo nunca comprobado se lee *no comprobado*, nunca *no retractado*. Cuando la respuesta de
+Crossref cambia, la anterior se conserva con su fecha.
 
 ### 3.7 Wikipedia *(en Ajustes → Wikipedia)*
 
@@ -1964,6 +2022,33 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
 
   La gobernanza y las líneas rojas de doble uso que delimitan todo esto están en
   [`GOVERNANCE.md`](GOVERNANCE.md) (también en **Ayuda y documentación**).
+
+**Importar: conservar el análisis hecho por otra versión.** Para una copia de seguridad
+analizada por otra versión de la aplicación (otro Python, Unicode o biblioteca de división en
+palabras), el diálogo de importación ofrece *Conservar el análisis de otra versión donde una
+muestra coincide*, sin marcar por defecto. Sin ella, esos artículos se analizan de nuevo aquí,
+lo que ocupa la mayor parte del tiempo de una importación. Con ella, hasta 300 artículos al azar
+por idioma se analizan de nuevo y se comparan; donde todos coinciden, se conserva el análisis de
+ese idioma y cada uno de esos artículos queda marcado. Una muestra no puede probar que todos los
+artículos coinciden: con 300 artículos coincidentes, la proporción que difiere es probablemente
+inferior al 1 % (95 % de confianza). **Ajustes → Datos y copia de seguridad → Almacenamiento →
+Análisis comprobado por muestra** cuenta los artículos marcados, y **Confirmarlos** los analiza
+de nuevo en segundo plano; una detención conserva la marca de los que aún no se han confirmado.
+
+**Importar… → Copias de protección** lista las copias completas de su biblioteca que la
+aplicación hizo antes de que una importación cambiara nada, y las copias que un cifrado no
+terminado dejó junto a una base, cada una con su tamaño; una copia que ya se puede eliminar tiene un botón **Eliminar** (la copia hecha tras la última importación terminada y comprobada se queda hasta que lo esté otra posterior). Una copia
+sobrante que quizá no esté cifrada se sobrescribe antes de eliminarse (en un SSD o en un
+sistema de archivos de copia en escritura, la unidad puede conservar aún copias antiguas de sus
+bloques). Nada de aquí se puede eliminar mientras se ejecuta una importación, una restauración, una copia de seguridad, una instantánea o un borrado; una copia sobrante espera también mientras se ejecuta un cifrado, y una copia que un cifrado aún está haciendo nunca se elimina.
+
+**Instalaciones de IA y modo avión.** Pasar a sin conexión (modo avión o el corte de red)
+detiene en el acto la descarga de una instalación de IA; la tarea dice que se detuvo porque la
+aplicación pasó a sin conexión y que la instalación puede estar incompleta: vuelva a lanzarla
+cuando esté en línea. Una instalación iniciada dentro de la ventana que permitió para las
+descargas de IA puede terminar después del plazo de esa ventana: el consentimiento lo dice
+antes de que acepte, y luego una barra arriba muestra que sigue descargando, con **Detener**.
+Solo esa descarga continúa; cualquier otra petición se rechaza.
 
 ### 3.10 Ayuda y documentación
 
@@ -3203,6 +3288,15 @@ documentos (CourtListener, SEC EDGAR). En el primer arranque se cargan como fuen
 Un subconjunto seleccionado de **documentos de derecho consolidado** estables y conocidos (p. ej.,
 la Human Rights Act del Reino Unido, el RGPD de la UE, la Constitución de EE. UU.) viene
 registrado de serie para el **seguimiento de cambios**.
+
+**Estados, provincias y otras subdivisiones.** Una ley puede pertenecer a una subdivisión de
+un país: una fila del catálogo puede indicar `subdivision:` con su código ISO 3166-2 (como
+`DE-BY`), o un identificador de relación de OpenStreetMap donde no existe código, y el lector de
+leyes muestra entonces una línea **Subdivisión**. El informe de cobertura de leyes
+(`law-coverage.json` en el archivo de diagnóstico) tiene una sección subnacional para cinco
+familias (estados de EE. UU., Länder alemanes, provincias canadienses, cantones suizos y estados de la India), 130 jurisdicciones, cada una en uno de cuatro estados: seguida, verificada pero aún no seguida, no verificada, o sin fuente admisible; las demás unidades de primer nivel de esos mismos países se informan aparte. En una instalación nueva ninguna está seguida ni verificada: aún no se han
+leído los archivos robots ni las licencias de las fuentes candidatas, y una candidata nunca
+cuenta como verificada. Esta sección aún no tiene pantalla propia.
 
 ### Cómo funciona el seguimiento (reutiliza el motor de Wikipedia)
 

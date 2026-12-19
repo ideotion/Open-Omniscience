@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-18,docs,Rows 1164-1166: Help manual x12 catches up with 0.7; 0.8 lane breadth record; RC12 poll design note,shipped,PR #2723,docs/USER_MANUAL.md; docs/i18n/*/USER_MANUAL.md; docs/product/RELEASE_0.8_GATE.md; docs/FUTURE_DEVELOPMENTS.md,S08-02 S4: nine 0.7 changes missing from the manual written in 12 languages (claim-checked against main; coverage already 12/12). S3: lane reach from shipped catalogues recorded; no real-machine breadth run exists. RC12: poll section rewritten as a design note only (R1086).
