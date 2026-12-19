@@ -206,7 +206,7 @@ _ALLOWED_SOCKET_IMPORTERS: dict[str, str] = {
         "when listing LOCAL interface IPs for the consent popup (invariant #14). "
         "No socket is constructed and nothing connects",
     "src/safety/data_volume.py":
-        "CONSTANTS ONLY -- socket.AF_INET6 sets the address family of the drive-waiting page's own LISTENING server "
+        "constant only, no connect -- socket.AF_INET6 sets the address family of the drive-waiting page's own LISTENING server "
         "(row 1176: OO_HOST=::1 or ::), bound to the app's own address and port; it never resolves or connects anywhere",
     "src/tui/panel.py":
         "the launcher window's terminal panel (R600). http.client to the literal HOST "
