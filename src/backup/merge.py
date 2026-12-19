@@ -848,7 +848,7 @@ def swap_in_corpus(working: Path, target: Path, *, check: Callable[[], None] | N
 def _flush_live_corpus_parent(target: Path) -> None:
     """Flush the folder that holds the live corpus after the swap renamed the merged copy onto it (row 1073).
 
-    The merged copy's data was flushed before the move, but the move is a change to the folder, and until the folder
+    The merged copy's data is on disk through SQLite's own commit and checkpoint syncs before the move, but the move is a change to the folder, and until the folder
     is flushed a power cut can bring the OLD corpus back under the name while the restore reported success. The swap
     has already happened when this runs, so a failure here is logged and the restore stands: undoing an atomic
     rename that worked to report a flush that did not would lose the merged corpus. A platform or filesystem that
@@ -1027,7 +1027,7 @@ def _space_cause(exc: BaseException) -> str | None:
             if (
                 (isinstance(link, OSError) and (link.errno in _DISK_FULL_ERRNOS or getattr(link, "winerror", None) in _DISK_FULL_WINERRORS))
                 or getattr(link, "sqlite_errorcode", None) == _SQLITE_FULL
-                or (is_driver_error(link) and "database or disk is full" in str(link).lower())
+                or (is_driver_error(link) and str(link).strip().lower() == "database or disk is full")  # whole text: names a backup carries can quote it
             ):
                 found = "drive"
             todo.append(link.__cause__)

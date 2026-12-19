@@ -51,7 +51,6 @@ if os.name != "nt":
 
 from src.database import open_stats, store_pins
 from src.monitoring import sentence
-from src.utils.drive_flush import drive_flush
 
 _LOG = logging.getLogger("database.connect")
 
@@ -2948,6 +2947,9 @@ def verified_store_copy(src_p: Path, dest_p: Path, *, read_back: bool = True) ->
 def _fsync_file(path: Path) -> None:
     """Flush a file this process just wrote to the disk, opened without following a link. Opened for writing (row 588):
     Windows refuses fsync on a read-only handle (EBADF), which failed every backup import there."""
+    # Imported here, not at module import: connect.py's import must not load src.utils (row 1074).
+    from src.utils.drive_flush import drive_flush
+
     fd = os.open(path, os.O_RDWR | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0))
     try:
         os.fsync(fd)
@@ -2960,6 +2962,9 @@ def _fsync_dir(path: Path) -> None:
     """Flush a directory's entries (POSIX); where a directory cannot be opened for that (Windows), nothing is done."""
     if os.name != "posix":
         return
+    # Imported here, not at module import (see _fsync_file).
+    from src.utils.drive_flush import drive_flush
+
     with contextlib.suppress(OSError):
         fd = os.open(path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0))
         try:

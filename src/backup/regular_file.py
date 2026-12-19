@@ -28,7 +28,6 @@ import stat
 from typing import BinaryIO
 
 from src.monitoring import sentence
-from src.utils.drive_flush import drive_flush
 
 #: The bit Windows sets in every reparse tag that stands for ANOTHER NAME (IsReparseTagNameSurrogate): symbolic links,
 #: junctions and mount points. Cloud placeholders and deduplicated files carry tags without it.
@@ -169,6 +168,9 @@ def replace_with(path: str | os.PathLike[str], data: bytes, *, tmp: str | os.Pat
             made = True
             fh.write(data)
             fh.flush()
+            # Imported here, not at module import: this module stays import-light (r312).
+            from src.utils.drive_flush import drive_flush
+
             os.fsync(fh.fileno())
             drive_flush(fh.fileno())  # row 1074: on macOS, the drive's own cache too
         os.replace(t, p)

@@ -8,8 +8,9 @@ write barriers), and on Windows the C runtime's ``fsync`` is ``FlushFileBuffers`
 no-op that says so.
 
 A filesystem that cannot (a network share, some removable drives answer ``ENOTSUP``/``EINVAL``) is named once on stderr
-and counted, and the caller's ``fsync`` stands: the write is as durable as that filesystem allows. Any other failure
-(``EIO``, ``ENOSPC``) is raised, as ``fsync``'s own is: the data may not be on the drive. The cost per call is measured by
+and counted, and the caller's ``fsync`` stands: the write is as durable as that filesystem allows. Only ``EIO``,
+``ENOSPC`` and ``EDQUOT`` are raised, as ``fsync``'s own are: the data may not be on the drive. Every other answer
+(``EBADF`` included) is read as "cannot", as SQLite reads every F_FULLFSYNC failure. The cost per call is measured by
 ``tests/test_drive_flush_row1074.py`` on the macOS CI leg and stated in the 0.7 release lines. Two records written per batch
 (the corpus lease file, the re-index cursor) skip it (``drive=False``): they are rebuilt or swept anyway.
 """
