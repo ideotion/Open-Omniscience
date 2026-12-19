@@ -1531,6 +1531,8 @@
   "Could not remove these copies, which may be open in another program:": "Diese Kopien konnten nicht entfernt werden; vielleicht sind sie in einem anderen Programm geöffnet:",
   "Could not remove: {error}": "Konnte nicht entfernt werden: {error}",
   "Could not resolve places:": "Orte ließen sich nicht zuordnen:",
+  "Could not restore this backup: a disk quota ran out. Free up space within your quota, then import again.": "Diese Sicherung konnte nicht wiederhergestellt werden: Ein Speicherkontingent ist ausgeschöpft. Schaffen Sie Platz innerhalb Ihres Kontingents und importieren Sie dann erneut.",
+  "Could not restore this backup: a drive ran out of space. Free up space, then import again.": "Diese Sicherung konnte nicht wiederhergestellt werden: Auf einem Laufwerk ist kein Platz mehr. Schaffen Sie Platz und importieren Sie dann erneut.",
   "Could not resume:": "Fortsetzen nicht möglich:",
   "Could not run:": "Ausführung nicht möglich:",
   "Could not save note: {error}": "Die Notiz konnte nicht gespeichert werden: {error}",

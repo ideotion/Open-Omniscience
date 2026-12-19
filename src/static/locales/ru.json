@@ -1531,6 +1531,8 @@
   "Could not remove these copies, which may be open in another program:": "Не удалось удалить эти копии; возможно, они открыты в другой программе:",
   "Could not remove: {error}": "Не удалось удалить: {error}",
   "Could not resolve places:": "Не удалось сопоставить места:",
+  "Could not restore this backup: a disk quota ran out. Free up space within your quota, then import again.": "Не удалось восстановить эту резервную копию: исчерпана дисковая квота. Освободите место в пределах квоты и импортируйте снова.",
+  "Could not restore this backup: a drive ran out of space. Free up space, then import again.": "Не удалось восстановить эту резервную копию: на одном из дисков закончилось место. Освободите место и импортируйте снова.",
   "Could not resume:": "Не удалось возобновить:",
   "Could not run:": "Не удалось выполнить:",
   "Could not save note: {error}": "Не удалось сохранить примечание: {error}",

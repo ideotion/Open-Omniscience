@@ -1531,6 +1531,8 @@
   "Could not remove these copies, which may be open in another program:": "Could not remove these copies, which may be open in another program:",
   "Could not remove: {error}": "Could not remove: {error}",
   "Could not resolve places:": "Could not resolve places:",
+  "Could not restore this backup: a disk quota ran out. Free up space within your quota, then import again.": "Could not restore this backup: a disk quota ran out. Free up space within your quota, then import again.",
+  "Could not restore this backup: a drive ran out of space. Free up space, then import again.": "Could not restore this backup: a drive ran out of space. Free up space, then import again.",
   "Could not resume:": "Could not resume:",
   "Could not run:": "Could not run:",
   "Could not save note: {error}": "Could not save note: {error}",
