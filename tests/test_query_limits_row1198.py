@@ -309,3 +309,32 @@ def test_every_search_route_refuses_by_name(client, call):
     got = call(client, _nested(QUERY_MAX_DEPTH + 1))
     assert got.status_code == 422, got.text
     assert got.json()["detail"] == {"error": QUERY_TOO_DEEP, "code": fts.QUERY_LIMIT_CODE, "i18n": True}
+
+
+def _andor(n: int, leaf: str) -> str:
+    return "".join(f"a{i} (w{i} OR " for i in range(n)) + leaf + ")" * n
+
+
+def test_a_watch_is_checked_with_the_index_forms_a_pass_renders(client):
+    """An Arabic prefix renders with its folded form in one more bracket; the save check renders it as the pass does."""
+    q = _andor(16, "مدرسة*")
+    with pytest.raises(QueryTooComplexError):
+        fts.check_search_readable(q)
+    got = client.post("/api/watches", json={"name": "w", "query": q, "threshold": 3, "window_days": 7})
+    assert got.status_code == 422 and got.json()["detail"]["error"] == QUERY_TOO_DEEP, got.text
+
+
+def test_an_exclusions_only_watch_is_checked_too(client):
+    """Its MATCH is the excluded part, which a pass also renders; a saved search may hold one beside filters."""
+    q = "-(" + _andor(17, "apple") + ")"
+    got = client.post("/api/watches", json={"name": "w", "query": q, "threshold": 0, "window_days": 7,
+                                            "filters": {"language": ["en"]}})
+    assert got.status_code == 422 and got.json()["detail"]["error"] == QUERY_TOO_DEEP, got.text
+
+
+def test_a_watch_the_pass_can_read_is_not_refused(client):
+    """No false refusal: with no cross-language ring for its words, the pass renders 16 levels of this shape fine."""
+    q = _andor(16, "apple")
+    fts.check_search_readable(q)  # the pass's own render reads
+    got = client.post("/api/watches", json={"name": "w", "query": q, "threshold": 3, "window_days": 7})
+    assert got.status_code == 200, got.text

@@ -1904,6 +1904,15 @@ def exact_where(parsed: ParsedQuery, *, outer: str, prefix: str = "oox") -> tupl
     )
 
 
+def check_search_readable(
+    query: str | None, *, expand: ExpandTerms | None = None, near_default: int = NEAR_DEFAULT, exact: bool = False
+) -> None:
+    """Row 1198: render ``query`` exactly as :func:`search_ids` does (grammar on, the article index's variants, the
+    excluded part too) and refuse it as a search would (:class:`QueryTooComplexError`, :class:`ExclusionShapeError`, any
+    :class:`SearchQueryError`), without running it. For a caller that stores a query to run later (a watch)."""
+    _grammar_sql(query, expand=expand, near_default=near_default, exact=exact, outer="article_fts.rowid")
+
+
 def _grammar_sql(
     query: str | None,
     *,
