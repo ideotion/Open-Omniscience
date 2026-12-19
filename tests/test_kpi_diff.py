@@ -235,3 +235,38 @@ def test_a_bar_without_a_run_prints_a_question_mark():
     row = m.diff_snapshots(old, new)["metrics"][0]
     assert row["old_bar_run"] == "" and row["new_bar_run"] == "b"
     assert "[bar 3, set again by run b (was ?)]" in m.format_report(m.diff_snapshots(old, new))
+
+
+def test_a_bar_whose_run_vanished_never_claims_it_was_set_again():
+    m = _mod()
+    old = _bar_snap({"value": 3, "unit": "s", "provenance": {"run": "a"}})
+    new = _bar_snap({"value": 3, "unit": "s"})
+    text = m.format_report(m.diff_snapshots(old, new))
+    assert "[bar 3 s, setting run no longer recorded (was a)]" in text and "set again" not in text
+
+
+def test_a_unit_that_appears_is_shown_as_no_unit_before():
+    m = _mod()
+    old = _bar_snap({"value": 3, "provenance": {"run": "a"}})
+    new = _bar_snap({"value": 3, "unit": "s", "provenance": {"run": "a"}})
+    assert "[bar 3 (no unit) -> 3 s]" in m.format_report(m.diff_snapshots(old, new))
+
+
+def test_a_hand_made_unit_cannot_forge_a_report_row():
+    m = _mod()
+    old = _bar_snap({"value": 3, "unit": "s", "provenance": {"run": "a"}})
+    new = _bar_snap({"value": 3, "unit": "s\n  K9   improved    1 -> 2", "provenance": {"run": "a"}})
+    text = m.format_report(m.diff_snapshots(old, new))
+    assert len(text.splitlines()) == 5 and "\n  K9" not in text and "s?  K9" in text
+
+
+def test_hostile_numbers_and_shapes_are_no_bar_not_a_crash(tmp_path):
+    m = _mod()
+    huge = _bar_snap({"value": 10 ** 400})
+    assert m.diff_snapshots(huge, huge)["metrics"][0]["new_bar"] is None
+    odd = _snap([dict(_m("K13", 2, "up"), verticals=5)])
+    assert m.diff_snapshots(odd, odd)["metrics"][0]["block_bars_changed"] == {}
+    big = tmp_path / "big.json"
+    big.write_text('{"schema": "oo-kpi-1", "metrics": [], "x": ' + "9" * 5000 + "}", encoding="utf-8")
+    with pytest.raises(m.KpiDiffError):
+        m.load_snapshot(str(big))

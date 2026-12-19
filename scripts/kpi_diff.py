@@ -51,7 +51,7 @@ def load_snapshot(path: str) -> dict:
     try:
         with open(path, encoding="utf-8") as fh:
             data = json.load(fh)
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError) as exc:  # JSONDecodeError is a ValueError; so is a >4300-digit integer
         raise KpiDiffError(f"{path}: cannot read a KPI snapshot ({exc})") from exc
     if not isinstance(data, dict) or data.get("schema") != _SCHEMA:
         raise KpiDiffError(
@@ -101,9 +101,12 @@ def classify(old: dict | None, new: dict | None) -> str:
 
 def _bar_value(bar):
     """The bar's number, or None when no bar is set (or the entry is not a finite number)."""
-    if isinstance(bar, dict) and _numeric(bar.get("value")) and math.isfinite(bar["value"]):
-        return bar["value"]
-    return None
+    if not isinstance(bar, dict) or not _numeric(bar.get("value")):
+        return None
+    try:
+        return bar["value"] if math.isfinite(bar["value"]) else None
+    except OverflowError:  # an integer too large for a float: no honest bar
+        return None
 
 
 def _bar_key(bar):
@@ -116,8 +119,11 @@ def _bar_key(bar):
 
 def _block_bars(metric):
     """K13's blocks each carry their own bar: {block name: the block's bar entry}."""
-    out = {}
-    for b in (metric or {}).get("verticals") or []:
+    out: dict = {}
+    verticals = (metric or {}).get("verticals")
+    if not isinstance(verticals, list):
+        return out
+    for b in verticals:
         if isinstance(b, dict) and b.get("vertical"):
             out[str(b["vertical"])] = b.get("bar")
     return out
@@ -143,13 +149,29 @@ def _bar_note(label: str, old_bar, new_bar, old_run, new_run, old_unit=None, new
     """One bracketed note naming what moved: the number or the unit ("3 s -> 3 ms"), and the setting run when it moved.
 
     Never "3 -> 3": when only the run moved it says the bar was set again, and a unit-only change names both units."""
+    label, old_run, new_run = _plain(label), _plain(old_run), _plain(new_run)
     same_value = old_bar == new_bar and old_bar is not None
-    if same_value and (old_unit or "") == (new_unit or ""):
-        return f"  [{label} {_shown(old_bar, old_unit)}, set again by run {new_run or '?'} (was {old_run or '?'})]"
-    note = f"  [{label} {_shown(old_bar, old_unit)} -> {_shown(new_bar, new_unit)}"
+    same_unit = (old_unit or "") == (new_unit or "")
+    if same_value and same_unit:
+        return f"  [{label} {_shown(old_bar, old_unit)}, {_run_moved(old_run, new_run, 'set again by run')}]"
+    note = f"  [{label} {_shown(old_bar, old_unit, same_unit)} -> {_shown(new_bar, new_unit, same_unit)}"
     if same_value and (old_run or "") != (new_run or ""):
-        note += f", set by run {new_run or '?'} (was {old_run or '?'})"
+        note += f", {_run_moved(old_run, new_run, 'set by run')}"
     return note + "]"
+
+
+def _run_moved(old_run, new_run, verb: str) -> str:
+    """Never claims a run that is not recorded: a bar whose setting run vanished says so instead of "run ?"."""
+    if not new_run:
+        return f"setting run no longer recorded (was {old_run or '?'})"
+    return f"{verb} {new_run} (was {old_run or '?'})"
+
+
+def _plain(text):
+    """One line of plain text: a hand-edited snapshot's unit, run or name cannot forge a report row."""
+    if text is None:
+        return None
+    return "".join(ch if ch.isprintable() else "?" for ch in str(text))
 
 
 def diff_snapshots(old: dict, new: dict) -> dict:
@@ -200,10 +222,13 @@ def diff_snapshots(old: dict, new: dict) -> dict:
     }
 
 
-def _shown(bar_value, unit=None) -> str:
+def _shown(bar_value, unit=None, same_unit=True) -> str:
     if bar_value is None:
         return "no bar"
-    return f"{bar_value} {unit}" if unit else str(bar_value)
+    unit = _plain(unit)
+    if unit:
+        return f"{bar_value} {unit}"
+    return str(bar_value) if same_unit else f"{bar_value} (no unit)"
 
 
 def format_report(report: dict) -> str:
@@ -213,9 +238,9 @@ def format_report(report: dict) -> str:
     ]
     for r in report["metrics"]:
         lines.append(
-            f"  {str(r['id']):4} {str(r['classification']):15} "
-            f"{str(r['old_value']):>10} -> {str(r['new_value']):<10}  "
-            f"({r['direction']})  {r['name'] or ''}"
+            f"  {_plain(r['id']):4} {str(r['classification']):15} "
+            f"{_plain(r['old_value']):>10} -> {_plain(r['new_value']):<10}  "
+            f"({_plain(r['direction'])})  {_plain(r['name']) or ''}"
             + (_bar_note("bar", r["old_bar"], r["new_bar"], r.get("old_bar_run"), r.get("new_bar_run"),
                          r.get("old_bar_unit"), r.get("new_bar_unit"))
                if r.get("bar_changed") else "")

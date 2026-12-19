@@ -172,7 +172,7 @@ head). The alternative, freezing the eight tables for good, is refused.
 original part is never opened read-write. A free-space check comes first; the full open checks and the compiled-list
 match run on a read-only open; the upgrade runs on a COPY, which must pass the normal exact check and is fsynced and then
 renamed atomically over the original. The original stays untouched until the copy passes; a leftover copy is removed at
-the next open and never adopted; a stray `-journal` or `-wal` beside a part is refused, never replayed. (2) A part's search
+the next start and never adopted; a stray `-journal` or `-wal` beside a part is refused, never replayed. (2) A part's search
 indexes are in its exact schema too, so a derived change F3 allows after the freeze (the R39 tokenizer rebuild, any
 change to the search DDL) would leave every existing part refused. New gate row 1081.21: when such a change ships (never
 under the import hold), each part's search index is rebuilt from that part's own text by the same copy route, one part
@@ -196,7 +196,7 @@ none may hold it, or the behaviour is stated (Windows refuses the rename); (8) t
 (10) a part path that is a link or not a regular file is refused; (11) 1081.21's "every article stays readable" needs the
 open path that reads a part whose only difference is its search objects, still exact on everything else, since today
 such a part is refused whole; (12) a stop discards the copy under the leftover rule and never renames a partial index into
-place. The coordinator made five of them precise and left (1), (3), (5), (6), (8) and (10) as written.
+place. The coordinator made six of them precise and left (1), (3), (5), (6), (8) and (10) as written.
 (2) "Unchanged" means the same device and file id, the same size and the same modification time, checked while the
 per-part lock of (3) has been held for the whole copy; where that lock cannot exclude other writers (another process, or
 a filesystem without usable locks), a digest of the original is compared instead; any mismatch refuses and keeps the
@@ -207,8 +207,9 @@ runs before the copy starts. (11) The read path is allowed only when the exact c
 outside the search objects identical to this build's: the part is opened read-only, immutable and query-only, its search
 objects are never queried or evaluated, the number of articles not yet searchable is shown, and any other difference
 still refuses the part whole. (12) A stop or a crash at any point leaves the original as the only file in use, and a
-copy's leftovers are removed at the next start under (3). Two security reads on the exact final head when either row is
-built.
+copy's leftovers are removed at the next start under (3). Where the 20:58 UTC order above runs checks on a read-only open of the original before the copy, (2) replaces it: copy
+first, every check on the copy, and any open of the original is immutable and query-only under (4). Two security reads on
+the exact final head when either row is built.
 
 **K8-2 — row 3 recorded in §1 (RULED: approved, wording only).** §1 point 2 now names the R1034 floor steps as the
 third non-additive boot path. Nothing to build.
