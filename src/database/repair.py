@@ -84,6 +84,7 @@ from typing import Any
 from src.database import damage, library_generation, salvage
 from src.jobs.background import BackgroundJob, Framed, JobContext, register_job
 from src.monitoring.secret_scrub import exception_text
+from src.utils.drive_flush import drive_flush
 
 _LOG = logging.getLogger(__name__)
 
@@ -572,6 +573,7 @@ def _durable(path: Path) -> None:
     fd = os.open(path, os.O_RDWR | getattr(os, "O_BINARY", 0))
     try:
         os.fsync(fd)
+        drive_flush(fd)  # row 1074: on macOS, the drive's own cache too
     finally:
         os.close(fd)
 
@@ -586,6 +588,7 @@ def _fsync_dir(folder: Path) -> None:
     try:
         with contextlib.suppress(OSError):
             os.fsync(fd)
+            drive_flush(fd)  # row 1074: on macOS, the drive's own cache too
     finally:
         os.close(fd)
 
@@ -1876,5 +1879,6 @@ def _write_json_atomic(path: Path, doc: dict[str, Any]) -> None:
     tmp.write_text(json.dumps(doc, indent=1, sort_keys=True), encoding="utf-8")
     with open(tmp, "r+b") as handle:
         os.fsync(handle.fileno())
+        drive_flush(handle.fileno())  # row 1074: on macOS, the drive's own cache too
     os.replace(tmp, path)
     _fsync_dir(path.parent)

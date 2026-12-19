@@ -134,7 +134,7 @@ def test_free_space_for_both_copies_is_checked_before_anything_is_written(tmp_pa
     monkeypatch.setattr("src.database.writer.gate_enabled", lambda: True)
     asked: list[int] = []
 
-    def _no_room(target, needed, *, what):
+    def _no_room(target, needed, *, what, **_kw):
         asked.append(needed)
         raise BackupSpaceError("Not enough free space for the restore")
 

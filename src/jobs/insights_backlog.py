@@ -31,7 +31,15 @@ import logging
 import threading
 from typing import Any
 
-from src.jobs.background import BackgroundJob, Framed, JobContext, register_job
+from src.jobs.background import (
+    BackgroundJob,
+    Framed,
+    JobContext,
+    StartHeldForRestore,
+    import_pause_open,
+    note_stood_aside_for_import,
+    register_job,
+)
 
 _LOG = logging.getLogger("jobs.insights_backlog")
 
@@ -82,6 +90,8 @@ def _drain(ctx: JobContext) -> dict:
         busy = _busy_reason()
         if busy:
             ended = busy
+            if busy == "exclusive_hold":
+                note_stood_aside_for_import(KIND)  # row 1110: an import's end starts it again
             break
         # The signal the page's own drain gave: an idle-maintenance slice already under way yields at its next batch.
         note_page_drain(by_job=True)
@@ -129,7 +139,11 @@ def _drain(ctx: JobContext) -> dict:
 
 
 # A writer: each batch commits keyword-index rows (tests/test_job_writer_flags.py).
-_JOB = register_job(BackgroundJob(KIND, "Indexing articles for Insights", _drain, is_writer=True, cancellable=True))
+# Row 1110: started by the Insights page by itself (never a button), it drains never-attempted rows: an import pauses it between two
+# batches and starts it again when it ends.
+_JOB = register_job(
+    BackgroundJob(KIND, "Indexing articles for Insights", _drain, is_writer=True, cancellable=True, resume_after_import=lambda: start())
+)
 
 
 def get_job() -> BackgroundJob:
@@ -147,9 +161,13 @@ def start() -> dict:
             return {"started": False, "reason": "stuck", "status": status}
     busy = _busy_reason()
     if busy:
+        if import_pause_open():
+            note_stood_aside_for_import(KIND)  # row 1110: asked while an import runs: its end asks again
         return {"started": False, "reason": busy, "status": status}
     try:
         return {"started": True, "reason": None, "status": _JOB.start()}
+    except StartHeldForRestore:
+        return {"started": False, "reason": "import", "status": _JOB.status()}  # row 1110: held; the import's end starts it
     except RuntimeError:
         return {"started": False, "reason": "running", "status": _JOB.status()}
 

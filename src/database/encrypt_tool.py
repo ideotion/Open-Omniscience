@@ -32,6 +32,7 @@ from src.database.connect import (
     is_encrypted_file,
     reencrypt_plain_to,
     snapshot_to_plaintext,
+    store_file,
 )
 from src.database.file_identity import note_replaced
 from src.monitoring import sentence
@@ -308,7 +309,8 @@ def _store_seen(p: Path) -> tuple:
     once the ``-wal`` was drained into the main file before the export, and again inside the window: any write by another
     connection in between changes one of them (a WAL commit grows the drained ``-wal``; a checkpoint writes the main file)."""
     st = os.stat(p)
-    with open(p, "rb") as f:
+    # Row 1072 (audit D3-10): read through the R789 reader, whose close never drops a lock a connection of this process holds
+    with store_file(p) as f:
         f.seek(24)
         counter = f.read(4)
     try:
@@ -375,7 +377,7 @@ def _main_file_digest(p: Path) -> str:
     import hashlib
 
     h = hashlib.sha256()
-    with open(p, "rb") as f:
+    with store_file(p) as f:  # row 1072: the R789 reader, as above
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()

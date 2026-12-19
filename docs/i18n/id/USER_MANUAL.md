@@ -1973,8 +1973,8 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
   Dua tindakan yang **tidak dapat dibatalkan** berada satu bagian lebih ke bawah, di **Lanjutan →
   Copot pemasangan dan hapus**, sengaja dijauhkan dari semua yang ada di atas:
 
-  - **Hapus darurat** — menghapus korpus, kunci, dan cache di mesin ini secara permanen
-    (dikonfirmasi dua kali). **Batasan:** menimpa di tempat *tidak* menjamin data
+  - **Hapus darurat** — menghapus korpus dan kunci di mesin ini secara permanen, beserta apa yang disimpan halaman ini di penyimpanan peramban (antara lain tab pencarian Anda)
+    (dikonfirmasi dua kali). **Riwayat dan cache milik peramban Anda sendiri berada di luar jangkauan aplikasi:** riwayatnya menyimpan alamat halaman yang Anda buka, termasuk pencarian, dan versi hingga 0.6.0 juga membiarkan cache-nya menyimpan artikel yang Anda baca. Hapus keduanya di peramban itu sendiri (*Hapus data penjelajahan*: riwayat penjelajahan dan file dalam cache). **Batasan:** menimpa di tempat *tidak* menjamin data
     tidak dapat dipulihkan pada SSD/flash — untuk itu, gunakan enkripsi disk penuh (LUKS/Qubes/Tails)
     dan musnahkan kuncinya. Tersedia juga CLI `panic` dan mode jalan `--ephemeral`
     (data hanya di RAM, dihapus saat keluar).

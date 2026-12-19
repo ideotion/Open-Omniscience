@@ -44,6 +44,7 @@ from pathlib import Path
 from typing import Any
 
 from src.monitoring.secret_scrub import record_text
+from src.utils.drive_flush import drive_flush
 
 #: The subfolder created inside a folder the operator picks, so pointing the app at a
 #: drive root (or at a folder they already keep other things in) leaves ONE named
@@ -264,6 +265,7 @@ def write_env_file(env: Path, body: str) -> None:
             fh.write(body)
             fh.flush()
             os.fsync(fh.fileno())
+            drive_flush(fh.fileno())  # row 1074: on macOS, the drive's own cache too
         # 0600, as install.sh records it. MEASURED redundant today and kept anyway,
         # with the measurement written down so nobody re-finds it as a survivor and
         # writes a vacuous test for it: `tempfile.mkstemp` already creates the file

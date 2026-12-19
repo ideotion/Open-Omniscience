@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-18,docs,row 1130 G-10 translated manuals panic wipe bullet mirrors the English,shipped,PR #2733,docs/i18n/*/USER_MANUAL.md,"11 translated manuals said the panic wipe deletes caches; now corpus and keys plus page browser storage, browser history and cache outside the app reach (cache kept articles up to 0.6.0), clear them in the browser."

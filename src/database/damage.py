@@ -99,6 +99,7 @@ from pathlib import Path
 from typing import Any
 
 from src.monitoring.secret_scrub import scrubbed_name
+from src.utils.drive_flush import drive_flush
 
 _LOG = logging.getLogger(__name__)
 
@@ -669,6 +670,7 @@ class DamageRegistry:
                         handle.write(text)
                         handle.flush()
                         os.fsync(handle.fileno())
+                        drive_flush(handle.fileno())  # row 1074: on macOS, the drive's own cache too
                 else:
                     tmp.write_text(text, encoding="utf-8")
                 os.replace(tmp, path)
@@ -1981,6 +1983,7 @@ def fsync_folder(folder: Path) -> None:
     try:
         with contextlib.suppress(OSError):
             os.fsync(fd)
+            drive_flush(fd)  # row 1074: on macOS, the drive's own cache too
     finally:
         os.close(fd)
 

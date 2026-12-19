@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-18,ui,row 1132 G-12 interface-language report reads its answer,shipped,PR #2733,src/static/app-boot.js;tests/test_interface_language_body_read_row1132.py,"no-store answers left the unread fire-and-forget POST in flight in Chromium, so network idle never came; body now read and dropped. No user effect."

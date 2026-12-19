@@ -139,11 +139,15 @@ _SPACE_FRAME = (
     "{what}: not enough free space — needs about {needed}, only {free} free at {path}. "
     "Free up space or choose another location, or use the large-data/volume backup for a big corpus."
 )
+_SPACE_FRAME_NO_HINT = (  # row 1073: a restore or the volume backup is not pointed at the volume backup
+    "{what}: not enough free space — needs about {needed}, only {free} free at {path}. "
+    "Free up space or choose another location."
+)
 _FOLDER_FRAME = "Not enough free space at {path}: needs {needed}, only {free} free."
 
 
 def test_the_free_space_frames_are_keyed_everywhere():
-    _keyed_everywhere(_SPACE_FRAME, _FOLDER_FRAME, "Backup", "Restore", "Volume backup",
+    _keyed_everywhere(_SPACE_FRAME, _SPACE_FRAME_NO_HINT, _FOLDER_FRAME, "Backup", "Restore", "Volume backup",
                       "Unpacking the backup to restore it",
                       "Filtering the newsletters out of the backup copy (no backup was written yet)")
     # ...and every `what` the server passes has a name here (a new one would read raw).

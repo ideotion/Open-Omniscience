@@ -588,7 +588,7 @@ def read_volume_set(
     from src.backup.artifact import preflight_free_space
 
     largest = max((((out / v["name"]).stat().st_size) for v in m["volumes"]), default=0)
-    preflight_free_space(Path(dest).parent, declared + largest, what="restore staging")
+    preflight_free_space(Path(dest).parent, declared + largest, what="restore staging", suggest_volume=False)
 
     whole = hashlib.sha256()
     written = 0
