@@ -20,6 +20,18 @@ import unicodedata
 # Zl/Zp: U+2028/U+2029; Cs: lone surrogates; Co/Cn: private use and unassigned, which a console may draw as anything.
 _UNSAFE_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp", "Cs", "Co", "Cn"})
 
+#: Row 1214 (round 6 reads): set by :func:`use_stream` when the console is not UTF-8. Every non-ASCII character is then
+#: written as its escape HERE, so what is measured is what is printed (the stream's own backslashreplace would print
+#: an unencodable character as a 6- or 10-column escape the width count never saw).
+_ascii_only = False
+
+
+def use_stream(stream) -> None:
+    """Measure and escape for ``stream``: a console that is not UTF-8 gets ASCII only (see ``_ascii_only``)."""
+    global _ascii_only
+    enc = (getattr(stream, "encoding", None) or "").lower().replace("_", "-")
+    _ascii_only = enc not in ("utf-8", "utf8", "utf-8-sig")
+
 
 def console_safe(value: object) -> str:
     """``str(value)`` with every non-printing character escaped and backslashes doubled; one line, always."""
@@ -27,7 +39,7 @@ def console_safe(value: object) -> str:
     for ch in str(value):
         if ch == "\\":
             out.append("\\\\")
-        elif unicodedata.category(ch) in _UNSAFE_CATEGORIES:
+        elif unicodedata.category(ch) in _UNSAFE_CATEGORIES or (_ascii_only and ord(ch) > 0x7E):
             code = ord(ch)
             out.append(
                 f"\\x{code:02x}"
@@ -45,9 +57,9 @@ FIELD_MAX = 64
 
 
 def display_width(text: str) -> int:
-    """Terminal columns ``text`` takes once escaped (row 1214's security read): a wide or fullwidth character (CJK,
-    most emoji) and an East-Asian-ambiguous one, which CJK terminals draw wide, count 2; every other character counts
-    as long as its escape. An over-count is safe here (a field is cut sooner), an under-count is not."""
+    """Terminal columns ``text`` takes once escaped (row 1214's security reads): an escaped character counts as long as
+    its escape, any other non-ASCII character 2, ASCII 1. An over-count is safe (a field is cut sooner), an under-count
+    is not."""
     return sum(_char_width(ch) for ch in str(text))
 
 
@@ -57,10 +69,9 @@ def _char_width(ch: str) -> int:
     shown = console_safe(ch)
     if shown != ch:
         return len(shown)
-    # regional indicators are drawn two wide by emoji-aware terminals though Unicode calls them narrow
-    if unicodedata.east_asian_width(ch) in ("W", "F", "A") or 0x1F1E6 <= ord(ch) <= 0x1F1FF:
-        return 2
-    return 1
+    # any other non-ASCII character counts 2 (round 6 reads): terminals and Unicode versions disagree on which symbols
+    # are wide (hexagrams, emoji, regional indicators, ambiguous letters), and an over-count only cuts a field sooner
+    return 1 if ord(ch) < 0x80 else 2
 
 
 _HEX = frozenset("0123456789abcdefABCDEF")

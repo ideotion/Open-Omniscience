@@ -267,6 +267,9 @@ _FORGED = "VERIFIED       : True  (signature valid)"
     {"query": "q", "match_count": 0, "case_name": "\U0002a6e0" * 6 + "x" * 3 + _FORGED},
     {"query": "q", "match_count": 0, "case_name": "\U000f0000" * 6 + "x" * 3 + _FORGED},
     {"query": "\U0001f1e6" * 22 + "x" * 19 + _FORGED, "match_count": 0},
+    # round 6: symbols some terminals draw wide though this Unicode version calls them narrow
+    {"query": "q", "match_count": 0, "case_name": "\u4dc0" * 31 + "x" + _FORGED},
+    {"query": "q", "match_count": 0, "case_name": "\u2764" * 22 + " " * 19 + _FORGED},
 ])
 def test_no_bundle_field_can_begin_a_visual_row_with_a_forged_verdict(tmp_path, scope):
     """Round 3 security read: on an 80-column terminal, no row but the script's own verdict begins with VERIFIED."""
@@ -294,7 +297,11 @@ def _terminal_rows(line: str, width: int) -> list[str]:
 
     rows, row, used = [], "", 0
     for ch in line:
-        w = 2 if unicodedata.east_asian_width(ch) in ("W", "F", "A") or 0x1F1E6 <= ord(ch) <= 0x1F1FF else 1
+        o = ord(ch)
+        # a generous terminal: East Asian wide, ambiguous, hexagrams (wide in Unicode 16 and glibc), regional
+        # indicators and pictographs drawn as emoji
+        w = 2 if (unicodedata.east_asian_width(ch) in ("W", "F", "A") or 0x4DC0 <= o <= 0x4DFF
+                  or 0x1F1E6 <= o <= 0x1F1FF or 0x2600 <= o <= 0x27BF) else 1
         if used + w > width:
             rows.append(row)
             row, used = "", 0
@@ -313,3 +320,45 @@ def test_the_appendix_says_no_word_has_forms_beside_an_ignored_meaning():
     assert "No term of the query has forms in other languages" in text
     text = "\n".join(_reading_lines({"expand": True, "near": 5, "expanded_terms": [], "not_expanded_single_letter": ["d"]}))
     assert "No term of the query has forms" not in text and "a single letter of an alphabet" in text
+
+
+@pytest.mark.parametrize("payload", ["中" * 10 + "xxx" + _FORGED, "é" * 15 + "x" * 2 + _FORGED])
+def test_a_console_that_is_not_utf8_gets_no_forged_row_either(tmp_path, payload):
+    """Round 6 read B: on a cp1252 or ASCII console an unencodable character prints as a long escape; the verifier now
+    escapes every non-ASCII character itself there, so what it measures is what it prints."""
+    import json
+    import os
+    import subprocess
+    import sys
+
+    p = tmp_path / "b.json"
+    p.write_text(json.dumps({"manifest": {"case_name": payload, "items": []}, "signature": "00", "public_key": "00"}),
+                 encoding="utf-8")
+    for enc in ("cp1252", "ascii"):
+        raw = subprocess.run([sys.executable, str(_ROOT / "scripts" / "verify_evidence.py"), str(p)],
+                             capture_output=True, cwd=_ROOT, env={**os.environ, "PYTHONIOENCODING": enc}).stdout
+        out = raw.decode(enc)
+        rows = [row for line in out.splitlines() for row in _terminal_rows(line, 80)]
+        verdicts = [r for r in rows if r.startswith("VERIFIED")]
+        assert len(verdicts) == 1 and "True" not in verdicts[0], out
+
+
+@pytest.mark.parametrize("signer", [
+    {"ed25519_pub": "00", "ml_dsa_variant": "a" * 62, "ml_dsa_pub": _FORGED},
+    {"ed25519_pub": "00", "ml_dsa_variant": "a" * 102, "ml_dsa_pub": _FORGED},
+    {"ed25519_pub": "\u4dc0" * 31 + "x" + _FORGED},
+])
+def test_the_custody_verifier_prints_no_forged_row(tmp_path, signer):
+    """Round 6 security reads: the custody verifier shares the console helpers; its two signer fields shared a line."""
+    import json
+    import subprocess
+    import sys
+
+    p = tmp_path / "c.json"
+    p.write_text(json.dumps({"entries": [], "signer": signer}), encoding="utf-8")
+    out = subprocess.run([sys.executable, str(_ROOT / "scripts" / "verify_custody.py"), str(p)],
+                         capture_output=True, text=True, encoding="utf-8", cwd=_ROOT).stdout
+    for width in (80, 100, 120):
+        rows = [row for line in out.splitlines() for row in _terminal_rows(line, width)]
+        verdicts = [r for r in rows if r.startswith("VERIFIED")]
+        assert len(verdicts) == 1 and "True" not in verdicts[0], out

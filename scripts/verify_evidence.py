@@ -21,7 +21,7 @@ from pathlib import Path
 # Allow running from a checkout without installation.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from src.reporting.console_text import console_field, console_safe  # noqa: E402
+from src.reporting.console_text import console_field, console_safe, use_stream  # noqa: E402
 from src.reporting.evidence import verify_bundle  # noqa: E402
 
 #: Row 1214: a value printed alone after a 17-column label is cut to this many terminal columns (wide characters count
@@ -51,6 +51,7 @@ def main(argv: list[str]) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="backslashreplace")
+    use_stream(sys.stdout)  # row 1214: measure what this console will really print
     if len(argv) not in (2, 3):
         _say(
             "usage: python scripts/verify_evidence.py <bundle.json> [trusted_public_key_hex]",
