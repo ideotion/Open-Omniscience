@@ -181,11 +181,11 @@ def test_a_k13_block_bar_that_moved_is_listed_and_a_reset_from_another_run_count
     old = k13(None, {"value": 3, "provenance": prov_a})
     new = k13({"value": 12, "provenance": prov_a}, {"value": 3, "provenance": prov_b})
     row = m.diff_snapshots(old, new)["metrics"][0]
-    assert row["block_bars_changed"] == {"law": {"old_bar": None, "new_bar": 12},
-                                         "osm": {"old_bar": 3, "new_bar": 3}}
+    assert row["block_bars_changed"] == {"law": {"old_bar": None, "new_bar": 12, "old_run": None, "new_run": "a"},
+                                         "osm": {"old_bar": 3, "new_bar": 3, "old_run": "a", "new_run": "b"}}
     assert row["classification"] == "unchanged"
     report = m.format_report(m.diff_snapshots(old, new))
-    assert "[law bar no bar -> 12]" in report and "[osm bar 3 -> 3]" in report
+    assert "[law bar no bar -> 12]" in report and "[osm bar 3, set again by run b (was a)]" in report
 
 
 def test_a_nan_bar_in_a_hand_made_snapshot_is_no_bar():

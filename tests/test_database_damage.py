@@ -628,7 +628,7 @@ def test_the_incident_record_keeps_no_value_and_no_passphrase(registry, tmp_path
     monkeypatch.setenv("OO_DB_PASSPHRASE", "hunter2-passphrase")
     ctx = type("Ctx", (), {})()
     ctx.original_exception = _fake_driver_error("database disk image is malformed", code=11)
-    ctx.statement = f"INSERT INTO articles (title) VALUES ('{SECRET}') -- 31337"
+    ctx.statement = f"INSERT INTO articles (title) VALUES ('{SECRET}') -- 9137314159265"
     ctx.parameters = (SECRET,)
     registry.on_engine_error(ctx, FILE_CORPUS)
     _settle(registry)
@@ -636,10 +636,11 @@ def test_the_incident_record_keeps_no_value_and_no_passphrase(registry, tmp_path
     assert SECRET not in raw and "hunter2" not in raw
     # Row 1183: the number in the statement's comment must reach no field of the record. The clock's own digits are taken
     # out first: searched as they stand, the incident id and the times matched it whenever the test ran at hh:13:37
-    # (…T231337Z-<n>, …T23:13:37). The shapes must exist, so the search can never pass on an empty record.
+    # (…T231337Z-<n>, …T23:13:37). The marker is 13 digits, so no size, count or id in the record holds it by chance. The
+    # shapes must exist, so the search can never pass on an empty record.
     timeless = re.sub(r"\d{8}T\d{6}Z(?:-\d+)?|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[+-]\d{2}:\d{2}|Z)?", "<time>", raw)
     assert json.loads(raw) and re.search(r'"statement_shape": "', raw), raw
-    assert "31337" not in timeless, timeless
+    assert "9137314159265" not in timeless, timeless
     assert "INSERT INTO articles" in raw
 
 
