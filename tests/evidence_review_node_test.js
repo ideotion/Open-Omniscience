@@ -175,6 +175,10 @@ assert.deepStrictEqual(R.evidenceSaveBody(LS, { articles: 2, left_out: { quarant
   { article_ids: [3, 4], case_name: null, expected: { articles: 2, left_out: { quarantined: 1, source_being_deleted: 0 } } });
 assert.deepStrictEqual(R.evidenceSaveBody(LS, { articles: 2 }).expected.left_out, { quarantined: 0, source_being_deleted: 0 });
 assert.strictEqual(R.evidenceSaveBody(SCOPE_Q, PLAN), SCOPE_Q);
+// a dossier's save is checked against its review too
+const DS = { dossier_qid: "Q9", lang: "en" };
+assert.deepStrictEqual(R.evidenceSaveBody(DS, { articles: 4, left_out: { quarantined: 1, source_being_deleted: 2 } }).expected,
+  { articles: 4, left_out: { quarantined: 1, source_being_deleted: 2 } });
 assert.ok(!("expected" in LS), "the dialog's own selection is not changed");
 
 console.log("evidence review node test: all checks passed");

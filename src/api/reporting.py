@@ -58,10 +58,16 @@ def _listed_selection(req, db) -> tuple[list[int], dict[str, int]]:
             "error": "Every listed article is set aside (quarantined) or from a source being deleted, so nothing is left "
                      "to sign. Nothing was written.",
         })
-    exp = getattr(req, "expected", None)
-    if exp is not None and (exp.articles != len(ids) or exp.left_out.model_dump() != left_out):
-        raise HTTPException(status_code=409, detail=LIST_CHANGED)
+    _check_expected(req, ids, left_out)
     return ids, left_out
+
+
+def _check_expected(req, ids, left_out) -> None:
+    """Row 1178: a save that sends back what the review showed (``expected``) is refused (409) when the selection no
+    longer gives exactly that. An explicit list and a dossier both send it; a request without it is not checked."""
+    exp = getattr(req, "expected", None)
+    if exp is not None and (exp.articles != len(ids) or exp.left_out.model_dump() != dict(left_out or {})):
+        raise HTTPException(status_code=409, detail=LIST_CHANGED)
 
 
 def _load_listed(db, ids: list[int]) -> list:
@@ -128,8 +134,10 @@ def export_evidence(req: EvidenceRequest, db: Session = Depends(get_db)) -> dict
         # A dossier with no joined article is still a dossier (its Places, lane pages and map
         # objects are the record), so it is exported with zero items rather than refused.
         # row 1178: each joined article gated again as it is read; one set aside or leaving since refuses (409)
-        articles = _load_listed(db, dossier.article_ids)
         left_out = dossier.left_out
+        # the dossier's save is checked against its review, as a list's is
+        _check_expected(req, dossier.article_ids, left_out or {"quarantined": 0, "source_being_deleted": 0})
+        articles = _load_listed(db, dossier.article_ids)
     elif req.article_ids:
         ids, left_out = _listed_selection(req, db)
         articles = _load_listed(db, ids)

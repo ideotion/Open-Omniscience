@@ -286,3 +286,21 @@ def test_a_set_aside_or_leaving_joined_article_is_left_out_of_the_file_row1178(c
     assert seeded["a3"] in rail_ids and not rail_ids & {seeded["a1"], seeded["a2"]}
     db.execute(text("DELETE FROM derived_meta WHERE key = :k"), {"k": f"segment_delete.source.{src2}"})
     db.commit()
+
+
+def test_a_dossier_save_that_no_longer_matches_its_review_is_refused_row1178(client, db, seeded, lanes, key_path):  # noqa: F811
+    """Row 1188 (lane R's read): the dossier's save sends back what the review showed and is refused (409) when the
+    dossier no longer gives exactly that, as a list's is; nothing is signed and no key is made."""
+    from src.database.models import Article
+
+    plan = client.post("/api/reports/evidence/plan", json={"dossier_qid": ZED, "lang": "en"}).json()
+    expected = {"articles": plan["articles"], "left_out": plan["left_out"]}
+    db.get(Article, seeded["a1"]).quarantined = True
+    db.commit()
+    r = client.post("/api/reports/evidence", json={"dossier_qid": ZED, "lang": "en", "expected": expected})
+    assert r.status_code == 409 and r.json()["detail"].startswith("refused: the library changed while this was being made")
+    assert not key_path.exists()
+    db.get(Article, seeded["a1"]).quarantined = False
+    db.commit()
+    ok = client.post("/api/reports/evidence", json={"dossier_qid": ZED, "lang": "en", "expected": expected})
+    assert ok.status_code == 200 and ok.json()["manifest"]["item_count"] == plan["articles"]

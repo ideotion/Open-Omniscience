@@ -84,7 +84,8 @@
     // row 1178: a save of an explicit list sends back what the review showed, so the server signs exactly that or
     // refuses; a search or a dossier sends its selection unchanged
     function evidenceSaveBody(scope, plan) {
-      if (!scope || !Array.isArray(scope.article_ids) || !scope.article_ids.length || !plan) return scope;
+      const listed = scope && Array.isArray(scope.article_ids) && scope.article_ids.length;
+      if (!scope || !plan || !(listed || scope.dossier_qid)) return scope;
       const lo = plan.left_out || {};
       return Object.assign({}, scope, {expected: {articles: Number(plan.articles) || 0,
         left_out: {quarantined: Number(lo.quarantined) || 0, source_being_deleted: Number(lo.source_being_deleted) || 0}}});

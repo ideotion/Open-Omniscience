@@ -67,7 +67,9 @@ _DELETING_SOURCES_SQL = (
     f" AND ({_TAIL_SQL} = '0' OR {_TAIL_SQL} NOT GLOB '0*')"
 )
 #: Row 1178 (R1097): an ``articles`` row whose source's delete is not open (the half of the search gate a list needs).
-NOT_LEAVING_SQL = f"articles.id NOT IN (SELECT id FROM articles WHERE source_id IN ({_DELETING_SOURCES_SQL}))"  # nosec B608 # module constants only
+#: Filtered on the row's own ``source_id``, so each chunk reads only the (tiny) open-delete intent keys, never the articles of a
+#: source being deleted again (lane R's read); the same set as search's id subquery (an article with no source is kept by both).
+NOT_LEAVING_SQL = f"(articles.source_id IS NULL OR articles.source_id NOT IN ({_DELETING_SOURCES_SQL}))"  # nosec B608 # module constants only
 
 
 def gate_listed_article_ids(session: Session, ids: Any, *, chunk: int = 500) -> tuple[list[int], dict[str, int]]:
