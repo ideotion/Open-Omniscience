@@ -110,7 +110,7 @@ const HELD = {datasets: {ged: {held: true, version: "26.1", events: 300, countri
   // A removal a restore undid says the release is held again; a sweep that failed says so.
   p = page({status: HELD, job: {state: "done", result: {state: "held_again", dataset: "ged", version: "26.1", held_version: "26.1"}}});
   await p.w.conflictRemove("ged", "26.1", 300);
-  assert.ok(/put version 26\.1 back.*held again/.test(p.el("conflict-status").textContent));
+  assert.ok(/a restore made version 26\.1 the held release.*held again/.test(p.el("conflict-status").textContent));
   p = page({status: HELD, job: {state: "done", result: {state: "removed", dataset: "ged", version: "26.1", events: 300, rows_left: 4, sweep_failed: true}}});
   await p.w.conflictRemove("ged", "26.1", 300);
   assert.ok(/stopped on an error.*4 of its rows/.test(p.el("conflict-status").textContent));

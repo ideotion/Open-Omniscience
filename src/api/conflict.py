@@ -66,12 +66,12 @@ def _remove_worker(ctx, dataset: str, version: str | None, events: int | None) -
     try:
         result = remove_release(SessionLocal, dataset, version=version, events=events, stopping=lambda: ctx.stopping)
     except BaseException:
-        # Raised only before or at the pointer's guarded DELETE, so nothing was removed (the sweep reports its own failure).
+        # remove_release raises only before or at the pointer's guarded DELETE, so nothing was removed; after it, it reports.
         _note(dataset, "remove", False, "other")
         raise
     ctx.set_progress(done=1, total=1, detail="done")
     _note(dataset, "remove", True, None, result)
-    if result.get("state") == "removed":  # not "held_again": a restore or a load put a release back, so none was removed
+    if result.get("state") == "removed" and not result.get("state_unread"):  # not "held_again", nor a state not read back
         _record_for_k13(dataset, "remove", True, None, result)
     return result
 
@@ -131,14 +131,16 @@ def _load_worker(ctx, *, origin: str, dataset: str | None = None, ticket: str | 
 
 def _held_check(held: dict | None, dataset: str) -> dict:
     """R1098: what the person's confirm named as held for ``dataset`` (``{"ged": "26.1:300" | "none", ...}``), as
-    ``load_release``'s check. A request that named nothing (an older caller or a test) is not checked."""
+    ``load_release``'s check."""
     if held is None or dataset not in held:
-        return {}
+        # Every fetch and import names what its confirm showed; a caller that does not is refused, never let replace unchecked.
+        raise ValueError("the release the confirm named as held is required")
     return {"check_held": True, "expect_held": _parse_held(held[dataset])}
 
 
 #: The confirm's own words for what is held: "none", or "<UCDP version>:<event count>".
-_HELD_REF = re.compile(r"none|([0-9]{2}\.(?:1|0\.(?:[1-9]|1[0-2]))):([0-9]{1,9})")
+#: The version is compared as given with the pointer's (a library restored before the shape check may hold any short version).
+_HELD_REF = re.compile(r"none|([0-9][0-9.]{0,15}):([0-9]{1,9})")
 
 
 def _parse_held(ref: str) -> tuple[str, int] | None:
@@ -203,10 +205,7 @@ def conflict_fetch(body: _FetchBody) -> dict:
     if body.held is None:
         raise HTTPException(status_code=422, detail="held required: the release the consent named as held, or none")
     _parse_held(body.held)
-    try:
-        return {"started": True, "job": _LOAD_JOB.start(origin="fetch", dataset=body.dataset, held={body.dataset: body.held})}
-    except RuntimeError:
-        return {"started": False, "job": _LOAD_JOB.status()}
+    return _start(origin="fetch", dataset=body.dataset, held={body.dataset: body.held})
 
 
 @router.post("/remove")
@@ -224,11 +223,21 @@ def conflict_remove(body: _RemoveBody) -> dict:
         raise HTTPException(status_code=400, detail="confirm required: this removes a release and its events from this library")
     if body.version is not None and body.events is None:
         raise HTTPException(status_code=422, detail="the confirmed event count is required with a version")
+    return _start(origin="remove", dataset=body.dataset, version=body.version, events=body.events)
+
+
+def _start(**kw) -> dict:
+    """Start the one conflict job unless a committing restore holds starts (row 383's hold, opened before the restore's first
+    writer check): so a load or a removal never runs across a restore's swap."""
+    from src.jobs.background import start_unless_restore_held
+
     try:
-        return {"started": True, "job": _LOAD_JOB.start(origin="remove", dataset=body.dataset, version=body.version,
-                                                        events=body.events)}
+        said = start_unless_restore_held(_LOAD_JOB, **kw)
     except RuntimeError:
         return {"started": False, "job": _LOAD_JOB.status()}
+    if said != "started":
+        return {"started": False, "restore": True, "job": _LOAD_JOB.status()}
+    return {"started": True, "job": _LOAD_JOB.status()}
 
 
 #: The body types the import reads (the R315 pattern of the trail-bundle check): anything else, or none, answers 415 first.
@@ -250,6 +259,10 @@ async def conflict_import(request: Request) -> dict:
         # A browser sends text/plain, form and multipart bodies cross-site without a preflight (R315): never read them.
         raise HTTPException(status_code=415, detail="send the file as application/octet-stream or application/zip")
     name = (request.query_params.get("name") or "")[:200]
+    # R1098: what the confirm named as held, per dataset; the file's own dataset is checked when the load replaces anything.
+    held = {ds: (request.query_params.get(ds) or "")[:32] for ds in ("ged", "candidate")}
+    for ref in held.values():
+        _parse_held(ref)
     declared = (request.headers.get("content-length") or "").strip()
     if declared.isascii() and declared.isdigit() and (len(declared) > 12 or int(declared) > MAX_FILE_BYTES):
         raise HTTPException(status_code=413, detail=f"the file is larger than the {MAX_FILE_BYTES} bytes a UCDP release can be here")
@@ -265,21 +278,16 @@ async def conflict_import(request: Request) -> dict:
         release = await run_in_threadpool(check_release, data, name)
     except ReleaseRefused as exc:
         raise HTTPException(status_code=413 if exc.reason == "too_large" else 422, detail=str(exc)) from None
-    # R1098: what the confirm named as held, per dataset; the file's own dataset is checked when the load replaces anything.
-    held = {ds: (request.query_params.get(ds) or "")[:32] for ds in ("ged", "candidate")}
-    for ref in held.values():
-        _parse_held(ref)
     if _LOAD_JOB.status().get("state") == "running":
         return {"started": False, "job": _LOAD_JOB.status()}
     ticket = f"{release.dataset}-{release.version}"
     _PENDING.clear()
     _PENDING[ticket] = (data, name)
-    try:
-        return {"started": True, "dataset": release.dataset, "version": release.version,
-                "job": _LOAD_JOB.start(origin="file", dataset=release.dataset, ticket=ticket, held=held)}
-    except RuntimeError:
+    out = _start(origin="file", dataset=release.dataset, ticket=ticket, held=held)
+    if not out["started"]:
         _PENDING.pop(ticket, None)
-        return {"started": False, "job": _LOAD_JOB.status()}
+        return out
+    return out | {"dataset": release.dataset, "version": release.version}
 
 
 @router.get("/load/status")

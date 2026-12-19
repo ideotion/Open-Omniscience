@@ -60,6 +60,12 @@
     return _lastStatus || {};
   }
 
+  //: Why a job did not start: a restore being applied holds every start (row 383), else the one conflict job is running.
+  function _busy(r) {
+    return r && r.restore ? _t("A restore is being applied; try again when it finishes.")
+      : _t("A conflict load is already running; try again when it finishes.");
+  }
+
   function _heldLines(ds, d) {
     if (!d || !d.held) return [_tf("{name}: not loaded yet.", {name: _name(ds)})];
     const heldOut = [_tf("{name} version {version}: {events} events, {first} to {last}, in {countries} countries of today.",
@@ -179,12 +185,13 @@
       return;
     }
     const leftNote = () => (r.sweep_failed ? " " + _t("Clearing its rows stopped on an error.") : "")
+      + (r.state_unread ? " " + _t("What is held now could not be read back; look again.") : "")
       + (r.rows_left ? " " + _tf("{n} of its rows were not cleared yet; no view shows them. Clear them below, or the next load of this dataset clears them.", {n: r.rows_left}) : "");
     if (r.state === "removed") {
       ooLive(followEl, () => _tf("Removed {name} version {version}: {n} events.", {name: _name(r.dataset), version: r.version, n: r.events || 0})
         + leftNote());
     } else if (r.state === "held_again") {
-      ooLive(followEl, () => _tf("{name}: a restore or a load put version {version} back while it was being removed, so it is held again.",
+      ooLive(followEl, () => _tf("{name}: a restore made version {version} the held release while the removal ran, so a release is held again.",
         {name: _name(r.dataset), version: r.held_version}));
     } else if (r.state === "held_changed") {
       ooLive(followEl, () => _tf("{name} changed since you confirmed (another load or a restore). Nothing was replaced; look again and confirm again.",
@@ -227,7 +234,7 @@
     try {
       const started = await api("/api/conflict/fetch", {method: "POST", body: JSON.stringify({dataset: ds, consent: true, held: _heldRef(heldNow)})});
       if (started && started.started === false) {
-        ooLive(cfStatus, () => _t("A conflict load is already running; try again when it finishes."));
+        ooLive(cfStatus, () => _busy(started));
         return;
       }
       await _follow(cfStatus);
@@ -264,12 +271,13 @@
         const found = typeof d.detail === "string" ? d.detail : "";
         const said = found ? " " + ooSaidText({reason: found}, "reason") : "";
         if (res.status === 413) ooLive(cfImpStatus, () => _why("too_large") + said);
+        else if (res.status === 422 && found.startsWith("held ")) ooLive(cfImpStatus, () => _t("Conflict import failed:") + said);
         else if (res.status === 422 || res.status === 415) ooLive(cfImpStatus, () => _why("not_a_release") + said);
         else ooLive(cfImpStatus, () => _t("Conflict import failed:") + " " + ooSaidText({reason: found || ("HTTP " + res.status)}, "reason"));
         return;
       }
       if (d.started === false) {
-        ooLive(cfImpStatus, () => _t("A conflict load is already running; try again when it finishes."));
+        ooLive(cfImpStatus, () => _busy(d));
         return;
       }
       ooLive(cfImpStatus, () => _tf("Loading {name} version {version}…", {name: _name(d.dataset), version: d.version}));
@@ -289,7 +297,7 @@
       const started = await api("/api/conflict/remove", {method: "POST",
         body: JSON.stringify({dataset: ds, version: version, events: events || 0, confirm: true})});
       if (started && started.started === false) {
-        ooLive(cfRmStatus, () => _t("A conflict load is already running; try again when it finishes."));
+        ooLive(cfRmStatus, () => _busy(started));
         return;
       }
       await _follow(cfRmStatus);
@@ -306,7 +314,7 @@
     try {
       const started = await api("/api/conflict/remove", {method: "POST", body: JSON.stringify({dataset: ds, confirm: true})});
       if (started && started.started === false) {
-        ooLive(cfClStatus, () => _t("A conflict load is already running; try again when it finishes."));
+        ooLive(cfClStatus, () => _busy(started));
         return;
       }
       await _follow(cfClStatus);
