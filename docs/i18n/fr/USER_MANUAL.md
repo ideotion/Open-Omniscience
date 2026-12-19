@@ -1898,7 +1898,7 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
   - **Chaque export est une nouvelle sauvegarde complète.** Rien n'est réutilisé d'une sauvegarde antérieure, donc un
     export coûte le temps et l'espace de tout ce que vous avez sélectionné — et en échange, chaque
     octet de ce dossier a été écrit par ce seul passage.
-  - **Vérifier après l'écriture (Verify after writing)** (activé par défaut). Lorsque le dernier volume est écrit, chaque volume est
+  - **Relire chaque volume après l'écriture et le vérifier** (activé par défaut). Lorsque le dernier volume est écrit, chaque volume est
     relu depuis la destination et sa somme de contrôle comparée à celle enregistrée lors de son
     écriture. Cela relit chaque octet une seconde fois, ce qui double à peu près la durée d'un
     export sur un disque lent ; c'est la seule chose qui détecte un disque qui a accepté
