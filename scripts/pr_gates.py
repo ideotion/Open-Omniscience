@@ -14,6 +14,8 @@ matches :data:`COORDINATOR_GLOBS` (restore, erase/wipe, keys/encryption, consent
 schema/migrations, the CI workflows), or when its text, on the base side OR the head side, carries
 one of the egress or consent markers in :data:`CONTENT_MARKERS`. Reading both sides means a PR that
 REMOVES a consent call or a network import is still coordinator-class: removal is the riskiest edit.
+The markers are a heuristic (code can reach the network in ways no pattern sees); the path globs are
+the floor, and the reads are the check.
 The table may say "coordinator" for a plain PR (more reads never hurt); it may never say "plain"
 for a coordinator-class one.
 
@@ -74,6 +76,8 @@ COORDINATOR_GLOBS: dict[str, tuple[str, ...]] = {
         "src/safety/*",
         "src/privacy/*",
         "src/api/system.py",
+        "src/llm/*",
+        "tests/test_network_consent.py",
     ),
     "schema/migrations": (
         "migrations/*",
@@ -81,8 +85,9 @@ COORDINATOR_GLOBS: dict[str, tuple[str, ...]] = {
         "alembic.ini",
     ),
     "workflows": (
-        ".github/workflows/*",
+        ".github/*",
         "scripts/pr_gates.py",
+        "tests/test_pr_gates.py",
     ),
 }
 
@@ -91,16 +96,20 @@ COORDINATOR_GLOBS: dict[str, tuple[str, ...]] = {
 #: tests/test_network_consent.py) or of the guarded fetch path. Static UI: the one consent popup.
 CONTENT_MARKERS: dict[str, tuple[re.Pattern[str], ...]] = {
     ".py": (
+        # "import a, socket", "x = 1; import socket", "from urllib import request", "from http import client".
         re.compile(
-            r"^\s*(?:import|from)\s+(?:requests|httpx|urllib\.request|urllib3|http\.client|aiohttp|websockets"
-            r"|ftplib|smtplib|imaplib|poplib|telnetlib|socket|opentimestamps|paramiko|pycurl)\b",
+            r"(?:^|;)[ \t]*(?:import[ \t]+[\w., \t]*?|from[ \t]+)\b(?:requests|httpx|urllib|urllib3|http|aiohttp"
+            r"|websockets|ftplib|smtplib|imaplib|poplib|telnetlib|socket|opentimestamps|paramiko|pycurl)\b",
             re.M,
         ),
-        re.compile(r"\b(?:guarded_session|EthicalFetcher|activate_kill_switch|clear_kill_switch)\b"),
+        re.compile(r"\b(?:guarded_session|EthicalFetcher|activate_kill_switch|clear_kill_switch"
+                   r"|import_module|__import__)\b"),
     ),
     ".js": (re.compile(r"\bensureOnline\s*\("), re.compile(r"\bconsent\s*:\s*true\b")),
     ".html": (re.compile(r"\bensureOnline\s*\("), re.compile(r"\bconsent\s*:\s*true\b")),
 }
+CONTENT_MARKERS[".pyw"] = CONTENT_MARKERS[".py"]
+CONTENT_MARKERS[".mjs"] = CONTENT_MARKERS[".js"]
 
 #: The rulings that allow a gate row to name an earlier head, and what may differ since.
 DELTA_RULES: dict[str, tuple[str, ...]] = {
@@ -109,7 +118,8 @@ DELTA_RULES: dict[str, tuple[str, ...]] = {
     "R814": ("src/static/locales/*.json", "docs/ledger/*.d/*"),
 }
 
-_SHA = re.compile(r"(?<![0-9a-fA-F])([0-9a-f]{7,40})(?![0-9a-fA-F])")
+#: A head is named by at least 9 hex characters (a 7-character prefix is cheap to collide with).
+_SHA = re.compile(r"(?<![0-9a-fA-F])([0-9a-f]{9,40})(?![0-9a-fA-F])")
 _RUN_ID = re.compile(r"(?<![0-9])([0-9]{8,12})(?![0-9])")
 _MAX_BODY = 200_000
 
@@ -130,13 +140,28 @@ class Result:
     notes: list[str] = field(default_factory=list)
 
 
+_GIT = ("git", "-c", "core.quotePath=false")
+#: Most bytes of one file read for the content markers: a marker sits near the top of a file.
+_MAX_BLOB = 2_000_000
+
+
 def _git(*args: str) -> str:
-    return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout
+    return subprocess.run([*_GIT, *args], check=True, capture_output=True, text=True).stdout
 
 
 def _git_ok(*args: str) -> str | None:
-    p = subprocess.run(["git", *args], capture_output=True, text=True)
-    return p.stdout if p.returncode == 0 else None
+    p = subprocess.run([*_GIT, *args], capture_output=True)
+    if p.returncode != 0:
+        return None
+    # Bytes in, text out: a binary or non-UTF-8 file must never crash the check.
+    return p.stdout[:_MAX_BLOB].decode("utf-8", errors="replace")
+
+
+def _names(*diff_args: str) -> list[str]:
+    """Changed paths, NUL-separated and unquoted, so an unusual file name is still its own name."""
+    out = subprocess.run([*_GIT, "diff", "--name-only", "-z", "--no-renames", *diff_args],
+                         check=True, capture_output=True).stdout
+    return [n.decode("utf-8", errors="surrogateescape") for n in out.split(b"\0") if n]
 
 
 def path_category(path: str) -> str | None:
@@ -149,7 +174,7 @@ def path_category(path: str) -> str | None:
 def text_marker(path: str, text: str | None) -> bool:
     if not text:
         return False
-    ext = os.path.splitext(path)[1]
+    ext = os.path.splitext(path)[1].lower()
     return any(p.search(text) for p in CONTENT_MARKERS.get(ext, ()))
 
 
@@ -170,6 +195,9 @@ def classify(changed: dict[str, tuple[str | None, str | None]]) -> tuple[str, li
 def parse_table(body: str) -> dict[str, str]:
     """Rows of the first markdown table under a '## Gates' heading: {label: rest of the row}."""
     rows: dict[str, str] = {}
+    # Only what the rendered PR shows counts: a table inside an HTML comment or a code fence does not.
+    body = re.sub(r"<!--.*?(?:-->|\Z)", "", body, flags=re.S)
+    body = re.sub(r"^[ \t]*(```|~~~).*?(?:^[ \t]*\1[^\n]*$|\Z)", "", body, flags=re.S | re.M)
     lines = body.splitlines()
     start = next((i for i, ln in enumerate(lines) if re.fullmatch(r"\s*#{2,4}\s*Gates\b.*", ln, re.I)), None)
     if start is None:
@@ -260,7 +288,7 @@ def check(body: str, head: str, changed: dict[str, tuple[str | None, str | None]
 def _changed_files(base: str, head: str) -> dict[str, tuple[str | None, str | None]]:
     mb = _git("merge-base", base, head).strip()
     out: dict[str, tuple[str | None, str | None]] = {}
-    for path in _git("diff", "--name-only", "--no-renames", mb, head).splitlines():
+    for path in _names(mb, head):
         if path:
             out[path] = (_git_ok("show", f"{mb}:{path}"), _git_ok("show", f"{head}:{path}"))
     return out
@@ -268,17 +296,24 @@ def _changed_files(base: str, head: str) -> dict[str, tuple[str | None, str | No
 
 def _delta_files(base: str, head: str):
     def since(sha: str) -> list[str] | None:
-        if not re.fullmatch(r"[0-9a-f]{7,40}", sha) or _git_ok("cat-file", "-e", f"{sha}^{{commit}}") is None:
+        if not re.fullmatch(r"[0-9a-f]{9,40}", sha) or _git_ok("cat-file", "-e", f"{sha}^{{commit}}") is None:
             return None
         if _git_ok("merge-base", "--is-ancestor", sha, head) is None:
             return None
         mb = _git("merge-base", base, head).strip()
+        # The reviewed SHA must be one of the PR's own commits, never a commit already on main.
+        if _git_ok("merge-base", "--is-ancestor", sha, mb) is not None:
+            return None
+        mb_sha = _git("merge-base", base, sha).strip()
         files = []
-        for path in _git("diff", "--name-only", "--no-renames", sha, head).splitlines():
+        for path in _names(sha, head):
             if not path:
                 continue
-            # A file the head holds exactly as main had it came from merging main: not the PR's delta.
-            if _git_ok("rev-parse", f"{head}:{path}") == _git_ok("rev-parse", f"{mb}:{path}"):
+            # A file came from merging main, and is not the PR's delta, only when the PR had not
+            # touched it at the reviewed SHA and the head holds it exactly as main had it.
+            untouched_at_sha = _git_ok("rev-parse", f"{sha}:{path}") == _git_ok("rev-parse", f"{mb_sha}:{path}")
+            as_main_at_head = _git_ok("rev-parse", f"{head}:{path}") == _git_ok("rev-parse", f"{mb}:{path}")
+            if untouched_at_sha and as_main_at_head:
                 continue
             # A ledger fragment counts as allowed only when it is NEW in the delta.
             if path.startswith("docs/ledger/") and _git_ok("cat-file", "-e", f"{sha}:{path}") is not None:

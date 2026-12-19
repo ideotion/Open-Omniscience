@@ -13,7 +13,9 @@
 # the script parses it with plain string operations. The job has read-only permissions, runs on
 # pull_request (never pull_request_target), and runs only the base branch's own copy of the
 # script (the head is checked out for its history, never executed), so a PR cannot change the
-# check that judges it.
+# SCRIPT that judges it. LIMIT: on pull_request GitHub runs this workflow FILE as the PR has it, so
+# a PR that edits this file can change the job itself. Such a PR is coordinator-class (its path),
+# and only a review rule on .github/ (CODEOWNERS or a ruleset, the maintainer's setting) closes it.
 name: PR gates
 
 on:

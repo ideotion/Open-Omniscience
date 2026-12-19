@@ -21,7 +21,7 @@ HEAD = "27201b519519cfcf5ea45d3a717125fb53fe50c1"
 OLD = "1726218d63f7219a6809bee3dfbb6b8a433e5733"
 
 #: Zero slack: the list may grow (raise this in the same PR), never shrink unnoticed.
-GLOB_COUNT = 27
+GLOB_COUNT = 30
 CATEGORIES = {"restore", "erase/wipe", "keys/encryption", "consent/egress", "schema/migrations", "workflows"}
 
 
@@ -217,3 +217,51 @@ def test_draft_warns_ready_fails(tmp_path, capsys, monkeypatch):
 
 def test_untrusted_path_cannot_start_a_workflow_command():
     assert "::" not in pg._safe("x\n::set-env name=A::b")
+
+
+def test_unusual_file_names_are_still_classified(tmp_path):
+    repo = tmp_path / "r"
+    repo.mkdir()
+    g = lambda *a: subprocess.run(["git", *a], cwd=repo, check=True, capture_output=True)  # noqa: E731
+    g("init", "-q", "-b", "main")
+    g("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "base")
+    (repo / "src" / "ingest").mkdir(parents=True)
+    (repo / "src" / "ingest" / "fé.py").write_text("x = 1\n", encoding="utf-8")
+    (repo / "src" / "api").mkdir(parents=True)
+    (repo / "src" / "api" / "né\tx.py").write_text("import os, socket\n", encoding="utf-8")
+    (repo / "logo.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00\xff\xfe")
+    g("add", "-A")
+    g("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "head")
+    import os
+    cwd = os.getcwd()
+    os.chdir(repo)
+    try:
+        changed = pg._changed_files("HEAD~1", subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo,
+                                    capture_output=True, text=True).stdout.strip())
+    finally:
+        os.chdir(cwd)
+    assert "src/ingest/fé.py" in changed and "src/api/né\tx.py" in changed and "logo.png" in changed
+    cls, reasons = pg.classify(changed)
+    assert cls == pg.COORDINATOR
+    assert any(r.startswith("src/ingest/fé.py") for r in reasons)
+    assert any(r.startswith("src/api/né\tx.py") for r in reasons)
+
+
+def test_wider_import_shapes_are_markers():
+    for text in ("import os, socket\n", "x = 1; import socket\n", "from urllib import request\n",
+                 "from http import client\n", "m = importlib.import_module('requests')\n"):
+        assert pg.text_marker("src/x.py", text), text
+    assert pg.text_marker("src/x.PY", "import socket\n")
+    assert not pg.text_marker("src/x.py", "import os\nfrom pathlib import Path\n")
+
+
+def test_hidden_tables_do_not_count():
+    hidden = "<!--\n" + _body(PLAIN_ROWS) + "\n-->\n"
+    assert "no gates table" in pg.check(hidden, HEAD, DOCS).problems[0]
+    fenced = "```\n" + _body(PLAIN_ROWS) + "\n```\n"
+    assert "no gates table" in pg.check(fenced, HEAD, DOCS).problems[0]
+
+
+def test_short_prefixes_are_not_a_head():
+    rows = PLAIN_ROWS.replace(HEAD[:9], HEAD[:7]).replace(HEAD, HEAD[:7])
+    assert any("names no head SHA" in p for p in pg.check(_body(rows), HEAD, DOCS).problems)
