@@ -1219,8 +1219,8 @@ def test_a_removal_whose_last_count_fails_is_still_reported_as_a_removal(factory
 
     monkeypatch.setattr(S, "unheld_rows", broken)
     out = S.remove_release(factory, "ged", version="25.1", events=5)
-    assert (out["state"], out["rows_left"], out["state_unread"]) == ("removed", None, True)
-    assert "sweep_failed" not in out, "the sweep itself finished: only the read back failed"
+    assert (out["state"], out["rows_left"]) == ("removed", None), "the count stays unknown"
+    assert "sweep_failed" not in out and "state_unread" not in out, "the sweep finished and the pointer was read back"
 
 
 def test_a_removal_a_restore_undid_says_the_release_is_held_again(factory, monkeypatch):
@@ -1342,14 +1342,21 @@ def test_a_failed_load_never_removes_the_rows_of_the_release_held_under_its_vers
     assert _rows(factory, "ged") == ([("ged", "26.1")], 2)
 
 
-def test_a_removal_whose_state_cannot_be_read_back_says_so_and_is_not_recorded(factory, monkeypatch):
+def test_a_removal_whose_state_cannot_be_read_back_says_so_and_is_still_recorded(factory, monkeypatch):
     import src.database.session as sess
     import src.monitoring.kpi as K
     from src.api import conflict as api
 
     monkeypatch.setattr(sess, "SessionLocal", factory)
     _load(factory, _zip("GEDEvent_v26_1.csv", _csv(4)), "ged.zip")
-    monkeypatch.setattr(S, "unheld_rows", lambda *_a: (_ for _ in ()).throw(RuntimeError("busy")))
+    real = S._held_ref
+
+    def failing_after_the_delete(s, dataset):
+        if s.get(ConflictDataset, dataset) is None:  # the read back, after the pointer's guarded DELETE
+            raise RuntimeError("busy")
+        return real(s, dataset)
+
+    monkeypatch.setattr(S, "_held_ref", failing_after_the_delete)
 
     class Ctx:
         stopping = False
@@ -1360,4 +1367,58 @@ def test_a_removal_whose_state_cannot_be_read_back_says_so_and_is_not_recorded(f
     recorded = []
     monkeypatch.setattr(K, "record_conflict_load", lambda rec: recorded.append(rec))
     out = api._load_worker(Ctx(), origin="remove", dataset="ged", version="26.1", events=4)
-    assert out["state"] == "removed" and out["state_unread"] is True and "sweep_failed" not in out and recorded == []
+    assert out["state"] == "removed" and out["state_unread"] is True and "sweep_failed" not in out
+    assert [(r["state"], r["origin"]) for r in recorded] == [("removed", "remove")], "the removal happened: it is recorded"
+
+
+def test_the_flip_never_replaces_a_release_changed_after_it_was_read(factory, monkeypatch):
+    # The guarded UPDATE path: an older release is held, and changes between the flip's read and its write.
+    _load(factory, _zip("GEDEvent_v25_1.csv", _csv(5)), "ged.zip")
+    real = S._held_ref
+    calls = {"n": 0}
+
+    def sneaky(s, dataset):
+        got = real(s, dataset)
+        calls["n"] += 1
+        if calls["n"] == 1:
+            with factory() as o:
+                o.get(ConflictDataset, "ged").events = 9
+                o.commit()
+        return got
+
+    monkeypatch.setattr(S, "_held_ref", sneaky)
+    out = _load(factory, _zip("GEDEvent_v26_1.csv", _csv(3, start=40)), "ged.zip")
+    assert (out["state"], out["held_version"], out["held_events"]) == ("held_changed", "25.1", 9)
+    assert _rows(factory, "ged") == ([("ged", "25.1")], 5)
+    with factory() as s:
+        assert (s.get(ConflictDataset, "ged").version, s.get(ConflictDataset, "ged").events) == ("25.1", 9)
+
+
+def test_an_import_asked_during_a_restore_does_not_start_and_keeps_no_file(client, monkeypatch):
+    from src.api import conflict as api
+    from src.jobs import background as B
+
+    api._PENDING.clear()
+    B.hold_starts_for_restore()
+    try:
+        r = client.post("/api/conflict/import?name=GEDEvent_v26_1.csv&ged=none&candidate=none", content=_csv(2),
+                        headers={"Content-Type": "application/octet-stream"}).json()
+        assert (r["started"], r["restore"]) == (False, True) and "dataset" not in r and not api._PENDING
+    finally:
+        B.release_restore_hold()
+
+
+def test_a_worker_asked_to_load_without_the_confirmed_release_refuses_before_any_download(monkeypatch):
+    from src.api import conflict as api
+    from src.conflict import fetch as F
+
+    monkeypatch.setattr(F, "download", lambda ds: pytest.fail("downloaded"))
+
+    class Ctx:
+        stopping = False
+
+        def set_progress(self, **_kw):
+            pass
+
+    with pytest.raises(ValueError):
+        api._load_worker(Ctx(), origin="fetch", dataset="ged")

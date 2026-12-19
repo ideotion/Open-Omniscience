@@ -113,7 +113,7 @@ def _drop_rows(session_factory: Callable[[], Session], dataset: str, keep: str |
             stmt = delete(EventRow).where(EventRow.id.in_(ids))
             gone = cast(CursorResult, s.execute(stmt.where(~held) if guard else stmt))
             s.commit()
-            if not gone.rowcount:
+            if not gone.rowcount or gone.rowcount < 0:  # nothing removed (all guarded), or a count the driver did not give
                 return removed
             removed += int(gone.rowcount)
 
@@ -224,8 +224,9 @@ def load_release(
                     raise _HeldChanged()
                 s.commit()
     except _HeldChanged:
+        # Always guarded: a pointer that moved names a release this load did not make live, whatever its version.
         with contextlib.suppress(Exception):
-            _drop_rows(session_factory, dataset, None, only=version, guard=cleanup_guard)
+            _drop_rows(session_factory, dataset, None, only=version)
         return _held_changed(dataset, version, held_now, leftovers)
     except BaseException:
         # The load's own error is the one reported: a cleanup that fails too (the store locked, the disk full) is left for
@@ -287,9 +288,13 @@ def remove_release(session_factory: Callable[[], Session], dataset: str, *, vers
     try:
         with session_factory() as s:
             back = _held_ref(s, dataset)
-        left = unheld_rows(session_factory, dataset)
     except Exception:  # noqa: BLE001 - what follows is a report; the removal already happened
         unread = True
+    if not unread:
+        try:
+            left = unheld_rows(session_factory, dataset)
+        except Exception:  # noqa: BLE001 - the count stays unknown (None), said as such
+            left = None
     out: dict = {"state": "removed" if version is not None else "cleared", "dataset": dataset, "version": version,
                  "events": events, "rows_removed": removed, "rows_left": left}
     if back is not None:

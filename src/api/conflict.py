@@ -66,12 +66,13 @@ def _remove_worker(ctx, dataset: str, version: str | None, events: int | None) -
     try:
         result = remove_release(SessionLocal, dataset, version=version, events=events, stopping=lambda: ctx.stopping)
     except BaseException:
-        # remove_release raises only before or at the pointer's guarded DELETE, so nothing was removed; after it, it reports.
+        # remove_release raises only before or at the pointer's guarded DELETE, so nothing was removed; after it, it reports
+        # (only an interrupt at shutdown, KeyboardInterrupt or SystemExit, could pass after it).
         _note(dataset, "remove", False, "other")
         raise
     ctx.set_progress(done=1, total=1, detail="done")
     _note(dataset, "remove", True, None, result)
-    if result.get("state") == "removed" and not result.get("state_unread"):  # not "held_again", nor a state not read back
+    if result.get("state") == "removed":  # not "held_again": a restore made a release held again, so none stayed removed
         _record_for_k13(dataset, "remove", True, None, result)
     return result
 
@@ -80,6 +81,9 @@ def _load_worker(ctx, *, origin: str, dataset: str | None = None, ticket: str | 
                  events: int | None = None, held: dict | None = None) -> dict:
     if origin == "remove":
         return _remove_worker(ctx, dataset or "", version, events)
+    if held is None or (dataset is not None and dataset not in held):
+        # Every fetch and import names what its confirm showed: refused before any download or read, never let replace unchecked.
+        raise ValueError("the release the confirm named as held is required")
     from src.conflict import fetch as F
     from src.conflict.files import ReleaseRefused, check_release
     from src.conflict.store import load_release
@@ -168,7 +172,8 @@ class _FetchBody(BaseModel):
 class _RemoveBody(BaseModel):
     dataset: str = Field(max_length=16)
     #: The release the confirm named; None asks to clear the rows a stopped removal left (no release is held then).
-    version: str | None = Field(default=None, max_length=16, pattern=r"^[0-9]{2}\.(1|0\.([1-9]|1[0-2]))$")
+    #: The same shape the held reference accepts: a release held under an older shape can still be removed.
+    version: str | None = Field(default=None, max_length=16, pattern=r"^[0-9][0-9.]{0,15}$")
     events: int | None = Field(default=None, ge=0, le=100_000_000)
     confirm: bool = False
 
