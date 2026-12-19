@@ -264,7 +264,7 @@ def test_the_page_translates_the_other_refusals_and_the_queue_prefix():
     assert out[0].startswith("T[The backup's table ") and "frequency" in out[0], out
     assert out[1].startswith("T[The backup's table ") and "has no index on" in out[1] and "conflict_events" in out[1], out
     keys = ("The backup holds a table whose columns could not be read, so it was not imported. Nothing was changed.",
-            "The backup holds a database definition whose name or text is not text, so it was not imported. Nothing was changed.")
+            "The backup holds a table or index description that is not stored as text, so it was not imported. Nothing was changed.")
     assert out[2] == f"T[{keys[0]}]" and out[3] == f"T[{keys[1]}]", out
     assert out[4].startswith("T[The backup's table ") and "articles" in out[4], out
     assert out[5] == f"T[{_KEYS[2]}]", out
@@ -807,3 +807,26 @@ def test_an_index_name_the_backup_chose_is_quoted_when_its_columns_are_read(tmp_
         assert merge_mod._inc_has_leading_index(con, "t", "kw") is True
     finally:
         con.close()
+
+
+def test_the_remaining_staged_refusals_are_translated_whatever_path_they_take():
+    """Row 1209: the unknown-definition refusal has a page sentence, and a legacy single-file queue item's refusal (kept as
+    the HTTP error's own "400: <sentence>", or "500: could not restore this backup: <sentence>") is read like the others."""
+    import json
+
+    from tests.test_clickthrough_b13_leftovers import _run_server_text
+
+    unk = "The backup holds a database definition of a kind this app does not make, so it was not imported. Nothing was changed."
+    msgs = [
+        staged_key._DEFINITION_UNKNOWN_KIND,
+        "400: " + _COLL_TABLE,
+        "500: could not restore this backup: " + staged_key._DEFINITION_UNKNOWN_KIND,
+        "400: something else entirely",
+        "401: " + _COLL_BARE,
+    ]
+    out = _run_server_text(msgs, translate=True)
+    assert out[0] == f"T[{unk}]" and out[2] == f"T[{unk}]", out
+    assert out[1].startswith("T[The backup's table ") and "articles" in out[1], out
+    assert not out[3].startswith("T[") and not out[4].startswith("T["), out  # nothing else is rewritten
+    for p in sorted((Path(__file__).resolve().parents[1] / "src" / "static" / "locales").glob("*.json")):
+        assert json.loads(p.read_text(encoding="utf-8")).get(unk), p.name
