@@ -758,8 +758,8 @@ def test_a_refusal_naming_a_definition_is_not_called_a_version_gap():
     incompatible version (a word "schema" in one did), and the page reads each after the plain prefix."""
     from src.backup import merge as merge_mod
 
-    for sentence in ("the backup's corpus holds a definition whose name or text is not text; it was not read",
-                     staged_key._SCHEMA_UNREAD, _COLL_TABLE, _COLL_BARE):
+    for sentence in (staged_key._DEFINITION_NOT_TEXT, staged_key._DEFINITION_UNKNOWN_KIND, staged_key._SCHEMA_UNREAD,
+                     _COLL_TABLE, _COLL_BARE):
         from src.backup.artifact import ArtifactError
 
         said = merge_mod.restore_failure_text("restore", ArtifactError(sentence))  # the volume job's text-wrapped form
@@ -782,5 +782,27 @@ def test_a_column_name_the_backup_chose_is_quoted_in_the_row_size_sample(tmp_pat
     try:
         con.execute("ATTACH DATABASE ? AS inc", (str(inc),))
         assert merge_mod._avg_row_bytes(con, "articles", 1, 3) > 0
+    finally:
+        con.close()
+
+
+@pytest.mark.parametrize("name", ['real")--', 'a"b'])
+def test_an_index_name_the_backup_chose_is_quoted_when_its_columns_are_read(tmp_path, name):
+    """The carry asks whether the incoming table has an index led by article_id; the index names are the backup's own."""
+    from src.backup import merge as merge_mod
+
+    inc = tmp_path / "inc.db"
+    c = sqlite3.connect(inc)
+    c.execute("CREATE TABLE t (article_id INTEGER, kw TEXT)")
+    c.execute("CREATE INDEX real ON t(article_id)")
+    c.execute(f'CREATE INDEX "{name.replace(chr(34), chr(34) * 2)}" ON t(kw)')
+    c.execute("DROP INDEX real")
+    c.commit()
+    c.close()
+    con = sqlite3.connect(":memory:")
+    try:
+        con.execute("ATTACH DATABASE ? AS inc", (str(inc),))
+        assert merge_mod._inc_has_leading_index(con, "t", "article_id") is False
+        assert merge_mod._inc_has_leading_index(con, "t", "kw") is True
     finally:
         con.close()

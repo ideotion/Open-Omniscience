@@ -668,6 +668,9 @@ _PLAIN_TABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
 #: refusal sentences above name the corpus, so the custody log's own refusal is said in words that name it.
 CUSTODY_REFUSED = "the backup's custody log holds something this app does not make, so it was left out and not read"
 
+#: No word "schema" in these two: classify_restore_error reads that word as a version gap (the volume restore's path).
+_DEFINITION_NOT_TEXT = "the backup's corpus holds a definition whose name or text is not text; it was not read"
+_DEFINITION_UNKNOWN_KIND = "the backup's corpus holds a definition of an unknown kind; it was not read"
 _SCHEMA_UNREAD = "the backup's corpus holds a table whose columns could not be read; it was not read"
 
 def _unknown_collation(name: object) -> StagedSchemaRefused:
@@ -757,10 +760,10 @@ def check_staged_schema(conn: Any, schema: str = "main") -> None:
             # A name or a text stored as bytes still loads (SQLite reads the bytes as text), but every check below reads
             # them as Python text, which is another string, so nothing of the object would be checked (row 1185's
             # security reads). SQLite itself only ever writes them as text.
-            raise StagedSchemaRefused("the backup's corpus holds a definition whose name or text is not text; it was not read")
+            raise StagedSchemaRefused(_DEFINITION_NOT_TEXT)
         lname = str(name or "").lower()
         if typ not in ("table", "index", "trigger", "view"):
-            raise StagedSchemaRefused("the backup's corpus holds a schema object of an unknown kind; it was not read")
+            raise StagedSchemaRefused(_DEFINITION_UNKNOWN_KIND)
         if typ in ("trigger", "view"):
             # The row's name and the name its own text declares must both be the app's, byte for byte: SQLite matches
             # them ignoring case when it loads the schema, but deletes a row by its exact name, so a row named

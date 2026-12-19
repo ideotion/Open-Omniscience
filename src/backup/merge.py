@@ -6301,12 +6301,13 @@ def _has_column(con: sqlite3.Connection, schema: str, table: str, column: str) -
 
 def _inc_has_leading_index(con: sqlite3.Connection, table: str, column: str) -> bool:
     """Does the INCOMING table have a full (non-partial) index whose first column is
-    ``column``? ``table`` is always a module literal below, never input."""
-    for row in con.execute(f'PRAGMA inc.index_list("{table}")'):  # noqa: S608  module-local literal table names
+    ``column``? ``table`` is always a module literal below, never input; an index's NAME is the backup's own, so it is
+    quoted, never pasted in (a name holding ``"`` would otherwise ask about another index, or fail)."""
+    for row in con.execute(f"PRAGMA inc.index_list({_ident(table)})"):  # noqa: S608  module-local literal table names
         name, partial = row[1], row[4] if len(row) > 4 else 0
         if partial:
             continue
-        cols = [r[2] for r in con.execute(f'PRAGMA inc.index_info("{name}")')]
+        cols = [r[2] for r in con.execute(f"PRAGMA inc.index_info({_ident(name)})")]  # noqa: S608  # nosec B608 # quoted by _ident
         if cols and cols[0] == column:
             return True
     return False

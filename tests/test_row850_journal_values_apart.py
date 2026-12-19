@@ -837,7 +837,7 @@ _HANDED_ON_RAISES = {
     "src/backup/newsletter_export.py": 2,
     "src/backup/own_net.py": 2,  # row 1046: OSError(ELOOP, fixed words, the copy's own name), never a value
     "src/backup/runlog.py": 1,
-    "src/backup/staged_key.py": 10,  # row 1185 added four: raise _unknown_collation(...) x3, StagedSchemaRefused(_SCHEMA_UNREAD)
+    "src/backup/staged_key.py": 12,  # row 1185 added six: raise _unknown_collation(...) x3, StagedSchemaRefused(_SCHEMA_UNREAD), and the two _DEFINITION_ sentences
     "src/backup/unbuffered_read.py": 1,  # row 1031: OSError(err, fixed words): the Windows error number, never a path or value
     "src/backup/stream_backup.py": 5,
     "src/database/connect.py": 4,
