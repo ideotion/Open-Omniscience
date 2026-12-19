@@ -1809,6 +1809,7 @@ def search_ids(
     exact: bool = False,
     ranked: bool = True,
     exclude_stand_ins: bool = False,
+    keep: Callable[[int], bool] | None = None,
 ) -> list[int] | None:
     """Return article ids matching ``query``, ranked best-first (BM25F).
 
@@ -1852,6 +1853,11 @@ def search_ids(
 
     ``ranked=False`` (R864 (2), row 509) leaves the order out: the SAME matches in no particular order, with no
     bm25 score computed, for a caller that only COUNTS them. ``limit=-1`` is no limit (SQLite's own reading).
+
+    ``keep`` (row 1138, R1081) is asked of each match AS IT IS READ, and only the ones it keeps are returned: the result is
+    streamed from the cursor rather than fetched whole, so a caller that wants the matches inside a set it holds (the
+    watches' date window) never holds every match of a broad query. Pass it with ``ranked=False, limit=-1`` to see every
+    match: a limit or an order still applies before ``keep``.
     """
     from src.database.fts_norm import query_variants
 
@@ -1871,10 +1877,12 @@ def search_ids(
         if match is None:
             return _field_only_ids(
                 session, query, limit=limit, exclude_quarantined=exclude_quarantined,
-                expand=expand, near_default=near_default, exact=exact, neg=neg,
+                expand=expand, near_default=near_default, exact=exact, neg=neg, ranked=ranked, keep=keep,
             )
     sql, bound = _ranked_sql(match, extra, params, weights=weights, exclude_quarantined=exclude_quarantined,
                              limit=limit, with_score=False, ranked=ranked, exclude_stand_ins=exclude_stand_ins)
+    if keep is not None:
+        return [r[0] for r in session.execute(text(sql), bound) if keep(r[0])]
     rows = session.execute(text(sql), bound).fetchall()
     return [r[0] for r in rows]
 
@@ -2030,7 +2038,8 @@ def field_only_where(
 
 
 def _field_only_ids(session: Session, query, *, limit, exclude_quarantined, expand,
-                    near_default, exact, neg) -> list[int]:
+                    near_default, exact, neg, ranked: bool = True,
+                    keep: Callable[[int], bool] | None = None) -> list[int]:
     where, params = _field_only_sql(
         query, exclude_quarantined=exclude_quarantined, expand=expand,
         near_default=near_default, exact=exact, neg=neg,
@@ -2038,8 +2047,11 @@ def _field_only_ids(session: Session, query, *, limit, exclude_quarantined, expa
     sql = (
         "SELECT a0.id FROM articles a0 WHERE "  # nosec B608 # `where` is built by _field_only_sql from literals and bound :params only
         + where
-        + " ORDER BY a0.published_at DESC, a0.id DESC LIMIT :lim"
+        + (" ORDER BY a0.published_at DESC, a0.id DESC" if ranked else "")
+        + " LIMIT :lim"
     )
+    if keep is not None:
+        return [r[0] for r in session.execute(text(sql), {**params, "lim": limit}) if keep(r[0])]
     return [r[0] for r in session.execute(text(sql), {**params, "lim": limit}).fetchall()]
 
 

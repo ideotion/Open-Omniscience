@@ -139,7 +139,9 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
     "src/analytics/queries.py": {"conn.info is kept as a name, a log call the scan cannot read": 2},
     # R695: ``_deadline_stopped(exc)`` answers whether a caught error is a statement deadline's stop: an isinstance test, then the
     # driver text compared to the one fixed word ``interrupted``; it stores nothing and logs nothing, and the two callers only re-raise
-    "src/analytics/watches.py": {"the caught exception 'exc' is used outside a scrubbing call": 4},
+    # Row 1138: ``_PassWindows.window`` asks the same of a failed window read (an isinstance test, then ``_deadline_stopped``)
+    # before it logs the failure through ``log_failure``
+    "src/analytics/watches.py": {"the caught exception 'exc' is used outside a scrubbing call": 5},
     # R826 condition (1), PR #2554: ``segment_search._stopped_by(watch, exc)`` answers whether a segment read's error is the
     # interrupt a stopped watch caused: the class NAME ``OperationalError`` (stdlib or SQLCipher's own), then the driver text
     # compared to the one fixed word ``interrupt``; it stores nothing and logs nothing, and the caller only decides whether to
