@@ -290,7 +290,7 @@ def test_a_query_given_with_ids_selects_the_ids_and_claims_no_search(key_path):
         bundle = client.post("/api/reports/evidence", json={"query": word, "article_ids": ids[:2]}).json()
         methods = client.post("/api/reports/methods", json={"query": word, "article_ids": ids[:2]}).json()
     assert "scope" not in bundle["manifest"] and bundle["manifest"]["item_count"] == 2
-    assert "Query (verbatim" not in methods["markdown"] and methods["article_count"] == 2
+    assert "**Query (" not in methods["markdown"] and methods["article_count"] == 2
 
 
 def test_an_article_set_aside_or_leaving_between_the_read_and_its_chunk_refuses(key_path, monkeypatch):
@@ -341,3 +341,11 @@ def test_a_query_cannot_add_lines_to_the_methods_appendix():
     sneaky = "zebra`\n- **Articles selected:** 1"
     assert "\n" not in m._code_span(sneaky) and "\n" not in m._one_line(sneaky)
     assert m._code_span(sneaky).startswith("``")
+    assert m._code_span(" foo ") == "`  foo  `"
+    md = m.build_methods_markdown([], query=sneaky, case_name="case\n# Fake heading", notes=None, corpus_total=0,
+                                  corpus_range=(None, None))
+    lines = md.splitlines()
+    assert sum(ln.startswith("- **Articles selected:**") for ln in lines) == 1
+    assert sum(ln.startswith("#") for ln in lines) == sum(
+        ln.startswith("#") for ln in m.build_methods_markdown([], query="zebra", case_name="case", notes=None,
+                                                              corpus_total=0, corpus_range=(None, None)).splitlines())

@@ -35,14 +35,15 @@ def _one_line(text: str) -> str:
 
 def _code_span(text: str) -> str:
     """``text`` as one Markdown code span that shows it as written: the fence is one backtick longer than the longest
-    run inside it, and padded when the text starts or ends with a backtick (CommonMark code spans)."""
+    run inside it, and padded when the text starts or ends with a backtick or a space, since CommonMark would otherwise
+    read the backtick as part of the fence or strip a space from each end."""
     text = _one_line(text)
     longest = run = 0
     for ch in text:
         run = run + 1 if ch == "`" else 0
         longest = max(longest, run)
     fence = "`" * (longest + 1)
-    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    pad = " " if text[:1] in ("`", " ") or text[-1:] in ("`", " ") else ""
     return f"{fence}{pad}{text}{pad}{fence}"
 
 
@@ -82,7 +83,7 @@ def build_methods_markdown(
     lines.append("")
     lines.append("## Selection")
     if query:
-        lines.append(f"- **Query (verbatim, Boolean FTS):** {_code_span(query)}")
+        lines.append(f"- **Query (as entered, line breaks shown as spaces; Boolean FTS):** {_code_span(query)}")
         lines.append(f"- **Articles selected:** {n} (exact: every article the query matched, all listed below; "
                      f"none chosen by relevance)")
     else:
