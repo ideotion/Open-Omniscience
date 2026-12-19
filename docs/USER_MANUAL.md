@@ -1842,7 +1842,7 @@ Official **figures** are not here at all — they are data, so they live under
   - **Every export is a full new backup.** Nothing is reused from an earlier one, so an
     export costs the time and the space of everything you selected — and in exchange every
     byte in that folder was written by that one pass.
-  - **Verify after writing** (on by default). When the last volume lands, every volume is
+  - **Re-read every volume after writing and check it (verify)** (on by default). When the last volume lands, every volume is
     read back off the destination and its checksum compared with the one recorded when it
     was written. It reads every byte a second time, which roughly doubles how long an
     export takes on a slow drive. The re-read goes past this computer's own cache where that

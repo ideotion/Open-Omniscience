@@ -229,6 +229,14 @@
       "fetcher": true
     },
     {
+      "id": "conflict-ucdp",
+      "label": "Conflict events (UCDP)",
+      "hosts": ["ucdp.uu.se"],
+      "trigger": "click",
+      "setting": null,
+      "fetcher": true
+    },
+    {
       "id": "weather",
       "label": "Weather",
       "hosts": ["archive-api.open-meteo.com"],

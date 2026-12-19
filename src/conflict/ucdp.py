@@ -42,7 +42,7 @@ import io
 import json
 import math
 import re
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import IO, Any
 
@@ -364,29 +364,73 @@ def parse_ged_rows(
 
 
 def parse_ged_csv(
-    stream: IO[bytes], *, dataset: str, version: str, tally: ParseTally | None = None
+    stream: IO[bytes], *, dataset: str, version: str, tally: ParseTally | None = None,
+    stopping: Callable[[], bool] | None = None,
 ) -> Iterator[ConflictEvent]:
-    """The events in a GED or Candidate download file (UTF-8 CSV with a header row)."""
+    """The events in a GED or Candidate download file (UTF-8 CSV with a header row).
+
+    ``stopping`` is asked every :data:`STOP_CHECK_ROWS` rows READ, whether or not they become events, so a Stop is not held
+    back by a file whose rows are all skipped; when it answers yes, :class:`InterruptedError` is raised."""
     dataset, version = _check(dataset, version)
     tally = tally if tally is not None else ParseTally()
-    reader = csv.DictReader(io.TextIOWrapper(stream, encoding="utf-8-sig", newline=""))
+    bound = _RecordBound(io.TextIOWrapper(stream, encoding="utf-8-sig", newline=""))
+    reader = csv.DictReader(bound)
     try:
         fields = reader.fieldnames or []
     except (UnicodeDecodeError, csv.Error):
         raise UcdpFormatError("not a UCDP GED or Candidate file: the header is not readable UTF-8 CSV") from None
+    bound.fed = 0  # the header is its own record
     if "id" not in fields:
         raise UcdpFormatError("not a UCDP GED or Candidate file: the header has no 'id' column")
     if len(set(fields)) != len(fields):
         raise UcdpFormatError("not a UCDP GED or Candidate file: the header repeats a column name")
-    yield from parse_ged_rows(_whole_rows(reader, tally), dataset=dataset, version=version, tally=tally)
+    yield from parse_ged_rows(_whole_rows(reader, tally, bound, stopping), dataset=dataset, version=version, tally=tally)
 
 
-def _whole_rows(reader: csv.DictReader, tally: ParseTally) -> Iterator[Mapping[str, Any]]:
+#: The most characters one CSV record may span, its quoted line breaks included. A UCDP row is about 700; the bound keeps a
+#: hostile file from making the reader build one record of millions of cells (row 1149, the PR #2724 reads).
+MAX_RECORD_CHARS = 1024 * 1024
+
+#: How many rows the reader goes through between two questions to ``stopping``: a few milliseconds for UCDP-shaped rows; a
+#: file of rows near MAX_RECORD_CHARS takes longer between questions, within the size caps (seconds, not minutes).
+STOP_CHECK_ROWS = 10_000
+
+
+class _RecordBound:
+    """The text lines fed to ``csv``, counted since the reader last finished a record.
+
+    ``csv`` asks for another line only to start a record or to continue a quoted cell, so what it was fed between two rows
+    IS one record, measured by ``csv``'s own quoting rules rather than a second reading of them."""
+
+    def __init__(self, lines: Iterable[str]) -> None:
+        self._lines = iter(lines)
+        self.fed = 0
+
+    def __iter__(self) -> _RecordBound:
+        return self
+
+    def __next__(self) -> str:
+        line = next(self._lines)
+        self.fed += len(line)
+        if self.fed > MAX_RECORD_CHARS:
+            raise UcdpFormatError(f"not a UCDP GED or Candidate file: a record is longer than {MAX_RECORD_CHARS} characters")
+        return line
+
+
+def _whole_rows(
+    reader: csv.DictReader, tally: ParseTally, bound: _RecordBound | None = None, stopping: Callable[[], bool] | None = None
+) -> Iterator[Mapping[str, Any]]:
     """The rows whose cells line up with the header. A row with more or fewer cells has shifted
     columns (an unquoted comma in a headline moves every later value), so none of its values can be
     read as the field it lands in: it is skipped and counted, never read."""
+    read = 0
     try:
         for row in reader:
+            if bound is not None:
+                bound.fed = 0
+            read += 1
+            if stopping is not None and read % STOP_CHECK_ROWS == 0 and stopping():
+                raise InterruptedError("stopped")
             if None in row or any(v is None for v in row.values()):
                 tally.rows += 1
                 tally.ragged_rows += 1

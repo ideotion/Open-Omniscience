@@ -303,6 +303,9 @@ def _schema_diff_entries(engine) -> list[tuple[str, str, object]] | None:
                     name = str(getattr(obj, "name", obj))
                     if op == "remove_table" and name in _FTS_SHADOW_TABLES:
                         continue  # ensure_fts's shadow table, not an ORM object
+                    table = getattr(getattr(obj, "table", None), "name", None)
+                    if op == "remove_index" and table in _FTS_SHADOW_TABLES:
+                        continue  # row 1106: an index ensure_fts's own tables carry (the top lists'), not an ORM object
                     real.append((op, name, obj))
         return real
     except Exception:  # noqa: BLE001 - cannot verify parity -> caller must not advance
