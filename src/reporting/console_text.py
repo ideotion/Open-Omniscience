@@ -45,7 +45,7 @@ FIELD_MAX = 64
 _HEX = frozenset("0123456789abcdefABCDEF")
 
 
-def console_field(value: object, limit: int = FIELD_MAX) -> str:
+def console_field(value: object, limit: int = FIELD_MAX, *, whole_hex: bool = True) -> str:
     """A bundle-supplied field for a ``label : value`` line, cut so that its ESCAPED form fits ``limit`` characters.
 
     Escaping (``console_safe``, applied once to the whole line by the caller) keeps a field on ONE logical line, but a
@@ -55,7 +55,9 @@ def console_field(value: object, limit: int = FIELD_MAX) -> str:
     spell a verdict. Returns RAW text: the caller escapes the line, so nothing is escaped twice.
     """
     text = str(value)
-    if (text and set(text) <= _HEX) or len(console_safe(text)) <= limit:
+    # row 1214 (security read): ``whole_hex=False`` for a field that is not a key or a hash (a query, a word): there a
+    # long hex value is cut like any other, since it could push the NEXT field to the start of a visual row
+    if (whole_hex and text and set(text) <= _HEX) or len(console_safe(text)) <= limit:
         return text
     kept, used = 0, 0
     for ch in text:

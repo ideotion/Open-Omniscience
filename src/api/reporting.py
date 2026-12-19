@@ -237,17 +237,18 @@ def _search_reading(req):
     return expander, near
 
 
-def _reading_record(req, expander, near: int) -> dict:
+def _reading_record(req, expander, near: int, *, field_only: bool = False) -> dict:
     """The manifest's and the appendix's record of how the query was read (row 1214): whether cross-language expansion
     ran, and for each expanded term the forms added and their languages; a term left unexpanded because it has several
     senses is named too, as Search names it."""
-    from src.analytics.equivalence import CONCEPT_LITERAL_CAP
+    from src.analytics.equivalence import CONCEPT_LITERAL_CAP, DECLINE_SEVERAL_SENSES
 
     disclosure = expander.disclosure() if expander is not None else None
     expanded: list[dict] = []
     declined: list[str] = []
     applied: list[str] = []
     missed: list[str] = []
+    too_short: list[str] = []
     for t in (disclosure or {}).get("terms") or []:
         # read B / sec1: only the sense choices that were applied are recorded as such; one naming a concept the term
         # does not belong to is recorded apart, as Search says it (never as a reading that was used)
@@ -259,10 +260,15 @@ def _reading_record(req, expander, near: int) -> dict:
                      for lang, forms in (t.get("by_language") or {}).items()}
             expanded.append({"term": str(t.get("term")), "concept": t.get("concept"), "added_terms": added,
                              "languages": {k: v for k, v in sorted(langs.items()) if v}})
-        elif t.get("declined"):
+        elif t.get("declined") == DECLINE_SEVERAL_SENSES:
             declined.append(str(t.get("term")))
+        elif t.get("declined"):  # read B: a lone letter is not widened (Search says nothing of it): its own record
+            too_short.append(str(t.get("term")))
+    # rounds 2 A/sec: a query of field filters with no positive text part is a browse in Search, which widens no word
+    # (its exclusion included): recorded as not expanded, with that reason, never as "no word has forms"
     return {
-        "expand": bool(req.expand and not req.exact),
+        "expand": bool(req.expand and not req.exact and not field_only),
+        "field_only": bool(field_only),
         "exact": bool(req.exact),
         "near": near,
         "literal_cap": bool(req.literal_cap),
@@ -272,7 +278,18 @@ def _reading_record(req, expander, near: int) -> dict:
         "senses_not_applied": sorted(missed),
         "expanded_terms": expanded,
         "not_expanded_several_senses": declined,
+        "not_expanded_single_letter": too_short,
     }
+
+
+def _is_field_only(query: str, near: int, exact: bool) -> bool:
+    """Whether Search reads ``query`` as a browse of field filters (``field_only_where``), as the scope read it."""
+    from src.database.fts import SearchQueryError, field_only_where
+
+    try:
+        return field_only_where(query, near_default=near, exact=exact) is not None
+    except SearchQueryError:  # pragma: no cover - the same query was read a moment ago
+        return False
 
 
 def _check_expected(req, ids, left_out, *, refused: str = LIST_CHANGED) -> None:
@@ -312,7 +329,7 @@ def _selection(req, db) -> tuple[list[int], dict | None, dict | None]:
         # row 1214: the save is checked against what the review showed, as a list's is (the search's set, not its count)
         _check_expected(req, ids, {"quarantined": 0, "source_being_deleted": 0}, refused=SEARCH_CHANGED_SINCE_REVIEW)
         scope = {"query": req.query, "complete": True, "match_count": len(ids),
-                 "reading": _reading_record(req, expander, near)}
+                 "reading": _reading_record(req, expander, near, field_only=_is_field_only(req.query, near, req.exact))}
         return ids, scope, None
     raise HTTPException(status_code=400, detail="Provide article_ids or query.")
 

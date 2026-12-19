@@ -75,12 +75,17 @@ def _reading_lines(reading: dict | None) -> list[str]:
         for term in reading.get("not_expanded_several_senses") or []:
             out.append(f"  - {_code_span(term)} not expanded: it names several concepts (as Search says).")
         for pin in reading.get("senses_not_applied") or []:
-            out.append(f"  - The meaning chosen for {_code_span(str(pin).rsplit(':', 1)[0])} is not one it has, so it "
-                       "was not used (as Search says).")
-        if not reading.get("expanded_terms") and not reading.get("not_expanded_several_senses"):
+            out.append(f"  - The meaning chosen for {_code_span(str(pin).rsplit(':', 1)[0])} is not one of its "
+                       "meanings, so it was ignored (as Search says).")
+        for term in reading.get("not_expanded_single_letter") or []:
+            out.append(f"  - {_code_span(term)} not expanded: a single letter is never widened (as in Search).")
+        if not any(reading.get(k) for k in ("expanded_terms", "not_expanded_several_senses",
+                                            "not_expanded_single_letter", "senses_not_applied")):
             out.append("  - No term of the query has forms in other languages, so only the words as typed were searched.")
     else:
-        why = "exact mode" if reading.get("exact") else "turned off"
+        why = ("exact mode" if reading.get("exact")
+               else "field filters only: Search widens no word of such a query, an excluded one included"
+               if reading.get("field_only") else "turned off")
         out.append(f"- **Read as Search reads it:** cross-language expansion off ({why}): only the words as typed; "
                    f"NEAR distance {int(reading.get('near', 0))}; {mode}.")
     return out

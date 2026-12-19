@@ -257,7 +257,7 @@ def test_a_field_only_query_counts_and_reads_the_same_set(key_path):
     assert sorted(it["id"] for it in bundle["manifest"]["items"]) == sorted(ids)
     scope = {k: v for k, v in bundle["manifest"]["scope"].items() if k != "reading"}
     assert scope == {"query": q, "complete": True, "match_count": 4}
-    assert bundle["manifest"]["scope"]["reading"]["expand"] is True
+    assert bundle["manifest"]["scope"]["reading"]["field_only"] is True  # row 1214: a browse, as in Search
 
 
 def test_a_quarantined_match_is_left_out_of_count_and_items_alike(key_path):

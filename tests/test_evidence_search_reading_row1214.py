@@ -148,16 +148,20 @@ def test_the_export_buttons_send_searchs_reading_and_the_save_its_review():
 def test_a_field_only_query_with_a_negation_holds_the_set_search_browses(key_path):
     """Read A: ``source:x NOT climate`` has no positive text part; Search lists it as a browse, so the file does too."""
     marker = "rd" + uuid.uuid4().hex[:10]
-    ids = _seed(marker, [("en", "climate")] * 2 + [("en", "harbour")] * 4)
+    # the German "Klima" article: Search's browse does not widen the exclusion, so it lists it, and so does the file
+    ids = _seed(marker, [("en", "climate")] * 2 + [("en", "harbour")] * 4 + [("de", "Klima")])
     with session_scope() as s:
         domain = s.get(Source, s.get(Article, ids[0]).source_id).domain
     query = f"source:{domain.split('.')[0]} NOT climate"
     with TestClient(app) as client:
-        shown = _search_total(client, query)
-        plan = client.post("/api/reports/evidence/plan", json={"query": query}).json()
-        methods = client.post("/api/reports/methods", json={"query": query}).json()
-    assert shown == 4
-    assert plan["articles"] == 4 and methods["article_count"] == 4
+        shown = _search_total(client, query, ui_lang="en")
+        plan = client.post("/api/reports/evidence/plan", json={"query": query, "ui_lang": "en"}).json()
+        methods = client.post("/api/reports/methods", json={"query": query, "ui_lang": "en"}).json()
+    assert shown == 5
+    assert plan["articles"] == 5 and methods["article_count"] == 5
+    assert plan["reading"]["field_only"] is True and plan["reading"]["expand"] is False
+    assert "field filters only: Search widens no word" in methods["markdown"]
+    assert "No term of the query has forms" not in methods["markdown"]
 
 
 def test_a_field_only_query_past_the_cap_is_refused_with_its_count(key_path, monkeypatch):
@@ -210,3 +214,36 @@ def test_the_verifier_says_a_malformed_reading_and_still_gives_its_verdict(tmp_p
     assert "Traceback" not in proc.stderr, proc.stderr
     assert "present but malformed (not a list)" in proc.stdout
     assert "VERIFIED" in proc.stdout and proc.returncode != 0
+
+
+def test_a_single_letter_is_recorded_as_such_never_as_several_meanings(key_path):
+    """Round 2 read B: a lone letter is not widened for its length; the record and the appendix never call it a word of
+    several meanings (Search says nothing of it)."""
+    from src.api.main import _query_expander
+    from src.api.reporting import MethodsRequest, _reading_record
+
+    req = MethodsRequest(query="d climate", ui_lang="en")
+    expander = _query_expander(req.query, enabled=True, ui_lang="en", senses=None, cap=-1)
+    from src.database.fts import search_total
+
+    init_db()
+    with session_scope() as db:
+        search_total(db, "d climate", expand=expander)
+    reading = _reading_record(req, expander, 5)
+    assert "d" not in reading["not_expanded_several_senses"]
+    assert reading["not_expanded_single_letter"] == ["d"]
+    from src.reporting.methods import _reading_lines
+
+    text = "\n".join(_reading_lines(reading))
+    assert "`d` not expanded: a single letter is never widened" in text
+    assert "several concepts" not in text.split("`d`")[1].split("\n")[0]
+
+
+def test_a_long_hex_field_is_cut_so_it_cannot_push_a_fake_verdict():
+    from src.reporting.console_text import console_field
+
+    assert console_field("a" * 400) == "a" * 400, "a key or a hash is shown whole"
+    assert "more characters" in console_field("a" * 400, whole_hex=False), "a word or a query is cut like any field"
+    src = (_ROOT / "scripts" / "verify_evidence.py").read_text(encoding="utf-8")
+    for field in ("scope.get('query')", "t.get('term')", "console_field(langs"):
+        assert f"{field}, whole_hex=False)" in src or f"{field}, whole_hex=False" in src, field

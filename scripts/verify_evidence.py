@@ -67,7 +67,7 @@ def main(argv: list[str]) -> int:
     if scope is not None and not isinstance(scope, dict):
         _say("scope          : present but malformed (the check below fails it)")
     elif isinstance(scope, dict):
-        _say(f"scope          : query {console_field(scope.get('query'))}, {console_field(scope.get('match_count'))} "
+        _say(f"scope          : query {console_field(scope.get('query'), whole_hex=False)}, {console_field(scope.get('match_count'))} "
              f"matched, complete={console_field(scope.get('complete'))} (as stated by the signer)")
         # row 1214: how the signer's Search read the query (cross-language expansion and the forms it added)
         reading = scope.get("reading")
@@ -83,7 +83,9 @@ def main(argv: list[str]) -> int:
             else:
                 shown = [t for t in (terms or []) if isinstance(t, dict)]
                 for t in shown[:_READING_TERMS_SHOWN]:
-                    _say(f"  expanded     : {console_field(t.get('term'))} -> {console_field(t.get('languages'))}")
+                    langs = t.get("languages")
+                    _say(f"  expanded     : {console_field(t.get('term'), whole_hex=False)} -> "
+                         + (console_field(langs, whole_hex=False) if isinstance(langs, dict) else "languages malformed"))
                 if len(shown) > _READING_TERMS_SHOWN:
                     _say(f"  expanded     : ... and {len(shown) - _READING_TERMS_SHOWN} more term(s), not shown")
         elif reading is not None:
