@@ -37,7 +37,7 @@ _RAW_BY_DESIGN: dict[str, str] = {
         "_query_articles filters Article.quarantined.isnot(True) downstream, per chunk, "
         "as an always-on condition -- filtering twice would be redundant, not safer."
     ),
-    "api/reporting.py": (
+    "reporting/evidence_scope.py": (  # row 1135: the evidence and methods selection moved here from api/reporting.py
         "signed-evidence export of articles the USER selected. Silently dropping a member "
         "of an evidence bundle would be worse than including one: the export must be "
         "exactly what was chosen, and the manifest is what makes it checkable."

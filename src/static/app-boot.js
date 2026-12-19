@@ -74,6 +74,8 @@
       try { if (typeof chronoRepaint === "function") chronoRepaint(); } catch (_e) {}
       // Row 367: the Climate tab's charts (legend and axis words) redraw from the points they hold; never fetch.
       try { if (typeof climateChartsRepaint === "function") climateChartsRepaint(); } catch (_e) {}
+      // Row 1149: the conflict lane's held-release lines redraw from the last status read; never fetch.
+      try { if (typeof conflictRepaint === "function") conflictRepaint(); } catch (_e) {}
       // Row 553: the library-change notice (Home and Diagnostics), from the payload it last read.
       try { if (typeof libraryChangeRepaint === "function") libraryChangeRepaint(); } catch (_e) {}
       // Row 364: every node drawn through ooLive/ooLiveHtml (app-core.js) redraws from the render it keeps; never fetches.

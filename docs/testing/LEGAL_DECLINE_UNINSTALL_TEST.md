@@ -40,7 +40,9 @@ Check that `wipe_data_dir` and `app_folder` point at the throwaway VM's paths
 3. Click **Decline**. A confirm panel asks you to type the literal word
    **`UNINSTALL`** (ASCII, never localized — `DECLINE_CONFIRM_WORD`) and confirm.
    - API equivalent: `POST /api/legal/decline {"confirm": true, "word": "UNINSTALL"}`.
-     A wrong/empty `word` or `confirm:false` is rejected (no uninstall).
+     A wrong/empty `word` or `confirm:false` is rejected (no uninstall). Sent from a shell, it must also carry
+     `Origin: http://127.0.0.1:8000` and the `X-OO-Action-Token` header read from `GET /api/legal/action-token`
+     (`docs/QUICKSTART.md` shows the line); without either it is refused (403) and nothing is removed.
 4. The server schedules a detached watcher and stops (the deletion runs after the
    process exits). The browser shows the terminal overlay ("close this window").
 

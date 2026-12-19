@@ -34,6 +34,7 @@ spliced into the local chain.
 from __future__ import annotations
 
 import contextvars
+import errno
 import functools
 import glob
 import heapq
@@ -976,6 +977,48 @@ def _db_integrity_error_types() -> tuple[type, ...]:
     return tuple(types)
 
 
+#: Row 1047 (audit D3-4): the OS codes and SQLite's own words for a full drive. SQLite's text is fixed English in every locale.
+_DISK_FULL_ERRNOS = frozenset(x for x in (getattr(errno, "ENOSPC", None),) if x is not None)
+#: A full disk QUOTA is its own sentence: the drive itself may have room (read B on 7432d1565).
+_QUOTA_ERRNOS = frozenset(x for x in (getattr(errno, "EDQUOT", None),) if x is not None)
+_QUOTA_WINERRORS = frozenset({1295})  # ERROR_DISK_QUOTA_EXCEEDED
+_DISK_FULL_WINERRORS = frozenset({39, 112})  # ERROR_HANDLE_DISK_FULL, ERROR_DISK_FULL
+_SQLITE_FULL = 13
+
+
+def _space_cause(exc: BaseException) -> str | None:
+    """``"quota"`` when a full disk quota is in ``exc``'s chain, ``"drive"`` for a full drive (an OS error by its code, or a
+    database driver's SQLITE_FULL by its code or its fixed words), else None. The chain is what a traceback shows: every
+    ``__cause__``, and ``__context__`` only where it was not suppressed. Bounded walk; never raises. The free space is not
+    said: read after the failure, it is the room once the restore's partial files were removed (read B on 7432d1565). SQLITE_FULL also covers a full temp store or a database at its page limit,
+    both rare here; those are said as a full drive too."""
+    seen: set[int] = set()
+    todo: list[BaseException | None] = [exc]
+    found: str | None = None
+    while todo and len(seen) < 32:
+        link = todo.pop()
+        if link is None or id(link) in seen:
+            continue
+        seen.add(id(link))
+        try:
+            if isinstance(link, OSError) and (
+                link.errno in _QUOTA_ERRNOS or getattr(link, "winerror", None) in _QUOTA_WINERRORS
+            ):
+                return "quota"
+            if (
+                (isinstance(link, OSError) and (link.errno in _DISK_FULL_ERRNOS or getattr(link, "winerror", None) in _DISK_FULL_WINERRORS))
+                or getattr(link, "sqlite_errorcode", None) == _SQLITE_FULL
+                or (is_driver_error(link) and "database or disk is full" in str(link).lower())
+            ):
+                found = "drive"
+            todo.append(link.__cause__)
+            if not link.__suppress_context__:
+                todo.append(link.__context__)
+        except Exception:  # noqa: BLE001 - an unreadable link is not evidence
+            pass
+    return found
+
+
 def classify_restore_error(action: str, exc: Exception) -> str:
     """Classify an unexpected restore failure into an HONEST detail (P0-2).
 
@@ -1029,6 +1072,13 @@ def classify_restore_error(action: str, exc: Exception) -> str:
             f"{_lock_holder_note(exc)} Waited {_SWAP_HANDLE_WAIT_S:.0f}s for it to be "
             f"released: {shown}"
         )
+    # Row 1047 (audit D3-4): a drive that ran out of space is said as such, in plain words (no free-space figure, see
+    # _space_cause); the driver's own words ("database or disk is full", an errno) said nothing a person could act on.
+    space = _space_cause(exc)
+    if space == "quota":
+        return f"could not {action} this backup: a disk quota ran out. Free up space within your quota, then import again."
+    if space == "drive":
+        return f"could not {action} this backup: a drive ran out of space. Free up space, then import again."
     if isinstance(exc, _db_integrity_error_types()):
         return (
             f"the backup's data conflicts with your corpus on a database constraint "
@@ -2372,6 +2422,7 @@ _WINDOWED_STEPS: dict[str, str] = {
     "article_keyword_association": "constraint",  # PK (article_id, keyword_id) + OR IGNORE
     "article_keywords": "constraint",  # PK (article_id, keyword_id) + OR IGNORE
     "article_mentioned_dates": "constraint",  # uq_amd_article_date + OR IGNORE
+    "conflict_events": "constraint",  # uq_conflict_event (dataset, version, event_id) + OR IGNORE
 }
 
 #: Corpus-proportional steps left UNWINDOWED, and why. Each would need a
@@ -3796,6 +3847,8 @@ _MERGE_HANDLED = {
     "feed_proposals",
     # 2026-11-17, row 121 (G4): a person's keep / set-aside decision on a suggested IPCC prediction.
     "ipcc_predictions",
+    # 2026-12-18, row 1149 (0.8 row A): UCDP's conflict events and which release of each dataset is live.
+    "conflict_datasets", "conflict_events",
     # 2026-08-03, from the P0 validation on the operator's 16.5 GB corpus: these rode
     # inside every artifact and no handler copied them, so a FRESH-INSTALL restore
     # dropped them. Each has a unique constraint the schema itself defines, so its
@@ -4071,6 +4124,8 @@ def _merge_steps() -> tuple[tuple[str, Callable[..., None]], ...]:
         ("watches", _merge_watches),
         # Row 121: no FK, keyed by the SPM catalog key and the sentence hash, so it needs no id map.
         ("IPCC predictions", _merge_ipcc_predictions),
+        # Row 1149: no FK, keyed by (dataset, version, event_id), so it needs no id map.
+        ("conflict events", _merge_conflict_events),
         ("AI layer", _merge_ai_layer),
         # 2026-09-30, R71 (b). After `articles`, whose temp.map_articles a place's body joins.
         ("places", _merge_places),
@@ -8295,6 +8350,257 @@ def _merge_ipcc_predictions(con, batch_id, results) -> None:
         f" WHERE NOT EXISTS (SELECT 1 FROM ipcc_predictions m WHERE {key})",
     )
     results["ipcc_predictions"] = d
+
+
+#: Row 1149: the shape of a UCDP version string PER DATASET, checked on the incoming row before it is compared or carried. A
+#: load pairs GED with yy.1 and Candidate with yy.0.m (``files.release_of``); a backup pairing them the other way (a Candidate
+#: release stamped 26.1) would outrank every real Candidate release of that year, so it is refused, never carried.
+_UCDP_VERSION = {"ged": re.compile(r"[0-9]{2}\.1"), "candidate": re.compile(r"[0-9]{2}\.0\.([1-9]|1[0-2])")}
+
+#: A literal (no interpolated name or column), so the merge column guard reads it: every column but the key is carried.
+_CONFLICT_EVENT_INSERT = (
+    "INSERT OR IGNORE INTO main.conflict_events ("
+    "dataset, version, event_id, violence_type, conflict_id, conflict_name, dyad_name, side_a, "
+    "side_b, country, country_gw, iso2, region, adm_1, adm_2, where_description, where_prec, "
+    "event_clarity, date_start, date_end, date_prec, latitude, longitude, deaths_low, deaths_best, "
+    "deaths_high, deaths_a, deaths_b, deaths_civilians, deaths_unknown, number_of_sources, "
+    "source_original"
+    ") SELECT "
+    "i.dataset, i.version, i.event_id, i.violence_type, i.conflict_id, i.conflict_name, i.dyad_name, "
+    "i.side_a, i.side_b, i.country, i.country_gw, i.iso2, i.region, i.adm_1, i.adm_2, "
+    "i.where_description, i.where_prec, i.event_clarity, i.date_start, i.date_end, i.date_prec, "
+    "i.latitude, i.longitude, i.deaths_low, i.deaths_best, i.deaths_high, i.deaths_a, i.deaths_b, "
+    "i.deaths_civilians, i.deaths_unknown, i.number_of_sources, i.source_original"
+    # NOT INDEXED: an index in the staged file stores its own copy of an expression's value, and SQLite may read that copy
+    # rather than compute the filter again, so a forged index could carry a row past it. The table itself is always read.
+    " FROM inc.conflict_events i NOT INDEXED"
+)
+
+
+#: The bounds the load path holds an event to (src/conflict/store.py, src/conflict/ucdp.py): an incoming row outside them is
+#: not carried, so a forged backup cannot plant what a load would never write. A literal; appended after the WHERE.
+_CONFLICT_EVENT_VALID = (
+    # SQLite is dynamically typed and sorts any text or blob above every number, so each value's TYPE is checked first; a
+    # comparison alone would let 'abc' or x'ff' pass ">= 0". Text is checked for an embedded NUL, which length() and GLOB
+    # stop at; integers are held to the range a load writes (src/conflict/ucdp.py MAX_COUNT); dates must be real days.
+    # iso2 is not carried at all: it is derived again from the number and the date (_CONFLICT_ISO2_FROM_GW). Every text
+    # comparison says COLLATE BINARY: a staged column's own collation (NOCASE, RTRIM) would otherwise decide what "=" means.
+    " AND typeof(i.event_id) = 'integer' AND i.event_id BETWEEN 1 AND 1000000000000"
+    " AND (i.violence_type IS NULL OR (typeof(i.violence_type) = 'integer' AND i.violence_type IN (1, 2, 3)))"
+    " AND (i.conflict_id IS NULL OR (typeof(i.conflict_id) = 'integer' AND i.conflict_id BETWEEN 0 AND 1000000000000))"
+    " AND (i.country_gw IS NULL OR (typeof(i.country_gw) = 'integer' AND i.country_gw BETWEEN 0 AND 1000000000000))"
+    " AND (i.where_prec IS NULL OR (typeof(i.where_prec) = 'integer' AND i.where_prec BETWEEN 0 AND 1000000000000))"
+    " AND (i.event_clarity IS NULL OR (typeof(i.event_clarity) = 'integer' AND i.event_clarity BETWEEN 0 AND 1000000000000))"
+    " AND (i.date_prec IS NULL OR (typeof(i.date_prec) = 'integer' AND i.date_prec BETWEEN 0 AND 1000000000000))"
+    " AND (i.number_of_sources IS NULL OR (typeof(i.number_of_sources) = 'integer' AND i.number_of_sources BETWEEN 0 AND 1000000000000))"
+    " AND (i.deaths_low IS NULL OR (typeof(i.deaths_low) = 'integer' AND i.deaths_low BETWEEN 0 AND 1000000000000))"
+    " AND (i.deaths_best IS NULL OR (typeof(i.deaths_best) = 'integer' AND i.deaths_best BETWEEN 0 AND 1000000000000))"
+    " AND (i.deaths_high IS NULL OR (typeof(i.deaths_high) = 'integer' AND i.deaths_high BETWEEN 0 AND 1000000000000))"
+    " AND (i.deaths_a IS NULL OR (typeof(i.deaths_a) = 'integer' AND i.deaths_a BETWEEN 0 AND 1000000000000))"
+    " AND (i.deaths_b IS NULL OR (typeof(i.deaths_b) = 'integer' AND i.deaths_b BETWEEN 0 AND 1000000000000))"
+    " AND (i.deaths_civilians IS NULL OR (typeof(i.deaths_civilians) = 'integer' AND i.deaths_civilians BETWEEN 0 AND 1000000000000))"
+    " AND (i.deaths_unknown IS NULL OR (typeof(i.deaths_unknown) = 'integer' AND i.deaths_unknown BETWEEN 0 AND 1000000000000))"
+    " AND ((i.latitude IS NULL) = (i.longitude IS NULL))"
+    " AND (i.latitude IS NULL OR (typeof(i.latitude) IN ('real', 'integer') AND i.latitude BETWEEN -90 AND 90))"
+    " AND (i.longitude IS NULL OR (typeof(i.longitude) IN ('real', 'integer') AND i.longitude BETWEEN -180 AND 180))"
+    " AND (i.conflict_name IS NULL OR (typeof(i.conflict_name) = 'text' AND oo_utf8(CAST(i.conflict_name AS BLOB)) AND instr(i.conflict_name, char(0)) = 0 AND length(i.conflict_name) <= 300))"
+    " AND (i.dyad_name IS NULL OR (typeof(i.dyad_name) = 'text' AND oo_utf8(CAST(i.dyad_name AS BLOB)) AND instr(i.dyad_name, char(0)) = 0 AND length(i.dyad_name) <= 300))"
+    " AND (i.side_a IS NULL OR (typeof(i.side_a) = 'text' AND oo_utf8(CAST(i.side_a AS BLOB)) AND instr(i.side_a, char(0)) = 0 AND length(i.side_a) <= 300))"
+    " AND (i.side_b IS NULL OR (typeof(i.side_b) = 'text' AND oo_utf8(CAST(i.side_b AS BLOB)) AND instr(i.side_b, char(0)) = 0 AND length(i.side_b) <= 300))"
+    " AND (i.country IS NULL OR (typeof(i.country) = 'text' AND oo_utf8(CAST(i.country AS BLOB)) AND instr(i.country, char(0)) = 0 AND length(i.country) <= 120))"
+    " AND (i.region IS NULL OR (typeof(i.region) = 'text' AND oo_utf8(CAST(i.region AS BLOB)) AND instr(i.region, char(0)) = 0 AND length(i.region) <= 60))"
+    " AND (i.adm_1 IS NULL OR (typeof(i.adm_1) = 'text' AND oo_utf8(CAST(i.adm_1 AS BLOB)) AND instr(i.adm_1, char(0)) = 0 AND length(i.adm_1) <= 200))"
+    " AND (i.adm_2 IS NULL OR (typeof(i.adm_2) = 'text' AND oo_utf8(CAST(i.adm_2 AS BLOB)) AND instr(i.adm_2, char(0)) = 0 AND length(i.adm_2) <= 200))"
+    " AND (i.where_description IS NULL OR (typeof(i.where_description) = 'text' AND oo_utf8(CAST(i.where_description AS BLOB)) AND instr(i.where_description, char(0)) = 0 AND length(i.where_description) <= 500))"
+    " AND (i.source_original IS NULL OR (typeof(i.source_original) = 'text' AND oo_utf8(CAST(i.source_original AS BLOB)) AND instr(i.source_original, char(0)) = 0 AND length(i.source_original) <= 500))"
+    " AND (i.date_start IS NULL OR (typeof(i.date_start) = 'text' AND oo_utf8(CAST(i.date_start AS BLOB)) AND instr(i.date_start, char(0)) = 0 AND length(CAST(i.date_start AS BLOB)) = 10"
+    " AND date(i.date_start) = i.date_start COLLATE BINARY AND i.date_start >= '0001-01-01' COLLATE BINARY))"
+    " AND (i.date_end IS NULL OR (typeof(i.date_end) = 'text' AND oo_utf8(CAST(i.date_end AS BLOB)) AND instr(i.date_end, char(0)) = 0 AND length(CAST(i.date_end AS BLOB)) = 10"
+    " AND date(i.date_end) = i.date_end COLLATE BINARY AND i.date_end >= '0001-01-01' COLLATE BINARY))"
+)
+
+
+#: The one load-time shape this app writes (SQLAlchemy's SQLite DateTime text): anything else is carried as NULL.
+_LOADED_AT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?")
+
+
+def _utf8_or_none(value):
+    """Bytes read from the incoming file, as text when they are UTF-8, else None (a None never matches a check below)."""
+    if not isinstance(value, bytes):
+        return value
+    try:
+        return value.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def _is_utf8_text(value) -> int:
+    """SQLite helper for the event filter: 1 when a value read as bytes is UTF-8 (a forged one would break later reads).
+
+    Only the bytes the filter hands it (``CAST(... AS BLOB)``) or NULL are judged; any other argument, which only an
+    expression in a staged schema could pass, is 0, so the function never allocates on a caller's number or raises.
+    """
+    if value is None:
+        return 1
+    if not isinstance(value, bytes):
+        return 0
+    try:
+        value.decode("utf-8")
+    except UnicodeDecodeError:
+        return 0
+    return 1
+
+
+def _latest_ucdp_year() -> int:
+    from src.conflict.files import _latest_year
+
+    return _latest_year()
+
+
+def _conflict_iso2_sql() -> str:
+    """One UPDATE setting each carried event's country code from its Gleditsch-Ward number and date, as a load does
+    (src/conflict/gw.py iso2_for). Built from the app's own fixed table: integers and two capital letters, never input."""
+    from src.conflict.gw import GW_TO_ISO2, PREDECESSOR_UNTIL
+
+    whens = " ".join(f"WHEN {int(gw)} THEN '{code}'" for gw, code in sorted(GW_TO_ISO2.items())
+                     if len(code) == 2 and code.isascii() and code.isalpha() and code.isupper())
+    before = " OR ".join(f"(country_gw = {int(gw)} AND (date_start IS NULL OR date_start < '{until}'))"
+                         for gw, until in sorted(PREDECESSOR_UNTIL.items()) if re.fullmatch(r"[0-9-]{10}", until))
+    return (f"UPDATE main.conflict_events SET iso2 = CASE WHEN {before} THEN NULL ELSE CASE country_gw {whens} END END"  # noqa: S608  # nosec B608 # built from the app's own fixed table, checked above
+            " WHERE dataset = ? AND version = ?")
+
+
+def _iso_or_none(value):
+    """An incoming load time in the exact form a load writes, or NULL: a forged one (or one SQLite would store as a number)
+    would break every later read of the dataset row."""
+    from datetime import datetime as _dt
+
+    if not isinstance(value, str) or not _LOADED_AT.fullmatch(value):
+        return None
+    try:
+        _dt.fromisoformat(value)
+    except ValueError:
+        return None
+    return value
+
+
+def _tally_or_none(value):
+    """An incoming parse tally only when it is the counts a load writes (ParseTally's own keys, each 0..MAX_COUNT); else NULL."""
+    from src.conflict.ucdp import MAX_COUNT, ParseTally
+
+    if not isinstance(value, str) or len(value) > 4096:
+        return None
+    try:
+        got = json.loads(value)
+    except ValueError:
+        return None
+    keys = set(ParseTally().as_dict())
+    if not isinstance(got, dict) or not set(got) <= keys:
+        return None
+    return value if all(type(v) is int and 0 <= v <= MAX_COUNT for v in got.values()) else None
+
+
+def _merge_conflict_events(con, batch_id, results) -> None:
+    """UCDP's conflict events (row 1149, 0.8 row A): each dataset's LIVE release is carried when this library holds none.
+
+    One release per dataset is live here (``conflict_datasets``), so a restore never blends two: where this library holds no
+    release of a dataset, the incoming LIVE release is carried whole (its dataset row and its rows of that version; rows of any
+    other version are a load the other library never finished and are left behind). Where both hold the same release, its
+    rows are duplicates. Where they hold different releases, the local one stays, as everywhere else in the merge, and the
+    difference is COUNTED as a conflict and named, never applied: the newer release is one fetch or one file import away.
+    The licence line is written from the release itself, never copied from the incoming row.
+    """
+    from src.conflict.store import attribution
+
+    d = DomainResult()
+    if not (
+        _inc_has_table(con, "conflict_datasets") and _inc_has_table(con, "conflict_events")
+        and _local_has_table(con, "conflict_datasets") and _local_has_table(con, "conflict_events")
+    ):
+        results["conflict_events"] = d  # a backup written before the tables existed carries none
+        return
+    local = {r[0]: r[1] for r in _q(con, "SELECT dataset, version FROM main.conflict_datasets")}
+    # Text read as bytes and decoded strictly here: a value that is not UTF-8 would otherwise abort the whole restore.
+    con.create_function("oo_utf8", 1, _is_utf8_text, deterministic=True)
+    seen: set[str] = set()
+    for raw in _q(
+        con,
+        "SELECT CAST(dataset AS BLOB), CAST(version AS BLOB), CAST(origin AS BLOB), CAST(loaded_at AS BLOB), events,"
+        " CAST(tally_json AS BLOB) FROM inc.conflict_datasets ORDER BY CAST(dataset AS BLOB)",
+    ):
+        ds, version, origin, loaded_at, _events, tally = (_utf8_or_none(v) if i != 4 else v for i, v in enumerate(raw))
+        if ds in seen:  # a forged table without its key: one release per dataset, the first one read
+            d.deferred += 1
+            d.note = "an incoming conflict dataset listed twice: only the first row read was considered"
+            continue
+        if isinstance(ds, str):
+            seen.add(ds)
+        if (ds not in _UCDP_VERSION or not isinstance(version, str) or not _UCDP_VERSION[ds].fullmatch(version)
+                or int(version[:2]) > _latest_ucdp_year()):
+            d.deferred += 1
+            d.note = "an incoming conflict release that is not a UCDP GED or Candidate version was not carried"
+            continue
+        n = _count(con, "SELECT COUNT(*) FROM inc.conflict_events i NOT INDEXED WHERE i.dataset = ? COLLATE BINARY AND i.version = ? COLLATE BINARY" + _CONFLICT_EVENT_VALID,  # nosec B608 # two literals joined; the values are bound
+                   (ds, version))
+        if ds in local:
+            # Events, not rows: a backup that repeats an event id does not count it twice.
+            n_ids = _count(
+                con, "SELECT COUNT(DISTINCT i.event_id) FROM inc.conflict_events i NOT INDEXED WHERE i.dataset = ? COLLATE BINARY"  # nosec B608 # literals joined; values bound
+                " AND i.version = ? COLLATE BINARY" + _CONFLICT_EVENT_VALID, (ds, version),
+            )
+            left = _count(
+                con, "SELECT COUNT(*) FROM inc.conflict_events NOT INDEXED WHERE dataset = ? COLLATE BINARY AND version = ? COLLATE BINARY",
+                (ds, version),
+            ) - n_ids
+            if left:  # rows outside the bounds a load writes, or repeats of an id: named, as on the carrying path
+                d.deferred += left
+                d.note = f"incoming conflict events not carried (outside the bounds a load writes, or an id repeated): {left}"
+            if local[ds] == version:
+                d.duplicate += n_ids
+            else:
+                d.conflict += n_ids
+                d.conflicts.append({"dataset": ds, "incoming_version": version, "local_version": local[ds]})
+            continue
+        if n == 0:
+            # A pointer with no readable rows behind it would claim a release this library does not hold.
+            d.deferred += 1
+            d.note = "an incoming conflict release with no readable events was not carried"
+            continue
+        con.execute("DELETE FROM main.conflict_events WHERE dataset = ?", (ds,))  # leftovers of an unfinished local load
+        inserted = _insert_tracked(
+            con, batch_id, "conflict_events",
+            _CONFLICT_EVENT_INSERT  # noqa: S608  # nosec B608 # a literal; the WHERE values are checked against a fixed shape above
+            + f" WHERE i.dataset = '{ds}' COLLATE BINARY AND i.version = '{version}' COLLATE BINARY"
+            + _CONFLICT_EVENT_VALID
+            + _WINDOW_MARK,
+            src="conflict_events",
+        )
+        if inserted:  # else nothing the windows reached passed (a forged id column): no pointer claims a release not held
+            _insert_tracked(
+                con, batch_id, "conflict_datasets",
+                "INSERT INTO main.conflict_datasets (dataset, version, origin, loaded_at, events, tally_json, replaced_version,"
+                " replaced_events, attribution) SELECT ?, ?, ?, ?, ?, ?, NULL, NULL, ?",
+                (ds, version, origin if origin in ("fetch", "file") else "file", _iso_or_none(loaded_at), n, _tally_or_none(tally),
+                 attribution(ds, version)),
+                key_column="dataset",
+            )
+        d.new += inserted
+        # The country code is derived again from UCDP's number and the event's date, never taken from the backup.
+        con.execute(_conflict_iso2_sql(), (ds, version))
+        # Counted against what was INSERTED, so a row the window never reached is named too, never silently left behind.
+        not_carried = _count(
+            con, "SELECT COUNT(*) FROM inc.conflict_events NOT INDEXED WHERE dataset = ? COLLATE BINARY AND version = ? COLLATE BINARY",
+            (ds, version),
+        ) - inserted
+        if not inserted:  # one release not carried, counted as one, like the path with no readable events
+            d.deferred += 1
+            d.note = f"an incoming conflict release none of whose {not_carried} events could be carried was not carried"
+        elif not_carried:
+            d.deferred += not_carried
+            d.note = f"incoming conflict events not carried (outside the bounds a load writes, or an id repeated): {not_carried}"
+        # The count is what was carried (a backup that repeats an event id carries it once), never the incoming claim.
+        con.execute("UPDATE main.conflict_datasets SET events = ? WHERE dataset = ?", (inserted, ds))
+    results["conflict_events"] = d
 
 
 def _merge_ai_layer(con, batch_id, results) -> None:

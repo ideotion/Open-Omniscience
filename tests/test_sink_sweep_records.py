@@ -77,6 +77,16 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
     # stored or served, is one token of ``FAILURE_REASONS``. The API hands the exception to it and re-raises it unchanged.
     "src/stats/climate.py": {"the caught exception 'exc' is used outside a scrubbing call": 5},
     "src/api/climate.py": {"the caught exception 'exc' is used outside a scrubbing call": 2},
+    # row 1149 (R1087): the UCDP load hands its exception to ``failure_reason``, which reads the class (and, like climate's, our own
+    # kill-switch sentence at the START of the text, R298) and returns one token of ``FAILURE_REASONS``; that token is all the
+    # last-outcome record (``_note``, served as ``last``) keeps. The re-raised exception reaches the job's error and log only through
+    # BackgroundJob's scrubbed ``record_text``, and ``FetchRefused``/``ReleaseRefused``/``UcdpFormatError`` carry only the modules'
+    # own fixed sentences (integers, limits, the required column names, the regex-checked release name; never a byte of the file or
+    # of the server's answer); the upload endpoint serves that sentence and the fixed ``reason`` token.
+    "src/conflict/fetch.py": {"the caught exception 'exc' is used outside a scrubbing call": 4},
+    "src/api/conflict.py": {"the caught exception 'exc' is used outside a scrubbing call": 4},
+    # row 1149: ``zlib.error`` is the exception CLASS in the tuple of what reading a ZIP member can raise, never a log call
+    "src/conflict/files.py": {"zlib.error is kept as a name, a log call the scan cannot read": 1},
     # R689 (1): ``_await_unless_stopped`` hands a queued generation's exception from its thread to the waiting caller, which
     # raises it unchanged, exactly as a direct call would; it reads no text, stores nothing and logs nothing
     "src/api/llm.py": {"the caught exception 'exc' is used outside a scrubbing call": 1},
@@ -267,6 +277,9 @@ CLASSIFIED: dict[str, dict[tuple[str, str], int]] = {
         ("_lock_holder_note", 'name = getattr(exc, "filename", None)'): 1,
         ("classify_restore_error", "msg = str(exc)"): 1,
         ("classify_restore_error", "if _file_is_locked(exc):"): 1,
+        # Row 1047: the full-drive probe reads codes (errno, winerror, sqlite_errorcode) and SQLite's fixed words; it writes nothing
+        ("classify_restore_error", "space = _space_cause(exc)"): 1,
+        ("_space_cause", "todo: list[BaseException | None] = [exc]"): 1,
         # R788 (row 309): the restore's journal check reads the KvReadError's ``held`` flag (a bool); its words are fixed
         ("refuse_half_migrated_store", "if exc.held:"): 1,
         ("classify_restore_error", 'f"{_lock_holder_note(exc)} Waited {_SWAP_HANDLE_WAIT_S:.0f}s for it to be "'): 1,
@@ -908,6 +921,7 @@ _S5_CHAINED_RAISES: dict[str, int] = {
     "src/llm/ollama.py": 11,  # +1 R671: _require_local_model wraps an unreadable /api/tags exactly as list_installed does (record_text)
     "src/llm/vllm_client.py": 7,  # +2 R688: server_kind chains the connection error when the server does not answer its /api/tags or /v1/models read
     # src/llm/vllm_lifecycle.py: 0 -- its one site (pip's unpack directory) now raises a fixed phrase "from None" and logs the detail
+    "src/reporting/evidence_scope.py": 1,  # row 1135: the query refusal moved from src/api/reporting.py; detail via http_detail
     "src/safety/crypto.py": 4,
     "src/safety/settings.py": 1,
     "src/services/duckduckgo.py": 1,
