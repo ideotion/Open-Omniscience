@@ -39,6 +39,9 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   methods appendix made from a search with more than 20,000 matches holds only the 20,000 best matches, and the
   appendix's "Articles selected" counts only those. This is in 0.2.0 to 0.6.0, and a later release fixes it. Until
   then, keep the search under 20,000 matches, and make any such bundle or appendix again once the fix is released.
+- **Memory during the background source check** (row 1111): on a very large library, the background check that
+  qualifies sources can still use a lot of memory, because it reads the whole history of every source at once. The
+  next release reads it one source at a time.
 
 ### Updating from 0.5.0
 
