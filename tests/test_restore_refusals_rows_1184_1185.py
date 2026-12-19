@@ -381,3 +381,78 @@ def test_a_schema_text_stored_as_bytes_is_refused(tmp_path):
     con.close()
     with pytest.raises(staged_key.StagedSchemaRefused, match="whose name or text is not text"):
         staged_key.disarm_staged(inc)
+
+
+# --- rows 1193 and 1194 -----------------------------------------------------------------------------------------------
+
+
+def test_a_sparse_key_range_takes_windows_by_rows_not_by_span(tmp_path, monkeypatch):
+    """Row 1193: keys 1 .. 2**62 in a forged backup made ~2**62 / step empty windows; keyset windows take one per step rows."""
+    from src.backup import merge as merge_mod
+
+    work, inc = tmp_path / "work.db", tmp_path / "inc.db"
+    _build(work, 0)
+    _build(inc, 0)
+    con = sqlite3.connect(inc)
+    con.execute("PRAGMA foreign_keys=OFF")
+    con.execute("INSERT INTO keywords (term, normalized_term, language) VALUES ('k', 'k', 'en')")
+    kid = con.execute("SELECT max(id) FROM keywords").fetchone()[0]
+    keys = [1, 2, 3, 2**40, 2**40 + 1, 2**62]
+    con.executemany("INSERT INTO article_keyword_association (article_id, keyword_id) VALUES (?, ?)", [(k, kid) for k in keys])
+    con.commit()
+    con.close()
+    monkeypatch.setattr(merge_mod, "_window_ids_for", lambda *a, **k: 2)
+    seen: list[tuple] = []
+    real = merge_mod._insert_window
+
+    def _spy(con, batch_id, table, sql, params=(), *a):
+        if table == "article_keyword_association":
+            seen.append(params)
+        return real(con, batch_id, table, sql, params, *a)
+
+    monkeypatch.setattr(merge_mod, "_insert_window", _spy)
+    merge_mod.merge_corpus(inc, work, _META, cache_mb=8)
+    assert seen == [(0, 2), (2, 2**40), (2**40, 2**62)], seen  # three windows of two rows, whatever the gaps
+
+
+def test_a_dense_key_range_keeps_its_windows(tmp_path, monkeypatch):
+    from src.backup import merge as merge_mod
+
+    work, inc = tmp_path / "work.db", tmp_path / "inc.db"
+    _build(work, 0)
+    _build(inc, 7)
+    monkeypatch.setattr(merge_mod, "_window_ids_for", lambda *a, **k: 3)
+    seen: list[tuple] = []
+    real = merge_mod._insert_window
+
+    def _spy(con, batch_id, table, sql, params=(), *a):
+        if table == "articles":
+            seen.append(params)
+        return real(con, batch_id, table, sql, params, *a)
+
+    monkeypatch.setattr(merge_mod, "_insert_window", _spy)
+    merge_mod.merge_corpus(inc, work, _META, cache_mb=8)
+    assert seen == [(0, 3), (3, 6), (6, 7)], seen
+    assert _rows(work, "SELECT count(*) FROM articles") == [(7,)]
+
+
+@pytest.mark.parametrize("sql, kept", [
+    ("CREATE TRIGGER t AFTER INSERT ON a WHEN '--' BEGIN SELECT 1; END", "WHEN 'x' BEGIN"),
+    ('CREATE TABLE "a--b" (v)', '"a--b"'),
+    ("CREATE TABLE t (v DEFAULT '/*') -- c", "DEFAULT 'x')"),
+    ("CREATE /* x */ VIRTUAL TABLE t USING fts5(a)", "VIRTUAL TABLE"),
+])
+def test_schema_text_is_read_as_sqlite_reads_it(sql, kept):
+    """Row 1194: a ``--`` or ``/*`` inside a literal or a quoted name is not a comment."""
+    out = staged_key._without_comments(sql)
+    assert kept in out, out
+    assert "/* x */" not in out and "-- c" not in out
+
+
+def test_the_schema_reader_is_linear_on_hostile_text():
+    import time
+
+    for hostile in ("'" + "a" * 1_000_000, "/*" * 500_000, "-" * 1_000_000, "[" * 1_000_000, "a b " * 250_000):
+        t0 = time.perf_counter()
+        staged_key._without_comments(hostile)
+        assert time.perf_counter() - t0 < 2.0

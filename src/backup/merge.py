@@ -3164,8 +3164,9 @@ def _insert_tracked(
     all of an article's rows together, which is if anything the more natural
     grain.
 
-    The slice is as many ids as fit ``_MERGE_WINDOW_BYTES`` of source data, from
-    a sampled average row size -- NOT a fixed row count. Rows differ in size by
+    The slice is as many rows as fit ``_MERGE_WINDOW_BYTES`` of source data, from
+    a sampled average row size -- NOT a fixed row count -- and it ends at the key of
+    the last of those rows (keyset, row 1193), so a gap in the keys costs nothing. Rows differ in size by
     orders of magnitude (this corpus holds articles from 1 KB to 412 KB), and
     the cost is bytes, so a fixed row count means a bound that silently means
     something different on every corpus.
@@ -3245,9 +3246,16 @@ def _insert_tracked(
     if hi_max - lo_min <= step:
         return _insert_window(con, batch_id, table, sql, (lo_min, hi_max))
 
+    # Row 1193: a window ends at the key of the step-th row past its floor (KEYSET), never at floor + step. On a dense key
+    # the two are the same window; on a sparse one (a forged 1 and 2**62) the arithmetic span made one empty window per
+    # step ids, an effectively endless loop, where the keyset makes one window per step ROWS whatever the gaps.
+    nth = f'SELECT "{src_key}" FROM inc."{src}" WHERE "{src_key}" > ? ORDER BY "{src_key}" LIMIT 1 OFFSET ?'  # noqa: S608  # nosec B608 # as above
     total, lo = 0, lo_min
     while lo < hi_max:
-        hi = min(lo + step, hi_max)
+        found = _q(con, nth, (lo, step - 1))
+        # The key is a whole number (``_refuse_unwindowable_keys``); a real between two of them is carried by rounding the
+        # bound up, and the bound always moves forward.
+        hi = hi_max if not found else min(hi_max, max(lo + 1, math.ceil(found[0][0])))
         total += _insert_window(con, batch_id, table, sql, (lo, hi))
         # Commit the window, then reopen. The step's progress-handler watcher
         # (see _step_watch) still owns stop-and-tick INSIDE each statement; this

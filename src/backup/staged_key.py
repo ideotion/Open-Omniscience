@@ -643,8 +643,10 @@ def _declared_name(sql: str) -> str | None:
 
 
 def _without_comments(sql: str) -> str:
-    """``sql`` with its comments replaced by a space (SQLite's own rule: a comment is whitespace)."""
-    return re.sub(r"/\*.*?(?:\*/|$)|--[^\n]*", " ", sql, flags=re.DOTALL)
+    """``sql`` with its comments replaced by a space (SQLite's own rule: a comment is whitespace), read token by token as
+    SQLite reads it (:func:`_collation_text`): a ``--`` or ``/*`` inside a string literal or a quoted name is not a comment
+    and hides nothing that follows it (row 1194)."""
+    return _collation_text(sql)
 
 
 #: The text orderings (collations) SQLite builds in. The app declares no other, so a staged table or index that names
@@ -675,11 +677,11 @@ def _unknown_collation(name: object) -> StagedSchemaRefused:
 
 
 #: One token of a schema text for :func:`_collation_text`: a string literal, a quoted identifier, a comment, or one character.
-_SQL_TOKEN = re.compile(r"'(?:[^']|'')*'?|\"(?:[^\"]|\"\")*\"?|`(?:[^`]|``)*`?|\[[^\]]*\]?|--[^\n]*|/\*.*?(?:\*/|$)|.", re.DOTALL)
+_SQL_TOKEN = re.compile(r"'(?:[^']|'')*'?|\"(?:[^\"]|\"\")*\"?|`(?:[^`]|``)*`?|\[[^\]]*\]?|--[^\n]*|/\*.*?(?:\*/|$)|[^'\"`\[/-]+|.", re.DOTALL)
 
 
 def _collation_text(sql: str) -> str:
-    """``sql`` read as SQLite reads it, for the collation scan: a comment becomes a space, a string literal becomes ``'x'``
+    """``sql`` read as SQLite reads it, for every reading of a schema text here: a comment becomes a space, a string literal becomes ``'x'``
     (so a ``--`` or ``/*`` inside a literal never hides what follows it, and a collation named by a literal is refused, as
     ``x`` is not built in), a quoted identifier is kept whole (row 1185's security reads)."""
     out: list[str] = []
