@@ -11,6 +11,7 @@ Nothing is created under ``corpus/``."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sqlite3
@@ -424,7 +425,10 @@ def test_a_restore_leaving_a_source_out_changes_nothing_local(tmp_path, data, sh
             " ('https://eight.test/mine', 'https://eight.test/mine', 4, 'My own pilots', 'harbour', 'mine')"
         ))
     eng.dispose()
-    before = sqlite3.connect(working).execute("SELECT * FROM sources WHERE id = 4").fetchall()
+    # Closed before the merge: an unclosed standard connection keeps its descriptor until collected, and row 1019 refuses
+    # the merge's sqlcipher3 open of a file the standard library holds.
+    with contextlib.closing(sqlite3.connect(working)) as look:
+        before = look.execute("SELECT * FROM sources WHERE id = 4").fetchall()
     merge_corpus(staged.corpus_path, working, {"artifact_kind": "oo-backup-2"})
     con = sqlite3.connect(working)
     try:

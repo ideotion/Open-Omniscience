@@ -13,6 +13,7 @@ from __future__ import annotations
 import gc
 import inspect
 import os
+import re
 import sqlite3
 from pathlib import Path
 
@@ -209,26 +210,213 @@ def test_a_staged_member_is_not_sealed_while_a_standard_connection_holds_it(tmp_
         staged_key.forget(p)
 
 
+#: Every direct sqlcipher3 ``connect`` in ``src`` outside ``open_hosted``, per file, and why it is not a plaintext file a
+#: standard-library connection could hold. A new one (or one gone) fails until it is classified here.
+_DIRECT_SQLCIPHER_CONNECTS = {
+    "database/connect.py": (7, "keyed opens of files whose header is encrypted or of fresh files it creates encrypted, "
+                               "and row 1020's private plaintext copies (no other connection knows their name)"),
+    "backup/staged_key.py": (2, "_open_with: keyed opens of registered sealed staging files only"),
+    "database/segment_open.py": (2, "in-memory connections"),
+    "database/verify.py": (1, "in-memory probe"),
+    "monitoring/machine_record.py": (2, "in-memory probes"),
+    "monitoring/merge_diag.py": (2, "the diagnostic's in-memory probe and its own scratch copy"),
+    "backup/lane_merge.py": (1, "in-memory host for the ATTACHed staged lanes"),
+}
+#: Every ATTACH that can be keyless (sqlcipher3 opening the attached file as PLAINTEXT), per file, and why it is safe.
+_KEYLESS_ATTACHES = {
+    "database/connect.py": (3, "attach(): guarded by refuse_keyless_attach_beside_standard; snapshot_to_plaintext's and "
+                               "the rebuild's destinations: fresh files this call creates, which no other connection opens"),
+    "database/segment_open.py": (1, "a part rewrite's fresh destination (keyless only for a plaintext rewrite), made here"),
+    "backup/lane_merge.py": (1, "_attach's plaintext candidate: guarded by refuse_keyless_attach_beside_standard"),
+}
+_OPENER = re.compile(r"\b(sqc|sqlcipher3|drv|driver|dbapi2)\.connect\(")
+_KEYLESS = re.compile(r"""ATTACH DATABASE .*KEY ('{2}|\\'\\')|ATTACH DATABASE .*KEY \?.*(""|else ""|\[""\])""")
+
+
 def test_every_keyless_sqlcipher3_open_of_a_plaintext_file_goes_through_the_hosting():
-    """The sites, by source: ``_connect``'s ``sqlcipher_host`` branch and the seal open through ``open_hosted``; nothing
-    else in ``src`` hands a path to sqlcipher3's ``connect`` except the key-proven opens of encrypted files, the in-memory
-    probes and row 1020's private copies."""
-    from src.backup import staged_key
+    """The sites, by source: ``_connect``'s ``sqlcipher_host`` branch and the seal open through ``open_hosted``, and the
+    keyless ATTACH helpers through ``refuse_keyless_attach_beside_standard``; every other sqlcipher3 ``connect`` and every
+    keyless ATTACH in ``src`` is counted per file and classified above."""
+    from src.backup import lane_merge, staged_key
 
     branch = inspect.getsource(connect_mod._connect)
-    host_at = branch.index("if sqlcipher_host:")
-    assert "open_hosted(" in branch[host_at:host_at + 1200]
+    assert branch.count("open_hosted(") == 2, "the sqlcipher_host branch opens through open_hosted"
     assert "open_hosted(" in inspect.getsource(staged_key.seal_plaintext)
+    assert "refuse_keyless_attach_beside_standard(" in inspect.getsource(connect_mod.attach)
+    assert "refuse_keyless_attach_beside_standard(" in inspect.getsource(lane_merge._attach)
     src = Path(connect_mod.__file__).resolve().parents[1]
-    direct = sorted(
-        f"{p.relative_to(src)}:{i}" for p in src.rglob("*.py") for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1)
-        if ("sqc.connect(" in line or "sqlcipher3.connect(" in line) and "open_hosted" not in line
-        and "factory=factory" not in line
-    )
-    reviewed = {
-        # keyed opens of files whose header is encrypted (state True) or fresh encrypted files: one library only
-        "database/connect.py", "backup/staged_key.py",
-        # in-memory probes
-        "database/verify.py", "monitoring/machine_record.py", "backup/lane_merge.py",
-    }
-    assert {d.split(":")[0] for d in direct} <= reviewed, direct
+    connects: dict[str, int] = {}
+    attaches: dict[str, int] = {}
+    for p in sorted(src.rglob("*.py")):
+        rel = p.relative_to(src).as_posix()
+        text = p.read_text(encoding="utf-8")
+        for line in text.splitlines():
+            code = line.split(" # ", 1)[0]
+            if _OPENER.search(code) and "open_hosted(" not in code and "``" not in code:
+                connects[rel] = connects.get(rel, 0) + 1
+            if _KEYLESS.search(code):
+                attaches[rel] = attaches.get(rel, 0) + 1
+        if rel == "backup/lane_merge.py":  # its keyless candidate is a list, not on the ATTACH line
+            attaches[rel] = attaches.get(rel, 0) + text.count('else [""]')
+    assert connects == {k: n for k, (n, _why) in _DIRECT_SQLCIPHER_CONNECTS.items()}, connects
+    assert attaches == {k: n for k, (n, _why) in _KEYLESS_ATTACHES.items()}, attaches
+
+
+# --- the reads' findings on 40ac91cff ---------------------------------------------------------------------------------- #
+
+
+@needs_driver
+def test_a_close_that_fails_keeps_the_file_marked(tmp_path):
+    """A close from another thread of a ``check_same_thread`` connection raises and leaves it open: the marking stays, so
+    no standard-library open lands beside it; the owner's own close then releases it."""
+    import threading
+
+    p = _plain(tmp_path / "store.db")
+    con = connect_mod.connect(p, sqlcipher_host=True, check_same_thread=True)
+    try:
+        errors: list[BaseException] = []
+
+        def close_elsewhere() -> None:
+            try:
+                con.close()
+            except BaseException as exc:  # noqa: BLE001 - the refusal is what is looked at
+                errors.append(exc)
+
+        t = threading.Thread(target=close_elsewhere)
+        t.start()
+        t.join()
+        assert errors, "the driver let another thread close the connection"
+        assert con.execute("SELECT x FROM t").fetchone() == (1,)
+        assert hosted_holds(p), "a failed close released the marking while the connection stays open"
+        with pytest.raises(SharedOpenRefused):
+            sqlite3.connect(p)
+    finally:
+        con.close()
+    assert not hosted_holds(p)
+
+
+@needs_driver
+@posix_only
+def test_two_hosted_opens_of_one_file_do_not_pass_each_other_beside_a_standard_holder(tmp_path, monkeypatch):
+    """One hosted open at a time: a second one of the same file cannot count a first one's marking, still being checked,
+    as a verified hosting and skip its own descriptor reads."""
+    import threading
+    import time
+
+    p = _plain(tmp_path / "store.db")
+    real = connect_mod._descriptors_on
+    first_in_scan = threading.Event()
+
+    def slow(ident):
+        first_in_scan.set()
+        time.sleep(0.3)
+        return real(ident)
+
+    monkeypatch.setattr(connect_mod, "_descriptors_on", slow)
+    held = sqlite3.connect(p)
+    results: dict[str, object] = {}
+
+    def host(name: str) -> None:
+        try:
+            results[name] = connect_mod.connect(p, sqlcipher_host=True, check_same_thread=False)
+        except BaseException as exc:  # noqa: BLE001 - the outcome is what is looked at
+            results[name] = exc
+
+    try:
+        a = threading.Thread(target=host, args=("a",))
+        a.start()
+        assert first_in_scan.wait(5)
+        b = threading.Thread(target=host, args=("b",))
+        b.start()
+        a.join()
+        b.join()
+    finally:
+        held.close()
+        for r in results.values():
+            if not isinstance(r, BaseException):
+                r.close()
+    assert isinstance(results["a"], SharedOpenRefused), results
+    assert isinstance(results["b"], SharedOpenRefused), results
+    assert not hosted_holds(p)
+
+
+@needs_driver
+def test_a_release_from_garbage_collection_takes_no_lock(tmp_path):
+    """The finalizer only queues its release (it may run inside garbage collection while this thread holds the lock),
+    and the next look at the marking applies it."""
+    p = _plain(tmp_path / "store.db")
+    con = connect_mod.connect(p, sqlcipher_host=True)
+    with connect_mod._HOSTED_LOCK:
+        del con
+        gc.collect()  # would wait on itself for ever if the finalizer took the lock
+        assert connect_mod._RELEASES, "the collected connection's release was not queued"
+    assert not hosted_holds(p)
+    assert not connect_mod._RELEASES
+
+
+@posix_only
+def test_on_a_volume_without_inode_numbers_files_are_told_apart_by_path(tmp_path, monkeypatch):
+    """FAT/exFAT and some network mounts give every file ``st_ino == 0``: keyed by (device, 0) every file of the volume
+    would be one file, so every hosted open there would be refused and every standard open blocked while one is hosted."""
+    from tests.os_scope import scope_os
+
+    def no_inode(st):
+        return os.stat_result((st[0], 0, *st[2:10]))
+
+    scope_os(monkeypatch, connect_mod, stat=lambda p, *a, **k: no_inode(os.stat(p, *a, **k)),
+             fstat=lambda fd: no_inode(os.fstat(fd)))
+    a = _plain(tmp_path / "a.db")
+    b = _plain(tmp_path / "b.db")
+    ia, ib = connect_mod._file_ident(a), connect_mod._file_ident(b)
+    assert ia != ib and isinstance(ia[1], str)
+    held = sqlite3.connect(a)
+    try:
+        got_a, got_b = connect_mod._descriptors_on(ia), connect_mod._descriptors_on(ib)
+    finally:
+        held.close()
+    if os.path.isdir("/proc/self/fd"):
+        assert got_a == 1 and got_b == 0
+    else:  # descriptors on such a volume cannot be named: refused, never counted as another file's
+        assert got_a == -1
+
+
+@needs_driver
+@posix_only
+def test_a_keyless_attach_of_a_plaintext_file_a_standard_connection_holds_is_refused(tmp_path):
+    """``ATTACH ... KEY ''`` through sqlcipher3 opens the plaintext file through its SQLite: refused while the standard
+    library holds it (``connect.attach`` and the lane merge's own ATTACH)."""
+    from sqlcipher3 import dbapi2 as sqc
+
+    from src.backup import lane_merge
+
+    p = _plain(tmp_path / "member.db")
+    keyed = sqc.connect(":memory:")
+    held = sqlite3.connect(p)
+    try:
+        with pytest.raises(SharedOpenRefused):
+            connect_mod.attach(keyed, p, "m")
+        with pytest.raises(lane_merge.LaneMemberInUse):
+            lane_merge._attach(keyed, p, [None])
+        assert not keyed.execute("SELECT name FROM pragma_database_list WHERE name IN ('m', 'inc')").fetchall()
+    finally:
+        held.close()
+    connect_mod.attach(keyed, p, "m")  # alone, it attaches
+    assert keyed.execute("SELECT x FROM m.t").fetchone() == (1,)
+    keyed.close()
+
+
+@needs_driver
+@posix_only
+def test_a_refused_standard_open_leaves_no_open_counted_in_flight(tmp_path):
+    """R789's hook counts every ``sqlite3.connect`` as in flight until its handle exists; a refused one never gets a
+    handle, so the refusal takes its mark back (else header readers park for a minute after each refusal)."""
+    import threading
+
+    p = _plain(tmp_path / "store.db")
+    con = connect_mod.connect(p, sqlcipher_host=True)
+    try:
+        with pytest.raises(SharedOpenRefused):
+            sqlite3.connect(p)
+        assert not connect_mod._audit_pending.get(threading.get_ident())
+    finally:
+        con.close()

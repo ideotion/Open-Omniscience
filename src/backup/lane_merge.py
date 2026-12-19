@@ -219,6 +219,15 @@ def _attach(conn: Any, path: Path, keys: Iterable[str | None]) -> None:
     # carries (view bodies, defaults, generated columns, virtual-table modules) may run only
     # with functions SQLite marks innocuous. _refuse_unsafe_inc then refuses the rest by name.
     conn.execute("PRAGMA trusted_schema = OFF")
+    if not encrypted:
+        # Row 1019: a plaintext member attached keyless through sqlcipher3 (or through the standard library while sqlcipher3
+        # hosts it) is refused while the other library holds it, before the ATTACH opens anything.
+        from src.database.connect import SharedOpenRefused, refuse_keyless_attach_beside_standard
+
+        try:
+            refuse_keyless_attach_beside_standard(conn, path)
+        except SharedOpenRefused:
+            raise LaneMemberInUse(member_in_use(path.name)) from None
     for key in candidates:
         try:
             # Some driver builds refuse a wrong key at ATTACH, others at the first read.
