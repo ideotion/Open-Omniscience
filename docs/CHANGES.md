@@ -34,14 +34,14 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
 
 - **Watches on very broad searches** (row 1138): a watch whose search matches more than 20,000 articles can count
   too few new matches, or never fire, when its recent matches rank outside the best 20,000. This is in 0.2.0 to
-  0.6.0, and a later release fixes it. Until then, narrow a broad watch so that it matches fewer than 20,000 articles.
+  0.6.0, and a fix is planned for a later release. Until then, narrow a broad watch so that it matches fewer than 20,000 articles.
 - **Evidence bundles and methods appendices from large searches** (rows 1135, 1136): a signed evidence bundle or a
   methods appendix made from a search with more than 20,000 matches holds only the 20,000 best matches, and the
-  appendix's "Articles selected" counts only those. This is in 0.2.0 to 0.6.0, and a later release fixes it. Until
+  appendix's "Articles selected" counts only those. This is in 0.2.0 to 0.6.0, and a fix is planned for a later release. Until
   then, keep the search under 20,000 matches, and make any such bundle or appendix again once the fix is released.
-- **Memory during the background source check** (row 1111): on a very large library, the background check that
+- **Memory during the background source check** (row 1111 follow-up): on a very large library, the background check that
   qualifies sources can still use a lot of memory, because it loads the list of every article of every source it
-  checks at once. This is in 0.3.0 to 0.6.0, and a later release fixes it.
+  checks at once. This is in 0.3.0 to 0.6.0, and a fix is planned for a later release.
 
 ### Updating from 0.5.0
 
@@ -187,10 +187,10 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   encryption does, so on Linux and macOS it can no longer stop the app or lose what the app saves to that store
   meanwhile (#2682); it needs free room for one more copy of the store.
 - **Memory on a large library** (#2712): Home's rising keywords are read from the per-day keyword counts day by
-  day, merged as they stream, keeping only the keywords it ranks, with the same numbers shown. An earlier build of
+  day, merged as they stream, keeping only the keywords that pass its floor, with the same numbers shown. An earlier build of
   this cycle loaded the totals for every keyword of the whole window at once, twice over, and on a large library the app could be stopped
-  for running out of memory a few seconds after Home loaded. On a synthetic library of 8 million keywords, that read
-  now needs about 0.4 GB more memory instead of about 2.4 GB; 0.5.0 did not have it.
+  for running out of memory a few seconds after Home loaded. On a synthetic, unencrypted library of 8 million keywords,
+  that read now needs about 0.4 GB more memory instead of about 2.4 GB; 0.5.0 did not have it.
 
 ### Restore, erase and uninstall
 
