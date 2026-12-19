@@ -168,6 +168,45 @@ def _method(frames: list[dict], key: str = "method") -> dict:
     return {key: frames_text(frames), f"{key}_i18n": frames}
 
 
+# --------------------------------------------------------------------------- S08-02 S2: the bars, from recorded values only
+# A bar is a NUMBER a measure is judged against, and Q1017 = a (V1-6) allows one only once a release has RECORDED values
+# for it: each entry names the run that set it (which run, which corpus, which date, which machine, which release), so a
+# reader can check the figure against the record it came from. No run has recorded one yet, so the table is EMPTY and
+# every measure reads "no bar set yet": a session never writes a number here from a guess, and the maintainer tunes the
+# numbers in RELEASE_0.8_GATE.md §3 (V1 §2.3). Keys are a K id ("K5") or a K13 block ("K13.law"). Setting a bar does not
+# change a verdict: the verdict grammar stays the spec's target until the ruling that sets the bar also moves it.
+#: Every field a bar's provenance must carry, non-empty (run_kpi_selftest and tests/test_kpi_bars.py hold it).
+BAR_PROVENANCE_FIELDS = ("run", "corpus", "date", "machine", "release")
+_BARS: dict[str, dict] = {}
+
+
+def _bar_target_is_open(key: str) -> bool:
+    """A bar may only stand where the measure's target is still the open V1-6 ruling: on a measure the V1 board already
+    judges against a stated target (K1, K2, K11 …) a second number would sit beside a verdict judged against the first."""
+    spec = next((s for s in _SPECS if s["id"] == key.split(".", 1)[0]), None)
+    return spec is not None and "pending-ruling" in str(spec.get("target"))
+
+
+def bar_for(key: str) -> dict | None:
+    """The bar set for a measure or a K13 block, or None (no bar set yet). A copy, so a caller cannot edit the table."""
+    bar = _BARS.get(key)
+    if bar is None or not bar_is_honest(bar) or not _bar_target_is_open(key):
+        return None  # absent, or a guess the self-test names (bars_table_honest): never served as a bar
+    return {"value": bar["value"], "unit": bar.get("unit", ""),
+            "provenance": {k: str(bar["provenance"][k]) for k in BAR_PROVENANCE_FIELDS}}
+
+
+def bar_is_honest(bar) -> bool:
+    """A bar is a finite number with every provenance field filled; anything else is a guess and is refused."""
+    if not isinstance(bar, dict):
+        return False
+    value = bar.get("value")
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return False
+    prov = bar.get("provenance")
+    return isinstance(prov, dict) and all(str(prov.get(k) or "").strip() for k in BAR_PROVENANCE_FIELDS)
+
+
 def _entry(spec: dict, *, value=None, n=None, as_of=None, verdict=_NM, method: list[dict] | None = None) -> dict:
     frames = method if method else ([_fr(spec["nm"])] if spec.get("nm") else [])
     return {
@@ -180,6 +219,7 @@ def _entry(spec: dict, *, value=None, n=None, as_of=None, verdict=_NM, method: l
         "source_endpoint": spec.get("source_endpoint"),
         "direction": spec["direction"],  # always present (R2 needs it)
         "target": spec["target"],
+        "bar": bar_for(spec["id"]),
         "verdict": verdict,
     }
 
@@ -1468,6 +1508,8 @@ def _k13_verticals(spec: dict) -> dict:
         except Exception as exc:  # noqa: BLE001 - one vertical's fault never hides the others
             blocks.append({"vertical": name, "state": "not-measured", "first_slice": False,
                            **_method([_fr("its block could not be read ({error})", error=type(exc).__name__)], "reason")})
+    for block in blocks:
+        block["bar"] = bar_for(f"K13.{block['vertical']}")
     recorded = [b for b in blocks if b["state"] == "recorded"]
     if not recorded:
         entry = _entry(spec)
@@ -1568,6 +1610,12 @@ def run_kpi_selftest() -> dict:
         return True
 
     _check("no_composite_score_key", _no_score(snap))
+    # S08-02 S2: a bar is a recorded number with its full provenance, or absent; never a guess (Q1017 = a).
+    bars = [m.get("bar") for m in metrics] + [b.get("bar") for m in metrics for b in (m.get("verticals") or [])]
+    _check("bars_only_from_recorded_runs", all(b is None or bar_is_honest(b) for b in bars),
+           f"{sum(1 for b in bars if b is not None)} bars set")
+    _check("bars_table_honest", all(bar_is_honest(b) and _bar_target_is_open(k) for k, b in _BARS.items()),
+           f"{len(_BARS)} in the table")
 
     failed = sum(1 for c in checks if not c["passed"])
     return {

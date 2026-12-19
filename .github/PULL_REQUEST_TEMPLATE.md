@@ -3,6 +3,25 @@ Thanks for contributing to Open Omniscience. The guiding principle is honesty:
 a feature must do what it claims, or it doesn't ship (see docs/DESIGN.md §3).
 -->
 
+## Gates
+
+<!-- R1095: checked by .github/workflows/pr-gates.yml (scripts/pr_gates.py) once the PR is ready.
+Each row names the PR head SHA it covered (9+ lower-case hex characters, in the Head column).
+The class comes from the touched paths: coordinator-class (restore, erase/wipe, keys/encryption,
+consent, egress/network, schema/migrations, workflows) also needs "| Security 1 | ... | SHA |" and
+"| Security 2 | ... | SHA |" rows. Add "Strings x12" when src/static/locales/ changes. A "Delta" row
+naming R735, R814 or R1059 lets a row cover an earlier head when only the files that ruling allows
+changed since. Keep this section ABOVE any code block or inline HTML, write cells in plain text, and
+edit the body to re-check (re-running the job reuses the old body). Check locally with:
+python3 scripts/pr_gates.py --head HEAD-SHA --base origin/main-SHA --body-file body.md -->
+
+| Gate | Result | Head |
+|---|---|---|
+| Class | plain | |
+| Dispatched CI | run RUN-ID | HEAD-SHA |
+| Opus 1 | | HEAD-SHA |
+| Opus 2 | | HEAD-SHA |
+
 ## What & why
 
 <!-- What does this change do, and why? Link any related issue (#123). -->

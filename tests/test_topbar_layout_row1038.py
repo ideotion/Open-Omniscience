@@ -1,5 +1,8 @@
 """Row 1038 (audit 0.7 D2-4, invariant #3): no top-bar control moves when the activity chip or the import pill appears.
 
+R1076 (rows 1128/1129): above 600 px, and the activity host keeps a computed 160 px slot, empty or not; below 600 px the
+hidden slots collapse, and the idle bar is two rows at phone widths.
+
 Measured in a real Chromium, from the shipped index.html and app.css, at the widths the audit measured (and the phone
 widths): the positions of every control right of the chip are read idle, then with the pill, the chip, both, a long
 collecting label and the paused label, and must all be equal. Skipped (never a fabricated pass) where node or its
@@ -32,7 +35,7 @@ const { chromium } = require("playwright");
   const b = await chromium.launch();
   const ids = ["health", "llm", "ui-simple-toggle", "tm-open", "rate-toggle", "net-toggle", "lang-switch"];
   const out = {};
-  for (const w of [375, 600, 800, 900, 1000, 1100, 1280, 1320, 1400, 1600]) {
+  for (const w of [360, 375, 599, 600, 601, 800, 900, 1000, 1100, 1280, 1320, 1400, 1600]) {
     const p = await b.newPage({ viewport: { width: w, height: 800 } });
     await p.route(/\/api\//, (r) => r.fulfill({ status: 503, body: "{}", contentType: "application/json" }));
     await p.goto(base + "/static/index.html", { waitUntil: "load" });
@@ -40,22 +43,26 @@ const { chromium } = require("playwright");
     const pos = () => p.evaluate((ids) => ids.map((id) => {
       const r = document.getElementById(id).getBoundingClientRect(); return Math.round(r.x) + "," + Math.round(r.y);
     }).join(" "), ids);
-    const set = (imp, act, label) => p.evaluate(([imp, act, label]) => {
+    const hostWidth = () => p.evaluate(() => document.getElementById("activity-host").getBoundingClientRect().width);
+    const set = (imp, act, label, host) => p.evaluate(([imp, act, label, host]) => {
       document.getElementById("imp-pill").hidden = !imp;
       document.getElementById("activity").hidden = !act;
       document.getElementById("activity-label").textContent = label;
-      document.getElementById("activity-host").textContent = act ? "a-rather-long-host-name.example.org" : "";
-    }, [imp, act, label]);
-    await set(false, false, "Working…");
+      document.getElementById("activity-host").textContent = act ? host : "";
+    }, [imp, act, label, host]);
+    await set(false, false, "Working…", "");
     const idle = await pos();
-    const moved = [];
-    for (const s of [[true, false, "Working…"], [false, true, "Working…"], [true, true, "Collecting 12 345/67 890…"],
-                     [true, true, "Collecting paused…"]]) {
+    const bar = await p.evaluate(() => Math.round(document.querySelector("header.topbar").getBoundingClientRect().height));
+    const moved = [], hosts = [Math.round(await hostWidth())];
+    for (const s of [[true, false, "Working…", ""], [false, true, "Working…", ""], [false, true, "Working…", "a.org"],
+                     [true, true, "Collecting 12 345/67 890…", "a-rather-long-host-name.example.org"],
+                     [true, true, "Collecting paused…", ""]]) {
       await set(...s);
       const q = await pos();
+      hosts.push(Math.round(await hostWidth()));
       if (q !== idle) moved.push(JSON.stringify(s) + " -> " + q + " (idle " + idle + ")");
     }
-    out[w] = moved;
+    out[w] = { moved, hosts, bar };
     await p.close();
   }
   await b.close();
@@ -88,8 +95,21 @@ def test_no_top_bar_control_moves_when_the_chip_or_the_pill_appears(tmp_path):
     if proc.returncode == 3 and "Executable doesn't exist" in proc.stderr:
         pytest.skip("no Chromium build for playwright here")
     assert proc.returncode == 0, proc.stderr
-    moved = {w: m for w, m in json.loads(proc.stdout).items() if m}
+    seen = {int(w): v for w, v in json.loads(proc.stdout).items()}
+    # Invariant #3 (R1076): above 600 px nothing right of the chip moves, and the host's computed width is 160 px whether it is
+    # empty, short or long, the chip hidden or shown.
+    moved = {w: v["moved"] for w, v in seen.items() if w >= 600 and v["moved"]}
     assert not moved, moved
+    wrong = {w: v["hosts"] for w, v in seen.items() if w >= 600 and set(v["hosts"]) != {160}}
+    assert not wrong, wrong
+    # Below 600 px (R1076, row 1129) a hidden chip or pill takes no room: the idle phone bar is two rows (108 px), as before the
+    # slots were reserved (row 1038 had made it three, 154 px, at 375 px).
+    tall = {w: v["bar"] for w, v in seen.items() if w < 600 and v["bar"] > 108}
+    assert not tall, tall
+    # Above 600 px the idle bar is no taller than measured with R1076's slot: two rows up to 1240 px, one row from 1260 px (the
+    # 1280 px laptop included). A ratchet: a taller bar here means the reserved slot grew.
+    taller = {w: v["bar"] for w, v in seen.items() if w >= 600 and v["bar"] > (108 if w < 1260 else 62)}
+    assert not taller, taller
 
 
 class _Quiet(http.server.SimpleHTTPRequestHandler):

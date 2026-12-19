@@ -257,3 +257,103 @@ def test_the_language_and_the_selection_are_refused_when_they_are_not_one_thing(
     both = client.post("/api/reports/evidence", json={"dossier_qid": ZED, "article_ids": [seeded["a1"]]})
     assert both.status_code == 400
     assert client.post("/api/reports/evidence/plan", json={"dossier_qid": ZED, "query": "zedport"}).status_code == 400
+
+
+def test_a_set_aside_or_leaving_joined_article_is_left_out_of_the_file_row1178(client, db, seeded, lanes, key_path):  # noqa: F811
+    """Row 1178 (R1097, row 1188): a joined article set aside (quarantined), or of a source whose delete is open, is not
+    signed, listed or counted in the file; the review and the manifest say how many were left out and why."""
+    from sqlalchemy import text
+
+    from src.database.models import Article
+
+    db.get(Article, seeded["a1"]).quarantined = True
+    src2 = db.get(Article, seeded["a2"]).source_id
+    db.execute(text("INSERT INTO derived_meta (key, value) VALUES (:k, '{}')"), {"k": f"segment_delete.source.{src2}"})
+    db.commit()
+    plan = client.post("/api/reports/evidence/plan", json={"dossier_qid": ZED, "lang": "en"}).json()
+    assert plan["articles"] == 1 and plan["left_out"] == {"quarantined": 1, "source_being_deleted": 1}
+    assert plan["dossier"]["articles_in_bundle"] == 1
+    bundle = client.post("/api/reports/evidence", json={"dossier_qid": ZED, "lang": "en"}).json()
+    m = bundle["manifest"]
+    assert [it["id"] for it in m["items"]] == [seeded["a3"]]
+    assert m["left_out"] == {"quarantined": 1, "source_being_deleted": 1}
+    assert ev.verify_bundle(bundle)[0] is True
+    text_of_block = json.dumps(m["dossier"])
+    for gone in (seeded["a1"], seeded["a2"]):  # the stored titles and addresses, as the rails would carry them
+        art = db.get(Article, gone)
+        assert art.title and art.title not in text_of_block and art.url not in text_of_block
+    rail_ids = {it.get("id") for r in m["dossier"]["rails"] for it in (r.get("items") or [])}
+    assert seeded["a3"] in rail_ids and not rail_ids & {seeded["a1"], seeded["a2"]}
+    db.execute(text("DELETE FROM derived_meta WHERE key = :k"), {"k": f"segment_delete.source.{src2}"})
+    db.commit()
+
+
+def test_a_dossier_save_that_no_longer_matches_its_review_is_refused_row1178(client, db, seeded, lanes, key_path):  # noqa: F811
+    """Row 1188 (lane R's read): the dossier's save sends back what the review showed and is refused (409) when the
+    dossier no longer gives exactly that, as a list's is; nothing is signed and no key is made."""
+    from src.database.models import Article
+
+    plan = client.post("/api/reports/evidence/plan", json={"dossier_qid": ZED, "lang": "en"}).json()
+    expected = {"articles": plan["articles"], "left_out": plan["left_out"]}
+    db.get(Article, seeded["a1"]).quarantined = True
+    db.commit()
+    r = client.post("/api/reports/evidence", json={"dossier_qid": ZED, "lang": "en", "expected": expected})
+    assert r.status_code == 409 and r.json()["detail"].startswith("refused: the library changed while this was being made")
+    assert not key_path.exists()
+    db.get(Article, seeded["a1"]).quarantined = False
+    db.commit()
+    ok = client.post("/api/reports/evidence", json={"dossier_qid": ZED, "lang": "en", "expected": expected})
+    assert ok.status_code == 200 and ok.json()["manifest"]["item_count"] == plan["articles"]
+
+
+def test_a_joined_article_set_aside_after_the_gate_refuses_rather_than_signs_row1188(client, db, seeded, lanes, key_path, monkeypatch):  # noqa: F811,E501
+    """Row 1188: the dossier's joined articles are gated, then read through the re-gated read; one set aside between
+    the two refuses (409) rather than being signed."""
+    from src.database.models import Article
+    from src.reporting import evidence_scope as es
+
+    real = es.gate_listed_ids
+
+    def gate_then_quarantine(session, given, **kw):
+        kept, left = real(session, given, **kw)
+        db.get(Article, seeded["a3"]).quarantined = True
+        db.commit()
+        return kept, left
+
+    monkeypatch.setattr(es, "gate_listed_ids", gate_then_quarantine)
+    try:
+        r = client.post("/api/reports/evidence", json={"dossier_qid": ZED, "lang": "en"})
+    finally:
+        monkeypatch.undo()
+        db.get(Article, seeded["a3"]).quarantined = False
+        db.commit()
+    assert r.status_code == 409 and r.json()["detail"] == es.LIST_CHANGED
+
+
+def test_a_dossier_swap_that_keeps_the_counts_is_refused_by_the_reviewed_set_row1202(client, db, seeded, lanes, key_path):  # noqa: F811,E501
+    """Row 1202: the dossier's review gives the digest of its kept ids; a save after a swap that keeps the counts (one
+    joined article brought back, another set aside) is refused (409), and a fresh review then saves."""
+    from src.database.models import Article
+    from src.reporting.evidence_scope import LIST_CHANGED, ids_sha256
+
+    db.get(Article, seeded["a1"]).quarantined = True
+    db.commit()
+    try:
+        plan = client.post("/api/reports/evidence/plan", json={"dossier_qid": ZED, "lang": "en"}).json()
+        assert plan["ids_sha256"] == ids_sha256([seeded["a2"], seeded["a3"]])
+        expected = {"articles": plan["articles"], "left_out": plan["left_out"], "ids_sha256": plan["ids_sha256"]}
+        db.get(Article, seeded["a1"]).quarantined = False
+        db.get(Article, seeded["a2"]).quarantined = True
+        db.commit()
+        r = client.post("/api/reports/evidence", json={"dossier_qid": ZED, "lang": "en", "expected": expected})
+        assert r.status_code == 409 and r.json()["detail"] == LIST_CHANGED
+        assert not key_path.exists()
+        fresh = client.post("/api/reports/evidence/plan", json={"dossier_qid": ZED, "lang": "en"}).json()
+        ok = client.post("/api/reports/evidence", json={"dossier_qid": ZED, "lang": "en", "expected": {
+            "articles": fresh["articles"], "left_out": fresh["left_out"], "ids_sha256": fresh["ids_sha256"]}})
+        assert ok.status_code == 200
+        assert sorted(it["id"] for it in ok.json()["manifest"]["items"]) == sorted([seeded["a1"], seeded["a3"]])
+    finally:
+        for k in ("a1", "a2"):
+            db.get(Article, seeded[k]).quarantined = False
+        db.commit()

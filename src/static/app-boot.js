@@ -78,6 +78,8 @@
       try { if (typeof conflictRepaint === "function") conflictRepaint(); } catch (_e) {}
       // Row 553: the library-change notice (Home and Diagnostics), from the payload it last read.
       try { if (typeof libraryChangeRepaint === "function") libraryChangeRepaint(); } catch (_e) {}
+      // S08-02 S2: the KPI bars (Settings > Diagnostics) redraw from the snapshot they were drawn from; never read again.
+      try { if (typeof kpiBarsRepaint === "function") kpiBarsRepaint(); } catch (_e) {}
       // Row 364: every node drawn through ooLive/ooLiveHtml (app-core.js) redraws from the render it keeps; never fetches.
       try { if (typeof ooLiveRepaint === "function") ooLiveRepaint(); } catch (_e) {}
       // The rest of the Home at-a-glance strip -- its counts and their labels, the "as
@@ -1030,7 +1032,9 @@
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ lang: code }),
-        }).catch(() => {});
+        // Row 1132 (G-12): the answer's body is read, so the request ends. Answers carry no-store (row 1025), and Chromium
+        // keeps a response whose body is never read "in flight", so a page-load "network idle" never came.
+        }).then((r) => r.text()).catch(() => {});
       };
       Promise.resolve(window.OOI18N && OOI18N.ready).then(report, report);
       document.addEventListener("oo:langchange", report);

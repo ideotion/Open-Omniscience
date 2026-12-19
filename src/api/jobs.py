@@ -1145,10 +1145,21 @@ def _background_jobs() -> list[dict]:
     keyword-tags backfill — now run on a worker thread. Shown while RUNNING (or failed);
     the DB-writer ones join the arbitration set. Aggregated live from the registry, no
     shadow state."""
-    from src.jobs.background import all_job_statuses
+    from src.jobs.background import all_job_statuses, import_pause_open
 
     jobs: list[dict] = []
+    pausing = import_pause_open()
     for s in all_job_statuses():
+        if s["state"] == "paused":
+            # Row 1110: a job the app started, paused by an import, shown only while that import's pause stands (it then starts
+            # again by itself, or is not owed anything): no action, the import's end is its resume.
+            if pausing:
+                jobs.append({
+                    "id": s["kind"], "kind": s["kind"], "label": s["label"], "state": "paused",
+                    "progress": s.get("progress"), "detail": s.get("detail"), **_detail_frame(s),
+                    "error": None, "actions": [],
+                })
+            continue
         if s["kind"] == "backup-export":
             row = _export_job_row(s)  # R701: the export's own state, not its worker thread's
             if row is not None:
@@ -1237,7 +1248,8 @@ def _registry_writer_kinds() -> set[str]:
 
 
 def _import_refusal() -> str | None:
-    """The refusal a committing restore would raise now (R659), read without stopping anything; None when it would go ahead."""
+    """The refusal a committing restore ASKED DIRECTLY would raise now (R659), read without stopping anything; None when it would go
+    ahead. Since row 1110 the import page no longer refuses on it: an import run waits for what this names."""
     try:
         from src.backup.merge import _WRITER_JOBS_REFUSAL, export_refusal
         from src.jobs.background import running_writer_jobs

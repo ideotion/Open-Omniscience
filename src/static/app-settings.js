@@ -380,7 +380,8 @@
       try { d = await api("/api/llm/install/prepare", {method: "POST"}); }
       catch (e) {
         const why = e.message;
-        if (detail) ooLive(detail, () => ooLabelText(t("Could not prepare the installer"), why));
+        // Row 1127: a fixed refusal (the AI install window, airplane mode) is shown in the page's language.
+        if (detail) ooLive(detail, () => ooLabelText(t("Could not prepare the installer"), (typeof ooServerText === "function" ? ooServerText(why) : why)));
         if (btn) btn.disabled = false;
         return;
       }
@@ -420,7 +421,7 @@
       const entries = [];
       const draw = () => {
         ooLive(log, () => entries.map((x) => x.kind === "line" ? x.text + "\n"
-          : x.kind === "error" ? "\n" + ooLabelText(t("Error"), x.error) + "\n"
+          : x.kind === "error" ? "\n" + ooLabelText(t("Error"), (typeof ooServerText === "function" ? ooServerText(x.error) : x.error)) + "\n"
           : "\n" + (x.code === 0 ? t("Installation finished.") : tf("Installer exited with code {code}.", {code: String(x.code)})) + "\n").join(""));
         log.scrollTop = log.scrollHeight;
       };
@@ -643,7 +644,7 @@
         _aiPillSettle();
         _paintDefaultModel();
       } catch (e) {
-        toast(ooLabelText(t("Download failed"), e.message || e), "err");
+        toast(ooLabelText(t("Download failed"), (typeof ooServerText === "function" ? ooServerText(e.message || e) : (e.message || e))), "err");
       } finally {
         _dmStarting = false; _dmRedraw();
       }
@@ -862,7 +863,7 @@
         } else {
           _llmPullStartPoll();
         }
-      } catch (e) { say(() => ooLabelText(t("Download failed"), e.message)); }
+      } catch (e) { say(() => ooLabelText(t("Download failed"), (typeof ooServerText === "function" ? ooServerText(e.message) : e.message))); }
     }
     async function cancelPull(model) {
       try { await api("/api/llm/pull/cancel", {method: "POST", body: JSON.stringify({model})}); _llmPullRefresh(); }
@@ -1062,6 +1063,8 @@
             else say(() => tf("Done. {stored} labelled · {none} unclear · {total} scanned",
               { stored: fmtNum(res.stored || 0, 0), none: fmtNum(res.none || 0, 0), total: fmtNum(res.total || 0, 0) }));
           } else if (st === "cancelled") say(() => t("Cancelled."));
+          // Row 1110: the scheduler's run stepped aside for an import; the keyed line the task manager shows too.
+          else if (st === "paused") say(() => t("Paused while an import runs; it starts again with the next collection pass after the import."));
           else if (st === "error") say(() => ooLabelText(t("Failed"), s.error || ""));
           else if (s.last_run) {
             // Idle in THIS process, but a previous process's run left an honest trace

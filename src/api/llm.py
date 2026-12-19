@@ -2683,8 +2683,10 @@ def synthesize_articles(
 # Unlike /synthesize (ONE combined output), bulk runs the local model over EACH
 # article independently and stores a per-article result. A local CPU model over many
 # articles is slow by nature, so we:
-#   * process the WHOLE matched set — UNCAPPED (maintainer 2026-06-20). The run is a
-#     visible, abortable task-manager job, so the user controls the (long) fan-out.
+#   * process the WHOLE selection (maintainer 2026-06-20): an explicit id list whole; a search
+#     its matches up to the text search's 20,000 best by relevance, and a broader search SAYS
+#     it took the best 20,000 (row 1140, R1065: ``cut``). The run is a visible, abortable
+#     task-manager job, so the user controls the (long) fan-out.
 #   * SKIP work that need not run: a translate run NEVER re-translates and NEVER touches
 #     an article already in the target language; summaries skip the already-summarized.
 #     The start event reports `to_process` so the user sees how many will actually run.
@@ -2962,13 +2964,14 @@ def prepare_bulk_run(
     op = (req.op or "").strip().lower()
     if op not in {"summarize", "translate"}:
         raise HTTPException(status_code=400, detail="op must be 'summarize' or 'translate'.")
-    # UNCAPPED (maintainer 2026-06-20): process the WHOLE matched set. A positive `limit`
-    # is an optional explicit bound; the default (<=0) means no cap. (The FTS path already
-    # materialises the full match, so this is the same memory profile as the export path.)
+    # A positive `limit` is an optional explicit bound; the default (<=0) sets none. An explicit id list runs whole. A SEARCH
+    # resolves through the text search, which ranks at most its 20,000 best matches (_MAX_FTS_CANDIDATES): a run over a
+    # broader search takes those, and says so (row 1140, R1065: ``cut`` on the start and done lines, the queue entry, the page).
     cap = req.limit if (req.limit and req.limit > 0) else None
 
     # Resolve the article set (the analysis window's own selection logic).
     left_out_deleting = 0
+    cut: dict | None = None  # row 1140: set when a search's best matches only were taken
     if req.article_ids:
         seen: set[int] = set()
         ordered: list[int] = []
@@ -2987,13 +2990,13 @@ def prepare_bulk_run(
             left_out_deleting += _count_deleting(db, chunk)
         articles = [by_id[i] for i in ids if i in by_id]
     elif any([req.query, req.source, req.language, req.start_date, req.end_date]):
-        from src.api.main import _query_articles
+        from src.api.selection_cut import resolve_search
 
-        arts, total = _query_articles(
-            db, query=req.query, source=req.source, start_date=req.start_date,
-            end_date=req.end_date, language=req.language, tags=None, limit=cap, offset=0,
+        # Row 1140 (R1065): a search past the text-search cap runs over every match when they fit, else says what it took.
+        articles, total, cut = resolve_search(
+            db, cap=cap, query=req.query, source=req.source, start_date=req.start_date, end_date=req.end_date,
+            language=req.language,
         )
-        articles = list(arts)
         requested = total
     else:
         raise HTTPException(status_code=400, detail="Provide article_ids or a query/filter.")
@@ -3007,6 +3010,10 @@ def prepare_bulk_run(
         if a.content
     ]
     if not work:
+        from src.api.selection_cut import cut_empty_refusal, refuses_as_cut
+
+        if refuses_as_cut(cut):
+            raise HTTPException(status_code=422, detail=cut_empty_refusal(cut))  # row 1140
         raise HTTPException(status_code=404, detail="No matching articles with content.")
 
     # The backend is the one the client was resolved for: asking again would probe the machine a second time (nvidia-smi and the
@@ -3080,7 +3087,7 @@ def prepare_bulk_run(
         1 for w in work
         if w[0] not in same_lang and w[0] not in resumed and not (req.skip_existing and w[0] in already)
     )
-    capped = False  # no cap anymore; kept for response compatibility
+    capped = cut is not None  # row 1140: True when the run takes a search's best matches only (``cut`` says how many)
 
     # Make the run VISIBLE in the task manager ("is an LLM translating?"): one task
     # for the whole bulk run, progress = articles done / total (the model's REAL
@@ -3113,7 +3120,7 @@ def prepare_bulk_run(
           yield emit({
             "event": "start", "op": op, "total": total, "requested": requested, "left_out_deleting": left_out_deleting,
             "to_process": to_process, "already_done": len(already | resumed),
-            "same_language": len(same_lang), "capped": capped, "model": model,
+            "same_language": len(same_lang), "capped": capped, "cut": cut, "model": model,
             "target_language": target if op == "translate" else None,
             # PREEMPTION (2026-08-01 ruling 13): this is a USER-initiated batch, so
             # it takes the exclusive hold below and the background-AI coordinator
@@ -3261,7 +3268,7 @@ def prepare_bulk_run(
                                 "chars": len(text), "parts": method.get("parts", 1)})
           yield emit({"event": "done", "total": total, "stored": stored,
                       "skipped": skipped, "failed": failed, "aborted": False,
-                      "left_out_deleting": left_out_deleting + left_now})
+                      "left_out_deleting": left_out_deleting + left_now, "cut": cut})
         finally:
             _bgtasks.finish(_tok)
 

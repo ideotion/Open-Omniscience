@@ -2789,8 +2789,14 @@ def _query_articles(
     count_all: bool = False,
     where_out: dict | None = None,
     undated_out: dict | None = None,
+    ids_out: list | None = None,
 ) -> tuple[list, int]:
     """Return ``(articles, total)`` applying full-text search + structured filters.
+
+    ``ids_out`` (rows 1140/1141): with ``count_all`` over the main file alone, a list the caller passes in that gets every
+    counted id (no order) when they number at most ``_MAX_FTS_CANDIDATES``, so a run over a search can cover every match when
+    they fit its bound. Left empty past that, and where the count is made over corpus segment files (the caller then sees
+    ``len(ids_out) != total`` and keeps the ranked list).
 
     ``undated_out`` (row 1055, audit D4-4): a dict the caller passes in. When a publication-date range is set, it gets
     ``{"count": N, "exact": bool}``, N the articles the same query and filters match that carry NO publication date, which
@@ -3052,6 +3058,8 @@ def _query_articles(
             # Capped (the list ranks _MAX_FTS_CANDIDATES only): the count is among those, a lower bound. Never capped when counting.
             undated_out.update(count=len(u_rows), exact=count_all or not _fts_truncated)  # type: ignore[union-attr]
         if count_all:
+            if ids_out is not None and len(id_rows) <= _MAX_FTS_CANDIDATES:
+                ids_out.extend(int(r[0]) for r in id_rows)
             _record_search_timing(_timer)
             return [], len(id_rows)
 

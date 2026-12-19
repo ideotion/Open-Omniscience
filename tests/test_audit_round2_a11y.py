@@ -112,7 +112,11 @@ def test_the_carousel_does_not_restart_under_keyboard_focus():
     assert "b.hidden = _carReducedMotion()" in function_body(home, "_carLabels")
 
 
-def test_the_activity_host_gives_way_inside_the_fixed_chip():
+def test_the_activity_label_takes_what_the_fixed_host_leaves():
+    # R1076 (rows 1128/1129) replaced "the host gives way": the host keeps its 160 px slot (invariant #3), the label takes the
+    # rest of the 300 px chip and ellipsizes, and the chip's hover carries the whole label and host (row 1131).
     css = read_static("app.css")
-    assert ".activity .act-host { flex:0 1000 160px; min-width:0; }" in css
-    assert ".activity .act-host:empty { display:none; }" in css
+    assert ".activity { width:300px; box-sizing:border-box; position:relative; }" in css
+    assert "#activity-label { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; }" in css
+    assert ".activity .act-host { flex:0 0 160px; width:160px; min-width:160px;" in css
+    assert ".activity .act-host:empty { visibility:hidden; }" in css

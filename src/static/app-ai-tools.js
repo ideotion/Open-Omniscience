@@ -1060,7 +1060,7 @@
         URL.revokeObjectURL(a.href);
         toast(`Methods appendix downloaded (${r.article_count} articles).`);
       } catch (e) {
-        const refused = (typeof evidenceScopeRefusal === "function" && typeof _evTf === "function") ? evidenceScopeRefusal(e, _evTf()) : null;
+        const refused = (typeof evidenceScopeRefusal === "function" && typeof _evTf === "function") ? evidenceScopeRefusal(e, _evTf(), {noReview: true}) : null;
         toast(refused || _failMsg("Methods export failed: {error}", e), "err");
       }
     }
@@ -1527,7 +1527,9 @@
             // yet and starting a server whose backend was still installing.
             const done = await _followJob("/api/llm/vllm/install/status", sayStep);
             if (done.state === "error") {
-              say(() => t("vLLM install failed:") + " " + (done.error || done.detail || ""));
+              // Row 1127: a fixed refusal (the AI install window, airplane mode) is shown in the page's language.
+              const why = done.error || done.detail || "";
+              say(() => t("vLLM install failed:") + " " + (typeof ooServerText === "function" ? ooServerText(why) : why));
               return;   // never carry on into steps that need the backend
             }
             if (done.state === "cancelled") { say(() => (done.stopped_note ? t(done.stopped_note) : t("Cancelled."))); return; }
@@ -1547,7 +1549,8 @@
             // server against weights that were not there yet.
             const done = await _followJob("/api/llm/default-model/status", sayStep);
             if (done.state === "error") {
-              say(() => t("Model download failed:") + " " + (done.error || done.detail || ""));
+              const why = done.error || done.detail || "";
+              say(() => t("Model download failed:") + " " + (typeof ooServerText === "function" ? ooServerText(why) : why));
               return;
             }
             if (done.state === "cancelled") { say(() => (done.stopped_note ? t(done.stopped_note) : t("Cancelled."))); return; }

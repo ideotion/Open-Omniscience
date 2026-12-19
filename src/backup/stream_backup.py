@@ -2329,7 +2329,7 @@ def _preflight_snapshot(
     # moments, not their sum.
     needed = copy_bytes + (segment_bytes if segment_copies else 0) + max(need, transient_bytes)
     preflight_free_space(
-        dest, needed, what="volume backup (it first makes a temporary copy of your data)"
+        dest, needed, what="volume backup (it first makes a temporary copy of your data)", suggest_volume=False
     )
 
 
@@ -2364,7 +2364,7 @@ def _preflight_dest(
                 except OSError:  # pragma: no cover
                     continue
         needed = max(needed - existing, int(corpus_bytes * max(0.0, parity_fraction)))
-    preflight_free_space(dest, needed, what="volume backup")
+    preflight_free_space(dest, needed, what="volume backup", suggest_volume=False)
 
 
 def _build_envelope(
@@ -2949,7 +2949,7 @@ def read_stream_backup(
                         if reserve_bytes > 0:
                             from src.backup.artifact import preflight_free_space
 
-                            preflight_free_space(root, left_to_write[0] + int(reserve_bytes), what=reserve_what or "restore staging")
+                            preflight_free_space(root, left_to_write[0] + int(reserve_bytes), what=reserve_what or "restore staging", suggest_volume=False)
                         if vname not in vol_by_name:
                             raise VolumeError(
                                 sentence.said(
@@ -3171,7 +3171,8 @@ def _preflight_staging(
         except Exception:  # noqa: BLE001 - no live store (fresh install): staging-only
             pass
     preflight_free_space(
-        root, total + max(0, int(reserve_bytes)) + 64 * 1024 * 1024, what=reserve_what or "restore staging"
+        root, total + max(0, int(reserve_bytes)) + 64 * 1024 * 1024, what=reserve_what or "restore staging",
+        suggest_volume=False,
     )
 
 

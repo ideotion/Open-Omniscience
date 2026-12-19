@@ -56,6 +56,7 @@ def build_methods_markdown(
     corpus_total: int,
     corpus_range: tuple[str | None, str | None],
     ids_given: int | None = None,
+    left_out: dict | None = None,
 ) -> str:
     """Render the appendix. ``articles`` are ORM Article rows (already selected), in id order, any iterable.
 
@@ -63,7 +64,8 @@ def build_methods_markdown(
     which set that is. A query's selection is every article it matched (row 1135: the selection refuses a scope it
     cannot hold, naming the count, rather than cutting it), so no "at least" figure is needed and none is printed.
     ``ids_given``: for an explicit id list, how many ids the request named, so ids that are not stored articles are
-    accounted for rather than silently dropped."""
+    accounted for rather than silently dropped. ``left_out`` (row 1178, R1097): listed articles left out because they are
+    quarantined or from a source being deleted, counted by reason; they are in neither the table nor the count."""
     now = datetime.now(UTC).isoformat(timespec="seconds")
     if isinstance(articles, list | tuple):
         articles = sorted(articles, key=lambda x: x.id)
@@ -89,8 +91,15 @@ def build_methods_markdown(
     else:
         given = ids_given if ids_given is not None else n
         lines.append(f"- **Selection:** {given} explicitly listed article id(s) (no query).")
-        lines.append(f"- **Articles selected:** {n} (exact: the listed ids that are stored articles, all listed below"
-                     + (f"; {given - n} of the ids named no stored article" if given > n else "") + ")")
+        lo = {k: int(v) for k, v in (left_out or {}).items()}
+        n_out = sum(lo.values())
+        lines.append(f"- **Articles selected:** {n} (exact: the listed ids that are stored articles"
+                     + (" and not left out" if n_out else "") + ", all listed below"
+                     + (f"; {given - n - n_out} of the ids named no stored article" if given > n + n_out else "") + ")")
+        if n_out:
+            lines.append(f"- **Left out:** {n_out} listed article(s), in neither the table nor the count: "
+                         f"{lo.get('quarantined', 0)} set aside (quarantined), "
+                         f"{lo.get('source_being_deleted', 0)} from a source being deleted.")
     lines.append(f"- **Corpus at generation time:** {corpus_total} stored articles"
                  + (f", published {corpus_range[0]} → {corpus_range[1]}"
                     if corpus_range[0] else ""))

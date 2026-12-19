@@ -75,6 +75,8 @@ const cases = {
   "item count mismatch (the manifest states a different number of items than it carries)": "different number of entries",
   "scope is not marked complete (a bundle must hold every article its search matched)": "does not say it holds every article",
   "scope count mismatch (the search matched a different number of articles than the bundle holds)": "match count in the file differs",
+  // row 1178: its own line, never the generic "signature or the key ... damaged"
+  "left_out is malformed (the left-out counts must be two whole numbers)": "counts of left-out articles in the file are damaged",
 };
 for (const [reason, want] of Object.entries(cases)) {
   const s = visible(R.bundleCheckHtml({ verified: false, reason }, t, tf));
