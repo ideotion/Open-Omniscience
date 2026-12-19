@@ -108,6 +108,9 @@ def export_evidence(req: EvidenceRequest, db: Session = Depends(get_db)) -> dict
         if not any_stored(db, ids):
             raise HTTPException(status_code=404, detail="No matching articles to export.")
 
+    if dossier is not None:
+        # row 1188: the dossier's save is checked against its review, as a list's is
+        _check_expected(req, dossier.article_ids, dossier.left_out or {"quarantined": 0, "source_being_deleted": 0})
     key = _signing_key()
     if dossier is not None:
         # row 1188: each joined article gated again as it is read; one set aside or leaving since the selection would
@@ -194,6 +197,15 @@ class MethodsRequest(BaseModel):
     include_bundle: bool = False
 
 
+def _check_expected(req, ids, left_out) -> None:
+    """Row 1178: a save that sends back what the review showed (``expected``) is refused (409) when the selection no
+    longer gives exactly that: the library changed between the review and the save, and the file would hold a set the
+    reader did not see. An explicit list and a dossier both send it; a request without it is not checked."""
+    exp = getattr(req, "expected", None)
+    if exp is not None and (exp.articles != len(ids) or exp.left_out.model_dump() != dict(left_out or {})):
+        raise HTTPException(status_code=409, detail=LIST_CHANGED)
+
+
 def _selection(req, db) -> tuple[list[int], dict | None, dict | None]:
     """The ids a request selects, ascending; the manifest ``scope`` for a search (row 1135, R1078); and for an explicit
     list, ``listed`` = ``{"count", "left_out"}`` (row 1178, R1097).
@@ -208,10 +220,7 @@ def _selection(req, db) -> tuple[list[int], dict | None, dict | None]:
         ids, left_out = gate_listed_ids(db, given)
         if not ids and any(left_out.values()):
             raise listed_all_left_out(left_out)
-        exp = getattr(req, "expected", None)
-        if exp is not None and (exp.articles != len(ids) or exp.left_out.model_dump() != left_out):
-            # the library changed between the review and the save: refuse rather than sign a set the reader did not see
-            raise HTTPException(status_code=409, detail=LIST_CHANGED)
+        _check_expected(req, ids, left_out)
         return ids, None, {"count": len(ids), "left_out": left_out}
     if req.query:
         ids = query_scope_ids(db, req.query)

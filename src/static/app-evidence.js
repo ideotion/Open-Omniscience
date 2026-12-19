@@ -82,10 +82,11 @@
       return `<p class="card-caveat">${esc(tf("{n} of the listed articles are left out and will not be in the file: {q} set aside (quarantined), {d} from a source being deleted. The file records these counts.", {n: _evNum(q + d), q: _evNum(q), d: _evNum(d)}))}</p>`;
     }
 
-    // row 1178: a save of an explicit list sends back what the review showed, so the server signs exactly that or
-    // refuses; a search or a dossier sends its selection unchanged
+    // row 1178: a save of an explicit list or a dossier sends back what the review showed, so the server signs exactly
+    // that or refuses; a search sends its selection unchanged (row 1135 checks it as it is read)
     function evidenceSaveBody(scope, plan) {
-      if (!scope || !Array.isArray(scope.article_ids) || !scope.article_ids.length || !plan) return scope;
+      const listed = scope && Array.isArray(scope.article_ids) && scope.article_ids.length;
+      if (!scope || !plan || !(listed || scope.dossier_qid)) return scope;
       const lo = plan.left_out || {};
       return Object.assign({}, scope, {expected: {articles: Number(plan.articles) || 0,
         left_out: {quarantined: Number(lo.quarantined) || 0, source_being_deleted: Number(lo.source_being_deleted) || 0}}});

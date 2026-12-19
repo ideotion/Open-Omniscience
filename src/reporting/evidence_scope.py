@@ -34,7 +34,10 @@ from src.database.stand_in import not_a_stand_in_article
 from src.monitoring.secret_scrub import http_detail
 
 #: R856 (4)'s half of the search gate in the form ``fts._user_gate`` writes it (an article with no source is kept).
-_NOT_LEAVING = f"articles.id NOT IN (SELECT id FROM articles WHERE source_id IN ({_DELETING_SOURCES_SQL}))"  # nosec B608 # module constants only
+# Row 1178 (lane R's read): filtered on the row's own source_id, so each chunk reads only the (tiny) open-delete intent
+# keys, never the articles of a source being deleted again; the same set as search's id subquery (an article with no
+# source is kept by both).
+_NOT_LEAVING = f"(articles.source_id IS NULL OR articles.source_id NOT IN ({_DELETING_SOURCES_SQL}))"  # nosec B608 # module constants only
 
 #: Rows loaded per read while a bundle or an appendix is built.
 CHUNK = 500
