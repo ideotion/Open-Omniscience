@@ -33,6 +33,8 @@ from __future__ import annotations
 import logging
 import os as _os
 import re
+import sqlite3
+import threading
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -127,9 +129,11 @@ QUERY_MAX_CHARS = 2000
 #: Row 1198: the deepest nesting of brackets a search may have. The parser recurses once per level, so a query of many
 #: "(" ran out of Python's stack (a RecursionError, a 500); every reader's search sits far below this.
 QUERY_MAX_DEPTH = 32
-#: Row 1198: the two refusals, translation keys (x12). The numbers are the two bounds above (a test keeps them equal).
+#: Row 1198: the two refusals, translation keys (x12). The length sentence names :data:`QUERY_MAX_CHARS` (a test keeps them
+#: equal); the depth sentence names no number, because SQLite's own MATCH parser can refuse a query well inside
+#: :data:`QUERY_MAX_DEPTH` (its stack holds about 100 entries, and some shapes spend six a level: see _refuse_unreadable_match).
 QUERY_TOO_LONG = "This search is too long. A search can have at most 2,000 characters."
-QUERY_TOO_DEEP = "This search has too many brackets inside one another. A search can nest brackets at most 32 deep."
+QUERY_TOO_DEEP = "This search has too many brackets inside one another. Use fewer levels of brackets."
 #: The code the API gives either refusal (a 422).
 QUERY_LIMIT_CODE = "query_too_complex"
 
@@ -160,6 +164,46 @@ def check_query_limits(query: str | None) -> None:
                 raise QueryTooComplexError(QUERY_TOO_DEEP)
         elif ch == ")" and depth:
             depth -= 1
+
+
+#: Row 1198: one in-memory FTS5 table per thread, only ever handed a MATCH to parse; False where this Python's
+#: sqlite3 has no FTS5 (then the check is skipped, and the search reports what SQLite says, as before).
+_MATCH_PROBE = threading.local()
+
+
+def _match_probe() -> sqlite3.Connection | None:
+    con = getattr(_MATCH_PROBE, "con", None)
+    if con is None:
+        try:
+            con = sqlite3.connect(":memory:")
+            con.execute("CREATE VIRTUAL TABLE probe USING fts5(title, content)")
+        except sqlite3.Error:
+            con = False
+        _MATCH_PROBE.con = con
+    return con if isinstance(con, sqlite3.Connection) else None
+
+
+def _refuse_unreadable_match(match: str | None) -> str | None:
+    """Row 1198: SQLite's FTS5 parser has a fixed stack (about 100 entries); a MATCH nested past it fails at search time
+    with "parser stack overflow" (a 500). How deep that is depends on the shape: "a (b OR c OR d -(" spends six entries a
+    level, so 11 typed levels overflow, while plain brackets reach 32. So the rendered MATCH is handed to an empty
+    in-memory FTS5 table first, which parses it exactly as the search will, and an overflow is refused by name
+    (:data:`QUERY_TOO_DEEP`). Any other error is left for the search itself to report, as before."""
+    if not match or "(" not in match:
+        return match
+    con = _match_probe()
+    if con is None:
+        return match
+    overflow = False
+    try:
+        con.execute("SELECT rowid FROM probe WHERE probe MATCH ?", (match,)).fetchall()
+    except sqlite3.OperationalError as exc:
+        overflow = "parser stack overflow" in str(exc)
+    if overflow:
+        # Raised outside the except: the refusal must not carry SQLite's error as its context (http_detail would then
+        # withhold the sentence as a driver's words).
+        raise QueryTooComplexError(QUERY_TOO_DEEP)
+    return match
 
 
 @dataclass
@@ -692,7 +736,7 @@ def build_negative_match(
     parts = [p for p in (_render(c, expand, variants, near_default) for c in parsed.ast.excludes) if p]
     if not parts:
         return None
-    return parts[0] if len(parts) == 1 else "(" + " OR ".join(parts) + ")"
+    return _refuse_unreadable_match(parts[0] if len(parts) == 1 else "(" + " OR ".join(parts) + ")")
 
 
 def build_match(
@@ -728,7 +772,7 @@ def build_match(
     parsed = parse_query(query, grammar=grammar)
     if parsed.negative_only:
         return None
-    return _render(parsed.ast, expand, variants, near_default)
+    return _refuse_unreadable_match(_render(parsed.ast, expand, variants, near_default))
 
 
 # --------------------------------------------------------------------------- #
@@ -1872,7 +1916,7 @@ def _grammar_sql(
     from src.database.fts_norm import query_variants
 
     parsed = parse_query(query, grammar=True)
-    match = None if parsed.negative_only else _render(parsed.ast, expand, query_variants, near_default)
+    match = None if parsed.negative_only else _refuse_unreadable_match(_render(parsed.ast, expand, query_variants, near_default))
     neg = build_negative_match(parsed, expand=expand, variants=query_variants, near_default=near_default)
     where_parts: list[str] = []
     params: dict = {}

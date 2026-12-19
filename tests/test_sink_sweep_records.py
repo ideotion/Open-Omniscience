@@ -413,6 +413,8 @@ _DATABASE_CLASSIFIED: dict[str, dict[tuple[str, str], int]] = {
     },
     'src/database/fts.py': {
         ('fts_status', 'out["error"] = failure_text(exc)'): 4,
+        # row 1198: the MATCH probe reads SQLite's own "parser stack overflow" to choose a fixed refusal; the words go nowhere
+        ('_refuse_unreadable_match', 'overflow = "parser stack overflow" in str(exc)'): 1,
     },
     'src/database/fts_norm.py': {
         ('_normalize_sql', 'named = exc.args[0] if exc.args and exc.args[0] in ("jieba", "sudachipy") else "word-segmentation"'): 3,

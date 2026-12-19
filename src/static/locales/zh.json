@@ -6744,7 +6744,7 @@
   "This safety copy could not be identified, so nothing was deleted. You can delete it by hand from your data folder.": "无法识别此安全副本，因此没有删除任何内容。您可以在数据文件夹中手动删除它。",
   "This safety copy was made after the last import that completed and was checked. It can be deleted once a later import has completed and been checked.": "此安全副本是在最近一次已完成并经过检查的导入之后创建的。在之后的某次导入完成并经过检查后才可删除。",
   "This saved search cannot run its query, so opening it is refused. Edit it:": "此已保存的搜索无法执行其查询，因此无法打开。请编辑它：",
-  "This search has too many brackets inside one another. A search can nest brackets at most 32 deep.": "此搜索中相互嵌套的括号过多。搜索中的括号最多可嵌套 32 层。",
+  "This search has too many brackets inside one another. Use fewer levels of brackets.": "此搜索中相互嵌套的括号过多。请减少括号的嵌套层数。",
   "This search is too long. A search can have at most 2,000 characters.": "此搜索过长。搜索最多可包含 2,000 个字符。",
   "This search matched the concept in every language the ring covers, not only the words you typed. Most terms are in no ring and are unaffected.": "这次搜索匹配的是该概念在语义环覆盖的所有语言，而不仅是你输入的词。大多数词语不在任何语义环中，不受影响。",
   "This sentence is no longer suggested, so once removed it cannot be kept again. Remove your decision?": "此句已不再被建议,一旦移除便无法再次保留。要移除您的决定吗?",

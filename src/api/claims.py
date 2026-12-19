@@ -29,7 +29,7 @@ from sqlalchemy.orm import Session
 
 from src.analytics.claim_workspace import DEFAULT_TRAIL, MAX_CLAIM_CHARS, MAX_TRAIL, build_workspace
 from src.api.search_refusal import search_query_http_error
-from src.database.fts import QueryTooComplexError
+from src.database.fts import SearchQueryError
 from src.database.session import get_db
 from src.monitoring.secret_scrub import http_detail
 
@@ -51,8 +51,8 @@ def claim_workspace(
     ④ the corroboration offers, ⑤ what is missing."""
     try:
         return build_workspace(db, claim, query=query, limit=limit, expand=expand, ui_lang=ui_lang)
-    except QueryTooComplexError as exc:  # row 1198: too long or nested too deep, the search routes' named 422
-        raise search_query_http_error(exc) from exc
+    except SearchQueryError as exc:  # row 1198: too deep, a named 422; row 1121's exclusion shapes, a named 400
+        raise search_query_http_error(exc, "") from exc
     except ValueError as exc:  # an empty claim, or a query the grammar rejects
         raise HTTPException(status_code=400, detail=http_detail(exc)) from exc
 
@@ -95,8 +95,8 @@ def claim_trail_bundle(req: TrailBundleRequest, db: Session = Depends(get_db)) -
         ws = build_workspace(db, req.claim, query=req.query, limit=req.limit,
                              expand=req.expand, ui_lang=req.ui_lang)
         data, report = build_trail_bundle(db, ws, full_text=req.full_text)
-    except QueryTooComplexError as exc:  # row 1198
-        raise search_query_http_error(exc) from exc
+    except SearchQueryError as exc:  # row 1198 / row 1121, as above
+        raise search_query_http_error(exc, "") from exc
     except ValueError as exc:  # an empty claim or trail, or a query the grammar rejects
         raise HTTPException(status_code=400, detail=http_detail(exc)) from exc
     return {**report, "zip_base64": base64.b64encode(data).decode("ascii")}

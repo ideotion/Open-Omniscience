@@ -78,9 +78,55 @@ def test_the_refusal_is_a_search_query_error():
     assert issubclass(QueryTooComplexError, SearchQueryError)  # every older catch site still refuses it
 
 
-def test_the_sentences_name_the_bounds():
+def test_the_length_sentence_names_its_bound():
     assert f"{QUERY_MAX_CHARS:,}" in QUERY_TOO_LONG
-    assert f" {QUERY_MAX_DEPTH} " in QUERY_TOO_DEEP
+    # SQLite's own MATCH parser can refuse well inside QUERY_MAX_DEPTH, so the depth sentence promises no number.
+    assert not any(ch.isdigit() for ch in QUERY_TOO_DEEP)
+
+
+#: Shapes of one typed bracket level; some cost SQLite's FTS5 parser several stack entries a level (measured: the last
+#: overflowed at 11 typed levels, "a (w OR" at 17, plain brackets never inside the typed bound).
+_SHAPES = ["a{i} (", "w{i} OR (", "a{i} -(", "a{i} NOT (b{i} OR ", "a{i} (w{i} OR ", "a{i} OR b{i} (c{i} OR -d{i} ",
+           "NEAR(a{i} b{i}) (w{i} OR ", "x{i}* (w{i} OR ", "a{i} (b{i} OR c{i} OR d{i} -("]
+
+
+def _shape(p: str, n: int) -> str:
+    body = "".join(p.format(i=i) for i in range(n)) + "apple"
+    return body + ")" * (body.count("(") - body.count(")"))
+
+
+@pytest.mark.parametrize("shape", _SHAPES)
+def test_no_shape_inside_the_typed_bound_reaches_sqlite_unreadable(shape):
+    """Every query either renders to a MATCH SQLite's FTS5 parser reads, or is refused by name before it runs."""
+    import sqlite3
+
+    con = sqlite3.connect(":memory:")
+    try:
+        con.execute("CREATE VIRTUAL TABLE t USING fts5(title, content)")
+    except sqlite3.OperationalError:
+        pytest.skip("this sqlite3 has no FTS5")
+    refused = 0
+    for n in range(1, QUERY_MAX_DEPTH + 1):
+        for expand in (None, lambda term: [term + "x", term + "y"]):
+            try:
+                m = build_match(_shape(shape, n), expand=expand, grammar=True)
+            except QueryTooComplexError as exc:
+                assert str(exc) == QUERY_TOO_DEEP
+                refused += 1
+                continue
+            con.execute("SELECT rowid FROM t WHERE t MATCH ?", (m,)).fetchall()  # an overflow would raise here
+    if shape == "a{i} (b{i} OR c{i} OR d{i} -(":
+        assert refused, "the deepest-costing shape must meet the refusal inside the typed bound (the test proves nothing else)"
+
+
+def test_a_query_sqlite_cannot_read_is_a_named_422_not_a_500(client):
+    """The query a reader found (17 levels of "a (w OR"): it parses, but its MATCH overflowed FTS5's parser stack."""
+    q = "".join(f"a{i} (w{i} OR " for i in range(17)) + "apple" + ")" * 17
+    got = client.get("/api/articles", params={"query": q})
+    assert got.status_code == 422, got.text
+    assert got.json()["detail"] == {"error": QUERY_TOO_DEEP, "code": fts.QUERY_LIMIT_CODE, "i18n": True}
+    shallow = "".join(f"a{i} (w{i} OR " for i in range(3)) + "apple" + ")" * 3
+    assert client.get("/api/articles", params={"query": shallow}).status_code == 200
 
 
 def test_both_sentences_are_keys_in_every_language():
