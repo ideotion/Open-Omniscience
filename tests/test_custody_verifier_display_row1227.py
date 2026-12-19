@@ -75,6 +75,22 @@ def test_with_a_key_the_signer_variant_is_the_head_signatures_never_the_bundles_
     assert "signer ml-dsa  : ml_dsa_65" in same and "unsigned text" not in same
 
 
+@pytest.mark.parametrize("half", ["x", [1], 5, {"variant": 7}, None])
+@pytest.mark.parametrize("algorithm", ["hybrid", "ed25519"])
+def test_a_malformed_head_signature_is_refused_by_name_never_a_traceback(tmp_path, half, algorithm):
+    """Delta reads (all four): the ML-DSA line reads the raw head signature whatever the verdict was."""
+    p = tmp_path / "c.json"
+    p.write_text(json.dumps({"entries": [], "head": {}, "head_signature": {"algorithm": algorithm, "ml_dsa": half},
+                             "signer": {"ed25519_pub": "00", "ml_dsa_pub": "ab", "ml_dsa_variant": "ML-DSA-65"}}),
+                 encoding="utf-8")
+    r = subprocess.run([sys.executable, str(_ROOT / "scripts" / "verify_custody.py"), str(p)],
+                       capture_output=True, text=True, encoding="utf-8", cwd=_ROOT)
+    assert "Traceback" not in r.stderr, r.stderr
+    assert r.returncode != 0 and "VERIFIED       : False" in r.stdout, r.stdout
+    assert "signer ml-dsa  : none (the head signature has no ML-DSA half)" in r.stdout
+    assert "  unsigned text: ML-DSA-65" in r.stdout
+
+
 def test_a_wrapped_note_breaks_at_a_space_when_it_can_and_keeps_every_character():
     text = "the signed head commits to every entry hash, " * 4
     lines = console_wrap(text, first="format         : ", rest=" " * 17)

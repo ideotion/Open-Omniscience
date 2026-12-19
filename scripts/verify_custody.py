@@ -49,7 +49,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from src.custody.log import ACCEPTED_UNENDORSED_NOTE, _sig_ml_dsa, scope_note, verify_export_report  # noqa: E402
+from src.custody.log import ACCEPTED_UNENDORSED_NOTE, scope_note, verify_export_report  # noqa: E402
 from src.reporting.console_text import console_field, console_safe, console_wrap, use_stream  # noqa: E402
 
 
@@ -107,11 +107,18 @@ def main(argv: list[str]) -> int:
     # shown as the signer's is the head signature's own (the one its check used); the bundle's named variant is shown
     # only as unsigned text, when there is no ML-DSA key or when it differs from the signature's
     has_ml_key = isinstance(signer.get("ml_dsa_pub"), str) and bool(signer.get("ml_dsa_pub"))
+    # read from the raw bundle whatever the verdict was, so every shape is taken apart by hand: never a traceback
     raw_head_sig = bundle.get("head_signature")
-    signed_variant = _sig_ml_dsa(raw_head_sig)[0] if has_ml_key and isinstance(raw_head_sig, dict) else None
+    raw_ml = raw_head_sig.get("ml_dsa") if isinstance(raw_head_sig, dict) and raw_head_sig.get("algorithm") == "hybrid" \
+        else None
+    signed_variant = raw_ml.get("variant") if has_ml_key and isinstance(raw_ml, dict) else None
+    if not isinstance(signed_variant, str):
+        signed_variant = None
     named = signer.get("ml_dsa_variant")
     if not has_ml_key:
         _say("signer ml-dsa  : none (no ML-DSA key in this bundle, so nothing checked it)")
+    elif signed_variant is None:
+        _say("signer ml-dsa  : none (the head signature has no ML-DSA half)")
     else:
         _say(f"signer ml-dsa  : {console_field(signed_variant, limit=62, whole_hex=False)}")
     if named is not None and named != signed_variant:
