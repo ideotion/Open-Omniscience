@@ -9196,7 +9196,7 @@
   "{n} error": "{n} त्रुटि",
   "{n} errors": "{n} त्रुटियाँ",
   "{n} events": "{n} घटनाएँ",
-  "{n} events left out of these sums: a death figure is missing": "{n} घटनाएँ इन योगों से बाहर: मृतकों का कोई आँकड़ा नहीं है",
+  "{n} events left out of these sums: a death figure is missing": "{n} घटनाएँ इन योगों से बाहर: मृतकों का एक आँकड़ा अनुपस्थित है",
   "{n} events that were not earthquakes (explosions, quarry blasts) were left out.": "{n} घटनाएँ जो भूकंप नहीं थीं (विस्फोट, खदान विस्फोट) बाहर रखी गईं।",
   "{n} excluded for a missing day": "एक दिन छूटने से {n} बाहर रखे गए",
   "{n} failed": "{n} विफल",
