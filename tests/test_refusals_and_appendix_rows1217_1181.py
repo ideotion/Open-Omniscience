@@ -18,6 +18,8 @@ from __future__ import annotations
 import http.client
 import json
 import re
+import shutil
+import subprocess
 import threading
 from dataclasses import dataclass
 from http.server import ThreadingHTTPServer
@@ -116,13 +118,58 @@ def test_every_waiting_answer_goes_through_the_language_reader():
     assert 'b"Refused' not in src and 'b"Open Omniscience has stopped' not in src
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_the_api_helper_reads_the_token_refusal_back():
-    core = (ROOT / "src" / "static" / "app-core.js").read_text(encoding="utf-8")
-    helper = function_source(core, "_apiErrorMessage")
-    assert 'res.headers.get("X-OO-Action-Token-Refused")' in helper and "ooServerText(msg)" in helper
     from src.api import action_token
 
+    core = (ROOT / "src" / "static" / "app-core.js").read_text(encoding="utf-8")
+    fr = _locale("fr")
+    script = (
+        "const FR = " + json.dumps(fr, ensure_ascii=False) + ";\n"
+        "globalThis.window = globalThis;\n"
+        "globalThis.OOI18N = { t: (s) => FR[s] || s, tf: (s) => FR[s] || s };\n"
+        "function _sizeText(b) { return String(b); }\n"
+        "const _OO_SPACE_WHAT = {}; const _OO_SPACE_RES = []; const _OO_SIZE_RE = '([0-9.]+) (B|KB|MB|GB|TB)';\n"
+        + function_source(core, "ooServerText") + "\n" + function_source(core, "_apiErrorMessage") + "\n"
+        "const res = (h) => ({ status: 403, statusText: 'Forbidden', headers: new Map(Object.entries(h)) });\n"
+        "const M = " + json.dumps(action_token.MISSING) + ";\n"
+        "console.log(JSON.stringify([\n"
+        "  _apiErrorMessage({ detail: M }, res({ 'X-OO-Action-Token-Refused': '1' })),\n"
+        "  _apiErrorMessage({ detail: M }, res({})),\n"
+        "  _apiErrorMessage({ detail: 'other words' }, res({ 'X-OO-Action-Token-Refused': '1' })),\n"
+        "]));\n"
+    )
+    run = subprocess.run(["node", "-"], input=script, capture_output=True, text=True, encoding="utf-8", timeout=60, check=False)
+    assert run.returncode == 0, run.stderr[-2000:]
+    # Marked by its header: the reader's language. Without the header nothing is rewritten; other words stay as sent.
+    assert json.loads(run.stdout) == [fr[action_token.MISSING], action_token.MISSING, "other words"]
     assert action_token.REFUSED_HEADER == "X-OO-Action-Token-Refused"
+
+
+def test_the_language_code_names_a_locale_file_and_nothing_else(monkeypatch):
+    dv._locale_strings.cache_clear()
+    seen: list[str] = []
+    real = dv._locale_strings.__wrapped__
+
+    def spy(code):
+        seen.append(code)
+        return real(code)
+
+    monkeypatch.setattr(dv, "_locale_strings", spy)
+    assert dv._locale_map("/e, c:, ..;q=0.9, 1x") == ("en", {})
+    assert seen == [], "no code that is not two letters reaches the file name"
+    assert dv._locale_map(",".join(["zz"] * 5000))[0] == "en"
+    assert len(seen) == dv._ACCEPT_PARTS_MAX, "only the first entries of a long header are looked at"
+    seen.clear()
+    assert dv._locale_map("en-GB, fr")[0] == "en" and seen == [], "English needs no file"
+    assert dv._locale_map("xx, fr-CA")[0] == "fr" and seen == ["xx", "fr"]
+
+
+def test_a_locale_is_read_once():
+    dv._locale_strings.cache_clear()
+    for _ in range(3):
+        assert dv._said(dv._HOST_REFUSED, "de") == _locale("de")[dv._HOST_REFUSED].encode("utf-8")
+    assert dv._locale_strings.cache_info().misses == 1
 
 
 # --------------------------------------------------------------------------------------------------------------------- 1181
@@ -163,6 +210,12 @@ def test_notes_keep_their_lines_and_cannot_add_lines_of_the_appendix():
     assert set(fence) == {"`"} and len(fence) >= 4
     end = lines.index(f"  {fence}", start + 3)
     assert [ln.removeprefix("  ") for ln in lines[start + 3:end]] == notes.splitlines()
+
+
+def test_blank_lines_around_the_notes_are_dropped():
+    lines = _appendix([], "\n\n  \nkept\n\nalso kept\n \n\n").splitlines()
+    start = lines.index("- **Analyst notes (as written):**")
+    assert lines[start + 2:start + 7] == ["  ```text", "  kept", "", "  also kept", "  ```"]
 
 
 def test_blank_or_empty_notes_print_nothing():

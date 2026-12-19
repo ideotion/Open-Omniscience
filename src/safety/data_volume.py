@@ -38,6 +38,7 @@ the one place it cannot go is the drive that just disappeared.
 
 from __future__ import annotations
 
+import functools
 import hmac
 import html
 import ipaddress
@@ -296,18 +297,37 @@ def _restart_process() -> None:
     os.execve(sys.executable, [sys.executable, *argv[1:]], {**os.environ, **taken_environment()})
 
 
+#: Row 1217: how many Accept-Language entries are looked at (a browser sends a handful; a long header is not a loop of file checks).
+_ACCEPT_PARTS_MAX = 8
+
+
+@functools.lru_cache(maxsize=16)
+def _locale_strings(code: str) -> dict[str, str] | None:
+    """Row 1217: one locale file's strings, read once per process (the waiting server answers every refused request in the
+    reader's language, so a refusal must not re-read a megabyte of JSON). ``None`` when there is no such file or it cannot
+    be read. ``code`` is two ASCII letters (checked by the caller), so it names a file in the locales folder and nowhere else."""
+    f = Path(__file__).resolve().parents[1] / "static" / "locales" / f"{code}.json"
+    if not f.is_file():
+        return None
+    try:
+        data = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return {k: v for k, v in data.items() if isinstance(v, str)}
+
+
 def _locale_map(accept: str) -> tuple[str, dict[str, str]]:
-    """The UI's own locale files, picked from Accept-Language (English fallback)."""
-    root = Path(__file__).resolve().parents[1] / "static" / "locales"
-    for part in (accept or "").split(","):
+    """The UI's own locale files, picked from Accept-Language (English fallback). Row 1217: a language code is two ASCII
+    letters or it is skipped (``/x`` or ``c:`` named a file outside the locales folder), and only the first entries count."""
+    for part in (accept or "").split(",")[:_ACCEPT_PARTS_MAX]:
         code = part.split(";")[0].strip().lower()[:2]
-        f = root / f"{code}.json"
-        if code and f.is_file():
-            try:
-                data = json.loads(f.read_text(encoding="utf-8"))
-                return code, {k: v for k, v in data.items() if isinstance(v, str)}
-            except (OSError, ValueError):
-                break
+        if not (len(code) == 2 and code.isascii() and code.isalpha()):
+            continue
+        if code == "en":
+            return "en", {}
+        strings = _locale_strings(code)
+        if strings is not None:
+            return code, strings
     return "en", {}
 
 
