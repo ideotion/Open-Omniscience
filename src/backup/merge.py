@@ -11368,7 +11368,12 @@ def merge_custody(staged_custody: Path, origin_fingerprint: str) -> dict:
     its ancestors' chains, so on a 1-million-article backup that was gigabytes: two
     imports on a 7 GB machine were killed in this stage at 5.6 and 6.0 GB, after hours
     of merging, before the swap."""
-    from src.backup.staged_key import StagedKeyError, StagedSchemaRefused, check_staged_schema, open_staged
+    from src.backup.staged_key import (
+        StagedKeyError,
+        StagedSchemaRefused,
+        check_staged_schema,
+        open_staged,
+    )
 
     src = open_staged(staged_custody)  # keyed when the import sealed it (R829 A3)
     try:
