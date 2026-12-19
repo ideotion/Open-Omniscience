@@ -36,6 +36,8 @@ def key_path(tmp_path, monkeypatch) -> Path:
 
 
 def test_the_count_and_the_read_run_under_the_statement_deadline(monkeypatch):
+    monkeypatch.setenv("OO_STATEMENT_TIMEOUT_S", "60")   # 0 would turn the deadline off
+    monkeypatch.setenv("OO_READ_MEMORY_STOP", "0")        # a nearly full machine must not fail this test
     seen: list[tuple[str, float | None]] = []
 
     def total(db, query, **_k):
