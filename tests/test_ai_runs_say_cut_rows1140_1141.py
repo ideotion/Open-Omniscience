@@ -185,6 +185,9 @@ def test_an_explicit_limit_past_the_text_search_cap_is_said_as_cut(db):
     # A limit within the cap that the filters kept the ranked list from reaching: every match runs when they fit it.
     arts, _t, cut = selection_cut.resolve_search(db, cap=3, **_search("wharf", "Other"))
     assert cut is None and len(arts) == 2
+    # A limit below the matches, all within the cap: the limit stops the run, not the text search; nothing is cut.
+    arts, total, cut = selection_cut.resolve_search(db, cap=1, **_search("wharf", "Other"))
+    assert cut is None and total == 2 and [a.title for a in arts] == ["note 1"]
     _arts, _t, cut = selection_cut.resolve_search(db, cap=4, **_search("harbor", "Other"))
     assert cut == {"cap": CAP, "matching": CAP + 1, "taken": 0}
     _arts, _t, cut = selection_cut.resolve_search(db, cap=CAP + 100, **_search("quay"))

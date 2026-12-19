@@ -84,6 +84,13 @@ def resolve_search(db: Session, *, cap: int | None, **search) -> tuple[list, int
         full = _load_articles_in_order(db, sorted(ids, reverse=True))
         if len(full) == matching:
             return full, matching, None
+    if (cap is not None and matching is not None and bound == cap < matching <= int(ranked_cap)
+            and len(ids) == matching):
+        # The run's own explicit limit is what stops it, not the text search's cap: take that many of the full set
+        # (newest first, as above), the same answer as when the ranked list reaches the caller's limit (no cut).
+        part = _load_articles_in_order(db, sorted(ids, reverse=True)[:cap])
+        if len(part) == cap:
+            return part, matching, None
     cut = {"cap": int(ranked_cap), "matching": None if matching is None else int(matching), "taken": len(articles)}
     if matching is not None and matching <= bound:
         cut["listed"] = False
