@@ -81,6 +81,12 @@ def db(tmp_path, monkeypatch):
             add(wire, f"harbor {i}", "harbor " * 20)
         for i in range(CAP + 1):
             add(other, f"memo {i}", f"one harbor mention. {FILLER}")
+        # "dock": 7 matches past the cap; the 5 ranked hold one of Other's, so source Other keeps 1 ranked survivor of 3.
+        for i in range(CAP - 1):
+            add(wire, f"dock {i}", "dock " * 20)
+        add(other, "dock lead", "dock " * 20)
+        for i in range(2):
+            add(other, f"dock note {i}", f"one dock mention. {FILLER}")
         s.commit()
     monkeypatch.setattr(main_mod, "_MAX_FTS_CANDIDATES", CAP)
     with TS() as session:
@@ -188,6 +194,9 @@ def test_an_explicit_limit_past_the_text_search_cap_is_said_as_cut(db):
     # A limit below the matches, all within the cap: the limit stops the run, not the text search; nothing is cut.
     arts, total, cut = selection_cut.resolve_search(db, cap=1, **_search("wharf", "Other"))
     assert cut is None and total == 2 and [a.title for a in arts] == ["note 1"]
+    # A ranked survivor keeps its place first; the rest of the limit comes from the other matches, never twice.
+    arts, total, cut = selection_cut.resolve_search(db, cap=2, **_search("dock", "Other"))
+    assert cut is None and total == 3 and [a.title for a in arts] == ["dock lead", "dock note 1"]
     # A limit above the text search's cap is the cap's cut, even when every match could be listed.
     _arts, _t, cut = selection_cut.resolve_search(db, cap=CAP + 1, **_search("wharf"))
     assert cut == {"cap": CAP, "matching": CAP + 2, "taken": CAP}
