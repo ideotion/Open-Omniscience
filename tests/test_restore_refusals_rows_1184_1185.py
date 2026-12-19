@@ -390,9 +390,9 @@ def test_the_key_reads_seek_and_never_scan(tmp_path):
 
     The source half pins the code (no MIN and MAX in one statement); the plan half pins SQLite's own behaviour on queries
     shaped like the code's, not the code's strings themselves."""
-    from src.backup import merge as merge_mod
-
     import inspect
+
+    from src.backup import merge as merge_mod
 
     assert not re.search(r"MIN\([^)]*\)[^\n]*MAX\(", inspect.getsource(merge_mod._refuse_unwindowable_keys))
     inc = tmp_path / "inc.db"
