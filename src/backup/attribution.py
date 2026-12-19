@@ -215,6 +215,22 @@ def _pubmed_because(signals: set[str]) -> str | None:
     return ", ".join(hits) if hits else None
 
 
+def _ucdp_because(signals: set[str]) -> str | None:
+    # Row 1149/1150 (R1087): UCDP's conflict events, wherever their rows leave the machine (a backup's table, a dossier's
+    # conflict rail in an evidence file).
+    hits = sorted(s for s in signals if s == table_signal("conflict_events"))
+    return ", ".join(hits) if hits else None
+
+
+def _ucdp_text() -> str:
+    from src.conflict.store import LICENCE, LICENCE_URL
+
+    return (
+        f"Conflict events — Uppsala Conflict Data Program (UCDP), licensed {LICENCE} ({LICENCE_URL}). Cite UCDP and the "
+        "dataset's name and version, which are kept with the rows."
+    )
+
+
 def _wikipedia_text() -> str:
     return (
         "Wikipedia text — CC BY-SA 4.0 "
@@ -272,6 +288,7 @@ _REGISTRY: tuple[tuple[str, object, object], ...] = (
     ("law", _law_text, _law_because),
     ("openstreetmap", _openstreetmap_text, _openstreetmap_because),
     ("pubmed", _pubmed_text, _pubmed_because),
+    ("ucdp", _ucdp_text, _ucdp_because),
     ("db_ip", _db_ip_text, _db_ip_because),
     ("open_meteo", _open_meteo_text, _open_meteo_because),
 )

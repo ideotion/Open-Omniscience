@@ -372,6 +372,7 @@ _HOST_FUNCTIONS = {
     "oo_search_fold": "src/database/fts_norm.py: the advanced search's case and accent fold; pure",
     "oo_fp_host": "src/backup/merge.py:_merge_feed_proposals: a proposal's host read from its address text; pure",
     "oo_fp_refused": "src/backup/merge.py:_merge_feed_proposals: feed_proposals.address_refusal on the address text (no lookup, no network); pure",
+    "oo_utf8": "src/backup/merge.py:_merge_conflict_events: whether a value's bytes are UTF-8 (0 for anything but bytes); pure",
 }
 
 
@@ -403,12 +404,26 @@ def test_the_merge_host_registers_only_pure_functions_and_loads_no_extension(tmp
         except Exception as exc:  # noqa: BLE001 - the refusal is the point
             seen["extension"] = "not authorized" if "not authorized" in str(exc) else type(exc).__name__
 
+    real_last = M._merge_metadata_alternates
+
+    def watching_last(con, *a, **k):
+        # Sampled again after the merge's LAST registering step, so a function a later step adds is seen too.
+        real_last(con, *a, **k)
+        fresh = sys.modules[type(con).__module__].connect(":memory:")
+        try:
+            base = {r[0] for r in fresh.execute("PRAGMA function_list")}
+        finally:
+            fresh.close()
+        seen["late"] = {r[0] for r in con.execute("PRAGMA function_list")} - base
+
     monkeypatch.setattr(M, "_merge_sources", watching)
+    monkeypatch.setattr(M, "_merge_metadata_alternates", watching_last)
     try:
         M.merge_corpus(inc, work, _META, cache_mb=8)
     finally:
         staged_key.forget(inc)
-    assert seen["functions"] == set(_HOST_FUNCTIONS), seen["functions"]
+    assert "late" in seen, "the last merge step did not run"
+    assert seen["functions"] | seen["late"] == set(_HOST_FUNCTIONS), (seen["functions"], seen["late"])
     assert seen["extension"] == "not authorized"
 
 

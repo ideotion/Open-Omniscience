@@ -146,6 +146,8 @@ main article_title_translations: id, article_id, source_lang, target_lang, title
 main article_www_stamps: article_id, engine, inputs, stamped_at, stage_version, carried_from_batch
 main articles: id, url, canonical_url, source_id, title, content, compressed_content, published_at, language, detected_language, hash, content_multihash, canon_version, server_ip, ip_observed_at, server_ip_reason, fetched_host, feed_entry_published_at, created_at, updated_at, region, country, author, word_count, reading_time, sentiment_score, sentiment_label, quarantined, quarantine_reason, quarantine_criteria_version, quarantined_at, top_keyword_id, top_keyword_count, top_keyword_tied_n, keyword_indexed_at, source_revision, newsletter_list_id, newsletter_attached_via
 main commodity_prices: id, symbol, market, observed_on, price, currency, unit, source, created_at
+main conflict_datasets: dataset, version, origin, loaded_at, events, tally_json, replaced_version, replaced_events, attribution
+main conflict_events: id, dataset, version, event_id, violence_type, conflict_id, conflict_name, dyad_name, side_a, side_b, country, country_gw, iso2, region, adm_1, adm_2, where_description, where_prec, event_clarity, date_start, date_end, date_prec, latitude, longitude, deaths_low, deaths_best, deaths_high, deaths_a, deaths_b, deaths_civilians, deaths_unknown, number_of_sources, source_original
 main corpus_id_counter: id, next_id
 main corpus_segments: seg_no, file_name, state, id_lo, id_hi, created_at, state_at, generation
 main derived_meta: key, value, updated_at

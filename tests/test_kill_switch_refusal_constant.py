@@ -323,7 +323,9 @@ def test_the_law_tracker_reads_the_head_and_not_the_wider_predicate():
 # 36 with the climate failure token (row 265: src/stats/climate.py failure_reason reads it to name the stats fetchers' own refusal as the kill switch, #14e).
 # 40 with the Crossref retraction check (row 1002, R1004: medical/crossref.py's run_check and _ask pre-checks and its mid-run airplane-mode
 # reason, and api/medical.py's 409 for POST /api/medical/crossref).
-_PRE_CHECK_SITES = 40
+# 44 with the UCDP conflict fetch (row 1149: conflict/fetch.py's two download pre-checks and its failure token, and api/conflict.py's 409
+# for POST /api/conflict/fetch).
+_PRE_CHECK_SITES = 44
 _CONSTANT = "NETWORK_REFUSED"
 _DEFINING_MODULE = "src.ingest.fetch_verdict"
 
