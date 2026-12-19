@@ -840,7 +840,7 @@ _HANDED_ON_RAISES = {
     "src/backup/staged_key.py": 7,  # row 1019: StagedKeyError(NOT_PREPARED), a module constant
     "src/backup/unbuffered_read.py": 1,  # row 1031: OSError(err, fixed words): the Windows error number, never a path or value
     "src/backup/stream_backup.py": 5,
-    "src/database/connect.py": 6,  # row 1019: SharedOpenRefused(_CANNOT_TELL) twice, a module constant
+    "src/database/connect.py": 7,  # row 1019: SharedOpenRefused(_CANNOT_TELL) three times, a module constant
 }
 
 

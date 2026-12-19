@@ -6,8 +6,9 @@ connection, SIGBUS; its close can remove a ``-wal`` the other still uses). Every
 sqlcipher3 does it through ``connect.open_hosted``: refused while a standard-library connection of this process holds the
 file (a descriptor on it), and every standard-library open of it (``sqlite3.connect``, the ``attach`` helper) refused until
 the sqlcipher3 connection closes. The sites (R1061: an assertion and a test each): the merge's working copy
-(``merge_corpus``, ``verify_merge``), a library part's rewrite (``segment_open._sqlcipher_host``) and the seal of a staged
-plaintext member (``staged_key.seal_plaintext``)."""
+(``merge_corpus``, ``verify_merge``), a library part's rewrite (``segment_open._sqlcipher_host``), the part import's reader
+(``part_import._reader``, which reaches it only if the main file were plaintext, which row 1109 refuses first) and the seal
+of a staged plaintext member (``staged_key.seal_plaintext``)."""
 from __future__ import annotations
 
 import gc
@@ -213,7 +214,7 @@ def test_a_staged_member_is_not_sealed_while_a_standard_connection_holds_it(tmp_
 #: Every direct sqlcipher3 ``connect`` in ``src`` outside ``open_hosted``, per file, and why it is not a plaintext file a
 #: standard-library connection could hold. A new one (or one gone) fails until it is classified here.
 _DIRECT_SQLCIPHER_CONNECTS = {
-    "database/connect.py": (7, "keyed opens of files whose header is encrypted or of fresh files it creates encrypted, "
+    "database/connect.py": (7, "keyed opens of files whose header is encrypted or of missing or empty files it creates encrypted, "
                                "and row 1020's private plaintext copies (no other connection knows their name)"),
     "backup/staged_key.py": (2, "_open_with: keyed opens of registered sealed staging files only"),
     "database/segment_open.py": (2, "in-memory connections"),
@@ -321,8 +322,9 @@ def test_two_hosted_opens_of_one_file_do_not_pass_each_other_beside_a_standard_h
     first_in_scan = threading.Event()
 
     def slow(ident):
-        first_in_scan.set()
-        time.sleep(0.3)
+        if not first_in_scan.is_set():
+            first_in_scan.set()
+            time.sleep(1.0)  # b starts during this and reaches the open while a still holds the one-at-a-time lock
         return real(ident)
 
     monkeypatch.setattr(connect_mod, "_descriptors_on", slow)
@@ -339,8 +341,15 @@ def test_two_hosted_opens_of_one_file_do_not_pass_each_other_beside_a_standard_h
         a = threading.Thread(target=host, args=("a",))
         a.start()
         assert first_in_scan.wait(5)
-        b = threading.Thread(target=host, args=("b",))
+        b_started = threading.Event()
+
+        def host_b() -> None:
+            b_started.set()
+            host("b")
+
+        b = threading.Thread(target=host_b)
         b.start()
+        assert b_started.wait(5)
         a.join()
         b.join()
     finally:
@@ -480,3 +489,68 @@ def test_a_refused_standard_open_leaves_no_open_counted_in_flight(tmp_path):
         assert len(connect_mod._audit_pending.get(threading.get_ident(), [])) == before
     finally:
         con.close()
+
+
+@needs_driver
+@posix_only
+def test_the_first_descriptor_read_refuses_before_sqlcipher3_opens_anything(tmp_path):
+    """A standard holder: the driver is never called (an open, then a close on refusal, would drop the holder's POSIX
+    locks on the file)."""
+    from sqlcipher3 import dbapi2 as sqc
+
+    p = _plain(tmp_path / "store.db")
+    calls: list[object] = []
+
+    def opener(factory):
+        calls.append(factory)
+        return sqc.connect(str(p), factory=factory)
+
+    held = sqlite3.connect(p)
+    try:
+        with pytest.raises(SharedOpenRefused):
+            connect_mod.open_hosted(p, opener)
+    finally:
+        held.close()
+    assert calls == [], "sqlcipher3 opened the file beside the standard holder"
+    assert not hosted_holds(p)
+
+
+@needs_driver
+@posix_only
+def test_the_second_descriptor_read_refuses_a_holder_that_came_during_the_open(tmp_path, monkeypatch):
+    """No holder before the open, one beside the new connection after it: refused, the new connection closed, the
+    file not left marked."""
+    from sqlcipher3 import dbapi2 as sqc
+
+    p = _plain(tmp_path / "store.db")
+    reads = iter([0, 2])
+    monkeypatch.setattr(connect_mod, "_descriptors_on", lambda ident: next(reads))
+    made: list[object] = []
+
+    def opener(factory):
+        made.append(sqc.connect(str(p), factory=factory))
+        return made[-1]
+
+    with pytest.raises(SharedOpenRefused):
+        connect_mod.open_hosted(p, opener)
+    assert len(made) == 1
+    with pytest.raises(sqc.ProgrammingError):
+        made[0].execute("SELECT 1")  # closed
+    assert not hosted_holds(p)
+
+
+@needs_driver
+def test_a_release_inside_a_held_section_is_applied_after_it_and_never_lost(tmp_path):
+    """A close inside a section that holds the lock (a finalizer run in the middle of an update of the counts) only
+    queues its release; the section's end or the next holder applies it, so no count is lost (a lost one would leave
+    the file refused for good)."""
+    p = _plain(tmp_path / "store.db")
+    c1 = connect_mod.connect(p, sqlcipher_host=True)
+    c2 = connect_mod.connect(p, sqlcipher_host=True)  # the same file, already hosted
+    with connect_mod._hosted_locked():
+        c1.close()
+        assert connect_mod._RELEASES, "the nested release was applied in the middle of the section"
+    assert hosted_holds(p), "c2 still holds it"
+    c2.close()
+    assert not hosted_holds(p)
+    assert not connect_mod._RELEASES

@@ -34,16 +34,25 @@ class HostedConnection(_sqc.Connection):
             release()
 
     def __del__(self) -> None:
-        """Collected unclosed: close the handle FIRST, then release (``__del__`` runs before the object's memory and its
-        SQLite handle are freed, and before weak references are cleared, so nothing can open the file beside a handle
-        still open). A close that fails here (another thread's ``check_same_thread`` connection) keeps the marking: the
-        file stays refused for the rest of the process rather than shared, and it is logged."""
-        if self._oo_release is None:
+        """Collected unclosed: close the handle FIRST, then release (``__del__`` runs before the object's SQLite handle is
+        freed, so a release can never come while that handle is still open). A close that fails here (a
+        ``check_same_thread`` connection collected on another thread) keeps the marking: the handle is freed just after,
+        but the file stays refused to the standard library for the rest of the process rather than ever shared; no caller
+        today leaves such a connection unclosed. It is logged."""
+        release = self._oo_release
+        if release is None:
             return
         try:
-            self.close()
+            super().close()
         except Exception:  # noqa: BLE001 - kept marked: refused, never shared
-            import logging
+            try:
+                import logging
 
-            logging.getLogger(__name__).warning("a database connection was dropped unclosed and could not be closed; "
-                                                "its file stays refused to the other SQLite library until the app restarts")
+                logging.getLogger(__name__).warning(
+                    "a database connection was dropped unclosed on another thread; its file stays refused to the other "
+                    "SQLite library until the app restarts")
+            except Exception:  # noqa: BLE001 - interpreter shutdown: nothing to say it with
+                pass
+            return
+        self._oo_release = None
+        release()

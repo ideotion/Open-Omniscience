@@ -1651,7 +1651,10 @@ _CANNOT_TELL = ("it could not be checked whether another connection of this app 
 _Ident = tuple[int, int | str]
 #: Row 1019: the plaintext files a sqlcipher3 connection of this process holds right now, by identity, with how many.
 _HOSTED: dict[_Ident, int] = {}
-_HOSTED_LOCK = threading.RLock()  # re-entrant: a release can come from a finalizer run inside a region that holds it
+_HOSTED_LOCK = threading.RLock()  # re-entrant: a finalizer run inside a region that holds it may open a file (the hook)
+#: How deep this thread is inside ``_HOSTED_LOCK``: releases are applied only at depth 1, never in the middle of an outer
+#: read-modify-write of ``_HOSTED`` that a finalizer interrupted (that would lose a count: a file refused for good).
+_hosted_depth = threading.local()
 #: One hosted open at a time, from its marking through its second descriptor read, so a count above zero in ``_HOSTED``
 #: is always a VERIFIED hosting (a second open of the same file may then skip the reads: no standard-library connection
 #: was beside the first, and none has opened since, the audit hook refusing them).
@@ -1716,7 +1719,19 @@ def _descriptors_on(ident: _Ident) -> int | None:
     return count
 
 
+@contextlib.contextmanager
+def _hosted_locked() -> Iterator[None]:
+    with _HOSTED_LOCK:
+        _hosted_depth.n = getattr(_hosted_depth, "n", 0) + 1
+        try:
+            yield
+        finally:
+            _hosted_depth.n -= 1
+
+
 def _drain_releases_locked() -> None:
+    if getattr(_hosted_depth, "n", 0) > 1:
+        return  # nested (a finalizer inside an outer section): the outer section's drain, or the next holder, applies it
     while _RELEASES:
         ident = _RELEASES.popleft()
         n = _HOSTED.get(ident, 0) - 1
@@ -1744,7 +1759,7 @@ def _refuse_hosted_open(event: str, args: tuple) -> None:
         ident = _file_ident(target) if target else None
         if ident is None:
             return
-        with _HOSTED_LOCK:
+        with _hosted_locked():
             _drain_releases_locked()
             held = _HOSTED.get(ident, 0) > 0
     except Exception:  # noqa: BLE001 - cannot tell while a file is hosted: refused
@@ -1778,10 +1793,14 @@ def _add_hosted_hook_once() -> None:
 def _release_hosted(ident: _Ident) -> None:
     """Queue the release and apply it now if the lock is free: never waits (it can run inside garbage collection)."""
     _RELEASES.append(ident)
+    if getattr(_hosted_depth, "n", 0):
+        return  # this thread is inside a section already: it applies the queue when it can
     if _HOSTED_LOCK.acquire(blocking=False):
         try:
+            _hosted_depth.n = 1
             _drain_releases_locked()
         finally:
+            _hosted_depth.n = 0
             _HOSTED_LOCK.release()
 
 
@@ -1790,7 +1809,7 @@ def hosted_holds(path: Path | str) -> bool:
     ident = _file_ident(path)
     if ident is None:
         return False
-    with _HOSTED_LOCK:
+    with _hosted_locked():
         _drain_releases_locked()
         return _HOSTED.get(ident, 0) > 0
 
@@ -1805,8 +1824,10 @@ def open_hosted(path: Path | str, opener: Any) -> Any:
     other open of it; R789's parked header readers aside) refuses with :class:`SharedOpenRefused` and nothing is opened.
     They are read again once the connection is open: more than its own one refuses too, for a standard-library open that
     passed the hook before the marking and opened since. A standard-library open that passed the hook before the marking
-    but reaches its own file open only after that second read is not seen: a window of microseconds, on files (a merge's
-    working copy, a library part being rewritten, an import's staged member) no other part of the app opens meanwhile.
+    but reaches its own file open only after that second read is not seen (usually microseconds; longer if that thread is
+    descheduled), on files (a merge's working copy, a library part being rewritten, an import's staged member) no other
+    part of the app opens meanwhile; and a refusal by the second read closes the new connection, which on POSIX drops
+    this process's locks on the file, the racing connection's included.
     The marking ends once the connection's close has succeeded (:class:`~src.database.sqlcipher_hosted.HostedConnection`:
     its own ``close``, or the close its ``__del__`` makes when it is collected unclosed, which runs before the handle is
     freed); a close that fails keeps it, so the file stays refused rather than shared. The proof is per process: another
@@ -1817,15 +1838,14 @@ def open_hosted(path: Path | str, opener: Any) -> Any:
     if ident is None:
         raise FileNotFoundError(sentence.said("{p_name} is not there to open", p_name=Path(path).name))
     _add_hosted_hook_once()
-    done = [False]
+    once = threading.Lock()
 
-    def release() -> None:  # called once the connection's close succeeded
-        if not done[0]:
-            done[0] = True
+    def release() -> None:  # called once the connection's close succeeded; once, even from two threads
+        if once.acquire(blocking=False):
             _release_hosted(ident)
 
     with _HOSTING_OPENS:
-        with _HOSTED_LOCK:
+        with _hosted_locked():
             _drain_releases_locked()
             # Verified (one hosted open at a time): no standard-library connection beside the first, none opened since.
             already = _HOSTED.get(ident, 0) > 0
@@ -1850,8 +1870,12 @@ def open_hosted(path: Path | str, opener: Any) -> Any:
             if conn is None:
                 release()
             else:
-                with contextlib.suppress(Exception):
-                    conn.close()  # releases once closed; a close that fails leaves it to the connection's __del__
+                try:
+                    conn.close()
+                except Exception:  # noqa: BLE001 - still open: left marked; the connection's __del__ releases after its close
+                    pass
+                else:
+                    release()  # closed (whether or not its release was attached yet); once only
             raise
     return conn
 
@@ -1864,7 +1888,10 @@ def refuse_keyless_attach_beside_standard(conn: Any, path: Path | str) -> None:
     members, which no standard-library connection opens while they are attached (stated limit)."""
     if _is_sqlcipher_conn(conn):
         ident = _file_ident(path)
-        if ident is not None and _descriptors_on(ident) not in (None, 0):
+        seen = _descriptors_on(ident) if ident is not None else None
+        if seen == -1:
+            raise SharedOpenRefused(_CANNOT_TELL)
+        if seen:
             raise SharedOpenRefused()
     elif hosted_holds(path):
         raise SharedOpenRefused()
