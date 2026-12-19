@@ -6,7 +6,7 @@
 
 The `0.7` cycle adds a retraction check for the medical papers your articles cite, lets laws be filed under a
 state, province, Land, canton or Indian state, and records what each OpenStreetMap cut measured on the machine
-that made it. Most of the cycle went to the fixes from a full audit of the app (docket rows 1025 to 1077) and to
+that made it. Most of the cycle went to the fixes from a full audit of the app and to
 the field reports of large libraries: memory, search speed past a million articles, and the safety of backups,
 restores, wipes and leftover copies. The groundwork for a faster import into library parts is built and tested,
 and switched off.
@@ -22,8 +22,9 @@ The translated text is written by AI and says so. **The two per-release checks r
 re-checked (the socket-importer ratchet and the airplane socket guard pass, 84 tests; since 0.6.0 no module was added
 to the ratchet's allowlist, and the two new hosts, `api.crossref.org` and `ucdp.uu.se`, are each reached only on a
 consented click), and the encrypted click-through walked two seeded encrypted states in through the real unlock
-screen, each measured encrypted at rest before and after; 173 of 176 coverage rows verified, the other 3 blocked for
-want of a local AI backend or an import fixture, as at 0.6.0, and nothing it found was caused by encryption.
+screen, each measured encrypted at rest before and after; 173 of 176 coverage rows verified; the other 3 are harness
+skips, as at 0.6.0, not failures: the AI pill's "starting" and "serving" states need a local AI backend the sandbox
+does not have, and the post-import content drill needs a prepared import artifact the run was not given; and nothing it found was caused by encryption.
 The per-item lines this section is drawn
 from are in `docs/process/release-notes-0.7.0-lines.md` (and `release-notes-0.8.0-lines.md` for the early 0.8
 work below); the release notes generated from `docs/ledger/shipped.csv` carry the PR numbers.
@@ -78,13 +79,13 @@ work below); the release notes generated from `docs/ledger/shipped.csv` carry th
 - **Going offline stops an AI model install** (row 1026): airplane mode, the kill switch or going offline used to
   leave an install download running while the app showed it was offline; now each stops it at once. An install you
   started while the AI download window was open keeps downloading past the window's deadline until it finishes, you
-  close the window, press Stop or go offline; the window and the network indicator say so and show Stop, and the
-  network log records it. (Known: row 1126 below.)
+  close the window, press the window's Stop or go offline; the window and the network indicator say so and show Stop, and the
+  network log records it. (Known: row 1126, above.)
 - **Middle-click** (row 1037) on an external link now asks before it opens, as a click does.
 - **Signed evidence** (rows 1135, 1136, 1189, 1202, 1180 part): bundles and appendices made from a search hold
   every match and say so, or are refused past 100,000 matches; a save from a list or a dossier is checked against
   the very articles the review showed, not only their count; an article id too large for the database is refused
-  as an invalid request. (Leaving out set-aside articles, rows 1178 and 1188, shipped in 0.6.0.)
+  as an invalid request; the review says that date, source and language filters are not applied. (Leaving out set-aside articles, rows 1178 and 1188, shipped in 0.6.0.)
 - **Stated warnings** (rows 1062, 1068): the newsletter import says "known tracker parameters are stripped;
   per-recipient tokens can remain", and the manual and startup log warn that `OO_HOST` set off loopback gives
   every device that can reach it full control.
@@ -161,7 +162,8 @@ work below); the release notes generated from `docs/ledger/shipped.csv` carry th
 ### Imports
 
 - **Imports wait instead of failing, in most cases** (row 1110): five background jobs pause at a safe point while an
-  import runs and start again after it (the language detection with the next collection pass); the import waits for
+  import runs and start again after it (indexing for Insights possibly when Insights next opens, the language detection with the
+  next collection pass); the import waits for
   other writers and says what it waits for. Some work is still refused, naming the job: the summary and translation
   queue, the later backups of a group the Import queue commits together, and work that starts after a backup is
   unpacked.
@@ -198,7 +200,7 @@ work below); the release notes generated from `docs/ledger/shipped.csv` carry th
 
 The fixes for rows 1005, 1017, 1018, 1020, 1111 (Home trends memory), 1178, 1188 and 1197 were picked onto the
 `v0.6.0` release line before its tag, so they are listed in the 0.6.0 section below; their 0.7 lines say "fixed in
-0.6.0" (row 1197 was needed on the release line only and has no 0.7 line).
+0.6.0" (row 1197 has no 0.7 line).
 
 ### Open at this release
 
