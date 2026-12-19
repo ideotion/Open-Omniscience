@@ -1676,7 +1676,8 @@ _hosted_depth = threading.local()
 #: was beside the first, and none has opened since, the audit hook refusing them).
 _HOSTING_OPENS = threading.Lock()
 #: Files whose count in ``_HOSTED`` was left by a refused open whose close failed (the connection stays open, the marking
-#: kept): that hosting was never verified, so the next hosted open of the file reads the descriptors again.
+#: kept), or that a refused open's name led to instead (row 1190, from the refusal until that connection closes): that
+#: hosting was never verified, so the next hosted open of the file reads the descriptors again.
 _UNVERIFIED: set[_Ident] = set()
 #: Releases, queued first and applied by whoever holds ``_HOSTED_LOCK`` next: a close can run inside garbage collection
 #: (a finalizer) while another thread holds the lock, and a release applied late only refuses a little longer.
@@ -1865,7 +1866,8 @@ def open_hosted(path: Path | str, opener: Any) -> Any:
     opened the file that was checked is that the name leads to it again once the open is done; a rename away and back
     during that open is not seen (the files hosted are the app's own private working copies, which nothing renames
     meanwhile). On a volume without inode numbers a file is known by its real path (``_Ident``), so a rename there changes
-    its identity: a file renamed while hosted is no longer refused under its new name."""
+    its identity: a file renamed while hosted is no longer refused under its new name, and another file put in place under
+    the same name during an open is not seen by the end-of-open check."""
     from src.database.sqlcipher_hosted import HostedConnection
 
     ident = _file_ident(path)
@@ -1918,7 +1920,9 @@ def open_hosted(path: Path | str, opener: Any) -> Any:
                     # Row 1190: any failure of the close, an interrupt included, keeps the marking UNVERIFIED (before, only
                     # an ``Exception`` did, and an interrupted close left a never-checked marking read as checked).
                     with _hosted_locked():
-                        _UNVERIFIED.add(ident)  # never verified: the next hosted open of the file checks again
+                        _drain_releases_locked()
+                        if _HOSTED.get(ident, 0) > 0:  # still marked (a close that released, then raised, is not)
+                            _UNVERIFIED.add(ident)  # never verified: the next hosted open of the file checks again
                     if not isinstance(close_exc, Exception):
                         raise
                 else:
@@ -1934,16 +1938,22 @@ def _mark_swapped(conn: Any, swapped: _Ident, release: Any) -> None:
     after the open, the best this process can tell of the file the driver opened (a name that then led nowhere marks
     nothing); and a standard-library connection ALREADY on that file is not seen, only new opens of it are refused."""
     once = threading.Lock()
+    taken: list[bool] = []  # set once the count below is taken: an interrupt before it leaves nothing to give back
 
     def release_both() -> None:
         release()
-        if once.acquire(blocking=False):
+        if taken and once.acquire(blocking=False):
             _release_hosted(swapped)
 
+    conn._oo_release = release_both  # first: from here any successful close gives back whatever was taken
     with _hosted_locked():
+        _drain_releases_locked()
+        # A file not hosted yet is marked as never verified; one already counted keeps its own standing (a verified
+        # hosting means no standard-library connection was on it, and none has opened since).
+        if _HOSTED.get(swapped, 0) == 0:
+            _UNVERIFIED.add(swapped)
         _HOSTED[swapped] = _HOSTED.get(swapped, 0) + 1
-        _UNVERIFIED.add(swapped)
-        conn._oo_release = release_both  # in the same section as the count, so the count never stands without its release
+        taken.append(True)
 
 
 def refuse_keyless_attach_beside_standard(conn: Any, path: Path | str) -> None:

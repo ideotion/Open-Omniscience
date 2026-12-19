@@ -205,7 +205,7 @@ def test_a_staged_member_is_not_sealed_while_a_standard_connection_holds_it(tmp_
     try:
         with pytest.raises(staged_key.StagedKeyError) as e:
             staged_key.seal_plaintext(p)
-        assert str(e.value) == staged_key.IN_USE_HERE  # row 1190: in use here, try again
+        assert str(e.value) == staged_key.IN_USE_HERE  # row 1190: held elsewhere in this app
         assert p.read_bytes() == before and not staged_key.is_keyed(p)
         assert not p.with_name(p.name + ".sealing").exists()
     finally:

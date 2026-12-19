@@ -66,10 +66,10 @@ def test_an_interrupted_close_of_a_refused_open_keeps_the_marking_unverified(tmp
 
     monkeypatch.setattr(connect_mod, "_descriptors_on", reads)
     kept: list = []
-    with pytest.raises(KeyboardInterrupt):  # the interrupt is not swallowed
-        connect_mod.open_hosted(p, _stuck_opener(p, kept, KeyboardInterrupt()))
     ident = connect_mod._file_ident(p)
     try:
+        with pytest.raises(KeyboardInterrupt):  # the interrupt is not swallowed
+            connect_mod.open_hosted(p, _stuck_opener(p, kept, KeyboardInterrupt()))
         assert hosted_holds(p), "a failed close must keep the marking"
         assert ident in connect_mod._UNVERIFIED, "an interrupted close left a never-checked marking read as checked"
     finally:
@@ -91,12 +91,12 @@ def test_a_name_swap_refusal_whose_close_fails_marks_the_file_the_name_led_to(tm
     swapped = connect_mod._file_ident(other)
     kept: list = []
     at_close: list[bool] = []
-    with pytest.raises(SharedOpenRefused):
-        connect_mod.open_hosted(p, _stuck_opener(p, kept, RuntimeError("simulated failed close"),
-                                                 before=lambda: os.replace(other, p),
-                                                 on_close=lambda: at_close.append(hosted_holds(p))))
     stray = None
+    opener = _stuck_opener(p, kept, RuntimeError("simulated failed close"), before=lambda: os.replace(other, p),
+                           on_close=lambda: at_close.append(hosted_holds(p)))
     try:
+        with pytest.raises(SharedOpenRefused):
+            connect_mod.open_hosted(p, opener)
         assert at_close == [True], "the swapped-in file was not marked before the refusal's close"
         assert connect_mod._HOSTED.get(checked) == 1 and connect_mod._HOSTED.get(swapped) == 1
         assert {checked, swapped} <= connect_mod._UNVERIFIED
@@ -168,9 +168,13 @@ def test_a_name_swap_refusal_whose_close_succeeds_leaves_neither_file_marked(tmp
     swapped = connect_mod._file_ident(other)
     kept: list = []
     at_close: list[bool] = []
+    def on_close():
+        at_close.append(hosted_holds(p))
+        type(kept[0]).fail = False  # this close succeeds
+
     with pytest.raises(SharedOpenRefused):
         connect_mod.open_hosted(p, _stuck_opener(p, kept, RuntimeError("unused"), before=lambda: os.replace(other, p),
-                                                 on_close=lambda: (at_close.append(hosted_holds(p)), setattr(type(kept[0]), "fail", False))))
+                                                 on_close=on_close))
     assert at_close == [True]
     assert checked not in connect_mod._HOSTED and swapped not in connect_mod._HOSTED
     assert not ({checked, swapped} & connect_mod._UNVERIFIED)
@@ -198,3 +202,35 @@ def test_a_check_that_cannot_run_is_a_counted_failure_never_a_key_question(tmp_p
         assert "could not be checked" in str(caught.value)
     finally:
         keyed.close()
+
+
+@needs_driver
+@posix_only
+def test_a_close_that_released_and_then_raised_leaves_no_stale_unverified_mark(tmp_path, monkeypatch):
+    """An interrupt AFTER the refusal's close succeeded and gave the marking back: nothing is still hosted, so nothing
+    is marked as unverified (a stale mark would refuse the next pair of hosted opens of the file)."""
+    from sqlcipher3 import dbapi2 as sqc
+
+    p = _plain(tmp_path / "store.db")
+    answers = iter([0, 2])
+    real = connect_mod._descriptors_on
+
+    def reads(ident):
+        v = next(answers, None)
+        return real(ident) if v is None else v
+
+    monkeypatch.setattr(connect_mod, "_descriptors_on", reads)
+
+    def opener(factory):
+        class Late(factory):
+            def close(self):
+                super().close()
+                raise KeyboardInterrupt
+
+        return sqc.connect(str(p), factory=Late)
+
+    ident = connect_mod._file_ident(p)
+    with pytest.raises(KeyboardInterrupt):
+        connect_mod.open_hosted(p, opener)
+    assert not hosted_holds(p)
+    assert ident not in connect_mod._UNVERIFIED
