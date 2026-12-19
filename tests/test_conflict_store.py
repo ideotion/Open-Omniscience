@@ -1124,3 +1124,24 @@ def test_the_panel_says_what_a_removal_did():
                           capture_output=True, text=True, encoding="utf-8", check=False)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "conflict_remove_node_test: ok" in proc.stdout
+
+
+def test_every_reason_a_restore_left_conflict_rows_behind_reaches_the_report(tmp_path):
+    # Row 1186: two problems in one backup are both named; the last no longer overwrites the first.
+    from sqlalchemy import text
+
+    from src.backup.merge import merge_corpus
+
+    inc, live = tmp_path / "inc.db", tmp_path / "live.db"
+    _load(_corpus(inc), _csv(3), "GEDEvent_v26_1.csv")
+    _load(_corpus(inc), _csv(2, start=100), "GEDEvent_v26_0_10.csv")
+    with _corpus(inc)() as s:
+        s.execute(text("UPDATE conflict_datasets SET version = '99.9' WHERE dataset = 'candidate'"))
+        s.execute(text("UPDATE conflict_events SET deaths_best = -1 WHERE dataset = 'ged' AND event_id = 1"))
+        s.commit()
+    _corpus(live)
+    results, _ = merge_corpus(inc, live, _META)
+    d = results["conflict_events"]
+    assert d["new"] == 2 and d["deferred"] == 2
+    assert "not a UCDP GED or Candidate version" in d["note"], d["note"]
+    assert "not carried (outside the bounds a load writes, or an id repeated): 1" in d["note"], d["note"]
