@@ -14,9 +14,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
-from src.analytics.quarantine_scope import not_counted, split_not_screened
+from src.analytics.quarantine_scope import count_not_screened, not_counted, split_not_screened
 from src.awareness.framing import compare_framing
-from src.database.fts import SearchQueryError, search_ids
+from src.database.fts import _MAX_CANDIDATES, SearchQueryError, matches_sql, search_ids
 from src.database.maintenance import StatementTimeout, statement_deadline
 from src.database.models import Article
 from src.database.session import get_db
@@ -91,6 +91,13 @@ def framing(
                 # R830 group D: a search-fed figure leaves queued results out and says how many.
                 ids, not_yet = split_not_screened(db, ids)
                 total_n = len(ids)  # the full match count that is counted
+                if len(ids) + not_yet >= _MAX_CANDIDATES:
+                    # Row 1142 (R1077 (1)): the ranked list stops at the cap, so it is not the full match count: count
+                    # every match in SQL, unranked and uncapped (R864 (2)), holding no id. The articles compared stay
+                    # the ranked list's.
+                    every = matches_sql(query, exclude_quarantined=True)
+                    if every is not None:
+                        total_n, not_yet = count_not_screened(db, *every)
                 articles = q.filter(Article.id.in_(ids)).limit(limit).all()
             else:
                 # The no-query path compares the most recent ``limit`` articles; total_n is

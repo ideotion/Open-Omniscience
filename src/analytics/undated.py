@@ -123,6 +123,20 @@ def undated_in_select(session, id_select, *, kind: str) -> dict[str, Any]:
         return not_counted_block(kind)
 
 
+def undated_from_found(session, found: list[int], n: int, *, kind: str) -> dict[str, Any]:
+    """The block for a chart that found its undated articles itself, in the pass that counted the dated ones (row 1139):
+    ``n`` of them in all, ``found`` holding their ids up to :data:`FEED_COUNT_CAP` (past it, only ``n`` is used)."""
+    try:
+        if n > FEED_COUNT_CAP:
+            return _from_undated_ids(session, kind, [], over_cap_n=n)
+        return _from_undated_ids(session, kind, found[:n])
+    except StatementTimeout:  # the request's deadline is the caller's to handle, never a "not counted" to cache
+        raise
+    except Exception as exc:  # noqa: BLE001 - see undated_in_select
+        log_failure(logger, "undated count failed", exc, level=logging.WARNING)
+        return not_counted_block(kind)
+
+
 def undated_in_ids(session, article_ids: Iterable[int], *, kind: str) -> dict[str, Any]:
     """The block for a chart drawn from an explicit article-id list (already sliced the way the chart is)."""
     try:
