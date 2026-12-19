@@ -2451,6 +2451,9 @@ _WINDOW_KEYS: dict[str, str] = {
 }
 
 
+_INT64_MIN = -(2**63)
+
+
 def _refuse_unwindowable_keys(con: sqlite3.Connection) -> None:
     """Refuse, before the merge writes anything, a staged table whose window key holds a value that is not a whole number
     (row 1184).
@@ -2458,16 +2461,22 @@ def _refuse_unwindowable_keys(con: sqlite3.Connection) -> None:
     The windows slice the key's range in whole numbers: a text or a blob sorts above every number in SQLite, so the
     range read (``int(MAX(...))``) failed part-way through the merge with a driver's error, and a text that reads as a
     number would sit outside every window and never be carried. A real at either end of the range would make the range
-    itself whatever size the file says. The app writes whole numbers only, so such a backup is not the app's: the whole
-    import is refused, in fixed words naming the table and the column, and no row is skipped. ``MIN``/``MAX`` read the
-    ends of the key's own index (or of the table, for a rowid key), so the check costs two seeks per table, never a scan.
+    itself whatever size the file says, and the smallest whole number would put the window's floor below it. The app
+    writes whole numbers only, from 1 up, so such a backup is not the app's: the whole import is refused, in fixed words
+    naming the table and the column, and no row is skipped. A lone ``MIN`` or ``MAX`` reads one end of the key's own
+    index (or of the table, for a rowid key), so the check costs two seeks per table, never a scan. A range of whole
+    numbers that is merely sparse still passes: how many windows it takes is not this check's subject.
     """
-    present = {str(r[0]) for r in _q(con, "SELECT name FROM inc.sqlite_master WHERE type = 'table'")}
+    # SQLite finds a table by its name ignoring case, as the steps' own statements do, so presence is asked the same way.
+    present = {str(r[0]).lower() for r in _q(con, "SELECT name FROM inc.sqlite_master WHERE type = 'table'")}
     for table, key in _WINDOW_KEYS.items():
         if table not in present:
             continue
-        lo, hi = _q(con, f'SELECT typeof(MIN("{key}")), typeof(MAX("{key}")) FROM inc."{table}"')[0]  # noqa: S608  # nosec B608 # table and key from the app's own fixed map above, never input
-        if lo not in ("integer", "null") or hi not in ("integer", "null"):
+        # One aggregate per statement: SQLite seeks for a lone MIN or MAX and scans the table for the two together.
+        lo, lo_value = _q(con, f'SELECT typeof(MIN("{key}")), MIN("{key}") FROM inc."{table}"')[0]  # noqa: S608  # nosec B608 # table and key from the app's own fixed map above, never input
+        hi = _q(con, f'SELECT typeof(MAX("{key}")) FROM inc."{table}"')[0][0]  # noqa: S608  # nosec B608 # table and key from the app's own fixed map above, never input
+        # The smallest whole number is refused too: the window's exclusive floor (MIN - 1) would not be a whole number.
+        if lo not in ("integer", "null") or hi not in ("integer", "null") or lo_value == _INT64_MIN:
             raise MergeError(sentence.said(
                 "the backup's corpus table {table} holds a row whose {column} is not a whole number; it was not read",
                 table=table,
@@ -3230,8 +3239,9 @@ def _insert_tracked(
     # MIN as well as MAX: SQLite rowids may be negative if a row was inserted
     # with an explicit id, and starting at 0 would silently skip every such row.
     # The floor is exclusive, hence -1.
-    row = _q(con, f'SELECT COALESCE(MIN("{src_key}"), 1) - 1, COALESCE(MAX("{src_key}"), 0) FROM inc."{src}"')[0]  # noqa: S608  # nosec B608 # table/column names come from the app's OWN fixed schema maps (design doc D3), never input; src_key is regex-validated above
-    lo_min, hi_max = int(row[0]), int(row[1])
+    # One aggregate per statement (row 1184's reads): SQLite seeks for a lone MIN or MAX, and scans the table for the two together.
+    lo_min = int(_q(con, f'SELECT COALESCE(MIN("{src_key}"), 1) - 1 FROM inc."{src}"')[0][0])  # noqa: S608  # nosec B608 # table/column names come from the app's OWN fixed schema maps (design doc D3), never input; src_key is regex-validated above
+    hi_max = int(_q(con, f'SELECT COALESCE(MAX("{src_key}"), 0) FROM inc."{src}"')[0][0])  # noqa: S608  # nosec B608 # as above
     step = _window_ids_for(con, src, lo_min, hi_max, src_key)
     if hi_max - lo_min <= step:
         return _insert_window(con, batch_id, table, sql, (lo_min, hi_max))

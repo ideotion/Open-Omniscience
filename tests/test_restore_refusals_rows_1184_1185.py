@@ -98,7 +98,8 @@ def test_an_unknown_collation_on_an_index_key_is_refused_when_staged(tmp_path):
     inc = tmp_path / "inc.db"
     _build(inc, 2)
     _rewrite_schema(inc, "idx_article_keyword_keyword_id", lambda sql: sql.replace("(keyword_id)", "(keyword_id COLLATE nosuch)"))
-    with pytest.raises(staged_key.StagedSchemaRefused, match="table idx_article_keyword_keyword_id uses a text ordering"):
+    # named by the table the index belongs to, never as a table of its own name
+    with pytest.raises(staged_key.StagedSchemaRefused, match="table article_keyword_association uses a text ordering"):
         staged_key.disarm_staged(inc)
 
 
@@ -267,3 +268,102 @@ def test_the_python_sentences_are_the_ones_the_page_reads():
     src = Path(merge_mod.__file__).read_text(encoding="utf-8")
     assert ('"the backup\'s corpus table {table} holds a row whose {column} is not a whole number; it was not read"'
             in src)
+
+
+# --- the reads' cases (2026-12-19) ------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("ddl", [
+    "CREATE TABLE t(a TEXT DEFAULT '--', b TEXT CHECK (b COLLATE evil <> 'x'))",
+    "CREATE TABLE t(a TEXT DEFAULT '/*', b TEXT CHECK (b <> 'x' COLLATE evil))",
+    "CREATE TABLE t(a TEXT, b TEXT); CREATE INDEX i ON t(a) WHERE a = '--' AND b COLLATE evil = 'x'",
+    "CREATE TABLE t(a TEXT, b TEXT); CREATE INDEX i ON t(('--' = a COLLATE evil))",
+    "CREATE TABLE t(a TEXT COLLATE 'evil')",
+], ids=["check-dash", "check-slash", "partial-index", "expression-index", "literal-name"])
+def test_a_collation_behind_a_quoted_comment_marker_is_refused(tmp_path, ddl):
+    """A ``--`` or ``/*`` inside a string literal is not a comment, so it hides nothing that follows it."""
+    inc = tmp_path / "inc.db"
+    _build(inc, 0)
+    con = sqlite3.connect(inc)
+    for stmt in ddl.split("; "):
+        con.execute(stmt.replace("evil", "nocase"))  # made with a collation SQLite has, then renamed in the schema text
+    con.commit()
+    con.close()
+    for name in ("t", "i"):
+        con = sqlite3.connect(inc)
+        has = con.execute("SELECT count(*) FROM sqlite_master WHERE name = ?", (name,)).fetchone()[0]
+        con.close()
+        if has and "nocase" in _rows(inc, f"SELECT lower(sql) FROM sqlite_master WHERE name = '{name}'")[0][0]:  # noqa: S608  # nosec B608 # test literal
+            _rewrite_schema(inc, name, lambda sql: sql.replace("nocase", "evil"))
+    with pytest.raises(staged_key.StagedSchemaRefused, match="table t uses a text ordering"):
+        staged_key.disarm_staged(inc)
+
+
+def test_an_identifier_that_starts_with_collate_is_not_a_collation(tmp_path):
+    inc = tmp_path / "inc.db"
+    _build(inc, 0)
+    con = sqlite3.connect(inc)
+    con.execute("CREATE TABLE t(collateral TEXT, collated_at TEXT)")
+    con.commit()
+    con.close()
+    staged_key.disarm_staged(inc)
+
+
+def test_a_schema_name_stored_as_bytes_is_refused(tmp_path):
+    inc = tmp_path / "inc.db"
+    _build(inc, 0)
+    con = sqlite3.connect(inc)
+    con.execute("PRAGMA writable_schema=ON")
+    con.execute("UPDATE sqlite_master SET name = CAST(name AS BLOB) WHERE name = 'sources'")
+    con.commit()
+    con.close()
+    with pytest.raises(staged_key.StagedSchemaRefused, match="whose name is not text"):
+        staged_key.disarm_staged(inc)
+
+
+def test_a_window_table_named_in_other_case_is_still_checked(tmp_path):
+    from src.backup import merge as merge_mod
+
+    work, inc = tmp_path / "work.db", tmp_path / "inc.db"
+    _build(work, 1)
+    _build(inc, 3)
+    _plant_link_row(inc, "article_keyword_association", "abc")
+    con = sqlite3.connect(inc)
+    con.execute("PRAGMA writable_schema=ON")
+    con.execute("UPDATE sqlite_master SET name = 'ARTICLE_KEYWORD_ASSOCIATION' WHERE name = 'article_keyword_association'")
+    con.commit()
+    con.close()
+    before = _merge_state(work)
+    with pytest.raises(merge_mod.MergeError, match="table article_keyword_association holds a row whose article_id"):
+        merge_mod.merge_corpus(inc, work, _META, cache_mb=8)
+    assert _merge_state(work) == before
+
+
+def test_the_smallest_whole_number_is_refused(tmp_path):
+    from src.backup import merge as merge_mod
+
+    work, inc = tmp_path / "work.db", tmp_path / "inc.db"
+    _build(work, 1)
+    _build(inc, 3)
+    _plant_link_row(inc, "article_keywords", -(2**63))
+    with pytest.raises(merge_mod.MergeError, match="table article_keywords holds a row whose article_id"):
+        merge_mod.merge_corpus(inc, work, _META, cache_mb=8)
+
+
+def test_the_key_reads_seek_and_never_scan(tmp_path):
+    """A lone MIN or MAX is a seek; the two together are a scan of the whole table (row 1184's reads)."""
+    from src.backup import merge as merge_mod
+
+    src = Path(merge_mod.__file__).read_text(encoding="utf-8")
+    assert not re.search(r"MIN\([^)]*\)[^\n]*MAX\(", src[src.index("def _refuse_unwindowable_keys"):src.index("def _window_tick")])
+    inc = tmp_path / "inc.db"
+    _build(inc, 3)
+    con = sqlite3.connect(inc)
+    try:
+        for table, key in merge_mod._WINDOW_KEYS.items():
+            for q in (f'SELECT typeof(MIN("{key}")), MIN("{key}") FROM "{table}"', f'SELECT typeof(MAX("{key}")) FROM "{table}"',
+                      f'SELECT COALESCE(MIN("{key}"), 1) - 1 FROM "{table}"', f'SELECT COALESCE(MAX("{key}"), 0) FROM "{table}"'):
+                plan = " ".join(str(r[3]) for r in con.execute("EXPLAIN QUERY PLAN " + q))
+                assert plan.startswith("SEARCH"), (q, plan)
+    finally:
+        con.close()
