@@ -1371,7 +1371,7 @@ The opt-in import into library parts (row 1084, R1040 design B) is built but has
 ## 2026-12-19 (lane H8, row 1191): rows 1106-1191 back-filled from Plan's working docket (rows with no content there are named below the header)
 
 Owner and status as Plan's working file states them on 2026-12-19; a lane re-confirms a row on fresh main before working on it.
-Rows 1127-1132, 1140, 1141 and 1149-1152 are already in the sections above and are not repeated here. Rows 1153-1155, 1158-1163 and 1167-1175 are not in this docket: Plan's working file gives them no content (1153-1155 are lane C8's spares).
+Rows 1107, 1108, 1120, 1127-1132, 1135, 1136, 1140, 1141, 1145 and 1149-1152 are already in the sections above and are not repeated here (newer statuses for some are listed below the table). Rows 1153-1155, 1158-1163 and 1167-1175 are not in this docket: Plan's working file gives them no content (1153-1155 are lane C8's spares).
 
 | Row | What | Owner and status | Size |
 |---|---|---|---|
