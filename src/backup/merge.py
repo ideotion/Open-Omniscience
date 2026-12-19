@@ -8352,8 +8352,10 @@ def _merge_ipcc_predictions(con, batch_id, results) -> None:
     results["ipcc_predictions"] = d
 
 
-#: Row 1149: the shape of a UCDP version string, checked on the incoming row before it is compared or carried.
-_UCDP_VERSION = re.compile(r"[0-9]{2}\.(1|0\.([1-9]|1[0-2]))")
+#: Row 1149: the shape of a UCDP version string PER DATASET, checked on the incoming row before it is compared or carried. A
+#: load pairs GED with yy.1 and Candidate with yy.0.m (``files.release_of``); a backup pairing them the other way (a Candidate
+#: release stamped 26.1) would outrank every real Candidate release of that year, so it is refused, never carried.
+_UCDP_VERSION = {"ged": re.compile(r"[0-9]{2}\.1"), "candidate": re.compile(r"[0-9]{2}\.0\.([1-9]|1[0-2])")}
 
 #: A literal (no interpolated name or column), so the merge column guard reads it: every column but the key is carried.
 _CONFLICT_EVENT_INSERT = (
@@ -8533,7 +8535,7 @@ def _merge_conflict_events(con, batch_id, results) -> None:
             continue
         if isinstance(ds, str):
             seen.add(ds)
-        if (ds not in ("ged", "candidate") or not isinstance(version, str) or not _UCDP_VERSION.fullmatch(version)
+        if (ds not in _UCDP_VERSION or not isinstance(version, str) or not _UCDP_VERSION[ds].fullmatch(version)
                 or int(version[:2]) > _latest_ucdp_year()):
             d.deferred += 1
             d.note = "an incoming conflict release that is not a UCDP GED or Candidate version was not carried"

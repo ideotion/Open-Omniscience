@@ -507,6 +507,31 @@ def test_a_forged_incoming_release_name_is_not_carried(tmp_path):
     assert _rows(_corpus(live)) == ([], 0)
 
 
+@pytest.mark.parametrize("ds,name,forged", [
+    ("candidate", "GEDEvent_v26_0_10.csv", "26.1"),  # would outrank every real Candidate release of 2026
+    ("ged", "GEDEvent_v26_1.csv", "26.0.10"),
+])
+def test_a_backup_pairing_a_dataset_with_the_other_ones_version_shape_is_not_carried(tmp_path, ds, name, forged):
+    """Read of c02acf7c9: GED is yy.1 and Candidate yy.0.m, as a load pairs them; a backup pairing them the other way
+    would become the live release and lock out every real one that year, so it is refused and counted."""
+    from sqlalchemy import text
+
+    from src.backup.merge import merge_corpus
+
+    inc, live = tmp_path / "inc.db", tmp_path / "live.db"
+    _load(_corpus(inc), _csv(2), name)
+    with _corpus(inc)() as s:
+        s.execute(text("UPDATE conflict_datasets SET version = :v"), {"v": forged})
+        s.execute(text("UPDATE conflict_events SET version = :v"), {"v": forged})
+        s.commit()
+    _corpus(live)
+    results, _ = merge_corpus(inc, live, _META)
+    assert results["conflict_events"]["new"] == 0 and results["conflict_events"]["deferred"] == 1
+    assert _rows(_corpus(live), ds) == ([], 0)
+    # A real release of that dataset still loads afterwards.
+    assert _load(_corpus(live), _csv(2, start=700), name)["state"] == "loaded"
+
+
 # --------------------------------------------------------------------------- #
 # Findings of the PR #2724 reads: hostile files, redirects, older releases, forged backups
 # --------------------------------------------------------------------------- #
