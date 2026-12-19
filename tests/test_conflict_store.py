@@ -1034,6 +1034,12 @@ def test_the_removal_needs_the_persons_confirm_and_a_known_dataset(client):
     assert client.started == []
     assert client.post("/api/conflict/remove", json={**body, "confirm": True}).json()["started"] is True
     assert client.started == [{"origin": "remove", "dataset": "ged", "version": "26.1", "events": 4}]
+    # A version not of UCDP's shape, a negative count, or a version without its count is refused before any job starts.
+    for bad in ({"version": "../x"}, {"events": -1}, {"events": None}):
+        assert client.post("/api/conflict/remove", json={**body, **bad, "confirm": True}).status_code == 422
+    # With no version it asks only to clear the rows a stopped removal left.
+    assert client.post("/api/conflict/remove", json={"dataset": "candidate", "confirm": True}).json()["started"] is True
+    assert client.started[-1] == {"origin": "remove", "dataset": "candidate", "version": None, "events": None}
 
 
 def test_the_removal_worker_records_the_persons_removal_for_k13(factory, monkeypatch):
@@ -1053,7 +1059,68 @@ def test_the_removal_worker_records_the_persons_removal_for_k13(factory, monkeyp
     recorded = []
     monkeypatch.setattr(K, "record_conflict_load", lambda rec: recorded.append(rec))
     moved = api._load_worker(Ctx(), origin="remove", dataset="ged", version="26.1", events=3)
-    assert moved["state"] == "moved" and recorded == [] and api.last_outcome()["ok"] is False
+    # Nothing failed and nothing was removed: no past-failure line, and nothing recorded as removed.
+    assert moved["state"] == "moved" and recorded == [] and api.last_outcome()["ok"] is True
     out = api._load_worker(Ctx(), origin="remove", dataset="ged", version="26.1", events=4)
     assert out["state"] == "removed" and api.last_outcome()["origin"] == "remove"
     assert [(r["dataset"], r["ok"], r["state"], r["origin"]) for r in recorded] == [("ged", True, "removed", "remove")]
+
+
+def test_a_removal_stops_clearing_rows_once_a_release_is_held_again(factory, monkeypatch):
+    # A restore swap (or a load) putting a release back meanwhile keeps its rows: each batch looks at the pointer again.
+    _load(factory, _zip("GEDEvent_v26_1.csv", _csv(5)), "ged.zip")
+    monkeypatch.setattr(S, "DELETE_BATCH", 2)
+    with factory() as s:
+        snapshot = {c.name: getattr(s.get(ConflictDataset, "ged"), c.name) for c in ConflictDataset.__table__.columns}
+    seen = []
+
+    def stopping():
+        seen.append(1)
+        if len(seen) == 2:  # after the first batch, the release comes back as a restore swap would bring it
+            with factory() as s:
+                s.add(ConflictDataset(**snapshot))
+                s.commit()
+        return False
+
+    out = S.remove_release(factory, "ged", version="26.1", events=5, stopping=stopping)
+    assert (out["state"], out["rows_removed"], out["rows_left"]) == ("removed", 2, 0)
+    assert _rows(factory, "ged")[1] == 3, "the release held again keeps the rows it still has"
+
+
+def test_a_sweep_that_fails_reports_it_and_the_release_stays_removed(factory, monkeypatch):
+    from sqlalchemy.exc import OperationalError
+
+    _load(factory, _zip("GEDEvent_v26_1.csv", _csv(5)), "ged.zip")
+    real = S.delete
+
+    def failing(table):
+        if table is S.EventRow:
+            raise OperationalError("DELETE", {}, Exception("disk full"))
+        return real(table)
+
+    monkeypatch.setattr(S, "delete", failing)
+    out = S.remove_release(factory, "ged", version="26.1", events=5)
+    assert (out["state"], out["rows_removed"], out["rows_left"], out["sweep_failed"]) == ("removed", 0, 5, True)
+    with factory() as s:
+        assert S.status(s)["datasets"]["ged"] == {"held": False, "status": S.DATASETS["ged"], "unheld_rows": 5}
+
+
+def test_clearing_leftovers_needs_no_release_held_and_removes_only_unheld_rows(factory, monkeypatch):
+    _load(factory, _zip("GEDEvent_v26_1.csv", _csv(5)), "ged.zip")
+    monkeypatch.setattr(S, "DELETE_BATCH", 2)
+    S.remove_release(factory, "ged", version="26.1", events=5, stopping=iter([False, True]).__next__)
+    assert S.unheld_rows(factory, "ged") == 3
+    out = S.remove_release(factory, "ged", version=None, events=None)
+    assert (out["state"], out["rows_removed"], out["rows_left"]) == ("cleared", 3, 0)
+    _load(factory, _zip("GEDEvent_v26_1.csv", _csv(4)), "ged.zip")
+    held = S.remove_release(factory, "ged", version=None, events=None)
+    assert held["state"] == "moved" and _rows(factory, "ged")[1] == 4 and S.unheld_rows(factory, "ged") == 0
+
+
+def test_the_panel_says_what_a_removal_did():
+    import subprocess
+
+    proc = subprocess.run(["node", str(Path(__file__).with_name("conflict_remove_node_test.js"))],
+                          capture_output=True, text=True, encoding="utf-8", check=False)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "conflict_remove_node_test: ok" in proc.stdout

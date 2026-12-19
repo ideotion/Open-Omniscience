@@ -36,6 +36,21 @@
     }[reason] || _t("The load failed. Whatever was held before is unchanged.");
   }
 
+  //: A past failure in the active language: a removal's own sentence (row 1152), else the load's reason.
+  function _whyFor(last) {
+    return last.origin === "remove" ? _t("The removal failed. Nothing was removed.") : _why(last.reason);
+  }
+
+  //: UCDP versions compared as numbers (store.version_key): 26.0.10 after 26.0.9, 26.1 after every 26.0.x.
+  function _newer(a, b) {
+    const x = String(a).split(".").map(Number), y = String(b).split(".").map(Number);
+    for (let i = 0; i < Math.max(x.length, y.length); i++) {
+      const p = x[i] || 0, q = y[i] || 0;
+      if (p !== q) return p > q;
+    }
+    return false;
+  }
+
   function _heldLines(ds, d) {
     if (!d || !d.held) return [_tf("{name}: not loaded yet.", {name: _name(ds)})];
     const heldOut = [_tf("{name} version {version}: {events} events, {first} to {last}, in {countries} countries of today.",
@@ -102,6 +117,18 @@
         rm.addEventListener("click", () => conflictRemove(ds, d.version, d.events));
         block.appendChild(rm);
       }
+      if (d && !d.held && d.unheld_rows > 0) {
+        // Rows a stopped or failed removal left: no view shows them; the person may clear them here (row 1152).
+        const note = document.createElement("div");
+        note.textContent = _tf("{name}: {n} rows of a removed release are still stored; no view shows them.", {name: _name(ds), n: d.unheld_rows});
+        block.appendChild(note);
+        const clr = document.createElement("button");
+        clr.type = "button";
+        clr.style.marginTop = "4px";
+        clr.textContent = _tf("Clear {n} leftover rows", {n: d.unheld_rows});
+        clr.addEventListener("click", () => conflictClear(ds, d.unheld_rows));
+        block.appendChild(clr);
+      }
       return block;
     }));
     const rel = _lastStatus.releases || {};
@@ -116,8 +143,10 @@
     const cfSt = document.getElementById("conflict-status");
     // A past outcome is shown as one: its dataset and time beside it, never as the state of now.
     if (cfSt && last.ok === false && !cfSt.textContent) {
-      ooLive(cfSt, () => _tf("Last load ({name}, {date}): {why}",
-        {name: last.dataset ? _name(last.dataset) : "?", date: last.at ? ooIsoDate(last.at) : "?", why: _why(last.reason)}));
+      const lastArgs = {name: last.dataset ? _name(last.dataset) : "?", date: last.at ? ooIsoDate(last.at) : "?"};
+      ooLive(cfSt, () => last.origin === "remove"
+        ? _tf("Last removal ({name}, {date}): {why}", {...lastArgs, why: _whyFor(last)})
+        : _tf("Last load ({name}, {date}): {why}", {...lastArgs, why: _whyFor(last)}));
     }
   }
 
@@ -131,17 +160,21 @@
     // A load that returned a result finished, even when Stop was pressed after its release went live (the old rows' cleanup):
     // what it returned is what happened, so it is never reported as a failure.
     if (!r.state && (job.state === "error" || job.state === "cancelled")) {
-      let reason = "other";
-      try { reason = ((await api("/api/conflict/status")).last || {}).reason || "other"; } catch (_e) { /* keep "other" */ }
+      let last = {reason: "other"};
+      try { last = (await api("/api/conflict/status")).last || last; } catch (_e) { /* keep "other" */ }
+      const reason = last.reason || "other";
       // What the server found (a content type, a version, the missing columns) follows, labelled as its own English words.
       const found = typeof job.error === "string" && reason !== "stopped" && reason !== "kill_switch" ? job.error : "";
-      ooLive(followEl, () => _why(reason) + (found ? " " + ooSaidText({reason: found}, "reason") : ""));
+      ooLive(followEl, () => _whyFor(last) + (found ? " " + ooSaidText({reason: found}, "reason") : ""));
       loadConflict();
       return;
     }
     if (r.state === "removed") {
       ooLive(followEl, () => _tf("Removed {name} version {version}: {n} events.", {name: _name(r.dataset), version: r.version, n: r.events || 0})
-        + (r.rows_left ? " " + _tf("{n} of its rows were not cleared yet; no view shows them, and the next load clears them.", {n: r.rows_left}) : ""));
+        + (r.rows_left ? " " + _tf("{n} of its rows were not cleared yet; no view shows them. Clear them below, or the next load of this dataset clears them.", {n: r.rows_left}) : ""));
+    } else if (r.state === "cleared") {
+      ooLive(followEl, () => _tf("Cleared {n} leftover rows of {name}.", {n: r.rows_removed || 0, name: _name(r.dataset)})
+        + (r.rows_left ? " " + _tf("{n} of its rows were not cleared yet; no view shows them. Clear them below, or the next load of this dataset clears them.", {n: r.rows_left}) : ""));
     } else if (r.state === "moved") {
       ooLive(followEl, () => _tf("{name} changed since this page was drawn (another load or a restore). Nothing was removed; look again.",
         {name: _name(r.dataset)}));
@@ -166,8 +199,8 @@
     // R1098: a fetch replaces an older held release only as the person's own step, and its consent says so with the count.
     const heldNow = ((_lastStatus || {}).datasets || {})[ds];
     const wanted = (((_lastStatus || {}).releases || {})[ds] || {}).version;
-    const replaces = heldNow && heldNow.held && wanted && heldNow.version !== wanted
-      ? " " + _tf("This replaces the {name} release held now, version {version} ({n} events), if the downloaded one is newer.",
+    const replaces = heldNow && heldNow.held && wanted && _newer(wanted, heldNow.version)
+      ? " " + _tf("This replaces the {name} release held now, version {version} ({n} events).",
         {name: _name(ds), version: heldNow.version, n: heldNow.events || 0})
       : "";
     const fullAsk = ask + replaces;
@@ -247,6 +280,24 @@
     }
   }
 
+  async function conflictClear(ds, n) {
+    const cfClStatus = document.getElementById("conflict-status");
+    if (!window.confirm(_tf("Clear the {n} leftover rows of {name} from this library? They belong to no held release and no view shows them. Nothing is sent.",
+      {n: n, name: _name(ds)}))) return;
+    try {
+      const started = await api("/api/conflict/remove", {method: "POST", body: JSON.stringify({dataset: ds, confirm: true})});
+      if (started && started.started === false) {
+        ooLive(cfClStatus, () => _t("A conflict load is already running; try again when it finishes."));
+        return;
+      }
+      await _follow(cfClStatus);
+    } catch (e) {
+      const err = e.message;
+      ooLive(cfClStatus, () => _t("Conflict removal failed:") + " " + ooSaidText({reason: err}, "reason"));
+    }
+  }
+
+  window.conflictClear = conflictClear;
   window.conflictRemove = conflictRemove;
   window.loadConflict = loadConflict;
   window.conflictRepaint = conflictRepaint;

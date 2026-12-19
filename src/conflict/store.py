@@ -20,8 +20,11 @@ import contextlib
 import json
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
+from typing import cast
 
 from sqlalchemy import and_, case, delete, func, insert, or_, select
+from sqlalchemy.engine import CursorResult
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from src.conflict.files import ReleaseRefused
@@ -190,38 +193,71 @@ def load_release(
     }
 
 
-def remove_release(session_factory: Callable[[], Session], dataset: str, *, version: str, events: int,
+def remove_release(session_factory: Callable[[], Session], dataset: str, *, version: str | None, events: int | None,
                    stopping: Callable[[], bool] = lambda: False) -> dict:
     """Remove the dataset's held release, on the person's explicit request (row 1152, R1098). Returns what happened.
 
-    The person confirmed a release by its version and event count; when the pointer no longer names exactly that (a load or a
-    restore moved it meanwhile) nothing is removed (``moved``). The pointer goes first, in one commit, so every reader stops
-    seeing the release at once; its rows follow in batches. A Stop or a failure between batches leaves rows no pointer names:
-    no reader sees them, and the next load or restore of the dataset clears them (its leftover sweep). Nothing else is removed,
-    and nothing calls this but the person's request."""
+    The person confirmed a release by its version and event count; the pointer is removed only where it still names exactly
+    that, in one guarded DELETE (``moved`` when it does not: a load or a restore changed it meanwhile). The pointer goes first,
+    in one commit, so every reader stops seeing the release at once; its rows follow in batches (``_sweep_unheld``). With
+    ``version`` None no release is removed: rows a stopped or failed removal left, which no pointer names, are cleared
+    (``cleared``; ``moved`` if a release is held again). Nothing else is removed, and nothing calls this but the person's request."""
     if dataset not in DATASETS:
         raise ValueError("unknown dataset")
     with session_factory() as s:
-        row = s.get(ConflictDataset, dataset)
-        if row is None or row.version != version or row.events != events:
+        if version is None:
+            gone = s.get(ConflictDataset, dataset) is None
+        else:
+            done = cast(CursorResult, s.execute(delete(ConflictDataset).where(
+                (ConflictDataset.dataset == dataset) & (ConflictDataset.version == version)
+                & (ConflictDataset.events == events))))
+            gone = done.rowcount == 1
+            s.commit()
+        if not gone:
+            row = s.get(ConflictDataset, dataset)
             return {"state": "moved", "dataset": dataset, "version": version,
                     "held_version": row.version if row is not None else None,
                     "held_events": row.events if row is not None else None}
-        s.delete(row)
-        s.commit()
+    removed, failed = _sweep_unheld(session_factory, dataset, stopping)
+    out = {"state": "removed" if version is not None else "cleared", "dataset": dataset, "version": version, "events": events,
+           "rows_removed": removed, "rows_left": unheld_rows(session_factory, dataset)}
+    if failed:
+        out["sweep_failed"] = True
+    return out
+
+
+def _sweep_unheld(session_factory: Callable[[], Session], dataset: str, stopping: Callable[[], bool]) -> tuple[int, bool]:
+    """Delete, in batches, the dataset's rows while no pointer names a release of it. Each batch looks at the pointer again in
+    the session that deletes, so a release a restore or a load put back meanwhile keeps its rows. A failure stops the sweep and
+    is reported (the release stays removed: its pointer is gone), never raised past the removal it follows."""
     removed = 0
-    while not stopping():
-        with session_factory() as s:
-            ids = [r[0] for r in s.execute(select(EventRow.id).where(EventRow.dataset == dataset).limit(DELETE_BATCH))]
-            if not ids:
-                break
-            s.execute(delete(EventRow).where(EventRow.id.in_(ids)))
-            s.commit()
-            removed += len(ids)
+    try:
+        while not stopping():
+            with session_factory() as s:
+                if s.get(ConflictDataset, dataset) is not None:
+                    break
+                ids = [r[0] for r in s.execute(select(EventRow.id).where(EventRow.dataset == dataset).limit(DELETE_BATCH))]
+                if not ids:
+                    break
+                s.execute(delete(EventRow).where(EventRow.id.in_(ids)))
+                s.commit()
+                removed += len(ids)
+    except SQLAlchemyError:
+        return removed, True
+    return removed, False
+
+
+def unheld_rows(session_factory: Callable[[], Session], dataset: str) -> int:
+    """Rows of the dataset that no pointer names, when none is held (what a stopped or failed removal left). 0 while held:
+    a held release's other-version rows are a load's own leftovers, which its next load sweeps."""
     with session_factory() as s:
-        left = int(s.execute(select(func.count()).select_from(EventRow).where(EventRow.dataset == dataset)).scalar() or 0)
-    return {"state": "removed", "dataset": dataset, "version": version, "events": events, "rows_removed": removed,
-            "rows_left": left}
+        return _unheld(s, dataset)
+
+
+def _unheld(s: Session, dataset: str) -> int:
+    if s.get(ConflictDataset, dataset) is not None:
+        return 0
+    return int(s.execute(select(func.count()).select_from(EventRow).where(EventRow.dataset == dataset)).scalar() or 0)
 
 
 def _write(session_factory: Callable[[], Session], rows: list[dict]) -> int:
@@ -241,7 +277,7 @@ def status(session: Session) -> dict:
     for ds in DATASETS:
         row = session.get(ConflictDataset, ds)
         if row is None:
-            out[ds] = {"held": False, "status": DATASETS[ds]}
+            out[ds] = {"held": False, "status": DATASETS[ds], "unheld_rows": _unheld(session, ds)}
             continue
         live = _live(ds, row.version)
         no_coords, no_country, former, first, last, countries = session.execute(

@@ -19,7 +19,7 @@ import threading
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from src.jobs.background import BackgroundJob, register_job
 
@@ -55,8 +55,9 @@ def _record_for_k13(dataset: str | None, origin: str, ok: bool, reason: str | No
                               "events": r.get("events")})
 
 
-def _remove_worker(ctx, dataset: str, version: str, events: int) -> dict:
-    """Row 1152 (R1098): the person's explicit removal of one held release, as the same writer job as a load."""
+def _remove_worker(ctx, dataset: str, version: str | None, events: int | None) -> dict:
+    """Row 1152 (R1098): the person's explicit removal of one held release (or, with no version, the clearing of rows a
+    stopped removal left), as the same writer job as a load."""
     from src.conflict.store import remove_release
     from src.database.session import SessionLocal
 
@@ -64,10 +65,11 @@ def _remove_worker(ctx, dataset: str, version: str, events: int) -> dict:
     try:
         result = remove_release(SessionLocal, dataset, version=version, events=events, stopping=lambda: ctx.stopping)
     except BaseException:
+        # Raised only before or at the pointer's guarded DELETE, so nothing was removed (the sweep reports its own failure).
         _note(dataset, "remove", False, "other")
         raise
     ctx.set_progress(done=1, total=1, detail="done")
-    _note(dataset, "remove", result.get("state") == "removed", None if result.get("state") == "removed" else "moved", result)
+    _note(dataset, "remove", True, None, result)
     if result.get("state") == "removed":
         _record_for_k13(dataset, "remove", True, None, result)
     return result
@@ -76,7 +78,7 @@ def _remove_worker(ctx, dataset: str, version: str, events: int) -> dict:
 def _load_worker(ctx, *, origin: str, dataset: str | None = None, ticket: str | None = None, version: str | None = None,
                  events: int | None = None) -> dict:
     if origin == "remove":
-        return _remove_worker(ctx, dataset or "", version or "", int(events or 0))
+        return _remove_worker(ctx, dataset or "", version, events)
     from src.conflict import fetch as F
     from src.conflict.files import ReleaseRefused, check_release
     from src.conflict.store import load_release
@@ -138,9 +140,10 @@ class _FetchBody(BaseModel):
 
 
 class _RemoveBody(BaseModel):
-    dataset: str
-    version: str
-    events: int
+    dataset: str = Field(max_length=16)
+    #: The release the confirm named; None asks to clear the rows a stopped removal left (no release is held then).
+    version: str | None = Field(default=None, max_length=16, pattern=r"^[0-9]{2}\.(1|0\.([1-9]|1[0-2]))$")
+    events: int | None = Field(default=None, ge=0, le=100_000_000)
     confirm: bool = False
 
 
@@ -185,13 +188,15 @@ def conflict_remove(body: _RemoveBody) -> dict:
 
     The caller names the release it confirmed (version and event count) and says ``confirm: true``; a release that moved since
     (another load or a restore) is left alone and answered as ``moved``. Runs as the one conflict job, so it never overlaps a
-    load and the maintenance hold-off sees it."""
+    load and the maintenance hold-off sees it. With no version (none is held), it clears the rows a stopped removal left."""
     from src.conflict.store import DATASETS
 
     if body.dataset not in DATASETS:
         raise HTTPException(status_code=422, detail="unknown UCDP dataset")
     if not body.confirm:
         raise HTTPException(status_code=400, detail="confirm required: this removes a release and its events from this library")
+    if body.version is not None and body.events is None:
+        raise HTTPException(status_code=422, detail="the confirmed event count is required with a version")
     try:
         return {"started": True, "job": _LOAD_JOB.start(origin="remove", dataset=body.dataset, version=body.version,
                                                         events=body.events)}
