@@ -9474,6 +9474,7 @@
   "{verb} — {phase}, {volumes}": "{verb} — {phase}、{volumes}",
   "{verb} — {volumes}": "{verb} — {volumes}",
   "{what}: not enough free space — needs about {needed}, only {free} free at {path}. Free up space or choose another location, or use the large-data/volume backup for a big corpus.": "{what}：空き容量が足りません — 約 {needed} が必要ですが、{path} の空きは {free} だけです。空き容量を確保するか別の場所を選ぶか、大きなコーパスには大容量データ／ボリュームバックアップを使ってください。",
+  "{what}: not enough free space — needs about {needed}, only {free} free at {path}. Free up space or choose another location.": "{what}：空き容量が足りません — 約 {needed} が必要ですが、{path} の空きは {free} だけです。空き容量を確保するか、別の場所を選んでください。",
   "{who} taken from the operator's population table ({source}, as of {as_of}).": "{who}: 運用者の人口表から取得 ({source}、{as_of} 時点)。",
   "{with_figures} of them with figures from the source at some fetch. Each age is the fetch's own; no freshness bar is set (S08-02 S2), so no dataset is called fresh or stale.": "そのうち {with_figures} 件は、いずれかの取得時にソースからの数値を持つ。各経過時間はその取得自身のもの。鮮度の基準は設定されていない (S08-02 S2) ため、どのデータセットも新しいとも古いとも呼ばない。",
   "{w} × {h} px": "{w} × {h} px",

@@ -97,9 +97,10 @@ def test_a_looping_or_long_chain_is_walked_safely():
         sqlite3.OperationalError("disk I/O error"),
         ValueError("x"),
         RuntimeError("the manifest says: database or disk is full"),  # not a driver: its words are not evidence
+        sqlite3.OperationalError("no such table: database or disk is full"),  # a driver quoting a name the backup carries
         _suppressed_context(),  # ``from None``: the earlier full drive is not this failure's cause
     ],
-    ids=["eacces", "ioerr", "value", "quoted-words", "suppressed-context"],
+    ids=["eacces", "ioerr", "value", "quoted-words", "driver-quotes-a-name", "suppressed-context"],
 )
 def test_other_failures_are_not_called_a_full_drive(exc):
     assert "ran out" not in merge.classify_restore_error("restore", exc)

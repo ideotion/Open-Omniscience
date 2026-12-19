@@ -375,7 +375,7 @@ test("Y1: a conflict sample (one JSON token) may break rather than widen the tab
 
 test("Y9: a per-item free-space refusal is written from the keyed frame", () => {
   const err = "Not enough free space for the restore: needs about 1.5 GB, only 200.0 MB free at /mnt/x. "
-    + "Free up space or choose another location, or use the large-data/volume backup for a big corpus.";
+    + "Free up space or choose another location.";  // row 1073: a restore is not pointed at the volume backup
   const html = render([ok("a", 10, 0), { title: "b", state: "error", error: err, elapsed_s: 1, plan: {} }],
                       { state: "error", elapsed_s: 5, items_done: 1, items_total: 2 });
   assert(html.includes("Restore: not enough free space"), "the page's frame, not the server's words: " + html);

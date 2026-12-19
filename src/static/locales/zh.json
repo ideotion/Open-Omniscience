@@ -9474,6 +9474,7 @@
   "{verb} — {phase}, {volumes}": "{verb} — {phase}，{volumes}",
   "{verb} — {volumes}": "{verb} — {volumes}",
   "{what}: not enough free space — needs about {needed}, only {free} free at {path}. Free up space or choose another location, or use the large-data/volume backup for a big corpus.": "{what}：可用空间不足 — 约需 {needed}，{path} 仅剩 {free}。请释放空间或选择其他位置，大型语料库请使用大数据/卷备份。",
+  "{what}: not enough free space — needs about {needed}, only {free} free at {path}. Free up space or choose another location.": "{what}：可用空间不足 — 约需 {needed}，{path} 仅剩 {free}。请释放空间或选择其他位置。",
   "{who} taken from the operator's population table ({source}, as of {as_of}).": "{who}：取自运营者的人口表（{source}，截至 {as_of}）。",
   "{with_figures} of them with figures from the source at some fetch. Each age is the fetch's own; no freshness bar is set (S08-02 S2), so no dataset is called fresh or stale.": "其中 {with_figures} 个在某次获取时有来自来源的数值。每个时长都是该次获取自身的；未设定新鲜度标准 (S08-02 S2)，因此不称任何数据集为新或旧。",
   "{w} × {h} px": "{w} × {h} 像素",

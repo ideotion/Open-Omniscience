@@ -348,7 +348,7 @@ test("Y2/Y9: a row's error is the dialog's inline error line, in the page's word
     state: "done",
     items: [{ id: "0", label: "b1", kind: "corpus", state: "error",
               error: "Not enough free space for the restore: needs about 1.5 GB, only 200.0 MB free at /mnt/x. "
-                + "Free up space or choose another location, or use the large-data/volume backup for a big corpus." }],
+                + "Free up space or choose another location." }],  // row 1073: a restore is not pointed at the volume backup
   }));
   const rows = childHtml("ux-imp-queue-rows");
   assert(rows.indexOf('class="note') === -1, "the toast class in a dialog row: " + rows);
