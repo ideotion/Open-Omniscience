@@ -6,7 +6,7 @@
 
 The `0.7` cycle adds a retraction check for the medical papers your articles cite, lets laws be filed under a
 state, province, Land, canton or Indian state, and records what each OpenStreetMap cut measured on the machine
-that made it. Most of the cycle went to the fixes from a full audit of the app (53 findings: 1 high, 7 medium, 35 low, 10 info) and to
+that made it. Most of the cycle went to the fixes from a full audit of the app (docket rows 1025 to 1077) and to
 the field reports of large libraries: memory, search speed past a million articles, and the safety of backups,
 restores, wipes and leftover copies. The groundwork for a faster import into library parts is built and tested,
 and switched off.
@@ -64,9 +64,10 @@ work below); the release notes generated from `docs/ledger/shipped.csv` carry th
 
 ### Security and privacy
 
-- **The app's own page is the only one that can change things** (rows 1078, 1034, 1120): a web page you visit
-  can no longer send the app a request that changes something; the panic wipe, the uninstall and declining the
-  legal documents are accepted only from the app's own page, and the panic wipe and uninstall also work from the
+- **A web page you visit can no longer change things in the app** (rows 1078, 1034, 1120): every request that
+  changes something must carry a token the app makes at each start (a program running on your computer can still
+  read it); the panic wipe, the uninstall and declining the legal documents, which another program on this computer
+  could trigger before, are accepted only from the app's own page, and the panic wipe and uninstall also work from the
   lock screen; the Quit button of the "waiting for the data drive" page is accepted only from that page.
 - **Nothing kept in the browser** (rows 1025, 1027, 1077): no browser cache of pages and answers; with history off,
   no open search tabs in the browser's storage and no last search in simple mode's session storage; the panic
@@ -74,10 +75,16 @@ work below); the release notes generated from `docs/ledger/shipped.csv` carry th
   browser's cache.
 - **Crafted files** (rows 1033, 1035, 1036): a trail bundle or a backup built to exhaust memory is refused with a
   plain reason, and each compressed text expands only to the size it declares.
+- **Going offline stops an AI model install** (row 1026): airplane mode, the kill switch or going offline used to
+  leave an install download running while the app showed it was offline; now each stops it at once. An install you
+  started while the AI download window was open keeps downloading past the window's deadline until it finishes, you
+  close the window, press Stop or go offline; the window and the network indicator say so and show Stop, and the
+  network log records it. (Known: row 1126 below.)
 - **Middle-click** (row 1037) on an external link now asks before it opens, as a click does.
-- **Signed evidence** (rows 1135, 1136, 1178, 1188, 1189, 1202, 1180 part): bundles and appendices made from a
-  search hold every match and say so; lists and dossiers leave out set-aside articles and articles from a source
-  being deleted, count them, and refuse a save when the articles changed since the review.
+- **Signed evidence** (rows 1135, 1136, 1189, 1202, 1180 part): bundles and appendices made from a search hold
+  every match and say so, or are refused past 100,000 matches; a save from a list or a dossier is checked against
+  the very articles the review showed, not only their count; an article id too large for the database is refused
+  as an invalid request. (Leaving out set-aside articles, rows 1178 and 1188, shipped in 0.6.0.)
 - **Stated warnings** (rows 1062, 1068): the newsletter import says "known tracker parameters are stripped;
   per-recipient tokens can remain", and the manual and startup log warn that `OO_HOST` set off loopback gives
   every device that can reach it full control.
@@ -128,12 +135,14 @@ work below); the release notes generated from `docs/ledger/shipped.csv` carry th
   refused instead of listing everything; a minus in front of a word now excludes it; a date range says how many
   undated matches it leaves out; summaries, translations and AI keywords over a search cover every match up to
   20,000 and say so past that.
-- **Common words and short prefixes** (rows 1093, 1104, 1106): for words and two- or three-letter starts found in
+- **Common words and short prefixes** (rows 1093, 1104 B, 1106): for words and two- or three-letter starts found in
   100,000 articles or more, the app keeps each one's best 2,000 articles inside the library file and shows that
   page only when it is provably the exact page. On a synthetic 1-million-article library: one-word searches 21 to
-  25 ms instead of 180 to 725 ms (encrypted), `harb*` about 110 ms instead of 470 to 740 ms, `t5*` about 130 ms
-  instead of 9.1 s (unencrypted). Lists take at most about 47 MB for words and about 86 MB for starts, built when
-  the computer is idle; a deleted article leaves them at once.
+  25 ms instead of 180 to 725 ms (encrypted), `t5*` about 130 ms instead of 9.1 s (unencrypted). At 1 million
+  articles the lists take about 47 MB for words and at most about 86 MB for starts, plus an index by article of
+  about 50 to 100 MB; they are built when the computer is idle, and a deleted article leaves them at once.
+- **A prefix only one word has** (row 1104): `harb*` is answered like that word, from the same lists: about 110 ms
+  instead of 470 to 740 ms (synthetic, unencrypted, 1 million articles).
 - **Full re-analysis** (row 1032): about 2.5 times faster (10,000 synthetic articles: 876 s to 343 s, identical
   results).
 - **Start** (row 1076): the app answers in the browser while it opens your library and shows its progress.
@@ -151,8 +160,11 @@ work below); the release notes generated from `docs/ledger/shipped.csv` carry th
 
 ### Imports
 
-- **Imports wait instead of failing** (row 1110): five background jobs pause at a safe point while an import runs
-  and start again after; the import waits for other writers and says what it waits for.
+- **Imports wait instead of failing, in most cases** (row 1110): five background jobs pause at a safe point while an
+  import runs and start again after it (the language detection with the next collection pass); the import waits for
+  other writers and says what it waits for. Some work is still refused, naming the job: the summary and translation
+  queue, the later backups of a group the Import queue commits together, and work that starts after a backup is
+  unpacked.
 - **Keep analysis where a sample matches** (row 1085): a new import option, off unless ticked, re-analyses up to 300
   random articles per language from a backup made by another version and keeps that language's analysis where every
   one matches, marking each article (likely under 1% differing, 95% confidence). On a synthetic 20,000-article backup
@@ -186,7 +198,7 @@ work below); the release notes generated from `docs/ledger/shipped.csv` carry th
 
 The fixes for rows 1005, 1017, 1018, 1020, 1111 (Home trends memory), 1178, 1188 and 1197 were picked onto the
 `v0.6.0` release line before its tag, so they are listed in the 0.6.0 section below; their 0.7 lines say "fixed in
-0.6.0".
+0.6.0" (row 1197 was needed on the release line only and has no 0.7 line).
 
 ### Open at this release
 
