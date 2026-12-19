@@ -907,6 +907,15 @@ def ensure_fts(engine: Engine, *, rebuild: str = "auto") -> str:
         from src.database.fts_title import ensure_title_index
 
         ensure_title_index(conn)
+        # Row 1106 (R1064): lists made before the delete trigger get it now, after their leftover rows of deleted articles
+        # are purged, under its own savepoint (a few catalogue reads when there is nothing to do). A heal that fails drops
+        # the lists instead (derived, rebuilt when idle) rather than keep the library shut.
+        from src.database.fts_top import heal_or_drop
+
+        purged = heal_or_drop(conn)
+        if purged >= 0:
+            _LOG.info("FTS: top lists now follow article deletes (%d list rows purged: deleted, reused or rewritten articles)",
+                      purged)
         if swap:
             rebuild_with_current_tokenizer(conn)
             return "rebuilt"

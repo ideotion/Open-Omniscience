@@ -1842,7 +1842,7 @@ Official **figures** are not here at all — they are data, so they live under
   - **Every export is a full new backup.** Nothing is reused from an earlier one, so an
     export costs the time and the space of everything you selected — and in exchange every
     byte in that folder was written by that one pass.
-  - **Verify after writing** (on by default). When the last volume lands, every volume is
+  - **Re-read every volume after writing and check it (verify)** (on by default). When the last volume lands, every volume is
     read back off the destination and its checksum compared with the one recorded when it
     was written. It reads every byte a second time, which roughly doubles how long an
     export takes on a slow drive. The re-read goes past this computer's own cache where that
@@ -3633,6 +3633,8 @@ A point‑in‑time export of selected articles, each with its provenance and a 
 hash, bound by a **domain‑separated Merkle root** and an **Ed25519 signature**.
 Verify offline with `scripts/verify_evidence.py <bundle.json> [signer_pubkey]`.
 Exposed at `POST /api/reports/evidence` and `/api/reports/evidence/verify`.
+
+A bundle made from a search holds **every** article the search matched, never only the most relevant ones: the manifest records the query, the exact number of matches and that the set is complete, and verification checks that number against the items. A search that matches more than 100,000 articles (`OO_EVIDENCE_MAX_ARTICLES`) is refused before anything is written, with the exact count, so you can narrow it; the methods appendix follows the same rule and always prints the exact count. Before 0.7, a bundle made from a search with more than 20,000 matches held only the best 20,000 and did not say so: re-make such a bundle. The same holds for a methods appendix made then. Verification checks that a bundle agrees with itself (the signer's statement against the items it holds); it cannot tell whether a bundle made before 0.7, which has no such record, was cut. The limit is read when the app starts.
 
 The signing key lives in `keys/evidence_ed25519.pem` under your data folder. On an encrypted
 store it is wrapped under your passphrase (a key made before is wrapped, unchanged, the first time

@@ -1785,7 +1785,7 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
   - **Setiap ekspor adalah cadangan baru yang lengkap.** Tidak ada yang dipakai ulang dari cadangan sebelumnya, jadi sebuah
     ekspor memakan waktu dan ruang sebesar semua yang Anda pilih — dan sebagai gantinya setiap
     byte di folder itu ditulis oleh satu putaran itu saja.
-  - **Verifikasi setelah menulis (Verify after writing)** (aktif secara bawaan). Saat volume terakhir selesai ditulis, setiap volume
+  - **Baca ulang setiap volume setelah ditulis dan periksa** (aktif secara bawaan). Saat volume terakhir selesai ditulis, setiap volume
     dibaca kembali dari tujuan dan checksum-nya dibandingkan dengan yang dicatat saat
     ditulis. Ini membaca setiap byte untuk kedua kalinya, yang kira-kira melipatgandakan lama sebuah
     ekspor pada drive yang lambat; inilah satu-satunya hal yang dapat mendeteksi drive yang menerima
@@ -3506,6 +3506,8 @@ Ekspor pada satu titik waktu atas artikel-artikel terpilih, masing-masing dengan
 isinya, diikat oleh **akar Merkle dengan pemisahan domain** dan **tanda tangan Ed25519**.
 Verifikasi secara luring dengan `scripts/verify_evidence.py <bundle.json> [signer_pubkey]`.
 Tersedia di `POST /api/reports/evidence` dan `/api/reports/evidence/verify`.
+
+Paket yang dibuat dari pencarian memuat **setiap** artikel yang cocok, bukan hanya yang paling relevan: manifes mencatat kueri, jumlah kecocokan yang tepat, dan bahwa himpunannya lengkap, dan verifikasi mencocokkan jumlah itu dengan item. Pencarian yang cocok dengan lebih dari 100.000 artikel (`OO_EVIDENCE_MAX_ARTICLES`) ditolak sebelum apa pun ditulis, dengan jumlah tepatnya, agar Anda dapat mempersempitnya. Lampiran metode mengikuti aturan yang sama dan selalu menampilkan jumlah tepat. Sebelum 0.7, paket dari pencarian dengan lebih dari 20.000 kecocokan hanya memuat 20.000 teratas tanpa menyebutkannya: buat ulang paket seperti itu. Hal yang sama berlaku untuk lampiran metode yang dibuat saat itu. Verifikasi memeriksa bahwa paket konsisten dengan dirinya sendiri (pernyataan penanda tangan terhadap item yang dimuatnya); verifikasi tidak dapat mengetahui apakah paket yang dibuat sebelum 0.7, yang tidak memiliki catatan ini, telah dipotong. Batas dibaca saat aplikasi dimulai.
 
 Kunci penandatanganan berada di `keys/evidence_ed25519.pem` di dalam folder data Anda. Pada penyimpanan
 terenkripsi, kunci itu dibungkus dengan frasa sandi Anda (kunci yang dibuat sebelumnya dibungkus, tanpa diubah, saat pertama kali

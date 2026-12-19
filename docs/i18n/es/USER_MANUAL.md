@@ -1819,7 +1819,7 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
   - **Cada exportación es una copia de seguridad completa y nueva.** No se reutiliza nada de una anterior, así que una
     exportación cuesta el tiempo y el espacio de todo lo que seleccionó, y a cambio cada
     byte de esa carpeta lo escribió esa única pasada.
-  - **Verificar tras escribir** (Verify after writing) (activado por defecto). Cuando llega el último volumen, cada volumen se
+  - **Volver a leer cada volumen tras escribirlo y comprobarlo** (activado por defecto). Cuando llega el último volumen, cada volumen se
     vuelve a leer del destino y su suma de verificación se compara con la registrada cuando se
     escribió. Lee cada byte una segunda vez, lo que aproximadamente duplica lo que tarda una
     exportación en una unidad lenta; es lo único que detecta una unidad que aceptó
@@ -3566,6 +3566,8 @@ Una exportación en un momento dado de los artículos seleccionados, cada uno co
 del contenido, unidos por una **raíz de Merkle con separación de dominio** y una **firma Ed25519**.
 Verifíquelos sin conexión con `scripts/verify_evidence.py <bundle.json> [signer_pubkey]`.
 Expuesto en `POST /api/reports/evidence` y `/api/reports/evidence/verify`.
+
+Un paquete hecho a partir de una búsqueda contiene **todos** los artículos que encontró, nunca solo los más pertinentes: el manifiesto registra la consulta, el número exacto de resultados y que el conjunto está completo, y la verificación compara ese número con los elementos. Una búsqueda que encuentra más de 100 000 artículos (`OO_EVIDENCE_MAX_ARTICLES`) se rechaza antes de escribir nada, con el número exacto, para que pueda acotarla; el anexo metodológico sigue la misma regla y siempre muestra el número exacto. Antes de la 0.7, un paquete hecho a partir de una búsqueda con más de 20 000 resultados contenía solo los 20 000 mejores sin decirlo: vuelva a hacerlo. Lo mismo vale para un anexo metodológico hecho entonces. La verificación comprueba que un paquete es coherente consigo mismo (la declaración del firmante frente a los elementos que contiene); no puede saber si un paquete hecho antes de la 0.7, que no tiene ese registro, fue recortado. El límite se lee al iniciar la aplicación.
 
 La clave de firma se guarda en `keys/evidence_ed25519.pem` dentro de su carpeta de datos. En un almacén
 cifrado queda envuelta bajo su frase de contraseña (una clave creada antes se envuelve, sin cambios, la primera vez

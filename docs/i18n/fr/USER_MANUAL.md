@@ -1898,7 +1898,7 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
   - **Chaque export est une nouvelle sauvegarde complète.** Rien n'est réutilisé d'une sauvegarde antérieure, donc un
     export coûte le temps et l'espace de tout ce que vous avez sélectionné — et en échange, chaque
     octet de ce dossier a été écrit par ce seul passage.
-  - **Vérifier après l'écriture (Verify after writing)** (activé par défaut). Lorsque le dernier volume est écrit, chaque volume est
+  - **Relire chaque volume après l'écriture et le vérifier** (activé par défaut). Lorsque le dernier volume est écrit, chaque volume est
     relu depuis la destination et sa somme de contrôle comparée à celle enregistrée lors de son
     écriture. Cela relit chaque octet une seconde fois, ce qui double à peu près la durée d'un
     export sur un disque lent ; c'est la seule chose qui détecte un disque qui a accepté
@@ -3622,6 +3622,8 @@ Un export à un instant donné d'articles sélectionnés, chacun avec sa provena
 de contenu, liés par une **racine de Merkle à séparation de domaine** et une **signature Ed25519**.
 Vérifiez hors ligne avec `scripts/verify_evidence.py <bundle.json> [signer_pubkey]`.
 Exposé à `POST /api/reports/evidence` et `/api/reports/evidence/verify`.
+
+Un paquet fait à partir d'une recherche contient **tous** les articles trouvés, jamais seulement les plus pertinents : le manifeste enregistre la requête, le nombre exact de résultats et le fait que l'ensemble est complet, et la vérification compare ce nombre aux éléments. Une recherche qui trouve plus de 100 000 articles (`OO_EVIDENCE_MAX_ARTICLES`) est refusée avant toute écriture, avec le nombre exact, pour que vous puissiez l'affiner ; l'annexe méthodologique suit la même règle et affiche toujours le nombre exact. Avant la 0.7, un paquet fait à partir d'une recherche de plus de 20 000 résultats ne contenait que les 20 000 meilleurs sans le dire : refaites un tel paquet. Il en va de même d'une annexe méthodologique faite alors. La vérification contrôle qu'un paquet est cohérent avec lui-même (la déclaration du signataire face aux éléments qu'il contient) ; elle ne peut pas dire si un paquet fait avant la 0.7, qui n'a pas cet enregistrement, a été tronqué. La limite est lue au démarrage de l'application.
 
 La clé de signature se trouve dans `keys/evidence_ed25519.pem` sous votre dossier de données. Sur un
 stockage chiffré, elle est enveloppée sous votre phrase secrète (une clé créée auparavant est enveloppée, telle quelle, la première fois

@@ -1798,7 +1798,7 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
   - **Jeder Export ist eine vollständige neue Sicherung.** Nichts wird aus einer früheren wiederverwendet; ein
     Export kostet also die Zeit und den Platz für alles, was Sie ausgewählt haben — und dafür wurde jedes
     Byte in diesem Ordner von genau diesem einen Durchlauf geschrieben.
-  - **Nach dem Schreiben prüfen** (Verify after writing; standardmäßig an). Wenn das letzte Volume angekommen ist, wird jedes Volume
+  - **Jedes Volume nach dem Schreiben zurücklesen und prüfen** (standardmäßig an). Wenn das letzte Volume angekommen ist, wird jedes Volume
     vom Ziel zurückgelesen und seine Prüfsumme mit der beim Schreiben
     gespeicherten verglichen. Dabei wird jedes Byte ein zweites Mal gelesen, was die Dauer eines
     Exports auf einem langsamen Laufwerk ungefähr verdoppelt; es ist das Einzige, was ein Laufwerk erkennt, das
@@ -3531,6 +3531,8 @@ Ein Export ausgewählter Artikel zu einem Zeitpunkt, jeder mit seiner Herkunft u
 Inhalts-Hash, zusammengebunden durch eine **domänengetrennte Merkle-Wurzel** und eine
 **Ed25519-Signatur**. Offline prüfen mit `scripts/verify_evidence.py <bundle.json> [signer_pubkey]`.
 Bereitgestellt unter `POST /api/reports/evidence` und `/api/reports/evidence/verify`.
+
+Ein Paket aus einer Suche enthält **jeden** gefundenen Artikel, nie nur die relevantesten: Das Manifest hält die Suchanfrage, die genaue Trefferzahl und die Vollständigkeit der Menge fest, und die Prüfung vergleicht diese Zahl mit den Einträgen. Eine Suche mit mehr als 100.000 Treffern (`OO_EVIDENCE_MAX_ARTICLES`) wird abgelehnt, bevor etwas geschrieben wird, mit der genauen Zahl, damit Sie sie eingrenzen können; der Methodenanhang folgt derselben Regel und nennt immer die genaue Zahl. Vor 0.7 enthielt ein Paket aus einer Suche mit mehr als 20.000 Treffern nur die besten 20.000, ohne es zu sagen: Erstellen Sie ein solches Paket neu. Dasselbe gilt für einen damals erstellten Methodenanhang. Die Prüfung stellt fest, dass ein Paket mit sich selbst übereinstimmt (die Angabe des Unterzeichners gegenüber den enthaltenen Einträgen); sie kann nicht erkennen, ob ein vor 0.7 erstelltes Paket, das diese Angabe nicht hat, gekürzt wurde. Die Grenze wird beim Start der App gelesen.
 
 Der Signaturschlüssel liegt in `keys/evidence_ed25519.pem` in Ihrem Datenordner. Bei einem
 verschlüsselten Speicher wird er mit Ihrer Passphrase umhüllt (ein zuvor erzeugter Schlüssel wird

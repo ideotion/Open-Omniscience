@@ -1789,7 +1789,7 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
   - **Toda exportação é um backup novo e completo.** Nada é reaproveitado de um anterior, então uma
     exportação custa o tempo e o espaço de tudo o que você selecionou — e, em troca, cada
     byte daquela pasta foi gravado por aquela única passagem.
-  - **Verificar após gravar [Verify after writing]** (ativado por padrão). Quando o último volume chega, cada volume é
+  - **Reler cada volume depois de escrito e verificá-lo** (ativado por padrão). Quando o último volume chega, cada volume é
     relido do destino e sua soma de verificação é comparada com a registrada quando ele
     foi gravado. Isso lê cada byte uma segunda vez, o que mais ou menos dobra o tempo de uma
     exportação numa unidade lenta; é a única coisa que detecta uma unidade que aceitou
@@ -3513,6 +3513,8 @@ Uma exportação, num ponto do tempo, de artigos selecionados, cada um com sua p
 do conteúdo, unidos por uma **raiz de Merkle com separação de domínio** e uma **assinatura Ed25519**.
 Verifique offline com `scripts/verify_evidence.py <bundle.json> [signer_pubkey]`.
 Exposto em `POST /api/reports/evidence` e `/api/reports/evidence/verify`.
+
+Um pacote feito a partir de uma pesquisa contém **todos** os artigos que ela encontrou, nunca apenas os mais relevantes: o manifesto regista a consulta, o número exato de resultados e que o conjunto está completo, e a verificação compara esse número com os itens. Uma pesquisa que encontra mais de 100 000 artigos (`OO_EVIDENCE_MAX_ARTICLES`) é recusada antes de se escrever o que quer que seja, com o número exato, para que a possa restringir; o anexo metodológico segue a mesma regra e mostra sempre o número exato. Antes da 0.7, um pacote feito a partir de uma pesquisa com mais de 20 000 resultados continha apenas os 20 000 melhores sem o dizer: volte a fazê-lo. O mesmo vale para um anexo metodológico feito então. A verificação confirma que um pacote é coerente consigo mesmo (a declaração do signatário face aos itens que contém); não consegue dizer se um pacote feito antes da 0.7, que não tem esse registo, foi cortado. O limite é lido quando a aplicação arranca.
 
 A chave de assinatura fica em `keys/evidence_ed25519.pem` na sua pasta de dados. Num armazenamento
 criptografado, ela é envolvida pela sua frase-senha (uma chave criada antes é envolvida, inalterada, na primeira vez

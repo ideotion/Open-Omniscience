@@ -1,0 +1,187 @@
+"""The conflict lane's API: what the library holds, the one consented fetch, and the offline import (row 1149, 0.8 row A).
+
+Open Omniscience - Global Intelligence Platform for Investigative Journalism
+Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
+
+ONE route egresses, and it is gated: ``POST /fetch`` downloads this app's fixed UCDP release for one dataset from ucdp.uu.se
+(``src/conflict/fetch.py``). It refuses with a 409 that NAMES airplane mode before any request (invariant #14e's corollary) and
+with a 400 unless the caller says ``consent: true`` (invariant #14f): the UI passes the ONE network consent first. ``POST
+/import`` reads a release file the person downloaded themselves through the same checks, and sends nothing, so it works in
+airplane mode. Both run as the one background job, so the task manager shows the load and one load at a time is a fact of the
+job kind; Stop on the job ends it once a download has arrived (airplane mode ends the download itself) or, while reading, within
+10,000 rows read (skipped rows included) or at the next batch written, and the release held before stays live (``src/conflict/store.py``).
+"""
+
+from __future__ import annotations
+
+import threading
+from datetime import UTC, datetime
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel
+
+from src.jobs.background import BackgroundJob, register_job
+
+router = APIRouter(prefix="/api/conflict", tags=["conflict"])
+
+#: The outcome of the last load in this process, for the status line and the diagnostics: a fixed token, never an error text.
+_LAST: dict = {}
+_LAST_LOCK = threading.Lock()
+#: One imported file waiting for the job (bytes held in memory, never written to a temporary file).
+_PENDING: dict[str, tuple[bytes, str]] = {}
+
+
+def last_outcome() -> dict:
+    with _LAST_LOCK:
+        return dict(_LAST)
+
+
+def _note(dataset: str | None, origin: str, ok: bool, reason: str | None, result: dict | None = None) -> None:
+    with _LAST_LOCK:
+        _LAST.clear()
+        _LAST.update({"at": datetime.now(UTC).isoformat(timespec="seconds"), "dataset": dataset, "origin": origin,
+                      "ok": ok, "reason": reason, "state": (result or {}).get("state")})
+
+
+def _load_worker(ctx, *, origin: str, dataset: str | None = None, ticket: str | None = None) -> dict:
+    from src.conflict import fetch as F
+    from src.conflict.files import ReleaseRefused, check_release
+    from src.conflict.store import load_release
+    from src.conflict.ucdp import ParseTally, UcdpFormatError, parse_ged_csv
+    from src.database.session import SessionLocal
+
+    try:
+        if origin == "fetch":
+            ctx.set_progress(done=0, total=3, detail="downloading")
+            data, name = F.download(dataset or "")
+            if ctx.stopping:
+                raise InterruptedError("stopped")
+            release = check_release(data, name)
+            want = F.RELEASES[dataset or ""]["version"]
+            if (release.dataset, release.version) != (dataset, want):
+                raise F.FetchRefused("wrong_version", f"the file is {release.dataset} {release.version}, not {dataset} {want}; nothing was stored")
+        else:
+            data, name = _PENDING.pop(ticket or "", (b"", ""))
+            release = check_release(data, name)
+        del data
+        ctx.set_progress(done=1, total=3, detail="reading")
+        tally = ParseTally()
+        with release.open() as stream:
+            events = parse_ged_csv(
+                stream, dataset=release.dataset, version=release.version, tally=tally, stopping=lambda: ctx.stopping
+            )
+            result = load_release(
+                SessionLocal, events, dataset=release.dataset, version=release.version, origin=origin, tally=tally,
+                stopping=lambda: ctx.stopping, progress=lambda n: ctx.set_progress(done=1, total=3, detail=f"{n} events read"),
+            )
+    except UcdpFormatError as exc:
+        _note(dataset, origin, False, "not_a_release")
+        raise ReleaseRefused(str(exc)) from None
+    except BaseException as exc:
+        from src.conflict.fetch import failure_reason
+
+        _note(dataset, origin, False, failure_reason(exc, origin))
+        raise
+    ctx.set_progress(done=3, total=3, detail="done")
+    _note(release.dataset, origin, True, None, result)
+    return result
+
+
+#: A WRITER (the maintenance hold-off must see it). Cancellable: the load checks Stop every 10,000 rows read and between batches, and a stopped load
+#: leaves the release held before live, so the Cancel button does what it says.
+_LOAD_JOB = register_job(
+    BackgroundJob("conflict-load", "Loading UCDP conflict events", _load_worker, is_writer=True, cancellable=True)
+)
+
+
+class _FetchBody(BaseModel):
+    dataset: str
+    consent: bool = False
+
+
+@router.get("/status")
+def conflict_status() -> dict:
+    """What the library holds per dataset, the releases this app can fetch, and the last load's outcome. Local only."""
+    from src.conflict.fetch import RELEASES, UCDP_HOST
+    from src.conflict.files import MAX_FILE_BYTES
+    from src.conflict.store import status
+    from src.database.session import session_scope
+
+    with session_scope() as db:
+        held = status(db)
+    return held | {
+        "releases": {k: {"version": v["version"], "approx_bytes": v["approx_bytes"]} for k, v in RELEASES.items()},
+        "host": UCDP_HOST, "max_file_bytes": MAX_FILE_BYTES, "last": last_outcome(),
+    }
+
+
+@router.post("/fetch")
+def conflict_fetch(body: _FetchBody) -> dict:
+    """Download this app's release for one dataset from ucdp.uu.se (EGRESSES) and make it the live one."""
+    from src.conflict.fetch import RELEASES
+    from src.ingest import kill_switch_active
+    from src.ingest.fetch_verdict import NETWORK_REFUSED
+
+    if body.dataset not in RELEASES:
+        raise HTTPException(status_code=422, detail="unknown UCDP dataset")
+    if kill_switch_active():
+        raise HTTPException(status_code=409, detail=NETWORK_REFUSED)
+    if not body.consent:
+        raise HTTPException(status_code=400, detail="consent required: this downloads a file from ucdp.uu.se")
+    try:
+        return {"started": True, "job": _LOAD_JOB.start(origin="fetch", dataset=body.dataset)}
+    except RuntimeError:
+        return {"started": False, "job": _LOAD_JOB.status()}
+
+
+#: The body types the import reads (the R315 pattern of the trail-bundle check): anything else, or none, answers 415 first.
+IMPORT_CONTENT_TYPES = frozenset({"application/octet-stream", "application/zip"})
+
+
+@router.post("/import")
+async def conflict_import(request: Request) -> dict:
+    """Load a UCDP release file the person downloaded themselves (a ZIP or a CSV). Sends nothing: works in airplane mode.
+
+    The body is the file itself (``application/octet-stream``), its name in the ``name`` query parameter; it is read to at most
+    the release bound and refused past it, before any check."""
+    from starlette.concurrency import run_in_threadpool
+
+    from src.conflict.files import MAX_FILE_BYTES, ReleaseRefused, check_release
+
+    media_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if media_type not in IMPORT_CONTENT_TYPES:
+        # A browser sends text/plain, form and multipart bodies cross-site without a preflight (R315): never read them.
+        raise HTTPException(status_code=415, detail="send the file as application/octet-stream or application/zip")
+    name = (request.query_params.get("name") or "")[:200]
+    declared = (request.headers.get("content-length") or "").strip()
+    if declared.isascii() and declared.isdigit() and (len(declared) > 12 or int(declared) > MAX_FILE_BYTES):
+        raise HTTPException(status_code=413, detail=f"the file is larger than the {MAX_FILE_BYTES} bytes a UCDP release can be here")
+    buf = bytearray()
+    async for chunk in request.stream():
+        buf += chunk
+        if len(buf) > MAX_FILE_BYTES:
+            raise HTTPException(status_code=413, detail=f"the file is larger than the {MAX_FILE_BYTES} bytes a UCDP release can be here")
+    data = bytes(buf)
+    del buf
+    try:
+        # Off the event loop: the ZIP's directory and the CSV's first line are read here.
+        release = await run_in_threadpool(check_release, data, name)
+    except ReleaseRefused as exc:
+        raise HTTPException(status_code=413 if exc.reason == "too_large" else 422, detail=str(exc)) from None
+    if _LOAD_JOB.status().get("state") == "running":
+        return {"started": False, "job": _LOAD_JOB.status()}
+    ticket = f"{release.dataset}-{release.version}"
+    _PENDING.clear()
+    _PENDING[ticket] = (data, name)
+    try:
+        return {"started": True, "dataset": release.dataset, "version": release.version,
+                "job": _LOAD_JOB.start(origin="file", dataset=release.dataset, ticket=ticket)}
+    except RuntimeError:
+        _PENDING.pop(ticket, None)
+        return {"started": False, "job": _LOAD_JOB.status()}
+
+
+@router.get("/load/status")
+def conflict_load_status() -> dict:
+    """Live status of the load job (state, progress, result, error)."""
+    return _LOAD_JOB.status()
