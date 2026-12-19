@@ -6114,6 +6114,7 @@
   "The backup's custody log was left out: it holds something this app does not make, so it was not read. The rest of the backup was imported.": "备份的保管日志已被略过：其中含有本应用不会创建的内容，因此未读取。备份的其余部分已导入。",
   "The backup's pending source deletions could not be checked: articles of a source that was being deleted may have been restored.": "无法检查备份中待处理的来源删除：正在删除的来源中的文章可能已被恢复。",
   "The backup's table {table} has no column {column}, which this app always makes, so the backup was not imported. Nothing was changed.": "备份中的表 {table} 没有本应用总会创建的列 {column}，因此未导入该备份。没有任何更改。",
+  "The backup's table {table} has no index on {column}, which this app always makes, so the backup was not imported. Nothing was changed.": "备份中的表 {table} 没有本应用总会创建的 {column} 索引，因此未导入该备份。没有任何更改。",
   "The backup's table {table} holds a row whose {column} is not a whole number, so the backup was not imported. Nothing was changed.": "备份中的表 {table} 有一行的 {column} 不是整数，因此未导入该备份。没有任何更改。",
   "The backup's table {table} uses a text ordering (collation) this app does not know, so the backup was not imported. Nothing was changed.": "备份中的表 {table} 使用了本应用不认识的文本排序规则（collation），因此未导入该备份。没有任何更改。",
   "The briefing could not be read just now": "目前无法读取简报",

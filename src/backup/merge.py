@@ -2483,6 +2483,17 @@ def _refuse_unwindowable_keys(con: sqlite3.Connection) -> None:
                 table=table,
                 column=key,
             ))
+        # The windows walk the key in order (``_keyset_hi``): without an index on it (a forged table that drops its
+        # primary key) every window would scan and sort the whole table, quadratic in its rows. SQLite's own plan says.
+        plan = " ".join(
+            str(r[3]) for r in _q(con, f'EXPLAIN QUERY PLAN SELECT "{key}" FROM inc."{table}" WHERE "{key}" > 0 ORDER BY "{key}" LIMIT 1')  # noqa: S608  # nosec B608 # table and key from the app's own fixed map above, never input
+        )
+        if not plan.startswith("SEARCH") or "TEMP B-TREE" in plan:
+            raise MergeError(sentence.said(
+                "the backup's corpus table {table} has no index on {column}, which this app always makes; it was not read",
+                table=table,
+                column=key,
+            ))
         # One aggregate per statement: SQLite seeks for a lone MIN or MAX and scans the table for the two together.
         lo, lo_value = _q(con, f'SELECT typeof(MIN("{key}")), MIN("{key}") FROM inc."{table}"')[0]  # noqa: S608  # nosec B608 # table and key from the app's own fixed map above, never input
         hi = _q(con, f'SELECT typeof(MAX("{key}")) FROM inc."{table}"')[0][0]  # noqa: S608  # nosec B608 # table and key from the app's own fixed map above, never input
@@ -3279,7 +3290,8 @@ def _insert_tracked(
 
     total, lo = 0, lo_min
     while lo < hi_max:
-        hi = _keyset_hi(con, src, src_key, lo, hi_max, step) or hi_max
+        hi = _keyset_hi(con, src, src_key, lo, hi_max, step)
+        hi = hi_max if hi is None else hi  # never ``or``: a bound of 0 is a bound
         total += _insert_window(con, batch_id, table, sql, (lo, hi))
         # Commit the window, then reopen. The step's progress-handler watcher
         # (see _step_watch) still owns stop-and-tick INSIDE each statement; this
@@ -5711,7 +5723,8 @@ def _adopt_article_metadata(con) -> dict:
     else:
         lo = lo_min
         while lo < hi_max:
-            hi = _keyset_hi(con, "articles", "id", lo, hi_max, step) or hi_max
+            hi = _keyset_hi(con, "articles", "id", lo, hi_max, step)
+            hi = hi_max if hi is None else hi  # never ``or``: a bound of 0 is a bound
             _one(lo, hi)
             con.execute("COMMIT")
             con.execute("BEGIN IMMEDIATE")

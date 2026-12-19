@@ -6114,6 +6114,7 @@
   "The backup's custody log was left out: it holds something this app does not make, so it was not read. The rest of the backup was imported.": "バックアップの管理ログは除外されました。このアプリが作らないものを含むため、読み込まれていません。バックアップの残りはインポートされました。",
   "The backup's pending source deletions could not be checked: articles of a source that was being deleted may have been restored.": "バックアップ内の保留中のソース削除を確認できませんでした。削除中だったソースの記事が復元された可能性があります。",
   "The backup's table {table} has no column {column}, which this app always makes, so the backup was not imported. Nothing was changed.": "バックアップのテーブル {table} に、このアプリが必ず作る列 {column} がないため、バックアップはインポートされませんでした。何も変更されていません。",
+  "The backup's table {table} has no index on {column}, which this app always makes, so the backup was not imported. Nothing was changed.": "バックアップのテーブル {table} に、このアプリが必ず作る {column} のインデックスがないため、バックアップはインポートされませんでした。何も変更されていません。",
   "The backup's table {table} holds a row whose {column} is not a whole number, so the backup was not imported. Nothing was changed.": "バックアップのテーブル {table} に、{column} が整数でない行があるため、バックアップはインポートされませんでした。何も変更されていません。",
   "The backup's table {table} uses a text ordering (collation) this app does not know, so the backup was not imported. Nothing was changed.": "バックアップのテーブル {table} が、このアプリの知らないテキストの並び順（照合順序）を使っているため、バックアップはインポートされませんでした。何も変更されていません。",
   "The briefing could not be read just now": "現在、ブリーフィングを読み取れませんでした",

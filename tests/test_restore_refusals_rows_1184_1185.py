@@ -580,3 +580,36 @@ def test_a_module_name_followed_by_a_non_ascii_space_is_not_fts5():
 def test_the_custody_line_shows_only_for_an_imported_item():
     js = (Path(__file__).resolve().parents[1] / "src" / "static" / "app-backup.js").read_text(encoding="utf-8")
     assert "if (_uxOutcome(it.state).ok && rep.custody && rep.custody.refused)" in js
+
+
+def test_a_window_bound_of_zero_is_a_bound(tmp_path):
+    """A keyset bound that lands on key 0 is a real bound, never "to the end" (delta read of rows 1193-1196)."""
+    from src.backup import merge as merge_mod
+
+    con = sqlite3.connect(":memory:")
+    con.execute("ATTACH ':memory:' AS inc")
+    con.execute("CREATE TABLE inc.t (id INTEGER PRIMARY KEY)")
+    con.executemany("INSERT INTO inc.t VALUES (?)", [(i,) for i in range(-9, 11)])
+    assert merge_mod._keyset_hi(con, "t", "id", -10, 10, 10) == 0
+    src = Path(merge_mod.__file__).read_text(encoding="utf-8")
+    assert "_keyset_hi(" in src and ") or hi_max" not in src
+
+
+def test_a_window_key_without_an_index_is_refused_by_name(tmp_path):
+    from src.backup import merge as merge_mod
+
+    work, inc = tmp_path / "work.db", tmp_path / "inc.db"
+    _build(work, 1)
+    _build(inc, 2)
+    con = sqlite3.connect(inc)
+    con.execute("DROP TABLE article_keywords")
+    con.execute("CREATE TABLE article_keywords (article_id INTEGER, keyword_id INTEGER, frequency INTEGER, "
+                "first_position INTEGER, last_position INTEGER, relevance_score FLOAT, created_at DATETIME)")
+    con.commit()
+    con.close()
+    before = _merge_state(work)
+    with pytest.raises(merge_mod.MergeError) as e:
+        merge_mod.merge_corpus(inc, work, _META, cache_mb=8)
+    assert str(e.value) == ("the backup's corpus table article_keywords has no index on article_id, which this app always "
+                            "makes; it was not read")
+    assert _merge_state(work) == before
