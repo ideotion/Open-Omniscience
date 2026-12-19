@@ -380,10 +380,15 @@ de métodos, evidencia firmada). Aún puede añadir una fuente e *Ingerir (Inges
 desde **Ajustes → Avanzado → Recopilación / Fuentes**.
 
 **Mediante la API:**
-Toda petición que cambia algo (POST, PUT, PATCH, DELETE) debe llevar el **token de acción** de la aplicación en la cabecera `X-OO-Action-Token`; si no, se rechaza (403). La aplicación crea uno nuevo en cada arranque; un programa en este equipo lo lee primero; las páginas de la aplicación lo hacen por usted. En una shell:
+Toda petición que modifique algo (POST, PUT, PATCH, DELETE) debe llevar el **token de acción** de la aplicación en la cabecera `X-OO-Action-Token`; si no, se rechaza (403). La aplicación crea uno nuevo en cada arranque. Un programa en este equipo debe leerlo primero; las páginas de la aplicación lo envían automáticamente. En una shell:
 ```bash
 # leer el token una vez por arranque de la aplicación (otra vez tras reiniciarla)
 H="X-OO-Action-Token: $(curl -s http://127.0.0.1:8000/api/legal/action-token | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
+```
+```powershell
+# Windows PowerShell: leer el token y pasar -Headers $H en cada escritura
+$H = @{ "X-OO-Action-Token" = (Invoke-RestMethod http://127.0.0.1:8000/api/legal/action-token).token }
+Invoke-RestMethod -Method Post -Headers $H http://127.0.0.1:8000/api/sources/1/ingest
 ```
 Cada escritura de abajo lo pasa con `-H "$H"`; las lecturas (GET) no necesitan nada.
 ```bash

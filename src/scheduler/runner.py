@@ -2610,6 +2610,7 @@ class BackgroundScheduler:
             from src.monitoring import tasks as _bgtasks
 
             tok = _bgtasks.register("briefing", "refreshing the Home briefing")
+            ran = False  # row 1114: a trim only after a refresh that ran (not after the heavy-tail give-up)
             try:
                 from src.briefing.service import refresh_briefing
 
@@ -2617,6 +2618,7 @@ class BackgroundScheduler:
                 if not self._acquire_heavy_tail("briefing refresh"):
                     self._briefing_owed = True  # the lane runs it when it ends (``_run_owed_briefing``)
                     return
+                ran = True
                 try:
                     with pinned_cache_path(cache_path), session_scope() as session:
                         refreshed = refresh_briefing(session)
@@ -2632,6 +2634,14 @@ class BackgroundScheduler:
             finally:
                 _bgtasks.finish(tok)
                 self._briefing_bg_lock.release()
+                # Row 1114: the session is closed and both locks let go; give the pages the refresh freed back.
+                if ran:
+                    try:
+                        from src.scheduler.hygiene import release_after_burst
+
+                        release_after_burst("a briefing refresh")
+                    except Exception:  # noqa: BLE001 - the trim (and its import) never replaces this work's outcome
+                        pass
                 # A give-up whose lane ended while this thread still held the lock above: that lane's
                 # ``_run_owed_briefing`` could not start a refresh then, so the last of the two to finish does.
                 if self._briefing_owed and not self._heavy_tail_lock.locked():

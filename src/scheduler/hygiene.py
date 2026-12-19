@@ -64,15 +64,30 @@ def _rss_mb() -> float | None:
         return None
 
 
+def _is_glibc() -> bool:
+    """Whether this process runs on glibc, the one allocator ``malloc_trim`` belongs to (row 1114): musl and the others
+    have no such call, and loading ``libc.so.6`` there is not this process's allocator. ``confstr`` answers only on glibc
+    and reads nothing from disk."""
+    try:
+        return bool(os.confstr("CS_GNU_LIBC_VERSION"))
+    except (AttributeError, ValueError, OSError):
+        return False
+
+
+def _trim_possible() -> bool:
+    """Whether ``malloc_trim`` can be called here: Linux on glibc, not turned off by ``OO_PASS_MALLOC_TRIM=0``."""
+    if os.getenv("OO_PASS_MALLOC_TRIM", "1") == "0":
+        return False
+    return sys.platform.startswith("linux") and _is_glibc()
+
+
 def _malloc_trim() -> bool:
     """glibc malloc_trim(0): return freed arena memory to the OS (Linux only).
 
     Returns True when the call was made (its own return value only says whether
     any memory was released; we log the measured RSS delta instead).
     """
-    if os.getenv("OO_PASS_MALLOC_TRIM", "1") == "0":
-        return False
-    if not sys.platform.startswith("linux"):
+    if not _trim_possible():
         return False
     try:
         import ctypes
@@ -81,6 +96,72 @@ def _malloc_trim() -> bool:
         return True
     except Exception:  # noqa: BLE001 - trim is an optimisation, never required
         return False
+
+
+#: Row 1114: whether a burst's trim is running, and the burst that ended while it ran. No timer and no extra thread: a
+#: burst that ends while another burst's trim runs leaves a note, and the running trim walks the arenas once more when it
+#: is done, so what the later burst freed is given back too. Bursts are minutes of work each, so trims cannot pile up.
+_burst_trim_lock = threading.Lock()
+_burst_trim: dict[str, Any] = {"running": False, "again": None}
+
+
+def _trim_measured(what: str) -> dict | None:
+    rss_before = _rss_mb()
+    if not _malloc_trim():
+        return None
+    rss_after = _rss_mb()
+    freed = round(rss_before - rss_after, 1) if rss_before is not None and rss_after is not None else None
+    _LOG.info("memory given back after %s: rss %s -> %s MB", what, rss_before, rss_after)
+    return {"after": what, "rss_mb_before": rss_before, "rss_mb_after": rss_after, "freed_mb": freed}
+
+
+def release_after_burst(what: str) -> dict | None:
+    """Give the memory a burst freed back to the system (row 1114), after a briefing refresh, the alert strip's refresh, a
+    bulk qualification run or the all-diagnostics archive build. Call it once the burst's locks and session are let go.
+    The briefing callers call it only after a refresh that ran and the alert strip only after a refresh that ran its
+    convergence scan; the qualification and diagnostics workers call it however their work ended.
+
+    Field evidence (12-16 diagnostics, glibc 2.41, 2 arenas): RSS stayed at 3.6 GB after a burst while the Python block
+    count fell from 36 M to 9 M; ``malloc_trim`` ran only after collect passes and merges. This is the trim alone, no
+    ``gc.collect`` (the burst's objects are freed by their counts when its frames return; a full collection of a large
+    heap would cost more than the trim). Linux on glibc only; ``OO_PASS_HYGIENE=0`` or ``OO_PASS_MALLOC_TRIM=0`` turn it
+    off. One trim runs at a time: a burst that ends while one runs is covered by one more walk of that trim. Returns the
+    measured record of the trim this call ran, or None. Never raises an Exception."""
+    try:
+        if not hygiene_enabled() or not _trim_possible():
+            return None
+        with _burst_trim_lock:
+            if _burst_trim["running"]:
+                _burst_trim["again"] = what
+                return None
+            _burst_trim["running"] = True
+    except Exception as exc:  # noqa: BLE001 - a trim is an optimisation, never required
+        log_failure(_LOG, "memory release after a burst failed", exc, level=logging.DEBUG)
+        return None
+    first: dict | None = None
+    try:
+        while True:
+            try:
+                rec = _trim_measured(what)
+            except Exception as exc:  # noqa: BLE001 - one failed walk does not end the loop or drop a waiting note
+                log_failure(_LOG, "memory release after a burst failed", exc, level=logging.DEBUG)
+                rec = None
+            first = first if first is not None else rec
+            with _burst_trim_lock:
+                again = _burst_trim["again"]
+                _burst_trim["again"] = None
+                if again is None:
+                    _burst_trim["running"] = False
+                    return first
+            what = again
+    except BaseException:
+        # An interrupt ended the walk: no trim stays marked running (else every later burst would only leave a note and
+        # trims would stop for the life of the process), and a note left during it is dropped. Only on this path: the
+        # normal return hands the flag back under the lock itself, and clearing it again here could unmark the trim of a
+        # burst that started in between.
+        with _burst_trim_lock:
+            _burst_trim["running"], _burst_trim["again"] = False, None
+        raise
 
 
 def release_pass_state() -> dict | None:

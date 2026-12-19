@@ -380,10 +380,15 @@ méthodologique, preuves signées). Vous pouvez toujours ajouter une source et *
 manuellement depuis **Paramètres → Avancé → Collecte / Sources**.
 
 **Via l'API :**
-Toute requête qui modifie quelque chose (POST, PUT, PATCH, DELETE) doit porter le **jeton d'action** de l'application dans l'en-tête `X-OO-Action-Token`, sinon elle est refusée (403). L'application en crée un nouveau à chaque démarrage ; un programme sur cet ordinateur le lit d'abord, les pages de l'application le font pour vous. Dans un shell :
+Toute requête qui modifie quelque chose (POST, PUT, PATCH, DELETE) doit porter le **jeton d'action** de l'application dans l'en-tête `X-OO-Action-Token`, sinon elle est refusée (403). L'application en crée un nouveau à chaque démarrage ; un programme sur cet ordinateur doit d'abord le lire. Les pages de l'application le font pour vous. Dans un shell :
 ```bash
 # lire le jeton une fois par démarrage de l'application (et à nouveau après un redémarrage)
 H="X-OO-Action-Token: $(curl -s http://127.0.0.1:8000/api/legal/action-token | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
+```
+```powershell
+# Windows PowerShell : lire le jeton, puis passer -Headers $H à chaque écriture
+$H = @{ "X-OO-Action-Token" = (Invoke-RestMethod http://127.0.0.1:8000/api/legal/action-token).token }
+Invoke-RestMethod -Method Post -Headers $H http://127.0.0.1:8000/api/sources/1/ingest
 ```
 Chaque écriture ci-dessous le transmet avec `-H "$H"` ; les lectures (GET) n'ont besoin de rien.
 ```bash

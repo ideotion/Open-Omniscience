@@ -385,6 +385,11 @@ Jede Anfrage, die etwas ändert (POST, PUT, PATCH, DELETE), muss das **Aktions-T
 # das Token einmal pro App-Start lesen (nach einem Neustart erneut)
 H="X-OO-Action-Token: $(curl -s http://127.0.0.1:8000/api/legal/action-token | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
 ```
+```powershell
+# Windows PowerShell: Token lesen, dann bei jedem Schreibzugriff -Headers $H mitgeben
+$H = @{ "X-OO-Action-Token" = (Invoke-RestMethod http://127.0.0.1:8000/api/legal/action-token).token }
+Invoke-RestMethod -Method Post -Headers $H http://127.0.0.1:8000/api/sources/1/ingest
+```
 Jeder Schreibzugriff unten übergibt es mit `-H "$H"`; Lesezugriffe (GET) brauchen nichts.
 ```bash
 # add a source

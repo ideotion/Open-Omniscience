@@ -122,6 +122,14 @@ Nas **execuções seguintes**, o armazenamento já está criado, então você va
 pedido de **desbloqueio** com a mesma senha. Execuções sem interface/por script a fornecem com
 `OO_DB_PASSPHRASE`; operar sem criptografia continua sendo uma escolha explícita (`OO_DB_PLAINTEXT=1`).
 
+**Enquanto a biblioteca abre.** Uma biblioteca grande pode demorar a abrir depois do
+desbloqueio. O aplicativo responde logo com uma página **Preparando o seu corpus…** que indica o
+passo em curso (abrir a base de dados, atualizar as estatísticas de pesquisa, carregar o
+catálogo de fontes, contar o seu corpus) e abre o aplicativo sozinho quando a biblioteca está
+pronta; um link seguido que trazia uma pesquisa é mantido. Se a base de dados não puder ser
+aberta, a página diz isso e pede que reinicie o aplicativo; o registro de diagnóstico indica o
+passo que falhou.
+
 ### A configuração guiada e a tela Início
 
 Depois de entrar, uma **configuração guiada (guided setup)** única dentro do aplicativo (uma caixa de diálogo em etapas) pode acompanhá-lo
@@ -381,6 +389,19 @@ a paleta de comandos (Ctrl/⌘-K).
   antiga saudação de destaque e a linha de "Ações rápidas" foram removidas — Início abre direto no
   Briefing.)*
 
+**Quando uma fonte de perigos falha.** O cabeçalho do painel **Alertas** mostra quando o
+instantâneo de perigos foi tirado e a sua idade. Se a fonte de terremotos (USGS) ou a de desastres
+(GDACS) falhou na última atualização, os seus registros anteriores ficam, e o cabeçalho diz que
+fonte falhou e a data dos registros mostrados, ou que nenhum dos seus registros é mostrado. Sem
+nenhum instantâneo, lê-se *Nenhum instantâneo local de perigos — silêncio não é segurança.*
+
+**Um arquivo que o aplicativo não conseguiu ler.** Se o arquivo que guarda as suas anotações,
+os seus agrupamentos aplicados, os seus cartões descartados ou os seus motivos de descarte não
+puder ser lido, o aplicativo não o trata como vazio. Renomeia-o para
+`<nome>.unreadable-<data e hora>` na sua pasta de dados, começa um arquivo novo, e uma linha
+no Início indica a cópia. Nada nela é apagado. A cópia não faz parte de uma cópia de segurança;
+mova-a ou apague-a depois de vê-la, e a linha desaparece.
+
 ### 3.0a Atividade e o Gerenciador de tarefas
 
 **Para que serve:** ver — e conduzir — tudo o que o aplicativo está fazendo em
@@ -540,6 +561,25 @@ Tudo se apoia em índices e é pesquisado somente nesta máquina; uma consulta d
 metade nunca é um erro. Escolher *"Executar a pesquisa booleana completa"* leva você a
 esta aba com a consulta já preenchida, de modo que todos os recursos acima ficam a um passo
 de distância.
+
+**O que uma pesquisa recusa e o que deixa de fora.** Uma pesquisa feita só de exclusões
+(`NOT election`, `-election`) não indica nada a procurar, por isso é recusada com uma mensagem
+clara, na lista e na exportação: acrescente uma palavra a encontrar ou um filtro como `source:`
+(`climate NOT opinion` funciona). Quando há um intervalo de datas, um artigo sem data de
+publicação não pode cair nele: a linha da contagem diz então quantos desses artigos também
+correspondiam e ficaram de fora (ou *pelo menos* quantos, ou que o número não foi contado em
+todos os arquivos da sua biblioteca).
+
+O **Histórico de pesquisa** fica desligado até você ligá-lo, na subaba **Avançado** da análise
+→ **Histórico de pesquisa** → *Manter um histórico das minhas pesquisas*. É guardado dentro da sua biblioteca nesta máquina (uma cópia de segurança da biblioteca o leva), nunca em uma exportação de artigos e nunca em um arquivo de diagnóstico;
+**Limpar o histórico** apaga todas as entradas. Enquanto está desligado, as suas abas de
+pesquisa abertas vivem só na memória da página: fecham-se com ela, e as abas que uma
+versão anterior guardou no armazenamento do navegador são removidas. A visualização simples guarda então só a visualização, a ordem e os âmbitos de país e de idioma, não as suas palavras.
+
+**Um link para um site externo pergunta primeiro.** Um clique nele, com o botão esquerdo ou
+o do meio, pergunta primeiro *Abrir esta ligação externa no seu navegador?* e mostra o endereço
+completo; os leitores de artigos e de leis perguntam do mesmo modo antes de qualquer pedido ao
+vivo.
 
 ### 3.1a Análise — a janela de corpora
 
@@ -1219,6 +1259,21 @@ preocupação, um aviso de retratação e um registo retirado do PubMed têm cad
 distintivo. Os ficheiros de atualização só trazem os artigos que a NLM reviu recentemente,
 por isso a maioria dos artigos citados pelos seus artigos **ainda não será encontrada**: o
 número deles é mostrado, e um artigo não encontrado aqui não falta por isso no PubMed.
+
+**Verificação de retratações com o Crossref.** Os arquivos de atualização trazem só revisões
+recentes, por isso um artigo retratado há anos pode aparecer aqui como um simples registro de
+revista. Sob o botão do PubMed, **Verificar retratações com o Crossref** pergunta a
+`api.crossref.org` se os artigos guardados aqui foram retratados ou corrigidos; o Crossref lista
+os avisos que as editoras e a Retraction Watch lhe comunicam. **O que sai do seu computador:**
+os DOI dos artigos guardados aqui (mostram que artigos as suas notícias citam), um pedido por
+cada um, 200 por execução por padrão e 1000 no máximo; o Crossref vê também o endereço de
+internet deste computador e a hora de cada pedido. Não é enviada nenhuma chave, nenhum nome nem
+nenhum contato. A verificação passa pela janela de consentimento e é recusada enquanto o modo
+de avião está ligado. Cada artigo mostra depois a resposta do Crossref ao lado da classe que o
+seu registro PubMed indica, nunca no seu lugar: retratação listada, outro aviso listado, nenhum
+listado, ou ausente do Crossref. *Nenhum listado* é o que o Crossref tinha nesse dia, não a
+prova de que o artigo se mantém, e um artigo nunca verificado lê-se *não verificado*, nunca
+*não retratado*. Quando a resposta do Crossref muda, a anterior é guardada com a sua data.
 
 ### 3.7 Wikipédia *(em Configurações → Wikipédia)*
 
@@ -1937,6 +1992,33 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
 
   A governança e as linhas vermelhas de uso duplo que delimitam tudo isso estão em
   [`GOVERNANCE.md`](GOVERNANCE.md) (também em **Ajuda e documentação**).
+
+**Importar: manter a análise feita por outra versão.** Para uma cópia de segurança analisada por
+outra versão do aplicativo (outro Python, Unicode ou biblioteca de divisão em palavras), a janela
+de importação oferece *Manter a análise de outra versão onde uma amostra coincide*, desmarcada
+por padrão. Sem ela, esses artigos são analisados de novo aqui, o que ocupa a maior parte do
+tempo de uma importação. Com ela, até 300 artigos ao acaso por língua são analisados de novo e
+comparados; onde todos coincidem, a análise dessa língua é mantida e cada um desses artigos fica
+marcado. Uma amostra não pode provar que todos os artigos coincidem: com 300 artigos
+coincidentes, a parte que difere é provavelmente inferior a 1% (confiança de 95%).
+**Configurações → Dados e cópia de segurança → Armazenamento → Análise verificada por amostra**
+conta os artigos marcados, e **Confirmá-los** volta a analisá-los em segundo plano; uma
+interrupção mantém a marca dos que ainda não foram confirmados.
+
+**Importar… → Cópias de proteção** lista as cópias completas da sua biblioteca que o aplicativo
+fez antes de uma importação mudar alguma coisa, e as cópias que uma criptografia não concluída
+deixou ao lado de uma base, cada uma com o seu tamanho; uma cópia que já pode ser excluída tem um botão **Excluir** (a cópia feita após a última importação concluída e verificada fica até que outra posterior o seja). Uma cópia
+restante que talvez não esteja criptografada é sobrescrita antes de ser excluída (num SSD ou num
+sistema de arquivos com cópia na escrita, a unidade pode ainda guardar cópias antigas dos seus
+blocos). Nada aqui pode ser excluído enquanto ocorre uma importação, restauração, cópia de segurança, instantâneo ou apagamento; uma cópia restante também espera enquanto ocorre uma criptografia, e uma cópia que uma criptografia ainda está fazendo nunca é excluída.
+
+**Instalações de IA e modo de avião.** Ficar offline (modo de avião ou o corte de rede) para de
+imediato o download de uma instalação de IA; a tarefa diz que parou porque o aplicativo
+ficou offline e que a instalação pode estar incompleta: volte a executá-la quando estiver
+online. Uma instalação iniciada dentro da janela que permitiu para downloads de IA pode
+terminar depois do prazo dessa janela: o consentimento diz isso antes de aceitar, e depois uma
+barra no topo mostra que ainda está transferindo, com **Parar**. Só esse download continua;
+qualquer outro pedido é recusado.
 
 ### 3.10 Ajuda e documentação
 
@@ -3154,6 +3236,16 @@ Um subconjunto curado de **documentos de direito consolidado** estáveis e bem c
 Rights Act do Reino Unido, o RGPD da UE, a Constituição dos EUA) já vem registrado para **acompanhamento de alterações**
 de fábrica.
 
+**Estados, províncias e outras subdivisões.** Uma lei pode pertencer a uma subdivisão de um
+país: uma linha do catálogo pode indicar `subdivision:` com o seu código ISO 3166-2 (como
+`DE-BY`), ou um identificador de relação do OpenStreetMap onde não existe código, e o leitor de
+leis mostra então uma linha **Subdivisão**. O relatório de cobertura de leis
+(`law-coverage.json` no arquivo de diagnóstico) tem uma seção subnacional para cinco famílias
+(estados dos EUA, Länder alemães, províncias canadenses, cantões suíços e estados da Índia), 130 jurisdições, cada uma em um de quatro estados: seguida, verificada mas ainda não seguida, não verificada, ou sem fonte elegível; as outras unidades de primeiro nível dos mesmos países são relatadas à parte. Numa
+instalação nova nenhuma está seguida nem verificada: os arquivos robots e as licenças das
+fontes candidatas ainda não foram lidos, e uma candidata nunca conta como verificada. Esta
+seção ainda não tem tela própria.
+
 ### Como funciona o acompanhamento (reaproveita o motor da Wikipedia)
 
 Para cada documento acompanhado, a primeira busca bem-sucedida é a **referência** imutável
@@ -3421,6 +3513,8 @@ Uma exportação, num ponto do tempo, de artigos selecionados, cada um com sua p
 do conteúdo, unidos por uma **raiz de Merkle com separação de domínio** e uma **assinatura Ed25519**.
 Verifique offline com `scripts/verify_evidence.py <bundle.json> [signer_pubkey]`.
 Exposto em `POST /api/reports/evidence` e `/api/reports/evidence/verify`.
+
+Um pacote feito a partir de uma pesquisa contém **todos** os artigos que ela encontrou, nunca apenas os mais relevantes: o manifesto regista a consulta, o número exato de resultados e que o conjunto está completo, e a verificação compara esse número com os itens. Uma pesquisa que encontra mais de 100 000 artigos (`OO_EVIDENCE_MAX_ARTICLES`) é recusada antes de se escrever o que quer que seja, com o número exato, para que a possa restringir; o anexo metodológico segue a mesma regra e mostra sempre o número exato. Antes da 0.7, um pacote feito a partir de uma pesquisa com mais de 20 000 resultados continha apenas os 20 000 melhores sem o dizer: volte a fazê-lo. O mesmo vale para um anexo metodológico feito então. A verificação confirma que um pacote é coerente consigo mesmo (a declaração do signatário face aos itens que contém); não consegue dizer se um pacote feito antes da 0.7, que não tem esse registo, foi cortado. O limite é lido quando a aplicação arranca.
 
 A chave de assinatura fica em `keys/evidence_ed25519.pem` na sua pasta de dados. Num armazenamento
 criptografado, ela é envolvida pela sua frase-senha (uma chave criada antes é envolvida, inalterada, na primeira vez
