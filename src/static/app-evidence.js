@@ -86,13 +86,35 @@
     // that or refuses; a search sends its selection unchanged (row 1135 checks it as it is read)
     function evidenceSaveBody(scope, plan) {
       const listed = scope && Array.isArray(scope.article_ids) && scope.article_ids.length;
-      if (!scope || !plan || !(listed || scope.dossier_qid)) return scope;
+      // row 1214: a search's save is checked against its review too (the set Search's reading matched then)
+      if (!scope || !plan || !(listed || scope.dossier_qid || scope.query)) return scope;
       const lo = plan.left_out || {};
       const expected = {articles: Number(plan.articles) || 0,
         left_out: {quarantined: Number(lo.quarantined) || 0, source_being_deleted: Number(lo.source_being_deleted) || 0}};
       // row 1202: the reviewed set itself, so a swap that keeps the counts is refused too
       if (typeof plan.ids_sha256 === "string" && /^[0-9a-f]{64}$/.test(plan.ids_sha256)) expected.ids_sha256 = plan.ids_sha256;
       return Object.assign({}, scope, {expected});
+    }
+
+    // Row 1214 (R1101): how the search was read, as Search read it: the forms in other languages each word added (and
+    // their languages), a word left as typed because it has several meanings, or expansion off. Text only.
+    function evidenceReadingHtml(plan, t, tf) {
+      const r = plan && plan.reading;
+      if (!r) return "";
+      if (!r.expand) return `<p class="muted">${esc(t("Other languages are not added, as in Search: only the words as typed are searched."))}</p>`;
+      const terms = (r.expanded_terms || []).map((x) => {
+        const langs = x.languages || {};
+        // each word isolated (FSI…PDI) so a right-to-left form cannot reorder its neighbours
+        const iso = (w) => "\u2068" + w + "\u2069";
+        const parts = Object.keys(langs).sort().map((l) => l + ": " + (langs[l] || []).map(iso).join(", "));
+        return iso(x.term) + " → " + parts.join("; ");
+      });
+      let out = terms.length
+        ? `<p class="muted">${esc(tf("Also searched in other languages, as in Search: {terms}", {terms: terms.join(" · ")}))}</p>`
+        : `<p class="muted">${esc(t("No word of this search has forms in other languages, so only the words as typed are searched."))}</p>`;
+      const several = r.not_expanded_several_senses || [];
+      if (several.length) out += `<p class="muted">${esc(tf("Not widened, because each has several meanings: {terms}", {terms: several.map((w) => "\u2068" + w + "\u2069").join(", ")}))}</p>`;
+      return out;
     }
 
     // scope is the selection the file will be written for: the case name it carries is the
@@ -104,7 +126,8 @@
       return `<p class="claim-method">${esc(method)}</p>`
         + `<p><b>${esc(tf("Articles: {n}", {n: _evNum(plan.articles)}))}</b> · ${esc(tf("Sources: {n}", {n: _evNum(plan.sources)}))}</p>`
         // row 1180 (R1096): a search scope is the query text alone; the analysis window's filters do not narrow the file
-        + (plan.scope_complete ? `<p class="muted">${esc(t("Every article the search query matched is in the file; none is left out for relevance. Filters such as dates, sources or languages are not applied: the file follows the query text alone."))}</p>` : "")
+        + (plan.scope_complete ? `<p class="muted">${esc(t("Every article the search matched is in the file, read as Search reads it (with the forms in other languages Search adds); none is left out for relevance. Filters such as dates, sources or languages are not applied: the file follows the query alone."))}</p>` : "")
+        + evidenceReadingHtml(plan, t, tf)
         + evidenceLeftOutHtml(plan, tf)
         + `<h4>${esc(t("What the file holds"))}</h4>` + evidenceMembersHtml(plan, t, tf)
         + evidenceDossierHtml(plan, t, tf)
@@ -198,7 +221,9 @@
 
     function _evListChanged(err) {
       const d = err && err.detail;
-      return !!(err && err.status === 409 && typeof d === "string" && d.indexOf("refused: the library changed while this was being made (a listed article") === 0);
+      return !!(err && err.status === 409 && typeof d === "string"
+        && (d.indexOf("refused: the library changed while this was being made (a listed article") === 0
+          || d.indexOf("refused: the library changed since the review") === 0));   // row 1214: a search's review
     }
 
     // Row 1135 (R1078): a search scope too large for one file is refused with its exact count, before anything is

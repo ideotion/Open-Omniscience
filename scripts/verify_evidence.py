@@ -67,6 +67,19 @@ def main(argv: list[str]) -> int:
     elif isinstance(scope, dict):
         _say(f"scope          : query {console_field(scope.get('query'))}, {console_field(scope.get('match_count'))} "
              f"matched, complete={console_field(scope.get('complete'))} (as stated by the signer)")
+        # row 1214: how the signer's Search read the query (cross-language expansion and the forms it added)
+        reading = scope.get("reading")
+        if isinstance(reading, dict):
+            _say(f"reading        : cross-language expansion {'on' if reading.get('expand') is True else 'off'}, "
+                 f"exact={console_field(reading.get('exact'))}, near={console_field(reading.get('near'))}")
+            for t in reading.get("expanded_terms") or []:
+                if isinstance(t, dict):
+                    _say(f"  expanded     : {console_field(t.get('term'))} -> {console_field(t.get('languages'))}")
+        elif reading is not None:
+            _say("reading        : present but not an object (not checked)")
+        else:
+            _say("reading        : not recorded (made before 0.7.0's row 1214: the query was read literally, "
+                 "without the forms in other languages Search adds)")
     else:
         _say("scope          : not recorded (an explicit selection, or a bundle made before 0.7: a search bundle "
              "made then held at most the 20,000 most relevant matches)")

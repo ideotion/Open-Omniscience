@@ -40,7 +40,7 @@ function extract(name) {
   return SRC.slice(at, j);
 }
 
-const FNS = ["_evNum", "evidenceLeftOutHtml", "evidenceSaveBody", "_evListChanged", "evidenceMembersHtml", "evidenceDossierHtml", "evidenceReviewHtml", "evidenceDoneHtml", "evidenceScopeRefusal"];
+const FNS = ["_evNum", "evidenceLeftOutHtml", "evidenceSaveBody", "_evListChanged", "evidenceMembersHtml", "evidenceDossierHtml", "evidenceReadingHtml", "evidenceReviewHtml", "evidenceDoneHtml", "evidenceScopeRefusal"];
 const src =
   "function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;'); }\n" +
   FNS.map(extract).join("\n") + "\n" +
@@ -168,7 +168,7 @@ assert.strictEqual(refusal(413, { reason: "something_else", matching: 1, limit: 
 assert.strictEqual(refusal(500, { reason: "scope_too_large", matching: 1, limit: 1 }), null);
 assert.strictEqual(refusal(409, "The evidence signing key cannot be used: x"), null);
 assert.strictEqual(R.evidenceScopeRefusal(null, tf), null);
-const completeLine = "Every article the search query matched is in the file; none is left out for relevance. Filters such as dates, sources or languages are not applied: the file follows the query text alone.";
+const completeLine = "Every article the search matched is in the file, read as Search reads it (with the forms in other languages Search adds); none is left out for relevance. Filters such as dates, sources or languages are not applied: the file follows the query alone.";
 assert.ok(visible(R.evidenceReviewHtml(Object.assign({}, PLAN, { scope_complete: true }), t, tf, null)).includes(completeLine));
 assert.ok(!visible(R.evidenceReviewHtml(PLAN, t, tf, null)).includes(completeLine), "an id list makes no such claim");
 
@@ -188,12 +188,17 @@ assert.ok(lc.includes("would not hold what the review showed") && !lc.includes("
 const lcm = R.evidenceScopeRefusal(Object.assign(new Error("x"), { status: 409, detail: "refused: the library changed while this was being made (a listed article was removed, set aside or brought back), so the file would not hold what the review showed. Nothing was written; try again." }), tf, { noReview: true });
 assert.ok(lcm.includes("would not hold the articles you selected") && !lcm.includes("review"), lcm);
 assert.strictEqual(refusal(422, { reason: "other" }), null);
+const DG0 = "b".repeat(64);
 // the save of a list sends back what the review showed; a search sends its selection unchanged
 const LS = { article_ids: [3, 4], case_name: null };
 assert.deepStrictEqual(R.evidenceSaveBody(LS, { articles: 2, left_out: { quarantined: 1, source_being_deleted: 0 } }),
   { article_ids: [3, 4], case_name: null, expected: { articles: 2, left_out: { quarantined: 1, source_being_deleted: 0 } } });
 assert.deepStrictEqual(R.evidenceSaveBody(LS, { articles: 2 }).expected.left_out, { quarantined: 0, source_being_deleted: 0 });
-assert.strictEqual(R.evidenceSaveBody(SCOPE_Q, PLAN), SCOPE_Q);
+// row 1214: a search's save is checked against its review as well (the set Search's reading matched then)
+assert.deepStrictEqual(R.evidenceSaveBody(SCOPE_Q, { articles: 14, ids_sha256: DG0 }),
+  Object.assign({}, SCOPE_Q, { expected: { articles: 14, left_out: { quarantined: 0, source_being_deleted: 0 }, ids_sha256: DG0 } }));
+assert.ok(!("expected" in SCOPE_Q), "the search selection itself is not changed");
+assert.strictEqual(R.evidenceSaveBody({ case_name: "x" }, PLAN).expected, undefined, "nothing to scope, nothing added");
 // row 1202: the reviewed set's digest rides along when the plan gives one, and a malformed one is not sent
 const DG = "a".repeat(64);
 assert.strictEqual(R.evidenceSaveBody(LS, { articles: 2, ids_sha256: DG }).expected.ids_sha256, DG);
@@ -273,3 +278,19 @@ console.log("evidence review node test: all checks passed");
   assert.ok(k.els["evidence-save"].disabled && k.els["evidence-status"].textContent === "Writing and signing the bundle…");
   console.log("evidence save refresh node test: all checks passed");
 })().catch((e) => { console.error(e); process.exit(1); });
+
+// --- row 1214: the review says how Search read the query ------------------------ //
+const unI = (s) => s.replace(/[\u2068\u2069]/g, "");
+const rd = (reading) => unI(visible(R.evidenceReadingHtml({ reading }, t, tf)));
+assert.strictEqual(R.evidenceReadingHtml({}, t, tf), "", "an id list has no reading to show");
+assert.ok(rd({ expand: false }).includes("Other languages are not added, as in Search"));
+const wide = rd({ expand: true, expanded_terms: [{ term: "climate", languages: { fr: ["climat"], de: ["klima"] } }],
+  not_expanded_several_senses: ["bank"] });
+assert.ok(wide.includes("Also searched in other languages, as in Search: climate → de: klima; fr: climat"), wide);
+assert.ok(wide.includes("Not widened, because each has several meanings: bank"), wide);
+assert.ok(rd({ expand: true, expanded_terms: [] }).includes("No word of this search has forms in other languages"));
+const rtl = R.evidenceReadingHtml({ reading: { expand: true, expanded_terms: [{ term: "x", languages: { ar: ["مناخ"] } }] } }, t, tf);
+assert.ok(rtl.includes("\u2068مناخ\u2069"), "a right-to-left form is isolated");
+const esc1 = R.evidenceReadingHtml({ reading: { expand: true, expanded_terms: [{ term: "<b>", languages: {} }] } }, t, tf);
+assert.ok(!esc1.includes("<b>") && esc1.includes("&lt;b&gt;"), "a term is escaped, never markup");
+console.log("evidence_review_node_test row 1214: reading assertions passed");

@@ -29,7 +29,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from src.analytics.quarantine_scope import _DELETING_SOURCES_SQL
-from src.database.fts import SearchQueryError, search_ids, search_total
+from src.database.fts import NEAR_DEFAULT, ExpandTerms, SearchQueryError, search_ids, search_total
 from src.database.models import Article
 from src.database.stand_in import not_a_stand_in_article
 from src.monitoring.secret_scrub import http_detail
@@ -87,26 +87,44 @@ SCOPE_CHANGED = (
 )
 
 
-def query_scope_ids(db: Session, query: str, *, limit: int | None = None) -> list[int]:
+SEARCH_CHANGED_SINCE_REVIEW = (
+    "refused: the library changed since the review (the search now matches another set of articles), "
+    "so the file would not hold what the review showed. Nothing was written; try again."
+)
+
+
+def query_scope_ids(
+    db: Session,
+    query: str,
+    *,
+    limit: int | None = None,
+    expand: ExpandTerms | None = None,
+    near_default: int = NEAR_DEFAULT,
+    exact: bool = False,
+) -> list[int]:
     """Every article id the Boolean ``query`` matches, ascending, or a 413 refusal naming the exact count.
 
     Never a relevance cut: the count is taken first, and the ids are read unranked with no cap below the limit. A
-    query with no text constraint matches nothing here, as before (``search_ids`` answered ``None``)."""
+    query with no text constraint matches nothing here, as before (``search_ids`` answered ``None``). Row 1214 (R1101):
+    ``expand``, ``near_default`` and ``exact`` are the reading Search used (its cross-language hook, its NEAR distance,
+    its exact mode), so the scope is the article set Search showed for the query; the count, the read and the recount
+    all use the same reading, so they describe one set."""
     cap = MAX_ARTICLES if limit is None else limit
     try:
-        total = search_total(db, query, exclude_quarantined=True)
+        total = search_total(db, query, exclude_quarantined=True, expand=expand, near_default=near_default, exact=exact)
         if total is None:
             return []
         if total > cap:
             raise too_large(total, cap)
         # cap + 1: an article stored between the count and this read cannot slip a cut set past the check below
-        ids = search_ids(db, query, limit=cap + 1, ranked=False, exclude_quarantined=True) or []
+        ids = search_ids(db, query, limit=cap + 1, ranked=False, exclude_quarantined=True, expand=expand,
+                         near_default=near_default, exact=exact) or []
     except SearchQueryError as exc:
         raise HTTPException(status_code=400, detail=http_detail(exc, "Invalid query: ")) from exc
     if len(ids) > cap:
         # articles were stored between the count and the read: count again, so the refusal names the exact number
         try:
-            recount = search_total(db, query, exclude_quarantined=True)
+            recount = search_total(db, query, exclude_quarantined=True, expand=expand, near_default=near_default, exact=exact)
         except SearchQueryError:  # pragma: no cover - the same query parsed a moment ago
             recount = None
         raise too_large(max(recount or 0, len(ids)), cap)

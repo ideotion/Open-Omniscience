@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from src.database.fts import NEAR_MAX, NEAR_MIN
 from src.database.models import Article
 from src.database.outlet import FEEDS_NOT_OUTLETS
 from src.database.session import get_db
@@ -32,6 +33,7 @@ from src.reporting.evidence_scope import (
     CHUNK,
     LIST_CHANGED,
     SCOPE_CHANGED,
+    SEARCH_CHANGED_SINCE_REVIEW,
     any_stored,
     explicit_ids,
     gate_listed_ids,
@@ -67,7 +69,22 @@ class EvidenceExpected(BaseModel):
 
 
 
-class EvidenceRequest(BaseModel):
+SenseChoice = Annotated[str, Field(max_length=200)]
+
+
+class SearchReading(BaseModel):
+    """Row 1214 (R1101): how Search read the query, so a search scope is the article set Search showed. The defaults are
+    Search's own: cross-language expansion on, the 40-form cap on, the reader's NEAR default, folded case."""
+
+    expand: bool = True
+    literal_cap: bool = True
+    ui_lang: str | None = Field(default=None, pattern=r"^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})?$")
+    sense: list[SenseChoice] | None = Field(default=None, max_length=64)
+    exact: bool = False
+    near: int | None = Field(default=None, ge=NEAR_MIN, le=NEAR_MAX)
+
+
+class EvidenceRequest(SearchReading):
     article_ids: list[ArticleId] | None = None
     query: str | None = None
     case_name: str | None = None
@@ -166,7 +183,10 @@ def plan_evidence(req: EvidenceRequest, db: Session = Depends(get_db)) -> dict:
         # row 1178: listed articles left out (quarantined, or from a source being deleted), shown before signing
         "left_out": (listed or {}).get("left_out") or {"quarantined": 0, "source_being_deleted": 0},
         # row 1202: the reviewed set itself, for a list or a dossier, so the save is checked against it and not only its counts
-        **({"ids_sha256": ids_sha256(ids)} if listed is not None else {}),
+        # row 1214: and for a search, whose set can change between the review and the save as a list's can
+        **({"ids_sha256": ids_sha256(ids)} if listed is not None or scope is not None else {}),
+        # row 1214 (R1101): how the query was read (cross-language expansion and its added forms), as the manifest records it
+        **({"reading": scope["reading"]} if scope is not None else {}),
         "sources": int(n_sources),
         "sources_note": FEEDS_NOT_OUTLETS,
         "item_fields": list(ITEM_FIELDS),
@@ -196,15 +216,55 @@ def verify_evidence(req: VerifyRequest) -> dict:
     return {"verified": ok, "reason": reason}
 
 
-class MethodsRequest(BaseModel):
+class MethodsRequest(SearchReading):
     article_ids: list[ArticleId] | None = None
+    expected: EvidenceExpected | None = None
     query: str | None = None
     case_name: str | None = None
     notes: str | None = None
     include_bundle: bool = False
 
 
-def _check_expected(req, ids, left_out) -> None:
+def _search_reading(req):
+    """Row 1214 (R1101): ``(expander, near, reading)`` for a search scope: Search's cross-language hook built from the
+    request exactly as ``/api/articles`` builds it, the NEAR distance it used, and the signed record of that reading."""
+    from src.api.main import _query_expander
+    from src.api.search_filters import _near_preference
+
+    expander = _query_expander(req.query, enabled=req.expand and not req.exact, ui_lang=req.ui_lang, senses=req.sense,
+                               cap=-1 if req.literal_cap else None)
+    near = int(req.near) if req.near is not None else _near_preference()
+    return expander, near
+
+
+def _reading_record(req, expander, near: int) -> dict:
+    """The manifest's and the appendix's record of how the query was read (row 1214): whether cross-language expansion
+    ran, and for each expanded term the forms added and their languages; a term left unexpanded because it has several
+    senses is named too, as Search names it."""
+    disclosure = expander.disclosure() if expander is not None else None
+    expanded, declined = [], []
+    for t in (disclosure or {}).get("terms") or []:
+        if t.get("expanded"):
+            added = [str(x) for x in t.get("added_terms") or []]
+            langs = {str(lang): [f for f in forms if f in added]
+                     for lang, forms in (t.get("by_language") or {}).items()}
+            expanded.append({"term": str(t.get("term")), "concept": t.get("concept"), "added_terms": added,
+                             "languages": {k: v for k, v in sorted(langs.items()) if v}})
+        elif t.get("declined"):
+            declined.append(str(t.get("term")))
+    return {
+        "expand": bool(req.expand and not req.exact),
+        "exact": bool(req.exact),
+        "near": near,
+        "literal_cap": bool(req.literal_cap),
+        "ui_lang": req.ui_lang,
+        "senses": sorted(req.sense or []),
+        "expanded_terms": expanded,
+        "not_expanded_several_senses": declined,
+    }
+
+
+def _check_expected(req, ids, left_out, *, refused: str = LIST_CHANGED) -> None:
     """Row 1178: a save that sends back what the review showed (``expected``) is refused (409) when the selection no
     longer gives exactly that: the library changed between the review and the save, and the file would hold a set the
     reader did not see. An explicit list and a dossier both send it; a request without it is not checked. With
@@ -213,9 +273,9 @@ def _check_expected(req, ids, left_out) -> None:
     if exp is None:
         return
     if exp.articles != len(ids) or exp.left_out.model_dump() != dict(left_out or {}):
-        raise HTTPException(status_code=409, detail=LIST_CHANGED)
+        raise HTTPException(status_code=409, detail=refused)
     if exp.ids_sha256 is not None and exp.ids_sha256 != ids_sha256(ids):  # row 1202: same counts, another set
-        raise HTTPException(status_code=409, detail=LIST_CHANGED)
+        raise HTTPException(status_code=409, detail=refused)
 
 
 def _selection(req, db) -> tuple[list[int], dict | None, dict | None]:
@@ -235,8 +295,14 @@ def _selection(req, db) -> tuple[list[int], dict | None, dict | None]:
         _check_expected(req, ids, left_out)
         return ids, None, {"count": len(ids), "left_out": left_out}
     if req.query:
-        ids = query_scope_ids(db, req.query)
-        return ids, {"query": req.query, "complete": True, "match_count": len(ids)}, None
+        # row 1214 (R1101): the query read as Search read it (cross-language expansion, NEAR, exact), recorded in the scope
+        expander, near = _search_reading(req)
+        ids = query_scope_ids(db, req.query, expand=expander, near_default=near, exact=req.exact)
+        # row 1214: the save is checked against what the review showed, as a list's is (the search's set, not its count)
+        _check_expected(req, ids, {"quarantined": 0, "source_being_deleted": 0}, refused=SEARCH_CHANGED_SINCE_REVIEW)
+        scope = {"query": req.query, "complete": True, "match_count": len(ids),
+                 "reading": _reading_record(req, expander, near)}
+        return ids, scope, None
     raise HTTPException(status_code=400, detail="Provide article_ids or query.")
 
 
@@ -335,6 +401,7 @@ def export_methods(req: MethodsRequest, db: Session = Depends(get_db)) -> dict:
         ),
         ids_given=None if scope is not None else len(set(req.article_ids or [])),
         left_out=(listed or {}).get("left_out"),
+        reading=(scope or {}).get("reading"),
     )
     if counted.n != len(ids):
         raise HTTPException(status_code=409, detail=SCOPE_CHANGED if scope is not None else LIST_CHANGED)

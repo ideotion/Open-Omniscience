@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-19,reporting,row 1214: methods appendix and evidence bundle follow Search's reading (cross-language expansion),shipped,PR pending,src/api/reporting.py;src/reporting/evidence_scope.py;src/reporting/methods.py;src/static/app-ai-tools.js;src/static/app-evidence.js,The exports select through Search's own expander and NEAR default; the manifest records the reading (expanded terms by language); cap and exact-count refusal apply to the expanded set; a search save is refused when the set changed since the review.
