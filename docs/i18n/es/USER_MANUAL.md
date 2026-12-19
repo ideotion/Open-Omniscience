@@ -1819,7 +1819,7 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
   - **Cada exportación es una copia de seguridad completa y nueva.** No se reutiliza nada de una anterior, así que una
     exportación cuesta el tiempo y el espacio de todo lo que seleccionó, y a cambio cada
     byte de esa carpeta lo escribió esa única pasada.
-  - **Verificar tras escribir** (Verify after writing) (activado por defecto). Cuando llega el último volumen, cada volumen se
+  - **Volver a leer cada volumen tras escribirlo y comprobarlo** (activado por defecto). Cuando llega el último volumen, cada volumen se
     vuelve a leer del destino y su suma de verificación se compara con la registrada cuando se
     escribió. Lee cada byte una segunda vez, lo que aproximadamente duplica lo que tarda una
     exportación en una unidad lenta; es lo único que detecta una unidad que aceptó
@@ -2007,8 +2007,8 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
   Las dos acciones **irreversibles** están una sección más abajo, en **Avanzado →
   Desinstalar y borrar**, deliberadamente lejos de todo lo anterior:
 
-  - **Borrado de emergencia**: borra de forma irreversible el corpus, las claves y las cachés de este equipo
-    (con doble confirmación). **Límite:** sobrescribir in situ *no* garantiza
+  - **Borrado de emergencia**: borra de forma irreversible el corpus y las claves de este equipo, y lo que esta página guardaba en el almacenamiento del navegador (sus pestañas de búsqueda, entre otras cosas)
+    (con doble confirmación). **El historial y la caché propios de su navegador están fuera del alcance de la aplicación:** su historial guarda las direcciones de las páginas que abrió, búsquedas incluidas, y las versiones hasta la 0.6.0 también dejaban que su caché guardara los artículos que leyó. Bórrelos en el propio navegador (*Borrar datos de navegación*: historial de navegación y archivos en caché). **Límite:** sobrescribir in situ *no* garantiza
     que los datos sean irrecuperables en SSD/flash; para eso, use cifrado de disco completo (LUKS/Qubes/Tails)
     y destruya la clave. También hay una CLI `panic` y un modo de ejecución `--ephemeral`
     (datos solo en RAM, borrados al salir).

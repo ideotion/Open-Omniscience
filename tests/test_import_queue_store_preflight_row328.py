@@ -3,8 +3,8 @@
 Open Omniscience - Global Intelligence Platform for Investigative Journalism
 Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 
-A corpus that a country-code migration left half done (R788) and a writer the restore may not stop (R659, an export:
-R712) refuse every restore. Asked only inside the run, each item paused collection first and a refusal in a checkpoint
+A corpus that a country-code migration left half done (R788) refuses every restore (since row 1110 a writer the restore may not
+stop, R659, or an export, R712, is waited for by the run instead of refusing it). Asked only inside the run, each item paused collection first and a refusal in a checkpoint
 group discarded the merges it held. The queue now asks both at its start, in ``run_restore``'s order (half-migrated
 first), with the same helpers and their fixed words. Pinned here: both refusals start nothing, the order, a job the
 restore may stop is never stopped by the start, and a start with nothing to restore asks neither.
@@ -42,12 +42,12 @@ def test_a_half_migrated_store_refuses_the_start_in_its_own_words(mgr, monkeypat
     assert mgr._passphrase == ""
 
 
-def test_a_writer_the_restore_may_not_stop_refuses_the_start(mgr, monkeypatch, tmp_path):
+def test_a_writer_the_restore_may_not_stop_no_longer_refuses_the_start(mgr, monkeypatch, tmp_path):
+    """Row 1110 (amends row 328's second half): a job the operator started, or an export, no longer refuses the start; the run waits
+    for it before each restore (tests/test_import_waits_for_background_work_row1110.py). The pre-flight does not even ask."""
     monkeypatch.setattr(MG, "refuse_half_migrated_store", lambda: None)
-    monkeypatch.setattr(MG, "writer_jobs_refusal", lambda: "a background job is writing to your corpus (x)")
-    with pytest.raises(ValueError, match="a background job is writing"):
-        mgr.start([{"kind": "legacy", "path": str(tmp_path / "f.oobak")}])
-    assert mgr.status()["state"] != "running"
+    monkeypatch.setattr(MG, "writer_jobs_refusal", lambda: pytest.fail("the start asked the writer check"))
+    ImportQueueManager._refuse_a_store_no_restore_may_enter([{"kind": "legacy", "path": str(tmp_path / "f.oobak")}])
 
 
 def test_the_start_never_stops_a_job_the_restore_may_stop(monkeypatch):

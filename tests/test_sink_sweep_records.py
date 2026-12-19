@@ -77,6 +77,16 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
     # stored or served, is one token of ``FAILURE_REASONS``. The API hands the exception to it and re-raises it unchanged.
     "src/stats/climate.py": {"the caught exception 'exc' is used outside a scrubbing call": 5},
     "src/api/climate.py": {"the caught exception 'exc' is used outside a scrubbing call": 2},
+    # row 1149 (R1087): the UCDP load hands its exception to ``failure_reason``, which reads the class (and, like climate's, our own
+    # kill-switch sentence at the START of the text, R298) and returns one token of ``FAILURE_REASONS``; that token is all the
+    # last-outcome record (``_note``, served as ``last``) keeps. The re-raised exception reaches the job's error and log only through
+    # BackgroundJob's scrubbed ``record_text``, and ``FetchRefused``/``ReleaseRefused``/``UcdpFormatError`` carry only the modules'
+    # own fixed sentences (integers, limits, the required column names, the regex-checked release name; never a byte of the file or
+    # of the server's answer); the upload endpoint serves that sentence and the fixed ``reason`` token.
+    "src/conflict/fetch.py": {"the caught exception 'exc' is used outside a scrubbing call": 4},
+    "src/api/conflict.py": {"the caught exception 'exc' is used outside a scrubbing call": 4},
+    # row 1149: ``zlib.error`` is the exception CLASS in the tuple of what reading a ZIP member can raise, never a log call
+    "src/conflict/files.py": {"zlib.error is kept as a name, a log call the scan cannot read": 1},
     # R689 (1): ``_await_unless_stopped`` hands a queued generation's exception from its thread to the waiting caller, which
     # raises it unchanged, exactly as a direct call would; it reads no text, stores nothing and logs nothing
     "src/api/llm.py": {"the caught exception 'exc' is used outside a scrubbing call": 1},
@@ -171,6 +181,7 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
     "src/ingest/urllib3_log.py": {"sys.exc_info() reads the exception being handled": 3},
     "src/database/corpus_lease.py": {"the caught exception 'exc' is used outside a scrubbing call": 2},  # the lease-file warning names the exception CLASS only (type(exc).__name__), never its words
     "src/safety/file_lock.py": {"the caught exception 'fault' is used outside a scrubbing call": 4},  # reads the errno of an OSError to tell a busy lock from a filesystem that cannot lock, a filesystem with no fsync from a failed one, and a folder that cannot be flushed from a failed flush (twice: the test and the errno name in the skip reason); its words are not used
+    "src/utils/drive_flush.py": {"the caught exception 'fault' is used outside a scrubbing call": 2},  # row 1074: reads the errno of a refused F_FULLFSYNC to tell a filesystem that cannot from a failed flush (raised), and names the errno in the skip reason; its words are not used
     "src/safety/state_file.py": {"the caught exception 'fault' is used outside a scrubbing call": 1},  # rows 1028/1052/1053: reads the errno of a failed state-file read to tell unreadable bytes (EIO, moved aside) from a busy or refused file (left alone); its words are not used
     "src/backup/restore_claim.py": {"the caught exception 'fault' is used outside a scrubbing call": 1},  # row 619: hands the OSError to file_lock._contended, which reads its errno to tell another holder (busy) from a filesystem that cannot lock; its words are not used
     "src/scheduler/settings.py": {"getattr reaches key, a way round the scan of the log calls": 1},

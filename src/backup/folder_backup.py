@@ -82,6 +82,7 @@ from src.backup.windows_names import name_unsafe_here
 from src.monitoring import sentence
 from src.monitoring.secret_scrub import log_failure, record_text
 from src.shared_text import said
+from src.utils.drive_flush import drive_flush
 
 MANIFEST_NAME = "oo-folder-backup.json"
 BACKUP_SCHEMA = "oo-folder-backup-1"
@@ -355,6 +356,7 @@ def _write_manifest_atomically(path: Path, text: str) -> None:
             fh.write(text.encode("utf-8"))
             fh.flush()
             os.fsync(fh.fileno())
+            drive_flush(fh.fileno())  # row 1074: on macOS, the drive's own cache too
         os.replace(tmp, path)
     except BaseException:
         tmp.unlink(missing_ok=True)
@@ -365,6 +367,7 @@ def _write_manifest_atomically(path: Path, text: str) -> None:
         return
     try:
         os.fsync(fd)
+        drive_flush(fd)  # row 1074: on macOS, the drive's own cache too
     except OSError:
         pass
     finally:
@@ -514,6 +517,7 @@ def _atomic_copy(
                         digest.update(chunk)
                 w.flush()
                 os.fsync(w.fileno())
+                drive_flush(w.fileno())  # row 1074: on macOS, the drive's own cache too
         if want_digest is not None and (digest is None or digest.hexdigest() != want_digest):
             raise CopyMismatch()  # the temp is removed below; the live name never appears
         if accept is not None:

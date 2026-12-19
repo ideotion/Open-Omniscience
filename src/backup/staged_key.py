@@ -45,6 +45,7 @@ from pathlib import Path
 from typing import Any
 
 from src.monitoring import sentence
+from src.utils.drive_flush import drive_flush
 
 #: How a staged copy came to be keyed: ``member`` = the backup's own encrypted member, opened with the passphrase that
 #: opens it (A1); ``ephemeral`` = a plaintext member re-keyed under a random key held only in this process (A2).
@@ -558,6 +559,7 @@ def seal_plaintext(path: os.PathLike[str] | str) -> None:
     # read-only handle (EBADF), which failed every backup import there.
     with open(sealed, "r+b") as fh:
         os.fsync(fh.fileno())
+        drive_flush(fh.fileno())  # row 1074: on macOS, the drive's own cache too
     os.replace(sealed, p)
     register(p, StagedKey(secret=secret, page_size=page_size, origin="ephemeral"))  # before anything else can fail
     for suffix in ("-wal", "-shm", "-journal"):
@@ -586,6 +588,7 @@ _CORPUS_OBJECTS: dict[str, str] = {
     "article_fts_title_au": "trigger",
     "article_fts_top_au": "trigger",  # row 1093 (R1057): logs rewritten articles for the per-word top lists
     "article_fts_top_ai": "trigger",
+    "article_fts_top_ad": "trigger",  # row 1106 (R1064): a deleted article's list rows go with it
     "keyword_mentions_all": "view",
     "trg_keyword_day_dirty_ad": "trigger",
     "trg_keyword_day_dirty_au": "trigger",

@@ -1789,7 +1789,7 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
   - **Toda exportação é um backup novo e completo.** Nada é reaproveitado de um anterior, então uma
     exportação custa o tempo e o espaço de tudo o que você selecionou — e, em troca, cada
     byte daquela pasta foi gravado por aquela única passagem.
-  - **Verificar após gravar [Verify after writing]** (ativado por padrão). Quando o último volume chega, cada volume é
+  - **Reler cada volume depois de escrito e verificá-lo** (ativado por padrão). Quando o último volume chega, cada volume é
     relido do destino e sua soma de verificação é comparada com a registrada quando ele
     foi gravado. Isso lê cada byte uma segunda vez, o que mais ou menos dobra o tempo de uma
     exportação numa unidade lenta; é a única coisa que detecta uma unidade que aceitou
@@ -1977,8 +1977,8 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
   As duas ações **irreversíveis** ficam uma seção mais abaixo, em **Avançado →
   Desinstalar e apagar**, deliberadamente longe de tudo o que está acima:
 
-  - **Apagamento de emergência** — exclui de forma irreversível o corpus, as chaves e os caches desta máquina
-    (com dupla confirmação). **Limite:** sobrescrever no próprio lugar *não* garante
+  - **Apagamento de emergência** — exclui de forma irreversível o corpus e as chaves desta máquina, e o que esta página guardava no armazenamento do navegador (suas abas de pesquisa, entre outros)
+    (com dupla confirmação). **O histórico e o cache do próprio navegador estão fora do alcance do aplicativo:** o histórico guarda os endereços das páginas que você abriu, pesquisas incluídas, e as versões até a 0.6.0 também deixavam o cache guardar os artigos que você leu. Limpe-os no próprio navegador (*Limpar dados de navegação*: histórico de navegação e arquivos em cache). **Limite:** sobrescrever no próprio lugar *não* garante
     que os dados sejam irrecuperáveis em SSD/flash — para isso, use criptografia de disco inteiro (LUKS/Qubes/Tails)
     e destrua a chave. Há também uma CLI `panic` e um modo de execução `--ephemeral`
     (dados só na RAM, apagados ao sair).

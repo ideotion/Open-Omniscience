@@ -252,7 +252,7 @@ API_OR_DATA_FILE = {
     "src/wiki/ores.py": ("**Wikipedia / Wikimedia**", "an API or a dump file, so no robots.txt read"),
 }
 #: Modules whose guarded session fetches a page or a document, so they call ``require_robots_allow`` first.
-READS_ROBOTS = {"src/ingest/ipcc_spm.py", "src/services/duckduckgo.py"}
+READS_ROBOTS = {"src/conflict/fetch.py", "src/ingest/ipcc_spm.py", "src/services/duckduckgo.py"}
 
 _FACTORIES = ("guarded_session", "following_session", "GuardedSession", "_session_for")
 

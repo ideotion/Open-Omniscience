@@ -1898,7 +1898,7 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
   - **Chaque export est une nouvelle sauvegarde complète.** Rien n'est réutilisé d'une sauvegarde antérieure, donc un
     export coûte le temps et l'espace de tout ce que vous avez sélectionné — et en échange, chaque
     octet de ce dossier a été écrit par ce seul passage.
-  - **Vérifier après l'écriture (Verify after writing)** (activé par défaut). Lorsque le dernier volume est écrit, chaque volume est
+  - **Relire chaque volume après l'écriture et le vérifier** (activé par défaut). Lorsque le dernier volume est écrit, chaque volume est
     relu depuis la destination et sa somme de contrôle comparée à celle enregistrée lors de son
     écriture. Cela relit chaque octet une seconde fois, ce qui double à peu près la durée d'un
     export sur un disque lent ; c'est la seule chose qui détecte un disque qui a accepté
@@ -2086,8 +2086,8 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
   Les deux actions **irréversibles** se trouvent une section plus bas, sous **Avancé →
   Désinstaller et effacer**, délibérément à l'écart de tout ce qui précède :
 
-  - **Effacement d’urgence** — supprime de façon irréversible le corpus, les clés et les caches sur cette machine
-    (double confirmation). **Limite :** l'écrasement sur place ne garantit *pas* l'impossibilité
+  - **Effacement d’urgence** — supprime de façon irréversible le corpus et les clés sur cette machine, ainsi que ce que cette page gardait dans le stockage du navigateur (vos onglets de recherche, entre autres)
+    (double confirmation). **L’historique et le cache propres à votre navigateur sont hors de portée de l’application :** son historique garde les adresses des pages ouvertes, recherches comprises, et les versions jusqu’à 0.6.0 laissaient aussi son cache garder les articles lus. Effacez-les dans le navigateur lui-même (*Effacer les données de navigation* : historique de navigation et fichiers en cache). **Limite :** l'écrasement sur place ne garantit *pas* l'impossibilité
     de récupération sur SSD/mémoire flash — pour cela, utilisez le chiffrement intégral du disque (LUKS/Qubes/Tails)
     et détruisez la clé. Il existe aussi une commande CLI `panic` et un mode d'exécution `--ephemeral`
     (données en RAM uniquement, effacées à la sortie).

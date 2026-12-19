@@ -168,7 +168,11 @@ def replace_with(path: str | os.PathLike[str], data: bytes, *, tmp: str | os.Pat
             made = True
             fh.write(data)
             fh.flush()
+            # Imported here, not at module import: this module stays import-light (r312).
+            from src.utils.drive_flush import drive_flush
+
             os.fsync(fh.fileno())
+            drive_flush(fh.fileno())  # row 1074: on macOS, the drive's own cache too
         os.replace(t, p)
     except BaseException:
         if made:  # only the file this call created: never one that appeared at the name meanwhile

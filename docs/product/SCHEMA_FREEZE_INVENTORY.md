@@ -9,7 +9,7 @@ pending column is declared additive, is the audit's judgement and is not written
 
 ## 1. Main database: the migration chain
 
-Head: `d1085a5c3e7b` (94 migrations, base first).
+Head: `e1149c0f1a7d` (95 migrations, base first).
 
 | # | revision | after | file |
 |---|---|---|---|
@@ -107,8 +107,9 @@ Head: `d1085a5c3e7b` (94 migrations, base first).
 | 92 | `d7e3b1a9c4f2` | `c2f6a8e4d1b7` | `d7e3b1a9c4f2_feed_recent_outcomes.py` |
 | 93 | `c3f7a1e9d5b2` | `d7e3b1a9c4f2` | `c3f7a1e9d5b2_feed_proposals.py` |
 | 94 | `d1085a5c3e7b` | `c3f7a1e9d5b2` | `d1085a5c3e7b_article_sample_checks.py` |
+| 95 | `e1149c0f1a7d` | `d1085a5c3e7b` | `e1149c0f1a7d_conflict_events.py` |
 
-## 2. Main database: tables (68, from `src/database/models.py`)
+## 2. Main database: tables (70, from `src/database/models.py`)
 
 ### `ai_custom_prompt`
 
@@ -370,6 +371,58 @@ Head: `d1085a5c3e7b` (94 migrations, base first).
 | `unit` | VARCHAR(16) | no |  |
 | `source` | VARCHAR(255) | yes |  |
 | `created_at` | DATETIME | yes |  |
+
+### `conflict_datasets`
+
+| column | type | null | key |
+|---|---|---|---|
+| `dataset` | VARCHAR(16) | no | primary |
+| `version` | VARCHAR(16) | no |  |
+| `origin` | VARCHAR(8) | no |  |
+| `loaded_at` | DATETIME | yes |  |
+| `events` | INTEGER | no |  |
+| `tally_json` | TEXT | yes |  |
+| `replaced_version` | VARCHAR(16) | yes |  |
+| `replaced_events` | INTEGER | yes |  |
+| `attribution` | TEXT | no |  |
+
+### `conflict_events`
+
+| column | type | null | key |
+|---|---|---|---|
+| `id` | INTEGER | no | primary |
+| `dataset` | VARCHAR(16) | no |  |
+| `version` | VARCHAR(16) | no |  |
+| `event_id` | INTEGER | no |  |
+| `violence_type` | INTEGER | yes |  |
+| `conflict_id` | INTEGER | yes |  |
+| `conflict_name` | VARCHAR(300) | yes |  |
+| `dyad_name` | VARCHAR(300) | yes |  |
+| `side_a` | VARCHAR(300) | yes |  |
+| `side_b` | VARCHAR(300) | yes |  |
+| `country` | VARCHAR(120) | yes |  |
+| `country_gw` | INTEGER | yes |  |
+| `iso2` | VARCHAR(2) | yes |  |
+| `region` | VARCHAR(60) | yes |  |
+| `adm_1` | VARCHAR(200) | yes |  |
+| `adm_2` | VARCHAR(200) | yes |  |
+| `where_description` | VARCHAR(500) | yes |  |
+| `where_prec` | INTEGER | yes |  |
+| `event_clarity` | INTEGER | yes |  |
+| `date_start` | VARCHAR(10) | yes |  |
+| `date_end` | VARCHAR(10) | yes |  |
+| `date_prec` | INTEGER | yes |  |
+| `latitude` | FLOAT | yes |  |
+| `longitude` | FLOAT | yes |  |
+| `deaths_low` | INTEGER | yes |  |
+| `deaths_best` | INTEGER | yes |  |
+| `deaths_high` | INTEGER | yes |  |
+| `deaths_a` | INTEGER | yes |  |
+| `deaths_b` | INTEGER | yes |  |
+| `deaths_civilians` | INTEGER | yes |  |
+| `deaths_unknown` | INTEGER | yes |  |
+| `number_of_sources` | INTEGER | yes |  |
+| `source_original` | VARCHAR(500) | yes |  |
 
 ### `corpus_id_counter`
 

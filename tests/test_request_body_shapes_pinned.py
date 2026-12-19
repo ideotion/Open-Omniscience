@@ -61,6 +61,14 @@ _NEEDS_ANALYSIS_EXTRA = {("POST", "/api/commodities/{symbol}/prices/import-csv")
 # "file::function" -> the route it serves and why a raw body is read there. The route is a "declares no body" operation in the schema
 # (that is how a raw reader hides), which test_each_raw_reader_serves_a_route_that_declares_no_body pins.
 _RAW_BODY_READERS: dict[str, tuple[tuple[str, str], str]] = {
+    "src/api/conflict.py::conflict_import": (
+        ("POST", "/api/conflict/import"),
+        "a UCDP GED or Candidate release file the person downloaded, posted as the raw body (row 1149, offline path); any Content-Type "
+        "but application/octet-stream or application/zip, or none, answers 415 before the body is read; a declared length past "
+        "MAX_FILE_BYTES (128 MiB) is refused before reading and the stream stops at the chunk that crosses it (413); the bytes are "
+        "checked (ZIP shape, release name, header) before anything is written, then held in memory for the one load job, which "
+        "writes conflict_datasets and conflict_events with the atomic swap (tests/test_conflict_store.py)",
+    ),
     "src/api/claims.py::verify_claim_trail_bundle": (
         ("POST", "/api/claims/trail-bundle/verify"),
         "a trail bundle is posted as the raw ZIP body; a pure check (no database, no write); the read itself is bounded at MAX_VERIFY_BYTES (413): "

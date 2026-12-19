@@ -2088,11 +2088,13 @@ scoreboard anyway). The UX is the ethical load-bearing wall, not polish.
 
 ---
 
-## Poll analysis — the published questionnaire and its toplines, read directly (design note, 2026-12-18; RC12 = c places it in 0.8; designed-only)
+## Poll analysis — the published questionnaire and its toplines, read directly (design note, 2026-12-18; RC12 = c places it in 0.8; ruled 2026-12-18, the first data row open)
 
-> **Status: DESIGN NOTE ONLY (the coordinator's ruling of 2026-12-18 under the maintainer's autonomy grant; the project register's R1086, of 2026-12-18, not yet back-filled into `docs/ledger/RULINGS_INDEX.md`).**
-> No code, no data row, no catalogue entry and no fetch follow from this section until it is ruled on (by the maintainer,
-> or by the coordinator under that grant). It rewrites the earlier section of 2026-06-15 («auditing METHOD,
+> **Status: RULED 2026-12-18 (the coordinator, under the maintainer's autonomy grant of the same day; the note itself
+> is the project register's R1086, and the ruling on its four points takes the register's next number, which Plan gives;
+> neither is back-filled into `docs/ledger/RULINGS_INDEX.md` yet).** The ruling is written out at the end of this section.
+> It opens the first data row with no fetch at all: an offline import of a small file of the app's own format and the
+> structural flags (row 1166, slice S1). It rewrites the earlier section of 2026-06-15 («auditing METHOD,
 > never adjudicating RESULTS»), which the maintainer said had not been properly interpreted (G6, 2026-09-15): «I
 > initially wanted the app to ingest poll data information to allow users to see them and interpret them directly instead
 > of hearing people talk and discuss about them. Let's empower users with raw poll results. Let them access to the poll's
@@ -2113,7 +2115,7 @@ row per person) is private, licensed or confidential, and some toplines circulat
 
 - **In scope: what a publisher has itself made public** — a questionnaire and its topline results published on the
   pollster's, the sponsor's or a public body's own site (a PDF or a page), or required to be published by a code the
-  pollster belongs to. Candidates to check when a data row opens (written from memory, none verified here; each needs its
+  pollster belongs to. Candidates to check when a data row opens (ruled 2026-12-18: Eurobarometer first, the others wait; see the ruling below) (written from memory, none verified here; each needs its
   rules and terms read first): members of the British Polling Council, whose rules are understood to ask for the full
   wording and tables of a poll made public; members of the AAPOR Transparency Initiative; public-body surveys such as the
   European Commission's Eurobarometer, whose questionnaires and results the Commission publishes; and national statistics
@@ -2128,7 +2130,7 @@ row per person) is private, licensed or confidential, and some toplines circulat
 - **Personal data: none.** A published topline is an aggregate; nothing about a respondent is ever stored. A field
   interviewer, a respondent quote or a named panel member, where a publication prints one, is not kept.
 
-**How it arrives (a sketch for the data row to confirm, not a design decision).** The same pattern as the other keyless
+**How it arrives (a sketch for the data row to confirm, not a design decision; ruled 2026-12-18 to fixed file addresses with no listing, and no fetch is built yet: see the ruling below).** The same pattern as the other keyless
 verticals: an operator-chosen list of publishers, one consented fetch per publisher behind the ONE consent popup
 (invariant #14) and the kill switch, robots fail-closed, the document kept as fetched with its date and hash, and the
 questions and toplines extracted from it **with the page or line each came from**, so a reader can check every extracted
@@ -2173,12 +2175,49 @@ one figure.**
 - **Toplines side by side, never averaged.** Two polls on one question are shown next to each other with their dates,
   modes and sample sizes; the app draws no line through them.
 
-**What the ruling on this note must settle before a data row opens.** (1) Whether the in-scope line above
+**What the ruling on this note had to settle before a data row opened.** (1) Whether the in-scope line above
 is the right line (published by the publisher itself; nothing needing an account). (2) The first publishers to check, and
 that each brings its host, terms, robots and licence first (the pattern asked of the UCDP download). (3) Whether the structural flags may ship
 before any wording list exists (this note proposes yes: they need no language). (4) Where a poll shows: proposed beside the
 elections in the Agenda tab (its Elections coverage view) and on the dossier's elections rail for a country, never
 on Home as a Lead on its own.
+
+**The ruling (the coordinator, 2026-12-18 20:59 and 21:01 UTC).**
+1. *Scope: yes, as written.* Added: every poll shown carries its publisher, field dates, sample size and method as
+   published, and says «not published» where one is missing, never a guess.
+2. *Eurobarometer only, at first.* Before any network code, its exact host, terms, robots file and licence come to the
+   coordinator, read from the live pages, or marked unverified where they could not be read. The same shape as the
+   UCDP ruling: fixed file addresses written into the release, no listing or guessing, a consent naming the host and the
+   size in 12 languages, refused in airplane mode, nothing from the library sent, an offline path for a file the person
+   downloaded, and an additive table covered by backup, restore, wipe and export. Members of the British Polling Council
+   wait for a separate ruling.
+3. *Structural flags first: yes,* each showing the exact printed text and the principle it cites. No per-language wording
+   list and no score in 0.8.
+4. *Placement: yes.* The Agenda's elections view (its Elections coverage view) and a country dossier's elections rail only, never a Lead on Home.
+
+With this, the first data row may open.
+
+The second message set the first data row's limits. Build the structural flags and the offline import, and no egress
+code. Do not write a reader for a file layout nobody here has seen: until a real published Eurobarometer «Volume A»
+and its questionnaire have been read, the offline import takes a small documented format of the app's own (the questions,
+the printed options in order, the published toplines, the publisher, the field dates, the sample size, the method, and the
+source address as text), and a Eurobarometer-specific reader waits. A dropped file is untrusted input: its size is bounded,
+any archive member and uncompressed size checked, no macro or external link followed, no formula evaluated.
+
+*Where this stands (the lane's note, not the ruling's words):* the build sandbox could not reach europa.eu or
+data.europa.eu, so every Eurobarometer host fact (host, terms, robots file, licence, file addresses) is unverified;
+reading the robots file, the terms and the file addresses is on the maintainer's optional list and blocks nothing.
+**No fetch is built.**
+
+*How the first slice is to meet it (the lane's design, not the ruling's words; not yet on main):* the app's own format
+is to be a small JSON file, read only when it is that, with a workbook, an archive or a PDF refused by its first bytes.
+Its flags are to rest on what the file marks, because the app reads no words: which option is the middle of a scale, a
+«don't know», or on which side of a scale (for *unbalanced options*, *no middle option* and *no «don't know»*); whether
+a question is an agree/disagree statement (a per-question format mark); and which questions share a subject (a
+per-question topic mark, for *order*). Each flag is to say that it rests on the file's marks. So for 0.8 the structural
+flag above that needs the words themselves («two questions in one») waits, the wording flags wait (ruling point 3), the publishers named in
+the scope list other than Eurobarometer wait (point 2), and the consented fetch sketched under «How it arrives» stays
+unbuilt.
 
 ---
 

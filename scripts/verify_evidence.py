@@ -70,6 +70,15 @@ def main(argv: list[str]) -> int:
     else:
         _say("scope          : not recorded (an explicit selection, or a bundle made before 0.7: a search bundle "
              "made then held at most the 20,000 most relevant matches)")
+    # row 1178: a bundle made from a list of ids or a dossier says how many articles it left out and why
+    left_out = manifest.get("left_out")
+    well_formed = (isinstance(left_out, dict) and set(left_out) == {"quarantined", "source_being_deleted"}
+                   and all(type(v) is int and v >= 0 for v in left_out.values()))
+    if "left_out" in manifest and not well_formed:
+        _say("left_out       : present but malformed (the check below fails it)")
+    elif well_formed:
+        _say(f"left_out       : {console_field(left_out.get('quarantined'))} set aside (quarantined), "
+             f"{console_field(left_out.get('source_being_deleted'))} from a source being deleted (as stated by the signer)")
     _say(f"public_key     : {console_field(bundle.get('public_key') if isinstance(bundle, dict) else None)}")
     _say(f"VERIFIED       : {ok}  ({reason})")
     return 0 if ok else 1

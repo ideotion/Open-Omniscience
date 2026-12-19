@@ -494,7 +494,8 @@ async function run() {
   // ============== T10: the top-bar chip's count reaches the screen, keyed ============== //
   function chip(lang) {
     const I = i18n(lang);
-    const el = (id) => ({id, hidden: true, textContent: "", classList: {toggle() {}, remove() {}}});
+    const el = (id) => ({id, hidden: true, textContent: "", classList: {toggle() {}, remove() {}},
+      setAttribute(k, v) { this.attrs = Object.assign(this.attrs || {}, {[k]: v}); }});
     const els = {"activity": el("activity"), "activity-host": el("activity-host"), "activity-label": el("activity-label")};
     const src = [FMTNUM, "let _inflight = 0, _bg = null, _curHost = null, _netOnline = true, _bgProgress = null;",
       extract("_paintActivity", null, CORE),

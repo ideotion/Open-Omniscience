@@ -1602,7 +1602,7 @@ _REAL_P0 = rr._p0_into_dated_folder  # likewise: the P0 phase the run really has
 
 _SPACE_ERROR = ("BackupSpaceError: Not enough free space for the restore staging: needs about 38.0 GB, only 14.7 GB "
                 "free at /d/.restore-release-run-own-backup-1/restore-staging. Free up space or choose another "
-                "location, or use the large-data/volume backup for a big corpus.")
+                "location.")
 
 _OK_CHILD = {"ok": True, "restore": {"kind": "volume-set", "committed": True},
              "counts": {"articles": 412, "sources": 9, "keywords": 30},
