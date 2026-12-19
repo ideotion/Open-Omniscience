@@ -109,7 +109,8 @@ def console_wrap(text: object, *, first: str, rest: str, width: int = 79) -> lis
     if not rest.startswith(" "):
         raise ValueError("continuation lines must be indented")
     lines: list[str] = []
-    prefix, used, chunk = first, display_width(first), []
+    chunk: list[str] = []
+    prefix, used = first, display_width(first)
     for ch in str(text):
         w = _char_width(ch)
         if chunk and used + w > width:
