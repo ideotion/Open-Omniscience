@@ -83,15 +83,22 @@ from src.api.main import app
 out = {}
 with TestClient(app, base_url="http://127.0.0.1:8000") as c:
     out["state"] = c.get("/api/system/lock-state").json().get("state")
-    if wrong_first:
-        out["wrong"] = c.post("/api/system/unlock", json={"passphrase": "not-it"}, headers={"Origin": "http://127.0.0.1:8000"}).status_code
     tok = c.get("/api/legal/action-token").json()["token"]
+    if wrong_first:  # row 1078: with the token, so the wrong passphrase really reaches the unlock route
+        w = c.post("/api/system/unlock", json={"passphrase": "not-it"}, headers={"Origin": "http://127.0.0.1:8000", "X-OO-Action-Token": tok})
+        out["wrong"] = w.status_code
+        out["wrong_reached_route"] = w.headers.get("X-OO-Action-Token-Refused") is None
     here = {"Origin": "http://127.0.0.1:8000"}
     path, body = {"panic": ("/api/safety/panic", {"confirm": True}),
                   "uninstall": ("/api/safety/uninstall", {"confirm": True, "mode": "secure"}),
                   "decline": ("/api/legal/decline", {"confirm": True, "word": "UNINSTALL"})}[action]
-    out["no_origin"] = c.post(path, json=body, headers={"X-OO-Action-Token": tok}).status_code
-    out["no_token"] = c.post(path, json=body, headers=here).status_code
+    r = c.post(path, json=body, headers={"X-OO-Action-Token": tok})
+    out["no_origin"] = r.status_code
+    out["no_origin_layer"] = "route" if r.headers.get("X-OO-Action-Token-Refused") is None else "middleware"
+    out["no_origin_detail"] = r.json().get("detail")
+    r = c.post(path, json=body, headers=here)
+    out["no_token"] = r.status_code
+    out["no_token_layer"] = "middleware" if r.headers.get("X-OO-Action-Token-Refused") == "1" else "route"
     out["foreign"] = c.post(path, json=body, headers={"Origin": "http://127.0.0.1:9999", "X-OO-Action-Token": tok}).status_code
     out["no_confirm"] = c.post(path, json={**body, "confirm": False}, headers={**here, "X-OO-Action-Token": tok}).status_code
     out["db_after_refusals"] = db.exists()
@@ -150,9 +157,12 @@ def test_each_wipe_runs_from_a_locked_encrypted_store_and_leaves_nothing(tmp_pat
     out, data = _run(tmp_path, action, wrong_first)
     assert out["state"] == "locked", out
     if wrong_first:
-        assert out["wrong"] in (400, 401, 403), out
+        assert out["wrong"] in (400, 401, 403) and out["wrong_reached_route"], out
     # refused before anything: no Origin, no token, another origin; the confirmation still required with both
     assert (out["no_origin"], out["no_token"], out["foreign"]) == (403, 403, 403), out
+    # row 1078: the missing token is refused by the every-route check; the missing Origin by the wipe route's own stricter rule (row 1034)
+    assert (out["no_origin_layer"], out["no_token_layer"]) == ("route", "middleware"), out
+    assert out["no_origin_detail"] == action_token.REFUSED, out  # the wipe route's own words (row 1034), not the Origin middleware's
     assert out["no_confirm"] == 400, out
     assert out["db_after_refusals"] is True
     assert out["status"] == 200, out

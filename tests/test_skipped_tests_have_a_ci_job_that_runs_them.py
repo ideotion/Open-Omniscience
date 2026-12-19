@@ -71,13 +71,17 @@ _NOT_A_SKIP = {
     ),
 }
 
-#: The gap, measured 2026-10-28: file -> the package(s) it skips on. What is left is the two playwright files; the nineteen duckdb ones were named
+#: The gap, measured 2026-10-28: file -> the package(s) it skips on. What is left is the two playwright files and (2026-12-18) row 1035's codec file; the nineteen duckdb ones were named
 #: in the ``columnar`` job's first pytest step (R392) and their lines deleted, as docs/ledger/lessons.d/2026-10-28-tests-no-ci-job-runs.md asked.
 #: Delete a line when a job starts running the file; the test below fails until you do.
 KNOWN_UNCOVERED = {
     # [uiwalk] (playwright) needs a Chromium download as well; no job installs either, the UI click-through runs by hand per release
     "tests/test_analytics45_generate.py": "playwright",
     "tests/test_ui_walk_playwright.py": "playwright",
+    # row 1035: the bounded-decompression bombs per optional codec. No job installs the [compression] extra (zstandard, lz4), and
+    # blosc and python-snappy are no dependency at all (the store reads them only if the user installed them); the stdlib codecs'
+    # cases (zlib, bz2, lzma, gzip) in the same file run in the full-suite jobs (test and core-only on every PR that is not docs-only and on main; the scheduled portability lanes too)
+    "tests/test_decompress_bounded_row1035.py": "blosc+lz4+snappy+zstandard",
 }
 
 _EXTRA_RE = re.compile(r'-e\s+["\']?\.\[([^\]]*)\]')

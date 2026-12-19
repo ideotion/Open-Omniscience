@@ -477,9 +477,13 @@ def _pressure_record(hwm: dict[str, Any]) -> dict[str, Any] | None:
         stack = t.get("stack") or []
         name = tokenise_paths(scrubbed_name(str(t.get("name") or "?")) or "?")
         frame = tokenise_paths(str(stack[0])) if stack else None
+        route = t.get("route")
         threads.append({
             "name": _cut_text(name, _THREAD_NAME_MAX),
             "frame": None if frame is None else _cut_text(frame, _FRAME_MAX),
+            # Row 1119: the route template the request thread served (static text of the route, never a request value).
+            # Not passed through tokenise_paths: a template is no path on disk, and the tokeniser would take its slashes for one.
+            **({"route": _cut_text(route, _FRAME_MAX)} if isinstance(route, str) and route else {}),
             **({"cpu_s": t["cpu_s"]} if "cpu_s" in t else {}),
         })
         if len(threads) == _END_THREADS:
@@ -490,11 +494,11 @@ def _pressure_record(hwm: dict[str, Any]) -> dict[str, Any] | None:
 
     def texts_cut() -> int:
         """How many TEXTS (a name or a frame) of the threads still in the record were cut: counted from what is in it."""
-        return sum(1 for t in out.get("threads", []) for k in ("name", "frame") if isinstance(t.get(k), str) and t[k].endswith(_CUT_MARK))
+        return sum(1 for t in out.get("threads", []) for k in ("name", "frame", "route") if isinstance(t.get(k), str) and t[k].endswith(_CUT_MARK))
 
     cut: dict[str, Any] = {"texts_cut": texts_cut()} if texts_cut() else {}
     # The largest cut text this record can carry, reserved while anything is being cut: the size is the line as written.
-    reserve = {"texts_cut": 2 * _END_THREADS, "threads_left_out": _END_THREADS, "fields_left_out": ["release", "guard"]}
+    reserve = {"texts_cut": 3 * _END_THREADS, "threads_left_out": _END_THREADS, "fields_left_out": ["release", "guard"]}
 
     def over() -> bool:
         return _json_size({**out, "cut": reserve}) > END_RECORD_MAX_BYTES

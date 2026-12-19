@@ -700,16 +700,18 @@ down is a RECORD of that date and carries its own disposition table.)*
   DNS-rebinding guard); `OO_ALLOWED_HOSTS` (comma-separated hostnames, no port; an IPv6 literal is written with its brackets, as `[fe80::1]`) is the escape
   hatch for serving the app under another name and widens both checks; every response (other than the Swagger/ReDoc pages that `OO_API_DOCS=1` brings back)
   that reaches the header step carries `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and a `default-src 'self'` CSP with
-  `frame-ancestors 'none'`. The one exception is the Origin check's own 403 (a short JSON body), which is returned before the header step and
-  carries none of them (measured 27 Oct, audit 0.5.0 read of the origin ratchet). CORS ships `allow_credentials=False`.
+  `frame-ancestors 'none'`. The exceptions are the Origin check's own 403 and, since row 1078, the action-token check's 403 (short JSON
+  bodies), which are returned before the header step and carry none of them (the Origin 403 measured 27 Oct, audit 0.5.0 read of the origin
+  ratchet; the token 403 since row 1078, December 2026). CORS ships `allow_credentials=False`.
 - **What stands between a cross-site page and a state-changing request (stated 2026-10-26, audit 0.5.0
   item 35).** Three layers, in the order a request meets them. (1) The `Origin` / `Referer` check
   above is the outermost of the three, so it runs before the `Host` guard: a foreign host or port, or an `Origin: null`, is
   refused (403) before the `Host` guard is reached. It is not the first middleware a request meets: the lock gate (a locked store answers 503
   before any Origin check, measured on 312 of 317 operations), the request monitor and GZip sit outside it (stack read from `app.user_middleware`, 27 Oct). A state-changing request that
-  carries neither header passes, which is what a command-line client sends. (2) The `Host` allow-set refuses
-  a DNS-rebinding name (421); it is the only stop for a request that carries no `Origin` and no
-  `Referer`, and for a `GET`. (3) For a route that REQUIRES a JSON body, FastAPI answers 422 to a body
+  carries neither header passes this check, which is what a command-line client sends; since row 1078 (0.7) it then meets
+  (1b), the action-token check in the same middleware: every `POST`, `PUT`, `PATCH` and `DELETE` without the per-start
+  token is refused (403), whatever headers it carries (see the row 1078 bullet below). (2) The `Host` allow-set refuses
+  a DNS-rebinding name (421); for a `GET` it is the only stop of the three. (3) For a route that REQUIRES a JSON body, FastAPI answers 422 to a body
   that is not typed as JSON: `text/plain`, form and multipart bodies have been refused since long
   before the floor (only `application/json` and `+json` are parsed as JSON), and `strict_content_type`
   (on by default since 0.132.0; `pyproject.toml` floors fastapi at 0.133.0, the first release that
@@ -722,9 +724,9 @@ down is a RECORD of that date and carries its own disposition table.)*
   an optional one (measured the same day: a `text/plain` body sent to `POST /api/geo/downloads/pause?key=zz`
   or to `POST /api/ai/detect-language` reaches the handler and answers 200), and six API modules
   read a raw body, form or upload (`commodity`, `verification`, `claims`, `source_io`,
-  `diagnostics/qualification_merge`, `ingestion`); on all of those only layers 1 and 2 stand.
-  **What none of them covers:** a `GET` route with a side effect, and a browser that sends no `Origin`
-  and no `Referer` (legacy only). The known side-effect `GET`s are closed by one dependency,
+  `diagnostics/qualification_merge`, `ingestion`); on all of those only layers 1, 1b and 2 stand.
+  **What none of them covers:** a `GET` route with a side effect (before row 1078, also a state-changing request
+  from a browser that sends no `Origin` and no `Referer`, legacy only; the token check now refuses that). The known side-effect `GET`s are closed by one dependency,
   `refuse_cross_site_get` (`src/api/cross_site.py`: Host, then `Sec-Fetch-Site`, then `Origin` /
   `Referer` judged by the middleware's own `_foreign_origin`, so default ports are normalised):
   the Thorough-build estimate (`/all-job/estimate`), the Field data sample walk (`/source-samples`), and the three downloads that append to the
@@ -794,6 +796,39 @@ imply a protection we cannot deliver.
   audited primitives used elsewhere — no bespoke crypto. A wrong passphrase or any tampering
   fails *loudly* (`EncryptionError`); a correctly-decrypted but non-Open-Omniscience payload
   is refused before it can overwrite the corpus.
+- **Every state-changing method carries the per-start action token (row 1078, R1037; 0.7).** Every `POST`, `PUT`, `PATCH`
+  and `DELETE`, on every route, must carry the `X-OO-Action-Token` header holding the token this run of the app made at start
+  (`src/api/action_token.py`), or it is refused with 403 before any route runs (`src/api/main.py::csrf_and_security_headers`,
+  one check for every path, with no exemption list). The gates outside it answer first and are not changed by it: a locked
+  store answers 503 before this check (except on the routes the lock screen needs, which then meet it), and the server's
+  opening and serving gates refuse on their own terms; the `Host` guard runs after this check, so a write to a foreign host
+  name without the token meets the 403 first. Before this, a request with no `Origin` and no `Referer` passed on that
+  alone, and a page the user merely visits can send one (a no-cors request, or a navigation that drops the header), so it could
+  change settings or start work. Such a page cannot read the token: `GET /api/legal/action-token` and `GET /api/legal/documents` refuse a request from
+  another site or origin (`src/api/cross_site.py::refuse_cross_site_get`: `Sec-Fetch-Site`, then `Origin` or `Referer`, with its
+  stated limit for old browsers that send none, whose page still cannot read the answer), and the CORS policy would leave the
+  answer unreadable besides (it lets only the origins in `ALLOWED_ORIGINS` read answers, by default this server's own on port
+  8000; an origin added there could read the token, so add only one you trust as much as the app's own page); nor can it send the token's custom header, which forces a preflight the policy refuses. The
+  app's own pages add the token through `/static/oo-token.js`, loaded first on every page that runs a script; the terminal panel
+  reads it the same way. A program on this computer reads it first (`docs/QUICKSTART.md` shows the shell line) and must read it
+  again after the app restarts. The limit: a local program that is not a browser can read it, which this check does not claim
+  to stop. The token is handed out only in the body of those two `GET` answers and sent only in the header, never in a URL;
+  it is not logged or written to a diagnostics bundle.
+  `tests/test_action_token_every_route_row1078.py` sends every state-changing route a request without it, so a new route is
+  covered the day it is added.
+- **The waiting page's Quit is accepted only from that page (row 1120; 0.7).** When the data folder's drive is not connected,
+  the app does not start its API: a small separate server (`src/safety/data_volume.py::wait_for_volume`) serves a waiting page
+  with a Quit button on the app's address, and the app's own CSRF and token checks do not see it. Its `POST /quit` ends the
+  process, so it is accepted only when the `Host` names that server (its own address and port; another loopback name on a
+  loopback bind; on a wildcard bind such as `OO_HOST=0.0.0.0`, a loopback name or an IP address, never a DNS name; on any
+  bind, a name listed in `OO_ALLOWED_HOSTS`, but only on the bound port over plain http, where the app's own `Host` guard
+  ignores the port), an `Origin`
+  is sent and equals that server, and the form's hidden value, made fresh at each start, matches. The page and its status are
+  served only to the same host names, so a site that points a name of its own at this address reads neither. Before (up to
+  0.6.0), any page the user visited could make the waiting process exit; nothing was read or changed. Every other request to
+  that server only reads the page or a status. The limit: a program on this computer, a browser extension allowed on this
+  address, or, on a wildcard bind, any device that can reach it can read the page and send the same request; this stops other
+  web pages.
 - **A locked app can be wiped without its passphrase (row 1034, R1032; 0.7).** `POST /api/safety/panic`,
   `POST /api/safety/uninstall` and `POST /api/legal/decline` answer while the store is locked (exact paths in
   `src/api/unlock.py:ALLOWED_EXACT_WHILE_LOCKED`; the uninstall's plan preview stays behind the lock, since it names folders),
@@ -802,7 +837,7 @@ imply a protection we cannot deliver.
   machine can delete the files. The limit: anyone who can drive this machine's browser while the server runs can wipe the
   install without the passphrase. All three are accepted only from the app's own page, locked or not
   (`src/api/action_token.py`): an `Origin` that names this server must be SENT (a client that sends none is refused, where
-  other state-changing calls let it through) and the `X-OO-Action-Token` header must hold a token made fresh at each start and
+  other state-changing calls need only the token, above) and the `X-OO-Action-Token` header must hold a token made fresh at each start and
   handed out only by `GET /api/legal/action-token` (and the first-launch documents payload). A page on another origin cannot
   pass the Origin check, and its custom header forces a preflight the CORS policy refuses; a local non-browser program can
   forge both, which this check does not claim to stop (it can delete the files directly). The token travels only in a header,
@@ -1221,10 +1256,10 @@ ethical-fetch path and the evidence-verification guarantees above.
 > |---|---|---|---|
 > | S-001 | SSRF (CWE-918) | **Closed, including the residual.** Resolve-then-validate on the target, manual bounded redirects re-validated per hop on the page *and* robots paths. The `OO-D2-003` DNS-rebinding TOCTOU the report left open — the one thing "pin to the validated IP" was for — was live-reproduced and closed on 2026-09-07 by validating the address the connection *actually reaches*, not by pinning. | `src/ingest/__init__.py::_guard_target`, `::_guarded_redirect_get`, `src/ingest/ssrf_guard.py`, `tests/test_ssrf_connect_guard.py` |
 > | S-002 | Decompression-bomb / size DoS | **Closed.** `Content-Length` refused up front; the real (streamed) body is read in chunks against a running ceiling, so a gzip bomb is aborted mid-read rather than after materialising. | `src/ingest/__init__.py::_read_body` |
-> | S-003 | CSRF on no-body POSTs | **Closed.** A middleware refuses any state-changing method whose `Origin`/`Referer` does not name this server, host and port (403). A separate `Host`-header guard refuses a DNS-rebinding host with 421. | `src/api/main.py::csrf_and_security_headers` |
+> | S-003 | CSRF on no-body POSTs | **Closed.** A middleware refuses any state-changing method whose `Origin`/`Referer` does not name this server, host and port (403), and since row 1078 (0.7) any that does not carry the per-start action token (403). A separate `Host`-header guard refuses a DNS-rebinding host with 421. | `src/api/main.py::csrf_and_security_headers` |
 > | S-004 | CSV formula injection | **Closed.** Exported cells beginning `= + - @` or a control char are prefixed with `'`. | `src/utils/security.py::csv_safe_cell`, `tests/test_security_hardening.py` |
 > | S-005 | `javascript:` URI in an `href` | **Closed.** A strict http(s) scheme allowlist runs on every ingested URL rendered as a link, server-side and in the reader. | `src/utils/security.py::safe_href` (call sites: `src/api/main.py`, `src/api/law.py`, `src/services/duckduckgo.py`) |
-> | S-006 | No CSP / security headers | **Closed, including the residual (2026-09-28).** `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and a `default-src 'self'` CSP with `frame-ancestors 'none'` ship on every non-Swagger response that reaches the header step (the Origin check's own 403 does not, see the line above). The residual (NET-04) was `script-src 'unsafe-inline'`, held there by 656 inline `on*=` handlers and six inline `<script>` blocks. 0.5 row I (Q1127 = a) retired all of them: handlers became `data-on-*` bindings that `/static/oo-on.js` parses against an allowlist and never evaluates, and each inline block became a file. `script-src` is now `'self'` alone, so no nonce was needed. `style-src` keeps `'unsafe-inline'`, which was not ruled. | `src/api/main.py::_CSP`, `tests/test_inline_handler_ratchet.py`, `tests/test_security_hardening.py::test_script_src_allows_no_inline_script` |
+> | S-006 | No CSP / security headers | **Closed, including the residual (2026-09-28).** `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and a `default-src 'self'` CSP with `frame-ancestors 'none'` ship on every non-Swagger response that reaches the header step (the Origin check's and the action-token check's own 403s do not, see the line above). The residual (NET-04) was `script-src 'unsafe-inline'`, held there by 656 inline `on*=` handlers and six inline `<script>` blocks. 0.5 row I (Q1127 = a) retired all of them: handlers became `data-on-*` bindings that `/static/oo-on.js` parses against an allowlist and never evaluates, and each inline block became a file. `script-src` is now `'self'` alone, so no nonce was needed. `style-src` keeps `'unsafe-inline'`, which was not ruled. | `src/api/main.py::_CSP`, `tests/test_inline_handler_ratchet.py`, `tests/test_security_hardening.py::test_script_src_allows_no_inline_script` |
 > | S-007 | CORS `allow_credentials=True` | **Closed.** The app passes `allow_credentials=False`. (`src/config/settings.py` still declares a `cors_allow_credentials` default of `True`; nothing reads it — recorded here rather than changed, because removing a config field is a surface change, not a security fix.) | `src/api/main.py` CORS middleware |
 > | S-008 | XXE (residual) | **Posture asserted.** Both untrusted-XML readers parse through `defusedxml`. | `src/wiki/dumpread.py`, `src/ingest/sitemap.py` |
 > | S-011 | At-rest file permissions | **Closed at the level that bounds access.** The whole data dir is `chmod 0700` on creation, which is what stops another local user reading the corpus, keys and custody log; individual files keep their umask mode inside it. Best-effort and POSIX-only by design — full at-rest encryption remains the host's job (Qubes/LUKS), as the report itself says. | `src/paths.py::_ensure` |

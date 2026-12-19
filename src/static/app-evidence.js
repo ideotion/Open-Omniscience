@@ -81,6 +81,7 @@
       const method = t("The file is one signed JSON document: the articles you selected as provenance entries (where each came from and the SHA-256 of its text), bound together by a Merkle root and signed with this install's evidence key, so anyone can check that nothing was changed.");
       return `<p class="claim-method">${esc(method)}</p>`
         + `<p><b>${esc(tf("Articles: {n}", {n: _evNum(plan.articles)}))}</b> · ${esc(tf("Sources: {n}", {n: _evNum(plan.sources)}))}</p>`
+        + (plan.scope_complete ? `<p class="muted">${esc(t("Every article the search matched is in the file; none is left out for relevance."))}</p>` : "")
         + `<h4>${esc(t("What the file holds"))}</h4>` + evidenceMembersHtml(plan, t, tf)
         + evidenceDossierHtml(plan, t, tf)
         + `<p class="card-caveat">${esc(t("Plaintext: the file is not encrypted. It lists each article's address, title and date, and anyone who has the file can read them. The articles' text is not in it, only its SHA-256."))}</p>`
@@ -139,7 +140,7 @@
         _evPaint();
       } catch (e) {
         if (mine !== _evSeq) return;
-        if (status) status.textContent = t("The bundle could not be written:") + " " + ((e && e.message) || String(e));
+        if (status) status.textContent = evidenceScopeRefusal(e, _evTf()) || (t("The bundle could not be written:") + " " + ((e && e.message) || String(e)));
       } finally {
         if (save) save.disabled = false;
       }
@@ -157,6 +158,20 @@
       document.addEventListener("oo:langchange", () => { const d = $("evidence-review"); if (d && d.open) _evPaint(); });
     }
 
+    // Row 1135 (R1078): a search scope too large for one file is refused with its exact count, before anything is
+    // read or written. Said in the reader's language; any other failure keeps its own message.
+    function evidenceScopeRefusal(err, tf) {
+      const d = err && err.detail;
+      if (err && err.status === 409 && typeof d === "string" && d.indexOf("refused: the library changed") === 0) {
+        return tf("The library changed while this was being made, so it would not hold every article the search matched. Nothing was written; try again.", {});
+      }
+      if (!err || err.status !== 413 || !d || d.reason !== "scope_too_large") return null;
+      const vars = {n: _evNum(d.matching), max: _evNum(d.limit)};
+      return d.kind === "ids"
+        ? tf("This selection holds {n} articles; one evidence bundle or methods appendix holds at most {max}. Select fewer articles and try again. Nothing was written.", vars)
+        : tf("This search matches {n} articles; one evidence bundle or methods appendix holds at most {max}. Narrow the search (more words, or source: for one source) and try again. Nothing was written.", vars);
+    }
+
     // The two "Export signed evidence" buttons land here with their selection (a query, or
     // the analysed article ids). No selection: the same refusal the direct export gave.
     async function openEvidenceReview(sel) {
@@ -168,7 +183,7 @@
       try {
         plan = await api("/api/reports/evidence/plan", {method: "POST", body: JSON.stringify(sel)});
       } catch (e) {
-        if (seq === _evSeq) toast(_failMsg("Evidence export: {error}", e), "err");
+        if (seq === _evSeq) toast(evidenceScopeRefusal(e, _evTf()) || _failMsg("Evidence export: {error}", e), "err");
         return;
       }
       if (seq !== _evSeq) return;
@@ -207,6 +222,10 @@
         [/^malformed bundle/, t("This file is not in the shape of an evidence bundle.")],
         [/malformed/, t("The signature or the key in the file is damaged.")],
         [/signature does not match/, t("The signature does not match: the file was changed, or signed with another key.")],
+        // row 1135: the counts a bundle states are checked against what it holds
+        [/^item count mismatch/, t("The file states a different number of entries than it holds.")],
+        [/^scope is not marked complete/, t("The file does not say it holds every article its search matched.")],
+        [/^scope count mismatch/, t("The search's match count in the file differs from the number of articles it holds.")],
       ];
       const hit = known.find(([rx]) => rx.test(reason));
       return `<p><b>${esc(t("Verification failed"))}</b> · ${esc(hit ? hit[1] : reason)}</p>`;

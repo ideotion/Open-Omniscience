@@ -48,14 +48,29 @@ def main(argv: list[str]) -> int:
     # The browser saves UTF-8; never the locale's codec (cp1252 on Windows broke non-ASCII bundles, row 198).
     bundle = json.loads(Path(argv[1]).read_text(encoding="utf-8-sig"))
     trusted = argv[2] if len(argv) == 3 else None
-    ok, reason = verify_bundle(bundle, trusted_public_key=trusted)
-    manifest = bundle.get("manifest", {})
+    try:
+        ok, reason = verify_bundle(bundle, trusted_public_key=trusted)
+    except (AttributeError, KeyError, TypeError, ValueError):
+        ok, reason = False, "malformed bundle: not the shape this app exports"
+    manifest = bundle.get("manifest", {}) if isinstance(bundle, dict) else {}
+    manifest = manifest if isinstance(manifest, dict) else {}
     _say(f"bundle_version : {console_field(manifest.get('bundle_version'))}")
     _say(f"case_name      : {console_field(manifest.get('case_name'))}")
     _say(f"generated_at   : {console_field(manifest.get('generated_at'))}")
     _say(f"item_count     : {console_field(manifest.get('item_count'))}")
     _say(f"merkle_root    : {console_field(manifest.get('merkle_root'))}")
-    _say(f"public_key     : {console_field(bundle.get('public_key'))}")
+    # row 1135: a bundle made from a search says which search, how many it matched and that all are in it; that is
+    # the signer's statement, checked against the items, not proof of what the signer's library held
+    scope = manifest.get("scope")
+    if scope is not None and not isinstance(scope, dict):
+        _say("scope          : present but malformed (the check below fails it)")
+    elif isinstance(scope, dict):
+        _say(f"scope          : query {console_field(scope.get('query'))}, {console_field(scope.get('match_count'))} "
+             f"matched, complete={console_field(scope.get('complete'))} (as stated by the signer)")
+    else:
+        _say("scope          : not recorded (an explicit selection, or a bundle made before 0.7: a search bundle "
+             "made then held at most the 20,000 most relevant matches)")
+    _say(f"public_key     : {console_field(bundle.get('public_key') if isinstance(bundle, dict) else None)}")
     _say(f"VERIFIED       : {ok}  ({reason})")
     return 0 if ok else 1
 
