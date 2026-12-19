@@ -1,6 +1,198 @@
 # Changelog
 
-> The repository’s **default branch is `main`** (permanently, since 2026-07-15 — the branch name and the version number are independent). Historically each cycle branch `0.0N` produced release `0.0.N`, the consolidated `0.09` cycle produced **`0.1.0`, the first alpha**, and since then each `0.N` cycle has closed with **`v0.N.0`** — the `0.2` cycle produced **`0.2.0`, data safety at scale** (tagged `v0.2.0` after the live-corpus P0 validation), the `0.3` cycle produced **`0.3.0`, measured & verified** (tagged `v0.3.0`), the `0.4` cycle produced **`0.4.0`, living sources** (tagged `v0.4.0`), the `0.5` cycle produced **`0.5.0`, the investigator's desk** (tagged `v0.5.0`), and the `0.6` cycle produces **`0.6.0`, elections and climate, plus breadth** (see the README’s version note and CONTRIBUTING’s cycle↔version table).
+> The repository’s **default branch is `main`** (permanently, since 2026-07-15 — the branch name and the version number are independent). Historically each cycle branch `0.0N` produced release `0.0.N`, the consolidated `0.09` cycle produced **`0.1.0`, the first alpha**, and since then each `0.N` cycle has closed with **`v0.N.0`** — the `0.2` cycle produced **`0.2.0`, data safety at scale** (tagged `v0.2.0` after the live-corpus P0 validation), the `0.3` cycle produced **`0.3.0`, measured & verified** (tagged `v0.3.0`), the `0.4` cycle produced **`0.4.0`, living sources** (tagged `v0.4.0`), the `0.5` cycle produced **`0.5.0`, the investigator's desk** (tagged `v0.5.0`), the `0.6` cycle produced **`0.6.0`, elections and climate, plus breadth** (its `v0.6.0` tag commit is `cd65cb990`, on its release line), and the `0.7` cycle produces **`0.7.0`, medical papers, subnational law and the widening** (see the README’s version note and CONTRIBUTING’s cycle↔version table).
+
+## 0.7.0 — medical papers, subnational law and the widening (the `0.7` cycle, version set 2026-12-19)
+
+The `0.7` cycle adds a retraction check for the medical papers your articles cite, lets laws be filed under a
+state, province, Land, canton or Indian state, and records what each OpenStreetMap cut measured on the machine
+that made it. Most of the cycle went to the fixes from a full audit of the app (53 findings: 1 high, 7 medium, 35 low, 10 info) and to
+the field reports of large libraries: memory, search speed past a million articles, and the safety of backups,
+restores, wipes and leftover copies. The groundwork for a faster import into library parts is built and tested,
+and switched off.
+
+**What this release does not claim.** Rows A to C of the gate,
+[`docs/product/RELEASE_0.7_GATE.md`](product/RELEASE_0.7_GATE.md), close on operator steps that no sandbox can
+take, and none has been taken: the USPTO patents precondition (`scripts/uspto_precondition_check.py --online`),
+a real PubMed fetch and Crossref check, a second and third OpenStreetMap country tracked with measured figures,
+the street view's frame budget on the reference machine, and the live robots, terms and licence check of each
+subnational law source with one regional law ingested end to end. No subnational jurisdiction is tracked or
+verified yet. Speed figures below come from synthetic libraries on build machines and say so beside each one.
+The translated text is written by AI and says so. **The two per-release checks ran on main's code `af8162445` (2026-12-19), in a sandbox:** the no-telemetry claim was
+re-checked (the socket-importer ratchet and the airplane socket guard pass, 84 tests; since 0.6.0 no module was added
+to the ratchet's allowlist, and the two new hosts, `api.crossref.org` and `ucdp.uu.se`, are each reached only on a
+consented click), and the encrypted click-through walked two seeded encrypted states in through the real unlock
+screen, each measured encrypted at rest before and after; 173 of 176 coverage rows verified, the other 3 blocked for
+want of a local AI backend or an import fixture, as at 0.6.0, and nothing it found was caused by encryption.
+The per-item lines this section is drawn
+from are in `docs/process/release-notes-0.7.0-lines.md` (and `release-notes-0.8.0-lines.md` for the early 0.8
+work below); the release notes generated from `docs/ledger/shipped.csv` carry the PR numbers.
+
+### Known in this release
+
+- **Watches on very broad searches** (row 1138): a watch whose search matches more than 20,000 articles can
+  count too few new matches, or never fire. This is in 0.2.0 to 0.7.0; narrow such a watch meanwhile.
+- **Exports from a filtered analysis window** (row 1180): an evidence bundle or methods appendix made from the
+  analysis window holds the whole query, not the window's date, source or language filters. The review before
+  saving now says so; carrying the filters into the file is still to come.
+- **Memory during the background source check** (row 1111 follow-up): on a very large library the background
+  check that qualifies sources loads the list of every article of every source it checks at once. This is in
+  0.3.0 to 0.7.0, and a fix is planned for a later release.
+- **An AI model install after a forced stop** (row 1126): on Linux and macOS, stopping the app with its own Stop
+  button, closing its terminal or logging out, and on any system a forced quit, can leave an install download
+  running until a later fix. Ctrl-C ends it.
+
+### Updating from 0.6.0
+
+- **Scripts that call the app** (row 1078): every request that changes something must now carry the token the
+  app makes at each start, in the `X-OO-Action-Token` header; the app's own pages send it for you. Read it again
+  after a restart (the quick start shows how).
+- **Your browser's own copies** (row 1025): the app now tells the browser to keep no copy of what it shows. Up
+  to 0.6.0 your articles, search results and searches could stay in the browser's cache, unencrypted, even after
+  a panic wipe: clear the browser's history and cached files once if you want them gone.
+- **Open search tabs** (row 1027): with search history off (the default), tabs saved in the browser by an earlier
+  version are removed the first time 0.7 loads.
+- **Annotations from backups** (rows 1079, 1028): an annotation restored from a backup this installation did not
+  sign is marked "imported" and never signed as yours. Annotations an earlier version adopted that way carry no
+  mark: remove any you do not recognise before you export.
+- **A store from the first weeks of the project** (row 1029, about 4 to 12 June 2026, never upgraded by hand) is
+  corrected once at its next start; every value cleared is kept in a list you can download.
+- **Bundles made from large searches** (rows 1135, 1136): bundles and appendices made by 0.2.0 to 0.6.0 from a
+  search over 20,000 matches held only the best 20,000; make them again with 0.7.0, which holds every match or
+  refuses past 100,000.
+- No analysis stage changed version in this release, so no re-analysis is asked for.
+
+### Security and privacy
+
+- **The app's own page is the only one that can change things** (rows 1078, 1034, 1120): a web page you visit
+  can no longer send the app a request that changes something; the panic wipe, the uninstall and declining the
+  legal documents are accepted only from the app's own page, and the panic wipe and uninstall also work from the
+  lock screen; the Quit button of the "waiting for the data drive" page is accepted only from that page.
+- **Nothing kept in the browser** (rows 1025, 1027, 1077): no browser cache of pages and answers; with history off,
+  no open search tabs in the browser's storage and no last search in simple mode's session storage; the panic
+  wipe removes the personal entries the page kept in the browser. The wipe messages no longer claim to clear the
+  browser's cache.
+- **Crafted files** (rows 1033, 1035, 1036): a trail bundle or a backup built to exhaust memory is refused with a
+  plain reason, and each compressed text expands only to the size it declares.
+- **Middle-click** (row 1037) on an external link now asks before it opens, as a click does.
+- **Signed evidence** (rows 1135, 1136, 1178, 1188, 1189, 1202, 1180 part): bundles and appendices made from a
+  search hold every match and say so; lists and dossiers leave out set-aside articles and articles from a source
+  being deleted, count them, and refuse a save when the articles changed since the review.
+- **Stated warnings** (rows 1062, 1068): the newsletter import says "known tracker parameters are stripped;
+  per-recipient tokens can remain", and the manual and startup log warn that `OO_HOST` set off loopback gives
+  every device that can reach it full control.
+
+### Medical papers and patents (row A)
+
+- **Retraction check** (rows 1001, 1002, 1050): one click sends the DOIs of the papers kept here to Crossref
+  (which includes Retraction Watch), after the network consent; each paper then shows what Crossref listed and
+  when, or that it was not checked, and keeps earlier answers with their dates when the answer changes. No
+  account, no key, no contact detail sent.
+- **Patents precondition**: `scripts/uspto_precondition_check.py` checks whether USPTO bulk patent files can be
+  downloaded without a key and writes the gate row with its verdict. Patents stay blocked until it is run.
+
+### OpenStreetMap (row B)
+
+- **Cut figures** (S07-02, row 1013): the diagnostics file records what each country cut measured (extract size,
+  reader, seconds, objects kept, finish time, and the kind of computer, never its name); a cut that did not finish
+  says "not measured" and why.
+
+### Laws (row C)
+
+- **Subnational law** (row 1000): a law can be filed under a state, province, Land, canton or Indian state (ISO
+  3166-2), and the coverage report places 130 regions of five families, each in exactly one state. The vetting
+  board lists 8 candidate sources; a source with no explicit licence enters only under R1007's conditions. No
+  region is tracked or verified yet (operator step).
+
+### Backups, restores and your data on disk
+
+- **Leftover copies** (rows 1046, 1048, 1107, 1108, 1087, 1088): safety copies left by a failed restore and
+  full-size copies left by an interrupted encryption are listed under Import, Safety copies, with a Delete button
+  that asks first; a copy in use or still being written is never deleted, and an unencrypted one is overwritten
+  first.
+- **Annotations and settings files** (rows 1028, 1052, 1053): a damaged annotations, collapse or dismissal file is
+  kept beside the original under a dated name and never written over; a restore merges annotations one by one.
+- **Volume backups** (rows 1031, 1057): "Verify after write" says "Verified" only when it could re-read past the
+  computer's file cache, "Written and re-read" otherwise; starting a backup never removes or writes over an earlier
+  one.
+- **Power cuts** (rows 1072 to 1074): on macOS each point where a file is said to be on disk also flushes the
+  drive's cache (about 1.9 ms each on the CI runner); after a restore the library's folder is flushed too.
+- **Encryption and restore messages** (rows 1047, 1022, 1023): a full drive is named as such; a store in use says
+  so instead of "disk I/O error".
+- **Model files on Windows** (row 1004): before the originals are deleted, every copy is read again byte for byte;
+  a mismatch deletes nothing. On macOS, and on Linux drives without a real change time, the same check runs.
+
+### Search and speed
+
+- **Searches that said too little** (rows 1030, 1054, 1055, 1140, 1141): a search made only of exclusions is
+  refused instead of listing everything; a minus in front of a word now excludes it; a date range says how many
+  undated matches it leaves out; summaries, translations and AI keywords over a search cover every match up to
+  20,000 and say so past that.
+- **Common words and short prefixes** (rows 1093, 1104, 1106): for words and two- or three-letter starts found in
+  100,000 articles or more, the app keeps each one's best 2,000 articles inside the library file and shows that
+  page only when it is provably the exact page. On a synthetic 1-million-article library: one-word searches 21 to
+  25 ms instead of 180 to 725 ms (encrypted), `harb*` about 110 ms instead of 470 to 740 ms, `t5*` about 130 ms
+  instead of 9.1 s (unencrypted). Lists take at most about 47 MB for words and about 86 MB for starts, built when
+  the computer is idle; a deleted article leaves them at once.
+- **Full re-analysis** (row 1032): about 2.5 times faster (10,000 synthetic articles: 876 s to 343 s, identical
+  results).
+- **Start** (row 1076): the app answers in the browser while it opens your library and shows its progress.
+- **Smaller speed-ups** (rows 1065, 1066).
+
+### Memory on large libraries
+
+- **The convergence scan** behind the Home briefing and the alert strip (row 1113) keeps a compact list per place:
+  on a synthetic 300,000-article library, 750 MiB to 112 MiB for the alert strip and 830 MiB to 295 MiB for the
+  briefing, with the same results.
+- **Memory handed back** (rows 1114, 1119): after a briefing or alert refresh, a bulk qualification run or a
+  diagnostics archive, freed memory goes back to the system on Linux; memory snapshots name the route a request
+  served, by its template only.
+- **Re-analysis workers** (row 1067) end with the app.
+
+### Imports
+
+- **Imports wait instead of failing** (row 1110): five background jobs pause at a safe point while an import runs
+  and start again after; the import waits for other writers and says what it waits for.
+- **Keep analysis where a sample matches** (row 1085): a new import option, off unless ticked, re-analyses up to 300
+  random articles per language from a backup made by another version and keeps that language's analysis where every
+  one matches, marking each article (likely under 1% differing, 95% confidence). On a synthetic 20,000-article backup
+  in 8 languages: 142 s instead of about 340 s.
+- **Faster import into library parts — groundwork, switched off** (rows 1081 to 1084, 1088 to 1092, 1109): the
+  import, encryption, search order and file exports for a library stored in parts are built and tested, and nothing
+  switches them on in this release. A library in one file, which is every library today, is unchanged.
+- **Feeds** (row 1049): an article that failed to save is asked for again at the next pass. **Hazard feeds** (row
+  1051): a failed feed keeps its earlier events and Home says which feed failed.
+
+### Interface, accessibility and languages
+
+- **Top bar** (rows 1038, 1128, 1129, 1131): nothing moves when collection starts or an import runs; the activity
+  chip keeps a fixed place and shows its whole status on hover.
+- **Keyboard and screen readers** (rows 1041, 1042, 1071): calendar cells, cards, rows and pills open with the
+  keyboard; every dialog has a name; the Leads carousel no longer announces every slide and stops turning when
+  reduced motion is set.
+- **Contrast and colour** (rows 1043, 1044). **Languages** (rows 1039, 1040, 1045, 1069, 1070, 1127): labels, Lead
+  titles, country names, counts, times of day and refusals that showed in English now follow your language.
+- **Documents** (rows 1056, 1058 to 1061, 1075): the manual, README and quick start match the app.
+
+### Also in this build: early 0.8 work
+
+- **Conflict events** (row 1149): one consented click downloads UCDP's GED or Candidate release (CC BY 4.0) from
+  ucdp.uu.se, or you import a file you downloaded yourself; the source, version and licence stay with the events.
+- **The user manual** (row 1165) describes the 0.7 changes, in all 12 languages; the 0.8 gate records the map, law
+  and Wikipedia reach (row 1164); a design note plans published polls (row 1166); pull requests carry a gates table
+  that a check reads (row 1182).
+
+### Fixed in 0.6.0, not repeated here
+
+The fixes for rows 1005, 1017, 1018, 1020, 1111 (Home trends memory), 1178, 1188 and 1197 were picked onto the
+`v0.6.0` release line before its tag, so they are listed in the 0.6.0 section below; their 0.7 lines say "fixed in
+0.6.0".
+
+### Open at this release
+
+The gate's operator rows (A: patents precondition, live medical fetch; B: second and third country, frame budget
+on the reference machine; C: live source checks and one regional law end to end); docket rows 1201 to 1204
+(evidence-save wording and checks, one notes line) and row 1152 (removing a held UCDP release).
 
 ## 0.6.0 — elections and climate, plus breadth (the `0.6` cycle, version set 2026-12-10)
 
@@ -29,6 +221,22 @@ before and after; 173 of 176 coverage rows verified, the other 3 blocked for wan
 fixture, as at 0.5.0, and nothing it found was caused by encryption. The release notes generated from `docs/ledger/shipped.csv` carry
 the per-item PR numbers; the per-item lines this section is drawn from are in
 `docs/process/release-notes-0.6.0-lines.md`.
+
+### Known in this release
+
+- **Watches on very broad searches** (row 1138): a watch whose search matches more than 20,000 articles can count
+  too few new matches, or never fire, when its recent matches rank outside the best 20,000. This is in 0.2.0 to
+  0.6.0, and a fix is planned for a later release. Until then, narrow a broad watch so that it matches fewer than 20,000 articles.
+- **Evidence bundles and methods appendices from large searches** (rows 1135, 1136): a signed evidence bundle or a
+  methods appendix made from a search with more than 20,000 matches holds only the 20,000 best matches, and the
+  appendix's "Articles selected" counts only those. This is in 0.2.0 to 0.6.0, and a fix is planned for a later release. Until
+  then, keep the search under 20,000 matches, and make any such bundle or appendix again once the fix is released.
+- **Exports from a filtered analysis window** (row 1180): an export or an appendix made from a filtered analysis
+  window holds the whole query, every source, language and date, not just the filtered view. A fix is planned for a
+  later release.
+- **Memory during the background source check** (row 1111 follow-up): on a very large library, the background check that
+  qualifies sources can still use a lot of memory, because it loads the list of every article of every source it
+  checks at once. This is in 0.3.0 to 0.6.0, and a fix is planned for a later release.
 
 ### Updating from 0.5.0
 
@@ -78,6 +286,37 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   button runs only when you press it (#1746);
   addresses in reports, field data and logs hide query values and path tokens (#2067, #2082); passphrases stay out
   of every log line, the libraries' included (#2079); an imported backup can no longer run SQL of its own (#2396).
+- **Evidence bundles from a list of articles or a dossier** (rows 1178, 1188): in 0.3.0 to 0.5.0, a signed evidence
+  bundle or a methods appendix made from a list of article ids could include articles that were set aside
+  (quarantined), and in 0.5.0 so could the review shown before saving. Builds after 0.5.0, never a tagged release,
+  could also include articles from a source being deleted, and a dossier's evidence bundle could sign such articles,
+  titles included. They are now left out, as search leaves them out: the review shows how many were left out, the
+  signed bundle records the count, and a list whose articles are all left out is refused before anything is signed.
+  A dossier's page still lists them, and its file says how many were left out; a save whose counts no longer match
+  the review is refused, and the review is read again.
+  A signed evidence bundle or methods appendix made from a search no longer signs an article that was set aside, or
+  whose source's delete opened, while it was being made: it is left out and counted, or the save is refused (row
+  1197; for a source being deleted, builds after 0.5.0 only).
+- **Turning on encryption while the app was saving** (#2682): in 0.2.0 to 0.5.0 on Linux and macOS, turning on
+  encryption while the app had a store open could lose what the app saved to that store in the moments right after,
+  and could stop the app at that moment. If you turned encryption on while the app was idle, there is nothing to do.
+  If it was collecting, importing or otherwise saving then, look at what it saved around that time: anything missing
+  can be collected or imported again. Windows was not affected. Encryption now reads a private copy of the store,
+  made by the app's own database engine, and never opens the store itself; the copy is overwritten and removed when
+  the step ends, and one left by a crash is removed later (within limits stated in the per-item lines). A store that cannot be copied stays
+  unencrypted, with a plain message. **This needs more free space:** turning on encryption now needs about three
+  times the store's size free (the file and its write-ahead file), up from two, so a 130 GB library needs about
+  390 GB free; the message says how much is needed and how much is free. It also takes longer on a large store.
+  The overwrite is a precaution only: SSDs and copy-on-write file systems can keep old blocks.
+- **Finishing encryption at unlock on Windows** (#2681): at unlock, the app finishes encrypting any store an earlier
+  encryption left unencrypted. If another connection is still holding the custody log's write-ahead file at that
+  moment, the app tries again for about three seconds; if it is still held, the log stays unencrypted with every
+  entry kept, its status says "Not finished", and the next unlock tries again. A source store that is saving at that
+  moment likewise waits for the next unlock, and its save is kept. On every system, a store other than the library
+  that another program writes to while it is being encrypted is left unencrypted for the next unlock, never swapped.
+  Stated limits: such a write is seen by the store's size, modification time and write-ahead file, so on a disk with
+  coarse times (FAT, exFAT, HFS+) one that changes none of them can go unseen, and on Linux and macOS a write in the
+  instant before the swap is not seen.
 
 ### Elections and climate (row A)
 
@@ -150,7 +389,14 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   its store in the per-item lines.
 - **Storage**: backups carry Living sources, laws, maps and medical papers (#2036, #2169); each separate store can
   be rebuilt from Settings → Maintenance (#2220); an older library can be rebuilt at the current storage settings
-  (#2044).
+  (#2044). On an install that keeps its data unencrypted, that rebuild reads a private copy of the store, as
+  encryption does, so on Linux and macOS it can no longer stop the app or lose what the app saves to that store
+  meanwhile (#2682); it needs free room for one more copy of the store.
+- **Memory on a large library** (#2712): Home's rising keywords are read from the per-day keyword counts day by
+  day, merged as they stream, keeping only the keywords that pass its floor, with the same numbers shown. An earlier build of
+  this cycle loaded the totals for every keyword of the whole window at once, twice over, and on a large library the app could be stopped
+  for running out of memory a few seconds after Home loaded. On a synthetic, unencrypted library of 8 million keywords,
+  that read now needs about 0.4 GB more memory instead of about 2.4 GB; 0.5.0 did not have it.
 
 ### Restore, erase and uninstall
 
