@@ -1819,7 +1819,7 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
   - **Cada exportación es una copia de seguridad completa y nueva.** No se reutiliza nada de una anterior, así que una
     exportación cuesta el tiempo y el espacio de todo lo que seleccionó, y a cambio cada
     byte de esa carpeta lo escribió esa única pasada.
-  - **Verificar tras escribir** (Verify after writing) (activado por defecto). Cuando llega el último volumen, cada volumen se
+  - **Volver a leer cada volumen tras escribirlo y comprobarlo** (activado por defecto). Cuando llega el último volumen, cada volumen se
     vuelve a leer del destino y su suma de verificación se compara con la registrada cuando se
     escribió. Lee cada byte una segunda vez, lo que aproximadamente duplica lo que tarda una
     exportación en una unidad lenta; es lo único que detecta una unidad que aceptó

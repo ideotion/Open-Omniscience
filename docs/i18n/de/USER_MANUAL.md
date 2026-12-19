@@ -1798,7 +1798,7 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
   - **Jeder Export ist eine vollständige neue Sicherung.** Nichts wird aus einer früheren wiederverwendet; ein
     Export kostet also die Zeit und den Platz für alles, was Sie ausgewählt haben — und dafür wurde jedes
     Byte in diesem Ordner von genau diesem einen Durchlauf geschrieben.
-  - **Nach dem Schreiben prüfen** (Verify after writing; standardmäßig an). Wenn das letzte Volume angekommen ist, wird jedes Volume
+  - **Jedes Volume nach dem Schreiben zurücklesen und prüfen** (standardmäßig an). Wenn das letzte Volume angekommen ist, wird jedes Volume
     vom Ziel zurückgelesen und seine Prüfsumme mit der beim Schreiben
     gespeicherten verglichen. Dabei wird jedes Byte ein zweites Mal gelesen, was die Dauer eines
     Exports auf einem langsamen Laufwerk ungefähr verdoppelt; es ist das Einzige, was ein Laufwerk erkennt, das

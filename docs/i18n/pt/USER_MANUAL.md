@@ -1789,7 +1789,7 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
   - **Toda exportação é um backup novo e completo.** Nada é reaproveitado de um anterior, então uma
     exportação custa o tempo e o espaço de tudo o que você selecionou — e, em troca, cada
     byte daquela pasta foi gravado por aquela única passagem.
-  - **Verificar após gravar [Verify after writing]** (ativado por padrão). Quando o último volume chega, cada volume é
+  - **Reler cada volume depois de escrito e verificá-lo** (ativado por padrão). Quando o último volume chega, cada volume é
     relido do destino e sua soma de verificação é comparada com a registrada quando ele
     foi gravado. Isso lê cada byte uma segunda vez, o que mais ou menos dobra o tempo de uma
     exportação numa unidade lenta; é a única coisa que detecta uma unidade que aceitou
