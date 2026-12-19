@@ -73,6 +73,15 @@
       return html;
     }
 
+    // Row 1178 (R1097): listed articles that are set aside (quarantined) or from a source being deleted are never
+    // signed; the review says how many and why before anything is written, and the file records the same counts.
+    function evidenceLeftOutHtml(plan, tf) {
+      const lo = (plan && plan.left_out) || {};
+      const q = Number(lo.quarantined) || 0, d = Number(lo.source_being_deleted) || 0;
+      if (!(q + d)) return "";
+      return `<p class="card-caveat">${esc(tf("{n} of the listed articles are left out and will not be in the file: {q} set aside (quarantined), {d} from a source being deleted. The file records these counts.", {n: _evNum(q + d), q: _evNum(q), d: _evNum(d)}))}</p>`;
+    }
+
     // scope is the selection the file will be written for: the case name it carries is the
     // scope's own, shown as written (an analysis over article ids may carry none)
     function evidenceReviewHtml(plan, t, tf, scope) {
@@ -82,6 +91,7 @@
       return `<p class="claim-method">${esc(method)}</p>`
         + `<p><b>${esc(tf("Articles: {n}", {n: _evNum(plan.articles)}))}</b> · ${esc(tf("Sources: {n}", {n: _evNum(plan.sources)}))}</p>`
         + (plan.scope_complete ? `<p class="muted">${esc(t("Every article the search matched is in the file; none is left out for relevance."))}</p>` : "")
+        + evidenceLeftOutHtml(plan, tf)
         + `<h4>${esc(t("What the file holds"))}</h4>` + evidenceMembersHtml(plan, t, tf)
         + evidenceDossierHtml(plan, t, tf)
         + `<p class="card-caveat">${esc(t("Plaintext: the file is not encrypted. It lists each article's address, title and date, and anyone who has the file can read them. The articles' text is not in it, only its SHA-256."))}</p>`
@@ -162,6 +172,12 @@
     // read or written. Said in the reader's language; any other failure keeps its own message.
     function evidenceScopeRefusal(err, tf) {
       const d = err && err.detail;
+      if (err && err.status === 409 && typeof d === "string" && d.indexOf("refused: the library changed while this was being made (a listed article") === 0) {
+        return tf("The library changed while this was being made, so the file would not hold what the review showed. Nothing was written; try again.", {});
+      }
+      if (err && err.status === 422 && d && d.reason === "listed_all_left_out") {
+        return tf("Every listed article is set aside (quarantined) or from a source being deleted, so nothing is left to sign. Nothing was written.", {});
+      }
       if (err && err.status === 409 && typeof d === "string" && d.indexOf("refused: the library changed") === 0) {
         return tf("The library changed while this was being made, so it would not hold every article the search matched. Nothing was written; try again.", {});
       }

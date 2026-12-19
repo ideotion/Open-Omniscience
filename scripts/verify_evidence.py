@@ -70,6 +70,11 @@ def main(argv: list[str]) -> int:
     else:
         _say("scope          : not recorded (an explicit selection, or a bundle made before 0.7: a search bundle "
              "made then held at most the 20,000 most relevant matches)")
+    # row 1178: a bundle made from a list of ids says how many listed articles it left out and why
+    left_out = manifest.get("left_out")
+    if isinstance(left_out, dict):
+        _say(f"left_out       : {console_field(left_out.get('quarantined'))} set aside (quarantined), "
+             f"{console_field(left_out.get('source_being_deleted'))} from a source being deleted (as stated by the signer)")
     _say(f"public_key     : {console_field(bundle.get('public_key') if isinstance(bundle, dict) else None)}")
     _say(f"VERIFIED       : {ok}  ({reason})")
     return 0 if ok else 1

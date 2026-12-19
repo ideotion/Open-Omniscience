@@ -40,7 +40,7 @@ function extract(name) {
   return SRC.slice(at, j);
 }
 
-const FNS = ["_evNum", "evidenceMembersHtml", "evidenceDossierHtml", "evidenceReviewHtml", "evidenceDoneHtml", "evidenceScopeRefusal"];
+const FNS = ["_evNum", "evidenceLeftOutHtml", "evidenceMembersHtml", "evidenceDossierHtml", "evidenceReviewHtml", "evidenceDoneHtml", "evidenceScopeRefusal"];
 const src =
   "function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;'); }\n" +
   FNS.map(extract).join("\n") + "\n" +
@@ -171,5 +171,19 @@ assert.strictEqual(R.evidenceScopeRefusal(null, tf), null);
 const completeLine = "Every article the search matched is in the file; none is left out for relevance.";
 assert.ok(visible(R.evidenceReviewHtml(Object.assign({}, PLAN, { scope_complete: true }), t, tf, null)).includes(completeLine));
 assert.ok(!visible(R.evidenceReviewHtml(PLAN, t, tf, null)).includes(completeLine), "an id list makes no such claim");
+
+// Row 1178 (R1097): a listed selection names, before signing, how many listed articles are left out and why; a list
+// with none left out says nothing; a list with every article left out, or one the library changed under, is refused
+// in the reader's words.
+const lo = visible(R.evidenceReviewHtml(Object.assign({}, PLAN, { left_out: { quarantined: 2, source_being_deleted: 1 } }), t, tf, null));
+assert.ok(lo.includes("3 of the listed articles are left out and will not be in the file: 2 set aside (quarantined), 1 from a source being deleted. The file records these counts."), lo);
+assert.ok(lo.indexOf("Articles: 14") < lo.indexOf("left out") && lo.indexOf("left out") < lo.indexOf("Plaintext"), lo);
+assert.strictEqual(R.evidenceLeftOutHtml(Object.assign({}, PLAN, { left_out: { quarantined: 0, source_being_deleted: 0 } }), tf), "");
+assert.strictEqual(R.evidenceLeftOutHtml(PLAN, tf), "");
+assert.ok(!R.evidenceLeftOutHtml({ left_out: { quarantined: "<b>", source_being_deleted: 1 } }, tf).includes("<b>"));
+assert.ok(refusal(422, { reason: "listed_all_left_out", quarantined: 1, source_being_deleted: 0 }).startsWith("Every listed article is set aside"));
+const lc = refusal(409, "refused: the library changed while this was being made (a listed article was removed or set aside), so the file would not hold what the review showed. Nothing was written; try again.");
+assert.ok(lc.includes("would not hold what the review showed") && !lc.includes("search"), lc);
+assert.strictEqual(refusal(422, { reason: "other" }), null);
 
 console.log("evidence review node test: all checks passed");

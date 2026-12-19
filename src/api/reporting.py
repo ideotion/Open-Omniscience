@@ -28,10 +28,13 @@ from src.reporting.evidence import (
 )
 from src.reporting.evidence_scope import (
     CHUNK,
+    LIST_CHANGED,
     SCOPE_CHANGED,
     any_stored,
     explicit_ids,
+    gate_listed_ids,
     iter_articles,
+    listed_all_left_out,
     query_scope_ids,
 )
 from src.reporting.methods import METHODS_SCHEMA, build_methods_markdown
@@ -85,14 +88,14 @@ def export_evidence(req: EvidenceRequest, db: Session = Depends(get_db)) -> dict
     else:
         # Row 1135 (R1078): every article of the scope or a refusal naming the exact count, never the best 20,000;
         # read in chunks, so the scope's stored text is never held at once.
-        ids, scope = _selection(req, db)
+        ids, scope, listed = _selection(req, db)
         if not any_stored(db, ids):
             raise HTTPException(status_code=404, detail="No matching articles to export.")
 
     key = _signing_key()
     if dossier is not None:
         return build_signed_bundle(articles, key, case_name=req.case_name, dossier=dossier.block)
-    return _signed_scope(db, ids, scope, key, req.case_name)
+    return _signed_scope(db, ids, scope, key, req.case_name, listed=listed)
 
 
 @router.post("/evidence/plan")
@@ -108,11 +111,11 @@ def plan_evidence(req: EvidenceRequest, db: Session = Depends(get_db)) -> dict:
 
     refuse_when_split()  # R1046 (row 1090): covers every part of the library or is not made
     dossier = _dossier(req, db)
-    scope = None
+    scope = listed = None
     if dossier is not None:
         ids = dossier.article_ids
     else:
-        ids, scope = _selection(req, db)
+        ids, scope, listed = _selection(req, db)
     n_articles, n_sources = _count_articles_and_sources(db, list(ids))
     if not n_articles and dossier is None:
         raise HTTPException(status_code=404, detail="No matching articles to export.")
@@ -128,6 +131,8 @@ def plan_evidence(req: EvidenceRequest, db: Session = Depends(get_db)) -> dict:
         "articles": int(n_articles),
         # row 1135: a search scope is every match, so the review can say the bundle holds all of them
         "scope_complete": scope is not None,
+        # row 1178: listed articles left out (quarantined, or from a source being deleted), shown before signing
+        "left_out": (listed or {}).get("left_out") or {"quarantined": 0, "source_being_deleted": 0},
         "sources": int(n_sources),
         "sources_note": FEEDS_NOT_OUTLETS,
         "item_fields": list(ITEM_FIELDS),
@@ -165,16 +170,23 @@ class MethodsRequest(BaseModel):
     include_bundle: bool = False
 
 
-def _selection(req, db) -> tuple[list[int], dict | None]:
-    """The ids a request selects, ascending, and the manifest ``scope`` for a search (row 1135, R1078).
+def _selection(req, db) -> tuple[list[int], dict | None, dict | None]:
+    """The ids a request selects, ascending; the manifest ``scope`` for a search (row 1135, R1078); and for an explicit
+    list, ``listed`` = ``{"count", "left_out"}`` (row 1178, R1097).
 
     A query selects EVERY article it matches (exact count first, refused past the limit with that count, never a
-    relevance cut); explicit ids are the caller's own set, refused past the same limit rather than cut."""
+    relevance cut); explicit ids are the caller's own set, refused past the same limit rather than cut. A listed article
+    that is quarantined or from a source being deleted is left out (never signed or listed) and counted; a list left
+    with nothing to hold for that reason is refused (422), so nothing is written."""
     if req.article_ids:
-        return explicit_ids(req.article_ids), None
+        given = explicit_ids(req.article_ids)
+        ids, left_out = gate_listed_ids(db, given)
+        if not ids and any(left_out.values()):
+            raise listed_all_left_out(left_out)
+        return ids, None, {"count": len(ids), "left_out": left_out}
     if req.query:
         ids = query_scope_ids(db, req.query)
-        return ids, {"query": req.query, "complete": True, "match_count": len(ids)}
+        return ids, {"query": req.query, "complete": True, "match_count": len(ids)}, None
     raise HTTPException(status_code=400, detail="Provide article_ids or query.")
 
 
@@ -203,14 +215,19 @@ def _signing_key():
         ) from exc
 
 
-def _signed_scope(db, ids: list[int], scope: dict | None, key, case_name: str | None) -> dict:
+def _signed_scope(db, ids: list[int], scope: dict | None, key, case_name: str | None, *, listed: dict | None = None) -> dict:
     """Sign the selection, read in chunks: each article's text is hashed and let go before the next chunk is read.
 
     For a search, ``scope.match_count`` is the number of ids the search matched; an article removed or set aside
     between that read and its chunk would leave the file short of it, so that is refused (409), never signed."""
-    articles = iter_articles(db, ids, regate=scope is not None)
+    articles = iter_articles(db, ids, regate=True)
     if scope is None:
-        return build_signed_bundle(articles, key, case_name=case_name)
+        # row 1178: the listed articles the gate kept, each gated again as it is read; one set aside or leaving since
+        # the review would leave the file short of what it showed, so that is refused (409), never signed
+        try:
+            return build_signed_bundle(articles, key, case_name=case_name, listed=listed)
+        except ScopeIncomplete as exc:
+            raise HTTPException(status_code=409, detail=LIST_CHANGED) from exc
     try:
         return build_signed_bundle(articles, key, case_name=case_name, scope=scope)
     except ScopeIncomplete as exc:  # only the scope's own check: any other error stays what it is
@@ -246,7 +263,7 @@ def export_methods(req: MethodsRequest, db: Session = Depends(get_db)) -> dict:
 
     # Row 1135/1136 (R1078/R1079): the same selection as the evidence bundle, every match or a refusal naming the
     # exact count; read in chunks, so the appendix never holds the scope's stored text at once.
-    ids, scope = _selection(req, db)
+    ids, scope, listed = _selection(req, db)
     if not any_stored(db, ids):
         raise HTTPException(status_code=404, detail="No matching articles.")
 
@@ -255,7 +272,7 @@ def export_methods(req: MethodsRequest, db: Session = Depends(get_db)) -> dict:
     )  # a stand-in is no article of the corpus
     row = db.query(func.min(Article.published_at), func.max(Article.published_at)).first()
     lo, hi = row if row is not None else (None, None)
-    counted = _Counted(iter_articles(db, ids, regate=scope is not None))
+    counted = _Counted(iter_articles(db, ids, regate=True))
     markdown = build_methods_markdown(
         counted,
         query=req.query if scope is not None else None,
@@ -267,9 +284,10 @@ def export_methods(req: MethodsRequest, db: Session = Depends(get_db)) -> dict:
             hi.date().isoformat() if hi else None,
         ),
         ids_given=None if scope is not None else len(set(req.article_ids or [])),
+        left_out=(listed or {}).get("left_out"),
     )
-    if scope is not None and counted.n != len(ids):
-        raise HTTPException(status_code=409, detail=SCOPE_CHANGED)
+    if counted.n != len(ids):
+        raise HTTPException(status_code=409, detail=SCOPE_CHANGED if scope is not None else LIST_CHANGED)
     out: dict = {
         "schema": METHODS_SCHEMA,
         "case_name": req.case_name,
@@ -278,5 +296,5 @@ def export_methods(req: MethodsRequest, db: Session = Depends(get_db)) -> dict:
     }
     if req.include_bundle:
         key = _signing_key()
-        out["bundle"] = _signed_scope(db, ids, scope, key, req.case_name)
+        out["bundle"] = _signed_scope(db, ids, scope, key, req.case_name, listed=listed)
     return out

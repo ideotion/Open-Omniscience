@@ -118,13 +118,58 @@ def explicit_ids(ids: Sequence[int], *, limit: int | None = None) -> list[int]:
     return unique
 
 
+LISTED_ALL_LEFT_OUT = "listed_all_left_out"
+
+LIST_CHANGED = (
+    "refused: the library changed while this was being made (a listed article was removed or set aside), "
+    "so the file would not hold what the review showed. Nothing was written; try again."
+)
+
+
+def gate_listed_ids(db: Session, ids: Sequence[int], *, chunk: int = CHUNK) -> tuple[list[int], dict[str, int]]:
+    """Row 1178 (R1097): the listed ids a bundle or appendix may hold, and how many were left out and why.
+
+    A listed article that is set aside (quarantined) or from a source whose delete is open (R856 (4)) is never signed
+    or listed: the same gate a search applies. Returns ``(kept, left_out)``; ``left_out`` counts each left-out
+    article once, under ``"quarantined"`` first, else ``"source_being_deleted"``. Ids that are not stored articles
+    (or are stand-ins) are neither kept nor counted here, as before. Read in chunks; no row is loaded."""
+    kept: list[int] = []
+    quarantined = leaving = 0
+    for start in range(0, len(ids), chunk):
+        part = list(ids[start : start + chunk])
+        stored = db.query(Article.id, Article.quarantined).filter(Article.id.in_(part), not_a_stand_in_article()).all()
+        if not stored:
+            continue
+        open_q = {i for i, q in stored if q is not True}
+        quarantined += len(stored) - len(open_q)
+        if open_q:
+            ok = {r[0] for r in db.query(Article.id).filter(Article.id.in_(sorted(open_q)), text(_NOT_LEAVING))}
+            leaving += len(open_q) - len(ok)
+            kept.extend(ok)
+    return sorted(kept), {"quarantined": quarantined, "source_being_deleted": leaving}
+
+
+def listed_all_left_out(left_out: dict[str, int]) -> HTTPException:
+    """The refusal when every stored listed article was left out: nothing is signed, and the person is told why."""
+    return HTTPException(
+        status_code=422,
+        detail={
+            "reason": LISTED_ALL_LEFT_OUT,
+            "quarantined": int(left_out.get("quarantined", 0)),
+            "source_being_deleted": int(left_out.get("source_being_deleted", 0)),
+            "error": "Every listed article is set aside (quarantined) or from a source being deleted, so nothing is "
+                     "left to sign. Nothing was written.",
+        },
+    )
+
+
 def iter_articles(
     db: Session, ids: Sequence[int], *, chunk: int = CHUNK, regate: bool = False
 ) -> Iterator[Article]:
     """The articles for ``ids`` in id order, read ``chunk`` at a time; each chunk leaves the session once consumed.
 
     Stand-in rows (a repair's placeholders) are left out, as every selection always did. ``regate`` (a
-    search's scope) applies both halves of the search's own gate again (``fts._user_gate``: not quarantined, and not of a
+    search's scope, and since row 1178 a listed one) applies both halves of the search's own gate again (``fts._user_gate``: not quarantined, and not of a
     source whose delete is open, R856 (4)), so an article set aside or leaving after the ids were read is not written as
     a match; the caller then sees fewer articles than ids and refuses (:data:`SCOPE_CHANGED`)."""
     for start in range(0, len(ids), chunk):
