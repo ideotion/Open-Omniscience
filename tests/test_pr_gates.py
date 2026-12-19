@@ -138,7 +138,7 @@ def test_row_without_sha_or_run_id_fails():
 
 
 def test_documented_lines_file_delta_passes_and_only_that():
-    rows = PLAIN_ROWS.replace(HEAD[:9], OLD[:9]).replace(HEAD, OLD) + "| Delta | R1059, lines file only | |\n"
+    rows = PLAIN_ROWS.replace(HEAD, OLD).replace(HEAD[:9], OLD[:9]) + "| Delta | R1059, lines file only | |\n"
     lines_only = lambda sha: ["docs/process/release-notes-0.8.0-lines.md"]  # noqa: E731
     assert pg.check(_body(rows), HEAD, DOCS, lines_only).problems == []
     more = lambda sha: ["docs/process/release-notes-0.8.0-lines.md", "src/app.py"]  # noqa: E731
@@ -176,3 +176,44 @@ def test_gates_workflow_shape():
     check = next(s for s in steps if s.get("name") == "Check the gates table")
     assert check["env"]["PR_BODY"] == "${{ github.event.pull_request.body }}"
     assert "--body-env PR_BODY" in check["run"]
+
+
+def test_workflow_runs_only_the_base_copy():
+    text = (ROOT / ".github" / "workflows" / "pr-gates.yml").read_text(encoding="utf-8")
+    assert 'git show "$BASE_SHA:scripts/pr_gates.py"' in text
+    assert "cp scripts/pr_gates.py" not in text
+    data = yaml.safe_load(text)
+    for step in data["jobs"]["gates"]["steps"]:
+        run = step.get("run") or ""
+        assert "python" not in run or "$RUNNER_TEMP/pr_gates.py" in run, run
+        assert "scripts/pr_gates.py" not in run.replace('"$BASE_SHA:scripts/pr_gates.py"', ""), run
+    checkout = data["jobs"]["gates"]["steps"][0]
+    assert checkout["with"]["persist-credentials"] is False
+
+
+def _git(*a):
+    return subprocess.run(["git", *a], cwd=ROOT, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def test_draft_warns_ready_fails(tmp_path, capsys, monkeypatch):
+    monkeypatch.chdir(ROOT)
+    head = _git("rev-parse", "HEAD")
+    body = tmp_path / "body.md"
+    body.write_text("## Summary\nno table\n", encoding="utf-8")
+    args = ["--head", head, "--base", head, "--body-file", str(body)]
+    assert pg.main(args) == 1
+    assert "::error::no gates table" in capsys.readouterr().out
+    assert pg.main([*args, "--draft"]) == 0
+    out = capsys.readouterr().out
+    assert "::warning::no gates table" in out and "draft PR: reported, not failed" in out
+    # A ready PR whose row names another head fails; the same body on a draft only warns.
+    other = "1726218d63f7219a6809bee3dfbb6b8a433e5733"
+    body.write_text(_body(PLAIN_ROWS.replace(HEAD, other).replace(HEAD[:9], other[:9])), encoding="utf-8")
+    assert pg.main(args) == 1
+    assert pg.main([*args, "--draft"]) == 0
+    body.write_text(_body(PLAIN_ROWS.replace(HEAD, head).replace(HEAD[:9], head[:9])), encoding="utf-8")
+    assert pg.main(args) == 0
+
+
+def test_untrusted_path_cannot_start_a_workflow_command():
+    assert "::" not in pg._safe("x\n::set-env name=A::b")
