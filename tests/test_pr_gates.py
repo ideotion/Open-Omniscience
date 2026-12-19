@@ -21,7 +21,7 @@ HEAD = "27201b519519cfcf5ea45d3a717125fb53fe50c1"
 OLD = "1726218d63f7219a6809bee3dfbb6b8a433e5733"
 
 #: Zero slack: the list may grow (raise this in the same PR), never shrink unnoticed.
-GLOB_COUNT = 30
+GLOB_COUNT = 36
 CATEGORIES = {"restore", "erase/wipe", "keys/encryption", "consent/egress", "schema/migrations", "workflows"}
 
 
@@ -216,7 +216,9 @@ def test_draft_warns_ready_fails(tmp_path, capsys, monkeypatch):
 
 
 def test_untrusted_path_cannot_start_a_workflow_command():
-    assert "::" not in pg._safe("x\n::set-env name=A::b")
+    for bad in ("x\n::set-env name=A::b", "a##[warning]b", "\x1b[31m", "é::"):
+        out = pg._safe(bad)
+        assert "::" not in out and "##[" not in out and "\n" not in out and "\x1b" not in out
 
 
 def test_unusual_file_names_are_still_classified(tmp_path):
@@ -265,3 +267,50 @@ def test_hidden_tables_do_not_count():
 def test_short_prefixes_are_not_a_head():
     rows = PLAIN_ROWS.replace(HEAD[:9], HEAD[:7]).replace(HEAD, HEAD[:7])
     assert any("names no head SHA" in p for p in pg.check(_body(rows), HEAD, DOCS).problems)
+
+
+def test_import_regex_is_linear_on_adversarial_text():
+    import time
+    for text in ("import" + " " * 200_000 + "x", "import " + "a, " * 100_000, ";" * 200_000, "\t" * 200_000):
+        t = time.perf_counter()
+        pg.text_marker("src/x.py", text)
+        assert time.perf_counter() - t < 1.0
+
+
+def test_more_import_shapes():
+    for text in ("\ufeffimport socket\n", "x=1\rimport socket", "import \\\n  socket\n",
+                 "try: import requests\nexcept ImportError: pass\n"):
+        assert pg.text_marker("src/x.py", text), repr(text)
+    assert pg.text_marker("src/x.py", "x" * pg._MAX_BLOB)
+
+
+def test_run_id_must_be_written_as_a_run():
+    rows = PLAIN_ROWS.replace("run 50427194241 green", "50427194241 green")
+    assert "the Dispatched CI row names no run id" in pg.check(_body(rows), HEAD, DOCS).problems
+    rows = PLAIN_ROWS.replace("run 50427194241 green", "https://github.com/o/r/actions/runs/50427194241")
+    assert pg.check(_body(rows), HEAD, DOCS).problems == []
+
+
+def test_upper_case_old_sha_beside_the_head_fails():
+    rows = PLAIN_ROWS.replace(f"| Opus 1 | no blocking | {HEAD[:9]} |", f"| Opus 1 | no blocking | {HEAD[:9]} E687A5654 |")
+    assert any("E687A5654" in p for p in pg.check(_body(rows), HEAD, DOCS).problems)
+
+
+def test_delta_never_covers_the_strings_row_and_ledger_paths_are_exact():
+    ch = {"src/static/locales/fr.json": ("{}", "{}")}
+    rows = (PLAIN_ROWS + f"| Strings x12 | read | {OLD[:9]} |\n| Delta | R735 | |\n")
+    ok = lambda sha: ["src/static/locales/fr.json"]  # noqa: E731
+    assert "row 'strings x12' names 1726218d6, not the PR head 27201b519519" in pg.check(_body(rows), HEAD, ch, ok).problems
+    allowed = pg.DELTA_RULES["R735"]
+    assert pg._delta_allows("docs/ledger/shipped.d/2026-x.csv", allowed)
+    assert not pg._delta_allows("docs/ledger/evil.d/run.py", allowed)
+    assert not pg._delta_allows("docs/ledger/shipped.d/sub/x.csv", allowed)
+    assert not pg._delta_allows("src/static/locales/sub/x.json", allowed)
+    assert not pg._delta_allows("LOCALE-VALUES-CHANGED:src/static/locales/fr.json", allowed)
+
+
+def test_locale_delta_allows_added_keys_only():
+    assert pg._keys_only_added('{"a": "1"}', '{"a": "1", "b": "2"}')
+    assert not pg._keys_only_added('{"a": "1"}', '{"a": "changed"}')
+    assert not pg._keys_only_added('{"a": "1", "b": "2"}', '{"a": "1"}')
+    assert not pg._keys_only_added('{"a": "1"}', "not json")

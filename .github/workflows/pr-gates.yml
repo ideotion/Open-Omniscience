@@ -46,7 +46,9 @@ jobs:
         run: |
           # Never the head's copy: a PR must not be able to change the check that judges it. Before
           # the check exists on the base (the PR that adds it), there is nothing to run.
-          if git show "$BASE_SHA:scripts/pr_gates.py" > "$RUNNER_TEMP/pr_gates.py" 2>/dev/null; then
+          git cat-file -e "$BASE_SHA^{commit}"
+          if git cat-file -e "$BASE_SHA:scripts/pr_gates.py" 2>/dev/null; then
+            git show "$BASE_SHA:scripts/pr_gates.py" > "$RUNNER_TEMP/pr_gates.py"
             echo "HAVE_CHECK=1" >> "$GITHUB_ENV"
           else
             echo "::notice::the base branch has no gates check yet; nothing to run"

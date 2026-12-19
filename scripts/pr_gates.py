@@ -16,6 +16,10 @@ one of the egress or consent markers in :data:`CONTENT_MARKERS`. Reading both si
 REMOVES a consent call or a network import is still coordinator-class: removal is the riskiest edit.
 The markers are a heuristic (code can reach the network in ways no pattern sees); the path globs are
 the floor, and the reads are the check.
+
+WHAT IT CANNOT ESTABLISH. The table is the author's own statement. The check holds it to a shape
+(the rows its class needs, each naming the current head) and makes an under-classed PR visible; it
+does not prove that a read happened or that the named run exists, ran on that head, or passed.
 The table may say "coordinator" for a plain PR (more reads never hurt); it may never say "plain"
 for a coordinator-class one.
 
@@ -76,8 +80,13 @@ COORDINATOR_GLOBS: dict[str, tuple[str, ...]] = {
         "src/safety/*",
         "src/privacy/*",
         "src/api/system.py",
+        "src/api/main.py",
         "src/llm/*",
         "tests/test_network_consent.py",
+        "tests/test_airplane_*",
+        "tests/test_ssrf_*",
+        "tests/test_consent_*",
+        "tests/test_custody_consent_*",
     ),
     "schema/migrations": (
         "migrations/*",
@@ -86,6 +95,7 @@ COORDINATOR_GLOBS: dict[str, tuple[str, ...]] = {
     ),
     "workflows": (
         ".github/*",
+        ".gitattributes",
         "scripts/pr_gates.py",
         "tests/test_pr_gates.py",
     ),
@@ -98,7 +108,7 @@ CONTENT_MARKERS: dict[str, tuple[re.Pattern[str], ...]] = {
     ".py": (
         # "import a, socket", "x = 1; import socket", "from urllib import request", "from http import client".
         re.compile(
-            r"(?:^|;)[ \t]*(?:import[ \t]+[\w., \t]*?|from[ \t]+)\b(?:requests|httpx|urllib|urllib3|http|aiohttp"
+            r"(?:^|[;:])[ \t]*+(?:import[ \t]++[\w., \t]*?|from[ \t]++)\b(?:requests|httpx|urllib|urllib3|http|aiohttp"
             r"|websockets|ftplib|smtplib|imaplib|poplib|telnetlib|socket|opentimestamps|paramiko|pycurl)\b",
             re.M,
         ),
@@ -111,16 +121,23 @@ CONTENT_MARKERS: dict[str, tuple[re.Pattern[str], ...]] = {
 CONTENT_MARKERS[".pyw"] = CONTENT_MARKERS[".py"]
 CONTENT_MARKERS[".mjs"] = CONTENT_MARKERS[".js"]
 
+#: A ledger fragment, one level under its folder (a path is matched with a regex, never a glob).
+_LEDGER_FRAGMENT = "LEDGER-FRAGMENT"
+_LEDGER_FRAGMENT_RE = re.compile(r"docs/ledger/(?:shipped|shipped_log|lessons|rulings)\.d/[^/]+\.(?:csv|md)")
+
 #: The rulings that allow a gate row to name an earlier head, and what may differ since.
 DELTA_RULES: dict[str, tuple[str, ...]] = {
     "R1059": ("docs/process/release-notes-*-lines.md",),
-    "R735": ("src/static/locales/*.json", "docs/ledger/*.d/*"),
-    "R814": ("src/static/locales/*.json", "docs/ledger/*.d/*"),
+    "R735": ("src/static/locales/*.json", _LEDGER_FRAGMENT),
+    "R814": ("src/static/locales/*.json", _LEDGER_FRAGMENT),
 }
+#: A Delta never covers the strings read: its job is to read the strings as they are at the head.
+_NO_DELTA_ROWS = ("strings x12",)
 
 #: A head is named by at least 9 hex characters (a 7-character prefix is cheap to collide with).
-_SHA = re.compile(r"(?<![0-9a-fA-F])([0-9a-f]{9,40})(?![0-9a-fA-F])")
-_RUN_ID = re.compile(r"(?<![0-9])([0-9]{8,12})(?![0-9])")
+_SHA = re.compile(r"(?<![0-9a-fA-F])([0-9a-fA-F]{9,40})(?![0-9a-fA-F])")
+#: A run id is written as "run <id>" or as an /actions/runs/<id> address.
+_RUN_ID = re.compile(r"(?:\brun\s*#?\s*|/actions/runs/)([0-9]{8,12})(?![0-9])", re.I)
 _MAX_BODY = 200_000
 
 #: Row labels, matched case-insensitively on the first cell after collapsing spaces.
@@ -159,7 +176,7 @@ def _git_ok(*args: str) -> str | None:
 
 def _names(*diff_args: str) -> list[str]:
     """Changed paths, NUL-separated and unquoted, so an unusual file name is still its own name."""
-    out = subprocess.run([*_GIT, "diff", "--name-only", "-z", "--no-renames", *diff_args],
+    out = subprocess.run([*_GIT, "diff", "--name-only", "-z", "--no-renames", "--ignore-submodules=none", *diff_args],
                          check=True, capture_output=True).stdout
     return [n.decode("utf-8", errors="surrogateescape") for n in out.split(b"\0") if n]
 
@@ -175,7 +192,16 @@ def text_marker(path: str, text: str | None) -> bool:
     if not text:
         return False
     ext = os.path.splitext(path)[1].lower()
-    return any(p.search(text) for p in CONTENT_MARKERS.get(ext, ()))
+    markers = CONTENT_MARKERS.get(ext, ())
+    if not markers:
+        return False
+    if len(text) >= _MAX_BLOB:
+        return True   # too large to read whole: never assume it is plain
+    # The shapes a pattern would otherwise miss: a byte-order mark, CR-only or form-feed line
+    # breaks, and backslash continuations.
+    text = text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n").replace("\f", " ")
+    text = text.replace("\\\n", " ")
+    return any(p.search(text) for p in markers)
 
 
 def classify(changed: dict[str, tuple[str | None, str | None]]) -> tuple[str, list[str]]:
@@ -222,8 +248,18 @@ def parse_table(body: str) -> dict[str, str]:
 
 def _shas(text: str) -> list[str]:
     # A token of digits only is a run id or a number, not a SHA (a short SHA with no letter is
-    # rare; writing it longer gives it one).
-    return [t for t in _SHA.findall(text) if re.search(r"[a-f]", t)]
+    # rare; writing it longer gives it one). Upper-case hex is kept, and never equals the head.
+    return [t for t in _SHA.findall(text) if re.search(r"[a-fA-F]", t)]
+
+
+def _delta_allows(path: str, allowed: tuple[str, ...]) -> bool:
+    for g in allowed:
+        if g == _LEDGER_FRAGMENT:
+            if _LEDGER_FRAGMENT_RE.fullmatch(path):
+                return True
+        elif fnmatch.fnmatchcase(path, g) and "/" not in path[len(g.rsplit("/", 1)[0]) + 1:]:
+            return True
+    return False
 
 
 def check(body: str, head: str, changed: dict[str, tuple[str | None, str | None]],
@@ -273,10 +309,11 @@ def check(body: str, head: str, changed: dict[str, tuple[str | None, str | None]
         for sha in shas:
             if head.startswith(sha):
                 continue
-            if delta_rule and delta_files_since is not None:
+            if delta_rule and delta_files_since is not None and label not in _NO_DELTA_ROWS \
+                    and re.fullmatch(r"[0-9a-f]{9,40}", sha):
                 files = delta_files_since(sha)
                 allowed = DELTA_RULES[delta_rule]
-                if files is not None and all(any(fnmatch.fnmatchcase(f, g) for g in allowed) for f in files):
+                if files is not None and all(_delta_allows(f, allowed) for f in files):
                     res.notes.append(f"row '{label}' covers {sha}; the delta to the head is {delta_rule}-only")
                     continue
             res.problems.append(f"row '{label}' names {sha}, not the PR head {head[:12]}")
@@ -292,6 +329,18 @@ def _changed_files(base: str, head: str) -> dict[str, tuple[str | None, str | No
         if path:
             out[path] = (_git_ok("show", f"{mb}:{path}"), _git_ok("show", f"{head}:{path}"))
     return out
+
+
+def _keys_only_added(before: str | None, after: str | None) -> bool:
+    import json
+    try:
+        old = json.loads(before) if before else {}
+        new = json.loads(after) if after else None
+    except ValueError:
+        return False
+    if not isinstance(old, dict) or not isinstance(new, dict):
+        return False
+    return all(k in new and new[k] == v for k, v in old.items())
 
 
 def _delta_files(base: str, head: str):
@@ -315,6 +364,11 @@ def _delta_files(base: str, head: str):
             as_main_at_head = _git_ok("rev-parse", f"{head}:{path}") == _git_ok("rev-parse", f"{mb}:{path}")
             if untouched_at_sha and as_main_at_head:
                 continue
+            # A locale file passes only when keys were ADDED (R735): no key removed, none changed.
+            if path.startswith("src/static/locales/") and not _keys_only_added(
+                    _git_ok("show", f"{sha}:{path}"), _git_ok("show", f"{head}:{path}")):
+                files.append("LOCALE-VALUES-CHANGED:" + path)
+                continue
             # A ledger fragment counts as allowed only when it is NEW in the delta.
             if path.startswith("docs/ledger/") and _git_ok("cat-file", "-e", f"{sha}:{path}") is not None:
                 files.append("EDITED-LEDGER-FRAGMENT:" + path)
@@ -325,8 +379,9 @@ def _delta_files(base: str, head: str):
 
 
 def _safe(text: str) -> str:
-    """Untrusted text (a path from the PR) printed so it can never start a workflow command."""
-    return text.replace("::", ": :").replace("\r", " ").replace("\n", " ")
+    """Untrusted text (a path from the PR) printed so it can never start a workflow command, in
+    either the "::cmd::" or the older "##[cmd]" form: anything outside a plain set is escaped."""
+    return "".join(c if (c.isalnum() and c.isascii()) or c in "._/ -" else f"\\x{ord(c):02x}" for c in text)
 
 
 def main(argv: list[str] | None = None) -> int:
