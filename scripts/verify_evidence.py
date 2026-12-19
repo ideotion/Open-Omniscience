@@ -72,9 +72,11 @@ def main(argv: list[str]) -> int:
              "made then held at most the 20,000 most relevant matches)")
     # row 1178: a bundle made from a list of ids says how many listed articles it left out and why
     left_out = manifest.get("left_out")
-    if "left_out" in manifest and not isinstance(left_out, dict):
+    well_formed = (isinstance(left_out, dict) and set(left_out) == {"quarantined", "source_being_deleted"}
+                   and all(type(v) is int and v >= 0 for v in left_out.values()))
+    if "left_out" in manifest and not well_formed:
         _say("left_out       : present but malformed (the check below fails it)")
-    elif isinstance(left_out, dict):
+    elif well_formed:
         _say(f"left_out       : {console_field(left_out.get('quarantined'))} set aside (quarantined), "
              f"{console_field(left_out.get('source_being_deleted'))} from a source being deleted (as stated by the signer)")
     _say(f"public_key     : {console_field(bundle.get('public_key') if isinstance(bundle, dict) else None)}")

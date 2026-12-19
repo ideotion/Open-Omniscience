@@ -40,7 +40,7 @@ function extract(name) {
   return SRC.slice(at, j);
 }
 
-const FNS = ["_evNum", "evidenceLeftOutHtml", "evidenceSaveBody", "evidenceMembersHtml", "evidenceDossierHtml", "evidenceReviewHtml", "evidenceDoneHtml", "evidenceScopeRefusal"];
+const FNS = ["_evNum", "evidenceLeftOutHtml", "evidenceSaveBody", "_evListChanged", "evidenceMembersHtml", "evidenceDossierHtml", "evidenceReviewHtml", "evidenceDoneHtml", "evidenceScopeRefusal"];
 const src =
   "function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;'); }\n" +
   FNS.map(extract).join("\n") + "\n" +
@@ -182,7 +182,7 @@ assert.strictEqual(R.evidenceLeftOutHtml(Object.assign({}, PLAN, { left_out: { q
 assert.strictEqual(R.evidenceLeftOutHtml(PLAN, tf), "");
 assert.ok(!R.evidenceLeftOutHtml({ left_out: { quarantined: "<b>", source_being_deleted: 1 } }, tf).includes("<b>"));
 assert.ok(refusal(422, { reason: "listed_all_left_out", quarantined: 1, source_being_deleted: 0 }).startsWith("Every listed article is set aside"));
-const lc = refusal(409, "refused: the library changed while this was being made (a listed article was removed or set aside), so the file would not hold what the review showed. Nothing was written; try again.");
+const lc = refusal(409, "refused: the library changed while this was being made (a listed article was removed, set aside or brought back), so the file would not hold what the review showed. Nothing was written; try again.");
 assert.ok(lc.includes("would not hold what the review showed") && !lc.includes("search"), lc);
 assert.strictEqual(refusal(422, { reason: "other" }), null);
 // the save of a list sends back what the review showed; a search sends its selection unchanged

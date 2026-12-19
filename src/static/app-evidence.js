@@ -159,7 +159,21 @@
         _evPaint();
       } catch (e) {
         if (mine !== _evSeq) return;
-        if (status) status.textContent = evidenceScopeRefusal(e, _evTf()) || (t("The bundle could not be written:") + " " + ((e && e.message) || String(e)));
+        let said = evidenceScopeRefusal(e, _evTf()) || (t("The bundle could not be written:") + " " + ((e && e.message) || String(e)));
+        // row 1178: the list changed since the review: read the review again, so it shows what a save would now hold
+        // and the next save sends those counts (the stale ones would be refused every time)
+        if (_evListChanged(e)) {
+          try {
+            const plan = await api("/api/reports/evidence/plan", {method: "POST", body: JSON.stringify(_evScope)});
+            if (mine !== _evSeq) return;
+            _evPlan = plan; _evPaint();
+          } catch (e2) {
+            if (mine !== _evSeq) return;
+            said = evidenceScopeRefusal(e2, _evTf()) || said;
+            if (save) save.hidden = true;   // nothing this review can save any more
+          }
+        }
+        if (status) status.textContent = said;
       } finally {
         if (save) save.disabled = false;
       }
@@ -179,9 +193,14 @@
 
     // Row 1135 (R1078): a search scope too large for one file is refused with its exact count, before anything is
     // read or written. Said in the reader's language; any other failure keeps its own message.
+    function _evListChanged(err) {
+      const d = err && err.detail;
+      return !!(err && err.status === 409 && typeof d === "string" && d.indexOf("refused: the library changed while this was being made (a listed article") === 0);
+    }
+
     function evidenceScopeRefusal(err, tf) {
       const d = err && err.detail;
-      if (err && err.status === 409 && typeof d === "string" && d.indexOf("refused: the library changed while this was being made (a listed article") === 0) {
+      if (_evListChanged(err)) {
         return tf("The library changed while this was being made, so the file would not hold what the review showed. Nothing was written; try again.", {});
       }
       if (err && err.status === 422 && d && d.reason === "listed_all_left_out") {
@@ -245,14 +264,14 @@
         [/untrusted key/, t("Signed by a different key than the one you gave.")],
         [/merkle root mismatch/, t("Changed since signing: an entry was altered, added or removed.")],
         [/^malformed bundle/, t("This file is not in the shape of an evidence bundle.")],
+        // row 1178 (before the generic /malformed/ below, which would otherwise take it)
+        [/^left_out is malformed/, t("The counts of left-out articles in the file are damaged.")],
         [/malformed/, t("The signature or the key in the file is damaged.")],
         [/signature does not match/, t("The signature does not match: the file was changed, or signed with another key.")],
         // row 1135: the counts a bundle states are checked against what it holds
         [/^item count mismatch/, t("The file states a different number of entries than it holds.")],
         [/^scope is not marked complete/, t("The file does not say it holds every article its search matched.")],
         [/^scope count mismatch/, t("The search's match count in the file differs from the number of articles it holds.")],
-        // row 1178
-        [/^left_out is malformed/, t("The counts of left-out articles in the file are damaged.")],
       ];
       const hit = known.find(([rx]) => rx.test(reason));
       return `<p><b>${esc(t("Verification failed"))}</b> · ${esc(hit ? hit[1] : reason)}</p>`;

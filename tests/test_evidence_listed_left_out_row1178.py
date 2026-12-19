@@ -9,7 +9,9 @@ article that is set aside (quarantined) or from a source whose delete is open. B
 * those articles are left out, and the review (``/evidence/plan``) shows how many and why before anything is written;
 * the manifest records the same counts (``left_out``), inside the signature; the appendix says them too;
 * a list left with nothing to hold for that reason is refused (422), so nothing is written and no key is made;
-* an article set aside between the review and its read refuses (409) rather than signing a file short of the review.
+* the save sends back the counts the review showed and is refused (409) when the list no longer gives exactly them, and
+  an article set aside between the export's own gate and its read refuses (409) too, rather than signing a set the
+  reader did not see; verification refuses a malformed ``left_out``.
 """
 
 from __future__ import annotations
@@ -135,7 +137,7 @@ def test_ids_that_name_no_article_are_still_counted_apart(key_path):
     assert "1 of the ids named no stored article" in md and "**Left out:** 1 listed" in md
 
 
-def test_an_article_set_aside_after_the_review_refuses_rather_than_signs_short(key_path, monkeypatch):
+def test_an_article_set_aside_after_the_gate_refuses_rather_than_signs_short(key_path, monkeypatch):
     ids = _seed(3)
     real = evidence_scope.gate_listed_ids
 
@@ -239,12 +241,17 @@ def test_the_review_says_the_counts_and_the_refusals_in_the_readers_language():
     js = (root / "app-evidence.js").read_text(encoding="utf-8")
     assert "function evidenceLeftOutHtml(" in js and "evidenceLeftOutHtml(plan, tf)" in js
     assert 'd.reason === "listed_all_left_out"' in js and "(a listed article" in js
+    # a save refused because the list changed reads the review again, so the next save sends the current counts
+    save = js[js.index("async function evidenceSave("):js.index("function _evidenceWire(")]
+    assert "evidenceSaveBody(_evScope, _evPlan)" in save and "if (_evListChanged(e))" in save
+    assert '"/api/reports/evidence/plan"' in save and "_evPlan = plan; _evPaint();" in save
     import json
 
     keys = [
         "{n} of the listed articles are left out and will not be in the file: {q} set aside (quarantined), {d} from a source being deleted. The file records these counts.",
         "Every listed article is set aside (quarantined) or from a source being deleted, so nothing is left to sign. Nothing was written.",
         "The library changed while this was being made, so the file would not hold what the review showed. Nothing was written; try again.",
+        "The counts of left-out articles in the file are damaged.",
     ]
     for p in sorted((root / "locales").glob("*.json")):
         d = json.loads(p.read_text(encoding="utf-8"))
