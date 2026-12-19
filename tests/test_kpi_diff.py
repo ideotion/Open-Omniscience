@@ -270,3 +270,32 @@ def test_hostile_numbers_and_shapes_are_no_bar_not_a_crash(tmp_path):
     big.write_text('{"schema": "oo-kpi-1", "metrics": [], "x": ' + "9" * 5000 + "}", encoding="utf-8")
     with pytest.raises(m.KpiDiffError):
         m.load_snapshot(str(big))
+
+
+def test_the_text_report_prints_a_not_measured_or_missing_measure_without_crashing():
+    m = _mod()
+    old = _snap([_m("K1", None, "up", "not-measurable"), _m("K2", 1, "up")])
+    new = _snap([_m("K1", 5, "up")])
+    text = m.format_report(m.diff_snapshots(old, new))
+    assert "K1" in text and "None -> 5" in text and "1 -> None" in text
+
+
+def test_a_value_and_run_that_both_moved_name_the_run_too():
+    m = _mod()
+    old = _bar_snap({"value": 3, "unit": "s", "provenance": {"run": "a"}})
+    new = _bar_snap({"value": 4, "unit": "s", "provenance": {"run": "b"}})
+    assert "[bar 3 s -> 4 s, set by run b (was a)]" in m.format_report(m.diff_snapshots(old, new))
+
+
+def test_hostile_ids_nesting_and_dates_fail_loud_or_print_plain(tmp_path):
+    m = _mod()
+    bad_id = tmp_path / "id.json"
+    bad_id.write_text(json.dumps(_snap([{"id": ["x"], "value": 1}])), encoding="utf-8")
+    deep = tmp_path / "deep.json"
+    deep.write_text('{"schema": "oo-kpi-1", "metrics": [], "x": ' + "[" * 100000 + "]" * 100000 + "}",
+                    encoding="utf-8")
+    for p in (bad_id, deep):
+        with pytest.raises(m.KpiDiffError):
+            m.load_snapshot(str(p))
+    snap = dict(_snap([_m("K1", 1, "up")]), generated_at="x\n  K9   improved    1 -> 2")
+    assert len(m.format_report(m.diff_snapshots(snap, snap)).splitlines()) == 5

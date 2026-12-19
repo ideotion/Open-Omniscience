@@ -51,7 +51,7 @@ def load_snapshot(path: str) -> dict:
     try:
         with open(path, encoding="utf-8") as fh:
             data = json.load(fh)
-    except (OSError, ValueError) as exc:  # JSONDecodeError is a ValueError; so is a >4300-digit integer
+    except (OSError, ValueError, RecursionError) as exc:  # JSONDecodeError is a ValueError; so is a >4300-digit integer
         raise KpiDiffError(f"{path}: cannot read a KPI snapshot ({exc})") from exc
     if not isinstance(data, dict) or data.get("schema") != _SCHEMA:
         raise KpiDiffError(
@@ -59,6 +59,9 @@ def load_snapshot(path: str) -> dict:
         )
     if not isinstance(data.get("metrics"), list):
         raise KpiDiffError(f"{path}: snapshot has no 'metrics' list")
+    for m in data["metrics"]:
+        if isinstance(m, dict) and not isinstance(m.get("id"), (str, type(None))):
+            raise KpiDiffError(f"{path}: a metric id is not text")
     return data
 
 
@@ -146,7 +149,7 @@ def _moved_block_bars(old, new):
 
 
 def _bar_note(label: str, old_bar, new_bar, old_run, new_run, old_unit=None, new_unit=None) -> str:
-    """One bracketed note naming what moved: the number or the unit ("3 s -> 3 ms"), and the setting run when it moved.
+    """One bracketed note naming what moved: the number, the unit ("3 s -> 3 ms") and, when a bar is on both sides, the run.
 
     Never "3 -> 3": when only the run moved it says the bar was set again, and a unit-only change names both units."""
     label, old_run, new_run = _plain(label), _plain(old_run), _plain(new_run)
@@ -155,7 +158,7 @@ def _bar_note(label: str, old_bar, new_bar, old_run, new_run, old_unit=None, new
     if same_value and same_unit:
         return f"  [{label} {_shown(old_bar, old_unit)}, {_run_moved(old_run, new_run, 'set again by run')}]"
     note = f"  [{label} {_shown(old_bar, old_unit, same_unit)} -> {_shown(new_bar, new_unit, same_unit)}"
-    if same_value and (old_run or "") != (new_run or ""):
+    if old_bar is not None and new_bar is not None and (old_run or "") != (new_run or ""):
         note += f", {_run_moved(old_run, new_run, 'set by run')}"
     return note + "]"
 
@@ -233,14 +236,15 @@ def _shown(bar_value, unit=None, same_unit=True) -> str:
 
 def format_report(report: dict) -> str:
     lines = [
-        f"KPI cycle diff  ({report.get('old_generated_at')}  ->  {report.get('new_generated_at')})",
+        f"KPI cycle diff  ({_plain(str(report.get('old_generated_at')))}  ->  "
+        f"{_plain(str(report.get('new_generated_at')))})",
         "-" * 72,
     ]
     for r in report["metrics"]:
         lines.append(
-            f"  {_plain(r['id']):4} {str(r['classification']):15} "
-            f"{_plain(r['old_value']):>10} -> {_plain(r['new_value']):<10}  "
-            f"({_plain(r['direction'])})  {_plain(r['name']) or ''}"
+            f"  {_plain(str(r['id'])):4} {str(r['classification']):15} "
+            f"{_plain(str(r['old_value'])):>10} -> {_plain(str(r['new_value'])):<10}  "
+            f"({_plain(str(r['direction']))})  {_plain(r['name']) or ''}"
             + (_bar_note("bar", r["old_bar"], r["new_bar"], r.get("old_bar_run"), r.get("new_bar_run"),
                          r.get("old_bar_unit"), r.get("new_bar_unit"))
                if r.get("bar_changed") else "")

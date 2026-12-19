@@ -88,6 +88,7 @@ def test_a_bar_on_a_measure_with_a_stated_target_is_refused(monkeypatch) -> None
     assert not K.run_kpi_selftest()["passed"]
 
 
+# "K99", "k7" and "" were already refused by the open-target check; the dotted keys pin _bar_key_known itself.
 @pytest.mark.parametrize("key", ["K99", "k7", "K7.law", "K13.lawx", "K13.", "", "K13.law.x"])
 def test_a_bar_under_a_key_the_board_does_not_have_fails_the_selftest(monkeypatch, key) -> None:
     """A misspelt key serves nothing and would sit in the table unseen: the self-test names it."""
