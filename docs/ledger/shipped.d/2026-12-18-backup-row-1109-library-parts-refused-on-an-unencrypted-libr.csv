@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-18,backup,row 1109 library parts refused on an unencrypted library,shipped,PR #2713,src/backup/part_import.py;tests/test_part_import_refused_row1109.py,"R1070: one guard (parts_refusal) reads the main file's header, a running encryption and unencrypted parts; phase 1 binds nothing for a part and says why x12, phase 2 opens nothing; gate row 1081.18"

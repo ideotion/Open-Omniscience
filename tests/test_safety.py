@@ -180,4 +180,6 @@ def test_api_panic_requires_confirm(client):
     tok = page.get("/api/legal/action-token").json()["token"]
     here = {"Origin": "http://127.0.0.1:8000", "X-OO-Action-Token": tok}
     assert page.post("/api/safety/panic", json={"confirm": False}, headers=here).status_code == 400
-    assert page.post("/api/safety/panic", json={"confirm": False}).status_code == 403
+    assert page.post("/api/safety/panic", json={"confirm": False}).status_code == 403  # no Origin (the default token is sent)
+    no_tok = page.post("/api/safety/panic", json={"confirm": False}, headers={"Origin": "http://127.0.0.1:8000", "X-OO-Action-Token": ""})
+    assert no_tok.status_code == 403 and no_tok.headers.get("X-OO-Action-Token-Refused") == "1"  # row 1078: refused before the route

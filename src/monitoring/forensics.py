@@ -1972,7 +1972,8 @@ def _render_light(snaps: Any, taken: Any = None) -> list[str]:
                 note = " (CPU time not readable here)"
             else:
                 note = " (no earlier reading to compare)"
-            out.append(f"      - {t.get('name')}{note}: {' <- '.join(t.get('stack') or [])}")
+            route = f" [serving {t['route']}]" if isinstance(t.get("route"), str) else ""  # row 1119: a template only
+            out.append(f"      - {t.get('name')}{route}{note}: {' <- '.join(t.get('stack') or [])}")
     return out
 
 
@@ -2058,7 +2059,8 @@ def _render_pressure(snaps: Any, taken: Any = None) -> list[str]:
                 if span is not None and recent is not None and t.get("tid") in before:
                     cpu_bits.append(f"+{recent} s in the {span} s before")
             cpu = f" ({', '.join(cpu_bits)})" if cpu_bits else ""
-            out.append(f"      - {t.get('name')}{cpu}: {' <- '.join(t.get('stack') or [])}")
+            route = f" [serving {t['route']}]" if isinstance(t.get("route"), str) else ""  # row 1119: a template only
+            out.append(f"      - {t.get('name')}{route}{cpu}: {' <- '.join(t.get('stack') or [])}")
         rest = len(threads) - min(len(working), _PRESSURE_THREADS_SHOWN)
         if rest > 0:
             out.append(f"      - {rest} more thread(s) waiting or not listed")

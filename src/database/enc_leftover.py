@@ -20,12 +20,14 @@ Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import stat
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -71,6 +73,93 @@ BUSY = (
 )
 
 _LOCK = threading.Lock()
+
+#: Row 1107: the sidecar an encryption holds an operating-system lock on for its whole run, ``<leftover name>.held``. Its
+#: existence means nothing (a killed run leaves it): only the lock held on an open handle says a run is still making the copy.
+HELD_SUFFIX = ".held"
+
+
+@contextmanager
+def export_held(enc_tmp: Path) -> Iterator[None]:
+    """Row 1107: held around an encryption's export, verification and swap of ``enc_tmp`` (``<store>.enc-<time>``), so a Delete
+    in ANY process sees the run however long it lasts (the :data:`RECENT_S` window alone missed a verification longer than it).
+    ``flock`` on POSIX, ``msvcrt.locking`` on Windows; the kernel lets go when the run ends by any means. A sidecar that cannot be
+    made stops the run before anything is exported (the OS error is raised: no sidecar would leave the copy to the time window
+    alone). Where the sidecar is made but the filesystem cannot lock it, the run goes on unheld, and a Delete on that filesystem
+    cannot lock it either, so it refuses (:func:`_run_holds`). The sidecar is removed at the end. A Delete that can lock where the
+    run could not (a transient lock-service failure) is the stated limit: the time window then still applies."""
+    from src.safety.file_lock import _contended, _release_os_lock, _try_os_lock
+
+    side: Path | None = None
+    fd: int | None = None
+    locked = False
+    try:
+        side = enc_tmp.with_name(enc_tmp.name + HELD_SUFFIX)
+        flags = os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+        fd = os.open(side, flags, 0o600)  # a new file only: never one planted at the name
+        for attempt in range(5):
+            try:
+                _try_os_lock(fd, False)
+                locked = True
+                break
+            except OSError as fault:
+                if not _contended(fault):
+                    break  # a filesystem that cannot lock: the Delete there cannot lock it either and refuses
+                if attempt == 4:
+                    raise  # a Delete's look kept it all this time: the run does not start unheld (read on ff0b9a5f5)
+                time.sleep(0.05)
+        yield
+    finally:
+        if fd is not None and side is not None:
+            if locked:
+                with contextlib.suppress(OSError):
+                    _release_os_lock(fd)
+            with contextlib.suppress(OSError):
+                os.close(fd)
+            for attempt in range(2):  # Windows: a Delete's look at the sidecar can hold it for a moment (no share-delete)
+                try:
+                    side.unlink()
+                    break
+                except FileNotFoundError:
+                    break
+                except OSError:
+                    if attempt == 0:
+                        time.sleep(0.2)
+
+
+#: :func:`_run_holds`'s answers.
+FREE, RUNNING, UNKNOWN = "free", "running", "unknown"
+
+
+def _run_holds(folder: Folder, name: str) -> str:
+    """Row 1107: whether an encryption run (in this process or another) still holds the leftover ``name``'s sidecar.
+    :data:`FREE`: no sidecar (an older run, or none), or one whose lock this call can take (left by a run that ended; it goes
+    with the leftover). :data:`RUNNING`: its lock is held. :data:`UNKNOWN`: it is not a plain file of its own, or it cannot be
+    opened or locked for any other reason; nothing is deleted then (fail closed). A shared lock is asked for, which a read-only
+    handle can take everywhere (NFS emulates ``flock`` with record locks) and which a run's exclusive lock still refuses."""
+    from src.safety.file_lock import _contended, _release_os_lock, _try_os_lock
+
+    try:
+        fd = folder.open_ro(name + HELD_SUFFIX)
+    except FileNotFoundError:
+        return FREE
+    except OSError:
+        return UNKNOWN
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+            return UNKNOWN
+        try:
+            _try_os_lock(fd, True)
+        except OSError as fault:
+            return RUNNING if _contended(fault) else UNKNOWN
+        with contextlib.suppress(OSError):
+            _release_os_lock(fd)
+        return FREE
+    except OSError:
+        return UNKNOWN
+    finally:
+        os.close(fd)
 
 
 def _stores() -> list[tuple[str, Path]]:
@@ -230,6 +319,12 @@ def remove_leftover(name: str, busy: list[str] | Callable[[], list[str]] | None 
             folder = own_net.Folder(folder_path)
         except OSError as exc:
             return {**out, "message": NOT_DELETED, "reason": exc.strerror or type(exc).__name__}
+        held_by = _run_holds(folder, name)  # row 1107: an encryption in this or another process is still making it, however long
+        if held_by != FREE:
+            folder.close()
+            if held_by == RUNNING:
+                return {**out, "message": BUSY, "busy": ["an encryption"]}
+            return {**out, "message": NOT_IDENTIFIED}  # whether a run holds it cannot be told: deleted by hand
         overwrite: str | None = None
         kind: bool | None = None
         try:
@@ -284,6 +379,8 @@ def remove_leftover(name: str, busy: list[str] | Callable[[], list[str]] | None 
                 except OSError as exc:
                     return {**out, "message": failed, "reason": exc.strerror or type(exc).__name__}
                 own_net.drop_overwritten(name)
+                with contextlib.suppress(OSError):  # row 1107: a sidecar left by a run that ended goes with its leftover
+                    folder.unlink(name + HELD_SUFFIX)
             finally:
                 if fd_open:
                     os.close(fd)

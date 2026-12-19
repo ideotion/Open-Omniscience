@@ -337,7 +337,8 @@ async def import_csv(file: UploadFile, db: Session = Depends(get_db)) -> dict:
     Returns created/updated/skipped counts plus per-row parse and write errors, so
     nothing fails silently.
     """
-    raw = await file.read()
+    # Bounded read (cap + 1): a file over the cap materialises only cap + 1 bytes and is refused (row 1036, the A-019 shape)
+    raw = await file.read(_MAX_IMPORT_BYTES + 1)
     if not raw:
         raise HTTPException(status_code=400, detail="uploaded file is empty")
     if len(raw) > _MAX_IMPORT_BYTES:

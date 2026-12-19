@@ -34,6 +34,7 @@ spliced into the local chain.
 from __future__ import annotations
 
 import contextvars
+import errno
 import functools
 import glob
 import heapq
@@ -976,6 +977,48 @@ def _db_integrity_error_types() -> tuple[type, ...]:
     return tuple(types)
 
 
+#: Row 1047 (audit D3-4): the OS codes and SQLite's own words for a full drive. SQLite's text is fixed English in every locale.
+_DISK_FULL_ERRNOS = frozenset(x for x in (getattr(errno, "ENOSPC", None),) if x is not None)
+#: A full disk QUOTA is its own sentence: the drive itself may have room (read B on 7432d1565).
+_QUOTA_ERRNOS = frozenset(x for x in (getattr(errno, "EDQUOT", None),) if x is not None)
+_QUOTA_WINERRORS = frozenset({1295})  # ERROR_DISK_QUOTA_EXCEEDED
+_DISK_FULL_WINERRORS = frozenset({39, 112})  # ERROR_HANDLE_DISK_FULL, ERROR_DISK_FULL
+_SQLITE_FULL = 13
+
+
+def _space_cause(exc: BaseException) -> str | None:
+    """``"quota"`` when a full disk quota is in ``exc``'s chain, ``"drive"`` for a full drive (an OS error by its code, or a
+    database driver's SQLITE_FULL by its code or its fixed words), else None. The chain is what a traceback shows: every
+    ``__cause__``, and ``__context__`` only where it was not suppressed. Bounded walk; never raises. The free space is not
+    said: read after the failure, it is the room once the restore's partial files were removed (read B on 7432d1565). SQLITE_FULL also covers a full temp store or a database at its page limit,
+    both rare here; those are said as a full drive too."""
+    seen: set[int] = set()
+    todo: list[BaseException | None] = [exc]
+    found: str | None = None
+    while todo and len(seen) < 32:
+        link = todo.pop()
+        if link is None or id(link) in seen:
+            continue
+        seen.add(id(link))
+        try:
+            if isinstance(link, OSError) and (
+                link.errno in _QUOTA_ERRNOS or getattr(link, "winerror", None) in _QUOTA_WINERRORS
+            ):
+                return "quota"
+            if (
+                (isinstance(link, OSError) and (link.errno in _DISK_FULL_ERRNOS or getattr(link, "winerror", None) in _DISK_FULL_WINERRORS))
+                or getattr(link, "sqlite_errorcode", None) == _SQLITE_FULL
+                or (is_driver_error(link) and "database or disk is full" in str(link).lower())
+            ):
+                found = "drive"
+            todo.append(link.__cause__)
+            if not link.__suppress_context__:
+                todo.append(link.__context__)
+        except Exception:  # noqa: BLE001 - an unreadable link is not evidence
+            pass
+    return found
+
+
 def classify_restore_error(action: str, exc: Exception) -> str:
     """Classify an unexpected restore failure into an HONEST detail (P0-2).
 
@@ -1029,6 +1072,13 @@ def classify_restore_error(action: str, exc: Exception) -> str:
             f"{_lock_holder_note(exc)} Waited {_SWAP_HANDLE_WAIT_S:.0f}s for it to be "
             f"released: {shown}"
         )
+    # Row 1047 (audit D3-4): a drive that ran out of space is said as such, in plain words (no free-space figure, see
+    # _space_cause); the driver's own words ("database or disk is full", an errno) said nothing a person could act on.
+    space = _space_cause(exc)
+    if space == "quota":
+        return f"could not {action} this backup: a disk quota ran out. Free up space within your quota, then import again."
+    if space == "drive":
+        return f"could not {action} this backup: a drive ran out of space. Free up space, then import again."
     if isinstance(exc, _db_integrity_error_types()):
         return (
             f"the backup's data conflicts with your corpus on a database constraint "

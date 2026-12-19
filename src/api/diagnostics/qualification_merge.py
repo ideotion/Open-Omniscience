@@ -116,10 +116,13 @@ def source_qualification_merge(
     # down rather than inferred from what was clicked.
     inputs: list[dict] = []
     for upload in uploads:
-        raw = upload.file.read()
+        # Bounded read (cap + 1): a file over the cap materialises only cap + 1 bytes and is refused (row 1036, the A-019
+        # shape); the size it names is the spooled upload's own end, measured by a seek, never by reading it (the file is
+        # left at its end: nothing reads it after the refusal)
+        raw = upload.file.read(MAX_MEMBER_BYTES + 1)
         name = (upload.filename or "upload").strip()
         if len(raw) > MAX_MEMBER_BYTES:
-            return refuse(REFUSE_TOO_BIG, file=name, size=len(raw), limit=MAX_MEMBER_BYTES)
+            return refuse(REFUSE_TOO_BIG, file=name, size=upload.file.seek(0, 2), limit=MAX_MEMBER_BYTES)
         is_zip = raw[:4] == b"PK\x03\x04"
         try:
             rows = (

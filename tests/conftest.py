@@ -66,6 +66,28 @@ _SUITE_DATA_DIR = os.environ["OO_DATA_DIR"]
 # request (an operator's own value in the shell is kept and ``testserver`` added to it), a test that sets it replaces this value, and
 # ``tests/test_host_header_guard.py`` pins the app refusing the name without it.
 os.environ["OO_ALLOWED_HOSTS"] = ",".join(x for x in (os.environ.get("OO_ALLOWED_HOSTS", ""), "testserver") if x)
+# Row 1078 (R1037): the app refuses every POST, PUT, PATCH and DELETE that does not carry its per-start action token. The app's
+# pages add it (/static/oo-token.js), a local program reads it from GET /api/legal/action-token; the suite's TestClient carries it
+# as a default header, which a request's own headers can replace and a test can remove (``client.headers.pop``).
+# tests/test_action_token_every_route_row1078.py removes it and pins that every state-changing route then refuses.
+def _install_action_token_default() -> None:
+    from starlette.testclient import TestClient as _TC
+
+    import src.api.action_token as _action_token
+
+    if getattr(_TC.__init__, "_oo_action_token", False):
+        return
+    original = _TC.__init__
+
+    def __init__(self, *args, **kwargs):
+        original(self, *args, **kwargs)
+        self.headers.setdefault(_action_token.ACTION_TOKEN_HEADER, _action_token.token())
+
+    __init__._oo_action_token = True  # type: ignore[attr-defined]
+    _TC.__init__ = __init__  # type: ignore[method-assign]
+
+
+_install_action_token_default()
 # Never autostart the background scraper thread during tests.
 os.environ.setdefault("OO_NO_SCHEDULER", "1")
 # R830 (row 408 PR 3): a restore queues its new articles for a background screening worker; a test that drives a restore must not
