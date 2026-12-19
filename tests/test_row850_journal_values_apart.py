@@ -694,7 +694,7 @@ def test_every_said_call_names_exactly_the_fields_of_a_fixed_template():
             total += n
             found += bad
     assert found == []
-    assert total == 169  # 158 of them inside a raise (rows 1005, 1017 and 1018 added twelve, row 1031 two, row 1081 one, row 1023 two, row 1107 one, row 1073 one); the rest build a reason, a list's item or a helper's sentence
+    assert total == 170  # 159 of them inside a raise (rows 1005, 1017 and 1018 added twelve, row 1031 two, row 1081 one, row 1023 two, row 1107 one, row 1073 one, row 1019 one); the rest build a reason, a list's item or a helper's sentence
 
 
 @pytest.mark.parametrize(
@@ -832,12 +832,12 @@ _HANDED_ON_RAISES = {
     "src/backup/export_job.py": 12,
     "src/backup/folder_backup.py": 7,  # row 776: _TempCreateRefused(num) is handed the errno only; its sentence is fixed
     "src/backup/import_queue.py": 5,  # row 1110: WaitStopped(a module constant) came; the start refuses a window-parking writer by name
-    "src/backup/lane_merge.py": 1,
+    "src/backup/lane_merge.py": 3,  # row 1019: LaneMemberInUse / LaneMergeError(str(SharedOpenRefused)), one of its two fixed sentences
     "src/backup/merge.py": 15,  # rows 1046/1048: RestoreRefused(_ACTIVATION_UNRECORDED); row 1110: WaitStopped(STOPPED_WHILE_WAITING), constants
     "src/backup/newsletter_export.py": 2,
     "src/backup/own_net.py": 2,  # row 1046: OSError(ELOOP, fixed words, the copy's own name), never a value
     "src/backup/runlog.py": 1,
-    "src/backup/staged_key.py": 6,
+    "src/backup/staged_key.py": 7,  # row 1019: StagedKeyError(NOT_PREPARED), a module constant
     "src/backup/unbuffered_read.py": 1,  # row 1031: OSError(err, fixed words): the Windows error number, never a path or value
     "src/backup/stream_backup.py": 5,
     "src/database/connect.py": 4,

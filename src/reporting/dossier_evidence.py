@@ -56,6 +56,8 @@ class DossierSelection:
 
     article_ids: list[int]
     block: dict
+    #: Row 1188 (R1097): joined articles left out because they are set aside (quarantined) or of a source being deleted.
+    left_out: dict | None = None
 
 
 #: The fields of a Wikipedia lane page the file carries (``followed`` is left out, see above).
@@ -134,7 +136,8 @@ def _signals(session, article_ids: list[int], rails: list[dict]) -> set[str]:
 
 
 def dossier_selection(session, qid: str, lang: str = "en") -> DossierSelection | None:
-    """The dossier of ``qid`` as an export: its article ids (stand-ins left out) and the block.
+    """The dossier of ``qid`` as an export: its article ids (stand-ins, set-aside articles and those of a source being
+    deleted left out, row 1188) and the block.
 
     ``None`` when ``qid`` is not a Wikidata item id."""
     from sqlalchemy import select
@@ -143,6 +146,7 @@ def dossier_selection(session, qid: str, lang: str = "en") -> DossierSelection |
     from src.database.models import Article
     from src.database.stand_in import not_a_stand_in_article
     from src.entities.dossier import qid_dossier
+    from src.reporting.evidence_scope import gate_listed_ids
 
     d = qid_dossier(session, qid, lang)
     if d is None:
@@ -154,6 +158,9 @@ def dossier_selection(session, qid: str, lang: str = "en") -> DossierSelection |
         ids = [int(i) for i in session.execute(
             select(Article.id).where(Article.id.in_(ids), not_a_stand_in_article()).order_by(Article.id)
         ).scalars()]
+    # Row 1188 (R1097): a joined article that is set aside (quarantined) or of a source whose delete is open is never
+    # signed or listed in the file, as a search leaves it out; how many were left out is shown and recorded.
+    ids, left_out = gate_listed_ids(session, ids)
     rails = _items_in_bundle(_without_watch_list(list(d.get("rails") or [])), set(ids))
     block = {
         "qid": d["qid"],
@@ -176,7 +183,7 @@ def dossier_selection(session, qid: str, lang: str = "en") -> DossierSelection |
         "caveat": d.get("caveat"),
         "export_note": EXPORT_NOTE,
     }
-    return DossierSelection(article_ids=ids, block=_stable(block))
+    return DossierSelection(article_ids=ids, block=_stable(block), left_out=left_out)
 
 
 def plan_summary(sel: DossierSelection) -> dict:

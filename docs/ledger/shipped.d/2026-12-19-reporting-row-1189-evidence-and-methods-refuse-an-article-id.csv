@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-19,reporting,row 1189: evidence and methods refuse an article id outside signed 64-bit (422),shipped,PR #2737,src/api/reporting.py,"An article id of 2^63 or more (or below -2^63) in article_ids of /api/reports/evidence, /evidence/plan or /methods is refused at the door with 422 instead of a 500 from the database driver."

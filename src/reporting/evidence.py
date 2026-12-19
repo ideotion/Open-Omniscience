@@ -504,7 +504,12 @@ class ScopeIncomplete(ValueError):
 
 
 def build_manifest(
-    articles, *, case_name: str | None = None, dossier: dict | None = None, scope: dict | None = None
+    articles,
+    *,
+    case_name: str | None = None,
+    dossier: dict | None = None,
+    scope: dict | None = None,
+    listed: dict | None = None,
 ) -> dict:
     """Build the unsigned manifest (items + Merkle root + metadata).
 
@@ -519,8 +524,15 @@ def build_manifest(
     ``scope`` (row 1135, R1078): for a selection made by a search, ``{"query": ..., "complete": True}``; the
     manifest records it with ``match_count``, the exact number of articles written, which the caller has
     made every match (``src.reporting.evidence_scope``). A given ``match_count`` that differs from the items
-    written is refused here, and :func:`verify_bundle` checks the same equality."""
+    written is refused here, and :func:`verify_bundle` checks the same equality.
+
+    ``listed`` (row 1178, R1097): for an explicit id list or a dossier's joined articles (row 1188), ``{"count": n, "left_out": {...}}``: ``count`` is the number
+    of listed articles the gate kept, which must be the number written (else refused, as for a scope), and
+    ``left_out`` is recorded as ``manifest.left_out`` when any listed article was left out (quarantined, or from a
+    source being deleted), so the file itself says what it does not hold and why."""
     items = [_article_item(a) for a in articles]
+    if listed is not None and not _same_count(listed.get("count"), len(items)):
+        raise ScopeIncomplete("refused: an evidence bundle holds exactly the listed articles the review showed")
     if scope is not None:
         scope = {**scope, "match_count": scope.get("match_count", len(items))}
         if scope.get("complete") is not True or not _same_count(scope["match_count"], len(items)):
@@ -539,6 +551,8 @@ def build_manifest(
         manifest["dossier"] = dossier
     if scope is not None:
         manifest["scope"] = scope
+    if listed is not None and any(int(v) for v in (listed.get("left_out") or {}).values()):
+        manifest["left_out"] = {k: int(v) for k, v in listed["left_out"].items()}
     return manifest
 
 
@@ -560,8 +574,11 @@ def build_signed_bundle(
     case_name: str | None = None,
     dossier: dict | None = None,
     scope: dict | None = None,
+    listed: dict | None = None,
 ) -> dict:
-    return sign_manifest(build_manifest(articles, case_name=case_name, dossier=dossier, scope=scope), key)
+    return sign_manifest(
+        build_manifest(articles, case_name=case_name, dossier=dossier, scope=scope, listed=listed), key
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -635,6 +652,12 @@ def verify_bundle(bundle: dict, *, trusted_public_key: str | None = None) -> tup
             return False, "scope is not marked complete (a bundle must hold every article its search matched)"
         if not _same_count(scope.get("match_count"), len(items)):
             return False, "scope count mismatch (the search matched a different number of articles than the bundle holds)"
+    # Row 1178 (R1097): a list's left-out counts, when stated, are two whole numbers and nothing else.
+    if "left_out" in manifest:
+        lo = manifest.get("left_out")
+        if (not isinstance(lo, dict) or set(lo) != {"quarantined", "source_being_deleted"}
+                or any(type(v) is not int or v < 0 for v in lo.values())):
+            return False, "left_out is malformed (the left-out counts must be two whole numbers)"
 
     if trusted_public_key is None:
         return (
