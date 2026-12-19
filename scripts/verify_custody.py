@@ -49,7 +49,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from src.custody.log import ACCEPTED_UNENDORSED_NOTE, scope_note, verify_export_report  # noqa: E402
+from src.custody.log import ACCEPTED_UNENDORSED_NOTE, _sig_ml_dsa, scope_note, verify_export_report  # noqa: E402
 from src.reporting.console_text import console_field, console_safe, console_wrap, use_stream  # noqa: E402
 
 
@@ -103,13 +103,19 @@ def main(argv: list[str]) -> int:
     _say(f"item_id        : {console_field(shown.get('item_id'), limit=62, whole_hex=False)}")
     _say(f"entry_count    : {console_field(shown.get('entry_count'), limit=62, whole_hex=False)}")
     _say(f"signer ed25519 : {console_field(signer.get('ed25519_pub'), limit=62)}")
-    # row 1228: with no ML-DSA key in the bundle, nothing checks the variant: it is the bundle's own unsigned text
+    # row 1228: the signer block is not signed, and nothing compares its ml_dsa_variant with anything. The variant
+    # shown as the signer's is the head signature's own (the one its check used); the bundle's named variant is shown
+    # only as unsigned text, when there is no ML-DSA key or when it differs from the signature's
     has_ml_key = isinstance(signer.get("ml_dsa_pub"), str) and bool(signer.get("ml_dsa_pub"))
-    if has_ml_key or signer.get("ml_dsa_variant") is None:
-        _say(f"signer ml-dsa  : {console_field(signer.get('ml_dsa_variant'), limit=62, whole_hex=False)}")
+    raw_head_sig = bundle.get("head_signature")
+    signed_variant = _sig_ml_dsa(raw_head_sig)[0] if has_ml_key and isinstance(raw_head_sig, dict) else None
+    named = signer.get("ml_dsa_variant")
+    if not has_ml_key:
+        _say("signer ml-dsa  : none (no ML-DSA key in this bundle, so nothing checked it)")
     else:
-        _say("signer ml-dsa  : none (no ML-DSA key in this bundle; the variant it names is unsigned, not checked)")
-        _say(f"  named variant: {console_field(signer.get('ml_dsa_variant'), limit=62, whole_hex=False)}")
+        _say(f"signer ml-dsa  : {console_field(signed_variant, limit=62, whole_hex=False)}")
+    if named is not None and named != signed_variant:
+        _say(f"  unsigned text: {console_field(named, limit=62, whole_hex=False)}")
     _say(f"  ml-dsa key   : {console_field(signer.get('ml_dsa_pub'), limit=62)}")
     if ok:  # what a "verified" covers, said only beside one
         # row 1227: a line that may quote the bundle is wrapped by this script, every continuation indented, so no

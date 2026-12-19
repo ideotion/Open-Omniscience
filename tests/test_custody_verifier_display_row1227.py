@@ -57,5 +57,29 @@ def test_every_issue_line_fits_and_every_continuation_is_indented():
 
 def test_a_variant_with_no_ml_dsa_key_is_shown_as_unsigned_text(tmp_path):
     out = _run(tmp_path, {"entries": [], "signer": {"ed25519_pub": "00", "ml_dsa_variant": "ML-DSA-87, checked"}})
-    assert "signer ml-dsa  : none (no ML-DSA key in this bundle; the variant it names is unsigned, not checked)" in out
-    assert "  named variant: ML-DSA-87, checked" in out
+    assert "signer ml-dsa  : none (no ML-DSA key in this bundle, so nothing checked it)" in out
+    assert "  unsigned text: ML-DSA-87, checked" in out
+
+
+def test_with_a_key_the_signer_variant_is_the_head_signatures_never_the_bundles_text(tmp_path):
+    """Reads 2 (sec1, sec2): with an ML-DSA key present, the signer block's variant is still unsigned text (the head
+    does not include the signer block, and the check reads the signature's own variant): it is never shown as the
+    signer's, and it is named unsigned when it differs."""
+    sig = {"algorithm": "hybrid", "ml_dsa": {"variant": "ml_dsa_65", "pub": "ab"}}
+    out = _run(tmp_path, {"entries": [], "head_signature": sig,
+                          "signer": {"ed25519_pub": "00", "ml_dsa_pub": "ab", "ml_dsa_variant": "ML-DSA-87 (checked)"}})
+    assert "signer ml-dsa  : ml_dsa_65" in out
+    assert "  unsigned text: ML-DSA-87 (checked)" in out
+    same = _run(tmp_path, {"entries": [], "head_signature": sig,
+                           "signer": {"ed25519_pub": "00", "ml_dsa_pub": "ab", "ml_dsa_variant": "ml_dsa_65"}})
+    assert "signer ml-dsa  : ml_dsa_65" in same and "unsigned text" not in same
+
+
+def test_a_wrapped_note_breaks_at_a_space_when_it_can_and_keeps_every_character():
+    text = "the signed head commits to every entry hash, " * 4
+    lines = console_wrap(text, first="format         : ", rest=" " * 17)
+    assert len(lines) > 1 and all(display_width(line) <= 79 for line in lines)
+    assert all(line.endswith(" ") for line in lines[:-1]), lines
+    assert lines[0][17:] + "".join(line[17:] for line in lines[1:]) == text
+    long = console_wrap("y" * 200, first="  - ", rest="    ")
+    assert all(display_width(line) <= 79 for line in long) and "".join(line[4:] for line in long) == "y" * 200

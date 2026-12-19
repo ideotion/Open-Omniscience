@@ -105,17 +105,29 @@ def console_wrap(text: object, *, first: str, rest: str, width: int = 79) -> lis
     """Row 1227: ``text`` (raw, escaped later by the caller's ``console_safe``) as lines of at most ``width`` terminal
     columns, the first led by ``first`` and every other by ``rest``. ``rest`` must start with a space, so no row the
     terminal draws for a bundle's text can begin at column 0 (where a forged ``VERIFIED`` would read as a verdict);
-    nothing is cut, so a long issue keeps every word."""
+    nothing is cut, so a long issue keeps every word. A line breaks after its last space when it has one (the space
+    stays at the end of the line, so joining the lines gives the text back), else between two characters.
+
+    The width is fixed, not read from the terminal: the guarantee holds on a terminal of ``width + 1`` columns or
+    more (80 by default), the same assumption as ``console_field``'s cut; a narrower terminal folds the line again."""
     if not rest.startswith(" "):
         raise ValueError("continuation lines must be indented")
     lines: list[str] = []
     chunk: list[str] = []
     prefix, used = first, display_width(first)
+    rest_w = display_width(rest)
     for ch in str(text):
         w = _char_width(ch)
         if chunk and used + w > width:
-            lines.append(prefix + "".join(chunk))
-            prefix, used, chunk = rest, display_width(rest), []
+            cut = len(chunk)
+            space = "".join(chunk).rfind(" ")
+            if 0 <= space < len(chunk) - 1:
+                carry_w = sum(_char_width(c) for c in chunk[space + 1:])
+                if rest_w + carry_w + w <= width:
+                    cut = space + 1
+            lines.append(prefix + "".join(chunk[:cut]))
+            chunk = chunk[cut:]
+            prefix, used = rest, rest_w + sum(_char_width(c) for c in chunk)
         chunk.append(ch)
         used += w
     lines.append(prefix + "".join(chunk))
