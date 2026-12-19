@@ -2043,6 +2043,39 @@ def _field_only_ids(session: Session, query, *, limit, exclude_quarantined, expa
     return [r[0] for r in session.execute(text(sql), {**params, "lim": limit}).fetchall()]
 
 
+def matches_sql(
+    query: str | None,
+    *,
+    exclude_quarantined: bool = False,
+    expand: ExpandTerms | None = None,
+    near_default: int = NEAR_DEFAULT,
+    exact: bool = False,
+) -> tuple[str, dict] | None:
+    """Every article matching ``query`` (grammar on) as ``(sql, params)``: a SELECT of ONE column ``id``, unranked and
+    uncapped, the set :func:`search_total` counts (R864 (2)). For a caller that aggregates over every match IN SQL (a
+    count, a GROUP BY) rather than holding a million ids in Python (rows 1139/1142/1144: the 20k ranked list stood in for
+    the whole match; row 1111: reading every id at once cost memory). ``None``: no text constraint, as
+    :func:`search_ids` answers it. Shared file only, like :func:`search_total`."""
+    match, neg, extra, params, has = _grammar_sql(
+        query, expand=expand, near_default=near_default, exact=exact, outer="article_fts.rowid",
+    )
+    if not has:
+        return None
+    if match is None:
+        where, fparams = _field_only_sql(
+            query, exclude_quarantined=exclude_quarantined, expand=expand,
+            near_default=near_default, exact=exact, neg=neg,
+        )
+        return "SELECT a0.id AS id FROM articles a0 WHERE " + where, fparams  # nosec B608 # `where` is built by _field_only_sql from literals and bound :params only
+    gate = _user_gate() if exclude_quarantined else ""
+    sql = (
+        "SELECT article_fts.rowid AS id FROM article_fts WHERE article_fts MATCH :q"  # nosec B608 # as search_total: the constant `gate`, the literal-built `extra`, every value bound
+        + gate
+        + (" AND " + extra if extra else "")
+    )
+    return sql, {"q": match, **params}
+
+
 def search_total(
     session: Session,
     query: str | None,
