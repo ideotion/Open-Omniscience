@@ -384,6 +384,11 @@ cd $HOME\Open-Omniscience
 # اقرأ الرمز مرة واحدة لكل تشغيل للتطبيق (ومجددًا بعد إعادة التشغيل)
 H="X-OO-Action-Token: $(curl -s http://127.0.0.1:8000/api/legal/action-token | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
 ```
+```powershell
+# Windows PowerShell: اقرأ الرمز، ثم مرّر -Headers $H مع كل عملية كتابة
+$H = @{ "X-OO-Action-Token" = (Invoke-RestMethod http://127.0.0.1:8000/api/legal/action-token).token }
+Invoke-RestMethod -Method Post -Headers $H http://127.0.0.1:8000/api/sources/1/ingest
+```
 كل عملية كتابة أدناه تمرّره بـ `-H "$H"`؛ أما القراءة (GET) فلا تحتاج شيئًا.
 ```bash
 # add a source

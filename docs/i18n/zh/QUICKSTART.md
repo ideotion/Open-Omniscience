@@ -376,10 +376,15 @@ cd $HOME\Open-Omniscience
 并对单个订阅源或 URL 执行*采集（Ingest）*。
 
 **通过 API：**
-任何会更改内容的请求（POST、PUT、PATCH、DELETE）都必须在 `X-OO-Action-Token` 请求头中携带应用的**操作令牌**，否则会被拒绝（403）。应用每次启动都会生成新令牌；本机上的程序需先读取它，应用自己的页面会替您完成。在 shell 中：
+任何会更改内容的请求（POST、PUT、PATCH、DELETE）都必须在 `X-OO-Action-Token` 请求头中携带应用的**操作令牌**，否则会被拒绝并返回 `403`。应用每次启动都会生成新令牌；本机上的程序需先读取它；应用自己的页面会自动完成这一步。在 shell 中：
 ```bash
 # 每次应用启动读取一次令牌（重启后再读一次）
 H="X-OO-Action-Token: $(curl -s http://127.0.0.1:8000/api/legal/action-token | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
+```
+```powershell
+# Windows PowerShell：读取令牌，然后在每次写入时传入 -Headers $H
+$H = @{ "X-OO-Action-Token" = (Invoke-RestMethod http://127.0.0.1:8000/api/legal/action-token).token }
+Invoke-RestMethod -Method Post -Headers $H http://127.0.0.1:8000/api/sources/1/ingest
 ```
 下面每个写操作都用 `-H "$H"` 传递它；读取（GET）不需要任何东西。
 ```bash

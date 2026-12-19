@@ -13,9 +13,11 @@ other half pins that every page that runs a script loads that file before any sc
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import subprocess
+from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
@@ -94,24 +96,93 @@ def test_reads_need_no_token(bare_client):
     assert bare_client.get("/api/health").status_code != 403
 
 
-def test_the_check_is_one_unconditional_line_in_the_middleware():
-    """No exemption list, no path test: every state-changing request meets it. A future exemption has to change this test."""
+def _middleware_ast():
     src = (_ROOT / "src/api/main.py").read_text(encoding="utf-8")
-    whole = python_function_source(src, "csrf_and_security_headers")
-    body, sep, _ = whole.partition("response = await call_next(request)")
-    assert sep, "the middleware no longer calls the route where this test expects"
-    assert "if request.method in _STATE_CHANGING:" in body
-    assert "        if not _action_token.token_matches(request):\n" in body
-    assert "request.url.path" not in body, "the token check must not depend on the path"
+    fn = ast.parse(python_function_source(src, "csrf_and_security_headers")).body[0]
+    assert isinstance(fn, ast.AsyncFunctionDef)
+    return fn
 
 
-def _script_tags(text: str) -> list[str]:
-    return re.findall(r"<script\b[^>]*>", text, flags=re.IGNORECASE)
+def _calls_route(node: ast.AST) -> bool:
+    return any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "call_next" for n in ast.walk(node))
+
+
+def _reads_path(node: ast.AST) -> bool:
+    """Any read of the request's path or URL, in any spelling (request.url, request.scope["path"], request["path"])."""
+    for n in ast.walk(node):
+        if isinstance(n, ast.Attribute) and n.attr in {"url", "scope", "path", "path_params", "base_url"}:
+            return True
+        if isinstance(n, ast.Subscript) and isinstance(n.slice, ast.Constant) and n.slice.value in {"path", "raw_path"}:
+            return True
+    return False
+
+
+def test_the_check_is_one_unconditional_line_in_the_middleware():
+    """No exemption list, no path test: every state-changing request meets the token check before the route runs.
+
+    Read from the parsed function, not its text: the token `if` must sit directly in the method `if`, refuse with a
+    403 return, and nothing before it may call the route, return early, or read the path in any spelling."""
+    fn = _middleware_ast()
+    i = next((k for k, st in enumerate(fn.body)
+              if isinstance(st, ast.If) and ast.unparse(st.test) == "request.method in _STATE_CHANGING"), None)
+    assert i is not None, "no top-level `if request.method in _STATE_CHANGING:` in the middleware"
+    stmt, before = fn.body[i], fn.body[:i]
+    assert not any(_calls_route(st) for st in before), "the route runs before the state-changing checks"
+    assert not any(isinstance(n, ast.Return) for st in before for n in ast.walk(st)), "an early return skips the token check"
+    assert not any(_reads_path(st) for st in before), "code before the token check reads the path"
+    j = next((k for k, st in enumerate(stmt.body)
+              if isinstance(st, ast.If) and ast.unparse(st.test) == "not _action_token.token_matches(request)"), None)
+    assert j is not None, "the token check is not directly inside the state-changing branch"
+    inner = stmt.body[j]
+    assert not any(_reads_path(st) or _calls_route(st) for st in stmt.body[:j]), "the token check depends on the path"
+    assert not stmt.orelse or not _calls_route(ast.Module(body=stmt.orelse, type_ignores=[]))
+    first = inner.body[0]
+    assert isinstance(first, ast.Return), "a missing token must be refused, not logged"
+    assert "status_code=403" in ast.unparse(first.value)
+
+
+def _documents(text: str) -> list[str]:
+    """Each HTML document a file holds: a static page is one; a Python module may render several. The text before the
+    first doctype is returned too: a fragment there may be put into any page, so it gets the strictest check."""
+    return re.split(r"(?i)(?=<!doctype html)", text)
+
+
+class _Scripts(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.tags: list[dict[str, str | None]] = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "script":
+            self.tags.append(dict(attrs))
+
+
+def _script_tags(text: str) -> list[dict[str, str | None]]:
+    # Python f-string braces and quotes are harmless here: only <script ...> start tags are looked at
+    parser = _Scripts()
+    for tag in re.findall(r"<script\b[^>]*>", text, flags=re.IGNORECASE):
+        parser.feed(tag)
+    return parser.tags
+
+
+def _waits(attrs: dict[str, str | None]) -> bool:
+    """Only an external script marked defer or type=module runs after the parse; inline and async ones may run at once."""
+    return bool(attrs.get("src")) and "async" not in attrs and ("defer" in attrs or (attrs.get("type") or "").lower() == "module")
+
+
+def test_the_script_attribute_reading_is_exact():
+    assert not _waits(_script_tags('<script src="/static/deferred.js">')[0])
+    assert not _waits(_script_tags('<script data-src="/x.js" defer>')[0])
+    assert not _waits(_script_tags('<script src="/x.js" data-defer>')[0])
+    assert not _waits(_script_tags('<script src="/x.js" defer async>')[0])
+    assert _waits(_script_tags('<SCRIPT SRC="/x.js" DEFER>')[0])
+    assert _waits(_script_tags('<script type="module" src="/x.js">')[0])
+    assert len(_documents('<!DOCTYPE html><p><script src="/a.js"></script> <!doctype html><script></script>')) == 3
 
 
 _PAGES = sorted(p for p in (_ROOT / "src/static").rglob("*.html"))
 # Every Python module that renders a page loading the app's own scripts (found, not listed, so a new one is covered)
-_RENDERED = sorted(p for p in (_ROOT / "src").rglob("*.py") if '<script src="/static/' in p.read_text(encoding="utf-8", errors="replace"))
+_RENDERED = sorted(p for p in (_ROOT / "src").rglob("*.py") if re.search(r'(?i)<script\b[^>]*\bsrc="/static/', p.read_text(encoding="utf-8", errors="replace")))
 
 
 def test_the_rendered_page_search_finds_the_known_pages():
@@ -121,19 +192,23 @@ def test_the_rendered_page_search_finds_the_known_pages():
 
 @pytest.mark.parametrize("page", _PAGES + _RENDERED, ids=lambda p: p.relative_to(_ROOT).as_posix())
 def test_every_page_loads_the_token_wrapper_before_any_script_that_runs_at_once(page):
-    tags = _script_tags(page.read_text(encoding="utf-8"))
-    if not tags:
-        return
-    first = '<script src="/static/oo-token.js">'
-    assert first in tags, f"{page.name} runs scripts but never loads /static/oo-token.js"
-    at = tags.index(first)
-
-    def waits(t: str) -> bool:  # only an external defer or module script runs after the parse; inline and async ones may not
-        low = t.lower()
-        return "src=" in low and "async" not in low and ("defer" in low or 'type="module"' in low)
-
-    early = [t for t in tags[:at] if not waits(t)]
-    assert not early, f"{page.name}: scripts that may run before the token wrapper: {early}"
+    docs = _documents(page.read_text(encoding="utf-8"))
+    for n, doc in enumerate(docs):
+        tags = _script_tags(doc)
+        is_page = bool(re.match(r"(?i)<!doctype html", doc))
+        if not is_page:
+            # a fragment can land anywhere in a page, so only scripts that wait for the parse are allowed in one
+            assert all(_waits(t) for t in tags), f"{page.name}: a fragment carries a script that may run at once: {tags}"
+            continue
+        if not tags:
+            continue
+        at = next((k for k, t in enumerate(tags) if t.get("src") == "/static/oo-token.js"), None)
+        assert at is not None, f"{page.name} (document {n}) runs scripts but never loads /static/oo-token.js"
+        wrapper = tags[at]
+        assert not ({"defer", "async"} & wrapper.keys()) and (wrapper.get("type") or "") != "module", (
+            f"{page.name}: the wrapper itself must run at once, before anything else")
+        early = [t for t in tags[:at] if not _waits(t)]
+        assert not early, f"{page.name} (document {n}): scripts that may run before the token wrapper: {early}"
 
 
 def test_the_token_never_goes_in_a_url_storage_or_the_console_from_the_wrapper():
