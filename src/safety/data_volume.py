@@ -45,6 +45,7 @@ import json
 import logging
 import os
 import secrets
+import socket
 import sys
 import threading
 import time
@@ -498,6 +499,30 @@ def _waiting_handler(current: dict[str, Any], quit_flag: threading.Event, bound_
     return _Handler
 
 
+def _bind_address(host: str) -> str:
+    """Row 1176: the address to bind for ``OO_HOST`` (an IPv6 literal may be written in brackets, as in a URL)."""
+    return host.strip().strip("[]")
+
+
+def _url_netloc(host: str, port: int) -> str:
+    """Row 1177: ``host:port`` as a URL writes it: an IPv6 literal goes in brackets (``[::1]:8000``), or the address is ambiguous."""
+    bind = _bind_address(host)
+    return f"[{bind}]:{port}" if ":" in bind else f"{bind}:{port}"
+
+
+def _waiting_server(host: str, port: int, handler: Any) -> ThreadingHTTPServer:
+    """Row 1176: the waiting page's server on the app's own address. ``ThreadingHTTPServer`` binds IPv4 only, so an IPv6 bind
+    (``OO_HOST=::1`` or ``::``) failed as if the port were taken and the page never showed; an IPv6 literal gets an IPv6 socket.
+    Whether ``::`` also answers IPv4 is the system's default, as for the app's own server."""
+    bind = _bind_address(host)
+    if ":" in bind:
+        class _V6(ThreadingHTTPServer):
+            address_family = socket.AF_INET6
+
+        return _V6((bind, port), handler)
+    return ThreadingHTTPServer((bind, port), handler)
+
+
 def wait_for_volume(state: dict[str, Any]) -> None:
     """Serve the waiting page on the app's own address until the marker is back, then
     re-execute; the Quit button exits (row 1120: only from this page). Never returns."""
@@ -509,13 +534,13 @@ def wait_for_volume(state: dict[str, Any]) -> None:
     _Handler = _waiting_handler(current, quit_flag, host, port, _new_nonce())
 
     try:
-        server = ThreadingHTTPServer((host, port), _Handler)
+        server = _waiting_server(host, port, _Handler)
     except OSError:
         server = None   # the port is taken; keep waiting without a page
         _LOG.warning("the data drive at %s is not connected; waiting for it", configured_folder())
     if server is not None:
         threading.Thread(target=server.serve_forever, name="oo-drive-page", daemon=True).start()
-        _LOG.warning("the data drive is not connected; see http://%s:%s/", host, port)
+        _LOG.warning("the data drive is not connected; see http://%s/", _url_netloc(host, port))
     while True:
         if quit_flag.wait(POLL_SECONDS):
             record_incident("boot_wait_quit")
