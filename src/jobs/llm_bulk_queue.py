@@ -41,6 +41,7 @@ import json
 import logging
 import threading
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -112,7 +113,10 @@ def _start_refusal(status: int, detail: str) -> str:
     """What a run that could not start keeps as its error: never the selection's own words."""
     if status >= 500:
         return detail
-    return _NOTHING_MATCHED if detail == _NOTHING_MATCHED else _SEARCH_REFUSED
+    from src.api.selection_cut import CUT_EMPTY, CUT_EMPTY_UNCOUNTED
+
+    # Rows 1140/1141: a cut that left the run nothing says so in fixed words (they carry nothing of the selection).
+    return detail if detail in (_NOTHING_MATCHED, CUT_EMPTY, CUT_EMPTY_UNCOUNTED) else _SEARCH_REFUSED
 
 
 def _store_epoch() -> int:
@@ -526,14 +530,12 @@ class LlmBulkQueue:
             from src.scheduler.runner import get_scheduler
 
             sched = get_scheduler()
-            said = False
+            # Row 1110: marked parked while the window holds the machine, so an import that waits for the operator's work refuses for
+            # this queue by name instead (it waits for the import: a wait could never end). Marked only after the hold was seen; the
+            # hold is read again AFTER the mark is cleared, so a window that opened meanwhile parks it again.
             while not _halt() and sched.holds_exclusive():
-                if not said:
-                    _say(Framed(_FRAME_RESTORE_WAIT, _FRAME_RESTORE_WAIT))
-                    said = True
-                deadline = time.monotonic() + STAND_ASIDE_POLL_S
-                while not _halt() and time.monotonic() < deadline:
-                    time.sleep(0.25)
+                with ctx.parked_while_held():
+                    self._park(_halt, sched, _say)
         except Exception:  # noqa: BLE001
             pass
         try:
@@ -545,6 +547,18 @@ class LlmBulkQueue:
         if before and tok is not None:
             _tasks.update(int(tok), **before)
         return not ctx.stopping
+
+    @staticmethod
+    def _park(halt: Callable[[], bool], sched: Any, say: Callable[[Any], None]) -> None:
+        """Wait while an exclusive window holds the machine (a restore, an import), until it closes or the run is stopped."""
+        said = False
+        while not halt() and sched.holds_exclusive():
+            if not said:
+                say(Framed(_FRAME_RESTORE_WAIT, _FRAME_RESTORE_WAIT))
+                said = True
+            deadline = time.monotonic() + STAND_ASIDE_POLL_S
+            while not halt() and time.monotonic() < deadline:
+                time.sleep(0.25)
 
     def _run(self, ctx: JobContext, entry: dict, gen0: int) -> None:
         """Run one queued entry to its end, a Stop, or the job's own stop (which leaves it paused)."""
@@ -623,6 +637,10 @@ class LlmBulkQueue:
                     continue
                 ev = o.get("event")
                 with self._lock:
+                    if ev == "start" and o.get("cut") is not None:
+                        # Row 1140: the run took a search's best matches only; kept on the entry (a resumed run reads its frozen
+                        # id list, which says nothing of it, so a later start without one keeps this).
+                        entry["cut"] = o.get("cut")
                     if ev == "item":
                         entry["done"] = int(o.get("i") or entry["done"])
                         status = o.get("status")
@@ -738,7 +756,9 @@ def _drain(ctx: JobContext) -> dict:
 
 
 # A writer: every run commits one ArticleAnalysis per article (tests/test_job_writer_flags.py).
-_JOB = register_job(BackgroundJob(KIND, "Summary & translation queue", _drain, is_writer=True, cancellable=True))
+_JOB = register_job(
+    BackgroundJob(KIND, "Summary & translation queue", _drain, is_writer=True, cancellable=True, parks_for_window=True)
+)
 _QUEUE = LlmBulkQueue()
 
 

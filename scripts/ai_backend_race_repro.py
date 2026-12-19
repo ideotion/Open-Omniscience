@@ -63,7 +63,9 @@ _DELAYS = r"""
 
 def _restore(request, url: str, value: str) -> None:
     """Put the backend setting back to what the run found (a PUT to the loopback app only)."""
-    resp = request.put(url.rstrip("/") + "/api/settings", data={"llm_backend": value})
+    base = url.rstrip("/")
+    tok = request.get(base + "/api/legal/action-token").json()["token"]  # row 1078: every write carries the per-start token
+    resp = request.put(base + "/api/settings", data={"llm_backend": value}, headers={"X-OO-Action-Token": tok})
     if not resp.ok:  # Playwright does not raise on 4xx/5xx: a failed restore must not pass for a restored setting
         raise RuntimeError(f"could not restore llm_backend={value!r}: HTTP {resp.status}; the app's setting is CHANGED")
 

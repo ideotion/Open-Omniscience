@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-18,ci,row 1145 offline-answer test reads the child's end without Popen.poll,shipped,PR #2727,tests/test_ai_install_offline_row1026.py,"Popen.poll returns None without checking while another thread is in wait() (wait lock held), so the row 1026 test could read an ended install child as running. The test now reads the end with waitid(WNOWAIT), like the app; test only."

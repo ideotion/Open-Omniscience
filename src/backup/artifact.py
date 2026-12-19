@@ -142,7 +142,7 @@ class BackupSpaceError(ArtifactError):
 _BUILD_SPACE_FACTOR = 3
 
 
-def preflight_free_space(target: Path, needed: int, *, what: str) -> None:
+def preflight_free_space(target: Path, needed: int, *, what: str, suggest_volume: bool = True) -> None:
     """Refuse LOUDLY (BackupSpaceError, needs-X-vs-Y-free) if ``target``'s filesystem lacks
     ``needed`` bytes, BEFORE any write starts — never a mid-write ENOSPC crash (H3).
 
@@ -152,14 +152,24 @@ def preflight_free_space(target: Path, needed: int, *, what: str) -> None:
 
     free = free_bytes(target)
     if needed > free:
+        # Row 1073 (audit D3-11): the large-data/volume backup is suggested only where it is another way to do the same job (a
+        # single-file backup); a restore, or the volume backup itself, is told only to free space or choose another place
+        said_what, said_needed, said_free = (
+            sentence.judged(what), sentence.judged(human_bytes(needed)), sentence.judged(human_bytes(free))
+        )
+        if suggest_volume:
+            raise BackupSpaceError(
+                sentence.said(
+                    "Not enough free space for the {what}: needs about {needed}, only {free} free at {target}. Free up "
+                    "space or choose another location, or use the large-data/volume backup for a big corpus.",
+                    what=said_what, needed=said_needed, free=said_free, target=target,
+                )
+            )
         raise BackupSpaceError(
             sentence.said(
                 "Not enough free space for the {what}: needs about {needed}, only {free} free at {target}. Free up "
-                "space or choose another location, or use the large-data/volume backup for a big corpus.",
-                what=sentence.judged(what),
-                needed=sentence.judged(human_bytes(needed)),
-                free=sentence.judged(human_bytes(free)),
-                target=target,
+                "space or choose another location.",
+                what=said_what, needed=said_needed, free=said_free, target=target,
             )
         )
 
@@ -668,6 +678,13 @@ def _drop_newsletter_rows(con, *, vacuum: bool = True) -> int:
         if "article_id" in cols:
             _delete_in(cur, t, "article_id", art_ids)
     _delete_in(cur, "articles", "id", art_ids)
+    if any(t.startswith("article_fts_top") for t in tables):
+        # Row 1106: the search top lists go from the copy whole (derived; the restored library builds them again when idle).
+        # Recounting them was not enough: their per-word totals, bounds and watermarks were still taken over the newsletters,
+        # and a copy's tables may be of another layout. Dropping needs neither.
+        from src.database import fts_top
+
+        fts_top.drop_all(con)
     _recount_keywords(cur, touched)
     _recount_days(cur, tables, days)
     _merge_fts_index(con)
@@ -1130,7 +1147,7 @@ def _safe_extract(zf: zipfile.ZipFile, staging: Path) -> None:
         if not target.is_relative_to(root):
             raise ArtifactError(sentence.said("unsafe member path in artifact: {name!r}", name=name))
         targets.append((info, target))
-    preflight_free_space(staging, needed, what="restore")
+    preflight_free_space(staging, needed, what="restore", suggest_volume=False)
     from src.backup.stream_backup import STAGING_FILE_MODE, private_mkdirs
 
     for info, target in targets:
@@ -1191,7 +1208,7 @@ def read_artifact(
     # least the (decrypted) blob size. Refuse loudly before staging on a full disk. This is
     # only a floor: _safe_extract preflights the members' declared sizes and bounds each one.
     root = staging_root or data_dir()
-    preflight_free_space(root, len(blob), what="restore")
+    preflight_free_space(root, len(blob), what="restore", suggest_volume=False)
 
     from src.backup.stream_backup import make_restore_staging
 

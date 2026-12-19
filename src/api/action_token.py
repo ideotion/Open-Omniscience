@@ -1,4 +1,10 @@
-"""Rows 1034 (R1026, R1032): the per-start token the three wipe actions require.
+"""Rows 1034 (R1026, R1032) and 1078 (R1037): the per-start token every state-changing request carries.
+
+Row 1078 (R1037): every POST, PUT, PATCH and DELETE, on every route, must carry this token in the ``X-OO-Action-Token``
+header (``csrf_and_security_headers`` in src/api/main.py refuses one that does not, before any route runs, so a new route
+cannot skip it: tests/test_action_token_every_route_row1078.py). The app's pages add it to their own requests through
+/static/oo-token.js; a program on this computer reads it from ``GET /api/legal/action-token`` first (docs/QUICKSTART.md).
+The rest of this docstring is row 1034's stronger rule for the three wipe actions, which ALSO require an Origin.
 
 Open Omniscience - Global Intelligence Platform for Investigative Journalism
 Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
@@ -11,8 +17,8 @@ So they need more than the Origin check every state-changing call passes, which 
 * the ``X-OO-Action-Token`` header must hold this token, made fresh at each start and handed out only by
   ``GET /api/legal/action-token`` (and the documents payload the first-launch page already reads).
 
-A page on another origin can read that answer only if CORS ``allow_origins`` lists it (by default http://localhost:8000 and
-http://127.0.0.1:8000, which is this app when it runs on 8000); even then its POST is refused, because its Origin is not this
+A page on another origin cannot read that answer: both GETs refuse a request from another site or origin
+(``src.api.cross_site.refuse_cross_site_get``, row 1078), and CORS would leave the answer unreadable besides; even with the token its POST is refused, because its Origin is not this
 server's, and the custom header makes the attempt preflight, which does not allow the header. A local program that is not a
 browser can send any Origin and read the token: that is outside what this check is for (such a program can already remove the
 files itself).
@@ -31,7 +37,8 @@ from fastapi import HTTPException, Request
 
 ACTION_TOKEN_HEADER = "X-OO-Action-Token"
 _TOKEN = secrets.token_urlsafe(32)
-REFUSED = "this action is accepted only from the app's own page; reload the page and try again"
+#: Row 1127: the very words of the page's locale key, so a page that shows it translates it (app-core.js ooServerText).
+REFUSED = "This action is accepted only from the app's own page; reload the page and try again."
 
 
 def token() -> str:
@@ -46,6 +53,22 @@ def from_this_page(request: Request) -> bool:
     sent = request.headers.get("origin")
     if sent is None or _foreign_origin(request, sent):
         return False
+    given = request.headers.get(ACTION_TOKEN_HEADER, "")
+    return hmac.compare_digest(given.encode("utf-8", "surrogatepass"), _TOKEN.encode("ascii"))
+
+
+#: Row 1078: the refusal of a state-changing request without the token (any route). The three wipe actions keep REFUSED.
+MISSING = ("refused: this request did not carry the app's action token (X-OO-Action-Token); in the app, reload the page; "
+           "a script reads it from GET /api/legal/action-token")
+
+#: Row 1078: the answer header that tells a page its token is stale (the server restarted), so it reads the new one and sends
+#: the request again; the refusal comes before any route runs, so sending it again repeats nothing.
+REFUSED_HEADER = "X-OO-Action-Token-Refused"
+
+
+def token_matches(request: Request) -> bool:
+    """Row 1078 (R1037): the request carries the token this process handed out (constant-time compare). No Origin is needed
+    here: the CSRF middleware already refuses a foreign one, and a program that is not a browser sends none."""
     given = request.headers.get(ACTION_TOKEN_HEADER, "")
     return hmac.compare_digest(given.encode("utf-8", "surrogatepass"), _TOKEN.encode("ascii"))
 

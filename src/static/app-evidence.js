@@ -73,6 +73,28 @@
       return html;
     }
 
+    // Row 1178 (R1097): listed articles that are set aside (quarantined) or from a source being deleted are never
+    // signed; the review says how many and why before anything is written, and the file records the same counts.
+    function evidenceLeftOutHtml(plan, tf) {
+      const lo = (plan && plan.left_out) || {};
+      const q = Number(lo.quarantined) || 0, d = Number(lo.source_being_deleted) || 0;
+      if (!(q + d)) return "";
+      return `<p class="card-caveat">${esc(tf("{n} of the listed articles are left out and will not be in the file: {q} set aside (quarantined), {d} from a source being deleted. The file records these counts.", {n: _evNum(q + d), q: _evNum(q), d: _evNum(d)}))}</p>`;
+    }
+
+    // row 1178: a save of an explicit list or a dossier sends back what the review showed, so the server signs exactly
+    // that or refuses; a search sends its selection unchanged (row 1135 checks it as it is read)
+    function evidenceSaveBody(scope, plan) {
+      const listed = scope && Array.isArray(scope.article_ids) && scope.article_ids.length;
+      if (!scope || !plan || !(listed || scope.dossier_qid)) return scope;
+      const lo = plan.left_out || {};
+      const expected = {articles: Number(plan.articles) || 0,
+        left_out: {quarantined: Number(lo.quarantined) || 0, source_being_deleted: Number(lo.source_being_deleted) || 0}};
+      // row 1202: the reviewed set itself, so a swap that keeps the counts is refused too
+      if (typeof plan.ids_sha256 === "string" && /^[0-9a-f]{64}$/.test(plan.ids_sha256)) expected.ids_sha256 = plan.ids_sha256;
+      return Object.assign({}, scope, {expected});
+    }
+
     // scope is the selection the file will be written for: the case name it carries is the
     // scope's own, shown as written (an analysis over article ids may carry none)
     function evidenceReviewHtml(plan, t, tf, scope) {
@@ -81,6 +103,9 @@
       const method = t("The file is one signed JSON document: the articles you selected as provenance entries (where each came from and the SHA-256 of its text), bound together by a Merkle root and signed with this install's evidence key, so anyone can check that nothing was changed.");
       return `<p class="claim-method">${esc(method)}</p>`
         + `<p><b>${esc(tf("Articles: {n}", {n: _evNum(plan.articles)}))}</b> · ${esc(tf("Sources: {n}", {n: _evNum(plan.sources)}))}</p>`
+        // row 1180 (R1096): a search scope is the query text alone; the analysis window's filters do not narrow the file
+        + (plan.scope_complete ? `<p class="muted">${esc(t("Every article the search query matched is in the file; none is left out for relevance. Filters such as dates, sources or languages are not applied: the file follows the query text alone."))}</p>` : "")
+        + evidenceLeftOutHtml(plan, tf)
         + `<h4>${esc(t("What the file holds"))}</h4>` + evidenceMembersHtml(plan, t, tf)
         + evidenceDossierHtml(plan, t, tf)
         + `<p class="card-caveat">${esc(t("Plaintext: the file is not encrypted. It lists each article's address, title and date, and anyone who has the file can read them. The articles' text is not in it, only its SHA-256."))}</p>`
@@ -122,7 +147,7 @@
       if (save) save.disabled = true;
       if (status) status.textContent = t("Writing and signing the bundle…");
       try {
-        const bundle = await api("/api/reports/evidence", {method: "POST", body: JSON.stringify(_evScope)});
+        const bundle = await api("/api/reports/evidence", {method: "POST", body: JSON.stringify(evidenceSaveBody(_evScope, _evPlan))});
         // closed, or reopened on another selection, while the file was being written: the
         // reader cancelled THIS one, so nothing downloads and nothing claims to be saved
         const dlg = $("evidence-review");
@@ -139,9 +164,23 @@
         _evPaint();
       } catch (e) {
         if (mine !== _evSeq) return;
-        if (status) status.textContent = t("The bundle could not be written:") + " " + ((e && e.message) || String(e));
+        let said = evidenceScopeRefusal(e, _evTf()) || (t("The bundle could not be written:") + " " + ((e && e.message) || String(e)));
+        // row 1178: the list changed since the review: read the review again, so it shows what a save would now hold
+        // and the next save sends those counts (the stale ones would be refused every time)
+        if (_evListChanged(e)) {
+          try {
+            const plan = await api("/api/reports/evidence/plan", {method: "POST", body: JSON.stringify(_evScope)});
+            if (mine !== _evSeq) return;
+            _evPlan = plan; _evPaint();
+          } catch (e2) {
+            if (mine !== _evSeq) return;
+            said = evidenceScopeRefusal(e2, _evTf()) || said;   // e.g. every listed article is now left out
+          }
+        }
+        if (status) status.textContent = said;
       } finally {
-        if (save) save.disabled = false;
+        // a save of a closed or reopened review never re-enables the button of the one open now
+        if (save && mine === _evSeq) save.disabled = false;
       }
     }
 
@@ -157,6 +196,34 @@
       document.addEventListener("oo:langchange", () => { const d = $("evidence-review"); if (d && d.open) _evPaint(); });
     }
 
+    function _evListChanged(err) {
+      const d = err && err.detail;
+      return !!(err && err.status === 409 && typeof d === "string" && d.indexOf("refused: the library changed while this was being made (a listed article") === 0);
+    }
+
+    // Row 1135 (R1078): a search scope too large for one file is refused with its exact count, before anything is
+    // read or written. Said in the reader's language; any other failure keeps its own message. ``opts.noReview``: the
+    // methods appendix has no review step, so a changed list is said as the articles selected, not what a review showed.
+    function evidenceScopeRefusal(err, tf, opts) {
+      const d = err && err.detail;
+      if (_evListChanged(err)) {
+        return (opts && opts.noReview)
+          ? tf("The library changed while this was being made, so the file would not hold the articles you selected. Nothing was written; try again.", {})
+          : tf("The library changed while this was being made, so the file would not hold what the review showed. Nothing was written; try again.", {});
+      }
+      if (err && err.status === 422 && d && d.reason === "listed_all_left_out") {
+        return tf("Every listed article is set aside (quarantined) or from a source being deleted, so nothing is left to sign. Nothing was written.", {});
+      }
+      if (err && err.status === 409 && typeof d === "string" && d.indexOf("refused: the library changed") === 0) {
+        return tf("The library changed while this was being made, so it would not hold every article the search matched. Nothing was written; try again.", {});
+      }
+      if (!err || err.status !== 413 || !d || d.reason !== "scope_too_large") return null;
+      const vars = {n: _evNum(d.matching), max: _evNum(d.limit)};
+      return d.kind === "ids"
+        ? tf("This selection holds {n} articles; one evidence bundle or methods appendix holds at most {max}. Select fewer articles and try again. Nothing was written.", vars)
+        : tf("This search matches {n} articles; one evidence bundle or methods appendix holds at most {max}. Narrow the search (more words, or source: for one source) and try again. Nothing was written.", vars);
+    }
+
     // The two "Export signed evidence" buttons land here with their selection (a query, or
     // the analysed article ids). No selection: the same refusal the direct export gave.
     async function openEvidenceReview(sel) {
@@ -168,12 +235,13 @@
       try {
         plan = await api("/api/reports/evidence/plan", {method: "POST", body: JSON.stringify(sel)});
       } catch (e) {
-        if (seq === _evSeq) toast(_failMsg("Evidence export: {error}", e), "err");
+        if (seq === _evSeq) toast(evidenceScopeRefusal(e, _evTf()) || _failMsg("Evidence export: {error}", e), "err");
         return;
       }
       if (seq !== _evSeq) return;
       _evScope = sel; _evPlan = plan; _evDone = null;
       const status = $("evidence-status"); if (status) status.textContent = "";
+      const save = $("evidence-save"); if (save) save.disabled = false;
       _evPaint();
       const d = $("evidence-review");
       if (d && !d.open) d.showModal();
@@ -205,8 +273,14 @@
         [/untrusted key/, t("Signed by a different key than the one you gave.")],
         [/merkle root mismatch/, t("Changed since signing: an entry was altered, added or removed.")],
         [/^malformed bundle/, t("This file is not in the shape of an evidence bundle.")],
+        // row 1178 (before the generic /malformed/ below, which would otherwise take it)
+        [/^left_out is malformed/, t("The counts of left-out articles in the file are damaged.")],
         [/malformed/, t("The signature or the key in the file is damaged.")],
         [/signature does not match/, t("The signature does not match: the file was changed, or signed with another key.")],
+        // row 1135: the counts a bundle states are checked against what it holds
+        [/^item count mismatch/, t("The file states a different number of entries than it holds.")],
+        [/^scope is not marked complete/, t("The file does not say it holds every article its search matched.")],
+        [/^scope count mismatch/, t("The search's match count in the file differs from the number of articles it holds.")],
       ];
       const hit = known.find(([rx]) => rx.test(reason));
       return `<p><b>${esc(t("Verification failed"))}</b> · ${esc(hit ? hit[1] : reason)}</p>`;

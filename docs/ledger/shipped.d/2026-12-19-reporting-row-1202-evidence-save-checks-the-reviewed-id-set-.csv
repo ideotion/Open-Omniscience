@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-19,reporting,row 1202: evidence save checks the reviewed id set (ids_sha256),shipped,PR #2737,src/api/reporting.py;src/reporting/evidence_scope.py;src/static/app-evidence.js,The review gives the SHA-256 of the reviewed ids for a list or dossier; the save sends it back and is refused (409) when the set changed while its counts did not.

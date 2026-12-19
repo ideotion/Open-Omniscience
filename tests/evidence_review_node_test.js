@@ -40,7 +40,7 @@ function extract(name) {
   return SRC.slice(at, j);
 }
 
-const FNS = ["_evNum", "evidenceMembersHtml", "evidenceDossierHtml", "evidenceReviewHtml", "evidenceDoneHtml"];
+const FNS = ["_evNum", "evidenceLeftOutHtml", "evidenceSaveBody", "_evListChanged", "evidenceMembersHtml", "evidenceDossierHtml", "evidenceReviewHtml", "evidenceDoneHtml", "evidenceScopeRefusal"];
 const src =
   "function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;'); }\n" +
   FNS.map(extract).join("\n") + "\n" +
@@ -155,4 +155,121 @@ const dhostile = R.evidenceDossierHtml({ dossier: Object.assign({}, DPLAN.dossie
 assert.ok(!dhostile.includes("<img") && !dhostile.includes("<b>x"), dhostile);
 assert.ok(!/\b(score[sd]?|rating|rank(ed|ing)?|grade[sd]?|credib\w*|trustworth\w*|reliab\w*|verified)\b/i.test(dv), dv);
 
+// Row 1135 (R1078): a scope too large for one file is refused with its exact count, in the reader's words; a list of
+// ids is not called a search; a selection the library changed under says so; anything else keeps its own message.
+const refusal = (status, detail) => R.evidenceScopeRefusal(Object.assign(new Error("x"), { status, detail }), tf);
+const big = refusal(413, { reason: "scope_too_large", kind: "query", matching: 1050000, limit: 100000 });
+assert.ok(big.startsWith("This search matches 1050000 articles") && big.includes("at most 100000")
+  && big.includes("Nothing was written") && !big.includes("date range"), big);
+const listed = refusal(413, { reason: "scope_too_large", kind: "ids", matching: 7, limit: 5 });
+assert.ok(listed.startsWith("This selection holds 7 articles") && !listed.includes("search"), listed);
+assert.ok(refusal(409, "refused: the library changed while this was being made (x)").startsWith("The library changed"));
+assert.strictEqual(refusal(413, { reason: "something_else", matching: 1, limit: 1 }), null);
+assert.strictEqual(refusal(500, { reason: "scope_too_large", matching: 1, limit: 1 }), null);
+assert.strictEqual(refusal(409, "The evidence signing key cannot be used: x"), null);
+assert.strictEqual(R.evidenceScopeRefusal(null, tf), null);
+const completeLine = "Every article the search query matched is in the file; none is left out for relevance. Filters such as dates, sources or languages are not applied: the file follows the query text alone.";
+assert.ok(visible(R.evidenceReviewHtml(Object.assign({}, PLAN, { scope_complete: true }), t, tf, null)).includes(completeLine));
+assert.ok(!visible(R.evidenceReviewHtml(PLAN, t, tf, null)).includes(completeLine), "an id list makes no such claim");
+
+// Row 1178 (R1097): a listed selection names, before signing, how many listed articles are left out and why; a list
+// with none left out says nothing; a list with every article left out, or one the library changed under, is refused
+// in the reader's words.
+const lo = visible(R.evidenceReviewHtml(Object.assign({}, PLAN, { left_out: { quarantined: 2, source_being_deleted: 1 } }), t, tf, null));
+assert.ok(lo.includes("3 of the listed articles are left out and will not be in the file: 2 set aside (quarantined), 1 from a source being deleted. The file records these counts."), lo);
+assert.ok(lo.indexOf("Articles: 14") < lo.indexOf("left out") && lo.indexOf("left out") < lo.indexOf("Plaintext"), lo);
+assert.strictEqual(R.evidenceLeftOutHtml(Object.assign({}, PLAN, { left_out: { quarantined: 0, source_being_deleted: 0 } }), tf), "");
+assert.strictEqual(R.evidenceLeftOutHtml(PLAN, tf), "");
+assert.ok(!R.evidenceLeftOutHtml({ left_out: { quarantined: "<b>", source_being_deleted: 1 } }, tf).includes("<b>"));
+assert.ok(refusal(422, { reason: "listed_all_left_out", quarantined: 1, source_being_deleted: 0 }).startsWith("Every listed article is set aside"));
+const lc = refusal(409, "refused: the library changed while this was being made (a listed article was removed, set aside or brought back), so the file would not hold what the review showed. Nothing was written; try again.");
+assert.ok(lc.includes("would not hold what the review showed") && !lc.includes("search"), lc);
+// the methods appendix has no review step: a changed list is said as the articles selected
+const lcm = R.evidenceScopeRefusal(Object.assign(new Error("x"), { status: 409, detail: "refused: the library changed while this was being made (a listed article was removed, set aside or brought back), so the file would not hold what the review showed. Nothing was written; try again." }), tf, { noReview: true });
+assert.ok(lcm.includes("would not hold the articles you selected") && !lcm.includes("review"), lcm);
+assert.strictEqual(refusal(422, { reason: "other" }), null);
+// the save of a list sends back what the review showed; a search sends its selection unchanged
+const LS = { article_ids: [3, 4], case_name: null };
+assert.deepStrictEqual(R.evidenceSaveBody(LS, { articles: 2, left_out: { quarantined: 1, source_being_deleted: 0 } }),
+  { article_ids: [3, 4], case_name: null, expected: { articles: 2, left_out: { quarantined: 1, source_being_deleted: 0 } } });
+assert.deepStrictEqual(R.evidenceSaveBody(LS, { articles: 2 }).expected.left_out, { quarantined: 0, source_being_deleted: 0 });
+assert.strictEqual(R.evidenceSaveBody(SCOPE_Q, PLAN), SCOPE_Q);
+// row 1202: the reviewed set's digest rides along when the plan gives one, and a malformed one is not sent
+const DG = "a".repeat(64);
+assert.strictEqual(R.evidenceSaveBody(LS, { articles: 2, ids_sha256: DG }).expected.ids_sha256, DG);
+assert.ok(!("ids_sha256" in R.evidenceSaveBody(LS, { articles: 2, ids_sha256: "<b>" }).expected));
+assert.ok(!("ids_sha256" in R.evidenceSaveBody(LS, { articles: 2 }).expected));
+// a dossier's save is checked against its review too
+const DS = { dossier_qid: "Q9", lang: "en" };
+assert.deepStrictEqual(R.evidenceSaveBody(DS, { articles: 4, left_out: { quarantined: 1, source_being_deleted: 2 } }).expected,
+  { articles: 4, left_out: { quarantined: 1, source_being_deleted: 2 } });
+assert.ok(!("expected" in LS), "the dialog's own selection is not changed");
+
 console.log("evidence review node test: all checks passed");
+
+// Row 1178: a save refused because the list changed reads the review again, so the next save sends the current
+// counts; a save of a closed review touches nothing. Run as real code with a stub page and server.
+(async () => {
+  const names = ["_evNum", "_evListChanged", "evidenceScopeRefusal", "evidenceSaveBody", "evidenceSave"];
+  const LC = "refused: the library changed while this was being made (a listed article was removed, set aside or brought back), so the file would not hold what the review showed. Nothing was written; try again.";
+  const make = (replies) => {
+    const els = { "evidence-status": { textContent: "" }, "evidence-save": { disabled: false, hidden: false } };
+    const sent = [];
+    const env = { painted: 0 };
+    const api = async (url, opts) => {
+      sent.push([url, JSON.parse(opts.body)]);
+      let r = replies.shift();
+      if (typeof r === "function") r = await r();
+      if (r instanceof Error) throw r;
+      return r;
+    };
+    const body = "let _evScope = null, _evPlan = null, _evSeq = 0;\n" +
+      names.map((n) => (n === "evidenceSave" ? "async " : "") + extract(n)).join("\n") +
+      "\nfunction esc(s) { return String(s); }\n" +
+      "return { save: evidenceSave, set: (s, p) => { _evScope = s; _evPlan = p; }, plan: () => _evPlan, bump: () => { _evSeq++; } };";
+    const M = new Function("$", "api", "_evT", "_evTf", "_evPaint", "fmtNum", body)(
+      (id) => els[id], api, () => t, () => tf, () => { env.painted++; }, undefined);
+    return { M, els, sent, env };
+  };
+  const err = (status, detail) => Object.assign(new Error("x"), { status, detail });
+  const P1 = { articles: 3, left_out: { quarantined: 0, source_being_deleted: 0 } };
+  const P2 = { articles: 2, left_out: { quarantined: 1, source_being_deleted: 0 } };
+  const L = { article_ids: [1, 2, 3] };
+
+  let k = make([err(409, LC), P2]);
+  k.M.set(L, P1);
+  await k.M.save();
+  assert.deepStrictEqual(k.sent.map((s) => s[0]), ["/api/reports/evidence", "/api/reports/evidence/plan"]);
+  assert.deepStrictEqual(k.sent[0][1].expected, P1);
+  assert.ok(!("expected" in k.sent[1][1]), "the review is read for the selection itself");
+  assert.strictEqual(k.M.plan(), P2);
+  assert.ok(k.env.painted === 1 && k.els["evidence-status"].textContent.startsWith("The library changed"), k.els["evidence-status"].textContent);
+  assert.ok(!k.els["evidence-save"].disabled && !k.els["evidence-save"].hidden, "the next save can be made");
+
+  k = make([err(409, LC), err(422, { reason: "listed_all_left_out", quarantined: 3, source_being_deleted: 0 })]);
+  k.M.set(L, P1);
+  await k.M.save();
+  assert.ok(k.els["evidence-status"].textContent.startsWith("Every listed article is set aside"), k.els["evidence-status"].textContent);
+  assert.strictEqual(k.M.plan(), P1);
+
+  // a search refusal is not re-read
+  k = make([err(409, "refused: the library changed while this was being made (an article of the search was removed)")]);
+  k.M.set({ query: "q" }, P1);
+  await k.M.save();
+  assert.strictEqual(k.sent.length, 1);
+
+  // the review is closed while the save is in flight: nothing is re-read, and the button of the review open now is
+  // left as it is
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  k = make([() => gate.then(() => err(409, LC))]);
+  k.M.set(L, P1);
+  const pending = k.M.save();
+  k.M.bump();
+  k.els["evidence-save"].disabled = true;
+  release();
+  await pending;
+  assert.strictEqual(k.sent.length, 1, "no re-read for a closed review");
+  assert.ok(k.els["evidence-save"].disabled && k.els["evidence-status"].textContent === "Writing and signing the bundle…");
+  console.log("evidence save refresh node test: all checks passed");
+})().catch((e) => { console.error(e); process.exit(1); });

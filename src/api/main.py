@@ -1407,6 +1407,8 @@ async def _host_header_guard(request: Request, call_next):
 # CSP backstop, anti-clickjacking, nosniff) to every response. The swagger docs (/docs, /redoc), when OO_API_DOCS=1 brings them
 # back, load assets from a CDN, so then (and only then) they are exempt from the strict CSP (they render no ingested content).
 _STATE_CHANGING = {"POST", "PUT", "PATCH", "DELETE"}
+from src.api import action_token as _action_token  # noqa: E402  row 1078 (R1037): the token every state-changing request carries
+
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 _CSP = (
     "default-src 'self'; "
@@ -1503,12 +1505,12 @@ async def csrf_and_security_headers(request: Request, call_next):
     # CSRF: a cross-origin browser request to a state-changing endpoint carries an
     # Origin (or at least a Referer); if present and not THIS server (the same host and the
     # same port as the Host header), refuse. Requests with no Origin/Referer (CLI,
-    # same-origin server-side) are allowed.
+    # same-origin server-side) pass this first check, and then need the per-start token like every other (row 1078).
     if request.method in _STATE_CHANGING:
         # A header that is PRESENT but names no host is a browser telling us it will not say where the request came
         # from: ``Origin: null`` (a sandboxed iframe, a ``file://`` page, a redirect across origins) parses to no
         # hostname, and the old test (``host is not None``) read that as "no Origin sent" and let it through. Only an
-        # ABSENT header (a CLI, a server-side caller) is allowed; the Origin, when sent, decides alone, so a loopback
+        # ABSENT header (a CLI, a server-side caller) passes this check (the token, below, is still required); the Origin, when sent, decides alone, so a loopback
         # Referer cannot vouch for an Origin that is not loopback.
         # A native <form method=post> navigation sends ``Origin: null`` and is refused too: the app's own UI posts with
         # fetch (a real Origin) and has no POST form, so a future one must use fetch.
@@ -1520,6 +1522,18 @@ async def csrf_and_security_headers(request: Request, call_next):
                 status_code=403,
                 content={"detail": "Cross-origin state-changing request refused (loopback only)."},
                 headers=_NO_STORE,  # returned before the header below is set (row 1025)
+            )
+        # Row 1078 (R1037): and every state-changing request, on every route, carries the per-start token
+        # (src/api/action_token.py). A request with no Origin used to pass on that alone, and a page the user merely visits
+        # can make one (a no-cors fetch, a navigation that strips it): it cannot read the token, so it is refused here,
+        # before any route runs. Checked in this one place, for every path, so a new route cannot skip it; there is no
+        # exemption list (tests/test_action_token_every_route_row1078.py). The app's pages add it (/static/oo-token.js); a
+        # program on this computer reads it from GET /api/legal/action-token first (docs/QUICKSTART.md).
+        if not _action_token.token_matches(request):
+            return JSONResponse(
+                status_code=403,
+                content={"detail": _action_token.MISSING},
+                headers={**_NO_STORE, _action_token.REFUSED_HEADER: "1"},
             )
     response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
@@ -2787,8 +2801,14 @@ def _query_articles(
     count_all: bool = False,
     where_out: dict | None = None,
     undated_out: dict | None = None,
+    ids_out: list | None = None,
 ) -> tuple[list, int]:
     """Return ``(articles, total)`` applying full-text search + structured filters.
+
+    ``ids_out`` (rows 1140/1141): with ``count_all`` over the main file alone, a list the caller passes in that gets every
+    counted id (no order) when they number at most ``_MAX_FTS_CANDIDATES``, so a run over a search can cover every match when
+    they fit its bound. Left empty past that, and where the count is made over corpus segment files (the caller then sees
+    ``len(ids_out) != total`` and keeps the ranked list).
 
     ``undated_out`` (row 1055, audit D4-4): a dict the caller passes in. When a publication-date range is set, it gets
     ``{"count": N, "exact": bool}``, N the articles the same query and filters match that carry NO publication date, which
@@ -3050,6 +3070,8 @@ def _query_articles(
             # Capped (the list ranks _MAX_FTS_CANDIDATES only): the count is among those, a lower bound. Never capped when counting.
             undated_out.update(count=len(u_rows), exact=count_all or not _fts_truncated)  # type: ignore[union-attr]
         if count_all:
+            if ids_out is not None and len(id_rows) <= _MAX_FTS_CANDIDATES:
+                ids_out.extend(int(r[0]) for r in id_rows)
             _record_search_timing(_timer)
             return [], len(id_rows)
 
@@ -4806,6 +4828,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
 <link rel="stylesheet" href="/static/reader.css">
 <!-- i18n engine: makes the reader follow the UI language (same localStorage as the
      SPA); auto-translates every keyed string + the dynamic reader.js panes. -->
+<script src="/static/oo-token.js"></script>
 <script src="/static/i18n.js" defer></script>
 <script src="/static/reader.js" defer></script>
 <script src="/static/ext-confirm.js" defer></script>
@@ -5576,6 +5599,13 @@ def _serve() -> None:
 
         note_fatal_exception(exc)
         raise
+
+
+# Row 1119: memory snapshots name the route TEMPLATE a request thread is serving (never a value of the request). Here,
+# after the last route of this module, so the map is built once at startup with every route in it.
+from src.monitoring import route_frames as _route_frames  # noqa: E402
+
+_route_frames.set_app(app)
 
 
 if __name__ == "__main__":

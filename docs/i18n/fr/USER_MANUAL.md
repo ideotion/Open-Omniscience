@@ -132,6 +132,15 @@ seule invite de **déverrouillage** demandant la même phrase secrète. Les exé
 interface ou scriptées la fournissent avec `OO_DB_PASSPHRASE` ; le fonctionnement en clair
 reste un choix explicite (`OO_DB_PLAINTEXT=1`).
 
+**Pendant l'ouverture de la bibliothèque.** Une grande bibliothèque peut mettre un moment à
+s'ouvrir après le déverrouillage. L'application répond tout de suite par une page
+**Préparation de votre corpus…** qui nomme l'étape en cours (ouverture de la base de données,
+actualisation des statistiques de recherche, chargement du catalogue des sources, décompte
+de votre corpus), puis ouvre l'application d'elle-même quand la bibliothèque est prête ; un
+lien suivi qui contenait une recherche est conservé. Si la base de données ne peut pas être
+ouverte, la page le dit et vous demande de redémarrer l'application ; le journal de
+diagnostic nomme l'étape qui a échoué.
+
 ### La configuration guidée et l'écran d'Accueil
 
 Une fois entré, une **configuration guidée (guided setup)** unique dans l'application (une
@@ -439,6 +448,21 @@ outil avec la palette de commandes (Ctrl/⌘-K).
   la ligne « Actions rapides » ont été retirés — l'Accueil s'ouvre directement sur le
   Briefing.)*
 
+**Quand un flux de risques échoue.** L'en-tête du panneau **Alertes** indique quand
+l'instantané des risques a été pris et son âge. Si le flux des séismes (USGS) ou celui des
+catastrophes (GDACS) a échoué lors de la dernière actualisation, ses enregistrements
+antérieurs restent, et l'en-tête dit quel flux a échoué et la date des enregistrements
+affichés, ou qu'aucun de ses enregistrements n'est affiché. Sans aucun instantané, il indique
+*Aucun instantané local des risques — le silence n’est pas la sécurité.*
+
+**Un fichier que l'application n'a pas pu lire.** Si le fichier qui contient vos annotations,
+vos regroupements appliqués, vos cartes écartées ou vos raisons d'écarter ne peut pas être
+lu, l'application ne le traite pas comme vide. Elle le renomme en
+`<nom>.unreadable-<date et heure>` dans votre dossier de données, commence un nouveau
+fichier, et une ligne sur l'Accueil nomme la copie. Rien n'y est supprimé. La copie ne fait
+pas partie d'une sauvegarde ; déplacez-la ou supprimez-la une fois que vous l'avez
+consultée, et la ligne disparaît.
+
 ### 3.0a Activité et le Gestionnaire de tâches
 
 **À quoi il sert :** voir — et piloter — tout ce que l'application fait en arrière-plan,
@@ -625,6 +649,27 @@ Tout s'appuie sur des index et la recherche se fait uniquement sur cette machine
 requête à moitié saisie n'est jamais une erreur. Choisir *« Lancer la recherche booléenne
 complète »* vous amène dans cet onglet avec la requête préremplie, de sorte que chacune des
 possibilités ci-dessus reste à une étape.
+
+**Ce qu'une recherche refuse, et ce qu'elle laisse de côté.** Une recherche faite uniquement
+d'exclusions (`NOT election`, `-election`) ne nomme rien à chercher : elle est donc refusée
+par un message clair, dans la liste comme dans l'export. Ajoutez un mot à trouver, ou un
+filtre comme `source:` (`climate NOT opinion` fonctionne). Quand une plage de dates est
+définie, un article sans date de publication ne peut pas y tomber : la ligne du décompte dit
+alors combien de ces articles correspondaient aussi et ont été laissés de côté (ou *au
+moins* combien, ou que le nombre n'a pas été compté sur l'ensemble des fichiers de votre
+bibliothèque).
+
+L'**Historique de recherche** est désactivé tant que vous ne l'activez pas, dans le sous-onglet
+**Avancé** de l'analyse → **Historique de recherche** → *Conserver un historique de mes
+recherches*. Il est gardé dans votre bibliothèque sur cette machine (une sauvegarde de la bibliothèque l'emporte), jamais dans un export d'articles et jamais dans un fichier de diagnostic ; **Effacer l'historique** supprime chaque
+entrée. Tant qu'il est désactivé, vos onglets de recherche ouverts ne vivent que dans la
+mémoire de la page : ils se ferment avec elle, et les onglets qu'une version antérieure avait
+enregistrés dans le stockage du navigateur sont supprimés. La vue simple ne garde alors que la vue, l'ordre de tri et les portées de pays et de langue, pas vos mots.
+
+**Un lien vers un site extérieur demande d'abord.** Un clic dessus, avec le bouton gauche ou
+celui du milieu, demande d'abord *Ouvrir ce lien externe dans votre navigateur ?* et montre
+l'adresse complète ; les lecteurs d'articles et de lois demandent de la même façon avant
+toute requête en direct.
 
 ### 3.1a Analyse — la fenêtre des corpus
 
@@ -1324,6 +1369,22 @@ que les articles que la NLM a révisés récemment, donc la plupart des articles
 articles citent ne seront **pas encore trouvés** : leur nombre est affiché, et un article
 introuvable ici ne manque pas pour autant dans PubMed.
 
+**Vérification des rétractations avec Crossref.** Les fichiers de mise à jour ne portent que
+les révisions récentes : un article rétracté il y a des années peut donc apparaître ici comme
+une simple notice de revue. Sous le bouton PubMed, **Vérifier les rétractations avec
+Crossref** demande à `api.crossref.org` si les articles conservés ici ont été rétractés ou
+corrigés ; Crossref liste les avis que les éditeurs et Retraction Watch lui signalent.
+**Ce qui quitte votre ordinateur :** les DOI des articles conservés ici (ils montrent quels
+articles vos articles de presse citent), une requête chacun, 200 par passage par défaut et
+1 000 au plus ; Crossref voit aussi l'adresse internet de cet ordinateur et l'heure de chaque
+requête. Aucune clé, aucun nom et aucune coordonnée n'est envoyé. La vérification passe par
+la fenêtre de consentement et est refusée tant que le mode avion est actif. Chaque article
+montre ensuite la réponse de Crossref à côté de la classe que donne sa notice PubMed, jamais
+à sa place : rétractation listée, autre avis listé, aucun avis listé, ou absent de Crossref.
+*Aucun avis listé* est ce que Crossref détenait ce jour-là, non la preuve que l'article tient,
+et un article jamais vérifié se lit *non vérifié*, jamais *non rétracté*. Quand la réponse de
+Crossref change, la réponse précédente est conservée avec sa date.
+
 ### 3.7 Wikipedia *(dans Paramètres → Wikipédia)*
 
 > **Où cela se trouve désormais.** Le suivi des modifications de Wikipedia et les outils de dumps hors ligne ont été déplacés
@@ -1837,7 +1898,7 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
   - **Chaque export est une nouvelle sauvegarde complète.** Rien n'est réutilisé d'une sauvegarde antérieure, donc un
     export coûte le temps et l'espace de tout ce que vous avez sélectionné — et en échange, chaque
     octet de ce dossier a été écrit par ce seul passage.
-  - **Vérifier après l'écriture (Verify after writing)** (activé par défaut). Lorsque le dernier volume est écrit, chaque volume est
+  - **Relire chaque volume après l'écriture et le vérifier** (activé par défaut). Lorsque le dernier volume est écrit, chaque volume est
     relu depuis la destination et sa somme de contrôle comparée à celle enregistrée lors de son
     écriture. Cela relit chaque octet une seconde fois, ce qui double à peu près la durée d'un
     export sur un disque lent ; c'est la seule chose qui détecte un disque qui a accepté
@@ -2025,8 +2086,8 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
   Les deux actions **irréversibles** se trouvent une section plus bas, sous **Avancé →
   Désinstaller et effacer**, délibérément à l'écart de tout ce qui précède :
 
-  - **Effacement d’urgence** — supprime de façon irréversible le corpus, les clés et les caches sur cette machine
-    (double confirmation). **Limite :** l'écrasement sur place ne garantit *pas* l'impossibilité
+  - **Effacement d’urgence** — supprime de façon irréversible le corpus et les clés sur cette machine, ainsi que ce que cette page gardait dans le stockage du navigateur (vos onglets de recherche, entre autres)
+    (double confirmation). **L’historique et le cache propres à votre navigateur sont hors de portée de l’application :** son historique garde les adresses des pages ouvertes, recherches comprises, et les versions jusqu’à 0.6.0 laissaient aussi son cache garder les articles lus. Effacez-les dans le navigateur lui-même (*Effacer les données de navigation* : historique de navigation et fichiers en cache). **Limite :** l'écrasement sur place ne garantit *pas* l'impossibilité
     de récupération sur SSD/mémoire flash — pour cela, utilisez le chiffrement intégral du disque (LUKS/Qubes/Tails)
     et détruisez la clé. Il existe aussi une commande CLI `panic` et un mode d'exécution `--ephemeral`
     (données en RAM uniquement, effacées à la sortie).
@@ -2040,6 +2101,34 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
 
   La gouvernance et les lignes rouges liées au double usage qui encadrent tout cela se trouvent dans
   [`GOVERNANCE.md`](GOVERNANCE.md) (également dans **Aide & docs**).
+
+**Import : garder l'analyse faite par une autre version.** Pour une sauvegarde analysée par
+une autre version de l'application (autre Python, Unicode ou bibliothèque de découpage des
+mots), la fenêtre d'import propose *Garder l'analyse d'une autre version là où un échantillon
+concorde*, non cochée par défaut. Sans elle, ces articles sont analysés de nouveau ici, ce
+qui représente l'essentiel du temps d'un import. Avec elle, jusqu'à 300 articles tirés au
+hasard par langue sont analysés de nouveau et comparés ; là où chacun concorde, l'analyse de
+cette langue est gardée et chacun de ces articles est marqué. Un échantillon ne peut pas
+prouver que chaque article concorde : avec 300 articles concordants, la part qui diffère est
+probablement inférieure à 1 % (confiance de 95 %). **Paramètres → Données & sauvegarde →
+Stockage → Analyse vérifiée par échantillon** compte les articles marqués, et **Les
+confirmer** les analyse de nouveau en arrière-plan ; un arrêt garde la marque de ceux qui ne
+sont pas encore confirmés.
+
+**Importer… → Copies de sécurité** liste les copies complètes de votre bibliothèque que
+l'application a faites avant qu'un import ne change quoi que ce soit, et les copies qu'un
+chiffrement non terminé a laissées à côté d'une base, chacune avec sa taille ; une copie qui peut être supprimée maintenant a un bouton **Supprimer** (la copie faite après le dernier import terminé et vérifié reste jusqu'à ce qu'un import suivant le soit). Une copie restante qui n'est peut-être pas chiffrée est écrasée avant d'être
+supprimée (sur un SSD ou un système de fichiers à copie sur écriture, le disque peut encore
+garder d'anciennes copies de ses blocs). Rien ici ne peut être supprimé pendant qu'un import, une restauration, une sauvegarde, un instantané ou un effacement est en cours ; une copie restante attend aussi pendant un chiffrement, et une copie qu'un chiffrement est encore en train de faire n'est jamais supprimée.
+
+**Installations d'IA et mode avion.** Passer hors ligne (mode avion ou coupe-circuit réseau)
+arrête aussitôt le téléchargement d'une installation d'IA ; la tâche dit qu'elle s'est
+arrêtée parce que l'application est passée hors ligne et que l'installation est peut-être
+incomplète : relancez-la une fois en ligne. Une installation commencée dans la fenêtre que
+vous avez accordée aux téléchargements d'IA peut se terminer après l'échéance de cette
+fenêtre : le consentement le dit avant que vous n'acceptiez, et une barre en haut montre
+ensuite qu'elle télécharge encore, avec **Arrêter**. Seul ce téléchargement continue ; toute
+autre requête est refusée.
 
 ### 3.10 Aide & docs
 
@@ -2261,6 +2350,8 @@ L'application est un serveur FastAPI sur `127.0.0.1:8000` ; l'interface web est 
 (`/redoc`) sont **désactivées par défaut** : elles font télécharger au navigateur des scripts, des styles et une police depuis des hôtes
 tiers ; un développeur qui les veut démarre donc l'application avec `OO_API_DOCS=1`. Métriques Prometheus à `/metrics`. Il n'y a **aucune authentification**, à dessein
 (boucle locale uniquement, un seul utilisateur). Environ soixante-dix routes sont **soumises à une limite de débit**, choisie selon le coût de chacune (par exemple 100/h pour une lecture lourde, 50/h pour une écriture ou une exportation, 20/h pour une suppression, 10/h pour une importation en masse) ; les autres n'en ont aucune. Un appel venant de l'interface de cette machine (boucle locale) a droit à dix fois chaque limite. Au-delà d'une limite, la réponse est `429` avec `Retry-After`.
+
+**Toute requête qui modifie quelque chose** (`POST`, `PUT`, `PATCH`, `DELETE`) doit porter le jeton d'action que l'application crée à chaque démarrage, dans l'en-tête `X-OO-Action-Token`, sinon elle est refusée avec `403`. Les pages de l'application et le panneau du terminal l'envoient d'eux-mêmes ; un script le lit d'abord via `GET /api/legal/action-token` et le relit après un redémarrage de l'application. `QUICKSTART.md` donne la ligne de shell.
 
 Un inventaire condensé (voir `/openapi.json`, ou `/docs` avec `OO_API_DOCS=1`, pour le schéma faisant foi, toujours à jour, et
 `docs/ARCHITECTURE.md` pour la description rédigée) :
@@ -3254,6 +3345,16 @@ Un sous-ensemble choisi de **textes de loi consolidés** stables et bien connus 
 Rights Act britannique, le RGPD de l'UE, la Constitution des États-Unis) est enregistré pour le **suivi des modifications**
 dès l'installation.
 
+**États, provinces et autres subdivisions.** Une loi peut appartenir à une subdivision d'un
+pays : une ligne du catalogue peut indiquer `subdivision:` avec son code ISO 3166-2 (comme
+`DE-BY`), ou un identifiant de relation OpenStreetMap là où aucun code n'existe, et le lecteur
+de lois affiche alors une ligne **Subdivision**. Le rapport de couverture des lois
+(`law-coverage.json` dans le fichier de diagnostic) a une section infranationale pour cinq
+familles (États des États-Unis, Länder allemands, provinces canadiennes, cantons suisses et
+États indiens), 130 juridictions, chacune dans l'un de quatre états : suivie, vérifiée mais pas encore suivie, non vérifiée, ou sans source admissible ; les autres unités de premier niveau des mêmes pays sont rapportées à part. Sur une installation neuve, aucune n'est suivie ni vérifiée : les
+fichiers robots et les licences des sources candidates n'ont pas encore été lus, et une
+candidate n'est jamais comptée comme vérifiée. Cette section n'a pas encore d'écran à elle.
+
 ### Fonctionnement du suivi (réutilise le moteur Wikipédia)
 
 Pour chaque document suivi, la première récupération réussie constitue la **version de référence** immuable
@@ -3521,6 +3622,8 @@ Un export à un instant donné d'articles sélectionnés, chacun avec sa provena
 de contenu, liés par une **racine de Merkle à séparation de domaine** et une **signature Ed25519**.
 Vérifiez hors ligne avec `scripts/verify_evidence.py <bundle.json> [signer_pubkey]`.
 Exposé à `POST /api/reports/evidence` et `/api/reports/evidence/verify`.
+
+Un paquet fait à partir d'une recherche contient **tous** les articles trouvés, jamais seulement les plus pertinents : le manifeste enregistre la requête, le nombre exact de résultats et le fait que l'ensemble est complet, et la vérification compare ce nombre aux éléments. Une recherche qui trouve plus de 100 000 articles (`OO_EVIDENCE_MAX_ARTICLES`) est refusée avant toute écriture, avec le nombre exact, pour que vous puissiez l'affiner ; l'annexe méthodologique suit la même règle et affiche toujours le nombre exact. Avant la 0.7, un paquet fait à partir d'une recherche de plus de 20 000 résultats ne contenait que les 20 000 meilleurs sans le dire : refaites un tel paquet. Il en va de même d'une annexe méthodologique faite alors. La vérification contrôle qu'un paquet est cohérent avec lui-même (la déclaration du signataire face aux éléments qu'il contient) ; elle ne peut pas dire si un paquet fait avant la 0.7, qui n'a pas cet enregistrement, a été tronqué. La limite est lue au démarrage de l'application.
 
 La clé de signature se trouve dans `keys/evidence_ed25519.pem` sous votre dossier de données. Sur un
 stockage chiffré, elle est enveloppée sous votre phrase secrète (une clé créée auparavant est enveloppée, telle quelle, la première fois

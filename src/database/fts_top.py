@@ -63,7 +63,11 @@ TOP = "article_fts_top"
 CHANGES = "article_fts_top_changes"
 STATE = "article_fts_top_state"
 TABLES = (WORDS, TOP, CHANGES, STATE)
-TRIGGERS = ("article_fts_top_au", "article_fts_top_ai")
+TRIGGERS = ("article_fts_top_au", "article_fts_top_ai", "article_fts_top_ad")
+#: Row 1106 (R1064): the lists' rows of one article, found without a scan (the delete trigger below).
+ARTICLE_INDEX = "article_fts_top_article"
+#: Row 1106: the change log by article, so a delete takes the article's entries with a seek.
+CHANGES_INDEX = "article_fts_top_changes_article"
 
 #: Articles kept per word (tuning, row 1093: measured in the PR).
 DEPTH = 2000
@@ -80,7 +84,8 @@ MAX_DRIFT = 1.10
 #: New articles above the watermark beyond which the list is built again (they are ranked by FTS5 at each search).
 MAX_TAIL_FRACTION = 0.05
 
-#: Words listed at most; the oldest list built goes first (DEPTH 2,000 at 1M articles: about 47 KB a word, so ~47 MB in all).
+#: Words listed at most, shared between the scripts of the library's words by their share of the index (:func:`wanted_terms`);
+#: the oldest list built goes first (DEPTH 2,000 at 1M articles: about 47 KB a word, so ~47 MB in all).
 MAX_WORDS = 1000
 
 #: Prefix lengths (in characters of the index's own words) that get a list of their own (row 1104 B). A prefix of four or
@@ -146,6 +151,23 @@ _DDL = (
     f" INSERT INTO {CHANGES}(article_id) VALUES (new.id); END",
 )
 
+#: Row 1106 (R1064): an article's rows leave the lists IN THE SAME TRANSACTION as the article (a source delete, a cascade, any
+#: DELETE on ``articles``), so no list keeps a trace of it (its number, a word it held, its counts), and its entries leave the
+#: change log too (a number reused later at or below the watermark is logged again by ``article_fts_top_ai``). The list's row
+#: count (``n``) goes down with it, so its page still reads as built (a deleted row is one fewer candidate; the bound on the rows
+#: not listed is unchanged). A log of deletes for the builder to purge later was refused (R1064): the log would itself be a trace.
+#: Left until the list's next build: its corpus totals (rows, tokens, hits), its bound and its watermark, which were taken
+#: with the article still there (aggregate numbers, none of them the article's own words or counts).
+_DELETE_DDL = (
+    f"CREATE INDEX IF NOT EXISTS {ARTICLE_INDEX} ON {TOP}(article_id)",
+    f"CREATE INDEX IF NOT EXISTS {CHANGES_INDEX} ON {CHANGES}(article_id)",
+    f"CREATE TRIGGER IF NOT EXISTS article_fts_top_ad AFTER DELETE ON articles BEGIN"  # nosec B608 # module constants only
+    f" UPDATE {WORDS} SET n = n - (SELECT count(*) FROM {TOP} t WHERE t.term = {WORDS}.term AND t.article_id = old.id)"
+    f" WHERE term IN (SELECT term FROM {TOP} WHERE article_id = old.id);"
+    f" DELETE FROM {TOP} WHERE article_id = old.id;"
+    f" DELETE FROM {CHANGES} WHERE article_id = old.id; END",
+)
+
 
 #: The columns each table must have; tables of another layout (an unreleased build's) are dropped and made again by
 #: :func:`ensure`, and until then no page is answered from them. They hold nothing that cannot be built again.
@@ -185,6 +207,121 @@ def ensure(session: Any) -> None:
             session.execute(text(f"DROP TABLE IF EXISTS {t}"))
     for ddl in _DDL:
         session.execute(text(ddl))
+    # Through the heal, never the bare DDL: lists made before the delete trigger get their leftovers purged before it exists
+    # (the heal's "nothing to do" test is that the trigger and its indexes are there).
+    heal_delete_trigger(session)
+
+
+def heal_delete_trigger(conn: Any) -> int:
+    """Row 1106 (R1064), on every open (``fts.ensure_fts``, the unlock): a library whose lists were made before the delete
+    trigger gets it now, with its indexes, and every row an already deleted article left behind is purged first, all in the
+    caller's transaction, so no erase or delete report after this open can find one. When there is nothing to do: one
+    ``sqlite_master`` read when the trigger is there; with no lists, two reads and a no-op ``DROP ... IF EXISTS`` per list
+    object. Otherwise, once, the indexes are built and each
+    listed article checked (bounded by the caps: at most (MAX_WORDS + MAX_PREFIXES) x DEPTH rows; measured, all statements,
+    6M list rows over 1M articles, 132k to purge: 5.7 s unencrypted, 16.9 s SQLCipher, 4 cores).
+    Returns the number of rows purged, including rows of live articles rewritten since their list was built (they are read
+    from their text anyway); -1: nothing to do."""
+    have = {(str(r[0]), str(r[1])) for r in conn.execute(text(
+        "SELECT type, name FROM sqlite_master WHERE (type = 'trigger' AND name = :g) OR (type = 'index' AND name IN (:x, :c))"),
+        {"g": "article_fts_top_ad", "x": ARTICLE_INDEX, "c": CHANGES_INDEX})}
+    if {("trigger", "article_fts_top_ad"), ("index", ARTICLE_INDEX), ("index", CHANGES_INDEX)} <= have:
+        return -1
+    if _tables(conn) != 4:
+        # No lists yet (their first build makes the trigger with them), or a partial set or tables of another layout: a
+        # trigger naming columns they lack would make every article delete fail, and such tables answer no page but may
+        # hold rows of deleted articles, so they go whole now (derived; the next build makes them again). A list trigger
+        # left with no tables (an older build dropped them but knew only its own triggers) goes too. At unlock, before
+        # the idle builder starts.
+        drop_all(conn)
+        return -1
+    conn.execute(text(_DELETE_DDL[0]))
+    conn.execute(text(_DELETE_DDL[1]))
+    # Through the new index: each listed article checked once (a NOT IN over every row was 5x slower).
+    gone = conn.execute(text(
+        f"DELETE FROM {TOP} WHERE article_id IN (SELECT DISTINCT t.article_id FROM {TOP} t"  # noqa: S608  # nosec B608 # a module constant
+        " WHERE NOT EXISTS (SELECT 1 FROM articles a WHERE a.id = t.article_id))")).rowcount or 0
+    # A deleted article whose number was given again before the trigger existed: its old rows sit under a live number. Its
+    # reinsert was logged (``article_fts_top_ai``) after the list was built, and a list's own log entries are pruned only once
+    # every list is past them, so the rows of any article logged since its list's build go (pages read such rows from their
+    # text anyway). Driven from the log, which is small: a seek per logged article, never a pass over every list row (second
+    # reads: the EXISTS alone scanned all 6M rows, 7-11 s).
+    gone += conn.execute(text(
+        f"DELETE FROM {TOP} WHERE article_id IN (SELECT article_id FROM {CHANGES})"  # noqa: S608  # nosec B608 # module constants
+        f" AND EXISTS (SELECT 1 FROM {CHANGES} c JOIN {WORDS} w ON w.term = {TOP}.term"
+        f" WHERE c.article_id = {TOP}.article_id AND c.seq > w.change_seq)")).rowcount or 0
+    conn.execute(text(
+        f"DELETE FROM {CHANGES} WHERE NOT EXISTS (SELECT 1 FROM articles a WHERE a.id = {CHANGES}.article_id)"))  # noqa: S608  # nosec B608 # a module constant
+    if gone:
+        conn.execute(text(f"UPDATE {WORDS} SET n = (SELECT count(*) FROM {TOP} t WHERE t.term = {WORDS}.term)"))  # noqa: S608  # nosec B608 # module constants
+    conn.execute(text(_DELETE_DDL[2]))
+    return int(gone)
+
+
+def drop_all(con: Any) -> None:
+    """Drop every list table and trigger (indexes go with their tables). The lists are derived: the next build makes them."""
+    from src.database.fts import _run
+
+    def run(sql: str) -> None:
+        if hasattr(con, "exec_driver_sql") or not hasattr(con, "get_bind"):
+            _run(con, sql)  # a SQLAlchemy Connection or a DB-API connection
+        else:
+            con.execute(text(sql))  # an ORM Session (``ensure``)
+
+    for name in TRIGGERS:
+        run(f"DROP TRIGGER IF EXISTS main.{name}")
+    for t in _COLUMNS:
+        run(f"DROP TABLE IF EXISTS main.{t}")
+
+
+def _db_errors() -> tuple[type[BaseException], ...]:
+    """What a failed statement raises here: SQLAlchemy wraps only the dialect's own driver (stdlib ``sqlite3``), so on an
+    encrypted library sqlcipher3's errors arrive bare, and they share no base class with the stdlib's."""
+    import sqlite3
+
+    from sqlalchemy.exc import DBAPIError
+
+    out: tuple[type[BaseException], ...] = (sqlite3.DatabaseError, DBAPIError, OSError)
+    try:
+        # The exception class only (no open: tests/test_import_scoped_file_check.py).
+        from sqlcipher3.dbapi2 import DatabaseError as SqlcipherDatabaseError
+    except ImportError:
+        return out
+    return (*out, SqlcipherDatabaseError)
+
+
+def heal_or_drop(conn: Any) -> int:
+    """:func:`heal_delete_trigger` for the unlock (``fts.ensure_fts``): a heal that fails with a database error (a full
+    disk, an I/O error) must not keep the library shut, and must not leave lists with leftovers and no trigger either. It runs under a savepoint;
+    on a database error the lists are dropped instead, as one unit (derived, rebuilt when idle), so no row of a deleted
+    article stays either way. When SQLite has already rolled the whole transaction back there is no savepoint to return to:
+    the lists are still dropped, then the error is raised (the caller's earlier work in that transaction is gone too, and
+    the next open finds nothing left to heal). The drop's own failure is raised. Returns as the heal does; -2 when the lists
+    were dropped."""
+    from src.database.fts import _back_to_savepoint, _run
+
+    _run(conn, "SAVEPOINT oo_top_heal")
+    try:
+        n = heal_delete_trigger(conn)
+    except _db_errors() as e:
+        kept = _back_to_savepoint(conn, "oo_top_heal")
+        _LOG.warning("search top lists: heal failed (%s%s); dropping the lists, rebuilt when idle", type(e).__name__,
+                     "" if kept else ", transaction lost")
+        _run(conn, "SAVEPOINT oo_top_drop")
+        try:
+            drop_all(conn)
+        except BaseException:
+            _back_to_savepoint(conn, "oo_top_drop")  # all or nothing: never the triggers gone and the tables left
+            raise
+        _run(conn, "RELEASE oo_top_drop")
+        if not kept:
+            raise
+        return -2
+    except BaseException:
+        _back_to_savepoint(conn, "oo_top_heal")
+        raise
+    _run(conn, "RELEASE oo_top_heal")
+    return n
 
 
 def forget_all(con: Any) -> None:
@@ -548,14 +685,14 @@ def page(session: Any, plan: Plan, k: int, *, gate: str, weights: tuple[float, f
     # which the page compares at its end, so a word added under the prefix since the plan refuses the page.
     if any(_only_word_under(session, pre) != plan.terms[pi] for pi, pre in plan.prefixes.items()):
         return no("prefix_moved")
-    # The lists' two triggers, and the index's own three (security read A, row 1104 B: a row is read from its text only while
-    # the index follows that text).
+    # The lists' three triggers, and the index's own three (security read A, row 1104 B: a row is read from its text only while
+    # the index follows that text; row 1106: without the delete trigger deletes would leave rows again).
     have_triggers = int(session.execute(text(
         "SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND name IN ('article_fts_top_au', 'article_fts_top_ai',"
-        " 'article_fts_ai', 'article_fts_ad', 'article_fts_au')"
+        " 'article_fts_top_ad', 'article_fts_ai', 'article_fts_ad', 'article_fts_au')"
     )).scalar() or 0)
     gen, tok = _state(session)
-    if have_triggers != 5 or tok != gr._tokenizer_of(reads):
+    if have_triggers != 6 or tok != gr._tokenizer_of(reads):
         return no("unwatched")  # without the triggers a rewrite would go unseen; another tokenizer, other terms
     terms = sorted(set(plan.terms.values()))
     meta = {
@@ -801,26 +938,69 @@ def _gated(session: Any, ids: list[int], gate: str) -> list[int]:
 _TEMP_VOCAB = "temp.oo_fts_top_vocab"
 
 
-def wanted_terms(session: Any) -> list[str]:
+def wanted_terms(session: Any, *, cap: int | None = None, stop: threading.Event | None = None) -> list[str]:
     """The words to list: every index term held by at least :func:`min_articles` articles, the commonest first, at most
-    :data:`MAX_WORDS`. Chosen from the index alone, never from what was searched (R1021: with search history off nothing
-    about a query is written, and these lists are written)."""
+    ``cap`` (default :data:`MAX_WORDS`). Chosen from the index alone, never from what was searched (R1021: with search history off nothing
+    about a query is written, and these lists are written).
+
+    The cap is SHARED BETWEEN SCRIPTS as the prefixes' is (:func:`_share_cap`, Plan on row 1104 B): a script's commonest words
+    get its share of the slots, so a large language cannot fill the cap and leave a smaller one none.
+
+    One pass over the vocabulary in bounded memory (security read B): the scripts' weights are summed as it goes, and each
+    script keeps at most its ``cap`` commonest words (no script can take more than ``cap``), whatever the floor lets through.
+    ``stop`` interrupts the pass (none is chosen then)."""
+    cap = MAX_WORDS if cap is None else int(cap)
+    if cap <= 0:
+        return []
+    floor = min_articles()
+    weight: dict[str, int] = {}
+    best: dict[str, list[tuple[int, str]]] = {}  # script -> its commonest qualifying words seen so far, at most 2 * cap
+    script_of: dict[str, str] = {}
     # A temp virtual table holds no data of its own (it reads the index); it is not a table of the store. Made on the
     # connection directly: through the session a CREATE would count as a write and take the writer gate for the whole scan.
     con = session.connection()
     con.exec_driver_sql(f"CREATE VIRTUAL TABLE IF NOT EXISTS {_TEMP_VOCAB} USING fts5vocab(main, article_fts, row)")
+    reading = None
     try:
-        return [str(r[0]) for r in session.execute(
-            text(f"SELECT term FROM {_TEMP_VOCAB} WHERE doc >= :f ORDER BY doc DESC, term LIMIT :n"),  # noqa: S608  # nosec B608 # a module constant
-            {"f": min_articles(), "n": MAX_WORDS},
-        )]
+        if stop is not None:  # a stop interrupts the pass, as it does a build's reads
+            reading = (stop, con.connection.dbapi_connection)
+            with _READING_LOCK:
+                _READING.append(reading)
+        for seen, (term, docs) in enumerate(session.execute(text(f"SELECT term, doc FROM {_TEMP_VOCAB}"))):  # noqa: S608  # nosec B608 # a module constant
+            if stop is not None and seen % 65536 == 0 and stop.is_set():
+                return []
+            if not term:  # a NULL or empty term names no word
+                continue
+            term, docs = str(term), int(docs or 0)
+            sc = script_of.get(term[0])
+            if sc is None:  # one Unicode name lookup per first character, not per word (security read A)
+                sc = script_of[term[0]] = _script(term[0])
+            weight[sc] = weight.get(sc, 0) + docs
+            if docs < floor:
+                continue
+            kept = best.setdefault(sc, [])
+            kept.append((-docs, term))
+            if len(kept) < 2 * cap:  # the guard-clause form (R163)
+                continue
+            kept.sort()  # keep the script's commonest ``cap``: memory stays bounded by scripts x cap
+            del kept[cap:]
     finally:
+        if reading is not None:
+            with _READING_LOCK:
+                _READING.remove(reading)
         con.exec_driver_sql(f"DROP TABLE IF EXISTS {_TEMP_VOCAB}")
+    if stop is not None and stop.is_set():
+        return []
+    found = sorted(w for kept in best.values() for w in kept)
+    found_by_docs = [(-d, t) for d, t in found]  # commonest first, then by term, as ORDER BY doc DESC, term
+    if len(found_by_docs) <= cap:  # every word past the floor fits: no share to work out
+        return [t for _d, t in found_by_docs]
+    return _share_cap(found_by_docs, weight, cap)
 
 
 def _script(ch: str) -> str:
     """The script a word's first character is written in (``LATIN``, ``CYRILLIC``, ``ARABIC``, ``CJK``...), from its Unicode
-    name; digits are ``DIGIT``. Only used to share :data:`MAX_PREFIXES` between the library's scripts."""
+    name; digits are ``DIGIT``. Only used to share :data:`MAX_WORDS` and :data:`MAX_PREFIXES` between the library's scripts."""
     import unicodedata
 
     name = unicodedata.name(ch, "")
@@ -893,18 +1073,25 @@ def wanted_prefixes(session: Any, *, cap: int | None = None, stop: threading.Eve
         weight[sc] = weight.get(sc, 0) + docs
     found = [(n, pre + "*") for pre, n in kept.items()]
     found.sort(key=lambda x: (-x[0], x[1]))
+    return _share_cap(found, weight, cap)
+
+
+def _share_cap(found: list[tuple[int, str]], weight: dict[str, int], cap: int) -> list[str]:
+    """``cap`` of the ``(articles, term)`` in ``found`` (commonest first), shared between scripts by ``weight`` (each script's
+    article-count total over the whole index): each script's share first, its commonest terms first, then any slot a script
+    leaves unused to the commonest terms left. Returned commonest first."""
     total = sum(weight.values()) or 1
     share = {sc: int(cap * w // total) for sc, w in weight.items()}
     chosen: list[str] = []
     taken: set[str] = set()
     used: dict[str, int] = {}
-    for _docs, term in found:  # each script's share first, its commonest prefixes first
+    for _docs, term in found:  # each script's share first, its commonest terms first
         sc = _script(term[0])
         if used.get(sc, 0) < share.get(sc, 0):
             used[sc] = used.get(sc, 0) + 1
             chosen.append(term)
             taken.add(term)
-    for _docs, term in found:  # then the slots left over, to the commonest prefixes left
+    for _docs, term in found:  # then the slots left over, to the commonest terms left
         if len(chosen) >= cap:
             break
         if term not in taken:
@@ -924,7 +1111,7 @@ def due_terms(session: Any, want: list[str] | None = None, *, stop: threading.Ev
     from src.database import global_rank as gr
 
     if want is None:
-        want = wanted_terms(session)
+        want = wanted_terms(session, stop=stop)
     if not want:
         return []
     totals = gr.file_totals(gr._SessionReads(session))
@@ -1067,7 +1254,7 @@ class Builder:
             s.rollback()
             if totals is None or totals.key == self._last_key:
                 return 0
-            want = wanted_terms(s) + wanted_prefixes(s, stop=self._stop)
+            want = wanted_terms(s, stop=self._stop) + wanted_prefixes(s, stop=self._stop)
             if self._stop.is_set():
                 return 0
             complete = [True]

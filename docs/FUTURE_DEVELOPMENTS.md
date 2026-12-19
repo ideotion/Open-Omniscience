@@ -2088,71 +2088,136 @@ scoreboard anyway). The UX is the ethical load-bearing wall, not polish.
 
 ---
 
-## Poll analysis — auditing METHOD (near-neutral), never adjudicating RESULTS (maintainer concept 2026-06-15; designed-only)
+## Poll analysis — the published questionnaire and its toplines, read directly (design note, 2026-12-18; RC12 = c places it in 0.8; ruled 2026-12-18, the first data row open)
 
-> **Status re-check 2026-09-07 (docs-hygiene + reality-check pass):** **Still designed-only — and an earlier reality-check got this one WRONG.** The 2026-07-17 T9 spec listed poll analysis as stale, citing `poll_transparency.py`; no such file exists. The name it matched is `src/analytics/poll_cache.py`, which memoises the POLLED alert strip and has nothing to do with opinion polls. Recorded because a false positive in a staleness sweep is exactly as expensive as the staleness — it invites a session to 'stop' work that was never started.
+> **Status: RULED 2026-12-18 (the coordinator, under the maintainer's autonomy grant of the same day; the note itself
+> is the project register's R1086, and the ruling on its four points takes the register's next number, which Plan gives;
+> neither is back-filled into `docs/ledger/RULINGS_INDEX.md` yet).** The ruling is written out at the end of this section.
+> It opens the first data row with no fetch at all: an offline import of a small file of the app's own format and the
+> structural flags (row 1166, slice S1). It rewrites the earlier section of 2026-06-15 («auditing METHOD,
+> never adjudicating RESULTS»), which the maintainer said had not been properly interpreted (G6, 2026-09-15): «I
+> initially wanted the app to ingest poll data information to allow users to see them and interpret them directly instead
+> of hearing people talk and discuss about them. Let's empower users with raw poll results. Let them access to the poll's
+> questions exact verbatim, let them detect questions that orient answers.» RC12 = c (2026-09-29) placed it in 0.8 with
+> the maintainer's caution: «this needs a careful approach, as most polls data are, unless I'm mistaken, private or
+> confidential». The earlier text (the four-tier method audit) is in git history; the rules of it that still hold are
+> carried below. V1-8 keeps candidate rosters and the poll Tier-2 method audit post-1.0; this note is the raw-data half,
+> which G6 and RC12 put first.
 
-**The seam that makes it tractable:** critiquing a poll's METHODOLOGY rests on survey
-science (Schuman & Presser, AAPOR), not political values — "double-barrelled" is a
-linguistic fact, "3 favourable options vs 1" is arithmetic, "a +2 'lead' inside ±3
-MoE" is statistics. So for METHOD the app gets closer to neutral than anywhere else.
-Touch RESULTS (is 42% right, who is "really" ahead) and neutrality is gone. The whole
-design stays strictly on the method side of that seam.
+**What the user gets.** For one poll: who ran it and who paid for it, when and how it was fielded, the sample size, each
+question **verbatim** in the order asked, the **answer options verbatim** in the order offered, and the **toplines** (the
+published share choosing each option), all exactly as the publisher printed them, with the publisher's own link. The user
+reads the poll itself instead of someone's account of it. The app adds nothing to the numbers: no average across polls,
+no trend line through different pollsters, no forecast, no «who is ahead».
 
-**The build is a TIER STACK; build Tier 2 FIRST — it is the substrate the rest
-stands on** (Tier 4 can't judge a within-margin "lead" without the margin, which is a
-Tier-2 disclosure field; when the margin is absent, Tier 4's only honest output IS a
-Tier-2 finding):
-- **Tier 1 — Provenance & funding** (factual, high confidence): commissioner vs
-  field house; sponsor type (campaign / PAC / advocacy / media / academic); how many
-  outlets reported it and whether they trace to one press release (links/lineage
-  single-origin); house effects computed EMPIRICALLY from the corpus over time (the
-  trend/concentration machinery — measured, not asserted).
-- **Tier 2 — Transparency scorecard + verbatim question/answer DISPLAY** (the
-  foundation, the most-neutral layer, and its OWN everyday hook). A CHECKLIST (never
-  a composite score — CardSchemaError) against a bundled sourced standard (AAPOR
-  Transparency Initiative / British Polling Council / ESOMAR — provenance per rule):
-  sponsor, field house, n, frame, mode, field dates, MoE, FULL QUESTION WORDING,
-  ANSWER OPTIONS, weighting, crosstabs — each present/absent. AND, when the data
-  allows it (maintainer-prioritised 2026-06-15), DISPLAY the verbatim question + the
-  answer-set STRUCTURE: amount of options, type (binary / Likert / forced-choice),
-  balance (favourable vs unfavourable count), presence/absence of a neutral middle
-  and of "don't know". This is a FACT, not a judgement — countable, language-AGNOSTIC,
-  judgement-light — so it belongs in the foundation (displaying ≠ judging) and is the
-  strongest honest signal there is. Headline example: the missing "don't know" /
-  forced binary manufactures false certainty and almost nobody notices.
-- **Tier 3 — Wording semantics** (loaded language, leading frames, push-poll
-  signature): lexical, English-first (the same wall as VADER), HIGHER risk →
-  layered/deferred. Each flag = pattern + the cited methodological principle + the
-  exact text, "you judge"; never "this poll is biased".
-- **Tier 4 — Result-reporting integrity** (catch journalism over-reading a tie: a
-  within-MoE gap reported as "surges ahead"; a trend claimed from noise; a
-  cherry-picked crosstab). Pure statistics (|A−B| vs MoE), the most everyday-useful,
-  but it points the lens at JOURNALISTS not pollsters → build AFTER Tier 2 earns
-  even-handed-method-auditor credibility, on the same metadata extractor Tier 2
-  builds.
+**What is in scope, and what never is.** The maintainer's caution is right: the respondent-level data of most polls (the
+row per person) is private, licensed or confidential, and some toplines circulate only to the client. So:
 
-**Load-bearing rules (the honesty spec):**
-- **No composite "poll quality score"** — a checklist + flags, never a number
-  (CardSchemaError).
-- **Non-disclosure ALWAYS outranks disclosed-imperfection.** The disqualifier is
-  OPACITY, never disclosed-ugliness: a pollster who PUBLISHES an embarrassingly
-  leading question is MORE useful than one who hides everything (you can SEE the
-  leading question). "Bring useless polls up front" = bring the OPAQUE/unprovenanced
-  ones up front, never the ones whose flaws we could only find because they were
-  honest enough to show their work. Otherwise we punish transparency and reward
-  hiding — exactly backwards.
-- **Never LABEL a poll "useless"** — surface a glanceable DISCLOSURE FLOOR (named
-  funder, published wording, stated MoE, real n, >1 independent report) and let the
-  user conclude in two seconds. The two halves cover every case: wording published →
-  lead with the verbatim question + answer-structure facts; wording absent → the
-  floor catches it and "wording not published" IS the front-and-centre finding.
-- **Per-language capability caveat** on anything semantic (Tier 3 / sentiment).
-- A "poll" is an INSTANCE of the worldwide official-statistics ingestion pattern
-  (methodology-ref per figure; VINTAGES = a pollster's series over time = its house
-  effect; comparability guards = never compare phone-vs-online silently;
-  triangulation side-by-side NEVER averaged = why there is no forecast). Not a
-  bespoke subsystem.
+- **In scope: what a publisher has itself made public** — a questionnaire and its topline results published on the
+  pollster's, the sponsor's or a public body's own site (a PDF or a page), or required to be published by a code the
+  pollster belongs to. Candidates to check when a data row opens (ruled 2026-12-18: Eurobarometer first, the others wait; see the ruling below) (written from memory, none verified here; each needs its
+  rules and terms read first): members of the British Polling Council, whose rules are understood to ask for the full
+  wording and tables of a poll made public; members of the AAPOR Transparency Initiative; public-body surveys such as the
+  European Commission's Eurobarometer, whose questionnaires and results the Commission publishes; and national statistics
+  offices' opinion surveys. **A host, its terms, its robots file and its licence are facts the data row brings before any network
+  code, as the conflict lane is asked to bring for its UCDP download.**
+- **Never in scope:** respondent-level microdata (even where it is downloadable after registration, as in archives such as
+  GESIS or the Roper Center, whose access terms are described here from memory and not verified: an account and a licence
+  per user is not "published"); anything behind a login, a paywall or a
+  client relationship; crosstabs a publisher did not publish; leaked or forwarded documents; and any poll whose publisher
+  forbids reuse. A poll known only from a news article is shown as the article's claim, with no questionnaire, never
+  reconstructed.
+- **Personal data: none.** A published topline is an aggregate; nothing about a respondent is ever stored. A field
+  interviewer, a respondent quote or a named panel member, where a publication prints one, is not kept.
+
+**How it arrives (a sketch for the data row to confirm, not a design decision; ruled 2026-12-18 to fixed file addresses with no listing, and no fetch is built yet: see the ruling below).** The same pattern as the other keyless
+verticals: an operator-chosen list of publishers, one consented fetch per publisher behind the ONE consent popup
+(invariant #14) and the kill switch, robots fail-closed, the document kept as fetched with its date and hash, and the
+questions and toplines extracted from it **with the page or line each came from**, so a reader can check every extracted
+number against the document in one click. Where extraction is not certain (a scanned PDF, a table split over pages), the
+poll is kept as the document alone and says «questions not extracted», never a guess. A poll is an instance of the
+official-statistics pattern: a pollster's series over time is its vintages, and comparisons across modes (phone, online,
+face to face) are never made silently.
+
+**The leading-question flags: the method.** G6 asks that users can «detect questions that orient answers». A flag points
+at a feature of the text that survey methodology names as able to move answers; it never says the poll is biased, never
+scores it, and always shows the exact words it points at with the principle it rests on. Two kinds, kept apart:
+
+1. **Structural flags — counted, language-agnostic, always on.** Read from the answer options and the question's layout,
+   not from the meaning of words:
+   - *Unbalanced options:* more options on one side of a scale than the other (three favourable, one unfavourable), counted
+     from the options the publisher printed.
+   - *No middle option* on a scale that has sides, and *no «don't know» or «no opinion»* option: a forced choice. Shown as
+     a fact; it is a design choice that can raise the share giving an opinion.
+   - *Agree/disagree format:* a statement to agree or disagree with, which methodologists associate with acquiescence (a
+     tendency to agree).
+   - *Two questions in one:* a single question asking about two things joined by «and» or «or» in the stem, flagged only
+     where the two objects are separate items in the question's own grammar; shown as «may be two questions», never as an
+     error.
+   - *Order:* the question's position after questions on the same subject (a context effect), shown as the questions
+     that came before it, verbatim.
+2. **Wording flags — per language, off where the language has none, and labelled as such.** A short published list per
+   language of features the literature names: a premise stated as fact in the stem, an argument for one side given before
+   the question with none for the other, a named authority or endorsement in the stem, emotionally loaded words from a
+   cited list. Each flag carries the pattern, the cited source and the exact text. A language without a list shows «no
+   wording check in this language», never silence (the per-language capability caveat).
+
+Every flag cites its source in a bundled, dated list (for example Schuman & Presser, *Questions and Answers in Attitude
+Surveys*, for the wording flags; the AAPOR and ESOMAR codes for the disclosure items), each entry with what it claims and its caveat. **The flags never combine into
+one figure.**
+
+**The rules carried from the earlier section, unchanged.**
+- **No composite poll quality score** — flags and disclosures, never a number (CardSchemaError).
+- **Opacity outranks disclosed imperfection.** A poll whose wording is published, even with a leading question, is more
+  useful than one whose wording is hidden. The front of a poll's card says first what was NOT published (wording,
+  options, sample size, field dates, sponsor), and only then the flags on what was.
+- **Never label a poll useless, biased or push-polling.** The user reads the verbatim text and the flags, and concludes.
+- **Toplines side by side, never averaged.** Two polls on one question are shown next to each other with their dates,
+  modes and sample sizes; the app draws no line through them.
+
+**What the ruling on this note had to settle before a data row opened.** (1) Whether the in-scope line above
+is the right line (published by the publisher itself; nothing needing an account). (2) The first publishers to check, and
+that each brings its host, terms, robots and licence first (the pattern asked of the UCDP download). (3) Whether the structural flags may ship
+before any wording list exists (this note proposes yes: they need no language). (4) Where a poll shows: proposed beside the
+elections in the Agenda tab (its Elections coverage view) and on the dossier's elections rail for a country, never
+on Home as a Lead on its own.
+
+**The ruling (the coordinator, 2026-12-18 20:59 and 21:01 UTC).**
+1. *Scope: yes, as written.* Added: every poll shown carries its publisher, field dates, sample size and method as
+   published, and says «not published» where one is missing, never a guess.
+2. *Eurobarometer only, at first.* Before any network code, its exact host, terms, robots file and licence come to the
+   coordinator, read from the live pages, or marked unverified where they could not be read. The same shape as the
+   UCDP ruling: fixed file addresses written into the release, no listing or guessing, a consent naming the host and the
+   size in 12 languages, refused in airplane mode, nothing from the library sent, an offline path for a file the person
+   downloaded, and an additive table covered by backup, restore, wipe and export. Members of the British Polling Council
+   wait for a separate ruling.
+3. *Structural flags first: yes,* each showing the exact printed text and the principle it cites. No per-language wording
+   list and no score in 0.8.
+4. *Placement: yes.* The Agenda's elections view (its Elections coverage view) and a country dossier's elections rail only, never a Lead on Home.
+
+With this, the first data row may open.
+
+The second message set the first data row's limits. Build the structural flags and the offline import, and no egress
+code. Do not write a reader for a file layout nobody here has seen: until a real published Eurobarometer «Volume A»
+and its questionnaire have been read, the offline import takes a small documented format of the app's own (the questions,
+the printed options in order, the published toplines, the publisher, the field dates, the sample size, the method, and the
+source address as text), and a Eurobarometer-specific reader waits. A dropped file is untrusted input: its size is bounded,
+any archive member and uncompressed size checked, no macro or external link followed, no formula evaluated.
+
+*Where this stands (the lane's note, not the ruling's words):* the build sandbox could not reach europa.eu or
+data.europa.eu, so every Eurobarometer host fact (host, terms, robots file, licence, file addresses) is unverified;
+reading the robots file, the terms and the file addresses is on the maintainer's optional list and blocks nothing.
+**No fetch is built.**
+
+*How the first slice is to meet it (the lane's design, not the ruling's words; not yet on main):* the app's own format
+is to be a small JSON file, read only when it is that, with a workbook, an archive or a PDF refused by its first bytes.
+Its flags are to rest on what the file marks, because the app reads no words: which option is the middle of a scale, a
+«don't know», or on which side of a scale (for *unbalanced options*, *no middle option* and *no «don't know»*); whether
+a question is an agree/disagree statement (a per-question format mark); and which questions share a subject (a
+per-question topic mark, for *order*). Each flag is to say that it rests on the file's marks. So for 0.8 the structural
+flag above that needs the words themselves («two questions in one») waits, the wording flags wait (ruling point 3), the publishers named in
+the scope list other than Eurobarometer wait (point 2), and the consented fetch sketched under «How it arrives» stays
+unbuilt.
 
 ---
 

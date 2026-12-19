@@ -499,14 +499,44 @@ def _leaf(item: dict) -> str:
     return hashlib.sha256(canonical_bytes(item)).hexdigest()
 
 
-def build_manifest(articles, *, case_name: str | None = None, dossier: dict | None = None) -> dict:
+class ScopeIncomplete(ValueError):
+    """A search scope's stated match count is not the number of articles written (row 1135): refused, never signed."""
+
+
+def build_manifest(
+    articles,
+    *,
+    case_name: str | None = None,
+    dossier: dict | None = None,
+    scope: dict | None = None,
+    listed: dict | None = None,
+) -> dict:
     """Build the unsigned manifest (items + Merkle root + metadata).
+
+    ``articles`` may be any iterable (row 1135 hands in a chunked reader, so the stored text of a large
+    scope is never held at once; each article's text is hashed and let go).
 
     ``dossier`` (S08-01 S2) is written as ``manifest.dossier``. It is not a Merkle leaf: the
     signature is over the whole canonical manifest, so it is covered by the signature, and
     :func:`verify_bundle` checks it with no change. A bundle without it is byte-for-byte the
-    bundle this function always wrote."""
+    bundle this function always wrote.
+
+    ``scope`` (row 1135, R1078): for a selection made by a search, ``{"query": ..., "complete": True}``; the
+    manifest records it with ``match_count``, the exact number of articles written, which the caller has
+    made every match (``src.reporting.evidence_scope``). A given ``match_count`` that differs from the items
+    written is refused here, and :func:`verify_bundle` checks the same equality.
+
+    ``listed`` (row 1178, R1097): for an explicit id list or a dossier's joined articles (row 1188), ``{"count": n, "left_out": {...}}``: ``count`` is the number
+    of listed articles the gate kept, which must be the number written (else refused, as for a scope), and
+    ``left_out`` is recorded as ``manifest.left_out`` when any listed article was left out (quarantined, or from a
+    source being deleted), so the file itself says what it does not hold and why."""
     items = [_article_item(a) for a in articles]
+    if listed is not None and not _same_count(listed.get("count"), len(items)):
+        raise ScopeIncomplete("refused: an evidence bundle holds exactly the listed articles the review showed")
+    if scope is not None:
+        scope = {**scope, "match_count": scope.get("match_count", len(items))}
+        if scope.get("complete") is not True or not _same_count(scope["match_count"], len(items)):
+            raise ScopeIncomplete("refused: an evidence bundle is built only from every article its scope matched")
     leaves = [_leaf(it) for it in items]
     merkle_root = compute_merkle_root(leaves) if leaves else None
     manifest: dict = {
@@ -519,6 +549,10 @@ def build_manifest(articles, *, case_name: str | None = None, dossier: dict | No
     }
     if dossier is not None:
         manifest["dossier"] = dossier
+    if scope is not None:
+        manifest["scope"] = scope
+    if listed is not None and any(int(v) for v in (listed.get("left_out") or {}).values()):
+        manifest["left_out"] = {k: int(v) for k, v in listed["left_out"].items()}
     return manifest
 
 
@@ -534,14 +568,27 @@ def sign_manifest(manifest: dict, key: Ed25519PrivateKey) -> dict:
 
 
 def build_signed_bundle(
-    articles, key: Ed25519PrivateKey, *, case_name: str | None = None, dossier: dict | None = None
+    articles,
+    key: Ed25519PrivateKey,
+    *,
+    case_name: str | None = None,
+    dossier: dict | None = None,
+    scope: dict | None = None,
+    listed: dict | None = None,
 ) -> dict:
-    return sign_manifest(build_manifest(articles, case_name=case_name, dossier=dossier), key)
+    return sign_manifest(
+        build_manifest(articles, case_name=case_name, dossier=dossier, scope=scope, listed=listed), key
+    )
 
 
 # --------------------------------------------------------------------------- #
 # Independent verification (no app/DB needed -- just the bundle + crypto)
 # --------------------------------------------------------------------------- #
+
+
+def _same_count(stated: object, actual: int) -> bool:
+    """A stated count equals ``actual`` only as a whole number: ``True`` or ``1.0`` is not a count (bool is an int)."""
+    return type(stated) is int and stated == actual
 
 
 def verify_bundle(bundle: dict, *, trusted_public_key: str | None = None) -> tuple[bool, str]:
@@ -565,8 +612,12 @@ def verify_bundle(bundle: dict, *, trusted_public_key: str | None = None) -> tup
     if trusted_public_key is not None and bundle_key != trusted_public_key:
         return False, "signed by an untrusted key (does not match the pinned public key)"
 
+    items = manifest.get("items", [])
+    if not isinstance(items, list):
+        return False, "malformed bundle: not the shape this app exports"
+
     # 1. Recompute the Merkle root from the full items as presented.
-    leaves = [_leaf(it) for it in manifest.get("items", [])]
+    leaves = [_leaf(it) for it in items]
     recomputed = compute_merkle_root(leaves) if leaves else None
     if recomputed != manifest.get("merkle_root"):
         return False, "merkle root mismatch (an item was altered/added/removed)"
@@ -586,6 +637,27 @@ def verify_bundle(bundle: dict, *, trusted_public_key: str | None = None) -> tup
         return False, "malformed signature or public key"
     except InvalidSignature:
         return False, "signature does not match (manifest altered or wrong key)"
+
+    # 3. Row 1135 (R1078): the counts the manifest states must describe the items it carries. ``item_count`` has
+    # always been written as the number of items, so a bundle made before this check still passes it (an altered
+    # item fails the Merkle step above first). ``scope`` (a search's query, its exact match count, and that the set
+    # is complete) is only in bundles made since. What this proves is that the signed claim agrees with the items; it
+    # does not prove the claim true (only the signer's library could), and an older bundle, which has no ``scope``,
+    # cannot be told apart from a cut one: that is said wherever the result is shown.
+    if "item_count" in manifest and not _same_count(manifest.get("item_count"), len(items)):
+        return False, "item count mismatch (the manifest states a different number of items than it carries)"
+    scope = manifest.get("scope")
+    if scope is not None:
+        if not isinstance(scope, dict) or scope.get("complete") is not True:
+            return False, "scope is not marked complete (a bundle must hold every article its search matched)"
+        if not _same_count(scope.get("match_count"), len(items)):
+            return False, "scope count mismatch (the search matched a different number of articles than the bundle holds)"
+    # Row 1178 (R1097): a list's left-out counts, when stated, are two whole numbers and nothing else.
+    if "left_out" in manifest:
+        lo = manifest.get("left_out")
+        if (not isinstance(lo, dict) or set(lo) != {"quarantined", "source_being_deleted"}
+                or any(type(v) is not int or v < 0 for v in lo.values())):
+            return False, "left_out is malformed (the left-out counts must be two whole numbers)"
 
     if trusted_public_key is None:
         return (

@@ -55,9 +55,11 @@ Counts only. Not a score, no verdict, nothing leaves the machine.
 
 from __future__ import annotations
 
+import heapq
 import logging
 import threading
 import time
+from collections.abc import Callable
 from datetime import UTC, date, datetime
 from typing import Any
 
@@ -66,7 +68,7 @@ from sqlalchemy.orm import Session
 
 from src.analytics.quarantine_scope import NOT_COUNTED_SQL
 from src.database.writer import write_lock
-from src.jobs.background import BackgroundJob, Framed, JobContext, register_job
+from src.jobs.background import BackgroundJob, Framed, JobContext, StartHeldForRestore, register_job
 from src.monitoring.secret_scrub import log_failure
 
 _LOG = logging.getLogger(__name__)
@@ -95,6 +97,7 @@ MAX_LIVE_DAYS = 8
 #: The serve answers ``None`` when the tail (mention ids above the table's watermark) is longer than this: the
 #: scan for its days would cost more than it saves. The fold (no cap) catches up between passes.
 MAX_TAIL_ROWS = 250_000
+_STREAM_CHUNK = 2_000  # rows per fetch of each day of the window read: the read is never held whole
 
 JOB_KIND = "keyword-day-counts"
 LABEL = "Building the daily keyword counts"
@@ -550,22 +553,10 @@ def _memo(session: Session) -> dict:
     return session.info.setdefault("keyword_day_counts", {})
 
 
-def windowed_counts(session: Session, *, lo: date, hi: date, deadline: float | None = None) -> dict[int, int] | None:
-    """``{keyword_id: SUM(count)}`` over the INCLUSIVE day range ``[lo, hi]`` (the rollup's convention), or
-    ``None`` to read live. Read-only. Exact: the window's stale days are summed live, the others come from the
-    table. Within one session the live sums of a day and the tail's days are computed once (``trending_windows``
-    asks for six windows in one request).
-
-    ``deadline`` (a ``time.monotonic()`` instant, trending's ``read_deadline``) bounds the live per-day reads: once it
-    has passed, the answer is ``None``, and trending's live path then reports the window as over budget (a partial
-    Home answer) instead of running into the statement deadline.
-
-    THE REQUEST'S OWN STOP PASSES THROUGH (field test 2026-11-14, OOS-4: "daily keyword counts: serve failed"
-    with an OperationalError, then an interrupted request). An enclosing ``statement_deadline`` stops a read by
-    interrupting the statement it is in, which surfaces as an ``OperationalError``. Caught here, it was logged as a
-    fault of this serve and answered ``None``, so trending started the LIVE scan with no time left; that scan's
-    first statement was interrupted at once and the request ended as a 503 anyway. Once the deadline has passed the
-    error is the deadline's, so it is raised as the ``StatementTimeout`` the request's stop is."""
+def _windowed(
+    session: Session, *, lo: date, hi: date, deadline: float | None, keep: Callable[[int, int], bool] | None
+) -> tuple[dict[int, int], int] | None:
+    """The serve behind :func:`windowed_counts` and :func:`windowed_kept_counts`: ``(kept, groups)`` or ``None``."""
     from src.database.maintenance import StatementTimeout, deadline_expired
 
     if deadline is not None and time.monotonic() >= deadline:
@@ -603,16 +594,9 @@ def windowed_counts(session: Session, *, lo: date, hi: date, deadline: float | N
         stale = sorted(dirty | {d for d in tail_days if lo_s <= d <= hi_s})
         if len(stale) > MAX_LIVE_DAYS:
             return None
-        holes = ",".join("?" for _ in stale)
-        not_stale = f" AND observed_on NOT IN ({holes})" if stale else ""
-        out: dict[int, int] = {
-            int(k): int(v)
-            for k, v in conn.exec_driver_sql(
-                f"SELECT keyword_id, SUM(mentions) FROM {TABLE} WHERE observed_on >= ? AND observed_on <= ?{not_stale} "  # nosec B608 # placeholders only
-                "GROUP BY keyword_id",
-                (lo_s, hi_s, *stale),
-            ).fetchall()
-        }
+        # The stale days' live sums first (each at most one day of mentions, memoised per request), so the table's
+        # rows can be combined with them AS THEY STREAM: the table read below is never held whole.
+        live_total: dict[int, int] = {}
         for day in stale:
             if deadline is not None and time.monotonic() >= deadline:
                 return None
@@ -629,9 +613,80 @@ def windowed_counts(session: Session, *, lo: date, hi: date, deadline: float | N
                 }
                 memo[dkey] = live
             for k, v in live.items():
-                out[k] = out.get(k, 0) + v
+                live_total[k] = live_total.get(k, 0) + v
+        # THE 2026-12-16 OUT-OF-MEMORY KILL (field diagnostics 20261216-191231): this read was ONE
+        # ``SELECT keyword_id, SUM(mentions) ... GROUP BY keyword_id`` over the window, ``fetchall()``-ed into a dict of
+        # EVERY keyword with a mention in it. On an 18 M-keyword corpus the 30-day preset's 90-day baseline is millions
+        # of rows: the fetched list and the dict in Python, and before them the GROUP BY's temporary B-tree over every
+        # row of the window, in RAM (the app's connections run ``temp_store=MEMORY``, so a sorter never spills plaintext):
+        # 24 M Python blocks in 20 s, and the process was killed on a 4.8 GB machine. Now each stored day is read in its
+        # primary-key order (``observed_on, keyword_id``: no sorter at all), the days are merged by keyword id as they
+        # stream, and only what ``keep`` accepts is held. The answer is the same sums in the same (ascending keyword id)
+        # order the GROUP BY gave; ``groups`` still counts every keyword. The stored values are walked with the very
+        # predicates the GROUP BY used (``>= lo``, ``<= hi``, not one of the stale days), so a value that ever carried a
+        # time part is taken or left exactly as before.
+        stale_set = set(stale)
+        days: list[Any] = []
+        nxt = conn.exec_driver_sql(
+            f"SELECT min(observed_on) FROM {TABLE} WHERE observed_on >= ? AND observed_on <= ?", (lo_s, hi_s)  # nosec B608 # a constant
+        ).scalar()
+        while nxt is not None:
+            if nxt not in stale_set:
+                days.append(nxt)
+            nxt = conn.exec_driver_sql(
+                f"SELECT min(observed_on) FROM {TABLE} WHERE observed_on > ? AND observed_on <= ?", (nxt, hi_s)  # nosec B608 # a constant
+            ).scalar()
+        out: dict[int, int] = {}
+        groups = 0
+        seen_live: set[int] = set()
+        opened: list[Any] = []
+
+        def _day_rows(day: Any):
+            res = conn.exec_driver_sql(
+                f"SELECT keyword_id, mentions FROM {TABLE} WHERE observed_on = ? ORDER BY keyword_id", (day,)  # nosec B608 # a constant
+            )
+            opened.append(res)
+            while True:
+                rows = res.fetchmany(_STREAM_CHUNK)
+                if not rows:
+                    return
+                yield from rows
+
+        def _emit(kid: int, total: int) -> None:
+            nonlocal groups
+            if kid in live_total:
+                total += live_total[kid]
+                seen_live.add(kid)
+            groups += 1
+            if keep is None or keep(kid, total):
+                out[kid] = total
+
+        try:
+            cur_kid: int | None = None
+            cur_total = 0
+            # ``deadline`` is NOT checked inside this read, as it was not inside the GROUP BY it replaces: trending's
+            # budget is shared by every preset of a request, and a long window would come back "over budget" on a slow
+            # machine every time, with a complete table (read B on #2712). The enclosing statement deadline still applies.
+            for k, v in heapq.merge(*(_day_rows(d) for d in days), key=lambda r: r[0]):
+                kid = int(k)
+                if kid != cur_kid:
+                    if cur_kid is not None:
+                        _emit(cur_kid, cur_total)
+                    cur_kid, cur_total = kid, 0
+                cur_total += int(v)
+            if cur_kid is not None:
+                _emit(cur_kid, cur_total)
+        finally:
+            for res in opened:
+                res.close()
+        for kid, v in live_total.items():  # keywords only the stale days mention, in the order they first appear
+            if kid in seen_live:
+                continue
+            groups += 1
+            if keep is None or keep(kid, v):
+                out[kid] = v
         memo["live_days"] = max(int(memo.get("live_days", 0)), len(stale))
-        return out
+        return out, groups
     except Exception as exc:  # noqa: BLE001 - any doubt reads live
         if deadline_expired(session):
             # The enclosing deadline stopped this read (or passed while it failed): not a fault here, and nothing
@@ -639,6 +694,45 @@ def windowed_counts(session: Session, *, lo: date, hi: date, deadline: float | N
             raise StatementTimeout("the statement deadline passed during the daily keyword counts serve") from None
         log_failure(_LOG, "daily keyword counts: serve failed; reading live", exc, level=logging.WARNING)
         return None
+
+
+def windowed_counts(session: Session, *, lo: date, hi: date, deadline: float | None = None) -> dict[int, int] | None:
+    """``{keyword_id: SUM(count)}`` over the INCLUSIVE day range ``[lo, hi]`` (the rollup's convention), or
+    ``None`` to read live. Read-only. Exact: the window's stale days are summed live, the others come from the
+    table. Within one session the live sums of a day and the tail's days are computed once (``trending_windows``
+    asks for six windows in one request).
+
+    ``deadline`` (a ``time.monotonic()`` instant, trending's ``read_deadline``) bounds the live per-day reads: once it
+    has passed, the answer is ``None``, and trending's live path then reports the window as over budget (a partial
+    Home answer) instead of running into the statement deadline.
+
+    THE REQUEST'S OWN STOP PASSES THROUGH (field test 2026-11-14, OOS-4: "daily keyword counts: serve failed"
+    with an OperationalError, then an interrupted request). An enclosing ``statement_deadline`` stops a read by
+    interrupting the statement it is in, which surfaces as an ``OperationalError``. Caught here, it was logged as a
+    fault of this serve and answered ``None``, so trending started the LIVE scan with no time left; that scan's
+    first statement was interrupted at once and the request ended as a 503 anyway. Once the deadline has passed the
+    error is the deadline's, so it is raised as the ``StatementTimeout`` the request's stop is."""
+    got = _windowed(session, lo=lo, hi=hi, deadline=deadline, keep=None)
+    return None if got is None else got[0]
+
+
+def windowed_kept_counts(
+    session: Session,
+    *,
+    lo: date,
+    hi: date,
+    keep: Callable[[int, int], bool],
+    deadline: float | None = None,
+) -> tuple[dict[int, int], int] | None:
+    """``(kept, groups)``: :func:`windowed_counts` holding only the keywords ``keep(keyword_id, total)`` accepts, in
+    the same order, and how many keywords had any mention in the window -- or ``None`` to read live, exactly when
+    :func:`windowed_counts` would answer ``None``. The values kept are the same exact sums.
+
+    Trending's served path asked for EVERY keyword of both windows and then read only the ones over its floor (and
+    their baseline): on a field corpus that held millions of keywords at once (the 2026-12-16 out-of-memory kill).
+    The live path (``windowed_group_counts``) already filtered with the same ``keep`` shape; this gives the served
+    path the same bound."""
+    return _windowed(session, lo=lo, hi=hi, deadline=deadline, keep=keep)
 
 
 def basis(session: Session | None = None) -> dict[str, Any]:
@@ -672,7 +766,11 @@ def _worker(ctx: JobContext, *, engine: Engine | None = None) -> dict[str, Any]:
     return build(engine, ctx)
 
 
-DAY_COUNTS_JOB = register_job(BackgroundJob(JOB_KIND, LABEL, _worker, is_writer=True, cancellable=True))
+# Row 1110: started by the boot and the idle maintenance: an import pauses it and starts it again when it ends (it resumes from its cursor
+# only while the corpus epoch is unchanged; after a committed import the build starts over, as it would have anyway).
+DAY_COUNTS_JOB = register_job(
+    BackgroundJob(JOB_KIND, LABEL, _worker, is_writer=True, cancellable=True, resume_after_import=lambda: start_build_if_needed())
+)
 
 
 #: Row 460 (2026-11-28): the job whose run ends with a corpus-epoch bump. The field's Linux A spent 35,291 s of the single-writer gate
@@ -730,6 +828,8 @@ def start_build(engine: Engine | None = None) -> str:
     try:
         DAY_COUNTS_JOB.start(**({"engine": engine} if engine is not None else {}))
         return "started"
+    except StartHeldForRestore:
+        return "waiting"  # row 1110: held while an import runs; its end starts the build
     except RuntimeError:
         return "running" if DAY_COUNTS_JOB.status().get("state") == "running" else "failed"
 

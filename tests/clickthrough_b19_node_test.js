@@ -378,7 +378,8 @@ async function run() {
   await test("Q10: the paused chip is ONE keyed string, its ellipsis the locale's", async () => {
     for (const lang of ["fr", "ja", "ar"]) {
       const I = i18n(lang), L = LOCALE(lang);
-      const el = (id) => ({id, hidden: true, textContent: "", classList: {toggle() {}, remove() {}}});
+      const el = (id) => ({id, hidden: true, textContent: "", classList: {toggle() {}, remove() {}},
+      setAttribute(k, v) { this.attrs = Object.assign(this.attrs || {}, {[k]: v}); }});
       const els = {"activity": el("activity"), "activity-host": el("activity-host"), "activity-label": el("activity-label")};
       const src = [FMTNUM, "let _inflight = 0, _bg = 'Collecting…', _curHost = null, _netOnline = false, _bgProgress = null;",
         extract("_paintActivity", null, CORE), "return _paintActivity;"].join("\n");

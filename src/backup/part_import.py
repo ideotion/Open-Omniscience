@@ -110,6 +110,60 @@ def _now() -> str:
 # Phase 1: which incoming articles go into a part (the merge's working copy, the backup attached as ``inc``)
 # --------------------------------------------------------------------------------------------------------------------
 
+#: Row 1109 (R1070): why no library part is written, said in the plan (phase 1) or the load's report (phase 2). Translated x12.
+NOT_ENCRYPTED = "the library is not encrypted, and library parts need an encrypted library: every article goes into the main file"
+ENCRYPTING = "the library is being encrypted right now: every article goes into the main file"
+ENCRYPTION_UNFINISHED = "the library's encryption is not finished: every article goes into the main file"
+#: The same three, said by phase 2: its articles were already left out of the main file, so they were not imported at all.
+LOAD_REFUSED = {
+    NOT_ENCRYPTED: "the library is not encrypted, and library parts need an encrypted library: these articles were not "
+                   "imported; import the backup again to add them",
+    ENCRYPTING: "the library is being encrypted right now: these articles were not imported; import the backup again to add them",
+    ENCRYPTION_UNFINISHED: "the library's encryption is not finished: these articles were not imported; import the backup again "
+                           "to add them",
+}
+
+
+def parts_refusal(main: Path) -> str | None:
+    """Row 1109 (R1070): the ONE guard every builder of a library part asks first, before it opens or writes anything.
+    A sentence saying why no part is written, or None when parts may be written.
+
+    Why: a part load reads the live main file through the encrypting driver (sqlcipher3), which an ATTACH of the
+    import's keyed staged copy needs. On an unencrypted library the app's own connections hold that same file through
+    the standard library's SQLite, and two SQLite libraries in one process do not see each other's locks (row 1020: a
+    sqlcipher3 open beside them can truncate the ``-shm`` under them, SIGBUS). On an encrypted library every connection
+    to the main file is sqlcipher3's, so the two never meet. Decided from the file itself at the moment of asking, never
+    from a setting: a main file whose header is not encrypted (or cannot be read), an encryption running in this
+    process, or a part still unencrypted beside an encrypted main file (an encryption not finished) all refuse."""
+    from src.database.connect import is_encrypted_file
+
+    try:
+        encrypted = is_encrypted_file(Path(main)) is True
+    except Exception:  # noqa: BLE001 - a header that cannot be read is not shown encrypted
+        encrypted = False
+    if not encrypted:
+        # Refused either way; the words say whether an encryption is running in this process (the library's own export
+        # leaves its header plaintext until the swap; another store's export may be the one counted, so the words can say
+        # "being encrypted" for a plaintext library that is not: the refusal is the same). Asked only here: on an encrypted
+        # main file a running export is another store's, or the library's own in the instant after its swap, when every
+        # connection made before it is refused by ``library_generation``'s window; neither changes how the load opens it.
+        try:
+            from src.database import encrypt_tool
+
+            return ENCRYPTING if encrypt_tool.export_running() else NOT_ENCRYPTED
+        except Exception:  # noqa: BLE001 - whether one runs cannot be told: refused all the same
+            return NOT_ENCRYPTED
+    try:
+        from src.database.encrypt_segments import parts_may_hold_plaintext
+
+        # A parts folder that cannot be listed, or any part that may still be plaintext, is refused.
+        if parts_may_hold_plaintext(Path(main)):
+            return ENCRYPTION_UNFINISHED
+    except Exception:  # noqa: BLE001 - cannot tell: refused
+        return ENCRYPTION_UNFINISHED
+    return None
+
+
 def ensure_plan_table(con: Any) -> None:
     """``temp.part_bound``: the incoming ids bound for a part. Created empty when phase 1 did not run, so the article step
     leaves nothing out."""
@@ -137,6 +191,17 @@ def plan_library_part(con: Any, batch_id: int, results: dict) -> None:
 
     if not segment_open.writes_enabled():
         plan["reason"] = "this build writes no library part: every article goes into the main file"
+        return
+    from src.backup.sqlite_backup import live_db_path
+
+    try:
+        main = live_db_path()
+    except Exception:  # noqa: BLE001 - no main file to read: refused, and the merge goes on the normal way
+        main = None
+    # Row 1109 (R1070): asked before any article is bound for a part.
+    refused = parts_refusal(main) if main is not None else NOT_ENCRYPTED
+    if refused is not None:
+        plan["reason"] = refused
         return
     carry = results.get("_derived_carry") or {}
     # Both halves of the analysis carried, or none goes to a part: the re-index that would make a missing half reads the
@@ -236,7 +301,9 @@ _UNIQUE_IN_PART: dict[str, str] = {
 
 #: Row 1084: the durable record, in the main file, that a batch's part-bound articles are owed to a part. Written in the
 #: working copy before the swap (so it goes live with it), cleared when phase 2 ends; one left behind means a crash between
-#: the swap and the last seal, and :func:`owed_part_imports` says which batch to import again.
+#: the swap and the last seal, a load that stopped, or (row 1109) a load the guard refused because the library changed
+#: between the merge and the load (that record keeps its planned count and no reason: the reason is in the run's report),
+#: and :func:`owed_part_imports` says which batch to import again.
 OWED_PREFIX = "library_part_owed:"
 
 
@@ -255,7 +322,8 @@ def _note_owed(con: Any, batch_id: int, n: int, reason: str | None = None) -> No
 
 
 def owed_part_imports(con: Any) -> list[dict]:
-    """The batches whose part-bound articles never reached a part (a crash after the swap): import them again."""
+    """The batches whose part-bound articles never reached a part (a crash after the swap, a stopped or refused load):
+    import them again."""
     import json
 
     out = []
@@ -344,7 +412,8 @@ def load_library_parts(
 ) -> dict[str, Any]:
     """Phase 2: write ``plan``'s articles (phase 1's ``results["_library_part"]``) into new parts. Returns the report:
     ``loaded`` (articles written), ``junk`` (of them, stamped by the screening), ``parts`` (one entry per sealed part),
-    ``not_imported`` (articles phase 1 left out of the main file that no part took, with the reason)."""
+    ``not_imported`` (articles phase 1 left out of the main file that no part took, with the reason); ``refused`` True when
+    :func:`parts_refusal` refused the load before anything was opened (row 1109)."""
     from src.analytics.criteria_calibration import CRITERIA_VERSION
 
     out: dict[str, Any] = {"loaded": 0, "junk": 0, "parts": [], "not_imported": 0, "screened_with": CRITERIA_VERSION}
@@ -357,6 +426,18 @@ def load_library_parts(
     reader: _Reader | None = None
     try:
         main = main_path if main_path is not None else live_db_path()
+        why_not = parts_refusal(main)  # row 1109 (R1070): asked again here, before any connection to the main file opens
+    except Exception:  # noqa: BLE001 - no main file to read: refused, nothing opened
+        why_not = NOT_ENCRYPTED
+    if why_not is not None:
+        # Nothing is opened or written: the owed record phase 1 wrote keeps its planned count (the safe side; writing the reason
+        # into it would need the connection just refused, so the reason is in this run's report only), and these articles are
+        # in neither file until the backup is imported again, which the report says.
+        out["not_imported"] = len(ids)
+        out["not_imported_reason"] = LOAD_REFUSED[why_not]
+        out["refused"] = True
+        return out
+    try:
         shared = shared_factory() if shared_factory is not None else _live_shared(main, key)
         reader = _reader(main, staged_corpus, plan, batch_id, key)
         carried = reader.carried(ids)
@@ -675,7 +756,8 @@ def _reader(main: Path, staged_corpus: Path, plan: dict, batch_id: int, key: str
     from src.database.connect import attach, connect
 
     # Opened as an encrypting connection whenever the staged copy is keyed (R829 A2 keys it even on a plaintext install),
-    # as the merge opens its own: a stdlib connection cannot ATTACH it.
+    # as the merge opens its own: a stdlib connection cannot ATTACH it. The main file is encrypted here (row 1109:
+    # :func:`parts_refusal` refused a plaintext one before this), so ``sqlcipher_host`` never opens a plaintext main file.
     con = connect(main, key=key, read_only=True, check_same_thread=False, sqlcipher_host=m._staged_keyed(staged_corpus))
     try:
         con.isolation_level = None
@@ -698,5 +780,5 @@ def _reader(main: Path, staged_corpus: Path, plan: dict, batch_id: int, key: str
         raise
 
 
-__all__ = ["OPTION", "PART_CAP", "SINK", "PartImportError", "ensure_plan_table", "keyed_elsewhere", "load_library_parts",
-           "plan_library_part"]
+__all__ = ["ENCRYPTING", "ENCRYPTION_UNFINISHED", "LOAD_REFUSED", "NOT_ENCRYPTED", "OPTION", "PART_CAP", "SINK",
+           "PartImportError", "ensure_plan_table", "keyed_elsewhere", "load_library_parts", "parts_refusal", "plan_library_part"]

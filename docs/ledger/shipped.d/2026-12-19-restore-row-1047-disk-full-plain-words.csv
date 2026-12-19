@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-19,backup,row 1047 a restore that ran a drive out of space says so in plain words,shipped,PR #2728,src/backup/merge.py;src/static/app-core.js;src/static/locales;tests/test_restore_disk_full_row1047.py,"classify_restore_error recognises a full drive anywhere in the failure's chain (ENOSPC, Windows 39/112, SQLITE_FULL by code or fixed words) and a full disk quota (EDQUOT, own sentence) and says so in plain words x12; no free-space figure, since one read after the failure counts the removed partial files."

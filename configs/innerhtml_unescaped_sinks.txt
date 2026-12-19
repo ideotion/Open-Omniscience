@@ -234,6 +234,7 @@ app-insights.js repaintInsightsStatusFromCache 1
 app-insights.js showRingMap 6
 app-ipcc.js _renderPredictions 2
 app-ipcc.js loadIpccSpm 1
+app-library.js _kpiBarsPaint 1
 app-library.js _libSetWindow 1
 app-library.js _ooShareBars 1
 app-library.js _paintDbFile 1

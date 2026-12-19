@@ -376,16 +376,27 @@ cd $HOME\Open-Omniscience
 1 つのフィードや URL を手動で*取り込む（Ingest）*こともできます。
 
 **API 経由では：**
+何かを変更するリクエスト（POST、PUT、PATCH、DELETE）はすべて、アプリの**操作トークン**を `X-OO-Action-Token` ヘッダーに付ける必要があり、付けていなければ拒否されます（403）。アプリは起動のたびに新しいトークンを作ります。このコンピューター上のプログラムは、先にそれを読み取る必要があります。アプリ自身のページはこれを自動で行います。シェルでは：
+```bash
+# アプリの起動ごとに一度トークンを読む（再起動後は読み直す）
+H="X-OO-Action-Token: $(curl -s http://127.0.0.1:8000/api/legal/action-token | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
+```
+```powershell
+# Windows PowerShell：トークンを読み取り、書き込みのたびに -Headers $H を渡す
+$H = @{ "X-OO-Action-Token" = (Invoke-RestMethod http://127.0.0.1:8000/api/legal/action-token).token }
+Invoke-RestMethod -Method Post -Headers $H http://127.0.0.1:8000/api/sources/1/ingest
+```
+以下の書き込みはすべて `-H "$H"` で渡します。読み取り（GET）には何も要りません。
 ```bash
 # add a source
-curl -X POST http://127.0.0.1:8000/api/sources/ -H 'Content-Type: application/json' \
+curl -X POST -H "$H" http://127.0.0.1:8000/api/sources/ -H 'Content-Type: application/json' \
   -d '{"name":"Example News","domain":"example.com","rss_url":"https://example.com/feed.xml"}'
 
 # ingest its feed (ethical: robots.txt respected fail-closed, rate-limited)
-curl -X POST http://127.0.0.1:8000/api/sources/1/ingest
+curl -X POST -H "$H" http://127.0.0.1:8000/api/sources/1/ingest
 
 # or ingest a single article URL under that source
-curl -X POST http://127.0.0.1:8000/api/ingest -H 'Content-Type: application/json' \
+curl -X POST -H "$H" http://127.0.0.1:8000/api/ingest -H 'Content-Type: application/json' \
   -d '{"source_id":1,"url":"https://example.com/some-article"}'
 
 # Boolean full-text search (AND / OR / NOT, "phrases", parentheses)
@@ -412,13 +423,13 @@ curl 'http://127.0.0.1:8000/api/articles/export?format=csv&query=climate'
 検索結果には **要約** と **翻訳** のボタンがあります。API：
 ```bash
 curl http://127.0.0.1:8000/api/llm/health          # {available, installed_models}
-curl -X POST http://127.0.0.1:8000/api/llm/articles/1/summarize -d '{}'  # persisted with provenance
+curl -X POST -H "$H" http://127.0.0.1:8000/api/llm/articles/1/summarize -H 'Content-Type: application/json' -d '{}'  # persisted with provenance
 ```
 Ollama が動いていない場合、これらは偽の要約ではなく、わかりやすいメッセージ付きの HTTP 503 を返します。
 
 **商品価格と誠実な相関分析。**
 ```bash
-curl -X POST http://127.0.0.1:8000/api/commodities/Nd/prices -H 'Content-Type: application/json' \
+curl -X POST -H "$H" http://127.0.0.1:8000/api/commodities/Nd/prices -H 'Content-Type: application/json' \
   -d '{"points":[{"observed_on":"2026-01-01","price":100,"unit":"kg"}]}'
 curl 'http://127.0.0.1:8000/api/commodities/Nd/correlation?query=neodymium'
 ```
@@ -452,11 +463,11 @@ python scripts/verify_evidence.py evidence-bundle.json   # exit 0 = verified
 主張するものはありません。API：
 ```bash
 curl http://127.0.0.1:8000/api/custody/settings                       # effective state
-curl -X PUT http://127.0.0.1:8000/api/custody/settings \
+curl -X PUT -H "$H" http://127.0.0.1:8000/api/custody/settings \
   -H 'Content-Type: application/json' -d '{"pqc_enabled": true}'
-curl -X POST http://127.0.0.1:8000/api/custody/log -H 'Content-Type: application/json' \
+curl -X POST -H "$H" http://127.0.0.1:8000/api/custody/log -H 'Content-Type: application/json' \
   -d '{"item_id":"article:1","item_hash":"<sha256>","action":"ingest"}'
-curl 'http://127.0.0.1:8000/api/custody/export' > custody-bundle.json  # offline-verifiable
+curl -X POST -H "$H" 'http://127.0.0.1:8000/api/custody/export' > custody-bundle.json  # offline-verifiable
 python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified
 ```
 完全なモデル、脅威モデル、プライバシーに関する注意点：[USER_MANUAL.md](USER_MANUAL.md)。

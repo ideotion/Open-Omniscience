@@ -18,8 +18,9 @@
    guard declined "/" regardless). What remains is honest: an offline cache of the
    shell ASSETS, which is what the SHELL list below actually contains. */
 
-const CACHE = "oo-shell-v16";
+const CACHE = "oo-shell-v17";
 const SHELL = [
+  "/static/oo-token.js",
   "/static/oo-on.js",
   "/static/app-core.js",
   "/static/app-shell.js",
@@ -34,6 +35,7 @@ const SHELL = [
   "/static/app-insights.js",
   "/static/app-ipcc.js",
   "/static/app-medical.js",
+  "/static/app-conflict.js",
   "/static/app-observatory.js",
   "/static/app-living.js",
   "/static/app-climate.js",

@@ -1012,7 +1012,7 @@
     // client used to be able to say only the second one.
     //
     // /api/reports/methods and /api/reports/evidence have ALWAYS accepted
-    // `article_ids | query` (src/api/reporting.py, one _select_articles for both).
+    // `article_ids | query` (src/api/reporting.py, one _selection for both).
     // These two buttons sent `{query: q}` and nothing else, so on an id-seeded #an
     // corpus -- the exact set behind a Lead, a When/Where/Who facet drill, a card
     // corpus, anything opened through openAnalysisForIds -- `anQuery()` is empty and
@@ -1059,7 +1059,10 @@
         document.body.appendChild(a); a.click(); a.remove();
         URL.revokeObjectURL(a.href);
         toast(`Methods appendix downloaded (${r.article_count} articles).`);
-      } catch (e) { toast(_failMsg("Methods export failed: {error}", e), "err"); }
+      } catch (e) {
+        const refused = (typeof evidenceScopeRefusal === "function" && typeof _evTf === "function") ? evidenceScopeRefusal(e, _evTf(), {noReview: true}) : null;
+        toast(refused || _failMsg("Methods export failed: {error}", e), "err");
+      }
     }
 
     // The "AI" pill (B4, 2026-07-24 field-feedback Session B — was the "LLM" pill,
@@ -1524,7 +1527,9 @@
             // yet and starting a server whose backend was still installing.
             const done = await _followJob("/api/llm/vllm/install/status", sayStep);
             if (done.state === "error") {
-              say(() => t("vLLM install failed:") + " " + (done.error || done.detail || ""));
+              // Row 1127: a fixed refusal (the AI install window, airplane mode) is shown in the page's language.
+              const why = done.error || done.detail || "";
+              say(() => t("vLLM install failed:") + " " + (typeof ooServerText === "function" ? ooServerText(why) : why));
               return;   // never carry on into steps that need the backend
             }
             if (done.state === "cancelled") { say(() => (done.stopped_note ? t(done.stopped_note) : t("Cancelled."))); return; }
@@ -1544,7 +1549,8 @@
             // server against weights that were not there yet.
             const done = await _followJob("/api/llm/default-model/status", sayStep);
             if (done.state === "error") {
-              say(() => t("Model download failed:") + " " + (done.error || done.detail || ""));
+              const why = done.error || done.detail || "";
+              say(() => t("Model download failed:") + " " + (typeof ooServerText === "function" ? ooServerText(why) : why));
               return;
             }
             if (done.state === "cancelled") { say(() => (done.stopped_note ? t(done.stopped_note) : t("Cancelled."))); return; }
@@ -1980,7 +1986,12 @@
                            // more than one source folder: another folder's originals may already be gone (said, never hidden)
                            ? tf("Originals deleted: {removed}. In at least one model folder, a copied file and its original no longer read as the same bytes just before deletion, or one could not be read, so every original in that folder was kept.", {removed: n(r.removed)})
                            : t("Nothing was deleted: just before deletion, a copied model file and its original no longer read as the same bytes, or one could not be read, so every original was kept. Either file may be damaged: check that the model works from its original folder before removing anything."))
-                        : (r.reason || t("Could not copy the models."))), r.ok ? "" : "err");
+                        // Row 1016 (R1060), Windows: a copy could not be held shut to writing and deleting before its check.
+                        : r.why === "copy-not-held"
+                          ? (r.removed
+                             ? tf("Originals deleted: {removed}. In at least one model folder, another program had a copied file open for changing or deleting, or that file was no longer the one the app had checked, so every original in that folder was kept.", {removed: n(r.removed)})
+                             : t("Nothing was deleted: just before deletion, another program had a copied model file open for changing or deleting, or that file was no longer the one the app had checked, so every original was kept. Close programs that may use the models folder and try again. If it happens again, check that the model works from its original folder before removing anything."))
+                          : (r.reason || t("Could not copy the models."))), r.ok ? "" : "err");
       } catch (e) {
         toast(_apiErrorMessage ? _apiErrorMessage(e) : String(e), "err");
       } finally {

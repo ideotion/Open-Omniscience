@@ -55,6 +55,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import sys
 import threading
 import time
 import weakref
@@ -572,6 +573,10 @@ def _apply_lane_pragmas(dbapi_connection: Any) -> None:
         cur.execute("PRAGMA foreign_keys=ON")
         cur.execute("PRAGMA busy_timeout=30000")
         cur.execute("PRAGMA synchronous=NORMAL")
+        if sys.platform == "darwin":
+            # Row 1074: a checkpoint is where a WAL commit reaches the database file; on macOS make that flush reach the
+            # drive's own cache too (F_FULLFSYNC). Each commit stays synchronous=NORMAL, as on every platform.
+            cur.execute("PRAGMA checkpoint_fullfsync=ON")
         # Bounded, and much smaller than the corpus's RAM-derived budget: a lane
         # engine can be open BESIDE the corpus engine, so its cache is additive
         # to a figure another module already sized against the machine.

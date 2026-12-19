@@ -26,6 +26,9 @@ GUARDED = [
     ("src.api.diagnostics.bundle", "/api/diagnostics/all-job/download"),
     ("src.api.diagnostics.bundle", "/api/diagnostics/all-job/volumes/{name}"),
     ("src.api.diagnostics.keyword_parts", "/api/diagnostics/keywords/parts/{set_id}/{name}"),
+    # row 1078: the two answers that carry the per-start action token are never served to another site's page
+    ("src.api.legal", "/api/legal/action-token"),
+    ("src.api.legal", "/api/legal/documents"),
 ]
 
 # Routes that WERE guarded GETs and are POSTs since R694 (R278's proposals adopted): a GET there is answered 405 before any handler

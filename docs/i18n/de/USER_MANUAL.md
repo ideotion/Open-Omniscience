@@ -122,6 +122,14 @@ Bei **späteren Starts** ist der Speicher bereits angelegt, Sie gelangen also di
 **Entsperr**-Abfrage für dieselbe Passphrase. Headless-/skriptgesteuerte Läufe übergeben sie mit
 `OO_DB_PASSPHRASE`; unverschlüsselter Betrieb bleibt eine ausdrückliche Entscheidung (`OO_DB_PLAINTEXT=1`).
 
+**Während die Bibliothek geöffnet wird.** Eine große Bibliothek kann nach dem Entsperren eine
+Weile zum Öffnen brauchen. Die App antwortet sofort mit einer Seite **Ihr Korpus wird
+vorbereitet…**, die den laufenden Schritt nennt (Datenbank öffnen, Suchstatistiken
+aktualisieren, Quellenkatalog laden, Korpus zählen), und öffnet die App von selbst, sobald die
+Bibliothek bereit ist; ein aufgerufener Link mit einer Suche darin bleibt erhalten. Lässt sich
+die Datenbank nicht öffnen, sagt die Seite das und bittet Sie, die App neu zu starten; das
+Diagnoseprotokoll nennt den Schritt, der fehlschlug.
+
 ### Die geführte Einrichtung & der Startbildschirm
 
 Sobald Sie drin sind, kann Sie eine einmalige **geführte Einrichtung** in der App (ein Dialog in Schritten) durch
@@ -380,6 +388,20 @@ der Befehlspalette (Ctrl/⌘-K) zu jedem Werkzeug.
   alte große Begrüßung und die Zeile „Schnellaktionen“ wurden entfernt — Start öffnet direkt mit dem
   Briefing.)*
 
+**Wenn ein Gefahren-Feed ausfällt.** Die Kopfzeile des Bereichs **Warnungen** zeigt, wann die
+Gefahren-Momentaufnahme erstellt wurde und wie alt sie ist. Ist der Erdbeben-Feed (USGS) oder der
+Katastrophen-Feed (GDACS) bei der letzten Aktualisierung fehlgeschlagen, bleiben seine früheren
+Einträge erhalten, und die Kopfzeile sagt, welcher Feed fehlschlug und von wann die gezeigten
+Einträge sind, oder dass keiner seiner Einträge gezeigt wird. Ohne jede Momentaufnahme steht
+dort *Keine lokale Gefahren-Momentaufnahme — Stille bedeutet nicht Sicherheit.*
+
+**Eine Datei, die die App nicht lesen konnte.** Lässt sich die Datei mit Ihren Anmerkungen, Ihren
+angewendeten Zusammenfassungen, Ihren verworfenen Karten oder Ihren Verwerfungsgründen nicht
+lesen, behandelt die App sie nicht als leer. Sie benennt sie in Ihrem Datenordner in
+`<Name>.unreadable-<Datum und Uhrzeit>` um, beginnt eine neue Datei, und eine Zeile auf der
+Startseite nennt die Kopie. Nichts darin wird gelöscht. Die Kopie ist nicht Teil einer Sicherung;
+verschieben oder löschen Sie sie, sobald Sie sie angesehen haben, dann verschwindet die Zeile.
+
 ### 3.0a Aktivität & der Task-Manager
 
 **Wofür es da ist:** alles sehen — und steuern —, was die App im
@@ -547,6 +569,24 @@ Alles ist indexgestützt und wird nur auf diesem Rechner durchsucht; eine halb g
 Abfrage ist nie ein Fehler. Wählen Sie *„Vollständige Boolesche Suche ausführen“*, gelangen Sie in
 diesen Tab mit vorausgefüllter Abfrage, sodass jede oben genannte Fähigkeit nur einen Schritt
 entfernt bleibt.
+
+**Was eine Suche ablehnt und was sie auslässt.** Eine Suche, die nur aus Ausschlüssen besteht
+(`NOT election`, `-election`), nennt nichts, wonach gesucht werden soll; sie wird daher mit einer
+klaren Meldung abgelehnt, in der Liste wie im Export: Fügen Sie ein Suchwort oder einen Filter
+wie `source:` hinzu (`climate NOT opinion` funktioniert). Ist ein Datumsbereich gesetzt, kann ein
+Artikel ohne Veröffentlichungsdatum nicht hineinfallen: Die Zählzeile sagt dann, wie viele
+solcher Artikel ebenfalls passten und ausgelassen wurden (oder *mindestens* wie viele, oder dass
+die Zahl nicht über alle Dateien Ihrer Bibliothek gezählt wurde).
+
+Der **Suchverlauf** ist aus, bis Sie ihn einschalten, im Unterreiter **Erweitert** der Analyse →
+**Suchverlauf** → *Einen Verlauf meiner Suchen führen*. Er wird in Ihrer Bibliothek auf diesem Rechner gehalten (eine Sicherung der Bibliothek enthält ihn), nie in einem Artikelexport und nie in einer Diagnosedatei; **Verlauf löschen** entfernt
+jeden Eintrag. Solange er aus ist, leben Ihre offenen Suchreiter nur im Speicher der Seite: Sie
+schließen sich mit ihr, und Reiter, die eine frühere Version im Speicher des Browsers abgelegt
+hat, werden entfernt. Die einfache Ansicht behält dann nur die Ansicht, die Sortierung und die Länder- und Sprachbereiche, nicht Ihre Suchwörter.
+
+**Ein Link zu einer externen Seite fragt zuerst.** Ein Klick darauf, mit der linken oder der
+mittleren Taste, fragt zuerst *Diesen externen Link im Browser öffnen?* und zeigt die volle
+Adresse; die Artikel- und Gesetzesleser fragen ebenso vor jeder Live-Anfrage.
 
 ### 3.1a Analyse — das Korpusfenster
 
@@ -1229,6 +1269,22 @@ Fachartikel, die die NLM kürzlich überarbeitet hat, daher werden die meisten v
 Artikeln zitierten Fachartikel **noch nicht gefunden**: Ihre Anzahl wird angezeigt, und ein
 hier nicht gefundener Fachartikel fehlt deshalb nicht in PubMed.
 
+**Rückzugsprüfung mit Crossref.** Die Aktualisierungsdateien enthalten nur neuere Revisionen;
+ein vor Jahren zurückgezogener Artikel kann hier daher als gewöhnlicher Zeitschrifteneintrag
+erscheinen. Unter der PubMed-Schaltfläche fragt **Rückzüge mit Crossref prüfen** bei
+`api.crossref.org` nach, ob die hier gehaltenen Artikel zurückgezogen oder korrigiert wurden;
+Crossref führt die Hinweise, die Verlage und Retraction Watch ihm melden. **Was Ihren Rechner
+verlässt:** die DOIs der hier gehaltenen Artikel (sie zeigen, welche Artikel Ihre Meldungen
+zitieren), eine Anfrage je DOI, standardmäßig 200 pro Durchlauf und höchstens 1.000; Crossref
+sieht außerdem die Internetadresse dieses Rechners und die Uhrzeit jeder Anfrage. Kein
+Schlüssel, kein Name und keine Kontaktangabe wird gesendet. Die Prüfung geht durch das
+Einwilligungsfenster und wird im Flugmodus abgelehnt. Jeder Artikel zeigt dann die Antwort von
+Crossref neben der Klasse, die sein PubMed-Eintrag angibt, nie an ihrer Stelle: Rückzug
+gelistet, anderer Hinweis gelistet, keiner gelistet oder nicht bei Crossref. *Keiner gelistet*
+ist, was Crossref an jenem Tag führte, kein Beweis, dass der Artikel Bestand hat, und ein nie
+geprüfter Artikel heißt *nicht geprüft*, nie *nicht zurückgezogen*. Ändert sich die Antwort
+von Crossref, bleibt die frühere mit ihrem Datum erhalten.
+
 ### 3.7 Wikipedia *(unter Einstellungen → Wikipedia)*
 
 > **Wo sie jetzt zu finden ist.** Die Wikipedia-Änderungsverfolgung und die Werkzeuge für Offline-Dumps sind
@@ -1742,7 +1798,7 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
   - **Jeder Export ist eine vollständige neue Sicherung.** Nichts wird aus einer früheren wiederverwendet; ein
     Export kostet also die Zeit und den Platz für alles, was Sie ausgewählt haben — und dafür wurde jedes
     Byte in diesem Ordner von genau diesem einen Durchlauf geschrieben.
-  - **Nach dem Schreiben prüfen** (Verify after writing; standardmäßig an). Wenn das letzte Volume angekommen ist, wird jedes Volume
+  - **Jedes Volume nach dem Schreiben zurücklesen und prüfen** (standardmäßig an). Wenn das letzte Volume angekommen ist, wird jedes Volume
     vom Ziel zurückgelesen und seine Prüfsumme mit der beim Schreiben
     gespeicherten verglichen. Dabei wird jedes Byte ein zweites Mal gelesen, was die Dauer eines
     Exports auf einem langsamen Laufwerk ungefähr verdoppelt; es ist das Einzige, was ein Laufwerk erkennt, das
@@ -1930,8 +1986,8 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
   Die beiden **unumkehrbaren** Aktionen liegen einen Abschnitt weiter unten, unter **Erweitert →
   Deinstallieren und löschen**, bewusst entfernt von allem oben Genannten:
 
-  - **Notfall-Löschung** — löscht unumkehrbar den Korpus, die Schlüssel und die Caches auf diesem Rechner
-    (doppelt bestätigt). **Grenze:** Überschreiben an Ort und Stelle garantiert auf SSD/Flash *keine*
+  - **Notfall-Löschung** — löscht unumkehrbar den Korpus und die Schlüssel auf diesem Rechner sowie das, was diese Seite im Speicher des Browsers abgelegt hat (unter anderem Ihre Such-Tabs)
+    (doppelt bestätigt). **Verlauf und Cache Ihres Browsers liegen außerhalb der Reichweite der App:** Sein Verlauf behält die Adressen der hier geöffneten Seiten, Suchen eingeschlossen, und Versionen bis 0.6.0 ließen auch seinen Cache die gelesenen Artikel behalten. Löschen Sie sie im Browser selbst (*Browserdaten löschen*: Browserverlauf und Dateien im Cache). **Grenze:** Überschreiben an Ort und Stelle garantiert auf SSD/Flash *keine*
     Unwiederherstellbarkeit — dafür verwenden Sie eine Vollverschlüsselung der Festplatte (LUKS/Qubes/Tails)
     und vernichten den Schlüssel. Es gibt außerdem ein `panic`-Kommandozeilenwerkzeug und einen Betriebsmodus `--ephemeral`
     (Daten nur im RAM, beim Beenden gelöscht).
@@ -1945,6 +2001,33 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
 
   Die Governance und die roten Linien zur doppelten Verwendbarkeit (Dual Use), die all dem Grenzen setzen, stehen in
   [`GOVERNANCE.md`](GOVERNANCE.md) (auch unter **Hilfe & Doku**).
+
+**Import: die Analyse einer anderen Version behalten.** Für eine Sicherung, die von einer anderen
+Version der App analysiert wurde (anderes Python, Unicode oder andere Wortzerlegungsbibliothek),
+bietet der Importdialog *Analyse einer anderen Version behalten, wo eine Stichprobe
+übereinstimmt* an, standardmäßig nicht angehakt. Ohne die Option werden diese Artikel hier neu
+analysiert, was den größten Teil der Importzeit ausmacht. Mit ihr werden bis zu 300 zufällige
+Artikel pro Sprache neu analysiert und verglichen; wo jeder übereinstimmt, bleibt die Analyse
+dieser Sprache erhalten, und jeder solche Artikel wird markiert. Eine Stichprobe kann nicht
+beweisen, dass jeder Artikel übereinstimmt: Bei 300 übereinstimmenden Artikeln liegt der
+abweichende Anteil wahrscheinlich unter 1 % (95 % Konfidenz). **Einstellungen → Daten &
+Sicherung → Speicher → Per Stichprobe geprüfte Analyse** zählt die markierten Artikel, und
+**Bestätigen** analysiert sie im Hintergrund neu; ein Stopp behält die Markierung der noch
+nicht bestätigten.
+
+**Importieren… → Sicherheitskopien** listet die vollständigen Kopien Ihrer Bibliothek, die die
+App anlegte, bevor ein Import etwas änderte, und die Kopien, die eine nicht abgeschlossene
+Verschlüsselung neben einer Datenbank zurückließ, jeweils mit Größe; eine Kopie, die jetzt gelöscht werden darf, hat eine Schaltfläche **Löschen** (die Kopie nach dem letzten abgeschlossenen und geprüften Import bleibt, bis ein späterer es ist). Eine übrig gebliebene Kopie, die womöglich nicht verschlüsselt ist, wird vor dem
+Löschen überschrieben (auf einer SSD oder einem Copy-on-Write-Dateisystem kann das Laufwerk noch
+alte Kopien ihrer Blöcke behalten). Nichts davon lässt sich löschen, solange ein Import, eine Wiederherstellung, eine Sicherung, ein Snapshot oder eine Löschung läuft; eine übrig gebliebene Kopie wartet auch, solange eine Verschlüsselung läuft, und eine Kopie, die eine Verschlüsselung noch anlegt, wird nie gelöscht.
+
+**KI-Installationen und Flugmodus.** Offline gehen (Flugmodus oder der Netz-Notschalter) stoppt
+den Download einer KI-Installation sofort; der Auftrag sagt, dass er stoppte, weil die App offline
+ging, und dass die Installation unvollständig sein kann: Starten Sie sie online erneut. Eine
+Installation, die innerhalb des Fensters begann, das Sie für KI-Downloads erlaubt haben, kann
+nach dessen Frist zu Ende laufen: Die Einwilligung sagt das, bevor Sie zustimmen, und eine
+Leiste oben zeigt dann, dass sie noch herunterlädt, mit **Stoppen**. Nur dieser Download läuft
+weiter; jede andere Anfrage wird abgelehnt.
 
 ### 3.10 Hilfe & Doku
 
@@ -2166,6 +2249,8 @@ abhängigkeitsfreie `index.html`, ausgeliefert unter `/`. Das maschinenlesbare S
 (`/redoc`) sind **standardmäßig aus**: Sie lassen den Browser Skripte, Stylesheets und eine Schrift von Drittanbieter-
 Hosts laden, daher startet ein Entwickler, der sie haben möchte, die App mit `OO_API_DOCS=1`. Prometheus-Metriken unter `/metrics`. Es gibt bewusst **keine Authentifizierung**
 (nur Loopback, ein einzelner Benutzer). Rund siebzig der Routen sind **ratenbegrenzt**, je nachdem, wie aufwendig jede ist (zum Beispiel 100/h für ein schweres Lesen, 50/h für ein Schreiben oder einen Export, 20/h für ein Löschen, 10/h für einen Massenimport); die übrigen haben keine Grenze. Ein Aufruf aus der eigenen Oberfläche dieses Rechners (Loopback) erhält das Zehnfache jeder Grenze. Jenseits einer Grenze lautet die Antwort `429` mit `Retry-After`.
+
+**Jede Anfrage, die etwas ändert** (`POST`, `PUT`, `PATCH`, `DELETE`), muss das Aktions-Token, das die App bei jedem Start neu erzeugt, im Header `X-OO-Action-Token` mitsenden, sonst wird sie mit `403` abgelehnt. Die Seiten der App und das Terminal-Panel senden es selbst; ein Skript liest es zuerst über `GET /api/legal/action-token` und liest es nach einem Neustart der App erneut. `QUICKSTART.md` zeigt die eine Shell-Zeile.
 
 Eine verdichtete Übersicht (siehe `/openapi.json` oder `/docs` mit `OO_API_DOCS=1` für das maßgebliche, stets aktuelle Schema und
 `docs/ARCHITECTURE.md` für die Beschreibung in Textform):
@@ -3160,6 +3245,15 @@ Eine kuratierte Teilmenge stabiler, bekannter **konsolidierter Rechtstexte** (z.
 Rights Act, die EU-DSGVO, die US-Verfassung) ist von Haus aus für die **Änderungsverfolgung**
 registriert.
 
+**Bundesstaaten, Provinzen und andere Gliedstaaten.** Ein Gesetz kann zu einer Untergliederung
+eines Landes gehören: Eine Katalogzeile kann `subdivision:` mit ihrem ISO-3166-2-Code (etwa
+`DE-BY`) angeben, oder eine OpenStreetMap-Relations-ID, wo es keinen Code gibt, und der
+Gesetzesleser zeigt dann eine Zeile **Gliedstaat**. Der Bericht zur Gesetzesabdeckung
+(`law-coverage.json` in der Diagnosedatei) hat einen subnationalen Abschnitt für fünf Familien
+(US-Bundesstaaten, deutsche Länder, kanadische Provinzen, Schweizer Kantone und indische
+Bundesstaaten), 130 Gebiete, jedes in einem von vier Zuständen: verfolgt, geprüft aber noch nicht verfolgt, ungeprüft oder ohne zulässige Quelle; die übrigen Einheiten erster Ebene derselben Länder werden gesondert ausgewiesen. Auf einer neuen Installation ist keines verfolgt oder geprüft: robots-Dateien und Lizenzen der Kandidatenquellen sind noch nicht gelesen, und ein Kandidat zählt nie
+als geprüft. Dieser Abschnitt hat noch keine eigene Ansicht.
+
 ### Wie die Verfolgung funktioniert (nutzt den Wikipedia-Motor erneut)
 
 Für jedes verfolgte Dokument ist der erste erfolgreiche Abruf die unveränderliche **Basisversion**
@@ -3437,6 +3531,8 @@ Ein Export ausgewählter Artikel zu einem Zeitpunkt, jeder mit seiner Herkunft u
 Inhalts-Hash, zusammengebunden durch eine **domänengetrennte Merkle-Wurzel** und eine
 **Ed25519-Signatur**. Offline prüfen mit `scripts/verify_evidence.py <bundle.json> [signer_pubkey]`.
 Bereitgestellt unter `POST /api/reports/evidence` und `/api/reports/evidence/verify`.
+
+Ein Paket aus einer Suche enthält **jeden** gefundenen Artikel, nie nur die relevantesten: Das Manifest hält die Suchanfrage, die genaue Trefferzahl und die Vollständigkeit der Menge fest, und die Prüfung vergleicht diese Zahl mit den Einträgen. Eine Suche mit mehr als 100.000 Treffern (`OO_EVIDENCE_MAX_ARTICLES`) wird abgelehnt, bevor etwas geschrieben wird, mit der genauen Zahl, damit Sie sie eingrenzen können; der Methodenanhang folgt derselben Regel und nennt immer die genaue Zahl. Vor 0.7 enthielt ein Paket aus einer Suche mit mehr als 20.000 Treffern nur die besten 20.000, ohne es zu sagen: Erstellen Sie ein solches Paket neu. Dasselbe gilt für einen damals erstellten Methodenanhang. Die Prüfung stellt fest, dass ein Paket mit sich selbst übereinstimmt (die Angabe des Unterzeichners gegenüber den enthaltenen Einträgen); sie kann nicht erkennen, ob ein vor 0.7 erstelltes Paket, das diese Angabe nicht hat, gekürzt wurde. Die Grenze wird beim Start der App gelesen.
 
 Der Signaturschlüssel liegt in `keys/evidence_ed25519.pem` in Ihrem Datenordner. Bei einem
 verschlüsselten Speicher wird er mit Ihrer Passphrase umhüllt (ein zuvor erzeugter Schlüssel wird

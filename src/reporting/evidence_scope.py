@@ -1,0 +1,203 @@
+"""The articles a search scope holds, for a signed evidence bundle and a methods appendix (row 1135, R1078).
+
+Open Omniscience - Global Intelligence Platform for Investigative Journalism
+Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
+
+Before this, a query scope was ``search_ids(db, query)``, whose default limit is the search list's 20,000 best matches:
+a broad search silently gave a bundle of the best 20,000, signed as if it were the whole scope. Now a query scope is
+EVERY matching article or nothing:
+
+* the exact number of matches is counted first (``search_total``: unranked, no cap, the same quarantine gate);
+* past :data:`MAX_ARTICLES` the request is refused BEFORE anything is read or written, naming the exact count, so the
+  person can narrow the search; a cut set is never signed;
+* otherwise every matching id is read (unranked, no relevance cut) and the articles are loaded in chunks of
+  :data:`CHUNK` with each chunk let go before the next, so the stored text of the whole scope is never held at once.
+
+The bound on memory is :data:`MAX_ARTICLES` items: one evidence item is a few hundred bytes of metadata and two hashes,
+never the text (measured on a 1,050,000-article synthetic library: a 100,000-item bundle peaked at 145 MB of Python
+allocations, by tracemalloc, in scripts/evidence_scope_memory.py).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+from collections.abc import Iterator, Sequence
+
+from fastapi import HTTPException
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from src.analytics.quarantine_scope import _DELETING_SOURCES_SQL
+from src.database.fts import SearchQueryError, search_ids, search_total
+from src.database.models import Article
+from src.database.stand_in import not_a_stand_in_article
+from src.monitoring.secret_scrub import http_detail
+
+#: R856 (4)'s half of the search gate in the form ``fts._user_gate`` writes it (an article with no source is kept).
+# Row 1178 (lane R's read): filtered on the row's own source_id, so each chunk reads only the (tiny) open-delete intent
+# keys, never the articles of a source being deleted again; the same set as search's id subquery (an article with no
+# source is kept by both).
+_NOT_LEAVING = f"(articles.source_id IS NULL OR articles.source_id NOT IN ({_DELETING_SOURCES_SQL}))"  # nosec B608 # module constants only
+
+#: Rows loaded per read while a bundle or an appendix is built.
+CHUNK = 500
+
+
+def _max_articles() -> int:
+    """The most articles one bundle or appendix holds (``OO_EVIDENCE_MAX_ARTICLES``, default 100,000)."""
+    try:
+        value = int(os.environ.get("OO_EVIDENCE_MAX_ARTICLES", "100000"))
+    except ValueError:
+        return 100_000
+    return value if value > 0 else 100_000
+
+
+MAX_ARTICLES = _max_articles()
+
+SCOPE_TOO_LARGE = "scope_too_large"
+
+
+def too_large(matching: int, limit: int, *, kind: str = "query") -> HTTPException:
+    """The refusal: the exact count, the limit, and that nothing was written. The UI shows its own words for it (x12).
+
+    ``kind`` says what was counted: ``"query"`` (a search's matches) or ``"ids"`` (an explicit list, where no search
+    ran), so neither is described as the other."""
+    if kind == "ids":
+        what = f"This selection holds {matching:,} articles"
+        how = "Select fewer articles and try again."
+    else:
+        what = f"This search matches {matching:,} articles"
+        how = "Narrow the search (more words, or source: for one source) and try again."
+    return HTTPException(
+        status_code=413,
+        detail={
+            "reason": SCOPE_TOO_LARGE,
+            "kind": kind,
+            "matching": int(matching),
+            "limit": int(limit),
+            "error": f"{what}; one evidence bundle or methods appendix holds at most {limit:,}. {how} Nothing was written.",
+        },
+    )
+
+
+SCOPE_CHANGED = (
+    "refused: the library changed while this was being made (an article of the selection was removed or set aside), "
+    "so it would not hold every article the search matched. Nothing was written; try again."
+)
+
+
+def query_scope_ids(db: Session, query: str, *, limit: int | None = None) -> list[int]:
+    """Every article id the Boolean ``query`` matches, ascending, or a 413 refusal naming the exact count.
+
+    Never a relevance cut: the count is taken first, and the ids are read unranked with no cap below the limit. A
+    query with no text constraint matches nothing here, as before (``search_ids`` answered ``None``)."""
+    cap = MAX_ARTICLES if limit is None else limit
+    try:
+        total = search_total(db, query, exclude_quarantined=True)
+        if total is None:
+            return []
+        if total > cap:
+            raise too_large(total, cap)
+        # cap + 1: an article stored between the count and this read cannot slip a cut set past the check below
+        ids = search_ids(db, query, limit=cap + 1, ranked=False, exclude_quarantined=True) or []
+    except SearchQueryError as exc:
+        raise HTTPException(status_code=400, detail=http_detail(exc, "Invalid query: ")) from exc
+    if len(ids) > cap:
+        # articles were stored between the count and the read: count again, so the refusal names the exact number
+        try:
+            recount = search_total(db, query, exclude_quarantined=True)
+        except SearchQueryError:  # pragma: no cover - the same query parsed a moment ago
+            recount = None
+        raise too_large(max(recount or 0, len(ids)), cap)
+    return sorted(ids)
+
+
+def explicit_ids(ids: Sequence[int], *, limit: int | None = None) -> list[int]:
+    """An explicit id list, refused past the same limit (it is the caller's own set, so it is never cut either)."""
+    cap = MAX_ARTICLES if limit is None else limit
+    unique = sorted({int(i) for i in ids})
+    if len(unique) > cap:
+        raise too_large(len(unique), cap, kind="ids")
+    return unique
+
+
+def ids_sha256(ids: Sequence[int]) -> str:
+    """Row 1202: the digest of a selection's ids, ascending, comma-joined: what the review showed, as the save checks it."""
+    return hashlib.sha256(",".join(str(int(i)) for i in sorted(ids)).encode("ascii")).hexdigest()
+
+
+LISTED_ALL_LEFT_OUT = "listed_all_left_out"
+
+LIST_CHANGED = (
+    "refused: the library changed while this was being made (a listed article was removed, set aside or brought back), "
+    "so the file would not hold what the review showed. Nothing was written; try again."
+)
+
+
+def gate_listed_ids(db: Session, ids: Sequence[int], *, chunk: int = CHUNK) -> tuple[list[int], dict[str, int]]:
+    """Row 1178 (R1097): the listed ids a bundle or appendix may hold, and how many were left out and why.
+
+    A listed article that is set aside (quarantined) or from a source whose delete is open (R856 (4)) is never signed
+    or listed: the same gate a search applies. Returns ``(kept, left_out)``; ``left_out`` counts each left-out
+    article once, under ``"quarantined"`` first, else ``"source_being_deleted"``. Ids that are not stored articles
+    (or are stand-ins) are neither kept nor counted here, as before. Read in chunks; no row is loaded."""
+    kept: list[int] = []
+    quarantined = leaving = 0
+    for start in range(0, len(ids), chunk):
+        part = list(ids[start : start + chunk])
+        stored = db.query(Article.id, Article.quarantined).filter(Article.id.in_(part), not_a_stand_in_article()).all()
+        if not stored:
+            continue
+        open_q = {i for i, q in stored if q is not True}
+        quarantined += len(stored) - len(open_q)
+        if open_q:
+            ok = {r[0] for r in db.query(Article.id).filter(Article.id.in_(sorted(open_q)), text(_NOT_LEAVING))}
+            leaving += len(open_q) - len(ok)
+            kept.extend(ok)
+    return sorted(kept), {"quarantined": quarantined, "source_being_deleted": leaving}
+
+
+def listed_all_left_out(left_out: dict[str, int]) -> HTTPException:
+    """The refusal when every stored listed article was left out: nothing is signed, and the person is told why."""
+    return HTTPException(
+        status_code=422,
+        detail={
+            "reason": LISTED_ALL_LEFT_OUT,
+            "quarantined": int(left_out.get("quarantined", 0)),
+            "source_being_deleted": int(left_out.get("source_being_deleted", 0)),
+            "error": "Every listed article is set aside (quarantined) or from a source being deleted, so nothing is "
+                     "left to sign. Nothing was written.",
+        },
+    )
+
+
+def iter_articles(
+    db: Session, ids: Sequence[int], *, chunk: int = CHUNK, regate: bool = False
+) -> Iterator[Article]:
+    """The articles for ``ids`` in id order, read ``chunk`` at a time; each chunk leaves the session once consumed.
+
+    Stand-in rows (a repair's placeholders) are left out, as every selection always did. ``regate`` (a
+    search's scope, and since row 1178 a listed one) applies both halves of the search's own gate again (``fts._user_gate``: not quarantined, and not of a
+    source whose delete is open, R856 (4)), so an article set aside or leaving after the ids were read is not written as
+    a match; the caller then sees fewer articles than ids and refuses (:data:`SCOPE_CHANGED`)."""
+    for start in range(0, len(ids), chunk):
+        part = list(ids[start : start + chunk])
+        q = db.query(Article).filter(Article.id.in_(part), not_a_stand_in_article())
+        if regate:
+            q = q.filter(Article.quarantined.isnot(True), text(_NOT_LEAVING))
+        rows = q.order_by(Article.id).all()
+        yield from rows
+        for row in rows:
+            db.expunge(row)
+        del rows
+
+
+def any_stored(db: Session, ids: Sequence[int], *, chunk: int = CHUNK) -> bool:
+    """Whether any of ``ids`` is a stored article (stand-ins left out): one indexed probe per chunk, stopping at the
+    first hit, so an empty selection is refused with 404 before a key is made, without reading or counting the rest."""
+    for start in range(0, len(ids), chunk):
+        part = list(ids[start : start + chunk])
+        if db.query(Article.id).filter(Article.id.in_(part), not_a_stand_in_article()).first() is not None:
+            return True
+    return False

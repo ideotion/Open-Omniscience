@@ -67,6 +67,7 @@ def _resolve_work(
     start_date: str | None,
     end_date: str | None,
     cap: int | None,
+    cut_out: dict | None = None,
 ) -> list[ArticleWork]:
     """Shared article selection (mirrors the analysis window): an explicit ``article_ids``
     set wins, else the search filters resolve the set. Returns ArticleWork snapshots for
@@ -83,13 +84,15 @@ def _resolve_work(
         by_id = {a.id: a for a in db.query(Article).filter(Article.id.in_(ids)).filter(not_a_stand_in_article()).all()}
         articles = [by_id[i] for i in ids if i in by_id]
     elif any([query, source, language, start_date, end_date]):
-        from src.api.main import _query_articles
+        from src.api.selection_cut import resolve_search
 
-        arts, _total = _query_articles(
-            db, query=query, source=source, start_date=start_date,
-            end_date=end_date, language=language, tags=None, limit=cap, offset=0,
+        # Row 1141 (R1065): a search past the text-search cap runs over every match when they fit, else says what it took.
+        arts, _total, _cut = resolve_search(
+            db, cap=cap, query=query, source=source, start_date=start_date, end_date=end_date, language=language,
         )
         articles = list(arts)
+        if _cut is not None and cut_out is not None:
+            cut_out.update(_cut)
     else:
         raise HTTPException(status_code=400, detail="Provide article_ids or a query/filter.")
 
@@ -99,6 +102,10 @@ def _resolve_work(
         if a.content
     ]
     if not work:
+        from src.api.selection_cut import cut_empty_refusal, refuses_as_cut
+
+        if refuses_as_cut(cut_out):
+            raise HTTPException(status_code=422, detail=cut_empty_refusal(cut_out))  # row 1141
         raise HTTPException(status_code=404, detail="No matching articles with content.")
     return work
 
@@ -131,10 +138,11 @@ def extract_keywords(
     model, storing them in the ``ai_keyword`` table. Selection mirrors the analysis
     window: an explicit ``article_ids`` set wins, else the search filters resolve the
     set. Streams NDJSON honest progress (invariant #20)."""
-    cap = req.limit if (req.limit and req.limit > 0) else None  # uncapped by default (2026-06-20)
+    cap = req.limit if (req.limit and req.limit > 0) else None  # no explicit bound by default (2026-06-20)
+    cut: dict = {}  # row 1141: filled when a search's best matches only are taken (said on the start and done lines)
     work = _resolve_work(
         db, article_ids=req.article_ids, query=req.query, source=req.source,
-        language=req.language, start_date=req.start_date, end_date=req.end_date, cap=cap,
+        language=req.language, start_date=req.start_date, end_date=req.end_date, cap=cap, cut_out=cut,
     )
     model = req.model or active_model()
     max_terms = max(1, min(req.max_terms or 20, 100))
@@ -179,6 +187,8 @@ def extract_keywords(
                 if isinstance(event, dict) and event.get("event") == "item":
                     done += 1
                     _bgtasks.update(_tok, done=done)
+                if cut and isinstance(event, dict) and event.get("event") in ("start", "done"):
+                    event = {**event, "cut": cut}  # row 1141: the run took a search's best matches only
                 yield json.dumps(event, separators=(",", ":")) + "\n"
         finally:
             _bgtasks.finish(_tok)
@@ -475,10 +485,11 @@ def run_custom_prompt(
     p = db.get(AiCustomPrompt, prompt_id)
     if p is None:
         raise HTTPException(status_code=404, detail=f"Custom prompt {prompt_id} not found.")
-    cap = req.limit if (req.limit and req.limit > 0) else None  # uncapped by default (2026-06-20)
+    cap = req.limit if (req.limit and req.limit > 0) else None  # no explicit bound by default (2026-06-20)
+    cut: dict = {}  # row 1141: filled when a search's best matches only are taken (said on the start and done lines)
     work = _resolve_work(
         db, article_ids=req.article_ids, query=req.query, source=req.source,
-        language=req.language, start_date=req.start_date, end_date=req.end_date, cap=cap,
+        language=req.language, start_date=req.start_date, end_date=req.end_date, cap=cap, cut_out=cut,
     )
     model = req.model or active_model()
     max_terms = max(1, min(req.max_terms or 20, 100))
@@ -503,6 +514,8 @@ def run_custom_prompt(
                 if isinstance(event, dict) and event.get("event") == "item":
                     done += 1
                     _bgtasks.update(_tok, done=done)
+                if cut and isinstance(event, dict) and event.get("event") in ("start", "done"):
+                    event = {**event, "cut": cut}  # row 1141: the run took a search's best matches only
                 yield json.dumps(event, separators=(",", ":")) + "\n"
         finally:
             _bgtasks.finish(_tok)
@@ -522,7 +535,7 @@ def run_custom_prompt(
 # --------------------------------------------------------------------------- #
 from src.ai_layer.langdetect_llm import detect_for_articles, unknown_language_work  # noqa: E402
 from src.database.session import session_scope  # noqa: E402
-from src.jobs.background import BackgroundJob, register_job  # noqa: E402
+from src.jobs.background import PAUSED_UNTIL_NEXT_PASS, BackgroundJob, StartHeldForRestore, register_job  # noqa: E402
 
 _LANGDETECT_LIMIT = 500  # per-BATCH bound (an internal chunk size, not a run cap — see below)
 
@@ -769,14 +782,29 @@ def _langdetect_worker(
         if not continuous:
             break
     tally["remaining_unclassified"] = tally["none"]
-    _save_langdetect_state({**tally, "state": "cancelled" if tally.get("aborted") else "done"})
+    # Row 1110: a run that stepped aside for an import is "paused" (it starts again with the next collection pass after the import),
+    # never "cancelled".
+    stopped_as = "paused" if getattr(ctx, "pausing_for_import", False) else "cancelled"
+    _save_langdetect_state({**tally, "state": stopped_as if tally.get("aborted") else "done"})
     return tally
+
+
+def _resume_langdetect_after_import() -> None:
+    """Row 1110: the scheduler's run of this job paused for an import is started again by the scheduler's own ride-along
+    (``advance_langdetect_auto_start``, every collection pass, which resumes when the import ends), with its own checks (the setting on,
+    the model already serving, candidates left). Nothing is started here: no model backend is brought up by an import's end, and the
+    other paused jobs (indexing for Insights) start first."""
+    return None
 
 
 _LANGDETECT_JOB = register_job(
     BackgroundJob(
         "ai-langdetect", "Detecting article languages (AI, unreliable)", _langdetect_worker,
         is_writer=True, cancellable=True,
+        # Row 1110: the run the scheduler starts by itself pauses for an import at its next article (it reads ``ctx.stopping``) and
+        # starts again after it; a run the operator starts (the route below, ``start_for_operator``) is waited for, never paused.
+        resume_after_import=_resume_langdetect_after_import,
+        paused_detail=PAUSED_UNTIL_NEXT_PASS,
     )
 )
 
@@ -861,6 +889,8 @@ def advance_langdetect_auto_start(session) -> dict:
         return {"enabled": True, "skipped": "no unknown-language candidates"}
     try:
         _LANGDETECT_JOB.start(continuous=True)
+    except StartHeldForRestore:
+        return {"enabled": True, "skipped": "an import is running"}  # row 1110: its end starts it again
     except RuntimeError:
         return {"enabled": True, "skipped": "already running"}
     return {"enabled": True, "started": True}
@@ -885,7 +915,7 @@ def ai_detect_language_start(body: LangDetectBody | None = None) -> dict:
     try:
         return {
             "started": True,
-            "job": _LANGDETECT_JOB.start(
+            "job": _LANGDETECT_JOB.start_for_operator(
                 model=b.model, limit=b.limit or _LANGDETECT_LIMIT, continuous=b.continuous
             ),
         }

@@ -37,6 +37,31 @@ def data(tmp_path, monkeypatch) -> Path:
     segment_write._BULK_LOADING.clear()
 
 
+@pytest.fixture(autouse=True)
+def _parts_allowed_on_this_plaintext_main(monkeypatch):
+    """Row 1109 (R1070) refuses parts on an unencrypted library (tests/test_part_import_refused_row1109.py proves it). These
+    tests check what a load WRITES, on a plaintext main file read through the standard library only (their staged copies
+    are not keyed, so no encrypting connection opens beside it): the guard is set aside here, and only here."""
+    monkeypatch.setattr(part_import, "parts_refusal", lambda main: None)
+    from src.database import connect as connect_mod
+
+    real = connect_mod.connect
+    hosted: list[str] = []
+
+    def no_keyless_encrypting_open(path, *a, **kw):
+        # The bypass holds only while no connection here is the mixed open the guard exists for (a keyed staged copy would
+        # make the load read this plaintext main file through sqlcipher3, beside the standard library's connections).
+        # Recorded and failed at teardown, since the load's own ``except Exception`` would swallow an assertion here.
+        if kw.get("sqlcipher_host"):
+            hosted.append(str(path))
+            raise RuntimeError("a keyed staged copy reached the guard-less tests")
+        return real(path, *a, **kw)
+
+    monkeypatch.setattr(connect_mod, "connect", no_keyless_encrypting_open)
+    yield
+    assert not hosted, f"a keyed staged copy reached the guard-less tests (put it with the guard live): {hosted}"
+
+
 @pytest.fixture(scope="module")
 def backup(tmp_path_factory) -> Path:
     path = tmp_path_factory.mktemp("row1084") / "backup.db"
@@ -287,25 +312,6 @@ def test_a_crash_after_the_swap_leaves_the_owed_record(data, backup):
     owed = part_import.owed_part_imports(con)
     con.close()
     assert owed and owed[0]["batch"] == batch_id and owed[0]["articles"] == len(sink["ids"])
-
-
-@posix_only
-@pytest.mark.skipif(not __import__("src.database.connect", fromlist=["have_driver"]).have_driver(), reason="sqlcipher3 not installed")
-def test_a_keyed_staged_copy_on_a_plaintext_install_reaches_the_part(data, backup, tmp_path):
-    """R829 A2 keys even a plaintext install's staged copy: phase 2's reader must read it through an encrypting connection."""
-    from src.backup import staged_key
-
-    staged = tmp_path / "staged.db"
-    shutil.copyfile(backup, staged)
-    staged_key.seal_plaintext(staged)
-    try:
-        assert staged_key.is_keyed(staged)
-        main = data / "open_omniscience.db"
-        _target(main)
-        _counts, sink, report = _into_part(staged, main)
-        assert sink["ids"] and report["loaded"] == len(sink["ids"]) and "error" not in report, report
-    finally:
-        staged_key.forget(staged)
 
 
 @posix_only
