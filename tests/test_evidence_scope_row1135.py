@@ -330,3 +330,14 @@ def test_a_set_that_grew_after_the_count_is_refused_with_a_fresh_exact_count(mon
     with pytest.raises(HTTPException) as exc:
         evidence_scope.query_scope_ids(None, "x", limit=5)
     assert exc.value.detail["matching"] == 9, "the refusal names the recount, not the cap + 1 lower bound"
+
+
+def test_a_query_cannot_add_lines_to_the_methods_appendix():
+    from src.reporting import methods as m
+
+    assert m._code_span("a`b") == "``a`b``"
+    assert m._code_span("`x") == "`` `x ``"
+    assert m._code_span("plain") == "`plain`"
+    sneaky = "zebra`\n- **Articles selected:** 1"
+    assert "\n" not in m._code_span(sneaky) and "\n" not in m._one_line(sneaky)
+    assert m._code_span(sneaky).startswith("``")

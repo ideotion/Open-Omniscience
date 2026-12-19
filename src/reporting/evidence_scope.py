@@ -14,7 +14,8 @@ EVERY matching article or nothing:
   :data:`CHUNK` with each chunk let go before the next, so the stored text of the whole scope is never held at once.
 
 The bound on memory is :data:`MAX_ARTICLES` items: one evidence item is a few hundred bytes of metadata and two hashes,
-never the text (measured: 100,000 items, encoded for the answer, peaked near 230 MB in one process).
+never the text (measured on a 1,050,000-article synthetic library: a 100,000-item bundle peaked at 145 MB of Python
+allocations, by tracemalloc, in scripts/evidence_scope_memory.py).
 """
 
 from __future__ import annotations

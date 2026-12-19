@@ -1012,7 +1012,7 @@
     // client used to be able to say only the second one.
     //
     // /api/reports/methods and /api/reports/evidence have ALWAYS accepted
-    // `article_ids | query` (src/api/reporting.py, one _select_articles for both).
+    // `article_ids | query` (src/api/reporting.py, one _selection for both).
     // These two buttons sent `{query: q}` and nothing else, so on an id-seeded #an
     // corpus -- the exact set behind a Lead, a When/Where/Who facet drill, a card
     // corpus, anything opened through openAnalysisForIds -- `anQuery()` is empty and

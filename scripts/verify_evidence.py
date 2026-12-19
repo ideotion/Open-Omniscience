@@ -62,7 +62,7 @@ def main(argv: list[str]) -> int:
     # row 1135: a bundle made from a search says which search, how many it matched and that all are in it; that is
     # the signer's statement, checked against the items, not proof of what the signer's library held
     scope = manifest.get("scope")
-    if "scope" in manifest and not isinstance(scope, dict):
+    if scope is not None and not isinstance(scope, dict):
         _say("scope          : present but malformed (the check below fails it)")
     elif isinstance(scope, dict):
         _say(f"scope          : query {console_field(scope.get('query'))}, {console_field(scope.get('match_count'))} "
