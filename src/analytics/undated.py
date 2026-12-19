@@ -129,7 +129,7 @@ def undated_from_found(session, found: list[int], n: int, *, kind: str) -> dict[
     try:
         if n > FEED_COUNT_CAP:
             return _from_undated_ids(session, kind, [], over_cap_n=n)
-        return _from_undated_ids(session, kind, found[:n])
+        return _from_undated_ids(session, kind, found)
     except StatementTimeout:  # the request's deadline is the caller's to handle, never a "not counted" to cache
         raise
     except Exception as exc:  # noqa: BLE001 - see undated_in_select

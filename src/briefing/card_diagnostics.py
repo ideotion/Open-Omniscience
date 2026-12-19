@@ -107,9 +107,9 @@ def card_click_diagnostics(session) -> dict:
                 # own article selection excludes quarantined rows, so counting them
                 # here would report a MISMATCH the user never sees.
                 # `search_total` returns None when the seed has no positive content to
-                # search (punctuation-only / purely negative) -- distinct from []
+                # search (punctuation-only / purely negative) -- distinct from 0
                 # "matched nothing", but both mean the click reproduces NO corpus, which
-                # is exactly the MISMATCH this diagnostic exists to report. `or []`
+                # is exactly the MISMATCH this diagnostic exists to report. `or 0`
                 # keeps that a reported 0 instead of a TypeError that would abort the run.
                 # Row 1144 (R1077 (1)): every match, counted in SQL (``search_total``, R864 (2)), never the ranked list's
                 # 20k cap; the click's analysis shows the same exact total once its count arrives.

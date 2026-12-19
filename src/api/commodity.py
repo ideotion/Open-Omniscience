@@ -23,6 +23,7 @@ from src.commodity.correlation import correlate_price_with_counts
 from src.commodity.csv_import import parse_price_csv
 from src.commodity.units import UnitError, convert_price
 from src.database.fts import SearchQueryError, matches_sql
+from src.database.maintenance import StatementTimeout, statement_deadline
 from src.database.models import CommodityPrice
 from src.database.session import get_db
 from src.monitoring.secret_scrub import http_detail
@@ -231,23 +232,34 @@ def correlation(
 
             id_sql, params = every
             # One streamed pass over every match (no id list, no in-memory sort of a million rows): the day of each
-            # counted article, the undated ones (Row 459) and the ones still queued for screening (R830).
-            rows = db.execute(
-                text(  # nosec B608 # id_sql from fts.matches_sql: literals and bound params only; the rest is fixed SQL
-                    f"SELECT a.id, substr(a.published_at, 1, 10), sp.article_id IS NOT NULL FROM ({id_sql}) m"
-                    " JOIN articles a ON a.id = m.id LEFT JOIN screening_pending sp ON sp.article_id = m.id"
-                ),
-                params,
-            ).yield_per(_STREAM_ROWS)
-            for article_id, d, queued in rows:
-                if queued:
-                    not_yet += 1
-                elif d is None:
-                    undated_n += 1
-                    if undated_n <= FEED_COUNT_CAP:
-                        undated_found.append(int(article_id))
-                else:
-                    by_day[d] = by_day.get(d, 0) + 1
+            # counted article, the undated ones (Row 459) and the ones still queued for screening (R830). It walks the
+            # published_at index, which holds the id and the date, and keeps an index entry when its id is a match: an
+            # article row is never read. Joining each match to its row instead walked the row's content overflow pages
+            # (published_at sits after content): on an encrypted store with 8.4 KB bodies, 40,000 matches took 1.04 s
+            # that way and 0.03 s through the index (about 26 s against 1 s at a million). On 1M synthetic plaintext
+            # matches, warm: 2.0 s and +44 MiB anon (the match set SQLite holds), against 1.4 s and +76 MiB.
+            # Bounded by the statement deadline, as framing's count is: a broad query on a slow disk ends with a 503.
+            try:
+                with statement_deadline(db):
+                    rows = db.execute(
+                        text(  # id_sql from fts.matches_sql: literals and bound params only; the rest is fixed SQL
+                            "SELECT a.id, substr(a.published_at, 1, 10), sp.article_id IS NOT NULL"  # nosec B608 # see above
+                            " FROM articles a INDEXED BY idx_article_published_at"
+                            f" LEFT JOIN screening_pending sp ON sp.article_id = a.id WHERE a.id IN ({id_sql})"  # nosec B608
+                        ),
+                        params,
+                    ).yield_per(_STREAM_ROWS)
+                    for article_id, d, queued in rows:
+                        if queued:
+                            not_yet += 1
+                        elif d is None:
+                            undated_n += 1
+                            if undated_n <= FEED_COUNT_CAP:
+                                undated_found.append(int(article_id))
+                        else:
+                            by_day[d] = by_day.get(d, 0) + 1
+            except StatementTimeout as exc:
+                raise HTTPException(status_code=503, detail=http_detail(exc)) from exc
             article_counts = {date.fromisoformat(d): c for d, c in by_day.items()}
     else:
         from src.analytics.quarantine_scope import _DELETING_SOURCES_SQL

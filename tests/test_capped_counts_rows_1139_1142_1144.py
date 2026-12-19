@@ -53,7 +53,7 @@ def test_framing_total_is_every_match_not_the_ranked_list(monkeypatch):
     import src.api.framing as fr
 
     monkeypatch.setattr(fr, "search_ids", _capped(fts_mod.search_ids))
-    monkeypatch.setattr(fr, "_MAX_CANDIDATES", _CAP)
+    monkeypatch.setattr(fr, "MAX_CANDIDATES", _CAP)
     s = _session()
     s.add(ScreeningPending(article_id=_N))
     s.commit()
@@ -99,3 +99,40 @@ def test_card_click_diagnostics_counts_every_match(monkeypatch):
     rec = log["cards"][0]
     assert rec["click"]["mode"] == "search", rec
     assert rec["click"]["loads_n"] == _N, rec
+
+
+@pytest.mark.parametrize("query", ["election", "source:wire", "election NOT nothing", '"policy debate"', "elect*", "author:nobody"])
+def test_matches_sql_selects_the_set_search_total_counts(query):
+    """The one-column SELECT the correlation and framing read is the uncapped search set, field-only queries included."""
+    from sqlalchemy import text
+
+    s = _session()
+    s.get(Article, 2).quarantined = True  # the gate applies
+    s.commit()
+    sql, params = fts_mod.matches_sql(query, exclude_quarantined=True)
+    got = sorted(r[0] for r in s.execute(text(sql), params))
+    assert len(got) == fts_mod.search_total(s, query, exclude_quarantined=True)
+    assert got == sorted(fts_mod.search_ids(s, query, -1, ranked=False, exclude_quarantined=True))
+    assert 2 not in got
+
+
+def test_a_purely_negative_query_counts_nothing():
+    import src.api.commodity as com
+
+    assert fts_mod.matches_sql("NOT election", exclude_quarantined=True) is None
+    s = _session()
+    s.add(CommodityPrice(symbol="Nd", observed_on=date(2026, 6, 1), price=1.0, currency="USD", unit="kg"))
+    s.commit()
+    out = com.correlation("Nd", query="NOT election", method="pearson", db=s)
+    assert out["not_counted_yet"] == 0 and out["undated"]["n"] == 0, out
+
+
+def test_framing_total_at_the_cap_with_nothing_queued(monkeypatch):
+    """The plain COUNT branch of count_not_screened (no article queued for screening anywhere)."""
+    pytest.importorskip("vaderSentiment")
+    import src.api.framing as fr
+
+    monkeypatch.setattr(fr, "search_ids", _capped(fts_mod.search_ids))
+    monkeypatch.setattr(fr, "MAX_CANDIDATES", _CAP)
+    out = fr.framing(query="election", limit=200, db=_session())
+    assert out["total_n"] == _N and out["not_counted_yet"] == 0 and out["capped"] is True, out

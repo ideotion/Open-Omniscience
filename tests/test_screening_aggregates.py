@@ -172,7 +172,7 @@ def test_the_late_review_sites_say_what_they_left_out():
     assert "split_not_screened(db, ids)" in fr and '"not_counted_yet": not_yet' in fr
     co = (ROOT / "src/api/commodity.py").read_text(encoding="utf-8")
     # Row 1139: the query path counts every match in one streamed pass that leaves the queued ones out and counts them.
-    assert "LEFT JOIN screening_pending sp ON sp.article_id = m.id" in co and "not_yet += 1" in co
+    assert "LEFT JOIN screening_pending sp ON sp.article_id = a.id" in co and "not_yet += 1" in co
     assert "SELECT article_id FROM screening_pending" in co
     shell = (ROOT / "src/static/app-shell.js").read_text(encoding="utf-8")
     assert 'const status = name === "library";' in shell
