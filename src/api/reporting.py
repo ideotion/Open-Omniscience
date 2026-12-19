@@ -92,14 +92,9 @@ def export_evidence(req: EvidenceRequest, db: Session = Depends(get_db)) -> dict
 
     refuse_when_split()  # R1046 (row 1090): covers every part of the library or is not made
     dossier = _dossier(req, db)
-    if dossier is not None:
-        # A dossier with no joined article is still a dossier (its Places, lane pages and map
-        # objects are the record), so it is exported with zero items rather than refused.
-        articles = (
-            db.query(Article).filter(Article.id.in_(dossier.article_ids)).order_by(Article.id).all()
-            if dossier.article_ids else []
-        )
-    else:
+    # A dossier with no joined article is still a dossier (its Places, lane pages and map
+    # objects are the record), so it is exported with zero items rather than refused.
+    if dossier is None:
         # Row 1135 (R1078): every article of the scope or a refusal naming the exact count, never the best 20,000;
         # read in chunks, so the scope's stored text is never held at once.
         ids, scope, listed = _selection(req, db)
@@ -108,7 +103,14 @@ def export_evidence(req: EvidenceRequest, db: Session = Depends(get_db)) -> dict
 
     key = _signing_key()
     if dossier is not None:
-        return build_signed_bundle(articles, key, case_name=req.case_name, dossier=dossier.block)
+        # row 1188: each joined article gated again as it is read; one set aside or leaving since the selection would
+        # leave the file short of it, so that is refused (409), never signed
+        listed = {"count": len(dossier.article_ids), "left_out": dossier.left_out or {}}
+        try:
+            return build_signed_bundle(iter_articles(db, dossier.article_ids, regate=True), key, case_name=req.case_name,
+                                       dossier=dossier.block, listed=listed)
+        except ScopeIncomplete as exc:
+            raise HTTPException(status_code=409, detail=LIST_CHANGED) from exc
     return _signed_scope(db, ids, scope, key, req.case_name, listed=listed)
 
 
@@ -128,6 +130,7 @@ def plan_evidence(req: EvidenceRequest, db: Session = Depends(get_db)) -> dict:
     scope = listed = None
     if dossier is not None:
         ids = dossier.article_ids
+        listed = {"count": len(ids), "left_out": dossier.left_out or {}}  # row 1188
     else:
         ids, scope, listed = _selection(req, db)
     n_articles, n_sources = _count_articles_and_sources(db, list(ids))

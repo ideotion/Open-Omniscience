@@ -70,7 +70,7 @@ def main(argv: list[str]) -> int:
     else:
         _say("scope          : not recorded (an explicit selection, or a bundle made before 0.7: a search bundle "
              "made then held at most the 20,000 most relevant matches)")
-    # row 1178: a bundle made from a list of ids says how many listed articles it left out and why
+    # row 1178: a bundle made from a list of ids or a dossier says how many articles it left out and why
     left_out = manifest.get("left_out")
     well_formed = (isinstance(left_out, dict) and set(left_out) == {"quarantined", "source_being_deleted"}
                    and all(type(v) is int and v >= 0 for v in left_out.values()))

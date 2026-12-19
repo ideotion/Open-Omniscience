@@ -257,3 +257,32 @@ def test_the_language_and_the_selection_are_refused_when_they_are_not_one_thing(
     both = client.post("/api/reports/evidence", json={"dossier_qid": ZED, "article_ids": [seeded["a1"]]})
     assert both.status_code == 400
     assert client.post("/api/reports/evidence/plan", json={"dossier_qid": ZED, "query": "zedport"}).status_code == 400
+
+
+def test_a_set_aside_or_leaving_joined_article_is_left_out_of_the_file_row1178(client, db, seeded, lanes, key_path):  # noqa: F811
+    """Row 1178 (R1097, row 1188): a joined article set aside (quarantined), or of a source whose delete is open, is not
+    signed, listed or counted in the file; the review and the manifest say how many were left out and why."""
+    from sqlalchemy import text
+
+    from src.database.models import Article
+
+    db.get(Article, seeded["a1"]).quarantined = True
+    src2 = db.get(Article, seeded["a2"]).source_id
+    db.execute(text("INSERT INTO derived_meta (key, value) VALUES (:k, '{}')"), {"k": f"segment_delete.source.{src2}"})
+    db.commit()
+    plan = client.post("/api/reports/evidence/plan", json={"dossier_qid": ZED, "lang": "en"}).json()
+    assert plan["articles"] == 1 and plan["left_out"] == {"quarantined": 1, "source_being_deleted": 1}
+    assert plan["dossier"]["articles_in_bundle"] == 1
+    bundle = client.post("/api/reports/evidence", json={"dossier_qid": ZED, "lang": "en"}).json()
+    m = bundle["manifest"]
+    assert [it["id"] for it in m["items"]] == [seeded["a3"]]
+    assert m["left_out"] == {"quarantined": 1, "source_being_deleted": 1}
+    assert ev.verify_bundle(bundle)[0] is True
+    text_of_block = json.dumps(m["dossier"])
+    for gone in (seeded["a1"], seeded["a2"]):  # the stored titles and addresses, as the rails would carry them
+        art = db.get(Article, gone)
+        assert art.title and art.title not in text_of_block and art.url not in text_of_block
+    rail_ids = {it.get("id") for r in m["dossier"]["rails"] for it in (r.get("items") or [])}
+    assert seeded["a3"] in rail_ids and not rail_ids & {seeded["a1"], seeded["a2"]}
+    db.execute(text("DELETE FROM derived_meta WHERE key = :k"), {"k": f"segment_delete.source.{src2}"})
+    db.commit()

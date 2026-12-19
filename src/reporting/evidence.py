@@ -526,7 +526,7 @@ def build_manifest(
     made every match (``src.reporting.evidence_scope``). A given ``match_count`` that differs from the items
     written is refused here, and :func:`verify_bundle` checks the same equality.
 
-    ``listed`` (row 1178, R1097): for an explicit id list, ``{"count": n, "left_out": {...}}``: ``count`` is the number
+    ``listed`` (row 1178, R1097): for an explicit id list or a dossier's joined articles (row 1188), ``{"count": n, "left_out": {...}}``: ``count`` is the number
     of listed articles the gate kept, which must be the number written (else refused, as for a scope), and
     ``left_out`` is recorded as ``manifest.left_out`` when any listed article was left out (quarantined, or from a
     source being deleted), so the file itself says what it does not hold and why."""
