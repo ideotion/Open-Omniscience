@@ -4416,7 +4416,7 @@
   "Other file: what the added lines do to it was not measured.": "অন্য ফাইল: যোগ করা লাইনগুলি এর উপর কী প্রভাব ফেলে তা মাপা হয়নি।",
   "Other language versions": "অন্যান্য ভাষার সংস্করণ",
   "Other languages ({n})": "অন্যান্য ভাষা ({n})",
-  "Other languages are not added, as in Search: only the words as typed are searched.": "অনুসন্ধানের মতোই অন্য ভাষা যোগ করা হয় না: শুধু লেখা শব্দগুলোই খোঁজা হয়।",
+  "Other languages are not added, as in Search: only the words as typed are searched.": "অনুসন্ধানের মতোই, অন্য ভাষা যোগ করা হয় না: শুধু লেখা শব্দগুলোই খোঁজা হয়।",
   "Other names for it remain on the disk and lead to the same file (count: {n}).": "এর অন্য নামগুলো ডিস্কে থেকে যায় এবং একই ফাইলে নিয়ে যায় (সংখ্যা: {n})।",
   "Other names for it remain on the disk and now lead to partly overwritten content; parts of the old content may still be readable through them (count: {n}).": "এর অন্য নামগুলো ডিস্কে থেকে যায় এবং এখন আংশিকভাবে ওভাররাইট করা বিষয়বস্তুতে নিয়ে যায়; পুরোনো বিষয়বস্তুর কিছু অংশ এখনও সেগুলোর মাধ্যমে পড়া যেতে পারে (সংখ্যা: {n})।",
   "Other names for it remain on the disk and now lead to the overwritten content, so a copy kept under another name is no longer usable (count: {n}).": "এর অন্য নামগুলো ডিস্কে থেকে যায় এবং এখন ওভাররাইট করা বিষয়বস্তুতে নিয়ে যায়, তাই অন্য নামে রাখা কোনো কপি আর ব্যবহারযোগ্য নয় (সংখ্যা: {n})।",
