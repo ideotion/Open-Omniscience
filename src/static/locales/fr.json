@@ -1337,6 +1337,7 @@
   "Conflict events": "Événements de conflit",
   "Conflict events (UCDP)": "Événements de conflit (UCDP)",
   "Conflict events status failed:": "Échec de la lecture de l'état des événements de conflit :",
+  "Conflict events — Uppsala Conflict Data Program (UCDP), licensed CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Cite UCDP and the dataset's name and version, which are kept with the rows.": "Événements de conflit — Uppsala Conflict Data Program (UCDP), sous licence CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Citez l'UCDP ainsi que le nom et la version du jeu de données, conservés avec les lignes.",
   "Conflict fetch failed:": "Échec du téléchargement des événements de conflit :",
   "Conflict import failed:": "Échec de l'import des événements de conflit :",
   "Conflicting event dates": "Dates d'événement contradictoires",

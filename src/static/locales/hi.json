@@ -1337,6 +1337,7 @@
   "Conflict events": "संघर्ष घटनाएँ",
   "Conflict events (UCDP)": "संघर्ष की घटनाएँ (UCDP)",
   "Conflict events status failed:": "संघर्ष घटनाओं की स्थिति पढ़ना विफल:",
+  "Conflict events — Uppsala Conflict Data Program (UCDP), licensed CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Cite UCDP and the dataset's name and version, which are kept with the rows.": "संघर्ष घटनाएँ — Uppsala Conflict Data Program (UCDP), CC BY 4.0 के तहत लाइसेंस (https://creativecommons.org/licenses/by/4.0/)। UCDP तथा डेटासेट का नाम और संस्करण उद्धृत करें, जो पंक्तियों के साथ रखे गए हैं।",
   "Conflict fetch failed:": "संघर्ष घटनाएँ लाना विफल:",
   "Conflict import failed:": "संघर्ष घटनाओं का आयात विफल:",
   "Conflicting event dates": "परस्पर विरोधी घटना-तिथियाँ",

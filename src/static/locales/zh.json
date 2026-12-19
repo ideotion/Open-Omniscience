@@ -1337,6 +1337,7 @@
   "Conflict events": "冲突事件",
   "Conflict events (UCDP)": "冲突事件（UCDP）",
   "Conflict events status failed:": "冲突事件状态读取失败：",
+  "Conflict events — Uppsala Conflict Data Program (UCDP), licensed CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Cite UCDP and the dataset's name and version, which are kept with the rows.": "冲突事件 — Uppsala Conflict Data Program (UCDP)，采用 CC BY 4.0 许可（https://creativecommons.org/licenses/by/4.0/）。请注明 UCDP 以及数据集的名称和版本，它们与各行一同保存。",
   "Conflict fetch failed:": "冲突事件获取失败：",
   "Conflict import failed:": "冲突事件导入失败：",
   "Conflicting event dates": "相互矛盾的事件日期",

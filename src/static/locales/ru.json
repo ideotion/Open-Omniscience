@@ -1337,6 +1337,7 @@
   "Conflict events": "События конфликтов",
   "Conflict events (UCDP)": "Конфликтные события (UCDP)",
   "Conflict events status failed:": "Не удалось получить состояние событий конфликтов:",
+  "Conflict events — Uppsala Conflict Data Program (UCDP), licensed CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Cite UCDP and the dataset's name and version, which are kept with the rows.": "События конфликтов — Uppsala Conflict Data Program (UCDP), лицензия CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Указывайте UCDP, а также название и версию набора данных, которые хранятся вместе со строками.",
   "Conflict fetch failed:": "Не удалось скачать события конфликтов:",
   "Conflict import failed:": "Не удалось импортировать события конфликтов:",
   "Conflicting event dates": "Противоречащие даты события",

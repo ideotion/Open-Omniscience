@@ -1337,6 +1337,7 @@
   "Conflict events": "紛争イベント",
   "Conflict events (UCDP)": "紛争イベント（UCDP）",
   "Conflict events status failed:": "紛争イベントの状態の取得に失敗しました：",
+  "Conflict events — Uppsala Conflict Data Program (UCDP), licensed CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Cite UCDP and the dataset's name and version, which are kept with the rows.": "紛争イベント — Uppsala Conflict Data Program (UCDP)、CC BY 4.0 ライセンス（https://creativecommons.org/licenses/by/4.0/）。UCDP と、行とともに保存されているデータセットの名称とバージョンを明記してください。",
   "Conflict fetch failed:": "紛争イベントの取得に失敗しました：",
   "Conflict import failed:": "紛争イベントの取り込みに失敗しました：",
   "Conflicting event dates": "食い違う出来事の日付",

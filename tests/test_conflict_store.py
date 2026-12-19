@@ -969,3 +969,12 @@ def test_a_restore_onto_the_same_release_names_rows_it_did_not_count(tmp_path):
     _load(_corpus(live), _csv(3), "GEDEvent_v26_1.csv")
     r = merge_corpus(inc, live, _META)[0]["conflict_events"]
     assert (r["duplicate"], r["deferred"]) == (2, 1) and ": 1" in r["note"]
+
+
+def test_a_backup_holding_conflict_events_carries_ucdps_licence_line():
+    """R1087 (attribution and licence in exports): a backup whose tables hold conflict events names UCDP, CC BY 4.0."""
+    from src.backup.attribution import attribution_dicts, signals_from_tables
+
+    lines = [a for a in attribution_dicts(signals_from_tables({"conflict_events": 3})) if a["key"] == "ucdp"]
+    assert lines and "CC BY 4.0" in lines[0]["text"] and lines[0]["because"] == "table:conflict_events"
+    assert not [a for a in attribution_dicts(signals_from_tables({"conflict_events": 0})) if a["key"] == "ucdp"]

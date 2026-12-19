@@ -1337,6 +1337,7 @@
   "Conflict events": "Konfliktereignisse",
   "Conflict events (UCDP)": "Konfliktereignisse (UCDP)",
   "Conflict events status failed:": "Status der Konfliktereignisse fehlgeschlagen:",
+  "Conflict events — Uppsala Conflict Data Program (UCDP), licensed CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Cite UCDP and the dataset's name and version, which are kept with the rows.": "Konfliktereignisse — Uppsala Conflict Data Program (UCDP), lizenziert unter CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Nennen Sie UCDP sowie Name und Version des Datensatzes, die mit den Zeilen gespeichert sind.",
   "Conflict fetch failed:": "Abruf der Konfliktereignisse fehlgeschlagen:",
   "Conflict import failed:": "Import der Konfliktereignisse fehlgeschlagen:",
   "Conflicting event dates": "Widersprüchliche Ereignisdaten",
