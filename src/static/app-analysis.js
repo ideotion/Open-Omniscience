@@ -3260,7 +3260,11 @@
     // once at render time -- never a live-ticking countdown, and never a guess when no
     // Retry-After is present (then the message says only "later").
     function _isExclusionsOnly(e) {
-      return !!(e && e.status === 400 && e.detail && typeof e.detail === "object" && e.detail.code === "exclusions_only");
+      // Row 1121: an exclusion no search can run (code exclusion_shape) is a refusal of the query too, never a failure.
+      // Row 1198: so is a query too long or nested too deep (a 422, code query_too_complex).
+      return !!(e && e.detail && typeof e.detail === "object"
+        && ((e.status === 400 && (e.detail.code === "exclusions_only" || e.detail.code === "exclusion_shape"))
+          || (e.status === 422 && e.detail.code === "query_too_complex")));
     }
     function _articleFailureMessage(e) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
@@ -3270,6 +3274,12 @@
       // reader's language, as a refusal of the query rather than a failure of the search.
       // Inline, not _isExclusionsOnly(e): node harnesses lift this function alone (tests/test_search_lockout_state.py).
       if (e && e.status === 400 && e.detail && typeof e.detail === "object" && e.detail.code === "exclusions_only") return t("Query not searchable as typed: it is made only of exclusions (NOT …), so it names nothing to look for. Add a word to find, or a filter such as source:.");
+      // Row 1121: the server names which exclusion cannot be run; its sentence is a translation key.
+      if (e && e.status === 400 && e.detail && typeof e.detail === "object" && e.detail.code === "exclusion_shape"
+        && typeof e.detail.error === "string") return t(e.detail.error);
+      // Row 1198: a query too long or nested too deep; the server's sentence is a translation key, read live.
+      if (e && e.status === 422 && e.detail && typeof e.detail === "object" && e.detail.code === "query_too_complex"
+        && typeof e.detail.error === "string") return t(e.detail.error);
       if (_isRateLimited(e)) {
         const secs = _searchRetryAfterSeconds(e);
         if (secs != null && secs > 0) {
@@ -4091,7 +4101,12 @@
         });
         if (!resp.ok || !resp.body) {
           let detail = "HTTP " + resp.status;
-          try { const j = await resp.json(); if (j.detail) detail = j.detail; } catch (e) { /* keep status */ }
+          try {
+            const j = await resp.json();
+            // Rows 1121/1198: an object detail ({error, code, i18n}: exclusion_shape, query_too_complex) is read by the
+            // shared reader, never shown as "[object Object]"; a plain-string detail goes on to ooServerText as before.
+            if (j.detail) detail = (typeof j.detail === "object") ? _apiErrorMessage(j, resp) : j.detail;
+          } catch (e) { /* keep status */ }
           // Rows 1140/1141: a fixed server refusal (a cut that left the run nothing) in the reader's language.
           _aiProgSet(ctx, () => `<span class="note err">${esc(typeof ooServerText === "function" ? ooServerText(detail) : detail)}</span>`);
           if (startBtn) startBtn.disabled = false; return;
