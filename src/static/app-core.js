@@ -2598,6 +2598,43 @@
       if (/^could not restore this backup: a drive ran out of space\. Free up space, then import again\.$/.test(s.trim())) {
         return t("Could not restore this backup: a drive ran out of space. Free up space, then import again.");
       }
+      // Rows 1184 and 1185: a backup whose staged corpus the app did not make, refused whole before the merge writes
+      // (src/backup/merge.py _refuse_unwindowable_keys, src/backup/staged_key.py _unknown_collation). The table and the column
+      // are plain names; nothing else of the server's text is shown in another language.
+      // The volume restore (and an import-queue volume item) puts "could not restore this backup: " before a refusal raised
+      // while the backup is staged (backup/merge.py classify_restore_error), so the staging refusals arrive with it there.
+      const _rs = s.trim().replace(/^could not restore this backup: /, "");
+      const _keyRow = /^the backup's corpus table ([A-Za-z_][A-Za-z0-9_]*) holds a row whose ([A-Za-z_][A-Za-z0-9_]*) is not a whole number; it was not read$/.exec(_rs);
+      if (_keyRow) {
+        return tf("The backup's table {table} holds a row whose {column} is not a whole number, so the backup was not imported. Nothing was changed.", { table: iso(_keyRow[1]), column: iso(_keyRow[2]) });
+      }
+      const _coll = /^the backup's corpus table ([A-Za-z_][A-Za-z0-9_]*) uses a text ordering \(collation\) this app does not know; it was not read$/.exec(_rs);
+      if (_coll) {
+        return tf("The backup's table {table} uses a text ordering (collation) this app does not know, so the backup was not imported. Nothing was changed.", { table: iso(_coll[1]) });
+      }
+      const _noCol = /^the backup's corpus table ([A-Za-z_][A-Za-z0-9_]*) has no column ([A-Za-z_][A-Za-z0-9_]*), which this app always makes; it was not read$/.exec(_rs);
+      if (_noCol) {
+        return tf("The backup's table {table} has no column {column}, which this app always makes, so the backup was not imported. Nothing was changed.", { table: iso(_noCol[1]), column: iso(_noCol[2]) });
+      }
+      const _noIdx = /^the backup's corpus table ([A-Za-z_][A-Za-z0-9_]*) has no index on ([A-Za-z_][A-Za-z0-9_]*), which this app always makes; it was not read$/.exec(_rs);
+      if (_noIdx) {
+        return tf("The backup's table {table} has no index on {column}, which this app always makes, so the backup was not imported. Nothing was changed.", { table: iso(_noIdx[1]), column: iso(_noIdx[2]) });
+      }
+      // Row 1195: a staged corpus without a table this app always makes (src/backup/merge.py _refuse_unwindowable_keys).
+      const _noTable = /^the backup's corpus has no table ([A-Za-z_][A-Za-z0-9_]*), which this app always makes; it was not read$/.exec(_rs);
+      if (_noTable) {
+        return tf("The backup has no table {table}, which this app always makes, so it was not imported. Nothing was changed.", { table: iso(_noTable[1]) });
+      }
+      if (_rs === "the backup's corpus uses a text ordering (collation) this app does not know; it was not read") {
+        return t("The backup uses a text ordering (collation) this app does not know, so it was not imported. Nothing was changed.");
+      }
+      // Rows 1184/1185 (reads): the staged schema's two other new refusals (src/backup/staged_key.py check_staged_schema).
+      if (_rs === "the backup's corpus holds a table whose columns could not be read; it was not read") {
+        return t("The backup holds a table whose columns could not be read, so it was not imported. Nothing was changed.");
+      }
+      if (_rs === "the backup's corpus holds a definition whose name or text is not text; it was not read") {
+        return t("The backup holds a database definition whose name or text is not text, so it was not imported. Nothing was changed.");
+      }
       // R795 (row 330) and row 337: the early passphrase check's refusals (src/backup/stream_backup.py, and the import
       // queue's in src/backup/import_queue.py) and the two crypto refusals of rows 312 and 329 (src/safety/crypto.py).
       // Each is one whole sentence; a reason is one of four fixed texts, translated too, and anything else leaves the

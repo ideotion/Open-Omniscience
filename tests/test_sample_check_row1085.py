@@ -416,6 +416,9 @@ def test_repeating_keyword_ids_are_never_sampled(backup, tmp_path):
         "INSERT INTO k2 SELECT * FROM keywords WHERE id = (SELECT MIN(id) FROM keywords);"
         "UPDATE k2 SET normalized_term = normalized_term || 'x' WHERE rowid = (SELECT MAX(rowid) FROM k2);"
         "DROP TABLE keywords; ALTER TABLE k2 RENAME TO keywords;"
+        # an index on id, not unique: without one the restore refuses the file before the merge (row 1195), and this test is
+        # about the carry's own guard against repeating ids
+        "CREATE INDEX keywords_id_not_unique ON keywords(id);"
     )
     con.close()
     try:
