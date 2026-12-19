@@ -2609,6 +2609,10 @@
       if (_coll) {
         return tf("The backup's table {table} uses a text ordering (collation) this app does not know, so the backup was not imported. Nothing was changed.", { table: iso(_coll[1]) });
       }
+      const _noCol = /^the backup's corpus table ([A-Za-z_][A-Za-z0-9_]*) has no column ([A-Za-z_][A-Za-z0-9_]*), which this app always makes; it was not read$/.exec(s.trim());
+      if (_noCol) {
+        return tf("The backup's table {table} has no column {column}, which this app always makes, so the backup was not imported. Nothing was changed.", { table: iso(_noCol[1]), column: iso(_noCol[2]) });
+      }
       // Row 1195: a staged corpus without a table this app always makes (src/backup/merge.py _refuse_unwindowable_keys).
       const _noTable = /^the backup's corpus has no table ([A-Za-z_][A-Za-z0-9_]*), which this app always makes; it was not read$/.exec(s.trim());
       if (_noTable) {

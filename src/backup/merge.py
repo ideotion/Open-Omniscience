@@ -2476,6 +2476,13 @@ def _refuse_unwindowable_keys(con: sqlite3.Connection) -> None:
                 "the backup's corpus has no table {table}, which this app always makes; it was not read",
                 table=table,
             ))
+        # A key column the table lacks would read as the text of its own name (SQLite's double-quoted string fallback).
+        if not any(str(c[1]).lower() == key for c in _q(con, f'PRAGMA inc.table_info("{table}")')):
+            raise MergeError(sentence.said(
+                "the backup's corpus table {table} has no column {column}, which this app always makes; it was not read",
+                table=table,
+                column=key,
+            ))
         # One aggregate per statement: SQLite seeks for a lone MIN or MAX and scans the table for the two together.
         lo, lo_value = _q(con, f'SELECT typeof(MIN("{key}")), MIN("{key}") FROM inc."{table}"')[0]  # noqa: S608  # nosec B608 # table and key from the app's own fixed map above, never input
         hi = _q(con, f'SELECT typeof(MAX("{key}")) FROM inc."{table}"')[0][0]  # noqa: S608  # nosec B608 # table and key from the app's own fixed map above, never input
@@ -3137,6 +3144,22 @@ def _insert_window(
     return int(n)
 
 
+def _keyset_hi(con: sqlite3.Connection, src: str, key: str, lo: int, hi_max: int, rows: int) -> int | None:
+    """Row 1193: the upper bound of a window that starts above ``lo`` and holds ``rows`` rows of ``inc.<src>``: the key of
+    the ``rows``-th row past ``lo`` (KEYSET), so a gap in the keys costs nothing. ``None`` when fewer rows remain, i.e.
+    one window to ``hi_max`` holds them all. The keys are whole numbers (``_refuse_unwindowable_keys``); a real between
+    two of them is carried by rounding the bound up, and the bound always moves forward. One index walk of ``rows``
+    entries; ``src`` and ``key`` come from the app's own fixed maps."""
+    found = _q(
+        con,
+        f'SELECT "{key}" FROM inc."{src}" WHERE "{key}" > ? ORDER BY "{key}" LIMIT 1 OFFSET ?',  # noqa: S608  # nosec B608 # table/key names from the app's OWN fixed maps, never input
+        (lo, rows - 1),
+    )
+    if not found:
+        return None
+    return min(hi_max, max(lo + 1, math.ceil(found[0][0])))
+
+
 def _insert_tracked(
     con: sqlite3.Connection,
     batch_id: int,
@@ -3248,19 +3271,15 @@ def _insert_tracked(
     lo_min = int(_q(con, f'SELECT COALESCE(MIN("{src_key}"), 1) - 1 FROM inc."{src}"')[0][0])  # noqa: S608  # nosec B608 # table/column names come from the app's OWN fixed schema maps (design doc D3), never input; src_key is regex-validated above
     hi_max = int(_q(con, f'SELECT COALESCE(MAX("{src_key}"), 0) FROM inc."{src}"')[0][0])  # noqa: S608  # nosec B608 # as above
     step = _window_ids_for(con, src, lo_min, hi_max, src_key)
-    # Row 1193: a window ends at the key of the step-th row past its floor (KEYSET), never at floor + step. On a dense
-    # unique key the two are the same window; on a sparse one (a forged 1 and 2**62) the arithmetic span made one empty
-    # window per step ids, an effectively endless loop, where the keyset makes one window per step ROWS whatever the gaps.
-    nth = f'SELECT "{src_key}" FROM inc."{src}" WHERE "{src_key}" > ? ORDER BY "{src_key}" LIMIT 1 OFFSET ?'  # noqa: S608  # nosec B608 # as above
-    if hi_max - lo_min <= step or not _q(con, nth, (lo_min, step)):  # one window holds every row: no step+1-th row
-        return _insert_window(con, batch_id, table, sql, (lo_min, hi_max))
+    # Row 1193: a window ends at the key of the step-th row past its floor (KEYSET, ``_keyset_hi``), never at floor + step.
+    # On a dense unique key the two are the same window; on a sparse one (a forged 1 and 2**62) the arithmetic span made
+    # one empty window per step ids, an effectively endless loop, where the keyset makes one window per step ROWS.
+    if hi_max - lo_min <= step or _keyset_hi(con, src, src_key, lo_min, hi_max, step + 1) is None:
+        return _insert_window(con, batch_id, table, sql, (lo_min, hi_max))  # one window holds every row
 
     total, lo = 0, lo_min
     while lo < hi_max:
-        found = _q(con, nth, (lo, step - 1))
-        # The key is a whole number (``_refuse_unwindowable_keys``); a real between two of them is carried by rounding the
-        # bound up, and the bound always moves forward.
-        hi = hi_max if not found else min(hi_max, max(lo + 1, math.ceil(found[0][0])))
+        hi = _keyset_hi(con, src, src_key, lo, hi_max, step) or hi_max
         total += _insert_window(con, batch_id, table, sql, (lo, hi))
         # Commit the window, then reopen. The step's progress-handler watcher
         # (see _step_watch) still owns stop-and-tick INSIDE each statement; this
@@ -5685,12 +5704,14 @@ def _adopt_article_metadata(con) -> dict:
     # it should know they are trading a small saving, not breaking a contract.
     # The temp table is dropped on the way out; after a failure it is left for the connection's close (or the next call's
     # DROP) rather than dropped in a ``finally`` whose own error could mask the merge's.
-    if hi_max - lo_min <= step:
+    # Row 1193 (its security read): the same keyset windows as _insert_tracked, so a forged sparse id range (1 and 2**62)
+    # takes one window per step rows here too, never one empty window per step ids.
+    if hi_max - lo_min <= step or _keyset_hi(con, "articles", "id", lo_min, hi_max, step + 1) is None:
         _one(lo_min, hi_max)
     else:
         lo = lo_min
         while lo < hi_max:
-            hi = min(lo + step, hi_max)
+            hi = _keyset_hi(con, "articles", "id", lo, hi_max, step) or hi_max
             _one(lo, hi)
             con.execute("COMMIT")
             con.execute("BEGIN IMMEDIATE")
@@ -11347,17 +11368,21 @@ def merge_custody(staged_custody: Path, origin_fingerprint: str) -> dict:
     its ancestors' chains, so on a 1-million-article backup that was gigabytes: two
     imports on a 7 GB machine were killed in this stage at 5.6 and 6.0 GB, after hours
     of merging, before the swap."""
-    from src.backup.staged_key import StagedKeyError, check_staged_schema, open_staged
+    from src.backup.staged_key import StagedKeyError, StagedSchemaRefused, check_staged_schema, open_staged
 
     src = open_staged(staged_custody)  # keyed when the import sealed it (R829 A3)
     try:
         try:
             check_staged_schema(src)  # foreign input: no row of it is read past an object the app does not make
-        except StagedKeyError:
+        except StagedSchemaRefused:
             from src.backup.staged_key import CUSTODY_REFUSED
 
             # Row 1196: in words that name the custody log, never the corpus (the store the refusal sentences name).
             return {"entries": 0, "imported": 0, "duplicate": 0, "chains": [], "refused": CUSTODY_REFUSED}  # fixed words
+        except StagedKeyError as exc:
+            from src.monitoring.secret_scrub import record_text
+
+            return {"entries": 0, "imported": 0, "duplicate": 0, "chains": [], "refused": record_text(exc)}  # fixed words
         src_tables = {
             r[0] for r in src.execute("SELECT name FROM sqlite_master WHERE type='table'")
         }

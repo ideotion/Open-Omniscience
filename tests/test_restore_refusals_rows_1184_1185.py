@@ -482,14 +482,7 @@ def test_a_missing_window_table_is_refused_before_any_write(tmp_path, monkeypatc
     con.close()
     before = _merge_state(work)
     if not checked:
-        real = merge_mod._q
-
-        def _q_hiding(c, sql, params=()):
-            if "sqlite_master" in sql and params == ("article_mentioned_dates",):
-                return [(1,)]  # the presence check passes: the step then meets the missing table itself
-            return real(c, sql, params)
-
-        monkeypatch.setattr(merge_mod, "_q", _q_hiding)
+        monkeypatch.setattr(merge_mod, "_refuse_unwindowable_keys", lambda con: None)  # the step meets the missing table itself
         with pytest.raises(sqlite3.OperationalError, match="no such table"):
             merge_mod.merge_corpus(inc, work, _META, cache_mb=8)
         return
@@ -531,3 +524,59 @@ def test_the_page_says_both_x12():
             assert d.get(k) and set(re.findall(r"\{\w+\}", d[k])) == set(re.findall(r"\{\w+\}", k)), (p.name, k)
     js = (Path(__file__).resolve().parents[1] / "src" / "static" / "app-backup.js").read_text(encoding="utf-8")
     assert "rep.custody && rep.custody.refused" in js and keys[1] in js
+
+
+# --- the reads of rows 1195 and 1196 ----------------------------------------------------------------------------------
+
+
+def test_a_sparse_article_id_range_finishes_the_metadata_pass_too(tmp_path, monkeypatch):
+    """Row 1193's security read: the article metadata pass windowed by arithmetic too; ids 1, 2 and 2**62 must finish."""
+    import time
+
+    from src.backup import merge as merge_mod
+
+    work, inc = tmp_path / "work.db", tmp_path / "inc.db"
+    _build(work, 0)
+    _build(inc, 3)
+    con = sqlite3.connect(inc)
+    con.execute("PRAGMA foreign_keys=OFF")
+    con.execute("UPDATE articles SET id = 4611686018427387904 WHERE id = 3")
+    con.commit()
+    con.close()
+    monkeypatch.setattr(merge_mod, "_window_ids_for", lambda *a, **k: 1_000)
+    t0 = time.monotonic()
+    merge_mod.merge_corpus(inc, work, _META, cache_mb=8)
+    assert time.monotonic() - t0 < 60
+    assert _rows(work, "SELECT count(*) FROM articles") == [(3,)]
+    src = Path(merge_mod.__file__).read_text(encoding="utf-8")
+    assert "lo + step" not in src  # no window anywhere steps by arithmetic
+
+
+def test_a_window_table_without_its_key_column_is_refused_by_name(tmp_path):
+    from src.backup import merge as merge_mod
+
+    work, inc = tmp_path / "work.db", tmp_path / "inc.db"
+    _build(work, 1)
+    _build(inc, 2)
+    con = sqlite3.connect(inc)
+    con.execute("DROP TABLE article_keywords")
+    con.execute("CREATE TABLE article_keywords (keyword_id INTEGER, frequency INTEGER)")
+    con.commit()
+    con.close()
+    before = _merge_state(work)
+    with pytest.raises(merge_mod.MergeError) as e:
+        merge_mod.merge_corpus(inc, work, _META, cache_mb=8)
+    assert str(e.value) == ("the backup's corpus table article_keywords has no column article_id, which this app always "
+                            "makes; it was not read")
+    assert _merge_state(work) == before
+
+
+def test_a_module_name_followed_by_a_non_ascii_space_is_not_fts5():
+    for text in ("CREATE VIRTUAL TABLE article_fts USING fts5\u00a0(a)", "CREATE VIRTUAL TABLE article_fts USING fts5\u3000"):
+        m = staged_key._USING.match(staged_key._without_comments(text))
+        assert m is None or m.group(1).lower() != "fts5", text
+
+
+def test_the_custody_line_shows_only_for_an_imported_item():
+    js = (Path(__file__).resolve().parents[1] / "src" / "static" / "app-backup.js").read_text(encoding="utf-8")
+    assert "if (_uxOutcome(it.state).ok && rep.custody && rep.custody.refused)" in js

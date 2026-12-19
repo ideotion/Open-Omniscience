@@ -2324,8 +2324,9 @@
         if (it.kind === "corpus" || it.kind === "legacy") {
           const rep = sm.report || sm || {};
           const fmOut = _uxImArtifactFileLines(rep.file_members, t);
-          // Row 1196: a custody log refused for its schema was left out; the rest of the backup was imported.
-          if (rep.custody && rep.custody.refused) {
+          // Row 1196: a custody log refused for its schema was left out; the rest of the backup was imported (said only
+          // once the item is done: a held or discarded item's corpus did not reach the live one).
+          if (_uxOutcome(it.state).ok && rep.custody && rep.custody.refused) {
             fmOut.lines.push(t("The backup's custody log was left out: it holds something this app does not make, so it was not read. The rest of the backup was imported."));
           }
           summaries.push({ ...base, plan: rep.plan || {}, ..._uxPlanExtras(rep),
