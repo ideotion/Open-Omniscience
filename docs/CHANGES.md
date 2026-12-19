@@ -71,13 +71,15 @@ work below); the release notes generated from `docs/ledger/shipped.csv` carry th
   changes something must carry a token the app makes at each start (a program running on your computer can still
   read it); the panic wipe, the uninstall and declining the legal documents, which another program on this computer
   could trigger before, are accepted only from the app's own page, and the panic wipe and uninstall also work from the
-  lock screen; the Quit button of the "waiting for the data drive" page is accepted only from that page.
+  lock screen; the Quit button of the "waiting for the data drive" page is accepted only from that page. Affected:
+  the token, 0.2.0 to 0.6.0; the Quit button, 0.5.0 to 0.6.0.
 - **Nothing kept in the browser** (rows 1025, 1027, 1077): no browser cache of pages and answers; with history off,
   no open search tabs in the browser's storage and no last search in simple mode's session storage; the panic
   wipe removes the personal entries the page kept in the browser. The wipe messages no longer claim to clear the
   browser's cache.
 - **Crafted files** (rows 1033, 1035, 1036): a trail bundle or a backup built to exhaust memory is refused with a
-  plain reason, and each compressed text expands only to the size it declares.
+  plain reason, and each compressed text expands only to the size it declares; one declaring more than 256 MiB is
+  refused, including one an older version stored.
 - **Going offline stops an AI model install** (row 1026): airplane mode, the kill switch or going offline used to
   leave an install download running while the app showed it was offline; now each stops it at once. An install you
   started while the AI download window was open keeps downloading past the window's deadline until it finishes, you
@@ -127,7 +129,9 @@ work below); the release notes generated from `docs/ledger/shipped.csv` carry th
   computer's file cache, "Written and re-read" otherwise; starting a backup never removes or writes over an earlier
   one.
 - **Power cuts** (rows 1072 to 1074): on macOS each point where a file is said to be on disk also flushes the
-  drive's cache (about 1.9 ms each on the CI runner); after a restore the library's folder is flushed too.
+  drive's cache (about 1.9 ms each on the CI runner); after a restore the library's folder is flushed too, so a power
+  cut right after a restore no longer brings the old library back; a restore or a volume backup that runs out of room
+  no longer suggests the volume backup.
 - **Encryption and restore messages** (rows 1047, 1022, 1023): a full drive is named as such; a store in use says
   so instead of "disk I/O error".
 - **Model files on Windows** (row 1004): before the originals are deleted, every copy is read again byte for byte;
@@ -168,7 +172,9 @@ work below); the release notes generated from `docs/ledger/shipped.csv` carry th
   import runs and start again after it (indexing for Insights then, or when Insights next opens if other work is
   still running; the language detection with the next collection pass); the import waits for other writers and says
   what it waits for. Some work is still refused, naming the job: the summary and translation queue, the later backups
-  of a group the Import queue commits together, and work that starts after a backup is unpacked.
+  of a group the Import queue commits together, and work that starts after a backup is unpacked. Stated limit: a
+  single-file item of the Import queue, or one unpacked ahead, can still be refused after 30 s when one of the five
+  paused jobs has not yet reached its safe point (row 1219).
 - **Keep analysis where a sample matches** (row 1085): a new import option, off unless ticked, re-analyses up to 300
   random articles per language from a backup made by another version and keeps that language's analysis where every
   one matches, marking each article (likely under 1% differing, 95% confidence). On a synthetic 20,000-article backup
@@ -181,8 +187,9 @@ work below); the release notes generated from `docs/ledger/shipped.csv` carry th
 
 ### Interface, accessibility and languages
 
-- **Top bar** (rows 1038, 1128, 1129, 1131): nothing moves when collection starts or an import runs; the activity
-  chip keeps a fixed place and shows its whole status on hover.
+- **Top bar** (rows 1038, 1128, 1129, 1131): above 600 px nothing moves when collection starts or an import runs;
+  the activity chip keeps a fixed place and shows its whole status on hover. Between about 1100 and 1240 px the
+  top bar now takes two rows; on phones a hidden chip or import pill no longer makes it taller.
 - **Keyboard and screen readers** (rows 1041, 1042, 1071): calendar cells, cards, rows and pills open with the
   keyboard; every dialog has a name; the Leads carousel no longer announces every slide and stops turning when
   reduced motion is set.
@@ -207,8 +214,8 @@ The fixes for rows 1005, 1017, 1018, 1020, 1111 (Home trends memory), 1178, 1188
 ### Open at this release
 
 The gate's operator rows (A: patents precondition, live medical fetch; B: second and third country, frame budget
-on the reference machine; C: live source checks and one regional law end to end); docket rows 1201 to 1204
-(evidence-save wording and checks, one notes line) and row 1152 (removing a held UCDP release).
+on the reference machine; C: live source checks and one regional law end to end) and docket row 1152 (removing a
+held UCDP release).
 
 ## 0.6.0 — elections and climate, plus breadth (the `0.6` cycle, version set 2026-12-10)
 
