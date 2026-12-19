@@ -845,7 +845,7 @@ def swap_in_corpus(working: Path, target: Path, *, check: Callable[[], None] | N
             at_rest_state.forget("corpus", target)
 
 
-def _flush_corpus_folder(target: Path) -> None:
+def _flush_live_corpus_parent(target: Path) -> None:
     """Flush the folder that holds the live corpus after the swap renamed the merged copy onto it (row 1073).
 
     The merged copy's data was flushed before the move, but the move is a change to the folder, and until the folder
@@ -905,7 +905,7 @@ def _replace_live_corpus(working: Path, target: Path, *, wait_s: float | None = 
         # serving the pre-restore counts. It is dropped by name for that reason,
         # never left to a probe that cannot see the write.
         invalidate_served_counts()
-    _flush_corpus_folder(target)  # row 1073: the rename itself is a change to the folder
+    _flush_live_corpus_parent(target)  # row 1073: the rename itself is a change to the folder
     # The swap happened: whatever the corpus latch said about the file that was live (database/damage.py)
     # was about a file that no longer is. The first failed read of the new one puts it back.
     from src.database import damage
