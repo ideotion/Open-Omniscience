@@ -171,13 +171,30 @@ def _method(frames: list[dict], key: str = "method") -> dict:
 # --------------------------------------------------------------------------- S08-02 S2: the bars, from recorded values only
 # A bar is a NUMBER a measure is judged against, and Q1017 = a (V1-6) allows one only once a release has RECORDED values
 # for it: each entry names the run that set it (which run, which corpus, which date, which machine, which release), so a
-# reader can check the figure against the record it came from. No run has recorded one yet, so the table is EMPTY and
-# every measure reads "no bar set yet": a session never writes a number here from a guess, and the maintainer tunes the
-# numbers in RELEASE_0.8_GATE.md §3 (V1 §2.3). Keys are a K id ("K5") or a K13 block ("K13.law"). Setting a bar does not
-# change a verdict: the verdict grammar stays the spec's target until the ruling that sets the bar also moves it.
+# reader can check the figure against the record it came from. No run has recorded one yet, so the table is EMPTY: a
+# measure whose target the V1 board states shows that target, and one whose target is still the open ruling reads "no bar
+# set yet". A session never writes a number here from a guess, and the maintainer tunes the numbers in
+# RELEASE_0.8_GATE.md §3 (V1 §2.3). Keys are a K id ("K5") or a K13 block ("K13.law"), and nothing else (_bar_key_known):
+# a misspelt key would otherwise sit in the table serving nothing. Setting a bar does not change a verdict: the verdict
+# grammar stays the spec's target until the ruling that sets the bar also moves it.
 #: Every field a bar's provenance must carry, non-empty (run_kpi_selftest and tests/test_kpi_bars.py hold it).
 BAR_PROVENANCE_FIELDS = ("run", "corpus", "date", "machine", "release")
 _BARS: dict[str, dict] = {}
+
+
+#: The K13 blocks a bar may be keyed to: the names _k13_verticals builds, in its order (tests/test_kpi_bars.py holds the two
+#: lists equal).
+K13_BLOCKS = ("climate", "elections", "law", "medical", "osm", "wiki")
+
+
+def _bar_key_known(key) -> bool:
+    """A bar key names a measure the board has ("K5") or one of K13's blocks ("K13.law"); anything else serves nothing."""
+    if not isinstance(key, str):
+        return False
+    parts = key.split(".")
+    if not any(s["id"] == parts[0] for s in _SPECS):
+        return False
+    return len(parts) == 1 or (len(parts) == 2 and parts[0] == "K13" and parts[1] in K13_BLOCKS)
 
 
 def _bar_target_is_open(key: str) -> bool:
@@ -190,7 +207,7 @@ def _bar_target_is_open(key: str) -> bool:
 def bar_for(key: str) -> dict | None:
     """The bar set for a measure or a K13 block, or None (no bar set yet). A copy, so a caller cannot edit the table."""
     bar = _BARS.get(key)
-    if bar is None or not bar_is_honest(bar) or not _bar_target_is_open(key):
+    if bar is None or not _bar_key_known(key) or not bar_is_honest(bar) or not _bar_target_is_open(key):
         return None  # absent, or a guess the self-test names (bars_table_honest): never served as a bar
     return {"value": bar["value"], "unit": bar.get("unit", ""),
             "provenance": {k: str(bar["provenance"][k]) for k in BAR_PROVENANCE_FIELDS}}
@@ -1500,7 +1517,8 @@ def run_kpi_selftest() -> dict:
     bars = [m.get("bar") for m in metrics] + [b.get("bar") for m in metrics for b in (m.get("verticals") or [])]
     _check("bars_only_from_recorded_runs", all(b is None or bar_is_honest(b) for b in bars),
            f"{sum(1 for b in bars if b is not None)} bars set")
-    _check("bars_table_honest", all(bar_is_honest(b) and _bar_target_is_open(k) for k, b in _BARS.items()),
+    _check("bars_table_honest",
+           all(_bar_key_known(k) and bar_is_honest(b) and _bar_target_is_open(k) for k, b in _BARS.items()),
            f"{len(_BARS)} in the table")
 
     failed = sum(1 for c in checks if not c["passed"])
