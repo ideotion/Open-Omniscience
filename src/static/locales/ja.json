@@ -6107,6 +6107,8 @@
   "The backoff ladder runs 1 → 2 → 4 → capped, resetting on a qualified verdict. Shorter means a fixed site is noticed sooner.": "待機の段階は 1 → 2 → 4 → 上限と進み、適格の判定でリセットされます。短くすると、修正されたサイトに早く気づけます。",
   "The backup could not list the parts of its corpus: it may not hold every article.": "バックアップはコーパスの部分を一覧にできませんでした。すべての記事が含まれていない可能性があります。",
   "The backup has no table {table}, which this app always makes, so it was not imported. Nothing was changed.": "バックアップに、このアプリが必ず作るテーブル {table} がないため、インポートされませんでした。何も変更されていません。",
+  "The backup holds a database definition whose name or text is not text, so it was not imported. Nothing was changed.": "バックアップに名前または本文がテキストではないデータベース定義が含まれているため、インポートされませんでした。何も変更されていません。",
+  "The backup holds a table whose columns could not be read, so it was not imported. Nothing was changed.": "バックアップに列を読み取れないテーブルが含まれているため、インポートされませんでした。何も変更されていません。",
   "The backup is written, but its summary file could not be:": "バックアップは書き込まれましたが、その要約ファイルは書き込めませんでした:",
   "The backup uses a text ordering (collation) this app does not know, so it was not imported. Nothing was changed.": "バックアップが、このアプリの知らないテキストの並び順（照合順序）を使っているため、インポートされませんでした。何も変更されていません。",
   "The backup without newsletters was stopped: the clean copy of your corpus could not be made ({reason}). No new backup was written, your earlier backups are untouched, and a backup with the newsletters was not made instead.": "ニュースレターを除いたバックアップを中止しました。コーパスのクリーンなコピーを作成できませんでした（{reason}）。新しいバックアップは書き込まれておらず、以前のバックアップはそのままで、代わりにニュースレターを含むバックアップも作成していません。",

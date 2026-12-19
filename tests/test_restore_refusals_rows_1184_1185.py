@@ -245,6 +245,41 @@ def test_the_page_translates_the_three_refusals():
     assert not out[3].startswith("T["), out  # a sentence that is not exactly the server's stays as it came
 
 
+def test_the_page_translates_the_other_refusals_and_the_queue_prefix():
+    """The reads: no column, no index, the two other staged-schema refusals, and a collation refusal as the import queue and
+    the volume restore show it, after "could not restore this backup: " (classify_restore_error)."""
+    import json
+
+    from tests.test_clickthrough_b13_leftovers import _run_server_text
+
+    msgs = [
+        "the backup's corpus table article_keywords has no column frequency, which this app always makes; it was not read",
+        "the backup's corpus table conflict_events has no index on id, which this app always makes; it was not read",
+        staged_key._SCHEMA_UNREAD,
+        "the backup's corpus holds a schema object whose name or text is not text; it was not read",
+        "could not restore this backup: " + _COLL_TABLE,
+        "could not restore this backup: " + _COLL_BARE,
+    ]
+    out = _run_server_text(msgs, translate=True)
+    assert out[0].startswith("T[The backup's table ") and "frequency" in out[0], out
+    assert out[1].startswith("T[The backup's table ") and "has no index on" in out[1] and "conflict_events" in out[1], out
+    keys = ("The backup holds a table whose columns could not be read, so it was not imported. Nothing was changed.",
+            "The backup holds a database definition whose name or text is not text, so it was not imported. Nothing was changed.")
+    assert out[2] == f"T[{keys[0]}]" and out[3] == f"T[{keys[1]}]", out
+    assert out[4].startswith("T[The backup's table ") and "articles" in out[4], out
+    assert out[5] == f"T[{_KEYS[2]}]", out
+    src = Path(staged_key.__file__).read_text(encoding="utf-8")
+    assert '"' + msgs[3] + '"' in src
+    more = keys + (
+        "The backup's table {table} has no column {column}, which this app always makes, so the backup was not imported. Nothing was changed.",
+        "The backup's table {table} has no index on {column}, which this app always makes, so the backup was not imported. Nothing was changed.",
+    )
+    for p in sorted((Path(__file__).resolve().parents[1] / "src" / "static" / "locales").glob("*.json")):
+        d = json.loads(p.read_text(encoding="utf-8"))
+        for k in more:
+            assert d.get(k) and set(re.findall(r"\{\w+\}", d[k])) == set(re.findall(r"\{\w+\}", k)), (p.name, k)
+
+
 def test_the_three_keys_are_in_all_twelve_locales_with_their_fields():
     import json
 
@@ -351,7 +386,10 @@ def test_the_smallest_whole_number_is_refused(tmp_path):
 
 
 def test_the_key_reads_seek_and_never_scan(tmp_path):
-    """A lone MIN or MAX is a seek; the two together are a scan of the whole table (row 1184's reads)."""
+    """A lone MIN or MAX is a seek; the two together are a scan of the whole table (row 1184's reads).
+
+    The source half pins the code (no MIN and MAX in one statement); the plan half pins SQLite's own behaviour on queries
+    shaped like the code's, not the code's strings themselves."""
     from src.backup import merge as merge_mod
 
     src = Path(merge_mod.__file__).read_text(encoding="utf-8")
@@ -505,6 +543,20 @@ def test_a_refused_custody_log_is_named_as_such(tmp_path):
     out = merge_mod.merge_custody(cust, "t")
     assert out["refused"] == staged_key.CUSTODY_REFUSED
     assert "custody log" in out["refused"] and "corpus" not in out["refused"]
+
+
+def test_a_custody_log_with_a_trigger_is_refused_in_custody_words(tmp_path):
+    """Row 1196 on its own: a custody log holding a trigger (refused on main too, in corpus words) names the custody log."""
+    from src.backup import merge as merge_mod
+
+    cust = tmp_path / "custody.db"
+    con = sqlite3.connect(cust)
+    con.execute("CREATE TABLE custody_entries (seq INTEGER, v TEXT)")
+    con.execute("CREATE TRIGGER tr AFTER INSERT ON custody_entries BEGIN SELECT 1; END")
+    con.commit()
+    con.close()
+    out = merge_mod.merge_custody(cust, "t")
+    assert out["refused"] == staged_key.CUSTODY_REFUSED
 
 
 def test_the_page_says_both_x12():
@@ -669,8 +721,8 @@ def test_the_conflict_table_may_be_absent_but_is_checked_when_present(tmp_path):
     a conflict_events table that is there gets the same checks as every windowed table."""
     from src.backup import merge as merge_mod
 
-    assert merge_mod._WINDOW_TABLES_A_STEP_MAY_LACK == frozenset({"conflict_events"})
-    assert merge_mod._WINDOW_TABLES_A_STEP_MAY_LACK <= set(merge_mod._WINDOW_KEYS)
+    assert frozenset({"conflict_events"}) == merge_mod._WINDOW_TABLES_A_STEP_MAY_LACK
+    assert set(merge_mod._WINDOW_KEYS) >= merge_mod._WINDOW_TABLES_A_STEP_MAY_LACK
     work, inc = tmp_path / "work.db", tmp_path / "inc.db"
     _build(work, 1)
     _build(inc, 2)
