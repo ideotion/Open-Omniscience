@@ -647,10 +647,72 @@ def _without_comments(sql: str) -> str:
     return re.sub(r"/\*.*?(?:\*/|$)|--[^\n]*", " ", sql, flags=re.DOTALL)
 
 
+#: The text orderings (collations) SQLite builds in. The app declares no other, so a staged table or index that names
+#: another is not the app's (row 1185): SQLite accepts the name when the schema loads and fails only when a statement
+#: needs it, which is the merge's DISTINCT, GROUP BY, MIN, MAX or comparison, part-way through the import.
+_BUILT_IN_COLLATIONS = frozenset({"binary", "nocase", "rtrim"})
+
+#: ``COLLATE <name>`` in a schema text with comments removed, the name quoted in any of SQLite's four ways or bare.
+_COLLATE = re.compile(
+    r"\bCOLLATE\s*(?:\"((?:[^\"]|\"\")*)\"|`((?:[^`]|``)*)`|\[([^\]]*)\]|'((?:[^']|'')*)'|([^\s,()]+))",
+    re.IGNORECASE,
+)
+
+#: A table name plain enough to be named in a refusal; any other name is left out of it.
+_PLAIN_TABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
+
+def _unknown_collation(name: object) -> StagedSchemaRefused:
+    """Row 1185's refusal: fixed words, naming the table only when its name is a plain one."""
+    table = str(name or "")
+    if _PLAIN_TABLE.fullmatch(table):
+        return StagedSchemaRefused(sentence.said(
+            "the backup's corpus table {table} uses a text ordering (collation) this app does not know; it was not read",
+            table=table,
+        ))
+    return StagedSchemaRefused("the backup's corpus uses a text ordering (collation) this app does not know; it was not read")
+
+
+def _declares_unknown_collation(sql: str) -> bool:
+    """Whether a table's or index's text names a collation SQLite does not build in (row 1185). Read from the text with
+    comments removed; a name in a string literal counts too, which can only refuse more, never less."""
+    for m in _COLLATE.finditer(_without_comments(sql)):
+        name = next((g for g in m.groups() if g is not None), "")
+        if name.lower() not in _BUILT_IN_COLLATIONS:
+            return True
+    return False
+
+
+def _check_collations(conn: Any, schema: str, typ: str, name: object, sql: str, cols: list) -> None:
+    """Refuse a real table or an index whose text, columns or index keys name a collation SQLite does not build in (row
+    1185). The text is read first; then each column is asked of SQLite itself, which resolves a column's collation when it
+    prepares an ORDER BY on it (``LIMIT 0``: nothing is read), so a name the text reading missed is still found."""
+    if _declares_unknown_collation(sql):
+        raise _unknown_collation(name)
+    quoted = str(name).replace('"', '""')
+    if typ == "index":
+        for key in conn.execute(f'PRAGMA "{schema}".index_xinfo("{quoted}")').fetchall():
+            coll = key[4]
+            if coll is not None and str(coll).lower() not in _BUILT_IN_COLLATIONS:
+                raise _unknown_collation(name)
+        return
+    for c in cols:
+        column = str(c[1]).replace('"', '""')
+        source = f'FROM "{schema}"."{quoted}" ORDER BY 1 LIMIT 0'  # noqa: S608  # nosec B608 # schema asserted an identifier; table and column quoted as identifiers
+        try:
+            conn.execute(f'SELECT "{column}" {source}').fetchall()
+        except db_errors():
+            # The same statement with the collation named BINARY: when that one prepares, the column's own collation is
+            # what failed. Told apart this way, never by the driver's words; any other failure goes on as it was.
+            conn.execute(f'SELECT "{column}" COLLATE BINARY {source}').fetchall()
+            raise _unknown_collation(name) from None
+
+
 def check_staged_schema(conn: Any, schema: str = "main") -> None:
     """Refuse a staged file whose schema holds anything the app does not make itself (R826 b, R829 A1): a trigger,
-    view or virtual table of a name the app never creates, a virtual table on another module, or an object of a type
-    SQLite does not make. Reads only ``sqlite_master``; raises :class:`StagedKeyError` with fixed words."""
+    view or virtual table of a name the app never creates, a virtual table on another module, an object of a type
+    SQLite does not make, or a table or index that names a collation SQLite does not build in (row 1185). Reads the schema
+    only (``sqlite_master``, its PRAGMAs and ``LIMIT 0`` statements), never a row; raises :class:`StagedKeyError` with fixed
+    words."""
     assert schema.isidentifier(), schema
     known = _known_objects()
     rows = conn.execute(f'SELECT type, name, sql, rootpage FROM "{schema}".sqlite_master').fetchall()  # noqa: S608  # nosec B608 # schema asserted an identifier above
@@ -677,6 +739,10 @@ def check_staged_schema(conn: Any, schema: str = "main") -> None:
             cols = conn.execute(f'PRAGMA "{schema}".table_xinfo("{quoted}")').fetchall()
             if any(int(c[6]) in (2, 3) for c in cols):
                 raise StagedSchemaRefused("the backup's corpus holds a generated column this app does not make; it was not read")
+            if not _VIRTUAL_TEXT.match(_without_comments(str(sql or ""))):
+                _check_collations(conn, schema, typ, name, str(sql or ""), cols)
+        if typ == "index":
+            _check_collations(conn, schema, typ, name, str(sql or ""), [])
         # A table with no root page is virtual, whatever its SQL text looks like: a comment inside the text
         # (``CREATE /*x*/ VIRTUAL TABLE``) still loads as a virtual table, so the text is never what decides.
         if typ == "table" and (not rootpage or _VIRTUAL_TEXT.match(_without_comments(str(sql or "")))):

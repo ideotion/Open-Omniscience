@@ -1,0 +1,269 @@
+"""Rows 1184 and 1185: a backup whose staged corpus the app did not make is refused whole, in fixed words, before anything
+is written, instead of failing part-way through the merge with a driver's error.
+
+Row 1184: a windowed merge step reads its key's range with ``int(MIN(..))``/``int(MAX(..))``. A key that is not a whole
+number (a text, a blob, a real at either end) is refused by ``merge._refuse_unwindowable_keys`` before the batch row is
+written. Row 1185: a table or index that names a collation SQLite does not build in loads, and fails only when a statement
+needs the collation; ``staged_key.check_staged_schema`` refuses it when the copy is staged. Each case runs a control with the
+check switched off, which fails with the driver's error the row is about, so the test is not blind.
+"""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from src.backup import staged_key
+
+_META = {"artifact_kind": "oo-backup-2", "origin_fingerprint": "t", "app_version": "0.6", "alembic_rev": "head",
+         "manifest": None}
+
+
+def _build(path: Path, n: int) -> None:
+    from sqlalchemy.orm import sessionmaker
+
+    from src.database.models import Article, Base, Source
+    from tests._app_engine import app_sqlite_engine
+
+    engine = app_sqlite_engine(path, future=True)
+    Base.metadata.create_all(engine)
+    with sessionmaker(bind=engine, future=True)() as s:
+        src = Source(name="s", domain="s.example")
+        s.add(src)
+        s.flush()
+        for i in range(n):
+            s.add(Article(url=f"https://s.example/{i}", canonical_url=f"https://s.example/{i}", source_id=src.id,
+                          title=f"t{i}", content=f"body {i}", hash=f"h{i}", language="en",
+                          created_at=datetime(2026, 1, 1, tzinfo=UTC)))
+        s.commit()
+    engine.dispose()
+    con = sqlite3.connect(path)
+    con.execute("PRAGMA journal_mode=DELETE")
+    con.close()
+
+
+def _rows(path: Path, sql: str) -> list:
+    con = sqlite3.connect(path)
+    try:
+        return con.execute(sql).fetchall()
+    finally:
+        con.close()
+
+
+def _rewrite_schema(path: Path, name: str, change) -> None:
+    """Rewrite one object's text in ``sqlite_master`` (what a forged backup can carry; SQLite loads it as written)."""
+    con = sqlite3.connect(path)
+    try:
+        (sql,) = con.execute("SELECT sql FROM sqlite_master WHERE name = ?", (name,)).fetchone()
+        new = change(sql)
+        assert new != sql, "the rewrite changed nothing"
+        con.execute("PRAGMA writable_schema=ON")
+        con.execute("UPDATE sqlite_master SET sql = ? WHERE name = ?", (new, name))
+        con.commit()
+    finally:
+        con.close()
+
+
+def _with_collation(column: str, collation: str):
+    def change(sql: str) -> str:
+        return re.sub(rf"(\b{column}\s+[A-Z]+(?:\(\d+\))?)", rf"\1 {collation}", sql, count=1)
+    return change
+
+
+def _merge_state(work: Path) -> tuple:
+    return (_rows(work, "SELECT count(*) FROM merge_batches")[0][0], _rows(work, "SELECT count(*) FROM articles")[0][0],
+            _rows(work, "SELECT count(*) FROM merged_rows")[0][0])
+
+
+# --- row 1185 ---------------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("collation", ["COLLATE nosuch", 'COLLATE "nosuch"', "COLLATE [nosuch]", "COLLATE/**/nosuch"],
+                         ids=["bare", "quoted", "bracketed", "comment"])
+def test_an_unknown_collation_on_a_column_is_refused_when_staged(tmp_path, collation):
+    inc = tmp_path / "inc.db"
+    _build(inc, 2)
+    _rewrite_schema(inc, "articles", _with_collation("hash", collation))
+    with pytest.raises(staged_key.StagedSchemaRefused) as e:
+        staged_key.disarm_staged(inc)
+    assert str(e.value) == ("the backup's corpus table articles uses a text ordering (collation) this app does not know; "
+                            "it was not read")
+
+
+def test_an_unknown_collation_on_an_index_key_is_refused_when_staged(tmp_path):
+    inc = tmp_path / "inc.db"
+    _build(inc, 2)
+    _rewrite_schema(inc, "idx_article_keyword_keyword_id", lambda sql: sql.replace("(keyword_id)", "(keyword_id COLLATE nosuch)"))
+    with pytest.raises(staged_key.StagedSchemaRefused, match="table idx_article_keyword_keyword_id uses a text ordering"):
+        staged_key.disarm_staged(inc)
+
+
+def test_the_column_probe_finds_what_the_text_reading_misses(tmp_path, monkeypatch):
+    """The text reading is the first net; SQLite's own resolution of each column is the second."""
+    inc = tmp_path / "inc.db"
+    _build(inc, 2)
+    _rewrite_schema(inc, "articles", _with_collation("hash", "COLLATE nosuch"))
+    monkeypatch.setattr(staged_key, "_declares_unknown_collation", lambda sql: False)
+    with pytest.raises(staged_key.StagedSchemaRefused, match="table articles uses a text ordering"):
+        staged_key.disarm_staged(inc)
+
+
+def test_built_in_collations_and_the_apps_own_schema_pass(tmp_path):
+    inc = tmp_path / "inc.db"
+    _build(inc, 2)
+    staged_key.disarm_staged(inc)  # the app's own schema
+    _rewrite_schema(inc, "articles", _with_collation("hash", "COLLATE NOCASE"))
+    _rewrite_schema(inc, "sources", _with_collation("domain", "collate rtrim"))
+    staged_key.disarm_staged(inc)
+
+
+def test_a_table_name_that_is_not_plain_is_left_out_of_the_refusal(tmp_path):
+    inc = tmp_path / "inc.db"
+    _build(inc, 0)
+    con = sqlite3.connect(inc)
+    con.execute('CREATE TABLE "odd name; x" (v TEXT)')
+    con.commit()
+    con.close()
+    _rewrite_schema(inc, "odd name; x", lambda sql: sql.replace("v TEXT", "v TEXT COLLATE nosuch"))
+    with pytest.raises(staged_key.StagedSchemaRefused) as e:
+        staged_key.disarm_staged(inc)
+    assert str(e.value) == "the backup's corpus uses a text ordering (collation) this app does not know; it was not read"
+
+
+@pytest.mark.parametrize("checked", [True, False], ids=["checked", "control"])
+def test_the_merge_refuses_an_unknown_collation_before_writing(tmp_path, monkeypatch, checked):
+    from src.backup import merge as merge_mod
+
+    work, inc = tmp_path / "work.db", tmp_path / "inc.db"
+    _build(work, 1)
+    _build(inc, 3)
+    _rewrite_schema(inc, "articles", _with_collation("hash", "COLLATE nosuch"))
+    before = _merge_state(work)
+    if not checked:
+        monkeypatch.setattr(staged_key, "_check_collations", lambda *a, **k: None)
+        merge_mod._check_staged_schema_file(inc)  # the schema check passes without the row 1185 check
+        with pytest.raises(sqlite3.OperationalError, match="no such collation sequence"):
+            merge_mod.merge_corpus(inc, work, _META, cache_mb=8)
+        return
+    with pytest.raises(merge_mod.MergeError) as e:
+        merge_mod._check_staged_schema_file(inc)
+    assert "table articles uses a text ordering (collation) this app does not know" in str(e.value)
+    assert _merge_state(work) == before  # nothing was written
+
+
+# --- row 1184 ---------------------------------------------------------------------------------------------------------
+
+
+def _plant_link_row(path: Path, table: str, article_id) -> None:
+    con = sqlite3.connect(path)
+    try:
+        con.execute("PRAGMA foreign_keys=OFF")
+        con.execute("INSERT INTO keywords (term, normalized_term, language) VALUES ('k', 'k', 'en')")
+        kid = con.execute("SELECT max(id) FROM keywords").fetchone()[0]
+        con.execute(f"INSERT INTO {table} (article_id, keyword_id) VALUES (?, ?)", (article_id, kid))  # noqa: S608  # nosec B608 # test literal
+        con.commit()
+    finally:
+        con.close()
+
+
+@pytest.mark.parametrize("table", ["article_keyword_association", "article_keywords"])
+@pytest.mark.parametrize("value", ["abc", b"\x01", 1e300], ids=["text", "blob", "real"])
+def test_a_window_key_that_is_not_a_whole_number_is_refused_before_any_write(tmp_path, table, value):
+    from src.backup import merge as merge_mod
+
+    work, inc = tmp_path / "work.db", tmp_path / "inc.db"
+    _build(work, 1)
+    _build(inc, 3)
+    _plant_link_row(inc, table, value)
+    assert _rows(inc, f"SELECT count(*) FROM {table} WHERE typeof(article_id) != 'integer'") == [(1,)]  # noqa: S608  # nosec B608 # test literal
+    before = _merge_state(work)
+    with pytest.raises(merge_mod.MergeError) as e:
+        merge_mod.merge_corpus(inc, work, _META, cache_mb=8)
+    assert str(e.value) == (f"the backup's corpus table {table} holds a row whose article_id is not a whole number; "
+                            "it was not read")
+    assert _merge_state(work) == before  # no batch row, no article, no provenance row
+
+
+def test_the_control_without_the_preflight_fails_with_the_drivers_value(tmp_path, monkeypatch):
+    """Without the preflight the same backup fails part-way, in a ValueError no person can act on (the row's report)."""
+    from src.backup import merge as merge_mod
+
+    work, inc = tmp_path / "work.db", tmp_path / "inc.db"
+    _build(work, 1)
+    _build(inc, 3)
+    _plant_link_row(inc, "article_keyword_association", "abc")
+    monkeypatch.setattr(merge_mod, "_refuse_unwindowable_keys", lambda con: None)
+    with pytest.raises(ValueError, match="invalid literal for int"):
+        merge_mod.merge_corpus(inc, work, _META, cache_mb=8)
+
+
+def test_whole_numbers_and_an_empty_table_pass(tmp_path):
+    from src.backup import merge as merge_mod
+
+    work, inc = tmp_path / "work.db", tmp_path / "inc.db"
+    _build(work, 0)
+    _build(inc, 3)
+    _plant_link_row(inc, "article_keywords", 1)
+    merge_mod.merge_corpus(inc, work, _META, cache_mb=8)
+    assert _rows(work, "SELECT count(*) FROM articles") == [(3,)]
+
+
+def test_every_windowed_step_has_a_checked_key():
+    from src.backup import merge as merge_mod
+
+    assert set(merge_mod._WINDOW_KEYS) == set(merge_mod._WINDOWED_STEPS)
+    assert merge_mod._WINDOW_KEYS["article_keywords"] == "article_id"
+    assert merge_mod._WINDOW_KEYS["articles"] == "id"
+
+
+# --- the page ---------------------------------------------------------------------------------------------------------
+
+_KEY_ROW = "the backup's corpus table article_keywords holds a row whose article_id is not a whole number; it was not read"
+_COLL_TABLE = "the backup's corpus table articles uses a text ordering (collation) this app does not know; it was not read"
+_COLL_BARE = "the backup's corpus uses a text ordering (collation) this app does not know; it was not read"
+_KEYS = (
+    "The backup's table {table} holds a row whose {column} is not a whole number, so the backup was not imported. "
+    "Nothing was changed.",
+    "The backup's table {table} uses a text ordering (collation) this app does not know, so the backup was not imported. "
+    "Nothing was changed.",
+    "The backup uses a text ordering (collation) this app does not know, so it was not imported. Nothing was changed.",
+)
+
+
+def test_the_page_translates_the_three_refusals():
+    from tests.test_clickthrough_b13_leftovers import _run_server_text
+
+    out = _run_server_text([_KEY_ROW, _COLL_TABLE, _COLL_BARE, _COLL_TABLE.replace("articles", "a; b")], translate=True)
+    assert out[0].startswith("T[The backup's table ") and "article_keywords" in out[0] and "article_id" in out[0], out
+    assert out[1].startswith("T[The backup's table ") and "articles" in out[1], out
+    assert out[2] == f"T[{_KEYS[2]}]", out
+    assert not out[3].startswith("T["), out  # a sentence that is not exactly the server's stays as it came
+
+
+def test_the_three_keys_are_in_all_twelve_locales_with_their_fields():
+    import json
+
+    root = Path(__file__).resolve().parents[1] / "src" / "static" / "locales"
+    files = sorted(root.glob("*.json"))
+    assert len(files) == 12
+    for p in files:
+        d = json.loads(p.read_text(encoding="utf-8"))
+        for k in _KEYS:
+            v = d.get(k)
+            assert v, f"{p.name} lacks {k!r}"
+            assert set(re.findall(r"\{\w+\}", v)) == set(re.findall(r"\{\w+\}", k)), (p.name, k)
+
+
+def test_the_python_sentences_are_the_ones_the_page_reads():
+    """The page matches whole sentences: pin them to the Python texts so a reworded refusal cannot fall back to English."""
+    from src.backup import merge as merge_mod
+
+    assert str(staged_key._unknown_collation("articles")) == _COLL_TABLE
+    assert str(staged_key._unknown_collation("a; b")) == _COLL_BARE
+    src = Path(merge_mod.__file__).read_text(encoding="utf-8")
+    assert ('"the backup\'s corpus table {table} holds a row whose {column} is not a whole number; it was not read"'
+            in src)

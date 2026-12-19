@@ -2598,6 +2598,20 @@
       if (/^could not restore this backup: a drive ran out of space\. Free up space, then import again\.$/.test(s.trim())) {
         return t("Could not restore this backup: a drive ran out of space. Free up space, then import again.");
       }
+      // Rows 1184 and 1185: a backup whose staged corpus the app did not make, refused whole before the merge writes
+      // (src/backup/merge.py _refuse_unwindowable_keys, src/backup/staged_key.py _unknown_collation). The table and the column
+      // are plain names; nothing else of the server's text is shown in another language.
+      const _keyRow = /^the backup's corpus table ([A-Za-z_][A-Za-z0-9_]*) holds a row whose ([A-Za-z_][A-Za-z0-9_]*) is not a whole number; it was not read$/.exec(s.trim());
+      if (_keyRow) {
+        return tf("The backup's table {table} holds a row whose {column} is not a whole number, so the backup was not imported. Nothing was changed.", { table: iso(_keyRow[1]), column: iso(_keyRow[2]) });
+      }
+      const _coll = /^the backup's corpus table ([A-Za-z_][A-Za-z0-9_]*) uses a text ordering \(collation\) this app does not know; it was not read$/.exec(s.trim());
+      if (_coll) {
+        return tf("The backup's table {table} uses a text ordering (collation) this app does not know, so the backup was not imported. Nothing was changed.", { table: iso(_coll[1]) });
+      }
+      if (s.trim() === "the backup's corpus uses a text ordering (collation) this app does not know; it was not read") {
+        return t("The backup uses a text ordering (collation) this app does not know, so it was not imported. Nothing was changed.");
+      }
       // R795 (row 330) and row 337: the early passphrase check's refusals (src/backup/stream_backup.py, and the import
       // queue's in src/backup/import_queue.py) and the two crypto refusals of rows 312 and 329 (src/safety/crypto.py).
       // Each is one whole sentence; a reason is one of four fixed texts, translated too, and anything else leaves the

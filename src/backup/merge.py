@@ -2444,6 +2444,37 @@ _WINDOWED_STEPS: dict[str, str] = {
     "conflict_events": "constraint",  # uq_conflict_event (dataset, version, event_id) + OR IGNORE
 }
 
+#: The column each windowed step slices on (``_insert_tracked``'s ``src_key``). Two link tables have no ``id`` and slice on
+#: ``article_id``. Kept beside :data:`_WINDOWED_STEPS` so the preflight below reads the same keys the windows use.
+_WINDOW_KEYS: dict[str, str] = {
+    step: ("article_id" if step in ("article_keyword_association", "article_keywords") else "id") for step in _WINDOWED_STEPS
+}
+
+
+def _refuse_unwindowable_keys(con: sqlite3.Connection) -> None:
+    """Refuse, before the merge writes anything, a staged table whose window key holds a value that is not a whole number
+    (row 1184).
+
+    The windows slice the key's range in whole numbers: a text or a blob sorts above every number in SQLite, so the
+    range read (``int(MAX(...))``) failed part-way through the merge with a driver's error, and a text that reads as a
+    number would sit outside every window and never be carried. A real at either end of the range would make the range
+    itself whatever size the file says. The app writes whole numbers only, so such a backup is not the app's: the whole
+    import is refused, in fixed words naming the table and the column, and no row is skipped. ``MIN``/``MAX`` read the
+    ends of the key's own index (or of the table, for a rowid key), so the check costs two seeks per table, never a scan.
+    """
+    present = {str(r[0]) for r in _q(con, "SELECT name FROM inc.sqlite_master WHERE type = 'table'")}
+    for table, key in _WINDOW_KEYS.items():
+        if table not in present:
+            continue
+        lo, hi = _q(con, f'SELECT typeof(MIN("{key}")), typeof(MAX("{key}")) FROM inc."{table}"')[0]  # noqa: S608  # nosec B608 # table and key from the app's own fixed map above, never input
+        if lo not in ("integer", "null") or hi not in ("integer", "null"):
+            raise MergeError(sentence.said(
+                "the backup's corpus table {table} holds a row whose {column} is not a whole number; it was not read",
+                table=table,
+                column=key,
+            ))
+
+
 #: Corpus-proportional steps left UNWINDOWED, and why. Each would need a
 #: ``_materialise_rep`` collapse added first -- which is a change to dedup
 #: semantics, not a bounding change, so it is not smuggled in under a performance
@@ -3193,6 +3224,8 @@ def _insert_tracked(
             )
         )
 
+    if _WINDOW_KEYS.get(src) != src_key:  # the preflight (row 1184) checked the keys in _WINDOW_KEYS, and only those
+        raise ValueError(sentence.said("{src!r} windows on a key the preflight does not check", src=sentence.judged(src)))
     sql = insert_sql.replace(_WINDOW_MARK, f' AND i."{src_key}" > ? AND i."{src_key}" <= ?')
     # MIN as well as MAX: SQLite rowids may be negative if a row was inserted
     # with an explicit id, and starting at 0 would silently skip every such row.
@@ -3669,6 +3702,8 @@ def merge_corpus(
                 con.execute(f"PRAGMA inc.cache_size=-{int(cache_mb) * 1024}")
         # The source joins key on (domain, feed_key): ``_merge_sources`` registers the incoming keys as a SQL function
         # (``oo_inc_feed_key``, derived by the ONE feed normaliser) before its first statement.
+        # Row 1184: a window key that is not a whole number refuses the import here, before the batch row or any step writes.
+        _refuse_unwindowable_keys(con)
         con.execute("BEGIN IMMEDIATE")
         results: dict[str, DomainResult] = {}
 
