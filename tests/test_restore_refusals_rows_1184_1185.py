@@ -256,7 +256,7 @@ def test_the_page_translates_the_other_refusals_and_the_queue_prefix():
         "the backup's corpus table article_keywords has no column frequency, which this app always makes; it was not read",
         "the backup's corpus table conflict_events has no index on id, which this app always makes; it was not read",
         staged_key._SCHEMA_UNREAD,
-        "the backup's corpus holds a schema object whose name or text is not text; it was not read",
+        "the backup's corpus holds a definition whose name or text is not text; it was not read",
         "could not restore this backup: " + _COLL_TABLE,
         "could not restore this backup: " + _COLL_BARE,
     ]
@@ -736,3 +736,51 @@ def test_the_conflict_table_may_be_absent_but_is_checked_when_present(tmp_path):
     with pytest.raises(merge_mod.MergeError, match="table conflict_events has no index on id"):
         merge_mod.merge_corpus(inc, work, _META, cache_mb=8)
     assert _merge_state(work) == before
+
+
+# --- the security reads of #2738 ---------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("space", ["\x85", "\xa0", "\u2028"])
+def test_a_collation_name_running_on_past_a_non_sqlite_space_is_read_whole(tmp_path, space):
+    """SQLite's whitespace is five bytes; to it ``nocase<U+0085>x`` is one unknown name, never the built-in ``nocase``. In a
+    partial index's WHERE only the text reading sees it (the column probes do not reach a WHERE)."""
+    inc = tmp_path / "inc.db"
+    _build(inc, 2)
+    _rewrite_schema(inc, "idx_article_keyword_keyword_id",
+                    lambda sql: sql + f" WHERE keyword_id <> 'z' COLLATE nocase{space}x")
+    with pytest.raises(staged_key.StagedSchemaRefused, match="text ordering"):
+        staged_key.disarm_staged(inc)
+
+
+def test_a_refusal_naming_a_definition_is_not_called_a_version_gap():
+    """The staging refusals reach the volume restore through classify_restore_error; none of them may read as an
+    incompatible version (a word "schema" in one did), and the page reads each after the plain prefix."""
+    from src.backup import merge as merge_mod
+
+    for sentence in ("the backup's corpus holds a definition whose name or text is not text; it was not read",
+                     staged_key._SCHEMA_UNREAD, _COLL_TABLE, _COLL_BARE):
+        from src.backup.artifact import ArtifactError
+
+        said = merge_mod.restore_failure_text("restore", ArtifactError(sentence))  # the volume job's text-wrapped form
+        assert said == "could not restore this backup: " + sentence, said
+
+
+def test_a_column_name_the_backup_chose_is_quoted_in_the_row_size_sample(tmp_path):
+    """The row-size sample reads every column the backup's table has, by the backup's own names: a name holding a double
+    quote is an identifier there, never SQL."""
+    from src.backup import merge as merge_mod
+
+    inc = tmp_path / "inc.db"
+    _build(inc, 3)
+    evil = "x\", '') AS BLOB)) + abs(-9223372036854775807-1) + LENGTH(CAST(COALESCE(\"id"
+    con = sqlite3.connect(inc)
+    con.execute(f'ALTER TABLE articles ADD COLUMN "{evil.replace(chr(34), chr(34) * 2)}" TEXT')
+    con.commit()
+    con.close()
+    con = sqlite3.connect(":memory:")
+    try:
+        con.execute("ATTACH DATABASE ? AS inc", (str(inc),))
+        assert merge_mod._avg_row_bytes(con, "articles", 1, 3) > 0
+    finally:
+        con.close()

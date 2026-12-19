@@ -656,7 +656,8 @@ _BUILT_IN_COLLATIONS = frozenset({"binary", "nocase", "rtrim"})
 
 #: ``COLLATE <name>`` in a schema text with comments removed, the name quoted in any of SQLite's four ways or bare.
 _COLLATE = re.compile(
-    r"\bCOLLATE\b\s*(?:\"((?:[^\"]|\"\")*)\"|`((?:[^`]|``)*)`|\[([^\]]*)\]|'((?:[^']|'')*)'|([^\s,()]+))",
+    # SQLite's whitespace is these five bytes only: any other character (U+0085, U+00A0) is part of a name to it
+    r"\bCOLLATE\b[ \t\n\f\r]*(?:\"((?:[^\"]|\"\")*)\"|`((?:[^`]|``)*)`|\[([^\]]*)\]|'((?:[^']|'')*)'|([^ \t\n\f\r,()]+))",
     re.IGNORECASE,
 )
 
@@ -756,7 +757,7 @@ def check_staged_schema(conn: Any, schema: str = "main") -> None:
             # A name or a text stored as bytes still loads (SQLite reads the bytes as text), but every check below reads
             # them as Python text, which is another string, so nothing of the object would be checked (row 1185's
             # security reads). SQLite itself only ever writes them as text.
-            raise StagedSchemaRefused("the backup's corpus holds a schema object whose name or text is not text; it was not read")
+            raise StagedSchemaRefused("the backup's corpus holds a definition whose name or text is not text; it was not read")
         lname = str(name or "").lower()
         if typ not in ("table", "index", "trigger", "view"):
             raise StagedSchemaRefused("the backup's corpus holds a schema object of an unknown kind; it was not read")

@@ -2601,8 +2601,8 @@
       // Rows 1184 and 1185: a backup whose staged corpus the app did not make, refused whole before the merge writes
       // (src/backup/merge.py _refuse_unwindowable_keys, src/backup/staged_key.py _unknown_collation). The table and the column
       // are plain names; nothing else of the server's text is shown in another language.
-      // The import queue and the volume restore put "could not restore this backup: " before a refusal raised while the
-      // backup is staged (backup/merge.py classify_restore_error), so the collation refusals arrive with it there.
+      // The volume restore (and an import-queue volume item) puts "could not restore this backup: " before a refusal raised
+      // while the backup is staged (backup/merge.py classify_restore_error), so the staging refusals arrive with it there.
       const _rs = s.trim().replace(/^could not restore this backup: /, "");
       const _keyRow = /^the backup's corpus table ([A-Za-z_][A-Za-z0-9_]*) holds a row whose ([A-Za-z_][A-Za-z0-9_]*) is not a whole number; it was not read$/.exec(_rs);
       if (_keyRow) {
@@ -2632,7 +2632,7 @@
       if (_rs === "the backup's corpus holds a table whose columns could not be read; it was not read") {
         return t("The backup holds a table whose columns could not be read, so it was not imported. Nothing was changed.");
       }
-      if (_rs === "the backup's corpus holds a schema object whose name or text is not text; it was not read") {
+      if (_rs === "the backup's corpus holds a definition whose name or text is not text; it was not read") {
         return t("The backup holds a database definition whose name or text is not text, so it was not imported. Nothing was changed.");
       }
       // R795 (row 330) and row 337: the early passphrase check's refusals (src/backup/stream_backup.py, and the import

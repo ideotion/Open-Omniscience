@@ -3048,7 +3048,8 @@ def _avg_row_bytes(con: sqlite3.Connection, src: str, lo: int, hi: int, key: str
     # CAST to BLOB so LENGTH counts BYTES: on TEXT it would count characters, and
     # a corpus is not ASCII -- every non-Latin script would be under-counted, i.e.
     # the window would be widest exactly where rows are biggest.
-    expr = " + ".join(f'LENGTH(CAST(COALESCE("{c}", \'\') AS BLOB))' for c in cols)
+    # the names are the backup's own (any column it carries, not only the model's): quoted, never pasted in
+    expr = " + ".join(f"LENGTH(CAST(COALESCE({_ident(c)}, '') AS BLOB))" for c in cols)
     per = max(1, _MERGE_SAMPLE_ROWS // 3)
     span = max(1, hi - lo)
     total, seen = 0.0, 0
