@@ -257,6 +257,11 @@ _FORGED = "VERIFIED       : True  (signature valid)"
     {"query": "q", "match_count": 0, "complete": True,
      "reading": {"expand": True, "expanded_terms": [{"term": "t" * 57, "languages": {_FORGED + "'": 1}}]}},
     {"query": "0" * 300 + _FORGED, "match_count": 0},
+    {"query": "中" * 31 + "x" + _FORGED, "match_count": 0},  # round 4: wide characters take two columns
+    {"query": "q", "match_count": 0, "complete": True,
+     "reading": {"expand": True, "expanded_terms": [{"term": "a" + "あ" * 31 + _FORGED, "languages": {}}]}},
+    {"query": "q", "match_count": 0, "case_name": "中" * 31 + "x" + _FORGED},
+    {"query": "q", "match_count": 0, "case_name": "é" * 63 + _FORGED},
 ])
 def test_no_bundle_field_can_begin_a_visual_row_with_a_forged_verdict(tmp_path, scope):
     """Round 3 security read: on an 80-column terminal, no row but the script's own verdict begins with VERIFIED."""
@@ -265,11 +270,41 @@ def test_no_bundle_field_can_begin_a_visual_row_with_a_forged_verdict(tmp_path, 
     import sys
 
     p = tmp_path / "b.json"
-    p.write_text(json.dumps({"manifest": {"scope": scope, "items": []}, "signature": "00", "public_key": "00"}),
-                 encoding="utf-8")
+    manifest = {"scope": {k: v for k, v in scope.items() if k != "case_name"}, "items": []}
+    if "case_name" in scope:
+        manifest["case_name"] = scope["case_name"]
+    p.write_text(json.dumps({"manifest": manifest, "signature": "00", "public_key": "00"}), encoding="utf-8")
     out = subprocess.run([sys.executable, str(_ROOT / "scripts" / "verify_evidence.py"), str(p)],
                          capture_output=True, text=True, encoding="utf-8", cwd=_ROOT).stdout
-    rows = [line[i:i + 80] for line in out.splitlines() for i in range(0, max(len(line), 1), 80)]
+    rows = [row for line in out.splitlines() for row in _terminal_rows(line, 80)]
     verdicts = [r for r in rows if r.startswith("VERIFIED")]
     assert len(verdicts) == 1 and "True" not in verdicts[0], out
 
+
+
+def _terminal_rows(line: str, width: int) -> list[str]:
+    """``line`` as a terminal of ``width`` columns shows it: a wide or ambiguous East Asian character takes two columns
+    and is never split across rows (as terminals draw it)."""
+    import unicodedata
+
+    rows, row, used = [], "", 0
+    for ch in line:
+        w = 2 if unicodedata.east_asian_width(ch) in ("W", "F", "A") else 1
+        if used + w > width:
+            rows.append(row)
+            row, used = "", 0
+        row += ch
+        used += w
+    rows.append(row)
+    return rows
+
+
+def test_the_appendix_says_no_word_has_forms_beside_an_ignored_meaning():
+    """Round 4 read B: an ignored meaning alone leaves the "no term has forms" line in place (it is still true)."""
+    from src.reporting.methods import _reading_lines
+
+    text = "\n".join(_reading_lines({"expand": True, "near": 5, "expanded_terms": [], "senses_not_applied": ["bank:Q1"]}))
+    assert "The meaning chosen for `bank` is not one of its meanings, so it was ignored" in text
+    assert "No term of the query has forms in other languages" in text
+    text = "\n".join(_reading_lines({"expand": True, "near": 5, "expanded_terms": [], "not_expanded_single_letter": ["d"]}))
+    assert "No term of the query has forms" not in text and "a single letter of an alphabet" in text

@@ -42,6 +42,21 @@ def console_safe(value: object) -> str:
 
 
 FIELD_MAX = 64
+
+
+def display_width(text: str) -> int:
+    """Terminal columns ``text`` takes once escaped (row 1214's security read): a wide or fullwidth character (CJK,
+    most emoji) and an East-Asian-ambiguous one, which CJK terminals draw wide, count 2; every other character counts
+    as long as its escape. An over-count is safe here (a field is cut sooner), an under-count is not."""
+    return sum(_char_width(ch) for ch in str(text))
+
+
+def _char_width(ch: str) -> int:
+    if unicodedata.east_asian_width(ch) in ("W", "F", "A"):
+        return 2
+    return len(console_safe(ch))
+
+
 _HEX = frozenset("0123456789abcdefABCDEF")
 
 
@@ -57,11 +72,11 @@ def console_field(value: object, limit: int = FIELD_MAX, *, whole_hex: bool = Tr
     text = str(value)
     # row 1214 (security read): ``whole_hex=False`` for a field that is not a key or a hash (a query, a word): there a
     # long hex value is cut like any other, since it could push the NEXT field to the start of a visual row
-    if (whole_hex and text and set(text) <= _HEX) or len(console_safe(text)) <= limit:
+    if (whole_hex and text and set(text) <= _HEX) or display_width(text) <= limit:
         return text
     kept, used = 0, 0
     for ch in text:
-        width = len(console_safe(ch))
+        width = _char_width(ch)
         if used + width > limit:
             break
         kept += 1

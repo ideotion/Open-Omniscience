@@ -24,13 +24,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.reporting.console_text import console_field, console_safe  # noqa: E402
 from src.reporting.evidence import verify_bundle  # noqa: E402
 
-#: Row 1214: a value printed alone after a 17-column label is cut to this many columns, so the line fits 79.
+#: Row 1214: a value printed alone after a 17-column label is cut to this many terminal columns (wide characters count
+#: 2), so a line of label and value fits 79 columns: no bundle text can begin a row of an 80-column terminal.
 _VALUE_MAX = 62
 
 
 def _value(value: object) -> str:
     """A bundle value that is not a key or a hash, for the end of its own line (see the scope block)."""
     return console_field(value, limit=_VALUE_MAX, whole_hex=False)
+
+
+def _key(value: object) -> str:
+    """A key or a hash: shown whole when it is hex (compared by eye; hex cannot spell a verdict), else cut like a value."""
+    return console_field(value, limit=_VALUE_MAX)
 
 #: Row 1214: the most expanded terms printed from a bundle's reading (the rest are counted).
 _READING_TERMS_SHOWN = 50
@@ -64,11 +70,11 @@ def main(argv: list[str]) -> int:
         ok, reason = False, "malformed bundle: not the shape this app exports"
     manifest = bundle.get("manifest", {}) if isinstance(bundle, dict) else {}
     manifest = manifest if isinstance(manifest, dict) else {}
-    _say(f"bundle_version : {console_field(manifest.get('bundle_version'))}")
-    _say(f"case_name      : {console_field(manifest.get('case_name'))}")
-    _say(f"generated_at   : {console_field(manifest.get('generated_at'))}")
-    _say(f"item_count     : {console_field(manifest.get('item_count'))}")
-    _say(f"merkle_root    : {console_field(manifest.get('merkle_root'))}")
+    _say(f"bundle_version : {_value(manifest.get('bundle_version'))}")
+    _say(f"case_name      : {_value(manifest.get('case_name'))}")
+    _say(f"generated_at   : {_value(manifest.get('generated_at'))}")
+    _say(f"item_count     : {_value(manifest.get('item_count'))}")
+    _say(f"merkle_root    : {_key(manifest.get('merkle_root'))}")
     # row 1135: a bundle made from a search says which search, how many it matched and that all are in it; that is
     # the signer's statement, checked against the items, not proof of what the signer's library held
     scope = manifest.get("scope")
@@ -119,7 +125,7 @@ def main(argv: list[str]) -> int:
     elif well_formed:
         _say(f"left_out       : {console_field(left_out.get('quarantined'))} set aside (quarantined), "
              f"{console_field(left_out.get('source_being_deleted'))} from a source being deleted (as stated by the signer)")
-    _say(f"public_key     : {console_field(bundle.get('public_key') if isinstance(bundle, dict) else None)}")
+    _say(f"public_key     : {_key(bundle.get('public_key') if isinstance(bundle, dict) else None)}")
     _say(f"VERIFIED       : {ok}  ({reason})")
     return 0 if ok else 1
 
