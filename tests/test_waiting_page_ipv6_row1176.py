@@ -84,6 +84,7 @@ def test_wait_for_volume_binds_through_the_server_choice_and_prints_a_url(monkey
 def test_the_waiting_page_binds_and_answers_on_ipv6_loopback(host):
     state = {"state": {"state": "missing", "detail": "x"}}
     server = dv._waiting_server(host, 0, dv._waiting_handler(state, threading.Event(), host, 0, "n" * 32))
+    serving = False
     try:
         assert server.address_family == socket.AF_INET6
         assert server.socket.getsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY) == 1
@@ -91,12 +92,14 @@ def test_the_waiting_page_binds_and_answers_on_ipv6_loopback(host):
         # The Host check needs the real port, known only after the bind.
         server.RequestHandlerClass = dv._waiting_handler(state, threading.Event(), host, port, "n" * 32)
         threading.Thread(target=server.serve_forever, daemon=True).start()
+        serving = True
         conn = http.client.HTTPConnection("::1", port, timeout=5)
         conn.request("GET", "/", headers={"Host": f"[::1]:{port}"})
         assert conn.getresponse().status == 200
         conn.close()
     finally:
-        server.shutdown()
+        if serving:   # shutdown() waits for serve_forever, so it would hang if that never started
+            server.shutdown()
         server.server_close()
 
 
