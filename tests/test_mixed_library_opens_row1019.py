@@ -13,7 +13,6 @@ from __future__ import annotations
 import gc
 import inspect
 import os
-import shutil
 import sqlite3
 from pathlib import Path
 
@@ -140,11 +139,10 @@ def test_the_merge_working_copy_is_refused_while_a_standard_connection_holds_it(
 def test_a_library_part_rewrite_is_refused_while_a_standard_connection_holds_the_part(tmp_path, monkeypatch):
     """Site segment_open ``_sqlcipher_host`` (an encrypt of a plaintext part): inside ``exclusive_files`` every part
     connection of the registry is closed; one held outside it is refused, and no rewrite file is left."""
-    from tests.test_segment_file_ops_r871 import _PW, _names, _res, _seg
-
     import json
 
     from src.database import at_rest_state, segment_open
+    from tests.test_segment_file_ops_r871 import _PW, _names, _res, _seg
 
     d = tmp_path / "OOS data"
     d.mkdir()
@@ -172,9 +170,8 @@ def test_a_library_part_rewrite_is_refused_while_a_standard_connection_holds_the
         monkeypatch.setattr(connect_mod, "open_hosted", _spy)
         held = sqlite3.connect(part)
         try:
-            with segment_open.exclusive_files(reopen=False):
-                with pytest.raises(segment_open.SegmentUnavailable) as e:
-                    segment_open.rewrite_segment(_seg(1), key_to=_PW)
+            with segment_open.exclusive_files(reopen=False), pytest.raises(segment_open.SegmentUnavailable) as e:
+                segment_open.rewrite_segment(_seg(1), key_to=_PW)
             assert e.value.reason == "in_use", repr(e.value)
             assert refused, "the refusal did not come from the hosting check"
             assert _names(d) == before, "a refused rewrite left a file"
