@@ -127,18 +127,29 @@ def _bar_run(bar):
     return _bar_key(bar)[2] if _bar_key(bar) else None
 
 
+def _bar_unit(bar):
+    return _bar_key(bar)[1] if _bar_key(bar) else None
+
+
 def _moved_block_bars(old, new):
     ob, nb = _block_bars(old), _block_bars(new)
     return {k: {"old_bar": _bar_value(ob.get(k)), "new_bar": _bar_value(nb.get(k)),
+                "old_unit": _bar_unit(ob.get(k)), "new_unit": _bar_unit(nb.get(k)),
                 "old_run": _bar_run(ob.get(k)), "new_run": _bar_run(nb.get(k))}
             for k in sorted(set(ob) | set(nb)) if _bar_key(ob.get(k)) != _bar_key(nb.get(k))}
 
 
-def _bar_note(label: str, old_bar, new_bar, old_run, new_run) -> str:
-    """One bracketed note; when only the run that set the bar moved, it says so rather than print "3 -> 3"."""
-    if old_bar == new_bar and old_bar is not None:
-        return f"  [{label} {_shown(old_bar)}, set again by run {new_run or '?'} (was {old_run or '?'})]"
-    return f"  [{label} {_shown(old_bar)} -> {_shown(new_bar)}]"
+def _bar_note(label: str, old_bar, new_bar, old_run, new_run, old_unit=None, new_unit=None) -> str:
+    """One bracketed note naming what moved: the number or the unit ("3 s -> 3 ms"), and the setting run when it moved.
+
+    Never "3 -> 3": when only the run moved it says the bar was set again, and a unit-only change names both units."""
+    same_value = old_bar == new_bar and old_bar is not None
+    if same_value and (old_unit or "") == (new_unit or ""):
+        return f"  [{label} {_shown(old_bar, old_unit)}, set again by run {new_run or '?'} (was {old_run or '?'})]"
+    note = f"  [{label} {_shown(old_bar, old_unit)} -> {_shown(new_bar, new_unit)}"
+    if same_value and (old_run or "") != (new_run or ""):
+        note += f", set by run {new_run or '?'} (was {old_run or '?'})"
+    return note + "]"
 
 
 def diff_snapshots(old: dict, new: dict) -> dict:
@@ -166,6 +177,8 @@ def diff_snapshots(old: dict, new: dict) -> dict:
             "bar_changed": _bar_key((o or {}).get("bar")) != _bar_key((n or {}).get("bar")),
             "old_bar_run": _bar_run((o or {}).get("bar")),
             "new_bar_run": _bar_run((n or {}).get("bar")),
+            "old_bar_unit": _bar_unit((o or {}).get("bar")),
+            "new_bar_unit": _bar_unit((n or {}).get("bar")),
             "block_bars_changed": _moved_block_bars(o, n),
         })
     counts: dict[str, int] = {}
@@ -187,8 +200,10 @@ def diff_snapshots(old: dict, new: dict) -> dict:
     }
 
 
-def _shown(bar_value) -> str:
-    return "no bar" if bar_value is None else str(bar_value)
+def _shown(bar_value, unit=None) -> str:
+    if bar_value is None:
+        return "no bar"
+    return f"{bar_value} {unit}" if unit else str(bar_value)
 
 
 def format_report(report: dict) -> str:
@@ -201,9 +216,11 @@ def format_report(report: dict) -> str:
             f"  {str(r['id']):4} {str(r['classification']):15} "
             f"{str(r['old_value']):>10} -> {str(r['new_value']):<10}  "
             f"({r['direction']})  {r['name'] or ''}"
-            + (_bar_note("bar", r["old_bar"], r["new_bar"], r.get("old_bar_run"), r.get("new_bar_run"))
+            + (_bar_note("bar", r["old_bar"], r["new_bar"], r.get("old_bar_run"), r.get("new_bar_run"),
+                         r.get("old_bar_unit"), r.get("new_bar_unit"))
                if r.get("bar_changed") else "")
-            + "".join(_bar_note(f"{k} bar", v["old_bar"], v["new_bar"], v.get("old_run"), v.get("new_run"))
+            + "".join(_bar_note(f"{k} bar", v["old_bar"], v["new_bar"], v.get("old_run"), v.get("new_run"),
+                                v.get("old_unit"), v.get("new_unit"))
                       for k, v in (r.get("block_bars_changed") or {}).items())
         )
     lines.append("-" * 72)

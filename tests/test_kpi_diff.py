@@ -181,8 +181,9 @@ def test_a_k13_block_bar_that_moved_is_listed_and_a_reset_from_another_run_count
     old = k13(None, {"value": 3, "provenance": prov_a})
     new = k13({"value": 12, "provenance": prov_a}, {"value": 3, "provenance": prov_b})
     row = m.diff_snapshots(old, new)["metrics"][0]
-    assert row["block_bars_changed"] == {"law": {"old_bar": None, "new_bar": 12, "old_run": None, "new_run": "a"},
-                                         "osm": {"old_bar": 3, "new_bar": 3, "old_run": "a", "new_run": "b"}}
+    assert row["block_bars_changed"] == {
+        "law": {"old_bar": None, "new_bar": 12, "old_unit": None, "new_unit": "", "old_run": None, "new_run": "a"},
+        "osm": {"old_bar": 3, "new_bar": 3, "old_unit": "", "new_unit": "", "old_run": "a", "new_run": "b"}}
     assert row["classification"] == "unchanged"
     report = m.format_report(m.diff_snapshots(old, new))
     assert "[law bar no bar -> 12]" in report and "[osm bar 3, set again by run b (was a)]" in report
@@ -193,3 +194,44 @@ def test_a_nan_bar_in_a_hand_made_snapshot_is_no_bar():
     s = _snap([dict(_m("K7", 0.5, "up", "measured-no-bar"), bar={"value": float("nan")})])
     row = m.diff_snapshots(s, s)["metrics"][0]
     assert row["new_bar"] is None and row["bar_changed"] is False
+
+
+def _bar_snap(bar):
+    return _snap([dict(_m("K7", 0.5, "up", "measured-no-bar"), bar=bar)])
+
+
+def test_a_measure_bar_set_again_by_another_run_names_both_runs_in_the_json_and_the_report():
+    m = _mod()
+    old = _bar_snap({"value": 3, "unit": "s", "provenance": {"run": "a"}})
+    new = _bar_snap({"value": 3, "unit": "s", "provenance": {"run": "b"}})
+    report = m.diff_snapshots(old, new)
+    row = report["metrics"][0]
+    assert row["bar_changed"] is True and row["classification"] == "unchanged"
+    assert (row["old_bar_run"], row["new_bar_run"]) == ("a", "b")
+    assert (row["old_bar_unit"], row["new_bar_unit"]) == ("s", "s")
+    assert "[bar 3 s, set again by run b (was a)]" in m.format_report(report)
+
+
+def test_a_unit_only_change_names_both_units_and_claims_no_new_run():
+    m = _mod()
+    old = _bar_snap({"value": 3, "unit": "s", "provenance": {"run": "a"}})
+    new = _bar_snap({"value": 3, "unit": "ms", "provenance": {"run": "a"}})
+    text = m.format_report(m.diff_snapshots(old, new))
+    assert "[bar 3 s -> 3 ms]" in text
+    assert "set again" not in text and "set by run" not in text
+
+
+def test_a_unit_and_run_change_names_both():
+    m = _mod()
+    old = _bar_snap({"value": 3, "unit": "s", "provenance": {"run": "a"}})
+    new = _bar_snap({"value": 3, "unit": "ms", "provenance": {"run": "b"}})
+    assert "[bar 3 s -> 3 ms, set by run b (was a)]" in m.format_report(m.diff_snapshots(old, new))
+
+
+def test_a_bar_without_a_run_prints_a_question_mark():
+    m = _mod()
+    old = _bar_snap({"value": 3})
+    new = _bar_snap({"value": 3, "provenance": {"run": "b"}})
+    row = m.diff_snapshots(old, new)["metrics"][0]
+    assert row["old_bar_run"] == "" and row["new_bar_run"] == "b"
+    assert "[bar 3, set again by run b (was ?)]" in m.format_report(m.diff_snapshots(old, new))

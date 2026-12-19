@@ -179,8 +179,8 @@ under the import hold), each part's search index is rebuilt from that part's own
 at a time, only when idle, visible and stoppable; every article stays readable, and search says how many articles are
 not yet searchable until the last part is done.
 
-**Security read of 2026-12-19 on the two rows above (PR #2742), with the coordinator, NOT yet ruled.** The written route
-leaves these open for whoever builds 1081.19 and 1081.21: (1) the copy stays under the corpus key, never plaintext on disk
+**Security read of 2026-12-19 on the two rows above (PR #2742), RULED by the coordinator the same day at 11:37 UTC
+(Plan numbers the ruling).** All twelve points are conditions on whoever builds 1081.19 and 1081.21: (1) the copy stays under the corpus key, never plaintext on disk
 at any moment (a byte copy of the ciphertext, its at-rest state equal to the original's as read from the header, temp
 files kept in memory); (2) copy FIRST, then run every check on the copy, and just before the rename confirm the original
 is unchanged (same file, size and time, or a digest taken at copy time), else refuse; (3) the copy lives in the part's own
@@ -196,7 +196,19 @@ none may hold it, or the behaviour is stated (Windows refuses the rename); (8) t
 (10) a part path that is a link or not a regular file is refused; (11) 1081.21's "every article stays readable" needs the
 open path that reads a part whose only difference is its search objects, still exact on everything else, since today
 such a part is refused whole; (12) a stop discards the copy under the leftover rule and never renames a partial index into
-place.
+place. The coordinator made five of them precise and left (1), (3), (5), (6), (8) and (10) as written.
+(2) "Unchanged" means the same device and file id, the same size and the same modification time, checked while the
+per-part lock of (3) has been held for the whole copy; where that lock cannot exclude other writers (another process, or
+a filesystem without usable locks), a digest of the original is compared instead; any mismatch refuses and keeps the
+original. (4) A stray `-journal`, `-wal` or `-shm` is refused, never deleted or replayed by this route, and the refusal
+names the file. (7) If a holder has the part open when the rename comes, the route waits a bounded time, then refuses
+and discards the copy; it never forces a close. (9) The margin is stated in the refusal and in the docs, and the check
+runs before the copy starts. (11) The read path is allowed only when the exact compare of (5) shows every schema row
+outside the search objects identical to this build's: the part is opened read-only, immutable and query-only, its search
+objects are never queried or evaluated, the number of articles not yet searchable is shown, and any other difference
+still refuses the part whole. (12) A stop or a crash at any point leaves the original as the only file in use, and a
+copy's leftovers are removed at the next start under (3). Two security reads on the exact final head when either row is
+built.
 
 **K8-2 — row 3 recorded in §1 (RULED: approved, wording only).** §1 point 2 now names the R1034 floor steps as the
 third non-additive boot path. Nothing to build.
