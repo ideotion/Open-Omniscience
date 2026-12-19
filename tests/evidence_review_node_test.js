@@ -194,3 +194,70 @@ assert.strictEqual(R.evidenceSaveBody(SCOPE_Q, PLAN), SCOPE_Q);
 assert.ok(!("expected" in LS), "the dialog's own selection is not changed");
 
 console.log("evidence review node test: all checks passed");
+
+// Row 1178: a save refused because the list changed reads the review again, so the next save sends the current
+// counts; a save of a closed review touches nothing. Run as real code with a stub page and server.
+(async () => {
+  const names = ["_evNum", "_evListChanged", "evidenceScopeRefusal", "evidenceSaveBody", "evidenceSave"];
+  const LC = "refused: the library changed while this was being made (a listed article was removed, set aside or brought back), so the file would not hold what the review showed. Nothing was written; try again.";
+  const make = (replies) => {
+    const els = { "evidence-status": { textContent: "" }, "evidence-save": { disabled: false, hidden: false } };
+    const sent = [];
+    const env = { painted: 0 };
+    const api = async (url, opts) => {
+      sent.push([url, JSON.parse(opts.body)]);
+      let r = replies.shift();
+      if (typeof r === "function") r = await r();
+      if (r instanceof Error) throw r;
+      return r;
+    };
+    const body = "let _evScope = null, _evPlan = null, _evSeq = 0;\n" +
+      names.map((n) => (n === "evidenceSave" ? "async " : "") + extract(n)).join("\n") +
+      "\nfunction esc(s) { return String(s); }\n" +
+      "return { save: evidenceSave, set: (s, p) => { _evScope = s; _evPlan = p; }, plan: () => _evPlan, bump: () => { _evSeq++; } };";
+    const M = new Function("$", "api", "_evT", "_evTf", "_evPaint", "fmtNum", body)(
+      (id) => els[id], api, () => t, () => tf, () => { env.painted++; }, undefined);
+    return { M, els, sent, env };
+  };
+  const err = (status, detail) => Object.assign(new Error("x"), { status, detail });
+  const P1 = { articles: 3, left_out: { quarantined: 0, source_being_deleted: 0 } };
+  const P2 = { articles: 2, left_out: { quarantined: 1, source_being_deleted: 0 } };
+  const L = { article_ids: [1, 2, 3] };
+
+  let k = make([err(409, LC), P2]);
+  k.M.set(L, P1);
+  await k.M.save();
+  assert.deepStrictEqual(k.sent.map((s) => s[0]), ["/api/reports/evidence", "/api/reports/evidence/plan"]);
+  assert.deepStrictEqual(k.sent[0][1].expected, P1);
+  assert.ok(!("expected" in k.sent[1][1]), "the review is read for the selection itself");
+  assert.strictEqual(k.M.plan(), P2);
+  assert.ok(k.env.painted === 1 && k.els["evidence-status"].textContent.startsWith("The library changed"), k.els["evidence-status"].textContent);
+  assert.ok(!k.els["evidence-save"].disabled && !k.els["evidence-save"].hidden, "the next save can be made");
+
+  k = make([err(409, LC), err(422, { reason: "listed_all_left_out", quarantined: 3, source_being_deleted: 0 })]);
+  k.M.set(L, P1);
+  await k.M.save();
+  assert.ok(k.els["evidence-status"].textContent.startsWith("Every listed article is set aside"), k.els["evidence-status"].textContent);
+  assert.strictEqual(k.M.plan(), P1);
+
+  // a search refusal is not re-read
+  k = make([err(409, "refused: the library changed while this was being made (an article of the search was removed)")]);
+  k.M.set({ query: "q" }, P1);
+  await k.M.save();
+  assert.strictEqual(k.sent.length, 1);
+
+  // the review is closed while the save is in flight: nothing is re-read, and the button of the review open now is
+  // left as it is
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  k = make([() => gate.then(() => err(409, LC))]);
+  k.M.set(L, P1);
+  const pending = k.M.save();
+  k.M.bump();
+  k.els["evidence-save"].disabled = true;
+  release();
+  await pending;
+  assert.strictEqual(k.sent.length, 1, "no re-read for a closed review");
+  assert.ok(k.els["evidence-save"].disabled && k.els["evidence-status"].textContent === "Writing and signing the bundle…");
+  console.log("evidence save refresh node test: all checks passed");
+})().catch((e) => { console.error(e); process.exit(1); });

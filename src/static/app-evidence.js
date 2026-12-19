@@ -169,13 +169,13 @@
             _evPlan = plan; _evPaint();
           } catch (e2) {
             if (mine !== _evSeq) return;
-            said = evidenceScopeRefusal(e2, _evTf()) || said;
-            if (save) save.hidden = true;   // nothing this review can save any more
+            said = evidenceScopeRefusal(e2, _evTf()) || said;   // e.g. every listed article is now left out
           }
         }
         if (status) status.textContent = said;
       } finally {
-        if (save) save.disabled = false;
+        // a save of a closed or reopened review never re-enables the button of the one open now
+        if (save && mine === _evSeq) save.disabled = false;
       }
     }
 
@@ -233,6 +233,7 @@
       if (seq !== _evSeq) return;
       _evScope = sel; _evPlan = plan; _evDone = null;
       const status = $("evidence-status"); if (status) status.textContent = "";
+      const save = $("evidence-save"); if (save) save.disabled = false;
       _evPaint();
       const d = $("evidence-review");
       if (d && !d.open) d.showModal();
