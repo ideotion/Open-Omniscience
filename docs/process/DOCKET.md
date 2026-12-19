@@ -1432,7 +1432,7 @@ Rows 1149-1152 are in lane C8's section above and are not repeated here.
 | 1188 | Dossier bundles (release branch and main) signed quarantined/pending-delete articles. | lane L2; release port (sha 60f7a9cd33e8, 4 reads) in release head fa5ed5fd0, now 50ba78cbd; main fix rides L2's 1178 PR | |
 | 1189 | An id >= 2^63 gives a 500 (main). | lane L2, rides L2's main PR with 1178 | low |
 | 1190 | Row 1019 follow-up lows. | lane M2, queue | low |
-| 1191 | Register catch-up: RULINGS_INDEX/rulings.d R1008-R1098 + DOCKET 1106-1191 statuses. | lane H8, this PR | |
+| 1191 | Register catch-up: RULINGS_INDEX/rulings.d R1008-R1098 + DOCKET 1106-1191 statuses. | lane H8, #2739 | |
 
 Rows already in this docket: the newest owner/status Plan's working file gives, where it differs from the row above.
 
