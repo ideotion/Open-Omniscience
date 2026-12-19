@@ -42,9 +42,11 @@ def phase_request() -> None:
     """A plaintext store with rows; the offer; the request written (no secret in it)."""
     from fastapi.testclient import TestClient
 
+    from src.api.action_token import ACTION_TOKEN_HEADER, token
     from src.api.main import app
 
-    with TestClient(app, base_url="http://localhost") as c:
+    # row 1078: every state-changing route asks for this start's token (a subprocess does not get conftest's default header)
+    with TestClient(app, base_url="http://localhost", headers={ACTION_TOKEN_HEADER: token()}) as c:
         c.post("/api/sources", json={"name": "probe source", "url": "https://example.org/feed", "source_type": "rss"})
         _short_of_three_copies(True)
         state = c.get("/api/system/lock-state").json()["state"]
