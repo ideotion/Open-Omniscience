@@ -6313,6 +6313,7 @@
   "The events catalogue on this install could not be read, so its events are not shown.": "Каталог событий на этой установке не удалось прочитать, поэтому его события не показаны.",
   "The events catalogue on this install was read and holds no events.": "Каталог событий на этой установке прочитан и не содержит событий.",
   "The everyday tasks: leads, reading, search, the world and the numbers. Notes on method and limits sit behind ⓘ.": "Повседневные задачи: зацепки, чтение, поиск, мир и цифры. Заметки о методе и ограничениях скрыты за ⓘ.",
+  "The evidence signing key could not be used, so nothing was signed and no new key was made. The reason: {reason}": "Ключ подписи доказательств не удалось использовать, поэтому ничего не подписано и новый ключ не создан. Причина: {reason}",
   "The exact day is not yet set — only the legal window is known. Confirm at the official source.": "Точный день ещё не назначен — известен только установленный законом период. Проверьте по официальному источнику.",
   "The exact folders cannot be listed while the app is locked.": "Точные папки нельзя перечислить, пока приложение заблокировано.",
   "The exact math": "Точный расчёт",

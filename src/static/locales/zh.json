@@ -6313,6 +6313,7 @@
   "The events catalogue on this install could not be read, so its events are not shown.": "无法读取此安装中的事件目录，因此不显示其中的事件。",
   "The events catalogue on this install was read and holds no events.": "此安装中的事件目录已读取，但不含任何事件。",
   "The everyday tasks: leads, reading, search, the world and the numbers. Notes on method and limits sit behind ⓘ.": "日常任务：线索、阅读、搜索、世界和数据。关于方法和局限的说明在 ⓘ 后面。",
+  "The evidence signing key could not be used, so nothing was signed and no new key was made. The reason: {reason}": "无法使用证据签名密钥，因此没有签署任何内容，也没有创建新密钥。原因：{reason}",
   "The exact day is not yet set — only the legal window is known. Confirm at the official source.": "确切日期尚未确定——只知道法定期间。请在官方来源核实。",
   "The exact folders cannot be listed while the app is locked.": "应用锁定时无法列出确切的文件夹。",
   "The exact math": "精确的计算",

@@ -6313,6 +6313,7 @@
   "The events catalogue on this install could not be read, so its events are not shown.": "تعذّرت قراءة فهرس الأحداث في هذا التثبيت، لذا لا تُعرض أحداثه.",
   "The events catalogue on this install was read and holds no events.": "قُرئ فهرس الأحداث في هذا التثبيت ولا يحتوي على أي حدث.",
   "The everyday tasks: leads, reading, search, the world and the numbers. Notes on method and limits sit behind ⓘ.": "المهام اليومية: الخيوط والقراءة والبحث والعالم والأرقام. ملاحظات المنهج والحدود خلف ⓘ.",
+  "The evidence signing key could not be used, so nothing was signed and no new key was made. The reason: {reason}": "تعذّر استخدام مفتاح توقيع الأدلة، فلم يُوقَّع أي شيء ولم يُنشأ مفتاح جديد. السبب: {reason}",
   "The exact day is not yet set — only the legal window is known. Confirm at the official source.": "لم يُحدَّد اليوم بالضبط بعد — المعروف هو النافذة القانونية فقط. تحقّق من المصدر الرسمي.",
   "The exact folders cannot be listed while the app is locked.": "لا يمكن سرد المجلدات بدقة ما دام التطبيق مقفلًا.",
   "The exact math": "الحساب الدقيق",

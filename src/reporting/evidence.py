@@ -26,7 +26,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
-from cryptography.exceptions import InvalidSignature
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey,
@@ -110,9 +110,11 @@ def _parse_key(path: Path, raw: bytes, passphrase: bytes | None) -> tuple[Ed2551
             pem_key = serialization.load_pem_private_key(raw, password=None)
         except TypeError:
             pem_key = None  # a PEM that is itself password-protected
-        except ValueError:
+        except (ValueError, UnsupportedAlgorithm):
+            # row 1199: a PKCS8 PEM naming an algorithm the library has no code for raises UnsupportedAlgorithm, which is
+            # not a ValueError and used to escape every handler as a bare 500
             pem_key = None
-            unreadable = True  # truncated, or a PEM of another kind (a public key, a certificate)
+            unreadable = True  # truncated, or a PEM of another kind (a public key, a certificate, an unknown algorithm)
         if unreadable:
             raise EvidenceKeyError(
                 f"{path} is not a readable PEM private key (damaged, cut short, or another kind of "

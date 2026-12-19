@@ -6313,6 +6313,7 @@
   "The events catalogue on this install could not be read, so its events are not shown.": "The events catalogue on this install could not be read, so its events are not shown.",
   "The events catalogue on this install was read and holds no events.": "The events catalogue on this install was read and holds no events.",
   "The everyday tasks: leads, reading, search, the world and the numbers. Notes on method and limits sit behind ⓘ.": "The everyday tasks: leads, reading, search, the world and the numbers. Notes on method and limits sit behind ⓘ.",
+  "The evidence signing key could not be used, so nothing was signed and no new key was made. The reason: {reason}": "The evidence signing key could not be used, so nothing was signed and no new key was made. The reason: {reason}",
   "The exact day is not yet set — only the legal window is known. Confirm at the official source.": "The exact day is not yet set — only the legal window is known. Confirm at the official source.",
   "The exact folders cannot be listed while the app is locked.": "The exact folders cannot be listed while the app is locked.",
   "The exact math": "The exact math",
