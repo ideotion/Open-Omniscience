@@ -114,7 +114,8 @@ CONTENT_MARKERS: dict[str, tuple[re.Pattern[str], ...]] = {
             re.M,
         ),
         re.compile(r"\b(?:guarded_session|EthicalFetcher|activate_kill_switch|clear_kill_switch"
-                   r"|import_module|__import__|socketserver|open_connection|multiprocessing\.connection|webbrowser)\b"),
+                   r"|import_module|__import__|socketserver|open_connection|multiprocessing\.connection|webbrowser"
+                   r"|fromhex|b64decode|codecs\.decode|marshal|zipimport)\b"),
         # A plain file that calls into the egress, AI or privacy code is egress code too.
         re.compile(r"(?:^|[;:])[ \t]*+(?:from|import)[ \t]++src\.(?:ingest|llm|privacy)\b", re.M),
     ),
@@ -125,14 +126,17 @@ CONTENT_MARKERS: dict[str, tuple[re.Pattern[str], ...]] = {
     ".html": (re.compile(r"\bensureOnline\s*+\("), re.compile(r"\bconsent\s*+:\s*+true\b"),
               re.compile(r"\b(?:import|from)\s*+[\'\"`](?:https?:)?//", re.I),
               re.compile(r"(?:src|href)\s*+=\s*+[\'\"]?(?:https?:)?//", re.I)),
+    ".svg": (re.compile(r"(?:src|href)\s*+=\s*+[\'\"]?(?:https?:)?//", re.I),
+             re.compile(r"url\(\s*+[\'\"]?(?:https?:)?//|@import", re.I)),
     ".css": (re.compile(r"url\(\s*+[\'\"]?(?:https?:)?//|@import", re.I),),
 }
 CONTENT_MARKERS[".sh"] = (re.compile(r"\b(?:curl|wget|nc|ncat|socat|ssh|scp|rsync)\b"),)
 CONTENT_MARKERS[".bash"] = CONTENT_MARKERS[".sh"]
 CONTENT_MARKERS[".pyw"] = CONTENT_MARKERS[".py"]
-for _ext in (".mjs", ".cjs", ".jsx", ".ts"):
+for _ext in (".mjs", ".cjs", ".jsx", ".ts", ".tsx"):
     CONTENT_MARKERS[_ext] = CONTENT_MARKERS[".js"]
 CONTENT_MARKERS[".htm"] = CONTENT_MARKERS[".html"]
+CONTENT_MARKERS[".xhtml"] = CONTENT_MARKERS[".html"]
 
 #: A ledger fragment, one level under its folder (a path is matched with a regex, never a glob).
 _LEDGER_FRAGMENT = "LEDGER-FRAGMENT"
@@ -202,10 +206,13 @@ def _names(*diff_args: str) -> list[str]:
 
 
 def path_category(path: str) -> str | None:
-    if path.rsplit("/", 1)[-1] == ".gitattributes":
+    if path.rsplit("/", 1)[-1].casefold() == ".gitattributes":
         return "workflows"   # at any depth: it can change how git merges and diffs the tree
+    if path.rsplit("/", 1)[-1].casefold() == ".gitmodules":
+        return "workflows"
+    # Case-folded: on a case-insensitive clone "SRC/Ingest/x.py" is src/ingest/x.py.
     for cat, globs in COORDINATOR_GLOBS.items():
-        if any(fnmatch.fnmatchcase(path, g) for g in globs):
+        if any(fnmatch.fnmatchcase(path.casefold(), g.casefold()) for g in globs):
             return cat
     return None
 
@@ -235,6 +242,9 @@ def text_marker(path: str, text: str | None) -> bool:
         return False
     if _TRUNCATED in text or len(text.encode("utf-8", errors="surrogateescape")) >= _MAX_BLOB:
         return True   # too large to read whole: never assume it is plain
+    if "\x00" in text or text.startswith(("\ufffd\ufffd", "\ufeff\x00")):
+        # UTF-16/32 (a BOM the browser honours) or binary: not text this check can read.
+        return True
     if ext in (".py", ".pyw") and ("\ufffd" in text or _odd_coding(text)):
         # "# coding: utf-7" makes "+AGk-mport socket" an import, and bytes that are not UTF-8
         # (a Latin-1 "s\xbacket" is NFKC "socket") are read by Python, not by this check.
@@ -292,11 +302,14 @@ def _cells(line: str) -> list[str]:
     return [c.strip() for c in re.split(r"(?<!\\)\|", inner)]
 
 
-def _visible(text: str) -> str:
-    """The text GitHub shows for a cell: link and image targets and HTML tags are not shown."""
-    text = re.sub(r"!?\[([^\]]*+)\]\([^)]*+\)", r"\1", text)
-    text = re.sub(r"\[([^\]]*+)\]\[[^\]]*+\]", r"\1", text)
-    return re.sub(r"<[A-Za-z/!][^>]*+>", "", text)
+def _visible(text: str) -> str | None:
+    """The text GitHub shows for a cell, or None when this check will not say what that is.
+    A plain [text](url) link shows its text. Otherwise only plain ASCII (and "×") is read: tags,
+    entities, escapes, images, footnotes, strikethrough or other characters could make GitHub
+    show something other than what is read here, so the table is then not read at all."""
+    text = re.sub(r"(?<![!\\])\[([A-Za-z0-9 .,:;()#/_+'=@%?`-]*+)\]\([^()\s]*+\)", r"\1", text)
+    plain = text.replace("×", "x")
+    return text if re.fullmatch(r"[A-Za-z0-9 \t.,:;()#/_+*'\"=@%?`-]*+", plain) else None
 
 
 def parse_table(body: str) -> dict[str, str]:
@@ -356,10 +369,13 @@ def parse_table(body: str) -> dict[str, str]:
         cells = (_cells(ln) + [""] * len(header))[:len(header)]
         if any(len(c) > _MAX_CELL for c in cells):
             return unreadable
-        label = re.sub(r"\s+", " ", _visible(cells[0]).replace("×", "x").strip("*_ ")).lower()
+        shown = [_visible(c) for c in cells]
+        if None in shown:
+            return unreadable
+        label = re.sub(r"\s+", " ", shown[0].replace("×", "x").strip("*_ ")).lower()
         if label in ("gate", "row"):
             continue
-        rows.setdefault(label, " | ".join(_visible(c) for c in cells[1:]))
+        rows.setdefault(label, " | ".join(shown[1:]))
     return rows
 
 

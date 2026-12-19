@@ -649,9 +649,10 @@ def test_only_what_github_renders_counts():
         rows = pg.parse_table(body)
         assert not any(HEAD.startswith(s) for t in rows.values() for s in pg._shas(t)), body[:80]
     assert pg.check(_body(PLAIN_ROWS), HEAD, DOCS).problems == []
-    # Escaped pipes stay inside their cell; a link's visible text still counts.
-    rows = pg.parse_table(_body(f"| Opus 1 | a \\| b | [{h}](https://x) |\n"))
-    assert rows["opus 1"] == f"a \\| b | {h}"
+    # A plain link's text counts; an escaped pipe is not interpreted (the table is not read).
+    rows = pg.parse_table(_body(f"| Opus 1 | ok | [{h}](https://x) |\n"))
+    assert rows["opus 1"] == f"ok | {h}"
+    assert pg.UNREADABLE in pg.parse_table(_body(f"| Opus 1 | a \\| b | {h} |\n"))
 
 
 def test_bytes_that_are_not_utf8_are_coordinator():
@@ -712,7 +713,7 @@ def test_html_block_starts_above_the_table_make_it_unreadable():
                 "<!-->\n```\nx -->\n\n", "<!--->\n"):
         rows = pg.parse_table(pre + t)
         assert pg.UNREADABLE in rows or not rows, repr(pre)   # never a table naming the head
-    assert pg._visible("abc< z >def") == "abc< z >def"
+    assert pg._visible("abc< z >def") is None
 
 
 def test_nested_gitattributes_shell_and_locale_markup():
@@ -745,3 +746,19 @@ def test_merge_ignores_the_prs_own_merge_attributes(tmp_path, monkeypatch):
         pass
     else:
         raise AssertionError("the PR's own merge=union was honoured")
+
+
+def test_cells_that_could_render_differently_are_not_read():
+    """Round 12 A: tags with quoted '>', footnotes, images, strikethrough, entities."""
+    h = HEAD[:12]
+    for cell in (f'<span title=">" _{h} >ok</span>', f"[^{h}]", f"![{h}](x.png)", f"~~{h}~~",
+                 f"&#x61;{h}", f"{h}\u200b", f"\\{h}"):
+        assert pg.UNREADABLE in pg.parse_table(_body(f"| Opus 1 | ok | {cell} |\n")), cell
+
+
+def test_case_variants_encodings_and_more_markers():
+    assert pg.path_category("SRC/Ingest/x.py") and pg.path_category("a/.GitModules")
+    assert pg.text_marker("src/static/x.js", "\ufeff\x00f\x00e\x00t\x00")
+    assert pg.text_marker("src/static/y.svg", '<image href="https://e.example/a"/>')
+    assert pg.text_marker("lib/z.py", 'exec(bytes.fromhex("696d"))\n')
+    assert pg.text_marker("a.tsx", "new WebSocket(u)")
