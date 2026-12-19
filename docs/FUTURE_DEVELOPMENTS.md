@@ -2115,7 +2115,7 @@ row per person) is private, licensed or confidential, and some toplines circulat
 
 - **In scope: what a publisher has itself made public** — a questionnaire and its topline results published on the
   pollster's, the sponsor's or a public body's own site (a PDF or a page), or required to be published by a code the
-  pollster belongs to. Candidates to check when a data row opens (written from memory, none verified here; each needs its
+  pollster belongs to. Candidates to check when a data row opens (ruled 2026-12-18: Eurobarometer first, the others wait; see the ruling below) (written from memory, none verified here; each needs its
   rules and terms read first): members of the British Polling Council, whose rules are understood to ask for the full
   wording and tables of a poll made public; members of the AAPOR Transparency Initiative; public-body surveys such as the
   European Commission's Eurobarometer, whose questionnaires and results the Commission publishes; and national statistics
@@ -2130,7 +2130,7 @@ row per person) is private, licensed or confidential, and some toplines circulat
 - **Personal data: none.** A published topline is an aggregate; nothing about a respondent is ever stored. A field
   interviewer, a respondent quote or a named panel member, where a publication prints one, is not kept.
 
-**How it arrives (a sketch for the data row to confirm, not a design decision).** The same pattern as the other keyless
+**How it arrives (a sketch for the data row to confirm, not a design decision; ruled 2026-12-18 to fixed file addresses with no listing, and no fetch is built yet: see the ruling below).** The same pattern as the other keyless
 verticals: an operator-chosen list of publishers, one consented fetch per publisher behind the ONE consent popup
 (invariant #14) and the kill switch, robots fail-closed, the document kept as fetched with its date and hash, and the
 questions and toplines extracted from it **with the page or line each came from**, so a reader can check every extracted
@@ -2190,12 +2190,12 @@ on Home as a Lead on its own.
    UCDP ruling: fixed file addresses written into the release, no listing or guessing, a consent naming the host and the
    size in 12 languages, refused in airplane mode, nothing from the library sent, an offline path for a file the person
    downloaded, and an additive table covered by backup, restore, wipe and export. Members of the British Polling Council
-   wait for a separate ruling. *Where this stands:* the build sandbox could not reach the two hosts (europa.eu and
-   data.europa.eu), so every host fact is unverified; reading them is on the maintainer's optional list and blocks nothing.
-   **No fetch is built.**
+   wait for a separate ruling.
 3. *Structural flags first: yes,* each showing the exact printed text and the principle it cites. No per-language wording
    list and no score in 0.8.
-4. *Placement: yes.* The Agenda's Elections coverage view and a country dossier's elections rail only, never a Lead on Home.
+4. *Placement: yes.* The Agenda's elections view (its Elections coverage view) and a country dossier's elections rail only, never a Lead on Home.
+
+With this, the first data row may open.
 
 The second message set the first data row's limits. Build the structural flags and the offline import, and no egress
 code. Do not write a reader for a file layout nobody here has seen: until a real published Eurobarometer «Volume A»
@@ -2204,11 +2204,18 @@ the printed options in order, the published toplines, the publisher, the field d
 source address as text), and a Eurobarometer-specific reader waits. A dropped file is untrusted input: its size is bounded,
 any archive member and uncompressed size checked, no macro or external link followed, no formula evaluated.
 
+*Where this stands (the lane's note, not the ruling's words):* the build sandbox could not reach europa.eu or
+data.europa.eu, so every Eurobarometer host fact (host, terms, robots file, licence, file addresses) is unverified;
+reading the robots file, the terms and the file addresses is on the maintainer's optional list and blocks nothing.
+**No fetch is built.**
+
 *How the first slice is to meet it (the lane's design, not the ruling's words; not yet on main):* the app's own format
 is to be a small JSON file, read only when it is that, with a workbook, an archive or a PDF refused by its first bytes.
-Its flags are to rest on what the file marks (which option is the middle of a scale, a «don't know», or on which side
-of a scale), because the app reads no words; each flag is to say so. So for 0.8 the structural flag above that needs
-the words themselves («two questions in one») waits, the wording flags wait (ruling point 3), the publishers named in
+Its flags are to rest on what the file marks, because the app reads no words: which option is the middle of a scale, a
+«don't know», or on which side of a scale (for *unbalanced options*, *no middle option* and *no «don't know»*); whether
+a question is an agree/disagree statement (a per-question format mark); and which questions share a subject (a
+per-question topic mark, for *order*). Each flag is to say that it rests on the file's marks. So for 0.8 the structural
+flag above that needs the words themselves («two questions in one») waits, the wording flags wait (ruling point 3), the publishers named in
 the scope list other than Eurobarometer wait (point 2), and the consented fetch sketched under «How it arrives» stays
 unbuilt.
 
