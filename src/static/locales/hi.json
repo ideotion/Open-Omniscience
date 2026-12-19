@@ -2744,6 +2744,7 @@
   "How many distinct sources those citing articles come from. This is the ceiling on how many independent paths the citations could represent.": "वे उद्धृत करने वाले लेख कितने अलग-अलग स्रोतों से आते हैं। यह इस बात की अधिकतम सीमा है कि उद्धरण कितने स्वतंत्र रास्तों का प्रतिनिधित्व कर सकते हैं।",
   "How many ingest entries have been recorded late could not be read ({reason}).": "कितनी इनजेस्ट प्रविष्टियाँ विलंब से दर्ज हुईं, यह पढ़ा नहीं जा सका ({reason})।",
   "How many of its articles remain could not be read.": "इसके कितने लेख बचे हैं, यह पढ़ा नहीं जा सका।",
+  "How many of its rows are left could not be counted; look again.": "इसकी कितनी पंक्तियाँ बची हैं, यह गिना नहीं जा सका; फिर से देखें।",
   "How many source articles to draw. Small on purpose: this file is read by a person, and a long file is not read.": "कितने स्रोत लेख लिए जाएँ। जान-बूझकर कम: यह फ़ाइल एक व्यक्ति पढ़ता है, और लंबी फ़ाइल पढ़ी नहीं जाती।",
   "How much disk this lane may come to hold, in total. When it is spent the app keeps recording WHAT changed and stops storing the text — it says so rather than going quiet.": "यह लेन कुल मिलाकर कितनी डिस्क तक पहुँच सकती है। बजट खर्च होने पर ऐप यह दर्ज करना जारी रखता है कि क्या बदला, पर पाठ संग्रहीत करना बंद कर देता है — यह चुप रहने के बजाय यह बात स्पष्ट कहता है।",
   "How much of the import to show": "आयात का कितना हिस्सा दिखाना है",

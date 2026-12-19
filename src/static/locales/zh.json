@@ -2744,6 +2744,7 @@
   "How many distinct sources those citing articles come from. This is the ceiling on how many independent paths the citations could represent.": "这些引用文章来自多少个不同的来源。这是这些引用可能代表的独立路径数量的上限。",
   "How many ingest entries have been recorded late could not be read ({reason}).": "已补录多少条采集条目无法读取（{reason}）。",
   "How many of its articles remain could not be read.": "无法读取其剩余文章的数量。",
+  "How many of its rows are left could not be counted; look again.": "无法统计其剩余的数据行数；请重新查看。",
   "How many source articles to draw. Small on purpose: this file is read by a person, and a long file is not read.": "抽取多少篇源文章。刻意取少：这个文件是给人读的，而过长的文件不会被读完。",
   "How much disk this lane may come to hold, in total. When it is spent the app keeps recording WHAT changed and stops storing the text — it says so rather than going quiet.": "这条通道最终总共可能占用多少磁盘空间。预算耗尽后，应用仍会继续记录发生了什么变化，但不再存储正文——它会明确说明这一点，而不是悄然无声。",
   "How much of the import to show": "导入信息显示多少",

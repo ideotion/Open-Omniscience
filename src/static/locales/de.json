@@ -2744,6 +2744,7 @@
   "How many distinct sources those citing articles come from. This is the ceiling on how many independent paths the citations could represent.": "Aus wie vielen verschiedenen Quellen die zitierenden Artikel stammen. Das ist die Obergrenze dafür, wie viele unabhängige Pfade die Zitate darstellen können.",
   "How many ingest entries have been recorded late could not be read ({reason}).": "Wie viele Erfassungseinträge verspätet eingetragen wurden, konnte nicht gelesen werden ({reason}).",
   "How many of its articles remain could not be read.": "Wie viele Artikel noch übrig sind, konnte nicht gelesen werden.",
+  "How many of its rows are left could not be counted; look again.": "Wie viele ihrer Zeilen übrig sind, konnte nicht gezählt werden; sehen Sie erneut nach.",
   "How many source articles to draw. Small on purpose: this file is read by a person, and a long file is not read.": "Wie viele Quellartikel gezogen werden. Absichtlich wenige: diese Datei wird von einem Menschen gelesen, und eine lange Datei wird nicht gelesen.",
   "How much disk this lane may come to hold, in total. When it is spent the app keeps recording WHAT changed and stops storing the text — it says so rather than going quiet.": "Wie viel Speicherplatz dieser Strang insgesamt belegen darf. Ist das Budget aufgebraucht, zeichnet die App weiterhin auf, WAS sich geändert hat, speichert aber den Text nicht mehr — und sagt das auch, statt einfach zu verstummen.",
   "How much of the import to show": "Wie viel vom Import angezeigt wird",

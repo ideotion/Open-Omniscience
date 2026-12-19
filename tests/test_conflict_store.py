@@ -1221,6 +1221,7 @@ def test_a_removal_whose_last_count_fails_is_still_reported_as_a_removal(factory
     out = S.remove_release(factory, "ged", version="25.1", events=5)
     assert (out["state"], out["rows_left"]) == ("removed", None), "the count stays unknown"
     assert "sweep_failed" not in out and "state_unread" not in out, "the sweep finished and the pointer was read back"
+    assert out["rows_left_unread"] is True
 
 
 def test_a_removal_a_restore_undid_says_the_release_is_held_again(factory, monkeypatch):

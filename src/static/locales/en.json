@@ -2744,6 +2744,7 @@
   "How many distinct sources those citing articles come from. This is the ceiling on how many independent paths the citations could represent.": "How many distinct sources those citing articles come from. This is the ceiling on how many independent paths the citations could represent.",
   "How many ingest entries have been recorded late could not be read ({reason}).": "How many ingest entries have been recorded late could not be read ({reason}).",
   "How many of its articles remain could not be read.": "How many of its articles remain could not be read.",
+  "How many of its rows are left could not be counted; look again.": "How many of its rows are left could not be counted; look again.",
   "How many source articles to draw. Small on purpose: this file is read by a person, and a long file is not read.": "How many source articles to draw. Small on purpose: this file is read by a person, and a long file is not read.",
   "How much disk this lane may come to hold, in total. When it is spent the app keeps recording WHAT changed and stops storing the text — it says so rather than going quiet.": "How much disk this lane may come to hold, in total. When it is spent the app keeps recording WHAT changed and stops storing the text — it says so rather than going quiet.",
   "How much of the import to show": "How much of the import to show",

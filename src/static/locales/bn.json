@@ -2744,6 +2744,7 @@
   "How many distinct sources those citing articles come from. This is the ceiling on how many independent paths the citations could represent.": "সেই উদ্ধৃতকারী নিবন্ধগুলি কতগুলি পৃথক উৎস থেকে এসেছে। উদ্ধৃতিগুলি সর্বোচ্চ কতগুলি স্বাধীন পথের প্রতিনিধিত্ব করতে পারে, এটি তারই ঊর্ধ্বসীমা।",
   "How many ingest entries have been recorded late could not be read ({reason}).": "কতগুলি ইনজেস্ট এন্ট্রি বিলম্বে লিপিবদ্ধ হয়েছে তা পড়া যায়নি ({reason})।",
   "How many of its articles remain could not be read.": "এর কতগুলো নিবন্ধ বাকি আছে তা পড়া যায়নি।",
+  "How many of its rows are left could not be counted; look again.": "এর কতগুলো সারি বাকি আছে তা গোনা যায়নি; আবার দেখুন।",
   "How many source articles to draw. Small on purpose: this file is read by a person, and a long file is not read.": "কতগুলি উৎস নিবন্ধ নেওয়া হবে। ইচ্ছাকৃতভাবে অল্প: এই ফাইলটি একজন মানুষ পড়েন, আর লম্বা ফাইল পড়া হয় না।",
   "How much disk this lane may come to hold, in total. When it is spent the app keeps recording WHAT changed and stops storing the text — it says so rather than going quiet.": "এই লেন মোট কতটা ডিস্ক দখল করতে পারে। বাজেট শেষ হয়ে গেলে অ্যাপ কী পরিবর্তিত হয়েছে তা লিপিবদ্ধ করতে থাকে, কিন্তু লেখা সংরক্ষণ বন্ধ করে দেয় — চুপ করে থাকার বদলে এটি স্পষ্ট জানিয়ে দেয়।",
   "How much of the import to show": "আমদানির কতটা দেখানো হবে",

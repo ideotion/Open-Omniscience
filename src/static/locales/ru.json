@@ -2744,6 +2744,7 @@
   "How many distinct sources those citing articles come from. This is the ceiling on how many independent paths the citations could represent.": "Из скольких различных источников происходят эти цитирующие статьи. Это верхняя граница числа независимых путей, которые могут представлять ссылки.",
   "How many ingest entries have been recorded late could not be read ({reason}).": "Сколько записей о загрузке записано с опозданием, прочитать не удалось ({reason}).",
   "How many of its articles remain could not be read.": "Не удалось прочитать, сколько его статей осталось.",
+  "How many of its rows are left could not be counted; look again.": "Не удалось подсчитать, сколько её строк осталось; посмотрите снова.",
   "How many source articles to draw. Small on purpose: this file is read by a person, and a long file is not read.": "Сколько исходных статей взять. Намеренно мало: этот файл читает человек, а длинный файл не читают.",
   "How much disk this lane may come to hold, in total. When it is spent the app keeps recording WHAT changed and stops storing the text — it says so rather than going quiet.": "Сколько места на диске может в итоге занять этот канал, всего. Когда бюджет израсходован, приложение продолжает записывать, ЧТО изменилось, но перестаёт хранить текст — и сообщает об этом, а не молчит.",
   "How much of the import to show": "Сколько подробностей импорта показывать",

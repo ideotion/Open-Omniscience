@@ -83,6 +83,8 @@ def _load_worker(ctx, *, origin: str, dataset: str | None = None, ticket: str | 
         return _remove_worker(ctx, dataset or "", version, events)
     if held is None or (dataset is not None and dataset not in held):
         # Every fetch and import names what its confirm showed: refused before any download or read, never let replace unchecked.
+        _PENDING.pop(ticket or "", None)
+        _note(dataset, origin, False, "other")
         raise ValueError("the release the confirm named as held is required")
     from src.conflict import fetch as F
     from src.conflict.files import ReleaseRefused, check_release

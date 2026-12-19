@@ -2744,6 +2744,7 @@
   "How many distinct sources those citing articles come from. This is the ceiling on how many independent paths the citations could represent.": "من كم مصدرًا مختلفًا تأتي تلك المقالات المستشهِدة. هذا هو الحد الأقصى لعدد المسارات المستقلة التي يمكن أن تمثلها الاستشهادات.",
   "How many ingest entries have been recorded late could not be read ({reason}).": "تعذّرت قراءة عدد قيود الإدخال التي سُجّلت متأخراً ({reason}).",
   "How many of its articles remain could not be read.": "تعذّرت قراءة عدد مقالاته المتبقية.",
+  "How many of its rows are left could not be counted; look again.": "تعذّر عدّ ما تبقى من صفوفه؛ راجع من جديد.",
   "How many source articles to draw. Small on purpose: this file is read by a person, and a long file is not read.": "عدد المقالات المصدرية التي تُسحب. قليل عن قصد: هذا الملف يقرأه إنسان، والملف الطويل لا يُقرأ.",
   "How much disk this lane may come to hold, in total. When it is spent the app keeps recording WHAT changed and stops storing the text — it says so rather than going quiet.": "مقدار ما قد يشغله هذا المسار على القرص، إجمالاً. وعندما تُستنفد الميزانية، يستمر التطبيق في تسجيل ما الذي تغيّر ويتوقف عن تخزين النص — ويُعلن ذلك بدلاً من أن يصمت.",
   "How much of the import to show": "مقدار ما يُعرض من الاستيراد",

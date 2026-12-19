@@ -2744,6 +2744,7 @@
   "How many distinct sources those citing articles come from. This is the ceiling on how many independent paths the citations could represent.": "それらの引用記事が何件の異なる情報源から来ているか。引用が表しうる独立した経路数の上限です。",
   "How many ingest entries have been recorded late could not be read ({reason}).": "遅れて記録された取り込みエントリの件数は読み取れませんでした（{reason}）。",
   "How many of its articles remain could not be read.": "残っている記事の数を読み取れませんでした。",
+  "How many of its rows are left could not be counted; look again.": "残っている行数を数えられませんでした。もう一度確認してください。",
   "How many source articles to draw. Small on purpose: this file is read by a person, and a long file is not read.": "取り出す元記事の件数。意図的に少なくしています。このファイルは人が読むものであり、長いファイルは読まれないからです。",
   "How much disk this lane may come to hold, in total. When it is spent the app keeps recording WHAT changed and stops storing the text — it says so rather than going quiet.": "このレーンが合計で保持することになりうるディスク量です。予算を使い切ると、アプリは何が変わったかの記録は続けつつ、本文の保存を停止します — 黙って止まるのではなく、その旨を伝えます。",
   "How much of the import to show": "インポートの表示量",

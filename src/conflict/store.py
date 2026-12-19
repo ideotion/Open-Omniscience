@@ -224,7 +224,9 @@ def load_release(
                     raise _HeldChanged()
                 s.commit()
     except _HeldChanged:
-        # Always guarded: a pointer that moved names a release this load did not make live, whatever its version.
+        # Always guarded: a pointer that moved names a release this load did not make live, whatever its version. (Moved to this
+        # very version with another count, it would keep this load's rows: unreachable while the one conflict job runs alone
+        # and a restore neither runs beside it nor starts during it.)
         with contextlib.suppress(Exception):
             _drop_rows(session_factory, dataset, None, only=version)
         return _held_changed(dataset, version, held_now, leftovers)
@@ -284,7 +286,7 @@ def remove_release(session_factory: Callable[[], Session], dataset: str, *, vers
     removed, failed = _sweep_unheld(session_factory, dataset, stopping)
     left: int | None = None
     back: tuple[str, int] | None = None
-    unread = False
+    unread = count_unread = False
     try:
         with session_factory() as s:
             back = _held_ref(s, dataset)
@@ -293,8 +295,9 @@ def remove_release(session_factory: Callable[[], Session], dataset: str, *, vers
     if not unread:
         try:
             left = unheld_rows(session_factory, dataset)
-        except Exception:  # noqa: BLE001 - the count stays unknown (None), said as such
+        except Exception:  # noqa: BLE001 - the count stays unknown (None), said as such (rows_left_unread)
             left = None
+            count_unread = True
     out: dict = {"state": "removed" if version is not None else "cleared", "dataset": dataset, "version": version,
                  "events": events, "rows_removed": removed, "rows_left": left}
     if back is not None:
@@ -302,6 +305,8 @@ def remove_release(session_factory: Callable[[], Session], dataset: str, *, vers
         out.update(state="held_again", held_version=back[0], held_events=back[1])
     if failed:
         out["sweep_failed"] = True
+    if count_unread:
+        out["rows_left_unread"] = True
     if unread:
         out["state_unread"] = True  # what is held now could not be read back: said so, never assumed
     return out
@@ -324,7 +329,7 @@ def _sweep_unheld(session_factory: Callable[[], Session], dataset: str, stopping
                 gone = cast(CursorResult, s.execute(
                     delete(EventRow).where(EventRow.id.in_(ids), ~exists().where(ConflictDataset.dataset == dataset))))
                 s.commit()
-                if not gone.rowcount:
+                if not gone.rowcount or gone.rowcount < 0:  # all guarded, or a count the driver did not give
                     break
                 removed += int(gone.rowcount)
     except Exception:  # noqa: BLE001 - the store locked, busy or swapped: reported, never raised past the removal

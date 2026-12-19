@@ -186,6 +186,7 @@
     }
     const leftNote = () => (r.sweep_failed ? " " + _t("Clearing its rows stopped on an error.") : "")
       + (r.state_unread ? " " + _t("What is held now could not be read back; look again.") : "")
+      + (r.rows_left_unread ? " " + _t("How many of its rows are left could not be counted; look again.") : "")
       + (r.rows_left ? " " + _tf("{n} of its rows were not cleared yet; no view shows them. Clear them below, or the next load of this dataset clears them.", {n: r.rows_left}) : "");
     if (r.state === "removed") {
       ooLive(followEl, () => _tf("Removed {name} version {version}: {n} events.", {name: _name(r.dataset), version: r.version, n: r.events || 0})

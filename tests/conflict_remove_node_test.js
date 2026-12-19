@@ -114,5 +114,9 @@ const HELD = {datasets: {ged: {held: true, version: "26.1", events: 300, countri
   p = page({status: HELD, job: {state: "done", result: {state: "removed", dataset: "ged", version: "26.1", events: 300, rows_left: 4, sweep_failed: true}}});
   await p.w.conflictRemove("ged", "26.1", 300);
   assert.ok(/stopped on an error.*4 of its rows/.test(p.el("conflict-status").textContent));
+  // A count that could not be taken is said, never drawn as nothing left.
+  p = page({status: HELD, job: {state: "done", result: {state: "removed", dataset: "ged", version: "26.1", events: 300, rows_left: null, rows_left_unread: true}}});
+  await p.w.conflictRemove("ged", "26.1", 300);
+  assert.ok(/could not be counted/.test(p.el("conflict-status").textContent));
   console.log("conflict_remove_node_test: ok");
 })().catch((e) => { console.error(e); process.exit(1); });
