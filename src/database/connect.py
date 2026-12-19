@@ -1860,7 +1860,12 @@ def open_hosted(path: Path | str, opener: Any) -> Any:
     The marking ends once the connection's close has succeeded (:class:`~src.database.sqlcipher_hosted.HostedConnection`:
     its own ``close``, or the close its ``__del__`` makes when it is collected unclosed, which runs before the handle is
     freed); a close that fails keeps it, so the file stays refused rather than shared. The proof is per process: another
-    process's connection is not this hazard, its locks are seen."""
+    process's connection is not this hazard, its locks are seen.
+    Stated limit (row 1190): a second open of a file already hosted skips the descriptor reads, and its only check that it
+    opened the file that was checked is that the name leads to it again once the open is done; a rename away and back
+    during that open is not seen (the files hosted are the app's own private working copies, which nothing renames
+    meanwhile). On a volume without inode numbers a file is known by its real path (``_Ident``), so a rename there changes
+    its identity: a file renamed while hosted is no longer refused under its new name."""
     from src.database.sqlcipher_hosted import HostedConnection
 
     ident = _file_ident(path)
@@ -1880,6 +1885,7 @@ def open_hosted(path: Path | str, opener: Any) -> Any:
             already = _HOSTED.get(ident, 0) > 0 and ident not in _UNVERIFIED
             _HOSTED[ident] = _HOSTED.get(ident, 0) + 1
         conn = None
+        swapped: _Ident | None = None  # row 1190: the file the name led to instead, when that refused the open
         try:
             if not already:
                 seen = _descriptors_on(ident)
@@ -1889,7 +1895,9 @@ def open_hosted(path: Path | str, opener: Any) -> Any:
                     raise SharedOpenRefused()
             conn = opener(HostedConnection)
             conn._oo_release = release  # from here every successful close releases it, collected or not
-            if _file_ident(path) != ident:
+            now = _file_ident(path)
+            if now != ident:
+                swapped = now
                 raise SharedOpenRefused()  # the name led to another file by the end of the open: that one was never checked
             if not already:
                 seen = _descriptors_on(ident)
@@ -1903,13 +1911,38 @@ def open_hosted(path: Path | str, opener: Any) -> Any:
             else:
                 try:
                     conn.close()
-                except Exception:  # noqa: BLE001 - still open: left marked; the connection's __del__ releases after its close
-                    with _hosted_locked():
-                        _UNVERIFIED.add(ident)  # never verified: the next hosted open of the file checks again
+                except BaseException as close_exc:  # still open: left marked; its __del__ releases after its close
+                    # Row 1190: any failure of the close, an interrupt included, keeps the marking UNVERIFIED (before, only
+                    # an ``Exception`` did, and an interrupted close left a never-checked marking read as checked).
+                    _keep_unclosed_marked(conn, ident, swapped, release)
+                    if not isinstance(close_exc, Exception):
+                        raise
                 else:
                     release()  # closed (whether or not its release was attached yet); once only
             raise
     return conn
+
+
+def _keep_unclosed_marked(conn: Any, ident: _Ident, swapped: _Ident | None, release: Any) -> None:
+    """Row 1190: a refused hosted open whose close failed leaves its connection open. The file checked stays marked, as
+    never verified (the next hosted open of it reads the descriptors again). When the refusal was a name that led to
+    another file by the end of the open, the connection may be on THAT file, which was never marked: it is marked too
+    (never verified), and the connection's eventual successful close releases both. Stated limit: ``swapped`` is where the
+    name led just after the open, the best this process can tell of the file the driver opened."""
+    with _hosted_locked():
+        _UNVERIFIED.add(ident)  # never verified: the next hosted open of the file checks again
+        if swapped is None or swapped == ident:
+            return
+        _HOSTED[swapped] = _HOSTED.get(swapped, 0) + 1
+        _UNVERIFIED.add(swapped)
+    once = threading.Lock()
+
+    def release_both() -> None:
+        release()
+        if once.acquire(blocking=False):
+            _release_hosted(swapped)
+
+    conn._oo_release = release_both
 
 
 def refuse_keyless_attach_beside_standard(conn: Any, path: Path | str) -> None:
@@ -1917,7 +1950,11 @@ def refuse_keyless_attach_beside_standard(conn: Any, path: Path | str) -> None:
     :class:`SharedOpenRefused` while another descriptor of this process is on it (a standard-library connection holding it:
     two SQLite libraries on one file). Before a standard-library connection ATTACHes it, refuse while a sqlcipher3 one
     hosts it (the audit hook sees no ATTACH). The ATTACHed file is not marked as hosted: these are an import's own staged
-    members, which no standard-library connection opens while they are attached (stated limit)."""
+    members, which nothing else of the app opens while they are attached keyless (stated limit). Row 1190: the one open
+    beside an attached staged copy, the integrity walk that runs beside a merge (``merge._quick_check_alongside``), reads
+    a staged CORPUS, which is always sealed (keyed) before the merge attaches it, so it never meets a keyless ATTACH.
+    Stated limit, safe side: on the sqlcipher3 side every other descriptor on the file counts, another sqlcipher3
+    connection's too, so a plaintext file a hosted connection holds is refused rather than attached beside it."""
     refusal = keyless_attach_refusal(conn, path)
     if refusal is not None:
         raise refusal

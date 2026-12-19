@@ -75,6 +75,10 @@ DAMAGED = "the backup's corpus is damaged: it could not be read in full, so noth
 DISK_FULL = "there was not enough free disk space to stage the backup's corpus, so nothing was imported"
 IN_USE = "another program is using the staged copy of the backup"
 NOT_PREPARED = "the backup's copy could not be prepared for the import, so nothing was read from it"
+#: Row 1190: the staged member was open on another connection of this app (row 1019's refusal), so it was not sealed:
+#: unlike ``IN_USE`` it names no other program, and unlike ``NOT_PREPARED`` it says that trying again can help.
+IN_USE_HERE = ("the staged copy of the backup was open on another connection of this app, so nothing was read from it; "
+               "try the import again once that work has finished")
 
 #: SQLite's primary result code for a full disk (or a page limit reached), ``SQLITE_FULL``.
 _SQLITE_FULL = 13
@@ -507,8 +511,10 @@ def seal_plaintext(path: os.PathLike[str] | str) -> None:
             # Row 1019 (R1061): the plaintext member through sqlcipher3 only while no standard-library connection of this
             # process holds it, and none opens it until this one closes (two SQLite libraries do not see each other's locks).
             src = open_hosted(p, lambda factory: sqc.connect(str(p), check_same_thread=True, factory=factory))
-    except SharedOpenRefused:
-        raise StagedKeyError(NOT_PREPARED) from None
+    except SharedOpenRefused as exc:
+        # Row 1190: the two refusals apart: this app's own connection held it (try again), or this system cannot list its
+        # own open files (trying again does not help).
+        raise StagedKeyError(NOT_PREPARED if exc.cannot_tell else IN_USE_HERE) from None
     try:
         _harden(src)
         # The export's index builds sort the plaintext's rows; a temp FILE would hold those sort runs in the clear in the OS

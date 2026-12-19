@@ -1,0 +1,144 @@
+"""Row 1190: the lows left by row 1019's reads (PR #2729) on the hosted open of a plaintext file through sqlcipher3.
+
+- A refused open whose close fails keeps its marking UNVERIFIED whatever the close raised (an interrupt included).
+- A refusal because the name led to ANOTHER file by the end of the open, whose close then fails, marks that other file
+  too (the open connection may be on it), and the connection's eventual close releases both.
+- The lane merge's keyless-ATTACH check runs inside the same ``sqlite_opening()`` as the ATTACH (as ``connect.attach``).
+- The seal tells this app's own holder ("try again") apart from a system that cannot tell."""
+from __future__ import annotations
+
+import os
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from src.database import connect as connect_mod
+from src.database.connect import SharedOpenRefused, have_driver, hosted_holds
+
+needs_driver = pytest.mark.skipif(not have_driver(), reason="sqlcipher3 not installed")
+posix_only = pytest.mark.skipif(os.name != "posix", reason="descriptor listing (/proc/self/fd, /dev/fd)")
+
+
+def _plain(path: Path) -> Path:
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE t (x)")
+    con.execute("INSERT INTO t VALUES (1)")
+    con.commit()
+    con.close()
+    return path
+
+
+def _stuck_opener(p: Path, kept: list, error: BaseException, before=None):
+    from sqlcipher3 import dbapi2 as sqc
+
+    def opener(factory):
+        class Stuck(factory):
+            fail = True
+
+            def close(self):
+                if Stuck.fail:
+                    raise error
+                super().close()
+
+        if before is not None:
+            before()
+        kept.append(sqc.connect(str(p), factory=Stuck))
+        return kept[-1]
+
+    return opener
+
+
+@needs_driver
+@posix_only
+def test_an_interrupted_close_of_a_refused_open_keeps_the_marking_unverified(tmp_path, monkeypatch):
+    """The close raising a ``BaseException`` that is not an ``Exception`` (an interrupt) used to skip the UNVERIFIED mark,
+    so the next hosted open took a never-checked marking as a checked hosting and skipped the descriptor reads."""
+    p = _plain(tmp_path / "store.db")
+    answers = iter([0, 2])  # first read: alone; second read: a holder arrived during the open -> refused, then close
+    real = connect_mod._descriptors_on
+    monkeypatch.setattr(connect_mod, "_descriptors_on", lambda ident: next(answers, None) or real(ident))
+    kept: list = []
+    with pytest.raises(KeyboardInterrupt):  # the interrupt is not swallowed
+        connect_mod.open_hosted(p, _stuck_opener(p, kept, KeyboardInterrupt()))
+    ident = connect_mod._file_ident(p)
+    try:
+        assert hosted_holds(p), "a failed close must keep the marking"
+        assert ident in connect_mod._UNVERIFIED, "an interrupted close left a never-checked marking read as checked"
+    finally:
+        type(kept[0]).fail = False
+        kept[0].close()
+    assert not hosted_holds(p)
+    assert ident not in connect_mod._UNVERIFIED
+
+
+@needs_driver
+@posix_only
+def test_a_name_swap_refusal_whose_close_fails_marks_the_file_the_name_led_to(tmp_path):
+    """The connection may be on the file the name led to by the end of the open, which was never marked: while it stays
+    open, no standard-library open of that file is allowed either; its close releases both files."""
+    p = _plain(tmp_path / "store.db")
+    other = _plain(tmp_path / "other.db")
+    checked = connect_mod._file_ident(p)
+    swapped = connect_mod._file_ident(other)
+    kept: list = []
+    with pytest.raises(SharedOpenRefused):
+        connect_mod.open_hosted(p, _stuck_opener(p, kept, RuntimeError("simulated failed close"),
+                                                 before=lambda: os.replace(other, p)))
+    try:
+        assert connect_mod._HOSTED.get(checked) == 1 and connect_mod._HOSTED.get(swapped) == 1
+        assert {checked, swapped} <= connect_mod._UNVERIFIED
+        with pytest.raises(SharedOpenRefused):
+            sqlite3.connect(p)  # the name now leads to the swapped-in file, which the open connection is on
+    finally:
+        type(kept[0]).fail = False
+        kept[0].close()
+    assert checked not in connect_mod._HOSTED and swapped not in connect_mod._HOSTED
+    assert not ({checked, swapped} & connect_mod._UNVERIFIED)
+    sqlite3.connect(p).close()  # released: it opens
+
+
+@needs_driver
+def test_the_lane_merge_checks_inside_the_same_open_window_as_its_attach(tmp_path, monkeypatch):
+    """Row 1190: ``lane_merge._attach`` reads the descriptors while an open is counted in flight (``sqlite_opening``), as
+    ``connect.attach`` does, so a header read of R789 parks rather than closes during the check."""
+    from sqlcipher3 import dbapi2 as sqc
+
+    from src.backup import lane_merge
+
+    p = _plain(tmp_path / "member.db")
+    seen: list[int] = []
+    real = connect_mod.keyless_attach_refusal
+
+    def spy(conn, path):
+        seen.append(connect_mod._hdr_opening)
+        return real(conn, path)
+
+    monkeypatch.setattr(connect_mod, "keyless_attach_refusal", spy)
+    keyed = sqc.connect(":memory:")
+    try:
+        lane_merge._attach(keyed, p, [None])
+        assert keyed.execute("SELECT x FROM inc.t").fetchone() == (1,)
+    finally:
+        keyed.close()
+    assert seen and all(n > 0 for n in seen), seen
+
+
+@needs_driver
+@posix_only
+def test_the_seal_tells_this_apps_holder_from_a_system_that_cannot_tell(tmp_path, monkeypatch):
+    from src.backup import staged_key
+
+    p = _plain(tmp_path / "corpus.db")
+    held = sqlite3.connect(p)
+    try:
+        with pytest.raises(staged_key.StagedKeyError) as e:
+            staged_key.seal_plaintext(p)
+        assert str(e.value) == staged_key.IN_USE_HERE
+    finally:
+        held.close()
+    monkeypatch.setattr(connect_mod, "_descriptors_on", lambda ident: -1)
+    with pytest.raises(staged_key.StagedKeyError) as e:
+        staged_key.seal_plaintext(p)
+    assert str(e.value) == staged_key.NOT_PREPARED
+    assert not staged_key.is_keyed(p) and not p.with_name(p.name + ".sealing").exists()
