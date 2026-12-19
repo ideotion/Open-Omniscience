@@ -392,8 +392,9 @@ def test_the_key_reads_seek_and_never_scan(tmp_path):
     shaped like the code's, not the code's strings themselves."""
     from src.backup import merge as merge_mod
 
-    src = Path(merge_mod.__file__).read_text(encoding="utf-8")
-    assert not re.search(r"MIN\([^)]*\)[^\n]*MAX\(", src[src.index("def _refuse_unwindowable_keys"):src.index("def _window_tick")])
+    import inspect
+
+    assert not re.search(r"MIN\([^)]*\)[^\n]*MAX\(", inspect.getsource(merge_mod._refuse_unwindowable_keys))
     inc = tmp_path / "inc.db"
     _build(inc, 3)
     con = sqlite3.connect(inc)
