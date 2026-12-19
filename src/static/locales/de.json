@@ -9390,7 +9390,7 @@
   "{verb} — {phase}, {volumes}": "{verb} — {phase}, {volumes}",
   "{verb} — {volumes}": "{verb} — {volumes}",
   "{what}: not enough free space — needs about {needed}, only {free} free at {path}. Free up space or choose another location, or use the large-data/volume backup for a big corpus.": "{what}: nicht genug freier Speicherplatz — benötigt etwa {needed}, nur {free} frei unter {path}. Geben Sie Speicherplatz frei oder wählen Sie einen anderen Ort, oder nutzen Sie für ein großes Korpus die Sicherung großer Daten bzw. das Volume-Backup.",
-  "{what}: not enough free space — needs about {needed}, only {free} free at {path}. Free up space or choose another location.": "{what}: nicht genug freier Speicherplatz — benötigt etwa {needed}, nur {free} frei unter {path}. Geben Sie Speicherplatz frei oder wählen Sie einen anderen Ort.",
+  "{what}: not enough free space — needs about {needed}, only {free} free at {path}. Free up space or choose another location.": "{what}: nicht genug freier Speicherplatz — benötigt etwa {needed}, nur {free} frei unter {path}. Schaffen Sie Platz oder wählen Sie einen anderen Ort.",
   "{who} taken from the operator's population table ({source}, as of {as_of}).": "{who}: aus der Bevölkerungstabelle des Betreibers übernommen ({source}, Stand {as_of}).",
   "{with_figures} of them with figures from the source at some fetch. Each age is the fetch's own; no freshness bar is set (S08-02 S2), so no dataset is called fresh or stale.": "{with_figures} davon mit Werten von der Quelle bei irgendeinem Abruf. Jedes Alter ist das des jeweiligen Abrufs; es ist keine Aktualitätsschwelle gesetzt (S08-02 S2), daher wird kein Datensatz als frisch oder veraltet bezeichnet.",
   "{w} × {h} px": "{w} × {h} px",
