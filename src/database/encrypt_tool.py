@@ -52,7 +52,7 @@ class EncryptToolError(RuntimeError):
 
 class AtStartRefused(EncryptToolError):
     """Row 1021 (R1062 as amended 2026-12-19, coordinator): the library did not reach its quiet point at a start asked to encrypt
-    (another program has it open or wrote to it, its leftover -wal could not be emptied, its integrity check failed, or a rollback
+    (another program has it open or wrote to it, its leftover -wal could not be emptied, its quick check found a problem, or a rollback
     journal lies beside it). Nothing is encrypted; the caller removes the request and opens the library unencrypted, saying why.
     Never retried silently at a later start. The words are FIXED and whole (the page translates them as keys)."""
 
@@ -130,7 +130,7 @@ def _settle_library_at_start(p: Path) -> None:
         try:
             ok = conn.execute("PRAGMA quick_check").fetchone()
         except sqlite3.DatabaseError as exc:
-            if getattr(exc, "sqlite_errorcode", None) not in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
+            if (getattr(exc, "sqlite_errorcode", 0) or 0) & 0xFF not in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):  # extended codes too
                 raise AtStartRefused(AT_START_NOT_OPENED_FOR_CHECK) from None  # a read error is not damage found (round 3 read A)
             ok = None
         if ok is None or ok[0] != "ok":
@@ -439,7 +439,8 @@ def _store_seen(p: Path) -> tuple:
     another program that commits into the ``-wal``, is checkpointed and has its ``-wal`` truncated back to empty, all within one
     tick and without changing the file's size, leaves this look unchanged (in WAL mode SQLite need not move the header counter).
     For the start-time library export, another program is shut out during the export by its exclusive lock; the gap is between
-    the export's close and the swap, a short time in which such a write would also have to happen."""
+    the export's close and the swap, a short time in which such a write would also have to happen. Such a write is lost: it is
+    in the plaintext file the swap retires (a later docket row closes this, coordinator 2026-12-19 13:14Z)."""
     st = os.stat(p)
     # Row 1072 (audit D3-10): read through the R789 reader, whose close never drops a lock a connection of this process holds
     with store_file(p) as f:

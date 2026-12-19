@@ -191,18 +191,20 @@ def test_a_log_left_in_the_gap_is_kept_and_the_export_refused(ledger, tmp_path, 
     calls = []
 
     def _a_writer_stops_in_the_gap(path):
-        calls.append(path)
-        if len(calls) == 1:
-            answer = real(path)  # the first look sees the log the fold emptied
+        if not calls:
+            calls.append(real(path))  # the first look sees the log the fold emptied
             _python(_CRASH_WRITER, str(p), "77")  # then a program commits 77 rows into it and stops without closing
-            return answer
-        return real(path)
+            return calls[0]
+        calls.append(real(path))
+        return calls[-1]
 
     monkeypatch.setattr(connect_mod, "_wal_has_frames", _a_writer_stops_in_the_gap)
     with pytest.raises(encrypt_tool.AtStartRefused) as refused:
         _encrypt_library(p)
     assert str(refused.value) == encrypt_tool.AT_START_OTHER_PROGRAM
-    assert len(calls) >= 2  # refused by the look under the lock
+    assert calls == [False, True]  # refused by the look under the lock, not by a later check
+    wal = Path(str(p) + "-wal")
+    assert not wal.exists() or wal.stat().st_size == 0  # sqlcipher3's close folded the log (read before any standard-library open)
     assert is_encrypted_file(p) is False and _plain_rows(p) == 577
     _no_leftovers(tmp_path)
 
