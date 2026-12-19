@@ -1012,7 +1012,7 @@
     // client used to be able to say only the second one.
     //
     // /api/reports/methods and /api/reports/evidence have ALWAYS accepted
-    // `article_ids | query` (src/api/reporting.py, one _select_articles for both).
+    // `article_ids | query` (src/api/reporting.py, one _selection for both).
     // These two buttons sent `{query: q}` and nothing else, so on an id-seeded #an
     // corpus -- the exact set behind a Lead, a When/Where/Who facet drill, a card
     // corpus, anything opened through openAnalysisForIds -- `anQuery()` is empty and
@@ -1059,7 +1059,10 @@
         document.body.appendChild(a); a.click(); a.remove();
         URL.revokeObjectURL(a.href);
         toast(`Methods appendix downloaded (${r.article_count} articles).`);
-      } catch (e) { toast(_failMsg("Methods export failed: {error}", e), "err"); }
+      } catch (e) {
+        const refused = (typeof evidenceScopeRefusal === "function" && typeof _evTf === "function") ? evidenceScopeRefusal(e, _evTf()) : null;
+        toast(refused || _failMsg("Methods export failed: {error}", e), "err");
+      }
     }
 
     // The "AI" pill (B4, 2026-07-24 field-feedback Session B — was the "LLM" pill,

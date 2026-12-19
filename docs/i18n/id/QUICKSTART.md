@@ -380,16 +380,27 @@ metode, bukti bertanda tangan). Anda tetap bisa menambahkan sumber dan *Menelan 
 secara manual dari **Pengaturan → Lanjutan → Pengumpulan / Sumber**.
 
 **Melalui API:**
+Setiap permintaan yang mengubah sesuatu (POST, PUT, PATCH, DELETE) harus membawa **token aksi** aplikasi di header `X-OO-Action-Token`; jika tidak, permintaan akan ditolak (403). Aplikasi membuat token baru setiap kali dijalankan; program di komputer ini harus membacanya terlebih dahulu. Halaman aplikasi melakukannya secara otomatis. Di shell:
+```bash
+# baca token sekali setiap kali aplikasi dijalankan (baca lagi setelah aplikasi dimulai ulang)
+H="X-OO-Action-Token: $(curl -s http://127.0.0.1:8000/api/legal/action-token | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
+```
+```powershell
+# Windows PowerShell: baca token, lalu berikan -Headers $H pada setiap penulisan
+$H = @{ "X-OO-Action-Token" = (Invoke-RestMethod http://127.0.0.1:8000/api/legal/action-token).token }
+Invoke-RestMethod -Method Post -Headers $H http://127.0.0.1:8000/api/sources/1/ingest
+```
+Setiap penulisan di bawah meneruskannya dengan `-H "$H"`; pembacaan (GET) tidak memerlukan apa pun.
 ```bash
 # add a source
-curl -X POST http://127.0.0.1:8000/api/sources/ -H 'Content-Type: application/json' \
+curl -X POST -H "$H" http://127.0.0.1:8000/api/sources/ -H 'Content-Type: application/json' \
   -d '{"name":"Example News","domain":"example.com","rss_url":"https://example.com/feed.xml"}'
 
 # ingest its feed (ethical: robots.txt respected fail-closed, rate-limited)
-curl -X POST http://127.0.0.1:8000/api/sources/1/ingest
+curl -X POST -H "$H" http://127.0.0.1:8000/api/sources/1/ingest
 
 # or ingest a single article URL under that source
-curl -X POST http://127.0.0.1:8000/api/ingest -H 'Content-Type: application/json' \
+curl -X POST -H "$H" http://127.0.0.1:8000/api/ingest -H 'Content-Type: application/json' \
   -d '{"source_id":1,"url":"https://example.com/some-article"}'
 
 # Boolean full-text search (AND / OR / NOT, "phrases", parentheses)
@@ -416,13 +427,13 @@ persetujuan. Penanda LLM di bilah atas menampilkan status langsung (klik untuk m
 hasil pencarian memiliki tombol **Ringkas** dan **Terjemahkan**. API:
 ```bash
 curl http://127.0.0.1:8000/api/llm/health          # {available, installed_models}
-curl -X POST http://127.0.0.1:8000/api/llm/articles/1/summarize -d '{}'  # persisted with provenance
+curl -X POST -H "$H" http://127.0.0.1:8000/api/llm/articles/1/summarize -H 'Content-Type: application/json' -d '{}'  # persisted with provenance
 ```
 Jika Ollama tidak berjalan, perintah-perintah ini mengembalikan HTTP 503 dengan pesan yang jelas — bukan ringkasan palsu.
 
 **Harga komoditas + korelasi yang jujur.**
 ```bash
-curl -X POST http://127.0.0.1:8000/api/commodities/Nd/prices -H 'Content-Type: application/json' \
+curl -X POST -H "$H" http://127.0.0.1:8000/api/commodities/Nd/prices -H 'Content-Type: application/json' \
   -d '{"points":[{"observed_on":"2026-01-01","price":100,"unit":"kg"}]}'
 curl 'http://127.0.0.1:8000/api/commodities/Nd/correlation?query=neodymium'
 ```
@@ -456,11 +467,11 @@ menampilkan keadaan yang **efektif**, sehingga tidak ada yang mengaku aktif pada
 belum terpasang. API:
 ```bash
 curl http://127.0.0.1:8000/api/custody/settings                       # effective state
-curl -X PUT http://127.0.0.1:8000/api/custody/settings \
+curl -X PUT -H "$H" http://127.0.0.1:8000/api/custody/settings \
   -H 'Content-Type: application/json' -d '{"pqc_enabled": true}'
-curl -X POST http://127.0.0.1:8000/api/custody/log -H 'Content-Type: application/json' \
+curl -X POST -H "$H" http://127.0.0.1:8000/api/custody/log -H 'Content-Type: application/json' \
   -d '{"item_id":"article:1","item_hash":"<sha256>","action":"ingest"}'
-curl 'http://127.0.0.1:8000/api/custody/export' > custody-bundle.json  # offline-verifiable
+curl -X POST -H "$H" 'http://127.0.0.1:8000/api/custody/export' > custody-bundle.json  # offline-verifiable
 python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified
 ```
 Model lengkap, model ancaman, dan catatan privasi: [USER_MANUAL.md](USER_MANUAL.md).

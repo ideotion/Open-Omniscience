@@ -184,7 +184,11 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
                                          "the caught exception 'exc' is used outside a scrubbing call": 1,  # re-raised as _Skip(exc.reason): SegmentUnavailable's fixed reason code only
                                          "the caught exception 'nr' is used outside a scrubbing call": 1},  # ReplacedNotRecorded carries the retired copy's name (``nr.retired``), which the encrypt then erases; its words are not used
     "src/backup/own_net.py": {"the caught exception 'exc' is used outside a scrubbing call": 3},  # row 428 (R835 (b)): a failed delete of one safety copy (opening the data folder, the last look at the name after a rewrite (row 1046), the unlink) says why with the OSError's ``strerror`` only -- the C library's fixed text for its errno, which never holds the path (that is ``filename``, read nowhere) -- or its class name when there is none; Plan-approved string 17
-    "src/database/enc_leftover.py": {"the caught exception 'exc' is used outside a scrubbing call": 3},  # row 1048 (R1039): the same failure points as own_net's delete (opening the folder, the last look at the name, the unlink), said with ``strerror`` only, never the path
+    "src/database/enc_leftover.py": {"the caught exception 'exc' is used outside a scrubbing call": 3,
+                                     # row 1107: ``_contended(fault)`` reads only the errno, to tell a held lock from a
+                                     # filesystem that cannot lock (the run's own retry and the Delete's look); nothing of it is
+                                     # kept, served or logged
+                                     "the caught exception 'fault' is used outside a scrubbing call": 2},  # row 1048 (R1039): the same failure points as own_net's delete (opening the folder, the last look at the name, the unlink), said with ``strerror`` only, never the path
     "src/database/drive_pin.py": {"the caught exception 'exc' is used outside a scrubbing call": 2},  # row 390: reads whether a SQLite or DuckDB error says the connection is ALREADY closed (nothing left to close or delete) rather than not knowing (pinned); its words are stored and logged nowhere
     "src/safety/crypto_erase.py": {"the caught exception 'exc' is used outside a scrubbing call": 11},  # R798 (row 333): ``_absent`` reads the class and errno of a failed lstat or stat to tell "not there" from "could not be looked at", and ``_listing`` hands a failed listing to the R798 callback, which takes only its ``filename`` (the folder, for the report and a masked log line); its words are not used. Row 402: ``_copy_folder`` and ``_db_copies`` hand a copy folder that cannot be opened or listed through its handle to the same callback. Row 387: ``_listing`` (through the data folder's handle), ``_open_below`` and ``_fd_files`` hand a folder the walk cannot open or list to the same callback, rebuilt from its errno and path only. Row 378: ``_shaped_folder`` hands a shaped folder it cannot open or list to the same callback, rebuilt from its errno and path only. Row 380: ``_keys_walk_fd`` hands a keys folder it cannot list through its handle to the same callback, rebuilt from its errno and path only
 }
@@ -262,6 +266,9 @@ CLASSIFIED: dict[str, dict[tuple[str, str], int]] = {
         ("_lock_holder_note", 'name = getattr(exc, "filename", None)'): 1,
         ("classify_restore_error", "msg = str(exc)"): 1,
         ("classify_restore_error", "if _file_is_locked(exc):"): 1,
+        # Row 1047: the full-drive probe reads codes (errno, winerror, sqlite_errorcode) and SQLite's fixed words; it writes nothing
+        ("classify_restore_error", "space = _space_cause(exc)"): 1,
+        ("_space_cause", "todo: list[BaseException | None] = [exc]"): 1,
         # R788 (row 309): the restore's journal check reads the KvReadError's ``held`` flag (a bool); its words are fixed
         ("refuse_half_migrated_store", "if exc.held:"): 1,
         ("classify_restore_error", 'f"{_lock_holder_note(exc)} Waited {_SWAP_HANDLE_WAIT_S:.0f}s for it to be "'): 1,
@@ -903,6 +910,7 @@ _S5_CHAINED_RAISES: dict[str, int] = {
     "src/llm/ollama.py": 11,  # +1 R671: _require_local_model wraps an unreadable /api/tags exactly as list_installed does (record_text)
     "src/llm/vllm_client.py": 7,  # +2 R688: server_kind chains the connection error when the server does not answer its /api/tags or /v1/models read
     # src/llm/vllm_lifecycle.py: 0 -- its one site (pip's unpack directory) now raises a fixed phrase "from None" and logs the detail
+    "src/reporting/evidence_scope.py": 1,  # row 1135: the query refusal moved from src/api/reporting.py; detail via http_detail
     "src/safety/crypto.py": 4,
     "src/safety/settings.py": 1,
     "src/services/duckduckgo.py": 1,

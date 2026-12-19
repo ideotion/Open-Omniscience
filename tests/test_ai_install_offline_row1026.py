@@ -220,6 +220,20 @@ def _network_client():
     return TestClient(app)
 
 
+def _ended(proc) -> bool:
+    """Whether ``proc`` has exited, read the way the offline answer reads it (``waitid`` without reaping), never through
+    ``Popen.poll``, which returns None while another thread is in ``wait()``."""
+    if proc.returncode is not None:
+        return True
+    waitid = getattr(os, "waitid", None)
+    if waitid is None:
+        return proc.poll() is not None  # Windows: poll takes no lock there
+    try:
+        return waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
+    except ChildProcessError:
+        return True  # already reaped by the stop's thread: it had ended
+
+
 def test_the_offline_answer_comes_only_once_the_child_has_ended(monkeypatch):
     monkeypatch.setenv("OO_NO_SCHEDULER", "1")
     monkeypatch.setattr("src.jobs.background.get_job", lambda kind: None)
@@ -229,7 +243,9 @@ def test_the_offline_answer_comes_only_once_the_child_has_ended(monkeypatch):
         r = _network_client().post("/api/system/network", json={"online": False})
         assert r.status_code == 200 and r.json()["online"] is False
         assert "ai_install_still_running" not in r.json()
-        assert child.poll() is not None  # ended before the answer was sent
+        # Ended before the answer was sent. Row 1145: not child.poll(), which answers None without looking while the stop's
+        # own thread is inside child.wait() (Popen holds its wait lock there), so it read a child that had ended as running.
+        assert _ended(child)
     finally:
         if child.poll() is None:
             child.kill()

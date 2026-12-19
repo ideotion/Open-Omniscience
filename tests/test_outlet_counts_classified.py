@@ -43,7 +43,7 @@ OUTLET_MAPPED = {
 # "named_limit" = a count that reads feeds where it states independence, a KNOWN limit recorded in OPEN_QUEUE, not a verdict.
 FEED_LEVEL = {
     ("src/analytics/passport.py", "corpus_passport"): ("caveat", "a descriptive size of the selection"),
-    ("src/api/reporting.py", "plan_evidence"): ("caveat", "what the bundle holds: one item per article, its source named"),
+    ("src/api/reporting.py", "_count_articles_and_sources"): ("caveat", "what the bundle holds (the review plan, row 1135 chunked count): one item per article, its source named"),
     ("src/timemap/datestore.py", "upcoming_deduced"): ("caveat", "breadth of a mentioned date, descriptive"),
     ("src/analytics/queries.py", "corpus_sources"): ("caveat", "how many feed rows the matched set spans, beside a table of those same rows cut to its biggest (row 395); a size, never a voice count"),
     ("src/analytics/claim_workspace.py", "_corpus_source_facets"): ("registry", "which countries, languages and source types the sources list holds, a presence test against the trail, never a voice count"),

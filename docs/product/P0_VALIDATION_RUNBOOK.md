@@ -90,7 +90,8 @@ To stop early: **Cancel** — the throwaway restore staging and any partial back
 are cleaned up (a partial backup can never be mistaken for a complete one; the
 streaming engine writes no final manifest until the set is whole).
 
-You can also drive it without the UI:
+You can also drive it without the UI (each `POST` carries the app's per-start token in the
+`X-OO-Action-Token` header; read it from `GET /api/legal/action-token`, as docs/QUICKSTART.md "Via the API" shows):
 
 ```
 POST /api/diagnostics/p0-validation        {"dest_dir": "...", "passphrase": "..."}

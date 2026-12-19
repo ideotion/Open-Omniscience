@@ -29,7 +29,9 @@ def calls(monkeypatch):
 def _client() -> TestClient:
     a = FastAPI()
     a.include_router(legal_api.router)
-    return TestClient(a, base_url=_HERE)
+    c = TestClient(a, base_url=_HERE)
+    c.headers.pop("X-OO-Action-Token", None)  # row 1078: tests/conftest.py adds it by default; these cases choose it themselves
+    return c
 
 
 def _token(c: TestClient) -> str:
