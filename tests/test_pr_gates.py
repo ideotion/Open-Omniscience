@@ -704,3 +704,44 @@ def test_risky_markup_above_the_table_makes_it_unreadable():
     ok = "<!-- a\nb -->\n\n" + t.replace("## Gates\n", "## Gates\n\n<!-- note -->\n\n")
     assert pg.check(ok, HEAD, DOCS).problems == []
     assert pg.UNREADABLE in pg.parse_table(_body(f"| Opus 1 | ok \\\\| x | {HEAD[:9]} |\n"))
+
+
+def test_html_block_starts_above_the_table_make_it_unreadable():
+    t = _body(PLAIN_ROWS)
+    for pre in ("<p>\n", "<x-foo>\n", "<?php\n\n?>\n", "<!DOCTYPE x\n>\n", "<![CDATA[\n]]>\n",
+                "<!-->\n```\nx -->\n\n", "<!--->\n"):
+        rows = pg.parse_table(pre + t)
+        assert pg.UNREADABLE in rows or not rows, repr(pre)   # never a table naming the head
+    assert pg._visible("abc< z >def") == "abc< z >def"
+
+
+def test_nested_gitattributes_shell_and_locale_markup():
+    assert pg.path_category("src/web/.gitattributes") == "workflows"
+    assert pg.text_marker("tools/sync.sh", "curl -s https://e.example/x\n")
+    assert not pg._keys_only_added('{"a": "1"}', '{"a": "1", "b": "<img src=x>"}')
+    assert not pg._keys_only_added('{"a": "1"}', '{"a": "1", "b": "see //e.example"}')
+
+
+def test_merge_ignores_the_prs_own_merge_attributes(tmp_path, monkeypatch):
+    """Round 11 B: a PR's nested .gitattributes (merge=union) must not make a conflict merge."""
+    repo, g = _scratch(tmp_path, "attrs")
+    (repo / "src" / "web").mkdir(parents=True)
+    (repo / "src" / "web" / "x.py").write_text("a = 1\n", encoding="utf-8")
+    g("add", "-A")
+    g("commit", "-qm", "x")
+    g("checkout", "-q", "-b", "pr")
+    (repo / "src" / "web" / "x.py").write_text("a = 2\n", encoding="utf-8")
+    (repo / "src" / "web" / ".gitattributes").write_text("*.py merge=union\n", encoding="utf-8")
+    g("add", "-A")
+    g("commit", "-qm", "pr")
+    g("checkout", "-q", "main")
+    (repo / "src" / "web" / "x.py").write_text("a = 3\n", encoding="utf-8")
+    g("commit", "-qam", "main")
+    g("checkout", "-q", "pr")
+    monkeypatch.chdir(repo)
+    try:
+        pg._changed_files(g("rev-parse", "main"), g("rev-parse", "pr"))
+    except pg.NotMergeable:
+        pass
+    else:
+        raise AssertionError("the PR's own merge=union was honoured")

@@ -127,6 +127,8 @@ CONTENT_MARKERS: dict[str, tuple[re.Pattern[str], ...]] = {
               re.compile(r"(?:src|href)\s*+=\s*+[\'\"]?(?:https?:)?//", re.I)),
     ".css": (re.compile(r"url\(\s*+[\'\"]?(?:https?:)?//|@import", re.I),),
 }
+CONTENT_MARKERS[".sh"] = (re.compile(r"\b(?:curl|wget|nc|ncat|socat|ssh|scp|rsync)\b"),)
+CONTENT_MARKERS[".bash"] = CONTENT_MARKERS[".sh"]
 CONTENT_MARKERS[".pyw"] = CONTENT_MARKERS[".py"]
 for _ext in (".mjs", ".cjs", ".jsx", ".ts"):
     CONTENT_MARKERS[_ext] = CONTENT_MARKERS[".js"]
@@ -200,6 +202,8 @@ def _names(*diff_args: str) -> list[str]:
 
 
 def path_category(path: str) -> str | None:
+    if path.rsplit("/", 1)[-1] == ".gitattributes":
+        return "workflows"   # at any depth: it can change how git merges and diffs the tree
     for cat, globs in COORDINATOR_GLOBS.items():
         if any(fnmatch.fnmatchcase(path, g) for g in globs):
             return cat
@@ -274,8 +278,8 @@ def classify(changed: dict) -> tuple[str, list[str]]:
 #: parse_table's answer when it will not judge: something above or in the table could change how
 #: GitHub renders it (a code fence, an HTML block, an inline comment opener), so it reads nothing.
 UNREADABLE = "\x00unreadable"
-_RISKY = re.compile(r"`{3,}|~{3,}|<!--|-->|<\s*+/?\s*+(?:details|summary|pre|code|script|style|textarea"
-                    r"|table|div|template|xmp|plaintext|listing|noscript)\b", re.I)
+_RISKY = re.compile(r"`{3,}|~{3,}|<!--|-->|^[ \t]*+<|<\s*+/?\s*+(?:details|summary|pre|code|script|style"
+                    r"|textarea|table|div|template|xmp|plaintext|listing|noscript)\b", re.I)
 _DELIM_CELL = re.compile(r"\s*:?-+:?\s*")
 _MAX_CELL = 2_000
 
@@ -292,7 +296,7 @@ def _visible(text: str) -> str:
     """The text GitHub shows for a cell: link and image targets and HTML tags are not shown."""
     text = re.sub(r"!?\[([^\]]*+)\]\([^)]*+\)", r"\1", text)
     text = re.sub(r"\[([^\]]*+)\]\[[^\]]*+\]", r"\1", text)
-    return re.sub(r"<[^>]*+>", "", text)
+    return re.sub(r"<[A-Za-z/!][^>]*+>", "", text)
 
 
 def parse_table(body: str) -> dict[str, str]:
@@ -320,7 +324,10 @@ def parse_table(body: str) -> dict[str, str]:
             in_comment = not rest.rstrip().endswith("-->")
             lines.append("")
             # Another comment marker on the same line is more than this check will reason about.
-            risky.append(bool(_RISKY.search(rest.rstrip()[:-3] if not in_comment else rest)))
+            # Another comment marker on the same line ("<!-->", "<!--->", "a --> b") is more than
+            # this check will reason about.
+            risky.append(bool(_RISKY.search(rest.rstrip()[:-3] if not in_comment else rest))
+                         or rest.startswith((">", "->")))
             continue
         lines.append(ln)
         risky.append(bool(_RISKY.search(ln)))
@@ -513,10 +520,14 @@ def _changed_files(base: str, head: str) -> dict[str, tuple[list[str], list[str]
         add(_raw("diff-tree", "-r", "--root", "--no-commit-id", c))
     # What GitHub lands with a merge commit or a squash is the three-way merge of the base tip and
     # the head, a version none of the above may be: two harmless edits can merge into egress code.
-    p = subprocess.run([*_GIT, "merge-tree", "--write-tree", "--no-messages", base, head],
-                       capture_output=True, text=True)
-    if p.returncode != 0:
-        raise NotMergeable(p.stdout.strip()[:80])
+    # Merge attributes come from the base, never from the PR's own .gitattributes files.
+    p = subprocess.run([*_GIT, "-c", f"attr.tree={base}", "merge-tree", "--write-tree",
+                        "--no-messages", base, head], capture_output=True,
+                       env={**os.environ, "GIT_ATTR_SOURCE": base})
+    if p.returncode == 1:
+        raise NotMergeable("conflict")
+    if p.returncode != 0 or not p.stdout.split():
+        raise subprocess.CalledProcessError(p.returncode, "merge-tree")
     result = p.stdout.split()[0]
     add([(om, nm, _ZERO, nb, path) for om, nm, _ob, nb, path in _raw("diff-tree", "-r", base, result)])
     for path, (_old, new) in sides.items():
@@ -549,6 +560,9 @@ def _keys_only_added(before: str | None, after: str | None) -> bool:
         return False
     # Compared as JSON text, so 1 and true (equal in Python, not in the browser) differ.
     same = lambda a, b: json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)  # noqa: E731
+    # An added value is shown by the UI, some of it as HTML: markup or an address needs a read.
+    if any(k not in old and ("<" in json.dumps(v) or "//" in json.dumps(v)) for k, v in new.items()):
+        return False
     return all(k in new and same(new[k], v) for k, v in old.items())
 
 
