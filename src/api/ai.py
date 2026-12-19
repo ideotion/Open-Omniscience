@@ -67,6 +67,7 @@ def _resolve_work(
     start_date: str | None,
     end_date: str | None,
     cap: int | None,
+    cut_out: dict | None = None,
 ) -> list[ArticleWork]:
     """Shared article selection (mirrors the analysis window): an explicit ``article_ids``
     set wins, else the search filters resolve the set. Returns ArticleWork snapshots for
@@ -83,13 +84,15 @@ def _resolve_work(
         by_id = {a.id: a for a in db.query(Article).filter(Article.id.in_(ids)).filter(not_a_stand_in_article()).all()}
         articles = [by_id[i] for i in ids if i in by_id]
     elif any([query, source, language, start_date, end_date]):
-        from src.api.main import _query_articles
+        from src.api.selection_cut import resolve_search
 
-        arts, _total = _query_articles(
-            db, query=query, source=source, start_date=start_date,
-            end_date=end_date, language=language, tags=None, limit=cap, offset=0,
+        # Row 1141 (R1065): a search past the text-search cap runs over every match when they fit, else says what it took.
+        arts, _total, _cut = resolve_search(
+            db, cap=cap, query=query, source=source, start_date=start_date, end_date=end_date, language=language,
         )
         articles = list(arts)
+        if _cut is not None and cut_out is not None:
+            cut_out.update(_cut)
     else:
         raise HTTPException(status_code=400, detail="Provide article_ids or a query/filter.")
 
@@ -99,6 +102,10 @@ def _resolve_work(
         if a.content
     ]
     if not work:
+        from src.api.selection_cut import cut_empty_refusal, refuses_as_cut
+
+        if refuses_as_cut(cut_out):
+            raise HTTPException(status_code=422, detail=cut_empty_refusal(cut_out))  # row 1141
         raise HTTPException(status_code=404, detail="No matching articles with content.")
     return work
 
@@ -131,10 +138,11 @@ def extract_keywords(
     model, storing them in the ``ai_keyword`` table. Selection mirrors the analysis
     window: an explicit ``article_ids`` set wins, else the search filters resolve the
     set. Streams NDJSON honest progress (invariant #20)."""
-    cap = req.limit if (req.limit and req.limit > 0) else None  # uncapped by default (2026-06-20)
+    cap = req.limit if (req.limit and req.limit > 0) else None  # no explicit bound by default (2026-06-20)
+    cut: dict = {}  # row 1141: filled when a search's best matches only are taken (said on the start and done lines)
     work = _resolve_work(
         db, article_ids=req.article_ids, query=req.query, source=req.source,
-        language=req.language, start_date=req.start_date, end_date=req.end_date, cap=cap,
+        language=req.language, start_date=req.start_date, end_date=req.end_date, cap=cap, cut_out=cut,
     )
     model = req.model or active_model()
     max_terms = max(1, min(req.max_terms or 20, 100))
@@ -179,6 +187,8 @@ def extract_keywords(
                 if isinstance(event, dict) and event.get("event") == "item":
                     done += 1
                     _bgtasks.update(_tok, done=done)
+                if cut and isinstance(event, dict) and event.get("event") in ("start", "done"):
+                    event = {**event, "cut": cut}  # row 1141: the run took a search's best matches only
                 yield json.dumps(event, separators=(",", ":")) + "\n"
         finally:
             _bgtasks.finish(_tok)
@@ -475,10 +485,11 @@ def run_custom_prompt(
     p = db.get(AiCustomPrompt, prompt_id)
     if p is None:
         raise HTTPException(status_code=404, detail=f"Custom prompt {prompt_id} not found.")
-    cap = req.limit if (req.limit and req.limit > 0) else None  # uncapped by default (2026-06-20)
+    cap = req.limit if (req.limit and req.limit > 0) else None  # no explicit bound by default (2026-06-20)
+    cut: dict = {}  # row 1141: filled when a search's best matches only are taken (said on the start and done lines)
     work = _resolve_work(
         db, article_ids=req.article_ids, query=req.query, source=req.source,
-        language=req.language, start_date=req.start_date, end_date=req.end_date, cap=cap,
+        language=req.language, start_date=req.start_date, end_date=req.end_date, cap=cap, cut_out=cut,
     )
     model = req.model or active_model()
     max_terms = max(1, min(req.max_terms or 20, 100))
@@ -503,6 +514,8 @@ def run_custom_prompt(
                 if isinstance(event, dict) and event.get("event") == "item":
                     done += 1
                     _bgtasks.update(_tok, done=done)
+                if cut and isinstance(event, dict) and event.get("event") in ("start", "done"):
+                    event = {**event, "cut": cut}  # row 1141: the run took a search's best matches only
                 yield json.dumps(event, separators=(",", ":")) + "\n"
         finally:
             _bgtasks.finish(_tok)

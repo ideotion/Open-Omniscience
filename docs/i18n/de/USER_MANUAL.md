@@ -1986,8 +1986,8 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
   Die beiden **unumkehrbaren** Aktionen liegen einen Abschnitt weiter unten, unter **Erweitert →
   Deinstallieren und löschen**, bewusst entfernt von allem oben Genannten:
 
-  - **Notfall-Löschung** — löscht unumkehrbar den Korpus, die Schlüssel und die Caches auf diesem Rechner
-    (doppelt bestätigt). **Grenze:** Überschreiben an Ort und Stelle garantiert auf SSD/Flash *keine*
+  - **Notfall-Löschung** — löscht unumkehrbar den Korpus und die Schlüssel auf diesem Rechner sowie das, was diese Seite im Speicher des Browsers abgelegt hat (unter anderem Ihre Such-Tabs)
+    (doppelt bestätigt). **Verlauf und Cache Ihres Browsers liegen außerhalb der Reichweite der App:** Sein Verlauf behält die Adressen der hier geöffneten Seiten, Suchen eingeschlossen, und Versionen bis 0.6.0 ließen auch seinen Cache die gelesenen Artikel behalten. Löschen Sie sie im Browser selbst (*Browserdaten löschen*: Browserverlauf und Dateien im Cache). **Grenze:** Überschreiben an Ort und Stelle garantiert auf SSD/Flash *keine*
     Unwiederherstellbarkeit — dafür verwenden Sie eine Vollverschlüsselung der Festplatte (LUKS/Qubes/Tails)
     und vernichten den Schlüssel. Es gibt außerdem ein `panic`-Kommandozeilenwerkzeug und einen Betriebsmodus `--ephemeral`
     (Daten nur im RAM, beim Beenden gelöscht).
