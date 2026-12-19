@@ -184,6 +184,9 @@ assert.ok(!R.evidenceLeftOutHtml({ left_out: { quarantined: "<b>", source_being_
 assert.ok(refusal(422, { reason: "listed_all_left_out", quarantined: 1, source_being_deleted: 0 }).startsWith("Every listed article is set aside"));
 const lc = refusal(409, "refused: the library changed while this was being made (a listed article was removed, set aside or brought back), so the file would not hold what the review showed. Nothing was written; try again.");
 assert.ok(lc.includes("would not hold what the review showed") && !lc.includes("search"), lc);
+// the methods appendix has no review step: a changed list is said as the articles selected
+const lcm = R.evidenceScopeRefusal(Object.assign(new Error("x"), { status: 409, detail: "refused: the library changed while this was being made (a listed article was removed, set aside or brought back), so the file would not hold what the review showed. Nothing was written; try again." }), tf, { noReview: true });
+assert.ok(lcm.includes("would not hold the articles you selected") && !lcm.includes("review"), lcm);
 assert.strictEqual(refusal(422, { reason: "other" }), null);
 // the save of a list sends back what the review showed; a search sends its selection unchanged
 const LS = { article_ids: [3, 4], case_name: null };

@@ -196,17 +196,20 @@
       document.addEventListener("oo:langchange", () => { const d = $("evidence-review"); if (d && d.open) _evPaint(); });
     }
 
-    // Row 1135 (R1078): a search scope too large for one file is refused with its exact count, before anything is
-    // read or written. Said in the reader's language; any other failure keeps its own message.
     function _evListChanged(err) {
       const d = err && err.detail;
       return !!(err && err.status === 409 && typeof d === "string" && d.indexOf("refused: the library changed while this was being made (a listed article") === 0);
     }
 
-    function evidenceScopeRefusal(err, tf) {
+    // Row 1135 (R1078): a search scope too large for one file is refused with its exact count, before anything is
+    // read or written. Said in the reader's language; any other failure keeps its own message. ``opts.noReview``: the
+    // methods appendix has no review step, so a changed list is said as the articles selected, not what a review showed.
+    function evidenceScopeRefusal(err, tf, opts) {
       const d = err && err.detail;
       if (_evListChanged(err)) {
-        return tf("The library changed while this was being made, so the file would not hold what the review showed. Nothing was written; try again.", {});
+        return (opts && opts.noReview)
+          ? tf("The library changed while this was being made, so the file would not hold the articles you selected. Nothing was written; try again.", {})
+          : tf("The library changed while this was being made, so the file would not hold what the review showed. Nothing was written; try again.", {});
       }
       if (err && err.status === 422 && d && d.reason === "listed_all_left_out") {
         return tf("Every listed article is set aside (quarantined) or from a source being deleted, so nothing is left to sign. Nothing was written.", {});

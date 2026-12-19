@@ -328,3 +328,32 @@ def test_a_joined_article_set_aside_after_the_gate_refuses_rather_than_signs_row
         db.get(Article, seeded["a3"]).quarantined = False
         db.commit()
     assert r.status_code == 409 and r.json()["detail"] == es.LIST_CHANGED
+
+
+def test_a_dossier_swap_that_keeps_the_counts_is_refused_by_the_reviewed_set_row1202(client, db, seeded, lanes, key_path):  # noqa: F811,E501
+    """Row 1202: the dossier's review gives the digest of its kept ids; a save after a swap that keeps the counts (one
+    joined article brought back, another set aside) is refused (409), and a fresh review then saves."""
+    from src.database.models import Article
+    from src.reporting.evidence_scope import LIST_CHANGED, ids_sha256
+
+    db.get(Article, seeded["a1"]).quarantined = True
+    db.commit()
+    try:
+        plan = client.post("/api/reports/evidence/plan", json={"dossier_qid": ZED, "lang": "en"}).json()
+        assert plan["ids_sha256"] == ids_sha256([seeded["a2"], seeded["a3"]])
+        expected = {"articles": plan["articles"], "left_out": plan["left_out"], "ids_sha256": plan["ids_sha256"]}
+        db.get(Article, seeded["a1"]).quarantined = False
+        db.get(Article, seeded["a2"]).quarantined = True
+        db.commit()
+        r = client.post("/api/reports/evidence", json={"dossier_qid": ZED, "lang": "en", "expected": expected})
+        assert r.status_code == 409 and r.json()["detail"] == LIST_CHANGED
+        assert not key_path.exists()
+        fresh = client.post("/api/reports/evidence/plan", json={"dossier_qid": ZED, "lang": "en"}).json()
+        ok = client.post("/api/reports/evidence", json={"dossier_qid": ZED, "lang": "en", "expected": {
+            "articles": fresh["articles"], "left_out": fresh["left_out"], "ids_sha256": fresh["ids_sha256"]}})
+        assert ok.status_code == 200
+        assert sorted(it["id"] for it in ok.json()["manifest"]["items"]) == sorted([seeded["a1"], seeded["a3"]])
+    finally:
+        for k in ("a1", "a2"):
+            db.get(Article, seeded[k]).quarantined = False
+        db.commit()
