@@ -981,6 +981,7 @@ def _db_integrity_error_types() -> tuple[type, ...]:
 _DISK_FULL_ERRNOS = frozenset(x for x in (getattr(errno, "ENOSPC", None),) if x is not None)
 #: A full disk QUOTA is its own sentence: the drive itself may have room (read B on 7432d1565).
 _QUOTA_ERRNOS = frozenset(x for x in (getattr(errno, "EDQUOT", None),) if x is not None)
+_QUOTA_WINERRORS = frozenset({1295})  # ERROR_DISK_QUOTA_EXCEEDED
 _DISK_FULL_WINERRORS = frozenset({39, 112})  # ERROR_HANDLE_DISK_FULL, ERROR_DISK_FULL
 _SQLITE_FULL = 13
 
@@ -989,7 +990,8 @@ def _space_cause(exc: BaseException) -> str | None:
     """``"quota"`` when a full disk quota is in ``exc``'s chain, ``"drive"`` for a full drive (an OS error by its code, or a
     database driver's SQLITE_FULL by its code or its fixed words), else None. The chain is what a traceback shows: every
     ``__cause__``, and ``__context__`` only where it was not suppressed. Bounded walk; never raises. The free space is not
-    said: read after the failure, it is the room once the restore's partial files were removed (read B on 7432d1565)."""
+    said: read after the failure, it is the room once the restore's partial files were removed (read B on 7432d1565). SQLITE_FULL also covers a full temp store or a database at its page limit,
+    both rare here; those are said as a full drive too."""
     seen: set[int] = set()
     todo: list[BaseException | None] = [exc]
     found: str | None = None
@@ -999,7 +1001,9 @@ def _space_cause(exc: BaseException) -> str | None:
             continue
         seen.add(id(link))
         try:
-            if isinstance(link, OSError) and link.errno in _QUOTA_ERRNOS:
+            if isinstance(link, OSError) and (
+                link.errno in _QUOTA_ERRNOS or getattr(link, "winerror", None) in _QUOTA_WINERRORS
+            ):
                 return "quota"
             if (
                 (isinstance(link, OSError) and (link.errno in _DISK_FULL_ERRNOS or getattr(link, "winerror", None) in _DISK_FULL_WINERRORS))
@@ -1068,8 +1072,8 @@ def classify_restore_error(action: str, exc: Exception) -> str:
             f"{_lock_holder_note(exc)} Waited {_SWAP_HANDLE_WAIT_S:.0f}s for it to be "
             f"released: {shown}"
         )
-    # Row 1047 (audit D3-4): a drive that ran out of space is said as such, in plain words, with the free space now when it can
-    # be read; the driver's own words ("database or disk is full", an errno) said nothing a person could act on.
+    # Row 1047 (audit D3-4): a drive that ran out of space is said as such, in plain words (no free-space figure, see
+    # _space_cause); the driver's own words ("database or disk is full", an errno) said nothing a person could act on.
     space = _space_cause(exc)
     if space == "quota":
         return f"could not {action} this backup: a disk quota ran out. Free up space within your quota, then import again."

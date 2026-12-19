@@ -71,6 +71,25 @@ def test_a_full_quota_has_its_own_sentence():
     assert merge.classify_restore_error("restore", OSError(errno.EDQUOT, "Disk quota exceeded")) == _QUOTA
 
 
+def test_a_windows_quota_has_its_own_sentence():
+    e = OSError(errno.EINVAL, "The requested operation cannot be completed due to a disk quota violation")
+    e.winerror = 1295  # type: ignore[attr-defined]
+    assert merge.classify_restore_error("restore", e) == _QUOTA
+
+
+def test_a_looping_or_long_chain_is_walked_safely():
+    looped = RuntimeError("a")
+    looped.__cause__ = looped
+    assert "ran out" not in merge.classify_restore_error("restore", looped)
+    head: Exception = OSError(errno.ENOSPC, "No space left on device")
+    for i in range(40):  # the full drive sits past the walk's 32-link bound
+        nxt = RuntimeError(str(i))
+        nxt.__cause__ = head
+        head = nxt
+    assert "ran out" not in merge.classify_restore_error("restore", head)
+    assert merge._space_cause(head) is None
+
+
 @pytest.mark.parametrize(
     "exc",
     [
