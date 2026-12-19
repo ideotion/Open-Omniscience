@@ -121,7 +121,7 @@ def test_a_bad_or_oversized_body_length_is_refused(server, length):
             conn.putheader(k, v)
         conn.endheaders()
         r = conn.getresponse()
-        assert r.status == 403 and r.read() == dv._BODY_REFUSED
+        assert r.status == 403 and r.read() == dv._BODY_REFUSED.encode()
     finally:
         conn.close()
     assert not flag.is_set()
@@ -136,7 +136,7 @@ def test_the_page_is_not_served_to_a_rebound_name(server):
             r = conn.getresponse()
             body = r.read()
             assert r.status == 403 and b"nonce" not in body
-            assert body == dv._HOST_REFUSED
+            assert body == dv._HOST_REFUSED.encode()
         finally:
             conn.close()
 
