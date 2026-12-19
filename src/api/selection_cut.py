@@ -23,6 +23,7 @@ cap, or matches that cannot all be counted or listed, is said as a cut.
 from __future__ import annotations
 
 import logging
+from typing import TypeGuard
 
 from sqlalchemy.orm import Session
 
@@ -38,9 +39,11 @@ CUT_EMPTY_UNCOUNTED = (
 )
 
 
-def refuses_as_cut(cut: dict | None) -> bool:
+def refuses_as_cut(cut: dict | None) -> TypeGuard[dict]:
     """A run left with nothing to do is refused as a cut (never "no matching articles") only when the cut took nothing."""
-    return bool(cut) and int(cut.get("taken") or 0) == 0 and cut.get("matching") != 0
+    if not cut:
+        return False
+    return int(cut.get("taken") or 0) == 0 and cut.get("matching") != 0
 
 
 def cut_empty_refusal(cut: dict) -> str:
