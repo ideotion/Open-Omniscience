@@ -269,3 +269,43 @@ console.log(JSON.stringify({{refusal: _isExclusionsOnly(e), msg: _articleFailure
     assert r.returncode == 0, r.stderr
     out = json.loads(r.stdout.strip())
     assert out == {"refusal": True, "msg": "T:" + QUERY_TOO_DEEP}, out
+
+
+_UNREADABLE = "".join(f"a{i} (w{i} OR " for i in range(17)) + "apple" + ")" * 17  # inside the typed bounds; FTS5 overflows
+
+
+def test_a_watch_sqlite_cannot_read_is_refused_when_saved(client):
+    got = client.post("/api/watches", json={"name": "w", "query": _UNREADABLE, "threshold": 3, "window_days": 7})
+    assert got.status_code == 422, got.text
+    assert got.json()["detail"] == {"error": QUERY_TOO_DEEP, "code": fts.QUERY_LIMIT_CODE, "i18n": True}
+
+
+def test_an_older_watch_sqlite_cannot_read_is_marked_on_its_row(client):
+    from src.database.models import Watch
+
+    db = next(app.dependency_overrides[get_db]())
+    try:
+        db.add(Watch(name="old", query=_UNREADABLE, threshold=3, window_days=7, enabled=True))
+        db.commit()
+    finally:
+        db.close()
+    rows = client.get("/api/watches").json()
+    rows = rows.get("watches", rows) if isinstance(rows, dict) else rows
+    assert [r.get("query_refused") for r in rows if r["name"] == "old"] == [QUERY_TOO_DEEP]
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda c, q: c.get("/api/framing", params={"query": q}),
+        lambda c, q: c.post("/api/reports/evidence", json={"query": q}),
+        lambda c, q: c.post("/api/reports/methods", json={"query": q}),
+        lambda c, q: c.post("/api/claims/trail-bundle", json={"claim": "glaciers melt", "query": q}),
+        lambda c, q: c.get("/api/articles/export", params={"query": q, "format": "csv"}),
+    ],
+    ids=["framing", "evidence", "methods", "trail-bundle", "export"],
+)
+def test_every_search_route_refuses_by_name(client, call):
+    got = call(client, _nested(QUERY_MAX_DEPTH + 1))
+    assert got.status_code == 422, got.text
+    assert got.json()["detail"] == {"error": QUERY_TOO_DEEP, "code": fts.QUERY_LIMIT_CODE, "i18n": True}

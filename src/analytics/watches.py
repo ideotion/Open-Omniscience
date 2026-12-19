@@ -218,11 +218,14 @@ def _refuse_exclusion_shape(query: str | None) -> None:
         ExclusionShapeError,
         QueryTooComplexError,
         SearchQueryError,
-        parse_query,
+        build_match,
     )
 
     try:
-        parse_query(query, grammar=True)
+        # Rendered, not only parsed (row 1198): a query inside the typed bounds whose MATCH SQLite's FTS5 parser cannot
+        # read is refused here too, rather than saved to fail every pass. Rendered as if every word had a cross-language
+        # sibling, the deepest a pass can render it (a sibling puts the word in one more bracket).
+        build_match(query, grammar=True, expand=lambda term: [term + "s"])
     except QueryTooComplexError as exc:
         from src.monitoring.secret_scrub import http_detail
 
