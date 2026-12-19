@@ -47,6 +47,34 @@ def _code_span(text: str) -> str:
     return f"{fence}{pad}{text}{pad}{fence}"
 
 
+def _cell(text: str) -> str:
+    """Row 1181: a value printed into one cell of the provenance table: on one line (a line break in a stored title,
+    source name or URL ended the row there and the rest became stray text or a row of its own), with ``|`` escaped so it
+    cannot open another column."""
+    return _one_line(text).replace("|", "\\|")
+
+
+def _notes_lines(notes: str) -> list[str]:
+    """Row 1181: the analyst's notes as written, line breaks kept, in a fenced block under their own item. Printed raw, a
+    line break let a line of the notes become a heading, a list item, a table row or a count line of the appendix; inside
+    the fence every line is shown as typed and none is read as Markdown (the fence is longer than any backtick run in the
+    notes, so the notes cannot close it)."""
+    body = [line.rstrip() for line in str(notes).splitlines()]
+    while body and not body[-1].strip():
+        body.pop()
+    while body and not body[0].strip():
+        body.pop(0)
+    if not body:
+        return []
+    longest = run = 0
+    for ch in "\n".join(body):
+        run = run + 1 if ch == "`" else 0
+        longest = max(longest, run)
+    fence = "`" * max(3, longest + 1)
+    return ["- **Analyst notes (as written):**", "", f"  {fence}text", *(f"  {line}" if line else "" for line in body),
+            f"  {fence}"]
+
+
 def build_methods_markdown(
     articles,
     *,
@@ -72,9 +100,9 @@ def build_methods_markdown(
     rows: list[str] = []
     for i, a in enumerate(articles, 1):
         pub = a.published_at.date().isoformat() if a.published_at else ""
-        src = (getattr(a.source, "name", "") or "").replace("|", "\\|")
-        title = (a.title or "(untitled)").replace("|", "\\|")
-        url = a.url.replace("|", "\\|")
+        src = _cell(getattr(a.source, "name", "") or "")
+        title = _cell(a.title or "(untitled)")
+        url = _cell(a.url)
         rows.append(f"| {i} | {title} | {src} | {pub} | {url} | `{a.hash}` |")
     n = len(rows)
     lines: list[str] = []
@@ -104,7 +132,7 @@ def build_methods_markdown(
                  + (f", published {corpus_range[0]} → {corpus_range[1]}"
                     if corpus_range[0] else ""))
     if notes:
-        lines.append(f"- **Analyst notes:** {notes}")
+        lines.extend(_notes_lines(notes))
     lines.append("")
     lines.append("## Articles (provenance)")
     lines.append("")
