@@ -231,8 +231,10 @@ def text_marker(path: str, text: str | None) -> bool:
         return False
     if _TRUNCATED in text or len(text.encode("utf-8", errors="surrogateescape")) >= _MAX_BLOB:
         return True   # too large to read whole: never assume it is plain
-    if ext in (".py", ".pyw") and _odd_coding(text):
-        return True   # "# coding: utf-7" makes "+AGk-mport socket" an import: never read as plain
+    if ext in (".py", ".pyw") and ("\ufffd" in text or _odd_coding(text)):
+        # "# coding: utf-7" makes "+AGk-mport socket" an import, and bytes that are not UTF-8
+        # (a Latin-1 "s\xbacket" is NFKC "socket") are read by Python, not by this check.
+        return True
     # Python reads identifiers NFKC-normalised ("import ｓocket" imports socket): match what runs.
     text = unicodedata.normalize("NFKC", text)
     # The shapes a pattern would otherwise miss: a byte-order mark, CR-only or form-feed line
@@ -269,35 +271,72 @@ def classify(changed: dict) -> tuple[str, list[str]]:
     return (COORDINATOR if reasons else PLAIN), reasons
 
 
+_CONTAINER = r"(?:[ \t]*+(?:>|[*+-]|[0-9]{1,9}[.)]))*+[ \t]*+"
+_FENCE_OPEN = re.compile(r"^" + _CONTAINER + r"(`{3,}|~{3,})")
+_DELIM_CELL = re.compile(r"\s*:?-+:?\s*")
+
+
+def _cells(line: str) -> list[str]:
+    """A table row's cells, split on pipes that are not escaped."""
+    inner = line.strip()
+    inner = inner[1:] if inner.startswith("|") else inner
+    inner = inner[:-1] if inner.endswith("|") and not inner.endswith("\\|") else inner
+    return [c.strip() for c in re.split(r"(?<!\\)\|", inner)]
+
+
+def _visible(text: str) -> str:
+    """The text GitHub shows for a cell: link and image targets and HTML tags are not shown."""
+    text = re.sub(r"!?\[([^\]]*+)\]\([^)]*+\)", r"\1", text)
+    text = re.sub(r"\[([^\]]*+)\]\[[^\]]*+\]", r"\1", text)
+    return re.sub(r"<[^>]*+>", "", text)
+
+
 def parse_table(body: str) -> dict[str, str]:
-    """Rows of the first markdown table under a '## Gates' heading: {label: rest of the row}."""
+    """Rows of the first markdown table under a '## Gates' heading: {label: rest of the row}.
+
+    Read strictly, so that only what GitHub renders as that table counts (a stricter read can only
+    find less): HTML comments, <details> blocks and code fences (also inside lists and quotes) are
+    dropped; the table starts at column 0 after a blank line or the heading, has a delimiter row
+    with the header's column count, and each row keeps only the cells the header has, with link
+    targets and HTML tags removed."""
     rows: dict[str, str] = {}
-    # Only what the rendered PR shows counts: a table inside an HTML comment or a code fence does not.
     body = re.sub(r"<!--.*?(?:-->|\Z)", "", body, flags=re.S)
-    body = re.sub(r"^[ ]{0,3}(`{3,}|~{3,}).*?(?:^[ ]{0,3}\1[`~]*+[ \t]*+$|\Z)", "", body, flags=re.S | re.M)
-    lines = body.splitlines()
-    start = next((i for i, ln in enumerate(lines) if re.fullmatch(r"\s*#{2,4}\s*Gates\b.*", ln, re.I)), None)
+    body = re.sub(r"<details\b.*?(?:</details\s*+>|\Z)", "", body, flags=re.S | re.I)
+    lines: list[str] = []
+    fence = None
+    for ln in re.split(r"\r\n|\r|\n", body):
+        if fence is not None:
+            if re.fullmatch(_CONTAINER + re.escape(fence[0]) + "{" + str(len(fence)) + r",}[ \t]*+", ln):
+                fence = None
+            lines.append("")
+            continue
+        m = _FENCE_OPEN.match(ln)
+        if m:
+            fence = m.group(1)
+            lines.append("")
+            continue
+        lines.append(ln)
+    start = next((i for i, ln in enumerate(lines) if re.fullmatch(r" {0,3}#{2,4}[ \t]++Gates\b.*", ln, re.I)), None)
     if start is None:
         return rows
-    seen_table = False
-    for ln in lines[start + 1:]:
-        if ln.startswith(("    ", "\t")):   # an indented code block renders as code, never a table
-            if seen_table:
-                break
-            continue
-        s = ln.strip()
-        if not s.startswith("|"):
-            if seen_table or s.startswith("#"):
-                break
-            continue
-        seen_table = True
-        cells = [c.strip() for c in s.strip("|").split("|")]
-        if not cells or set(cells[0]) <= set("-: "):
-            continue
-        label = re.sub(r"\s+", " ", cells[0].replace("×", "x").strip("*_ ")).lower()
+    i = start + 1
+    while i < len(lines) and not lines[i].startswith("|"):
+        if re.match(r" {0,3}#", lines[i]):
+            return rows
+        i += 1
+    if i + 1 >= len(lines) or (i > start + 1 and lines[i - 1].strip()):
+        return rows   # no table, or a "table" that would render as part of a paragraph
+    header, delim = _cells(lines[i]), _cells(lines[i + 1])
+    if len(delim) != len(header) or not all(_DELIM_CELL.fullmatch(c) for c in delim):
+        return rows   # no delimiter row: GitHub shows the lines as text, not a table
+    for ln in lines[i + 2:]:
+        if not ln.startswith("|"):
+            break
+        cells = (_cells(ln) + [""] * len(header))[:len(header)]
+        label = re.sub(r"\s+", " ", _visible(cells[0]).replace("×", "x").strip("*_ ")).lower()
         if label in ("gate", "row"):
             continue
-        rows.setdefault(label, " | ".join(cells[1:]))
+        rows.setdefault(label, " | ".join(_visible(c) for c in cells[1:]))
     return rows
 
 

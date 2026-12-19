@@ -631,3 +631,29 @@ def test_cookie_after_a_long_first_line_and_typed_locale_values():
     assert pg.text_marker("src/x.py", t)
     assert not pg._keys_only_added('{"n": 1}', '{"n": true, "b": "2"}')
     assert not pg._keys_only_added('{"n": 1}', '{"n": 1.0}')
+
+
+def test_only_what_github_renders_counts():
+    """Round 9 B: tables GitHub would not render, or cells it would not show, never count."""
+    h = HEAD[:9]
+    head3 = "## Gates\n| Gate | Result |\n|---|---|\n"
+    hidden_cells = head3 + "".join(f"| {r} | not done | {h} |\n" for r in ("Opus 1", "Opus 2"))
+    link_only = head3 + f"| Opus 1 | [pending](https://x/{HEAD}) |\n| Opus 2 | <a title=\"{HEAD}\">pending</a> |\n"
+    mixed_fence = f"```\n```~\n{_body(PLAIN_ROWS)}"
+    tab_indent = "x\n\n" + "".join("  \t" + ln + "\n" for ln in _body(PLAIN_ROWS).splitlines())
+    list_fence = "## Gates\n- ```\n  | Gate | Result | Head |\n  |---|---|---|\n" + \
+        "".join("  " + ln + "\n" for ln in PLAIN_ROWS.splitlines()) + "  ```\n"
+    no_delim = "## Gates\n| Gate | Result | Head |\n" + PLAIN_ROWS
+    details = "## Gates\n<details>\n\n| Gate | Result | Head |\n|---|---|---|\n" + PLAIN_ROWS + "</details>\n"
+    for body in (hidden_cells, link_only, mixed_fence, tab_indent, list_fence, no_delim, details):
+        rows = pg.parse_table(body)
+        assert not any(HEAD.startswith(s) for t in rows.values() for s in pg._shas(t)), body[:80]
+    assert pg.check(_body(PLAIN_ROWS), HEAD, DOCS).problems == []
+    # Escaped pipes stay inside their cell; a link's visible text still counts.
+    rows = pg.parse_table(_body(f"| Opus 1 | a \\| b | [{h}](https://x) |\n"))
+    assert rows["opus 1"] == f"a \\| b | {h}"
+
+
+def test_bytes_that_are_not_utf8_are_coordinator():
+    t = b"# -*- coding: latin-1 -*-\nimport s\xbacket\n".decode("utf-8", errors="replace")
+    assert pg.text_marker("src/x.py", t)

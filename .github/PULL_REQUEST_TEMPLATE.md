@@ -36,9 +36,9 @@ or R1059 lets a row cover an earlier head when only the files that ruling allows
 | Gate | Result | Head |
 |---|---|---|
 | Class | plain | |
-| Dispatched CI | run <id> | <sha> |
-| Opus 1 | | <sha> |
-| Opus 2 | | <sha> |
+| Dispatched CI | run RUN-ID | HEAD-SHA |
+| Opus 1 | | HEAD-SHA |
+| Opus 2 | | HEAD-SHA |
 
 ## Notes for reviewers
 
