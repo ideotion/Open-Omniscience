@@ -144,7 +144,9 @@ def _bounded_refusal(exc: StatementTimeout) -> HTTPException:
     """Row 1179: a scope count stopped by the statement deadline (or the memory stop) is a 503 that says so; nothing is
     written, as for every other refusal before the key."""
     if isinstance(exc, MemoryShort):
-        return HTTPException(status_code=503, detail=http_detail(exc))
+        # its message is our own text (the reason and the memory figures, no query, no SQL); http_detail would reduce
+        # it to the class name when the stop came mid-read, because the driver's interrupt is chained under it
+        return HTTPException(status_code=503, detail=str(exc))
     return HTTPException(status_code=503, detail=SCOPE_COUNT_TIMEOUT)
 
 
@@ -199,8 +201,11 @@ def query_scope_ids(
             with statement_deadline(db):
                 recount = search_total(db, query, exclude_quarantined=True, expand=expand, near_default=near_default,
                                        exact=exact)
-        except (SearchQueryError, StatementTimeout):  # pragma: no cover - the same query parsed a moment ago
+        except SearchQueryError:  # pragma: no cover - the same query parsed a moment ago
             recount = None
+        except StatementTimeout as exc:
+            # the recount ran past the deadline: cap + 1 is only a lower bound, and the 413 promises the exact count
+            raise _bounded_refusal(exc) from exc
         raise too_large(max(recount or 0, len(ids)), cap)
     return sorted(ids)
 

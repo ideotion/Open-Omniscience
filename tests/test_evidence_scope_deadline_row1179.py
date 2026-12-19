@@ -91,6 +91,65 @@ def test_the_memory_stop_keeps_its_own_words(key_path, monkeypatch):
     assert not key_path.exists()
 
 
+def test_a_memory_stop_mid_read_keeps_its_own_words_too(key_path, monkeypatch):
+    """read 2 (sec): the stop raised mid-read chains the driver's interrupt under it; its own words still reach the
+    page (http_detail would have reduced them to the class name)."""
+    import sqlite3
+
+    said = "memory stop: stopped a read after 2.0 s (300 MB available, floor 400 MB)"
+
+    def short(*_a, **_k):
+        try:
+            raise sqlite3.OperationalError("interrupted")
+        except sqlite3.OperationalError as cause:
+            raise maintenance.MemoryShort(said) from cause
+
+    monkeypatch.setattr(evidence_scope, "search_total", short)
+    with TestClient(app) as client:
+        r = client.post("/api/reports/evidence", json={"query": "anything"})
+    assert r.status_code == 503 and r.json()["detail"] == said
+    assert not key_path.exists()
+
+
+def test_a_field_only_scope_past_the_deadline_is_refused(key_path, monkeypatch):
+    """read 2 (B): the field-only browse path (no positive text part) runs under the same deadline."""
+    seen: list[float | None] = []
+
+    def slow(db, fo, cap):
+        seen.append(maintenance.deadline_left_s(db))
+        raise maintenance.StatementTimeout("statement exceeded the 60s deadline and was aborted")
+
+    monkeypatch.setenv("OO_STATEMENT_TIMEOUT_S", "60")
+    monkeypatch.setenv("OO_READ_MEMORY_STOP", "0")
+    monkeypatch.setattr(evidence_scope, "_field_only_scope_ids", slow)
+    with TestClient(app) as client:
+        for path in _ROUTES:
+            r = client.post(path, json={"query": "source:example.org NOT climate"})
+            assert r.status_code == 503, (path, r.text)
+            assert r.json()["detail"] == evidence_scope.SCOPE_COUNT_TIMEOUT, (path, r.text)
+    assert seen and all(left is not None and left > 0 for left in seen), seen
+    assert not key_path.exists()
+
+
+def test_a_recount_past_the_deadline_never_names_a_lower_bound_as_the_count(monkeypatch):
+    """read 2 (A, B): articles stored between the count and the read make the read return cap + 1; if the recount
+    then runs past the deadline, cap + 1 is only a lower bound, so the answer is the 503, never a 413 stating it."""
+    calls = {"n": 0}
+
+    def total(db, query, **_k):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return 3
+        raise maintenance.StatementTimeout("statement exceeded the 60s deadline and was aborted")
+
+    monkeypatch.setattr(evidence_scope, "search_total", total)
+    monkeypatch.setattr(evidence_scope, "search_ids", lambda *_a, **_k: [1, 2, 3, 4])
+    init_db()
+    with SessionLocal() as db, pytest.raises(evidence_scope.HTTPException) as caught:
+        evidence_scope.query_scope_ids(db, "anything", limit=3)
+    assert caught.value.status_code == 503 and caught.value.detail == evidence_scope.SCOPE_COUNT_TIMEOUT
+
+
 def test_the_page_says_the_refusal_in_the_readers_language():
     js = (_ROOT / "src" / "static" / "app-evidence.js").read_text(encoding="utf-8")
     m = re.search(r'const _EV_COUNT_TIMEOUT = "([^"]+)";', js)
