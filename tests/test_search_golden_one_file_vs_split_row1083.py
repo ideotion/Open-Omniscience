@@ -293,6 +293,10 @@ def _fake_search(monkeypatch, coverage: dict) -> None:
     def fake(db, **kw):
         if kw.get("coverage") is not None:
             kw["coverage"].update(coverage)
+        if coverage.get("capped") and kw.get("capped") is not None:
+            # as _query_articles does (main.py, R864 (4)): a capped segment search also fills the caller's capped dict,
+            # which sends an export through its second result_ordering call
+            kw["capped"]["cap"] = int(coverage.get("cap") or 20000)
         return [], 0
 
     monkeypatch.setattr(main_mod, "_query_articles", fake)
@@ -327,14 +331,21 @@ def test_above_the_cap_across_files_the_list_says_the_set_can_differ_too(client,
 
 
 @pytest.mark.parametrize("fmt", ["csv", "json"])
-def test_an_export_above_the_cap_across_files_carries_the_capped_statement(client, monkeypatch, fmt):
-    _fake_search(monkeypatch, {**_TWO_FILES, "capped": True})
-    r = client.get("/api/articles/export", params={"query": "harbour", "format": fmt})
+@pytest.mark.parametrize(("extra", "params", "want"), [
+    ({"capped": True}, {"query": "harbour"}, _CAPPED),
+    ({"capped": True, "relevance_exact": True}, {"query": "harbour"}, None),
+    ({"capped": True}, {"query": "harbour", "sort_by": "date"}, None),
+])
+def test_an_export_above_the_cap_across_files_carries_the_capped_statement(client, monkeypatch, fmt, extra, params, want):
+    _fake_search(monkeypatch, {**_TWO_FILES, **extra})
+    r = client.get("/api/articles/export", params={**params, "format": fmt})
     assert r.status_code == 200, r.text
     if fmt == "csv":
-        assert r.headers.get("X-OO-Ordering-Parts") == _CAPPED
+        assert r.headers.get("X-OO-Ordering-Parts") == want
+        assert r.headers.get("X-OO-Candidate-Cap") == "20000"
     else:
-        assert r.json()["ordering"]["parts_statement"] == _CAPPED
+        assert r.json()["ordering"].get("parts_statement") == want
+        assert r.json().get("candidate_cap") == 20000
 
 
 @pytest.mark.parametrize("fmt", ["csv", "json"])
@@ -371,3 +382,16 @@ def test_both_interfaces_show_the_statement_and_every_language_has_it():
             strings = d.get("strings", d)
             assert strings.get(_PARTS), f
             assert strings.get(_CAPPED), f
+
+
+def test_both_interfaces_show_the_capped_sentence_on_any_value_but_the_old_one():
+    # the JS picks a sentence by comparing the payload with R1045's text: that text shows R1045's sentence, anything
+    # else the capped one (a swapped branch would show "the set of results is the same" on a capped list)
+    import re
+    root = Path(__file__).resolve().parents[1] / "src" / "static"
+    an = (root / "app-analysis.js").read_text(encoding="utf-8")
+    simple = (root / "simple" / "simple.js").read_text(encoding="utf-8")
+    q = lambda x: re.escape(json.dumps(x))  # noqa: E731
+    assert re.search(r"const capped = across && ordering\.parts_statement !== " + q(_PARTS) + r";\s*"
+                     r"const method = !across \? \"\" : capped\s*\? t\(" + q(_CAPPED) + r"\)\s*: t\(" + q(_PARTS) + r"\)", an)
+    assert re.search(r"parts_statement === " + q(_PARTS) + r"\s*\? t\(" + q(_PARTS) + r"\)\s*: t\(" + q(_CAPPED) + r"\)", simple)

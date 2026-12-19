@@ -3917,7 +3917,7 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             capped=export_capped,
             coverage=export_cov,
         )
-        if _across_parts(export_cov) or _parts_capped(export_cov):
+        if _across_parts(export_cov):  # _parts_capped implies it
             ordering = result_ordering(
                 query if has_ranked_part(query) else None, sort_by, sort_dir,
                 keyword_resolved=kw_id is not None, across_parts=_across_parts(export_cov),

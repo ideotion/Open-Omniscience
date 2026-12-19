@@ -355,7 +355,7 @@ _ORDER_STATEMENTS = {
 
 
 # R1044/R1045 (row 1083): relevance is scored inside each corpus file (bm25 reads that file's own counts), so a list ranked
-# across the shared file and its segments can differ in order from the one-file list (same set). The wording is R1045's. Said wherever such a list is shown or
+# across the shared file and its segments can differ in order from the one-file list (same set below the cap; above it, row 1123's sentence). The wording is R1045's. Said wherever such a list is shown or
 # exported; the text is the translation KEY (the page translates it, an export states it in English).
 PARTS_STATEMENT = "Ranked separately in each part of your library, so the order can differ from a single-file search; the set of results is the same."
 #: Row 1123 (audit G-3): above the candidate cap each file keeps only its own best matches (by its own statistics) before

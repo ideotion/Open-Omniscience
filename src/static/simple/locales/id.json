@@ -183,6 +183,6 @@
   "{n} of {m} corpus files could not be searched.": "{n} dari {m} berkas korpus tidak dapat dicari.",
   "This kind of search does not cover the other parts of your corpus yet.": "Jenis pencarian ini belum mencakup bagian lain korpus Anda.",
   "Ranked separately in each part of your library, so the order can differ from a single-file search; the set of results is the same.": "Diurutkan secara terpisah di setiap bagian pustaka Anda, sehingga urutannya bisa berbeda dari pencarian dalam satu berkas; kumpulan hasilnya sama.",
-  "Ranked separately in each part of your library, and only the best matches of each part were kept, so the order and which articles are shown and counted can differ from a single-file search.": "Diurutkan secara terpisah di setiap bagian pustaka Anda, dan hanya kecocokan terbaik dari setiap bagian yang disimpan, sehingga urutannya serta artikel yang ditampilkan dan dihitung bisa berbeda dari pencarian dalam satu berkas."
+  "Ranked separately in each part of your library, and only the best matches of each part were kept, so the order and which articles are shown and counted can differ from a single-file search.": "Diurutkan secara terpisah di setiap bagian pustaka Anda, dan hanya kecocokan terbaik dari setiap bagian yang dipertahankan, sehingga urutannya serta artikel yang ditampilkan dan dihitung bisa berbeda dari pencarian dalam satu berkas."
  }
 }
