@@ -92,6 +92,16 @@
         row.textContent = line;
         block.appendChild(row);
       }
+      const d = held[ds];
+      if (d && d.held) {
+        // Row 1152 (R1098): removal is the person's own explicit act, one release at a time, confirmed by name and count.
+        const rm = document.createElement("button");
+        rm.type = "button";
+        rm.style.marginTop = "4px";
+        rm.textContent = _tf("Remove {name} version {version}", {name: _name(ds), version: d.version});
+        rm.addEventListener("click", () => conflictRemove(ds, d.version, d.events));
+        block.appendChild(rm);
+      }
       return block;
     }));
     const rel = _lastStatus.releases || {};
@@ -129,7 +139,13 @@
       loadConflict();
       return;
     }
-    if (r.state === "already_held") {
+    if (r.state === "removed") {
+      ooLive(followEl, () => _tf("Removed {name} version {version}: {n} events.", {name: _name(r.dataset), version: r.version, n: r.events || 0})
+        + (r.rows_left ? " " + _tf("{n} of its rows were not cleared yet; no view shows them, and the next load clears them.", {n: r.rows_left}) : ""));
+    } else if (r.state === "moved") {
+      ooLive(followEl, () => _tf("{name} changed since this page was drawn (another load or a restore). Nothing was removed; look again.",
+        {name: _name(r.dataset)}));
+    } else if (r.state === "already_held") {
       ooLive(followEl, () => _tf("{name} version {version} is already the one held. Nothing changed.",
         {name: _name(r.dataset), version: r.version}));
     } else if (r.state === "older_than_held") {
@@ -147,7 +163,15 @@
     const ask = ds === "ged"
       ? _t("Download UCDP's GED release (about 39 MB) from ucdp.uu.se. Nothing from your library is sent; UCDP sees this computer's internet address and the time of the request")
       : _t("Download UCDP's preliminary Candidate release (about 2 MB) from ucdp.uu.se. Nothing from your library is sent; UCDP sees this computer's internet address and the time of the request");
-    if (typeof ensureOnline !== "function" || !await ensureOnline(ask, {confirmIfOnline: ask})) return;
+    // R1098: a fetch replaces an older held release only as the person's own step, and its consent says so with the count.
+    const heldNow = ((_lastStatus || {}).datasets || {})[ds];
+    const wanted = (((_lastStatus || {}).releases || {})[ds] || {}).version;
+    const replaces = heldNow && heldNow.held && wanted && heldNow.version !== wanted
+      ? " " + _tf("This replaces the {name} release held now, version {version} ({n} events), if the downloaded one is newer.",
+        {name: _name(ds), version: heldNow.version, n: heldNow.events || 0})
+      : "";
+    const fullAsk = ask + replaces;
+    if (typeof ensureOnline !== "function" || !await ensureOnline(fullAsk, {confirmIfOnline: fullAsk})) return;
     if (cfStatus) ooLive(cfStatus, () => _t("Downloading from ucdp.uu.se in the background…"));
     try {
       const started = await api("/api/conflict/fetch", {method: "POST", body: JSON.stringify({dataset: ds, consent: true})});
@@ -172,6 +196,12 @@
     // Larger than any release can be here: refused before sending, so the browser never reports a cut connection instead.
     const most = (_lastStatus || {}).max_file_bytes;
     if (most && f.size > most) { ooLive(cfImpStatus, () => _why("too_large")); return; }
+    // R1098: an import replaces an older held release only as the person's own step; the confirm names what is held.
+    const heldAll = (_lastStatus || {}).datasets || {};
+    const heldList = ["ged", "candidate"].filter((k) => heldAll[k] && heldAll[k].held)
+      .map((k) => _tf("{name} version {version} ({n} events)", {name: _name(k), version: heldAll[k].version, n: heldAll[k].events || 0}));
+    if (heldList.length && !window.confirm(_tf("If the file holds a newer release of a dataset held here, that held release and its events are replaced: {list}. Continue?",
+      {list: heldList.join("; ")}))) return;
     ooLive(cfImpStatus, () => _t("Reading the file…"));
     try {
       const res = await fetch("/api/conflict/import?name=" + encodeURIComponent(f.name),
@@ -198,6 +228,26 @@
     }
   }
 
+  async function conflictRemove(ds, version, events) {
+    const cfRmStatus = document.getElementById("conflict-status");
+    if (!window.confirm(_tf("Remove {name} version {version} and its {n} events from this library? Nothing else is removed and nothing is sent. A backup made before keeps it; loading or restoring the release again brings it back.",
+      {name: _name(ds), version: version, n: events || 0}))) return;
+    ooLive(cfRmStatus, () => _tf("Removing {name} version {version}…", {name: _name(ds), version: version}));
+    try {
+      const started = await api("/api/conflict/remove", {method: "POST",
+        body: JSON.stringify({dataset: ds, version: version, events: events || 0, confirm: true})});
+      if (started && started.started === false) {
+        ooLive(cfRmStatus, () => _t("A conflict load is already running; try again when it finishes."));
+        return;
+      }
+      await _follow(cfRmStatus);
+    } catch (e) {
+      const err = e.message;
+      ooLive(cfRmStatus, () => _t("Conflict removal failed:") + " " + ooSaidText({reason: err}, "reason"));
+    }
+  }
+
+  window.conflictRemove = conflictRemove;
   window.loadConflict = loadConflict;
   window.conflictRepaint = conflictRepaint;
   window.conflictFetch = conflictFetch;

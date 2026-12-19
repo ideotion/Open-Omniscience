@@ -774,3 +774,17 @@ def test_a_conflict_record_refuses_what_is_not_a_dataset_or_a_known_reason(isola
     K.record_conflict_load({"dataset": "ged", "ok": False, "reason": "Traceback: /home/x/file.csv"})
     d = K.read_conflict_loads()["datasets"]["ged"]
     assert d["reason"] is None and "last_loaded" not in d
+
+
+def test_a_release_the_person_removed_is_no_longer_counted_as_loaded(isolated):
+    # Row 1152 (R1098): a removal is the person's request, recorded as such, and no release stays named as loaded.
+    K.record_conflict_load({"dataset": "ged", "ok": True, "state": "loaded", "version": "26.1", "events": 300,
+                            "origin": "fetch", "at": "2026-12-18T10:00:00+00:00"})
+    K.record_conflict_load({"dataset": "ged", "ok": True, "state": "removed", "version": "26.1", "events": 300,
+                            "origin": "remove", "at": "2026-12-19T10:00:00+00:00"})
+    d = K.read_conflict_loads()["datasets"]["ged"]
+    assert d["origin"] == "remove" and d["state"] == "removed" and "last_loaded" not in d
+    b = _block(_k13(), "conflict")
+    assert b["datasets_loaded"] == 0 and b["ged_events"] is None
+    ged = b["datasets"][0]
+    assert "removed" in ged["outcome"] and "person" in ged["outcome"]

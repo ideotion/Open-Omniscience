@@ -190,6 +190,40 @@ def load_release(
     }
 
 
+def remove_release(session_factory: Callable[[], Session], dataset: str, *, version: str, events: int,
+                   stopping: Callable[[], bool] = lambda: False) -> dict:
+    """Remove the dataset's held release, on the person's explicit request (row 1152, R1098). Returns what happened.
+
+    The person confirmed a release by its version and event count; when the pointer no longer names exactly that (a load or a
+    restore moved it meanwhile) nothing is removed (``moved``). The pointer goes first, in one commit, so every reader stops
+    seeing the release at once; its rows follow in batches. A Stop or a failure between batches leaves rows no pointer names:
+    no reader sees them, and the next load or restore of the dataset clears them (its leftover sweep). Nothing else is removed,
+    and nothing calls this but the person's request."""
+    if dataset not in DATASETS:
+        raise ValueError("unknown dataset")
+    with session_factory() as s:
+        row = s.get(ConflictDataset, dataset)
+        if row is None or row.version != version or row.events != events:
+            return {"state": "moved", "dataset": dataset, "version": version,
+                    "held_version": row.version if row is not None else None,
+                    "held_events": row.events if row is not None else None}
+        s.delete(row)
+        s.commit()
+    removed = 0
+    while not stopping():
+        with session_factory() as s:
+            ids = [r[0] for r in s.execute(select(EventRow.id).where(EventRow.dataset == dataset).limit(DELETE_BATCH))]
+            if not ids:
+                break
+            s.execute(delete(EventRow).where(EventRow.id.in_(ids)))
+            s.commit()
+            removed += len(ids)
+    with session_factory() as s:
+        left = int(s.execute(select(func.count()).select_from(EventRow).where(EventRow.dataset == dataset)).scalar() or 0)
+    return {"state": "removed", "dataset": dataset, "version": version, "events": events, "rows_removed": removed,
+            "rows_left": left}
+
+
 def _write(session_factory: Callable[[], Session], rows: list[dict]) -> int:
     with session_factory() as s:
         s.execute(insert(EventRow), rows)

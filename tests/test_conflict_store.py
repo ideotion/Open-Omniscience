@@ -990,3 +990,70 @@ def test_a_backup_holding_conflict_events_carries_ucdps_licence_line():
     lines = [a for a in attribution_dicts(signals_from_tables({"conflict_events": 3})) if a["key"] == "ucdp"]
     assert lines and "CC BY 4.0" in lines[0]["text"] and lines[0]["because"] == "table:conflict_events"
     assert not [a for a in attribution_dicts(signals_from_tables({"conflict_events": 0})) if a["key"] == "ucdp"]
+
+
+# --------------------------------------------------------------------------- row 1152 (R1098): removing a held release
+def test_a_removal_takes_the_pointer_and_every_row_of_that_dataset_only(factory):
+    _load(factory, _zip("GEDEvent_v26_1.csv", _csv(5)), "ged.zip")
+    _load(factory, _csv(3, start=100), "GEDEvent_v26_0_10.csv")
+    out = S.remove_release(factory, "ged", version="26.1", events=5)
+    assert (out["state"], out["rows_removed"], out["rows_left"]) == ("removed", 5, 0)
+    with factory() as s:
+        assert s.get(ConflictDataset, "ged") is None and s.get(ConflictDataset, "candidate") is not None
+    assert _rows(factory, "ged")[1] == 0 and _rows(factory, "candidate")[1] == 3
+
+
+@pytest.mark.parametrize("version,events", [("25.1", 5), ("26.1", 4)])
+def test_a_removal_of_a_release_that_moved_since_the_confirm_removes_nothing(factory, version, events):
+    _load(factory, _zip("GEDEvent_v26_1.csv", _csv(5)), "ged.zip")
+    out = S.remove_release(factory, "ged", version=version, events=events)
+    assert (out["state"], out["held_version"], out["held_events"]) == ("moved", "26.1", 5)
+    assert _rows(factory, "ged")[1] == 5
+    nothing = S.remove_release(factory, "candidate", version="26.0.10", events=3)
+    assert nothing["state"] == "moved" and nothing["held_version"] is None
+    with pytest.raises(ValueError):
+        S.remove_release(factory, "acled", version="26.1", events=5)
+
+
+def test_a_stopped_removal_leaves_no_pointer_and_the_next_load_clears_what_is_left(factory, monkeypatch):
+    _load(factory, _zip("GEDEvent_v26_1.csv", _csv(5)), "ged.zip")
+    monkeypatch.setattr(S, "DELETE_BATCH", 2)
+    calls = iter([False, True])
+    out = S.remove_release(factory, "ged", version="26.1", events=5, stopping=lambda: next(calls, True))
+    assert (out["state"], out["rows_removed"], out["rows_left"]) == ("removed", 2, 3)
+    with factory() as s:
+        assert s.get(ConflictDataset, "ged") is None
+    _load(factory, _zip("GEDEvent_v26_1.csv", _csv(4, start=50)), "ged.zip")
+    assert _rows(factory, "ged") == ([("ged", "26.1")], 4)
+
+
+def test_the_removal_needs_the_persons_confirm_and_a_known_dataset(client):
+    body = {"dataset": "ged", "version": "26.1", "events": 4}
+    assert client.post("/api/conflict/remove", json=body).status_code == 400
+    assert client.post("/api/conflict/remove", json={**body, "dataset": "acled", "confirm": True}).status_code == 422
+    assert client.started == []
+    assert client.post("/api/conflict/remove", json={**body, "confirm": True}).json()["started"] is True
+    assert client.started == [{"origin": "remove", "dataset": "ged", "version": "26.1", "events": 4}]
+
+
+def test_the_removal_worker_records_the_persons_removal_for_k13(factory, monkeypatch):
+    import src.database.session as sess
+    import src.monitoring.kpi as K
+    from src.api import conflict as api
+
+    monkeypatch.setattr(sess, "SessionLocal", factory)
+    _load(factory, _zip("GEDEvent_v26_1.csv", _csv(4)), "ged.zip")
+
+    class Ctx:
+        stopping = False
+
+        def set_progress(self, **_kw):
+            pass
+
+    recorded = []
+    monkeypatch.setattr(K, "record_conflict_load", lambda rec: recorded.append(rec))
+    moved = api._load_worker(Ctx(), origin="remove", dataset="ged", version="26.1", events=3)
+    assert moved["state"] == "moved" and recorded == [] and api.last_outcome()["ok"] is False
+    out = api._load_worker(Ctx(), origin="remove", dataset="ged", version="26.1", events=4)
+    assert out["state"] == "removed" and api.last_outcome()["origin"] == "remove"
+    assert [(r["dataset"], r["ok"], r["state"], r["origin"]) for r in recorded] == [("ged", True, "removed", "remove")]

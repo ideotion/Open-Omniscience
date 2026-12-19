@@ -55,7 +55,28 @@ def _record_for_k13(dataset: str | None, origin: str, ok: bool, reason: str | No
                               "events": r.get("events")})
 
 
-def _load_worker(ctx, *, origin: str, dataset: str | None = None, ticket: str | None = None) -> dict:
+def _remove_worker(ctx, dataset: str, version: str, events: int) -> dict:
+    """Row 1152 (R1098): the person's explicit removal of one held release, as the same writer job as a load."""
+    from src.conflict.store import remove_release
+    from src.database.session import SessionLocal
+
+    ctx.set_progress(done=0, total=1, detail="removing")
+    try:
+        result = remove_release(SessionLocal, dataset, version=version, events=events, stopping=lambda: ctx.stopping)
+    except BaseException:
+        _note(dataset, "remove", False, "other")
+        raise
+    ctx.set_progress(done=1, total=1, detail="done")
+    _note(dataset, "remove", result.get("state") == "removed", None if result.get("state") == "removed" else "moved", result)
+    if result.get("state") == "removed":
+        _record_for_k13(dataset, "remove", True, None, result)
+    return result
+
+
+def _load_worker(ctx, *, origin: str, dataset: str | None = None, ticket: str | None = None, version: str | None = None,
+                 events: int | None = None) -> dict:
+    if origin == "remove":
+        return _remove_worker(ctx, dataset or "", version or "", int(events or 0))
     from src.conflict import fetch as F
     from src.conflict.files import ReleaseRefused, check_release
     from src.conflict.store import load_release
@@ -79,11 +100,11 @@ def _load_worker(ctx, *, origin: str, dataset: str | None = None, ticket: str | 
         ctx.set_progress(done=1, total=3, detail="reading")
         tally = ParseTally()
         with release.open() as stream:
-            events = parse_ged_csv(
+            parsed = parse_ged_csv(
                 stream, dataset=release.dataset, version=release.version, tally=tally, stopping=lambda: ctx.stopping
             )
             result = load_release(
-                SessionLocal, events, dataset=release.dataset, version=release.version, origin=origin, tally=tally,
+                SessionLocal, parsed, dataset=release.dataset, version=release.version, origin=origin, tally=tally,
                 stopping=lambda: ctx.stopping, progress=lambda n: ctx.set_progress(done=1, total=3, detail=f"{n} events read"),
             )
     except UcdpFormatError as exc:
@@ -104,7 +125,8 @@ def _load_worker(ctx, *, origin: str, dataset: str | None = None, ticket: str | 
 
 
 #: A WRITER (the maintenance hold-off must see it). Cancellable: the load checks Stop every 10,000 rows read and between batches, and a stopped load
-#: leaves the release held before live, so the Cancel button does what it says.
+#: leaves the release held before live, so the Cancel button does what it says. A removal (row 1152) runs as this job too: its
+#: pointer goes first, so a Stop between its batches leaves the release removed and rows no reader sees, which the next load clears.
 _LOAD_JOB = register_job(
     BackgroundJob("conflict-load", "Loading UCDP conflict events", _load_worker, is_writer=True, cancellable=True)
 )
@@ -113,6 +135,13 @@ _LOAD_JOB = register_job(
 class _FetchBody(BaseModel):
     dataset: str
     consent: bool = False
+
+
+class _RemoveBody(BaseModel):
+    dataset: str
+    version: str
+    events: int
+    confirm: bool = False
 
 
 @router.get("/status")
@@ -146,6 +175,26 @@ def conflict_fetch(body: _FetchBody) -> dict:
         raise HTTPException(status_code=400, detail="consent required: this downloads a file from ucdp.uu.se")
     try:
         return {"started": True, "job": _LOAD_JOB.start(origin="fetch", dataset=body.dataset)}
+    except RuntimeError:
+        return {"started": False, "job": _LOAD_JOB.status()}
+
+
+@router.post("/remove")
+def conflict_remove(body: _RemoveBody) -> dict:
+    """Remove the held release of one dataset, on the person's explicit request (row 1152, R1098). Sends nothing.
+
+    The caller names the release it confirmed (version and event count) and says ``confirm: true``; a release that moved since
+    (another load or a restore) is left alone and answered as ``moved``. Runs as the one conflict job, so it never overlaps a
+    load and the maintenance hold-off sees it."""
+    from src.conflict.store import DATASETS
+
+    if body.dataset not in DATASETS:
+        raise HTTPException(status_code=422, detail="unknown UCDP dataset")
+    if not body.confirm:
+        raise HTTPException(status_code=400, detail="confirm required: this removes a release and its events from this library")
+    try:
+        return {"started": True, "job": _LOAD_JOB.start(origin="remove", dataset=body.dataset, version=body.version,
+                                                        events=body.events)}
     except RuntimeError:
         return {"started": False, "job": _LOAD_JOB.status()}
 

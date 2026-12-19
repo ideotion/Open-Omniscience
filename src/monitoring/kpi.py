@@ -894,7 +894,7 @@ def read_medical_fetch() -> dict | None:
 _CONFLICT_FILE, _CONFLICT_SCHEMA = "vertical-conflict.json", "oo-vertical-conflict-1"
 _CONFLICT_LOCK = threading.Lock()  # a GED and a Candidate load finishing together must not drop each other's entry
 _CONFLICT_DATASETS = ("ged", "candidate")
-_CONFLICT_STATES = ("loaded", "already_held", "older_than_held")
+_CONFLICT_STATES = ("loaded", "already_held", "older_than_held", "removed")
 _CONFLICT_VERSION = re.compile(r"[0-9]{2}\.(1|0\.([1-9]|1[0-2]))")
 
 
@@ -926,7 +926,8 @@ def record_conflict_load(record: dict) -> dict | None:
     state = record.get("state") if record.get("state") in _CONFLICT_STATES else None
     reason = record.get("reason") if record.get("reason") in reasons else None
     entry: dict = {
-        "at": at, "origin": "fetch" if record.get("origin") == "fetch" else "file", "ok": record.get("ok") is True,
+        "at": at, "origin": record.get("origin") if record.get("origin") in ("fetch", "remove") else "file",
+        "ok": record.get("ok") is True,
         "state": state, "reason": None if record.get("ok") is True else reason, "version": version,
         "events": _medical_count(record.get("events")),
     }
@@ -938,6 +939,8 @@ def record_conflict_load(record: dict) -> dict | None:
         earlier = datasets.get(dataset) or {}
         if entry["ok"] and state == "loaded" and version and isinstance(entry["events"], int):
             entry["last_loaded"] = {"at": at, "version": version, "events": entry["events"], "origin": entry["origin"]}
+        elif entry["ok"] and state == "removed":
+            pass  # row 1152: the person removed the release, so no release is held and none is kept as loaded
         elif isinstance(earlier.get("last_loaded"), dict):
             entry["last_loaded"] = earlier["last_loaded"]
         datasets[dataset] = entry
@@ -965,6 +968,8 @@ def _conflict_block() -> dict:
             outcome = "last attempt refused or failed"
         elif d.get("state") == "loaded":
             outcome = "last attempt loaded a release"
+        elif d.get("state") == "removed":
+            outcome = "last action removed the held release (the person's request)"
         elif d.get("state") in ("already_held", "older_than_held"):
             outcome = "last attempt changed nothing (that release or a newer one was held)"
         else:
@@ -995,7 +1000,7 @@ def _conflict_block() -> dict:
             _fr("Each age is the load's own; no freshness bar is set (S08-02 S2), so no release is called fresh or stale. "
                 "Counts, versions and outcome tokens only; nothing from the file or the library is written to the record. "
                 "A release carried in by a restore is not a load and is not recorded here, and neither is an attempt "
-                "refused before its dataset was known."),
+                "refused before its dataset was known. A release the person removed is no longer counted as loaded."),
         ]),
     }
 
