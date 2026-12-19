@@ -271,9 +271,13 @@ def classify(changed: dict) -> tuple[str, list[str]]:
     return (COORDINATOR if reasons else PLAIN), reasons
 
 
-_CONTAINER = r"(?:[ \t]*+(?:>|[*+-]|[0-9]{1,9}[.)]))*+[ \t]*+"
-_FENCE_OPEN = re.compile(r"^" + _CONTAINER + r"(`{3,}|~{3,})")
+#: parse_table's answer when it will not judge: something above or in the table could change how
+#: GitHub renders it (a code fence, an HTML block, an inline comment opener), so it reads nothing.
+UNREADABLE = "\x00unreadable"
+_RISKY = re.compile(r"`{3,}|~{3,}|<!--|-->|<\s*+/?\s*+(?:details|summary|pre|code|script|style|textarea"
+                    r"|table|div|template|xmp|plaintext|listing|noscript)\b", re.I)
 _DELIM_CELL = re.compile(r"\s*:?-+:?\s*")
+_MAX_CELL = 2_000
 
 
 def _cells(line: str) -> list[str]:
@@ -294,45 +298,57 @@ def _visible(text: str) -> str:
 def parse_table(body: str) -> dict[str, str]:
     """Rows of the first markdown table under a '## Gates' heading: {label: rest of the row}.
 
-    Read strictly, so that only what GitHub renders as that table counts (a stricter read can only
-    find less): HTML comments, <details> blocks and code fences (also inside lists and quotes) are
-    dropped; the table starts at column 0 after a blank line or the heading, has a delimiter row
-    with the header's column count, and each row keeps only the cells the header has, with link
-    targets and HTML tags removed."""
-    rows: dict[str, str] = {}
-    body = re.sub(r"<!--.*?(?:-->|\Z)", "", body, flags=re.S)
-    body = re.sub(r"<details\b.*?(?:</details\s*+>|\Z)", "", body, flags=re.S | re.I)
+    Fails closed rather than imitating a markdown renderer: whole-line HTML comments (opening at
+    column 0, closing at a line end) are dropped, and if any code fence, HTML block, <details> or
+    other comment marker appears above the end of the table, nothing is read ({UNREADABLE: ...}).
+    The table starts at column 0 after a blank line or the heading, has a delimiter row with the
+    header's column count, and each row keeps only the header's cells, with link targets and HTML
+    tags removed. A cell with an escaped backslash before a pipe, or over 2,000 characters, makes
+    the table unreadable too."""
+    unreadable = {UNREADABLE: "1"}
     lines: list[str] = []
-    fence = None
+    risky: list[bool] = []
+    in_comment = False
     for ln in re.split(r"\r\n|\r|\n", body):
-        if fence is not None:
-            if re.fullmatch(_CONTAINER + re.escape(fence[0]) + "{" + str(len(fence)) + r",}[ \t]*+", ln):
-                fence = None
+        if in_comment:
+            in_comment = not ln.rstrip().endswith("-->")
             lines.append("")
+            risky.append("-->" in ln and not ln.rstrip().endswith("-->"))
             continue
-        m = _FENCE_OPEN.match(ln)
-        if m:
-            fence = m.group(1)
+        if ln.startswith("<!--"):
+            rest = ln[4:]
+            in_comment = not rest.rstrip().endswith("-->")
             lines.append("")
+            # Another comment marker on the same line is more than this check will reason about.
+            risky.append(bool(_RISKY.search(rest.rstrip()[:-3] if not in_comment else rest)))
             continue
         lines.append(ln)
+        risky.append(bool(_RISKY.search(ln)))
     start = next((i for i, ln in enumerate(lines) if re.fullmatch(r" {0,3}#{2,4}[ \t]++Gates\b.*", ln, re.I)), None)
     if start is None:
-        return rows
+        return {}
     i = start + 1
     while i < len(lines) and not lines[i].startswith("|"):
         if re.match(r" {0,3}#", lines[i]):
-            return rows
+            return {}
         i += 1
     if i + 1 >= len(lines) or (i > start + 1 and lines[i - 1].strip()):
-        return rows   # no table, or a "table" that would render as part of a paragraph
+        return {}   # no table, or a "table" that would render as part of a paragraph
     header, delim = _cells(lines[i]), _cells(lines[i + 1])
     if len(delim) != len(header) or not all(_DELIM_CELL.fullmatch(c) for c in delim):
-        return rows   # no delimiter row: GitHub shows the lines as text, not a table
-    for ln in lines[i + 2:]:
-        if not ln.startswith("|"):
-            break
+        return {}   # no delimiter row: GitHub shows the lines as text, not a table
+    end = i + 2
+    while end < len(lines) and lines[end].startswith("|"):
+        end += 1
+    if in_comment and end >= len(lines) or any(risky[:end]):
+        return unreadable
+    rows: dict[str, str] = {}
+    for ln in lines[i + 2:end]:
+        if "\\\\|" in ln or len(ln) > _MAX_CELL * len(header):
+            return unreadable
         cells = (_cells(ln) + [""] * len(header))[:len(header)]
+        if any(len(c) > _MAX_CELL for c in cells):
+            return unreadable
         label = re.sub(r"\s+", " ", _visible(cells[0]).replace("×", "x").strip("*_ ")).lower()
         if label in ("gate", "row"):
             continue
@@ -363,6 +379,11 @@ def check(body: str, head: str, changed: dict[str, tuple[str | None, str | None]
     cls, reasons = classify(changed)
     res = Result(cls, reasons)
     rows = parse_table(body)
+    if UNREADABLE in rows:
+        res.problems.append("the gates table cannot be read safely: a code fence, an HTML block or "
+                            "an inline comment marker comes above or inside it; move the '## Gates' "
+                            "section above it, keep comments on lines of their own")
+        return res
     if not rows:
         res.problems.append("no gates table: add a '## Gates' heading with a table (R1095)")
         return res
@@ -420,6 +441,10 @@ class MultipleMergeBases(Exception):
     """The PR's history has more than one best common ancestor with the base (a criss-cross merge).
     git would pick one of them, and a file resolved to the side it did not pick would be hidden from
     both the class and the delta, so the check refuses to judge until main's tip is merged in."""
+
+
+class NotMergeable(Exception):
+    """The head does not merge cleanly into the base: there is no landed version to judge yet."""
 
 
 def _merge_base(a: str, b: str) -> str:
@@ -486,6 +511,21 @@ def _changed_files(base: str, head: str) -> dict[str, tuple[list[str], list[str]
     add(_raw("diff", mb, head))
     for c in _pr_commits(head, base):
         add(_raw("diff-tree", "-r", "--root", "--no-commit-id", c))
+    # What GitHub lands with a merge commit or a squash is the three-way merge of the base tip and
+    # the head, a version none of the above may be: two harmless edits can merge into egress code.
+    p = subprocess.run([*_GIT, "merge-tree", "--write-tree", "--no-messages", base, head],
+                       capture_output=True, text=True)
+    if p.returncode != 0:
+        raise NotMergeable(p.stdout.strip()[:80])
+    result = p.stdout.split()[0]
+    add([(om, nm, _ZERO, nb, path) for om, nm, _ob, nb, path in _raw("diff-tree", "-r", base, result)])
+    for path, (_old, new) in sides.items():
+        entry = _entry(result, path)
+        if entry is not None:
+            if _mode(entry) in _LINK_MODES:
+                new.append(_LINK)
+            elif (t := _blob(entry.split(b"\t", 1)[0].split()[-1].decode("ascii", "replace"), cache)) is not None:
+                new.append(t)
     for path, (old, _new) in sides.items():
         entry = _entry(base, path)
         if entry is not None:
@@ -623,6 +663,10 @@ def main(argv: list[str] | None = None) -> int:
         # Fails even on a draft: the class itself cannot be known, so there is nothing to report.
         print("::error::the PR has more than one merge base with the base branch (a criss-cross "
               "merge): merge the current main tip into the PR, then push")
+        return 1
+    except NotMergeable:
+        print("::error::the PR does not merge cleanly into the base branch: merge the current main tip "
+              "into the PR, resolve, then push")
         return 1
     except subprocess.CalledProcessError:
         print("::error::a git command failed while reading the PR history (base or head commit not "

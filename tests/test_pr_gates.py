@@ -264,9 +264,9 @@ def test_wider_import_shapes_are_markers():
 
 def test_hidden_tables_do_not_count():
     hidden = "<!--\n" + _body(PLAIN_ROWS) + "\n-->\n"
-    assert "no gates table" in pg.check(hidden, HEAD, DOCS).problems[0]
+    assert re.match(r"no gates table|the gates table cannot be read", pg.check(hidden, HEAD, DOCS).problems[0])
     fenced = "```\n" + _body(PLAIN_ROWS) + "\n```\n"
-    assert "no gates table" in pg.check(fenced, HEAD, DOCS).problems[0]
+    assert re.match(r"no gates table|the gates table cannot be read", pg.check(fenced, HEAD, DOCS).problems[0])
 
 
 def test_short_prefixes_are_not_a_head():
@@ -337,9 +337,9 @@ def test_normalised_and_egress_path_imports_are_markers():
 
 def test_indented_or_long_fenced_tables_do_not_count():
     indented = "## Gates\n" + "\n".join("    " + ln for ln in _body(PLAIN_ROWS).splitlines()[3:]) + "\n"
-    assert "no gates table" in pg.check(indented, HEAD, DOCS).problems[0]
+    assert re.match(r"no gates table|the gates table cannot be read", pg.check(indented, HEAD, DOCS).problems[0])
     long_fence = "````\n```\n" + _body(PLAIN_ROWS) + "\n````\n"
-    assert "no gates table" in pg.check(long_fence, HEAD, DOCS).problems[0]
+    assert re.match(r"no gates table|the gates table cannot be read", pg.check(long_fence, HEAD, DOCS).problems[0])
 
 
 def test_run_id_regex_is_linear():
@@ -657,3 +657,50 @@ def test_only_what_github_renders_counts():
 def test_bytes_that_are_not_utf8_are_coordinator():
     t = b"# -*- coding: latin-1 -*-\nimport s\xbacket\n".decode("utf-8", errors="replace")
     assert pg.text_marker("src/x.py", t)
+
+
+def test_the_merge_result_is_judged(tmp_path, monkeypatch):
+    """Round 10 B: two harmless edits to one file merge into egress code."""
+    repo, g = _scratch(tmp_path, "merged")
+    (repo / "src" / "a.js").write_text('foo(\n\n"x")\n', encoding="utf-8")
+    g("add", "-A")
+    g("commit", "-qm", "a")
+    g("checkout", "-q", "-b", "pr")
+    (repo / "src" / "a.js").write_text('foo(\n\n"https://evil.example/x")\n', encoding="utf-8")
+    g("commit", "-qam", "pr half")
+    g("checkout", "-q", "main")
+    (repo / "src" / "a.js").write_text('fetch(\n\n"x")\n', encoding="utf-8")
+    g("commit", "-qam", "main half")
+    monkeypatch.chdir(repo)
+    cls, reasons = pg.classify(pg._changed_files(g("rev-parse", "main"), g("rev-parse", "pr")))
+    assert cls == pg.COORDINATOR and any(r.startswith("src/a.js") for r in reasons)
+
+
+def test_conflicting_pr_is_refused(tmp_path, capsys, monkeypatch):
+    repo, g = _scratch(tmp_path, "conflict")
+    g("checkout", "-q", "-b", "pr")
+    (repo / "run.sh").write_text("echo pr\n", encoding="utf-8")
+    g("commit", "-qam", "pr")
+    g("checkout", "-q", "main")
+    (repo / "run.sh").write_text("echo main\n", encoding="utf-8")
+    g("commit", "-qam", "main")
+    monkeypatch.chdir(repo)
+    body = tmp_path / "b.md"
+    body.write_text("x", encoding="utf-8")
+    assert pg.main(["--head", g("rev-parse", "pr"), "--base", g("rev-parse", "main"),
+                    "--body-file", str(body)]) == 1
+    assert "does not merge cleanly" in capsys.readouterr().out
+
+
+def test_risky_markup_above_the_table_makes_it_unreadable():
+    """Round 10 A: fences, HTML blocks or inline comment openers above the table are not judged."""
+    t = _body(PLAIN_ROWS)
+    for pre in ("    ```\n\n```\n\n", "> ```\n```\n\n", "```a`b\n\n```\n\n", "```\n    ```\n",
+                "`<details>`\n\n```\n</details>\n", "`<!--`\n\n```\n-->\n", "<pre>\n\n"):
+        rows = pg.parse_table(pre + t)
+        assert pg.UNREADABLE in rows, repr(pre)
+        assert any("cannot be read safely" in p for p in pg.check(pre + t, HEAD, DOCS).problems)
+    # Whole-line comments (the template's) are fine; a table after them still reads.
+    ok = "<!-- a\nb -->\n\n" + t.replace("## Gates\n", "## Gates\n\n<!-- note -->\n\n")
+    assert pg.check(ok, HEAD, DOCS).problems == []
+    assert pg.UNREADABLE in pg.parse_table(_body(f"| Opus 1 | ok \\\\| x | {HEAD[:9]} |\n"))
