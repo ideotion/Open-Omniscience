@@ -510,17 +510,27 @@ def _url_netloc(host: str, port: int) -> str:
     return f"[{bind}]:{port}" if ":" in bind else f"{bind}:{port}"
 
 
-def _waiting_server(host: str, port: int, handler: Any) -> ThreadingHTTPServer:
-    """Row 1176: the waiting page's server on the app's own address. ``ThreadingHTTPServer`` binds IPv4 only, so an IPv6 bind
-    (``OO_HOST=::1`` or ``::``) failed as if the port were taken and the page never showed; an IPv6 literal gets an IPv6 socket.
-    Whether ``::`` also answers IPv4 is the system's default, as for the app's own server."""
-    bind = _bind_address(host)
-    if ":" in bind:
-        class _V6(ThreadingHTTPServer):
-            address_family = socket.AF_INET6
+class _WaitingServerV6(ThreadingHTTPServer):
+    """Row 1176: the waiting page's IPv6 server. IPv6 only (``IPV6_V6ONLY``), like the app's own server: asyncio sets that
+    option on every IPv6 listening socket, so ``OO_HOST=::`` never answers IPv4 there, and the waiting page must not either."""
 
-        return _V6((bind, port), handler)
-    return ThreadingHTTPServer((bind, port), handler)
+    address_family = socket.AF_INET6
+
+    def server_bind(self) -> None:
+        if hasattr(socket, "IPPROTO_IPV6") and hasattr(socket, "IPV6_V6ONLY"):
+            self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+        super().server_bind()
+
+
+def _server_class(host: str) -> type[ThreadingHTTPServer]:
+    """Row 1176: ``ThreadingHTTPServer`` binds IPv4 only, so an IPv6 bind (``OO_HOST=::1`` or ``::``) failed as if the port
+    were taken and the page never showed; an IPv6 literal (bare or in brackets) gets the IPv6-only server."""
+    return _WaitingServerV6 if ":" in _bind_address(host) else ThreadingHTTPServer
+
+
+def _waiting_server(host: str, port: int, handler: Any) -> ThreadingHTTPServer:
+    """Row 1176: the waiting page's server on the app's own address (see ``_server_class``)."""
+    return _server_class(host)((_bind_address(host), port), handler)
 
 
 def wait_for_volume(state: dict[str, Any]) -> None:
