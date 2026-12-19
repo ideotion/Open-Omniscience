@@ -39,6 +39,9 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   methods appendix made from a search with more than 20,000 matches holds only the 20,000 best matches, and the
   appendix's "Articles selected" counts only those. This is in 0.2.0 to 0.6.0, and a fix is planned for a later release. Until
   then, keep the search under 20,000 matches, and make any such bundle or appendix again once the fix is released.
+- **Exports from a filtered analysis window** (row 1180): an export or an appendix made from a filtered analysis
+  window holds the whole query, every source, language and date, not just the filtered view. A fix is planned for a
+  later release.
 - **Memory during the background source check** (row 1111 follow-up): on a very large library, the background check that
   qualifies sources can still use a lot of memory, because it loads the list of every article of every source it
   checks at once. This is in 0.3.0 to 0.6.0, and a fix is planned for a later release.
