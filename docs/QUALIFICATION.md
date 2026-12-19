@@ -7,6 +7,8 @@ reversible. Everything below is loopback only and makes no network call. Start w
 read the counts AND the samples.
 
 ## Run it
+Each `POST` below carries the app's per-start token in the `X-OO-Action-Token` header; read it from
+`GET /api/legal/action-token` (docs/QUICKSTART.md, "Via the API", shows the shell line).
 - `POST /api/quarantine/start?write=false&include_stubs=true` starts a chunked, resumable pass. Add
   `&include_host_mismatch=true` to also count articles stored on a different site than their source's own.
   A 409 means a run is already in progress: wait for it. Nothing else heavy should run beside it.

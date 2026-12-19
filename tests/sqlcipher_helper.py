@@ -23,9 +23,13 @@ def _emit(o: dict) -> None:
 def _client():
     from fastapi.testclient import TestClient
 
+    from src.api import action_token
     from src.api.main import app
 
-    return TestClient(app)
+    c = TestClient(app)
+    # Row 1078: a subprocess does not load tests/conftest.py, so it sends the per-start token itself, as any local program does
+    c.headers[action_token.ACTION_TOKEN_HEADER] = action_token.token()
+    return c
 
 
 def cmd_boot_fresh(_args) -> None:

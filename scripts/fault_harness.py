@@ -312,16 +312,23 @@ LOCK_HOLD_S = 45  # past the app's 30 s busy_timeout and the journal's 30 s hold
 
 
 def _http(port: int, method: str, path: str, body: dict[str, Any] | None = None, timeout: float = 120) -> tuple[Any, float]:
-    req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=json.dumps(body).encode() if body is not None else None, method=method,
-                                 headers={"Content-Type": "application/json"})
+    headers = {"Content-Type": "application/json"}
+    if method.upper() != "GET":  # row 1078 (R1037): a write carries the app's per-start token, read fresh (never stale), before timing
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/legal/action-token", timeout=30) as r:
+                headers["X-OO-Action-Token"] = json.loads(r.read())["token"]
+        except (OSError, ValueError, KeyError, TypeError) as exc:  # HTTPError is an OSError: named as the token read's, not the write's
+            return f"token read failed: {getattr(exc, 'code', type(exc).__name__)}", 0.0
     t = time.monotonic()
     try:
+        req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=json.dumps(body).encode() if body is not None else None,
+                                     method=method, headers=headers)
         with urllib.request.urlopen(req, timeout=timeout) as r:
             r.read()
             return r.status, round(time.monotonic() - t, 1)
     except urllib.error.HTTPError as exc:
         return exc.code, round(time.monotonic() - t, 1)
-    except OSError as exc:
+    except (OSError, ValueError, KeyError) as exc:
         return type(exc).__name__, round(time.monotonic() - t, 1)
 
 

@@ -379,16 +379,22 @@ appendix, हस्ताक्षरित साक्ष्य)। आप अ
 किसी एक feed या URL को *इनजेस्ट (Ingest)* कर सकते हैं।
 
 **API के ज़रिए:**
+कुछ भी बदलने वाले हर अनुरोध को (POST, PUT, PATCH, DELETE) ऐप का **action token** `X-OO-Action-Token` header में भेजना ज़रूरी है, वरना वह अस्वीकार होता है (403)। ऐप हर शुरुआत पर नया token बनाता है; इस कंप्यूटर का कोई program पहले उसे पढ़ता है, ऐप के पेज यह आपके लिए करते हैं। shell में:
+```bash
+# ऐप की हर शुरुआत पर token एक बार पढ़ें (दोबारा शुरू होने के बाद फिर से)
+H="X-OO-Action-Token: $(curl -s http://127.0.0.1:8000/api/legal/action-token | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
+```
+नीचे का हर लिखने वाला अनुरोध इसे `-H "$H"` से भेजता है; पढ़ने (GET) के लिए कुछ नहीं चाहिए।
 ```bash
 # add a source
-curl -X POST http://127.0.0.1:8000/api/sources/ -H 'Content-Type: application/json' \
+curl -X POST -H "$H" http://127.0.0.1:8000/api/sources/ -H 'Content-Type: application/json' \
   -d '{"name":"Example News","domain":"example.com","rss_url":"https://example.com/feed.xml"}'
 
 # ingest its feed (ethical: robots.txt respected fail-closed, rate-limited)
-curl -X POST http://127.0.0.1:8000/api/sources/1/ingest
+curl -X POST -H "$H" http://127.0.0.1:8000/api/sources/1/ingest
 
 # or ingest a single article URL under that source
-curl -X POST http://127.0.0.1:8000/api/ingest -H 'Content-Type: application/json' \
+curl -X POST -H "$H" http://127.0.0.1:8000/api/ingest -H 'Content-Type: application/json' \
   -d '{"source_id":1,"url":"https://example.com/some-article"}'
 
 # Boolean full-text search (AND / OR / NOT, "phrases", parentheses)
@@ -415,13 +421,13 @@ Ollama को स्वयं **ollama.com** से इंस्टॉल कर
 खोज परिणाम में **सारांश** और **अनुवाद** बटन होते हैं। API:
 ```bash
 curl http://127.0.0.1:8000/api/llm/health          # {available, installed_models}
-curl -X POST http://127.0.0.1:8000/api/llm/articles/1/summarize -d '{}'  # persisted with provenance
+curl -X POST -H "$H" http://127.0.0.1:8000/api/llm/articles/1/summarize -H 'Content-Type: application/json' -d '{}'  # persisted with provenance
 ```
 अगर Ollama नहीं चल रहा है, तो ये एक स्पष्ट संदेश के साथ HTTP 503 लौटाते हैं — नकली सारांश नहीं।
 
 **Commodity कीमतें + ईमानदार सहसंबंध (correlation)।**
 ```bash
-curl -X POST http://127.0.0.1:8000/api/commodities/Nd/prices -H 'Content-Type: application/json' \
+curl -X POST -H "$H" http://127.0.0.1:8000/api/commodities/Nd/prices -H 'Content-Type: application/json' \
   -d '{"points":[{"observed_on":"2026-01-01","price":100,"unit":"kg"}]}'
 curl 'http://127.0.0.1:8000/api/commodities/Nd/correlation?query=neodymium'
 ```
@@ -455,11 +461,11 @@ panel **प्रभावी** स्थिति दिखाता है, �
 इंस्टॉल न हो। API:
 ```bash
 curl http://127.0.0.1:8000/api/custody/settings                       # effective state
-curl -X PUT http://127.0.0.1:8000/api/custody/settings \
+curl -X PUT -H "$H" http://127.0.0.1:8000/api/custody/settings \
   -H 'Content-Type: application/json' -d '{"pqc_enabled": true}'
-curl -X POST http://127.0.0.1:8000/api/custody/log -H 'Content-Type: application/json' \
+curl -X POST -H "$H" http://127.0.0.1:8000/api/custody/log -H 'Content-Type: application/json' \
   -d '{"item_id":"article:1","item_hash":"<sha256>","action":"ingest"}'
-curl 'http://127.0.0.1:8000/api/custody/export' > custody-bundle.json  # offline-verifiable
+curl -X POST -H "$H" 'http://127.0.0.1:8000/api/custody/export' > custody-bundle.json  # offline-verifiable
 python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified
 ```
 पूरा model, threat model और गोपनीयता संबंधी चेतावनियाँ: [USER_MANUAL.md](USER_MANUAL.md)।
