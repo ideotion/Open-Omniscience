@@ -493,7 +493,7 @@ def test_delta_sees_mode_changes_and_commits_merged_away(tmp_path, monkeypatch):
     g("commit", "-qam", "chmod")
     monkeypatch.chdir(repo)
     since = pg._delta_files(g("rev-parse", "main"), g("rev-parse", "HEAD"))
-    assert since(reviewed) == ["run.sh"]
+    assert set(since(reviewed)) == {"run.sh"}
     (repo / "run.sh").chmod(0o644)
     (repo / "src" / "ingest" / "f.py").write_text("x = 3\n", encoding="utf-8")
     g("commit", "-qam", "change")
@@ -501,4 +501,85 @@ def test_delta_sees_mode_changes_and_commits_merged_away(tmp_path, monkeypatch):
     g("commit", "-qam", "back")
     since = pg._delta_files(g("rev-parse", "main"), g("rev-parse", "HEAD"))
     files = since(reviewed)
-    assert "COMMIT-TOUCHED:src/ingest/f.py" in files and "COMMIT-TOUCHED:run.sh" in files
+    assert "src/ingest/f.py" in files and "run.sh" in files
+    assert not all(pg._delta_allows(f, pg.DELTA_RULES["R735"]) for f in files)
+
+
+def test_each_version_is_judged_on_its_own(tmp_path, monkeypatch):
+    """Round 6 A: a large head version, or an odd older one, can never hide behind another."""
+    repo, g = _scratch(tmp_path, "versions")
+    g("checkout", "-q", "-b", "pr")
+    (repo / "src" / "x.py").write_text("x = 1\n", encoding="utf-8")
+    g("add", "-A")
+    g("commit", "-qm", "small")
+    (repo / "src" / "x.py").write_text("# " + "\U0001f600" * 500_001 + "\nimport socket\n", encoding="utf-8")
+    g("commit", "-qam", "huge")
+    (repo / "src" / "y.py").write_text("# coding: utf-7\n+AGk-mport socket\n", encoding="utf-8")
+    g("add", "-A")
+    g("commit", "-qm", "cookie")
+    (repo / "src" / "y.py").write_text("y = 2\n", encoding="utf-8")
+    g("commit", "-qam", "plain again")
+    monkeypatch.chdir(repo)
+    _, reasons = pg.classify(pg._changed_files(g("rev-parse", "main"), g("rev-parse", "HEAD")))
+    assert any(r.startswith("src/x.py") for r in reasons)
+    assert any(r.startswith("src/y.py") for r in reasons)
+
+
+def test_mains_current_copy_is_read(tmp_path, monkeypatch):
+    """Round 6 B: main turns a file into egress code after the fork; the PR edits another line."""
+    repo, g = _scratch(tmp_path, "tip")
+    (repo / "src" / "g.py").write_text('HOST = "a"\n\n\n\nX = 1\n', encoding="utf-8")
+    g("add", "-A")
+    g("commit", "-qm", "g")
+    g("checkout", "-q", "-b", "pr")
+    (repo / "src" / "g.py").write_text('HOST = "b"\n\n\n\nX = 1\n', encoding="utf-8")
+    g("commit", "-qam", "host")
+    g("checkout", "-q", "main")
+    (repo / "src" / "g.py").write_text('HOST = "a"\n\n\n\nimport socket\n', encoding="utf-8")
+    g("commit", "-qam", "main adds egress")
+    monkeypatch.chdir(repo)
+    _, reasons = pg.classify(pg._changed_files(g("rev-parse", "main"), g("rev-parse", "pr")))
+    assert any(r.startswith("src/g.py") for r in reasons)
+
+
+def test_delta_charges_a_commit_a_later_merge_hid(tmp_path, monkeypatch):
+    """Round 6 B: main edits a file, a PR commit after the reviewed SHA edits it too, and a merge of
+    main takes main's version; rebase-merge would land the PR commit, so the delta must see it."""
+    repo, g = _scratch(tmp_path, "hid")
+    (repo / "src" / "f.py").write_text("a = 1\n\n\n\nb = 1\n", encoding="utf-8")
+    g("add", "-A")
+    g("commit", "-qm", "f")
+    g("checkout", "-q", "-b", "pr")
+    (repo / "docs.md").write_text("d\n", encoding="utf-8")
+    g("add", "-A")
+    g("commit", "-qm", "reviewed")
+    reviewed = g("rev-parse", "HEAD")
+    g("checkout", "-q", "main")
+    (repo / "src" / "f.py").write_text("a = 1\n\n\n\nb = 2\n", encoding="utf-8")
+    g("commit", "-qam", "main edit")
+    g("checkout", "-q", "pr")
+    (repo / "src" / "f.py").write_text("import socket\n\n\n\nb = 1\n", encoding="utf-8")
+    g("commit", "-qam", "sneak")
+    g("merge", "-q", "-X", "theirs", "--no-edit", "main")
+    (repo / "src" / "f.py").write_text("a = 1\n\n\n\nb = 2\n", encoding="utf-8")
+    g("commit", "-qam", "as main")
+    monkeypatch.chdir(repo)
+    files = pg._delta_files(g("rev-parse", "main"), g("rev-parse", "HEAD"))(reviewed)
+    assert "src/f.py" in files
+    assert not all(pg._delta_allows(f, pg.DELTA_RULES["R735"]) for f in files)
+
+
+def test_delta_refuses_a_new_symlinked_ledger_fragment(tmp_path, monkeypatch):
+    repo, g = _scratch(tmp_path, "linkfrag")
+    g("checkout", "-q", "-b", "pr")
+    (repo / "docs.md").write_text("d\n", encoding="utf-8")
+    g("add", "-A")
+    g("commit", "-qm", "reviewed")
+    reviewed = g("rev-parse", "HEAD")
+    (repo / "docs" / "ledger" / "lessons.d").mkdir(parents=True)
+    (repo / "docs" / "ledger" / "lessons.d" / "x.md").symlink_to("../../../run.sh")
+    g("add", "-A")
+    g("commit", "-qm", "link")
+    monkeypatch.chdir(repo)
+    files = pg._delta_files(g("rev-parse", "main"), g("rev-parse", "HEAD"))(reviewed)
+    assert "LINK:docs/ledger/lessons.d/x.md" in files

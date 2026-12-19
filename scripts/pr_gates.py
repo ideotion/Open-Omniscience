@@ -222,7 +222,7 @@ def text_marker(path: str, text: str | None) -> bool:
     markers = CONTENT_MARKERS.get(ext, ())
     if not markers:
         return False
-    if text.endswith(_TRUNCATED) or len(text) >= _MAX_BLOB:
+    if _TRUNCATED in text or len(text.encode("utf-8", errors="surrogateescape")) >= _MAX_BLOB:
         return True   # too large to read whole: never assume it is plain
     if ext in (".py", ".pyw") and _odd_coding(text):
         return True   # "# coding: utf-7" makes "+AGk-mport socket" an import: never read as plain
@@ -235,19 +235,22 @@ def text_marker(path: str, text: str | None) -> bool:
     return any(p.search(text) for p in markers)
 
 
-def classify(changed: dict[str, tuple[str | None, str | None]]) -> tuple[str, list[str]]:
-    """``changed`` maps each path to (base text, head text); either may be None (added/removed)."""
+def classify(changed: dict) -> tuple[str, list[str]]:
+    """``changed`` maps each path to (base side, head side): a text, None (added or removed), or a
+    list of texts (every version of the file seen on that side)."""
     reasons = []
     for path in sorted(changed):
         cat = path_category(path)
         if cat:
             reasons.append(f"{path}: {cat}")
             continue
-        base, head = changed[path]
-        if any(t and _LINK in t for t in (base, head)):
+        # Each side is one text or a list of texts (every version of the file the check saw); each
+        # version is judged on its own, so a large or odd one can never hide another.
+        texts = [t for side in changed[path] for t in (side if isinstance(side, list) else [side])]
+        if _LINK in texts:
             reasons.append(f"{path}: symlink or submodule")
             continue
-        if text_marker(path, base) or text_marker(path, head):
+        if any(text_marker(path, t) for t in texts):
             reasons.append(f"{path}: egress/consent code")
     return (COORDINATOR if reasons else PLAIN), reasons
 
@@ -408,9 +411,10 @@ def _blob(sha: str, cache: dict[str, str | None]) -> str | None:
     return cache[sha]
 
 
-def _changed_files(base: str, head: str) -> dict[str, tuple[str | None, str | None]]:
+def _changed_files(base: str, head: str) -> dict[str, tuple[list[str], list[str]]]:
     """The net change from the merge base to the head, PLUS every path any of the PR's own commits
-    touched, with each side's text joined in, so a change undone by a later merge still counts."""
+    touched, with every version of each file the check saw: a change undone by a later merge still
+    counts, and so does main's current copy (a merge or squash joins the PR's edit to it)."""
     mb = _merge_base(base, head)
     cache: dict[str, str | None] = {}
     sides: dict[str, tuple[list[str], list[str]]] = {}
@@ -429,7 +433,14 @@ def _changed_files(base: str, head: str) -> dict[str, tuple[str | None, str | No
     add(_raw("diff", mb, head))
     for c in _pr_commits(head, base):
         add(_raw("diff-tree", "-r", "--root", "--no-commit-id", c))
-    return {p: ("\n".join(o) if o else None, "\n".join(n) if n else None) for p, (o, n) in sides.items()}
+    for path, (old, _new) in sides.items():
+        entry = _entry(base, path)
+        if entry is not None:
+            if entry.split(b" ", 1)[0].decode("ascii", "replace") in _LINK_MODES:
+                old.append(_LINK)
+            elif (t := _blob(entry.split(b"\t", 1)[0].split()[-1].decode("ascii", "replace"), cache)) is not None:
+                old.append(t)
+    return sides
 
 
 def _keys_only_added(before: str | None, after: str | None) -> bool:
@@ -451,6 +462,24 @@ def _entry(rev: str, path: str) -> bytes | None:
     return p.stdout if p.returncode == 0 and p.stdout else None
 
 
+def _mode(entry: bytes | None) -> str:
+    return entry.split(b" ", 1)[0].decode("ascii", "replace") if entry else "000000"
+
+
+def _delta_kind(path: str, old_mode: str, new_mode: str, existed: bool, before, after) -> str:
+    """How one changed path reads for a Delta row: the path itself when its change is of the kind a
+    delta may cover by its place, otherwise a prefixed name no allowed pattern matches."""
+    if old_mode in _LINK_MODES or new_mode in _LINK_MODES:
+        return "LINK:" + path
+    # A locale file passes only when keys were ADDED (R735): no key removed, none changed.
+    if path.startswith("src/static/locales/") and not _keys_only_added(before(), after()):
+        return "LOCALE-VALUES-CHANGED:" + path
+    # A ledger fragment counts as allowed only when it is NEW in the delta.
+    if path.startswith("docs/ledger/") and existed:
+        return "EDITED-LEDGER-FRAGMENT:" + path
+    return path
+
+
 def _delta_files(base: str, head: str):
     def since(sha: str) -> list[str] | None:
         if not re.fullmatch(r"[0-9a-f]{9,40}", sha) or _git_ok("cat-file", "-e", f"{sha}^{{commit}}") is None:
@@ -467,31 +496,30 @@ def _delta_files(base: str, head: str):
             return None
         files = []
         net = _names(sha, head)
-        # A path one of the PR's commits after the reviewed SHA touched, though the net diff no
-        # longer shows it (a later merge resolved it away), is never covered by a delta.
+        cache: dict[str, str | None] = {}
+        touched: set[str] = set()
+        # Every PR commit after the reviewed SHA is judged on its own change: GitHub's rebase-merge
+        # lands each of them, even one a later merge resolved away.
         for c in _pr_commits(head, sha, base):
-            for *_, path in _raw("diff-tree", "-r", "--root", "--no-commit-id", c):
-                if path and path not in net:
-                    files.append("COMMIT-TOUCHED:" + path)
+            for om, nm, ob, nb, path in _raw("diff-tree", "-r", "--root", "--no-commit-id", c):
+                if not path:
+                    continue
+                touched.add(path)
+                files.append(_delta_kind(path, om, nm, ob != _ZERO,
+                                         lambda ob=ob: _blob(ob, cache), lambda nb=nb: _blob(nb, cache)))
         for path in net:
             if not path:
                 continue
-            # A file came from merging main, and is not the PR's delta, only when the PR had not
-            # touched it at the reviewed SHA and the head holds it exactly as main had it.
-            untouched_at_sha = _entry(sha, path) == _entry(mb_sha, path)
-            as_main_at_head = _entry(head, path) == _entry(mb, path)
-            if untouched_at_sha and as_main_at_head:
+            # A file came from merging main, and is not the PR's delta, only when no PR commit after
+            # the reviewed SHA touched it, the PR had not touched it at that SHA, and the head
+            # holds it exactly as main had it.
+            if path not in touched and _entry(sha, path) == _entry(mb_sha, path) \
+                    and _entry(head, path) == _entry(mb, path):
                 continue
-            # A locale file passes only when keys were ADDED (R735): no key removed, none changed.
-            if path.startswith("src/static/locales/") and not _keys_only_added(
-                    _git_ok("show", f"{sha}:{path}"), _git_ok("show", f"{head}:{path}")):
-                files.append("LOCALE-VALUES-CHANGED:" + path)
-                continue
-            # A ledger fragment counts as allowed only when it is NEW in the delta.
-            if path.startswith("docs/ledger/") and _git_ok("cat-file", "-e", f"{sha}:{path}") is not None:
-                files.append("EDITED-LEDGER-FRAGMENT:" + path)
-                continue
-            files.append(path)
+            e_sha, e_head = _entry(sha, path), _entry(head, path)
+            files.append(_delta_kind(path, _mode(e_sha), _mode(e_head), e_sha is not None,
+                                     lambda p=path: _git_ok("show", f"{sha}:{p}"),
+                                     lambda p=path: _git_ok("show", f"{head}:{p}")))
         return files
     return since
 
