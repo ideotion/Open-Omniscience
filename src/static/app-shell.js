@@ -717,6 +717,8 @@
       // The IPCC reports click surface: a local list read only; the fetch is a button.
       ipcc:     () => { if (typeof loadIpccSpm === "function") loadIpccSpm(); },
       medical:  () => { if (typeof loadMedical === "function") loadMedical(); },
+      // Row 1149: the conflict lane's local status read; its fetch and import are buttons.
+      conflict: () => { if (typeof loadConflict === "function") loadConflict(); },
       // loadKeywordFilter moved off loadSettings with its panel, so it loads here too.
       keywords: () => { loadKeywordExplorer(); loadFamilyCuration(); loadSupergroupCuration();
                         loadKeywordFilter(); loadRingGaps();

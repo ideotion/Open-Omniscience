@@ -2532,6 +2532,83 @@ class ArticleSampleCheck(Base):
     checked_at: Mapped[datetime | None] = mapped_column(DateTime, default=lambda: datetime.now(UTC))
 
 
+class ConflictDataset(Base):
+    """Which UCDP release this library holds for one dataset, and where it came from (row 1149, 0.8 row A, S08-01 S1).
+
+    One row per dataset (``ged``: UCDP's yearly final coding; ``candidate``: its monthly PRELIMINARY release). ``version`` is
+    the release the readers show; :class:`ConflictEvent` rows of any other version are a load under way or one a crash left
+    behind, and no reader sees them. A newer release replaces an older one only once it is fully read: the version flips here
+    in one commit, then the old rows go (the coordinator's 2026-12-18 ruling on row 1149). ``origin`` says whether the
+    file was fetched from ucdp.uu.se or imported from a file the person downloaded. ``attribution`` is UCDP's licence line,
+    kept with the rows so every export that carries them carries it too."""
+
+    __tablename__ = "conflict_datasets"
+
+    dataset: Mapped[str] = mapped_column(String(16), primary_key=True)
+    version: Mapped[str] = mapped_column(String(16), nullable=False)
+    origin: Mapped[str] = mapped_column(String(8), nullable=False)  # "fetch" | "file"
+    loaded_at: Mapped[datetime | None] = mapped_column(DateTime, default=lambda: datetime.now(UTC))
+    events: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    #: What the parse could not read, as counts (``ParseTally.as_dict``), JSON.
+    tally_json: Mapped[str | None] = mapped_column(Text)
+    #: The release this one replaced, and how many of its events went with it; NULL on a first load.
+    replaced_version: Mapped[str | None] = mapped_column(String(16))
+    replaced_events: Mapped[int | None] = mapped_column(Integer)
+    attribution: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class ConflictEvent(Base):
+    """One UCDP event: an incident of organised violence as UCDP coded it (row 1149, S08-01 S1; parser ``src/conflict/ucdp.py``).
+
+    A REPORT CODED BY ONE PROJECT under its published rules, never ground truth. Deaths are UCDP's low, best and high
+    estimates, each NULL where the file gave none: a range, never one number (V1 §4.4), and a gap is never a zero.
+    ``iso2`` is derived from UCDP's Gleditsch-Ward code (``src/conflict/gw.py``) and is NULL for a state that no longer
+    exists or a code the table does not know. Only rows whose ``version`` is the one :class:`ConflictDataset` names are read."""
+
+    __tablename__ = "conflict_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    dataset: Mapped[str] = mapped_column(String(16), nullable=False)
+    version: Mapped[str] = mapped_column(String(16), nullable=False)
+    event_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    #: UCDP's type of violence: 1 state-based, 2 non-state, 3 one-sided; NULL when the file gave another code.
+    violence_type: Mapped[int | None] = mapped_column(Integer)
+    conflict_id: Mapped[int | None] = mapped_column(Integer)
+    conflict_name: Mapped[str | None] = mapped_column(String(300))
+    dyad_name: Mapped[str | None] = mapped_column(String(300))
+    side_a: Mapped[str | None] = mapped_column(String(300))
+    side_b: Mapped[str | None] = mapped_column(String(300))
+    country: Mapped[str | None] = mapped_column(String(120))
+    country_gw: Mapped[int | None] = mapped_column(Integer)
+    iso2: Mapped[str | None] = mapped_column(String(2))
+    region: Mapped[str | None] = mapped_column(String(60))
+    adm_1: Mapped[str | None] = mapped_column(String(200))
+    adm_2: Mapped[str | None] = mapped_column(String(200))
+    where_description: Mapped[str | None] = mapped_column(String(500))
+    where_prec: Mapped[int | None] = mapped_column(Integer)
+    event_clarity: Mapped[int | None] = mapped_column(Integer)
+    date_start: Mapped[str | None] = mapped_column(String(10))
+    date_end: Mapped[str | None] = mapped_column(String(10))
+    date_prec: Mapped[int | None] = mapped_column(Integer)
+    latitude: Mapped[float | None] = mapped_column(Float)
+    longitude: Mapped[float | None] = mapped_column(Float)
+    deaths_low: Mapped[int | None] = mapped_column(Integer)
+    deaths_best: Mapped[int | None] = mapped_column(Integer)
+    deaths_high: Mapped[int | None] = mapped_column(Integer)
+    deaths_a: Mapped[int | None] = mapped_column(Integer)
+    deaths_b: Mapped[int | None] = mapped_column(Integer)
+    deaths_civilians: Mapped[int | None] = mapped_column(Integer)
+    deaths_unknown: Mapped[int | None] = mapped_column(Integer)
+    number_of_sources: Mapped[int | None] = mapped_column(Integer)
+    #: UCDP's own note of the reports it coded from, cut to 500 characters.
+    source_original: Mapped[str | None] = mapped_column(String(500))
+
+    __table_args__ = (
+        UniqueConstraint("dataset", "version", "event_id", name="uq_conflict_event"),
+        Index("ix_conflict_event_country", "dataset", "version", "iso2", "date_start"),
+    )
+
+
 class ScreeningPending(Base):
     """An imported article the junk screening has not reached yet (R827 R10, R830; row 408 PR 3).
 

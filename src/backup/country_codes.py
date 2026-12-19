@@ -108,6 +108,16 @@ COUNTRY_COLUMNS_EXEMPT: dict[str, str] = {
         "case-insensitively -- the comparison is merge.py's own business and rewrites "
         "nothing the World Bank will ever be sent"
     ),
+    "conflict_events.country": (
+        "UCDP's own country NAME for the event, as published in the release file (row 1149): a "
+        "name, never a code, kept verbatim beside the dataset version it came from; the event's "
+        "country code is `conflict_events.iso2`, which is always alpha-2 by its name and derived "
+        "from the Gleditsch-Ward number, never rewritten by a restore"
+    ),
+    "conflict_events.country_gw": (
+        "the Gleditsch-Ward state NUMBER UCDP publishes (row 1149), not an ISO code: rewriting it "
+        "would turn a number from the release into something the release never said"
+    ),
     "places.country_alpha3": (
         "alpha-3 BY DESIGN (Q312 = a: a Place carries both forms from birth, for the alpha-3 "
         "display surfaces); normalising it toward the store's alpha-2 would overwrite the very "
