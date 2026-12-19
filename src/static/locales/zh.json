@@ -2215,6 +2215,7 @@
   "Every article here joins into one path. A report that does not share its origin would be a second path.": "此处每篇文章都归入同一条路径。一篇不共享其源头的报道才会构成第二条路径。",
   "Every article of the chosen period, in full, as one file written to a folder on this machine, for your own records.": "所选时段的每篇文章全文，作为一个文件写入本机的一个文件夹，供你自己存档。",
   "Every article the search matched is in the file; none is left out for relevance.": "搜索匹配的每一篇文章都在文件中；没有任何文章因相关性而被省略。",
+  "Every article the search query matched is in the file; none is left out for relevance. Filters such as dates, sources or languages are not applied: the file follows the query text alone.": "与搜索查询匹配的每篇文章都在文件中；没有因相关性而被排除的文章。日期、来源或语言等筛选条件不会应用：文件仅依据查询文本。",
   "Every backup is verified and written to your corpus as soon as it finishes.": "每个备份一完成就会被校验并写入你的语料库。",
   "Every case the server found, not only the ones shown as cards": "服务器找到的所有情况，而不仅是以卡片显示的那些",
   "Every change the stream reported for a page it follows, newest first — with its diff when its text was stored.": "流为其关注的页面报告的每一项变更，最新的在前——若其文本已存储，则附带差异。",

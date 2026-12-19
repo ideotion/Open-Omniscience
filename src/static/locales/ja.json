@@ -2215,6 +2215,7 @@
   "Every article here joins into one path. A report that does not share its origin would be a second path.": "ここにある記事はすべて1つの経路にまとまります。出所を共有しない報道があれば、それが2つ目の経路になります。",
   "Every article of the chosen period, in full, as one file written to a folder on this machine, for your own records.": "選んだ期間のすべての記事の全文を、このマシンのフォルダーに1つのファイルとして書き込みます。自分の記録用です。",
   "Every article the search matched is in the file; none is left out for relevance.": "検索に一致したすべての記事がファイルに入っています。関連度を理由に除外された記事はありません。",
+  "Every article the search query matched is in the file; none is left out for relevance. Filters such as dates, sources or languages are not applied: the file follows the query text alone.": "検索クエリに一致したすべての記事がファイルに含まれます。関連度による除外はありません。日付、情報源、言語などのフィルターは適用されません。ファイルはクエリの文字列だけに従います。",
   "Every backup is verified and written to your corpus as soon as it finishes.": "各バックアップは終了しだい検証され、コーパスに書き込まれます。",
   "Every case the server found, not only the ones shown as cards": "カードに表示されたものだけでなく、サーバーが見つけたすべての事例",
   "Every change the stream reported for a page it follows, newest first — with its diff when its text was stored.": "ストリームがフォローしているページについて報告したすべての変更。新しい順 — テキストが保存されている場合は差分付き。",

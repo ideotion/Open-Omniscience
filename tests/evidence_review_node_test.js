@@ -168,7 +168,7 @@ assert.strictEqual(refusal(413, { reason: "something_else", matching: 1, limit: 
 assert.strictEqual(refusal(500, { reason: "scope_too_large", matching: 1, limit: 1 }), null);
 assert.strictEqual(refusal(409, "The evidence signing key cannot be used: x"), null);
 assert.strictEqual(R.evidenceScopeRefusal(null, tf), null);
-const completeLine = "Every article the search matched is in the file; none is left out for relevance.";
+const completeLine = "Every article the search query matched is in the file; none is left out for relevance. Filters such as dates, sources or languages are not applied: the file follows the query text alone.";
 assert.ok(visible(R.evidenceReviewHtml(Object.assign({}, PLAN, { scope_complete: true }), t, tf, null)).includes(completeLine));
 assert.ok(!visible(R.evidenceReviewHtml(PLAN, t, tf, null)).includes(completeLine), "an id list makes no such claim");
 

@@ -2215,6 +2215,7 @@
   "Every article here joins into one path. A report that does not share its origin would be a second path.": "Every article here joins into one path. A report that does not share its origin would be a second path.",
   "Every article of the chosen period, in full, as one file written to a folder on this machine, for your own records.": "Every article of the chosen period, in full, as one file written to a folder on this machine, for your own records.",
   "Every article the search matched is in the file; none is left out for relevance.": "Every article the search matched is in the file; none is left out for relevance.",
+  "Every article the search query matched is in the file; none is left out for relevance. Filters such as dates, sources or languages are not applied: the file follows the query text alone.": "Every article the search query matched is in the file; none is left out for relevance. Filters such as dates, sources or languages are not applied: the file follows the query text alone.",
   "Every backup is verified and written to your corpus as soon as it finishes.": "Every backup is verified and written to your corpus as soon as it finishes.",
   "Every case the server found, not only the ones shown as cards": "Every case the server found, not only the ones shown as cards",
   "Every change the stream reported for a page it follows, newest first — with its diff when its text was stored.": "Every change the stream reported for a page it follows, newest first — with its diff when its text was stored.",

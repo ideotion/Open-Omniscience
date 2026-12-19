@@ -2215,6 +2215,7 @@
   "Every article here joins into one path. A report that does not share its origin would be a second path.": "यहाँ का हर लेख एक ही पथ में जुड़ता है। जो रिपोर्ट इनका मूल साझा नहीं करती, वह दूसरा पथ होगी।",
   "Every article of the chosen period, in full, as one file written to a folder on this machine, for your own records.": "चुनी गई अवधि का हर लेख, पूरा, इस मशीन के एक फ़ोल्डर में लिखी एक फ़ाइल के रूप में, आपके अपने रिकॉर्ड के लिए।",
   "Every article the search matched is in the file; none is left out for relevance.": "खोज से मेल खाने वाला हर लेख फ़ाइल में है; प्रासंगिकता के कारण कोई भी लेख छोड़ा नहीं गया है।",
+  "Every article the search query matched is in the file; none is left out for relevance. Filters such as dates, sources or languages are not applied: the file follows the query text alone.": "खोज क्वेरी से मेल खाने वाला हर लेख फ़ाइल में है; प्रासंगिकता के कारण कोई बाहर नहीं रखा गया। तारीख़, स्रोत या भाषा जैसे फ़िल्टर लागू नहीं होते: फ़ाइल केवल क्वेरी के पाठ का पालन करती है।",
   "Every backup is verified and written to your corpus as soon as it finishes.": "हर बैकअप पूरा होते ही जाँचा जाता है और आपके संग्रह में लिखा जाता है।",
   "Every case the server found, not only the ones shown as cards": "सर्वर को मिले सभी मामले, केवल कार्ड में दिखाए गए नहीं",
   "Every change the stream reported for a page it follows, newest first — with its diff when its text was stored.": "स्ट्रीम ने अपने फ़ॉलो किए गए किसी पृष्ठ के लिए जो भी परिवर्तन बताया, नवीनतम पहले — पाठ संग्रहीत होने पर उसके diff के साथ।",

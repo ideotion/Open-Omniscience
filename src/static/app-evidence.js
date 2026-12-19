@@ -99,7 +99,8 @@
       const method = t("The file is one signed JSON document: the articles you selected as provenance entries (where each came from and the SHA-256 of its text), bound together by a Merkle root and signed with this install's evidence key, so anyone can check that nothing was changed.");
       return `<p class="claim-method">${esc(method)}</p>`
         + `<p><b>${esc(tf("Articles: {n}", {n: _evNum(plan.articles)}))}</b> · ${esc(tf("Sources: {n}", {n: _evNum(plan.sources)}))}</p>`
-        + (plan.scope_complete ? `<p class="muted">${esc(t("Every article the search matched is in the file; none is left out for relevance."))}</p>` : "")
+        // row 1180 (R1096): a search scope is the query text alone; the analysis window's filters do not narrow the file
+        + (plan.scope_complete ? `<p class="muted">${esc(t("Every article the search query matched is in the file; none is left out for relevance. Filters such as dates, sources or languages are not applied: the file follows the query text alone."))}</p>` : "")
         + evidenceLeftOutHtml(plan, tf)
         + `<h4>${esc(t("What the file holds"))}</h4>` + evidenceMembersHtml(plan, t, tf)
         + evidenceDossierHtml(plan, t, tf)
