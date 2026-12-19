@@ -168,7 +168,7 @@ assert.strictEqual(refusal(413, { reason: "something_else", matching: 1, limit: 
 assert.strictEqual(refusal(500, { reason: "scope_too_large", matching: 1, limit: 1 }), null);
 assert.strictEqual(refusal(409, "The evidence signing key cannot be used: x"), null);
 assert.strictEqual(R.evidenceScopeRefusal(null, tf), null);
-const completeLine = "Every article the search matched is in the file, read as Search reads it (with the forms in other languages Search adds); none is left out for relevance. Filters such as dates, sources or languages are not applied: the file follows the query alone.";
+const completeLine = "Every article the search matched is in the file, with the query read as Search reads it; none is left out for relevance. Filters such as dates, sources or languages are not applied: the file follows the query alone.";
 assert.ok(visible(R.evidenceReviewHtml(Object.assign({}, PLAN, { scope_complete: true }), t, tf, null)).includes(completeLine));
 assert.ok(!visible(R.evidenceReviewHtml(PLAN, t, tf, null)).includes(completeLine), "an id list makes no such claim");
 
@@ -289,6 +289,9 @@ const wide = rd({ expand: true, expanded_terms: [{ term: "climate", languages: {
 assert.ok(wide.includes("Also searched in other languages, as in Search: climate → de: klima; fr: climat"), wide);
 assert.ok(wide.includes("Not widened, because each has several meanings: bank"), wide);
 assert.ok(rd({ expand: true, expanded_terms: [] }).includes("No word of this search has forms in other languages"));
+const onlySeveral = rd({ expand: true, expanded_terms: [], not_expanded_several_senses: ["bank"] });
+assert.ok(onlySeveral.includes("Not widened") && !onlySeveral.includes("No word of this search"),
+  "a word left as typed for its meanings has forms: the review never says no word has any");
 const rtl = R.evidenceReadingHtml({ reading: { expand: true, expanded_terms: [{ term: "x", languages: { ar: ["مناخ"] } }] } }, t, tf);
 assert.ok(rtl.includes("\u2068مناخ\u2069"), "a right-to-left form is isolated");
 const esc1 = R.evidenceReadingHtml({ reading: { expand: true, expanded_terms: [{ term: "<b>", languages: {} }] } }, t, tf);

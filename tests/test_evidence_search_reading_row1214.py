@@ -143,3 +143,70 @@ def test_the_export_buttons_send_searchs_reading_and_the_save_its_review():
     assert "scope.query" in function_body(evjs, "evidenceSaveBody")
     assert "refused: the library changed since the review" in function_body(evjs, "_evListChanged")
     assert "evidenceReadingHtml(plan, t, tf)" in evjs
+
+
+def test_a_field_only_query_with_a_negation_holds_the_set_search_browses(key_path):
+    """Read A: ``source:x NOT climate`` has no positive text part; Search lists it as a browse, so the file does too."""
+    marker = "rd" + uuid.uuid4().hex[:10]
+    ids = _seed(marker, [("en", "climate")] * 2 + [("en", "harbour")] * 4)
+    with session_scope() as s:
+        domain = s.get(Source, s.get(Article, ids[0]).source_id).domain
+    query = f"source:{domain.split('.')[0]} NOT climate"
+    with TestClient(app) as client:
+        shown = _search_total(client, query)
+        plan = client.post("/api/reports/evidence/plan", json={"query": query}).json()
+        methods = client.post("/api/reports/methods", json={"query": query}).json()
+    assert shown == 4
+    assert plan["articles"] == 4 and methods["article_count"] == 4
+
+
+def test_a_field_only_query_past_the_cap_is_refused_with_its_count(key_path, monkeypatch):
+    marker = "rd" + uuid.uuid4().hex[:10]
+    ids = _seed(marker, [("en", "harbour")] * 4)
+    with session_scope() as s:
+        domain = s.get(Source, s.get(Article, ids[0]).source_id).domain
+    monkeypatch.setattr(evidence_scope, "MAX_ARTICLES", 3)
+    with TestClient(app) as client:
+        r = client.post("/api/reports/evidence/plan", json={"query": f"source:{domain.split('.')[0]} NOT climate"})
+    assert r.status_code == 413 and r.json()["detail"]["matching"] == 4
+
+
+def test_only_applied_sense_choices_are_recorded_as_used(key_path):
+    """Sec 1 / read B: a sense choice that names a concept the word does not belong to is not used by Search, so the
+    signed reading does not list it among the senses used; it is named apart, and malformed choices are not recorded."""
+    marker = "rd" + uuid.uuid4().hex[:10]
+    _seed(marker, _WORDS)
+    query = f"climate AND {marker}"
+    with TestClient(app) as client:
+        plan = client.post("/api/reports/evidence/plan",
+                           json={"query": query, "ui_lang": "en", "sense": ["climate:no-such-ring", ":::", "x"]}).json()
+    reading = plan["reading"]
+    assert plan["articles"] == 9
+    assert reading["senses"] == []
+    assert reading["senses_not_applied"] == ["climate:no-such-ring"]
+    assert reading["forms_per_term"] == 40
+
+
+def test_a_regional_reader_language_is_accepted_as_search_accepts_it(key_path):
+    marker = "rd" + uuid.uuid4().hex[:10]
+    _seed(marker, _WORDS)
+    with TestClient(app) as client:
+        r = client.post("/api/reports/evidence/plan", json={"query": f"climate AND {marker}", "ui_lang": "zh-Hans-CN"})
+    assert r.status_code == 200, r.text
+
+
+def test_the_verifier_says_a_malformed_reading_and_still_gives_its_verdict(tmp_path):
+    import json
+    import subprocess
+    import sys
+
+    bundle = {"manifest": {"scope": {"query": "q", "complete": True, "match_count": 0,
+                                     "reading": {"expand": True, "expanded_terms": 5}}, "items": []},
+              "signature": "00", "public_key": "00"}
+    p = tmp_path / "b.json"
+    p.write_text(json.dumps(bundle), encoding="utf-8")
+    proc = subprocess.run([sys.executable, str(_ROOT / "scripts" / "verify_evidence.py"), str(p)],
+                          capture_output=True, text=True, encoding="utf-8", cwd=_ROOT)
+    assert "Traceback" not in proc.stderr, proc.stderr
+    assert "present but malformed (not a list)" in proc.stdout
+    assert "VERIFIED" in proc.stdout and proc.returncode != 0

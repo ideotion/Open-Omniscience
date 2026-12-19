@@ -24,6 +24,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.reporting.console_text import console_field, console_safe  # noqa: E402
 from src.reporting.evidence import verify_bundle  # noqa: E402
 
+#: Row 1214: the most expanded terms printed from a bundle's reading (the rest are counted).
+_READING_TERMS_SHOWN = 50
 
 def _say(line: object, *, file=None) -> None:
     """Every line goes out through console_safe: a bundle's own text can never draw a second verdict (row 199)."""
@@ -71,10 +73,19 @@ def main(argv: list[str]) -> int:
         reading = scope.get("reading")
         if isinstance(reading, dict):
             _say(f"reading        : cross-language expansion {'on' if reading.get('expand') is True else 'off'}, "
-                 f"exact={console_field(reading.get('exact'))}, near={console_field(reading.get('near'))}")
-            for t in reading.get("expanded_terms") or []:
-                if isinstance(t, dict):
+                 f"exact={console_field(reading.get('exact'))}, near={console_field(reading.get('near'))} "
+                 "(as stated by the signer)")
+            # a bundle is untrusted input: a malformed list is said so, never a traceback before the verdict, and a
+            # long one is cut on screen with the number left out
+            terms = reading.get("expanded_terms")
+            if terms is not None and not isinstance(terms, list):
+                _say("  expanded     : present but malformed (not a list)")
+            else:
+                shown = [t for t in (terms or []) if isinstance(t, dict)]
+                for t in shown[:_READING_TERMS_SHOWN]:
                     _say(f"  expanded     : {console_field(t.get('term'))} -> {console_field(t.get('languages'))}")
+                if len(shown) > _READING_TERMS_SHOWN:
+                    _say(f"  expanded     : ... and {len(shown) - _READING_TERMS_SHOWN} more term(s), not shown")
         elif reading is not None:
             _say("reading        : present but not an object (not checked)")
         else:

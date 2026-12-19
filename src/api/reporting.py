@@ -78,7 +78,7 @@ class SearchReading(BaseModel):
 
     expand: bool = True
     literal_cap: bool = True
-    ui_lang: str | None = Field(default=None, pattern=r"^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})?$")
+    ui_lang: str | None = Field(default=None, pattern=r"^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8}){0,3}$")
     sense: list[SenseChoice] | None = Field(default=None, max_length=64)
     exact: bool = False
     near: int | None = Field(default=None, ge=NEAR_MIN, le=NEAR_MAX)
@@ -226,8 +226,8 @@ class MethodsRequest(SearchReading):
 
 
 def _search_reading(req):
-    """Row 1214 (R1101): ``(expander, near, reading)`` for a search scope: Search's cross-language hook built from the
-    request exactly as ``/api/articles`` builds it, the NEAR distance it used, and the signed record of that reading."""
+    """Row 1214 (R1101): ``(expander, near)`` for a search scope: Search's cross-language hook built from the request
+    exactly as ``/api/articles`` builds it, and the NEAR distance it used."""
     from src.api.main import _query_expander
     from src.api.search_filters import _near_preference
 
@@ -241,9 +241,18 @@ def _reading_record(req, expander, near: int) -> dict:
     """The manifest's and the appendix's record of how the query was read (row 1214): whether cross-language expansion
     ran, and for each expanded term the forms added and their languages; a term left unexpanded because it has several
     senses is named too, as Search names it."""
+    from src.analytics.equivalence import CONCEPT_LITERAL_CAP
+
     disclosure = expander.disclosure() if expander is not None else None
-    expanded, declined = [], []
+    expanded: list[dict] = []
+    declined: list[str] = []
+    applied: list[str] = []
+    missed: list[str] = []
     for t in (disclosure or {}).get("terms") or []:
+        # read B / sec1: only the sense choices that were applied are recorded as such; one naming a concept the term
+        # does not belong to is recorded apart, as Search says it (never as a reading that was used)
+        if t.get("pinned_ring"):
+            (applied if t.get("pin_applied") else missed).append(f"{t.get('term')}:{t.get('pinned_ring')}")
         if t.get("expanded"):
             added = [str(x) for x in t.get("added_terms") or []]
             langs = {str(lang): [f for f in forms if f in added]
@@ -257,8 +266,10 @@ def _reading_record(req, expander, near: int) -> dict:
         "exact": bool(req.exact),
         "near": near,
         "literal_cap": bool(req.literal_cap),
+        "forms_per_term": CONCEPT_LITERAL_CAP if req.literal_cap else None,
         "ui_lang": req.ui_lang,
-        "senses": sorted(req.sense or []),
+        "senses": sorted(applied),
+        "senses_not_applied": sorted(missed),
         "expanded_terms": expanded,
         "not_expanded_several_senses": declined,
     }

@@ -109,10 +109,11 @@
         const parts = Object.keys(langs).sort().map((l) => l + ": " + (langs[l] || []).map(iso).join(", "));
         return iso(x.term) + " → " + parts.join("; ");
       });
+      const several = r.not_expanded_several_senses || [];
+      // read B: "no word has forms" only when no word was left as typed for its several meanings either
       let out = terms.length
         ? `<p class="muted">${esc(tf("Also searched in other languages, as in Search: {terms}", {terms: terms.join(" · ")}))}</p>`
-        : `<p class="muted">${esc(t("No word of this search has forms in other languages, so only the words as typed are searched."))}</p>`;
-      const several = r.not_expanded_several_senses || [];
+        : (several.length ? "" : `<p class="muted">${esc(t("No word of this search has forms in other languages, so only the words as typed are searched."))}</p>`);
       if (several.length) out += `<p class="muted">${esc(tf("Not widened, because each has several meanings: {terms}", {terms: several.map((w) => "\u2068" + w + "\u2069").join(", ")}))}</p>`;
       return out;
     }
@@ -126,7 +127,7 @@
       return `<p class="claim-method">${esc(method)}</p>`
         + `<p><b>${esc(tf("Articles: {n}", {n: _evNum(plan.articles)}))}</b> · ${esc(tf("Sources: {n}", {n: _evNum(plan.sources)}))}</p>`
         // row 1180 (R1096): a search scope is the query text alone; the analysis window's filters do not narrow the file
-        + (plan.scope_complete ? `<p class="muted">${esc(t("Every article the search matched is in the file, read as Search reads it (with the forms in other languages Search adds); none is left out for relevance. Filters such as dates, sources or languages are not applied: the file follows the query alone."))}</p>` : "")
+        + (plan.scope_complete ? `<p class="muted">${esc(t("Every article the search matched is in the file, with the query read as Search reads it; none is left out for relevance. Filters such as dates, sources or languages are not applied: the file follows the query alone."))}</p>` : "")
         + evidenceReadingHtml(plan, t, tf)
         + evidenceLeftOutHtml(plan, tf)
         + `<h4>${esc(t("What the file holds"))}</h4>` + evidenceMembersHtml(plan, t, tf)

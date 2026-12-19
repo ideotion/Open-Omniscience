@@ -25,11 +25,18 @@ import os
 from collections.abc import Iterator, Sequence
 
 from fastapi import HTTPException
-from sqlalchemy import text
+from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
 from src.analytics.quarantine_scope import _DELETING_SOURCES_SQL
-from src.database.fts import NEAR_DEFAULT, ExpandTerms, SearchQueryError, search_ids, search_total
+from src.database.fts import (
+    NEAR_DEFAULT,
+    ExpandTerms,
+    SearchQueryError,
+    field_only_where,
+    search_ids,
+    search_total,
+)
 from src.database.models import Article
 from src.database.stand_in import not_a_stand_in_article
 from src.monitoring.secret_scrub import http_detail
@@ -111,6 +118,14 @@ def query_scope_ids(
     all use the same reading, so they describe one set."""
     cap = MAX_ARTICLES if limit is None else limit
     try:
+        # row 1214 (read A): a query of field filters with no positive text part (``source:x NOT climate``) is a browse
+        # with one more condition in Search (``field_only_where``), never ``search_total``'s None: the same set here
+        fo = field_only_where(query, near_default=near_default, exact=exact)
+    except SearchQueryError as exc:
+        raise HTTPException(status_code=400, detail=http_detail(exc, "Invalid query: ")) from exc
+    if fo is not None:
+        return _field_only_scope_ids(db, fo, cap)
+    try:
         total = search_total(db, query, exclude_quarantined=True, expand=expand, near_default=near_default, exact=exact)
         if total is None:
             return []
@@ -129,6 +144,19 @@ def query_scope_ids(
             recount = None
         raise too_large(max(recount or 0, len(ids)), cap)
     return sorted(ids)
+
+
+def _field_only_scope_ids(db: Session, fo: tuple[str, dict], cap: int) -> list[int]:
+    """Every article a field-only query selects, as Search's browse selects it (its WHERE, the quarantine gate and the
+    open-delete gate), ascending; counted first and refused past ``cap`` with the exact count, as a text query is."""
+    flt = (text(fo[0]).bindparams(**fo[1]), Article.quarantined.isnot(True), text(_NOT_LEAVING))
+    total = db.query(func.count(Article.id)).filter(*flt).scalar() or 0
+    if total > cap:
+        raise too_large(total, cap)
+    ids = [r[0] for r in db.query(Article.id).filter(*flt).order_by(Article.id).limit(cap + 1)]
+    if len(ids) > cap:
+        raise too_large(max(db.query(func.count(Article.id)).filter(*flt).scalar() or 0, len(ids)), cap)
+    return ids
 
 
 def explicit_ids(ids: Sequence[int], *, limit: int | None = None) -> list[int]:

@@ -62,7 +62,9 @@ def _reading_lines(reading: dict | None) -> list[str]:
     out: list[str] = []
     mode = "case and accents matched exactly" if reading.get("exact") else "case and accents folded"
     if reading.get("expand"):
-        cap = "at most 40 forms per term" if reading.get("literal_cap", True) else "every form of the concept"
+        per = reading.get("forms_per_term")
+        cap = (f"at most {int(per)} forms per term" if isinstance(per, int) and not isinstance(per, bool)
+               else "at most 40 forms per term" if reading.get("literal_cap", True) else "every form of the concept")
         out.append(f"- **Read as Search reads it:** cross-language expansion on ({cap}); NEAR distance "
                    f"{int(reading.get('near', 0))}; {mode}.")
         for t in reading.get("expanded_terms") or []:
@@ -72,10 +74,13 @@ def _reading_lines(reading: dict | None) -> list[str]:
             out.append(f"  - {_code_span(t.get('term', ''))} also searched as {forms or 'no other form'}.")
         for term in reading.get("not_expanded_several_senses") or []:
             out.append(f"  - {_code_span(term)} not expanded: it names several concepts (as Search says).")
+        for pin in reading.get("senses_not_applied") or []:
+            out.append(f"  - The meaning chosen for {_code_span(str(pin).rsplit(':', 1)[0])} is not one it has, so it "
+                       "was not used (as Search says).")
         if not reading.get("expanded_terms") and not reading.get("not_expanded_several_senses"):
             out.append("  - No term of the query has forms in other languages, so only the words as typed were searched.")
     else:
-        why = "exact mode" if reading.get("exact") else "turned off in Search"
+        why = "exact mode" if reading.get("exact") else "turned off"
         out.append(f"- **Read as Search reads it:** cross-language expansion off ({why}): only the words as typed; "
                    f"NEAR distance {int(reading.get('near', 0))}; {mode}.")
     return out
