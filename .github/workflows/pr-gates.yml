@@ -18,6 +18,9 @@
 # and only a review rule on .github/ (CODEOWNERS or a ruleset, the maintainer's setting) closes it.
 # The same holds for a PR retargeted at a branch cut before this check existed: there the base
 # has no script and the step below is skipped; a required check should name main as the base.
+# Rebase-merge replays each PR commit and drops its merges, so it can land a change no tree the
+# reviewers read still held: the check names such a path in the class, and the merge method for
+# this repository should be merge-commit or squash (the maintainer's setting).
 name: PR gates
 
 on:

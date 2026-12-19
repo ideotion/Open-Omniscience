@@ -213,9 +213,13 @@ _PLAIN_CODINGS = {"utf-8", "utf8", "utf_8", "ascii", "us-ascii", "latin-1", "lat
 
 def _odd_coding(text: str) -> bool:
     """PEP 263: a coding cookie that names anything but UTF-8, ASCII or Latin-1. Read in the first
-    1,000 characters whatever the line breaks, so no separator can move the cookie out of view."""
-    head = re.sub(r"[\r\x0b\x0c\x1c-\x1e\x85\u2028\u2029]", "\n", text.lstrip("\ufeff")[:1000])
-    return any(m.group(1).lower() not in _PLAIN_CODINGS for m in _CODING.finditer(head))
+    1,000 characters whatever the line breaks, AND in Python's own first two lines however long,
+    so neither a separator nor a long first line can move the cookie out of view."""
+    text = text.lstrip("\ufeff")
+    window = re.sub(r"[\r\x0b\x0c\x1c-\x1e\x85\u2028\u2029]", "\n", text[:1000])
+    two_lines = "\n".join(re.split(r"\r\n|\r|\n", text, maxsplit=2)[:2])
+    return any(m.group(1).lower() not in _PLAIN_CODINGS
+               for view in (window, two_lines) for m in _CODING.finditer(view))
 
 
 def text_marker(path: str, text: str | None) -> bool:
@@ -464,7 +468,9 @@ def _keys_only_added(before: str | None, after: str | None) -> bool:
         return False
     if not isinstance(old, dict) or not isinstance(new, dict):
         return False
-    return all(k in new and new[k] == v for k, v in old.items())
+    # Compared as JSON text, so 1 and true (equal in Python, not in the browser) differ.
+    same = lambda a, b: json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)  # noqa: E731
+    return all(k in new and same(new[k], v) for k, v in old.items())
 
 
 def _entry(rev: str, path: str) -> bytes | None:

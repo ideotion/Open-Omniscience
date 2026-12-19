@@ -624,3 +624,10 @@ def test_locale_constants_are_not_keys_only():
     assert not pg._keys_only_added('{"a": "1"}', '{"a": "1", "b": Infinity}')
     assert not pg._keys_only_added('{"a": "1"}', '{"a": "1", "b": NaN}')
     assert pg._keys_only_added('{"a": "1"}', '{"a": "1", "b": "2"}')
+
+
+def test_cookie_after_a_long_first_line_and_typed_locale_values():
+    t = "#" + "a" * 2000 + "\n# coding: utf-7\nx = 1 +AAo-import socket\n"
+    assert pg.text_marker("src/x.py", t)
+    assert not pg._keys_only_added('{"n": 1}', '{"n": true, "b": "2"}')
+    assert not pg._keys_only_added('{"n": 1}', '{"n": 1.0}')
