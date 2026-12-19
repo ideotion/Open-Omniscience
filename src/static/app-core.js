@@ -2666,7 +2666,24 @@
         return t("The backup holds a database definition of a kind this app does not make, so it was not imported. Nothing was changed.");
       }
       if (_rs === "the backup's corpus holds a definition whose name or text is not text; it was not read") {
-        return t("The backup holds a table or index description that is not stored as text, so it was not imported. Nothing was changed.");
+        return t("The backup holds a database definition (such as a table or index) that is not stored as text, so it was not imported. Nothing was changed.");
+      }
+      // Row 1209 (reads): the older staged-schema refusals (src/backup/staged_key.py check_staged_schema and the drop of
+      // the backup's own triggers and views) reach the page translated on the same paths.
+      if (_rs === "the backup's corpus holds a trigger this app does not make; it was not read") {
+        return t("The backup holds a trigger this app does not make, so it was not imported. Nothing was changed.");
+      }
+      if (_rs === "the backup's corpus holds a view this app does not make; it was not read") {
+        return t("The backup holds a view this app does not make, so it was not imported. Nothing was changed.");
+      }
+      if (_rs === "the backup's corpus holds a generated column this app does not make; it was not read") {
+        return t("The backup holds a generated column this app does not make, so it was not imported. Nothing was changed.");
+      }
+      if (_rs === "the backup's corpus holds a virtual table this app does not make; it was not read") {
+        return t("The backup holds a virtual table this app does not make, so it was not imported. Nothing was changed.");
+      }
+      if (_rs === "the backup's corpus holds a trigger or view that could not be removed; it was not read") {
+        return t("The backup holds a trigger or view that could not be removed, so it was not imported. Nothing was changed.");
       }
       // R795 (row 330) and row 337: the early passphrase check's refusals (src/backup/stream_backup.py, and the import
       // queue's in src/backup/import_queue.py) and the two crypto refusals of rows 312 and 329 (src/safety/crypto.py).
