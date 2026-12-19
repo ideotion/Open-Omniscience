@@ -95,11 +95,13 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   addresses in reports, field data and logs hide query values and path tokens (#2067, #2082); passphrases stay out
   of every log line, the libraries' included (#2079); an imported backup can no longer run SQL of its own (#2396).
 - **Evidence bundles from a list of articles or a dossier** (rows 1178, 1188): in 0.3.0 to 0.5.0, a signed evidence
-  bundle, its review or a methods appendix made from a list of article ids could include articles that were set
-  aside (quarantined) or that came from a source being deleted. A dossier's evidence bundle, added after 0.5.0, could
-  sign such articles too, titles included. They are now left out, as search leaves them out: the review shows how
-  many were left out, the signed bundle records the count, and a list whose articles are all left out is refused
-  before anything is signed. A dossier's page still lists them, and its file says how many were left out.
+  bundle or a methods appendix made from a list of article ids could include articles that were set aside
+  (quarantined), and in 0.5.0 so could the review shown before saving. Builds after 0.5.0, never a tagged release,
+  could also include articles from a source being deleted, and a dossier's evidence bundle could sign such articles,
+  titles included. They are now left out, as search leaves them out: the review shows how many were left out, the
+  signed bundle records the count, and a list whose articles are all left out is refused before anything is signed.
+  A dossier's page still lists them, and its file says how many were left out; a dossier's file is not checked
+  against its review, so a change in between can leave out more or fewer than the review showed.
 - **Turning on encryption while the app was saving** (#2682): in 0.2.0 to 0.5.0 on Linux and macOS, turning on
   encryption while the app had a store open could lose what the app saved to that store in the moments right after,
   and could stop the app at that moment. If you turned encryption on while the app was idle, there is nothing to do.
