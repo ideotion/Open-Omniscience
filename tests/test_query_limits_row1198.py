@@ -338,3 +338,15 @@ def test_a_watch_the_pass_can_read_is_not_refused(client):
     fts.check_search_readable(q)  # the pass's own render reads
     got = client.post("/api/watches", json={"name": "w", "query": q, "threshold": 3, "window_days": 7})
     assert got.status_code == 200, got.text
+
+
+def test_a_filters_only_edit_is_checked_with_the_query_it_keeps(client, monkeypatch):
+    """Dropping "exact" turns the ring back on, so the same query can render deeper; the edit is checked as a save."""
+    from src.analytics import watches as w_mod
+
+    q = _andor(16, "apple")
+    ok = client.post("/api/watches", json={"name": "w", "query": q, "threshold": 3, "window_days": 7, "filters": {"exact": True}})
+    assert ok.status_code == 200, ok.text
+    monkeypatch.setattr(w_mod, "watch_concept", lambda session, query: (lambda term: [term + "s"]))  # every word ringed
+    bad = client.patch(f"/api/watches/{ok.json()['id']}", json={"filters": {}})
+    assert bad.status_code == 422 and bad.json()["detail"]["error"] == QUERY_TOO_DEEP, bad.text

@@ -355,9 +355,14 @@ def update_watch(session: Session, watch_id: int, **fields) -> Watch | None:
         return None
     if "name" in fields and fields["name"]:
         w.name = str(fields["name"]).strip()[:120]
-    if "query" in fields and str(fields["query"]).strip():
-        adv = _adv_of_blob(_filters_blob(fields["filters"])) if fields.get("filters") is not None else watch_filters(w)
-        _refuse_exclusion_shape(str(fields["query"]), session, adv)
+    new_query = "query" in fields and str(fields["query"]).strip()
+    new_filters = fields.get("filters") is not None
+    if new_query or new_filters:
+        # Row 1198: the pair the pass will run, whichever half changed: a filters-only edit (dropping "exact") can make
+        # the same query render deeper.
+        adv = _adv_of_blob(_filters_blob(fields["filters"])) if new_filters else watch_filters(w)
+        _refuse_exclusion_shape(str(fields["query"]) if new_query else w.query, session, adv)
+    if new_query:
         w.query = str(fields["query"]).strip()
     if "threshold" in fields and fields["threshold"] is not None:
         w.threshold = max(0, int(fields["threshold"]))
