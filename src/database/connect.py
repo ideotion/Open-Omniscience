@@ -2416,7 +2416,10 @@ def reencrypt_direct(src_plain: Path | str, dest: Path | str, key: str) -> Path:
                 raise NotExclusive(sentence.said(NOT_PROVEN_QUIET, name=src_p.name)) from None
             # Security read S2b of #2744: looked at again under the lock (a writer that died between the look above and the lock
             # leaves frames). Stated limit: SQLite has read such a log into memory at the lock, and the close below checkpoints it
-            # into the file (SQLite's own recovery, content kept); the export is refused all the same.
+            # into the file (SQLite's own recovery, content kept); the export is refused all the same. Accepted by the coordinator
+            # 2026-12-19 13:14Z (R1062 as amended, condition (2) reworded: the planned fold is the standard-library connection's;
+            # sqlcipher3 never opens the live plaintext file while any other connection can hold it, which the refusing() guard
+            # and this exclusive lock make true here). Pinned by test_a_log_left_in_the_gap_is_kept_and_the_export_refused.
             if _wal_has_frames(src_p):
                 raise WalNotEmpty(sentence.said(NOT_PROVEN_QUIET, name=src_p.name))
             conn.execute("PRAGMA temp_store = MEMORY")  # a sorter or temp table spilled to disk would be plaintext

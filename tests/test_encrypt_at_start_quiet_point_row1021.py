@@ -177,6 +177,36 @@ def test_a_write_by_another_process_after_the_export_refuses_before_the_swap(led
     _no_leftovers(tmp_path)
 
 
+def test_a_log_left_in_the_gap_is_kept_and_the_export_refused(ledger, tmp_path, monkeypatch):
+    """Coordinator 2026-12-19 13:14Z (R1062 as amended, the stated limit): another program commits into the -wal and stops between
+    the export's first look and its lock. The export is refused; sqlcipher3's close folds that log into the still-plaintext
+    library (SQLite's own recovery): every row is kept, the library stays plaintext, no snapshot and no .enc copy are left."""
+    from src.database import connect as connect_mod
+    from src.database import encrypt_tool
+    from src.database.connect import is_encrypted_file
+
+    monkeypatch.setattr(encrypt_tool, "_library_window", lambda _enc: __import__("contextlib").nullcontext())
+    p = _store(tmp_path / "open_omniscience.db", rows=500)
+    real = connect_mod._wal_has_frames
+    calls = []
+
+    def _a_writer_stops_in_the_gap(path):
+        calls.append(path)
+        if len(calls) == 1:
+            answer = real(path)  # the first look sees the log the fold emptied
+            _python(_CRASH_WRITER, str(p), "77")  # then a program commits 77 rows into it and stops without closing
+            return answer
+        return real(path)
+
+    monkeypatch.setattr(connect_mod, "_wal_has_frames", _a_writer_stops_in_the_gap)
+    with pytest.raises(encrypt_tool.AtStartRefused) as refused:
+        _encrypt_library(p)
+    assert str(refused.value) == encrypt_tool.AT_START_OTHER_PROGRAM
+    assert len(calls) >= 2  # refused by the look under the lock
+    assert is_encrypted_file(p) is False and _plain_rows(p) == 577
+    _no_leftovers(tmp_path)
+
+
 def test_a_rollback_journal_beside_the_library_is_refused_and_never_replayed(ledger, tmp_path):
     from src.database import encrypt_tool
     from src.database.connect import is_encrypted_file

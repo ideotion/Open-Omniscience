@@ -470,7 +470,7 @@
     const AT_START_REASONS = [
       "The library was not encrypted at this start: another program has it open, or wrote to it during the encryption; close that program first. It stays unencrypted and opens as usual.",
       "The library was not encrypted at this start: the changes left in its write-ahead log by an earlier stop could not be saved into it first. It stays unencrypted and opens as usual.",
-      "The library was not encrypted at this start: its integrity check found a problem. It stays unencrypted and opens as usual.",
+      "The library was not encrypted at this start: a quick check of its integrity found a problem. It stays unencrypted and opens as usual.",
       "The library was not encrypted at this start: it could not be opened for the checks that come first (it may be read-only, or its drive may have failed). It stays unencrypted and opens as usual.",
       "The library was not encrypted at this start: a rollback journal left by an earlier stop lies beside it, which this step does not replay. It stays unencrypted and opens as usual.",
     ];

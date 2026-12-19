@@ -69,7 +69,7 @@ AT_START_WAL_NOT_EMPTIED = (
     "into it first. It stays unencrypted and opens as usual."
 )
 AT_START_INTEGRITY = (
-    "The library was not encrypted at this start: its integrity check found a problem. It stays unencrypted and opens as usual."
+    "The library was not encrypted at this start: a quick check of its integrity found a problem. It stays unencrypted and opens as usual."
 )
 AT_START_NOT_OPENED_FOR_CHECK = (
     "The library was not encrypted at this start: it could not be opened for the checks that come first (it may be read-only, or "
@@ -129,7 +129,9 @@ def _settle_library_at_start(p: Path) -> None:
             raise AtStartRefused(AT_START_WAL_NOT_EMPTIED)
         try:
             ok = conn.execute("PRAGMA quick_check").fetchone()
-        except sqlite3.DatabaseError:
+        except sqlite3.DatabaseError as exc:
+            if getattr(exc, "sqlite_errorcode", None) not in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
+                raise AtStartRefused(AT_START_NOT_OPENED_FOR_CHECK) from None  # a read error is not damage found (round 3 read A)
             ok = None
         if ok is None or ok[0] != "ok":
             raise AtStartRefused(AT_START_INTEGRITY)
