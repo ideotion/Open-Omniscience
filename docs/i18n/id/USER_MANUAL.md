@@ -3507,6 +3507,8 @@ isinya, diikat oleh **akar Merkle dengan pemisahan domain** dan **tanda tangan E
 Verifikasi secara luring dengan `scripts/verify_evidence.py <bundle.json> [signer_pubkey]`.
 Tersedia di `POST /api/reports/evidence` dan `/api/reports/evidence/verify`.
 
+Paket yang dibuat dari pencarian memuat **setiap** artikel yang cocok, bukan hanya yang paling relevan: manifes mencatat kueri, jumlah kecocokan yang tepat, dan bahwa himpunannya lengkap, dan verifikasi mencocokkan jumlah itu dengan item. Pencarian yang cocok dengan lebih dari 100.000 artikel (`OO_EVIDENCE_MAX_ARTICLES`) ditolak sebelum apa pun ditulis, dengan jumlah tepatnya, agar Anda dapat mempersempitnya. Lampiran metode mengikuti aturan yang sama dan selalu menampilkan jumlah tepat. Sebelum 0.7, paket dari pencarian dengan lebih dari 20.000 kecocokan hanya memuat 20.000 teratas tanpa menyebutkannya: buat ulang paket seperti itu. Hal yang sama berlaku untuk lampiran metode yang dibuat saat itu. Verifikasi memeriksa bahwa paket konsisten dengan dirinya sendiri (pernyataan penanda tangan terhadap item yang dimuatnya); verifikasi tidak dapat mengetahui apakah paket yang dibuat sebelum 0.7, yang tidak memiliki catatan ini, telah dipotong. Batas dibaca saat aplikasi dimulai.
+
 Kunci penandatanganan berada di `keys/evidence_ed25519.pem` di dalam folder data Anda. Pada penyimpanan
 terenkripsi, kunci itu dibungkus dengan frasa sandi Anda (kunci yang dibuat sebelumnya dibungkus, tanpa diubah, saat pertama kali
 suatu ekspor memuatnya ketika penyimpanan dalam keadaan terbuka), sehingga salinan folder data saja tidak dapat menandatangani atas nama

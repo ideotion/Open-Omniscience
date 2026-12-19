@@ -71,6 +71,10 @@ const cases = {
   "merkle root mismatch (an item was altered/added/removed)": "Changed since signing",
   "malformed signature or public key": "damaged",
   "signature does not match (manifest altered or wrong key)": "does not match",
+  // row 1135: the counts a bundle states are checked against what it holds
+  "item count mismatch (the manifest states a different number of items than it carries)": "different number of entries",
+  "scope is not marked complete (a bundle must hold every article its search matched)": "does not say it holds every article",
+  "scope count mismatch (the search matched a different number of articles than the bundle holds)": "match count in the file differs",
 };
 for (const [reason, want] of Object.entries(cases)) {
   const s = visible(R.bundleCheckHtml({ verified: false, reason }, t, tf));
