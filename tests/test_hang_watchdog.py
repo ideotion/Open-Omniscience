@@ -26,6 +26,7 @@ _TEARDOWN_PROBE = "tests/test_hang_watchdog.py::test_the_probe_fails_and_then_ha
 # the probe's setup alone ran past it (row 1211, run 50473394847: the watchdog fired inside pathlib before the probe reached its
 # sleep, so the report named the right test but not the line it hung on). 15 s still sits far under the probe's 120 s sleep and the
 # 110 s bound below, so the test that is caught is still the one that hangs, and a probe that returns still leaves the report empty.
+# The cost: each of the three runs that wait for the watchdog to fire now takes about the full 15 s (about 4 s before).
 _PROBE_LIMIT_S = 15
 
 
