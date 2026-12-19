@@ -1369,6 +1369,7 @@ def test_a_removal_whose_state_cannot_be_read_back_says_so_and_is_still_recorded
     monkeypatch.setattr(K, "record_conflict_load", lambda rec: recorded.append(rec))
     out = api._load_worker(Ctx(), origin="remove", dataset="ged", version="26.1", events=4)
     assert out["state"] == "removed" and out["state_unread"] is True and "sweep_failed" not in out
+    assert "rows_left_unread" not in out, "one cause, one note: the count is tried only when the pointer was read back"
     assert [(r["state"], r["origin"]) for r in recorded] == [("removed", "remove")], "the removal happened: it is recorded"
 
 
@@ -1423,3 +1424,86 @@ def test_a_worker_asked_to_load_without_the_confirmed_release_refuses_before_any
 
     with pytest.raises(ValueError):
         api._load_worker(Ctx(), origin="fetch", dataset="ged")
+
+
+def test_a_load_without_the_confirmed_release_is_refused_and_frees_its_upload(factory, monkeypatch):
+    """Row 1205: the defensive refusal in the worker drops the pending bytes and notes the failure; nothing is recorded
+    for K13, because nothing was read, loaded or removed."""
+    import src.database.session as sess
+    import src.monitoring.kpi as K
+    from src.api import conflict as api
+
+    monkeypatch.setattr(sess, "SessionLocal", factory)
+    recorded = []
+    monkeypatch.setattr(K, "record_conflict_load", lambda rec: recorded.append(rec))
+
+    class Ctx:
+        stopping = False
+
+        def set_progress(self, **_kw):
+            pass
+
+    api._PENDING.clear()
+    api._PENDING["t"] = (b"x", "x.zip")
+    with pytest.raises(ValueError):
+        api._load_worker(Ctx(), origin="file", dataset="ged", ticket="t", held=None)
+    assert "t" not in api._PENDING and api.last_outcome()["ok"] is False and recorded == []
+    assert _rows(factory) == ([], 0)
+
+
+def test_a_sweep_given_no_row_count_stops_and_never_counts_minus_one(factory, monkeypatch):
+    """Row 1205: a driver that answers rowcount -1 stops the sweep; the count stays what was seen, never -1 added."""
+    from types import SimpleNamespace
+
+    _load(factory, _zip("GEDEvent_v25_1.csv", _csv(3)), "ged.zip")
+    with factory() as s:
+        s.delete(s.get(ConflictDataset, "ged"))
+        s.commit()
+    calls = []
+
+    def no_count(_t, value):
+        calls.append(value)
+        return SimpleNamespace(rowcount=-1)
+
+    monkeypatch.setattr(S, "cast", no_count)
+    assert S._sweep_unheld(factory, "ged", lambda: False) == (0, False)
+    assert len(calls) == 1, "one batch, then the sweep stops"
+
+
+def test_a_backup_whose_conflict_tables_differ_in_case_is_carried(tmp_path):
+    """Row 1206: SQLite resolves table names ignoring ASCII case, so a table stored as Conflict_Events is read, not skipped."""
+    import sqlite3
+
+    from src.backup.merge import merge_corpus
+
+    inc, live = tmp_path / "inc.db", tmp_path / "live.db"
+    _load(_corpus(inc), _csv(3), "GEDEvent_v26_1.csv")
+    con = sqlite3.connect(inc)
+    for name, cased in (("conflict_events", "Conflict_Events"), ("conflict_datasets", "CONFLICT_DATASETS")):
+        con.execute(f"ALTER TABLE {name} RENAME TO tmp_{name}")  # SQLite refuses a rename that only changes case
+        con.execute(f"ALTER TABLE tmp_{name} RENAME TO {cased}")
+    assert {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")} >= {"Conflict_Events", "CONFLICT_DATASETS"}
+    con.commit()
+    con.close()
+    _corpus(live)
+    r = merge_corpus(inc, live, _META)[0]["conflict_events"]
+    assert (r["new"], r.get("deferred", 0)) == (3, 0)
+    assert _rows(_corpus(live)) == ([("ged", "26.1")], 3)
+
+
+def test_a_backup_holding_only_one_conflict_table_is_named_not_skipped(tmp_path):
+    """Row 1206: one of the two tables missing is never passed over in silence."""
+    import sqlite3
+
+    from src.backup.merge import merge_corpus
+
+    inc, live = tmp_path / "inc.db", tmp_path / "live.db"
+    _load(_corpus(inc), _csv(3), "GEDEvent_v26_1.csv")
+    con = sqlite3.connect(inc)
+    con.execute("DROP TABLE conflict_datasets")
+    con.commit()
+    con.close()
+    _corpus(live)
+    r = merge_corpus(inc, live, _META)[0]["conflict_events"]
+    assert (r["new"], r["deferred"]) == (0, 1) and "only one of the two conflict tables" in r["note"]
+    assert _rows(_corpus(live)) == ([], 0)

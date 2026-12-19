@@ -8521,6 +8521,15 @@ def _tally_or_none(value):
     return value if all(type(v) is int and 0 <= v <= MAX_COUNT for v in got.values()) else None
 
 
+def _has_table_nocase(con: sqlite3.Connection, schema: str, name: str) -> bool:
+    """Whether ``schema`` holds table ``name`` as SQLite resolves it, ASCII case ignored (row 1206); schema is a literal."""
+    if schema not in ("main", "inc"):
+        raise ValueError(schema)
+    return bool(con.execute(
+        f"SELECT 1 FROM {schema}.sqlite_master WHERE type = 'table' AND name = ? COLLATE NOCASE", (name,)  # noqa: S608  # nosec B608 # schema checked against two literals
+    ).fetchone())
+
+
 def _merge_conflict_events(con, batch_id, results) -> None:
     """UCDP's conflict events (row 1149, 0.8 row A): each dataset's LIVE release is carried when this library holds none.
 
@@ -8538,11 +8547,18 @@ def _merge_conflict_events(con, batch_id, results) -> None:
 
     def note(reason: str) -> None:  # bounded by the fixed reasons, however many rows a forged table repeats
         notes[reason] = notes.get(reason, 0) + 1
-    if not (
-        _inc_has_table(con, "conflict_datasets") and _inc_has_table(con, "conflict_events")
-        and _local_has_table(con, "conflict_datasets") and _local_has_table(con, "conflict_events")
-    ):
+    # Row 1206: looked up as SQLite resolves a name (ASCII case ignored), so a table stored as "Conflict_Events" is read,
+    # never skipped; and a backup holding only one of the two tables is named in the report, never passed over in silence.
+    inc_has = [_has_table_nocase(con, "inc", t) for t in ("conflict_datasets", "conflict_events")]
+    local_has = [_has_table_nocase(con, "main", t) for t in ("conflict_datasets", "conflict_events")]
+    if not any(inc_has):
         results["conflict_events"] = d  # a backup written before the tables existed carries none
+        return
+    if not all(inc_has) or not all(local_has):
+        d.deferred += 1
+        d.note = ("incoming conflict events were not carried: the backup holds only one of the two conflict tables"
+                  if not all(inc_has) else "incoming conflict events were not carried: this library lacks a conflict table")
+        results["conflict_events"] = d
         return
     local = {r[0]: r[1] for r in _q(con, "SELECT dataset, version FROM main.conflict_datasets")}
     # Text read as bytes and decoded strictly here: a value that is not UTF-8 would otherwise abort the whole restore.
