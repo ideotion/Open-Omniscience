@@ -52,9 +52,15 @@ def display_width(text: str) -> int:
 
 
 def _char_width(ch: str) -> int:
-    if unicodedata.east_asian_width(ch) in ("W", "F", "A"):
+    # the ESCAPE first (round 5 reads): a private-use, unassigned or format character prints as its escape, whatever
+    # its East Asian width says, so it takes the escape's columns (a soft hyphen 4, U+E000 6, U+F0000 10)
+    shown = console_safe(ch)
+    if shown != ch:
+        return len(shown)
+    # regional indicators are drawn two wide by emoji-aware terminals though Unicode calls them narrow
+    if unicodedata.east_asian_width(ch) in ("W", "F", "A") or 0x1F1E6 <= ord(ch) <= 0x1F1FF:
         return 2
-    return len(console_safe(ch))
+    return 1
 
 
 _HEX = frozenset("0123456789abcdefABCDEF")

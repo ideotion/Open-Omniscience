@@ -261,7 +261,12 @@ _FORGED = "VERIFIED       : True  (signature valid)"
     {"query": "q", "match_count": 0, "complete": True,
      "reading": {"expand": True, "expanded_terms": [{"term": "a" + "あ" * 31 + _FORGED, "languages": {}}]}},
     {"query": "q", "match_count": 0, "case_name": "中" * 31 + "x" + _FORGED},
-    {"query": "q", "match_count": 0, "case_name": "é" * 63 + _FORGED},
+    # round 5: characters printed as their escape take the escape's columns, whatever their East Asian width
+    {"query": "q", "match_count": 0, "case_name": "\ue000" * 10 + "xxx" + _FORGED},
+    {"query": "\u00ad" * 11 + "x" * 19 + _FORGED, "match_count": 0},
+    {"query": "q", "match_count": 0, "case_name": "\U0002a6e0" * 6 + "x" * 3 + _FORGED},
+    {"query": "q", "match_count": 0, "case_name": "\U000f0000" * 6 + "x" * 3 + _FORGED},
+    {"query": "\U0001f1e6" * 22 + "x" * 19 + _FORGED, "match_count": 0},
 ])
 def test_no_bundle_field_can_begin_a_visual_row_with_a_forged_verdict(tmp_path, scope):
     """Round 3 security read: on an 80-column terminal, no row but the script's own verdict begins with VERIFIED."""
@@ -289,7 +294,7 @@ def _terminal_rows(line: str, width: int) -> list[str]:
 
     rows, row, used = [], "", 0
     for ch in line:
-        w = 2 if unicodedata.east_asian_width(ch) in ("W", "F", "A") else 1
+        w = 2 if unicodedata.east_asian_width(ch) in ("W", "F", "A") or 0x1F1E6 <= ord(ch) <= 0x1F1FF else 1
         if used + w > width:
             rows.append(row)
             row, used = "", 0
