@@ -394,7 +394,10 @@ def test_the_key_reads_seek_and_never_scan(tmp_path):
 
     from src.backup import merge as merge_mod
 
-    assert not re.search(r"MIN\([^)]*\)[^\n]*MAX\(", inspect.getsource(merge_mod._refuse_unwindowable_keys))
+    for fn in (merge_mod._refuse_unwindowable_keys, merge_mod._insert_tracked, merge_mod._adopt_article_metadata):
+        src = inspect.getsource(fn)
+        assert "MIN(" in src or "MAX(" in src, fn.__name__
+        assert not re.search(r"MIN\([^)]*\)[^\n]*MAX\(", src), fn.__name__
     inc = tmp_path / "inc.db"
     _build(inc, 3)
     con = sqlite3.connect(inc)

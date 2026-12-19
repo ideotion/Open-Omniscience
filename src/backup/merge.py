@@ -5690,8 +5690,9 @@ def _adopt_article_metadata(con) -> dict:
         + ", ".join(sets) + " FROM temp.oo_adopt_window w WHERE w.mid = ?1) WHERE m.id = ?1"
     )
 
-    row = _q(con, "SELECT COALESCE(MIN(id), 1) - 1, COALESCE(MAX(id), 0) FROM inc.articles")[0]
-    lo_min, hi_max = int(row[0]), int(row[1])
+    # Two statements: a lone MIN or MAX is an index seek, the two in one statement scan the whole table (row 1209).
+    lo_min = int(_q(con, "SELECT COALESCE(MIN(id), 1) - 1 FROM inc.articles")[0][0])
+    hi_max = int(_q(con, "SELECT COALESCE(MAX(id), 0) FROM inc.articles")[0][0])
     step = _window_ids_for(con, "articles", lo_min, hi_max)
 
     by_group: dict[str, int] = {}
