@@ -293,7 +293,7 @@ def test_the_snapshot_check_asks_for_the_copy_and_for_what_is_still_to_be_writte
     credit as well (it counts those same bytes: the second opus read of #1313, A)."""
     asked: list[int] = []
     monkeypatch.setattr(
-        "src.backup.artifact.preflight_free_space", lambda _d, n, what: asked.append(n)
+        "src.backup.artifact.preflight_free_space", lambda _d, n, what, **_kw: asked.append(n)
     )
     mib = 1 << 20
     copy, side, par = 100 * mib, 40 * mib, 0.1
@@ -324,7 +324,7 @@ def test_a_late_copy_is_asked_for_the_corpus_volumes_and_the_parity_not_only_the
     is still to be written (the copy, the corpus volumes and the parity of the whole set)."""
     asked: list[int] = []
     monkeypatch.setattr(
-        "src.backup.artifact.preflight_free_space", lambda _d, n, what: asked.append(n)
+        "src.backup.artifact.preflight_free_space", lambda _d, n, what, **_kw: asked.append(n)
     )
     gib = 1 << 30
     copy, side, par = 20 * gib, 300 * gib, 0.1
@@ -1004,7 +1004,7 @@ def test_the_transient_room_counts_when_it_exceeds_the_volume_set(monkeypatch):
     from src.backup import artifact as art
 
     seen: list[int] = []
-    monkeypatch.setattr(art, "preflight_free_space", lambda _d, needed, what="": seen.append(needed))
+    monkeypatch.setattr(art, "preflight_free_space", lambda _d, needed, what="", **_kw: seen.append(needed))
     copy = 50 * 2**30
     sb._preflight_snapshot(Path("."), copy, 0, 0.1, transient_bytes=2 * copy)
     assert seen[0] == 3 * copy, "the copy plus the filter's two copies"
@@ -1060,7 +1060,7 @@ def test_the_destination_check_never_credits_more_than_the_other_members_own_siz
     is capped at the side members' size (as the snapshot check does)."""
     seen: list[int] = []
     monkeypatch.setattr(
-        "src.backup.artifact.preflight_free_space", lambda dest, needed, what="": seen.append(needed)
+        "src.backup.artifact.preflight_free_space", lambda dest, needed, what="", **_kw: seen.append(needed)
     )
     dest = tmp_path / "d"
     dest.mkdir()

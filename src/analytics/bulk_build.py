@@ -247,7 +247,11 @@ def _drop(session: Session, names: list[str]) -> list[str]:
 
 
 def _rebuild_missing(
-    session: Session, planned: list[str], *, on_progress: Callable[[int, int], None] | None = None
+    session: Session,
+    planned: list[str],
+    *,
+    on_progress: Callable[[int, int], None] | None = None,
+    should_stop: Callable[[], bool] | None = None,
 ) -> list[str]:
     """Recreate every planned index the store is missing, ONE AT A TIME.
 
@@ -266,12 +270,16 @@ def _rebuild_missing(
     can send an index build's plaintext keys to disk. The caller that opens a window checks
     the memory first (:func:`drain_window_plan`).
 
-    ``on_progress(present, total)`` is told after each index, counted from the store.
+    ``on_progress(present, total)`` is told after each index, counted from the store. ``should_stop`` (row 1110: an import asked the
+    heal to step aside) is asked BETWEEN two indexes, never during one: an index is built whole or not at all, and what is left stays
+    named by the marker for the next heal or drain.
     """
     from src.database.writer import write_lock
 
     created: list[str] = []
     for name in planned:
+        if should_stop is not None and should_stop():
+            break
         index = _index_by_name(name)
         if index is None:
             _LOG.warning("bulk build cannot rebuild unknown index %s", name)
@@ -764,12 +772,18 @@ def open_window(session: Session, *, keep: Iterable[str] = DRAIN_KEEP, reason: s
     return planned
 
 
-def finish_window(session: Session, *, on_progress: Callable[[int, int], None] | None = None) -> dict:
+def finish_window(
+    session: Session,
+    *,
+    on_progress: Callable[[int, int], None] | None = None,
+    should_stop: Callable[[], bool] | None = None,
+) -> dict:
     """Rebuild whatever the open marker names and the store lacks, then clear the marker. Never raises.
 
     ``complete`` is True only when no marker is left. When the memory or the space for the sort is short,
     nothing is built, the marker stays (``waiting`` carries the figures) and the indexes are rebuilt later:
-    an index is never claimed present that is not, and a sort is never sent to a temporary file."""
+    an index is never claimed present that is not, and a sort is never sent to a temporary file. ``should_stop`` (row 1110) ends the
+    rebuild between two indexes: ``paused`` True, the marker kept, nothing reported failed."""
     try:
         state = read_state(session)
         if state is None:
@@ -787,8 +801,17 @@ def finish_window(session: Session, *, on_progress: Callable[[int, int], None] |
                 return {"complete": False, "created": [], "missing": missing, "waiting": room}
             if on_progress is not None:
                 on_progress(len(planned) - len(missing), len(planned))  # the line shows from the first index, not after it
-        created = _rebuild_missing(session, planned, on_progress=on_progress)
+        # Latched: the answer the rebuild stopped on is the one reported, even if the ask is withdrawn afterwards (row 1110).
+        stopped: list[bool] = [False]
+
+        def _stop_latched() -> bool:
+            stopped[0] = stopped[0] or bool(should_stop is not None and should_stop())
+            return stopped[0]
+
+        created = _rebuild_missing(session, planned, on_progress=on_progress, should_stop=_stop_latched)
         left = [n for n in planned if n not in _existing_indexes(session.connection())]
+        if left and stopped[0]:
+            return {"complete": False, "created": created, "missing": left, "paused": True}
         if left:
             note_wait("failed")
             return {"complete": False, "created": created, "missing": left}
@@ -817,11 +840,13 @@ def owed_waiting_line(engine: Engine | None = None):
     same two readings each time, never remembered from a finished job (a finished job's row is not listed, so a
     line written only to it would vanish as it was written). For the task manager's own row. Never raises."""
     try:
-        from src.jobs.background import get_job
+        from src.jobs.background import get_job, import_pause_open
 
         for kind in (HEAL_JOB_KIND, "reindex-resume"):
             job = get_job(kind)
-            if job is not None and job.status().get("state") == "running":
+            state = job.status().get("state") if job is not None else None
+            # Row 1110: a heal paused for an import has its own "paused" row while the import runs: one row, not two.
+            if state == "running" or (state == "paused" and import_pause_open()):
                 return None
         if engine is None:
             from src.database import session as _s
@@ -875,7 +900,7 @@ def _heal_worker(ctx, **_kw) -> dict:
         if _storage_guard_engaged():
             ctx.set_progress(detail=guard_waiting_line())
             return {"complete": False, "created": [], "reason": "storage_guard_engaged"}
-        out = finish_window(session, on_progress=_progress)
+        out = finish_window(session, on_progress=_progress, should_stop=lambda: ctx.stopping)
     if out.get("waiting"):
         ctx.set_progress(detail=waiting_line(out["waiting"]))
     return out
@@ -884,7 +909,12 @@ def _heal_worker(ctx, **_kw) -> dict:
 def _heal_job():
     from src.jobs.background import BackgroundJob, register_job
 
-    return register_job(BackgroundJob(HEAL_JOB_KIND, HEAL_LABEL, _heal_worker, is_writer=True, cancellable=False))
+    # Row 1110: the app starts the heal by itself (the boot, the retry loop, a restore's end) and it resumes from its marker, so an
+    # import pauses it between two indexes and starts it again when it ends. Still not cancellable by the operator: the retry loop
+    # would start it again, and a Cancel that does not hold would be theatre.
+    return register_job(BackgroundJob(
+        HEAL_JOB_KIND, HEAL_LABEL, _heal_worker, is_writer=True, cancellable=False, resume_after_import=lambda: start_heal(),
+    ))
 
 
 HEAL_JOB = _heal_job()
@@ -927,14 +957,22 @@ def _start_heal(engine: Engine | None = None, *, gated: bool = False, stop_seq: 
             # start, and asks the store again at its end): two rebuilds at once would only contend.
             return "drain"
         if not gated:
-            HEAL_JOB.start()
+            from src.jobs.background import StartHeldForRestore
+
+            try:
+                HEAL_JOB.start()
+            except StartHeldForRestore:
+                return "import"  # row 1110: held while an import runs; its end starts the heal again
             return "started"
         # The retry (row 567): the gate is asked again at the start itself, the restore's hold under its own lock.
         if _import_running(unreadable=True):
             return "import"
-        from src.jobs.background import start_unless_restore_held
+        from src.jobs.background import StartHeldForRestore, start_unless_restore_held
 
-        out = start_unless_restore_held(HEAL_JOB, stop_seq=stop_seq)
+        try:
+            out = start_unless_restore_held(HEAL_JOB, stop_seq=stop_seq)
+        except StartHeldForRestore:
+            return "import"  # row 1110: held while an import runs; its end starts the heal again
         return "import" if out == "restore" else out
     except Exception as exc:  # noqa: BLE001 - the marker stays; the next start asks again
         log_failure(_LOG, "could not start the keyword index heal", exc, level=logging.WARNING)
