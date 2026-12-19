@@ -22,9 +22,8 @@ from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from typing import cast
 
-from sqlalchemy import and_, case, delete, func, insert, or_, select
+from sqlalchemy import and_, case, delete, exists, func, insert, or_, select
 from sqlalchemy.engine import CursorResult
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from src.conflict.files import ReleaseRefused
@@ -123,13 +122,19 @@ def load_release(
     tally: ParseTally,
     stopping: Callable[[], bool] = lambda: False,
     progress: Callable[[int], None] = lambda n: None,
+    check_held: bool = False,
+    expect_held: tuple[str, int] | None = None,
 ) -> dict:
     """Write one parsed release and make it the dataset's live one, atomically for every reader. Returns what happened.
 
     ``session_factory`` gives a fresh session (the caller's ``SessionLocal``); each batch is its own commit so the library is
     never held for the whole file. ``events`` must be ``dataset``/``version``'s (the parser stamps them). A release already
     live is not loaded again (``already_held``). On ANY exception or a Stop, the rows this call wrote are removed and the
-    release held before stays live; the exception propagates (a Stop raises :class:`InterruptedError`)."""
+    release held before stays live; the exception propagates (a Stop raises :class:`InterruptedError`).
+
+    With ``check_held`` (row 1152, R1098) the release the person's confirm named as held (``expect_held``: version and event
+    count, or None for none) must still be the one held, before any row is written and again at the flip; otherwise nothing is
+    replaced and the answer is ``held_changed`` with what is held now."""
     if dataset not in DATASETS or origin not in ("fetch", "file"):
         raise ValueError("unknown dataset or origin")
     with session_factory() as s:
@@ -146,7 +151,13 @@ def load_release(
         if held_rows:
             return {"state": "already_held", "dataset": dataset, "version": version, "leftovers_removed": leftovers}
         # A pointer with no rows behind it (a forged or damaged restore) holds nothing: the release is loaded again.
+    if check_held:
+        with session_factory() as s:
+            now = _held_ref(s, dataset)
+        if now != expect_held:
+            return _held_changed(dataset, version, now, leftovers)
     written = 0
+    changed: tuple[str, int] | None | bool = False
     try:
         batch: list[dict] = []
         for ev in events:
@@ -170,6 +181,9 @@ def load_release(
             raise EmptyRelease("the file held no event that could be read; the release held before is kept")
         with session_factory() as s:
             row = s.get(ConflictDataset, dataset)
+            if check_held and _held_ref(s, dataset) != expect_held:
+                changed = _held_ref(s, dataset)  # checked in the flip's own session; nothing is committed below
+                raise _HeldChanged()
             # A reload of the version the pointer already named (it had no rows) replaced nothing.
             replaced = (row.version, row.events) if row is not None and row.version != version else (None, None)
             if row is None:
@@ -180,6 +194,12 @@ def load_release(
             row.replaced_version, row.replaced_events = replaced
             row.attribution = attribution(dataset, version)
             s.commit()
+    except _HeldChanged:
+        held_now = changed if changed is not False else None
+        if not (isinstance(held_now, tuple) and held_now[0] == version):  # never the rows of a release held under this version
+            with contextlib.suppress(Exception):
+                _drop_rows(session_factory, dataset, None, only=version)
+        return _held_changed(dataset, version, held_now if isinstance(held_now, tuple) else None, leftovers)
     except BaseException:
         # The load's own error is the one reported: a cleanup that fails too (the store locked, the disk full) is left for
         # the next load's leftover sweep rather than raised over it.
@@ -191,6 +211,20 @@ def load_release(
         "state": "loaded", "dataset": dataset, "version": version, "events": written, "replaced_version": replaced[0],
         "replaced_events": replaced[1], "old_rows_removed": removed, "leftovers_removed": leftovers, "tally": tally.as_dict(),
     }
+
+
+class _HeldChanged(Exception):  # noqa: N818 - internal control flow of load_release, never raised past it
+    """The release held changed since the person's confirm: the load replaces nothing."""
+
+
+def _held_ref(s: Session, dataset: str) -> tuple[str, int] | None:
+    row = s.get(ConflictDataset, dataset)
+    return (row.version, row.events) if row is not None else None
+
+
+def _held_changed(dataset: str, version: str, now: tuple[str, int] | None, leftovers: int) -> dict:
+    return {"state": "held_changed", "dataset": dataset, "version": version, "held_version": now[0] if now else None,
+            "held_events": now[1] if now else None, "leftovers_removed": leftovers}
 
 
 def remove_release(session_factory: Callable[[], Session], dataset: str, *, version: str | None, events: int | None,
@@ -218,9 +252,20 @@ def remove_release(session_factory: Callable[[], Session], dataset: str, *, vers
             return {"state": "moved", "dataset": dataset, "version": version,
                     "held_version": row.version if row is not None else None,
                     "held_events": row.events if row is not None else None}
+    # From here the pointer is gone: nothing below raises, so a removal is never reported as one that removed nothing.
     removed, failed = _sweep_unheld(session_factory, dataset, stopping)
-    out = {"state": "removed" if version is not None else "cleared", "dataset": dataset, "version": version, "events": events,
-           "rows_removed": removed, "rows_left": unheld_rows(session_factory, dataset)}
+    left: int | None
+    try:
+        with session_factory() as s:
+            back = _held_ref(s, dataset)
+        left = unheld_rows(session_factory, dataset)
+    except Exception:  # noqa: BLE001 - the count is a report; the removal already happened
+        back, left, failed = None, None, True
+    out: dict = {"state": "removed" if version is not None else "cleared", "dataset": dataset, "version": version,
+                 "events": events, "rows_removed": removed, "rows_left": left}
+    if back is not None:
+        # A restore swap (or a load) put a release back meanwhile: it is held, so the removal did not stand.
+        out.update(state="held_again", held_version=back[0], held_events=back[1])
     if failed:
         out["sweep_failed"] = True
     return out
@@ -239,10 +284,14 @@ def _sweep_unheld(session_factory: Callable[[], Session], dataset: str, stopping
                 ids = [r[0] for r in s.execute(select(EventRow.id).where(EventRow.dataset == dataset).limit(DELETE_BATCH))]
                 if not ids:
                     break
-                s.execute(delete(EventRow).where(EventRow.id.in_(ids)))
+                # The guard rides in the DELETE itself, so a pointer written between the look and the delete still wins.
+                gone = cast(CursorResult, s.execute(
+                    delete(EventRow).where(EventRow.id.in_(ids), ~exists().where(ConflictDataset.dataset == dataset))))
                 s.commit()
-                removed += len(ids)
-    except SQLAlchemyError:
+                if not gone.rowcount:
+                    break
+                removed += int(gone.rowcount)
+    except Exception:  # noqa: BLE001 - the store locked, busy or swapped: reported, never raised past the removal
         return removed, True
     return removed, False
 

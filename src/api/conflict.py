@@ -15,6 +15,7 @@ job kind; Stop on the job ends it once a download has arrived (airplane mode end
 from __future__ import annotations
 
 import contextlib
+import re
 import threading
 from datetime import UTC, datetime
 
@@ -70,13 +71,13 @@ def _remove_worker(ctx, dataset: str, version: str | None, events: int | None) -
         raise
     ctx.set_progress(done=1, total=1, detail="done")
     _note(dataset, "remove", True, None, result)
-    if result.get("state") == "removed":
+    if result.get("state") == "removed":  # not "held_again": a restore or a load put a release back, so none was removed
         _record_for_k13(dataset, "remove", True, None, result)
     return result
 
 
 def _load_worker(ctx, *, origin: str, dataset: str | None = None, ticket: str | None = None, version: str | None = None,
-                 events: int | None = None) -> dict:
+                 events: int | None = None, held: dict | None = None) -> dict:
     if origin == "remove":
         return _remove_worker(ctx, dataset or "", version, events)
     from src.conflict import fetch as F
@@ -108,6 +109,7 @@ def _load_worker(ctx, *, origin: str, dataset: str | None = None, ticket: str | 
             result = load_release(
                 SessionLocal, parsed, dataset=release.dataset, version=release.version, origin=origin, tally=tally,
                 stopping=lambda: ctx.stopping, progress=lambda n: ctx.set_progress(done=1, total=3, detail=f"{n} events read"),
+                **_held_check(held, release.dataset),
             )
     except UcdpFormatError as exc:
         _note(dataset, origin, False, "not_a_release")
@@ -122,8 +124,28 @@ def _load_worker(ctx, *, origin: str, dataset: str | None = None, ticket: str | 
         raise
     ctx.set_progress(done=3, total=3, detail="done")
     _note(release.dataset, origin, True, None, result)
-    _record_for_k13(release.dataset, origin, True, None, result)
+    if result.get("state") != "held_changed":  # nothing happened: the person is asked again
+        _record_for_k13(release.dataset, origin, True, None, result)
     return result
+
+
+def _held_check(held: dict | None, dataset: str) -> dict:
+    """R1098: what the person's confirm named as held for ``dataset`` (``{"ged": "26.1:300" | "none", ...}``), as
+    ``load_release``'s check. A request that named nothing (an older caller or a test) is not checked."""
+    if held is None or dataset not in held:
+        return {}
+    return {"check_held": True, "expect_held": _parse_held(held[dataset])}
+
+
+#: The confirm's own words for what is held: "none", or "<UCDP version>:<event count>".
+_HELD_REF = re.compile(r"none|([0-9]{2}\.(?:1|0\.(?:[1-9]|1[0-2]))):([0-9]{1,9})")
+
+
+def _parse_held(ref: str) -> tuple[str, int] | None:
+    m = _HELD_REF.fullmatch(ref or "")
+    if m is None:
+        raise HTTPException(status_code=422, detail="held must be none or <version>:<events>")
+    return None if ref == "none" else (m.group(1), int(m.group(2)))
 
 
 #: A WRITER (the maintenance hold-off must see it). Cancellable: the load checks Stop every 10,000 rows read and between batches, and a stopped load
@@ -137,6 +159,8 @@ _LOAD_JOB = register_job(
 class _FetchBody(BaseModel):
     dataset: str
     consent: bool = False
+    #: R1098: what the consent named as held for this dataset ("none" or "<version>:<events>"); the load replaces only that.
+    held: str | None = Field(default=None, max_length=32)
 
 
 class _RemoveBody(BaseModel):
@@ -176,8 +200,11 @@ def conflict_fetch(body: _FetchBody) -> dict:
         raise HTTPException(status_code=409, detail=NETWORK_REFUSED)
     if not body.consent:
         raise HTTPException(status_code=400, detail="consent required: this downloads a file from ucdp.uu.se")
+    if body.held is None:
+        raise HTTPException(status_code=422, detail="held required: the release the consent named as held, or none")
+    _parse_held(body.held)
     try:
-        return {"started": True, "job": _LOAD_JOB.start(origin="fetch", dataset=body.dataset)}
+        return {"started": True, "job": _LOAD_JOB.start(origin="fetch", dataset=body.dataset, held={body.dataset: body.held})}
     except RuntimeError:
         return {"started": False, "job": _LOAD_JOB.status()}
 
@@ -238,6 +265,10 @@ async def conflict_import(request: Request) -> dict:
         release = await run_in_threadpool(check_release, data, name)
     except ReleaseRefused as exc:
         raise HTTPException(status_code=413 if exc.reason == "too_large" else 422, detail=str(exc)) from None
+    # R1098: what the confirm named as held, per dataset; the file's own dataset is checked when the load replaces anything.
+    held = {ds: (request.query_params.get(ds) or "")[:32] for ds in ("ged", "candidate")}
+    for ref in held.values():
+        _parse_held(ref)
     if _LOAD_JOB.status().get("state") == "running":
         return {"started": False, "job": _LOAD_JOB.status()}
     ticket = f"{release.dataset}-{release.version}"
@@ -245,7 +276,7 @@ async def conflict_import(request: Request) -> dict:
     _PENDING[ticket] = (data, name)
     try:
         return {"started": True, "dataset": release.dataset, "version": release.version,
-                "job": _LOAD_JOB.start(origin="file", dataset=release.dataset, ticket=ticket)}
+                "job": _LOAD_JOB.start(origin="file", dataset=release.dataset, ticket=ticket, held=held)}
     except RuntimeError:
         _PENDING.pop(ticket, None)
         return {"started": False, "job": _LOAD_JOB.status()}

@@ -14,7 +14,7 @@ const vm = require("vm");
 
 const SRC = fs.readFileSync(path.join(__dirname, "..", "src", "static", "app-conflict.js"), "utf8");
 
-function page({status, job, confirm = true}) {
+function page({status, job, confirm = true, online = false}) {
   const els = {};
   const el = (id) => (els[id] = els[id] || {id, textContent: "", children: [], listeners: {}, style: {},
     setAttribute() {}, addEventListener(k, f) { this.listeners[k] = f; },
@@ -33,7 +33,7 @@ function page({status, job, confirm = true}) {
     },
     pollJobStatus: async () => job,
     _jobStillRunning: () => false,
-    ensureOnline: async (q) => { asked.push(q); return false; },
+    ensureOnline: async (q) => { asked.push(q); return online; },
   };
   vm.createContext(ctx);
   vm.runInContext(SRC, ctx);
@@ -100,5 +100,19 @@ const HELD = {datasets: {ged: {held: true, version: "26.1", events: 300, countri
   await p.w.loadConflict();
   await p.w.conflictFetch("candidate");
   assert.ok(!/replaces/.test(p.asked[0]), "a held release newer than the fetched one is not said to be replaced");
+  // The fetch sends what its consent named as held (R1098); a change meanwhile is said, and nothing replaced.
+  p = page({status: older, online: true, job: {state: "done", result: {state: "held_changed", dataset: "candidate", version: "26.0.10"}}});
+  await p.w.loadConflict();
+  await p.w.conflictFetch("candidate");
+  assert.deepStrictEqual(p.posted, [["/api/conflict/fetch", {dataset: "candidate", consent: true, held: "26.0.9:40"}]]);
+  assert.ok(/changed since you confirmed.*Nothing was replaced/.test(p.el("conflict-status").textContent));
+
+  // A removal a restore undid says the release is held again; a sweep that failed says so.
+  p = page({status: HELD, job: {state: "done", result: {state: "held_again", dataset: "ged", version: "26.1", held_version: "26.1"}}});
+  await p.w.conflictRemove("ged", "26.1", 300);
+  assert.ok(/put version 26\.1 back.*held again/.test(p.el("conflict-status").textContent));
+  p = page({status: HELD, job: {state: "done", result: {state: "removed", dataset: "ged", version: "26.1", events: 300, rows_left: 4, sweep_failed: true}}});
+  await p.w.conflictRemove("ged", "26.1", 300);
+  assert.ok(/stopped on an error.*4 of its rows/.test(p.el("conflict-status").textContent));
   console.log("conflict_remove_node_test: ok");
 })().catch((e) => { console.error(e); process.exit(1); });

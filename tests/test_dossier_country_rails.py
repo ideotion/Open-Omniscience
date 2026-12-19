@@ -334,11 +334,29 @@ def test_the_conflict_rail_never_draws_a_missing_death_figure_as_0(db, country, 
 
 
 def test_the_conflict_rail_reads_through_its_covering_index(db):
-    """Reads of row 1150: the per-country read is covering, so a large country costs no row lookup per event."""
-    from sqlalchemy import text
+    """Reads of row 1150: the per-country read the rail actually runs is covering, so a large country costs no row lookup
+    per event (the statement is captured from the rail itself, so a column added to it later is seen here)."""
+    from sqlalchemy import event
 
-    plan = " ".join(str(r[-1]) for r in db.execute(text(
-        "EXPLAIN QUERY PLAN SELECT count(*), total(deaths_low), total(deaths_best), total(deaths_high), min(date_start), "
-        "count(CASE WHEN violence_type = 1 THEN 1 END) FROM conflict_events "
-        "WHERE dataset = 'ged' AND version = '26.1' AND iso2 = 'FR'")))
+    from src.conflict.store import attribution
+    from src.database.models import ConflictDataset
+
+    db.add(ConflictDataset(dataset="ged", version="26.1", origin="file", events=0, attribution=attribution("ged", "26.1")))
+    db.commit()
+    seen: list = []
+    engine = db.get_bind()
+
+    def capture(_conn, _cur, statement, params, _ctx, _many):
+        if "conflict_events" in statement and "total(" in statement:
+            seen.append((statement, params))
+
+    event.listen(engine, "before_cursor_execute", capture)
+    try:
+        DO._conflict_rail(db, {"iso2": "FR"})
+    finally:
+        event.remove(engine, "before_cursor_execute", capture)
+    assert len(seen) == 1, seen
+    statement, params = seen[0]
+    raw = db.connection().connection.driver_connection
+    plan = " ".join(str(r[-1]) for r in raw.execute("EXPLAIN QUERY PLAN " + statement, params).fetchall())
     assert "COVERING INDEX ix_conflict_event_country_tally" in plan, plan

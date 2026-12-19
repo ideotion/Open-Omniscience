@@ -51,6 +51,15 @@
     return false;
   }
 
+  //: R1098: what a confirm named as held, as the server checks it ("none" or "<version>:<events>").
+  function _heldRef(d) { return d && d.held ? d.version + ":" + (d.events || 0) : "none"; }
+
+  //: The status as it is now, so a confirm never names what an older read said was held.
+  async function _freshStatus() {
+    try { _lastStatus = await api("/api/conflict/status"); } catch (_e) { /* keep the last read; the server checks anyway */ }
+    return _lastStatus || {};
+  }
+
   function _heldLines(ds, d) {
     if (!d || !d.held) return [_tf("{name}: not loaded yet.", {name: _name(ds)})];
     const heldOut = [_tf("{name} version {version}: {events} events, {first} to {last}, in {countries} countries of today.",
@@ -120,7 +129,7 @@
       if (d && !d.held && d.unheld_rows > 0) {
         // Rows a stopped or failed removal left: no view shows them; the person may clear them here (row 1152).
         const note = document.createElement("div");
-        note.textContent = _tf("{name}: {n} rows of a removed release are still stored; no view shows them.", {name: _name(ds), n: d.unheld_rows});
+        note.textContent = _tf("{name}: {n} rows that belong to no held release are still stored; no view shows them.", {name: _name(ds), n: d.unheld_rows});
         block.appendChild(note);
         const clr = document.createElement("button");
         clr.type = "button";
@@ -169,12 +178,20 @@
       loadConflict();
       return;
     }
+    const leftNote = () => (r.sweep_failed ? " " + _t("Clearing its rows stopped on an error.") : "")
+      + (r.rows_left ? " " + _tf("{n} of its rows were not cleared yet; no view shows them. Clear them below, or the next load of this dataset clears them.", {n: r.rows_left}) : "");
     if (r.state === "removed") {
       ooLive(followEl, () => _tf("Removed {name} version {version}: {n} events.", {name: _name(r.dataset), version: r.version, n: r.events || 0})
-        + (r.rows_left ? " " + _tf("{n} of its rows were not cleared yet; no view shows them. Clear them below, or the next load of this dataset clears them.", {n: r.rows_left}) : ""));
+        + leftNote());
+    } else if (r.state === "held_again") {
+      ooLive(followEl, () => _tf("{name}: a restore or a load put version {version} back while it was being removed, so it is held again.",
+        {name: _name(r.dataset), version: r.held_version}));
+    } else if (r.state === "held_changed") {
+      ooLive(followEl, () => _tf("{name} changed since you confirmed (another load or a restore). Nothing was replaced; look again and confirm again.",
+        {name: _name(r.dataset)}));
     } else if (r.state === "cleared") {
       ooLive(followEl, () => _tf("Cleared {n} leftover rows of {name}.", {n: r.rows_removed || 0, name: _name(r.dataset)})
-        + (r.rows_left ? " " + _tf("{n} of its rows were not cleared yet; no view shows them. Clear them below, or the next load of this dataset clears them.", {n: r.rows_left}) : ""));
+        + leftNote());
     } else if (r.state === "moved") {
       ooLive(followEl, () => _tf("{name} changed since this page was drawn (another load or a restore). Nothing was removed; look again.",
         {name: _name(r.dataset)}));
@@ -197,8 +214,9 @@
       ? _t("Download UCDP's GED release (about 39 MB) from ucdp.uu.se. Nothing from your library is sent; UCDP sees this computer's internet address and the time of the request")
       : _t("Download UCDP's preliminary Candidate release (about 2 MB) from ucdp.uu.se. Nothing from your library is sent; UCDP sees this computer's internet address and the time of the request");
     // R1098: a fetch replaces an older held release only as the person's own step, and its consent says so with the count.
-    const heldNow = ((_lastStatus || {}).datasets || {})[ds];
-    const wanted = (((_lastStatus || {}).releases || {})[ds] || {}).version;
+    const fresh = await _freshStatus();
+    const heldNow = (fresh.datasets || {})[ds];
+    const wanted = ((fresh.releases || {})[ds] || {}).version;
     const replaces = heldNow && heldNow.held && wanted && _newer(wanted, heldNow.version)
       ? " " + _tf("This replaces the {name} release held now, version {version} ({n} events).",
         {name: _name(ds), version: heldNow.version, n: heldNow.events || 0})
@@ -207,7 +225,7 @@
     if (typeof ensureOnline !== "function" || !await ensureOnline(fullAsk, {confirmIfOnline: fullAsk})) return;
     if (cfStatus) ooLive(cfStatus, () => _t("Downloading from ucdp.uu.se in the background…"));
     try {
-      const started = await api("/api/conflict/fetch", {method: "POST", body: JSON.stringify({dataset: ds, consent: true})});
+      const started = await api("/api/conflict/fetch", {method: "POST", body: JSON.stringify({dataset: ds, consent: true, held: _heldRef(heldNow)})});
       if (started && started.started === false) {
         ooLive(cfStatus, () => _t("A conflict load is already running; try again when it finishes."));
         return;
@@ -230,14 +248,15 @@
     const most = (_lastStatus || {}).max_file_bytes;
     if (most && f.size > most) { ooLive(cfImpStatus, () => _why("too_large")); return; }
     // R1098: an import replaces an older held release only as the person's own step; the confirm names what is held.
-    const heldAll = (_lastStatus || {}).datasets || {};
+    const heldAll = (await _freshStatus()).datasets || {};
     const heldList = ["ged", "candidate"].filter((k) => heldAll[k] && heldAll[k].held)
       .map((k) => _tf("{name} version {version} ({n} events)", {name: _name(k), version: heldAll[k].version, n: heldAll[k].events || 0}));
     if (heldList.length && !window.confirm(_tf("If the file holds a newer release of a dataset held here, that held release and its events are replaced: {list}. Continue?",
       {list: heldList.join("; ")}))) return;
     ooLive(cfImpStatus, () => _t("Reading the file…"));
     try {
-      const res = await fetch("/api/conflict/import?name=" + encodeURIComponent(f.name),
+      const res = await fetch("/api/conflict/import?name=" + encodeURIComponent(f.name)
+        + "&ged=" + encodeURIComponent(_heldRef(heldAll.ged)) + "&candidate=" + encodeURIComponent(_heldRef(heldAll.candidate)),
         {method: "POST", body: f, headers: {"Content-Type": "application/octet-stream"}});
       const d = await res.json().catch(() => ({}));
       if (!res.ok) {
