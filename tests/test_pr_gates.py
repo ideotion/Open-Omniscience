@@ -421,3 +421,84 @@ def test_protocol_relative_and_other_request_shapes_are_markers():
     for path, text in (("a.html", '<a href="/local/page">'), ("a.js", "import('./local.js')"),
                        ("a.css", "b{background:url(img/x.png)}")):
         assert not pg.text_marker(path, text), (path, text)
+
+
+def _scratch(tmp_path, name):
+    repo = tmp_path / name
+    repo.mkdir()
+
+    def g(*a):
+        return subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *a], cwd=repo,
+                              check=True, capture_output=True, text=True).stdout.strip()
+    g("init", "-q", "-b", "main")
+    (repo / "src" / "ingest").mkdir(parents=True)
+    (repo / "src" / "api").mkdir(parents=True)
+    (repo / "src" / "ingest" / "f.py").write_text("x = 1\n", encoding="utf-8")
+    (repo / "src" / "api" / "foo.py").write_text("y = 1\n", encoding="utf-8")
+    (repo / "run.sh").write_text("echo\n", encoding="utf-8")
+    g("add", "-A")
+    g("commit", "-qm", "root")
+    return repo, g
+
+
+def test_change_undone_by_a_later_merge_still_classes(tmp_path, monkeypatch):
+    """Rounds 5 A and B: a PR commit changes a coordinator file and a later merge resolves it back;
+    the net diff is empty, but rebase-merge (or a sibling branch landing first) would land it."""
+    repo, g = _scratch(tmp_path, "undo")
+    g("checkout", "-q", "-b", "pr")
+    (repo / "src" / "ingest" / "f.py").write_text("x = 2\n", encoding="utf-8")
+    (repo / "docs.md").write_text("d\n", encoding="utf-8")
+    g("add", "-A")
+    g("commit", "-qm", "change guard")
+    (repo / "src" / "ingest" / "f.py").write_text("x = 1\n", encoding="utf-8")
+    g("commit", "-qam", "put it back")
+    # A plain-path file that gains an import in one commit and loses it in the next.
+    (repo / "src" / "api" / "foo.py").write_text("import socket\n", encoding="utf-8")
+    g("commit", "-qam", "add import")
+    (repo / "src" / "api" / "foo.py").write_text("y = 1\n", encoding="utf-8")
+    g("commit", "-qam", "drop import")
+    monkeypatch.chdir(repo)
+    changed = pg._changed_files(g("rev-parse", "main"), g("rev-parse", "HEAD"))
+    cls, reasons = pg.classify(changed)
+    assert cls == pg.COORDINATOR
+    assert any(r.startswith("src/ingest/f.py") for r in reasons)
+    assert any(r.startswith("src/api/foo.py") for r in reasons)
+
+
+def test_symlink_and_coding_cookie_are_coordinator(tmp_path, monkeypatch):
+    repo, g = _scratch(tmp_path, "sym")
+    g("checkout", "-q", "-b", "pr")
+    (repo / "impl.txt").write_text("import socket\n", encoding="utf-8")
+    (repo / "src" / "api" / "foo.py").unlink()
+    (repo / "src" / "api" / "foo.py").symlink_to("../../impl.txt")
+    (repo / "src" / "api" / "bar.py").write_text("# coding: utf-7\n+AGk-mport socket\n", encoding="utf-8")
+    g("add", "-A")
+    g("commit", "-qm", "hide")
+    monkeypatch.chdir(repo)
+    cls, reasons = pg.classify(pg._changed_files(g("rev-parse", "main"), g("rev-parse", "HEAD")))
+    assert cls == pg.COORDINATOR
+    assert any(r.startswith("src/api/foo.py: symlink") for r in reasons)
+    assert any(r.startswith("src/api/bar.py") for r in reasons)
+    assert not pg.text_marker("a.py", "# -*- coding: utf-8 -*-\nx = 1\n")
+
+
+def test_delta_sees_mode_changes_and_commits_merged_away(tmp_path, monkeypatch):
+    repo, g = _scratch(tmp_path, "delta")
+    g("checkout", "-q", "-b", "pr")
+    (repo / "docs.md").write_text("d\n", encoding="utf-8")
+    g("add", "-A")
+    g("commit", "-qm", "reviewed")
+    reviewed = g("rev-parse", "HEAD")
+    (repo / "run.sh").chmod(0o755)
+    g("commit", "-qam", "chmod")
+    monkeypatch.chdir(repo)
+    since = pg._delta_files(g("rev-parse", "main"), g("rev-parse", "HEAD"))
+    assert since(reviewed) == ["run.sh"]
+    (repo / "run.sh").chmod(0o644)
+    (repo / "src" / "ingest" / "f.py").write_text("x = 3\n", encoding="utf-8")
+    g("commit", "-qam", "change")
+    (repo / "src" / "ingest" / "f.py").write_text("x = 1\n", encoding="utf-8")
+    g("commit", "-qam", "back")
+    since = pg._delta_files(g("rev-parse", "main"), g("rev-parse", "HEAD"))
+    files = since(reviewed)
+    assert "COMMIT-TOUCHED:src/ingest/f.py" in files and "COMMIT-TOUCHED:run.sh" in files

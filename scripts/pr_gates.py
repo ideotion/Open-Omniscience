@@ -168,6 +168,9 @@ class Result:
 
 _GIT = ("git", "-c", "core.quotePath=false")
 _TRUNCATED = "\x00<truncated by pr_gates>"
+#: Stands for a symlink or a submodule on one side: what it points at is not in the diff, so it is
+#: never judged plain.
+_LINK = "\x00<symlink or submodule>"
 #: Most bytes of one file read for the content markers: a marker sits near the top of a file.
 _MAX_BLOB = 2_000_000
 
@@ -201,6 +204,17 @@ def path_category(path: str) -> str | None:
     return None
 
 
+_CODING = re.compile(r"^[ \t\f]*+#[^\n]*?coding[:=][ \t]*+([-\w.]++)", re.M)
+_PLAIN_CODINGS = {"utf-8", "utf8", "utf_8", "ascii", "us-ascii", "latin-1", "latin1", "iso-8859-1",
+                  "iso8859-1", "utf-8-sig"}
+
+
+def _odd_coding(text: str) -> bool:
+    """PEP 263: a coding cookie on line 1 or 2 that names anything but UTF-8, ASCII or Latin-1."""
+    head = "\n".join(text.lstrip("\ufeff").splitlines()[:2])
+    return any(m.group(1).lower() not in _PLAIN_CODINGS for m in _CODING.finditer(head))
+
+
 def text_marker(path: str, text: str | None) -> bool:
     if not text:
         return False
@@ -210,6 +224,8 @@ def text_marker(path: str, text: str | None) -> bool:
         return False
     if text.endswith(_TRUNCATED) or len(text) >= _MAX_BLOB:
         return True   # too large to read whole: never assume it is plain
+    if ext in (".py", ".pyw") and _odd_coding(text):
+        return True   # "# coding: utf-7" makes "+AGk-mport socket" an import: never read as plain
     # Python reads identifiers NFKC-normalised ("import ｓocket" imports socket): match what runs.
     text = unicodedata.normalize("NFKC", text)
     # The shapes a pattern would otherwise miss: a byte-order mark, CR-only or form-feed line
@@ -228,6 +244,9 @@ def classify(changed: dict[str, tuple[str | None, str | None]]) -> tuple[str, li
             reasons.append(f"{path}: {cat}")
             continue
         base, head = changed[path]
+        if any(t and _LINK in t for t in (base, head)):
+            reasons.append(f"{path}: symlink or submodule")
+            continue
         if text_marker(path, base) or text_marker(path, head):
             reasons.append(f"{path}: egress/consent code")
     return (COORDINATOR if reasons else PLAIN), reasons
@@ -349,18 +368,68 @@ class MultipleMergeBases(Exception):
 
 def _merge_base(a: str, b: str) -> str:
     bases = _git("merge-base", "--all", a, b).split()
+    if not bases:
+        raise subprocess.CalledProcessError(1, "merge-base")   # unrelated histories
     if len(bases) != 1:
         raise MultipleMergeBases(f"{len(bases)} merge bases")
     return bases[0]
 
 
+_ZERO = "0" * 40
+_LINK_MODES = ("120000", "160000")
+
+
+def _raw(*diff_args: str) -> list[tuple[str, str, str, str, str]]:
+    """(old mode, new mode, old blob, new blob, path) for each changed path, NUL-separated."""
+    out = subprocess.run([*_GIT, *diff_args, "--raw", "-z", "--no-renames", "--no-abbrev",
+                          "--ignore-submodules=none"], check=True, capture_output=True).stdout
+    parts = out.split(b"\0")
+    rows = []
+    for i in range(0, len(parts) - 1, 2):
+        meta = parts[i].decode("ascii", errors="replace").lstrip(":").split()
+        if len(meta) >= 4:
+            rows.append((meta[0], meta[1], meta[2], meta[3],
+                         parts[i + 1].decode("utf-8", errors="surrogateescape")))
+    return rows
+
+
+def _pr_commits(head: str, *exclude: str) -> list[str]:
+    """The PR's own non-merge commits. GitHub's rebase-merge lands each of them and drops the
+    merges, so a change a later merge resolved away still reaches main that way."""
+    args = ["log", "--no-merges", "--format=%H", head, *(f"^{x}" for x in exclude)]
+    return [c for c in _git(*args).split() if c]
+
+
+def _blob(sha: str, cache: dict[str, str | None]) -> str | None:
+    if sha == _ZERO:
+        return None
+    if sha not in cache:
+        cache[sha] = _git_ok("cat-file", "blob", sha)
+    return cache[sha]
+
+
 def _changed_files(base: str, head: str) -> dict[str, tuple[str | None, str | None]]:
+    """The net change from the merge base to the head, PLUS every path any of the PR's own commits
+    touched, with each side's text joined in, so a change undone by a later merge still counts."""
     mb = _merge_base(base, head)
-    out: dict[str, tuple[str | None, str | None]] = {}
-    for path in _names(mb, head):
-        if path:
-            out[path] = (_git_ok("show", f"{mb}:{path}"), _git_ok("show", f"{head}:{path}"))
-    return out
+    cache: dict[str, str | None] = {}
+    sides: dict[str, tuple[list[str], list[str]]] = {}
+
+    def add(rows):
+        for om, nm, ob, nb, path in rows:
+            if not path:
+                continue
+            old, new = sides.setdefault(path, ([], []))
+            for mode, blob, side in ((om, ob, old), (nm, nb, new)):
+                if mode in _LINK_MODES:
+                    side.append(_LINK)
+                elif (t := _blob(blob, cache)) is not None:
+                    side.append(t)
+
+    add(_raw("diff", mb, head))
+    for c in _pr_commits(head, base):
+        add(_raw("diff-tree", "-r", "--root", "--no-commit-id", c))
+    return {p: ("\n".join(o) if o else None, "\n".join(n) if n else None) for p, (o, n) in sides.items()}
 
 
 def _keys_only_added(before: str | None, after: str | None) -> bool:
@@ -368,11 +437,18 @@ def _keys_only_added(before: str | None, after: str | None) -> bool:
     try:
         old = json.loads(before) if before else {}
         new = json.loads(after) if after else None
-    except ValueError:
+    except (ValueError, RecursionError):
         return False
     if not isinstance(old, dict) or not isinstance(new, dict):
         return False
     return all(k in new and new[k] == v for k, v in old.items())
+
+
+def _entry(rev: str, path: str) -> bytes | None:
+    """Mode, type and blob of one path at one commit (a chmod or a file-to-symlink swap counts)."""
+    p = subprocess.run(["git", "--literal-pathspecs", "-c", "core.quotePath=false", "ls-tree", "-z",
+                        "--full-tree", rev, "--", path], capture_output=True)
+    return p.stdout if p.returncode == 0 and p.stdout else None
 
 
 def _delta_files(base: str, head: str):
@@ -387,16 +463,23 @@ def _delta_files(base: str, head: str):
             return None
         try:
             mb_sha = _merge_base(base, sha)
-        except MultipleMergeBases:
+        except (MultipleMergeBases, subprocess.CalledProcessError):
             return None
         files = []
-        for path in _names(sha, head):
+        net = _names(sha, head)
+        # A path one of the PR's commits after the reviewed SHA touched, though the net diff no
+        # longer shows it (a later merge resolved it away), is never covered by a delta.
+        for c in _pr_commits(head, sha, base):
+            for *_, path in _raw("diff-tree", "-r", "--root", "--no-commit-id", c):
+                if path and path not in net:
+                    files.append("COMMIT-TOUCHED:" + path)
+        for path in net:
             if not path:
                 continue
             # A file came from merging main, and is not the PR's delta, only when the PR had not
             # touched it at the reviewed SHA and the head holds it exactly as main had it.
-            untouched_at_sha = _git_ok("rev-parse", f"{sha}:{path}") == _git_ok("rev-parse", f"{mb_sha}:{path}")
-            as_main_at_head = _git_ok("rev-parse", f"{head}:{path}") == _git_ok("rev-parse", f"{mb}:{path}")
+            untouched_at_sha = _entry(sha, path) == _entry(mb_sha, path)
+            as_main_at_head = _entry(head, path) == _entry(mb, path)
             if untouched_at_sha and as_main_at_head:
                 continue
             # A locale file passes only when keys were ADDED (R735): no key removed, none changed.
