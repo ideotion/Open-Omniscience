@@ -169,12 +169,21 @@ assert.ok(refusal(422, { reason: "listed_all_left_out", quarantined: 1, source_b
 const lc = refusal(409, "refused: the library changed while this was being made (a listed article was removed, set aside or brought back), so the file would not hold what the review showed. Nothing was written; try again.");
 assert.ok(lc.includes("would not hold what the review showed") && !lc.includes("search"), lc);
 assert.strictEqual(refusal(422, { reason: "other" }), null);
-// the save of a list sends back what the review showed; a search sends its selection unchanged
+// the save of a list, a dossier or a search sends back what the review showed
 const LS = { article_ids: [3, 4], case_name: null };
 assert.deepStrictEqual(R.evidenceSaveBody(LS, { articles: 2, left_out: { quarantined: 1, source_being_deleted: 0 } }),
   { article_ids: [3, 4], case_name: null, expected: { articles: 2, left_out: { quarantined: 1, source_being_deleted: 0 } } });
 assert.deepStrictEqual(R.evidenceSaveBody(LS, { articles: 2 }).expected.left_out, { quarantined: 0, source_being_deleted: 0 });
-assert.strictEqual(R.evidenceSaveBody(SCOPE_Q, PLAN), SCOPE_Q);
+// a search's save is checked against its review too (row 1197)
+assert.deepStrictEqual(R.evidenceSaveBody(SCOPE_Q, { articles: 5, left_out: { quarantined: 0, source_being_deleted: 2 } }).expected,
+  { articles: 5, left_out: { quarantined: 0, source_being_deleted: 2 } });
+assert.ok(!("expected" in SCOPE_Q), "the dialog's own search is not changed");
+assert.strictEqual(R.evidenceSaveBody(null, PLAN), null);
+// a search's left-out line says "matching", a list's says "listed"
+const slo = visible(R.evidenceReviewHtml(Object.assign({}, PLAN, { left_out: { quarantined: 0, source_being_deleted: 2 } }), t, tf, SCOPE_Q));
+assert.ok(slo.includes("2 of the matching articles are left out and will not be in the file: 0 set aside (quarantined), 2 from a source being deleted."), slo);
+assert.ok(!slo.includes("listed articles"), slo);
+assert.ok(R.evidenceLeftOutHtml({ left_out: { quarantined: 1, source_being_deleted: 0 } }, tf, { article_ids: [1], query: "x" }).includes("of the listed articles"));
 // a dossier's save is checked against its review too
 const DS = { dossier_qid: "Q9", lang: "en" };
 assert.deepStrictEqual(R.evidenceSaveBody(DS, { articles: 4, left_out: { quarantined: 1, source_being_deleted: 2 } }).expected,

@@ -62,9 +62,24 @@ def _listed_selection(req, db) -> tuple[list[int], dict[str, int]]:
     return ids, left_out
 
 
+def _query_selection(req, db) -> tuple[list[int], dict[str, int]]:
+    """Row 1197 (R1097): the ids a search selects, through the same gate as a list, so an article from a source whose
+    delete is open is left out (counted, recorded, shown before saving) as the search page leaves it out; an article
+    set aside since the search is counted too. A save that sends back what the review showed is checked (409)."""
+    try:
+        found = search_ids(db, req.query, exclude_quarantined=True)
+    except SearchQueryError as exc:
+        raise HTTPException(status_code=400, detail=http_detail(exc, "Invalid query: ")) from exc
+    ids, left_out = _gate_listed_ids(db, found or [])
+    _check_expected(req, ids, left_out)
+    return ids, left_out
+
+
 def _check_expected(req, ids, left_out) -> None:
     """Row 1178: a save that sends back what the review showed (``expected``) is refused (409) when the selection no
-    longer gives exactly that. An explicit list and a dossier both send it; a request without it is not checked."""
+    longer gives exactly that. An explicit list, a dossier (row 1188) and a search (row 1197) send it; a request without
+    it is not checked. The counts are compared, not the ids: a set that changed while keeping the same counts is not
+    caught here (a stated limit; the review shows counts only)."""
     exp = getattr(req, "expected", None)
     if exp is not None and (exp.articles != len(ids) or exp.left_out.model_dump() != dict(left_out or {})):
         raise HTTPException(status_code=409, detail=LIST_CHANGED)
@@ -142,15 +157,9 @@ def export_evidence(req: EvidenceRequest, db: Session = Depends(get_db)) -> dict
         ids, left_out = _listed_selection(req, db)
         articles = _load_listed(db, ids)
     elif req.query:
-        try:
-            ids = search_ids(db, req.query, exclude_quarantined=True)
-        except SearchQueryError as exc:
-            raise HTTPException(
-                status_code=400, detail=http_detail(exc, "Invalid query: ")
-            ) from exc
-        articles = (
-            db.query(Article).filter(Article.id.in_(ids or []), not_a_stand_in_article()).all()
-        )
+        # row 1197: a search's matches pass the same gate and the same read as a list's
+        ids, left_out = _query_selection(req, db)
+        articles = _load_listed(db, ids)
     else:
         raise HTTPException(status_code=400, detail="Provide article_ids or query.")
 
@@ -186,8 +195,10 @@ def plan_evidence(req: EvidenceRequest, db: Session = Depends(get_db)) -> dict:
         left_out = dossier.left_out
     elif req.article_ids:
         ids, left_out = _listed_selection(req, db)
+    elif req.query:
+        ids, left_out = _query_selection(req, db)  # row 1197
     else:
-        ids = _selected_ids(req, db)
+        raise HTTPException(status_code=400, detail="Provide article_ids or query.")
     n_articles, n_sources = (
         db.query(func.count(Article.id), func.count(func.distinct(Article.source_id)))
         .filter(Article.id.in_(ids), not_a_stand_in_article())
@@ -244,34 +255,15 @@ class MethodsRequest(BaseModel):
     include_bundle: bool = False
 
 
-def _selected_ids(req, db) -> list[int]:
-    """The ids ``_select_articles`` would load, without loading the rows (counts need no text)."""
-    if req.article_ids:
-        return list(req.article_ids)
-    if req.query:
-        try:
-            return list(search_ids(db, req.query, exclude_quarantined=True) or [])
-        except SearchQueryError as exc:
-            raise HTTPException(
-                status_code=400, detail=http_detail(exc, "Invalid query: ")
-            ) from exc
-    raise HTTPException(status_code=400, detail="Provide article_ids or query.")
-
-
 def _select_articles(req, db) -> tuple[list, dict[str, int] | None]:
-    """Shared selection: explicit ids (gated, row 1178), or a Boolean FTS query (same as evidence); with the left-out
-    counts of a list."""
+    """Shared selection: explicit ids (gated, row 1178), or a Boolean FTS query (same as evidence, gated the same way,
+    row 1197); with the left-out counts."""
     if req.article_ids:
         ids, left_out = _listed_selection(req, db)
         return _load_listed(db, ids), left_out
     if req.query:
-        try:
-            ids = search_ids(db, req.query, exclude_quarantined=True)
-        except SearchQueryError as exc:
-            raise HTTPException(
-                status_code=400, detail=http_detail(exc, "Invalid query: ")
-            ) from exc
-        return db.query(Article).filter(Article.id.in_(ids or []), not_a_stand_in_article()).all(), None
+        ids, left_out = _query_selection(req, db)  # row 1197
+        return _load_listed(db, ids), left_out
     raise HTTPException(status_code=400, detail="Provide article_ids or query.")
 
 
@@ -301,6 +293,7 @@ def export_methods(req: MethodsRequest, db: Session = Depends(get_db)) -> dict:
         case_name=req.case_name,
         notes=req.notes,
         left_out=left_out,
+        searched=bool(req.query) and not req.article_ids,  # row 1197: an id list wins over a query
         corpus_total=corpus_total,
         corpus_range=(
             lo.date().isoformat() if lo else None,

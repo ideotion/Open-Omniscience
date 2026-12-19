@@ -102,6 +102,9 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   signed bundle records the count, and a list whose articles are all left out is refused before anything is signed.
   A dossier's page still lists them, and its file says how many were left out; a save whose counts no longer match
   the review is refused, and the review is read again.
+  A signed evidence bundle or methods appendix made from a search no longer signs an article that was set aside, or
+  whose source's delete opened, while it was being made: it is left out and counted, or the save is refused (row
+  1197; for a source being deleted, builds after 0.5.0 only).
 - **Turning on encryption while the app was saving** (#2682): in 0.2.0 to 0.5.0 on Linux and macOS, turning on
   encryption while the app had a store open could lose what the app saved to that store in the moments right after,
   and could stop the app at that moment. If you turned encryption on while the app was idle, there is nothing to do.

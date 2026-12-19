@@ -509,7 +509,7 @@ def build_manifest(
     :func:`verify_bundle` checks it with no change. A bundle without it is byte-for-byte the
     bundle this function always wrote.
 
-    ``left_out`` (row 1178, R1097): for an explicit id list or a dossier's joined articles (row 1188), how many listed articles were left out and why
+    ``left_out`` (row 1178, R1097): for an explicit id list, a dossier's joined articles (row 1188) or a search's matches (row 1197), how many articles were left out and why
     (``quarantined``, ``source_being_deleted``); written as ``manifest.left_out`` only when any is above zero, inside
     the signature, so the file itself says what it does not hold."""
     items = [_article_item(a) for a in articles]

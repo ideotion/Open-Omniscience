@@ -36,6 +36,7 @@ def build_methods_markdown(
     corpus_total: int,
     corpus_range: tuple[str | None, str | None],
     left_out: dict | None = None,
+    searched: bool | None = None,
 ) -> str:
     """Render the appendix. ``articles`` are ORM Article rows (already selected)."""
     now = datetime.now(UTC).isoformat(timespec="seconds")
@@ -52,9 +53,10 @@ def build_methods_markdown(
         lines.append(f"- **Selection:** {len(articles)} explicitly listed article id(s) "
                      f"(no query).")
     lines.append(f"- **Articles selected:** {len(articles)}")
-    lo = {k: int(v) for k, v in (left_out or {}).items()}
-    if not query and sum(lo.values()):
-        lines.append(f"- **Left out:** {sum(lo.values())} listed article(s), in neither the table nor the count: "
+    lo: dict[str, int] = {k: int(v) for k, v in (left_out or {}).items()}
+    n_out: int = sum(lo.values())
+    if n_out:  # row 1197: a search's matches are gated as a list's are
+        lines.append(f"- **Left out:** {n_out} {'matching' if (bool(query) if searched is None else searched) else 'listed'} article(s), in neither the table nor the count: "
                      f"{lo.get('quarantined', 0)} set aside (quarantined), "
                      f"{lo.get('source_being_deleted', 0)} from a source being deleted.")
     lines.append(f"- **Corpus at generation time:** {corpus_total} stored articles"

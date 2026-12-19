@@ -33,6 +33,7 @@ from src.api.main import app
 from src.database.models import Article, Source
 from src.database.session import init_db, session_scope
 from src.reporting import evidence as ev
+from tests.js_source_helper import function_body
 
 
 def _seed(n: int) -> list[int]:
@@ -239,10 +240,10 @@ def test_the_builder_writes_no_left_out_when_nothing_was_left_out():
 def test_the_review_says_the_counts_and_the_refusals_in_the_readers_language():
     root = Path(__file__).resolve().parent.parent / "src" / "static"
     js = (root / "app-evidence.js").read_text(encoding="utf-8")
-    assert "function evidenceLeftOutHtml(" in js and "evidenceLeftOutHtml(plan, tf)" in js
+    assert "function evidenceLeftOutHtml(" in js and "evidenceLeftOutHtml(plan, tf, scope)" in js
     assert 'd.reason === "listed_all_left_out"' in js and "(a listed article" in js
     # a save refused because the list changed reads the review again, so the next save sends the current counts
-    save = js[js.index("async function evidenceSave("):js.index("function _evidenceWire(")]
+    save = function_body(js, "evidenceSave")
     assert "evidenceSaveBody(_evScope, _evPlan)" in save and "if (_evListChanged(e))" in save
     assert '"/api/reports/evidence/plan"' in save and "_evPlan = plan; _evPaint();" in save
     import json
