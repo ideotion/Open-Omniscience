@@ -314,3 +314,31 @@ def test_locale_delta_allows_added_keys_only():
     assert not pg._keys_only_added('{"a": "1"}', '{"a": "changed"}')
     assert not pg._keys_only_added('{"a": "1", "b": "2"}', '{"a": "1"}')
     assert not pg._keys_only_added('{"a": "1"}', "not json")
+
+
+def test_truncated_blob_counts_as_coordinator():
+    assert pg.text_marker("src/x.py", "# é" + pg._TRUNCATED)
+
+
+def test_normalised_and_egress_path_imports_are_markers():
+    for text in ("import ｓocket\n", "from src.ingest.wiki import x\n", "import src.llm.ollama\n",
+                 "srv = socketserver.TCPServer\n"):
+        assert pg.text_marker("src/civic/x.py", text), text
+    for text in ("navigator.sendBeacon(u)", "new WebSocket(u)", "fetch('https://x.org')"):
+        assert pg.text_marker("src/static/x.js", text), text
+    assert pg.text_marker("src/static/x.css", "@import url(https://fonts.example/x.css);")
+    assert not pg.text_marker("src/static/x.js", "api('/api/x')")
+
+
+def test_indented_or_long_fenced_tables_do_not_count():
+    indented = "## Gates\n" + "\n".join("    " + ln for ln in _body(PLAIN_ROWS).splitlines()[3:]) + "\n"
+    assert "no gates table" in pg.check(indented, HEAD, DOCS).problems[0]
+    long_fence = "````\n```\n" + _body(PLAIN_ROWS) + "\n````\n"
+    assert "no gates table" in pg.check(long_fence, HEAD, DOCS).problems[0]
+
+
+def test_run_id_regex_is_linear():
+    import time
+    t = time.perf_counter()
+    pg._RUN_ID.search("run" + " " * 200_000 + "x")
+    assert time.perf_counter() - t < 1.0

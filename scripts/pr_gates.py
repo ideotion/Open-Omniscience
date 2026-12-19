@@ -42,6 +42,7 @@ import os
 import re
 import subprocess
 import sys
+import unicodedata
 from dataclasses import dataclass, field
 
 PLAIN = "plain"
@@ -113,13 +114,21 @@ CONTENT_MARKERS: dict[str, tuple[re.Pattern[str], ...]] = {
             re.M,
         ),
         re.compile(r"\b(?:guarded_session|EthicalFetcher|activate_kill_switch|clear_kill_switch"
-                   r"|import_module|__import__)\b"),
+                   r"|import_module|__import__|socketserver|asyncio\.open_connection|webbrowser)\b"),
+        # A plain file that calls into the egress, AI or privacy code is egress code too.
+        re.compile(r"(?:^|[;:])[ \t]*+(?:from|import)[ \t]++src\.(?:ingest|llm|privacy)\b", re.M),
     ),
-    ".js": (re.compile(r"\bensureOnline\s*\("), re.compile(r"\bconsent\s*:\s*true\b")),
-    ".html": (re.compile(r"\bensureOnline\s*\("), re.compile(r"\bconsent\s*:\s*true\b")),
+    ".js": (re.compile(r"\bensureOnline\s*+\("), re.compile(r"\bconsent\s*+:\s*+true\b"),
+            re.compile(r"\b(?:sendBeacon|WebSocket|EventSource)\b"),
+            re.compile(r"\bfetch\s*+\(\s*+[\'\"`]https?:", re.I)),
+    ".html": (re.compile(r"\bensureOnline\s*+\("), re.compile(r"\bconsent\s*+:\s*+true\b"),
+              re.compile(r"(?:src|href)\s*+=\s*+[\'\"]?https?:", re.I)),
+    ".css": (re.compile(r"url\(\s*+[\'\"]?https?:|@import", re.I),),
 }
 CONTENT_MARKERS[".pyw"] = CONTENT_MARKERS[".py"]
-CONTENT_MARKERS[".mjs"] = CONTENT_MARKERS[".js"]
+for _ext in (".mjs", ".cjs", ".jsx", ".ts"):
+    CONTENT_MARKERS[_ext] = CONTENT_MARKERS[".js"]
+CONTENT_MARKERS[".htm"] = CONTENT_MARKERS[".html"]
 
 #: A ledger fragment, one level under its folder (a path is matched with a regex, never a glob).
 _LEDGER_FRAGMENT = "LEDGER-FRAGMENT"
@@ -137,7 +146,7 @@ _NO_DELTA_ROWS = ("strings x12",)
 #: A head is named by at least 9 hex characters (a 7-character prefix is cheap to collide with).
 _SHA = re.compile(r"(?<![0-9a-fA-F])([0-9a-fA-F]{9,40})(?![0-9a-fA-F])")
 #: A run id is written as "run <id>" or as an /actions/runs/<id> address.
-_RUN_ID = re.compile(r"(?:\brun\s*#?\s*|/actions/runs/)([0-9]{8,12})(?![0-9])", re.I)
+_RUN_ID = re.compile(r"(?:\brun\s*+(?:#\s*+)?|/actions/runs/)([0-9]{8,12})(?![0-9])", re.I)
 _MAX_BODY = 200_000
 
 #: Row labels, matched case-insensitively on the first cell after collapsing spaces.
@@ -158,6 +167,7 @@ class Result:
 
 
 _GIT = ("git", "-c", "core.quotePath=false")
+_TRUNCATED = "\x00<truncated by pr_gates>"
 #: Most bytes of one file read for the content markers: a marker sits near the top of a file.
 _MAX_BLOB = 2_000_000
 
@@ -170,8 +180,11 @@ def _git_ok(*args: str) -> str | None:
     p = subprocess.run([*_GIT, *args], capture_output=True)
     if p.returncode != 0:
         return None
-    # Bytes in, text out: a binary or non-UTF-8 file must never crash the check.
-    return p.stdout[:_MAX_BLOB].decode("utf-8", errors="replace")
+    # Bytes in, text out: a binary or non-UTF-8 file must never crash the check. A blob longer than
+    # the cap ends in _TRUNCATED, which text_marker reads as "too large to judge: coordinator".
+    if len(p.stdout) > _MAX_BLOB:
+        return p.stdout[:_MAX_BLOB].decode("utf-8", errors="replace") + _TRUNCATED
+    return p.stdout.decode("utf-8", errors="replace")
 
 
 def _names(*diff_args: str) -> list[str]:
@@ -195,8 +208,10 @@ def text_marker(path: str, text: str | None) -> bool:
     markers = CONTENT_MARKERS.get(ext, ())
     if not markers:
         return False
-    if len(text) >= _MAX_BLOB:
+    if text.endswith(_TRUNCATED) or len(text) >= _MAX_BLOB:
         return True   # too large to read whole: never assume it is plain
+    # Python reads identifiers NFKC-normalised ("import ｓocket" imports socket): match what runs.
+    text = unicodedata.normalize("NFKC", text)
     # The shapes a pattern would otherwise miss: a byte-order mark, CR-only or form-feed line
     # breaks, and backslash continuations.
     text = text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n").replace("\f", " ")
@@ -223,13 +238,17 @@ def parse_table(body: str) -> dict[str, str]:
     rows: dict[str, str] = {}
     # Only what the rendered PR shows counts: a table inside an HTML comment or a code fence does not.
     body = re.sub(r"<!--.*?(?:-->|\Z)", "", body, flags=re.S)
-    body = re.sub(r"^[ \t]*(```|~~~).*?(?:^[ \t]*\1[^\n]*$|\Z)", "", body, flags=re.S | re.M)
+    body = re.sub(r"^[ ]{0,3}(`{3,}|~{3,}).*?(?:^[ ]{0,3}\1[`~]*+[ \t]*+$|\Z)", "", body, flags=re.S | re.M)
     lines = body.splitlines()
     start = next((i for i, ln in enumerate(lines) if re.fullmatch(r"\s*#{2,4}\s*Gates\b.*", ln, re.I)), None)
     if start is None:
         return rows
     seen_table = False
     for ln in lines[start + 1:]:
+        if ln.startswith(("    ", "\t")):   # an indented code block renders as code, never a table
+            if seen_table:
+                break
+            continue
         s = ln.strip()
         if not s.startswith("|"):
             if seen_table or s.startswith("#"):
