@@ -460,8 +460,24 @@
       if (quiet) return tf("{name} was not encrypted at this start: the app could not prove that nothing else in it had the file open, so it stays as it is", { name: "\u2068" + quiet[1] + "\u2069" });
       const notRead = /^The store "(.+?)" was not encrypted at this start: whether its drive has the free space it needs could not be checked \((.+?)\)\. Nothing was changed for this store\.$/.exec(s);
       if (notRead) return tf("The store “{store}” was not encrypted at this start: whether its drive has the free space it needs could not be checked ({reason}). Nothing was changed for this store.", { store: store(notRead[1]), reason: t(notRead[2]) });
+      // R1062 as amended 2026-12-19: a refusal at the library's quiet point is its reason, then what happened to the request
+      // (then, if the open failed too, the open's own words): each sentence a key of its own
+      const lead = AT_START_SENTENCES.find((k) => s.startsWith(k + " "));
+      if (lead) return t(lead) + " " + atStartText(s.slice(lead.length + 1));
       return t(s);
     }
+    // The server's fixed sentences of a refusal at the quiet point (src/database/encrypt_tool.py AT_START_*), word for word
+    const AT_START_REASONS = [
+      "The library was not encrypted at this start: another program has it open, or wrote to it during the encryption; close that program first. It stays unencrypted and opens as usual.",
+      "The library was not encrypted at this start: the changes left in its write-ahead log by an earlier stop could not be saved into it first. It stays unencrypted and opens as usual.",
+      "The library was not encrypted at this start: its integrity check found a problem. It stays unencrypted and opens as usual.",
+      "The library was not encrypted at this start: it could not be opened for the checks that come first (it may be read-only, or its drive may have failed). It stays unencrypted and opens as usual.",
+      "The library was not encrypted at this start: a rollback journal left by an earlier stop lies beside it, which this step does not replay. It stays unencrypted and opens as usual.",
+    ];
+    const AT_START_SENTENCES = AT_START_REASONS.concat([
+      "The request was removed: ask again from Settings once this is resolved.",
+      "The request to encrypt at start could not be removed, so the next start asks again.",
+    ]);
 
     // Row 1021: an encryption at start that could not open its library said why (the start-up status); a reload is told the same
     async function _sayStartError() {
@@ -682,7 +698,7 @@
         if (_prepPriorView) $(_prepPriorView).classList.remove("hidden");
         // a library that could not be proven quiet stays so for this process (the server refuses again): disabled on this page
         if (btn.id === "btn-at-start" && /could not prove that nothing else in it had the file open/.test(String(e.message || ""))) btn.disabled = true;
-        if (atStart) await _afterAtStartFailure(box.textContent, btn.id === "btn-at-start");
+        if (atStart) await _afterAtStartFailure(box.textContent, btn.id === "btn-at-start", !!e.status, String(e.message || ""));
       }
     }
 
@@ -710,7 +726,8 @@
       $("view-preparing").classList.add("hidden");
       return s;
     }
-    async function _afterAtStartFailure(words, sentEncrypt) {
+    // ``answered``: this page's own request was answered by the server (not dropped on the way); ``raw``: its words as sent
+    async function _afterAtStartFailure(words, sentEncrypt, answered, raw) {
       const s = await _waitOutTheRun(await _lockState());
       if (!s || s.state === "encrypt-at-start") { $("view-at-start").classList.remove("hidden"); return; }
       for (const id of ["as-pw1", "as-pw2"]) { if ($(id)) $(id).value = ""; }  // the answer is over: the typed passphrase leaves the page
@@ -732,9 +749,12 @@
       if (s.state === "unlocked-encrypted" && opened) {
         _startPrep(null);
         $("prep-phase").textContent = t("opening the database");
+        // a request of this page that was dropped on the way cannot tell whose passphrase was used: said without claiming it
         await sayBeforeEntering(elsewhere
           ? t("This start was answered in another window: the library is now encrypted with the passphrase typed there, not the one typed here. Keep that one: it is required at every start.")
-          : t("The library is now encrypted with the passphrase typed at this start: keep it, it is required at every start."));
+          : (sentEncrypt && !answered)
+            ? t("The library is now encrypted. Keep the passphrase it was encrypted with: it is required at every start.")
+            : t("The library is now encrypted with the passphrase typed at this start: keep it, it is required at every start."));
         await waitReadyThenEnter(false);
         return;
       }
@@ -742,7 +762,9 @@
         // started without encrypting: the app opens; an "Encrypt now" of this page that met a start answered elsewhere is told so
         // R1062 as amended 2026-12-19: this page's own "Encrypt now" refused at the library's quiet point: the request was removed
         // and the library opened unencrypted; its words say why (they are the answer this page was given)
-        if (sentEncrypt && opened) { _startPrep(null); $("prep-phase").textContent = t("opening the database"); await sayBeforeEntering(elsewhere || !words ? t("The library was not encrypted: this start was answered elsewhere, without encrypting.") : words); }
+        if (sentEncrypt && opened) { _startPrep(null); $("prep-phase").textContent = t("opening the database"); const refused = AT_START_REASONS.some((k) => String(raw || "").startsWith(k));
+          await sayBeforeEntering(elsewhere ? t("The library was not encrypted: this start was answered elsewhere, without encrypting.")
+            : refused ? words : t("The library was not encrypted at this start; it opens unencrypted.")); }
         await waitReadyThenEnter(false);
         return;
       }

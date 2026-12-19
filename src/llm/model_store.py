@@ -691,7 +691,7 @@ _FILE_SHARE_READ = 0x00000001  # and nothing else: no FILE_SHARE_WRITE (0x2), no
 _OPEN_EXISTING = 3
 _FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000  # a link is opened as itself, as lstat looks at it; a placed copy is never one
 #: The probe after the hold (security read S2 of #2744, R1060 "a filesystem that does not honour it"): an open for writing and
-#: deleting that shares everything must then be refused with a sharing violation. A file system that ignores share modes (some
+#: another for deleting, each sharing everything, must then both be refused with a sharing violation. A file system that ignores share modes (some
 #: user-mode or guest shared-folder drivers) lets it through, and the copy is not counted as held. A copy the probe is refused for
 #: another reason (an access check) is not shown held either: fail safe, every original kept.
 _FILE_WRITE_DATA = 0x00000002
@@ -750,21 +750,23 @@ class _HeldCopies:
             return False
 
     def _honoured(self, placed: Path) -> bool:
-        """Whether the file system enforces the hold just taken: a second open of ``placed`` for writing and deleting, sharing
-        everything, must fail with a sharing violation. Any other answer (it opens, or fails for another reason) is not shown
-        enforced: False, and the caller lets go of the hold. The probe's own handle, if one is made, is closed at once and was
-        never written through."""
+        """Whether the file system enforces the hold just taken: two more opens of ``placed``, sharing everything, one asking
+        to write and one asking to delete, must each fail with a sharing violation (asked apart, so a driver that enforces one
+        of the two and not the other is caught). Any other answer (it opens, or fails for another reason, such as a read-only
+        copy answering "access denied") is not shown enforced: False, and the caller lets go of the hold, which keeps every
+        original. A probe's own handle, if one is made, is closed at once and was never written through."""
         import ctypes
 
         k = self._kernel32()
         invalid = ctypes.c_void_p(-1).value
-        probe = k.CreateFileW(
-            str(placed), _FILE_WRITE_DATA | _DELETE, _FILE_SHARE_ALL, None, _OPEN_EXISTING, _FILE_FLAG_OPEN_REPARSE_POINT, None
-        )
-        if probe in (None, 0, invalid):
-            return ctypes.get_last_error() == _ERROR_SHARING_VIOLATION
-        k.CloseHandle(probe)
-        return False
+        for access in (_FILE_WRITE_DATA, _DELETE):
+            probe = k.CreateFileW(str(placed), access, _FILE_SHARE_ALL, None, _OPEN_EXISTING, _FILE_FLAG_OPEN_REPARSE_POINT, None)
+            if probe not in (None, 0, invalid):
+                k.CloseHandle(probe)
+                return False
+            if ctypes.get_last_error() != _ERROR_SHARING_VIOLATION:
+                return False
+        return True
 
     def close(self) -> None:
         """Close every handle this holds (once each); errors are passed over, a close cannot change what was removed."""

@@ -2346,9 +2346,22 @@ class NotProvenQuiet(RuntimeError):
     by the descriptor look after the export (the caller removes that copy, as it removes any copy of a refused run)."""
 
 
+class WalNotEmpty(NotProvenQuiet):
+    """Row 1021 (R1062 as amended 2026-12-19): the store's ``-wal`` holds frames at the export (a connection wrote to it since the
+    caller's fold, or crashed). Refused; sqlcipher3 never recovers a log into the live plaintext file."""
+
+
 class NotExclusive(NotProvenQuiet):
     """Row 1021 (R1062 as amended 2026-12-19): the export could not take the store's exclusive SQLite lock: a connection of
     ANOTHER process (a second copy of the app, a database browser) has it open. Refused before any file is made."""
+
+
+def _wal_has_frames(p: Path) -> bool:
+    """Whether ``p``'s ``-wal`` exists with any byte in it."""
+    try:
+        return os.stat(str(p) + "-wal").st_size != 0
+    except FileNotFoundError:
+        return False
 
 
 def reencrypt_direct(src_plain: Path | str, dest: Path | str, key: str) -> Path:
@@ -2384,12 +2397,8 @@ def reencrypt_direct(src_plain: Path | str, dest: Path | str, key: str) -> Path:
         # data folder takes (a UNC path's server is no URI authority SQLite accepts)
         # R1062 as amended 2026-12-19: no -wal content outstanding at the proof point. The caller folds a leftover log first, with
         # the standard library (never sqlcipher3 on the live plaintext file, R1012); one still holding frames here is refused.
-        try:
-            wal_bytes = os.stat(str(src_p) + "-wal").st_size
-        except FileNotFoundError:
-            wal_bytes = 0
-        if wal_bytes != 0:
-            raise NotProvenQuiet(sentence.said(NOT_PROVEN_QUIET, name=src_p.name))
+        if _wal_has_frames(src_p):
+            raise WalNotEmpty(sentence.said(NOT_PROVEN_QUIET, name=src_p.name))
         uri = _read_only_uri(src_p.resolve())[: -len("?mode=ro")] + "?mode=rw"
         with sqlite_opening():  # R789: sqlcipher3 opens are not audited
             conn = sqc.connect(uri, uri=True, timeout=2.0)  # plaintext: opens with no key
@@ -2405,6 +2414,11 @@ def reencrypt_direct(src_plain: Path | str, dest: Path | str, key: str) -> Path:
                 conn.execute("COMMIT")
             except sqc.OperationalError:
                 raise NotExclusive(sentence.said(NOT_PROVEN_QUIET, name=src_p.name)) from None
+            # Security read S2b of #2744: looked at again under the lock (a writer that died between the look above and the lock
+            # leaves frames). Stated limit: SQLite has read such a log into memory at the lock, and the close below checkpoints it
+            # into the file (SQLite's own recovery, content kept); the export is refused all the same.
+            if _wal_has_frames(src_p):
+                raise WalNotEmpty(sentence.said(NOT_PROVEN_QUIET, name=src_p.name))
             conn.execute("PRAGMA temp_store = MEMORY")  # a sorter or temp table spilled to disk would be plaintext
             conn.execute(f"ATTACH DATABASE ? AS enc KEY '{_sql_literal_escape(key)}'", (str(dest_p),))
             _match_source_pragmas(conn, "enc")

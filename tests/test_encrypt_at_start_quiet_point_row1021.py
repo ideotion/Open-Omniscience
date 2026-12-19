@@ -216,8 +216,8 @@ def test_a_damaged_library_is_refused(ledger, tmp_path):
 def test_every_refusal_is_a_key_in_every_language():
     from src.database import encrypt_tool
 
-    words = [encrypt_tool.AT_START_OTHER_PROGRAM, encrypt_tool.AT_START_WAL_NOT_EMPTIED, encrypt_tool.AT_START_INTEGRITY,
-             encrypt_tool.AT_START_JOURNAL]
+    words = [*sorted(encrypt_tool.AT_START_REFUSALS), encrypt_tool.AT_START_REQUEST_REMOVED, encrypt_tool.AT_START_REQUEST_LEFT]
+    assert len(encrypt_tool.AT_START_REFUSALS) == 5
     for f in sorted((_REPO / "src" / "static" / "locales").glob("*.json")):
         if f.name == "en-plurals.json":
             continue
@@ -245,6 +245,32 @@ def test_a_refusal_at_the_quiet_point_removes_the_request_and_opens_the_library_
     _run("request", "1")
     out = _run("refused_held", "")
     assert out["state"] == "encrypt-at-start"
-    assert out["done"] == 409 and out["detail"] == encrypt_tool.AT_START_OTHER_PROGRAM
+    assert out["done"] == 409
+    assert out["detail"] == f"{encrypt_tool.AT_START_OTHER_PROGRAM} {encrypt_tool.AT_START_REQUEST_REMOVED}"
     assert out["after"] == "unlocked-plaintext" and out["sources_status"] == 200
     assert out["file_encrypted"] is False and out["marker_left"] is False
+
+
+def test_a_refusal_whose_request_cannot_be_removed_still_opens_and_says_the_next_start_asks_again(tmp_path):
+    """Round 2 (three readers): the request's removal fails. The app still opens unencrypted (never served without its unlock
+    steps), the words say the next start asks again (never "removed"), and the request stays on disk."""
+    from src.database import encrypt_tool
+
+    d = tmp_path / "data"
+    d.mkdir()
+    env = dict(os.environ, OO_DATA_DIR=str(d), OO_NO_SCHEDULER="1", PYTHONPATH=str(_REPO))
+    helper = _REPO / "tests" / "encrypt_at_start_helper.py"
+
+    def _run(phase: str, plaintext: str) -> dict:
+        proc = subprocess.run([sys.executable, str(helper), phase], capture_output=True, text=True, cwd=str(_REPO),
+                              env=dict(env, OO_DB_PLAINTEXT=plaintext, OO_DB_PASSPHRASE=""), timeout=240)
+        assert proc.returncode == 0, f"helper failed:\n{proc.stdout[-2000:]}\n{proc.stderr[-4000:]}"
+        return json.loads(proc.stdout.strip().splitlines()[-1])
+
+    _run("request", "1")
+    out = _run("refused_held_kept", "")
+    assert out["state"] == "encrypt-at-start"
+    assert out["done"] == 409
+    assert out["detail"] == f"{encrypt_tool.AT_START_OTHER_PROGRAM} {encrypt_tool.AT_START_REQUEST_LEFT}"
+    assert out["after"] == "unlocked-plaintext" and out["sources_status"] == 200
+    assert out["file_encrypted"] is False and out["marker_left"] is True

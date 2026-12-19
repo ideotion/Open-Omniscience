@@ -675,6 +675,8 @@ def encrypt_at_start_now(body: AtStartBody) -> dict:
     )
     from src.database.encrypt_tool import (
         AT_START_REFUSALS,
+        AT_START_REQUEST_LEFT,
+        AT_START_REQUEST_REMOVED,
         AtStartRefused,
         EncryptNoRoom,
         EncryptPartial,
@@ -759,16 +761,19 @@ def encrypt_at_start_now(body: AtStartBody) -> dict:
         elif refused_at_start is not None:
             # R1062 as amended 2026-12-19 (condition 3): the library stays plaintext as recovered, the request is removed (never
             # retried silently at a later start), the app opens unencrypted, and the page is told why in the fixed words.
-            # A request that could not be removed leaves this start waiting (the page asks again, with these words, and offers to
-            # start without encrypting): nothing is opened under a lock state that still says "encrypt-at-start".
+            # The library opens unencrypted whether or not the request could be removed, as "Start without encrypting" does (reads
+            # of #2744 round 2: a request left on disk no longer keeps this start waiting once it was asked, so nothing must be
+            # served before the open). The words say which happened to the request, and the open's own failure after them.
             app_main._boot_open_state = "opening"
-            if encrypt_at_start.clear():
-                _LOG.info("the library was not encrypted at this start (its quiet point was not reached); it opens unencrypted")
+            gone = encrypt_at_start.clear()
+            _LOG.info("the library was not encrypted at this start (its quiet point was not reached); it opens unencrypted"
+                      + ("" if gone else "; the request could not be removed"))
+            words = f"{refused_at_start} {AT_START_REQUEST_REMOVED if gone else AT_START_REQUEST_LEFT}"
+            try:
                 _open_after_the_answer(encrypted=False)
-            else:
-                app_main._boot_open_state = None
-                _LOG.warning("the library was not encrypted at this start, and the request could not be removed")
-            raise HTTPException(status_code=409, detail=refused_at_start)
+            except HTTPException as not_opened:
+                raise HTTPException(status_code=not_opened.status_code, detail=f"{words} {not_opened.detail}") from None
+            raise HTTPException(status_code=409, detail=words)
     at_rest = at_rest_state.status()
     out = {"encrypted": at_rest["complete"], "reports": reports, "state": app_lock_state(), "at_rest": at_rest}
     if partial is not None:

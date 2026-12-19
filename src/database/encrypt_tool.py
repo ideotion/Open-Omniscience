@@ -31,6 +31,7 @@ from src.database.connect import (
     NotExclusive,
     NotProvenQuiet,
     SnapshotLeftOnDisk,
+    WalNotEmpty,
     connect,
     is_encrypted_file,
     reencrypt_direct,
@@ -56,25 +57,34 @@ class AtStartRefused(EncryptToolError):
     Never retried silently at a later start. The words are FIXED and whole (the page translates them as keys)."""
 
 
-#: The four refusals of :class:`AtStartRefused`, word for word (keys of the locale files; the page shows them as they are).
+#: The refusals of :class:`AtStartRefused`, word for word (keys of the locale files): the REASON, which says the library stays
+#: unencrypted and opens as usual. unlock.py adds ONE of the two request sentences after it (removed, or could not be removed:
+#: the second words never claim a removal that did not happen; reads of #2744 round 2).
 AT_START_OTHER_PROGRAM = (
-    "The library was not encrypted at this start: another program has it open, or wrote to it during the encryption. It stays "
-    "unencrypted and opens as usual, and the request was removed: close that program, then ask again from Settings."
+    "The library was not encrypted at this start: another program has it open, or wrote to it during the encryption; close that "
+    "program first. It stays unencrypted and opens as usual."
 )
 AT_START_WAL_NOT_EMPTIED = (
     "The library was not encrypted at this start: the changes left in its write-ahead log by an earlier stop could not be saved "
-    "into it first. It stays unencrypted and opens as usual, and the request was removed: ask again from Settings."
+    "into it first. It stays unencrypted and opens as usual."
 )
 AT_START_INTEGRITY = (
-    "The library was not encrypted at this start: its integrity check found a problem. It stays unencrypted and opens as usual, "
-    "and the request was removed."
+    "The library was not encrypted at this start: its integrity check found a problem. It stays unencrypted and opens as usual."
+)
+AT_START_NOT_OPENED_FOR_CHECK = (
+    "The library was not encrypted at this start: it could not be opened for the checks that come first (it may be read-only, or "
+    "its drive may have failed). It stays unencrypted and opens as usual."
 )
 AT_START_JOURNAL = (
     "The library was not encrypted at this start: a rollback journal left by an earlier stop lies beside it, which this step does "
-    "not replay. It stays unencrypted and opens as usual, and the request was removed: ask again from Settings."
+    "not replay. It stays unencrypted and opens as usual."
 )
-
-AT_START_REFUSALS = frozenset({AT_START_OTHER_PROGRAM, AT_START_WAL_NOT_EMPTIED, AT_START_INTEGRITY, AT_START_JOURNAL})
+AT_START_REFUSALS = frozenset(
+    {AT_START_OTHER_PROGRAM, AT_START_WAL_NOT_EMPTIED, AT_START_INTEGRITY, AT_START_NOT_OPENED_FOR_CHECK, AT_START_JOURNAL}
+)
+#: What happened to the request, said after the reason.
+AT_START_REQUEST_REMOVED = "The request was removed: ask again from Settings once this is resolved."
+AT_START_REQUEST_LEFT = "The request to encrypt at start could not be removed, so the next start asks again."
 
 
 def _settle_library_at_start(p: Path) -> None:
@@ -98,18 +108,19 @@ def _settle_library_at_start(p: Path) -> None:
     try:
         conn = sqlite3.connect(uri, uri=True, timeout=2.0, isolation_level=None, check_same_thread=False)
     except sqlite3.Error:
-        raise AtStartRefused(AT_START_INTEGRITY) from None
+        raise AtStartRefused(AT_START_NOT_OPENED_FOR_CHECK) from None
     try:
         try:
             conn.execute("PRAGMA locking_mode = EXCLUSIVE")
             conn.execute("BEGIN EXCLUSIVE")
             conn.execute("COMMIT")
-        except sqlite3.OperationalError as exc:
-            if _held_by_another(exc):
+        except sqlite3.DatabaseError as exc:
+            if isinstance(exc, sqlite3.OperationalError) and _held_by_another(exc):
                 raise AtStartRefused(AT_START_OTHER_PROGRAM) from None
-            raise AtStartRefused(AT_START_INTEGRITY) from None
-        except sqlite3.DatabaseError:
-            raise AtStartRefused(AT_START_INTEGRITY) from None
+            name = str(getattr(exc, "sqlite_errorname", "") or "")
+            if name.startswith(("SQLITE_CORRUPT", "SQLITE_NOTADB")):  # the file itself is damaged
+                raise AtStartRefused(AT_START_INTEGRITY) from None
+            raise AtStartRefused(AT_START_NOT_OPENED_FOR_CHECK) from None
         try:
             row = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
         except sqlite3.DatabaseError:
@@ -420,7 +431,13 @@ def _store_seen(p: Path) -> tuple:
     """What a store looks like from outside (row 1005): the main file's size, modification time and header change counter
     (bytes 24-27, which a rollback-journal commit moves), and the ``-wal``'s size, an absent one counted as empty. Taken
     once the ``-wal`` was drained into the main file before the export, and again inside the window: any write by another
-    connection in between changes one of them (a WAL commit grows the drained ``-wal``; a checkpoint writes the main file)."""
+    connection in between changes one of them (a WAL commit grows the drained ``-wal``; a checkpoint writes the main file).
+
+    Stated limit (round 2 reads of #2744): on a file system whose modification times are coarse (two seconds on FAT), a write by
+    another program that commits into the ``-wal``, is checkpointed and has its ``-wal`` truncated back to empty, all within one
+    tick and without changing the file's size, leaves this look unchanged (in WAL mode SQLite need not move the header counter).
+    For the start-time library export, another program is shut out during the export by its exclusive lock; the gap is between
+    the export's close and the swap, a short time in which such a write would also have to happen."""
     st = os.stat(p)
     # Row 1072 (audit D3-10): read through the R789 reader, whose close never drops a lock a connection of this process holds
     with store_file(p) as f:
@@ -620,7 +637,7 @@ def _export_and_swap(
             if seen is None:
                 try:
                     _export(p, enc_tmp, key, direct)
-                except NotExclusive:  # another process has it open: refused before any file was made
+                except (NotExclusive, WalNotEmpty):  # another process has it open, or wrote to it since the fold
                     if library:
                         raise AtStartRefused(AT_START_OTHER_PROGRAM) from None
                     raise EncryptToolError(sentence.said(NOT_PROVEN_QUIET, name=p.name)) from None

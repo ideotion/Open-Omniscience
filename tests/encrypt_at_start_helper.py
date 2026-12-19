@@ -138,8 +138,11 @@ def phase_skip() -> None:
            "file_encrypted": is_encrypted_file(main_db_path()), "marker_left": encrypt_at_start._marker().exists()})
 
 
-def phase_refused_held() -> None:
-    """R1062 as amended 2026-12-19: the answer meets a library another process holds open; refused at its quiet point."""
+def phase_refused_held(keep_request: bool = False) -> None:
+    """R1062 as amended 2026-12-19: the answer meets a library another process holds open; refused at its quiet point.
+
+    With ``keep_request`` the request cannot be removed (its removal fails): the app still opens unencrypted and the page is told
+    that the next start asks again."""
     import subprocess
 
     from fastapi.testclient import TestClient
@@ -150,6 +153,8 @@ def phase_refused_held() -> None:
     from src.database.connect import is_encrypted_file
 
     _short_of_three_copies(True)
+    if keep_request:
+        encrypt_at_start.withdraw = lambda: False
     with TestClient(app, base_url="http://localhost") as c:
         st = c.get("/api/system/lock-state").json()["state"]
         holder = subprocess.Popen(
@@ -172,4 +177,4 @@ def phase_refused_held() -> None:
 
 if __name__ == "__main__":
     {"request": phase_request, "encrypt": phase_encrypt, "no_room": phase_no_room, "skip": phase_skip,
-     "refused_held": phase_refused_held}[sys.argv[1]]()
+     "refused_held": phase_refused_held, "refused_held_kept": lambda: phase_refused_held(keep_request=True)}[sys.argv[1]]()
