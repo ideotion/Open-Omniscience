@@ -697,7 +697,7 @@ def _bulk_qualification_worker(ctx, *, batch_size=None):
         try:
             from src.scheduler.hygiene import release_after_burst
 
-            release_after_burst("a qualification run")
+            release_after_burst("a bulk qualification run")
         except Exception:  # noqa: BLE001 - the trim (and its import) never replaces this work's outcome
             pass
 
