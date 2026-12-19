@@ -7,6 +7,8 @@ Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 
 from __future__ import annotations
 
+from typing import Annotated
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import func
@@ -42,6 +44,11 @@ from src.reporting.methods import METHODS_SCHEMA, build_methods_markdown
 router = APIRouter(prefix="/api/reports", tags=["reporting"])
 
 
+#: Row 1189: an article id is a signed 64-bit SQLite integer; one outside that range is refused (422) at the door,
+#: where it used to reach the driver and come back as a 500.
+ArticleId = Annotated[int, Field(ge=-(2**63), le=2**63 - 1)]
+
+
 class EvidenceLeftOut(BaseModel):
     quarantined: int = Field(ge=0)
     source_being_deleted: int = Field(ge=0)
@@ -56,7 +63,7 @@ class EvidenceExpected(BaseModel):
 
 
 class EvidenceRequest(BaseModel):
-    article_ids: list[int] | None = None
+    article_ids: list[ArticleId] | None = None
     query: str | None = None
     case_name: str | None = None
     # S08-01 S2: the dossier of one Wikidata item. Its joined articles are the items and the
@@ -180,7 +187,7 @@ def verify_evidence(req: VerifyRequest) -> dict:
 
 
 class MethodsRequest(BaseModel):
-    article_ids: list[int] | None = None
+    article_ids: list[ArticleId] | None = None
     query: str | None = None
     case_name: str | None = None
     notes: str | None = None

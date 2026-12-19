@@ -259,3 +259,15 @@ def test_the_review_says_the_counts_and_the_refusals_in_the_readers_language():
             assert k in d and d[k], (p.name, k[:30])
             if p.stem != "en":
                 assert d[k] != k, (p.name, k[:30])
+
+
+def test_an_id_outside_the_sqlite_range_is_refused_not_a_500(key_path):
+    """Row 1189: an id of 2**63 or more (or below -2**63) is refused with 422 at the door, never a 500 from the driver."""
+    ids = _seed(1)
+    with TestClient(app) as client:
+        for route in ("/api/reports/evidence/plan", "/api/reports/evidence", "/api/reports/methods"):
+            for bad in (2**63, -(2**63) - 1, 10**30):
+                r = client.post(route, json={"article_ids": [ids[0], bad]})
+                assert r.status_code == 422, (route, bad, r.status_code)
+        assert client.post("/api/reports/evidence/plan", json={"article_ids": [ids[0], 2**63 - 1]}).status_code == 200
+    assert not key_path.exists()
