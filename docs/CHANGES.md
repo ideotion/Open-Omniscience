@@ -204,6 +204,9 @@ work below); the release notes generated from `docs/ledger/shipped.csv` carry th
 - **The user manual** (row 1165) describes the 0.7 changes, in all 12 languages; the 0.8 gate records the map, law
   and Wikipedia reach (row 1164); a design note plans published polls (row 1166); pull requests carry a gates table
   that a check reads (row 1182).
+- **Measures beside their bars** (rows 1156, 1157): Settings, Diagnostics shows each measure the app keeps beside
+  the target or bar it is judged against, with the method on hover; a bar still to be set from real runs reads "no
+  bar set yet", and a value no run has recorded reads "not measured yet".
 
 ### Fixed in 0.6.0, not repeated here
 
