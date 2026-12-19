@@ -222,12 +222,13 @@ def _attach(conn: Any, path: Path, keys: Iterable[str | None]) -> None:
     if not encrypted:
         # Row 1019: a plaintext member attached keyless through sqlcipher3 (or through the standard library while sqlcipher3
         # hosts it) is refused while the other library holds it, before the ATTACH opens anything.
-        from src.database.connect import SharedOpenRefused, refuse_keyless_attach_beside_standard
+        from src.database.connect import keyless_attach_refusal
 
-        try:
-            refuse_keyless_attach_beside_standard(conn, path)
-        except SharedOpenRefused:
-            raise LaneMemberInUse(member_in_use(path.name)) from None
+        refusal = keyless_attach_refusal(conn, path)  # one of two fixed sentences, never a path or a driver's text
+        if refusal is not None:
+            if refusal.cannot_tell:  # retrying will not help: an ordinary failed try, counted
+                raise LaneMergeError(str(refusal))
+            raise LaneMemberInUse(str(refusal))  # this app's own connection: in use, try again
     for key in candidates:
         try:
             # Some driver builds refuse a wrong key at ATTACH, others at the first read.

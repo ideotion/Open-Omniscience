@@ -214,8 +214,9 @@ def test_a_staged_member_is_not_sealed_while_a_standard_connection_holds_it(tmp_
 #: Every direct sqlcipher3 ``connect`` in ``src`` outside ``open_hosted``, per file, and why it is not a plaintext file a
 #: standard-library connection could hold. A new one (or one gone) fails until it is classified here.
 _DIRECT_SQLCIPHER_CONNECTS = {
-    "database/connect.py": (7, "keyed opens of files whose header is encrypted or of missing or empty files it creates encrypted, "
-                               "and row 1020's private plaintext copies (no other connection knows their name)"),
+    "database/connect.py": (7, "keyed opens of files whose header is encrypted, or of missing or empty files it "
+                               "creates encrypted (no caller holds such a file through the standard library), and row "
+                               "1020's private plaintext copies (no other connection knows their name)"),
     "backup/staged_key.py": (2, "_open_with: keyed opens of registered sealed staging files only"),
     "database/segment_open.py": (2, "in-memory connections"),
     "database/verify.py": (1, "in-memory probe"),
@@ -253,7 +254,7 @@ def test_every_keyless_sqlcipher3_open_of_a_plaintext_file_goes_through_the_host
     assert branch.count("open_hosted(") == 2, "the sqlcipher_host branch opens through open_hosted"
     assert "open_hosted(" in inspect.getsource(staged_key.seal_plaintext)
     assert "refuse_keyless_attach_beside_standard(" in inspect.getsource(connect_mod.attach)
-    assert "refuse_keyless_attach_beside_standard(" in inspect.getsource(lane_merge._attach)
+    assert "keyless_attach_refusal(" in inspect.getsource(lane_merge._attach)
     src = Path(connect_mod.__file__).resolve().parents[1]
     connects: dict[str, int] = {}
     attaches: dict[str, int] = {}
@@ -553,4 +554,47 @@ def test_a_release_inside_a_held_section_is_applied_after_it_and_never_lost(tmp_
     assert hosted_holds(p), "c2 still holds it"
     c2.close()
     assert not hosted_holds(p)
+    assert not connect_mod._RELEASES
+
+
+def test_the_refusal_keeps_its_own_words_in_a_record():
+    """A refused merge reaches the user through a record (the import queue, the restore failure text), which withholds a
+    database driver's text; the refusal's words are fixed sentences of ours, so they are kept, and the two kinds read
+    differently."""
+    from src.monitoring.secret_scrub import is_driver_error, record_text
+
+    held, unknown = SharedOpenRefused(), SharedOpenRefused(cannot_tell=True)
+    assert not is_driver_error(held) and not is_driver_error(unknown)
+    assert "another connection of this app" in record_text(held)
+    assert "could not be checked" in record_text(unknown)
+
+    class Other(SharedOpenRefused):  # a subclass is not vouched for: its words could be anything
+        pass
+
+    assert is_driver_error(Other())
+
+
+@needs_driver
+def test_the_standard_open_hook_applies_a_queued_release_before_it_refuses(tmp_path):
+    """A release queued while another thread held the lock is applied by the next standard open itself, which then
+    goes ahead (nothing holds the file any more)."""
+    import threading
+
+    p = _plain(tmp_path / "store.db")
+    con = connect_mod.connect(p, sqlcipher_host=True, check_same_thread=False)
+    taken, go = threading.Event(), threading.Event()
+
+    def hold() -> None:
+        with connect_mod._HOSTED_LOCK:
+            taken.set()
+            go.wait(5)
+
+    t = threading.Thread(target=hold)
+    t.start()
+    assert taken.wait(5)
+    con.close()  # queued: the lock is held elsewhere
+    go.set()
+    t.join()
+    assert connect_mod._RELEASES
+    sqlite3.connect(p).close()  # the hook drains first: no refusal
     assert not connect_mod._RELEASES

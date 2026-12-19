@@ -1633,13 +1633,19 @@ class SharedOpenRefused(sqlite3.OperationalError):
     other. sqlcipher3 and the standard library each carry their own SQLite, and two SQLite libraries in one process do not
     see each other's POSIX locks (row 1020: a sqlcipher3 open can truncate the ``-shm`` under a standard-library connection,
     SIGBUS; a close can remove the ``-wal`` it still uses). A ``sqlite3.OperationalError``, so every caller that handles a
-    failed open handles this one; fixed words, never a path."""
+    failed open handles this one. Its words are one of two fixed sentences, never a path or a driver's text, so a record
+    may keep them (``secret_scrub.is_driver_error`` reads ``_oo_fixed_words``)."""
 
-    def __init__(self, message: str = "a database file is open on another connection of this app through the other SQLite "
-                 "library, so it was not opened beside it") -> None:
-        super().__init__(message)
+    _oo_fixed_words = True
+
+    def __init__(self, *, cannot_tell: bool = False) -> None:
+        self.cannot_tell = cannot_tell
+        super().__init__(_CANNOT_TELL if cannot_tell else _HELD_BESIDE)
 
 
+#: Row 1019: the refusal when another connection of this process holds the file (fixed words, never a path).
+_HELD_BESIDE = ("a database file is open on another connection of this app through the other SQLite library, so it was not "
+                "opened beside it; try again once that work has finished")
 #: Row 1019: the refusal when this process's open descriptors could not be read (fixed words, never a path).
 _CANNOT_TELL = ("it could not be checked whether another connection of this app holds this database file through the other "
                 "SQLite library, so it was not opened")
@@ -1722,16 +1728,19 @@ def _descriptors_on(ident: _Ident) -> int | None:
 @contextlib.contextmanager
 def _hosted_locked() -> Iterator[None]:
     with _HOSTED_LOCK:
-        _hosted_depth.n = getattr(_hosted_depth, "n", 0) + 1
+        prev = getattr(_hosted_depth, "n", 0)
         try:
+            _hosted_depth.n = prev + 1
             yield
+            if prev == 0:
+                _drain_releases_locked()  # what a finalizer queued inside this section, now that no update is under way
         finally:
-            _hosted_depth.n -= 1
+            _hosted_depth.n = prev
 
 
 def _drain_releases_locked() -> None:
     if getattr(_hosted_depth, "n", 0) > 1:
-        return  # nested (a finalizer inside an outer section): the outer section's drain, or the next holder, applies it
+        return  # nested (a finalizer inside an outer section): the outer section applies it when it ends
     while _RELEASES:
         ident = _RELEASES.popleft()
         n = _HOSTED.get(ident, 0) - 1
@@ -1794,12 +1803,15 @@ def _release_hosted(ident: _Ident) -> None:
     """Queue the release and apply it now if the lock is free: never waits (it can run inside garbage collection)."""
     _RELEASES.append(ident)
     if getattr(_hosted_depth, "n", 0):
-        return  # this thread is inside a section already: it applies the queue when it can
-    if _HOSTED_LOCK.acquire(blocking=False):
-        try:
+        return  # this thread is inside a section already: the section applies the queue when it ends
+    got = False
+    try:
+        got = _HOSTED_LOCK.acquire(blocking=False)
+        if got:
             _hosted_depth.n = 1
             _drain_releases_locked()
-        finally:
+    finally:
+        if got:
             _hosted_depth.n = 0
             _HOSTED_LOCK.release()
 
@@ -1855,7 +1867,7 @@ def open_hosted(path: Path | str, opener: Any) -> Any:
             if not already:
                 seen = _descriptors_on(ident)
                 if seen == -1:
-                    raise SharedOpenRefused(_CANNOT_TELL)
+                    raise SharedOpenRefused(cannot_tell=True)
                 if seen:
                     raise SharedOpenRefused()
             conn = opener(HostedConnection)
@@ -1863,7 +1875,7 @@ def open_hosted(path: Path | str, opener: Any) -> Any:
             if not already:
                 seen = _descriptors_on(ident)
                 if seen == -1:
-                    raise SharedOpenRefused(_CANNOT_TELL)
+                    raise SharedOpenRefused(cannot_tell=True)
                 if seen not in (None, 1):
                     raise SharedOpenRefused()  # a holder beside its own descriptor
         except BaseException:
@@ -1886,15 +1898,24 @@ def refuse_keyless_attach_beside_standard(conn: Any, path: Path | str) -> None:
     two SQLite libraries on one file). Before a standard-library connection ATTACHes it, refuse while a sqlcipher3 one
     hosts it (the audit hook sees no ATTACH). The ATTACHed file is not marked as hosted: these are an import's own staged
     members, which no standard-library connection opens while they are attached (stated limit)."""
+    refusal = keyless_attach_refusal(conn, path)
+    if refusal is not None:
+        raise refusal
+
+
+def keyless_attach_refusal(conn: Any, path: Path | str) -> SharedOpenRefused | None:
+    """The refusal :func:`refuse_keyless_attach_beside_standard` would raise, handed back instead (None: the ATTACH may
+    go ahead), for a caller that words it in its own terms (``lane_merge``)."""
     if _is_sqlcipher_conn(conn):
         ident = _file_ident(path)
         seen = _descriptors_on(ident) if ident is not None else None
         if seen == -1:
-            raise SharedOpenRefused(_CANNOT_TELL)
+            return SharedOpenRefused(cannot_tell=True)
         if seen:
-            raise SharedOpenRefused()
+            return SharedOpenRefused()
     elif hosted_holds(path):
-        raise SharedOpenRefused()
+        return SharedOpenRefused()
+    return None
 
 
 def watched_writes(path: Path | str) -> set[str] | None:

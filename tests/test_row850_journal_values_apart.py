@@ -832,7 +832,7 @@ _HANDED_ON_RAISES = {
     "src/backup/export_job.py": 12,
     "src/backup/folder_backup.py": 7,  # row 776: _TempCreateRefused(num) is handed the errno only; its sentence is fixed
     "src/backup/import_queue.py": 4,
-    "src/backup/lane_merge.py": 2,  # row 1019: LaneMemberInUse(member_in_use(name)), the fixed in-use sentence
+    "src/backup/lane_merge.py": 3,  # row 1019: LaneMemberInUse / LaneMergeError(str(SharedOpenRefused)), one of its two fixed sentences
     "src/backup/merge.py": 14,  # rows 1046/1048: RestoreRefused(_ACTIVATION_UNRECORDED), a module constant
     "src/backup/newsletter_export.py": 2,
     "src/backup/own_net.py": 2,  # row 1046: OSError(ELOOP, fixed words, the copy's own name), never a value
@@ -840,7 +840,7 @@ _HANDED_ON_RAISES = {
     "src/backup/staged_key.py": 7,  # row 1019: StagedKeyError(NOT_PREPARED), a module constant
     "src/backup/unbuffered_read.py": 1,  # row 1031: OSError(err, fixed words): the Windows error number, never a path or value
     "src/backup/stream_backup.py": 5,
-    "src/database/connect.py": 7,  # row 1019: SharedOpenRefused(_CANNOT_TELL) three times, a module constant
+    "src/database/connect.py": 4,
 }
 
 
