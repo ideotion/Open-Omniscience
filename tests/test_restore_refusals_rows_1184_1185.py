@@ -432,7 +432,7 @@ def test_a_dense_key_range_keeps_its_windows(tmp_path, monkeypatch):
 
     monkeypatch.setattr(merge_mod, "_insert_window", _spy)
     merge_mod.merge_corpus(inc, work, _META, cache_mb=8)
-    assert seen == [(0, 3), (3, 6), (6, 7)], seen
+    assert seen == [(0, 3), (3, 6), (6, 7)], seen  # one row past each floor+step: three windows
     assert _rows(work, "SELECT count(*) FROM articles") == [(7,)]
 
 
@@ -456,3 +456,11 @@ def test_the_schema_reader_is_linear_on_hostile_text():
         t0 = time.perf_counter()
         staged_key._without_comments(hostile)
         assert time.perf_counter() - t0 < 2.0
+
+
+@pytest.mark.parametrize("module", ["fts5$x", "fts5\u00a0x", "fts5x"])
+def test_a_module_name_is_read_whole(module):
+    """SQLite reads ``$`` and non-ASCII bytes as part of a name: ``fts5$x`` is another module, not fts5."""
+    m = staged_key._USING.match(staged_key._without_comments(f"CREATE VIRTUAL TABLE article_fts USING {module}(a)"))
+    assert m is None or m.group(1).lower() != "fts5"
+    assert staged_key._USING.match("CREATE VIRTUAL TABLE article_fts USING fts5 (a)").group(1) == "fts5"

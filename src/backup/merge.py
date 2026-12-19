@@ -3243,13 +3243,13 @@ def _insert_tracked(
     lo_min = int(_q(con, f'SELECT COALESCE(MIN("{src_key}"), 1) - 1 FROM inc."{src}"')[0][0])  # noqa: S608  # nosec B608 # table/column names come from the app's OWN fixed schema maps (design doc D3), never input; src_key is regex-validated above
     hi_max = int(_q(con, f'SELECT COALESCE(MAX("{src_key}"), 0) FROM inc."{src}"')[0][0])  # noqa: S608  # nosec B608 # as above
     step = _window_ids_for(con, src, lo_min, hi_max, src_key)
-    if hi_max - lo_min <= step:
+    # Row 1193: a window ends at the key of the step-th row past its floor (KEYSET), never at floor + step. On a dense
+    # unique key the two are the same window; on a sparse one (a forged 1 and 2**62) the arithmetic span made one empty
+    # window per step ids, an effectively endless loop, where the keyset makes one window per step ROWS whatever the gaps.
+    nth = f'SELECT "{src_key}" FROM inc."{src}" WHERE "{src_key}" > ? ORDER BY "{src_key}" LIMIT 1 OFFSET ?'  # noqa: S608  # nosec B608 # as above
+    if hi_max - lo_min <= step or not _q(con, nth, (lo_min, step)):  # one window holds every row: no step+1-th row
         return _insert_window(con, batch_id, table, sql, (lo_min, hi_max))
 
-    # Row 1193: a window ends at the key of the step-th row past its floor (KEYSET), never at floor + step. On a dense key
-    # the two are the same window; on a sparse one (a forged 1 and 2**62) the arithmetic span made one empty window per
-    # step ids, an effectively endless loop, where the keyset makes one window per step ROWS whatever the gaps.
-    nth = f'SELECT "{src_key}" FROM inc."{src}" WHERE "{src_key}" > ? ORDER BY "{src_key}" LIMIT 1 OFFSET ?'  # noqa: S608  # nosec B608 # as above
     total, lo = 0, lo_min
     while lo < hi_max:
         found = _q(con, nth, (lo, step - 1))

@@ -622,7 +622,7 @@ _VTAB_MODULES = ("fts5", "fts5vocab")
 _VIRTUAL_TEXT = re.compile(r"\s*CREATE\s+VIRTUAL\s+TABLE\b", re.IGNORECASE)
 #: The module of a virtual table, read from its text with comments removed: ``CREATE VIRTUAL TABLE <name> USING <m>``.
 _USING = re.compile(
-    r"\s*CREATE\s+VIRTUAL\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:\"[^\"]*\"|`[^`]*`|\[[^\]]*\]|[\w.]+)\s+USING\s+(\w+)",
+    r"\s*CREATE\s+VIRTUAL\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:\"[^\"]*\"|`[^`]*`|\[[^\]]*\]|[\w.]+)\s+USING\s+(\w+)(?=\s*(?:\(|$))",
     re.IGNORECASE,
 )
 
