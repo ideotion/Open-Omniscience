@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-19,process,row 1182 (R1095): PR gates-table check,shipped,PR #2734,scripts/pr_gates.py;.github/workflows/pr-gates.yml;.github/PULL_REQUEST_TEMPLATE.md;tests/test_pr_gates.py;docs/process/release-notes-0.8.0-lines.md,"A ready PR fails when its gates table is missing, incomplete for the class its touched paths give it, or names a head other than the PR head (a documented R735/R814/R1059 delta excepted); drafts only warn; the body is env-only and never evaluated; only the base copy of the check runs."

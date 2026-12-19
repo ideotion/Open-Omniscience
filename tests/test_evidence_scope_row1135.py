@@ -228,7 +228,7 @@ def test_the_review_and_both_export_buttons_say_the_refusal_in_the_readers_langu
     js = (root / "app-evidence.js").read_text(encoding="utf-8")
     assert "function evidenceScopeRefusal(" in js and 'd.reason !== "scope_too_large"' in js
     assert js.count("evidenceScopeRefusal(e, _evTf())") == 2
-    assert "evidenceScopeRefusal(e, _evTf())" in (root / "app-ai-tools.js").read_text(encoding="utf-8")
+    assert "evidenceScopeRefusal(e, _evTf(), {noReview: true})" in (root / "app-ai-tools.js").read_text(encoding="utf-8")
     assert "plan.scope_complete" in js
 
 

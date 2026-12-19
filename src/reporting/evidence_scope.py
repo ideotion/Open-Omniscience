@@ -20,6 +20,7 @@ allocations, by tracemalloc, in scripts/evidence_scope_memory.py).
 
 from __future__ import annotations
 
+import hashlib
 import os
 from collections.abc import Iterator, Sequence
 
@@ -34,7 +35,10 @@ from src.database.stand_in import not_a_stand_in_article
 from src.monitoring.secret_scrub import http_detail
 
 #: R856 (4)'s half of the search gate in the form ``fts._user_gate`` writes it (an article with no source is kept).
-_NOT_LEAVING = f"articles.id NOT IN (SELECT id FROM articles WHERE source_id IN ({_DELETING_SOURCES_SQL}))"  # nosec B608 # module constants only
+# Row 1178 (lane R's read): filtered on the row's own source_id, so each chunk reads only the (tiny) open-delete intent
+# keys, never the articles of a source being deleted again; the same set as search's id subquery (an article with no
+# source is kept by both).
+_NOT_LEAVING = f"(articles.source_id IS NULL OR articles.source_id NOT IN ({_DELETING_SOURCES_SQL}))"  # nosec B608 # module constants only
 
 #: Rows loaded per read while a bundle or an appendix is built.
 CHUNK = 500
@@ -118,13 +122,63 @@ def explicit_ids(ids: Sequence[int], *, limit: int | None = None) -> list[int]:
     return unique
 
 
+def ids_sha256(ids: Sequence[int]) -> str:
+    """Row 1202: the digest of a selection's ids, ascending, comma-joined: what the review showed, as the save checks it."""
+    return hashlib.sha256(",".join(str(int(i)) for i in sorted(ids)).encode("ascii")).hexdigest()
+
+
+LISTED_ALL_LEFT_OUT = "listed_all_left_out"
+
+LIST_CHANGED = (
+    "refused: the library changed while this was being made (a listed article was removed, set aside or brought back), "
+    "so the file would not hold what the review showed. Nothing was written; try again."
+)
+
+
+def gate_listed_ids(db: Session, ids: Sequence[int], *, chunk: int = CHUNK) -> tuple[list[int], dict[str, int]]:
+    """Row 1178 (R1097): the listed ids a bundle or appendix may hold, and how many were left out and why.
+
+    A listed article that is set aside (quarantined) or from a source whose delete is open (R856 (4)) is never signed
+    or listed: the same gate a search applies. Returns ``(kept, left_out)``; ``left_out`` counts each left-out
+    article once, under ``"quarantined"`` first, else ``"source_being_deleted"``. Ids that are not stored articles
+    (or are stand-ins) are neither kept nor counted here, as before. Read in chunks; no row is loaded."""
+    kept: list[int] = []
+    quarantined = leaving = 0
+    for start in range(0, len(ids), chunk):
+        part = list(ids[start : start + chunk])
+        stored = db.query(Article.id, Article.quarantined).filter(Article.id.in_(part), not_a_stand_in_article()).all()
+        if not stored:
+            continue
+        open_q = {i for i, q in stored if q is not True}
+        quarantined += len(stored) - len(open_q)
+        if open_q:
+            ok = {r[0] for r in db.query(Article.id).filter(Article.id.in_(sorted(open_q)), text(_NOT_LEAVING))}
+            leaving += len(open_q) - len(ok)
+            kept.extend(ok)
+    return sorted(kept), {"quarantined": quarantined, "source_being_deleted": leaving}
+
+
+def listed_all_left_out(left_out: dict[str, int]) -> HTTPException:
+    """The refusal when every stored listed article was left out: nothing is signed, and the person is told why."""
+    return HTTPException(
+        status_code=422,
+        detail={
+            "reason": LISTED_ALL_LEFT_OUT,
+            "quarantined": int(left_out.get("quarantined", 0)),
+            "source_being_deleted": int(left_out.get("source_being_deleted", 0)),
+            "error": "Every listed article is set aside (quarantined) or from a source being deleted, so nothing is "
+                     "left to sign. Nothing was written.",
+        },
+    )
+
+
 def iter_articles(
     db: Session, ids: Sequence[int], *, chunk: int = CHUNK, regate: bool = False
 ) -> Iterator[Article]:
     """The articles for ``ids`` in id order, read ``chunk`` at a time; each chunk leaves the session once consumed.
 
     Stand-in rows (a repair's placeholders) are left out, as every selection always did. ``regate`` (a
-    search's scope) applies both halves of the search's own gate again (``fts._user_gate``: not quarantined, and not of a
+    search's scope, and since row 1178 a listed one) applies both halves of the search's own gate again (``fts._user_gate``: not quarantined, and not of a
     source whose delete is open, R856 (4)), so an article set aside or leaving after the ids were read is not written as
     a match; the caller then sees fewer articles than ids and refuses (:data:`SCOPE_CHANGED`)."""
     for start in range(0, len(ids), chunk):
