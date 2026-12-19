@@ -1926,7 +1926,7 @@ def open_hosted(path: Path | str, opener: Any) -> Any:
                         if _HOSTED.get(ident, 0) > 0:
                             _UNVERIFIED.add(ident)  # never verified: the next hosted open of the file checks again
                     if not isinstance(close_exc, Exception):
-                        raise
+                        raise  # an interrupt goes on in place of the refusal (which stays its __context__)
                 else:
                     release()  # closed (whether or not its release was attached yet); once only
             raise

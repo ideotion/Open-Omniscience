@@ -22,15 +22,15 @@ posix_only = pytest.mark.skipif(os.name != "posix", reason="descriptor listing (
 
 @pytest.fixture(autouse=True)
 def _hosting_state_restored():
-    """A failing test must not leave process-wide markings keyed by a tmp file's (device, inode) behind for later tests."""
-    hosted, unverified = dict(connect_mod._HOSTED), set(connect_mod._UNVERIFIED)
+    """A failing test must not leave process-wide markings keyed by a tmp file's (device, inode) behind for later tests:
+    only what THIS test added and left is taken away (passing tests assert their own release first), nothing else."""
+    before = set(connect_mod._HOSTED)
     yield
     with connect_mod._hosted_locked():
         connect_mod._drain_releases_locked()
-        connect_mod._HOSTED.clear()
-        connect_mod._HOSTED.update(hosted)
-        connect_mod._UNVERIFIED.clear()
-        connect_mod._UNVERIFIED.update(unverified)
+        for ident in set(connect_mod._HOSTED) - before:
+            connect_mod._HOSTED.pop(ident, None)
+            connect_mod._UNVERIFIED.discard(ident)
 
 
 def _plain(path: Path) -> Path:
