@@ -66,6 +66,32 @@ _DELETING_SOURCES_SQL = (
     # Canonical only: "05" would read as 5 while the delete writes and clears "5", so nothing would ever remove it.
     f" AND ({_TAIL_SQL} = '0' OR {_TAIL_SQL} NOT GLOB '0*')"
 )
+#: Row 1178 (R1097): an ``articles`` row whose source's delete is not open (the half of the search gate a list needs).
+NOT_LEAVING_SQL = f"articles.id NOT IN (SELECT id FROM articles WHERE source_id IN ({_DELETING_SOURCES_SQL}))"  # nosec B608 # module constants only
+
+
+def gate_listed_article_ids(session: Session, ids: Any, *, chunk: int = 500) -> tuple[list[int], dict[str, int]]:
+    """Row 1178 (R1097): of ``ids``, the stored articles a signed evidence file may hold (ascending), and how many stored
+    ones were left out and why: set aside (``quarantined``) or of a source whose delete is open (``source_being_deleted``),
+    each counted once, quarantine first. The same gate search applies. Ids that are not stored articles, or are stand-ins,
+    are neither kept nor counted. Read in chunks; no article text is loaded."""
+    from sqlalchemy import text
+
+    from src.database.stand_in import not_a_stand_in_article
+
+    given = sorted({int(i) for i in ids})
+    kept: list[int] = []
+    quarantined = leaving = 0
+    for start in range(0, len(given), chunk):
+        part = given[start : start + chunk]
+        stored = session.query(Article.id, Article.quarantined).filter(Article.id.in_(part), not_a_stand_in_article()).all()
+        open_q = {i for i, q in stored if q is not True}
+        quarantined += len(stored) - len(open_q)
+        if open_q:
+            ok = {r[0] for r in session.query(Article.id).filter(Article.id.in_(sorted(open_q)), text(NOT_LEAVING_SQL))}
+            leaving += len(open_q) - len(ok)
+            kept.extend(ok)
+    return sorted(kept), {"quarantined": quarantined, "source_being_deleted": leaving}
 #: :data:`NOT_QUARANTINED_SQL` plus the articles still queued for screening (R830) and those of a source whose delete is open
 #: (R856 (4)): the slice every aggregate takes.
 NOT_COUNTED_SQL = (

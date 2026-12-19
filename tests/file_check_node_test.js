@@ -71,6 +71,8 @@ const cases = {
   "merkle root mismatch (an item was altered/added/removed)": "Changed since signing",
   "malformed signature or public key": "damaged",
   "signature does not match (manifest altered or wrong key)": "does not match",
+  // row 1178: its own line, never the generic "signature or the key ... damaged"
+  "left_out is malformed (the left-out counts must be two whole numbers)": "counts of left-out articles in the file are damaged",
 };
 for (const [reason, want] of Object.entries(cases)) {
   const s = visible(R.bundleCheckHtml({ verified: false, reason }, t, tf));

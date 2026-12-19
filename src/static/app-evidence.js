@@ -73,6 +73,40 @@
       return html;
     }
 
+    // row 1178 (R1097): how many listed articles are left out and why, shown before saving
+    function evidenceLeftOutHtml(plan, tf) {
+      const lo = (plan && plan.left_out) || {};
+      const q = Number(lo.quarantined) || 0, d = Number(lo.source_being_deleted) || 0;
+      if (!(q + d)) return "";
+      return `<p class="card-caveat">${esc(tf("{n} of the listed articles are left out and will not be in the file: {q} set aside (quarantined), {d} from a source being deleted. The file records these counts.", {n: _evNum(q + d), q: _evNum(q), d: _evNum(d)}))}</p>`;
+    }
+
+    // row 1178: a save of an explicit list sends back what the review showed, so the server signs exactly that or
+    // refuses; a search or a dossier sends its selection unchanged
+    function evidenceSaveBody(scope, plan) {
+      if (!scope || !Array.isArray(scope.article_ids) || !scope.article_ids.length || !plan) return scope;
+      const lo = plan.left_out || {};
+      return Object.assign({}, scope, {expected: {articles: Number(plan.articles) || 0,
+        left_out: {quarantined: Number(lo.quarantined) || 0, source_being_deleted: Number(lo.source_being_deleted) || 0}}});
+    }
+
+    function _evListChanged(err) {
+      const d = err && err.detail;
+      return !!(err && err.status === 409 && typeof d === "string" && d.indexOf("refused: the library changed while this was being made (a listed article") === 0);
+    }
+
+    // row 1178: the list refusals, in the reader's language; any other failure keeps its own message
+    function evidenceScopeRefusal(err, tf) {
+      const d = err && err.detail;
+      if (_evListChanged(err)) {
+        return tf("The library changed while this was being made, so the file would not hold what the review showed. Nothing was written; try again.", {});
+      }
+      if (err && err.status === 422 && d && d.reason === "listed_all_left_out") {
+        return tf("Every listed article is set aside (quarantined) or from a source being deleted, so nothing is left to sign. Nothing was written.", {});
+      }
+      return null;
+    }
+
     // scope is the selection the file will be written for: the case name it carries is the
     // scope's own, shown as written (an analysis over article ids may carry none)
     function evidenceReviewHtml(plan, t, tf, scope) {
@@ -81,6 +115,7 @@
       const method = t("The file is one signed JSON document: the articles you selected as provenance entries (where each came from and the SHA-256 of its text), bound together by a Merkle root and signed with this install's evidence key, so anyone can check that nothing was changed.");
       return `<p class="claim-method">${esc(method)}</p>`
         + `<p><b>${esc(tf("Articles: {n}", {n: _evNum(plan.articles)}))}</b> · ${esc(tf("Sources: {n}", {n: _evNum(plan.sources)}))}</p>`
+        + evidenceLeftOutHtml(plan, tf)
         + `<h4>${esc(t("What the file holds"))}</h4>` + evidenceMembersHtml(plan, t, tf)
         + evidenceDossierHtml(plan, t, tf)
         + `<p class="card-caveat">${esc(t("Plaintext: the file is not encrypted. It lists each article's address, title and date, and anyone who has the file can read them. The articles' text is not in it, only its SHA-256."))}</p>`
@@ -122,7 +157,7 @@
       if (save) save.disabled = true;
       if (status) status.textContent = t("Writing and signing the bundle…");
       try {
-        const bundle = await api("/api/reports/evidence", {method: "POST", body: JSON.stringify(_evScope)});
+        const bundle = await api("/api/reports/evidence", {method: "POST", body: JSON.stringify(evidenceSaveBody(_evScope, _evPlan))});
         // closed, or reopened on another selection, while the file was being written: the
         // reader cancelled THIS one, so nothing downloads and nothing claims to be saved
         const dlg = $("evidence-review");
@@ -139,9 +174,23 @@
         _evPaint();
       } catch (e) {
         if (mine !== _evSeq) return;
-        if (status) status.textContent = t("The bundle could not be written:") + " " + ((e && e.message) || String(e));
+        let said = evidenceScopeRefusal(e, _evTf()) || (t("The bundle could not be written:") + " " + ((e && e.message) || String(e)));
+        // row 1178: the list changed since the review: read the review again, so it shows what a save would now hold
+        // and the next save sends those counts (the stale ones would be refused every time)
+        if (_evListChanged(e)) {
+          try {
+            const plan = await api("/api/reports/evidence/plan", {method: "POST", body: JSON.stringify(_evScope)});
+            if (mine !== _evSeq) return;
+            _evPlan = plan; _evPaint();
+          } catch (e2) {
+            if (mine !== _evSeq) return;
+            said = evidenceScopeRefusal(e2, _evTf()) || said;   // e.g. every listed article is now left out
+          }
+        }
+        if (status) status.textContent = said;
       } finally {
-        if (save) save.disabled = false;
+        // a save of a closed or reopened review never re-enables the button of the one open now
+        if (save && mine === _evSeq) save.disabled = false;
       }
     }
 
@@ -168,12 +217,13 @@
       try {
         plan = await api("/api/reports/evidence/plan", {method: "POST", body: JSON.stringify(sel)});
       } catch (e) {
-        if (seq === _evSeq) toast(_failMsg("Evidence export: {error}", e), "err");
+        if (seq === _evSeq) toast(evidenceScopeRefusal(e, _evTf()) || _failMsg("Evidence export: {error}", e), "err");
         return;
       }
       if (seq !== _evSeq) return;
       _evScope = sel; _evPlan = plan; _evDone = null;
       const status = $("evidence-status"); if (status) status.textContent = "";
+      const save = $("evidence-save"); if (save) save.disabled = false;
       _evPaint();
       const d = $("evidence-review");
       if (d && !d.open) d.showModal();
@@ -205,6 +255,8 @@
         [/untrusted key/, t("Signed by a different key than the one you gave.")],
         [/merkle root mismatch/, t("Changed since signing: an entry was altered, added or removed.")],
         [/^malformed bundle/, t("This file is not in the shape of an evidence bundle.")],
+        // row 1178 (before the generic /malformed/ below, which would otherwise take it)
+        [/^left_out is malformed/, t("The counts of left-out articles in the file are damaged.")],
         [/malformed/, t("The signature or the key in the file is damaged.")],
         [/signature does not match/, t("The signature does not match: the file was changed, or signed with another key.")],
       ];

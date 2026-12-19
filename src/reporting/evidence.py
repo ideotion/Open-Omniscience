@@ -499,13 +499,19 @@ def _leaf(item: dict) -> str:
     return hashlib.sha256(canonical_bytes(item)).hexdigest()
 
 
-def build_manifest(articles, *, case_name: str | None = None, dossier: dict | None = None) -> dict:
+def build_manifest(
+    articles, *, case_name: str | None = None, dossier: dict | None = None, left_out: dict | None = None
+) -> dict:
     """Build the unsigned manifest (items + Merkle root + metadata).
 
     ``dossier`` (S08-01 S2) is written as ``manifest.dossier``. It is not a Merkle leaf: the
     signature is over the whole canonical manifest, so it is covered by the signature, and
     :func:`verify_bundle` checks it with no change. A bundle without it is byte-for-byte the
-    bundle this function always wrote."""
+    bundle this function always wrote.
+
+    ``left_out`` (row 1178, R1097): for an explicit id list or a dossier's joined articles (row 1188), how many listed articles were left out and why
+    (``quarantined``, ``source_being_deleted``); written as ``manifest.left_out`` only when any is above zero, inside
+    the signature, so the file itself says what it does not hold."""
     items = [_article_item(a) for a in articles]
     leaves = [_leaf(it) for it in items]
     merkle_root = compute_merkle_root(leaves) if leaves else None
@@ -519,6 +525,8 @@ def build_manifest(articles, *, case_name: str | None = None, dossier: dict | No
     }
     if dossier is not None:
         manifest["dossier"] = dossier
+    if left_out is not None and any(int(v) for v in left_out.values()):
+        manifest["left_out"] = {k: int(v) for k, v in left_out.items()}
     return manifest
 
 
@@ -534,9 +542,10 @@ def sign_manifest(manifest: dict, key: Ed25519PrivateKey) -> dict:
 
 
 def build_signed_bundle(
-    articles, key: Ed25519PrivateKey, *, case_name: str | None = None, dossier: dict | None = None
+    articles, key: Ed25519PrivateKey, *, case_name: str | None = None, dossier: dict | None = None,
+    left_out: dict | None = None,
 ) -> dict:
-    return sign_manifest(build_manifest(articles, case_name=case_name, dossier=dossier), key)
+    return sign_manifest(build_manifest(articles, case_name=case_name, dossier=dossier, left_out=left_out), key)
 
 
 # --------------------------------------------------------------------------- #
@@ -586,6 +595,13 @@ def verify_bundle(bundle: dict, *, trusted_public_key: str | None = None) -> tup
         return False, "malformed signature or public key"
     except InvalidSignature:
         return False, "signature does not match (manifest altered or wrong key)"
+
+    # Row 1178 (R1097): a list's left-out counts, when stated, are two whole numbers and nothing else.
+    if "left_out" in manifest:
+        lo = manifest.get("left_out")
+        if (not isinstance(lo, dict) or set(lo) != {"quarantined", "source_being_deleted"}
+                or any(type(v) is not int or v < 0 for v in lo.values())):
+            return False, "left_out is malformed (the left-out counts must be two whole numbers)"
 
     if trusted_public_key is None:
         return (
