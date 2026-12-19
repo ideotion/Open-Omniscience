@@ -225,6 +225,114 @@
       }
     }
 
+    // S08-02 S2 / R1085: the KPI BARS in Settings → Diagnostics, read from the same one GET as the System tab's panel. Each
+    // measure shows the bar it is judged against BESIDE its value and verdict, the method on hover (#17). Three kinds of bar,
+    // never confused: a number a recorded run set (the snapshot's `bar`, its provenance on hover); the target the V1 board
+    // already states (K1, K2, K11 …: the one the verdict is judged against, shown as the System tab shows it); and "no bar
+    // set yet" where the target is still the open V1-6 ruling. A value no run recorded reads "not measured yet", never 0.
+    // K13's lanes and verticals each get their own line, with their own bar. No total, no tally, no score.
+    function _kpiBarCell(bar, target, h) {
+      const t = h.t;
+      const {tf, esc, label} = h;
+      const ok = bar && typeof bar.value === "number" && isFinite(bar.value) && bar.provenance;
+      if (ok) {
+        const p = bar.provenance;
+        const prov = tf("Set from the run {run} on {corpus}, {date}, on {machine} ({release}).",
+          {run: p.run, corpus: p.corpus, date: p.date, machine: p.machine, release: p.release});
+        return `<span title="${esc(prov)}">` + label(esc(t("KPI bar")),
+          `<b>${esc(h.fmt(bar.value))}${bar.unit ? " " + esc(bar.unit) : ""}</b>`) + `</span>`;
+      }
+      // A target the V1 board states (K1, K2, K11 …) is what the verdict is judged against: drawn under the System tab's
+      // own word, "target", never as a bar a run set (K9's and K10's targets say their floors are still pending).
+      if (typeof target === "string" && target && !target.includes("pending-ruling")) {
+        return `<span title="${esc(t("The target the V1 board states for this measure."))}">`
+          + label(esc(t("target")), esc(t(target))) + `</span>`;
+      }
+      return `<span title="${esc(t("A bar is set only from values that real runs recorded, never from a guess."))}">`
+        + label(esc(t("KPI bar")), esc(t("no bar set yet"))) + `</span>`;
+    }
+    function _kpiRecordedCell(m, h) {
+      const t = h.t;
+      const {tf, esc, label} = h;
+      // A bar a run set is served only on a measure whose target is still the open ruling (kpi.bar_for), whose verdict is
+      // "measured, no target set yet": beside a bar that reads as a contradiction, so it says what is true instead.
+      const barSet = m.bar && typeof m.bar.value === "number" && isFinite(m.bar.value) && m.bar.provenance;
+      const verdict = (barSet && m.verdict === "measured-no-bar") ? t("not judged against this bar yet")
+        : (_KPI_VERDICT[m.verdict] ? t(_KPI_VERDICT[m.verdict]) : String(m.verdict ?? ""));
+      const value = m.value;
+      const bits = (typeof value === "number" && isFinite(value))
+        ? [label(esc(t("value")), `<b>${esc(h.fmt(value))}</b>`)]
+        : [label(esc(t("value")), esc(t("not measured yet")))];
+      if (typeof value === "number" && isFinite(value)) {
+        if (typeof m.n === "number" && isFinite(m.n)) bits.push(esc(tf("n = {n}", {n: h.fmt(m.n)})));
+        if (m.as_of) bits.push(label(esc(t("as of")), esc(h.date(m.as_of))));
+      }
+      if (verdict) bits.push(esc(verdict));
+      return bits.join(" · ");
+    }
+    function kpiBarsHtml(snap, h) {
+      const t = h.t;
+      const {esc} = h;
+      const metrics = (snap && Array.isArray(snap.metrics)) ? snap.metrics : null;
+      if (!metrics) return `<div class="muted">${esc(t("No measures could be read."))}</div>`;
+      const head = `<div class="card-caveat"${snap.caveat ? ` title="${esc(t(snap.caveat))}"` : ""}>`
+        + esc(t("Each measure stands alone: there is no overall score. “Not measurable here” means its instrument has not run on this machine, not that it failed."))
+        + `</div>`;
+      const rows = metrics.map(m => {
+        const method = kpiFramesText(m.method_i18n, m.method, h);
+        // The method rides the measure's own two lines; a K13 block carries its own title (empty when it has none), so a
+        // block never shows its parent's method as if it were its own.
+        let body = `<div class="kpi-bar-row" style="margin:6px 0"><div title="${esc(method)}">`
+          + `<div><b>${esc(m.id || "")}</b> ${esc(m.name ? t(m.name) : "")}</div>`
+          + `<div class="muted" style="font-size:11.5px">${_kpiBarCell(m.bar, m.target, h)} · ${_kpiRecordedCell(m, h)}</div></div>`;
+        if (Array.isArray(m.verticals)) {
+          body += m.verticals.map(b => {
+            const name = _KPI_VERTICAL[b.vertical] ? t(_KPI_VERTICAL[b.vertical]) : String(b.vertical || "");
+            const bm = kpiFramesText(b.method_i18n, b.method, h) || kpiFramesText(b.reason_i18n, b.reason, h);
+            const rec = b.state === "recorded"
+              ? (b.as_of ? h.label(esc(t("recorded")), esc(h.date(b.as_of))) : esc(t("recorded")))
+              : h.label(esc(t("value")), esc(t("not measured yet")));
+            return `<div class="kpi-bar-block" style="margin:3px 0 3px 14px;font-size:11.5px" title="${esc(bm)}">`
+              + `${esc(name)} <span class="muted">· ${_kpiBarCell(b.bar, null, h)} · ${rec}</span></div>`;
+          }).join("");
+        }
+        return body + `</div>`;
+      }).join("");
+      return head + rows;
+    }
+    // The last snapshot the bars were drawn from: a language switch redraws from it (kpiBarsRepaint, from app-boot's one
+    // oo:langchange listener), never with a new read.
+    let _kpiBarsSnap = null;
+    function _kpiBarsPaint(host, snap) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : (x => x);
+      const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf
+        : ((s, v) => String(s).replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null) ? String(v[k]) : m));
+      host.innerHTML = kpiBarsHtml(snap, {t, tf, esc, label: ooLabelHtml,
+        fmt: (typeof fmtNum === "function") ? fmtNum : String,
+        date: v => ooIsoDate(v)});
+    }
+    function kpiBarsRepaint() {
+      const host = document.getElementById("diag-kpi-bars");
+      if (host && _kpiBarsSnap) _kpiBarsPaint(host, _kpiBarsSnap);
+    }
+    async function renderKpiBars(btn) {
+      const host = document.getElementById("diag-kpi-bars");
+      if (!host) return;
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : (x => x);
+      if (btn) btn.disabled = true;
+      _kpiBarsSnap = null;
+      host.innerHTML = `<div class="muted">${esc(t("Loading…"))}</div>`;
+      try {
+        _kpiBarsSnap = await api("/api/diagnostics/kpi");
+        _kpiBarsPaint(host, _kpiBarsSnap);
+      } catch (e) {
+        host.innerHTML = `<div class="note err">${esc(t("Could not load:"))} ${esc(e.message || e)}</div>`;
+        _kpiBarsSnap = null;
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
     // Fetch (lazily, cached) + paint the footprint into a host. Paints the cache instantly on
     // re-open, then re-measures only when forced. Called on Library-tab open + System-tab open.
     async function renderStorageFootprint(hostId, force) {
