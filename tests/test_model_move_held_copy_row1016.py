@@ -210,18 +210,22 @@ def test_a_copy_another_program_holds_open_for_writing_keeps_every_original(app_
     src, dst = _seed(app_dir / "old"), app_dir / "new"
     holder: dict = {}
 
-    # Another program opens a copy for writing after the copies were confirmed, before the first hold.
-    real_needed = model_store._content_check_needed
+    # Another program opens a copy for writing after the copies were confirmed, just before the first hold. (Hooked on the hold
+    # itself: on Windows the hold block runs without asking _content_check_needed, so a hook there never ran: Opus read B of #2744.)
+    real_hold = model_store._HeldCopies.hold
 
-    def _needed(files):
-        holder["f"] = open(dst / "blobs" / B, "r+b")  # noqa: SIM115 - held across the run on purpose
-        return real_needed(files)
+    def _hold(self, placed, seen):
+        if "f" not in holder:
+            holder["f"] = open(dst / "blobs" / B, "r+b")  # noqa: SIM115 - held across the run on purpose
+        return real_hold(self, placed, seen)
 
-    monkeypatch.setattr(model_store, "_content_check_needed", _needed)
+    monkeypatch.setattr(model_store._HeldCopies, "hold", _hold)
     try:
         out = model_store.migrate_ollama_store(src, dst, delete_source=True)
     finally:
-        holder["f"].close()
+        if "f" in holder:
+            holder["f"].close()
+    assert "f" in holder, "the hook before the first hold never ran"
     assert out["ok"] is False and out["removed"] == 0 and out["why"] == "copy-not-held"
     assert all(p.is_file() for p in _originals(src))
 
@@ -251,3 +255,31 @@ def test_the_hold_runs_even_where_the_content_check_alone_would_be_skipped(app_d
     out = model_store.migrate_ollama_store(src, dst, delete_source=True)
     assert out["ok"] is True and out["removed"] == 3
     assert sorted(c[1] for c in calls if c[0] == "hold") == sorted(_copies(dst))
+
+
+@_WINDOWS
+def test_a_file_system_that_does_not_enforce_the_hold_keeps_every_original(app_dir, monkeypatch):
+    """Security read S2 of #2744 (R1060 "or the filesystem doesn't honour it"): a hold the probe cannot show enforced is not a
+    hold. Here the probe says so; the real handle is taken, let go of again, and every original stays."""
+    src, dst = _seed(app_dir / "old"), app_dir / "new"
+    monkeypatch.setattr(model_store._HeldCopies, "_honoured", lambda self, placed: False)
+    out = model_store.migrate_ollama_store(src, dst, delete_source=True)
+    assert out["ok"] is False and out["removed"] == 0 and out["why"] == "copy-not-held"
+    assert all(p.is_file() for p in _originals(src))
+    with open(dst / "blobs" / A, "r+b") as f:  # the hold that was not enforced was let go of at once
+        f.write(b"w")
+
+
+@_WINDOWS
+def test_the_probe_finds_the_hold_enforced_on_the_runners_own_drive(tmp_path):
+    """On NTFS the probe after a real hold answers a sharing violation, so the hold counts (the proof the probe is not always
+    False)."""
+    f = tmp_path / "copy.bin"
+    f.write_bytes(b"x")
+    st = os.lstat(f)
+    held = model_store._HeldCopies()
+    try:
+        assert held.hold(f, (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)) is True
+        assert held._honoured(f) is True
+    finally:
+        held.close()

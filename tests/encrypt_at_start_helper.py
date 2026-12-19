@@ -138,5 +138,38 @@ def phase_skip() -> None:
            "file_encrypted": is_encrypted_file(main_db_path()), "marker_left": encrypt_at_start._marker().exists()})
 
 
+def phase_refused_held() -> None:
+    """R1062 as amended 2026-12-19: the answer meets a library another process holds open; refused at its quiet point."""
+    import subprocess
+
+    from fastapi.testclient import TestClient
+
+    from src.api.main import app
+    from src.api.unlock import main_db_path
+    from src.database import encrypt_at_start
+    from src.database.connect import is_encrypted_file
+
+    _short_of_three_copies(True)
+    with TestClient(app, base_url="http://localhost") as c:
+        st = c.get("/api/system/lock-state").json()["state"]
+        holder = subprocess.Popen(
+            [sys.executable, "-c", "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute('select 1 from sqlite_master').fetchall();"
+             " print('held', flush=True); sys.stdin.readline(); c.close()", str(main_db_path())],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+        )
+        try:
+            assert holder.stdout.readline().strip() == "held"
+            tok = c.get("/api/legal/action-token").json()["token"]
+            hdr = {"X-OO-Action-Token": tok, "Origin": "http://localhost"}
+            done = c.post("/api/system/encrypt-at-start", json={"passphrase": PASS, "confirm": PASS, "consent": True}, headers=hdr)
+        finally:
+            holder.communicate("\n", timeout=30)
+        after = c.get("/api/system/lock-state").json()["state"]
+        sources = c.get("/api/sources").status_code
+    _emit({"state": st, "done": done.status_code, "detail": done.json().get("detail"), "after": after, "sources_status": sources,
+           "file_encrypted": is_encrypted_file(main_db_path()), "marker_left": encrypt_at_start._marker().exists()})
+
+
 if __name__ == "__main__":
-    {"request": phase_request, "encrypt": phase_encrypt, "no_room": phase_no_room, "skip": phase_skip}[sys.argv[1]]()
+    {"request": phase_request, "encrypt": phase_encrypt, "no_room": phase_no_room, "skip": phase_skip,
+     "refused_held": phase_refused_held}[sys.argv[1]]()

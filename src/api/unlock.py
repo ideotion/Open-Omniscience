@@ -646,6 +646,11 @@ def encrypt_at_start_skip() -> dict:
     with _AT_START_ONE_AT_A_TIME:  # never beside a running encryption, and never twice
         if app_lock_state() != "encrypt-at-start" or encrypt_at_start.running():
             raise HTTPException(status_code=409, detail="this start was not asked to encrypt")
+        from src.api import main as app_main
+
+        # Opus read A of #2744: the opening gate closes BEFORE the request goes, so no request of another tab reaches a data route
+        # in between (the lock gate opens the moment the request is gone)
+        app_main._boot_open_state = "opening"
         gone = encrypt_at_start.clear()
         _LOG.info("encryption at this start declined; the app starts unencrypted")
         _open_after_the_answer(encrypted=False)
@@ -658,6 +663,7 @@ def encrypt_at_start_now(body: AtStartBody) -> dict:
     it is proven that nothing else in the app has it open (two copies). The passphrase is in this request only. A refusal before the
     library is encrypted changes nothing and the page asks again (or starts without encrypting); after it, the app opens with the key
     and the stores left are finished at the next unlock, as after the encrypt button."""
+    from src.api import main as app_main
     from src.database import at_rest_state, encrypt_at_start
     from src.database.connect import (
         SnapshotLeftOnDisk,
@@ -668,6 +674,8 @@ def encrypt_at_start_now(body: AtStartBody) -> dict:
         set_passphrase,
     )
     from src.database.encrypt_tool import (
+        AT_START_REFUSALS,
+        AtStartRefused,
         EncryptNoRoom,
         EncryptPartial,
         EncryptToolError,
@@ -687,6 +695,7 @@ def encrypt_at_start_now(body: AtStartBody) -> dict:
         if app_lock_state() != "encrypt-at-start":  # a second answer that waited behind the first
             raise HTTPException(status_code=409, detail="this start was not asked to encrypt")
         partial: str | None = None
+        refused_at_start: str | None = None  # R1062 as amended 2026-12-19: the library's quiet point was not reached
         # Whether the library was swapped to ciphertext and its key handed over: the hand-over moves the key generation (never a
         # held key read as such: OO_DB_PASSPHRASE can hold one beside a plaintext library), or the header reads as ciphertext.
         # Read ONCE, when the run ends, and that one answer is used below.
@@ -708,6 +717,15 @@ def encrypt_at_start_now(body: AtStartBody) -> dict:
                     raise HTTPException(
                         status_code=507, detail=http_detail(refused, "", body.passphrase, withheld=UNREADABLE_TEXT)
                     ) from None
+                except AtStartRefused as not_quiet:
+                    # fixed words (no path, no passphrase); the request is removed and the library opens unencrypted below. Said
+                    # as they are only when they ARE one of the four (a driver's error sits in their chain: http_detail would give
+                    # the class only); anything else goes through http_detail
+                    said = str(not_quiet)
+                    refused_at_start = said if said in AT_START_REFUSALS else http_detail(
+                        not_quiet, "", body.passphrase, withheld=UNREADABLE_TEXT
+                    )
+                    reports = {}
                 except SnapshotLeftOnDisk as left_copy:
                     raise HTTPException(
                         status_code=500, detail=http_detail(left_copy, "", body.passphrase, withheld=UNREADABLE_TEXT)
@@ -726,6 +744,7 @@ def encrypt_at_start_now(body: AtStartBody) -> dict:
                         main = main_db_path()
                         swapped = swapped or (main is not None and is_encrypted_file(main) is True)
                     if swapped:
+                        app_main._boot_open_state = "opening"  # Opus read A of #2744: the opening gate closes before the request goes
                         _close_plaintext_serves()  # none is built before this answer; closed all the same, as after the encrypt button
                         invalidate_header_cache()  # the lock state reads the swapped file's header now, not the cached plaintext one
                         encrypt_at_start.clear()
@@ -737,6 +756,19 @@ def encrypt_at_start_now(body: AtStartBody) -> dict:
             raise
         if swapped:
             _open_after_the_answer(encrypted=True)
+        elif refused_at_start is not None:
+            # R1062 as amended 2026-12-19 (condition 3): the library stays plaintext as recovered, the request is removed (never
+            # retried silently at a later start), the app opens unencrypted, and the page is told why in the fixed words.
+            # A request that could not be removed leaves this start waiting (the page asks again, with these words, and offers to
+            # start without encrypting): nothing is opened under a lock state that still says "encrypt-at-start".
+            app_main._boot_open_state = "opening"
+            if encrypt_at_start.clear():
+                _LOG.info("the library was not encrypted at this start (its quiet point was not reached); it opens unencrypted")
+                _open_after_the_answer(encrypted=False)
+            else:
+                app_main._boot_open_state = None
+                _LOG.warning("the library was not encrypted at this start, and the request could not be removed")
+            raise HTTPException(status_code=409, detail=refused_at_start)
     at_rest = at_rest_state.status()
     out = {"encrypted": at_rest["complete"], "reports": reports, "state": app_lock_state(), "at_rest": at_rest}
     if partial is not None:

@@ -680,7 +680,9 @@ def _contents_match(original: Path, placed: Path, seen: _Seen, was: _Seen) -> bo
 #: other program opening it through Windows on this computer's own drive or an SMB share can write to it, rename it, replace it
 #: or delete it, so the bytes compared are the bytes kept. Not covered: a kernel driver that skips the share check, and programs
 #: on the file server itself (a Samba or NFS server, WSL's own disk through \\wsl$), which do not see this computer's share
-#: modes. A copy that cannot be held so (another program has it open for changing or deleting, the open fails, a path too long
+#: modes. Other computers reaching the same folder over NFS are not covered either. A copy held where the file system does not
+#: enforce the share mode (some user-mode or shared-folder drivers) is caught by a probe right after the hold (``_honoured``) and
+#: not counted as held. A copy that cannot be held so (another program has it open for changing or deleting, the open fails, a path too long
 #: for the plain Windows call) keeps every original: fail safe. POSIX systems have no such share mode; there the look by change
 #: time (and R1011 (b)'s content check) stands. Holding implies the content check (both on Windows; see the call).
 _HOLD_COPIES = os.name == "nt"
@@ -688,6 +690,14 @@ _GENERIC_READ = 0x80000000
 _FILE_SHARE_READ = 0x00000001  # and nothing else: no FILE_SHARE_WRITE (0x2), no FILE_SHARE_DELETE (0x4)
 _OPEN_EXISTING = 3
 _FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000  # a link is opened as itself, as lstat looks at it; a placed copy is never one
+#: The probe after the hold (security read S2 of #2744, R1060 "a filesystem that does not honour it"): an open for writing and
+#: deleting that shares everything must then be refused with a sharing violation. A file system that ignores share modes (some
+#: user-mode or guest shared-folder drivers) lets it through, and the copy is not counted as held. A copy the probe is refused for
+#: another reason (an access check) is not shown held either: fail safe, every original kept.
+_FILE_WRITE_DATA = 0x00000002
+_DELETE = 0x00010000
+_FILE_SHARE_ALL = 0x00000007
+_ERROR_SHARING_VIOLATION = 32
 
 
 class _HeldCopies:
@@ -731,13 +741,30 @@ class _HeldCopies:
                 return False  # in use for writing or deleting by another program, or refused: not held
             self._handles.append(int(handle))
             named = os.lstat(placed)
-            if (named.st_dev, named.st_ino, named.st_size, named.st_mtime_ns) == seen[:4]:
+            if (named.st_dev, named.st_ino, named.st_size, named.st_mtime_ns) == seen[:4] and self._honoured(placed):
                 return True
             self._handles.pop()  # not the file that was read: let go of it at once
             k.CloseHandle(handle)
             return False
         except Exception:  # noqa: BLE001 - R1060: a copy that is not shown held is not held
             return False
+
+    def _honoured(self, placed: Path) -> bool:
+        """Whether the file system enforces the hold just taken: a second open of ``placed`` for writing and deleting, sharing
+        everything, must fail with a sharing violation. Any other answer (it opens, or fails for another reason) is not shown
+        enforced: False, and the caller lets go of the hold. The probe's own handle, if one is made, is closed at once and was
+        never written through."""
+        import ctypes
+
+        k = self._kernel32()
+        invalid = ctypes.c_void_p(-1).value
+        probe = k.CreateFileW(
+            str(placed), _FILE_WRITE_DATA | _DELETE, _FILE_SHARE_ALL, None, _OPEN_EXISTING, _FILE_FLAG_OPEN_REPARSE_POINT, None
+        )
+        if probe in (None, 0, invalid):
+            return ctypes.get_last_error() == _ERROR_SHARING_VIOLATION
+        k.CloseHandle(probe)
+        return False
 
     def close(self) -> None:
         """Close every handle this holds (once each); errors are passed over, a close cannot change what was removed."""

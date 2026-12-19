@@ -726,16 +726,23 @@
       }
       const opened = !!st && st.state !== "error";
       const unknown = !st;  // the status could not be read: neither "opened" nor "failed" is said
+      // Opus read B of #2744: this page's own "Encrypt now" that met a start already answered in another window (the 409 that
+      // says so): never told that ITS passphrase was used
+      const elsewhere = !!sentEncrypt && (words === t("this start was not asked to encrypt") || words === "this start was not asked to encrypt");
       if (s.state === "unlocked-encrypted" && opened) {
         _startPrep(null);
         $("prep-phase").textContent = t("opening the database");
-        await sayBeforeEntering(t("The library is now encrypted with the passphrase typed at this start: keep it, it is required at every start."));
+        await sayBeforeEntering(elsewhere
+          ? t("This start was answered in another window: the library is now encrypted with the passphrase typed there, not the one typed here. Keep that one: it is required at every start.")
+          : t("The library is now encrypted with the passphrase typed at this start: keep it, it is required at every start."));
         await waitReadyThenEnter(false);
         return;
       }
       if (opened || unknown) {
         // started without encrypting: the app opens; an "Encrypt now" of this page that met a start answered elsewhere is told so
-        if (sentEncrypt && opened) { _startPrep(null); $("prep-phase").textContent = t("opening the database"); await sayBeforeEntering(t("The library was not encrypted: this start was answered elsewhere, without encrypting.")); }
+        // R1062 as amended 2026-12-19: this page's own "Encrypt now" refused at the library's quiet point: the request was removed
+        // and the library opened unencrypted; its words say why (they are the answer this page was given)
+        if (sentEncrypt && opened) { _startPrep(null); $("prep-phase").textContent = t("opening the database"); await sayBeforeEntering(elsewhere || !words ? t("The library was not encrypted: this start was answered elsewhere, without encrypting.") : words); }
         await waitReadyThenEnter(false);
         return;
       }

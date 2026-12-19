@@ -28,6 +28,7 @@ from typing import Any
 from src.database.connect import (
     NOT_PROVEN_QUIET,
     ExportSourceUnreadable,
+    NotExclusive,
     NotProvenQuiet,
     SnapshotLeftOnDisk,
     connect,
@@ -46,6 +47,89 @@ _LOG = logging.getLogger("database.encrypt_tool")
 
 class EncryptToolError(RuntimeError):
     """Raised when an in-place encryption cannot proceed safely."""
+
+
+class AtStartRefused(EncryptToolError):
+    """Row 1021 (R1062 as amended 2026-12-19, coordinator): the library did not reach its quiet point at a start asked to encrypt
+    (another program has it open or wrote to it, its leftover -wal could not be emptied, its integrity check failed, or a rollback
+    journal lies beside it). Nothing is encrypted; the caller removes the request and opens the library unencrypted, saying why.
+    Never retried silently at a later start. The words are FIXED and whole (the page translates them as keys)."""
+
+
+#: The four refusals of :class:`AtStartRefused`, word for word (keys of the locale files; the page shows them as they are).
+AT_START_OTHER_PROGRAM = (
+    "The library was not encrypted at this start: another program has it open, or wrote to it during the encryption. It stays "
+    "unencrypted and opens as usual, and the request was removed: close that program, then ask again from Settings."
+)
+AT_START_WAL_NOT_EMPTIED = (
+    "The library was not encrypted at this start: the changes left in its write-ahead log by an earlier stop could not be saved "
+    "into it first. It stays unencrypted and opens as usual, and the request was removed: ask again from Settings."
+)
+AT_START_INTEGRITY = (
+    "The library was not encrypted at this start: its integrity check found a problem. It stays unencrypted and opens as usual, "
+    "and the request was removed."
+)
+AT_START_JOURNAL = (
+    "The library was not encrypted at this start: a rollback journal left by an earlier stop lies beside it, which this step does "
+    "not replay. It stays unencrypted and opens as usual, and the request was removed: ask again from Settings."
+)
+
+AT_START_REFUSALS = frozenset({AT_START_OTHER_PROGRAM, AT_START_WAL_NOT_EMPTIED, AT_START_INTEGRITY, AT_START_JOURNAL})
+
+
+def _settle_library_at_start(p: Path) -> None:
+    """R1062 as amended 2026-12-19 (row 1021, coordinator, conditions 1-4), the library at a start asked to encrypt, before its
+    snapshot: a rollback journal (or a super-journal) beside it is refused, never replayed here. Then ONE standard-library
+    connection (never sqlcipher3 on the live plaintext file, R1012) takes the store's exclusive SQLite lock, folds a leftover
+    ``-wal`` into it (SQLite's own recovery of committed rows, as any start does: the content is kept) and runs ``quick_check``
+    under that lock; afterwards the ``-wal`` must be empty or absent. The lock is let go of when this connection closes, and taken
+    again by the export (:func:`~src.database.connect.reencrypt_direct`) for its whole run: a connection another process makes in
+    between makes that second lock fail, and a write it makes there is seen by the look just before the swap; either refuses.
+    (One lock cannot pass from the standard library's connection to sqlcipher3's: the two do not see each other's POSIX locks.)
+    Runs inside the caller's ``own_opens`` scope. Raises :class:`AtStartRefused`."""
+    import glob
+    import sqlite3
+
+    from src.database.connect import _read_only_uri
+
+    if os.path.lexists(str(p) + "-journal") or glob.glob(glob.escape(str(p)) + "-mj*"):
+        raise AtStartRefused(AT_START_JOURNAL)
+    uri = _read_only_uri(p.resolve())[: -len("?mode=ro")] + "?mode=rw"
+    try:
+        conn = sqlite3.connect(uri, uri=True, timeout=2.0, isolation_level=None, check_same_thread=False)
+    except sqlite3.Error:
+        raise AtStartRefused(AT_START_INTEGRITY) from None
+    try:
+        try:
+            conn.execute("PRAGMA locking_mode = EXCLUSIVE")
+            conn.execute("BEGIN EXCLUSIVE")
+            conn.execute("COMMIT")
+        except sqlite3.OperationalError as exc:
+            if _held_by_another(exc):
+                raise AtStartRefused(AT_START_OTHER_PROGRAM) from None
+            raise AtStartRefused(AT_START_INTEGRITY) from None
+        except sqlite3.DatabaseError:
+            raise AtStartRefused(AT_START_INTEGRITY) from None
+        try:
+            row = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        except sqlite3.DatabaseError:
+            raise AtStartRefused(AT_START_WAL_NOT_EMPTIED) from None
+        if row is None or row[0] != 0:
+            raise AtStartRefused(AT_START_WAL_NOT_EMPTIED)
+        try:
+            ok = conn.execute("PRAGMA quick_check").fetchone()
+        except sqlite3.DatabaseError:
+            ok = None
+        if ok is None or ok[0] != "ok":
+            raise AtStartRefused(AT_START_INTEGRITY)
+    finally:
+        conn.close()
+    try:
+        wal_bytes = os.stat(str(p) + "-wal").st_size
+    except FileNotFoundError:
+        wal_bytes = 0
+    if wal_bytes != 0:
+        raise AtStartRefused(AT_START_WAL_NOT_EMPTIED)
 
 
 class EncryptNoRoom(EncryptToolError):
@@ -191,6 +275,9 @@ def encrypt_database(
 
         if direct and not sqlite_opens.proven_closed(p):  # R1062: refused before any file is made (asked again at the export)
             raise EncryptToolError(sentence.said(NOT_PROVEN_QUIET, name=p.name))
+        if direct and library:  # R1062 as amended 2026-12-19: the quiet point, before anything is made
+            with sqlite_opens.own_opens():
+                _settle_library_at_start(p)
         with sqlite_opens.own_opens() if direct else nullcontext():
             snapshot_to_plaintext(p, snapshot)  # inside: a snapshot a full disk cut short is a partial plaintext copy too
         with _exporting():
@@ -526,9 +613,17 @@ def _export_and_swap(
                     _drain_wal(p)
                 if _store_seen(p) != seen:
                     raise EncryptToolError(sentence.said(_CHANGED_WHILE_ENCRYPTING, name=p.name))
+            # R1062 as amended 2026-12-19: at a start asked to encrypt, the library as it was just before its export; looked at again
+            # just before the swap, so a write another process makes once the export's lock is let go of refuses (it would land in
+            # the plaintext file the swap retires)
+            direct_seen = _store_seen(p) if direct and library else None
             if seen is None:
                 try:
                     _export(p, enc_tmp, key, direct)
+                except NotExclusive:  # another process has it open: refused before any file was made
+                    if library:
+                        raise AtStartRefused(AT_START_OTHER_PROGRAM) from None
+                    raise EncryptToolError(sentence.said(NOT_PROVEN_QUIET, name=p.name)) from None
                 except NotProvenQuiet:  # row 1021: refused before any file was made
                     raise EncryptToolError(sentence.said(NOT_PROVEN_QUIET, name=p.name)) from None
                 except ExportSourceUnreadable:  # row 1017: its fixed words, said as this tool's own refusal
@@ -549,6 +644,8 @@ def _export_and_swap(
             finally:
                 chk.close()
             if not ok or got != want:
+                if direct_seen is not None and _store_seen(p) != direct_seen:  # another program wrote to it since the export began
+                    raise AtStartRefused(AT_START_OTHER_PROGRAM)
                 raise EncryptToolError(
                     f"verification failed on {p.name} (quick_check={ok}, counts match="
                     f"{got == want}); the original file is untouched"
@@ -564,6 +661,8 @@ def _export_and_swap(
                 with probes_held(), _library_window(enc_tmp) if library else nullcontext():
                     if seen is not None and _store_seen(p) != seen:  # row 1005: another connection wrote since the drain
                         raise EncryptToolError(sentence.said(_CHANGED_WHILE_ENCRYPTING, name=p.name))
+                    if direct_seen is not None and _store_seen(p) != direct_seen:  # written since the export began
+                        raise AtStartRefused(AT_START_OTHER_PROGRAM)
                     vanished = False
                     for suffix in ("-wal", "-shm"):
                         stale = p.with_name(p.name + suffix)

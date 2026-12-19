@@ -2342,7 +2342,13 @@ NOT_PROVEN_QUIET = (
 
 
 class NotProvenQuiet(RuntimeError):
-    """Row 1021: the direct export was refused before any file was made: the quiet point was not proven."""
+    """Row 1021: the direct export was refused: the quiet point was not proven. Raised before the encrypted copy is made, except
+    by the descriptor look after the export (the caller removes that copy, as it removes any copy of a refused run)."""
+
+
+class NotExclusive(NotProvenQuiet):
+    """Row 1021 (R1062 as amended 2026-12-19): the export could not take the store's exclusive SQLite lock: a connection of
+    ANOTHER process (a second copy of the app, a database browser) has it open. Refused before any file is made."""
 
 
 def reencrypt_direct(src_plain: Path | str, dest: Path | str, key: str) -> Path:
@@ -2350,10 +2356,12 @@ def reencrypt_direct(src_plain: Path | str, dest: Path | str, key: str) -> Path:
     the live plaintext store itself, which row 1020 forbids while a standard-library connection may have it open (the two libraries
     do not see each other's POSIX locks). So this runs only while :mod:`src.sqlite_opens` proves that no standard-library connection
     in this process has the store open, and holds every standard-library open of it refused until sqlcipher3 has closed it: the
-    proof and the hold are taken at one instant. Not proven: :class:`NotProvenQuiet`, before any file is made. Other processes see
-    the locks as usual. The store is opened ``mode=rw`` (a vanished store is an error, never a new file) and is this process's only
-    connection to it: no row is written, but as the last connection it may recover a ``-wal`` left by an earlier run and fold it
-    into the file when it closes, as any last connection does (the content stays the same)."""
+    proof and the hold are taken at one instant (the hold refuses ``sqlite3.connect`` only: an ATTACH from another standard-library
+    connection is seen by the descriptor look taken again after the export). Not proven: :class:`NotProvenQuiet`. Another process
+    is shut out by the store's exclusive SQLite lock, held for the whole export (:class:`NotExclusive` when it cannot be taken).
+    The store is opened ``mode=rw`` (a vanished store is an error, never a new file; the exclusive lock needs it) and no row is
+    written. A ``-wal`` holding frames is refused (R1062 as amended 2026-12-19: the caller folds a leftover log first, with the
+    standard library), so sqlcipher3 never recovers or folds a log into the live plaintext file."""
     if not have_driver():  # pragma: no cover - core dependency
         raise DatabaseLockedError("sqlcipher3 driver unavailable")
     from sqlcipher3 import dbapi2 as sqc
@@ -2374,10 +2382,29 @@ def reencrypt_direct(src_plain: Path | str, dest: Path | str, key: str) -> Path:
         dest_p.unlink(missing_ok=True)
         # ``mode=rw`` (a vanished store is an error, never a new file), written as the ``mode=ro`` URI is for every form a Windows
         # data folder takes (a UNC path's server is no URI authority SQLite accepts)
+        # R1062 as amended 2026-12-19: no -wal content outstanding at the proof point. The caller folds a leftover log first, with
+        # the standard library (never sqlcipher3 on the live plaintext file, R1012); one still holding frames here is refused.
+        try:
+            wal_bytes = os.stat(str(src_p) + "-wal").st_size
+        except FileNotFoundError:
+            wal_bytes = 0
+        if wal_bytes != 0:
+            raise NotProvenQuiet(sentence.said(NOT_PROVEN_QUIET, name=src_p.name))
         uri = _read_only_uri(src_p.resolve())[: -len("?mode=ro")] + "?mode=rw"
         with sqlite_opening():  # R789: sqlcipher3 opens are not audited
-            conn = sqc.connect(uri, uri=True)  # plaintext: opens with no key
+            conn = sqc.connect(uri, uri=True, timeout=2.0)  # plaintext: opens with no key
         try:
+            # Security read S1 of #2744 (R1062 as amended, condition 5): the proof above sees this process only. The store's
+            # EXCLUSIVE SQLite lock, taken before the first read and kept until the close (locking_mode EXCLUSIVE keeps it past the
+            # COMMIT), shows that no connection of another process has it open (an open WAL connection holds a shared lock) and
+            # keeps one from opening it during the export. In this mode SQLite also never maps the -shm, so the standard library's
+            # side files are left alone. Not obtained: refused before any file is made.
+            conn.execute("PRAGMA locking_mode = EXCLUSIVE")
+            try:
+                conn.execute("BEGIN EXCLUSIVE")
+                conn.execute("COMMIT")
+            except sqc.OperationalError:
+                raise NotExclusive(sentence.said(NOT_PROVEN_QUIET, name=src_p.name)) from None
             conn.execute("PRAGMA temp_store = MEMORY")  # a sorter or temp table spilled to disk would be plaintext
             conn.execute(f"ATTACH DATABASE ? AS enc KEY '{_sql_literal_escape(key)}'", (str(dest_p),))
             _match_source_pragmas(conn, "enc")
@@ -2385,6 +2412,11 @@ def reencrypt_direct(src_plain: Path | str, dest: Path | str, key: str) -> Path:
             conn.execute("DETACH DATABASE enc")
         finally:
             conn.close()
+        # Security read S1 of #2744: the hold above refuses ``sqlite3.connect`` only; an ATTACH of the store from another
+        # standard-library connection raises no audit event. The descriptor look is taken again once sqlcipher3 has closed it:
+        # a descriptor on the store now refuses (the caller removes the encrypted copy). No live path ATTACHes the library.
+        if sqlite_opens._held_by_a_descriptor(sqlite_opens._store_ids(src_p)):
+            raise NotProvenQuiet(sentence.said(NOT_PROVEN_QUIET, name=src_p.name))
     return dest_p
 
 
