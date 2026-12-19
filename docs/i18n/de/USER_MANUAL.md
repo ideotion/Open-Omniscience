@@ -3532,6 +3532,8 @@ Inhalts-Hash, zusammengebunden durch eine **domänengetrennte Merkle-Wurzel** un
 **Ed25519-Signatur**. Offline prüfen mit `scripts/verify_evidence.py <bundle.json> [signer_pubkey]`.
 Bereitgestellt unter `POST /api/reports/evidence` und `/api/reports/evidence/verify`.
 
+Ein Paket aus einer Suche enthält **jeden** gefundenen Artikel, nie nur die relevantesten: Das Manifest hält die Suchanfrage, die genaue Trefferzahl und die Vollständigkeit der Menge fest, und die Prüfung vergleicht diese Zahl mit den Einträgen. Eine Suche mit mehr als 100.000 Treffern (`OO_EVIDENCE_MAX_ARTICLES`) wird abgelehnt, bevor etwas geschrieben wird, mit der genauen Zahl, damit Sie sie eingrenzen können; der Methodenanhang folgt derselben Regel und nennt immer die genaue Zahl. Vor 0.7 enthielt ein Paket aus einer Suche mit mehr als 20.000 Treffern nur die besten 20.000, ohne es zu sagen: Erstellen Sie ein solches Paket neu. Dasselbe gilt für einen damals erstellten Methodenanhang. Die Prüfung stellt fest, dass ein Paket mit sich selbst übereinstimmt (die Angabe des Unterzeichners gegenüber den enthaltenen Einträgen); sie kann nicht erkennen, ob ein vor 0.7 erstelltes Paket, das diese Angabe nicht hat, gekürzt wurde. Die Grenze wird beim Start der App gelesen.
+
 Der Signaturschlüssel liegt in `keys/evidence_ed25519.pem` in Ihrem Datenordner. Bei einem
 verschlüsselten Speicher wird er mit Ihrer Passphrase umhüllt (ein zuvor erzeugter Schlüssel wird
 unverändert umhüllt, sobald ein Export ihn zum ersten Mal bei entsperrtem Speicher lädt), sodass

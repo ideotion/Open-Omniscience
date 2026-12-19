@@ -133,8 +133,9 @@ def test_the_plan_counts_with_a_select_not_by_loading_article_rows():
     from src.api import reporting
 
     body = inspect.getsource(reporting.plan_evidence)
-    assert "_select_articles" not in body, "counts need no article text in memory"
-    assert "func.count" in body
+    assert "iter_articles" not in body and "_select_articles" not in body, "counts need no article text in memory"
+    assert "_count_articles_and_sources" in body
+    assert "func.count" in inspect.getsource(reporting._count_articles_and_sources)
 
 
 def test_the_listed_fields_are_the_keys_the_export_writes(key_path):
