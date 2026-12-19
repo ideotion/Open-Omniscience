@@ -2202,11 +2202,15 @@ code. Do not write a reader for a file layout nobody here has seen: until a real
 and its questionnaire have been read, the offline import takes a small documented format of the app's own (the questions,
 the printed options in order, the published toplines, the publisher, the field dates, the sample size, the method, and the
 source address as text), and a Eurobarometer-specific reader waits. A dropped file is untrusted input: its size is bounded,
-any archive member and uncompressed size checked, no macro or external link followed, no formula evaluated. The first slice
-(row 1166 S1, in a pull request of its own) reads only that JSON file and refuses a workbook, an archive or a PDF by its
-first bytes. The flags
-rest on what the file marks (which option is the middle, a «don't know», or on which side of a scale), because the app
-reads no words; each flag says so.
+any archive member and uncompressed size checked, no macro or external link followed, no formula evaluated.
+
+*How the first slice is to meet it (the lane's design, not the ruling's words; not yet on main):* the app's own format
+is to be a small JSON file, read only when it is that, with a workbook, an archive or a PDF refused by its first bytes.
+Its flags are to rest on what the file marks (which option is the middle of a scale, a «don't know», or on which side
+of a scale), because the app reads no words; each flag is to say so. So for 0.8 the structural flag above that needs
+the words themselves («two questions in one») waits, the wording flags wait (ruling point 3), the publishers named in
+the scope list other than Eurobarometer wait (point 2), and the consented fetch sketched under «How it arrives» stays
+unbuilt.
 
 ---
 
