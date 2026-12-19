@@ -110,6 +110,8 @@ _BUILD_JOB = register_job(
     BackgroundJob(
         "title-index", "Building the instant title index", _build_worker,
         is_writer=True, cancellable=True,
+        # Row 1110: the boot's build resumes from its cursor, so an import pauses it and starts it again when it ends.
+        resume_after_import=lambda: start_build_if_incomplete(),
     )
 )
 
@@ -119,7 +121,7 @@ def instant_build(rebuild: bool = False) -> dict:
     """Start (or continue, from the stored cursor) the title-index backfill. ``rebuild=true`` forgets the
     index first and fills it again from the articles (the repair path). 409 when already running."""
     try:
-        return _BUILD_JOB.start(rebuild=rebuild)
+        return _BUILD_JOB.start_for_operator(rebuild=rebuild)  # row 1110: the operator's run; an import waits for it
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail="already-running") from exc
 
@@ -136,8 +138,12 @@ def start_build_if_incomplete() -> str:
         st = fts_title._state(s.connection())
     if st is not None and st[2]:
         return "complete"
+    from src.jobs.background import StartHeldForRestore
+
     try:
         _BUILD_JOB.start()
+    except StartHeldForRestore:
+        return "import"  # row 1110: held while an import runs; its end starts the build again
     except RuntimeError:
         return "running"
     return "started"

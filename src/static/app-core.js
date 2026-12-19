@@ -2691,6 +2691,10 @@
           job: t(_ex[1]),
         });
       }
+      // backup/writer_wait.py STOPPED_WHILE_WAITING (row 1110): an import's wait for other work ended by its Stop (or a wipe).
+      if (s.trim() === "the import was stopped while it waited for other work to finish — nothing was imported by it") {
+        return t("The import was stopped while it waited for other work to finish. Nothing was imported by it.");
+      }
       // backup/merge.py _WRITER_JOBS_REFUSAL (R659): a restore refused while a background job writes to the corpus. Whole message only;
       // the jobs are the registry's own labels, each translated where the page has it, joined by "; ".
       const _wj = /^a background job is writing to your corpus \((.+)\) — nothing was imported, and nothing was written to your corpus\. What it writes during an import would be lost when your corpus is switched\. Let it finish, or stop it if it can be stopped, then import again\.$/.exec(s.trim());
@@ -3240,8 +3244,9 @@
       // row's own error is English only). The daily keyword counts' build (R625) draws its "day N of M" line. The
       // re-index drain and the keyword indexes' rebuild (R825) draw "rebuilding the keyword indexes: N of M", or why
       // it waits for memory or disk space.
+      // Row 1110: any job paused for an import says so (its keyed "Paused while an import runs" line), whatever its kind.
       if (j.kind === "wiki-walk" || j.kind === "article-indexes" || j.kind === "repair-database" || j.kind === "keyword-day-counts"
-          || j.kind === "reindex-resume" || j.kind === "keyword-indexes") {
+          || j.kind === "reindex-resume" || j.kind === "keyword-indexes" || (j.state === "paused" && String(j.detail_i18n || "").startsWith("Paused while an import runs; "))) {
         const line = j.detail ? _framedText(j.detail, j.detail_i18n, j.detail_vars, t) : "";
         return line ? `<div class="muted" style="font-size:11px">${esc(line)}</div>` : "";
       }

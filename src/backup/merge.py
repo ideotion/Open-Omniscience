@@ -12731,7 +12731,7 @@ _EXPORT_RUNNING_REFUSAL = (
 _STOP_FOR_RESTORE_S = 30.0
 
 
-def refuse_while_writer_jobs_run() -> None:
+def refuse_while_writer_jobs_run(*, may_wait: bool = True) -> None:
     """Refuse a committing restore while a registered background job that commits to the corpus is running (R659, queue item 21, option B
     reduced).
 
@@ -12745,28 +12745,113 @@ def refuse_while_writer_jobs_run() -> None:
     STATED LIMITS: a job started AFTER the working copy is not caught (the swap's own barrier waits only for a lease holder), except a
     job flagged ``stops_for_restore``, whose start :func:`run_restore` holds while it commits (row 383); writers that are
     not registry jobs (the collection pass, the housekeeping lane, the Wikipedia drain, API write routes) are outside this list, as are
-    writers left unflagged on purpose (``tests/test_job_writer_flags.py``). A writer the restore does not stop for itself refuses an import
-    until it ends or the operator stops it (where it can be stopped), so the indexes a fresh launch builds (``title-index``,
-    ``keyword-day-counts``) refuse one until they are done or stopped. In a checkpoint group a
+    writers left unflagged on purpose (``tests/test_job_writer_flags.py``). A writer the restore does not stop or pause for itself refuses a
+    restore asked for directly until it ends or the operator stops it (where it can be stopped); inside an import run it is waited for
+    (row 1110). The jobs the app starts by itself and resumes (``resume_after_import``: the title index, the daily counts, the heal, the
+    Insights backlog, the scheduler's language detection) are paused instead (row 1110). In a checkpoint group a
     refusal at a later item discards the merges the group was still holding, as any refusal there does: the operator imports again."""
-    from src.jobs.background import running_writer_jobs, stop_jobs_for_restore
+    from src.backup import writer_wait
 
+    # Row 1110: inside the import queue's run the restore WAITS for what blocks it (a job the operator started, an export, an app job
+    # that did not reach its safe point in time) and goes on by itself when it ends; only the run's Stop, a shutdown or a wipe ends the
+    # wait. Outside a run (a restore asked for directly) nothing waits: the refusal below stands, as before.
+    # ``may_wait=False``: a restore merging into a CARRIED working copy (a checkpoint group's later item) or checking again after its
+    # lease checks never waits: the copy was taken before what it would wait for wrote, so the swap would throw those writes away. It
+    # refuses, as R659 did, and the group is discarded (the operator's work stays in the live file).
+    # A job parked for the import's own window (the summary and translation queue) is never waited for: it refuses by name.
+    run_stop = writer_wait.wait_policy()
+    should_stop = run_stop if may_wait else None
+    blocking = _writer_check_once(should_stop, run_stop)
+    while blocking is not None:
+        # (``should_stop`` is never None here: a check that may not wait raised its refusal instead of answering)
+        if should_stop is None or not writer_wait.wait_a_moment(should_stop, blocking):
+            raise WaitStopped(writer_wait.STOPPED_WHILE_WAITING)
+        blocking = _writer_check_once(should_stop, run_stop)
+    writer_wait.clear()
+
+
+def refuse_for_parked_writers() -> None:
+    """Row 1110: raise the R659 refusal, naming them, while a writer job is parked for an exclusive window (the summary and translation
+    queue): an import holds its window for its whole run, so waiting for such a job could never end. The job goes on when the window
+    closes; the operator can stop it and import again."""
+    from src.jobs.background import parked_writer_labels
+
+    parked = parked_writer_labels()
+    if parked:
+        _raise_writer_jobs_refused(parked, ParkedWriterRefused)
+
+
+class ParkedWriterRefused(WriterJobsRefused):
+    """Row 1110: refused for a job parked for the import's own window: it parks for the whole run, so the queue ends the run on it
+    instead of failing every item in turn."""
+
+
+def _raise_writer_jobs_refused(labels: list[str], cls: type[WriterJobsRefused] = WriterJobsRefused) -> NoReturn:
+    """Raise the R659 refusal naming ``labels`` (ONE place the sentence is built)."""
+    raise cls(sentence.said(_WRITER_JOBS_REFUSAL, jobs=sentence.judged("; ".join(labels))))
+
+
+class WaitStopped(WriterJobsRefused):
+    """Row 1110: an import's wait for other work was ended by its Stop, a shutdown or a wipe. A :class:`WriterJobsRefused`, so every caller
+    reports it as the refusal it is (nothing imported by it); its own class so the queue ends the run on it instead of the next item."""
+
+
+def _writer_check_once(should_stop: Callable[[], bool] | None, run_stop: Callable[[], bool] | None = None) -> list[str] | None:
+    """One pass of :func:`refuse_while_writer_jobs_run`: None when nothing blocks the restore any more; the labels of what still blocks
+    it when the import may wait (``should_stop`` given); otherwise raises the refusal, as R659 did. A job it stopped and a job it paused
+    stay stopped while it waits (the import starts them again when it ends, whichever way it ends). ``run_stop``: the import run's Stop
+    (also for a check that may not wait): the joins watch it, and the asks stand, since the run's end starts the jobs again."""
+    from src.backup import writer_wait
+    from src.jobs.background import (
+        pause_jobs_for_import,
+        running_writer_jobs,
+        stop_jobs_for_restore,
+    )
+
+    waiting = should_stop is not None
+    if waiting:
+        refuse_for_parked_writers()
     said = writer_jobs_refusal()
     if said:
-        raise WriterJobsRefused(said)
-    _remember_stopped(stop_jobs_for_restore(_STOP_FOR_RESTORE_S))
+        if not waiting:
+            raise WriterJobsRefused(said)
+        return _blocking_labels()
+    # Row 1110: the jobs the app started by itself step aside at their next safe point; the re-index drain stops as R659 made it. A run
+    # that waits joins them for one poll at a time, watching its Stop, and its ask stands while it waits (the loop asks again anyway).
+    patience = writer_wait.POLL_S if waiting else _STOP_FOR_RESTORE_S
+    deadline = time.monotonic() + patience  # ONE deadline for both (a refusing restore waits its patience once, never twice)
+    pause_jobs_for_import(patience, should_stop=run_stop)
+    _remember_stopped(stop_jobs_for_restore(max(0.0, deadline - time.monotonic()), should_stop=run_stop))
     running = running_writer_jobs()
-    if running:
-        start_jobs_stopped_for_restore()  # nothing is imported, so nothing else would start them again
-        raise WriterJobsRefused(sentence.said(_WRITER_JOBS_REFUSAL, jobs=sentence.judged("; ".join(label for _kind, label in running))))
+    if not running:
+        return None
+    if waiting:
+        return [label for _kind, label in running]
+    # Nothing is imported, so nothing else would start the stopped drain again. The jobs paused for the import are left to the caller,
+    # whose end resumes them in every case (the volume restore once its own hold is released, the single-file restore in its finally).
+    start_jobs_stopped_for_restore(resume_paused=False)
+    _raise_writer_jobs_refused([label for _kind, label in running])
+
+
+def _blocking_labels() -> list[str]:
+    """The labels of what :func:`writer_jobs_refusal` refuses for now: a running export, then the writers the restore may not stop."""
+    from src.backup.export_job import running_export_label
+    from src.jobs.background import running_writer_jobs
+
+    labels: list[str] = []
+    export = running_export_label()
+    if export:
+        labels.append(export)
+    labels.extend(label for _kind, label in running_writer_jobs(include_stoppable=False))
+    return labels
 
 
 def writer_jobs_refusal() -> str | None:
     """The refusal :func:`refuse_while_writer_jobs_run` raises before it stops anything, or None; it stops nothing itself.
 
     A running backup export (R712), then a running writer the restore may not stop. A job it may stop (the re-index drain) is
-    not named here: the restore stops it when it runs. The import queue asks this at its start (row 328), where stopping a
-    job would leave it stopped for the whole run. Raises only what the registry raises."""
+    not named here: the restore stops it when it runs. The import queue asked this at its start (row 328) until row 1110;
+    it now waits while this answers. Raises only what the registry raises."""
     from src.jobs.background import running_writer_jobs
 
     # R712: a running backup export refuses the restore and is named, before anything is stopped. It is not a writer (it reads the
@@ -12780,6 +12865,15 @@ def writer_jobs_refusal() -> str | None:
     if blocking:
         return _WRITER_JOBS_REFUSAL.format(jobs="; ".join(label for _kind, label in blocking))
     return None
+
+
+def window_parking_refusal() -> str | None:
+    """Row 1110: the refusal an import queue start raises while a writer runs that itself waits for an import's window (the summary and
+    translation queue), naming it; None when none runs. Never raises."""
+    from src.jobs.background import window_parking_writer_labels
+
+    labels = window_parking_writer_labels()
+    return _WRITER_JOBS_REFUSAL.format(jobs="; ".join(labels)) if labels else None
 
 
 def export_refusal() -> str | None:
@@ -12800,7 +12894,7 @@ def _remember_stopped(kinds: list[str]) -> None:
         _STOPPED_FOR_RESTORE.update(kinds)
 
 
-def start_jobs_stopped_for_restore() -> list[str]:
+def start_jobs_stopped_for_restore(*, resume_paused: bool = True) -> list[str]:
     """Start again the jobs a committing restore stopped, whatever its outcome (R659): called where a restore ends (the volume restore's
     and the single-file restore's ``finally``) and by a refusal. A successful import with its re-index deferred has already started the
     drain (``hand_off_reindex``; this start then finds it running and does nothing); a refused, failed or stopped restore, or one that
@@ -12812,11 +12906,23 @@ def start_jobs_stopped_for_restore() -> list[str]:
         with _STOPPED_LOCK:
             kinds = sorted(_STOPPED_FOR_RESTORE)
             _STOPPED_FOR_RESTORE.clear()  # also inside a window: left there, a later restore would start a drain the operator has cancelled
-        if exclusive_window_open():
-            return []
-        from src.jobs.background import start_jobs_after_refusal
+        from src.jobs.background import resume_jobs_after_import, start_jobs_after_refusal
 
+        if exclusive_window_open():
+            # Inside an import run, the run starts the drain once, when it ends. Row 1110: a restore asked for directly inside another
+            # holder's window still closes its own pause (a pause an import queue run owns is left alone: no owner given here), unless
+            # the caller resumes it itself after its own hold (``resume_paused=False``).
+            if resume_paused:
+                resume_jobs_after_import()
+            return []
         started = start_jobs_after_refusal(kinds)
+        # Row 1110: a restore asked for directly ends here whichever way it ended: the jobs the app started and it paused, or whose start
+        # it held, start again now, AFTER the drain's start (the daily counts and the heal defer to a running drain). Not when the
+        # caller still holds the machine (``resume_paused=False``: the volume restore, whose collection pause is released just after
+        # this): started under it, the Insights indexing would decline and not be asked again, so that caller resumes them itself once
+        # its hold is released.
+        if resume_paused:
+            resume_jobs_after_import()
         # R825: a store swapped in with an open index window (the working copy carries the drain's marker) gets
         # its keyword indexes back: by the drain started again (it adopts the marker), else by the background
         # heal, which declines while the drain runs and finds nothing to do without a marker.
@@ -13119,9 +13225,12 @@ def run_restore(
         timings.started_earlier(sum(float(v) for v in (staged.stage_a_timings or {}).values()))
 
     if commit:
-        # The half-migrated ask first: the writer check stops jobs and restarts them only on its own refusal (row 325).
+        # The half-migrated ask first: the writer check stops jobs and restarts them only on its own refusal (row 325). Then the writer
+        # check, before preparing and merging (R659); the callers that stage a backup also ask before staging, and those are the asks
+        # that wait inside an import run (row 1110). Here the backup is already staged (its members can be plaintext on disk), so this
+        # one never waits: it refuses, as R659 did.
         refuse_half_migrated_store()
-        refuse_while_writer_jobs_run()  # before preparing and merging (R659); the callers that stage a backup also ask before staging
+        refuse_while_writer_jobs_run(may_wait=False)
     _abort_point("prepare_staged")
     with timings.stage("prepare_staged"):
         # SPLIT, because the aggregate cannot be acted on. On the field's largest
@@ -13188,7 +13297,7 @@ def run_restore(
     _abort_point("snapshot_working_copy")
     if commit:
         refuse_half_migrated_store()
-        refuse_while_writer_jobs_run()  # again at the copy: a job started while the backup was being prepared (R659)
+        refuse_while_writer_jobs_run(may_wait=False)  # again at the copy: a job started while the backup was being prepared (R659)
     # The Q701-note trust answer, resolved ONCE per restore (the per-import override
     # if the operator made one for this import, else their first-launch answer) and
     # recorded in `meta` so the import report says which choice produced the result.

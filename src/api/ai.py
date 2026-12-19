@@ -535,7 +535,7 @@ def run_custom_prompt(
 # --------------------------------------------------------------------------- #
 from src.ai_layer.langdetect_llm import detect_for_articles, unknown_language_work  # noqa: E402
 from src.database.session import session_scope  # noqa: E402
-from src.jobs.background import BackgroundJob, register_job  # noqa: E402
+from src.jobs.background import PAUSED_UNTIL_NEXT_PASS, BackgroundJob, StartHeldForRestore, register_job  # noqa: E402
 
 _LANGDETECT_LIMIT = 500  # per-BATCH bound (an internal chunk size, not a run cap — see below)
 
@@ -782,14 +782,29 @@ def _langdetect_worker(
         if not continuous:
             break
     tally["remaining_unclassified"] = tally["none"]
-    _save_langdetect_state({**tally, "state": "cancelled" if tally.get("aborted") else "done"})
+    # Row 1110: a run that stepped aside for an import is "paused" (it starts again with the next collection pass after the import),
+    # never "cancelled".
+    stopped_as = "paused" if getattr(ctx, "pausing_for_import", False) else "cancelled"
+    _save_langdetect_state({**tally, "state": stopped_as if tally.get("aborted") else "done"})
     return tally
+
+
+def _resume_langdetect_after_import() -> None:
+    """Row 1110: the scheduler's run of this job paused for an import is started again by the scheduler's own ride-along
+    (``advance_langdetect_auto_start``, every collection pass, which resumes when the import ends), with its own checks (the setting on,
+    the model already serving, candidates left). Nothing is started here: no model backend is brought up by an import's end, and the
+    other paused jobs (indexing for Insights) start first."""
+    return None
 
 
 _LANGDETECT_JOB = register_job(
     BackgroundJob(
         "ai-langdetect", "Detecting article languages (AI, unreliable)", _langdetect_worker,
         is_writer=True, cancellable=True,
+        # Row 1110: the run the scheduler starts by itself pauses for an import at its next article (it reads ``ctx.stopping``) and
+        # starts again after it; a run the operator starts (the route below, ``start_for_operator``) is waited for, never paused.
+        resume_after_import=_resume_langdetect_after_import,
+        paused_detail=PAUSED_UNTIL_NEXT_PASS,
     )
 )
 
@@ -874,6 +889,8 @@ def advance_langdetect_auto_start(session) -> dict:
         return {"enabled": True, "skipped": "no unknown-language candidates"}
     try:
         _LANGDETECT_JOB.start(continuous=True)
+    except StartHeldForRestore:
+        return {"enabled": True, "skipped": "an import is running"}  # row 1110: its end starts it again
     except RuntimeError:
         return {"enabled": True, "skipped": "already running"}
     return {"enabled": True, "started": True}
@@ -898,7 +915,7 @@ def ai_detect_language_start(body: LangDetectBody | None = None) -> dict:
     try:
         return {
             "started": True,
-            "job": _LANGDETECT_JOB.start(
+            "job": _LANGDETECT_JOB.start_for_operator(
                 model=b.model, limit=b.limit or _LANGDETECT_LIMIT, continuous=b.continuous
             ),
         }
