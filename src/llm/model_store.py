@@ -570,6 +570,7 @@ MOVE_REFUSED_WHY: tuple[str, ...] = (
     "same-file-unknown",  # whether the two stores are one place could not be tested (no file can be made in the source)
     "not-removed",  # the system refused to remove an original that was to be removed
     "content-differs-before-removal",  # row 1004 (R1009): a copy's bytes no longer match its original's, read again just before removal
+    "copy-not-held",  # row 1016 (R1060), Windows: a copy could not be held shut to writing and deleting before its check
 )
 
 #: Row 1004 (R1009). On Windows ``st_ctime`` is the creation time, so a placed copy rewritten in place and dated back keeps every
@@ -673,6 +674,107 @@ def _contents_match(original: Path, placed: Path, seen: _Seen, was: _Seen) -> bo
         return copy is not None and orig is not None and copy.size == orig.size and copy.hexdigest() == orig.hexdigest()
     except Exception:  # noqa: BLE001 - R1009: a failed comparison counts as a mismatch
         return False
+
+#: Row 1016 (R1060). On Windows each copy the removal relies on is held open, from just before its content check until the
+#: removal loop ends, through a handle that lets others only read it (no FILE_SHARE_WRITE, no FILE_SHARE_DELETE): in that time no
+#: other program opening it through Windows on this computer's own drive or an SMB share can write to it, rename it, replace it
+#: or delete it, so the bytes compared are the bytes kept. Not covered: a kernel driver that skips the share check, and programs
+#: on the file server itself (a Samba or NFS server, WSL's own disk through \\wsl$), which do not see this computer's share
+#: modes. Other computers reaching the same folder over NFS are not covered either. A copy held where the file system does not
+#: enforce the share mode (some user-mode or shared-folder drivers) is caught by a probe right after the hold (``_honoured``) and
+#: not counted as held. A copy that cannot be held so (another program has it open for changing or deleting, the open fails, a path too long
+#: for the plain Windows call) keeps every original: fail safe. POSIX systems have no such share mode; there the look by change
+#: time (and R1011 (b)'s content check) stands. Holding implies the content check (both on Windows; see the call).
+_HOLD_COPIES = os.name == "nt"
+_GENERIC_READ = 0x80000000
+_FILE_SHARE_READ = 0x00000001  # and nothing else: no FILE_SHARE_WRITE (0x2), no FILE_SHARE_DELETE (0x4)
+_OPEN_EXISTING = 3
+_FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000  # a link is opened as itself, as lstat looks at it; a placed copy is never one
+#: The probe after the hold (security read S2 of #2744, R1060 "a filesystem that does not honour it"): an open for writing and
+#: another for deleting, each sharing everything, must then both be refused with a sharing violation. A file system that ignores share modes (some
+#: user-mode or guest shared-folder drivers) lets it through, and the copy is not counted as held. A copy the probe is refused for
+#: another reason (an access check) is not shown held either: fail safe, every original kept.
+_FILE_WRITE_DATA = 0x00000002
+_DELETE = 0x00010000
+_FILE_SHARE_ALL = 0x00000007
+_ERROR_SHARING_VIOLATION = 32
+
+
+class _HeldCopies:
+    """The copies held shut to writing and deleting (Windows), closed together by :meth:`close` (always, in a ``finally``)."""
+
+    def __init__(self) -> None:
+        self._handles: list[int] = []
+        self._k: Any = None
+
+    def _kernel32(self) -> Any:
+        if self._k is None:
+            import ctypes
+            from ctypes import wintypes
+
+            c: Any = ctypes  # WinDLL exists on Windows only
+            k = c.WinDLL("kernel32", use_last_error=True)
+            k.CreateFileW.restype = wintypes.HANDLE
+            k.CreateFileW.argtypes = [
+                wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD,
+                wintypes.HANDLE,
+            ]
+            k.CloseHandle.restype = wintypes.BOOL
+            k.CloseHandle.argtypes = [wintypes.HANDLE]
+            self._k = k
+        return self._k
+
+    def hold(self, placed: Path, seen: _Seen) -> bool:
+        """Open ``placed`` so that others may only read it, and keep it open. True only when it is held AND its name, looked
+        at once the handle is open, is still the file that was read and matched (device, inode, size, modification time):
+        from then on that name can be neither replaced nor removed, so the held file is the named one. False, with nothing
+        held for it, otherwise (any error included)."""
+        try:
+            import ctypes
+
+            k = self._kernel32()
+            invalid = ctypes.c_void_p(-1).value
+            handle = k.CreateFileW(
+                str(placed), _GENERIC_READ, _FILE_SHARE_READ, None, _OPEN_EXISTING, _FILE_FLAG_OPEN_REPARSE_POINT, None
+            )
+            if handle in (None, 0, invalid):
+                return False  # in use for writing or deleting by another program, or refused: not held
+            self._handles.append(int(handle))
+            named = os.lstat(placed)
+            if (named.st_dev, named.st_ino, named.st_size, named.st_mtime_ns) == seen[:4] and self._honoured(placed):
+                return True
+            self._handles.pop()  # not the file that was read: let go of it at once
+            k.CloseHandle(handle)
+            return False
+        except Exception:  # noqa: BLE001 - R1060: a copy that is not shown held is not held
+            return False
+
+    def _honoured(self, placed: Path) -> bool:
+        """Whether the file system enforces the hold just taken: two more opens of ``placed``, sharing everything, one asking
+        to write and one asking to delete, must each fail with a sharing violation (asked apart, so a driver that enforces one
+        of the two and not the other is caught). Any other answer (it opens, or fails for another reason, such as a read-only
+        copy answering "access denied") is not shown enforced: False, and the caller lets go of the hold, which keeps every
+        original. A probe's own handle, if one is made, is closed at once and was never written through."""
+        import ctypes
+
+        k = self._kernel32()
+        invalid = ctypes.c_void_p(-1).value
+        for access in (_FILE_WRITE_DATA, _DELETE):
+            probe = k.CreateFileW(str(placed), access, _FILE_SHARE_ALL, None, _OPEN_EXISTING, _FILE_FLAG_OPEN_REPARSE_POINT, None)
+            if probe not in (None, 0, invalid):
+                k.CloseHandle(probe)
+                return False
+            if ctypes.get_last_error() != _ERROR_SHARING_VIOLATION:
+                return False
+        return True
+
+    def close(self) -> None:
+        """Close every handle this holds (once each); errors are passed over, a close cannot change what was removed."""
+        handles, self._handles = self._handles, []
+        for h in handles:
+            with contextlib.suppress(Exception):
+                self._kernel32().CloseHandle(h)
+
 
 #: What identifies the file that was read and matched: device, inode, size, modification time and change time (ns).
 #: The change time cannot be set back by a program, so a file rewritten or swapped and then dated back still differs
@@ -1256,58 +1358,69 @@ def migrate_ollama_store(
             out["ok"] = False
             return out
 
-        if _content_check_needed([p for f in confirmed for p in (f, confirmed[f][0])]):
-            # Row 1004 (R1009, R1011 (b)): the last step before the first removal, so that a difference keeps EVERY original. Each file the
-            # removal will take is compared, by its bytes, with the copy it relies on; each is then looked at again (above, by
-            # device, inode, size and times) just before its own removal. Read in the reverse of the removal order, so the
-            # file removed first is the one compared last (a blob two models share is compared where the later one lists it). A confirmed original that is
-            # gone at this point was moved by something else (this run has removed nothing yet): refused, not skipped.
-            compared: set[Path] = set()
-            for mf_src, blobs in reversed(plan):
-                for f in (mf_src, *reversed(blobs)):
-                    if f in compared or f not in confirmed:
-                        continue
-                    compared.add(f)
-                    if not os.path.lexists(f) or not _contents_match(f, *confirmed[f]):
-                        out["not_verified"] += 1
-                        out["why"] = "content-differs-before-removal"
-                        out["ok"] = False
-                        return out
+        held = _HeldCopies()  # row 1016: copies held shut to writing and deleting, closed when the removal ends
+        try:
+            if _HOLD_COPIES or _content_check_needed([p for f in confirmed for p in (f, confirmed[f][0])]):
+                # Row 1004 (R1009, R1011 (b)): the last step before the first removal, so that a difference keeps EVERY original. Each file the
+                # removal will take is compared, by its bytes, with the copy it relies on; each is then looked at again (above, by
+                # device, inode, size and times) just before its own removal. Read in the reverse of the removal order, so the
+                # file removed first is the one compared last (a blob two models share is compared where the later one lists it). A confirmed original that is
+                # gone at this point was moved by something else (this run has removed nothing yet): refused, not skipped.
+                # Row 1016 (R1060): on Windows each copy is first held shut to writing and deleting, and stays so until the
+                # removal loop ends (the ``finally`` below closes them): the bytes compared are then the bytes that stay.
+                compared: set[Path] = set()
+                for mf_src, blobs in reversed(plan):
+                    for f in (mf_src, *reversed(blobs)):
+                        if f in compared or f not in confirmed:
+                            continue
+                        compared.add(f)
+                        if _HOLD_COPIES and not held.hold(confirmed[f][0], confirmed[f][1]):
+                            out["not_verified"] += 1
+                            out["why"] = "copy-not-held"
+                            out["ok"] = False
+                            return out
+                        if not os.path.lexists(f) or not _contents_match(f, *confirmed[f]):
+                            out["not_verified"] += 1
+                            out["why"] = "content-differs-before-removal"
+                            out["ok"] = False
+                            return out
 
-        refused = 0  # originals the system would not remove
+            refused = 0  # originals the system would not remove
 
-        def _remove(original: Path) -> bool | None:
-            """True removed, False left (not confirmed, or the system refused), None: its copy is no longer the file
-            that was read, and the whole removal stops."""
-            nonlocal refused
-            if original not in confirmed:
-                return False
-            if not _still_the_copy(original, *confirmed[original]):
-                return None  # looked at again just before its own removal
-            try:
-                original.unlink()
-            except OSError:  # a file we cannot remove stays, is not counted, and the run is not ok (below)
-                refused += 1
-                return False
-            out["removed"] += 1
-            return True
+            def _remove(original: Path) -> bool | None:
+                """True removed, False left (not confirmed, or the system refused), None: its copy is no longer the file
+                that was read, and the whole removal stops."""
+                nonlocal refused
+                if original not in confirmed:
+                    return False
+                if not _still_the_copy(original, *confirmed[original]):
+                    return None  # looked at again just before its own removal
+                try:
+                    original.unlink()
+                except OSError:  # a file we cannot remove stays, is not counted, and the run is not ok (below)
+                    refused += 1
+                    return False
+                out["removed"] += 1
+                return True
 
-        # THE ONLY REMOVAL. A model's blobs first, its manifest last and only when none of its blobs is left: a stop
-        # part-way never leaves an original blob that no manifest lists. A blob two models share goes with the first.
-        for mf_src, blobs in plan:
-            stopped = False
-            for b in blobs:
-                if os.path.lexists(b) and _remove(b) is None:
-                    stopped = True
-                    break  # nothing further is removed
-            if not stopped and not any(os.path.lexists(b) for b in blobs):
-                stopped = _remove(mf_src) is None
-            if stopped:
-                out["not_verified"] += 1
-                out["why"] = "changed-before-removal"
+            # THE ONLY REMOVAL. A model's blobs first, its manifest last and only when none of its blobs is left: a stop
+            # part-way never leaves an original blob that no manifest lists. A blob two models share goes with the first.
+            for mf_src, blobs in plan:
+                stopped = False
+                for b in blobs:
+                    if os.path.lexists(b) and _remove(b) is None:
+                        stopped = True
+                        break  # nothing further is removed
+                if not stopped and not any(os.path.lexists(b) for b in blobs):
+                    stopped = _remove(mf_src) is None
+                if stopped:
+                    out["not_verified"] += 1
+                    out["why"] = "changed-before-removal"
+                    out["ok"] = False
+                    return out
+            if refused:
+                out["why"] = "not-removed"  # ``removed`` counts only what was removed
                 out["ok"] = False
-                return out
-        if refused:
-            out["why"] = "not-removed"  # ``removed`` counts only what was removed
-            out["ok"] = False
+        finally:
+            held.close()
     return out

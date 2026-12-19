@@ -21,6 +21,7 @@ machine or a copied file, never a compromised running session.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import logging
 import os
@@ -30,9 +31,10 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from src.api.action_token import require_this_page
 from src.monitoring import storage_events
 from src.monitoring.secret_scrub import (
     UNENCODABLE_PASSPHRASE,
@@ -100,11 +102,20 @@ def app_lock_state() -> str:
     p = main_db_path()
     if p is None:
         return "unlocked-plaintext"
-    return state_for_header(main_header_state(p))
+    from src.database import encrypt_at_start
+
+    if encrypt_at_start.running():  # row 1021: closed for the whole run, whatever the swapped header and the held key say
+        return "encrypt-at-start"
+    state = state_for_header(main_header_state(p))
+    # Row 1021 (R1062): this start was asked to encrypt the plaintext library before anything opens it (read once per process).
+    if state == "unlocked-plaintext" and encrypt_at_start.asked():
+        return "encrypt-at-start"
+    return state
 
 
-#: The two states the lock gate answers for; everything else is an open store.
-LOCKED_STATES = ("locked", "fresh")
+#: The states the lock gate answers for; everything else is an open store. "encrypt-at-start" (row 1021) is a PLAINTEXT library the
+#: operator asked to encrypt at this start: nothing is opened until the page's answer, and the page says the library is NOT encrypted.
+LOCKED_STATES = ("locked", "fresh", "encrypt-at-start")
 
 
 def app_is_locked() -> bool:
@@ -167,9 +178,18 @@ ALLOWED_ONLY_WHILE_FRESH = (
 )
 
 
+#: Row 1021: the two answers of the page at a start asked to encrypt (exact paths).
+ALLOWED_ONLY_AT_START = (
+    "/api/system/encrypt-at-start",
+    "/api/system/encrypt-at-start/skip",
+)
+
+
 def allowed_while_locked(path: str, state: str) -> bool:
     """Does the lock gate let ``path`` through in ``state`` (one of ``LOCKED_STATES``)?"""
     if any(path == p or path.startswith(p) for p in ALLOWED_WHILE_LOCKED) or path in ALLOWED_EXACT_WHILE_LOCKED:
+        return True
+    if state == "encrypt-at-start" and path in ALLOWED_ONLY_AT_START:
         return True
     return state == "fresh" and path in ALLOWED_ONLY_WHILE_FRESH
 
@@ -452,6 +472,318 @@ def encrypt_db(body: EncryptBody) -> dict:
     return {"encrypted": at_rest["complete"], "reports": reports, "state": app_lock_state(), "at_rest": at_rest}
 
 
+# --- Row 1021 (R1062): "Encrypt at next start" -------------------------------------------------------------------------------
+
+
+class AtNextStartBody(BaseModel):
+    consent: bool = False
+    cancel: bool = False
+
+
+class AtStartBody(BaseModel):
+    passphrase: str
+    confirm: str
+    consent: bool = False
+
+
+#: Why "Encrypt at next start" is not offered (fixed words; the page says each in the operator's language).
+AT_START_NOT_OFFERED = {
+    "not-plaintext": "the library is not an unencrypted store open in this session",
+    "parts": "the library has parts, which are encrypted only from Settings",
+    "fits-now": "there is room to encrypt now",
+    "no-room": "there is not enough free space for two copies either",
+    "not-read": "the free space or a store's size could not be read",
+}
+
+
+def _at_start_offer() -> dict:
+    """Whether "Encrypt at next start" is offered now, and the two figures for the first store that does not fit now: the room
+    for three copies (now) and for two (at the next start), beside the free space. Sizes by stat only, nothing opened."""
+    from src.backup.folder_backup import human_bytes
+    from src.database import at_rest_state, encrypt_at_start
+    from src.database.connect import is_encrypted_file
+    from src.database.encrypt_tool import _disk_free, _library_has_parts, _store_label
+
+    out: dict = {"offered": False, "requested": encrypt_at_start.requested_on_disk()}
+    main = main_db_path()
+    if main is None or app_lock_state() != "unlocked-plaintext":
+        # a request is said only beside a plaintext library: one left beside an encrypted library is stale (removed at boot)
+        return {**out, "requested": False, "why": "not-plaintext"}
+    if _library_has_parts(main):
+        return {**out, "why": "parts"}
+    short = None
+    for name, path in at_rest_state.stores(main):
+        p = Path(path)
+        try:
+            if not p.is_file() or p.stat().st_size == 0 or is_encrypted_file(p) is not False:
+                continue
+            size = p.stat().st_size
+            with contextlib.suppress(FileNotFoundError):  # no log file: nothing beyond the file itself is copied
+                size += os.stat(str(p) + "-wal").st_size
+            free = _disk_free(p.parent)
+        except OSError:
+            return {**out, "why": "not-read"}
+        if free < 2 * size:
+            return {**out, "why": "no-room", "store": _store_label(name), "needed_at_start": human_bytes(2 * size),
+                    "free": human_bytes(free)}
+        if free < 3 * size and short is None:
+            short = (name, size, free)
+    if short is None:
+        return {**out, "why": "fits-now"}
+    name, size, free = short
+    return {**out, "offered": True, "store": _store_label(name), "needed_now": human_bytes(3 * size),
+            "needed_at_start": human_bytes(2 * size), "free": human_bytes(free)}
+
+
+@router.get("/encrypt-at-next-start")
+def encrypt_at_next_start_offer() -> dict:
+    """Row 1021: whether the encryption can be asked for the next start, with both room figures, and whether it already is."""
+    return _at_start_offer()
+
+
+@router.post("/encrypt-at-next-start")
+def encrypt_at_next_start(body: AtNextStartBody) -> dict:
+    """Row 1021 (R1062): ask the next start to encrypt the plaintext library (or ``cancel`` that). Writes a marker that holds no
+    secret and nothing about the operator; the passphrase is typed at that start and never stored. Refused unless offered now."""
+    from src.database import encrypt_at_start
+
+    if body.cancel:
+        if not encrypt_at_start.withdraw():
+            raise HTTPException(status_code=500, detail="the request for the next start could not be removed")
+        return {"requested": False}
+    if not body.consent:
+        raise HTTPException(
+            status_code=400,
+            detail="explicit consent required: there is no recovery and no decryption alternative if the passphrase is lost",
+        )
+    offer = _at_start_offer()
+    if not offer.get("offered"):
+        raise HTTPException(status_code=409, detail=AT_START_NOT_OFFERED.get(str(offer.get("why")), "not offered"))
+    try:
+        encrypt_at_start.request()
+    except OSError:
+        raise HTTPException(status_code=500, detail="the request for the next start could not be written") from None
+    _LOG.info("encryption asked for the next start")
+    return {**_at_start_offer(), "requested": True}
+
+
+#: Row 1021: the library was encrypted at this start but the app could not open it; the key is dropped, so the next look is the
+#: lock screen. Fixed words (never the error's own), translated by the page.
+AT_START_ENCRYPTED_NOT_OPENED = (
+    "The library is now encrypted with this passphrase, but the app could not open it. Unlock it with this passphrase; if that "
+    "fails again, restart the app."
+)
+#: Row 1021: "Start without encrypting" removed the request but the app could not open the (still unencrypted) library.
+AT_START_NOT_OPENED = "The app could not open the library. Restart the app."
+
+
+def _close_until_restart(encrypted: bool, words: str) -> None:
+    """After a failed open at a start asked to encrypt: the app goes offline and the start-up status says ``words`` (so a reload
+    or a second tab is told what the answering page was told). Where no key was held (the library is plaintext, so no lock screen
+    follows) the opening gate stays closed and says the open failed, as after a failed open at boot."""
+    from src.api.startup_status import set_startup
+
+    try:
+        from src.ingest import activate_kill_switch
+
+        activate_kill_switch()
+    except Exception as exc:  # noqa: BLE001 - the gate below is what keeps the app closed
+        log_failure(_LOG, "could not engage airplane mode after a failed open at start", exc, level=logging.WARNING)
+    set_startup("error", "opening the database", error=words, queryable=False)
+    from src.api import main as app_main
+
+    if encrypted:
+        # the key is dropped: the lock gate is closed, and an unlock opens the app the usual way (and says its own status)
+        app_main._boot_open_state = None
+        return
+    app_main._boot_open_state = "failed"
+
+
+def _open_after_the_answer(*, encrypted: bool) -> None:
+    """After the page's answer at a start asked to encrypt: the store opens and the start-up upkeep runs as after an unlock. A
+    failure to open is handled as the unlock handles it: the key (if any) and the engine are dropped, so the app never reads as open
+    when it is not, and the page is told what is true now in fixed words (the migration sentence, or that it could not open)."""
+    from src.api import main as app_main
+    from src.database.connect import set_passphrase
+    from src.database.country_form import MigrationUnfinished
+
+    # The opening gate (row 1076) answers every request until the store is open AND airplane mode is engaged (_finish_unlock
+    # engages it before it returns): the lock gate is already open here (the request is cleared, or the key is held).
+    app_main._boot_open_state = "opening"
+    waits_for_migration = False
+    try:
+        try:
+            _finish_unlock()
+        except MigrationUnfinished:
+            waits_for_migration = True  # not bound: the answer below is a fixed sentence, never the error's own words
+            raise
+    except Exception as exc:
+        log_failure(_LOG, "the library did not open after the answer at start", exc)
+        if encrypted:
+            set_passphrase(None)
+            _close_serves_of_the_cleared_key()
+        try:
+            from src.database.session import dispose_engine
+
+            dispose_engine()
+        except Exception as dispose_exc:  # noqa: BLE001 - a later unlock disposes the engine again before it connects
+            log_failure(_LOG, "engine dispose after a failed open at start failed", dispose_exc, level=logging.DEBUG)
+        words = (
+            "a country-form migration of this store started and did not finish, so it cannot be opened yet. Close "
+            "everything that has the store open and run `open-omniscience migrate-countries` in a terminal: it "
+            "resumes where it stopped, and it names the verified safety copy taken before the run began."
+        ) if waits_for_migration else (AT_START_ENCRYPTED_NOT_OPENED if encrypted else AT_START_NOT_OPENED)
+        _close_until_restart(encrypted, words)
+        raise HTTPException(status_code=409 if waits_for_migration else 500, detail=words) from None
+    app_main._boot_open_state = "open"
+
+
+@router.post("/encrypt-at-start/skip", dependencies=[Depends(require_this_page)])
+def encrypt_at_start_skip() -> dict:
+    """Row 1021: "Start without encrypting": the request is removed and the app starts as usual, unencrypted."""
+    from src.database import encrypt_at_start
+
+    with _AT_START_ONE_AT_A_TIME:  # never beside a running encryption, and never twice
+        if app_lock_state() != "encrypt-at-start" or encrypt_at_start.running():
+            raise HTTPException(status_code=409, detail="this start was not asked to encrypt")
+        from src.api import main as app_main
+
+        # Opus read A of #2744: the opening gate closes BEFORE the request goes, so no request of another tab reaches a data route
+        # in between (the lock gate opens the moment the request is gone)
+        app_main._boot_open_state = "opening"
+        gone = encrypt_at_start.clear()
+        _LOG.info("encryption at this start declined; the app starts unencrypted")
+        _open_after_the_answer(encrypted=False)
+    return {"started": True, "request_removed": gone, "state": app_lock_state()}
+
+
+@router.post("/encrypt-at-start", dependencies=[Depends(require_this_page)])
+def encrypt_at_start_now(body: AtStartBody) -> dict:
+    """Row 1021 (R1062): encrypt the plaintext library at this start, before anything opened it, reading each store directly while
+    it is proven that nothing else in the app has it open (two copies). The passphrase is in this request only. A refusal before the
+    library is encrypted changes nothing and the page asks again (or starts without encrypting); after it, the app opens with the key
+    and the stores left are finished at the next unlock, as after the encrypt button."""
+    from src.api import main as app_main
+    from src.database import at_rest_state, encrypt_at_start
+    from src.database.connect import (
+        SnapshotLeftOnDisk,
+        get_passphrase,
+        invalidate_header_cache,
+        is_encrypted_file,
+        key_generation,
+        set_passphrase,
+    )
+    from src.database.encrypt_tool import (
+        AT_START_REFUSALS,
+        AT_START_REQUEST_LEFT,
+        AT_START_REQUEST_REMOVED,
+        AtStartRefused,
+        EncryptNoRoom,
+        EncryptPartial,
+        EncryptToolError,
+        encrypt_all,
+    )
+
+    if app_lock_state() != "encrypt-at-start":
+        raise HTTPException(status_code=409, detail="this start was not asked to encrypt")
+    if not body.consent:
+        raise HTTPException(
+            status_code=400,
+            detail="explicit consent required: there is no recovery and no decryption alternative if the passphrase is lost",
+        )
+    if body.passphrase != body.confirm:
+        raise HTTPException(status_code=400, detail="passphrases do not match")
+    with scrub_and_reraise(_LOG, "encrypt at start failed", body.passphrase), _AT_START_ONE_AT_A_TIME:
+        if app_lock_state() != "encrypt-at-start":  # a second answer that waited behind the first
+            raise HTTPException(status_code=409, detail="this start was not asked to encrypt")
+        partial: str | None = None
+        refused_at_start: str | None = None  # R1062 as amended 2026-12-19: the library's quiet point was not reached
+        # Whether the library was swapped to ciphertext and its key handed over: the hand-over moves the key generation (never a
+        # held key read as such: OO_DB_PASSPHRASE can hold one beside a plaintext library), or the header reads as ciphertext.
+        # Read ONCE, when the run ends, and that one answer is used below.
+        gen_before = key_generation()
+        swapped = False
+        try:
+            with encrypt_at_start.run_window():
+                try:
+                    reports = encrypt_all(
+                        body.passphrase,
+                        on_library_encrypted=lambda: set_passphrase(body.passphrase),
+                        at_start=True,
+                    )
+                except EncryptPartial as left:
+                    # the run's words, read once and with the passphrase out of them (the page shows them before the app opens)
+                    partial = http_detail(left, "", body.passphrase, withheld=UNREADABLE_TEXT)
+                    reports = {}
+                except EncryptNoRoom as refused:
+                    raise HTTPException(
+                        status_code=507, detail=http_detail(refused, "", body.passphrase, withheld=UNREADABLE_TEXT)
+                    ) from None
+                except AtStartRefused as not_quiet:
+                    # fixed words (no path, no passphrase); the request is removed and the library opens unencrypted below. Said
+                    # as they are only when they ARE one of the four (a driver's error sits in their chain: http_detail would give
+                    # the class only); anything else goes through http_detail
+                    said = str(not_quiet)
+                    refused_at_start = said if said in AT_START_REFUSALS else http_detail(
+                        not_quiet, "", body.passphrase, withheld=UNREADABLE_TEXT
+                    )
+                    reports = {}
+                except SnapshotLeftOnDisk as left_copy:
+                    raise HTTPException(
+                        status_code=500, detail=http_detail(left_copy, "", body.passphrase, withheld=UNREADABLE_TEXT)
+                    ) from None
+                except EncryptToolError as exc:
+                    raise HTTPException(
+                        status_code=400, detail=http_detail(exc, "", body.passphrase, withheld=UNREADABLE_TEXT)
+                    ) from None
+                finally:
+                    # Inside the run window, so the gate stays closed until this is done. Whatever ended the run: once the
+                    # library was handed over it is ciphertext, so the request is done; before that nothing changed, and the page
+                    # asks again.
+                    # the hand-over sets a key; a clear (the panic wipe) also moves the generation but holds none
+                    swapped = key_generation() != gen_before and get_passphrase() is not None
+                    with contextlib.suppress(Exception):  # the header only adds evidence; a failed read never undoes the above
+                        main = main_db_path()
+                        swapped = swapped or (main is not None and is_encrypted_file(main) is True)
+                    if swapped:
+                        app_main._boot_open_state = "opening"  # Opus read A of #2744: the opening gate closes before the request goes
+                        _close_plaintext_serves()  # none is built before this answer; closed all the same, as after the encrypt button
+                        invalidate_header_cache()  # the lock state reads the swapped file's header now, not the cached plaintext one
+                        encrypt_at_start.clear()
+                        _LOG.info("store encrypted at start" + (" (other stores still pending)" if partial is not None else ""))
+        except BaseException as stopped:
+            if swapped:
+                log_failure(_LOG, "the encryption at start stopped after the library was encrypted", stopped, body.passphrase)
+                _open_after_the_answer(encrypted=True)  # the library is ciphertext under the key held: open it, then say the error
+            raise
+        if swapped:
+            _open_after_the_answer(encrypted=True)
+        elif refused_at_start is not None:
+            # R1062 as amended 2026-12-19 (condition 3): the library stays plaintext as recovered, the request is removed (never
+            # retried silently at a later start), the app opens unencrypted, and the page is told why in the fixed words.
+            # The library opens unencrypted whether or not the request could be removed, as "Start without encrypting" does (reads
+            # of #2744 round 2: a request left on disk no longer keeps this start waiting once it was asked, so nothing must be
+            # served before the open). The words say which happened to the request, and the open's own failure after them.
+            app_main._boot_open_state = "opening"
+            gone = encrypt_at_start.clear()
+            _LOG.info("the library was not encrypted at this start (its quiet point was not reached); it opens unencrypted"
+                      + ("" if gone else "; the request could not be removed"))
+            words = f"{refused_at_start} {AT_START_REQUEST_REMOVED if gone else AT_START_REQUEST_LEFT}"
+            try:
+                _open_after_the_answer(encrypted=False)
+            except HTTPException as not_opened:
+                raise HTTPException(status_code=not_opened.status_code, detail=f"{words} {not_opened.detail}") from None
+            raise HTTPException(status_code=409, detail=words)
+    at_rest = at_rest_state.status()
+    out = {"encrypted": at_rest["complete"], "reports": reports, "state": app_lock_state(), "at_rest": at_rest}
+    if partial is not None:
+        out["partial"] = partial
+    return out
+
+
+_AT_START_ONE_AT_A_TIME = threading.Lock()
+
+
 @router.get("/data-location")
 def data_location() -> dict:
     """Where the corpus will live, and whether that is still a choice.
@@ -596,6 +928,7 @@ def lock_state() -> dict:
     from src.database import at_rest_state
     from src.database.connect import have_driver, plaintext_mode
 
+    encrypting = encrypt_at_start_running()  # read first: a run that ends between the two reads is never "waiting, not running"
     state = app_lock_state()
     return {
         "state": state,
@@ -603,12 +936,23 @@ def lock_state() -> dict:
         # lock gate's word, which says whether a key is held, never that it opened the file.
         **_claim_fields(at_rest_state),
         "locked": state in ("locked", "fresh"),
+        # Row 1021: a plaintext library this start was asked to encrypt; the page says it is NOT encrypted yet
+        "encrypt_at_start": state == "encrypt-at-start",
+        # Row 1021: and whether that encryption is running now (the page waits for it to end, never offers the answers again)
+        "encrypting": encrypting and state == "encrypt-at-start",
         "plaintext_mode": plaintext_mode(),
         "driver": have_driver(),
         # Threat model, stated wherever the lock surfaces (CLAUDE.md ruling):
         "threat_model": "Protects a seized or copied database file. "
         "It cannot protect a compromised running session.",
     }
+
+
+def encrypt_at_start_running() -> bool:
+    """Row 1021: whether the encryption asked for at this start is running now."""
+    from src.database import encrypt_at_start
+
+    return encrypt_at_start.running()
 
 
 @router.get("/startup-status")
@@ -949,6 +1293,8 @@ def unlock(body: PassphraseBody) -> dict:
     from src.database.connect import is_encrypted_file
 
     p = main_db_path()
+    if app_lock_state() == "encrypt-at-start":  # row 1021: the start page's answer is awaited or running; nothing opens beside it
+        raise HTTPException(status_code=409, detail="the library is being encrypted at this start, or waits for the answer on this page")
     if p is None or is_encrypted_file(p) is not True:
         raise HTTPException(status_code=409, detail="this store is not locked")
     if not body.passphrase:

@@ -26,10 +26,15 @@ from pathlib import Path
 from typing import Any
 
 from src.database.connect import (
+    NOT_PROVEN_QUIET,
     ExportSourceUnreadable,
+    NotExclusive,
+    NotProvenQuiet,
     SnapshotLeftOnDisk,
+    WalNotEmpty,
     connect,
     is_encrypted_file,
+    reencrypt_direct,
     reencrypt_plain_to,
     snapshot_to_plaintext,
     store_file,
@@ -45,6 +50,101 @@ class EncryptToolError(RuntimeError):
     """Raised when an in-place encryption cannot proceed safely."""
 
 
+class AtStartRefused(EncryptToolError):
+    """Row 1021 (R1062 as amended 2026-12-19, coordinator): the library did not reach its quiet point at a start asked to encrypt
+    (another program has it open or wrote to it, its leftover -wal could not be emptied, its quick check found a problem, or a rollback
+    journal lies beside it). Nothing is encrypted; the caller removes the request and opens the library unencrypted, saying why.
+    Never retried silently at a later start. The words are FIXED and whole (the page translates them as keys)."""
+
+
+#: The refusals of :class:`AtStartRefused`, word for word (keys of the locale files): the REASON, which says the library stays
+#: unencrypted and opens as usual. unlock.py adds ONE of the two request sentences after it (removed, or could not be removed:
+#: the second words never claim a removal that did not happen; reads of #2744 round 2).
+AT_START_OTHER_PROGRAM = (
+    "The library was not encrypted at this start: another program has it open, or wrote to it during the encryption; close that "
+    "program first. It stays unencrypted and opens as usual."
+)
+AT_START_WAL_NOT_EMPTIED = (
+    "The library was not encrypted at this start: the changes left in its write-ahead log by an earlier stop could not be saved "
+    "into it first. It stays unencrypted and opens as usual."
+)
+AT_START_INTEGRITY = (
+    "The library was not encrypted at this start: a quick check of its integrity found a problem. It stays unencrypted and opens as usual."
+)
+AT_START_NOT_OPENED_FOR_CHECK = (
+    "The library was not encrypted at this start: it could not be opened for the checks that come first (it may be read-only, or "
+    "its drive may have failed). It stays unencrypted and opens as usual."
+)
+AT_START_JOURNAL = (
+    "The library was not encrypted at this start: a rollback journal left by an earlier stop lies beside it, which this step does "
+    "not replay. It stays unencrypted and opens as usual."
+)
+AT_START_REFUSALS = frozenset(
+    {AT_START_OTHER_PROGRAM, AT_START_WAL_NOT_EMPTIED, AT_START_INTEGRITY, AT_START_NOT_OPENED_FOR_CHECK, AT_START_JOURNAL}
+)
+#: What happened to the request, said after the reason.
+AT_START_REQUEST_REMOVED = "The request was removed: ask again from Settings once this is resolved."
+AT_START_REQUEST_LEFT = "The request to encrypt at start could not be removed, so the next start asks again."
+
+
+def _settle_library_at_start(p: Path) -> None:
+    """R1062 as amended 2026-12-19 (row 1021, coordinator, conditions 1-4), the library at a start asked to encrypt, before its
+    snapshot: a rollback journal (or a super-journal) beside it is refused, never replayed here. Then ONE standard-library
+    connection (never sqlcipher3 on the live plaintext file, R1012) takes the store's exclusive SQLite lock, folds a leftover
+    ``-wal`` into it (SQLite's own recovery of committed rows, as any start does: the content is kept) and runs ``quick_check``
+    under that lock; afterwards the ``-wal`` must be empty or absent. The lock is let go of when this connection closes, and taken
+    again by the export (:func:`~src.database.connect.reencrypt_direct`) for its whole run: a connection another process makes in
+    between makes that second lock fail, and a write it makes there is seen by the look just before the swap; either refuses.
+    (One lock cannot pass from the standard library's connection to sqlcipher3's: the two do not see each other's POSIX locks.)
+    Runs inside the caller's ``own_opens`` scope. Raises :class:`AtStartRefused`."""
+    import glob
+    import sqlite3
+
+    from src.database.connect import _read_only_uri
+
+    if os.path.lexists(str(p) + "-journal") or glob.glob(glob.escape(str(p)) + "-mj*"):
+        raise AtStartRefused(AT_START_JOURNAL)
+    uri = _read_only_uri(p.resolve())[: -len("?mode=ro")] + "?mode=rw"
+    try:
+        conn = sqlite3.connect(uri, uri=True, timeout=2.0, isolation_level=None, check_same_thread=False)
+    except sqlite3.Error:
+        raise AtStartRefused(AT_START_NOT_OPENED_FOR_CHECK) from None
+    try:
+        try:
+            conn.execute("PRAGMA locking_mode = EXCLUSIVE")
+            conn.execute("BEGIN EXCLUSIVE")
+            conn.execute("COMMIT")
+        except sqlite3.DatabaseError as exc:
+            if isinstance(exc, sqlite3.OperationalError) and _held_by_another(exc):
+                raise AtStartRefused(AT_START_OTHER_PROGRAM) from None
+            name = str(getattr(exc, "sqlite_errorname", "") or "")
+            if name.startswith(("SQLITE_CORRUPT", "SQLITE_NOTADB")):  # the file itself is damaged
+                raise AtStartRefused(AT_START_INTEGRITY) from None
+            raise AtStartRefused(AT_START_NOT_OPENED_FOR_CHECK) from None
+        try:
+            row = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        except sqlite3.DatabaseError:
+            raise AtStartRefused(AT_START_WAL_NOT_EMPTIED) from None
+        if row is None or row[0] != 0:
+            raise AtStartRefused(AT_START_WAL_NOT_EMPTIED)
+        try:
+            ok = conn.execute("PRAGMA quick_check").fetchone()
+        except sqlite3.DatabaseError as exc:
+            if (getattr(exc, "sqlite_errorcode", 0) or 0) & 0xFF not in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):  # extended codes too
+                raise AtStartRefused(AT_START_NOT_OPENED_FOR_CHECK) from None  # a read error is not damage found (round 3 read A)
+            ok = None
+        if ok is None or ok[0] != "ok":
+            raise AtStartRefused(AT_START_INTEGRITY)
+    finally:
+        conn.close()
+    try:
+        wal_bytes = os.stat(str(p) + "-wal").st_size
+    except FileNotFoundError:
+        wal_bytes = 0
+    if wal_bytes != 0:
+        raise AtStartRefused(AT_START_WAL_NOT_EMPTIED)
+
+
 class EncryptNoRoom(EncryptToolError):
     """A store was not encrypted because the room its three copies need is not there, or was not read (row 323, R793). Raised
     before any file is made for that store, so the store is exactly as it was."""
@@ -57,6 +157,15 @@ NO_ROOM = (
     'Not enough free space to encrypt the store "{store}": it needs about {needed} (three copies of the store and its '
     "write-ahead log), only {free} free on its drive. Nothing was changed for this store. Free up space and press "
     '"Encrypt corpus & custody log" again.'
+)
+#: Row 1021 (R1062): the same refusal at the next start, where two copies are enough.
+NO_ROOM_AT_START = (
+    'Not enough free space to encrypt the store "{store}" at this start: it needs about {needed} (two copies of the store and '
+    "its write-ahead log), only {free} free on its drive. Nothing was changed for this store."
+)
+ROOM_NOT_READ_AT_START = (
+    'The store "{store}" was not encrypted at this start: whether its drive has the free space it needs could not be checked '
+    "({reason}). Nothing was changed for this store."
 )
 ROOM_NOT_READ = (
     'The store "{store}" was not encrypted: whether its drive has the free space it needs could not be checked ({reason}). '
@@ -88,7 +197,7 @@ def _disk_free(where: Path) -> int:
     return int(shutil.disk_usage(where).free)
 
 
-def room_refusal(name: str, path: Path | str) -> str | None:
+def room_refusal(name: str, path: Path | str, *, copies: int = 3) -> str | None:
     """The ONE room check before a store is encrypted (row 323, R793), shared by the operator's encrypt and the finish at unlock.
 
     ``None`` when there is room; otherwise the sentence that says why the store is not encrypted. The snapshot, the private copy
@@ -99,24 +208,28 @@ def room_refusal(name: str, path: Path | str) -> str | None:
 
     p = Path(path)
     label = _store_label(name)
+    not_read = ROOM_NOT_READ if copies == 3 else ROOM_NOT_READ_AT_START
     try:
         size = os.stat(p).st_size
     except OSError:
-        return ROOM_NOT_READ.format(store=label, reason=ROOM_REASONS["size"])
+        return not_read.format(store=label, reason=ROOM_REASONS["size"])
     try:
         size += os.stat(str(p) + "-wal").st_size
     except FileNotFoundError:
         pass  # no log file: nothing beyond the file itself is copied
     except OSError:
-        return ROOM_NOT_READ.format(store=label, reason=ROOM_REASONS["log"])
+        return not_read.format(store=label, reason=ROOM_REASONS["log"])
     try:
         free = _disk_free(p.parent)
     except OSError:
-        return ROOM_NOT_READ.format(store=label, reason=ROOM_REASONS["free"])
-    needed = 3 * size  # row 1020 (R1015): the snapshot, the private copy the export reads, the encrypted copy
+        return not_read.format(store=label, reason=ROOM_REASONS["free"])
+    # row 1020 (R1015): the snapshot, the private copy the export reads, the encrypted copy; row 1021 (R1062): at the next start,
+    # where no other connection is proven, no private copy (``copies=2``)
+    needed = copies * size
     if free >= needed:
         return None
-    return NO_ROOM.format(store=label, needed=human_bytes(needed), free=human_bytes(free))
+    words = NO_ROOM if copies == 3 else NO_ROOM_AT_START
+    return words.format(store=label, needed=human_bytes(needed), free=human_bytes(free))
 
 
 def _table_counts(conn) -> dict[str, int]:
@@ -138,9 +251,13 @@ def encrypt_database(
     on_swapped: Callable[[], object] | None = None,
     keep_snapshot_on_failure: bool = True,
     marks: dict | None = None,
+    direct: bool = False,
 ) -> dict:
     """Encrypt one SQLite file in place: snapshot -> export -> verify -> swap. ``marks`` (in memory only, never in the report):
     filled with the swapped file's identity taken just BEFORE its keyed read-back, for the at-rest record (security reads, row 400).
+    ``direct`` (row 1021, R1062: the encryption at the next start only): the export reads the store itself, with no private copy, and
+    only while it is proven that no standard-library connection of this process has it open (:func:`connect.reencrypt_direct`); this
+    call's own standard-library opens (the snapshot, the drain, the checks) are counted as its own and must be closed again.
 
     The live file is replaced only AFTER the encrypted copy passes
     quick_check and per-table count equality. Returns an honest report.
@@ -167,9 +284,17 @@ def encrypt_database(
     removed: list[str] = []  # the side files already gone when a step was refused: what the message may still claim
     swapped = False
     try:
-        snapshot_to_plaintext(p, snapshot)  # inside: a snapshot a full disk cut short is a partial plaintext copy too
+        from src import sqlite_opens
+
+        if direct and not sqlite_opens.proven_closed(p):  # R1062: refused before any file is made (asked again at the export)
+            raise EncryptToolError(sentence.said(NOT_PROVEN_QUIET, name=p.name))
+        if direct and library:  # R1062 as amended 2026-12-19: the quiet point, before anything is made
+            with sqlite_opens.own_opens():
+                _settle_library_at_start(p)
+        with sqlite_opens.own_opens() if direct else nullcontext():
+            snapshot_to_plaintext(p, snapshot)  # inside: a snapshot a full disk cut short is a partial plaintext copy too
         with _exporting():
-            swapped, retired = _export_and_swap(p, key, ts, library, removed)
+            swapped, retired = _export_and_swap(p, key, ts, library, removed, direct=direct)
     except BaseException as failed:
         # R742: an AUTOMATIC retry (the next unlock) that fails before anything was touched drops the snapshot it just made, so a
         # store that keeps failing (a held file, a full disk) does not leave one more full plaintext copy at every start. The
@@ -208,6 +333,7 @@ def encrypt_database(
         "encrypted": True,
         "tables": tables,
         "replaced_file_overwritten": overwritten,
+        "read_directly": direct,  # row 1021: no private copy was made
         "plaintext_snapshot": str(snapshot),
         "snapshot_note": "kept ON PURPOSE as your escape hatch -- delete it once "
         "you have unlocked successfully and are satisfied",
@@ -307,7 +433,14 @@ def _store_seen(p: Path) -> tuple:
     """What a store looks like from outside (row 1005): the main file's size, modification time and header change counter
     (bytes 24-27, which a rollback-journal commit moves), and the ``-wal``'s size, an absent one counted as empty. Taken
     once the ``-wal`` was drained into the main file before the export, and again inside the window: any write by another
-    connection in between changes one of them (a WAL commit grows the drained ``-wal``; a checkpoint writes the main file)."""
+    connection in between changes one of them (a WAL commit grows the drained ``-wal``; a checkpoint writes the main file).
+
+    Stated limit (round 2 reads of #2744): on a file system whose modification times are coarse (two seconds on FAT), a write by
+    another program that commits into the ``-wal``, is checkpointed and has its ``-wal`` truncated back to empty, all within one
+    tick and without changing the file's size, leaves this look unchanged (in WAL mode SQLite need not move the header counter).
+    For the start-time library export, another program is shut out during the export by its exclusive lock; the gap is between
+    the export's close and the swap, a short time in which such a write would also have to happen. Such a write is lost: it is
+    in the plaintext file the swap retires (a later docket row closes this, coordinator 2026-12-19 13:14Z)."""
     st = os.stat(p)
     # Row 1072 (audit D3-10): read through the R789 reader, whose close never drops a lock a connection of this process holds
     with store_file(p) as f:
@@ -383,7 +516,7 @@ def _main_file_digest(p: Path) -> str:
     return h.hexdigest()
 
 
-def _export_drained(p: Path, enc_tmp: Path, key: str, seen: tuple) -> None:
+def _export_drained(p: Path, enc_tmp: Path, key: str, seen: tuple, *, direct: bool = False) -> None:
     """R1013 (amends R1012 (1)) and R1015 (row 1020): the export of a store other than the library, after the drain. The -wal must
     be absent or empty just before the copy; the export then reads a private copy the standard library made of the store
     (:func:`~src.database.connect.private_plain_copy`), never the store itself; the main file's bytes are hashed before and after,
@@ -402,7 +535,9 @@ def _export_drained(p: Path, enc_tmp: Path, key: str, seen: tuple) -> None:
         raise EncryptToolError(sentence.said(_IN_USE_BEFORE_ENCRYPTING, name=p.name))
     before = _main_file_digest(p)
     try:
-        reencrypt_plain_to(p, enc_tmp, key)
+        _export(p, enc_tmp, key, direct)
+    except NotProvenQuiet:
+        raise EncryptToolError(sentence.said(NOT_PROVEN_QUIET, name=p.name)) from None
     except (ExportSourceUnreadable, CipherDatabaseError) as failed:  # never said in the driver's words
         if _main_file_digest(p) != before or _store_seen(p) != seen:
             raise changed from None  # the store was written meanwhile
@@ -455,10 +590,29 @@ def export_running() -> bool:
         return _EXPORTS_RUNNING > 0
 
 
-def _export_and_swap(p: Path, key: str, ts: str, library: bool, removed: list[str]) -> tuple[bool, Path | None]:
+def _export(p: Path, enc_tmp: Path, key: str, direct: bool) -> None:
+    """The encrypted copy: through the private copy (row 1020), or, ``direct`` (row 1021), from the store itself while proven quiet."""
+    if direct:
+        reencrypt_direct(p, enc_tmp, key)
+    else:
+        reencrypt_plain_to(p, enc_tmp, key)
+
+
+def _own_check(own, p: Path, enc_tmp: Path, key: str) -> bool:
+    """:func:`_plaintext_matches_export` inside ``own`` (row 1021: at a start asked to encrypt, the app's own closed reads)."""
+    with own():
+        return _plaintext_matches_export(p, enc_tmp, key)
+
+
+def _export_and_swap(
+    p: Path, key: str, ts: str, library: bool, removed: list[str], *, direct: bool = False
+) -> tuple[bool, Path | None]:
     """Export, verify and swap (the body of :func:`encrypt_database`). ``removed`` collects the side files removed inside the window.
     Returns ``(True, the replaced file's second name or None)`` once the swap is made; raises otherwise."""
+    from src import sqlite_opens
+
     enc_tmp = p.with_name(p.name + f".enc-{ts}")
+    own = sqlite_opens.own_opens if direct else nullcontext  # row 1021: this call's own opens, each closed again
     from src.database.enc_leftover import export_held
 
     with ExitStack() as run_held:  # row 1107: a Delete in any process refuses this copy for the whole run
@@ -471,26 +625,38 @@ def _export_and_swap(p: Path, key: str, ts: str, library: bool, removed: list[st
         try:
             seen = None
             if not library:  # the library keeps its gates (R741); another store has none that holds an outside connection
-                _drain_wal(p)
-                seen = _store_seen(p)
-                # a commit between that drain and that look would be inside ``seen``: a second drain moves it into the main file,
-                # which the look below then sees (an empty -wal drains without writing anything)
-                _drain_wal(p)
+                with own():
+                    _drain_wal(p)
+                    seen = _store_seen(p)
+                    # a commit between that drain and that look would be inside ``seen``: a second drain moves it into the main file,
+                    # which the look below then sees (an empty -wal drains without writing anything)
+                    _drain_wal(p)
                 if _store_seen(p) != seen:
                     raise EncryptToolError(sentence.said(_CHANGED_WHILE_ENCRYPTING, name=p.name))
+            # R1062 as amended 2026-12-19: at a start asked to encrypt, the library as it was just before its export; looked at again
+            # just before the swap, so a write another process makes once the export's lock is let go of refuses (it would land in
+            # the plaintext file the swap retires)
+            direct_seen = _store_seen(p) if direct and library else None
             if seen is None:
                 try:
-                    reencrypt_plain_to(p, enc_tmp, key)
+                    _export(p, enc_tmp, key, direct)
+                except (NotExclusive, WalNotEmpty):  # another process has it open, or wrote to it since the fold
+                    if library:
+                        raise AtStartRefused(AT_START_OTHER_PROGRAM) from None
+                    raise EncryptToolError(sentence.said(NOT_PROVEN_QUIET, name=p.name)) from None
+                except NotProvenQuiet:  # row 1021: refused before any file was made
+                    raise EncryptToolError(sentence.said(NOT_PROVEN_QUIET, name=p.name)) from None
                 except ExportSourceUnreadable:  # row 1017: its fixed words, said as this tool's own refusal
                     raise EncryptToolError(sentence.said(_SOURCE_UNREADABLE, name=p.name)) from None
             else:
-                _export_drained(p, enc_tmp, key, seen)
+                _export_drained(p, enc_tmp, key, seen, direct=direct)
 
-            src = connect(p, check_same_thread=False)
-            try:
-                want = _table_counts(src)
-            finally:
-                src.close()
+            with own():  # row 1021: the app's own check, closed again, never leaves the store unproven for a retry at this start
+                src = connect(p, check_same_thread=False)
+                try:
+                    want = _table_counts(src)
+                finally:
+                    src.close()
             chk = connect(enc_tmp, key=key, check_same_thread=False)
             try:
                 ok = chk.execute("PRAGMA quick_check").fetchone()[0] == "ok"
@@ -498,6 +664,8 @@ def _export_and_swap(p: Path, key: str, ts: str, library: bool, removed: list[st
             finally:
                 chk.close()
             if not ok or got != want:
+                if direct_seen is not None and _store_seen(p) != direct_seen:  # another program wrote to it since the export began
+                    raise AtStartRefused(AT_START_OTHER_PROGRAM)
                 raise EncryptToolError(
                     f"verification failed on {p.name} (quick_check={ok}, counts match="
                     f"{got == want}); the original file is untouched"
@@ -513,6 +681,8 @@ def _export_and_swap(p: Path, key: str, ts: str, library: bool, removed: list[st
                 with probes_held(), _library_window(enc_tmp) if library else nullcontext():
                     if seen is not None and _store_seen(p) != seen:  # row 1005: another connection wrote since the drain
                         raise EncryptToolError(sentence.said(_CHANGED_WHILE_ENCRYPTING, name=p.name))
+                    if direct_seen is not None and _store_seen(p) != direct_seen:  # written since the export began
+                        raise AtStartRefused(AT_START_OTHER_PROGRAM)
                     vanished = False
                     for suffix in ("-wal", "-shm"):
                         stale = p.with_name(p.name + suffix)
@@ -524,7 +694,7 @@ def _export_and_swap(p: Path, key: str, ts: str, library: bool, removed: list[st
                             vanished = True
                             continue
                         removed.append(suffix)
-                    if vanished and not _plaintext_matches_export(p, enc_tmp, key):
+                    if vanished and not _own_check(own, p, enc_tmp, key):
                         raise EncryptToolError(sentence.said(_CHANGED_WHILE_ENCRYPTING, name=p.name))
                     if not library and wal.exists():  # a connection opened and wrote after the side files went
                         raise EncryptToolError(sentence.said(_CHANGED_WHILE_ENCRYPTING, name=p.name))
@@ -671,6 +841,7 @@ def encrypt_store(
     library: bool = False,
     on_swapped: Callable[[], object] | None = None,
     keep_snapshot_on_failure: bool = True,
+    at_start: bool = False,
 ) -> dict:
     """One store's step: encrypt it (idempotent: an already-encrypted store is skipped), read it back with the key, and only then
     add it to the at-rest record (R742). An absent store is skipped and not recorded. The custody log is swapped holding its own
@@ -685,8 +856,17 @@ def encrypt_store(
     # header reads as encrypted, is skipped below and needs no room; a header that could NOT be read is checked too (fail closed:
     # ``encrypt_database`` reads it again, and a second read that says plaintext would otherwise copy it with no check at all).
     p = Path(path)
+    # Row 1021 (R1062): at the next start, a store no standard-library connection of this process is proven to have open is read
+    # directly (two copies); one that is not proven takes the row 1020 path (three copies), and the library itself is refused then.
+    direct = False
+    if at_start and p.is_file():
+        from src import sqlite_opens
+
+        direct = sqlite_opens.proven_closed(p)
+        if not direct and library:
+            raise EncryptToolError(sentence.said(NOT_PROVEN_QUIET, name=p.name))
     if p.is_file() and p.stat().st_size > 0 and is_encrypted_file(p) is not True:
-        refused = room_refusal(name, p)
+        refused = room_refusal(name, p, copies=2 if direct else 3)
         if refused is not None:
             raise EncryptNoRoom(refused)
     if name == "custody":
@@ -698,7 +878,8 @@ def encrypt_store(
     marks: dict = {}
     with guard:
         report = encrypt_database(
-            path, key, library=library, on_swapped=on_swapped, keep_snapshot_on_failure=keep_snapshot_on_failure, marks=marks
+            path, key, library=library, on_swapped=on_swapped, keep_snapshot_on_failure=keep_snapshot_on_failure, marks=marks,
+            direct=direct,
         )
     if report.get("skipped") == "file does not exist":
         return report
@@ -750,7 +931,9 @@ def _still_plaintext(rows: list[tuple[str, Path]]) -> list[str]:
     return [name for name, path in rows if is_encrypted_file(path) is False]
 
 
-def _encrypt_the_rest(rows: list[tuple[str, Path]], key: str, main: Path, reports: dict, reasons: list[str]) -> list[str]:
+def _encrypt_the_rest(
+    rows: list[tuple[str, Path]], key: str, main: Path, reports: dict, reasons: list[str], *, at_start: bool = False
+) -> list[str]:
     """Each store after the library is its own step; one that fails stays plaintext and is named, and the others go on.
 
     A function of its own so the loop has no ``with`` around it in its own scope (tests/test_database_loop_heads_are_classified.py): an
@@ -758,7 +941,8 @@ def _encrypt_the_rest(rows: list[tuple[str, Path]], key: str, main: Path, report
     pending: list[str] = []
     for name, path in rows:
         try:
-            reports[name] = encrypt_store(name, path, key, main=main)
+            # row 1021: at start a failed store leaves no plaintext snapshot behind (it would eat the room the next try needs)
+            reports[name] = encrypt_store(name, path, key, main=main, at_start=at_start, keep_snapshot_on_failure=not at_start)
         except EncryptNoRoom as refused:
             # R793: said to the operator, in its fixed words (no path, no key), beside which stores were not done.
             _LOG.warning("the %s store was not encrypted yet: no room for its copies, or the room was not read; it stays pending", name)
@@ -775,9 +959,12 @@ def _encrypt_the_rest(rows: list[tuple[str, Path]], key: str, main: Path, report
     return pending
 
 
-def encrypt_all(key: str, *, on_library_encrypted: Callable[[], object] | None = None) -> dict:
+def encrypt_all(key: str, *, on_library_encrypted: Callable[[], object] | None = None, at_start: bool = False) -> dict:
     """Encrypt EVERY at-rest store under THE one passphrase (design D6).
     The caller disposes the engine before and re-opens after.
+
+    ``at_start`` (row 1021, R1062): the encryption at the next start, before any engine opened: each store proven quiet is read
+    directly, with no private copy (see :func:`encrypt_store`). A library with parts is not encrypted this way (refused, unchanged).
 
     THE LIST IS THE FEATURE, and it is the part that rots. This function enumerated
     the corpus and the custody log for as long as those were the only two databases.
@@ -823,6 +1010,8 @@ def encrypt_all(key: str, *, on_library_encrypted: Callable[[], object] | None =
 
     with write_lock(), ExitStack() as held:
         parts: list = []
+        if at_start and _library_has_parts(main):  # row 1021: not offered for a library with parts; nothing is changed
+            raise EncryptToolError(AT_START_NOT_WITH_PARTS)
         if _library_has_parts(main):  # looked at under the gate: a part made just before is seen
             try:
                 held.enter_context(segment_open.exclusive_files())
@@ -830,7 +1019,13 @@ def encrypt_all(key: str, *, on_library_encrypted: Callable[[], object] | None =
                 raise EncryptToolError(encrypt_segments.PARTS_BUSY) from None
             # R872 step 0, before the shared file is touched: every part checked, room checked, plaintext parts pinned.
             parts = encrypt_segments.prepare(main, key)
-        return _encrypt_all_locked(rows, key, main, reports, on_library_encrypted, parts)
+        return _encrypt_all_locked(rows, key, main, reports, on_library_encrypted, parts, at_start=at_start)
+
+
+#: Row 1021: the encryption at the next start is not made for a library with parts (their own path needs three copies).
+AT_START_NOT_WITH_PARTS = (
+    "The library was not encrypted at this start: it has parts, which are encrypted only from Settings. Nothing was changed."
+)
 
 
 def _parts_pending(parts: list) -> list[str]:
@@ -849,7 +1044,9 @@ def _library_has_parts(main: Path) -> bool:
         return True
 
 
-def _encrypt_all_locked(rows: list, key: str, main: Path, reports: dict, on_library_encrypted: Any, parts: list) -> dict:
+def _encrypt_all_locked(
+    rows: list, key: str, main: Path, reports: dict, on_library_encrypted: Any, parts: list, *, at_start: bool = False
+) -> dict:
     # The corpus FIRST, alone: a failure here leaves every store as it was (nothing is encrypted yet), so it is raised as before.
     name, path = rows[0]
     # R742: the key is held the moment the library is ciphertext (``on_swapped``, before its read-back), so whatever happens next
@@ -863,7 +1060,9 @@ def _encrypt_all_locked(rows: list, key: str, main: Path, reports: dict, on_libr
             on_library_encrypted()
 
     try:
-        reports[name] = encrypt_store(name, path, key, main=main, library=True, on_swapped=_hand)
+        reports[name] = encrypt_store(
+            name, path, key, main=main, library=True, on_swapped=_hand, keep_snapshot_on_failure=not at_start, at_start=at_start
+        )
     except Exception as exc:
         if not handed:
             raise  # nothing was swapped: every store is as it was, raised as before
@@ -880,7 +1079,7 @@ def _encrypt_all_locked(rows: list, key: str, main: Path, reports: dict, on_libr
         from src.database import encrypt_segments
 
         pending += encrypt_segments.run(parts, key, main, reports, reasons)  # R872: each part, after the shared file
-    pending += _encrypt_the_rest(rows[1:], key, main, reports, reasons)
+    pending += _encrypt_the_rest(rows[1:], key, main, reports, reasons, at_start=at_start)
     if pending:
         raise EncryptPartial(pending, reasons)
     return reports
