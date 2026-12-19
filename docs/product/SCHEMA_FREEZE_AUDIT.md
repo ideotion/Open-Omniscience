@@ -180,7 +180,7 @@ at a time, only when idle, visible and stoppable; every article stays readable, 
 not yet searchable until the last part is done.
 
 **Security read of 2026-12-19 on the two rows above (PR #2742), RULED by the coordinator the same day at 11:37 UTC
-(Plan numbers the ruling).** All twelve points are conditions on whoever builds 1081.19 and 1081.21: (1) the copy stays under the corpus key, never plaintext on disk
+(R1102).** All twelve points are conditions on whoever builds 1081.19 and 1081.21: (1) the copy stays under the corpus key, never plaintext on disk
 at any moment (a byte copy of the ciphertext, its at-rest state equal to the original's as read from the header, temp
 files kept in memory); (2) copy FIRST, then run every check on the copy, and just before the rename confirm the original
 is unchanged (same file, size and time, or a digest taken at copy time), else refuse; (3) the copy lives in the part's own
