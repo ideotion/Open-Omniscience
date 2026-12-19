@@ -301,6 +301,7 @@ def test_a_bad_answer_is_refused_by_name_and_nothing_else_is_tried(monkeypatch, 
     with pytest.raises(F.FetchRefused) as exc:
         F.download("ged", session=object(), robots=lambda u: None)
     assert exc.value.reason == reason and F.failure_reason(exc.value) == reason
+    assert "text/html" not in str(exc.value), "no byte of the server's answer is echoed"
     assert len(seen) == 1
 
 

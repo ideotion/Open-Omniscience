@@ -8459,7 +8459,7 @@ def _latest_ucdp_year() -> int:
 
 def _conflict_iso2_sql() -> str:
     """One UPDATE setting each carried event's country code from its Gleditsch-Ward number and date, as a load does
-    (src/conflict/gw.py iso2_for). Built from the app's own fixed table: integers and two capital letters, never input."""
+    (src/conflict/gw.py iso2_for). Built from the app's own fixed tables: integers, two capital letters and regex-checked dates, never input."""
     from src.conflict.gw import GW_TO_ISO2, PREDECESSOR_UNTIL
 
     whens = " ".join(f"WHEN {int(gw)} THEN '{code}'" for gw, code in sorted(GW_TO_ISO2.items())

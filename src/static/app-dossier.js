@@ -164,7 +164,7 @@
           html += `<span class="muted small">${esc(t("Not loaded on this machine; Settings → Advanced → Conflict events loads it."))}</span></div>`;
           continue;
         }
-        html += `<span class="muted small">${esc(tf("version {version}, loaded {date}", {version: b.version, date: b.loaded_at ? String(b.loaded_at).slice(0, 10) : "?"}))}</span>`;
+        html += `<span class="muted small">${esc(tf("version {version}, loaded {date}", {version: b.version, date: b.loaded_at ? ooIsoDate(b.loaded_at) : "?"}))}</span>`;
         if (!b.events) {
           html += `<div class="muted small">${esc(t("No event of this release has this country's code."))}</div>`;
         } else {

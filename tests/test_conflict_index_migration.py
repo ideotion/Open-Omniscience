@@ -9,6 +9,8 @@ import sqlalchemy as sa
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 
+from tests._app_engine import app_sqlite_engine
+
 _PATH = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "f1150a7c2b9e_conflict_event_country_covering_index.py"
 
 
@@ -36,7 +38,7 @@ def _run(conn, fn):
 
 def test_the_step_swaps_the_index_and_back(tmp_path):
     step = _step()
-    eng = sa.create_engine(f"sqlite:///{tmp_path / 's.db'}")
+    eng = app_sqlite_engine(tmp_path / "s.db")
     with eng.begin() as conn:
         conn.exec_driver_sql("CREATE TABLE conflict_events (id INTEGER PRIMARY KEY, dataset TEXT, version TEXT, iso2 TEXT, "
                              "date_start TEXT, violence_type INTEGER, deaths_low INTEGER, deaths_best INTEGER, "
@@ -54,7 +56,7 @@ def test_the_step_swaps_the_index_and_back(tmp_path):
 
 def test_the_step_does_nothing_without_the_table(tmp_path):
     step = _step()
-    eng = sa.create_engine(f"sqlite:///{tmp_path / 'e.db'}")
+    eng = app_sqlite_engine(tmp_path / "e.db")
     with eng.begin() as conn:
         _run(conn, step.upgrade)
         _run(conn, step.downgrade)

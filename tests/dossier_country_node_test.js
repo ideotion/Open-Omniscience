@@ -38,6 +38,7 @@ const src =
   "function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;'); }\n" +
   "function ooCountryCode(c) { return String(c).toUpperCase(); }\n" +
   "function ooPlaceKind(k) { return {text: String(k || '')}; }\n" +
+  "function ooIsoDate(s, n) { return String(s == null ? '' : s).slice(0, n || 10); }\n" +
   FNS.map(extract).join("\n") + "\n" +
   "module.exports = {" + FNS.join(", ") + "};";
 const R = (() => {
