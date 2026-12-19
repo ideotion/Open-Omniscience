@@ -652,6 +652,12 @@ def verify_bundle(bundle: dict, *, trusted_public_key: str | None = None) -> tup
             return False, "scope is not marked complete (a bundle must hold every article its search matched)"
         if not _same_count(scope.get("match_count"), len(items)):
             return False, "scope count mismatch (the search matched a different number of articles than the bundle holds)"
+    # Row 1178 (R1097): a list's left-out counts, when stated, are two whole numbers and nothing else.
+    if "left_out" in manifest:
+        lo = manifest.get("left_out")
+        if (not isinstance(lo, dict) or set(lo) != {"quarantined", "source_being_deleted"}
+                or any(type(v) is not int or v < 0 for v in lo.values())):
+            return False, "left_out is malformed (the left-out counts must be two whole numbers)"
 
     if trusted_public_key is None:
         return (

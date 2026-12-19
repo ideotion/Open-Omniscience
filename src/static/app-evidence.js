@@ -82,6 +82,15 @@
       return `<p class="card-caveat">${esc(tf("{n} of the listed articles are left out and will not be in the file: {q} set aside (quarantined), {d} from a source being deleted. The file records these counts.", {n: _evNum(q + d), q: _evNum(q), d: _evNum(d)}))}</p>`;
     }
 
+    // row 1178: a save of an explicit list sends back what the review showed, so the server signs exactly that or
+    // refuses; a search or a dossier sends its selection unchanged
+    function evidenceSaveBody(scope, plan) {
+      if (!scope || !Array.isArray(scope.article_ids) || !scope.article_ids.length || !plan) return scope;
+      const lo = plan.left_out || {};
+      return Object.assign({}, scope, {expected: {articles: Number(plan.articles) || 0,
+        left_out: {quarantined: Number(lo.quarantined) || 0, source_being_deleted: Number(lo.source_being_deleted) || 0}}});
+    }
+
     // scope is the selection the file will be written for: the case name it carries is the
     // scope's own, shown as written (an analysis over article ids may carry none)
     function evidenceReviewHtml(plan, t, tf, scope) {
@@ -133,7 +142,7 @@
       if (save) save.disabled = true;
       if (status) status.textContent = t("Writing and signing the bundle…");
       try {
-        const bundle = await api("/api/reports/evidence", {method: "POST", body: JSON.stringify(_evScope)});
+        const bundle = await api("/api/reports/evidence", {method: "POST", body: JSON.stringify(evidenceSaveBody(_evScope, _evPlan))});
         // closed, or reopened on another selection, while the file was being written: the
         // reader cancelled THIS one, so nothing downloads and nothing claims to be saved
         const dlg = $("evidence-review");
@@ -242,6 +251,8 @@
         [/^item count mismatch/, t("The file states a different number of entries than it holds.")],
         [/^scope is not marked complete/, t("The file does not say it holds every article its search matched.")],
         [/^scope count mismatch/, t("The search's match count in the file differs from the number of articles it holds.")],
+        // row 1178
+        [/^left_out is malformed/, t("The counts of left-out articles in the file are damaged.")],
       ];
       const hit = known.find(([rx]) => rx.test(reason));
       return `<p><b>${esc(t("Verification failed"))}</b> · ${esc(hit ? hit[1] : reason)}</p>`;

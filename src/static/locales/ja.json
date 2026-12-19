@@ -6156,6 +6156,7 @@
   "The country list is drafted, not verified — no row has been checked against a primary source, so this share is measured against an unverified denominator. Coverage is a count of calendar ENTRIES, never a claim that an election will be held.": "国リストは草案で、検証されていません — どの行も一次情報源と照合されていないため、この割合は未検証の分母に対して測られています。カバレッジはカレンダー項目の件数であり、選挙が行われるという主張ではありません。",
   "The country outlines underneath come from Natural Earth's own de-facto assignment — a boundary has to be drawn somewhere, and that choice is itself one of the conventions this control lets you compare.": "その下の国境線は Natural Earth 自身の事実上の帰属によるものです — 境界はどこかに引かねばならず、その選択自体が、この操作で見比べられる慣行の一つです。",
   "The country statistics catalogue loads a little on every online pass.": "国別統計のカタログは、オンラインの回ごとに少しずつ読み込まれます。",
+  "The counts of left-out articles in the file are damaged.": "ファイルに記録された除外記事の件数が壊れています。",
   "The counts the export measured while it streamed the corpus, articles first.": "エクスポートがコーパスを読み進めながら計測した件数です。記事が先頭です。",
   "The custody log has entries, but its signing key is not in the keys folder. Put the key back before the next entry: otherwise that entry creates a new key, and the log records the change without the old key's endorsement.": "管理記録ログには項目がありますが、その署名鍵が鍵フォルダーにありません。次の項目の前に鍵を戻してください。そうしないと、その項目が新しい鍵を作成し、ログは古い鍵の承認なしに変更を記録します。",
   "The custody log has no ingest entry yet, so there is no start to measure gaps from.": "保全ログにはまだ取り込みエントリがないため、欠落を測る起点がありません。",

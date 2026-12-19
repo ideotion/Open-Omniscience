@@ -42,6 +42,19 @@ from src.reporting.methods import METHODS_SCHEMA, build_methods_markdown
 router = APIRouter(prefix="/api/reports", tags=["reporting"])
 
 
+class EvidenceLeftOut(BaseModel):
+    quarantined: int = Field(ge=0)
+    source_being_deleted: int = Field(ge=0)
+
+
+class EvidenceExpected(BaseModel):
+    """Row 1178 (R1097): what the review showed for an explicit list, sent back with the save so the file holds exactly
+    that or is refused (409), never a set the reader did not see."""
+
+    articles: int = Field(ge=0)
+    left_out: EvidenceLeftOut
+
+
 class EvidenceRequest(BaseModel):
     article_ids: list[int] | None = None
     query: str | None = None
@@ -50,6 +63,7 @@ class EvidenceRequest(BaseModel):
     # dossier itself rides in the manifest (src.reporting.dossier_evidence).
     dossier_qid: str | None = Field(default=None, max_length=24)
     lang: str | None = Field(default=None, pattern=r"^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})?$")
+    expected: EvidenceExpected | None = None
 
 
 def _dossier(req, db):
@@ -177,12 +191,17 @@ def _selection(req, db) -> tuple[list[int], dict | None, dict | None]:
     A query selects EVERY article it matches (exact count first, refused past the limit with that count, never a
     relevance cut); explicit ids are the caller's own set, refused past the same limit rather than cut. A listed article
     that is quarantined or from a source being deleted is left out (never signed or listed) and counted; a list left
-    with nothing to hold for that reason is refused (422), so nothing is written."""
+    with nothing to hold for that reason is refused (422), so nothing is written. A save that sends back what the review
+    showed (``expected``) is refused (409) when the list no longer gives exactly that."""
     if req.article_ids:
         given = explicit_ids(req.article_ids)
         ids, left_out = gate_listed_ids(db, given)
         if not ids and any(left_out.values()):
             raise listed_all_left_out(left_out)
+        exp = getattr(req, "expected", None)
+        if exp is not None and (exp.articles != len(ids) or exp.left_out.model_dump() != left_out):
+            # the library changed between the review and the save: refuse rather than sign a set the reader did not see
+            raise HTTPException(status_code=409, detail=LIST_CHANGED)
         return ids, None, {"count": len(ids), "left_out": left_out}
     if req.query:
         ids = query_scope_ids(db, req.query)

@@ -121,7 +121,7 @@ def explicit_ids(ids: Sequence[int], *, limit: int | None = None) -> list[int]:
 LISTED_ALL_LEFT_OUT = "listed_all_left_out"
 
 LIST_CHANGED = (
-    "refused: the library changed while this was being made (a listed article was removed or set aside), "
+    "refused: the library changed while this was being made (a listed article was removed, set aside or brought back), "
     "so the file would not hold what the review showed. Nothing was written; try again."
 )
 

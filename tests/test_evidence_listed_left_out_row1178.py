@@ -82,10 +82,11 @@ def test_a_quarantined_listed_article_is_left_out_counted_and_recorded(key_path)
     m = bundle["manifest"]
     assert sorted(it["id"] for it in m["items"]) == sorted(ids[1:]) and m["item_count"] == 3
     assert m["left_out"] == {"quarantined": 1, "source_being_deleted": 0}
-    assert ev.verify_bundle(bundle) == (True, "ok") or ev.verify_bundle(bundle)[0] is True
+    assert ev.verify_bundle(bundle)[0] is True
     assert methods["article_count"] == 3
     md = methods["markdown"]
     assert "- **Left out:** 1 listed article(s), in neither the table nor the count: 1 set aside (quarantined), 0 from a source being deleted." in md
+    assert "the listed ids that are stored articles and not left out, all listed below" in md
     assert "named no stored article" not in md
 
 
@@ -122,7 +123,7 @@ def test_a_clean_list_writes_no_left_out_field(key_path):
         bundle = client.post("/api/reports/evidence", json={"article_ids": ids}).json()
         md = client.post("/api/reports/methods", json={"article_ids": ids}).json()["markdown"]
     assert plan["left_out"] == {"quarantined": 0, "source_being_deleted": 0}
-    assert "left_out" not in bundle["manifest"] and "Left out" not in md
+    assert "left_out" not in bundle["manifest"] and "Left out" not in md and "and not left out" not in md
 
 
 def test_ids_that_name_no_article_are_still_counted_apart(key_path):
@@ -154,6 +155,47 @@ def test_an_article_set_aside_after_the_review_refuses_rather_than_signs_short(k
     assert m.status_code == 409 and m.json()["detail"] == evidence_scope.LIST_CHANGED
 
 
+def test_a_save_that_no_longer_matches_the_review_is_refused(key_path):
+    ids = _seed(3)
+    with TestClient(app) as client:
+        plan = client.post("/api/reports/evidence/plan", json={"article_ids": ids}).json()
+        expected = {"articles": plan["articles"], "left_out": plan["left_out"]}
+        with session_scope() as s:  # set aside while the review is open
+            s.get(Article, ids[0]).quarantined = True
+        late = client.post("/api/reports/evidence", json={"article_ids": ids, "expected": expected})
+        with session_scope() as s:  # and back: the review is true again
+            s.get(Article, ids[0]).quarantined = False
+        ok = client.post("/api/reports/evidence", json={"article_ids": ids, "expected": expected})
+        with session_scope() as s:
+            s.get(Article, ids[1]).quarantined = True
+        plan2 = client.post("/api/reports/evidence/plan", json={"article_ids": ids}).json()
+        with session_scope() as s:  # brought back after a review that showed it left out
+            s.get(Article, ids[1]).quarantined = False
+        back = client.post("/api/reports/evidence", json={"article_ids": ids,
+                                                          "expected": {"articles": plan2["articles"], "left_out": plan2["left_out"]}})
+        bad = client.post("/api/reports/evidence", json={"article_ids": ids,
+                                                         "expected": {"articles": -1, "left_out": {"quarantined": 0, "source_being_deleted": 0}}})
+    assert late.status_code == 409 and late.json()["detail"] == evidence_scope.LIST_CHANGED
+    assert ok.status_code == 200 and ok.json()["manifest"]["item_count"] == 3
+    assert plan2["left_out"]["quarantined"] == 1
+    assert back.status_code == 409 and back.json()["detail"] == evidence_scope.LIST_CHANGED
+    assert bad.status_code == 422
+
+
+def test_the_gate_counts_the_same_across_chunks():
+    ids = _seed(5)
+    with session_scope() as s:
+        s.get(Article, ids[1]).quarantined = True
+        s.get(Article, ids[3]).quarantined = True
+    with _source_being_deleted(ids[0]):
+        other = _seed(2)
+        with session_scope() as s:
+            one = evidence_scope.gate_listed_ids(s, [*ids, *other], chunk=1)
+            big = evidence_scope.gate_listed_ids(s, [*ids, *other])
+    assert one == big
+    assert sorted(one[0]) == sorted(other) and one[1] == {"quarantined": 2, "source_being_deleted": 3}  # each counted once, quarantine first
+
+
 def test_the_left_out_counts_are_inside_the_signature_and_the_verifier_prints_them(tmp_path):
     key = ev.load_or_create_signing_key(tmp_path / "k.pem")
     bundle = ev.build_signed_bundle([], key, listed={"count": 0, "left_out": {"quarantined": 2, "source_being_deleted": 1}})
@@ -167,6 +209,24 @@ def test_the_left_out_counts_are_inside_the_signature_and_the_verifier_prints_th
     assert "left_out       : 2 set aside (quarantined), 1 from a source being deleted (as stated by the signer)" in res.stdout
     bundle["manifest"]["left_out"]["quarantined"] = 0
     assert ev.verify_bundle(bundle)[0] is False
+
+
+@pytest.mark.parametrize("bad", [[2], {"quarantined": "2", "source_being_deleted": 0}, {"quarantined": -1, "source_being_deleted": 0},
+                                 {"quarantined": 1.0, "source_being_deleted": 0}, {"quarantined": True, "source_being_deleted": 0},
+                                 {"quarantined": 1}, {"quarantined": 1, "source_being_deleted": 0, "x": 1}])
+def test_malformed_left_out_counts_fail_verification_even_when_signed(tmp_path, bad):
+    key = ev.load_or_create_signing_key(tmp_path / "k.pem")
+    manifest = ev.build_manifest([])
+    manifest["left_out"] = bad
+    bundle = ev.sign_manifest(manifest, key)
+    ok, reason = ev.verify_bundle(bundle)
+    assert not ok and reason.startswith("left_out is malformed")
+    if not isinstance(bad, dict):
+        f = tmp_path / "b.json"
+        f.write_text(json.dumps(bundle), encoding="utf-8")
+        script = Path(__file__).resolve().parents[1] / "scripts" / "verify_evidence.py"
+        res = subprocess.run([sys.executable, str(script), str(f)], capture_output=True, text=True)
+        assert res.returncode == 1 and "left_out       : present but malformed" in res.stdout
 
 
 def test_the_builder_refuses_a_listed_count_that_is_not_the_items():

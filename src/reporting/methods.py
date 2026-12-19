@@ -93,7 +93,8 @@ def build_methods_markdown(
         lines.append(f"- **Selection:** {given} explicitly listed article id(s) (no query).")
         lo = {k: int(v) for k, v in (left_out or {}).items()}
         n_out = sum(lo.values())
-        lines.append(f"- **Articles selected:** {n} (exact: the listed ids that are stored articles, all listed below"
+        lines.append(f"- **Articles selected:** {n} (exact: the listed ids that are stored articles"
+                     + (" and not left out" if n_out else "") + ", all listed below"
                      + (f"; {given - n - n_out} of the ids named no stored article" if given > n + n_out else "") + ")")
         if n_out:
             lines.append(f"- **Left out:** {n_out} listed article(s), in neither the table nor the count: "

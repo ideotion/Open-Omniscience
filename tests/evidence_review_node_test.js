@@ -40,7 +40,7 @@ function extract(name) {
   return SRC.slice(at, j);
 }
 
-const FNS = ["_evNum", "evidenceLeftOutHtml", "evidenceMembersHtml", "evidenceDossierHtml", "evidenceReviewHtml", "evidenceDoneHtml", "evidenceScopeRefusal"];
+const FNS = ["_evNum", "evidenceLeftOutHtml", "evidenceSaveBody", "evidenceMembersHtml", "evidenceDossierHtml", "evidenceReviewHtml", "evidenceDoneHtml", "evidenceScopeRefusal"];
 const src =
   "function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;'); }\n" +
   FNS.map(extract).join("\n") + "\n" +
@@ -185,5 +185,12 @@ assert.ok(refusal(422, { reason: "listed_all_left_out", quarantined: 1, source_b
 const lc = refusal(409, "refused: the library changed while this was being made (a listed article was removed or set aside), so the file would not hold what the review showed. Nothing was written; try again.");
 assert.ok(lc.includes("would not hold what the review showed") && !lc.includes("search"), lc);
 assert.strictEqual(refusal(422, { reason: "other" }), null);
+// the save of a list sends back what the review showed; a search sends its selection unchanged
+const LS = { article_ids: [3, 4], case_name: null };
+assert.deepStrictEqual(R.evidenceSaveBody(LS, { articles: 2, left_out: { quarantined: 1, source_being_deleted: 0 } }),
+  { article_ids: [3, 4], case_name: null, expected: { articles: 2, left_out: { quarantined: 1, source_being_deleted: 0 } } });
+assert.deepStrictEqual(R.evidenceSaveBody(LS, { articles: 2 }).expected.left_out, { quarantined: 0, source_being_deleted: 0 });
+assert.strictEqual(R.evidenceSaveBody(SCOPE_Q, PLAN), SCOPE_Q);
+assert.ok(!("expected" in LS), "the dialog's own selection is not changed");
 
 console.log("evidence review node test: all checks passed");
