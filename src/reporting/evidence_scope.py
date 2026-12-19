@@ -144,9 +144,10 @@ def _bounded_refusal(exc: StatementTimeout) -> HTTPException:
     """Row 1179: a scope count stopped by the statement deadline (or the memory stop) is a 503 that says so; nothing is
     written, as for every other refusal before the key."""
     if isinstance(exc, MemoryShort):
-        # its message is our own text (the reason and the memory figures, no query, no SQL); http_detail would reduce
-        # it to the class name when the stop came mid-read, because the driver's interrupt is chained under it
-        return HTTPException(status_code=503, detail=str(exc))
+        # its message is our own text (the reason and the memory figures, no query, no SQL), but http_detail reduces
+        # it to the class name when the stop came mid-read, because the driver's interrupt is chained under it: an
+        # unchained copy keeps the words and still passes the scrub
+        return HTTPException(status_code=503, detail=http_detail(MemoryShort(str(exc))))
     return HTTPException(status_code=503, detail=SCOPE_COUNT_TIMEOUT)
 
 
