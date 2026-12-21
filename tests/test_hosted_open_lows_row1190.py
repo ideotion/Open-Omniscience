@@ -327,6 +327,7 @@ def test_a_refused_second_open_of_a_verified_file_leaves_it_verified(tmp_path):
     other = _plain(tmp_path / "other.db")
     holder = connect_mod.connect(p, sqlcipher_host=True)  # hosted and checked
     ident = connect_mod._file_ident(p)
+    swapped = connect_mod._file_ident(other)
 
     def opener(factory):
         conn = sqc.connect(str(p), factory=factory)
@@ -340,9 +341,46 @@ def test_a_refused_second_open_of_a_verified_file_leaves_it_verified(tmp_path):
         os.replace(p, tmp_path / "other-back.db")
         os.rename(tmp_path / "moved.db", p)
         assert connect_mod._HOSTED.get(ident) == 1 and ident not in connect_mod._UNVERIFIED
+        assert swapped not in connect_mod._HOSTED and swapped not in connect_mod._UNVERIFIED
         again = connect_mod.connect(p, sqlcipher_host=True)
         again.close()
     finally:
+        holder.close()
+    assert ident not in connect_mod._HOSTED and ident not in connect_mod._UNVERIFIED
+
+
+@needs_driver
+@posix_only
+def test_a_failed_close_beside_a_verified_holder_marks_the_file_again(tmp_path):
+    """Row 1190 (read on d65f74084): a refused second open of a verified file whose close fails holds a count that may
+    never be given back, so the file stops reading as verified until every count is gone."""
+    p = _plain(tmp_path / "store.db")
+    other = _plain(tmp_path / "other.db")
+    holder = connect_mod.connect(p, sqlcipher_host=True)  # hosted and checked
+    ident = connect_mod._file_ident(p)
+    kept: list = []
+
+    def swap():  # the name leads to another file by the end of the open: refused
+        os.rename(p, tmp_path / "moved.db")
+        os.replace(other, p)
+
+    opener = _stuck_opener(p, kept, RuntimeError("simulated failed close"))
+
+    def open_then_swap(factory):
+        conn = opener(factory)
+        swap()
+        return conn
+
+    try:
+        with pytest.raises(SharedOpenRefused):
+            connect_mod.open_hosted(p, open_then_swap)
+        assert connect_mod._HOSTED.get(ident) == 2 and ident in connect_mod._UNVERIFIED
+    finally:
+        os.replace(p, tmp_path / "other-back.db")
+        os.rename(tmp_path / "moved.db", p)
+        if kept:
+            type(kept[0]).fail = False
+            kept[0].close()
         holder.close()
     assert ident not in connect_mod._HOSTED and ident not in connect_mod._UNVERIFIED
 

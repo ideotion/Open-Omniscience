@@ -1675,9 +1675,10 @@ _hosted_depth = threading.local()
 #: is always a VERIFIED hosting (a second open of the same file may then skip the reads: no standard-library connection
 #: was beside the first, and none has opened since, the audit hook refusing them).
 _HOSTING_OPENS = threading.Lock()
-#: Files whose count in ``_HOSTED`` was left by a refused open whose close failed (the connection stays open, the marking
-#: kept), or that a refused open's name led to instead (row 1190, from the refusal until that connection closes, unless the
-#: file was already hosted and verified): that hosting was never verified, so the next hosted open of it checks again.
+#: Files a refused hosted open marked as never verified (row 1190: set before its close is tried, unless the file was
+#: already hosted and verified, and set then too if that close fails, a count that may never be given back being no proof),
+#: or that a refused open's name led to instead (from the refusal until that connection closes, unless the file was already
+#: hosted and verified). A count reaching zero takes the mark away; until then the next hosted open of the file checks again.
 _UNVERIFIED: set[_Ident] = set()
 #: Releases, queued first and applied by whoever holds ``_HOSTED_LOCK`` next: a close can run inside garbage collection
 #: (a finalizer) while another thread holds the lock, and a release applied late only refuses a little longer.
@@ -1920,13 +1921,17 @@ def open_hosted(path: Path | str, opener: Any) -> Any:
                 # takes the mark away with the count (``_drain_releases_locked``). Stated limit: an interrupt landing in the
                 # few steps between entering this handler and the mark (the lock's setup, the ``add``) still leaves it
                 # unmarked; closing that would take signal masking. A file already hosted and verified keeps its standing:
-                # the connection beside its holder is a sqlcipher3 one, which leaves that verification true.
+                # the connection beside its holder is a sqlcipher3 one, which leaves that verification true (unless its close
+                # fails, below).
                 if not already:
                     with _hosted_locked():
                         _UNVERIFIED.add(ident)
                 try:
                     conn.close()
                 except BaseException as close_exc:  # still open: its __del__ releases after its close
+                    if already:  # its count may never be given back (a later close can fail too): no longer proof
+                        with _hosted_locked():
+                            _UNVERIFIED.add(ident)
                     if not isinstance(close_exc, Exception):
                         raise  # an interrupt goes on in place of the refusal (which stays its __context__)
                 else:
