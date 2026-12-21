@@ -1891,13 +1891,13 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
     se puede hacer y comprobar (Linux y macOS vacían cada volumen en el disco, descartan sus páginas en caché y
     luego comprueban que no queda ninguna en memoria; Windows lee sin pasar por su caché de archivos), así que
     detecta una unidad que aceptó la escritura y guardó otra cosa; el panel de finalización
-    indica entonces **"Verificado"**. Ninguna relectura llega más allá de la caché interna de la propia unidad.
+    indica entonces **"Verificada"**. Ninguna relectura llega más allá de la caché interna de la propia unidad.
     Donde no se puede hacer o comprobar (una carpeta compartida en red; una imagen de disco o un contenedor de archivos;
     ZFS, btrfs, tmpfs, FUSE u otro sistema de archivos cuya caché no se puede comprobar; en
     Windows, un volumen cuyo tamaño de sector supera 4 KiB, o un archivo comprimido, cifrado (EFS),
     disperso o deduplicado),
     la relectura solo puede mostrar los bytes que envió este equipo: el
-    panel indica entonces **"Escrito y releído"**, nunca "Verificado" (la paridad y las sumas de verificación que lee
+    panel indica entonces **"Escrito y releído"**, nunca "Verificada" (la paridad y las sumas de verificación que lee
     una restauración siguen comprobando la unidad). Si no indica ninguna de las dos cosas, dice cuál de los cuatro
     motivos se aplica: la verificación estaba desactivada, se canceló, el conjunto no se pudo
     volver a leer, o **falló**, y nombra los volúmenes.

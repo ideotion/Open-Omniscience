@@ -1974,7 +1974,7 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
     Là où cela ne peut pas être fait ou vérifié (un partage réseau ; une image disque ou un conteneur de fichiers ;
     ZFS, btrfs, tmpfs, FUSE ou un autre système de fichiers dont le cache ne peut pas être vérifié ; sous
     Windows, un volume dont la taille de secteur dépasse 4 Kio, ou un fichier compressé, chiffré (EFS),
-    fragmenté (sparse) ou dédupliqué),
+    creux (sparse) ou dédupliqué),
     la relecture ne peut montrer que les octets que cet ordinateur a envoyés : le
     panneau affiche alors **« Écrit et relu »**, jamais « Vérifiée » (la parité et les sommes de contrôle
     que lit une restauration vérifient toujours le disque). S'il n'affiche ni l'un ni l'autre, il indique laquelle des quatre

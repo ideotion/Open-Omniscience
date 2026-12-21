@@ -8,14 +8,15 @@ translation cannot translate, and so must carry over unchanged:
 
 * every inline code span of an English section (commands, paths, variables, endpoints, numbers in code) must appear in the
   same section of the translation, as often as in the English;
-* every line of a code fence must appear in the same section of the translation, except a line that is a ``#`` comment
-  (a translation may translate those);
+* every line of a code fence must appear in the same section of the translation, except a line that is only a ``#``
+  comment (a translation may translate those); a comment trailing a command stays English, since it carries meaning
+  such as an exit code;
 * the section's list items, table rows and paragraphs (blocks between blank lines) must be as many as in the English;
   the text before the first heading is left out of the paragraph count, since a translation opens with its AI-written banner.
 
 What it cannot see: prose. A sentence dropped from inside a paragraph or a list item, with no code span in it, leaves every
 count the same (the 2026-12-21 reads of rows 1167/1168 found two such passages in four languages after this check passed).
-A code span broken across a line is not read either. Passing this test says the shape and the code agree with the English,
+A code span broken across a line is not read either, nor a fence indented four spaces or more. Passing this test says the shape and the code agree with the English,
 not that the translation says everything the English says; that is what the reads of each PR are for.
 
 Sections are the text between headings outside code fences, in order (the skeleton test guarantees they pair up). A
@@ -174,13 +175,15 @@ def test_the_check_reddens_on_a_missing_table_row_or_fence_line_but_not_a_transl
     found = section_gaps(english, english.replace(old, "python scripts/verify_custody.py custody_bundle.json [--pin]"))
     assert any("code-fence lines missing" in w and "--accept-unendorsed-rotation" in w for _, w in found), found
     quick = (_DOCS / "QUICKSTART.md").read_text(encoding="utf-8")
+    lines = quick.splitlines()
     opener: str | None = None
-    comment = None
-    for line in quick.splitlines():
+    at = None
+    for i, line in enumerate(lines):
         was_open = opener is not None
         opener = _fence_toggle(line, opener)
         if was_open and opener is not None and line.lstrip().startswith("#"):
-            comment = line
+            at = i
             break
-    assert comment is not None
-    assert section_gaps(quick, quick.replace(comment, comment.split("#")[0] + "# traduit", 1)) == []
+    assert at is not None
+    lines[at] = lines[at].split("#")[0] + "# traduit"
+    assert section_gaps(quick, "\n".join(lines)) == []
