@@ -31,6 +31,7 @@ protection is the artifact's own OOENC1 envelope).
 
 from __future__ import annotations
 
+import collections
 import contextlib
 import contextvars
 import errno
@@ -45,6 +46,7 @@ import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path, PurePath, PureWindowsPath
+from typing import Any
 
 if os.name != "nt":
     import fcntl
@@ -1232,13 +1234,17 @@ def _connect(
         if sqlcipher_host:
             # A plaintext store opened through the encrypting driver, keyless: the same plaintext file, on a connection
             # that can ATTACH an encrypted staged copy with its key (R829 A2 on a plaintext install).
+            # Row 1019 (R1061): only while no standard-library connection of this process holds the file, and none may
+            # open it until this one closes (:func:`open_hosted`: two SQLite libraries do not see each other's locks).
             from sqlcipher3 import dbapi2 as sqc
 
             if read_only:
-                return sqc.connect(
-                    _read_only_target(p, immutable=immutable), uri=True, check_same_thread=check_same_thread, timeout=timeout
-                )
-            return sqc.connect(str(p), check_same_thread=check_same_thread, timeout=timeout)
+                return open_hosted(p, lambda factory: sqc.connect(
+                    _read_only_target(p, immutable=immutable), uri=True, check_same_thread=check_same_thread, timeout=timeout,
+                    factory=factory,
+                ))
+            return open_hosted(p, lambda factory: sqc.connect(
+                str(p), check_same_thread=check_same_thread, timeout=timeout, factory=factory))
         if read_only:
             return sqlite3.connect(
                 _read_only_target(p, immutable=immutable), uri=True, check_same_thread=check_same_thread, timeout=timeout
@@ -1619,6 +1625,319 @@ def _fd_on(fds: list[str], ident: tuple[int, int]) -> bool:
     return False
 
 
+# --------------------------------------------------------------------------------------------------------------------- #
+#  Row 1019 (R1061): a plaintext file opened through the encrypting driver is held by it alone
+# --------------------------------------------------------------------------------------------------------------------- #
+#: Row 1019: the refusal when another connection of this process holds the file (fixed words, never a path).
+_HELD_BESIDE = ("a database file is open on another connection of this app through the other SQLite library, so it was not "
+                "opened beside it; try again once that work has finished")
+#: Row 1019: the refusal when this process's open descriptors could not be read (fixed words, never a path).
+_CANNOT_TELL = ("it could not be checked whether another connection of this app holds this database file through the other "
+                "SQLite library, so it was not opened")
+
+
+class SharedOpenRefused(sqlite3.OperationalError):
+    """Row 1019 (R1061): a plaintext file was not opened through one SQLite library while this process holds it through the
+    other. sqlcipher3 and the standard library each carry their own SQLite, and two SQLite libraries in one process do not
+    see each other's POSIX locks (row 1020: a sqlcipher3 open can truncate the ``-shm`` under a standard-library connection,
+    SIGBUS; a close can remove the ``-wal`` it still uses). A ``sqlite3.OperationalError``, so every caller that handles a
+    failed open handles this one. Its words are one of two fixed sentences, never a path or a driver's text, so a record
+    may keep them: ``secret_scrub.is_driver_error`` keeps them only while ``args`` is exactly one of ``_oo_fixed_words`` and no
+    note was added. Raised inside the handling of a driver error, the record withholds the chain as it does for any driver
+    error (stated limit: safe side)."""
+
+    _oo_fixed_words: tuple[str, ...] = (_HELD_BESIDE, _CANNOT_TELL)
+
+    def __init__(self, *, cannot_tell: bool = False) -> None:
+        self.cannot_tell = cannot_tell
+        super().__init__(_CANNOT_TELL if cannot_tell else _HELD_BESIDE)
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        # BaseException rebuilds as cls(*args); this one takes no positional message, so copy and pickle go by the kind.
+        return (_rebuild_shared_open_refused, (self.cannot_tell,))
+
+
+def _rebuild_shared_open_refused(cannot_tell: bool) -> SharedOpenRefused:
+    return SharedOpenRefused(cannot_tell=cannot_tell)
+
+
+#: Row 1019: the identity of a file: (device, inode), or (device, real path) on a volume that reports no inode numbers
+#: (FAT/exFAT, some network and FUSE mounts give every file ``st_ino == 0``; keying those by (device, 0) would make every
+#: file of the volume one file).
+_Ident = tuple[int, int | str]
+#: Row 1019: the plaintext files a sqlcipher3 connection of this process holds right now, by identity, with how many.
+_HOSTED: dict[_Ident, int] = {}
+_HOSTED_LOCK = threading.RLock()  # re-entrant: a finalizer run inside a region that holds it may open a file (the hook)
+#: How deep this thread is inside ``_HOSTED_LOCK``: releases are applied only at depth 1, never in the middle of an outer
+#: read-modify-write of ``_HOSTED`` that a finalizer interrupted (that would lose a count: a file refused for good).
+_hosted_depth = threading.local()
+#: One hosted open at a time, from its marking through its second descriptor read, so a count above zero in ``_HOSTED``
+#: is always a VERIFIED hosting (a second open of the same file may then skip the reads: no standard-library connection
+#: was beside the first, and none has opened since, the audit hook refusing them).
+_HOSTING_OPENS = threading.Lock()
+#: Files whose count in ``_HOSTED`` was left by a refused open whose close failed (the connection stays open, the marking
+#: kept): that hosting was never verified, so the next hosted open of the file reads the descriptors again.
+_UNVERIFIED: set[_Ident] = set()
+#: Releases, queued first and applied by whoever holds ``_HOSTED_LOCK`` next: a close can run inside garbage collection
+#: (a finalizer) while another thread holds the lock, and a release applied late only refuses a little longer.
+_RELEASES: collections.deque[_Ident] = collections.deque()
+_HOSTED_HOOK_ADDED = False
+_hook_target: Any = None  # src.paths.sqlite_target, imported once when the hook is installed
+
+
+def _file_ident(path: Any) -> _Ident | None:
+    try:
+        st = os.stat(path)
+    except (OSError, TypeError, ValueError):
+        return None
+    if st.st_ino:
+        return (st.st_dev, st.st_ino)
+    try:
+        return (st.st_dev, os.path.realpath(path))
+    except (OSError, TypeError, ValueError):
+        return None
+
+
+def _descriptors_on(ident: _Ident) -> int | None:
+    """Row 1019: how many descriptors of this process are on the file ``ident`` (every SQLite connection keeps its main
+    file open for its whole life, whatever its library; so does any other open of the file), R789's parked header readers
+    left out. ``/proc/self/fd`` (Linux) or ``/dev/fd`` (macOS), each number read with ``fstat`` only, so no descriptor is
+    opened on the file. None on Windows only, where both libraries' locks are the system's per-handle locks, which each
+    library sees. Where it cannot tell, -1: the caller refuses (a system other than Linux, macOS and Windows, a listing
+    that cannot be read, a volume without inode numbers whose descriptors cannot be named)."""
+    if os.name == "nt":
+        return None
+    # /dev/fd lists every descriptor on macOS; elsewhere (a BSD without fdescfs) it can list only 0-2: cannot tell.
+    listing = "/proc/self/fd" if os.path.isdir("/proc/self/fd") else "/dev/fd" if sys.platform == "darwin" else ""
+    if not listing or not os.path.isdir(listing):
+        return -1
+    try:
+        names = os.listdir(listing)
+        readers = _parked_reader_numbers()
+    except Exception:  # noqa: BLE001 - cannot tell: refused
+        return -1
+    count = 0
+    for name in names:
+        if name in readers:
+            continue
+        try:
+            st = os.fstat(int(name))
+        except (OSError, ValueError):
+            continue  # closed meanwhile, or the listing's own descriptor
+        if isinstance(ident[1], int):
+            if (st.st_dev, st.st_ino) == ident:
+                count += 1
+        elif st.st_dev == ident[0] and not st.st_ino:
+            if listing != "/proc/self/fd":
+                return -1  # a descriptor on this inode-less volume that cannot be named
+            try:
+                if os.path.realpath(os.readlink(os.path.join(listing, name))) == ident[1]:
+                    count += 1
+            except OSError:
+                return -1
+    return count
+
+
+@contextlib.contextmanager
+def _hosted_locked() -> Iterator[None]:
+    with _HOSTED_LOCK:
+        prev = getattr(_hosted_depth, "n", 0)
+        try:
+            _hosted_depth.n = prev + 1
+            yield
+            if prev == 0:
+                _drain_releases_locked()  # what a finalizer queued inside this section, now that no update is under way
+        finally:
+            _hosted_depth.n = prev
+
+
+def _drain_releases_locked() -> None:
+    if getattr(_hosted_depth, "n", 0) > 1:
+        return  # nested (a finalizer inside an outer section): the outer section applies it when it ends
+    while _RELEASES:
+        ident = _RELEASES.popleft()
+        n = _HOSTED.get(ident, 0) - 1
+        if n > 0:
+            _HOSTED[ident] = n
+        else:
+            _HOSTED.pop(ident, None)
+            _UNVERIFIED.discard(ident)
+
+
+def _refuse_hosted_open(event: str, args: tuple) -> None:
+    """``sys.addaudithook`` for CPython's ``sqlite3.connect`` event (raised BEFORE the standard library opens anything): an
+    open of a file a sqlcipher3 connection of this process holds is refused (raising from an audit hook fails that open).
+    Returns at once while nothing is held. sqlcipher3 raises no audit event, so its own opens never reach here. A name
+    that starts with ``file:`` is read as a URI (the event does not say whether ``uri=True`` was passed): at worst a
+    refusal of a file that was not the one meant. Anything unexpected while something is held refuses, by name."""
+    if event != "sqlite3.connect" or not _HOSTED:
+        return
+    try:
+        name = args[0] if args else None
+        if isinstance(name, bytes):
+            name = os.fsdecode(name)
+        if not isinstance(name, (str, os.PathLike)):
+            return
+        target = _hook_target(os.fspath(name))
+        ident = _file_ident(target) if target else None
+        if ident is None:
+            return
+        with _hosted_locked():
+            _drain_releases_locked()
+            held = _HOSTED.get(ident, 0) > 0
+    except Exception:  # noqa: BLE001 - cannot tell while a file is hosted: refused
+        held = True
+    if held:
+        _forget_pending_open()
+        raise SharedOpenRefused()
+
+
+def _forget_pending_open() -> None:
+    """A refused open never reports a handle: take back the in-flight mark R789's hook (which ran first) just counted, so
+    header readers are not parked for ``_AUDIT_STALE_S`` after every refusal."""
+    with _hdr_lock:
+        pending = _audit_pending.get(threading.get_ident())
+        if pending:
+            pending.pop()
+
+
+def _add_hosted_hook_once() -> None:
+    """Install the refusal of standard opens of a hosted file, on every system: on Windows too, where the two libraries
+    do see each other's locks, the refusal stays on purpose (one rule everywhere; the files hosted are the app's own
+    working copies, which nothing else opens meanwhile, so it costs nothing there)."""
+    global _HOSTED_HOOK_ADDED, _hook_target
+    with _HOSTED_LOCK:
+        if _HOSTED_HOOK_ADDED:
+            return
+        from src.paths import sqlite_target
+
+        _hook_target = sqlite_target
+        sys.addaudithook(_refuse_hosted_open)
+        _HOSTED_HOOK_ADDED = True  # only once it is really in place
+
+
+def _release_hosted(ident: _Ident) -> None:
+    """Queue the release and apply it now if the lock is free: never waits (it can run inside garbage collection)."""
+    _RELEASES.append(ident)
+    if getattr(_hosted_depth, "n", 0):
+        return  # this thread is inside a section already: the section applies the queue when it ends
+    got = False
+    try:
+        got = _HOSTED_LOCK.acquire(blocking=False)
+        if got:
+            _hosted_depth.n = 1
+            _drain_releases_locked()
+    finally:
+        if got:
+            _hosted_depth.n = 0
+            _HOSTED_LOCK.release()
+
+
+def hosted_holds(path: Path | str) -> bool:
+    """Row 1019: whether a sqlcipher3 connection of this process holds the plaintext file at ``path`` right now."""
+    ident = _file_ident(path)
+    if ident is None:
+        return False
+    with _hosted_locked():
+        _drain_releases_locked()
+        return _HOSTED.get(ident, 0) > 0
+
+
+def open_hosted(path: Path | str, opener: Any) -> Any:
+    """Row 1019 (R1061): open the PLAINTEXT file ``path`` through sqlcipher3 only while no other descriptor of this process
+    is on it, and keep every ``sqlite3.connect`` of it refused until that connection closes.
+
+    ``opener(factory)`` makes the connection (the driver's ``connect`` given ``factory=factory``). One hosted open runs at
+    a time. The file is marked as hosted (from then on the audit hook refuses any ``sqlite3.connect`` of it), then the descriptors of
+    this process are read (:func:`_descriptors_on`): any on the file (a standard-library connection holding it, or any
+    other open of it; R789's parked header readers aside) refuses with :class:`SharedOpenRefused` and nothing is opened.
+    They are read again once the connection is open: more than its own one refuses too, for a standard-library open that
+    passed the hook before the marking and opened since. A standard-library open that passed the hook before the marking
+    but reaches its own file open only after that second read is not seen (usually microseconds; longer if that thread is
+    descheduled), on files (a merge's working copy, a library part being rewritten, an import's staged member) no other
+    part of the app opens meanwhile; and a refusal by the second read closes the new connection, which on POSIX drops
+    this process's locks on the file, the racing connection's included.
+    The marking ends once the connection's close has succeeded (:class:`~src.database.sqlcipher_hosted.HostedConnection`:
+    its own ``close``, or the close its ``__del__`` makes when it is collected unclosed, which runs before the handle is
+    freed); a close that fails keeps it, so the file stays refused rather than shared. The proof is per process: another
+    process's connection is not this hazard, its locks are seen."""
+    from src.database.sqlcipher_hosted import HostedConnection
+
+    ident = _file_ident(path)
+    if ident is None:
+        raise FileNotFoundError(sentence.said("{p_name} is not there to open", p_name=Path(path).name))
+    _add_hosted_hook_once()
+    once = threading.Lock()
+
+    def release() -> None:  # called once the connection's close succeeded; once, even from two threads
+        if once.acquire(blocking=False):
+            _release_hosted(ident)
+
+    with _HOSTING_OPENS:
+        with _hosted_locked():
+            _drain_releases_locked()
+            # Verified (one hosted open at a time): no standard-library connection beside the first, none opened since.
+            already = _HOSTED.get(ident, 0) > 0 and ident not in _UNVERIFIED
+            _HOSTED[ident] = _HOSTED.get(ident, 0) + 1
+        conn = None
+        try:
+            if not already:
+                seen = _descriptors_on(ident)
+                if seen == -1:
+                    raise SharedOpenRefused(cannot_tell=True)
+                if seen:
+                    raise SharedOpenRefused()
+            conn = opener(HostedConnection)
+            conn._oo_release = release  # from here every successful close releases it, collected or not
+            if _file_ident(path) != ident:
+                raise SharedOpenRefused()  # the name led to another file by the end of the open: that one was never checked
+            if not already:
+                seen = _descriptors_on(ident)
+                if seen == -1:
+                    raise SharedOpenRefused(cannot_tell=True)
+                if seen not in (None, 1):
+                    raise SharedOpenRefused()  # a holder beside its own descriptor, or (0) not the file that was checked
+        except BaseException:
+            if conn is None:
+                release()
+            else:
+                try:
+                    conn.close()
+                except Exception:  # noqa: BLE001 - still open: left marked; the connection's __del__ releases after its close
+                    with _hosted_locked():
+                        _UNVERIFIED.add(ident)  # never verified: the next hosted open of the file checks again
+                else:
+                    release()  # closed (whether or not its release was attached yet); once only
+            raise
+    return conn
+
+
+def refuse_keyless_attach_beside_standard(conn: Any, path: Path | str) -> None:
+    """Row 1019: before a sqlcipher3 connection ATTACHes the PLAINTEXT file ``path`` (``KEY ''``), refuse with
+    :class:`SharedOpenRefused` while another descriptor of this process is on it (a standard-library connection holding it:
+    two SQLite libraries on one file). Before a standard-library connection ATTACHes it, refuse while a sqlcipher3 one
+    hosts it (the audit hook sees no ATTACH). The ATTACHed file is not marked as hosted: these are an import's own staged
+    members, which no standard-library connection opens while they are attached (stated limit)."""
+    refusal = keyless_attach_refusal(conn, path)
+    if refusal is not None:
+        raise refusal
+
+
+def keyless_attach_refusal(conn: Any, path: Path | str) -> SharedOpenRefused | None:
+    """The refusal :func:`refuse_keyless_attach_beside_standard` would raise, handed back instead (None: the ATTACH may
+    go ahead), for a caller that words it in its own terms (``lane_merge``)."""
+    if _is_sqlcipher_conn(conn):
+        ident = _file_ident(path)
+        seen = _descriptors_on(ident) if ident is not None else None
+        if seen == -1:
+            return SharedOpenRefused(cannot_tell=True)
+        if seen:
+            return SharedOpenRefused()
+    elif hosted_holds(path):
+        return SharedOpenRefused()
+    return None
+
+
 def watched_writes(path: Path | str) -> set[str] | None:
     """The write set recorded for ``path`` so far, or None when it is not watched (unknown).
 
@@ -1839,6 +2158,7 @@ def attach(conn, path: Path | str, alias: str) -> None:
     if attach_staged(conn, path, alias):
         return
     with sqlite_opening():  # R789: an ATTACH opens a file the audit hook does not see
+        refuse_keyless_attach_beside_standard(conn, path)  # row 1019: the audit hook sees no ATTACH
         if _is_sqlcipher_conn(conn):
             conn.execute(f'ATTACH DATABASE ? AS "{alias}" KEY \'\'', (str(path),))
         else:

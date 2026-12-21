@@ -3340,6 +3340,15 @@ def _across_parts(coverage: dict | None) -> bool:
     return bool(coverage) and int((coverage or {}).get("searched") or 0) >= 1 and not (coverage or {}).get("relevance_exact")
 
 
+def _parts_capped(coverage: dict | None) -> bool:
+    """Row 1123: a search over the shared file and at least one segment file passed the candidate cap, and its rows were not
+    proved to be the one-file rows: each file kept its own best matches before the merge, so the set kept can differ from
+    one file's. ``relevance_exact`` on a capped list is that proof (row 1089's ``reorder`` gives it only when no row past the
+    cap can reach the rows asked for, the whole list for an export), so it says nothing then, as before."""
+    c = coverage or {}
+    return int(c.get("searched") or 0) >= 1 and bool(c.get("capped")) and not c.get("relevance_exact")
+
+
 def _segments_unread(coverage: dict) -> int:
     """Row 557: the segment files a search could not read: not searched, less those this kind of search does not reach yet
     (``not_covered``, which the page names with its own reason). 0 when there are none."""
@@ -3573,6 +3582,7 @@ def search_articles(  # plain def -> Starlette threadpool (S2.5): the synchronou
         "ordering": result_ordering(
             query if has_ranked_part(query) else None, sort_by, sort_dir, keyword_resolved=kw_id is not None,
             capped_at=capped.get("cap"), across_parts=_across_parts(seg_coverage),
+            parts_capped=_parts_capped(seg_coverage),
         ),
     }
     if capped:
@@ -3927,10 +3937,11 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             capped=export_capped,
             coverage=export_cov,
         )
-        if _across_parts(export_cov):
+        if _across_parts(export_cov):  # _parts_capped implies it
             ordering = result_ordering(
                 query if has_ranked_part(query) else None, sort_by, sort_dir,
-                keyword_resolved=kw_id is not None, across_parts=True,
+                keyword_resolved=kw_id is not None, across_parts=_across_parts(export_cov),
+                parts_capped=_parts_capped(export_cov),
             )
         if export_capped:
             # R864 (3): the file says what the list says -- the rows are the most relevant matches only,
@@ -3938,7 +3949,7 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             ordering = result_ordering(
                 query if has_ranked_part(query) else None, sort_by, sort_dir,
                 keyword_resolved=kw_id is not None, capped_at=export_capped["cap"],
-                across_parts=_across_parts(export_cov),
+                across_parts=_across_parts(export_cov), parts_capped=_parts_capped(export_cov),
             )
     cap_note = (
         f"More articles match than the {export_capped['cap']} most relevant listed here."
