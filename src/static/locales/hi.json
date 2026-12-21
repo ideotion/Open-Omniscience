@@ -1573,7 +1573,7 @@
   "Count per region": "क्षेत्रवार गिनें",
   "Count this coordinated network as one voice (reversible, stays flagged)": "इस समन्वित नेटवर्क को एक ही आवाज़ के रूप में गिनें (प्रतिवर्ती, चिह्नित बना रहता है)",
   "Count this site as different again in the next dry run.": "अगले ड्राई रन में इस साइट को फिर से अलग गिनें।",
-  "Counted among the {n} articles this analysis read only, so each count is a lower bound.": "केवल उन {n} लेखों में गिना गया जिन्हें इस विश्लेषण ने पढ़ा, इसलिए हर संख्या एक निचली सीमा है।",
+  "Counted only among the {n} articles this analysis read, so each count is a lower bound.": "केवल उन {n} लेखों में गिना गया जिन्हें इस विश्लेषण ने पढ़ा, इसलिए हर संख्या एक निचली सीमा है।",
   "Counted at {time}.": "गिना गया: {time}।",
   "Counted at {t}; counting every keyword mention is slow, so it is repeated no more often than every {m} min.": "{t} पर गिना गया; हर कीवर्ड उल्लेख की गिनती धीमी है, इसलिए यह हर {m} मिनट से ज़्यादा बार नहीं दोहराई जाती।",
   "Counted before this measure existed: count the regions again to add it.": "इस माप के अस्तित्व में आने से पहले गिना गया: इसे जोड़ने के लिए क्षेत्रों को दोबारा गिनें।",

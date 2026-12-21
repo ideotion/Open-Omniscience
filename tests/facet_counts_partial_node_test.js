@@ -38,11 +38,25 @@ const chips = (data) => new Function("_anArtFacetData", "_anArtFacetSel", "esc",
 const rows = {sources: [{source_id: 1, name: "A", n: 12}], languages: [{language: "en", n: 40}]};
 const cut = chips({...rows, partial: true, corpusN: 900});
 assert.ok(cut.includes("≥12") && cut.includes("≥40"), cut);
-assert.ok(cut.includes("an-art-facets-partial") && cut.includes("Counted among the 900 articles this analysis read only"), cut);
+assert.ok(cut.includes("an-art-facets-partial") && cut.includes("Counted only among the 900 articles this analysis read,"), cut);
 const whole = chips({...rows, partial: false, corpusN: 52});
 assert.ok(!whole.includes("≥") && !whole.includes("an-art-facets-partial"), whole);
 
-// The drill's label says the same, through the list's own key.
-const drill = extract("branchByFacet");
-assert.ok(drill.includes('_anCountPartial(d) ? tf("At least {n} articles"'), "the drill label marks a lower bound");
+// No number to give (a response without corpus_n): the chips keep their mark, the reason line is left out rather than say "0".
+const noN = chips({...rows, partial: true, corpusN: 0});
+assert.ok(noN.includes("≥12") && !noN.includes("an-art-facets-partial"), noN);
+
+// The response feeds the chips through _anFacetDataOf: the bound and the number read travel with the rows.
+const dataOf = new Function("_anCountPartial", extract("_anFacetDataOf") + "; return _anFacetDataOf;")(partialOf);
+const fed = dataOf({sources: rows.sources, languages: rows.languages, corpus_n: 900, corpus_total: 4000, total_exact: true});
+assert.strictEqual(fed.partial, true); assert.strictEqual(fed.corpusN, 900);
+const fedWhole = dataOf({sources: [], languages: [], corpus_n: 52, corpus_total: 52, total_exact: true});
+assert.strictEqual(fedWhole.partial, false);
+assert.ok(extract("_anLoadArtFacets").includes("_anArtFacetData = _anFacetDataOf(d);"), "the loader uses _anFacetDataOf");
+
+// The drill's window title says the same, through the list's own key, run as real code.
+const label = new Function("_anCountPartial", "window", extract("_anDrillLabel") + "; return _anDrillLabel;")(partialOf, {});
+assert.strictEqual(label("Paris", 3, {corpus_n: 900, corpus_total: 4000, total_exact: true}), "Paris · At least 3 articles");
+assert.strictEqual(label("Paris", 3, {corpus_n: 52, corpus_total: 52, total_exact: true}), "Paris · 3");
+assert.ok(extract("branchByFacet").includes("openAnalysisForIds(ids, _anDrillLabel(it.label, ids.length, d));"), "the drill uses _anDrillLabel");
 console.log("facet_counts_partial_node_test: ok");

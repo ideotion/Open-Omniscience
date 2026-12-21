@@ -1573,7 +1573,7 @@
   "Count per region": "الإحصاء حسب المنطقة",
   "Count this coordinated network as one voice (reversible, stays flagged)": "احسب هذه الشبكة المنسَّقة صوتاً واحداً (قابل للتراجع، ويبقى مُعلَّماً)",
   "Count this site as different again in the next dry run.": "احتسب هذا الموقع مختلفًا مرة أخرى في التجربة الجافة التالية.",
-  "Counted among the {n} articles this analysis read only, so each count is a lower bound.": "عُدّت فقط بين {n} مقالة قرأها هذا التحليل، لذا فكل عدد حدٌّ أدنى.",
+  "Counted only among the {n} articles this analysis read, so each count is a lower bound.": "عُدّت فقط بين {n} مقالة قرأها هذا التحليل، لذا فكل عدد حدٌّ أدنى.",
   "Counted at {time}.": "وقت العدّ: {time}.",
   "Counted at {t}; counting every keyword mention is slow, so it is repeated no more often than every {m} min.": "عُدّ عند {t}؛ عدّ كل ذكر للكلمات المفتاحية بطيء، لذلك لا يُعاد أكثر من مرة كل {m} دقيقة.",
   "Counted before this measure existed: count the regions again to add it.": "حُسب قبل وجود هذا المقياس: أعد عدّ المناطق لإضافته.",

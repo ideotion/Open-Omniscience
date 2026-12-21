@@ -1573,7 +1573,7 @@
   "Count per region": "Count per region",
   "Count this coordinated network as one voice (reversible, stays flagged)": "Count this coordinated network as one voice (reversible, stays flagged)",
   "Count this site as different again in the next dry run.": "Count this site as different again in the next dry run.",
-  "Counted among the {n} articles this analysis read only, so each count is a lower bound.": "Counted among the {n} articles this analysis read only, so each count is a lower bound.",
+  "Counted only among the {n} articles this analysis read, so each count is a lower bound.": "Counted only among the {n} articles this analysis read, so each count is a lower bound.",
   "Counted at {time}.": "Counted at {time}.",
   "Counted at {t}; counting every keyword mention is slow, so it is repeated no more often than every {m} min.": "Counted at {t}; counting every keyword mention is slow, so it is repeated no more often than every {m} min.",
   "Counted before this measure existed: count the regions again to add it.": "Counted before this measure existed: count the regions again to add it.",

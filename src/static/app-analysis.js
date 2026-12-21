@@ -1167,8 +1167,7 @@
         }
         // Row 1143 (R1077 (1)): the drill reads the articles the analysis read (the most relevant ones only when the corpus
         // passed that bound), so a count from a part of the matches is said as a lower bound, as the list says its own.
-        const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((s2, v) => String(s2).replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null ? String(v[k]) : m)));
-        openAnalysisForIds(ids, it.label + " · " + (_anCountPartial(d) ? tf("At least {n} articles", {n: ids.length}) : ids.length));
+        openAnalysisForIds(ids, _anDrillLabel(it.label, ids.length, d));
       } catch (e) { if (typeof toast === "function") toast(e.message); }
     }
     // Branch every article that cites one shared outbound origin into a fresh corpus
@@ -1771,8 +1770,7 @@
       try {
         const d = await api("/api/insights/corpus-source-language-facets?" + p.toString());
         if (run != null && run !== _anRunSeq) return;   // superseded by a newer loadAnalysis
-        _anArtFacetData = { sources: d.sources || [], languages: d.languages || [], partial: _anCountPartial(d),
-                            corpusN: Number(d.corpus_n) || 0 };
+        _anArtFacetData = _anFacetDataOf(d);
       } catch (e) {
         if (run != null && run !== _anRunSeq) return;   // row 394: a superseded run's failure never blanks the newer chips
         _anArtFacetData = { sources: [], languages: [] };
@@ -1790,6 +1788,15 @@
       if (d.total_exact === false) return true;
       const n = Number(d.corpus_n), total = Number(d.corpus_total);
       return Number.isFinite(n) && Number.isFinite(total) && n < total;
+    }
+    // Row 1143: the chips' data from one facet response (the counts' bound travels with them).
+    function _anFacetDataOf(d) {
+      return { sources: d.sources || [], languages: d.languages || [], partial: _anCountPartial(d), corpusN: Number(d.corpus_n) || 0 };
+    }
+    // Row 1143: a facet drill's window title; its count is a lower bound when the facet response counted within part of the matches.
+    function _anDrillLabel(label, n, d) {
+      const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((s2, v) => String(s2).replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null ? String(v[k]) : m)));
+      return label + " · " + (_anCountPartial(d) ? tf("At least {n} articles", {n: n}) : n);
     }
     function _anRenderArtFacetChips() {
       const host = $("an-art-facets"); if (!host) return;
@@ -1821,7 +1828,7 @@
       return `<div style="margin:4px 0 8px">`
         + (srcChips ? `<div style="margin-bottom:4px">${_anCtlLabel(t("source"), ".85em")} ${srcChips}</div>` : "")
         + (langChips ? `<div>${_anCtlLabel(t("language"), ".85em")} ${langChips}</div>` : "")
-        + (partial ? `<div class="hint muted" id="an-art-facets-partial">${esc(tf("Counted among the {n} articles this analysis read only, so each count is a lower bound.", {n: _anArtFacetData.corpusN}))}</div>` : "")
+        + (partial && _anArtFacetData.corpusN > 0 ? `<div class="hint muted" id="an-art-facets-partial">${esc(tf("Counted only among the {n} articles this analysis read, so each count is a lower bound.", {n: (typeof fmtNum === "function" ? fmtNum(_anArtFacetData.corpusN, 0) : _anArtFacetData.corpusN)}))}</div>` : "")
         + `<button class="tiny" style="margin-top:4px" data-on-click="anApplyArticlesFilter()">${esc(t("Apply filter"))}</button>`
         + `</div>`;
     }

@@ -1573,7 +1573,7 @@
   "Count per region": "অঞ্চল ধরে গুনুন",
   "Count this coordinated network as one voice (reversible, stays flagged)": "এই সমন্বিত নেটওয়ার্ককে একটি কণ্ঠ হিসেবে গণনা করুন (প্রত্যাবর্তনযোগ্য, চিহ্নিত থাকে)",
   "Count this site as different again in the next dry run.": "পরের ড্রাই রানে এই সাইটটিকে আবার ভিন্ন হিসেবে গণনা করুন।",
-  "Counted among the {n} articles this analysis read only, so each count is a lower bound.": "এই বিশ্লেষণ যে {n}টি নিবন্ধ পড়েছে কেবল তার মধ্যে গণনা করা হয়েছে, তাই প্রতিটি সংখ্যা একটি নিম্নসীমা।",
+  "Counted only among the {n} articles this analysis read, so each count is a lower bound.": "এই বিশ্লেষণ যে {n}টি নিবন্ধ পড়েছে কেবল তার মধ্যে গণনা করা হয়েছে, তাই প্রতিটি সংখ্যা একটি নিম্নসীমা।",
   "Counted at {time}.": "গণনার সময়: {time}।",
   "Counted at {t}; counting every keyword mention is slow, so it is repeated no more often than every {m} min.": "{t}-এ গণনা হয়েছে; প্রতিটি কীওয়ার্ড উল্লেখ গণনা ধীর, তাই এটি {m} মিনিটের কম ব্যবধানে পুনরায় চলে না।",
   "Counted before this measure existed: count the regions again to add it.": "এই পরিমাপ থাকার আগে গণনা করা: এটি যোগ করতে অঞ্চলগুলি আবার গণনা করুন।",
