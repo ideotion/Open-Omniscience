@@ -182,6 +182,7 @@
   "Read them now (this slows the import's analysis while it runs)": "Read them now (this slows the import's analysis while it runs)",
   "{n} of {m} corpus files could not be searched.": "{n} of {m} corpus files could not be searched.",
   "This kind of search does not cover the other parts of your corpus yet.": "This kind of search does not cover the other parts of your corpus yet.",
-  "Ranked separately in each part of your library, so the order can differ from a single-file search; the set of results is the same.": "Ranked separately in each part of your library, so the order can differ from a single-file search; the set of results is the same."
+  "Ranked separately in each part of your library, so the order can differ from a single-file search; the set of results is the same.": "Ranked separately in each part of your library, so the order can differ from a single-file search; the set of results is the same.",
+  "Ranked separately in each part of your library, and only the best matches of each part were kept, so the order and which articles are shown and counted can differ from a single-file search.": "Ranked separately in each part of your library, and only the best matches of each part were kept, so the order and which articles are shown and counted can differ from a single-file search."
  }
 }
