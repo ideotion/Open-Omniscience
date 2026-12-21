@@ -4823,6 +4823,7 @@
   "Ranges, not equal-width bins — compare one bar with another, not the shape.": "Des plages, pas des classes de largeur égale — comparez une barre à une autre, pas la forme.",
   "Rank": "Rang",
   "Ranked by a disclosed order (independent sources → sample magnitude → recency), never a score.": "Classé selon un ordre explicite (sources indépendantes → taille de l'échantillon → récence), jamais un score.",
+  "Ranked separately in each part of your library, and only the best matches of each part were kept, so the order and which articles are shown and counted can differ from a single-file search.": "Classé séparément dans chaque partie de votre bibliothèque, et seules les meilleures correspondances de chaque partie ont été gardées : l'ordre et les articles affichés et comptés peuvent donc différer de ceux d'une recherche dans un seul fichier.",
   "Ranked separately in each part of your library, so the order can differ from a single-file search; the set of results is the same.": "Classé séparément dans chaque partie de votre bibliothèque : l'ordre peut donc différer de celui d'une recherche dans un seul fichier ; l'ensemble des résultats est le même.",
   "Ranked table": "Tableau classé",
   "Ranked table · 1 area with data": "Tableau classé · 1 zone avec des données",

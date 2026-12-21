@@ -355,9 +355,12 @@ _ORDER_STATEMENTS = {
 
 
 # R1044/R1045 (row 1083): relevance is scored inside each corpus file (bm25 reads that file's own counts), so a list ranked
-# across the shared file and its segments can differ in order from the one-file list (same set). The wording is R1045's. Said wherever such a list is shown or
+# across the shared file and its segments can differ in order from the one-file list (same set below the cap; above it, row 1123's sentence). The wording is R1045's. Said wherever such a list is shown or
 # exported; the text is the translation KEY (the page translates it, an export states it in English).
 PARTS_STATEMENT = "Ranked separately in each part of your library, so the order can differ from a single-file search; the set of results is the same."
+#: Row 1123 (audit G-3): above the candidate cap each file keeps only its own best matches (by its own statistics) before
+#: the merge, so the set, and any total counted from it, can differ from one file's too; R1045's sentence would be untrue.
+PARTS_CAPPED_STATEMENT = "Ranked separately in each part of your library, and only the best matches of each part were kept, so the order and which articles are shown and counted can differ from a single-file search."
 
 
 # R864 (3), row 508: when a text query matched more articles than search ranks, a sort other than
@@ -383,6 +386,7 @@ def result_ordering(
     keyword_resolved: bool = True,
     capped_at: int | None = None,
     across_parts: bool = False,
+    parts_capped: bool = False,
 ) -> dict[str, str | int | None]:
     """The order a result list is in: ``{"by", "direction", "statement"}``.
 
@@ -399,7 +403,11 @@ def result_ordering(
     ranked part never reaches the cap: field filters alone are a browse, and a negative alone searches nothing.)
 
     ``across_parts`` (R1044, row 1083): the ranked matches were merged from more than one corpus file, so a relevance order
-    can differ from the one-file order (R1045); ``parts_statement`` says so (only for relevance: every other order is exact across files)."""
+    can differ from the one-file order (R1045); ``parts_statement`` says so (only for relevance: every other order is exact across files).
+
+    ``parts_capped`` (row 1123): a relevance list merged from more than one file passed the cap and was not proved to be the
+    one-file list, so which matches were kept can differ too (each file kept its own best before the merge):
+    ``parts_statement`` says that instead."""
     if ids:
         return {"by": "request", "direction": None, "statement": _ORDER_STATEMENTS["request"]}
     by = sort_by or ("relevance" if query else "date")
@@ -413,6 +421,8 @@ def result_ordering(
         # The statement is the KEY (a {n} template, translated on screen); the export states it filled in.
         out["among_most_relevant"] = int(capped_at)
         out["cap_statement"] = _CAP_STATEMENTS[by]
-    if across_parts and by == "relevance":
+    if parts_capped and by == "relevance":
+        out["parts_statement"] = PARTS_CAPPED_STATEMENT
+    elif across_parts and by == "relevance":
         out["parts_statement"] = PARTS_STATEMENT
     return out

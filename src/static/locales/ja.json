@@ -4823,6 +4823,7 @@
   "Ranges, not equal-width bins — compare one bar with another, not the shape.": "等幅の階級ではなく範囲です — バー同士を比べてください。全体の形は比べないでください。",
   "Rank": "順位",
   "Ranked by a disclosed order (independent sources → sample magnitude → recency), never a score.": "開示された順序（独立した情報源 → 標本の規模 → 新しさ）で並べており、スコアではありません。",
+  "Ranked separately in each part of your library, and only the best matches of each part were kept, so the order and which articles are shown and counted can differ from a single-file search.": "ライブラリの各部分で別々に順位付けされ、各部分の上位の一致だけが残されたため、順序や表示・集計される記事が単一ファイルでの検索と異なることがあります。",
   "Ranked separately in each part of your library, so the order can differ from a single-file search; the set of results is the same.": "ライブラリの各部分で別々に順位付けされるため、順序は単一ファイルでの検索と異なることがあります。結果の集合は同じです。",
   "Ranked table": "順位表",
   "Ranked table · 1 area with data": "順位表 · データのある地域 1 件",
