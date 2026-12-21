@@ -35,6 +35,11 @@ def _session():
             content="election policy debate news", hash=f"{i:064d}",
             published_at=datetime(2026, 6, i, tzinfo=UTC),
         ))
+    s.add(Article(  # matches too, but quarantined: no figure may count it
+        id=_N + 1, url="https://wire.test/q", canonical_url="https://wire.test/q", source_id=1, title="tq",
+        content="election policy debate news", hash=f"{_N + 1:064d}", published_at=datetime(2026, 6, 20, tzinfo=UTC),
+        quarantined=True,
+    ))
     s.commit()
     return s
 
@@ -62,8 +67,16 @@ def test_framing_total_is_every_match_not_the_ranked_list(monkeypatch):
     assert out["analyzed_n"] == _CAP and out["capped"] is True  # the articles compared stay the ranked list's
 
 
-def test_commodity_correlation_counts_every_matching_day(monkeypatch):
+@pytest.mark.parametrize("plan", ["rows", "index"])
+def test_commodity_correlation_counts_every_matching_day(monkeypatch, plan):
+    pytest.importorskip("scipy", reason="the commodity router needs the [analysis] extra")
     import src.api.commodity as com
+
+    if plan == "index":  # the published_at index walk a broad query takes; the same rows as reading each match's row
+        monkeypatch.setattr(com, "INDEX_FORM_MIN_IDS", 0)
+    chosen: list[bool] = []
+    real_many = com._many_for_the_store
+    monkeypatch.setattr(com, "_many_for_the_store", lambda db, n: chosen.append(real_many(db, n)) or chosen[-1])
 
     s = _session()
     for d in range(10):
@@ -86,6 +99,47 @@ def test_commodity_correlation_counts_every_matching_day(monkeypatch):
     assert seen == [_N - 2]
     assert out["not_counted_yet"] == 1
     assert out["undated"]["n"] == 1, out["undated"]
+    assert chosen == [plan == "index"]
+
+
+def test_commodity_correlation_without_the_date_index_reads_the_rows(monkeypatch):
+    """INDEXED BY fails a statement whose index is gone, so a missing index takes the row plan."""
+    pytest.importorskip("scipy", reason="the commodity router needs the [analysis] extra")
+    from sqlalchemy import text
+
+    import src.api.commodity as com
+
+    monkeypatch.setattr(com, "INDEX_FORM_MIN_IDS", 0)
+    s = _session()
+    s.execute(text("DROP INDEX idx_article_published_at"))
+    s.add(CommodityPrice(symbol="Nd", observed_on=date(2026, 6, 1), price=1.0, currency="USD", unit="kg"))
+    s.commit()
+    assert com._many_for_the_store(s, _N) is False
+    out = com.correlation("Nd", query="election", method="pearson", db=s)
+    assert out["not_counted_yet"] == 0 and out["undated"]["n"] == 0, out
+
+
+def test_commodity_correlation_past_the_deadline_is_a_503(monkeypatch):
+    pytest.importorskip("scipy", reason="the commodity router needs the [analysis] extra")
+    from contextlib import contextmanager
+
+    from fastapi import HTTPException
+
+    import src.api.commodity as com
+    from src.database.maintenance import StatementTimeout
+
+    @contextmanager
+    def expired(_db):
+        raise StatementTimeout("the statement ran past its deadline")
+        yield
+
+    monkeypatch.setattr(com, "statement_deadline", expired)
+    s = _session()
+    s.add(CommodityPrice(symbol="Nd", observed_on=date(2026, 6, 1), price=1.0, currency="USD", unit="kg"))
+    s.commit()
+    with pytest.raises(HTTPException) as caught:
+        com.correlation("Nd", query="election", method="pearson", db=s)
+    assert caught.value.status_code == 503
 
 
 def test_card_click_diagnostics_counts_every_match(monkeypatch):
@@ -107,16 +161,17 @@ def test_matches_sql_selects_the_set_search_total_counts(query):
     from sqlalchemy import text
 
     s = _session()
-    s.get(Article, 2).quarantined = True  # the gate applies
+    s.get(Article, 2).quarantined = True  # the gate applies (and to article _N + 1, quarantined in _session)
     s.commit()
     sql, params = fts_mod.matches_sql(query, exclude_quarantined=True)
     got = sorted(r[0] for r in s.execute(text(sql), params))
     assert len(got) == fts_mod.search_total(s, query, exclude_quarantined=True)
     assert got == sorted(fts_mod.search_ids(s, query, -1, ranked=False, exclude_quarantined=True))
-    assert 2 not in got
+    assert 2 not in got and _N + 1 not in got
 
 
 def test_a_purely_negative_query_counts_nothing():
+    pytest.importorskip("scipy", reason="the commodity router needs the [analysis] extra")
     import src.api.commodity as com
 
     assert fts_mod.matches_sql("NOT election", exclude_quarantined=True) is None

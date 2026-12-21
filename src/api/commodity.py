@@ -19,10 +19,11 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
+from src.api.fts_resolve import INDEX_FORM_MIN_IDS, INDEX_FORM_RATIO, _have_index
 from src.commodity.correlation import correlate_price_with_counts
 from src.commodity.csv_import import parse_price_csv
 from src.commodity.units import UnitError, convert_price
-from src.database.fts import SearchQueryError, matches_sql
+from src.database.fts import SearchQueryError, matches_sql, search_total
 from src.database.maintenance import StatementTimeout, statement_deadline
 from src.database.models import CommodityPrice
 from src.database.session import get_db
@@ -30,6 +31,15 @@ from src.monitoring.secret_scrub import http_detail
 
 #: Row 1139: rows fetched at a time from the streamed pass over every match of a query.
 _STREAM_ROWS = 10_000
+
+
+def _many_for_the_store(db: Session, n_matches: int) -> bool:
+    """Row 1139: walk the published_at index rather than read each match's row (``fts_resolve.use_index_form``'s rule)."""
+    if n_matches < INDEX_FORM_MIN_IDS or db.get_bind().dialect.name != "sqlite":
+        return False
+    store_rows = int(db.execute(text("SELECT coalesce(max(id), 0) FROM articles")).scalar() or 0)
+    return n_matches >= store_rows // INDEX_FORM_RATIO and _have_index(db, "idx_article_published_at")
+
 
 router = APIRouter(prefix="/api/commodities", tags=["commodities"])
 
@@ -232,24 +242,30 @@ def correlation(
 
             id_sql, params = every
             # One streamed pass over every match (no id list, no in-memory sort of a million rows): the day of each
-            # counted article, the undated ones (Row 459) and the ones still queued for screening (R830). It walks the
-            # published_at index, which holds the id and the date, and keeps an index entry when its id is a match: an
-            # article row is never read. Joining each match to its row instead walked the row's content overflow pages
-            # (published_at sits after content): on an encrypted store with 8.4 KB bodies, 40,000 matches took 1.04 s
-            # that way and 0.03 s through the index (about 26 s against 1 s at a million). On 1M synthetic plaintext
-            # matches, warm: 2.0 s and +44 MiB anon (the match set SQLite holds), against 1.4 s and +76 MiB.
-            # Bounded by the statement deadline, as framing's count is: a broad query on a slow disk ends with a 503.
+            # counted article, the undated ones (Row 459) and the ones still queued for screening (R830), bounded by the
+            # statement deadline as framing's count is (a broad query on a slow disk ends with a 503). Two plans, the
+            # same rows, chosen as the search's own resolve chooses (``fts_resolve.use_index_form``): MANY matches for
+            # the size of the store walk the published_at index, which holds the id and the date, and keep an entry
+            # whose id is a match, so no article row is read; FEW matches read each match's row by its primary key,
+            # since the index walk costs in proportion to the store. On an encrypted store with 8.4 KB bodies, 40,000
+            # matches took 0.03 s through the index and 1.04 s through the rows (published_at sits after content, so
+            # each row read walks its overflow pages); 20 matches in 1M took 62 ms through the index and 0.1 ms
+            # through the rows. 1M synthetic plaintext matches, warm: index plan 2.0 s and +44 MiB anon (the match set
+            # SQLite holds). A missing index takes the row plan (``INDEXED BY`` would fail the statement).
             try:
                 with statement_deadline(db):
-                    rows = db.execute(
-                        text(  # id_sql from fts.matches_sql: literals and bound params only; the rest is fixed SQL
+                    if _many_for_the_store(db, search_total(db, query, exclude_quarantined=True) or 0):
+                        plan = (  # id_sql from fts.matches_sql: literals and bound params only; the rest is fixed SQL
                             "SELECT a.id, substr(a.published_at, 1, 10), sp.article_id IS NOT NULL"  # nosec B608 # see above
                             " FROM articles a INDEXED BY idx_article_published_at"
                             f" LEFT JOIN screening_pending sp ON sp.article_id = a.id WHERE a.id IN ({id_sql})"  # nosec B608
-                        ),
-                        params,
-                    ).yield_per(_STREAM_ROWS)
-                    for article_id, d, queued in rows:
+                        )
+                    else:
+                        plan = (
+                            f"SELECT a.id, substr(a.published_at, 1, 10), sp.article_id IS NOT NULL FROM ({id_sql}) m"  # nosec B608 # see above
+                            " JOIN articles a ON a.id = m.id LEFT JOIN screening_pending sp ON sp.article_id = m.id"
+                        )
+                    for article_id, d, queued in db.execute(text(plan), params).yield_per(_STREAM_ROWS):
                         if queued:
                             not_yet += 1
                         elif d is None:
