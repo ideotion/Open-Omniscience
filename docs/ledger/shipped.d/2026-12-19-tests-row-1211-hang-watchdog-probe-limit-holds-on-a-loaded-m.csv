@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-19,tests,row 1211 hang-watchdog probe limit holds on a loaded macOS runner,shipped,PR #2746,tests/test_hang_watchdog.py,"The probe's 3 s limit fired in its own setup on macOS shard 3 (run 50473394847); _PROBE_LIMIT_S = 15, still far under the 120 s sleep and 110 s bound, so the hanging test is still the one caught. Test only."
