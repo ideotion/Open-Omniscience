@@ -45,6 +45,9 @@ def test_query_shape_never_carries_the_text():
     assert query_shape('"a b"').endswith("kind=advanced")
     assert query_shape("a -b").endswith("kind=advanced")
     assert query_shape(None).endswith("kind=none")
+    assert query_shape("cats or dogs").endswith("kind=advanced")  # the parser reads operators in any case
+    assert query_shape("-5 degrees").endswith("kind=words")  # a minus before a digit is not NOT
+    assert query_shape("x (-y)").endswith("kind=advanced")
 
 
 def test_rewrite_removes_query_text_and_keeps_every_other_line(tmp_path: Path):
@@ -100,13 +103,84 @@ def test_the_file_keeps_its_permissions(tmp_path: Path):
     assert stat.S_IMODE(log.stat().st_mode) == 0o640
 
 
-def test_runs_once_marker_then_no_rewrite(tmp_path: Path):
+def test_later_starts_read_only_changed_files_and_catch_a_downgrade(tmp_path: Path):
     (tmp_path / "api.log").write_text(OLD, encoding="utf-8")
+    (tmp_path / "api.log.1").write_text(OLD, encoding="utf-8")
     scrub_api_logs(tmp_path)
-    again = OLD  # a line written after the marker would be a new-format line in practice; the run does not repeat
-    (tmp_path / "api.log").write_text(again, encoding="utf-8")
+    marker = tmp_path / MARKER_NAME
+    t = marker.stat().st_mtime
+    os.utime(tmp_path / "api.log.1", (t - 100, t - 100))
+    os.utime(tmp_path / "api.log", (t + 50, t + 50))  # the running app appended to it
     state = scrub_api_logs(tmp_path)
-    assert state["done"] is True and state["rewritten"] == 0
+    assert state["done"] is True and state["files"] == 1 and state["rewritten"] == 0  # only api.log (changed since) is read
+    (tmp_path / "api.log").write_text(OLD, encoding="utf-8")  # an older version ran again and wrote query lines
+    os.utime(tmp_path / "api.log", (t + 100, t + 100))
+    state = scrub_api_logs(tmp_path)
+    assert state["rewritten"] == 1 and MARK not in (tmp_path / "api.log").read_text(encoding="utf-8")
+
+
+def test_new_format_lines_are_never_rewritten(tmp_path: Path):
+    body = (
+        "2026-12-22 10:00:00 - api - INFO - Search request: length=5, kind=words, limit=20, offset=0\n"
+        "2026-12-22 10:00:01 - api - INFO - Export request: format=csv, length=5, kind=words\n"
+    )
+    (tmp_path / "api.log").write_text(body, encoding="utf-8")
+    state = scrub_api_logs(tmp_path)
+    assert state["lines"] == 0 and (tmp_path / "api.log").read_text(encoding="utf-8") == body
+
+
+def test_lone_carriage_return_and_date_shaped_spillover(tmp_path: Path):
+    log = tmp_path / "api.log"
+    log.write_bytes(
+        b"2026-12-01 10:00:01 - api - INFO - Search request: query=a\r" + MARK.encode() + b", source=None\n"
+        b"2026-12-01 10:00:02 - api - INFO - next record\n"
+        b"2026-12-01 10:00:03 - api - INFO - Search request: query=x\n"
+        b"2026-01-01 00:00:00 - " + MARK.encode() + b", source=None\n"
+        b"2026-12-01 10:00:04 - api - INFO - last\n"
+    )
+    scrub_api_logs(tmp_path)
+    assert log.read_bytes() == (
+        b"2026-12-01 10:00:01 - api - INFO - Search request: query removed (row 1237)\n"
+        b"2026-12-01 10:00:02 - api - INFO - next record\n"
+        b"2026-12-01 10:00:03 - api - INFO - Search request: query removed (row 1237)\n"
+        b"2026-12-01 10:00:04 - api - INFO - last\n"
+    )
+
+
+def test_old_rate_limit_lines_lose_their_query_string(tmp_path: Path):
+    log = tmp_path / "api.log"
+    log.write_text(
+        f"2026-08-01 10:00:00 - api - WARNING - Rate limit exceeded for 127.0.0.1: http://127.0.0.1:8000/api/articles?query={MARK}&limit=20\n"
+        "2026-08-01 10:00:01 - api - WARNING - Rate limit exceeded for 127.0.0.1: http://127.0.0.1:8000/api/stats\n",
+        encoding="utf-8",
+    )
+    state = scrub_api_logs(tmp_path)
+    assert log.read_text(encoding="utf-8").splitlines() == [
+        "2026-08-01 10:00:00 - api - WARNING - Rate limit exceeded for 127.0.0.1: http://127.0.0.1:8000/api/articles?(query removed, row 1237)",
+        "2026-08-01 10:00:01 - api - WARNING - Rate limit exceeded for 127.0.0.1: http://127.0.0.1:8000/api/stats",
+    ]
+    assert state["lines"] == 1
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX links")
+def test_links_and_second_names_are_named_never_claimed(tmp_path: Path):
+    real = tmp_path / "elsewhere.log"
+    real.write_text(OLD, encoding="utf-8")
+    (tmp_path / "api.log").symlink_to(real)
+    os.link(real, tmp_path / "api.log.1")
+    state = scrub_api_logs(tmp_path)
+    assert state["done"] is False and sorted(state["left"]) == ["api.log", "api.log.1"]
+    assert not (tmp_path / MARKER_NAME).exists()
+    assert real.read_text(encoding="utf-8") == OLD  # never followed
+
+
+def test_a_folder_that_cannot_be_listed_is_not_done(tmp_path: Path, monkeypatch):
+    def refuse(self):
+        raise PermissionError("no listing")
+
+    monkeypatch.setattr(Path, "iterdir", refuse)
+    state = scrub_api_logs(tmp_path)
+    assert state["done"] is False and state["left"] and not (tmp_path / MARKER_NAME).exists()
 
 
 def test_a_file_that_cannot_be_rewritten_is_named_and_not_claimed(tmp_path: Path, monkeypatch):
@@ -132,7 +206,7 @@ def test_a_file_that_cannot_be_rewritten_is_named_and_not_claimed(tmp_path: Path
     assert MARK not in (tmp_path / "api.log.1").read_text(encoding="utf-8")
 
 
-def test_setup_logging_rewrites_before_opening_and_warns_when_left(tmp_path: Path, monkeypatch):
+def test_setup_logging_rewrites_the_old_lines(tmp_path: Path, monkeypatch):
     import src.utils.logging_config as lc
 
     (tmp_path / "api.log").write_text(OLD, encoding="utf-8")
@@ -161,7 +235,7 @@ def test_health_names_files_left(monkeypatch):
 
 
 def test_request_log_lines_carry_no_query_text():
-    src = Path("src/api/main.py").read_text(encoding="utf-8")
+    src = (Path(__file__).resolve().parents[1] / "src" / "api" / "main.py").read_text(encoding="utf-8")
     assert "Search request: query={query}" not in src
     assert "query={query}, source={source}" not in src
     assert src.count("query_shape(query)") >= 2

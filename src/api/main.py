@@ -3856,7 +3856,7 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
       "the matched articles" of a 3-article corpus received every article they hold.
       Verified against the running app before the fix.
     """
-    logger.info(f"Export request: format={format}, {query_shape(query)}")  # row 1237: never the query
+    logger.info(f"Export request: format={format if format in ('csv', 'json') else '(other)'}, {query_shape(query)}")  # row 1237
 
     if format not in ("csv", "json"):
         raise HTTPException(status_code=400, detail="Unsupported format. Use 'csv' or 'json'.")
