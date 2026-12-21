@@ -90,7 +90,7 @@ def main(argv: list[str]) -> int:
         _say(f"  unsigned text : {_field(ident.get('ml_dsa_variant'))}")
     ok = res.get("verified") is True
     # row 1227 (security read): the signer lines show what the signature carries; only a pass checks them
-    _say("signer checked  : " + ("yes" if ok else "no (the check failed: lines above are the bundle's word)"))
+    _say("signer checked  : " + ("yes (the keys above; lines marked unsigned text are not)" if ok else "no (the check failed: lines above are the bundle's word)"))
     _say(f"key checked     : {_field(res.get('key_checked'))}")
     for line in console_wrap(res.get("signature"), first="signature       : ", rest=_REST):
         _say(line)

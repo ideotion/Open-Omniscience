@@ -143,7 +143,7 @@ def test_a_long_field_is_cut_so_padding_cannot_wrap_a_fake_verdict_to_a_row_star
     out = res.stdout.decode("utf-8")
     assert res.returncode == 1 and FAKE not in out, out
     line = next(ln for ln in out.splitlines() if ln.startswith("case_name"))
-    assert "more characters, shown whole in the file" in line
+    assert "more characters)" in line
     assert len(line) <= len("case_name      : ") + console_field_max()  # row 1227: the cut note counts too
 
 
@@ -162,7 +162,7 @@ def test_console_field_keeps_hex_whole_and_never_splits_an_escape():
     assert console_field(key) == key
     assert console_field("short") == "short"
     cut = console_field(
-        "\n" * 100, limit=60
-    )  # each escapes to 4 characters; the cut note (52 columns) counts inside the limit (row 1227): 2 fit, the third would split
+        "\n" * 100, limit=35
+    )  # each escapes to 4 characters; the cut note (27 columns) counts inside the limit (row 1227): 2 fit, the third would split
     assert cut.startswith("\n\n ... (+98 more")
     assert console_safe(cut).startswith("\\x0a\\x0a ... ")

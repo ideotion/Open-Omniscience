@@ -93,7 +93,7 @@ def console_field(value: object, limit: int = FIELD_MAX, *, whole_hex: bool = Tr
         return text
     # row 1227 (security read): the note saying how much was cut counts inside ``limit`` too, so a cut field never
     # makes its line longer than ``limit`` allows (a longer line soft-wraps, and the wrapped row starts at column 0)
-    note = f" ... (+{len(text)} more characters, shown whole in the file)"
+    note = f" ... (+{len(text)} more characters)"
     room = max(0, limit - display_width(note))
     kept, used = 0, 0
     for ch in text:
@@ -102,7 +102,7 @@ def console_field(value: object, limit: int = FIELD_MAX, *, whole_hex: bool = Tr
             break
         kept += 1
         used += width
-    return text[:kept] + f" ... (+{len(text) - kept} more characters, shown whole in the file)"
+    return text[:kept] + f" ... (+{len(text) - kept} more characters)"
 
 
 def console_wrap(text: object, *, first: str, rest: str, width: int = 79) -> list[str]:
