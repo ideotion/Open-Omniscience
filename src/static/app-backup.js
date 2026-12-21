@@ -2481,6 +2481,27 @@
       }
     }
 
+    // Row 1231: the backups the run LEFT OUT at its start because their passphrase does not open them, named with the reason
+    // and visible for as long as the run is shown, so the person can import them again with the right passphrase. Each name is
+    // the person's data: isolated (<bdi dir="ltr">) so a right-to-left line cannot reorder it, and translate="no".
+    function _uxImLeftOutHtml(st, t, tf) {
+      const lo = Array.isArray(st && st.left_out) ? st.left_out : [];
+      if (!lo.length) return "";
+      const named = (x) => `<bdi translate="no" dir="ltr">${esc(String((x && x.label) || ""))}</bdi>`;
+      const mark = "\u0001names\u0002";
+      const lines = [];
+      const wrong = lo.filter((x) => x && x.why === "wrong");
+      if (wrong.length) {
+        lines.push(esc(tf("Left out of this import because the passphrase is wrong: {names}. Nothing from these backups was imported; the other backups go ahead. Import them again with the right passphrase.", { names: mark }))
+          .replace(mark, () => wrong.map(named).join(", ")));
+      }
+      for (const x of lo.filter((y) => y && y.why === "unchecked")) {
+        lines.push(esc(tf("Left out of this import: {name}. Its first volume does not open with the passphrase given, and its list of volumes could not be authenticated ({reason}), so a wrong passphrase cannot be told apart from a changed backup. Nothing from it was imported; the other backups go ahead.", { name: mark, reason: t(String(x.reason || "")) }))
+          .replace(mark, () => named(x)));
+      }
+      return lines.map((l) => `<div class="card-caveat">${l}</div>`).join("");
+    }
+
     function _uxImRenderQueue(st) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const tf = (window.OOI18N && OOI18N.tf)
@@ -2638,7 +2659,8 @@
             ? ` ${esc(tf("It is waiting for: {holder}.", { holder: writerWait.labels.map((l) => t(String(l))).join(", ") }))}`
             : ""}</div>`
         : "";
-      const bodyHtml = stagedLine
+      const bodyHtml = _uxImLeftOutHtml(st, t, tf)
+        + stagedLine
         + corpusCheckLine
         + safetyLine
         + tailLine

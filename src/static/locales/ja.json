@@ -3184,6 +3184,8 @@
   "Ledger": "記録",
   "Left alone by a revert": "元に戻しても変更されないもの",
   "Left exactly as stored, because they have no ISO meaning": "ISO 上の意味がないため、保存されたままにする値",
+  "Left out of this import because the passphrase is wrong: {names}. Nothing from these backups was imported; the other backups go ahead. Import them again with the right passphrase.": "パスフレーズが間違っているため、このインポートから除外しました：{names}。これらのバックアップからは何もインポートされていません。ほかのバックアップはそのまま進みます。正しいパスフレーズでもう一度インポートしてください。",
+  "Left out of this import: {name}. Its first volume does not open with the passphrase given, and its list of volumes could not be authenticated ({reason}), so a wrong passphrase cannot be told apart from a changed backup. Nothing from it was imported; the other backups go ahead.": "このインポートから除外しました：{name}。最初のボリュームが入力されたパスフレーズで開けず、ボリューム一覧を認証できなかったため（{reason}）、パスフレーズの誤りとバックアップの変更を区別できません。このバックアップからは何もインポートされていません。ほかのバックアップはそのまま進みます。",
   "Left out to stay within the caps: {classes}.": "上限内に収めるため省略：{classes}。",
   "Left out, each article carries its metadata and the SHA-256 of its text, not the text.": "含めない場合、各記事はメタデータと本文の SHA-256 だけを持ち、本文は含みません。",
   "Leftover copy overwritten, then deleted.": "残っていたコピーを上書きしてから削除しました。",
