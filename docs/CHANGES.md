@@ -277,6 +277,9 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   Verified may have been re-read from this computer's own cache, so a drive that stored different bytes might not
   show; parity and the checksums a restore reads still check the drive. 0.7 says Written and re-read where it cannot
   read past the cache.
+- **Search text in a local log** (row 1237; added after the release commit): searches and exports write the search
+  text into the local log file `audit/api.log` (fixed in 0.7.0, which also removes past lines). This is in 0.2.0 to
+  0.6.0.
 - **Memory during the background source check** (row 1111 follow-up): on a very large library, the background check that
   qualifies sources can still use a lot of memory, because it loads the list of every article of every source it
   checks at once. This is in 0.3.0 to 0.6.0, and a fix is planned for a later release.
