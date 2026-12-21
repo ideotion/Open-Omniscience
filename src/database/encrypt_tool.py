@@ -26,7 +26,6 @@ from pathlib import Path
 from typing import Any
 
 from src.database.connect import (
-    NOT_PROVEN_QUIET,
     ExportSourceUnreadable,
     NotExclusive,
     NotProvenQuiet,
@@ -36,6 +35,7 @@ from src.database.connect import (
     is_encrypted_file,
     reencrypt_direct,
     reencrypt_plain_to,
+    said_not_proven_quiet,
     snapshot_to_plaintext,
     store_file,
 )
@@ -54,7 +54,16 @@ class AtStartRefused(EncryptToolError):
     """Row 1021 (R1062 as amended 2026-12-19, coordinator): the library did not reach its quiet point at a start asked to encrypt
     (another program has it open or wrote to it, its leftover -wal could not be emptied, its quick check found a problem, or a rollback
     journal lies beside it). Nothing is encrypted; the caller removes the request and opens the library unencrypted, saying why.
-    Never retried silently at a later start. The words are FIXED and whole (the page translates them as keys)."""
+    Never retried silently at a later start. The words are FIXED and whole (the page translates them as keys).
+
+    ``AtStartRefused(words)`` with one of the five reasons below makes an instance of that reason's own subclass, so a caller
+    that must not read the exception's text (it sits in a passphrase-holding handler) reads the words from its CLASS:
+    :data:`AT_START_WORDS_OF`."""
+
+    def __new__(cls, *args: object) -> AtStartRefused:
+        if cls is AtStartRefused and len(args) == 1 and isinstance(args[0], str):
+            cls = _AT_START_KIND.get(args[0], cls)
+        return super().__new__(cls, *args)
 
 
 #: The refusals of :class:`AtStartRefused`, word for word (keys of the locale files): the REASON, which says the library stays
@@ -82,6 +91,20 @@ AT_START_JOURNAL = (
 AT_START_REFUSALS = frozenset(
     {AT_START_OTHER_PROGRAM, AT_START_WAL_NOT_EMPTIED, AT_START_INTEGRITY, AT_START_NOT_OPENED_FOR_CHECK, AT_START_JOURNAL}
 )
+_AT_START_KIND: dict[str, type[AtStartRefused]] = {
+    words: type(name, (AtStartRefused,), {"__module__": __name__, "__doc__": f"AtStartRefused: {words}"})
+    for name, words in (
+        ("AtStartOtherProgram", AT_START_OTHER_PROGRAM),
+        ("AtStartWalNotEmptied", AT_START_WAL_NOT_EMPTIED),
+        ("AtStartIntegrity", AT_START_INTEGRITY),
+        ("AtStartNotOpenedForCheck", AT_START_NOT_OPENED_FOR_CHECK),
+        ("AtStartJournal", AT_START_JOURNAL),
+    )
+}
+for _kind in _AT_START_KIND.values():
+    globals()[_kind.__name__] = _kind  # named in this module, as a class must be to be found again (a pickled refusal)
+#: A refusal's words by its class (see :class:`AtStartRefused`).
+AT_START_WORDS_OF: dict[type, str] = {kind: words for words, kind in _AT_START_KIND.items()}
 #: What happened to the request, said after the reason.
 AT_START_REQUEST_REMOVED = "The request was removed: ask again from Settings once this is resolved."
 AT_START_REQUEST_LEFT = "The request to encrypt at start could not be removed, so the next start asks again."
@@ -287,7 +310,7 @@ def encrypt_database(
         from src import sqlite_opens
 
         if direct and not sqlite_opens.proven_closed(p):  # R1062: refused before any file is made (asked again at the export)
-            raise EncryptToolError(sentence.said(NOT_PROVEN_QUIET, name=p.name))
+            raise EncryptToolError(said_not_proven_quiet(p.name))
         if direct and library:  # R1062 as amended 2026-12-19: the quiet point, before anything is made
             with sqlite_opens.own_opens():
                 _settle_library_at_start(p)
@@ -537,7 +560,7 @@ def _export_drained(p: Path, enc_tmp: Path, key: str, seen: tuple, *, direct: bo
     try:
         _export(p, enc_tmp, key, direct)
     except NotProvenQuiet:
-        raise EncryptToolError(sentence.said(NOT_PROVEN_QUIET, name=p.name)) from None
+        raise EncryptToolError(said_not_proven_quiet(p.name)) from None
     except (ExportSourceUnreadable, CipherDatabaseError) as failed:  # never said in the driver's words
         if _main_file_digest(p) != before or _store_seen(p) != seen:
             raise changed from None  # the store was written meanwhile
@@ -643,9 +666,9 @@ def _export_and_swap(
                 except (NotExclusive, WalNotEmpty):  # another process has it open, or wrote to it since the fold
                     if library:
                         raise AtStartRefused(AT_START_OTHER_PROGRAM) from None
-                    raise EncryptToolError(sentence.said(NOT_PROVEN_QUIET, name=p.name)) from None
+                    raise EncryptToolError(said_not_proven_quiet(p.name)) from None
                 except NotProvenQuiet:  # row 1021: refused before any file was made
-                    raise EncryptToolError(sentence.said(NOT_PROVEN_QUIET, name=p.name)) from None
+                    raise EncryptToolError(said_not_proven_quiet(p.name)) from None
                 except ExportSourceUnreadable:  # row 1017: its fixed words, said as this tool's own refusal
                     raise EncryptToolError(sentence.said(_SOURCE_UNREADABLE, name=p.name)) from None
             else:
@@ -864,7 +887,7 @@ def encrypt_store(
 
         direct = sqlite_opens.proven_closed(p)
         if not direct and library:
-            raise EncryptToolError(sentence.said(NOT_PROVEN_QUIET, name=p.name))
+            raise EncryptToolError(said_not_proven_quiet(p.name))
     if p.is_file() and p.stat().st_size > 0 and is_encrypted_file(p) is not True:
         refused = room_refusal(name, p, copies=2 if direct else 3)
         if refused is not None:

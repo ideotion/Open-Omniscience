@@ -2661,6 +2661,11 @@ NOT_PROVEN_QUIET = (
 )
 
 
+def said_not_proven_quiet(name: str) -> str:
+    """:data:`NOT_PROVEN_QUIET` said for the store ``name`` (for callers in other modules: a template stays where it is defined)."""
+    return sentence.said(NOT_PROVEN_QUIET, name=name)
+
+
 class NotProvenQuiet(RuntimeError):
     """Row 1021: the direct export was refused: the quiet point was not proven. Raised before the encrypted copy is made, except
     by the descriptor look after the export (the caller removes that copy, as it removes any copy of a refused run)."""
@@ -2720,8 +2725,13 @@ def reencrypt_direct(src_plain: Path | str, dest: Path | str, key: str) -> Path:
         if _wal_has_frames(src_p):
             raise WalNotEmpty(sentence.said(NOT_PROVEN_QUIET, name=src_p.name))
         uri = _read_only_uri(src_p.resolve())[: -len("?mode=ro")] + "?mode=rw"
-        with sqlite_opening():  # R789: sqlcipher3 opens are not audited
-            conn = sqc.connect(uri, uri=True, timeout=2.0)  # plaintext: opens with no key
+        # Row 1019 (R1061): through the hosting, so every standard-library connect() of the store, and every ATTACH of it
+        # through connect.attach, is refused while this connection is open; a descriptor of this process already on it refuses
+        try:
+            with sqlite_opening():  # R789: sqlcipher3 opens are not audited
+                conn = open_hosted(src_p, lambda factory: sqc.connect(uri, uri=True, timeout=2.0, factory=factory))  # no key
+        except SharedOpenRefused:
+            raise NotProvenQuiet(sentence.said(NOT_PROVEN_QUIET, name=src_p.name)) from None
         try:
             # Security read S1 of #2744 (R1062 as amended, condition 5): the proof above sees this process only. The store's
             # EXCLUSIVE SQLite lock, taken before the first read and kept until the close (locking_mode EXCLUSIVE keeps it past the

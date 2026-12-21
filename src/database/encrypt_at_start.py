@@ -26,6 +26,8 @@ import tempfile
 import threading
 from pathlib import Path
 
+from src.utils.drive_flush import drive_flush
+
 _LOG = logging.getLogger("database.encrypt_at_start")
 
 MARKER_NAME = "encrypt-at-next-start.json"
@@ -132,19 +134,24 @@ def waiting() -> bool:
 
 
 def request() -> None:
-    """Write the request for the next start (owner-only, written whole then renamed). Raises ``OSError`` when it cannot be."""
+    """Write the request for the next start (owner-only, written whole then renamed, under the file's lock; R176). Raises
+    ``OSError`` when it cannot be. It holds no secret: ``{"v": 1}``."""
+    from src.safety.file_lock import file_lock
+
     p = _marker()
-    fd, tmp = tempfile.mkstemp(prefix=".encrypt-at-next-start.", suffix=".tmp", dir=p.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump({"v": _FORMAT}, f)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, p)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(tmp)
-        raise
+    with file_lock(p):
+        fd, tmp = tempfile.mkstemp(prefix=".encrypt-at-next-start.", suffix=".tmp", dir=p.parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump({"v": _FORMAT}, f)
+                f.flush()
+                os.fsync(f.fileno())
+                drive_flush(f.fileno())  # row 1074: on macOS, the drive's own cache too
+            os.replace(tmp, p)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
+            raise
 
 
 def withdraw() -> bool:

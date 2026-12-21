@@ -692,11 +692,13 @@ def test_an_open_that_starts_between_the_listing_and_the_close_stops_the_close(t
 # already made), and the sqlite_opening wrappers that cover some of them. Each file's count is pinned with the reason no
 # Python read of ours can race it, so a new opener, or a wrapper removed, is classified by whoever makes the change.
 _UNAUDITED_OPENERS = {
-    ("sqlcipher-connect", "src/database/connect.py"): (9, "seven inside _connect/_try_open_encrypted, under connect()'s "
+    ("sqlcipher-connect", "src/database/connect.py"): (10, "seven inside _connect/_try_open_encrypted, under connect()'s "
         "sqlite_opening (two are the keyless sqlcipher_host open of a plaintext store, R829 A2, inside row 1019's "
         "open_hosted; one is the existing-only "
         "segment open, R826 stage 3b, which opens a corpus segment, never the live main store); reencrypt_plain_to and "
-        "copy_at_current_settings wrap theirs, which open only the private copy row 1020 makes, never the live store"),
+        "copy_at_current_settings wrap theirs, which open only the private copy row 1020 makes, never the live store; row 1021's "
+        "reencrypt_direct opens the live plaintext library at the start-time encryption, wrapped, through open_hosted, inside "
+        "sqlite_opens.refusing (no standard-library connection of it in this process) under its exclusive lock"),
     ("sqlcipher-connect", "src/backup/staged_key.py"): (3, "_open_with's two and seal_plaintext's, each inside "
         "sqlite_opening; they open an import's staged copy, never a live store"),
     ("sqlcipher-connect", "src/database/verify.py"): (1, ":memory: probe, no file"),
@@ -704,7 +706,7 @@ _UNAUDITED_OPENERS = {
     ("sqlcipher-connect", "src/backup/lane_merge.py"): (1, ":memory: host for the ATTACHed staged lanes"),
     ("sqlcipher-connect", "src/monitoring/merge_diag.py"): (3, "the diagnostic's :memory: probe and its own scratch "
         "copies (drv.connect)"),
-    ("attach", "src/database/connect.py"): (8, "attach() wraps its two; the other six ATTACH a snapshot, rebuild or "
+    ("attach", "src/database/connect.py"): (9, "attach() wraps its two; the other seven ATTACH a snapshot, rebuild or "
         "re-encryption destination: a new file Python reads only after that connection closed"),
     ("attach", "src/backup/lane_merge.py"): (2, "both wrapped in sqlite_opening"),
     ("attach", "src/backup/merge.py"): (1, "the merge's own scratch database"),
@@ -714,8 +716,10 @@ _UNAUDITED_OPENERS = {
     ("attach", "src/monitoring/merge_diag.py"): (1, "the diagnostic's own scratch database"),
     ("attach", "src/monitoring/diagnostics_runs.py"): (1, "a comment about scrubbing keys"),
     ("attach", "src/monitoring/secret_scrub.py"): (1, "a docstring about scrubbing keys"),
-    ("wrapped", "src/database/connect.py"): (6, "connect(), attach(), snapshot_to_plaintext, reencrypt_plain_to, "
-        "copy_at_current_settings, _backup_plain (row 1020: the standard library's backup of the live plaintext store)"),
+    ("wrapped", "src/database/connect.py"): (7, "connect(), attach(), snapshot_to_plaintext, reencrypt_plain_to, "
+        "copy_at_current_settings, _backup_plain (row 1020: the standard library's backup of the live plaintext store), "
+        "reencrypt_direct (row 1021)"),
+    ("attach", "src/sqlite_opens.py"): (1, "a docstring: an ATTACH from a standard-library connection raises no audit event"),
     ("wrapped", "src/database/read_only_uri.py"): (1, "open_plain_read_only"),
     ("attach", "src/database/segment_open.py"): (1, "rewrite_segment's ATTACH of its own new .rw- file (R871/R872), wrapped in "
         "sqlite_opening; the key is a bound parameter"),

@@ -417,7 +417,8 @@ def test_the_library_is_not_given_the_check_for_an_outside_writer():
     src = inspect.getsource(encrypt_tool._export_and_swap)
     assert "if not library:" in src and "_drain_wal(p)" in src and "seen = _store_seen(p)" in src
     assert "if seen is not None and _store_seen(p) != seen:" in src
-    assert "if vanished and not _plaintext_matches_export(p, enc_tmp, key):" in src
+    assert "if vanished and not _own_check(own, p, enc_tmp, key):" in src  # row 1021: the same check, inside own_opens at start
+    assert "return _plaintext_matches_export(p, enc_tmp, key)" in inspect.getsource(encrypt_tool._own_check)
 
 
 def test_the_content_comparison_sees_an_update_a_count_would_not(tmp_path):

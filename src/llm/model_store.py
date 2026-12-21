@@ -764,7 +764,7 @@ class _HeldCopies:
             if probe not in (None, 0, invalid):
                 k.CloseHandle(probe)
                 return False
-            if ctypes.get_last_error() != _ERROR_SHARING_VIOLATION:
+            if ctypes.get_last_error() != _ERROR_SHARING_VIOLATION:  # type: ignore[attr-defined]
                 return False
         return True
 

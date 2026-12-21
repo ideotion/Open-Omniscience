@@ -599,10 +599,11 @@ def _close_until_restart(encrypted: bool, words: str) -> None:
     app_main._boot_open_state = "failed"
 
 
-def _open_after_the_answer(*, encrypted: bool) -> None:
+def _open_after_the_answer(*, encrypted: bool, said_first: str = "") -> None:
     """After the page's answer at a start asked to encrypt: the store opens and the start-up upkeep runs as after an unlock. A
     failure to open is handled as the unlock handles it: the key (if any) and the engine are dropped, so the app never reads as open
-    when it is not, and the page is told what is true now in fixed words (the migration sentence, or that it could not open)."""
+    when it is not, and the page is told what is true now in fixed words (the migration sentence, or that it could not open),
+    after ``said_first`` when it is given (a refusal's own fixed words, said before the open's)."""
     from src.api import main as app_main
     from src.database.connect import set_passphrase
     from src.database.country_form import MigrationUnfinished
@@ -634,7 +635,9 @@ def _open_after_the_answer(*, encrypted: bool) -> None:
             "resumes where it stopped, and it names the verified safety copy taken before the run began."
         ) if waits_for_migration else (AT_START_ENCRYPTED_NOT_OPENED if encrypted else AT_START_NOT_OPENED)
         _close_until_restart(encrypted, words)
-        raise HTTPException(status_code=409 if waits_for_migration else 500, detail=words) from None
+        raise HTTPException(
+            status_code=409 if waits_for_migration else 500, detail=f"{said_first} {words}" if said_first else words
+        ) from None
     app_main._boot_open_state = "open"
 
 
@@ -674,9 +677,9 @@ def encrypt_at_start_now(body: AtStartBody) -> dict:
         set_passphrase,
     )
     from src.database.encrypt_tool import (
-        AT_START_REFUSALS,
         AT_START_REQUEST_LEFT,
         AT_START_REQUEST_REMOVED,
+        AT_START_WORDS_OF,
         AtStartRefused,
         EncryptNoRoom,
         EncryptPartial,
@@ -720,11 +723,10 @@ def encrypt_at_start_now(body: AtStartBody) -> dict:
                         status_code=507, detail=http_detail(refused, "", body.passphrase, withheld=UNREADABLE_TEXT)
                     ) from None
                 except AtStartRefused as not_quiet:
-                    # fixed words (no path, no passphrase); the request is removed and the library opens unencrypted below. Said
-                    # as they are only when they ARE one of the four (a driver's error sits in their chain: http_detail would give
-                    # the class only); anything else goes through http_detail
-                    said = str(not_quiet)
-                    refused_at_start = said if said in AT_START_REFUSALS else http_detail(
+                    # fixed words (no path, no passphrase); the request is removed and the library opens unencrypted below. Read
+                    # from the refusal's CLASS (each reason is its own class; a driver's error sits in their chain, so
+                    # http_detail would give the class name only); anything else goes through http_detail
+                    refused_at_start = AT_START_WORDS_OF.get(type(not_quiet)) or http_detail(
                         not_quiet, "", body.passphrase, withheld=UNREADABLE_TEXT
                     )
                     reports = {}
@@ -769,10 +771,7 @@ def encrypt_at_start_now(body: AtStartBody) -> dict:
             _LOG.info("the library was not encrypted at this start (its quiet point was not reached); it opens unencrypted"
                       + ("" if gone else "; the request could not be removed"))
             words = f"{refused_at_start} {AT_START_REQUEST_REMOVED if gone else AT_START_REQUEST_LEFT}"
-            try:
-                _open_after_the_answer(encrypted=False)
-            except HTTPException as not_opened:
-                raise HTTPException(status_code=not_opened.status_code, detail=f"{words} {not_opened.detail}") from None
+            _open_after_the_answer(encrypted=False, said_first=words)  # a failed open says these words first, then its own
             raise HTTPException(status_code=409, detail=words)
     at_rest = at_rest_state.status()
     out = {"encrypted": at_rest["complete"], "reports": reports, "state": app_lock_state(), "at_rest": at_rest}

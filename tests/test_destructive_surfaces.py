@@ -198,6 +198,10 @@ _EXEMPT_GROUPS: dict[str, tuple[str, ...]] = {
         "source_management.dismiss_source_candidate",  # the row stays with status "dismissed"
         "source_management.overlay_revert",  # POST /overlay/adopt
         "source_management.remove_source_from_groups", "source_management.remove_sources_from_group",  # /groups/{id}/sources
+        # row 1021 (R1062): asking writes a marker only ({"v":1}, consent required); its own ``cancel`` withdraws it, and nothing is
+        # encrypted until the next start asks for the passphrase twice
+        "unlock.encrypt_at_next_start",
+        "unlock.encrypt_at_start_skip",  # row 1021: removes only that request; the library is unchanged and Settings can ask again
     ),
     _DERIVED: (
         "backup_v2.import_queue_clear", "database.vacuum", "llm.bulk_queue_clear_finished", "insights.insights_prune_keywords", "wiki.dumps_index_clear",
@@ -418,6 +422,9 @@ _NOT_SCANNED = {"i18n.js", "sw.js", "oo-on.js"}
 #: with the reason it is safe as it is. The test checks every entry still makes that request, still does not confirm and is
 #: not on that table, so an entry cannot outlive the reason for it.
 _REQUEST_EXEMPT = {
+    "_renderAtStartRequest": "row 1021: asks the next start to encrypt (a marker only, after an explicit consent box) or cancels "
+    "that request (/api/system/encrypt-at-next-start); nothing is encrypted or removed until the next start asks for the "
+    "passphrase twice",
     "dismissEarlierCopies": "marks the earlier-copies notice read (/api/database/earlier-copies/dismiss); no file or record is touched",
     "_dismissCardNow": "files a dismissed card with its reason; the briefing's Restore puts it back (/api/briefing/restore)",
     "maintPairAct": "confirms or withdraws ONE host pair (/api/quarantine/host-pairs): each undoes the other, only the next "
