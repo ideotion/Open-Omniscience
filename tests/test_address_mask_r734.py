@@ -371,7 +371,8 @@ _NOT_AN_ADDRESS = frozenset(
         "src/markets/pipeline.py:feed",  # the same
         "src/backup/sqlite_backup.py:engine.url",  # only get_backend_name() is written
         "src/database/session.py:DATABASE_URL",  # only the scheme is written
-        "src/law/declared.py:row.get('url')",  # a bundled law catalogue address, never a user's feed
+        "src/law/declared.py:row.get('url')",
+        "src/safety/data_volume.py:_url_netloc",  # rows 1176/1177: the app's own bind address (OO_HOST), as host and port were before  # a bundled law catalogue address, never a user's feed
         "src/services/duckduckgo.py:result.get('url', 'No URL')",  # the module's __main__ demo prints a public search result
         "src/testing/wiki_standin.py:url",  # a test stand-in's own fixture URL
         "src/tui/panel.py:url",  # the app's own loopback address
