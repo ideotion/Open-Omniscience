@@ -1949,7 +1949,10 @@ def _mark_swapped(conn: Any, swapped: _Ident, release: Any) -> None:
     refusal's close of the sqlcipher3 connection, which has run no statement, happens beside it and drops this process's
     POSIX locks on that file, that connection's included); and an
     asynchronous interrupt inside the locked section below can leave the file counted with nothing to give it back (refused
-    until the app restarts) or marked unverified at a count of zero (one extra descriptor read): the refusing side, both."""
+    until the app restarts) or marked unverified at a count of zero (one extra descriptor read): the refusing side, both.
+    A swapped file already hosted and verified keeps that standing even when the refusal's close fails and this count is
+    never given back: while any count stands the audit hook refuses every standard-library open of it, so no such connection
+    joins the sqlcipher3 ones (the original file is marked again in that case only to err on the refusing side)."""
     once = threading.Lock()
     taken: list[bool] = []  # set AFTER the count is taken (the other order could give back another holder's count)
 

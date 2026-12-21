@@ -75,8 +75,10 @@ DAMAGED = "the backup's corpus is damaged: it could not be read in full, so noth
 DISK_FULL = "there was not enough free disk space to stage the backup's corpus, so nothing was imported"
 IN_USE = "another program is using the staged copy of the backup"
 NOT_PREPARED = "the backup's copy could not be prepared for the import, so nothing was read from it"
-#: Row 1190: the staged member was found held elsewhere in this app (row 1019's refusal), so it was not sealed: unlike
-#: ``IN_USE`` it names no other program. It promises no retry: the holder may be gone in a moment, or (a connection whose
+#: Row 1190: row 1019's refusal (not ``cannot_tell``), so the staged member was not sealed: unlike ``IN_USE`` it names no
+#: other program. Mostly the member was held elsewhere in this app; the same refusal also comes when its name led to another
+#: file by the end of the open, which a private staging copy nothing renames does not meet in practice (stated limit: the
+#: sentence then names the likelier cause). It promises no retry: the holder may be gone in a moment, or (a connection whose
 #: close failed) stay until the app restarts.
 IN_USE_HERE = "the staged copy of the backup was open elsewhere in this app, so nothing was read from it"
 
