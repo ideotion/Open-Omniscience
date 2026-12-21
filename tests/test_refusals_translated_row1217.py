@@ -13,6 +13,7 @@ token-refused header; the waiting server answers in the language its page is sho
 from __future__ import annotations
 
 import http.client
+import inspect
 import json
 import shutil
 import subprocess
@@ -94,7 +95,7 @@ def test_the_waiting_server_answers_in_the_readers_language(server):
     assert _ask(port, "POST", form, b"nonce=wrong") == (403, fr[dv._QUIT_REFUSED].encode("utf-8"))
     assert not flag.is_set()
     assert _ask(port, "POST", form, f"nonce={NONCE}".encode()) == (200, fr[dv._QUIT_DONE].encode("utf-8"))
-    assert flag.is_set()
+    assert flag.wait(5), "the handler sets the flag just after it answers"
 
 
 def test_the_waiting_server_answers_english_without_a_known_language(server):
@@ -105,7 +106,7 @@ def test_the_waiting_server_answers_english_without_a_known_language(server):
 
 def test_every_waiting_answer_goes_through_the_language_reader():
     src = (ROOT / "src" / "safety" / "data_volume.py").read_text(encoding="utf-8")
-    body = src[src.index("def _waiting_handler"):src.index("def wait_for_volume")]
+    body = inspect.getsource(dv._waiting_handler)
     for name in ("_QUIT_REFUSED", "_HOST_REFUSED", "_BODY_REFUSED", "_QUIT_DONE"):
         assert body.count(name) == body.count(f"_said({name}, "), name  # every send of it is read in the page's language
         assert f"_said({name}, " in body, name
