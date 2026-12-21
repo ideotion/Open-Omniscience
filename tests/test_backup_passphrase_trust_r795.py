@@ -253,7 +253,8 @@ def test_a_folder_name_never_starts_a_line_of_its_own(tmp_path, own_key, monkeyp
 def test_the_queue_starts_when_every_passphrase_opens(tmp_path, own_key, monkeypatch):
     monkeypatch.setattr(ImportQueueManager, "_already_merged", staticmethod(lambda p: False))
     mine = _stream_set(tmp_path / "mine")
-    ImportQueueManager._leave_out_wrong_backup_passphrases([{"kind": "corpus", "path": str(mine)}], "pw")
+    item = {"kind": "corpus", "path": str(mine)}
+    assert ImportQueueManager._leave_out_wrong_backup_passphrases([item], "pw") == ([item], [])
 
 
 # --------------------------------------------------------------------------- #

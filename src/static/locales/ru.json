@@ -3185,7 +3185,7 @@
   "Ledger": "Журнал",
   "Left alone by a revert": "Не затрагиваются отменой",
   "Left exactly as stored, because they have no ISO meaning": "Оставлены ровно как сохранены, так как не имеют значения в ISO",
-  "Left out": "Исключены",
+  "Left out": "Исключено",
   "Left out of this import because the passphrase is wrong: {names}. Nothing from these backups was imported; the other backups go ahead. Import them again with the right passphrase.": "Исключены из этого импорта, потому что парольная фраза неверна: {names}. Из этих резервных копий ничего не импортировано; остальные копии импортируются дальше. Импортируйте их снова с правильной парольной фразой.",
   "Left out of this import: {name}. Its first volume does not open with the passphrase given, and its list of volumes could not be authenticated ({reason}), so a wrong passphrase cannot be told apart from a changed backup. Nothing from it was imported; the other backups go ahead.": "Исключена из этого импорта: {name}. Её первый том не открывается указанной парольной фразой, а её список томов не удалось подтвердить ({reason}), поэтому неверную парольную фразу нельзя отличить от изменённой копии. Из неё ничего не импортировано; остальные копии импортируются дальше.",
   "Left out to stay within the caps: {classes}.": "Опущено, чтобы уложиться в пределы: {classes}.",

@@ -87,4 +87,7 @@ def test_both_sentences_ship_in_every_locale_and_keep_their_placeholders():
             assert key in table, (path.name, key[:40])
             for slot in slots:
                 assert table[key].count(slot) == 1, (path.name, slot)
-        assert WRONG in _APP.read_text(encoding="utf-8") and UNCHECKED in _APP.read_text(encoding="utf-8")
+        for key in ("Import finished, some backups left out", "Left out"):
+            assert table.get(key), (path.name, key)
+    app = _APP.read_text(encoding="utf-8")
+    assert WRONG in app and UNCHECKED in app

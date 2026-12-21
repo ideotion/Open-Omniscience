@@ -2364,6 +2364,8 @@
           run: {
             state: st.state, elapsed_s: st.elapsed_s,
             items_done: st.items_done, items_total: st.items_total,
+            // Row 1231: how many backups the run left out at its start (their passphrase does not open them).
+            left_out: Array.isArray(st.left_out) ? st.left_out.length : 0,
             // The re-index job's own read, taken unpaced on this terminal tick (I1): the
             // backlog "Articles awaiting indexing" falls back to when no item carries a
             // hand-off snapshot (Y4).
@@ -2384,6 +2386,8 @@
       if (dlg && !dlg.open) {
         // R778/R779: a run that left files out is never announced as complete, dialog open or not.
         if (st.state === "done" && summaries.some((s2) => s2 && s2.incomplete)) toast(t("Import incomplete — some files were not restored"), "err");
+        // Row 1231: a run that left backups out at its start is never announced as complete either.
+        else if (st.state === "done" && Array.isArray(st.left_out) && st.left_out.length) toast(t("Import finished, some backups left out"), "err");
         else if (st.state === "done") toast(t("Import complete."));
         else if (st.state === "stopped") toast(t("Import stopped."));
         else if (st.state === "error") toast(t("Import finished with errors."), "err");
@@ -4784,16 +4788,20 @@
         return (r && r.corpus_segments && typeof r.corpus_segments === "object") ? r.corpus_segments : null;
       };
       const incompleteRun = summaries.some((s2) => s2 && (s2.incomplete || (_segRep(s2) && _segRep(s2).complete === false)));
+      // Row 1231: backups left out at the start (their passphrase does not open them) are not items, so they are counted here.
+      const leftOut = (run && Number(run.left_out) > 0) ? Number(run.left_out) : 0;
       const head = (allOk && incompleteRun)
         ? { icon: "⚠", text: t("Import incomplete — some files were not restored"), col: "var(--warn, #e0a800)" }
+        : (allOk && leftOut)
+        ? { icon: "⚠", text: t("Import finished, some backups left out"), col: "var(--warn, #e0a800)" }
         : allOk
         ? { icon: "✓", text: t("Import successful"), col: "var(--ok, #4caf50)" }
         : (stoppedOnly
             ? { icon: "■", text: t("Import stopped — not everything was imported"), col: "var(--muted, #888)" }
             : { icon: "⚠", text: t("Import finished with errors"), col: "var(--warn, #e0a800)" });
-      const countLine = perItem.length > 1
+      const countLine = (perItem.length + leftOut) > 1
         ? `<div class="muted" style="font-size:12px;margin-top:2px">`
-          + esc(tf("{done} of {total} backups imported", { done: okCount, total: perItem.length }))
+          + esc(tf("{done} of {total} backups imported", { done: okCount, total: perItem.length + leftOut }))
           + (run && run.elapsed_s != null ? ` · ${esc(tf("{d} in total", { d: _uxFmtDur(run.elapsed_s) }))}` : "")
           + `</div>`
         : "";

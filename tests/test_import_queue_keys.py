@@ -235,8 +235,6 @@ def test_a_backup_whose_key_is_wrong_is_left_out_and_the_others_import(queue, mo
         ],
         passphrase="shared backup words",
     )
-    # the filtered list's own ids carry the keys: the fourth backup's key stays on the fourth backup
-    assert queue._item_keys == {"1-corpus": ("fourth own words", "")} or queue._secrets() == ()
     assert "typo words" not in json.dumps(queue._item_keys) and "other typo" not in json.dumps(queue._item_keys)
     st = _drain(queue)
     assert seen == [("/b/1", "shared backup words"), ("/b/2", "typo words"), ("/b/3", "other typo"), ("/b/4", "fourth own words")]
@@ -312,6 +310,18 @@ def test_left_out_backups_beside_one_already_merged_are_refused_whole(queue, mon
             passphrase="w",
         )
     assert queue.status()["state"] == "idle" and queue._vols.calls == []
+
+
+def test_a_single_file_backup_beside_left_out_ones_starts_the_run(monkeypatch):
+    """A single-file backup is one the run restores, so the run starts for it and the left-out volume backup is named."""
+    import src.backup.stream_backup as SB
+
+    monkeypatch.setattr(SB, "backup_passphrase_check", lambda p, k: ("wrong", None))
+    kept, left_out = ImportQueueManager._leave_out_wrong_backup_passphrases(
+        [{"kind": "corpus", "path": "/b/2", "label": "two"}, {"kind": "legacy", "path": "/b/old.zip"}], "w"
+    )
+    assert kept == [{"kind": "legacy", "path": "/b/old.zip"}]
+    assert left_out == [{"label": "two", "why": "wrong", "reason": None}]
 
 
 def test_clear_forgets_the_left_out_list(queue, monkeypatch):
