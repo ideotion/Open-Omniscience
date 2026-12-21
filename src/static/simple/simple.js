@@ -855,7 +855,9 @@
         ${r.data.total_exact === false && segReason(r.data) ? html`<${Mark} kind="partial"/><${Details} what=${t("At least {n} articles", { n: fmtInt(total) })}>
           <p class="s-caveat" id="s-seg-reason">${segReason(r.data)}</p><//>` : null}
         ${r.data.ordering && r.data.ordering.parts_statement ? html`<${Mark} kind="approx"/><${Details} what=${t("Order")}>
-          <p class="s-caveat" id="s-parts-order">${t("Ranked separately in each part of your library, so the order can differ from a single-file search; the set of results is the same.")}</p><//>` : null}</div>
+          <p class="s-caveat" id="s-parts-order">${r.data.ordering.parts_statement === "Ranked separately in each part of your library, so the order can differ from a single-file search; the set of results is the same."
+            ? t("Ranked separately in each part of your library, so the order can differ from a single-file search; the set of results is the same.")
+            : t("Ranked separately in each part of your library, and only the best matches of each part were kept, so the order and which articles are shown and counted can differ from a single-file search.")}</p><//>` : null}</div>
       <${Glance} s=${s}/>
       <div class="s-actions"><button type="button" class="s-btn" onClick=${function () { openFullAnalysis(s); }}>
         ${t("Open the full analysis")}</button></div>

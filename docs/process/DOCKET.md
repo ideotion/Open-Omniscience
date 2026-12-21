@@ -1368,6 +1368,7 @@ The opt-in import into library parts (row 1084, R1040 design B) is built but has
 | 1081.17 | row 1093 merges small parts (Plan) | import thread | gate |
 | 1081.18 | row 1109 (R1070): the switch is never offered on an unencrypted library (decided from the main file's header and the running and unfinished encryptions, as `part_import.parts_refusal` decides, never from a setting); its text x12 says the faster import needs an encrypted library; 1081.16's end-to-end test runs on an encrypted library; the part-header read (`encrypt_segments._may_be_plaintext`) goes through `store_reader` and closes no descriptor on a part (R789; done in #2713, pinned by a test); before the switch, also: (a) `store_reader`'s sweep on each exit makes `plaintext_parts` slow with many held parts (measured 0.8-4.8 s at 200-400), (b) a malformed `plaintext_pins` field reads as no pins, (c) `is_encrypted_file` counts any non-magic main header as encrypted (#2713 reads) | import thread | gate |
 | 1081.19 | (K8-1, coordinator 2026-12-18) a part made by an earlier build is brought to the current schema on open: only a schema that exactly equals one an earlier build made (a list compiled into the build), compared before any stored expression is evaluated; one transaction under the corpus key, then the normal exact check, else left byte for byte and refused with a plain message; a newer build's part refused, never altered; each upgrade recorded (part, from, to) and shown in diagnostics; no re-extraction or bump. Coordinator-class gates. Open point (read of 2026-12-18, with the coordinator): a part's search indexes are in its exact schema, so an F3 search-DDL or tokenizer change also refuses parts. `SCHEMA_FREEZE_AUDIT.md` §2b | unassigned (Plan) | gate |
+| 1081.20 | row 1123 (R1077 (4)): before the switch, every surface that shows or exports a relevance list across parts says the capped sentence above the candidate cap (list, export header and JSON, analysis list, simple mode; done in #2735), and the row 1134 sweep's consumers that read a capped count as complete (rows 1135-1144) are fixed or state the lower bound; and a list sorted by anything other than relevance above the cap across parts (date, source, title and the rest are drawn from the same per-part best matches) also says its set can differ, or the coordinator rules it need not (row 1123 left it with R864's cap sentence only; three reads of #2735 asked for it). | import thread | gate |
 
 ## 2026-12-18 (web lane C8): rows 1149-1152, S08-01 (0.8 gate row A); spares 1153-1155 numbered by the lane
 
@@ -1377,3 +1378,72 @@ The opt-in import into library parts (row 1084, R1040 design B) is built but has
 | 1150 | CONFLICT RAIL in the country dossier (S08-01 S2): events joined by the country's code, GED and Candidate apart, Candidate labelled preliminary with version and date, deaths as low/best/high, counts with method and n, attribution carried; Chromium walk on a seeded country | lane C8 | M |
 | 1151 | CONFLICT DIAGNOSTICS (S08-01 S3): the K13 block for the conflict lane in Settings > Diagnostics and the diagnostics bundle, with method and n, no bar | lane C8 | S |
 | 1152 | CONFLICT RELEASE REMOVAL, coordinator-class (deletion; from the PR #2724 reads): a held release is never reloaded under the same version, so an incomplete or planted release (a short file named GED 26.1, or one carried by a forged backup) stays held until a newer release; proposal: a confirmed local "Remove this release" action per dataset (pointer and rows, batched), no egress, x12, two security reads. Needs the coordinator's ruling before it is built | lane C8 | S |
+
+## 2026-12-19 (lane H8, row 1191): rows 1106-1191 back-filled from Plan's working docket (rows with no content there are named below the header)
+
+Owner and status as Plan's working file states them on 2026-12-19; a lane re-confirms a row on fresh main before working on it.
+Rows 1107, 1108, 1120, 1127-1132, 1135, 1136, 1140, 1141, 1145 and 1149-1152 are already in the sections above and are not repeated here (newer statuses for some are listed below the table). Rows 1153-1155, 1158-1163 and 1167-1175 are not in this docket: Plan's working file gives them no content (1153-1155 are lane C8's spares).
+
+| Row | What | Owner and status | Size |
+|---|---|---|---|
+| 1106 | Deletion-class (import thread finding on main): article_fts_top has INSERT/UPDATE triggers only (fts_top.py:128-147), no DELETE; a deleted article's (id, word, counts, len) rows stay until the word's list is rebuilt. Not in tag commit 4d07f5413. R1064: trigger immediate + index + orphan purge before any erase claim + per-path tests + parts coverage; log-for-builder refused. | import thread, #2719 merged c63412ae1 (head 1d9e5361d, R1064 conditions met) | |
+| 1109 | part_import.load_library_parts (#2700, not in tag) opens the live plaintext main file stdlib rw + sqlcipher3 ro at once (row 1020 SIGBUS shape), hidden switch, tests-only reachable. R1070: refuse the part path on plaintext installs (normal import, report says why); gate row 1081.18. | lane M2, #2713 merged 197a00ddb | |
+| 1110 | User ask 11:59Z ("Pause background work during imports"): app-started writer jobs pause at a safe point for a committing restore/import and resume after; restore-adjacent, so 2 security + 2 Opus reads. | pause thread, #2716 open (test-only fix 5461a8176; told to dispatch 12-19 04:32Z) | |
+| 1111 | CRASH: OOM in the Home trends read, in main and 4d07f5413 (R1071); all 10 crashes since 11-10 were SIGKILL OOM. Follow-up #2715: qualification frozen_cohort all-ids IN read made per-source with should_pause (R1073). | crash thread, #2712 merged b1fb5c896; follow-up #2715 not merged (12-19 03:20Z blocker: merge refused 3x, user decision card, PR dirty; R1089 release head without it) | |
+| 1112 | audit_sources/_furniture_share_by_source does the same IN read, no pause/order. | crash thread; no later status | |
+| 1113 | convergence.find_convergences loads all places + dates, cutoff after (top of the 12-02/12-16 kills). | lane M2, #2720 merged 03f3eec3c | |
+| 1114 | malloc_trim also after briefing refresh, qualification and diagnostics export. | lane M2, #2725 (with 1119) merged 07c5da883 | |
+| 1115 | frozen_cohort whole-corpus collect_article_stats ~1.2 GB at 1.88M articles. | crash thread, draft #2717 (head edc0ea3c2); lane R treats it as 0.6.1 | |
+| 1116 | fts optimize_after_bulk write-gate holds 18h-4.7d (likely "another operation running"). | closed as already fixed (1ea57ee74, af98d261f, 11-15; in 4d07f5413), 12-18 15:38Z | |
+| 1117 | catch_up_source_counters takes 37-52 min CPU/IO. | lane S3, built (1,243 MB -> 0.4 MB read); queued after 1138+1146 | |
+| 1118 | Unnamed request route with a large ORM result (12-02 17:09). | closed, not found (12-18 12:55Z) | |
+| 1119 | Record the route TEMPLATE (never path params or query) beside the AnyIO worker frames in the pressure snapshot. | lane M2, #2725 (with 1114) merged 07c5da883 | |
+| 1121 | Audit regression G-1: OR/bracket exclusions-only query lists the whole corpus. | lane S3, queued (1121/1122/1124) | |
+| 1122 | Audit regression G-2: the NOT-only 400 has no i18n flag. | lane S3, queued (1121/1122/1124) | |
+| 1123 | Audit regression G-3: the R1045 sentence is wrong above the candidate cap (latent). R1077: wording approved with conditions 1-4; gate row 1081.20 is its switch-on item. | import thread, draft #2735 (head 58744f572), waits a CI slot | |
+| 1124 | Audit regression G-4: the minus rewrite reaches the wiki dump search. | lane S3, queued (1121/1122/1124) | |
+| 1125 | Audit regression G-5: the /tasks page ignores install-past-deadline. | lane P, queued (with 1126) | |
+| 1126 | Audit regression G-6: SIGTERM leaves the Ollama installer downloading (coordinator class). R1075: installer exit handling + next-start sweep. | lane P; reads round 2 on 34698dbb9 clean of high/medium; final delta read on 66635268f pending (12-18 14:56Z) | |
+| 1133 | Exact capped set over parts for words without lists. | import thread, later | |
+| 1134 | Sweep: no chart, trend or downstream figure consumes a capped count as a total without the mark (R1077(1)); on the switch-on gate list. Found R1077(1) does NOT hold: 10 consumers use a capped count/set as complete (split into rows 1135-1144). | import thread, done (SWEEP-row1134.md) | |
+| 1137 | CSV cap mark only in headers (coordinator class). R1080: cap_applied + matches_total. | import thread; no later status | |
+| 1138 | Watches/alerts apply recency after the top-20k cut; affects all releases v0.2.0-v0.5.0 + 4d07f5413. R1081: window before the cut + versions; R1082: 0.6.0 "Known in this release" entry. Row 1146 folded in. | lane S3, #2721 (with 1146) table OK'd on d51bed2a5, conditional on run 50437532757 green incl macOS (12-19 03:32Z) | |
+| 1139 | Commodity correlation uses a capped count/set as complete. Plain; condition: peak RSS at 1M matches vs capped in the PR body, ids/counts only, >~100 MB => stream/SQL aggregate. | lane M2, after 1019 | |
+| 1142 | Framing total_n uses a capped count as complete. Plain; same peak-RSS condition as 1139. | lane M2, after 1019 | |
+| 1143 | Facet chips/drill counts inside the best 900. | import thread, with 1137 after ruling | |
+| 1144 | Home card diagnostics use a capped count as complete. Plain; same peak-RSS condition as 1139; its line notes MISMATCH may change. | lane M2, after 1019 | |
+| 1146 | A watch with >500 in-window matches re-fires every pass with a false "new since last fired" count (_MAX_SEEN=500); up to ~99,500 false "new" per pass once 1138 lands. | lane S3, folded into 1138 (#2721; no merge of 1138 without 1146) | medium |
+| 1147 | POST /api/watches/evaluate has no deadline. | lane S3, follow-up PR after 1138 | |
+| 1148 | The watch pass runs in a fixed order, so the deadline starves later watches. | lane S3, follow-up PR after 1138 | |
+| 1156 | KPI bars view in Settings > Diagnostics (reuses the System-tab renderer, bar field empty until a recorded run; System-tab panel kept). | lane K8, #2722 (head 5021fe470; OK on green incl macOS) | |
+| 1157 | Schema-freeze re-audit since d8d5d6a06 (report first). | lane K8, #2722 (head 5021fe470; OK on green incl macOS) | |
+| 1164 | S3 lane record (RELEASE_0.8_GATE lane breadth record). | lane H8, #2723 merged 1a4e576d3 (head ea1c1dde1) | |
+| 1165 | S4 Help x12 claim check; coverage already complete (7 docs x 11 locales). | lane H8, #2723 merged 1a4e576d3; follow-up #2731 merged fb1bfe781 (head 27201b519) | |
+| 1166 | RC12 note (R1086: note only); poll ruling recorded (R1093). | lane H8, note in #2723 merged 1a4e576d3, ruling recorded in #2731; S1 (offline file format + structural flags) next, lane H8 | |
+| 1176 | The waiting server cannot bind '::'/'::1' (no waiting page on IPv6 binds). | lane L2, after its stack; separate PR with 1177 (2 security reads, socket allowlist constant-only) | low |
+| 1177 | The terminal prints http://::1:8000/ unbracketed. | lane L2, after its stack; separate PR with 1176 | low |
+| 1178 | An evidence bundle from explicit article_ids is not re-gated for quarantine/pending delete (coordinator class: deletion/published); bare id load in every release (quarantine v0.3.0-4d07f5413, pending-delete 4d07f5413 only). R1090; R1097: fix next by L2, picked into the release head. | lane L2; release port in release head 50ba78cbd (run red 12-19 05:56Z, L2 delta patch pending); main fix built locally 95a7336db, main PR (1178+1188+1180 line+1189+filter) waits #2733 | |
+| 1179 | search_total/search_ids on the evidence path run without statement_deadline. | lane L2, after its stack | |
+| 1180 | Analysis-window exports send only the query and drop source/language/date filters while the review line says "every article the search matched" (coordinator class: published accuracy); filtered export = whole query v0.2.0-4d07f5413 (appendix from v0.4.0). R1091; R1096: Known line + interim review-line reword x12, fix 0.7. | lane L2; Known line on the release branch; line rides L2's main PR with 1178 | |
+| 1181 | The methods appendix prints notes raw; line breaks in title/source/URL break table rows. | lane L2, after its stack | |
+| 1182 | Gates-table CI check (R1095): draft PR = warn only, ready PR = fail; class from paths, content and the merge result; gates 2 Opus + 2 security. | lane H8, #2734 merged ae7f4604f (head bf440df5c) | |
+| 1183 | test_database_damage incident-id "31337" marker clock flake (fails at hh:13:37); #2722's 3 x12 wording lows ride with it. | lane K8, follow-up | |
+| 1184 | Pre-existing restore low: _insert_tracked forged text id abort; restore gates, fail closed. | lane P, built (6006f135b..4d4bfe4e0, reads clean after 3 bypass fixes), PR after #2732 | low |
+| 1185 | Pre-existing restore low: unknown collation abort; restore gates, fail closed. | lane P, built (6006f135b..4d4bfe4e0, reads clean after 3 bypass fixes), PR after #2732 | low |
+| 1186 | Pre-existing restore low: d.note last only (code only in #2724). | lane C8, built (dddbd5c on the 1150-1152 branch), folded into the 1150-1152 PR | low |
+| 1187 | Post-tag main nits: day_counts.py:666 comment, cursor-close-on-partial-merge test, __all__ windowed_kept_counts. | lane M2, queue later | |
+| 1188 | Dossier bundles (release branch and main) signed quarantined/pending-delete articles. | lane L2; release port (sha 60f7a9cd33e8, 4 reads) in release head fa5ed5fd0, now 50ba78cbd; main fix rides L2's 1178 PR | |
+| 1189 | An id >= 2^63 gives a 500 (main). | lane L2, rides L2's main PR with 1178 | low |
+| 1190 | Row 1019 follow-up lows. | lane M2, queue | low |
+| 1191 | Register catch-up: RULINGS_INDEX/rulings.d R1008-R1098 + DOCKET 1106-1191 statuses (rows with no content named in the section note). | lane H8, #2739 | |
+
+Rows already in this docket: the newest owner/status Plan's working file gives, where it differs from the row above.
+
+- 1107: "S3 #2718 (rows 1107/1108) MERGED 1306e89ea on 7a27b46ad" (12-18 19:41Z).
+- 1108: "S3 #2718 (rows 1107/1108) MERGED 1306e89ea on 7a27b46ad" (12-18 19:41Z).
+- 1120: "L2 #2726 (row 1120) MERGED 15378dcc4 from c862f52b4" (12-19 01:29Z).
+- 1135: "L2 #2730 (rows 1135/1136, R1078/R1079) MERGED bb98995e6 from 7a851e873" (12-19 03:18Z).
+- 1136: "L2 #2730 (rows 1135/1136, R1078/R1079) MERGED bb98995e6 from 7a851e873" (12-19 03:18Z).
+- 1140: Plan's working file says "lane L2, after its rows"; the row above says lane L, #2733 (for Plan to settle).
+- 1141: as 1140.
+- 1145: "P #2727 (row 1145 test race) MERGED 96e9d6ae6 from 803d60df1" (12-19 01:03Z).
