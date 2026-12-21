@@ -77,9 +77,9 @@ IN_USE = "another program is using the staged copy of the backup"
 NOT_PREPARED = "the backup's copy could not be prepared for the import, so nothing was read from it"
 #: Row 1190: row 1019's refusal (not ``cannot_tell``), so the staged member was not sealed: unlike ``IN_USE`` it names no
 #: other program. Mostly the member was held elsewhere in this app; the same refusal also comes when its name led to another
-#: file by the end of the open, which a private staging copy nothing renames does not meet in practice (stated limit: the
-#: sentence then names the likelier cause). It promises no retry: the holder may be gone in a moment, or (a connection whose
-#: close failed) stay until the app restarts.
+#: file by the end of the open, or the file was no longer the one checked, which a private staging copy nothing renames does
+#: not meet in practice (stated limit: the sentence then names the likelier cause). It promises no retry: the holder may be
+#: gone in a moment, or (a connection whose close failed) stay until the app restarts.
 IN_USE_HERE = "the staged copy of the backup was open elsewhere in this app, so nothing was read from it"
 
 #: SQLite's primary result code for a full disk (or a page limit reached), ``SQLITE_FULL``.

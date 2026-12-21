@@ -1676,7 +1676,8 @@ _hosted_depth = threading.local()
 #: was beside the first, and none has opened since, the audit hook refusing them).
 _HOSTING_OPENS = threading.Lock()
 #: Files a refused hosted open marked as never verified (row 1190: set before its close is tried, unless the file was
-#: already hosted and verified, and set then too if that close fails, a count that may never be given back being no proof),
+#: already hosted and verified, and set then too if that close fails, only to err on the refusing side: the file is then
+#: refused until every count, its first holder's included, is gone),
 #: or that a refused open's name led to instead (from the refusal until that connection closes, unless the file was already
 #: hosted and verified). A count reaching zero takes the mark away; until then the next hosted open of the file checks again.
 _UNVERIFIED: set[_Ident] = set()
@@ -1922,14 +1923,14 @@ def open_hosted(path: Path | str, opener: Any) -> Any:
                 # few steps between entering this handler and the mark (the lock's setup, the ``add``) still leaves it
                 # unmarked; closing that would take signal masking. A file already hosted and verified keeps its standing:
                 # the connection beside its holder is a sqlcipher3 one, which leaves that verification true (unless its close
-                # fails, below).
+                # fails, below, which marks it only to err on the refusing side).
                 if not already:
                     with _hosted_locked():
                         _UNVERIFIED.add(ident)
                 try:
                     conn.close()
                 except BaseException as close_exc:  # still open: its __del__ releases after its close
-                    if already:  # its count may never be given back (a later close can fail too): no longer proof
+                    if already:  # errs on the refusing side: refused until every count, the holder's too, is gone
                         with _hosted_locked():
                             _UNVERIFIED.add(ident)
                     if not isinstance(close_exc, Exception):
