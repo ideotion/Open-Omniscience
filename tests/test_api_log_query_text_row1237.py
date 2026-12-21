@@ -29,6 +29,22 @@ OLD = (
 )
 
 
+OLD_ERROR = (
+    "2026-08-01 10:00:00 - api - ERROR - unhandled error on GET /api/articles\n"
+    "Traceback (most recent call last):\n"
+    '  File "/app/src/api/main.py", line 900, in list_articles\n'
+    "    rows = db.execute(stmt)\n"
+    f'sqlalchemy.exc.OperationalError: (sqlite3.OperationalError) fts5: syntax error near "{MARK}"\n'
+    f"[parameters: ('{MARK} plan', 20, 0)]\n"
+    "(Background on this error at: https://sqlalche.me/e/20/e3q8)\n"
+    "2026-08-01 10:00:01 - api - ERROR - some other failure\n"
+    "ValueError: kept, not an unhandled-route record\n"
+)
+OLD_RATE = (
+    f"2026-08-01 10:00:02 - api - WARNING - Rate limit exceeded for 127.0.0.1: http://127.0.0.1:8000/api/articles?query={MARK}\n"
+)
+
+
 @pytest.fixture(autouse=True)
 def _fresh_state():
     scrub.STATE.update(done=None, files=0, rewritten=0, lines=0, left=[])
@@ -48,6 +64,17 @@ def test_query_shape_never_carries_the_text():
     assert query_shape("cats or dogs").endswith("kind=advanced")  # the parser reads operators in any case
     assert query_shape("-5 degrees").endswith("kind=words")  # a minus before a digit is not NOT
     assert query_shape("x (-y)").endswith("kind=advanced")
+
+
+def test_old_export_lines_with_a_crafted_format_are_rewritten():
+    data = (
+        f"2026-08-01 10:00:00 - api - INFO - Export request: format=csv,x, query={MARK}\n"
+        f"2026-08-01 10:00:01 - api - INFO - Export request: format=a\nb, query={MARK}\n"
+        "2026-08-01 10:00:02 - api - INFO - Export request: format=csv, length=3, kind=words\n"
+    ).encode()
+    out, n = scrub._scrubbed(data)
+    assert MARK.encode() not in out and n == 2
+    assert out.endswith(b"Export request: format=csv, length=3, kind=words\n")
 
 
 def test_rewrite_removes_query_text_and_keeps_every_other_line(tmp_path: Path):
@@ -70,7 +97,7 @@ def test_rewrite_removes_query_text_and_keeps_every_other_line(tmp_path: Path):
     ]
     assert state == {"done": True, "files": 1, "rewritten": 1, "lines": 3, "left": []}
     marker = json.loads((tmp_path / MARKER_NAME).read_text())
-    assert marker["request_lines"] == 3 and MARK not in json.dumps(marker)
+    assert marker["lines"] == 3 and MARK not in json.dumps(marker)
 
 
 def test_rotated_files_are_rewritten_and_others_left_alone(tmp_path: Path):
@@ -106,18 +133,67 @@ def test_the_file_keeps_its_permissions(tmp_path: Path):
 def test_later_starts_read_only_changed_files_and_catch_a_downgrade(tmp_path: Path):
     (tmp_path / "api.log").write_text(OLD, encoding="utf-8")
     (tmp_path / "api.log.1").write_text(OLD, encoding="utf-8")
-    scrub_api_logs(tmp_path)
-    marker = tmp_path / MARKER_NAME
-    t = marker.stat().st_mtime
-    os.utime(tmp_path / "api.log.1", (t - 100, t - 100))
-    os.utime(tmp_path / "api.log", (t + 50, t + 50))  # the running app appended to it
+    assert scrub_api_logs(tmp_path)["files"] == 2
     state = scrub_api_logs(tmp_path)
-    assert state["done"] is True and state["files"] == 1 and state["rewritten"] == 0  # only api.log (changed since) is read
-    (tmp_path / "api.log").write_text(OLD, encoding="utf-8")  # an older version ran again and wrote query lines
-    os.utime(tmp_path / "api.log", (t + 100, t + 100))
+    assert state["done"] is True and state["files"] == 0  # nothing changed since: nothing read
+    with (tmp_path / "api.log").open("a", encoding="utf-8") as fh:  # the running app appended; then an older build ran
+        fh.write("2026-12-22 10:00:00 - api - INFO - Search request: length=3, kind=words, limit=20, offset=0\n")
+        fh.write(f"2026-12-23 10:00:00 - api - INFO - Search request: query={MARK}, source=None\n")
     state = scrub_api_logs(tmp_path)
-    assert state["rewritten"] == 1 and MARK not in (tmp_path / "api.log").read_text(encoding="utf-8")
+    assert state["files"] == 1 and state["rewritten"] == 1 and MARK not in (tmp_path / "api.log").read_text(encoding="utf-8")
+    assert scrub_api_logs(tmp_path)["files"] == 0
 
+
+def test_an_old_file_put_back_with_an_old_time_is_still_read(tmp_path: Path):
+    (tmp_path / "api.log").write_text("2026-12-22 10:00:00 - api - INFO - fine\n", encoding="utf-8")
+    scrub_api_logs(tmp_path)
+    back = tmp_path / "api.log.2"
+    back.write_text(OLD, encoding="utf-8")
+    os.utime(back, (1_000_000_000, 1_000_000_000))  # restored with a preserved, older time
+    state = scrub_api_logs(tmp_path)
+    assert state["rewritten"] == 1 and MARK not in back.read_text(encoding="utf-8")
+
+
+def test_a_second_pass_changes_nothing(tmp_path: Path):
+    log = tmp_path / "api.log"
+    log.write_text(OLD + OLD_ERROR + OLD_RATE, encoding="utf-8")
+    scrub_api_logs(tmp_path)
+    once = log.read_bytes()
+    assert scrub._scrubbed(once) == (once, 0)
+
+
+def test_unhandled_error_records_lose_their_text_and_parameters(tmp_path: Path):
+    log = tmp_path / "api.log"
+    log.write_text(OLD_ERROR, encoding="utf-8")
+    scrub_api_logs(tmp_path)
+    text = log.read_text(encoding="utf-8")
+    assert MARK not in text
+    assert text.splitlines() == [
+        "2026-08-01 10:00:00 - api - ERROR - unhandled error on GET /api/articles",
+        "Traceback (most recent call last):",
+        '  File "/app/src/api/main.py", line 900, in list_articles',
+        "    rows = db.execute(stmt)",
+        "(error text removed, row 1237)",
+        "[parameters: removed (row 1237)]",
+        "(Background on this error at: https://sqlalche.me/e/20/e3q8)",
+        "2026-08-01 10:00:01 - api - ERROR - some other failure",
+        "ValueError: kept, not an unhandled-route record",
+    ]
+
+
+def test_a_crafted_long_line_is_linear(tmp_path: Path):
+    import time
+
+    line = (
+        "2026-01-01 00:00:00 - api - INFO - Search request: query=x\n2026-01-01 00:00:00 - x - INFO - "
+        + "Export request: format=y - INFO - " * 30_000
+        + " - WARNING - Rate limit exceeded for " * 30_000
+        + "\n"
+    )
+    t = time.perf_counter()
+    out, _ = scrub._scrubbed(line.encode())
+    assert time.perf_counter() - t < 5
+    assert b"format=y" not in out
 
 def test_new_format_lines_are_never_rewritten(tmp_path: Path):
     body = (
@@ -156,7 +232,7 @@ def test_old_rate_limit_lines_lose_their_query_string(tmp_path: Path):
     )
     state = scrub_api_logs(tmp_path)
     assert log.read_text(encoding="utf-8").splitlines() == [
-        "2026-08-01 10:00:00 - api - WARNING - Rate limit exceeded for 127.0.0.1: http://127.0.0.1:8000/api/articles?(query removed, row 1237)",
+        "2026-08-01 10:00:00 - api - WARNING - Rate limit exceeded for 127.0.0.1: http://127.0.0.1:8000/api/articles?(query removed (row 1237))",
         "2026-08-01 10:00:01 - api - WARNING - Rate limit exceeded for 127.0.0.1: http://127.0.0.1:8000/api/stats",
     ]
     assert state["lines"] == 1
@@ -186,21 +262,19 @@ def test_a_folder_that_cannot_be_listed_is_not_done(tmp_path: Path, monkeypatch)
 def test_a_file_that_cannot_be_rewritten_is_named_and_not_claimed(tmp_path: Path, monkeypatch):
     (tmp_path / "api.log").write_text(OLD, encoding="utf-8")
     (tmp_path / "api.log.1").write_text(OLD, encoding="utf-8")
-    import src.safety.file_lock as fl
+    real = scrub._replace_keeping_mode
 
-    real = fl.atomic_replace
-
-    def failing(path, data, **kw):
+    def failing(path, data, mode):
         if Path(path).name == "api.log.1":
             raise OSError("read-only")
-        return real(path, data, **kw)
+        return real(path, data, mode)
 
-    monkeypatch.setattr(fl, "atomic_replace", failing)
+    monkeypatch.setattr(scrub, "_replace_keeping_mode", failing)
     state = scrub_api_logs(tmp_path)
     assert state["done"] is False and state["left"] == ["api.log.1"]
     assert not (tmp_path / MARKER_NAME).exists()  # the next start tries again
     assert MARK not in (tmp_path / "api.log").read_text(encoding="utf-8")
-    monkeypatch.setattr(fl, "atomic_replace", real)
+    monkeypatch.setattr(scrub, "_replace_keeping_mode", real)
     state = scrub_api_logs(tmp_path)
     assert state["done"] is True and (tmp_path / MARKER_NAME).exists()
     assert MARK not in (tmp_path / "api.log.1").read_text(encoding="utf-8")

@@ -2,21 +2,32 @@
 
 Before 0.7 the ``api`` logger wrote every search and export request's query into ``audit/api.log`` at INFO
 ("Search request: query=..., source=..., limit=..., offset=..." and "Export request: format=..., query=..., source=..."),
-whatever the history setting; 0.2.0 to 0.4.0 also wrote a request's whole URL, query string included, when it hit a rate
-limit ("Rate limit exceeded for <address>: <url>"). The request lines now name the query's length and kind only
-(``query_shape``). The lines older versions wrote stay on disk until something takes them out, so at start-up every ``api.log``
-file (the rotated ones included) that changed since the last pass is rewritten without the query text: a request line keeps its
-time, logger and level and says the query was removed; the lines a query with a line break spilled onto go with it (up to the
-next line with a record's full shape: time, logger, level word); a rate-limit line keeps its URL up to the ``?``; every other
-line is kept byte for byte. Lines are split on LF only, so a carriage return in a query stays inside its record. Each file is
-replaced atomically (a temp beside it, flushed, moved over it), before the logger opens the file, and keeps its permissions.
+whatever the history setting. 0.2.0 to 0.4.0 also wrote a request's whole URL, query string included, when it hit a rate limit
+("Rate limit exceeded for <address>: <url>"), and the route-level catch-all ("unhandled error on <method> <path>") wrote the
+error's text and, for a database error, the bound values (``[parameters: (...)]``, a search's MATCH text among them). The
+request lines now name the query's length and kind only (``query_shape``).
 
-That a pass finished is recorded in a marker beside the logs (counts only); a later start reads only the files changed since
-then (the current ``api.log``, or lines an older version wrote after a downgrade), and a file with no such line is not touched.
-Nothing is claimed that was not done: a file that could not be read or rewritten, a matching name that is a link or not a
-regular file, a file with a second hard link (the other name would keep the old bytes), or a folder that could not be listed is
-named in :data:`STATE` ``left``, the marker is not written, the next start tries again, ``/api/health`` shows it and the start
-writes a warning.
+The lines older versions wrote stay on disk until something takes them out, so at start-up, before the logger opens its file,
+every ``api.log`` file (the rotated ones included) is rewritten without that text:
+
+- a request line in an old shape (anything after "Search request: " or "Export request: " that is not the new shape) keeps its
+  time, logger and level and says the query was removed, and the lines a query with a line break spilled onto go with it (up
+  to the next line with a record's full shape: time, logger, level word);
+- a rate-limit line keeps its URL up to the ``?``;
+- a ``[parameters: ...]`` line says the parameters were removed, and in an "unhandled error on" record every line that is not a
+  traceback frame (the error's own text) says the text was removed; the frames (file, line, code) are kept;
+- every other line is kept byte for byte. Lines are split on LF only, so a carriage return in a query stays inside its record.
+
+Every pattern is anchored on the logger name having no space, so a crafted line costs one attempt per line (linear time), and
+a rewritten line never matches again. A file is rewritten only when it holds such a line, under ``file_lock`` (two starts at
+once cannot both replace it), through a temp created with the file's own permissions, flushed and moved over it.
+
+A marker beside the logs (counts and each file's fingerprint: inode, size, modification time) records a finished pass; a later
+start reads a file only when its fingerprint changed (the live ``api.log``, a newly rotated one, a file copied or restored into
+the folder), so neither the clock nor a preserved modification time can hide one. Nothing is claimed that was not done: a file
+that could not be read or rewritten, a matching name that is a link or not a regular file, a file with a second hard link (the
+other name would keep the old bytes), or a folder that could not be listed is named in :data:`STATE` ``left``, the marker is
+not written, the next start tries again, ``/api/health`` shows it and the start writes a warning.
 """
 
 from __future__ import annotations
@@ -31,14 +42,25 @@ from pathlib import Path
 
 #: The marker that says a pass finished (it names no query).
 MARKER_NAME = ".api-log-query-text-removed.json"
-_STAMP = rb"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} - "
-#: A record's first line, in its full shape: "YYYY-MM-DD HH:MM:SS - name - LEVEL - message". Only this ends a dropped query's
-#: spill-over, so a line of typed text that merely starts with a date stays dropped.
-_RECORD_START = re.compile(rb"^" + _STAMP + rb"[^\n]*? - (?:DEBUG|INFO|WARNING|ERROR|CRITICAL) - ")
-#: The two request lines that carried a query, in their old shapes only (the new export line also starts "Export request: format=").
-_QUERY_LINE = re.compile(rb"^(" + _STAMP + rb"[^\n]*? - INFO - )(Search|Export) request: (?:query=|format=[^,\n]*, query=)")
-#: 0.2.0 to 0.4.0's rate-limit line: the URL with its query string.
-_RATE_LINE = re.compile(rb"^(" + _STAMP + rb"[^\n]*? - WARNING - Rate limit exceeded for [^\n?]*)\?")
+#: Time and logger name: the formatter's "YYYY-MM-DD HH:MM:SS - name - ", with a name that holds no space (every "api" logger).
+_HEAD = rb"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} - [^\s]+ - "
+_RECORD_START = re.compile(rb"^" + _HEAD + rb"(?:DEBUG|INFO|WARNING|ERROR|CRITICAL) - ")
+_REMOVED = b"query removed (row 1237)"
+#: A request line in any shape but the new one (length and kind; the export's format only as csv, json or "(other)").
+_REQUEST_LINE = re.compile(
+    rb"^(" + _HEAD + rb"INFO - (?:Search|Export) request: )"
+    rb"(?!length=\d+, kind=|format=(?:csv|json|\(other\)), length=\d+, kind=|" + re.escape(_REMOVED) + rb")"
+)
+_RATE_LINE = re.compile(rb"^(" + _HEAD + rb"WARNING - Rate limit exceeded for [^\n?]*)\?(?!\(" + re.escape(_REMOVED) + rb"\))")
+_UNHANDLED = re.compile(rb"^" + _HEAD + rb"ERROR - unhandled error on ")
+_PARAMETERS = re.compile(rb"^\[parameters: (?!removed \(row 1237\)\])")
+_TEXT_REMOVED = b"(error text removed, row 1237)"
+#: Traceback lines that carry no error text: frames (indented), the header and the chaining sentences.
+_FRAME = re.compile(
+    rb"^(?:[ \t]|Traceback \(most recent call last\):|During handling of the above exception|The above exception was the direct cause"
+    rb"|\(Background on this error at: |\[parameters: removed \(row 1237\)\]|" + re.escape(_TEXT_REMOVED) + rb")"
+)
+_NEEDLES = (b"request: ", b"Rate limit exceeded for ", b"[parameters: ", b"unhandled error on ")
 
 #: What the last run found: ``{"done": bool, "files": int, "rewritten": int, "lines": int, "left": [names]}``.
 STATE: dict = {"done": None, "files": 0, "rewritten": 0, "lines": 0, "left": []}
@@ -67,24 +89,39 @@ def _lf_lines(data: bytes) -> list[bytes]:
 
 
 def _scrubbed(data: bytes) -> tuple[bytes, int]:
-    """``data`` with every query line rewritten and its spill-over lines dropped; the number of lines rewritten."""
+    """``data`` with every line that carries search or error text rewritten (see the module); the number of lines rewritten."""
+    if not any(n in data for n in _NEEDLES):
+        return data, 0
     out: list[bytes] = []
     n = 0
-    dropping = False
+    record = b""  # "request" (drop spill-over), "unhandled" (keep frames only) or "" (keep)
     for line in _lf_lines(data):
         end = b"\r\n" if line.endswith(b"\r\n") else (b"\n" if line.endswith(b"\n") else b"")
-        m = _QUERY_LINE.match(line)
-        if m:
-            out.append(m.group(1) + m.group(2) + b" request: query removed (row 1237)" + end)
-            n += 1
-            dropping = True
+        if _RECORD_START.match(line):
+            record = b""
+            m = _REQUEST_LINE.match(line)
+            if m:
+                out.append(m.group(1) + _REMOVED + end)
+                n += 1
+                record = b"request"
+                continue
+            r = _RATE_LINE.match(line)
+            if r:
+                out.append(r.group(1) + b"?(" + _REMOVED + b")" + end)
+                n += 1
+                continue
+            if _UNHANDLED.match(line):
+                record = b"unhandled"
+            out.append(line)
             continue
-        if dropping and not _RECORD_START.match(line):
+        if record == b"request":
             continue  # the rest of a query that held a line break: the same record
-        dropping = False
-        r = _RATE_LINE.match(line)
-        if r:
-            out.append(r.group(1) + b"?(query removed, row 1237)" + end)
+        if _PARAMETERS.match(line):
+            out.append(b"[parameters: removed (row 1237)]" + end)
+            n += 1
+            continue
+        if record == b"unhandled" and line.strip() and not _FRAME.match(line):
+            out.append(_TEXT_REMOVED + end)
             n += 1
             continue
         out.append(line)
@@ -93,17 +130,21 @@ def _scrubbed(data: bytes) -> tuple[bytes, int]:
     return b"".join(out), n
 
 
-def _api_logs(folder: Path, base: str, since: float | None) -> tuple[list[Path], list[str]]:
-    """The regular, singly linked ``base`` and ``base.N`` files to read (changed at or after ``since``), and the names that cannot be."""
+def _fingerprint(st: os.stat_result) -> list[int]:
+    return [st.st_ino, st.st_size, st.st_mtime_ns]
+
+
+def _api_logs(folder: Path, base: str) -> tuple[list[tuple[Path, os.stat_result]], list[str], bool]:
+    """The regular, singly linked ``base`` and ``base.N`` files, the names that cannot be read here, and whether the folder exists."""
     names = re.compile(re.escape(base) + r"(\.\d+)?")
-    files: list[Path] = []
+    files: list[tuple[Path, os.stat_result]] = []
     left: list[str] = []
     try:
         entries = sorted(folder.iterdir())
     except FileNotFoundError:
-        return [], []  # no log folder yet: nothing was ever written
+        return [], [], False  # no log folder yet: nothing was ever written
     except OSError:
-        return [], [folder.name + "/"]
+        return [], [folder.name + "/"], True
     for p in entries:
         if not names.fullmatch(p.name):
             continue
@@ -115,42 +156,68 @@ def _api_logs(folder: Path, base: str, since: float | None) -> tuple[list[Path],
         if not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:
             left.append(p.name)  # a link, a folder, a second hard link: not rewritten here, so never claimed
             continue
-        if since is None or st.st_mtime >= since:
-            files.append(p)
-    return files, left
+        files.append((p, st))
+    return files, left, True
+
+
+def _replace_keeping_mode(path: Path, data: bytes, mode: int) -> None:
+    """Write ``data`` to a temp beside ``path`` created with ``mode``, flush it and move it over ``path``; the temp goes on failure."""
+    from src.paths import refuse_if_erased
+    from src.safety.file_lock import temp_name
+
+    refuse_if_erased(path)
+    tmp = temp_name(path)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), mode)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        if os.name != "nt":
+            os.chmod(tmp, mode)  # the umask narrowed the create mode; the file keeps exactly the permissions it had
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
 
 
 def scrub_api_logs(folder: Path, base: str = "api.log") -> dict:
     """Rewrite ``folder``'s ``base`` log and its rotations (see the module). Never raises; updates and returns :data:`STATE`."""
     marker = folder / MARKER_NAME
     try:
-        since: float | None = marker.stat().st_mtime
-    except OSError:
-        since = None
-    files, left = _api_logs(folder, base, since)
-    rewritten = lines = 0
-    for path in files:
+        seen = json.loads(marker.read_text(encoding="utf-8")).get("seen") or {}
+    except (OSError, ValueError, AttributeError):
+        seen = {}
+    files, left, exists = _api_logs(folder, base)
+    read = rewritten = lines = 0
+    after: dict[str, list[int]] = {}
+    for path, st in files:
+        if seen.get(path.name) == _fingerprint(st):
+            after[path.name] = seen[path.name]
+            continue
         try:
-            data = path.read_bytes()
-            new, n = _scrubbed(data)
-            if n:
-                from src.safety.file_lock import atomic_replace
+            from src.safety.file_lock import file_lock
 
-                mode = stat.S_IMODE(path.stat().st_mode)
-                atomic_replace(path, new)
-                os.chmod(path, mode)  # the file keeps the permissions it had; a failure names it below
-                rewritten += 1
-                lines += n
+            with file_lock(path, create_folder=False):
+                data = path.read_bytes()
+                read += 1
+                new, n = _scrubbed(data)
+                if n:
+                    _replace_keeping_mode(path, new, stat.S_IMODE(path.stat().st_mode))
+                    rewritten += 1
+                    lines += n
+                after[path.name] = _fingerprint(path.stat())
         except Exception:  # noqa: BLE001 - a file that cannot be rewritten is named, never claimed
             left.append(path.name)
     done = not left
-    if done and (since is None or rewritten):
+    if done and exists and (read or after != seen):
         with contextlib.suppress(Exception):  # the work is done; without the marker the next start reads the files again
             from src.safety.file_lock import atomic_replace
 
             atomic_replace(marker, json.dumps({
                 "row": 1237, "at": datetime.now(UTC).isoformat(timespec="seconds"),
-                "files": len(files), "rewritten": rewritten, "request_lines": lines,
+                "rewritten": rewritten, "lines": lines, "seen": after,
             }))
-    STATE.update(done=done, files=len(files), rewritten=rewritten, lines=lines, left=left)
+    STATE.update(done=done, files=read, rewritten=rewritten, lines=lines, left=left)
     return STATE
