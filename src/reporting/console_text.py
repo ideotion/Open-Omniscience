@@ -91,10 +91,14 @@ def console_field(value: object, limit: int = FIELD_MAX, *, whole_hex: bool = Tr
     # long hex value is cut like any other, since it could push the NEXT field to the start of a visual row
     if (whole_hex and text and set(text) <= _HEX) or display_width(text) <= limit:
         return text
+    # row 1227 (security read): the note saying how much was cut counts inside ``limit`` too, so a cut field never
+    # makes its line longer than ``limit`` allows (a longer line soft-wraps, and the wrapped row starts at column 0)
+    note = f" ... (+{len(text)} more characters, shown whole in the file)"
+    room = max(0, limit - display_width(note))
     kept, used = 0, 0
     for ch in text:
         width = _char_width(ch)
-        if used + width > limit:
+        if used + width > room:
             break
         kept += 1
         used += width

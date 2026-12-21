@@ -133,6 +133,8 @@ def main(argv: list[str]) -> int:
     if named is not None and named != signed_variant:
         _say(f"  unsigned text: {console_field(named, limit=62, whole_hex=False)}")
     _say(f"  ml-dsa key   : {console_field(signer.get('ml_dsa_pub'), limit=62)}")
+    # row 1227 (security read): these lines are what the bundle carries; only a pass checks them against its head
+    _say("signer checked : " + ("yes" if ok else "no (the check failed: lines above are the bundle's word)"))
     if ok:  # what a "verified" covers, said only beside one
         # row 1227: a line that may quote the bundle is wrapped by this script, every continuation indented, so no
         # row of the bundle's text starts at column 0 where it could read as a verdict

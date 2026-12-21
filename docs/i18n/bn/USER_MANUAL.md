@@ -1579,7 +1579,7 @@ python scripts/verify_custody.py custody_bundle.json [--pin]
 python scripts/verify_evidence.py bundle.json [signer_pubkey]
 ```
 
-**এক্সিট কোডই ফলাফল।** প্রতিটি অফলাইন যাচাইকারী (`verify_custody.py`, `verify_evidence.py`, `verify_claim_trail.py`) শেষ হয় একটি `RESULT` লাইনে, যা কেবল তার এক্সিট কোড থেকে তৈরি; রায়ের মতো দেখতে অন্য যেকোনো লাইন বান্ডেল থেকে উদ্ধৃত লেখা।
+**এক্সিট কোডই ফলাফল।** প্রতিটি অফলাইন যাচাইকারী (`verify_custody.py`, `verify_evidence.py`, `verify_claim_trail.py`) শেষ হয় একটি `RESULT` লাইনে, যা কেবল তার এক্সিট কোড থেকে তৈরি; রায়ের মতো দেখতে অন্য যেকোনো লাইন বান্ডিল থেকে উদ্ধৃত লেখা।
 
 পূর্ণ নকশা — এবং প্রতিটি ব্যবস্থা ঠিক কী প্রমাণ করে আর কী **করে না** — আছে
 [`docs/USER_MANUAL.md`](USER_MANUAL.md)-এ। *(এই ট্যাবটিকে

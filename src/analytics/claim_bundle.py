@@ -56,6 +56,7 @@ from typing import Any
 from zlib import error as ZlibError
 
 SCHEMA = "oo-claim-trail-1"
+_HEX_DIGITS = frozenset("0123456789abcdef")
 MANIFEST = "manifest.json"
 SIGNATURE = "SIGNATURE.json"
 
@@ -658,7 +659,11 @@ def verify_trail_bundle(data: bytes, *, pinned: dict | None = None) -> dict:
                 problems.append({"code": "member_altered", "member": name})
         for extra in sorted(names - listed_names - {MANIFEST, SIGNATURE}):
             problems.append({"code": "member_extra", "member": extra})
-        if _merkle([m.get("sha256") for m in listed]) != manifest.get("merkle_root"):
+        # row 1227 (security read): a listed digest that is not 64 hex digits (a lone surrogate cannot even be encoded)
+        # makes the Merkle root unreadable: a named mismatch, never a crash before the verdict
+        hex_digests = all(isinstance(m.get("sha256"), str) and len(m["sha256"]) == 64
+                          and set(m["sha256"]) <= _HEX_DIGITS for m in listed)
+        if not hex_digests or _merkle([m.get("sha256") for m in listed]) != manifest.get("merkle_root"):
             problems.append({"code": "merkle_mismatch"})
         identity = sig_doc.get("identity") or {}
         if not isinstance(identity, dict):

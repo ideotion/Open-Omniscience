@@ -92,3 +92,51 @@ def test_the_claim_trail_signer_is_the_signatures_never_the_unsigned_identity(tm
     assert "signer ed25519  : ab" in out
     assert "signer ml-dsa   : none (the signature has no ML-DSA half)" in out
     assert "  unsigned text : ML-DSA-87 (checked)" in out
+
+
+def _trail(tmp_path: Path, members: list, signature: dict, identity: dict | None = None) -> str:
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z:
+        z.writestr("manifest.json", json.dumps({"schema": "oo-claim-trail-1", "members": members, "merkle_root": ""}))
+        z.writestr("SIGNATURE.json", json.dumps({"identity": identity or {}, "signature": signature}))
+    p = tmp_path / "t.zip"
+    p.write_bytes(b.getvalue())
+    r = subprocess.run([sys.executable, str(_ROOT / "scripts" / "verify_claim_trail.py"), str(p)],
+                       capture_output=True, text=True, encoding="utf-8", cwd=_ROOT)
+    assert "Traceback" not in r.stderr, r.stderr
+    return r.stdout
+
+
+def test_a_real_length_key_is_shown_whole_and_marked_unchecked_on_failure(tmp_path):
+    """Read round 237e94b82: the 64-hex key a reader compares by eye (and pastes back as the pin) is never cut; and a
+    failed check says the signer lines are only the bundle's word."""
+    key = "ab" * 32
+    out = _trail(tmp_path, [], {"algorithm": "ed25519", "ed25519": {"pub": key}})
+    assert f"signer ed25519  : {key}\n" in out
+    assert "signer checked  : no (the check failed" in out
+    # every line fits 79 columns but the key's own: hex is shown whole by design (it cannot spell a verdict)
+    assert all(len(line) <= 79 for line in out.splitlines() if not line.startswith("signer ed25519")), out
+
+
+def test_a_listed_digest_that_cannot_be_encoded_is_a_named_mismatch(tmp_path):
+    out = _trail(tmp_path, [{"name": "a", "sha256": "\ud800"}], {})
+    assert "Merkle root does not match" in out and out.splitlines()[-1].startswith("RESULT")
+
+
+@pytest.mark.parametrize("content", [None, b"", b"{", b"\xff", b"[" * 100000])
+@pytest.mark.parametrize("script", ["verify_evidence.py", "verify_custody.py"])
+def test_an_unreadable_file_is_refused_by_name_and_ends_with_the_result(tmp_path, content, script):
+    p = tmp_path / "b.json"
+    if content is not None:
+        p.write_bytes(content)
+    r = subprocess.run([sys.executable, str(_ROOT / "scripts" / script), str(p)], capture_output=True, text=True,
+                       encoding="utf-8", cwd=_ROOT)
+    assert "Traceback" not in r.stderr, r.stderr
+    assert r.returncode == 1 and r.stdout.splitlines()[-1] == "RESULT         : NOT VERIFIED (exit code 1)", r.stdout
+
+
+def test_a_cut_field_with_its_note_never_passes_the_limit():
+    from src.reporting.console_text import console_field, display_width
+
+    for n in (63, 64, 200, 5000):
+        assert display_width(console_field("x" * n, limit=62, whole_hex=False)) <= 62
