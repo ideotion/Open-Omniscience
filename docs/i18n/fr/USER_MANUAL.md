@@ -458,7 +458,7 @@ affichés, ou qu'aucun de ses enregistrements n'est affiché. Sans aucun instant
 **Un fichier que l'application n'a pas pu lire.** Si le fichier qui contient vos annotations,
 vos regroupements appliqués, vos cartes écartées ou vos raisons d'écarter ne peut pas être
 lu, l'application ne le traite pas comme vide. Elle le renomme en
-`<nom>.unreadable-<date et heure>` dans votre dossier de données, commence un nouveau
+`<name>.unreadable-<date and time>` dans votre dossier de données, commence un nouveau
 fichier, et une ligne sur l'Accueil nomme la copie. Rien n'y est supprimé. La copie ne fait
 pas partie d'une sauvegarde ; déplacez-la ou supprimez-la une fois que vous l'avez
 consultée, et la ligne disparaît.
@@ -889,6 +889,15 @@ et *Candidates découvertes* (encore désactivées, voir plus bas), parce que le
 un seul nombre faisait passer un arriéré de découverte, accumulé automatiquement et comptant des dizaines de milliers de candidates,
 pour des sources auprès desquelles l'application collectait déjà.
 
+**Sources et candidats, partout où un compte est affiché (R773) :** une *source* est un site
+auprès duquel l'application a collecté, ou auprès duquel la collecte peut se faire maintenant (activé **et** qualifié). Un
+*candidat pas encore vérifié* est un site que l'application a trouvé ou qu'on lui a donné mais qu'elle n'a pas encore jugé :
+on n'y collecte pas et il n'est pas compté comme une source. La couverture par pays, les planchers régionaux,
+la carte, le tableau par pays, la vue simple et les fichiers de diagnostic ne comptent que les sources
+et affichent les candidats comme un chiffre à part à côté d'elles, si bien qu'un pays atteint uniquement par
+des découvertes non vérifiées apparaît comme **non couvert**. Les sites jugés et refusés, ou désactivés, qui n'ont
+jamais fourni d'article ne figurent dans aucun des deux chiffres ; les tuiles de la Bibliothèque les listent.
+
 #### Revérification : un tampon ne dure pas éternellement
 
 Un verdict est une mesure, et une mesure vieillit. **Un tampon « qualifié » est revérifié
@@ -952,6 +961,12 @@ soit visible plutôt que passée sous silence.
 `GET /api/diagnostics/source-qualification-export` indique ce que votre instance sait de
 ses sources livrées (combien sont qualifiées, combien disqualifiées, combien encore
 en attente) et `?fmt=yaml` renvoie cette même liste sous la forme du fichier de surcouche lui-même.
+Dans cette liste, le `criteria_version` d'une ligne disqualifiée est la version sous laquelle sa tentative
+disqualifiante a réellement été enregistrée (null quand aucune n'a été enregistrée, et la lecture du fichier
+se rabat alors sur la version propre au fichier ; `other` quand la valeur stockée n'a pas la forme d'une
+version), et son `failing_criteria` nomme les critères que cette tentative a enregistrés comme échoués (null
+quand il n'existe pas de telle tentative, une liste vide quand elle n'en a enregistré aucun comme échoué, et
+les noms que cette version ne connaît pas sont omis).
 `scripts/merge_source_qualification.py` combine les exports de plusieurs instances en un seul.
 
 Si vous avez déjà récupéré des **paquets de tous les diagnostics** (all-diagnostics bundles) de ces instances, vous n'avez pas besoin
@@ -1707,12 +1722,62 @@ Tant que le coupe-circuit reste engagé, l'écriture des entrées dues (« Les e
 refusée ; les entrées restent dues. Une simple vérification des lacunes répond toujours, et son bloc `drained`
 signale `refused_offline`.
 
-Vérifiez un lot n'importe où, sans cette application :
+Vérifiez un lot n'importe où, sans cette application. Le vérificateur échoue en position fermée : il refuse, en le nommant, un lot sans
+entrées, un lot coupé au milieu d'un enregistrement, un lot dont la clé de signature change sans enregistrement de rotation de clé, un lot dont les entrées ne correspondent pas à la tête signée
+que porte son export, et un lot sans aucune tête signée (les exports faits avant 0.5.1 n'en portent pas : exportez à nouveau). La tête
+signée s'engage sur l'empreinte de chaque entrée, de sorte qu'une entrée échangée, ajoutée ou retirée n'importe où dans le lot est refusée en la nommant. Un
+lot issu d'une version de développement dont la tête ne s'engage que sur son nombre d'entrées et sa dernière entrée (un ancien format d'export) se vérifie
+encore, mais le résultat dit clairement qu'il s'agit du format le plus faible, et la ligne de commande sort avec 3 au lieu de 0 : dans un
+lot à un seul élément, n'importe quelle entrée autre que la dernière aurait pu être échangée contre une autre signée par la même clé (les liens d'un lot
+du journal entier couvrent encore chaque entrée). Exportez-le à nouveau pour la vérification complète. Le format est lu dans la tête signée,
+jamais dans le `bundle_format` de premier niveau du lot, qui est informatif. Un
+lot à un seul élément est vérifié entrée par entrée, et le résultat dit que les liens entre ses entrées n'ont pas été vérifiés.
+Un lot vérifié prouve qu'il est cohérent et signé par une seule clé, ou par une lignée de clés, chacune transmise à la suivante par
+un enregistrement de rotation de clé. Pour savoir que la dernière clé est bien celle du vrai signataire (et donc que personne n'a coupé le journal pour le re-signer
+en entier), comparez la clé de signataire affichée avec une clé que vous connaissez déjà : c'est cette comparaison, et non l'outil, qui le détecte.
+
+**Quand la clé de signature change.** Si le dossier des clés est perdu ou recréé (après une restauration sur une nouvelle machine, par
+exemple), le journal écrit un enregistrement de rotation de clé avant que la nouvelle clé ne signe quoi que ce soit. Cet enregistrement dit en clair
+que la clé précédente n'était pas disponible, si bien que rien d'autre que l'enregistrement ne relie les deux clés, et qu'une fin de journal falsifiée
+se lirait de la même façon : le vérificateur le refuse sauf si vous passez `--accept-unendorsed-rotation` (ou `accept_unendorsed_rotation`
+à la route), et il nomme alors la rotation qu'il a acceptée. Une rotation faite pendant que l'ancienne clé est encore disponible
+(`CustodyLog.rotate_signing_key`) est avalisée : l'ancienne clé signe la nouvelle clé et cette position dans la chaîne, et le
+vérificateur la suit sans qu'on le lui demande. Un aval prouve seulement que le détenteur de l'ancienne clé a approuvé le changement :
+quelqu'un qui a pris l'ancienne clé (sur un ordinateur portable volé, par exemple) peut tout aussi bien avaliser une clé à lui. Un changement de clé sans
+enregistrement est refusé. Une rotation non avalisée le reste :
+l'ancienne clé ne peut pas s'en porter garante plus tard. Il n'existe pas encore de bouton pour une rotation avalisée ; c'est pour l'instant un appel
+Python. Quand un lot franchit une rotation, sa ligne de portée le dit, et avec `--pin` chaque tronçon de la chaîne est
+tenu à la clé qui l'a introduit : sa clé Ed25519, et sa clé post-quantique là où une entrée est signée avec. Un
+tronçon dont l'enregistrement de rotation de clé a été écrit par 0.5.1 ou une version ultérieure est tenu exactement à l'identité que nomme cet enregistrement, et une
+signature de tête dont la moitié post-quantique a été retirée est refusée. Dans tous les modes, une entrée qui abandonne ou remplace la
+clé post-quantique que sa clé de signature avait montrée, sans enregistrement, est refusée : quelqu'un qui ne détient que la clé Ed25519 pourrait signer
+exactement cela. Un journal dont la signature post-quantique a été désactivée avant 0.5.1 porte cette marque, si bien que ses lots demandent désormais
+`--accept-unendorsed-rotation` (le bouton **Vérifier** de l'application la nomme à la place). Un lot à un seul élément porte tous les enregistrements de rotation de clé, de sorte qu'un élément inchangé depuis une rotation se
+vérifie encore. Les enregistrements de rotation de clé du journal lui-même ne peuvent pas être écrits par `POST /api/custody/log`. Un export fait après
+le changement de clé, avant que quoi que ce soit de nouveau n'ait été journalisé, écrit d'abord l'enregistrement, puisque la nouvelle clé signe l'export. Un
+lot vérifié qui franchit une rotation affiche sa lignée de clés, de la première à la dernière : comparez toute clé que vous
+connaissez déjà avec cette lignée. Avec `--accept-unendorsed-rotation`, `--pin` ne prouve rien à moins que vous ne connaissiez déjà la
+dernière clé, car un journal coupé et re-signé par quelqu'un d'autre porte exactement un tel enregistrement. Le bouton **Vérifier** de l'application
+suit la clé à travers les mêmes enregistrements et nomme chaque rotation. Sur votre propre stockage, il accepte sur parole une rotation non avalisée,
+ainsi qu'un changement de clé sans aucun enregistrement, ce que montre un journal écrit avant 0.5.1 dont la clé a été
+recréée à ce moment-là (on ne peut pas ajouter l'enregistrement au journal après coup) ; un lot exporté présentant un tel changement est refusé. Depuis 0.5.1,
+changer uniquement la clé post-quantique écrit aussi un enregistrement de rotation de clé, et chaque enregistrement nomme l'intégralité de la clé précédente,
+y compris sa moitié post-quantique. L'activation de la signature post-quantique est suivie sans qu'on le demande. Sa désactivation est
+avalisée par l'ancienne clé post-quantique, qui se trouve encore dans le dossier des clés, et elle est donc suivie aussi, lorsque la bibliothèque
+post-quantique est installée (sans elle, l'enregistrement n'est pas avalisé). Une clé post-quantique
+recréée ne peut pas être avalisée et est refusée sauf si vous passez `--accept-unendorsed-rotation`, car quelqu'un capable de falsifier
+la seule clé Ed25519 écrirait le même enregistrement. Si la signature post-quantique est activée et que cette machine n'a pas la bibliothèque
+post-quantique, rien n'est signé tant qu'elle n'est pas installée ou que le paramètre n'est pas désactivé ; les entrées à l'ingestion attendent entre-temps. Un
+vérificateur antérieur à 0.5.1 refuse un journal comportant un tel enregistrement plutôt que de le lire de travers.
 
 ```bash
-python scripts/verify_custody.py custody_bundle.json [--pin]
+python scripts/verify_custody.py custody_bundle.json [--pin] [--accept-unendorsed-rotation]
 python scripts/verify_evidence.py bundle.json [signer_pubkey]
 ```
+
+Le vérificateur de possession sort avec 0 en cas de vérification réussie, 3 pour l'ancien format de lot, plus faible, et 4 lorsqu'il n'a vérifié
+que parce que vous avez passé `--accept-unendorsed-rotation` : sa ligne VERIFIED dit alors que le changement de clé n'était pas avalisé, jamais un
+simple « verified », puisque l'accepter ne prouve rien sur l'auteur de ce changement.
 
 La conception complète — et ce que chaque mécanisme prouve et ne prouve **pas** exactement — se trouve
 dans [`docs/USER_MANUAL.md`](USER_MANUAL.md). *(Une refonte prévue pour rendre
@@ -1994,9 +2059,9 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
 
   | Export ou membre de l'archive | Ce que c'est |
   |---|---|
-  | **Diagnostics** (et sa case **Approfondi**) | UNE seule archive avec tout ce que cette installation peut dire d'elle-même, construite en arrière-plan (l'application reste utilisable) puis remise : **un seul fichier** s'il tient en 4 Mo, sinon **des fichiers numérotés de 4 Mo au plus chacun** (`…-part-03-of-12.zip`) plus un petit `…-manifest.zip` qui liste chaque fichier avec sa taille et son SHA-256. Chaque fichier s'ouvre seul dans n'importe quel outil de décompression. **Rapide (Quick)** (le choix par défaut) écrit d'abord les relevés, la collecte continuant de tourner, puis autant d'analyses de votre corpus que dix minutes le permettent, des plus courtes aux plus longues ; une analyse qui n'a pas tenu est **nommée dans le fichier** comme non exécutée, avec la raison, jamais omise en silence. **Approfondi** (la case à côté du bouton, de nouveau vide à chaque ouverture du panneau) exécute toutes les analyses, chacune jusqu'à cinq minutes, la collecte étant mise en pause pendant leur exécution (27 à 47 minutes mesurées sur un gros corpus). Le `manifest.json` du fichier indique quel mode a tourné, la machine sur laquelle il a tourné (build, versions des bibliothèques, palier de mémoire, les noms des commutateurs `OO_*` qui étaient définis, jamais leurs valeurs), et pour chaque membre son domaine (mémoire, stockage, base de données, sessions, exécutions, mots-clés, interface, sources, IA, auto-tests, build). Voir « Enregistrer les fichiers numérotés » ci-dessous |
+  | **Diagnostics** (et sa case **Approfondi**) | UNE seule archive avec tout ce que cette installation peut dire d'elle-même, construite en arrière-plan (l'application reste utilisable) puis remise : **un seul fichier** s'il tient en 200 KB, sinon **des fichiers numérotés de 200 KB au plus chacun** (`…-part-03-of-12.zip`) plus un petit `…-manifest.zip` qui liste chaque fichier avec sa taille et son SHA-256. Chaque fichier s'ouvre seul dans n'importe quel outil de décompression. **Rapide (Quick)** (le choix par défaut) écrit d'abord les relevés, la collecte continuant de tourner, puis autant d'analyses de votre corpus que dix minutes le permettent, des plus courtes aux plus longues ; une analyse qui n'a pas tenu est **nommée dans le fichier** comme non exécutée, avec la raison, jamais omise en silence. **Approfondi** (la case à côté du bouton, de nouveau vide à chaque ouverture du panneau) exécute toutes les analyses, chacune jusqu'à cinq minutes, la collecte étant mise en pause pendant leur exécution (27 à 47 minutes mesurées sur un gros corpus). Elle n'a pas de limite totale sauf si vous en fixez une dans le champ à côté (pour cette exécution) ou avec `OO_DIAG_THOROUGH_BUDGET_S`, en secondes (pour toute l'installation) ; une analyse arrêtée par une limite est indiquée « not finished, budget reached » dans le fichier, jamais comme une réussite ou un échec, et `manifest.json` commence par `scan_limits` : les limites utilisées par cette exécution et l'endroit où chacune se modifie. Le `manifest.json` du fichier indique quel mode a tourné, la machine sur laquelle il a tourné (build, versions des bibliothèques, palier de mémoire, les noms des commutateurs `OO_*` qui étaient définis, jamais leurs valeurs), et pour chaque membre son domaine (mémoire, stockage, base de données, sessions, exécutions, mots-clés, interface, sources, IA, auto-tests, build). Voir « Enregistrer les fichiers numérotés » ci-dessous |
   | **Enregistrer à nouveau le dernier Diagnostics** (un lien sous le bouton, affiché dès qu'une construction existe) | la même archive terminée, enregistrée à nouveau (saisissez d'abord un numéro de partie dans « Commencer au numéro de partie » et l'enregistrement commence là, pour que vous puissiez renvoyer uniquement celles dont l'envoi a échoué). Il ne fait que réutiliser une archive que vous avez déjà construite — il ne lance jamais une nouvelle construction. Si un journal isolé est trop gros pour tenir dans un fichier, il est coupé aux limites des enregistrements en morceaux numérotés, et le manifeste indique lesquels (une coupe à l'octet, `.part0001of0003`, est le dernier recours et est nommée dans `volumes.json`) |
-  | **Tous les mots-clés** (un lien) | la liste par mot-clé : chaque mot-clé du corpus (pas seulement les premiers par langue), sans limite de taille totale, sous forme de fichiers numérotés de 4 Mo au plus chacun. Les premiers fichiers contiennent les 5 000 premiers de chaque langue, donc si vous ne pouvez pas tous les envoyer, envoyez-les dans l'ordre des numéros. L'écriture sur disque se fait par lots, si bien que la mémoire de l'application reste stable quelle que soit la taille du corpus ; un gros corpus produit beaucoup de fichiers (la page indique combien avant que vous n'en enregistriez aucun) et prend des minutes, et l'export s'arrête avec un message clair (et supprime ses fichiers partiels, là où le disque le permet) si la mémoire ou le disque vient à manquer. Tout le reste de ce que contenait le journal des mots-clés se trouve, là où la construction Diagnostics l'a exécuté, dans l'archive Diagnostics sous le nom `keyword-log-digest.json` : les familles (les 1 000 premières imprimées, chaque famille comptée dans le résumé du fichier), vos corrections, les super-groupes, la concentration par source, les candidats mots vides et anneaux et les comptages du corpus, tels que le journal des mots-clés les contenait, plus les 100 premiers mots-clés par nombre de mentions avec le nombre de ceux laissés de côté. Une construction Rapide sur un gros corpus peut nommer le condensé comme non exécuté parce qu'il n'a pas tenu dans les dix minutes (cochez **Approfondi**), un ordinateur sans la mémoire nécessaire le nomme comme refusé, et un condensé qui dépasse sa propre limite de cinq minutes est nommé comme ignoré (Approfondi conserve cette limite) ; ce lien est alors le chemin vers les mots-clés, et son propre résumé est construit sur chaque mot-clé, pas seulement sur les 5 000 premiers de chaque langue. Sur un ordinateur à court de mémoire qui exécute tout de même le condensé, les familles ne sont regroupées que sur les premiers mots-clés de chaque langue, et le fichier le dit et renvoie vers ce lien. Il n'y a pas de bouton pour enregistrer à nouveau le dernier lot de fichiers de mots-clés : après avoir rechargé la page, appuyez sur le lien pour construire un nouveau lot |
+  | **Tous les mots-clés** (un lien) | la liste par mot-clé : chaque mot-clé du corpus (pas seulement les premiers par langue), sans limite de taille totale, sous forme de fichiers numérotés de 200 KB au plus chacun. Les premiers fichiers contiennent les 5 000 premiers de chaque langue, donc si vous ne pouvez pas tous les envoyer, envoyez-les dans l'ordre des numéros. L'écriture sur disque se fait par lots, si bien que la mémoire de l'application reste stable quelle que soit la taille du corpus ; un gros corpus produit beaucoup de fichiers (la page indique combien avant que vous n'en enregistriez aucun) et prend des minutes, et l'export s'arrête avec un message clair (et supprime ses fichiers partiels, là où le disque le permet) si la mémoire ou le disque vient à manquer. Tout le reste de ce que contenait le journal des mots-clés se trouve, là où la construction Diagnostics l'a exécuté, dans l'archive Diagnostics sous le nom `keyword-log-digest.json` : les familles (les 1 000 premières imprimées, chaque famille comptée dans le résumé du fichier), vos corrections, les super-groupes, la concentration par source, les candidats mots vides et anneaux et les comptages du corpus, tels que le journal des mots-clés les contenait, plus les 100 premiers mots-clés par nombre de mentions avec le nombre de ceux laissés de côté. Une construction Rapide sur un gros corpus peut nommer le condensé comme non exécuté parce qu'il n'a pas tenu dans les dix minutes (cochez **Approfondi**), un ordinateur sans la mémoire nécessaire le nomme comme refusé, et un condensé qui dépasse sa propre limite de cinq minutes est nommé comme ignoré (Approfondi conserve cette limite) ; ce lien est alors le chemin vers les mots-clés, et son propre résumé est construit sur chaque mot-clé, pas seulement sur les 5 000 premiers de chaque langue. Sur un ordinateur à court de mémoire qui exécute tout de même le condensé, les familles ne sont regroupées que sur les premiers mots-clés de chaque langue, et le fichier le dit et renvoie vers ce lien. Il n'y a pas de bouton pour enregistrer à nouveau le dernier lot de fichiers de mots-clés : après avoir rechargé la page, appuyez sur le lien pour construire un nouveau lot |
   | **Auto-test des mots-clés (.json)** | une vérification sur des cas de référence que la présélection des mots-clés se comporte toujours correctement (par ex. *WHO* ≠ *who*) |
   | **Rapport du moteur de mots-clés (.json)** | composition, précision des entités, couverture des traductions/étiquettes, état par langue |
   | **Courbe de croissance des mots-clés / (.json)** | nombre cumulé de mots-clés distincts en fonction des mots ajoutés (le vocabulaire arrive-t-il à saturation ?) |
@@ -2008,14 +2073,14 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
   | **Rapport de performance / Test de montée en charge / Test du rollup (.json)** | mesures de temps et vérifications de montée en charge |
   | **Lot de débogage (.json)** | un lot d'assistance consolidé |
 
-  **Enregistrer les fichiers numérotés.** La page indique combien de fichiers sont prêts (« 13 fichiers de 4 Mo au plus sont prêts (manifeste : 1, parties numérotées : 12) »)
+  **Enregistrer les fichiers numérotés.** La page indique combien de fichiers sont prêts (« 13 fichiers de 0.2 Mo au plus sont prêts (manifeste : 1, parties numérotées : 12) » ; chaque nom de fichier indique sa place, `…-part-03-of-12.zip`)
   et les remet à votre navigateur **cinq par clic**, le manifeste en premier, parce que cinq est ce que contient un message d'envoi et qu'un clic est ce qui fait
   accepter un téléchargement à un navigateur. Votre navigateur peut demander une fois l'autorisation de télécharger plusieurs fichiers : acceptez. Après les cinq premiers, le bouton affiche « Enregistrer les 5 suivants » ;
   « Enregistrer tout le reste » est proposé dès qu'il reste plus de cinq fichiers, pour un seul clic qui fait tout. Un lot de cinq fichiers ou moins, ce qui est le cas habituel, est
   remis à votre navigateur par la page elle-même à la fin de la construction (le clic qui l'a lancée est loin derrière) ; « Enregistrer à nouveau le dernier Diagnostics » envoie de nouveau les mêmes fichiers. La page ne peut que *demander à votre navigateur* d'enregistrer
   un fichier, elle affiche donc « Votre navigateur a reçu la demande d’enregistrer 5 fichiers sur 13 », jamais qu'ils sont enregistrés : regardez dans votre dossier de téléchargements (un navigateur qui a refusé la
   question des téléchargements multiples n'enregistre rien et ne le signale pas à la page). Pendant que des fichiers sont en route, les boutons sont grisés, et un second clic ne fait
-  rien. Chaque fichier fait au plus 4 000 000 octets (la taille à laquelle cette application découpe) et s'ouvre seul, vous pouvez donc en envoyer certains maintenant et
+  rien. Chaque fichier Diagnostics fait au plus 200 000 octets, chaque fichier de la liste des mots-clés aussi au plus 200 000 (la taille à laquelle cette application découpe ; `OO_DIAG_VOLUME_MAX_MB` ne change que celle des Diagnostics) et s'ouvre seul, vous pouvez donc en envoyer certains maintenant et
   le reste plus tard. Pour renvoyer seulement certains fichiers, saisissez un numéro de partie dans « Commencer au numéro de partie » et appuyez sur « Enregistrer à partir de cette partie » : cela remet cinq fichiers
   à partir de cette partie (le manifeste n'est pas enregistré de nouveau), et un numéro au-delà de la dernière partie commence à la dernière et le signale. Un numéro que vous saisissez dans cette même case indique aussi
   à « Enregistrer à nouveau le dernier Diagnostics » où commencer (un numéro que la page y a écrit elle-même est ignoré, donc « à nouveau » avec la case non modifiée
@@ -2039,9 +2104,34 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
     fonctionner sans changement ; **Paramètres → Avancé → Sécurité → « Chiffrer ce corpus… »** en convertit
     un *sur place* (consentement explicite, vérification complète avant l'échange, et un
     instantané en clair conservé délibérément comme porte de sortie — supprimez-le une fois que
-    vous avez réussi à déverrouiller). Le **doctor** (`GET /api/system/doctor`,
+    vous avez réussi à déverrouiller). Chiffrer n'efface pas le disque de façon sûre :
+    l'ancien fichier en clair est écrasé une fois puis supprimé là où le système de fichiers
+    le permet (un système qui ne peut pas créer un second lien, comme FAT, se contente de le
+    supprimer), mais les SSD et les systèmes de fichiers en copie sur écriture peuvent en garder
+    les anciens blocs, et les fichiers temporaires de l'application (y compris les dossiers de
+    délestage des analyses) sont supprimés, pas écrasés : leur contenu peut donc rester
+    récupérable sur le disque jusqu'à ce que l'espace soit réutilisé, de même que celui de
+    l'instantané après que vous l'avez supprimé. Un chiffrement intégral du disque actif au moment
+    où ils ont été écrits les protège ; écraser l'espace libre (proposé après un effacement
+    d'urgence) peut aider, mais pas de façon fiable sur les SSD ni sur les systèmes de fichiers
+    en copie sur écriture. Chiffrez depuis ce panneau plutôt qu'avec `scripts/encrypt_db.py`
+    pendant que l'application tourne. Le **doctor** (`GET /api/system/doctor`,
     et le même panneau) atteste l'état *réel* de chaque magasin de données en lisant les
     en-têtes des fichiers — corpus, journal de chaîne de possession, clés de signature — jamais par supposition.
+    « Chiffrer » couvre plusieurs magasins sous une même phrase secrète, la bibliothèque d'abord. Si
+    un magasin suivant ne peut pas être chiffré (un fichier qu'un autre programme détient, un disque
+    plein), la bibliothèque reste chiffrée et ouverte avec cette phrase secrète, le panneau indique
+    quels magasins sont encore non chiffrés, et ils sont terminés au déverrouillage suivant ou
+    lorsque vous appuyez de nouveau sur le bouton de chiffrement avec la même phrase secrète.
+    Le panneau ne dit jamais que tous les magasins sont chiffrés tant que l'un ne l'est pas, et il
+    nomme toute copie en clair d'avant le chiffrement encore présente sur le disque. Il ouvre aussi
+    chacun des autres magasins avec la phrase secrète que l'application détient : un magasin chiffré
+    avec une autre phrase secrète (ou endommagé) est affiché comme tel, nommé, et laissé en l'état ;
+    un magasin qu'un autre programme a ouvert en ce moment est affiché comme en cours d'utilisation
+    (réessayez dans un instant), jamais comme non chiffré ; un magasin pas encore vérifié est nommé
+    sur une ligne à part ; et un magasin illisible dit pourquoi (permission refusée, trop court pour
+    être une base de données, erreur de lecture). Un enregistrement déjà en cours sur un magasin au
+    moment de son chiffrement est refusé plutôt qu'écrit dans le fichier remplacé ; refaites-le.
     **La limite honnête :** le chiffrement au repos protège un *fichier saisi ou
     copié*. Il ne peut pas protéger une session en cours compromise (la clé réside en
     mémoire pendant que l'application tourne), et il n'est indépendant du chiffrement intégral du disque
@@ -2098,6 +2188,18 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
     `./install.sh --uninstall` ou à l'icône de bureau **« Uninstall Open Omniscience »** que
     l'installateur crée à côté des deux lanceurs de l'application.
     Si vous choisissez un mode qui efface aussi vos données, cet effacement s’exécute après l’arrêt de l’application et consigne ce qu’il a fait dans `.open-omniscience-uninstall.log`, dans votre dossier personnel. Lui aussi n’est complet que si aucun autre programme n’a la base de données ouverte : le journal indique quand un autre programme l’avait encore ouverte, ou quand l’effacement n’a pas pu le vérifier (il ne le peut jamais sous Windows). Un programme qui a la base de données ouverte mais ne détient aucun verrou dessus à ce moment-là ne peut pas être vu, donc la vérification peut le manquer.
+
+  **Les deux fonctionnent aussi lorsque l’application est verrouillée, sans la phrase de passe** (0.7, R1032) : l’écran
+  de déverrouillage affiche **Effacer sans déverrouiller**, avec l’effacement d’urgence et la désinstallation et
+  les mêmes confirmations que dans l’application. C’est voulu : un effacement d’urgence sert au
+  moment où vous ne pouvez pas ou ne devez pas déverrouiller, et n’importe qui devant l’ordinateur peut de toute façon
+  supprimer les fichiers. Quiconque peut utiliser le navigateur de cet ordinateur pendant que l’application tourne peut
+  donc l’effacer. Le serveur n’accepte ces deux actions, ainsi que le refus des documents juridiques,
+  que depuis la page de l’application elle-même (l’adresse propre de la page et un code que l’application crée à neuf à
+  chaque démarrage) ; un programme qui n’envoie ni l’un ni l’autre est refusé. Lancé en état verrouillé, l’effacement ne peut pas
+  utiliser la clé : il ne qualifie donc la base de données de chiffrée que sur des preuves qu’il peut lire sans
+  la clé, et sinon il indique qu’elle n’a pas pu être confirmée comme chiffrée et l’écrase comme un fichier qui peut
+  ne pas être chiffré ; l’écran de déverrouillage affiche le résumé propre à l’effacement, pas le panneau de résultat complet.
 
   La gouvernance et les lignes rouges liées au double usage qui encadrent tout cela se trouvent dans
   [`GOVERNANCE.md`](GOVERNANCE.md) (également dans **Aide & docs**).
@@ -2312,6 +2414,7 @@ et indique où les déplacer, et rien n'est déplacé ni supprimé à votre plac
 | `OO_AUTOSEED` | Amorce le catalogue mondial au premier lancement (activé par défaut ; `0` pour désactiver). |
 | `OO_NO_SCHEDULER` | Mettez `1` pour ne jamais lancer automatiquement le planificateur en arrière-plan ; l'application démarre alors en ligne au lieu du mode avion. La protection au niveau des sockets du mode avion est installée dans les deux cas (seul `OO_AIRPLANE_SOCKET_GUARD=0` l'omet), si bien qu'activer le mode avion plus tard bloque toujours les connexions extérieures au niveau des sockets (les quelques exceptions résiduelles sont listées dans SECURITY.md). |
 | `OO_NO_INDEX` | Mettez `1` pour ignorer l'indexation automatique des Analyses. |
+| `OO_TRIM_CLOSING_TAIL` | Mettez `0` pour conserver les lignes de clôture « suivez-nous » à la fin d'un article nouvellement collecté (activé par défaut : elles sont coupées avant que l'article soit stocké ; les articles déjà stockés ne sont jamais modifiés). |
 | `OO_CUSTODY_ON_INGEST` | Valeur par défaut héritée pour la journalisation automatique de la possession à l'ingestion (la préférence de l'interface la remplace dès qu'elle est enregistrée). |
 | `OO_KEY_PASSPHRASE` | Chiffre au repos les clés privées de possession (AES-256-GCM via scrypt). Sans elle, c'est la phrase secrète de la base de données qui les protège ; sans aucune des deux, les clés sont écrites en clair avec les droits `0600` et signalées honnêtement comme `plaintext-0600`. |
 | `OO_FETCH_TIMEOUT` / `OO_FETCH_MIN_INTERVAL` | Ajustent le délai d'expiration du récupérateur éthique et son intervalle minimal par hôte. |
@@ -2351,7 +2454,7 @@ L'application est un serveur FastAPI sur `127.0.0.1:8000` ; l'interface web est 
 tiers ; un développeur qui les veut démarre donc l'application avec `OO_API_DOCS=1`. Métriques Prometheus à `/metrics`. Il n'y a **aucune authentification**, à dessein
 (boucle locale uniquement, un seul utilisateur). Environ soixante-dix routes sont **soumises à une limite de débit**, choisie selon le coût de chacune (par exemple 100/h pour une lecture lourde, 50/h pour une écriture ou une exportation, 20/h pour une suppression, 10/h pour une importation en masse) ; les autres n'en ont aucune. Un appel venant de l'interface de cette machine (boucle locale) a droit à dix fois chaque limite. Au-delà d'une limite, la réponse est `429` avec `Retry-After`.
 
-**Toute requête qui modifie quelque chose** (`POST`, `PUT`, `PATCH`, `DELETE`) doit porter le jeton d'action que l'application crée à chaque démarrage, dans l'en-tête `X-OO-Action-Token`, sinon elle est refusée avec `403`. Les pages de l'application et le panneau du terminal l'envoient d'eux-mêmes ; un script le lit d'abord via `GET /api/legal/action-token` et le relit après un redémarrage de l'application. `QUICKSTART.md` donne la ligne de shell.
+**Toute requête qui modifie quelque chose** (`POST`, `PUT`, `PATCH`, `DELETE`) doit porter le jeton d'action que l'application crée à chaque démarrage, dans l'en-tête `X-OO-Action-Token`, sinon elle est refusée avec `403`. Les pages de l'application et le panneau du terminal l'envoient d'eux-mêmes ; un script le lit d'abord via `GET /api/legal/action-token` et le relit après un redémarrage de l'application. `docs/QUICKSTART.md` donne la ligne de shell.
 
 Un inventaire condensé (voir `/openapi.json`, ou `/docs` avec `OO_API_DOCS=1`, pour le schéma faisant foi, toujours à jour, et
 `docs/ARCHITECTURE.md` pour la description rédigée) :
@@ -2372,7 +2475,7 @@ CSV à `/api/catalog/sources`, `/export.csv`, `/template.csv`, `POST /import`.
 `PUT /api/scheduler/config` ; `POST /api/scheduler/start|stop|run-now`.
 
 **Base de données & sauvegarde** — `GET /api/database/stats|coverage|countries` ;
-`GET /api/database/backup` (instantané `.db` brut ; sous un nom que vous avez listé dans `OO_ALLOWED_HOSTS`, une requête qui n'indique aucune page d'origine doit ajouter l'en-tête `X-OO-Download: 1`, comme le fait `curl -H "X-OO-Download: 1" …` ; taper l'adresse dans un navigateur, ou ouvrir un favori, sur un nom de ce type en HTTP simple n'envoie rien de ce qu'un navigateur ajouterait en boucle locale ou en HTTPS, et la requête y est donc refusée). Les sauvegardes sont **créées** par la tâche unique de la boîte de dialogue Exporter, à `POST /api/backup/export/start` (+ `/pause`, `/resume`, `/cancel`, `GET /export/status`), qui écrit les volumes chiffrés + parité et la copie de dossier pour gros volumes de données. Toute restauration, d'un jeu de volumes comme d'une ancienne archive en fichier unique, passe par la **file d'importation** et est la **fusion additive** : `POST /api/backup/import-queue/start` (+ `/stop`, `/clear`, `GET /import-queue/status`) ; `GET /api/backup/v2/batches` liste ce qu'ont ajouté les importations précédentes. (`POST /api/backup/v2/volumes/start` et `/folder/start` répondent encore à un script qui les appelle ; `/restore` et `/cancel` des volumes n'ont aucun bouton.) *(Les points d'accès destructeurs `POST /api/database/restore` et
+`GET /api/database/backup` (instantané `.db` brut ; sous un nom que vous avez listé dans `OO_ALLOWED_HOSTS`, une requête qui n'indique aucune page d'origine doit ajouter l'en-tête `X-OO-Download: 1`, comme le fait `curl -H "X-OO-Download: 1" …` ; taper l'adresse dans un navigateur, ou ouvrir un favori, sur un nom de ce type en HTTP simple n'envoie rien de ce qu'un navigateur ajouterait en boucle locale ou en HTTPS, et la requête y est donc refusée). Les sauvegardes sont **créées** par les moteurs en flux : la tâche unique de la boîte de dialogue Exporter, à `POST /api/backup/export/start` (+ `/pause`, `/resume`, `/cancel`, `GET /export/status`), qui écrit les volumes chiffrés + parité et la copie de dossier pour gros volumes de données. Toute restauration, d'un jeu de volumes comme d'une ancienne archive en fichier unique, passe par la **file d'importation** et est la **fusion additive** : `POST /api/backup/import-queue/start` (+ `/stop`, `/clear`, `GET /import-queue/status`) ; `GET /api/backup/v2/batches` liste ce qu'ont ajouté les importations précédentes. (`POST /api/backup/v2/volumes/start` et `/folder/start` répondent encore à un script qui les appelle ; une destination de volumes qui contient déjà quelque chose reçoit la sauvegarde dans un nouveau sous-dossier daté `YYYYMMDDHHMM_OpenOmniscience_Backup`, si bien qu'une sauvegarde antérieure s'y trouvant n'est jamais écrasée, et `GET /volumes/status` nomme le dossier écrit ; `/restore` et `/cancel` des volumes n'ont aucun bouton.) *(Les points d'accès destructeurs `POST /api/database/restore` et
 `/api/safety/restore/encrypted` ont été supprimés.)*
 
 **Système & réseau** — `GET /api/system/vitals|network|interfaces` ;
@@ -2427,7 +2530,7 @@ nom natif ; `region` n'est conservé que comme métadonnée descriptive — pas 
 `?scope=dumps` ajoute des estimations de taille `~GB` en ligne) ; dumps sous `/api/wiki/dumps…`.
 
 **Chaîne de possession** — `POST /api/custody/log` ; `GET /api/custody/{item}` (+
-`/verify`) ; `POST /api/custody/verify` ; `GET /api/custody/export` ;
+`/verify`) ; `POST /api/custody/verify` ; `POST /api/custody/export` ;
 `GET /api/custody/providers` ; `POST /api/custody/anchor` ;
 `GET/PUT /api/custody/settings` ; `POST /api/custody/reconcile` (une entrée INGEST qui
 n'a pas pu être écrite au moment où son article a été stocké est mise en file et écrite plus tard, à la fin
@@ -3659,11 +3762,11 @@ Un registre SQLite **en ajout seul**. Chaque action (`ingest`, `access`, `export
 les empreintes de chaque entrée, les signatures et les condensés d'horodatage. Les exports se vérifient hors ligne :
 
 ```bash
-python scripts/verify_custody.py custody_bundle.json [--pin]
+python scripts/verify_custody.py custody_bundle.json [--pin] [--accept-unendorsed-rotation]
 ```
 
 REST : `POST /api/custody/log`, `GET /api/custody/{item}`, `.../verify`,
-`GET /api/custody/export`, `POST /api/custody/verify`.
+`POST /api/custody/export`, `POST /api/custody/verify`.
 
 Journalisation automatique à la collecte, sur option : définissez `OO_CUSTODY_ON_INGEST=1`
 (`Config.custody_on_ingest`). Elle est **désactivée par défaut** — un choix probant explicite
@@ -3839,7 +3942,9 @@ défaut**, et verrouillée derrière Paramètres → Avancé → Sécurité (voi
 ## La découverte externe par sujet est facultative (Paramètres → Avancé → Sécurité)
 
 *Découverte par sujet* est la seule fonctionnalité qui **envoie une requête en texte libre à un moteur
-de recherche** : elle envoie votre requête de sujet à DuckDuckGo. (Les autres actions en ligne — collecte,
+de recherche** : elle envoie votre requête de sujet à DuckDuckGo, puis visite chaque site que la recherche renvoie (son
+robots.txt, la page de résultat, les liens de flux qu'elle nomme et des adresses de flux courantes comme `/rss` et
+`/feed`, plus tout site vers lequel l'une de ces adresses redirige) pour y chercher un flux, si bien que chacun de ces sites voit aussi la visite. (Les autres actions en ligne — collecte,
 récupération de données de marché ou de statistiques, téléchargements de modèles Ollama, OpenTimestamps — sont chacune soumises à consentement et nommées elles aussi ;
 celle-ci est la seule qui transmet une requête que vous avez tapée.) Elle est **désactivée par défaut** et
 refuse avec un message

@@ -472,8 +472,13 @@ curl -X PUT -H "$H" http://127.0.0.1:8000/api/custody/settings \
 curl -X POST -H "$H" http://127.0.0.1:8000/api/custody/log -H 'Content-Type: application/json' \
   -d '{"item_id":"article:1","item_hash":"<sha256>","action":"ingest"}'
 curl -X POST -H "$H" 'http://127.0.0.1:8000/api/custody/export' > custody-bundle.json  # offline-verifiable
-python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified
+python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified (3 = older, weaker format)
 ```
+Se a chave de assinatura mudou e a chave anterior não pôde atestá-la (chaves recriadas após uma
+restauração ou uma pasta de chaves perdida, uma chave pós-quântica recriada, ou a assinatura pós-quântica desativada antes da
+0.5.1), a verificação recusa até que você acrescente `--accept-unendorsed-rotation`. Ela então sai com 4 e diz que a
+mudança não foi endossada: aceitá-la não prova nada sobre quem fez essa mudança, então use-a apenas se você
+souber por outra via por que a chave mudou e qual chave vem a seguir.
 Modelo completo, modelo de ameaças e ressalvas de privacidade: [USER_MANUAL.md](USER_MANUAL.md).
 
 ---

@@ -398,7 +398,7 @@ nenhum instantâneo, lê-se *Nenhum instantâneo local de perigos — silêncio 
 **Um arquivo que o aplicativo não conseguiu ler.** Se o arquivo que guarda as suas anotações,
 os seus agrupamentos aplicados, os seus cartões descartados ou os seus motivos de descarte não
 puder ser lido, o aplicativo não o trata como vazio. Renomeia-o para
-`<nome>.unreadable-<data e hora>` na sua pasta de dados, começa um arquivo novo, e uma linha
+`<name>.unreadable-<date and time>` na sua pasta de dados, começa um arquivo novo, e uma linha
 no Início indica a cópia. Nada nela é apagado. A cópia não faz parte de uma cópia de segurança;
 mova-a ou apague-a depois de vê-la, e a linha desaparece.
 
@@ -781,6 +781,15 @@ e *Candidatas descobertas* (ainda desativadas — veja abaixo) — porque juntá
 único número fazia uma fila de descobertas gerada pela máquina, com dezenas de milhares de candidatas,
 parecer como se o aplicativo já estivesse coletando de todas elas.
 
+**Fontes e candidatos, em todo lugar onde uma contagem é mostrada (R773):** uma *fonte* é um site do qual o
+aplicativo já coletou, ou do qual a coleta pode coletar agora (ativada **e** qualificada). Um
+*candidato ainda não verificado* é um site que o aplicativo encontrou ou recebeu, mas ainda não avaliou: ele
+não é coletado e não é contado como fonte. A cobertura por país, os pisos regionais,
+o mapa, a tabela por país, a vista simples e os arquivos de diagnóstico contam apenas fontes
+e mostram os candidatos como um número próprio ao lado delas, de modo que um país alcançado apenas por
+descobertas não verificadas aparece como **não coberto**. Os sites avaliados e recusados, ou desativados,
+que nunca deram um artigo não estão em nenhum dos dois números; os blocos da Biblioteca os listam.
+
 #### Reverificação — um carimbo não dura para sempre
 
 Um veredito é uma medição, e uma medição envelhece. **Um carimbo de qualificado é reverificado
@@ -844,6 +853,12 @@ fique visível em vez de silenciosa.
 `GET /api/diagnostics/source-qualification-export` informa o que a sua instância sabe sobre
 as fontes distribuídas — quantas estão qualificadas, quantas desqualificadas, quantas ainda
 pendentes — e `?fmt=yaml` retorna essa mesma lista como o próprio arquivo de sobreposição.
+Nessa lista, o `criteria_version` de uma linha desqualificada é a versão sob a qual a tentativa
+que a desqualificou foi realmente registrada (null quando nenhuma foi registrada, e a leitura do
+arquivo recorre então à versão do próprio arquivo; `other` quando o valor guardado não tem o
+formato de uma versão), e o seu `failing_criteria` nomeia os critérios que essa tentativa guardou
+como reprovados (null quando não há tal tentativa, uma lista vazia quando ela não guardou nenhum
+como reprovado, e os nomes que esta versão não conhece são omitidos).
 `scripts/merge_source_qualification.py` combina exportações de várias instâncias numa só.
 
 Se você já coletou **pacotes de todos os diagnósticos** (all-diagnostics bundles) dessas instâncias, não precisa
@@ -1597,12 +1612,62 @@ Enquanto o interruptor ainda está acionado, a gravação das entradas devidas (
 as entradas continuam devidas. Uma verificação de lacunas sozinha ainda responde, e o seu bloco `drained`
 informa `refused_offline`.
 
-Verifique um pacote em qualquer lugar, sem este aplicativo:
+Verifique um pacote em qualquer lugar, sem este aplicativo. O verificador falha fechado: recusa, nomeando o motivo, um pacote sem
+entradas, um cortado no meio de um registro, um cuja chave de assinatura muda sem registro de rotação de chave, um cujas entradas não correspondem ao cabeçalho assinado que a sua
+exportação traz, e um sem nenhum cabeçalho assinado (as exportações feitas antes da 0.5.1 não trazem nenhum: exporte de novo). O cabeçalho
+assinado compromete o hash de cada entrada, então uma entrada trocada, acrescentada ou removida em qualquer ponto do pacote é recusada, nomeando o motivo. Um
+pacote de uma versão de desenvolvimento cujo cabeçalho compromete apenas a sua contagem e a última entrada (um formato de exportação mais antigo) ainda
+é verificado, mas o resultado diz claramente que é o formato mais fraco, e a linha de comando sai com 3 em vez de 0: num
+pacote de um só item, qualquer entrada exceto a última poderia ter sido trocada por outra assinada pela mesma chave (os elos de um pacote
+do registro inteiro ainda cobrem cada entrada). Exporte-o de novo para a verificação completa. O formato é lido do cabeçalho assinado,
+nunca do `bundle_format` no nível superior do pacote, que é informativo. Um
+pacote de um só item é verificado entrada por entrada, e o resultado diz que os elos entre as suas entradas não foram verificados.
+Um pacote verificado prova que é coerente e assinado por uma chave, ou por uma linha de chaves, cada uma passada à seguinte por
+um registro de rotação de chave. Para saber que a última chave é a do verdadeiro signatário (e assim que ninguém cortou o registro e o reassinou
+inteiro), compare a chave do signatário impressa com uma que você já conhece: é essa comparação, e não a ferramenta, que o detecta.
+
+**Quando a chave de assinatura muda.** Se a pasta de chaves for perdida ou recriada (depois de uma restauração numa máquina nova, por
+exemplo), o registro grava um registro de rotação de chave antes de a nova chave assinar qualquer coisa. Esse registro diz em palavras simples
+que a chave anterior não estava disponível, então nada além do registro liga as duas chaves, e uma cauda forjada
+seria lida da mesma forma: o verificador o recusa, a menos que você passe `--accept-unendorsed-rotation` (ou `accept_unendorsed_rotation`
+à rota), e então nomeia a rotação que aceitou. Uma rotação feita enquanto a chave antiga ainda está à mão
+(`CustodyLog.rotate_signing_key`) é endossada: a chave antiga assina a nova chave e aquele ponto da cadeia, e o
+verificador a segue sem que lhe peçam. Um endosso prova apenas que quem detinha a chave antiga aprovou a mudança:
+alguém que pegou a chave antiga (de um laptop roubado, digamos) pode endossar uma chave própria da mesma forma. Uma mudança de chave
+sem registro é recusada. Uma rotação não endossada continua
+não endossada: a chave antiga não pode atestá-la depois. Ainda não há botão para uma rotação endossada; por enquanto é uma chamada
+Python. Quando um pacote atravessa uma rotação, a sua linha de escopo o diz, e com `--pin` cada trecho da cadeia é
+mantido à chave que o introduziu: a sua chave Ed25519, e a sua chave pós-quântica onde uma entrada for assinada com uma. Um
+trecho cujo registro de rotação de chave foi gravado pela 0.5.1 ou posterior é mantido exatamente à identidade que esse registro nomeia, e uma
+assinatura de cabeçalho cuja metade pós-quântica foi removida é recusada. Em todos os modos, uma entrada que descarta ou substitui a
+chave pós-quântica que a sua chave de assinatura tinha mostrado, sem registro, é recusada: alguém que detivesse apenas a chave Ed25519 poderia assinar
+exatamente isso. Um registro cuja assinatura pós-quântica foi desativada antes da 0.5.1 mostra essa marca, então os seus pacotes agora precisam de
+`--accept-unendorsed-rotation` (o **Verificar** do aplicativo a nomeia em vez disso). Um pacote de um só item traz todos os registros de rotação de chave, então um item não tocado desde uma rotação ainda
+é verificado. Os registros de rotação de chave do próprio registro não podem ser gravados por `POST /api/custody/log`. Uma exportação feita depois de
+a chave mudar, antes de qualquer coisa nova ser registrada, grava primeiro o registro, já que a nova chave assina a exportação. Um
+pacote verificado que atravessa uma rotação imprime a sua linha de chaves, da primeira à última: compare qualquer chave que você
+já conheça com essa linha. Com `--accept-unendorsed-rotation`, `--pin` não prova nada a menos que você já conheça a
+última chave, porque um registro cortado e reassinado por outra pessoa traz exatamente um registro assim. O botão **Verificar** do aplicativo
+segue a chave pelos mesmos registros e nomeia cada rotação. No seu próprio armazenamento, ele aceita uma não endossada pela
+palavra dela, e uma mudança de chave sem nenhum registro, que é o que mostra um registro gravado antes da 0.5.1 quando a sua chave foi
+recriada naquela época (não é possível dar o registro ao log depois); um pacote exportado com uma mudança assim é recusado. Desde a 0.5.1,
+mudar apenas a chave pós-quântica também grava um registro de rotação de chave, e cada registro nomeia a chave anterior inteira,
+incluindo a sua metade pós-quântica. Ativar a assinatura pós-quântica é seguido sem que se peça. Desativá-la é
+endossado pela antiga chave pós-quântica, que ainda está na pasta de chaves, então também é seguido, quando a biblioteca
+pós-quântica está instalada (sem ela, o registro não é endossado). Uma chave pós-quântica
+recriada não pode ser endossada e é recusada, a menos que você passe `--accept-unendorsed-rotation`, porque alguém que pudesse forjar
+apenas a chave Ed25519 gravaria o mesmo registro. Se a assinatura pós-quântica estiver ativada e esta máquina não tiver a biblioteca
+pós-quântica, nada é assinado até que ela seja instalada ou a configuração seja desativada; enquanto isso, as entradas na ingestão aguardam. Um
+verificador anterior à 0.5.1 recusa um registro com um registro assim em vez de interpretá-lo mal.
 
 ```bash
-python scripts/verify_custody.py custody_bundle.json [--pin]
+python scripts/verify_custody.py custody_bundle.json [--pin] [--accept-unendorsed-rotation]
 python scripts/verify_evidence.py bundle.json [signer_pubkey]
 ```
+
+O verificador de custódia sai com 0 quando verificado, 3 para o formato de pacote mais antigo e mais fraco, e 4 quando verificou apenas
+porque você passou `--accept-unendorsed-rotation`: a sua linha VERIFIED diz então que a mudança de chave não foi endossada, nunca um
+simples "verificado", já que aceitá-la não prova nada sobre quem fez essa mudança.
 
 O projeto completo — e exatamente o que cada mecanismo prova e **não** prova — está
 em [`docs/USER_MANUAL.md`](USER_MANUAL.md). *(Uma reformulação planejada para tornar
@@ -1792,11 +1857,20 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
   - **Reler cada volume depois de escrito e verificá-lo** (ativado por padrão). Quando o último volume chega, cada volume é
     relido do destino e sua soma de verificação é comparada com a registrada quando ele
     foi gravado. Isso lê cada byte uma segunda vez, o que mais ou menos dobra o tempo de uma
-    exportação numa unidade lenta; é a única coisa que detecta uma unidade que aceitou
-    a gravação e armazenou outra coisa. O painel de conclusão então mostra **"Verificado" [Verified]** —
-    e, se não mostrar, diz qual dos quatro motivos se aplica: a verificação estava
-    desligada, foi cancelada, o conjunto não pôde ser relido, ou ela **falhou**, e nomeia os
-    volumes.
+    exportação numa unidade lenta. A releitura passa além do cache próprio deste computador onde
+    isso pode ser feito e verificado (Linux e macOS descarregam cada volume, descartam as suas páginas em cache e
+    depois verificam que nenhuma ficou na memória; o Windows lê com o seu cache de arquivos ignorado), então
+    ela detecta uma unidade que aceitou a gravação e armazenou outra coisa; o painel de conclusão
+    então mostra **"Verificada"**. Nenhuma releitura passa além do cache interno da própria unidade.
+    Onde isso não pode ser feito ou verificado (um compartilhamento de rede; uma imagem de disco ou um contêiner de arquivo;
+    ZFS, btrfs, tmpfs, FUSE ou outro sistema de arquivos cujo cache não pode ser verificado; no
+    Windows, um volume cujo tamanho de setor passa de 4 KiB, ou um arquivo compactado, criptografado (EFS),
+    esparso ou desduplicado),
+    a releitura só pode mostrar os bytes que este computador enviou: o
+    painel então mostra **"Gravado e relido"**, nunca "Verificada" (a paridade e as somas de verificação que uma
+    restauração lê ainda verificam a unidade). Se não mostrar nenhum dos dois, diz qual dos quatro
+    motivos se aplica: a verificação estava desligada, foi cancelada, o conjunto não pôde ser
+    relido, ou ela **falhou**, e nomeia os volumes.
   - **`BACKUP_SUMMARY.md`** é gravado ao lado de `volumes.json` no fim de toda exportação:
     os mesmos fatos que o painel de conclusão mostra — volumes, bytes, linhas por tabela com
     os artigos primeiro, arquivos copiados por categoria, tempo decorrido, destino, estado da criptografia,
@@ -1836,6 +1910,12 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
     usados no teste de qualificação de fontes (uma página de menu de navegação, uma lista de links, uma
     raspagem quebrada). Um artigo em quarentena fica excluído da pesquisa e das análises, mas
     continua no banco de dados e vai junto nos seus backups; a contagem está no relatório de importação.
+    Desde a 0.5.1, "análises" inclui todos os números de palavras-chave (as contagens, as janelas, as
+    tendências, seja qual for o armazenamento que os responde), as séries por idioma na Biblioteca e a
+    configuração de equilíbrio de idiomas que regula o ritmo da coleta: antes, esses ainda o contavam. Os
+    armazenamentos mais rápidos por trás dos gráficos de palavras-chave se atualizam após a sua próxima reconstrução em segundo plano,
+    e até lá o app responde a partir das tabelas ativas, que já o deixam de fora. Uma
+    seleção feita com o pincel num gráfico de tendência diz quantos artigos em quarentena ela deixou de fora.
   > **Caminhos legados / de migração (mantidos para backups mais antigos).** Um painel separado restaura um
   > arquivo **antigo de arquivo único `oo-backup-2`** com a mesma **prévia** da mesclagem aditiva
   > (novo / duplicado / conflito) antes de **Aplicar** (sobre uma cópia preparada e verificada, troca atômica,
@@ -1885,9 +1965,9 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
 
   | Exportação ou membro do arquivo | O que é |
   |---|---|
-  | **Diagnóstico** (e sua caixa **Completo**) | UM arquivo com tudo o que esta instalação pode dizer sobre si mesma, montado em segundo plano (o app continua utilizável) e depois entregue: **um único arquivo** quando cabe em 4 MB, caso contrário **arquivos numerados de no máximo 4 MB cada** (`…-part-03-of-12.zip`) mais um pequeno `…-manifest.zip` que lista cada arquivo com seu tamanho e SHA-256. Cada arquivo abre sozinho em qualquer ferramenta de descompactação. **Rápido [Quick]** (o padrão) grava primeiro os registros, com a coleta ainda em andamento, e depois tantas varreduras do seu corpus quanto couberem em dez minutos, das mais curtas para as mais longas; uma varredura que não coube é **nomeada no arquivo** como não executada, com o motivo, nunca descartada em silêncio. **Completo** (a caixa ao lado do botão, vazia de novo toda vez que o painel abre) executa todas as varreduras, cada uma por até cinco minutos, com a coleta pausada enquanto elas rodam (de 27 a 47 minutos medidos num corpus grande). O `manifest.json` do arquivo diz qual modo rodou, a máquina em que rodou (build, versões das bibliotecas, nível de memória, os nomes das chaves `OO_*` que estavam definidas, nunca os seus valores) e, para cada membro, a sua área (memória, armazenamento, banco de dados, sessões, execuções, palavras-chave, interface, fontes, IA, autotestes, build). Veja "Salvar os arquivos numerados" abaixo |
+  | **Diagnóstico** (e sua caixa **Completo**) | UM arquivo com tudo o que esta instalação pode dizer sobre si mesma, montado em segundo plano (o app continua utilizável) e depois entregue: **um único arquivo** quando cabe em 200 KB, caso contrário **arquivos numerados de no máximo 200 KB cada** (`…-part-03-of-12.zip`) mais um pequeno `…-manifest.zip` que lista cada arquivo com seu tamanho e SHA-256. Cada arquivo abre sozinho em qualquer ferramenta de descompactação. **Rápido [Quick]** (o padrão) grava primeiro os registros, com a coleta ainda em andamento, e depois tantas varreduras do seu corpus quanto couberem em dez minutos, das mais curtas para as mais longas; uma varredura que não coube é **nomeada no arquivo** como não executada, com o motivo, nunca descartada em silêncio. **Completo** (a caixa ao lado do botão, vazia de novo toda vez que o painel abre) executa todas as varreduras, cada uma por até cinco minutos, com a coleta pausada enquanto elas rodam (de 27 a 47 minutos medidos num corpus grande). Não tem limite total, a menos que você defina um no campo ao lado (esta execução) ou em `OO_DIAG_THOROUGH_BUDGET_S`, em segundos (a instalação inteira); uma varredura que um limite interrompe aparece no arquivo como "não concluída, orçamento atingido", nunca como aprovada ou reprovada, e o `manifest.json` começa com `scan_limits`: os limites que essa execução usou e onde cada um é alterado. O `manifest.json` do arquivo diz qual modo rodou, a máquina em que rodou (build, versões das bibliotecas, nível de memória, os nomes das chaves `OO_*` que estavam definidas, nunca os seus valores) e, para cada membro, a sua área (memória, armazenamento, banco de dados, sessões, execuções, palavras-chave, interface, fontes, IA, autotestes, build). Veja "Salvar os arquivos numerados" abaixo |
   | **Guardar de novo o último Diagnóstico** (um link sob o botão, mostrado quando já existe uma montagem) | o mesmo arquivo concluído, salvo de novo (digite antes um número de parte em "Começar na parte número" e ele começa ali, para que você possa reenviar só as partes cujo envio falhou). Ele só reaproveita um arquivo que você já montou — nunca inicia uma nova montagem. Se um único log for grande demais para caber num arquivo, ele é cortado nos limites dos registros em pedaços numerados, e o manifesto diz quais (um corte por bytes, `.part0001of0003`, é o último recurso e é nomeado em `volumes.json`) |
-  | **Todas as palavras-chave** (um link) | a lista por palavra-chave: todas as palavras-chave do corpus (não só as principais de cada idioma), sem limite de tamanho total, em arquivos numerados de no máximo 4 MB cada. Os primeiros arquivos contêm as 5.000 principais de cada idioma, então, se você não puder enviar todos, envie-os na ordem numérica. Ela é gravada em disco um lote de cada vez, de modo que a memória do app fica estável qualquer que seja o tamanho do corpus; um corpus grande gera muitos arquivos (a página diz quantos antes de você salvar qualquer um) e leva minutos, e a exportação para com uma mensagem clara (e remove os seus arquivos parciais, quando a unidade permite) se faltar memória ou disco. Todo o resto que o log de palavras-chave continha está, quando a montagem do Diagnóstico o executou, no arquivo de Diagnóstico como `keyword-log-digest.json`: as famílias (as 1.000 principais impressas, toda família contada no resumo do arquivo), as suas correções, os supergrupos, a concentração por fonte, os candidatos a palavra vazia e a anel e as contagens do corpus, tal como o log de palavras-chave os continha, mais as 100 principais palavras-chave por menções, com o número das que ficaram de fora. Uma montagem Rápida num corpus grande pode nomear o resumo como não executado porque ele não coube nos dez minutos (marque **Completo**), um computador sem memória suficiente o nomeia como recusado, e um resumo que ultrapassa o seu próprio limite de cinco minutos é nomeado como pulado (o modo Completo mantém esse limite); este link é então o caminho até as palavras-chave, e o seu próprio resumo é montado sobre todas as palavras-chave, não só as primeiras 5.000 de cada idioma. Num computador com pouca memória que ainda assim executa o resumo, as famílias são agrupadas apenas sobre as primeiras palavras-chave de cada idioma, e o arquivo diz isso e aponta para este link. Não há botão para salvar de novo o último conjunto de arquivos de palavras-chave: depois de recarregar a página, clique no link para montar um novo conjunto |
+  | **Todas as palavras-chave** (um link) | a lista por palavra-chave: todas as palavras-chave do corpus (não só as principais de cada idioma), sem limite de tamanho total, em arquivos numerados de no máximo 200 KB cada. Os primeiros arquivos contêm as 5.000 principais de cada idioma, então, se você não puder enviar todos, envie-os na ordem numérica. Ela é gravada em disco um lote de cada vez, de modo que a memória do app fica estável qualquer que seja o tamanho do corpus; um corpus grande gera muitos arquivos (a página diz quantos antes de você salvar qualquer um) e leva minutos, e a exportação para com uma mensagem clara (e remove os seus arquivos parciais, quando a unidade permite) se faltar memória ou disco. Todo o resto que o log de palavras-chave continha está, quando a montagem do Diagnóstico o executou, no arquivo de Diagnóstico como `keyword-log-digest.json`: as famílias (as 1.000 principais impressas, toda família contada no resumo do arquivo), as suas correções, os supergrupos, a concentração por fonte, os candidatos a palavra vazia e a anel e as contagens do corpus, tal como o log de palavras-chave os continha, mais as 100 principais palavras-chave por menções, com o número das que ficaram de fora. Uma montagem Rápida num corpus grande pode nomear o resumo como não executado porque ele não coube nos dez minutos (marque **Completo**), um computador sem memória suficiente o nomeia como recusado, e um resumo que ultrapassa o seu próprio limite de cinco minutos é nomeado como pulado (o modo Completo mantém esse limite); este link é então o caminho até as palavras-chave, e o seu próprio resumo é montado sobre todas as palavras-chave, não só as primeiras 5.000 de cada idioma. Num computador com pouca memória que ainda assim executa o resumo, as famílias são agrupadas apenas sobre as primeiras palavras-chave de cada idioma, e o arquivo diz isso e aponta para este link. Não há botão para salvar de novo o último conjunto de arquivos de palavras-chave: depois de recarregar a página, clique no link para montar um novo conjunto |
   | **Autoteste de palavras-chave (.json)** | uma verificação com casos de referência de que a pré-seleção de palavras-chave continua se comportando bem (por exemplo, *WHO* ≠ *who*) |
   | **Relatório do motor de palavras-chave (.json)** | composição, precisão de entidades, cobertura de tradução/etiquetas, estado por idioma |
   | **Curva de crescimento de palavras-chave / (.json)** | palavras-chave distintas acumuladas vs. palavras adicionadas (o vocabulário está saturando?) |
@@ -1899,14 +1979,14 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
   | **Relatório de desempenho / Benchmark de escalabilidade / Benchmark do rollup (.json)** | tempos e verificações de escalabilidade |
   | **Pacote de depuração (.json)** | um pacote de suporte consolidado |
 
-  **Salvar os arquivos numerados.** A página diz quantos arquivos estão prontos ("13 arquivos de no máximo 4 MB cada estão prontos (manifesto: 1, partes numeradas: 12)")
+  **Salvar os arquivos numerados.** A página diz quantos arquivos estão prontos ("13 ficheiros de 0.2 MB no máximo estão prontos (manifesto: 1, partes numeradas: 12)"; o nome de cada arquivo diz o seu lugar, `…-part-03-of-12.zip`)
   e os entrega ao seu navegador **cinco por clique**, o manifesto primeiro, porque cinco é o que uma mensagem de envio comporta e um clique é o que faz um
   navegador aceitar um download. O seu navegador pode pedir uma vez para permitir vários downloads: permita. Depois dos cinco primeiros, o botão passa a dizer "Guardar os 5 seguintes";
   "Guardar todos os restantes" é oferecido sempre que restam mais de cinco arquivos, para um único clique que faz tudo. Um pacote de cinco arquivos ou menos, que é o caso comum, é
   entregue ao seu navegador pela própria página quando a montagem termina (o clique que a iniciou já ficou para trás há muito tempo); "Guardar de novo o último Diagnóstico" envia os mesmos arquivos de novo. A página só pode *pedir ao seu navegador* que salve
   um arquivo, por isso ela diz "Pedido ao seu navegador para salvar 5 de 13 arquivos", nunca que eles foram salvos: confira a sua pasta de downloads (um navegador que recusou a
   pergunta sobre vários downloads não salva nada e não avisa a página). Enquanto os arquivos estão a caminho, os botões ficam acinzentados, e um segundo clique não faz
-  nada. Todo arquivo tem no máximo 4.000.000 bytes (o tamanho em que este app divide) e abre sozinho, então você pode enviar alguns agora e
+  nada. Todo arquivo de Diagnóstico tem no máximo 200,000 bytes, e todo arquivo da lista de palavras-chave também no máximo 200,000 (o tamanho em que este app divide; `OO_DIAG_VOLUME_MAX_MB` altera apenas o do Diagnóstico) e abre sozinho, então você pode enviar alguns agora e
   o resto depois. Para reenviar só alguns arquivos, digite um número de parte em "Começar na parte número" e clique em "Guardar a partir desta parte": ele entrega cinco arquivos
   a partir daquela parte (o manifesto não é salvo de novo), e um número além da última parte começa na última e avisa isso. Um número que você digita na mesma caixa também indica
   a "Guardar de novo o último Diagnóstico" onde começar (um número que a própria página escreveu ali é ignorado, então "de novo" com a caixa intocada
@@ -1930,9 +2010,35 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
     funcionando sem alteração; **Configurações → Avançado → Segurança → "Criptografar este corpus…"** converte
     um deles *no próprio lugar* (consentimento explícito, verificação completa antes da troca e um
     instantâneo deliberado em texto simples guardado como sua saída de emergência — exclua-o depois
-    de desbloquear com sucesso). O **doctor** (`GET /api/system/doctor`,
+    de desbloquear com sucesso). Criptografar não apaga o disco de forma segura:
+    o arquivo anterior em texto simples é sobrescrito uma vez e depois excluído onde
+    o sistema de arquivos permite (um que não consegue criar um segundo link, como o FAT,
+    apenas o exclui), mas
+    SSDs e sistemas de arquivos com cópia na escrita podem guardar os seus blocos antigos, e os arquivos
+    temporários do app (incluindo as pastas de descarga das análises) são excluídos, não
+    sobrescritos, então o seu conteúdo pode continuar recuperável do disco até que ele
+    seja reutilizado, e o do instantâneo também, depois que você o excluir. Uma criptografia de disco inteiro que estava ativa quando
+    eles foram gravados os protege; sobrescrever o espaço livre (oferecido após um
+    apagamento de emergência) pode ajudar, mas não de forma confiável em SSDs ou sistemas de arquivos com
+    cópia na escrita. Criptografe
+    a partir deste painel, e não com `scripts/encrypt_db.py`, enquanto o app estiver rodando. O **doctor** (`GET /api/system/doctor`,
     e o mesmo painel) atesta o estado *real* de cada armazenamento lendo os
     cabeçalhos dos arquivos — corpus, registro de custódia, chaves de assinatura — nunca por suposição.
+    "Criptografar" abrange vários armazenamentos sob uma só frase-senha, a biblioteca primeiro. Se
+    um armazenamento posterior não puder ser criptografado (um arquivo que outro programa mantém aberto, um disco
+    cheio), a biblioteca continua criptografada e aberta com essa frase-senha, o painel
+    diz quais armazenamentos ainda não estão criptografados, e eles são concluídos no próximo
+    desbloqueio ou quando você clicar de novo no botão de criptografar com a mesma frase-senha.
+    O painel nunca diz que todos os armazenamentos estão criptografados enquanto um não está, e nomeia
+    qualquer cópia em texto simples anterior à criptografia ainda no disco. Ele também abre cada um dos outros
+    armazenamentos com a frase-senha que o app detém: um armazenamento criptografado com outra
+    frase-senha (ou danificado) é mostrado como tal, nomeado e deixado como está; um armazenamento
+    que outro programa tem aberto neste momento é mostrado como em uso (tente de novo daqui a
+    pouco), nunca como não criptografado; um armazenamento ainda não verificado é nomeado numa linha
+    própria; e um armazenamento que não pode ser lido diz por quê (permissão recusada, curto demais
+    para ser um banco de dados, um erro de leitura). Uma gravação que já estava em andamento num
+    armazenamento quando ele foi criptografado é recusada em vez de ser escrita no arquivo
+    substituído; faça-a de novo.
     **O limite honesto:** a criptografia em repouso protege um *arquivo apreendido ou
     copiado*. Ela não pode proteger uma sessão em execução comprometida (a chave fica na
     memória enquanto o app roda), e ela só é independente da criptografia de disco inteiro
@@ -1989,6 +2095,18 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
     `./install.sh --uninstall` ou ao ícone **“Desinstalar o Open Omniscience” [Uninstall Open Omniscience]** na área de trabalho que o
     instalador cria ao lado dos dois atalhos do app.
     Se escolher um modo que também apaga os seus dados, esse apagamento corre depois de a aplicação parar e regista o que fez em `.open-omniscience-uninstall.log`, na sua pasta pessoal. Também ele só é completo quando nenhum outro programa tem a base de dados aberta: o registo diz quando outro programa ainda a tinha aberta, ou quando o apagamento não conseguiu verificá-lo (em Windows nunca consegue). Um programa que tem a base de dados aberta mas não detém nenhum bloqueio sobre ela nesse momento não pode ser visto, por isso a verificação pode não o detetar.
+
+  **Ambas também funcionam enquanto o app está bloqueado, sem a frase-senha** (0.7, R1032): a
+  tela de desbloqueio mostra **Apagar sem desbloquear**, com o apagamento de emergência e a desinstalação e
+  as mesmas confirmações que dentro do app. Isso é deliberado: um apagamento de emergência é para o
+  momento em que você não pode ou não deve desbloquear, e os arquivos podem ser excluídos por qualquer pessoa diante do
+  computador de qualquer forma. Qualquer pessoa que possa usar o navegador deste computador enquanto o app está rodando pode,
+  portanto, apagá-lo. O servidor aceita essas duas ações, e a recusa dos documentos legais,
+  apenas a partir da própria página do app (o endereço da própria página e um código que o app gera de novo a
+  cada início); um programa que não envia nenhum dos dois é recusado. Executado com o app bloqueado, o apagamento não pode
+  usar a chave, então só considera o banco de dados criptografado a partir de evidências que consegue ler sem
+  a chave, e caso contrário diz que não foi possível confirmá-lo como criptografado e o sobrescreve como um arquivo que pode
+  não estar criptografado; a tela de desbloqueio mostra o resumo do próprio apagamento, não o painel de resultado completo.
 
   A governança e as linhas vermelhas de uso duplo que delimitam tudo isso estão em
   [`GOVERNANCE.md`](GOVERNANCE.md) (também em **Ajuda e documentação**).
@@ -2202,6 +2320,7 @@ quais são e diz para onde movê-los, e nada é movido nem apagado por você.
 | `OO_AUTOSEED` | Preenche o catálogo mundial na primeira execução (ativado por padrão; `0` para desativar). |
 | `OO_NO_SCHEDULER` | Defina `1` para nunca iniciar automaticamente o agendador em segundo plano; o aplicativo então inicia online em vez de em modo avião. A proteção de sockets do modo avião é instalada de qualquer forma (só `OO_AIRPLANE_SOCKET_GUARD=0` a deixa de fora), então ativar o modo avião mais tarde ainda bloqueia as conexões externas no nível do socket (as poucas exceções restantes estão listadas em SECURITY.md). |
 | `OO_NO_INDEX` | Defina `1` para pular a indexação automática de Análises. |
+| `OO_TRIM_CLOSING_TAIL` | Defina `0` para manter as linhas finais do tipo "siga-nos" no fim de um artigo recém-coletado (ativado por padrão: elas são cortadas antes de o artigo ser armazenado; os artigos já armazenados nunca são alterados). |
 | `OO_CUSTODY_ON_INGEST` | Padrão legado para o registro automático de custódia na ingestão (a preferência da interface o substitui depois de salva). |
 | `OO_KEY_PASSPHRASE` | Criptografa em repouso as chaves privadas de custódia (AES-256-GCM via scrypt). Sem ela, a senha do banco de dados as protege; sem nenhuma das duas, as chaves são gravadas `0600` em texto claro e informadas honestamente como `plaintext-0600`. |
 | `OO_FETCH_TIMEOUT` / `OO_FETCH_MIN_INTERVAL` | Ajustam o tempo limite do coletor ético e o intervalo mínimo por host. |
@@ -2241,7 +2360,7 @@ O aplicativo é um servidor FastAPI em `127.0.0.1:8000`; a interface web é um �
 de terceiros, então um desenvolvedor que as queira inicia o aplicativo com `OO_API_DOCS=1`. Métricas Prometheus em `/metrics`. **Não há autenticação**, por concepção
 (somente loopback, um único usuário). Cerca de setenta das rotas têm **limite de taxa**, escolhido conforme o custo de cada uma (por exemplo 100/h para uma leitura pesada, 50/h para uma escrita ou exportação, 20/h para uma exclusão, 10/h para uma importação em lote); as demais não têm nenhum. Uma chamada da própria interface desta máquina (loopback) recebe dez vezes cada limite. Passado um limite, a resposta é `429` com `Retry-After`.
 
-**Qualquer pedido que altere algo** (`POST`, `PUT`, `PATCH`, `DELETE`) tem de levar o token de ação que a aplicação cria a cada arranque, no cabeçalho `X-OO-Action-Token`; caso contrário é recusado com `403`. As páginas da aplicação e o painel do terminal enviam-no sozinhos; um script lê-o primeiro em `GET /api/legal/action-token` e volta a lê-lo depois de a aplicação reiniciar. O `QUICKSTART.md` mostra a linha de shell.
+**Qualquer pedido que altere algo** (`POST`, `PUT`, `PATCH`, `DELETE`) tem de levar o token de ação que a aplicação cria a cada arranque, no cabeçalho `X-OO-Action-Token`; caso contrário é recusado com `403`. As páginas da aplicação e o painel do terminal enviam-no sozinhos; um script lê-o primeiro em `GET /api/legal/action-token` e volta a lê-lo depois de a aplicação reiniciar. O `docs/QUICKSTART.md` mostra a única linha de shell.
 
 Um inventário resumido (consulte `/openapi.json`, ou `/docs` com `OO_API_DOCS=1`, para o esquema oficial e sempre atual, e
 `docs/ARCHITECTURE.md` para a descrição em texto):
@@ -2262,7 +2381,7 @@ CSV em `/api/catalog/sources`, `/export.csv`, `/template.csv`, `POST /import`.
 `PUT /api/scheduler/config`; `POST /api/scheduler/start|stop|run-now`.
 
 **Banco de dados e backup** — `GET /api/database/stats|coverage|countries`;
-`GET /api/database/backup` (instantâneo `.db` bruto; sob um nome que você listou em `OO_ALLOWED_HOSTS`, uma requisição que não indica de qual página vem precisa acrescentar o cabeçalho `X-OO-Download: 1`, como faz `curl -H "X-OO-Download: 1" …`; digitar o endereço num navegador, ou abrir um favorito, num nome desse tipo em HTTP simples não envia nada do que um navegador acrescentaria em loopback ou em HTTPS, então é recusado ali). Os backups são **criados** pela tarefa única do diálogo Exportar, em `POST /api/backup/export/start` (+ `/pause`, `/resume`, `/cancel`, `GET /export/status`), que grava os volumes criptografados + paridade e a cópia de pasta para grandes volumes de dados. Toda restauração, de um conjunto de volumes ou de um arquivo único mais antigo, passa pela **fila de importação** e é a **mesclagem aditiva**: `POST /api/backup/import-queue/start` (+ `/stop`, `/clear`, `GET /import-queue/status`); `GET /api/backup/v2/batches` lista o que importações anteriores acrescentaram. (`POST /api/backup/v2/volumes/start` e `/folder/start` ainda respondem a um script que as chame; `/restore` e `/cancel` dos volumes não têm botão.) *(Os destrutivos `POST /api/database/restore` e
+`GET /api/database/backup` (instantâneo `.db` bruto; sob um nome que você listou em `OO_ALLOWED_HOSTS`, uma requisição que não indica de qual página vem precisa acrescentar o cabeçalho `X-OO-Download: 1`, como faz `curl -H "X-OO-Download: 1" …`; digitar o endereço num navegador, ou abrir um favorito, num nome desse tipo em HTTP simples não envia nada do que um navegador acrescentaria em loopback ou em HTTPS, então é recusado ali). Os backups são **criados** pela tarefa única do diálogo Exportar, em `POST /api/backup/export/start` (+ `/pause`, `/resume`, `/cancel`, `GET /export/status`), que grava os volumes criptografados + paridade e a cópia de pasta para grandes volumes de dados. Toda restauração, de um conjunto de volumes ou de um arquivo único mais antigo, passa pela **fila de importação** e é a **mesclagem aditiva**: `POST /api/backup/import-queue/start` (+ `/stop`, `/clear`, `GET /import-queue/status`); `GET /api/backup/v2/batches` lista o que importações anteriores acrescentaram. (`POST /api/backup/v2/volumes/start` e `/folder/start` ainda respondem a um script que as chame; um destino de volumes que já contém algo recebe o backup numa subpasta datada nova, `YYYYMMDDHHMM_OpenOmniscience_Backup`, de modo que um backup anterior ali nunca é sobrescrito, e `GET /volumes/status` nomeia a pasta gravada; `/restore` e `/cancel` dos volumes não têm botão.) *(Os destrutivos `POST /api/database/restore` e
 `/api/safety/restore/encrypted` foram removidos.)*
 
 **Sistema e rede** — `GET /api/system/vitals|network|interfaces`;
@@ -2317,7 +2436,7 @@ nome nativo; `region` é mantido apenas como metadado descritivo — sem `groups
 `?scope=dumps` acrescenta estimativas de tamanho `~GB` em linha); dumps em `/api/wiki/dumps…`.
 
 **Cadeia de custódia** — `POST /api/custody/log`; `GET /api/custody/{item}` (+
-`/verify`); `POST /api/custody/verify`; `GET /api/custody/export`;
+`/verify`); `POST /api/custody/verify`; `POST /api/custody/export`;
 `GET /api/custody/providers`; `POST /api/custody/anchor`;
 `GET/PUT /api/custody/settings`; `POST /api/custody/reconcile` (uma entrada INGEST que
 não pôde ser gravada quando o seu artigo foi armazenado entra numa fila e é gravada mais tarde, ao fim
@@ -3550,11 +3669,11 @@ Um livro-razão SQLite **somente de acréscimo**. Cada ação (`ingest`, `access
 os hashes por entrada, as assinaturas e os resumos dos carimbos de tempo. As exportações são verificadas offline:
 
 ```bash
-python scripts/verify_custody.py custody_bundle.json [--pin]
+python scripts/verify_custody.py custody_bundle.json [--pin] [--accept-unendorsed-rotation]
 ```
 
 REST: `POST /api/custody/log`, `GET /api/custody/{item}`, `.../verify`,
-`GET /api/custody/export`, `POST /api/custody/verify`.
+`POST /api/custody/export`, `POST /api/custody/verify`.
 
 Registro automático opcional na ingestão: defina `OO_CUSTODY_ON_INGEST=1`
 (`Config.custody_on_ingest`). Ele vem **desativado por padrão** — uma escolha probatória explícita,
@@ -3730,7 +3849,9 @@ padrão**, e protegida em Configurações → Avançado → Segurança (veja aba
 ## A descoberta externa por tema é opcional (Configurações → Avançado → Segurança)
 
 *Descoberta por tema* é o único recurso que **envia uma consulta de busca em texto livre a um mecanismo
-de busca**: ele envia a sua consulta de tema ao DuckDuckGo. (As outras ações online — coleta,
+de busca**: ele envia a sua consulta de tema ao DuckDuckGo e depois visita cada site que a busca retorna (o seu
+robots.txt, a página do resultado, os links de feed que ela indica e endereços de feed comuns como `/rss` e
+`/feed`, além de qualquer site para o qual um desses endereços redirecione) para procurar um feed, então cada um desses sites também vê a visita. (As outras ações online — coleta,
 buscas de mercado/estatísticas, downloads de modelos do Ollama, OpenTimestamps — também são consentidas e nomeadas;
 esta é a que transmite uma consulta que você digitou.) Ela vem **desativada por padrão** e
 recusa com uma mensagem honesta

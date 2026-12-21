@@ -54,8 +54,8 @@ Tab **Einstellungen → KI** der App statt (siehe §E). Die installierte Auswahl
 Umgebungsvariablen `OO_COMPONENTS="…"` (z. B. `OO_COMPONENTS="analysis,nlp"`); ein erneuter Aufruf von
 `./install.sh` ist idempotent und installiert nur, was fehlt.
 
-**Danach startet sie automatisch.** Der Installer legt einen **Open Omniscience**-Starter an (Anwendungsmenü
-+ Schreibtisch) und öffnet die App in Ihrem Browser. Um sie später wieder zu starten:
+**Danach startet sie automatisch.** Der Installer legt einen **Open Omniscience**-Starter an
+(Anwendungsmenü + Schreibtisch) und öffnet die App in Ihrem Browser. Um sie später wieder zu starten:
 
 - öffnen Sie Ihr Anwendungsmenü und suchen Sie nach **Open Omniscience**, **oder**
 - doppelklicken Sie auf das Symbol **Open Omniscience** auf Ihrem **Schreibtisch**.
@@ -472,8 +472,13 @@ curl -X PUT -H "$H" http://127.0.0.1:8000/api/custody/settings \
 curl -X POST -H "$H" http://127.0.0.1:8000/api/custody/log -H 'Content-Type: application/json' \
   -d '{"item_id":"article:1","item_hash":"<sha256>","action":"ingest"}'
 curl -X POST -H "$H" 'http://127.0.0.1:8000/api/custody/export' > custody-bundle.json  # offline-verifiable
-python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified
+python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified (3 = older, weaker format)
 ```
+Hat sich der Signaturschlüssel geändert und konnte der vorherige Schlüssel ihn nicht bestätigen (Schlüssel nach einer
+Wiederherstellung oder einem verlorenen Schlüsselordner neu angelegt, ein Post-Quanten-Schlüssel neu angelegt oder die Post-Quanten-Signierung vor
+0.5.1 ausgeschaltet), lehnt die Prüfung ab, bis Sie `--accept-unendorsed-rotation` hinzufügen. Sie endet dann mit 4 und sagt, dass der
+Wechsel unbestätigt war: Ihn zu akzeptieren beweist nichts darüber, wer diesen Wechsel vorgenommen hat; verwenden Sie es daher nur, wenn Sie
+aus anderer Quelle wissen, warum sich der Schlüssel geändert hat und welcher Schlüssel folgt.
 Vollständiges Modell, Bedrohungsmodell und Datenschutz-Vorbehalte: [USER_MANUAL.md](USER_MANUAL.md).
 
 ---

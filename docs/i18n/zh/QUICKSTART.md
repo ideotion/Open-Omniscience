@@ -468,8 +468,12 @@ curl -X PUT -H "$H" http://127.0.0.1:8000/api/custody/settings \
 curl -X POST -H "$H" http://127.0.0.1:8000/api/custody/log -H 'Content-Type: application/json' \
   -d '{"item_id":"article:1","item_hash":"<sha256>","action":"ingest"}'
 curl -X POST -H "$H" 'http://127.0.0.1:8000/api/custody/export' > custody-bundle.json  # offline-verifiable
-python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified
+python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified (3 = older, weaker format)
 ```
+如果签名密钥发生了变化，而之前的密钥无法为其担保（在恢复后或密钥文件夹丢失后重新创建了密钥、重新创建了后量子密钥，或在
+0.5.1 之前关闭了后量子签名），检查会拒绝通过，直到你加上 `--accept-unendorsed-rotation`。此时它以 4 退出，并说明该
+变更未经背书：接受它并不能证明是谁做出了那次变更，因此只有当你从其他途径
+知道密钥为何变化以及接替的是哪个密钥时，才使用它。
 完整的模型、威胁模型和隐私注意事项：[USER_MANUAL.md](USER_MANUAL.md)。
 
 ---

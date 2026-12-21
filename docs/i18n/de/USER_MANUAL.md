@@ -380,8 +380,8 @@ der Befehlspalette (Ctrl/⌘-K) zu jedem Werkzeug.
 - **Newsletter-Entwurf:** angeheftete Spuren + Ihre Notizen, exportiert als **Markdown**, in dem
   jede Aussage bereits ihre Quell-Links, Methode und Einschränkung trägt — reproduzierbarer
   Journalismus. Für eine signierte Kopie der zugrunde liegenden Artikel verwenden Sie Beweise & Verwahrung.
-- **Inhalt zuerst im Layout:** Ein kompakter Streifen **Auf einen Blick** ist oben angeheftet (Live-Zählwerte
-  + ob das automatische Sammeln läuft), und die Spuren darunter lassen sich
+- **Inhalt zuerst im Layout:** Ein kompakter Streifen **Auf einen Blick** ist oben angeheftet
+  (Live-Zählwerte + ob das automatische Sammeln läuft), und die Spuren darunter lassen sich
   über vertikale Unter-Tabs nach **Familie** filtern (eine Standardansicht **„Alle Spuren“** plus ein Tab pro
   Kategorie mit eigenem Farbton). Der kuratierte Katalog wird automatisch angelegt, und das Sammeln beginnt, wenn Sie
   online gehen, sodass eine leere Startseite einfach einen ehrlichen Leerzustand zeigt — keine Willkommenskarte. *(Die
@@ -398,7 +398,7 @@ dort *Keine lokale Gefahren-Momentaufnahme — Stille bedeutet nicht Sicherheit.
 **Eine Datei, die die App nicht lesen konnte.** Lässt sich die Datei mit Ihren Anmerkungen, Ihren
 angewendeten Zusammenfassungen, Ihren verworfenen Karten oder Ihren Verwerfungsgründen nicht
 lesen, behandelt die App sie nicht als leer. Sie benennt sie in Ihrem Datenordner in
-`<Name>.unreadable-<Datum und Uhrzeit>` um, beginnt eine neue Datei, und eine Zeile auf der
+`<name>.unreadable-<date and time>` um, beginnt eine neue Datei, und eine Zeile auf der
 Startseite nennt die Kopie. Nichts darin wird gelöscht. Die Kopie ist nicht Teil einer Sicherung;
 verschieben oder löschen Sie sie, sobald Sie sie angesehen haben, dann verschwindet die Zeile.
 
@@ -788,6 +788,15 @@ und *Entdeckte Kandidaten* (noch deaktiviert – siehe unten) –, denn wurden s
 einer Zahl zusammengefasst, sah ein maschinell gewachsener Rückstand von Zehntausenden entdeckter Kandidaten
 so aus, als sammle die App bereits aus allen.
 
+**Quellen und Kandidaten, überall wo eine Zahl angezeigt wird (R773):** Eine *Quelle* ist eine Website, aus der die
+App gesammelt hat oder aus der die Sammlung jetzt schöpfen darf (aktiviert **und** qualifiziert). Ein
+*noch nicht geprüfter Kandidat* ist eine Website, die die App gefunden hat oder die ihr gegeben wurde, die sie aber noch nicht beurteilt hat: Aus ihr
+wird nicht gesammelt, und sie wird nicht als Quelle gezählt. Die Länderabdeckung, die regionalen Mindestwerte,
+die Karte, die Tabelle pro Land, die einfache Ansicht und die Diagnosedateien zählen nur Quellen
+und zeigen die Kandidaten als eigene Zahl daneben, sodass ein Land, das nur über
+ungeprüfte Entdeckungsfunde erreicht wird, als **nicht abgedeckt** gilt. Websites, die beurteilt und abgelehnt oder
+ausgeschaltet wurden und nie einen Artikel geliefert haben, sind in keiner der beiden Zahlen; die Kacheln der Bibliothek listen sie auf.
+
 #### Nachprüfung – ein Stempel gilt nicht ewig
 
 Ein Urteil ist eine Messung, und eine Messung altert. **Ein Qualifiziert-Stempel wird etwa alle drei
@@ -851,6 +860,12 @@ sichtbar statt verschwiegen ist.
 `GET /api/diagnostics/source-qualification-export` gibt an, was Ihre Instanz über
 ihre ausgelieferten Quellen weiß – wie viele qualifiziert, wie viele disqualifiziert und wie viele noch
 offen sind –, und `?fmt=yaml` liefert dieselbe Liste als die Overlay-Datei selbst.
+In dieser Liste ist die `criteria_version` einer disqualifizierten Zeile die Version, unter der ihr
+disqualifizierender Versuch tatsächlich vermerkt wurde (null, wenn keine vermerkt wurde, und beim Lesen
+der Datei gilt dann die eigene Version der Datei; `other`, wenn der gespeicherte Wert nicht wie eine
+Version aussieht), und ihre `failing_criteria` nennen die Kriterien, die dieser Versuch als nicht erfüllt
+gespeichert hat (null, wenn es keinen solchen Versuch gibt, eine leere Liste, wenn er keines als nicht
+erfüllt gespeichert hat, und Namen, die diese Version nicht kennt, werden weggelassen).
 `scripts/merge_source_qualification.py` führt Exporte mehrerer Instanzen zu einem zusammen.
 
 Wenn Sie von diesen Instanzen bereits **Gesamtdiagnose-Pakete** (all-diagnostics bundles) gesammelt haben, müssen Sie nicht
@@ -1607,12 +1622,62 @@ Solange der Schalter noch aktiv ist, bricht das Schreiben geschuldeter Einträge
 hat; die Einträge bleiben geschuldet. Eine reine Lückenprüfung antwortet weiterhin, und ihr Block `drained`
 meldet `refused_offline`.
 
-Prüfen Sie ein Paket an beliebiger Stelle, ohne diese App:
+Prüfen Sie ein Paket an beliebiger Stelle, ohne diese App. Die Prüfung schlägt im Zweifel fehl: Sie lehnt namentlich ein Paket
+ohne Einträge ab, eines, das mitten in einem Eintrag abgeschnitten ist, eines, dessen Signaturschlüssel ohne Schlüsselwechsel-Eintrag wechselt, eines, dessen Einträge nicht zum
+signierten Kopf passen, den sein Export trägt, und eines ganz ohne signierten Kopf (Exporte von vor 0.5.1 tragen keinen: exportieren Sie erneut). Der signierte
+Kopf bindet den Hash jedes Eintrags, sodass ein irgendwo im Paket ausgetauschter, hinzugefügter oder entfernter Eintrag namentlich abgelehnt wird. Ein
+Paket aus einem Entwicklungs-Build, dessen Kopf nur seine Anzahl und seinen letzten Eintrag bindet (ein älteres Exportformat), wird weiterhin
+als geprüft gemeldet, doch das Ergebnis sagt klar, dass es das schwächere Format ist, und die Kommandozeile endet mit 3 statt 0: In einem
+Paket zu einem einzelnen Element hätte jeder Eintrag außer dem letzten gegen einen anderen, mit demselben Schlüssel signierten ausgetauscht werden können (bei einem Paket
+des ganzen Protokolls decken seine Verknüpfungen weiterhin jeden Eintrag ab). Exportieren Sie es für die vollständige Prüfung erneut. Das Format wird aus dem signierten Kopf gelesen,
+nie aus dem `bundle_format` auf oberster Ebene des Pakets, das nur informativ ist. Ein
+Paket zu einem einzelnen Element wird Eintrag für Eintrag geprüft, und das Ergebnis sagt, dass die Verknüpfungen zwischen seinen Einträgen nicht geprüft wurden.
+Ein geprüftes Paket beweist, dass es in sich stimmig ist und von einem Schlüssel signiert wurde, oder von einer Reihe von Schlüsseln, von denen jeder durch
+einen Schlüsselwechsel-Eintrag an den nächsten übergeben wurde. Um zu wissen, dass der letzte Schlüssel der des echten Unterzeichners ist (und dass also niemand das Protokoll abgeschnitten und
+vollständig neu signiert hat), vergleichen Sie den ausgegebenen Unterzeichnerschlüssel mit einem, den Sie bereits kennen: Dieser Vergleich, nicht das Werkzeug, deckt das auf.
+
+**Wenn sich der Signaturschlüssel ändert.** Geht der Schlüsselordner verloren oder wird er neu angelegt (zum Beispiel nach einer Wiederherstellung auf einem neuen
+Rechner), schreibt das Protokoll einen Schlüsselwechsel-Eintrag, bevor der neue Schlüssel etwas signiert. Dieser Eintrag sagt in klaren Worten,
+dass der vorherige Schlüssel nicht verfügbar war, sodass nichts außer dem Eintrag die beiden Schlüssel verbindet, und ein gefälschtes Ende würde
+genauso lauten: Die Prüfung lehnt ihn ab, sofern Sie nicht `--accept-unendorsed-rotation` übergeben (oder `accept_unendorsed_rotation`
+an die Route), und nennt dann den Wechsel, den sie akzeptiert hat. Ein Wechsel, der erfolgt, während der alte Schlüssel noch zur Hand ist
+(`CustodyLog.rotate_signing_key`), ist bestätigt: Der alte Schlüssel signiert den neuen Schlüssel und diese Stelle in der Kette, und die
+Prüfung folgt ihm, ohne dass man sie darum bitten muss. Eine Bestätigung beweist nur, dass, wer den alten Schlüssel hielt, den Wechsel gebilligt hat:
+Jemand, der den alten Schlüssel an sich genommen hat (etwa von einem gestohlenen Laptop), kann ebenso gut einen eigenen Schlüssel bestätigen. Ein Schlüsselwechsel
+ohne Eintrag wird abgelehnt. Ein unbestätigter Wechsel bleibt
+unbestätigt: Der alte Schlüssel kann ihn später nicht verbürgen. Für einen bestätigten Wechsel gibt es noch keine Schaltfläche; vorerst ist er ein Python-Aufruf.
+Überquert ein Paket einen Wechsel, sagt seine Umfangszeile das, und mit `--pin` wird jeder Abschnitt der Kette an den Schlüssel gebunden,
+der ihn eingeführt hat: an seinen Ed25519-Schlüssel und, wo ein Eintrag damit signiert ist, an seinen Post-Quanten-Schlüssel. Ein
+Abschnitt, dessen Schlüsselwechsel-Eintrag von 0.5.1 oder neuer geschrieben wurde, wird an genau die Identität gebunden, die dieser Eintrag nennt, und eine
+Kopfsignatur, deren Post-Quanten-Hälfte entfernt wurde, wird abgelehnt. In jedem Modus wird ein Eintrag abgelehnt, der den
+Post-Quanten-Schlüssel, den sein Signaturschlüssel gezeigt hatte, ohne Eintrag weglässt oder ersetzt: Jemand, der nur den Ed25519-Schlüssel hält, könnte
+genau das signieren. Ein Protokoll, dessen Post-Quanten-Signierung vor 0.5.1 ausgeschaltet wurde, zeigt diese Markierung, sodass seine Pakete nun
+`--accept-unendorsed-rotation` brauchen (das **Prüfen** in der App nennt sie stattdessen). Ein Paket zu einem einzelnen Element trägt jeden Schlüsselwechsel-Eintrag, sodass ein seit einem Wechsel unberührtes Element weiterhin
+geprüft wird. Die eigenen Schlüsselwechsel-Einträge des Protokolls lassen sich nicht über `POST /api/custody/log` schreiben. Ein Export, der erstellt wird, nachdem
+sich der Schlüssel geändert hat und bevor etwas Neues protokolliert wurde, schreibt zuerst den Eintrag, da der neue Schlüssel den Export signiert. Ein
+geprüftes Paket, das einen Wechsel überquert, gibt seine Reihe von Schlüsseln aus, vom ersten bis zum letzten: Vergleichen Sie jeden Schlüssel, den Sie
+bereits kennen, mit dieser Reihe. Mit `--accept-unendorsed-rotation` beweist `--pin` nichts, sofern Sie nicht bereits den
+letzten Schlüssel kennen, denn ein von jemand anderem abgeschnittenes und neu signiertes Protokoll trägt genau einen solchen Eintrag. Die Schaltfläche **Prüfen** in der App
+folgt dem Schlüssel durch dieselben Einträge und nennt jeden Wechsel. Im eigenen Speicher akzeptiert sie einen unbestätigten auf sein
+Wort hin, und einen Schlüsselwechsel ganz ohne Eintrag, was ein vor 0.5.1 geschriebenes Protokoll zeigt, wenn sein Schlüssel damals
+neu angelegt wurde (das Protokoll kann den Eintrag nachträglich nicht erhalten); ein exportiertes Paket mit einem solchen Wechsel wird abgelehnt. Seit 0.5.1
+schreibt auch das Ändern nur des Post-Quanten-Schlüssels einen Schlüsselwechsel-Eintrag, und jeder Eintrag nennt den ganzen vorherigen Schlüssel,
+einschließlich seiner Post-Quanten-Hälfte. Dem Einschalten der Post-Quanten-Signierung wird gefolgt, ohne dass man darum bitten muss. Ihr Ausschalten wird
+vom alten Post-Quanten-Schlüssel bestätigt, der noch im Schlüsselordner liegt, sodass ihm ebenfalls gefolgt wird, wenn die Post-Quanten-
+Bibliothek installiert ist (ohne sie ist der Eintrag unbestätigt). Ein neu angelegter Post-Quanten-
+Schlüssel kann nicht bestätigt werden und wird abgelehnt, sofern Sie nicht `--accept-unendorsed-rotation` übergeben, denn jemand, der allein den
+Ed25519-Schlüssel fälschen könnte, würde denselben Eintrag schreiben. Ist die Post-Quanten-Signierung eingeschaltet und fehlt diesem Rechner die Post-Quanten-
+Bibliothek, wird nichts signiert, bis sie installiert oder die Einstellung ausgeschaltet ist; Einträge bei der Erfassung warten so lange. Eine
+Prüfung, die älter als 0.5.1 ist, lehnt ein Protokoll mit einem solchen Eintrag ab, statt es falsch zu lesen.
 
 ```bash
-python scripts/verify_custody.py custody_bundle.json [--pin]
+python scripts/verify_custody.py custody_bundle.json [--pin] [--accept-unendorsed-rotation]
 python scripts/verify_evidence.py bundle.json [signer_pubkey]
 ```
+
+Die Verwahrungsprüfung endet mit 0, wenn geprüft, mit 3 für das ältere, schwächere Paketformat und mit 4, wenn sie nur geprüft hat,
+weil Sie `--accept-unendorsed-rotation` übergeben haben: Ihre VERIFIED-Zeile sagt dann, dass der Schlüsselwechsel unbestätigt war, nie ein
+schlichtes „verified“, da das Akzeptieren nichts darüber beweist, wer diesen Wechsel vorgenommen hat.
 
 Der vollständige Entwurf — und genau, was jeder Mechanismus beweist und was er **nicht** beweist — steht
 in [`docs/USER_MANUAL.md`](USER_MANUAL.md). *(Eine geplante Überarbeitung, die
@@ -1801,11 +1866,20 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
   - **Jedes Volume nach dem Schreiben zurücklesen und prüfen** (standardmäßig an). Wenn das letzte Volume angekommen ist, wird jedes Volume
     vom Ziel zurückgelesen und seine Prüfsumme mit der beim Schreiben
     gespeicherten verglichen. Dabei wird jedes Byte ein zweites Mal gelesen, was die Dauer eines
-    Exports auf einem langsamen Laufwerk ungefähr verdoppelt; es ist das Einzige, was ein Laufwerk erkennt, das
-    den Schreibvorgang angenommen und etwas anderes gespeichert hat. Das Abschlussfeld zeigt dann **„Überprüft“** (Verified) —
-    und wenn nicht, sagt es, welcher der vier Gründe zutrifft: Die Prüfung war ausgeschaltet,
-    sie wurde abgebrochen, der Satz konnte nicht erneut gelesen werden, oder sie ist **fehlgeschlagen** und nennt die
-    Volumes.
+    Exports auf einem langsamen Laufwerk ungefähr verdoppelt. Das erneute Lesen geht am eigenen Cache dieses Computers vorbei, wo das
+    möglich ist und geprüft werden kann (Linux und macOS schreiben jedes Volume auf das Laufwerk, verwerfen seine zwischengespeicherten Seiten und
+    prüfen dann, dass keine davon im Arbeitsspeicher geblieben ist; Windows liest unter Umgehung seines Dateicaches), sodass
+    es ein Laufwerk erkennt, das den Schreibvorgang angenommen und etwas anderes gespeichert hat; das Abschlussfeld
+    zeigt dann **„Überprüft“**. Kein erneutes Lesen reicht am internen Cache des Laufwerks selbst vorbei.
+    Wo es nicht möglich ist oder nicht geprüft werden kann (eine Netzwerkfreigabe; ein Festplattenabbild oder Dateicontainer;
+    ZFS, btrfs, tmpfs, FUSE oder ein anderes Dateisystem, dessen Cache nicht geprüft werden kann; unter
+    Windows ein Volume mit einer Sektorgröße über 4 KiB oder eine komprimierte, verschlüsselte (EFS),
+    sparse oder deduplizierte Datei),
+    kann das erneute Lesen nur die Bytes zeigen, die dieser Computer gesendet hat: Das
+    Feld zeigt dann **„Geschrieben und erneut gelesen“**, nie „Überprüft“ (Parität und die Prüfsummen, die eine
+    Wiederherstellung liest, prüfen das Laufwerk weiterhin). Zeigt es keines von beiden, sagt es, welcher der vier
+    Gründe zutrifft: Die Prüfung war ausgeschaltet, sie wurde abgebrochen, der Satz konnte nicht erneut
+    gelesen werden, oder sie ist **fehlgeschlagen** und nennt die Volumes.
   - **`BACKUP_SUMMARY.md`** wird am Ende jedes Exports neben `volumes.json` geschrieben:
     dieselben Fakten, die das Abschlussfeld zeigt — Volumes, Bytes, Zeilen pro Tabelle mit den
     Artikeln zuerst, kopierte Dateien pro Kategorie, verstrichene Zeit, Ziel, Verschlüsselungsstatus,
@@ -1845,6 +1919,12 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
     die auch der Qualifizierungstest für Quellen verwendet (eine Navigationsmenü-Seite, eine Linkliste, ein
     fehlerhaftes Scraping). Ein Artikel in Quarantäne ist von Suche und Analysen ausgeschlossen, bleibt aber
     in der Datenbank und reist mit Ihren Sicherungen; die Zählung steht im Importbericht.
+    Seit 0.5.1 umfasst „Analysen“ jede Schlagwortzahl (die Zählungen, die Zeitfenster, die
+    Trends, gleich welcher Speicher sie beantwortet), die Reihen pro Sprache in der Bibliothek und die
+    Einstellung zum Sprachgleichgewicht, die das Sammeln taktet: Vorher zählten diese ihn noch mit. Die
+    schnelleren Speicher hinter den Schlagwort-Diagrammen holen nach ihrem nächsten Neuaufbau im Hintergrund auf,
+    und bis dahin antwortet die App aus den aktiven Tabellen, die ihn bereits auslassen. Eine
+    in einem Trenddiagramm aufgezogene Auswahl sagt, wie viele Artikel in Quarantäne sie ausgelassen hat.
   > **Alte Wege / Migrationswege (für ältere Sicherungen beibehalten).** Ein eigenes Feld stellt ein
   > **älteres Einzeldatei-Archiv `oo-backup-2`** mit derselben additiven Zusammenführungs-**Vorschau**
   > (neu / Duplikat / Konflikt) wieder her, bevor Sie **Anwenden** (Apply) (auf einer geprüften bereitgestellten Kopie, atomarer Austausch,
@@ -1894,9 +1974,9 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
 
   | Export oder Archivbestandteil | Was es ist |
   |---|---|
-  | **Diagnose** (und ihr Kästchen **Gründlich**) | EIN Archiv mit allem, was diese Installation über sich selbst sagen kann, im Hintergrund erstellt (die App bleibt nutzbar) und dann übergeben: **eine Datei**, wenn es in 4 MB passt, sonst **nummerierte Dateien von jeweils höchstens 4 MB** (`…-part-03-of-12.zip`) plus eine kleine `…-manifest.zip`, die jede Datei mit ihrer Größe und ihrem SHA-256 auflistet. Jede Datei lässt sich für sich in jedem Entpackprogramm öffnen. **Schnell** (Quick; die Voreinstellung) schreibt zuerst die Aufzeichnungen, während die Erfassung weiterläuft, dann so viele Durchsuchungen Ihres Korpus, wie in zehn Minuten passen, die kürzesten zuerst; eine Durchsuchung, die nicht mehr passte, wird **in der Datei** als nicht ausgeführt **genannt**, mit Begründung, nie stillschweigend weggelassen. **Gründlich** (das Kästchen neben der Schaltfläche, das bei jedem Öffnen des Feldes wieder leer ist) führt jede Durchsuchung aus, jede bis zu fünf Minuten lang, wobei die Erfassung währenddessen pausiert (27 bis 47 Minuten gemessen an einem großen Korpus). Die `manifest.json` der Datei sagt, welcher Modus lief, auf welchem Rechner (Build, Bibliotheksversionen, Speicherstufe, die Namen der gesetzten `OO_*`-Schalter, nie deren Werte), und für jeden Bestandteil seinen Bereich (Arbeitsspeicher, Speicherplatz, Datenbank, Sitzungen, Läufe, Schlagwörter, Oberfläche, Quellen, KI, Selbsttests, Build). Siehe „Die nummerierten Dateien speichern“ unten |
+  | **Diagnose** (und ihr Kästchen **Gründlich**) | EIN Archiv mit allem, was diese Installation über sich selbst sagen kann, im Hintergrund erstellt (die App bleibt nutzbar) und dann übergeben: **eine Datei**, wenn es in 200 KB passt, sonst **nummerierte Dateien von jeweils höchstens 200 KB** (`…-part-03-of-12.zip`) plus eine kleine `…-manifest.zip`, die jede Datei mit ihrer Größe und ihrem SHA-256 auflistet. Jede Datei lässt sich für sich in jedem Entpackprogramm öffnen. **Schnell** (Quick; die Voreinstellung) schreibt zuerst die Aufzeichnungen, während die Erfassung weiterläuft, dann so viele Durchsuchungen Ihres Korpus, wie in zehn Minuten passen, die kürzesten zuerst; eine Durchsuchung, die nicht mehr passte, wird **in der Datei** als nicht ausgeführt **genannt**, mit Begründung, nie stillschweigend weggelassen. **Gründlich** (das Kästchen neben der Schaltfläche, das bei jedem Öffnen des Feldes wieder leer ist) führt jede Durchsuchung aus, jede bis zu fünf Minuten lang, wobei die Erfassung währenddessen pausiert (27 bis 47 Minuten gemessen an einem großen Korpus). Es gibt keine Gesamtgrenze, sofern Sie keine im Feld daneben (dieser Lauf) oder mit `OO_DIAG_THOROUGH_BUDGET_S` in Sekunden (die ganze Installation) festlegen; eine Durchsuchung, die eine Grenze anhält, steht in der Datei als „not finished, budget reached“, nie als bestanden oder fehlgeschlagen, und `manifest.json` beginnt mit `scan_limits`: den Grenzen, die dieser Lauf verwendet hat, und wo jede davon geändert wird. Die `manifest.json` der Datei sagt, welcher Modus lief, auf welchem Rechner (Build, Bibliotheksversionen, Speicherstufe, die Namen der gesetzten `OO_*`-Schalter, nie deren Werte), und für jeden Bestandteil seinen Bereich (Arbeitsspeicher, Speicherplatz, Datenbank, Sitzungen, Läufe, Schlagwörter, Oberfläche, Quellen, KI, Selbsttests, Build). Siehe „Die nummerierten Dateien speichern“ unten |
   | **Letzte Diagnose erneut speichern** (ein Link unter der Schaltfläche, sichtbar, sobald ein Build existiert) | dasselbe fertige Archiv, erneut gespeichert (geben Sie zuerst eine Teilnummer in „Beginnen bei Teilnummer“ ein, dann beginnt es dort, sodass Sie nur die erneut senden können, deren Upload fehlgeschlagen ist). Es verwendet nur ein Archiv wieder, das Sie bereits erstellt haben — es startet nie einen neuen Build. Ist ein einzelnes Protokoll zu groß für eine Datei, wird es an Datensatzgrenzen in nummerierte Stücke geteilt, und das Manifest sagt, welches (ein Schnitt nach Bytes, `.part0001of0003`, ist der letzte Ausweg und wird in `volumes.json` genannt) |
-  | **Alle Schlüsselwörter** (ein Link) | die Liste pro Schlagwort: jedes Schlagwort im Korpus (nicht nur die häufigsten pro Sprache), ohne Obergrenze für die Gesamtgröße, als nummerierte Dateien von jeweils höchstens 4 MB. Die ersten Dateien enthalten die 5.000 häufigsten jeder Sprache; wenn Sie also nicht alle senden können, senden Sie sie in der Reihenfolge der Nummern. Es wird stapelweise auf die Festplatte geschrieben, sodass der Arbeitsspeicher der App unabhängig von der Korpusgröße gleich bleibt; ein großer Korpus ergibt viele Dateien (die Seite sagt, wie viele, bevor Sie eine speichern) und braucht Minuten, und der Export bricht mit einer klaren Meldung ab (und entfernt seine unvollständigen Dateien, wo das Laufwerk es zulässt), wenn Arbeitsspeicher oder Festplatte knapp werden. Alles andere, was das Schlagwortprotokoll enthielt, steht, wo der Diagnose-Build es ausgeführt hat, im Diagnosearchiv als `keyword-log-digest.json`: die Familien (die 1.000 häufigsten ausgegeben, jede Familie in der Zusammenfassung der Datei gezählt), Ihre Korrekturen, die Supergruppen, die Konzentration pro Quelle, die Kandidaten für Stoppwörter und Ringe und die Korpuszählungen, so wie das Schlagwortprotokoll sie enthielt, plus die 100 häufigsten Schlagwörter nach Nennungen mit der Anzahl der weggelassenen. Ein Build im Modus Schnell kann bei einem großen Korpus den Digest als nicht ausgeführt nennen, weil er nicht in die zehn Minuten passte (haken Sie **Gründlich** an), ein Computer ohne den nötigen Arbeitsspeicher nennt ihn als abgelehnt, und ein Digest, der seine eigene Grenze von fünf Minuten überschreitet, wird als übersprungen genannt (Gründlich behält diese Grenze bei); dann ist dieser Link der Weg zu den Schlagwörtern, und seine eigene Zusammenfassung wird über jedes Schlagwort erstellt, nicht nur über die ersten 5.000 jeder Sprache. Auf einem Computer mit wenig Arbeitsspeicher, der den Digest dennoch ausführt, werden die Familien nur über die ersten Schlagwörter jeder Sprache gebildet, und die Datei sagt das und verweist auf diesen Link. Es gibt keine Schaltfläche, um den letzten Satz Schlagwortdateien erneut zu speichern: Nachdem Sie die Seite neu geladen haben, drücken Sie den Link, um einen neuen Satz zu erstellen |
+  | **Alle Schlüsselwörter** (ein Link) | die Liste pro Schlagwort: jedes Schlagwort im Korpus (nicht nur die häufigsten pro Sprache), ohne Obergrenze für die Gesamtgröße, als nummerierte Dateien von jeweils höchstens 200 KB. Die ersten Dateien enthalten die 5.000 häufigsten jeder Sprache; wenn Sie also nicht alle senden können, senden Sie sie in der Reihenfolge der Nummern. Es wird stapelweise auf die Festplatte geschrieben, sodass der Arbeitsspeicher der App unabhängig von der Korpusgröße gleich bleibt; ein großer Korpus ergibt viele Dateien (die Seite sagt, wie viele, bevor Sie eine speichern) und braucht Minuten, und der Export bricht mit einer klaren Meldung ab (und entfernt seine unvollständigen Dateien, wo das Laufwerk es zulässt), wenn Arbeitsspeicher oder Festplatte knapp werden. Alles andere, was das Schlagwortprotokoll enthielt, steht, wo der Diagnose-Build es ausgeführt hat, im Diagnosearchiv als `keyword-log-digest.json`: die Familien (die 1.000 häufigsten ausgegeben, jede Familie in der Zusammenfassung der Datei gezählt), Ihre Korrekturen, die Supergruppen, die Konzentration pro Quelle, die Kandidaten für Stoppwörter und Ringe und die Korpuszählungen, so wie das Schlagwortprotokoll sie enthielt, plus die 100 häufigsten Schlagwörter nach Nennungen mit der Anzahl der weggelassenen. Ein Build im Modus Schnell kann bei einem großen Korpus den Digest als nicht ausgeführt nennen, weil er nicht in die zehn Minuten passte (haken Sie **Gründlich** an), ein Computer ohne den nötigen Arbeitsspeicher nennt ihn als abgelehnt, und ein Digest, der seine eigene Grenze von fünf Minuten überschreitet, wird als übersprungen genannt (Gründlich behält diese Grenze bei); dann ist dieser Link der Weg zu den Schlagwörtern, und seine eigene Zusammenfassung wird über jedes Schlagwort erstellt, nicht nur über die ersten 5.000 jeder Sprache. Auf einem Computer mit wenig Arbeitsspeicher, der den Digest dennoch ausführt, werden die Familien nur über die ersten Schlagwörter jeder Sprache gebildet, und die Datei sagt das und verweist auf diesen Link. Es gibt keine Schaltfläche, um den letzten Satz Schlagwortdateien erneut zu speichern: Nachdem Sie die Seite neu geladen haben, drücken Sie den Link, um einen neuen Satz zu erstellen |
   | **Schlüsselwort-Selbsttest (.json)** | eine Prüfung anhand von Musterfällen, ob die Vorauswahl der Schlagwörter sich noch richtig verhält (z. B. *WHO* ≠ *who*) |
   | **Bericht der Schlüsselwort-Engine (.json)** | Zusammensetzung, Genauigkeit der Entitäten, Abdeckung durch Übersetzungen/Tags, Status pro Sprache |
   | **Schlüsselwort-Wachstumskurve / (.json)** | kumulierte unterschiedliche Schlagwörter gegenüber hinzugekommenen Wörtern (sättigt sich der Wortschatz?) |
@@ -1908,14 +1988,14 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
   | **Leistungsbericht / Skalierungs-Benchmark / Rollup-Benchmark (.json)** | Zeitmessungen und Skalierungsprüfungen |
   | **Debug-Paket (.json)** | ein zusammengefasstes Support-Paket |
 
-  **Die nummerierten Dateien speichern.** Die Seite sagt, wie viele Dateien bereit sind („13 Dateien von höchstens 4 MB sind bereit (Manifest: 1, nummerierte Teile: 12)“),
+  **Die nummerierten Dateien speichern.** Die Seite sagt, wie viele Dateien bereit sind („13 Dateien von höchstens 0.2 MB sind bereit (Manifest: 1, nummerierte Teile: 12)“; jeder Dateiname nennt seinen Platz, `…-part-03-of-12.zip`)
   und übergibt sie Ihrem Browser **fünf pro Klick**, das Manifest zuerst, weil fünf das ist, was eine Upload-Nachricht aufnimmt, und weil ein Klick das ist, was einen
   Browser einen Download annehmen lässt. Ihr Browser fragt möglicherweise einmal, ob er mehrere Downloads erlauben soll: Erlauben Sie sie. Nach den ersten fünf heißt die Schaltfläche „Die nächsten 5 speichern“;
   „Alle übrigen speichern“ wird angeboten, sobald mehr als fünf Dateien übrig sind, für einen einzigen Klick, der alles erledigt. Ein Paket aus fünf Dateien oder weniger, was der Normalfall ist, wird
   Ihrem Browser von der Seite selbst übergeben, wenn der Build endet (der Klick, der ihn gestartet hat, liegt längst zurück); „Letzte Diagnose erneut speichern“ sendet dieselben Dateien noch einmal. Die Seite kann Ihren Browser nur *bitten*,
   eine Datei zu speichern, daher sagt sie „Ihr Browser wurde gebeten, 5 von 13 Dateien zu speichern“, nie, dass sie gespeichert sind: Sehen Sie in Ihrem Download-Ordner nach (ein Browser, der die
   Frage nach mehreren Downloads abgelehnt hat, speichert nichts und teilt das der Seite nicht mit). Während Dateien unterwegs sind, sind die Schaltflächen ausgegraut, und ein zweiter Klick bewirkt
-  nichts. Jede Datei ist höchstens 4.000.000 Bytes groß (die Größe, an der diese App teilt) und lässt sich für sich öffnen, sodass Sie einige jetzt und
+  nichts. Jede Diagnose-Datei ist höchstens 200.000 Bytes groß, jede Datei der Schlagwortliste ebenfalls höchstens 200.000 (die Größe, an der diese App teilt; `OO_DIAG_VOLUME_MAX_MB` ändert nur die der Diagnose) und lässt sich für sich öffnen, sodass Sie einige jetzt und
   den Rest später senden können. Um nur einige Dateien erneut zu senden, geben Sie eine Teilnummer in „Beginnen bei Teilnummer“ ein und drücken „Ab diesem Teil speichern“: Das übergibt fünf Dateien
   ab diesem Teil (das Manifest wird nicht erneut gespeichert), und eine Nummer hinter dem letzten Teil beginnt beim letzten und sagt das. Eine Nummer, die Sie in dasselbe Feld eingeben, sagt auch
   „Letzte Diagnose erneut speichern“, wo es beginnen soll (eine Nummer, die die Seite selbst dort eingetragen hat, wird ignoriert, sodass „erneut“ bei unberührtem Feld
@@ -1939,9 +2019,35 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
     unverändert weiter; **Einstellungen → Erweitert → Sicherheit → „Diesen Korpus verschlüsseln…“** wandelt
     einen *an Ort und Stelle* um (ausdrückliche Zustimmung, vollständige Prüfung vor dem Austausch und ein
     bewusst aufbewahrter unverschlüsselter Schnappschuss als Notausgang — löschen Sie ihn, sobald
-    Sie erfolgreich entsperrt haben). Der **Doctor** (`GET /api/system/doctor`
+    Sie erfolgreich entsperrt haben). Das Verschlüsseln löscht die Festplatte nicht sicher:
+    Die frühere unverschlüsselte Datei wird einmal überschrieben und dann gelöscht, wo das
+    Dateisystem es zulässt (eines, das keine zweite Verknüpfung anlegen kann, wie FAT,
+    löscht sie nur), aber
+    SSDs und Copy-on-Write-Dateisysteme können ihre alten Blöcke behalten, und die temporären
+    Dateien der App (einschließlich der Auslagerungsordner der Analysen) werden gelöscht, nicht
+    überschrieben, sodass ihr Inhalt von der Festplatte wiederherstellbar bleiben kann, bis sie
+    wiederverwendet wird, und ebenso der des Schnappschusses, nachdem Sie ihn gelöscht haben. Eine Vollverschlüsselung der Festplatte, die
+    beim Schreiben eingeschaltet war, schützt sie; das Überschreiben des freien Speicherplatzes (angeboten nach einer
+    Notfall-Löschung) kann helfen, aber nicht zuverlässig auf SSDs oder Copy-on-Write-Datei-
+    systemen. Verschlüsseln Sie
+    aus diesem Feld heraus statt mit `scripts/encrypt_db.py`, während die App läuft. Der **Doctor** (`GET /api/system/doctor`
     und dasselbe Feld) bestätigt den *tatsächlichen* Zustand jedes Speichers, indem er die
     Dateiköpfe liest — Korpus, Verwahrungsprotokoll, Signaturschlüssel —, nie aufgrund von Annahmen.
+    „Verschlüsseln“ umfasst mehrere Speicher unter einer Passphrase, die Bibliothek zuerst. Kann
+    ein späterer Speicher nicht verschlüsselt werden (eine Datei, die ein anderes Programm hält, eine volle
+    Festplatte), bleibt die Bibliothek verschlüsselt und mit dieser Passphrase geöffnet, das Feld
+    sagt, welche Speicher noch unverschlüsselt sind, und sie werden beim nächsten
+    Entsperren fertiggestellt oder wenn Sie die Schaltfläche zum Verschlüsseln mit derselben Passphrase erneut drücken.
+    Das Feld sagt nie, dass jeder Speicher verschlüsselt ist, während einer es nicht ist, und es nennt
+    jede unverschlüsselte Kopie von vor der Verschlüsselung, die noch auf der Festplatte liegt. Es öffnet außerdem jeden anderen
+    Speicher mit der Passphrase, die die App hält: Ein unter einer anderen
+    Passphrase verschlüsselter (oder beschädigter) Speicher wird als solcher gezeigt, genannt und so belassen; ein Speicher,
+    den ein anderes Programm gerade geöffnet hat, wird als in Benutzung gezeigt (versuchen Sie es gleich
+    noch einmal), nie als unverschlüsselt; ein noch nicht geprüfter Speicher wird in einer eigenen Zeile
+    genannt; und ein Speicher, der nicht gelesen werden kann, sagt, warum (Zugriff verweigert, zu
+    kurz für eine Datenbank, ein Lesefehler). Ein Speichervorgang, der bereits auf einem
+    Speicher lief, als dieser verschlüsselt wurde, wird abgelehnt, statt in die ersetzte
+    Datei geschrieben zu werden; führen Sie ihn erneut aus.
     **Die ehrliche Grenze:** Die Verschlüsselung im Ruhezustand schützt eine *beschlagnahmte oder kopierte
     Datei*. Sie kann keine kompromittierte laufende Sitzung schützen (der Schlüssel liegt im
     Arbeitsspeicher, solange die App läuft), und sie ist von einer Vollverschlüsselung der Festplatte nur unabhängig,
@@ -1998,6 +2104,18 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
     `./install.sh --uninstall` oder dem Desktop-Symbol **„Open Omniscience deinstallieren“** (Uninstall Open Omniscience), das das
     Installationsprogramm neben den beiden App-Startern anlegt.
     Wenn Sie einen Modus wählen, der auch Ihre Daten löscht, läuft diese Löschung, nachdem die App beendet ist, und hält in `.open-omniscience-uninstall.log` in Ihrem Benutzerordner fest, was sie getan hat. Auch sie ist nur vollständig, wenn kein anderes Programm die Datenbank geöffnet hat: Das Protokoll sagt, wenn ein anderes Programm sie noch geöffnet hatte oder wenn die Löschung das nicht prüfen konnte (unter Windows kann sie es nie). Ein Programm, das die Datenbank geöffnet hat, aber in diesem Moment keine Sperre auf ihr hält, ist nicht zu sehen, daher kann die Prüfung es übersehen.
+
+  **Beide funktionieren auch, während die App gesperrt ist, ohne die Passphrase** (0.7, R1032): Der
+  Entsperrbildschirm zeigt **Ohne Entsperren löschen**, mit der Notfall-Löschung und der Deinstallation und
+  denselben Bestätigungen wie in der App. Das ist Absicht: Eine Notfall-Löschung ist für den
+  Moment da, in dem Sie nicht entsperren können oder dürfen, und die Dateien kann ohnehin jeder am
+  Computer löschen. Wer den Browser dieses Computers benutzen kann, während die App läuft, kann sie
+  daher löschen. Der Server nimmt diese beiden Aktionen und die Ablehnung der Rechtsdokumente
+  nur von der eigenen Seite der App an (der eigenen Adresse der Seite und einem Code, den die App bei
+  jedem Start neu erzeugt); ein Programm, das keines von beiden sendet, wird abgewiesen. Im gesperrten Zustand kann die Löschung
+  den Schlüssel nicht verwenden, daher nennt sie die Datenbank nur dann verschlüsselt, wenn sie es ohne
+  den Schlüssel belegen kann, und sagt andernfalls, dass sie nicht als verschlüsselt bestätigt werden konnte, und überschreibt sie wie eine Datei, die
+  unverschlüsselt sein kann; der Entsperrbildschirm zeigt die eigene Zusammenfassung der Löschung, nicht das vollständige Ergebnisfeld.
 
   Die Governance und die roten Linien zur doppelten Verwendbarkeit (Dual Use), die all dem Grenzen setzen, stehen in
   [`GOVERNANCE.md`](GOVERNANCE.md) (auch unter **Hilfe & Doku**).
@@ -2211,6 +2329,7 @@ sie und nennt, wohin sie verschoben werden sollten, und nichts wird für Sie ver
 | `OO_AUTOSEED` | Befüllt beim ersten Lauf den weltweiten Katalog (standardmäßig an; `0` zum Deaktivieren). |
 | `OO_NO_SCHEDULER` | Auf `1` setzen, um den Hintergrund-Planer nie automatisch zu starten; die App startet dann online statt im Flugmodus. Der Socket-Schutz des Flugmodus wird in jedem Fall installiert (nur `OO_AIRPLANE_SOCKET_GUARD=0` lässt ihn weg), sodass ein späteres Einschalten des Flugmodus ausgehende Verbindungen weiterhin auf Socket-Ebene blockiert (die wenigen verbleibenden Ausnahmen sind in SECURITY.md aufgeführt). |
 | `OO_NO_INDEX` | Auf `1` setzen, um die automatische Indizierung für Einblicke zu überspringen. |
+| `OO_TRIM_CLOSING_TAIL` | Auf `0` setzen, um abschließende „Folgen Sie uns“-Zeilen am Ende eines neu gesammelten Artikels zu behalten (standardmäßig an: Sie werden abgeschnitten, bevor der Artikel gespeichert wird; gespeicherte Artikel werden nie verändert). |
 | `OO_CUSTODY_ON_INGEST` | Veralteter Standard für die automatische Verwahrungsprotokollierung beim Erfassen (die Einstellung in der Oberfläche hat Vorrang, sobald sie gespeichert ist). |
 | `OO_KEY_PASSPHRASE` | Verschlüsselt private Verwahrungsschlüssel im Ruhezustand (AES-256-GCM über scrypt). Ohne sie umhüllt die Datenbank-Passphrase die Schlüssel; ohne beide werden die Schlüssel mit `0600` im Klartext geschrieben und ehrlich als `plaintext-0600` gemeldet. |
 | `OO_FETCH_TIMEOUT` / `OO_FETCH_MIN_INTERVAL` | Stellt Zeitlimit und Mindestabstand pro Host des ethischen Abrufers ein. |
@@ -2250,7 +2369,7 @@ abhängigkeitsfreie `index.html`, ausgeliefert unter `/`. Das maschinenlesbare S
 Hosts laden, daher startet ein Entwickler, der sie haben möchte, die App mit `OO_API_DOCS=1`. Prometheus-Metriken unter `/metrics`. Es gibt bewusst **keine Authentifizierung**
 (nur Loopback, ein einzelner Benutzer). Rund siebzig der Routen sind **ratenbegrenzt**, je nachdem, wie aufwendig jede ist (zum Beispiel 100/h für ein schweres Lesen, 50/h für ein Schreiben oder einen Export, 20/h für ein Löschen, 10/h für einen Massenimport); die übrigen haben keine Grenze. Ein Aufruf aus der eigenen Oberfläche dieses Rechners (Loopback) erhält das Zehnfache jeder Grenze. Jenseits einer Grenze lautet die Antwort `429` mit `Retry-After`.
 
-**Jede Anfrage, die etwas ändert** (`POST`, `PUT`, `PATCH`, `DELETE`), muss das Aktions-Token, das die App bei jedem Start neu erzeugt, im Header `X-OO-Action-Token` mitsenden, sonst wird sie mit `403` abgelehnt. Die Seiten der App und das Terminal-Panel senden es selbst; ein Skript liest es zuerst über `GET /api/legal/action-token` und liest es nach einem Neustart der App erneut. `QUICKSTART.md` zeigt die eine Shell-Zeile.
+**Jede Anfrage, die etwas ändert** (`POST`, `PUT`, `PATCH`, `DELETE`), muss das Aktions-Token, das die App bei jedem Start neu erzeugt, im Header `X-OO-Action-Token` mitsenden, sonst wird sie mit `403` abgelehnt. Die Seiten der App und das Terminal-Panel senden es selbst; ein Skript liest es zuerst über `GET /api/legal/action-token` und liest es nach einem Neustart der App erneut. `docs/QUICKSTART.md` zeigt die eine Shell-Zeile.
 
 Eine verdichtete Übersicht (siehe `/openapi.json` oder `/docs` mit `OO_API_DOCS=1` für das maßgebliche, stets aktuelle Schema und
 `docs/ARCHITECTURE.md` für die Beschreibung in Textform):
@@ -2271,7 +2390,7 @@ Katalog unter `/api/catalog/sources`, `/export.csv`, `/template.csv`, `POST /imp
 `PUT /api/scheduler/config`; `POST /api/scheduler/start|stop|run-now`.
 
 **Datenbank & Sicherung** — `GET /api/database/stats|coverage|countries`;
-`GET /api/database/backup` (roher `.db`-Schnappschuss; unter einem Namen, den Sie in `OO_ALLOWED_HOSTS` aufgeführt haben, muss eine Anfrage, die keine Herkunftsseite nennt, den Header `X-OO-Download: 1` hinzufügen, wie es `curl -H "X-OO-Download: 1" …` tut; wird die Adresse in einem Browser eingetippt oder ein Lesezeichen geöffnet, sendet ein solcher Name über reines HTTP nichts von dem, was ein Browser bei Loopback oder HTTPS hinzufügen würde, daher wird es dort abgelehnt). Sicherungen werden von dem einen Auftrag des Export-Dialogs **erstellt**, unter `POST /api/backup/export/start` (+ `/pause`, `/resume`, `/cancel`, `GET /export/status`), der die verschlüsselten Volumes+Parität und die Ordnerkopie für große Datenmengen schreibt. Jede Wiederherstellung, ob eines Volume-Satzes oder eines älteren Einzeldatei-Archivs, läuft über die **Importwarteschlange** und ist die **additive Zusammenführung**: `POST /api/backup/import-queue/start` (+ `/stop`, `/clear`, `GET /import-queue/status`); `GET /api/backup/v2/batches` listet, was frühere Importe hinzugefügt haben. (`POST /api/backup/v2/volumes/start` und `/folder/start` antworten weiterhin einem Skript, das sie aufruft; `/restore` und `/cancel` der Volumes haben keine Schaltfläche.) *(Die destruktiven `POST /api/database/restore` und
+`GET /api/database/backup` (roher `.db`-Schnappschuss; unter einem Namen, den Sie in `OO_ALLOWED_HOSTS` aufgeführt haben, muss eine Anfrage, die keine Herkunftsseite nennt, den Header `X-OO-Download: 1` hinzufügen, wie es `curl -H "X-OO-Download: 1" …` tut; wird die Adresse in einem Browser eingetippt oder ein Lesezeichen geöffnet, sendet ein solcher Name über reines HTTP nichts von dem, was ein Browser bei Loopback oder HTTPS hinzufügen würde, daher wird es dort abgelehnt). Sicherungen werden von dem einen Auftrag des Export-Dialogs **erstellt**, unter `POST /api/backup/export/start` (+ `/pause`, `/resume`, `/cancel`, `GET /export/status`), der die verschlüsselten Volumes+Parität und die Ordnerkopie für große Datenmengen schreibt. Jede Wiederherstellung, ob eines Volume-Satzes oder eines älteren Einzeldatei-Archivs, läuft über die **Importwarteschlange** und ist die **additive Zusammenführung**: `POST /api/backup/import-queue/start` (+ `/stop`, `/clear`, `GET /import-queue/status`); `GET /api/backup/v2/batches` listet, was frühere Importe hinzugefügt haben. (`POST /api/backup/v2/volumes/start` und `/folder/start` antworten weiterhin einem Skript, das sie aufruft; ein Volume-Ziel, das bereits etwas enthält, erhält die Sicherung in einem frischen datierten Unterordner `YYYYMMDDHHMM_OpenOmniscience_Backup`, sodass eine frühere Sicherung dort nie überschrieben wird, und `GET /volumes/status` nennt den geschriebenen Ordner; `/restore` und `/cancel` der Volumes haben keine Schaltfläche.) *(Die destruktiven `POST /api/database/restore` und
 `/api/safety/restore/encrypted` wurden entfernt.)*
 
 **System & Netzwerk** — `GET /api/system/vitals|network|interfaces`;
@@ -2326,7 +2445,7 @@ Namen in der eigenen Sprache; `region` bleibt nur als beschreibende Metadaten er
 `?scope=dumps` fügt eingebettete `~GB`-Größenschätzungen hinzu); Dumps unter `/api/wiki/dumps…`.
 
 **Verwahrungskette** — `POST /api/custody/log`; `GET /api/custody/{item}` (+
-`/verify`); `POST /api/custody/verify`; `GET /api/custody/export`;
+`/verify`); `POST /api/custody/verify`; `POST /api/custody/export`;
 `GET /api/custody/providers`; `POST /api/custody/anchor`;
 `GET/PUT /api/custody/settings`; `POST /api/custody/reconcile` (ein INGEST-Eintrag, der
 beim Speichern seines Artikels nicht geschrieben werden konnte, wird vorgemerkt und später geschrieben, am Ende
@@ -3186,8 +3305,8 @@ Diff + ihrer Herkunft (revid, Bearbeiter, Zeitstempel) dokumentiert, was an die 
 ### Zwei klar getrennte Teilsysteme (UX)
 
 1. **Beobachten & verfolgen (Watch & track)** (leichtgewichtig, sofort, der Standard): eine Beobachtungsliste von Seiten /
-   Kategorien je Sprachausgabe; Versionen über den Planer in der App abfragen; Versionen
-   + Diffs + Markierungen speichern; eine Diff-Ansicht + Zeitleiste je Seite. Kein Massendownload.
+   Kategorien je Sprachausgabe; Versionen über den Planer in der App abfragen;
+   Versionen + Diffs + Markierungen speichern; eine Diff-Ansicht + Zeitleiste je Seite. Kein Massendownload.
 2. **Offline-Basislinie (Offline baseline)** (schwergewichtig, optional): befindet sich unter **Einstellungen → Wikipedia-
    Offline-Basislinien** (bewusst abseits des leichtgewichtigen Trackers). Eine
    **auswählbare Liste von Sprachausgaben** (kuratiert, die größten zuerst, mit dem Eigennamen jeder
@@ -3573,11 +3692,11 @@ Kettenglieder, Hashes pro Eintrag, Signaturen und Zeitstempel-Digests. Exporte l
 offline prüfen:
 
 ```bash
-python scripts/verify_custody.py custody_bundle.json [--pin]
+python scripts/verify_custody.py custody_bundle.json [--pin] [--accept-unendorsed-rotation]
 ```
 
 REST: `POST /api/custody/log`, `GET /api/custody/{item}`, `.../verify`,
-`GET /api/custody/export`, `POST /api/custody/verify`.
+`POST /api/custody/export`, `POST /api/custody/verify`.
 
 Optionale automatische Protokollierung bei der Aufnahme: setzen Sie `OO_CUSTODY_ON_INGEST=1`
 (`Config.custody_on_ingest`). Sie ist **standardmäßig aus** — eine ausdrückliche
@@ -3766,7 +3885,9 @@ nie wieder vorgeschlagen. Die auf DuckDuckGo gestützte Themensuche bleibt davon
 ## Externe Themensuche ist optional (Einstellungen → Erweitert → Sicherheit)
 
 Die *Themensuche* ist die eine Funktion, die **eine Freitext-Suchanfrage an eine Suchmaschine
-sendet**: Sie sendet Ihre Themenanfrage an DuckDuckGo. (Andere Online-Aktionen — Sammeln, Markt-/
+sendet**: Sie sendet Ihre Themenanfrage an DuckDuckGo und besucht dann jede Website, die die Suche liefert (ihre
+robots.txt, die Ergebnisseite, die darin genannten Feed-Links und gängige Feed-Adressen wie `/rss` und
+`/feed`, dazu jede Website, auf die eine dieser Adressen weiterleitet), um nach einem Feed zu suchen, sodass auch jede dieser Websites den Besuch sieht. (Andere Online-Aktionen — Sammeln, Markt-/
 Statistikabrufe, Ollama-Downloads, OpenTimestamps — erfordern ebenfalls jeweils Zustimmung und sind
 benannt; dies ist die eine, die eine von Ihnen eingetippte Anfrage überträgt.) Sie ist
 **standardmäßig deaktiviert** und verweigert mit einer ehrlichen

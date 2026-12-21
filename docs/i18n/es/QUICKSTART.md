@@ -472,8 +472,13 @@ curl -X PUT -H "$H" http://127.0.0.1:8000/api/custody/settings \
 curl -X POST -H "$H" http://127.0.0.1:8000/api/custody/log -H 'Content-Type: application/json' \
   -d '{"item_id":"article:1","item_hash":"<sha256>","action":"ingest"}'
 curl -X POST -H "$H" 'http://127.0.0.1:8000/api/custody/export' > custody-bundle.json  # offline-verifiable
-python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified
+python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified (3 = older, weaker format)
 ```
+Si la clave de firma cambió y la clave anterior no pudo responder por ella (claves vueltas a crear tras una
+restauración o una carpeta de claves perdida, una clave poscuántica vuelta a crear, o la firma poscuántica desactivada antes de la
+0.5.1), la comprobación se niega hasta que añada `--accept-unendorsed-rotation`. Entonces sale con 4 y dice que el
+cambio no estaba avalado: aceptarlo no demuestra nada sobre quién hizo ese cambio, así que úselo solo si
+sabe por otra vía por qué cambió la clave y qué clave la sigue.
 Modelo completo, modelo de amenazas y advertencias de privacidad: [USER_MANUAL.md](USER_MANUAL.md).
 
 ---

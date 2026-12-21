@@ -1380,7 +1380,7 @@ The opt-in import into library parts (row 1084, R1040 design B) is built but has
 ## 2026-12-19 (lane H8, row 1191): rows 1106-1191 back-filled from Plan's working docket (rows with no content there are named below the header)
 
 Owner and status as Plan's working file states them on 2026-12-19; a lane re-confirms a row on fresh main before working on it.
-Rows 1107, 1108, 1120, 1127-1132, 1135, 1136, 1140, 1141, 1145 and 1149-1152 are already in the sections above and are not repeated here (newer statuses for some are listed below the table). Rows 1153-1155, 1158-1163 and 1167-1175 are not in this docket: Plan's working file gives them no content (1153-1155 are lane C8's spares).
+Rows 1107, 1108, 1120, 1127-1132, 1135, 1136, 1140, 1141, 1145 and 1149-1152 are already in the sections above and are not repeated here (newer statuses for some are listed below the table). Rows 1153-1155, 1158-1163 and 1170-1175 are not in this docket: Plan's working file gives them no content (1153-1155 are lane C8's spares).
 
 | Row | What | Owner and status | Size |
 |---|---|---|---|
@@ -1418,6 +1418,9 @@ Rows 1107, 1108, 1120, 1127-1132, 1135, 1136, 1140, 1141, 1145 and 1149-1152 are
 | 1164 | S3 lane record (RELEASE_0.8_GATE lane breadth record). | lane H8, #2723 merged 1a4e576d3 (head ea1c1dde1) | |
 | 1165 | S4 Help x12 claim check; coverage already complete (7 docs x 11 locales). | lane H8, #2723 merged 1a4e576d3; follow-up #2731 merged fb1bfe781 (head 27201b519) | |
 | 1166 | RC12 note (R1086: note only); poll ruling recorded (R1093). | lane H8, note in #2723 merged 1a4e576d3, ruling recorded in #2731; S1 (offline file format + structural flags) next, lane H8 | |
+| 1167 | Help x12 drift: the user manual in all 11 translations said less than the English in 8 to 13 sections (custody checker and key rotation, diagnostics parts and the Thorough budget, the source-qualification export fields, topic discovery, `OO_TRIM_CLOSING_TAIL`, the HTTP API, the locked wipe); English-only commits of 2026-11-14 to 11-21 skipped the translations. | lane F5, PR (this row's) | |
+| 1168 | Help x12 drift: the quick start's custody section (exit 3 / exit 4, `--accept-unendorsed-rotation`) in all 11 translations, and one CONTRIBUTING line in ar and fr. | lane F5, same PR as 1167 | |
+| 1169 | Guard: tests/test_help_docs_in_step.py fails when a translated Help section lacks an English code span, list item, table row or paragraph, so an English Help edit carries its eleven translations. | lane F5, same PR as 1167 | |
 | 1176 | The waiting server cannot bind '::'/'::1' (no waiting page on IPv6 binds). | lane L2, after its stack; separate PR with 1177 (2 security reads, socket allowlist constant-only) | low |
 | 1177 | The terminal prints http://::1:8000/ unbracketed. | lane L2, after its stack; separate PR with 1176 | low |
 | 1178 | An evidence bundle from explicit article_ids is not re-gated for quarantine/pending delete (coordinator class: deletion/published); bare id load in every release (quarantine v0.3.0-4d07f5413, pending-delete 4d07f5413 only). R1090; R1097: fix next by L2, picked into the release head. | lane L2; release port in release head 50ba78cbd (run red 12-19 05:56Z, L2 delta patch pending); main fix built locally 95a7336db, main PR (1178+1188+1180 line+1189+filter) waits #2733 | |

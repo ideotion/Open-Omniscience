@@ -472,8 +472,13 @@ curl -X PUT -H "$H" http://127.0.0.1:8000/api/custody/settings \
 curl -X POST -H "$H" http://127.0.0.1:8000/api/custody/log -H 'Content-Type: application/json' \
   -d '{"item_id":"article:1","item_hash":"<sha256>","action":"ingest"}'
 curl -X POST -H "$H" 'http://127.0.0.1:8000/api/custody/export' > custody-bundle.json  # offline-verifiable
-python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified
+python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified (3 = older, weaker format)
 ```
+Si la clé de signature a changé et que la clé précédente n'a pas pu s'en porter garante (clés recréées après une
+restauration ou la perte du dossier des clés, une clé post-quantique recréée, ou une signature post-quantique désactivée avant
+0.5.1), la vérification refuse tant que vous n'ajoutez pas `--accept-unendorsed-rotation`. Elle sort alors avec 4 et indique que le
+changement n'était pas avalisé : l'accepter ne prouve rien sur l'auteur de ce changement, ne l'utilisez donc que si vous
+savez par ailleurs pourquoi la clé a changé et quelle clé lui succède.
 Modèle complet, modèle de menace et mises en garde relatives à la vie privée : [USER_MANUAL.md](USER_MANUAL.md).
 
 ---

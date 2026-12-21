@@ -473,8 +473,13 @@ curl -X PUT -H "$H" http://127.0.0.1:8000/api/custody/settings \
 curl -X POST -H "$H" http://127.0.0.1:8000/api/custody/log -H 'Content-Type: application/json' \
   -d '{"item_id":"article:1","item_hash":"<sha256>","action":"ingest"}'
 curl -X POST -H "$H" 'http://127.0.0.1:8000/api/custody/export' > custody-bundle.json  # offline-verifiable
-python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified
+python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified (3 = older, weaker format)
 ```
+Если ключ подписи сменился, а прежний ключ не смог за него поручиться (ключи созданы заново после
+восстановления или потери папки ключей, заново создан постквантовый ключ или постквантовая подпись выключена до
+0.5.1), проверка отказывает, пока вы не добавите `--accept-unendorsed-rotation`. Тогда она завершается с кодом 4 и сообщает, что
+смена не была заверена: принятие такой смены ничего не доказывает о том, кто её сделал, поэтому используйте этот флаг, только если
+вы знаете из другого источника, почему сменился ключ и какой ключ идёт следующим.
 Полная модель, модель угроз и оговорки о конфиденциальности: [USER_MANUAL.md](USER_MANUAL.md).
 
 ---

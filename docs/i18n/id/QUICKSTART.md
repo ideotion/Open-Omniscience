@@ -472,8 +472,13 @@ curl -X PUT -H "$H" http://127.0.0.1:8000/api/custody/settings \
 curl -X POST -H "$H" http://127.0.0.1:8000/api/custody/log -H 'Content-Type: application/json' \
   -d '{"item_id":"article:1","item_hash":"<sha256>","action":"ingest"}'
 curl -X POST -H "$H" 'http://127.0.0.1:8000/api/custody/export' > custody-bundle.json  # offline-verifiable
-python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified
+python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified (3 = older, weaker format)
 ```
+Jika kunci penandatangan berubah dan kunci sebelumnya tidak dapat menjaminnya (kunci dibuat ulang setelah
+pemulihan atau folder kunci yang hilang, kunci pasca-kuantum dibuat ulang, atau penandatanganan pasca-kuantum dimatikan sebelum
+0.5.1), pemeriksaan menolak sampai Anda menambahkan `--accept-unendorsed-rotation`. Pemeriksaan lalu keluar dengan 4 dan menyatakan bahwa
+perubahan itu tidak didukung: menerimanya tidak membuktikan apa pun tentang siapa yang membuat perubahan itu, jadi gunakan hanya jika Anda
+tahu dari sumber lain mengapa kunci berubah dan kunci mana yang menyusul.
 Model lengkap, model ancaman, dan catatan privasi: [USER_MANUAL.md](USER_MANUAL.md).
 
 ---

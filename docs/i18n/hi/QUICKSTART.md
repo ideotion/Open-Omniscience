@@ -471,8 +471,13 @@ curl -X PUT -H "$H" http://127.0.0.1:8000/api/custody/settings \
 curl -X POST -H "$H" http://127.0.0.1:8000/api/custody/log -H 'Content-Type: application/json' \
   -d '{"item_id":"article:1","item_hash":"<sha256>","action":"ingest"}'
 curl -X POST -H "$H" 'http://127.0.0.1:8000/api/custody/export' > custody-bundle.json  # offline-verifiable
-python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified
+python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified (3 = older, weaker format)
 ```
+अगर signing key बदल गई और पिछली key उसकी पुष्टि नहीं कर सकी (restore या खोए हुए key फ़ोल्डर के बाद keys फिर से
+बनाई गईं, कोई post-quantum key फिर से बनाई गई, या post-quantum हस्ताक्षर 0.5.1 से पहले बंद किए गए), तो जाँच तब तक
+अस्वीकार करती है जब तक आप `--accept-unendorsed-rotation` न जोड़ें। तब वह 4 पर exit करती है और बताती है कि बदलाव
+असमर्थित (unendorsed) था: उसे स्वीकार करना यह कुछ साबित नहीं करता कि वह बदलाव किसने किया, इसलिए इसका उपयोग केवल तभी
+करें जब आपको कहीं और से पता हो कि key क्यों बदली और कौन-सी key आगे आती है।
 पूरा model, threat model और गोपनीयता संबंधी चेतावनियाँ: [USER_MANUAL.md](USER_MANUAL.md)।
 
 ---

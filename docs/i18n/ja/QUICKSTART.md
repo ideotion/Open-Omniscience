@@ -468,8 +468,12 @@ curl -X PUT -H "$H" http://127.0.0.1:8000/api/custody/settings \
 curl -X POST -H "$H" http://127.0.0.1:8000/api/custody/log -H 'Content-Type: application/json' \
   -d '{"item_id":"article:1","item_hash":"<sha256>","action":"ingest"}'
 curl -X POST -H "$H" 'http://127.0.0.1:8000/api/custody/export' > custody-bundle.json  # offline-verifiable
-python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified
+python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified (3 = older, weaker format)
 ```
+署名鍵が変わり、前の鍵がそれを保証できなかった場合（復元後や鍵フォルダーを失った後に鍵が作り直された、ポスト量子鍵が
+作り直された、または 0.5.1 より前にポスト量子署名が無効にされた）、`--accept-unendorsed-rotation` を付けるまで検証は拒否されます。
+付けた場合は 4 で終了し、その変更が承認されていなかったことを示します。それを受け入れても、誰がその変更を行ったかについては
+何も証明されないので、鍵が変わった理由と、どの鍵が後を継ぐかをほかの手段で知っている場合にだけ使ってください。
 完全なモデル、脅威モデル、プライバシーに関する注意点：[USER_MANUAL.md](USER_MANUAL.md)。
 
 ---

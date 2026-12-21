@@ -468,8 +468,13 @@ curl -X PUT -H "$H" http://127.0.0.1:8000/api/custody/settings \
 curl -X POST -H "$H" http://127.0.0.1:8000/api/custody/log -H 'Content-Type: application/json' \
   -d '{"item_id":"article:1","item_hash":"<sha256>","action":"ingest"}'
 curl -X POST -H "$H" 'http://127.0.0.1:8000/api/custody/export' > custody-bundle.json  # offline-verifiable
-python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified
+python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified (3 = older, weaker format)
 ```
+স্বাক্ষর-চাবি বদলে গেলে এবং আগের চাবি তার পক্ষে সাক্ষ্য দিতে না পারলে (পুনরুদ্ধারের পর বা চাবির ফোল্ডার হারানোর পর
+চাবি নতুন করে তৈরি, একটি post-quantum চাবি নতুন করে তৈরি, অথবা 0.5.1-এর আগে post-quantum স্বাক্ষর বন্ধ করা),
+আপনি `--accept-unendorsed-rotation` যোগ না করা পর্যন্ত যাচাইটি প্রত্যাখ্যান করে। তখন এটি 4 দিয়ে বেরোয় এবং জানায় যে
+পরিবর্তনটি অননুমোদিত ছিল: তা গ্রহণ করা কে সেই পরিবর্তন করেছে সে সম্পর্কে কিছুই প্রমাণ করে না, তাই কেবল তখনই এটি
+ব্যবহার করুন যখন আপনি অন্য সূত্র থেকে জানেন চাবি কেন বদলেছে এবং পরে কোন চাবি আসে।
 পূর্ণ মডেল, হুমকি-মডেল (threat model) এবং গোপনীয়তা-সংক্রান্ত সতর্কতা: [USER_MANUAL.md](USER_MANUAL.md)।
 
 ---

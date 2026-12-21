@@ -471,8 +471,13 @@ curl -X PUT -H "$H" http://127.0.0.1:8000/api/custody/settings \
 curl -X POST -H "$H" http://127.0.0.1:8000/api/custody/log -H 'Content-Type: application/json' \
   -d '{"item_id":"article:1","item_hash":"<sha256>","action":"ingest"}'
 curl -X POST -H "$H" 'http://127.0.0.1:8000/api/custody/export' > custody-bundle.json  # offline-verifiable
-python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified
+python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified (3 = older, weaker format)
 ```
+إذا تغيّر مفتاح التوقيع ولم يستطع المفتاح السابق أن يزكّيه (مفاتيح أُعيد إنشاؤها بعد
+استعادة أو فقدان مجلد المفاتيح، أو مفتاح ما بعد كمّي أُعيد إنشاؤه، أو توقيع ما بعد كمّي أُوقف قبل
+0.5.1)، يرفض الفحص إلى أن تضيف `--accept-unendorsed-rotation`. عندئذ يخرج بالرمز 4 ويقول إن
+التغيير غير مُصادَق عليه: فقبوله لا يثبت شيئًا عمّن أجرى ذلك التغيير، لذا لا تستخدمه إلا إذا كنت
+تعرف من مصدر آخر سبب تغيّر المفتاح وأيّ مفتاح يليه.
 النموذج الكامل ونموذج التهديد وتحذيرات الخصوصية: [USER_MANUAL.md](USER_MANUAL.md).
 
 ---

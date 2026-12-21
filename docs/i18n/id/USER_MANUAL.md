@@ -396,7 +396,7 @@ sama sekali, tertulis *Tidak ada snapshot bahaya lokal — hening bukan berarti 
 
 **Berkas yang tidak dapat dibaca aplikasi.** Jika berkas yang menyimpan anotasi Anda, penciutan yang
 Anda terapkan, kartu yang Anda abaikan, atau alasan pengabaian tidak dapat dibaca, aplikasi tidak
-menganggapnya kosong. Aplikasi mengganti namanya menjadi `<nama>.unreadable-<tanggal dan waktu>` di
+menganggapnya kosong. Aplikasi mengganti namanya menjadi `<name>.unreadable-<date and time>` di
 folder data Anda, memulai berkas baru, dan satu baris di Beranda menyebut salinannya. Tidak ada
 isinya yang dihapus. Salinan itu bukan bagian dari cadangan; pindahkan atau hapus setelah Anda
 memeriksanya, dan baris itu akan hilang.
@@ -779,6 +779,15 @@ dan *Kandidat yang ditemukan* (masih nonaktif — lihat di bawah) — karena men
 satu angka membuat tumpukan penemuan hasil mesin yang berisi puluhan ribu kandidat
 terbaca seolah-olah aplikasi sudah mengumpulkan dari semuanya.
 
+**Sumber dan kandidat, di mana pun sebuah hitungan ditampilkan (R773):** *sumber* adalah situs yang
+sudah dikumpulkan aplikasi, atau yang boleh diambil oleh pengumpulan sekarang (aktif **dan** memenuhi syarat).
+*Kandidat yang belum diperiksa* adalah situs yang ditemukan atau diberikan kepada aplikasi tetapi belum dinilai:
+situs itu tidak dikumpulkan dan tidak dihitung sebagai sumber. Cakupan negara, batas minimum regional,
+peta, tabel per negara, tampilan sederhana, dan berkas diagnostik hanya menghitung sumber
+dan menampilkan kandidat sebagai angka tersendiri di sampingnya, sehingga negara yang hanya dijangkau oleh
+temuan penemuan yang belum diperiksa terbaca sebagai **tidak tercakup**. Situs yang sudah dinilai dan ditolak, atau dimatikan,
+yang tidak pernah memberikan satu artikel pun tidak termasuk dalam kedua angka itu; petak Pustaka mencantumkannya.
+
 #### Verifikasi ulang — cap tidak berlaku selamanya
 
 Putusan adalah hasil pengukuran, dan hasil pengukuran menua. **Cap memenuhi syarat diperiksa ulang
@@ -841,6 +850,12 @@ terlihat, bukan tersembunyi.
 `GET /api/diagnostics/source-qualification-export` melaporkan apa yang diketahui instans Anda tentang
 sumber-sumber bawaannya — berapa yang memenuhi syarat, berapa yang didiskualifikasi, berapa yang masih
 tertunda — dan `?fmt=yaml` mengembalikan daftar yang sama itu sebagai berkas overlay itu sendiri.
+Dalam daftar itu, `criteria_version` sebuah baris yang didiskualifikasi adalah versi tempat upaya
+yang mendiskualifikasinya benar-benar dicatat (null bila tidak ada yang dicatat, dan pembacaan berkas
+lalu kembali ke versi berkas itu sendiri; `other` bila nilai yang tersimpan tidak berbentuk versi), dan
+`failing_criteria`-nya menyebut kriteria yang dicatat upaya itu sebagai gagal (null bila tidak ada upaya
+semacam itu, daftar kosong bila upaya itu tidak mencatat satu pun sebagai gagal, dan nama yang tidak
+dikenal versi ini dihilangkan).
 `scripts/merge_source_qualification.py` menggabungkan ekspor dari beberapa instans menjadi satu.
 
 Jika Anda sudah mengumpulkan **bundel semua-diagnostik** (all-diagnostics bundles) dari instans-instans itu, Anda tidak perlu
@@ -1593,12 +1608,62 @@ Selama sakelar masih aktif, penulisan entri utang ("Catat, ditandai terlambat", 
 entri-entri itu tetap menjadi utang. Pemeriksaan celah saja tetap memberikan jawaban, dan blok `drained`-nya
 melaporkan `refused_offline`.
 
-Verifikasi bundel di mana saja, tanpa aplikasi ini:
+Verifikasi bundel di mana saja, tanpa aplikasi ini. Pemeriksa gagal secara tertutup: ia menolak dengan menyebut namanya bundel tanpa
+entri, bundel yang terpotong di tengah catatan, bundel yang kunci penandatangannya berubah tanpa catatan rotasi kunci, bundel yang entrinya tidak cocok dengan kepala bertanda tangan yang
+dibawa ekspornya, dan bundel tanpa kepala bertanda tangan sama sekali (ekspor yang dibuat sebelum 0.5.1 tidak membawanya: ekspor ulang). Kepala
+bertanda tangan mengikat hash setiap entri, sehingga entri yang ditukar, ditambahkan, atau dihapus di mana pun dalam bundel ditolak dengan menyebut namanya.
+Bundel dari build pengembangan yang kepalanya hanya mengikat jumlah dan entri terakhirnya (format ekspor lama) tetap
+terverifikasi, tetapi hasilnya menyatakan dengan jelas bahwa itu format yang lebih lemah, dan baris perintah keluar dengan 3, bukan 0: dalam
+bundel satu-butir, entri mana pun selain yang terakhir bisa saja ditukar dengan entri lain yang ditandatangani kunci yang sama (tautan bundel
+seluruh-log tetap mencakup setiap entri). Ekspor ulang untuk pemeriksaan lengkap. Format dibaca dari kepala bertanda tangan,
+tidak pernah dari `bundle_format` di tingkat teratas bundel, yang hanya bersifat informasi. Bundel
+satu-butir diperiksa entri demi entri, dan hasilnya menyatakan bahwa tautan antar-entrinya tidak diperiksa.
+Bundel yang terverifikasi membuktikan bahwa ia konsisten dan ditandatangani oleh satu kunci, atau oleh barisan kunci yang masing-masing diserahkan ke kunci berikutnya
+melalui catatan rotasi kunci. Untuk mengetahui bahwa kunci terakhir adalah milik penanda tangan yang sebenarnya (dan dengan demikian tidak ada yang memotong log lalu menandatanganinya ulang
+seluruhnya), bandingkan kunci penanda tangan yang dicetak dengan kunci yang sudah Anda ketahui: perbandingan itulah, bukan alatnya, yang menangkapnya.
+
+**Saat kunci penandatangan berubah.** Jika folder kunci hilang atau dibuat ulang (misalnya setelah pemulihan ke mesin baru),
+log menulis catatan rotasi kunci sebelum kunci baru menandatangani apa pun. Catatan itu menyatakan dengan kata-kata sederhana
+bahwa kunci sebelumnya tidak tersedia, sehingga tidak ada yang menautkan kedua kunci itu selain catatan tersebut, dan ekor palsu
+akan terbaca sama: pemeriksa menolaknya kecuali Anda memberikan `--accept-unendorsed-rotation` (atau `accept_unendorsed_rotation`
+ke rute), lalu ia menyebut rotasi yang diterimanya. Rotasi yang dibuat selagi kunci lama masih tersedia
+(`CustodyLog.rotate_signing_key`) bersifat terdukung: kunci lama menandatangani kunci baru dan posisi itu dalam rantai, dan
+pemeriksa mengikutinya tanpa diminta. Dukungan hanya membuktikan bahwa siapa pun yang memegang kunci lama menyetujui perubahan itu:
+seseorang yang mengambil kunci lama (dari laptop curian, misalnya) dapat mendukung kunci miliknya sendiri sama mudahnya. Perubahan kunci tanpa
+catatan ditolak. Rotasi yang tidak didukung tetap
+tidak didukung: kunci lama tidak dapat menjaminnya kemudian. Belum ada tombol untuk rotasi yang didukung; untuk saat ini itu panggilan
+Python. Ketika sebuah bundel melintasi rotasi, baris cakupannya menyebutkannya, dan dengan `--pin` setiap bentangan rantai
+dipegang pada kunci yang memperkenalkannya: kunci Ed25519-nya, dan kunci pasca-kuantumnya bila sebuah entri ditandatangani dengannya.
+Bentangan yang catatan rotasi kuncinya ditulis oleh 0.5.1 atau lebih baru dipegang tepat pada identitas yang disebut catatan itu, dan
+tanda tangan kepala yang separuh pasca-kuantumnya dilucuti ditolak. Dalam setiap mode, entri yang menghilangkan atau mengganti
+kunci pasca-kuantum yang telah ditunjukkan kunci penandatangannya, tanpa catatan, ditolak: seseorang yang hanya memegang kunci Ed25519 dapat menandatangani
+persis hal itu. Log yang penandatanganan pasca-kuantumnya dimatikan sebelum 0.5.1 menunjukkan tanda itu, sehingga bundelnya kini memerlukan
+`--accept-unendorsed-rotation` (tombol **Verifikasi** di aplikasi menyebutkannya sebagai gantinya). Bundel satu-butir membawa setiap catatan rotasi kunci, sehingga butir yang tidak tersentuh sejak rotasi tetap
+terverifikasi. Catatan rotasi kunci milik log sendiri tidak dapat ditulis melalui `POST /api/custody/log`. Ekspor yang dibuat setelah
+kunci berubah, sebelum ada hal baru yang dicatat, menulis catatan itu terlebih dahulu, karena kunci baru menandatangani ekspor tersebut.
+Bundel terverifikasi yang melintasi rotasi mencetak barisan kuncinya, dari yang pertama hingga yang terakhir: bandingkan kunci apa pun yang
+sudah Anda ketahui dengan barisan itu. Dengan `--accept-unendorsed-rotation`, `--pin` tidak membuktikan apa pun kecuali Anda sudah mengetahui
+kunci terakhir, karena log yang dipotong dan ditandatangani ulang oleh orang lain membawa catatan persis seperti itu. Tombol **Verifikasi**
+di aplikasi mengikuti kunci melalui catatan yang sama dan menyebut setiap rotasi. Pada penyimpanan Anda sendiri, ia menerima rotasi yang tidak didukung
+begitu saja, dan perubahan kunci tanpa catatan sama sekali, yang ditunjukkan oleh log yang ditulis sebelum 0.5.1 bila kuncinya
+dibuat ulang saat itu (log tidak dapat diberi catatan itu belakangan); bundel ekspor dengan perubahan semacam itu ditolak. Sejak 0.5.1,
+mengubah hanya kunci pasca-kuantum juga menulis catatan rotasi kunci, dan setiap catatan menyebut seluruh kunci sebelumnya,
+termasuk separuh pasca-kuantumnya. Menyalakan penandatanganan pasca-kuantum diikuti tanpa diminta. Mematikannya
+didukung oleh kunci pasca-kuantum lama, yang masih ada di folder kunci, sehingga itu pun diikuti, bila pustaka
+pasca-kuantum terpasang (tanpanya, catatan itu tidak didukung). Kunci pasca-kuantum
+yang dibuat ulang tidak dapat didukung dan ditolak kecuali Anda memberikan `--accept-unendorsed-rotation`, karena seseorang yang dapat memalsukan
+kunci Ed25519 saja akan menulis catatan yang sama. Jika penandatanganan pasca-kuantum menyala dan mesin ini tidak memiliki pustaka
+pasca-kuantum, tidak ada yang ditandatangani sampai pustaka itu dipasang atau pengaturannya dimatikan; entri saat penelanan menunggu sementara itu.
+Pemeriksa yang lebih lama dari 0.5.1 menolak log dengan catatan semacam itu alih-alih salah membacanya.
 
 ```bash
-python scripts/verify_custody.py custody_bundle.json [--pin]
+python scripts/verify_custody.py custody_bundle.json [--pin] [--accept-unendorsed-rotation]
 python scripts/verify_evidence.py bundle.json [signer_pubkey]
 ```
+
+Pemeriksa pengawasan keluar dengan 0 bila terverifikasi, 3 untuk format bundel lama yang lebih lemah, dan 4 bila terverifikasi hanya
+karena Anda memberikan `--accept-unendorsed-rotation`: baris VERIFIED-nya lalu menyatakan bahwa perubahan kunci itu tidak didukung, tidak pernah
+"terverifikasi" begitu saja, karena menerimanya tidak membuktikan apa pun tentang siapa yang membuat perubahan itu.
 
 Rancangan lengkapnya — dan apa persisnya yang dibuktikan dan **tidak** dibuktikan oleh setiap mekanisme — ada
 di [`docs/USER_MANUAL.md`](USER_MANUAL.md). *(Rencana perombakan untuk membuat
@@ -1788,11 +1853,20 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
   - **Baca ulang setiap volume setelah ditulis dan periksa** (aktif secara bawaan). Saat volume terakhir selesai ditulis, setiap volume
     dibaca kembali dari tujuan dan checksum-nya dibandingkan dengan yang dicatat saat
     ditulis. Ini membaca setiap byte untuk kedua kalinya, yang kira-kira melipatgandakan lama sebuah
-    ekspor pada drive yang lambat; inilah satu-satunya hal yang dapat mendeteksi drive yang menerima
-    penulisan tetapi menyimpan sesuatu yang lain. Panel penyelesaian kemudian bertuliskan **"Terverifikasi (Verified)"** —
-    dan jika tidak, panel itu menyebutkan mana dari empat alasan yang berlaku: verifikasi
-    dimatikan, verifikasi dibatalkan, set tidak dapat dibaca ulang, atau verifikasi **gagal** dan menyebut
-    volumenya.
+    ekspor pada drive yang lambat. Pembacaan ulang melewati cache komputer ini sendiri bila hal itu
+    dapat dilakukan dan diperiksa (Linux dan macOS mem-flush setiap volume, membuang halaman cache-nya, lalu
+    memeriksa bahwa tidak ada yang tersisa di memori; Windows membaca dengan melewati cache berkasnya), sehingga
+    pembacaan itu menangkap drive yang menerima penulisan tetapi menyimpan sesuatu yang lain; panel penyelesaian
+    kemudian bertuliskan **"Terverifikasi"**. Tidak ada pembacaan ulang yang menembus cache internal drive itu sendiri.
+    Bila hal itu tidak dapat dilakukan atau diperiksa (berbagi jaringan; image disk atau wadah berkas;
+    ZFS, btrfs, tmpfs, FUSE, atau sistem berkas lain yang cache-nya tidak dapat diperiksa; di
+    Windows, volume yang ukuran sektornya lebih dari 4 KiB, atau berkas yang dikompresi, dienkripsi (EFS),
+    sparse, atau dideduplikasi),
+    pembacaan ulang hanya dapat menunjukkan byte yang dikirim komputer ini: panel
+    kemudian bertuliskan **"Ditulis dan dibaca ulang"**, tidak pernah "Terverifikasi" (paritas dan checksum yang dibaca
+    pemulihan tetap memeriksa drive). Jika tidak bertuliskan keduanya, panel menyebutkan mana dari empat
+    alasan yang berlaku: verifikasi dimatikan, verifikasi dibatalkan, set tidak dapat
+    dibaca ulang, atau verifikasi **gagal** dan menyebut volumenya.
   - **`BACKUP_SUMMARY.md`** ditulis di samping `volumes.json` pada akhir setiap ekspor:
     fakta yang sama dengan yang ditampilkan panel penyelesaian — volume, byte, baris per tabel dengan
     artikel paling depan, berkas yang disalin per kategori, waktu yang berlalu, tujuan, status enkripsi,
@@ -1832,6 +1906,12 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
     validitas ekstraksi yang sama dengan yang dipakai uji kualifikasi sumber (halaman menu navigasi, daftar tautan,
     hasil scraping yang rusak). Artikel yang dikarantina dikecualikan dari pencarian dan analitik tetapi
     tetap berada di basis data dan ikut dalam cadangan Anda; hitungannya ada di laporan impor.
+    Sejak 0.5.1 "analitik" mencakup setiap angka kata kunci (hitungan, jendela waktu,
+    tren, penyimpanan mana pun yang menjawabnya), deret per bahasa di Pustaka, dan
+    pengaturan keseimbangan bahasa yang mengatur laju pengumpulan: sebelumnya, semua itu masih menghitungnya.
+    Penyimpanan yang lebih cepat di balik grafik kata kunci menyusul setelah pembangunan ulang latar belakang berikutnya,
+    dan sampai saat itu aplikasi menjawab dari tabel aktif, yang sudah mengecualikannya. Pilihan
+    yang disapukan pada grafik tren menyebutkan berapa banyak artikel yang dikarantina yang dikecualikannya.
   > **Jalur lama / migrasi (dipertahankan untuk cadangan lama).** Panel terpisah memulihkan
   > arsip **`oo-backup-2` berkas-tunggal yang lebih lama** dengan **pratinjau** penggabungan aditif yang sama
   > (baru / duplikat / konflik) sebelum **Terapkan (Apply)** (pada salinan bertahap yang sudah diverifikasi, pertukaran atomik,
@@ -1881,9 +1961,9 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
 
   | Ekspor atau anggota arsip | Apa itu |
   |---|---|
-  | **Diagnostik** (dan kotak **Menyeluruh**-nya) | SATU arsip berisi semua yang dapat dikatakan instalasi ini tentang dirinya, dibangun di latar belakang (aplikasi tetap dapat dipakai) lalu diserahkan: **satu berkas** jika muat dalam 4 MB, jika tidak **berkas bernomor masing-masing paling banyak 4 MB** (`…-part-03-of-12.zip`) ditambah `…-manifest.zip` kecil yang mencantumkan setiap berkas beserta ukuran dan SHA-256-nya. Setiap berkas dapat dibuka sendiri-sendiri di alat unzip apa pun. **Cepat (Quick)** (bawaan) menulis catatan lebih dulu, saat pengumpulan masih berjalan, lalu sebanyak mungkin pemindaian korpus Anda yang muat dalam sepuluh menit, yang tersingkat lebih dulu; pemindaian yang tidak muat **disebutkan di dalam berkas** sebagai tidak dijalankan, beserta alasannya, tidak pernah dibuang diam-diam. **Menyeluruh** (kotak di samping tombol, kosong lagi setiap kali panel dibuka) menjalankan setiap pemindaian, masing-masing hingga lima menit, dengan pengumpulan dijeda selama pemindaian berjalan (terukur 27 hingga 47 menit pada korpus besar). `manifest.json` di dalam berkas menyebutkan mode mana yang dijalankan, mesin tempat ia dijalankan (build, versi pustaka, tingkat memori, nama sakelar `OO_*` yang diatur, tidak pernah nilainya), dan untuk setiap anggota areanya (memori, penyimpanan, basis data, sesi, jalannya proses, kata kunci, antarmuka, sumber, AI, uji-mandiri, build). Lihat "Menyimpan berkas bernomor" di bawah |
+  | **Diagnostik** (dan kotak **Menyeluruh**-nya) | SATU arsip berisi semua yang dapat dikatakan instalasi ini tentang dirinya, dibangun di latar belakang (aplikasi tetap dapat dipakai) lalu diserahkan: **satu berkas** jika muat dalam 200 KB, jika tidak **berkas bernomor masing-masing paling banyak 200 KB** (`…-part-03-of-12.zip`) ditambah `…-manifest.zip` kecil yang mencantumkan setiap berkas beserta ukuran dan SHA-256-nya. Setiap berkas dapat dibuka sendiri-sendiri di alat unzip apa pun. **Cepat (Quick)** (bawaan) menulis catatan lebih dulu, saat pengumpulan masih berjalan, lalu sebanyak mungkin pemindaian korpus Anda yang muat dalam sepuluh menit, yang tersingkat lebih dulu; pemindaian yang tidak muat **disebutkan di dalam berkas** sebagai tidak dijalankan, beserta alasannya, tidak pernah dibuang diam-diam. **Menyeluruh** (kotak di samping tombol, kosong lagi setiap kali panel dibuka) menjalankan setiap pemindaian, masing-masing hingga lima menit, dengan pengumpulan dijeda selama pemindaian berjalan (terukur 27 hingga 47 menit pada korpus besar). Mode ini tidak memiliki batas total kecuali Anda menetapkannya di kolom di sampingnya (untuk proses ini) atau dengan `OO_DIAG_THOROUGH_BUDGET_S`, dalam detik (untuk seluruh instalasi); pemindaian yang dihentikan oleh batas tertulis "belum selesai, anggaran tercapai" di dalam berkas, tidak pernah lulus atau gagal, dan `manifest.json` dibuka dengan `scan_limits`: batas yang dipakai proses itu dan tempat masing-masing diubah. `manifest.json` di dalam berkas menyebutkan mode mana yang dijalankan, mesin tempat ia dijalankan (build, versi pustaka, tingkat memori, nama sakelar `OO_*` yang diatur, tidak pernah nilainya), dan untuk setiap anggota areanya (memori, penyimpanan, basis data, sesi, jalannya proses, kata kunci, antarmuka, sumber, AI, uji-mandiri, build). Lihat "Menyimpan berkas bernomor" di bawah |
   | **Simpan lagi Diagnostik terakhir** (tautan di bawah tombol, ditampilkan setelah ada build) | arsip jadi yang sama, disimpan lagi (ketik nomor bagian di "Mulai dari nomor bagian" terlebih dahulu dan penyimpanan dimulai dari sana, sehingga Anda dapat mengirim ulang hanya bagian yang gagal diunggah). Tautan ini hanya memakai ulang arsip yang sudah Anda bangun — tidak pernah memulai build baru. Jika satu log terlalu besar untuk muat dalam satu berkas, log itu dipotong pada batas catatan menjadi potongan bernomor, dan manifes menyebutkan yang mana (potongan per byte, `.part0001of0003`, adalah pilihan terakhir dan disebutkan di `volumes.json`) |
-  | **Semua kata kunci** (tautan) | daftar per kata kunci: setiap kata kunci di korpus (bukan hanya yang teratas per bahasa), tanpa batas ukuran total, sebagai berkas bernomor masing-masing paling banyak 4 MB. Berkas-berkas pertama memuat 5.000 teratas setiap bahasa, jadi jika Anda tidak dapat mengirim semuanya, kirimlah sesuai urutan nomor. Daftar ini ditulis ke disk satu kelompok demi satu kelompok, sehingga memori aplikasi tetap datar berapa pun ukuran korpusnya; korpus besar menghasilkan banyak berkas (halaman menyebutkan berapa banyak sebelum Anda menyimpan satu pun) dan memakan waktu beberapa menit, dan ekspor berhenti dengan pesan yang jelas (dan menghapus berkas parsialnya, sejauh drive mengizinkan) jika memori atau disk tidak cukup. Semua hal lain yang dimuat log kata kunci, jika build Diagnostik menjalankannya, ada di arsip Diagnostik sebagai `keyword-log-digest.json`: keluarga (1.000 teratas dicetak, setiap keluarga dihitung dalam ringkasan berkas), koreksi Anda, super-grup, konsentrasi per sumber, kandidat kata henti dan cincin, serta hitungan korpus, sebagaimana dimuat log kata kunci, ditambah 100 kata kunci teratas menurut jumlah sebutan dengan angkanya dihilangkan. Build Cepat pada korpus besar dapat menyebut digest itu sebagai tidak dijalankan karena tidak muat dalam sepuluh menit (centang **Menyeluruh**), komputer yang tidak memiliki memori cukup untuknya menyebutnya sebagai ditolak, dan digest yang melewati batas lima menitnya sendiri disebut sebagai dilewati (Menyeluruh tetap mempertahankan batas itu); tautan ini kemudian menjadi jalan menuju kata kunci, dan ringkasannya sendiri dibangun atas setiap kata kunci, bukan hanya 5.000 pertama tiap bahasa. Pada komputer yang kekurangan memori tetapi tetap menjalankan digest, keluarga dikelompokkan hanya atas kata kunci pertama tiap bahasa, dan berkasnya menyatakan hal itu serta menunjuk ke tautan ini. Tidak ada tombol untuk menyimpan lagi set berkas kata kunci terakhir: setelah Anda memuat ulang halaman, tekan tautan itu untuk membangun set baru |
+  | **Semua kata kunci** (tautan) | daftar per kata kunci: setiap kata kunci di korpus (bukan hanya yang teratas per bahasa), tanpa batas ukuran total, sebagai berkas bernomor masing-masing paling banyak 200 KB. Berkas-berkas pertama memuat 5.000 teratas setiap bahasa, jadi jika Anda tidak dapat mengirim semuanya, kirimlah sesuai urutan nomor. Daftar ini ditulis ke disk satu kelompok demi satu kelompok, sehingga memori aplikasi tetap datar berapa pun ukuran korpusnya; korpus besar menghasilkan banyak berkas (halaman menyebutkan berapa banyak sebelum Anda menyimpan satu pun) dan memakan waktu beberapa menit, dan ekspor berhenti dengan pesan yang jelas (dan menghapus berkas parsialnya, sejauh drive mengizinkan) jika memori atau disk tidak cukup. Semua hal lain yang dimuat log kata kunci, jika build Diagnostik menjalankannya, ada di arsip Diagnostik sebagai `keyword-log-digest.json`: keluarga (1.000 teratas dicetak, setiap keluarga dihitung dalam ringkasan berkas), koreksi Anda, super-grup, konsentrasi per sumber, kandidat kata henti dan cincin, serta hitungan korpus, sebagaimana dimuat log kata kunci, ditambah 100 kata kunci teratas menurut jumlah sebutan dengan angkanya dihilangkan. Build Cepat pada korpus besar dapat menyebut digest itu sebagai tidak dijalankan karena tidak muat dalam sepuluh menit (centang **Menyeluruh**), komputer yang tidak memiliki memori cukup untuknya menyebutnya sebagai ditolak, dan digest yang melewati batas lima menitnya sendiri disebut sebagai dilewati (Menyeluruh tetap mempertahankan batas itu); tautan ini kemudian menjadi jalan menuju kata kunci, dan ringkasannya sendiri dibangun atas setiap kata kunci, bukan hanya 5.000 pertama tiap bahasa. Pada komputer yang kekurangan memori tetapi tetap menjalankan digest, keluarga dikelompokkan hanya atas kata kunci pertama tiap bahasa, dan berkasnya menyatakan hal itu serta menunjuk ke tautan ini. Tidak ada tombol untuk menyimpan lagi set berkas kata kunci terakhir: setelah Anda memuat ulang halaman, tekan tautan itu untuk membangun set baru |
   | **Uji-mandiri kata kunci (.json)** | pemeriksaan kasus acuan (golden case) bahwa pra-seleksi kata kunci masih berperilaku benar (mis. *WHO* ≠ *who*) |
   | **Laporan mesin kata kunci (.json)** | komposisi, presisi entitas, cakupan terjemahan/tag, status per bahasa |
   | **Kurva pertumbuhan kata kunci / (.json)** | kumulatif kata kunci berbeda dibandingkan kata yang ditambahkan (apakah kosakata mulai jenuh?) |
@@ -1895,14 +1975,14 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
   | **Laporan kinerja / Tolok ukur penskalaan / Tolok ukur rollup (.json)** | pengukuran waktu dan pemeriksaan penskalaan |
   | **Paket debug (.json)** | paket dukungan yang terkonsolidasi |
 
-  **Menyimpan berkas bernomor.** Halaman menyebutkan berapa banyak berkas yang siap ("13 berkas berukuran paling banyak 4 MB sudah siap (manifes: 1, bagian bernomor: 12)")
+  **Menyimpan berkas bernomor.** Halaman menyebutkan berapa banyak berkas yang siap ("13 berkas berukuran paling banyak 0.2 MB sudah siap (manifes: 1, bagian bernomor: 12)"; setiap nama berkas menyebutkan tempatnya, `…-part-03-of-12.zip`)
   dan menyerahkannya ke peramban Anda **lima per klik**, manifes lebih dulu, karena lima adalah jumlah yang muat dalam satu pesan unggahan dan sebuah klik adalah yang membuat
   peramban mau menerima unduhan. Peramban Anda mungkin bertanya sekali untuk mengizinkan beberapa unduhan: izinkan. Setelah lima yang pertama, tombolnya bertuliskan "Simpan 5 berikutnya";
   "Simpan semua sisanya" ditawarkan setiap kali tersisa lebih dari lima berkas, untuk satu klik yang menyelesaikan semuanya. Bundel berisi lima berkas atau kurang, yang merupakan kasus biasa,
   diserahkan ke peramban Anda oleh halaman itu sendiri saat build selesai (klik yang memulainya sudah lama berlalu); "Simpan lagi Diagnostik terakhir" mengirim berkas yang sama lagi. Halaman hanya dapat *meminta peramban Anda* menyimpan
   sebuah berkas, jadi ia mengatakan "Peramban Anda diminta menyimpan 5 dari 13 berkas", tidak pernah bahwa berkas itu sudah tersimpan: periksa folder unduhan Anda (peramban yang menolak
   pertanyaan beberapa-unduhan tidak menyimpan apa pun dan tidak memberi tahu halaman). Selama berkas sedang dikirim, tombol-tombol berwarna abu-abu, dan klik kedua tidak
-  berpengaruh apa-apa. Setiap berkas paling banyak 4.000.000 byte (ukuran tempat aplikasi ini memotong) dan dapat dibuka sendiri-sendiri, sehingga Anda dapat mengirim sebagian sekarang dan
+  berpengaruh apa-apa. Setiap berkas Diagnostik paling banyak 200.000 byte, setiap berkas daftar kata kunci juga paling banyak 200.000 (ukuran tempat aplikasi ini memotong; `OO_DIAG_VOLUME_MAX_MB` hanya mengubah ukuran untuk Diagnostik) dan dapat dibuka sendiri-sendiri, sehingga Anda dapat mengirim sebagian sekarang dan
   sisanya nanti. Untuk mengirim lagi hanya sebagian berkas, ketik nomor bagian di "Mulai dari nomor bagian" lalu tekan "Simpan mulai dari bagian ini": ia menyerahkan lima berkas
   mulai dari bagian itu (manifes tidak disimpan lagi), dan nomor yang melewati bagian terakhir dimulai dari bagian terakhir dan mengatakannya. Nomor yang Anda ketik di kotak yang sama juga memberi tahu
   "Simpan lagi Diagnostik terakhir" dari mana harus mulai (nomor yang ditulis halaman itu sendiri di sana diabaikan, jadi "lagi" dengan kotak yang tidak disentuh
@@ -1926,9 +2006,35 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
     berfungsi tanpa diubah; **Pengaturan → Lanjutan → Keamanan → "Enkripsi korpus ini…"** mengonversi
     satu korpus *di tempat* (persetujuan eksplisit, verifikasi penuh sebelum pertukaran, dan
     snapshot teks biasa yang sengaja disimpan sebagai jalan keluar Anda — hapus snapshot itu setelah
-    Anda berhasil membuka kunci). **Doctor** (`GET /api/system/doctor`,
+    Anda berhasil membuka kunci). Mengenkripsi tidak menghapus disk secara aman:
+    berkas teks biasa sebelumnya ditimpa sekali lalu dihapus bila sistem berkas
+    mengizinkannya (sistem berkas yang tidak dapat membuat tautan kedua, seperti FAT,
+    hanya menghapusnya), tetapi
+    SSD dan sistem berkas copy-on-write mungkin menyimpan blok lamanya, dan berkas
+    sementara aplikasi (termasuk folder offload analitik) dihapus, bukan
+    ditimpa, sehingga isinya mungkin tetap dapat dipulihkan dari disk sampai ruangnya
+    dipakai ulang, demikian pula isi snapshot setelah Anda menghapusnya. Enkripsi disk penuh yang aktif saat
+    berkas-berkas itu ditulis melindunginya; menimpa ruang kosong (ditawarkan setelah
+    hapus darurat) mungkin membantu, tetapi tidak andal pada SSD atau sistem berkas
+    copy-on-write. Enkripsikan
+    dari panel ini, bukan dengan `scripts/encrypt_db.py`, selagi aplikasi berjalan. **Doctor** (`GET /api/system/doctor`,
     dan panel yang sama) membuktikan keadaan *sebenarnya* dari setiap penyimpanan dengan membaca
     header berkasnya — korpus, log kustodi, kunci penandatanganan — tidak pernah berdasarkan asumsi.
+    "Enkripsi" mencakup beberapa penyimpanan di bawah satu frasa sandi, pustaka lebih dulu. Jika
+    penyimpanan berikutnya tidak dapat dienkripsi (berkas yang dipegang program lain, disk
+    penuh), pustaka tetap terenkripsi dan terbuka dengan frasa sandi itu, panel
+    menyebutkan penyimpanan mana yang masih belum terenkripsi, dan penyimpanan itu diselesaikan pada pembukaan
+    kunci berikutnya atau saat Anda menekan tombol enkripsi lagi dengan frasa sandi yang sama.
+    Panel tidak pernah menyatakan setiap penyimpanan terenkripsi selama ada satu yang belum, dan panel menyebut
+    setiap salinan teks biasa pra-enkripsi yang masih ada di disk. Panel juga membuka setiap penyimpanan
+    lain dengan frasa sandi yang dipegang aplikasi: penyimpanan yang dienkripsi dengan frasa sandi
+    lain (atau rusak) ditampilkan sebagai demikian, disebut namanya, dan dibiarkan apa adanya; penyimpanan
+    yang sedang dibuka program lain saat ini ditampilkan sebagai sedang dipakai (coba lagi sebentar
+    lagi), tidak pernah sebagai tidak terenkripsi; penyimpanan yang belum diperiksa disebut di baris
+    tersendiri; dan penyimpanan yang tidak dapat dibaca menyebutkan alasannya (izin ditolak, terlalu
+    pendek untuk menjadi basis data, galat baca). Operasi simpan yang sudah berjalan pada sebuah
+    penyimpanan saat penyimpanan itu dienkripsi ditolak alih-alih ditulis ke berkas yang
+    sudah diganti; lakukan lagi.
     **Batasan jujurnya:** enkripsi saat diam melindungi *berkas yang disita atau
     disalin*. Enkripsi ini tidak dapat melindungi sesi berjalan yang telah dibobol (kunci berada di
     memori selama aplikasi berjalan), dan enkripsi ini independen dari enkripsi disk penuh
@@ -1985,6 +2091,18 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
     `./install.sh --uninstall` atau ikon desktop **“Copot Open Omniscience” (“Uninstall Open Omniscience”)** yang dibuat
     pemasang di samping dua peluncur aplikasi.
     Jika Anda memilih mode yang juga menghapus data Anda, penghapusan itu berjalan setelah aplikasi berhenti dan mencatat apa yang dilakukannya di `.open-omniscience-uninstall.log` di folder rumah Anda. Penghapusan itu juga hanya lengkap bila tidak ada program lain yang membuka basis data: log menyatakan kapan program lain masih membukanya, atau kapan penghapusan tidak dapat memeriksanya (di Windows tidak pernah bisa). Program yang membuka basis data tetapi tidak memegang kunci apa pun padanya pada saat itu tidak dapat terlihat, jadi pemeriksaan dapat melewatkannya.
+
+  **Keduanya juga berfungsi saat aplikasi terkunci, tanpa frasa sandi** (0.7, R1032): layar
+  buka kunci menampilkan **Hapus tanpa membuka kunci**, dengan hapus darurat dan pencopotan pemasangan serta
+  konfirmasi yang sama seperti di dalam aplikasi. Ini disengaja: hapus darurat ditujukan untuk
+  saat Anda tidak dapat atau tidak boleh membuka kunci, dan berkas-berkasnya toh dapat dihapus oleh siapa pun di
+  depan komputer. Karena itu, siapa pun yang dapat memakai peramban komputer ini selagi aplikasi berjalan
+  dapat menghapusnya. Server menerima kedua tindakan ini, serta penolakan dokumen hukum,
+  hanya dari halaman aplikasi sendiri (alamat halaman itu sendiri dan kode yang dibuat aplikasi baru pada
+  setiap mulai); program yang tidak mengirim keduanya ditolak. Bila dijalankan saat terkunci, penghapusan tidak dapat
+  memakai kunci, sehingga ia menyebut basis data terenkripsi hanya berdasarkan bukti yang dapat dibacanya tanpa
+  kunci, dan jika tidak, ia menyatakan bahwa basis data tidak dapat dipastikan terenkripsi dan menimpanya sebagai berkas yang mungkin
+  tidak terenkripsi; layar buka kunci menampilkan ringkasan penghapusan itu sendiri, bukan panel hasil lengkap.
 
   Tata kelola dan batas merah penggunaan ganda yang membatasi semua ini ada di
   [`GOVERNANCE.md`](GOVERNANCE.md) (juga di **Bantuan & dokumen**).
@@ -2196,6 +2314,7 @@ dan menyebutkan ke mana harus memindahkannya, dan tidak ada yang dipindahkan ata
 | `OO_AUTOSEED` | Mengisi katalog seluruh dunia pada saat pertama dijalankan (bawaan aktif; `0` untuk menonaktifkan). |
 | `OO_NO_SCHEDULER` | Atur `1` agar penjadwal latar belakang tidak pernah dimulai otomatis; aplikasi lalu dijalankan dalam keadaan daring, bukan dalam mode pesawat. Pelindung soket mode pesawat tetap dipasang dalam kedua kasus (hanya `OO_AIRPLANE_SOCKET_GUARD=0` yang meniadakannya), sehingga menyalakan mode pesawat belakangan tetap memblokir koneksi keluar di tingkat soket (beberapa sisa pengecualian tercantum di SECURITY.md). |
 | `OO_NO_INDEX` | Atur `1` untuk melewati pengindeksan Wawasan otomatis. |
+| `OO_TRIM_CLOSING_TAIL` | Atur `0` untuk mempertahankan baris penutup "ikuti kami" di akhir artikel yang baru dikumpulkan (bawaan aktif: baris itu dipotong sebelum artikel disimpan; artikel yang sudah tersimpan tidak pernah diubah). |
 | `OO_CUSTODY_ON_INGEST` | Bawaan lama untuk pencatatan kustodi otomatis saat menelan (preferensi di UI menimpanya begitu disimpan). |
 | `OO_KEY_PASSPHRASE` | Mengenkripsi kunci privat kustodi saat tersimpan (AES-256-GCM melalui scrypt). Tanpa variabel ini, frasa sandi basis data yang membungkusnya; tanpa keduanya, kunci ditulis `0600` tanpa enkripsi dan dilaporkan apa adanya sebagai `plaintext-0600`. |
 | `OO_FETCH_TIMEOUT` / `OO_FETCH_MIN_INTERVAL` | Menyetel batas waktu dan interval minimum per host milik pengambil etis. |
@@ -2235,7 +2354,7 @@ Aplikasi ini adalah server FastAPI di `127.0.0.1:8000`; UI web adalah satu
 pihak ketiga, sehingga pengembang yang menginginkannya menjalankan aplikasi dengan `OO_API_DOCS=1`. Metrik Prometheus ada di `/metrics`. **Tidak ada autentikasi** secara sengaja
 (hanya loopback, satu pengguna). Sekitar tujuh puluh rute **dibatasi lajunya**, dipilih menurut seberapa mahal masing-masing (misalnya 100/jam untuk baca yang berat, 50/jam untuk tulis atau ekspor, 20/jam untuk hapus, 10/jam untuk impor massal); sisanya tanpa batas. Panggilan dari UI mesin ini sendiri (loopback) mendapat sepuluh kali setiap batas. Melewati batas, jawabannya `429` dengan `Retry-After`.
 
-**Setiap permintaan yang mengubah sesuatu** (`POST`, `PUT`, `PATCH`, `DELETE`) harus membawa token aksi yang dibuat aplikasi setiap kali dijalankan, di header `X-OO-Action-Token`; jika tidak, permintaan ditolak dengan `403`. Halaman aplikasi dan panel terminal mengirimkannya sendiri; skrip membacanya dulu dari `GET /api/legal/action-token` dan membacanya lagi setelah aplikasi dimulai ulang. `QUICKSTART.md` menunjukkan satu baris shell-nya.
+**Setiap permintaan yang mengubah sesuatu** (`POST`, `PUT`, `PATCH`, `DELETE`) harus membawa token aksi yang dibuat aplikasi setiap kali dijalankan, di header `X-OO-Action-Token`; jika tidak, permintaan ditolak dengan `403`. Halaman aplikasi dan panel terminal mengirimkannya sendiri; skrip membacanya dulu dari `GET /api/legal/action-token` dan membacanya lagi setelah aplikasi dimulai ulang. `docs/QUICKSTART.md` menunjukkan satu baris shell-nya.
 
 Inventaris ringkas (lihat `/openapi.json`, atau `/docs` dengan `OO_API_DOCS=1`, untuk skema yang otoritatif dan selalu mutakhir, serta
 `docs/ARCHITECTURE.md` untuk uraian prosa):
@@ -2256,7 +2375,7 @@ CSV di `/api/catalog/sources`, `/export.csv`, `/template.csv`, `POST /import`.
 `PUT /api/scheduler/config`; `POST /api/scheduler/start|stop|run-now`.
 
 **Basis data & cadangan** — `GET /api/database/stats|coverage|countries`;
-`GET /api/database/backup` (snapshot `.db` mentah; di bawah nama yang Anda cantumkan di `OO_ALLOWED_HOSTS`, permintaan yang tidak menyebutkan halaman asalnya harus menambahkan header `X-OO-Download: 1`, seperti yang dilakukan `curl -H "X-OO-Download: 1" …`; mengetik alamat itu di peramban, atau membuka markah, pada nama HTTP biasa semacam itu tidak mengirimkan apa pun yang akan ditambahkan peramban pada loopback atau HTTPS, sehingga permintaan itu ditolak di sana). Cadangan **dibuat** oleh satu tugas dialog Ekspor di `POST /api/backup/export/start` (+ `/pause`, `/resume`, `/cancel`, `GET /export/status`), yang menulis volume terenkripsi+paritas dan salinan folder data besar. Setiap pemulihan, baik set volume maupun arsip berkas tunggal yang lebih lama, melewati **antrean impor** dan merupakan **penggabungan aditif**: `POST /api/backup/import-queue/start` (+ `/stop`, `/clear`, `GET /import-queue/status`); `GET /api/backup/v2/batches` mencantumkan apa yang ditambahkan impor sebelumnya. (`POST /api/backup/v2/volumes/start` dan `/folder/start` masih menjawab skrip yang memanggilnya; `/restore` dan `/cancel` volume tidak punya tombol.) *(`POST /api/database/restore` dan
+`GET /api/database/backup` (snapshot `.db` mentah; di bawah nama yang Anda cantumkan di `OO_ALLOWED_HOSTS`, permintaan yang tidak menyebutkan halaman asalnya harus menambahkan header `X-OO-Download: 1`, seperti yang dilakukan `curl -H "X-OO-Download: 1" …`; mengetik alamat itu di peramban, atau membuka markah, pada nama HTTP biasa semacam itu tidak mengirimkan apa pun yang akan ditambahkan peramban pada loopback atau HTTPS, sehingga permintaan itu ditolak di sana). Cadangan **dibuat** oleh mesin streaming: satu tugas dialog Ekspor di `POST /api/backup/export/start` (+ `/pause`, `/resume`, `/cancel`, `GET /export/status`), yang menulis volume terenkripsi+paritas dan salinan folder data besar. Setiap pemulihan, baik set volume maupun arsip berkas tunggal yang lebih lama, melewati **antrean impor** dan merupakan **penggabungan aditif**: `POST /api/backup/import-queue/start` (+ `/stop`, `/clear`, `GET /import-queue/status`); `GET /api/backup/v2/batches` mencantumkan apa yang ditambahkan impor sebelumnya. (`POST /api/backup/v2/volumes/start` dan `/folder/start` masih menjawab skrip yang memanggilnya; tujuan volume yang sudah berisi sesuatu menerima cadangan di subfolder bertanggal baru `YYYYMMDDHHMM_OpenOmniscience_Backup`, sehingga cadangan sebelumnya di sana tidak pernah ditimpa, dan `GET /volumes/status` menyebut folder yang ditulis; `/restore` dan `/cancel` volume tidak punya tombol.) *(`POST /api/database/restore` dan
 `/api/safety/restore/encrypted` yang bersifat destruktif telah dihapus.)*
 
 **Sistem & jaringan** — `GET /api/system/vitals|network|interfaces`;
@@ -2311,7 +2430,7 @@ nama aslinya; `region` disimpan hanya sebagai metadata deskriptif — tanpa `gro
 `?scope=dumps` menambahkan perkiraan ukuran `~GB` sebaris); dump di bawah `/api/wiki/dumps…`.
 
 **Rantai pengawasan** — `POST /api/custody/log`; `GET /api/custody/{item}` (+
-`/verify`); `POST /api/custody/verify`; `GET /api/custody/export`;
+`/verify`); `POST /api/custody/verify`; `POST /api/custody/export`;
 `GET /api/custody/providers`; `POST /api/custody/anchor`;
 `GET/PUT /api/custody/settings`; `POST /api/custody/reconcile` (entri INGEST yang
 tidak dapat ditulis ketika artikelnya disimpan akan diantrekan dan ditulis belakangan, di akhir
@@ -3543,11 +3662,11 @@ Buku besar SQLite yang **hanya-tambah (append-only)**. Setiap tindakan (`ingest`
 hash per entri, tanda tangan, dan digest stempel waktu. Ekspor dapat diverifikasi secara luring:
 
 ```bash
-python scripts/verify_custody.py custody_bundle.json [--pin]
+python scripts/verify_custody.py custody_bundle.json [--pin] [--accept-unendorsed-rotation]
 ```
 
 REST: `POST /api/custody/log`, `GET /api/custody/{item}`, `.../verify`,
-`GET /api/custody/export`, `POST /api/custody/verify`.
+`POST /api/custody/export`, `POST /api/custody/verify`.
 
 Pencatatan otomatis saat penyerapan bersifat opsional (opt-in): setel `OO_CUSTODY_ON_INGEST=1`
 (`Config.custody_on_ingest`). Fitur ini **nonaktif secara bawaan** — pilihan pembuktian yang eksplisit
@@ -3723,7 +3842,9 @@ secara bawaan**, dan dikunci di balik Pengaturan → Lanjutan → Keamanan (liha
 ## Penemuan topik eksternal bersifat opt-in (Pengaturan → Lanjutan → Keamanan)
 
 *Penemuan topik* adalah satu-satunya fitur yang **mengirim kueri pencarian teks bebas ke mesin
-pencari**: fitur ini mengirim kueri topik Anda ke DuckDuckGo. (Tindakan daring lainnya — pengumpulan,
+pencari**: fitur ini mengirim kueri topik Anda ke DuckDuckGo, lalu mengunjungi setiap situs yang dikembalikan pencarian (robots.txt-nya,
+halaman hasilnya, tautan umpan yang disebutkannya, dan alamat umpan umum seperti `/rss` dan
+`/feed`, ditambah situs mana pun yang menjadi tujuan pengalihan salah satu alamat ini) untuk mencari umpan, sehingga setiap situs itu juga melihat kunjungan tersebut. (Tindakan daring lainnya — pengumpulan,
 pengambilan pasar/statistik, penarikan model Ollama, OpenTimestamps — masing-masing juga meminta persetujuan dan disebutkan namanya;
 yang ini adalah satu-satunya yang mengirimkan kueri yang Anda ketik.) Fitur ini **nonaktif secara bawaan** dan
 menolak dengan pesan
