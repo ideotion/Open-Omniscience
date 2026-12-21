@@ -495,15 +495,20 @@ def seal_plaintext(path: os.PathLike[str] | str) -> None:
     data folder rewrites staging files whole (R797/R823), and a storage device that remaps blocks keeps old ones
     either way."""
     from src.backup.regular_file import create_new
-    from src.database.connect import sqlite_opening
+    from src.database.connect import SharedOpenRefused, open_hosted, sqlite_opening
 
     p = Path(path)
     sealed = p.with_name(p.name + ".sealing")
     secret = _raw_secret()
     need: int | None = None
     sqc = _driver()
-    with sqlite_opening():  # R789
-        src = sqc.connect(str(p), check_same_thread=True)
+    try:
+        with sqlite_opening():  # R789
+            # Row 1019 (R1061): the plaintext member through sqlcipher3 only while no standard-library connection of this
+            # process holds it, and none opens it until this one closes (two SQLite libraries do not see each other's locks).
+            src = open_hosted(p, lambda factory: sqc.connect(str(p), check_same_thread=True, factory=factory))
+    except SharedOpenRefused:
+        raise StagedKeyError(NOT_PREPARED) from None
     try:
         _harden(src)
         # The export's index builds sort the plaintext's rows; a temp FILE would hold those sort runs in the clear in the OS

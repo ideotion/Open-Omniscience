@@ -789,6 +789,10 @@ def is_driver_error(exc: BaseException) -> bool:
     SQLAlchemy's ``sqlalchemy.exc`` classes, whose text carries the statement and its parameters), judged by the module of any
     class in its MRO so a subclass raised from our own code is still one."""
     try:
+        words = type(exc).__dict__.get("_oo_fixed_words")
+        if (type(exc).__module__ == "src.database.connect" and isinstance(words, tuple) and len(exc.args) == 1
+                and type(exc.args[0]) is str and exc.args[0] in words and not getattr(exc, "__notes__", None)):
+            return False  # row 1019's SharedOpenRefused, its words still exactly one of its own fixed sentences
         for cls in type(exc).__mro__:
             top = (cls.__module__ or "").split(".")[0]
             if top in _DRIVER_MODULES or (cls.__module__ or "").startswith("sqlalchemy.exc"):
