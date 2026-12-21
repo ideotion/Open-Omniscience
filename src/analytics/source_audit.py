@@ -491,7 +491,6 @@ def _furniture_share_by_source(
     session: Session, source_ids: list[int], *,
     cross_df: dict[str, int] | None = None, n_sources: int | None = None,
     per_source_recent: int | None = None,
-    should_pause: Callable[[], bool] | None = None,
 ) -> dict[int, float]:
     """Per-source top-12 furniture share, reusing the source_quality fingerprint + cross-source DF.
     Bounded per-source sample (the FINGERPRINT_SAMPLE_CAP guard) so the IN(...) stays safe.
@@ -518,8 +517,6 @@ def _furniture_share_by_source(
         if source_to_articles is not None:
             ids = source_to_articles.get(sid, [])
         else:
-            if should_pause is not None and should_pause():
-                raise sq.ScanPaused(f"paused before the furniture fingerprint of source {sid}")
             ids = _source_article_ids(session, sid)
         if not ids:
             per_top[sid] = []
