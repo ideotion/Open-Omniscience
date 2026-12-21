@@ -456,14 +456,29 @@ UNCHECKED_PASSPHRASE = (
 
 
 def _left_out_for_status(raw: object) -> list[dict[str, Any]]:
-    """Row 1231: the persisted ``left_out`` list, keeping only the three fields it is made of. Anything else reads as none."""
+    """Row 1231: the persisted ``left_out`` list, keeping only the three fields it is made of. Anything else reads as none,
+    and a reason is kept only when it is one of the fixed R795 reasons (the file is read back as untrusted input)."""
     if not isinstance(raw, list):
         return []
+    from src.backup.stream_backup import (
+        REASON_BAD_SIGNATURE,
+        REASON_OTHER_INSTALLATION,
+        REASON_OWN_KEY_UNREADABLE,
+        REASON_UNSIGNED,
+    )
+
+    known = (REASON_UNSIGNED, REASON_BAD_SIGNATURE, REASON_OTHER_INSTALLATION, REASON_OWN_KEY_UNREADABLE)
     out: list[dict[str, Any]] = []
     for lo in raw:
         if isinstance(lo, dict) and lo.get("why") in ("wrong", "unchecked"):
             reason = lo.get("reason")
-            out.append({"label": str(lo.get("label") or ""), "why": lo["why"], "reason": reason if isinstance(reason, str) else None})
+            if lo["why"] == "unchecked" and reason not in known:
+                continue  # an unchecked entry is said with its reason; one this build does not know is not drawn
+            out.append({
+                "label": "".join(c if c.isprintable() else " " for c in str(lo.get("label") or "")),
+                "why": lo["why"],
+                "reason": reason if lo["why"] == "unchecked" else None,
+            })
     return out
 
 
@@ -1023,20 +1038,23 @@ class ImportQueueManager:
 
         Until row 1231 one such backup refused the whole start, so a batch with one forgotten passphrase imported nothing.
         The start is still refused, in the same words as before, when no backup at all (a volume backup or a single-file
-        one) would be left to import: large data or newsletters alone are not started in place of the backups the person
-        chose, which they would then have to sort out by hand."""
+        one, not one skipped as already merged) would be left to import: large data or newsletters alone are not started in
+        place of the backups the person chose, which they would then have to sort out by hand."""
         from src.backup.stream_backup import backup_passphrase_check
 
         kept: list[dict] = []
         left_out: list[dict[str, Any]] = []
+        # Whether a backup the run will really restore is left: a single-file backup, or a volume backup that is not skipped
+        # as already merged. A batch whose other backups are all left out beside one already in your corpus imports no backup.
+        restores = False
         for raw in items or []:
-            if (
-                raw.get("kind") != "corpus"
-                or not raw.get("path")
-                # a backup the run skips as already merged is never opened, so an old passphrase for it cannot leave it out
-                or (not raw.get("force") and ImportQueueManager._already_merged(str(raw["path"])))
-            ):
+            if raw.get("kind") == "legacy":
+                restores = True
+            if raw.get("kind") != "corpus" or not raw.get("path"):
                 kept.append(raw)
+                continue
+            if not raw.get("force") and ImportQueueManager._already_merged(str(raw["path"])):
+                kept.append(raw)  # skipped as already merged and never opened, so an old passphrase for it cannot leave it out
                 continue
             verdict, reason = backup_passphrase_check(str(raw["path"]), str(raw.get("passphrase") or passphrase or ""))
             # one line per name: a folder name's own line breaks or control characters never start a line of their own
@@ -1047,7 +1065,8 @@ class ImportQueueManager:
                 left_out.append({"label": name, "why": "unchecked", "reason": str(reason)})
             else:
                 kept.append(raw)
-        if left_out and not any(raw.get("kind") in ("corpus", "legacy") for raw in kept):
+                restores = True
+        if left_out and not restores:
             # Nothing the person chose to restore would be left: refuse the whole start, as before row 1231, one whole
             # sentence per line so the page translates every line on its own.
             wrong = [lo["label"] for lo in left_out if lo["why"] == "wrong"]
@@ -2821,6 +2840,7 @@ class ImportQueueManager:
             if self._state == "running":
                 raise RuntimeError("An import is still running.")
             self._items = []
+            self._left_out = []  # row 1231: a forgotten run names no backups it left out
             self._cursor = -1
             self._state = "idle"
             self._started_at = self._ended_at = None

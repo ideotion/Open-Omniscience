@@ -231,22 +231,24 @@ def test_a_backup_whose_key_is_wrong_is_left_out_and_the_others_import(queue, mo
             {"kind": "corpus", "path": "/b/1", "label": "one"},
             {"kind": "corpus", "path": "/b/2", "label": "two", "passphrase": "typo words"},
             {"kind": "corpus", "path": "/b/3", "label": "three", "passphrase": "other typo"},
-            {"kind": "corpus", "path": "/b/4", "label": "four"},
+            {"kind": "corpus", "path": "/b/4", "label": "four", "passphrase": "fourth own words"},
         ],
         passphrase="shared backup words",
     )
+    # the filtered list's own ids carry the keys: the fourth backup's key stays on the fourth backup
+    assert queue._item_keys == {"1-corpus": ("fourth own words", "")} or queue._secrets() == ()
     assert "typo words" not in json.dumps(queue._item_keys) and "other typo" not in json.dumps(queue._item_keys)
     st = _drain(queue)
-    assert seen == [("/b/1", "shared backup words"), ("/b/2", "typo words"), ("/b/3", "other typo"), ("/b/4", "shared backup words")]
+    assert seen == [("/b/1", "shared backup words"), ("/b/2", "typo words"), ("/b/3", "other typo"), ("/b/4", "fourth own words")]
     assert st["state"] == "done"
-    assert queue._vols.calls == [("/b/1", "shared backup words", None), ("/b/4", "shared backup words", None)]
+    assert queue._vols.calls == [("/b/1", "shared backup words", None), ("/b/4", "fourth own words", None)]
     assert [it["label"] for it in st["items"]] == ["one", "four"]
     assert st["left_out"] == [
         {"label": "two", "why": "wrong", "reason": None},
         {"label": "three", "why": "unchecked", "reason": "this backup has no signature"},
     ]
     on_disk = (tmp_path / "q.json").read_text(encoding="utf-8")
-    for k in ("typo words", "other typo", "shared backup words"):
+    for k in ("typo words", "other typo", "shared backup words", "fourth own words"):
         assert k not in on_disk and k not in json.dumps(st)
     # the list is kept with the run, so the dialog still names them after a restart
     again = ImportQueueManager(state_path=tmp_path / "q.json")
@@ -283,9 +285,42 @@ def test_a_new_run_does_not_carry_the_last_runs_left_out_list(queue, monkeypatch
 def test_a_persisted_left_out_list_keeps_only_its_three_fields(tmp_path):
     (tmp_path / "q.json").write_text(json.dumps({
         "state": "done", "items": [],
-        "left_out": [{"label": "two", "why": "wrong", "reason": None, "passphrase": "never"}, {"why": "other"}, "x"],
+        "left_out": [
+            {"label": "two\nlines", "why": "wrong", "reason": "dropped", "passphrase": "never"},
+            {"label": "three", "why": "unchecked", "reason": "this backup has no signature"},
+            {"label": "four", "why": "unchecked", "reason": "\u0001names\u0002 not a reason this build knows"},
+            {"why": "other"},
+            "x",
+        ],
     }), encoding="utf-8")
-    assert ImportQueueManager(state_path=tmp_path / "q.json").status()["left_out"] == [{"label": "two", "why": "wrong", "reason": None}]
+    assert ImportQueueManager(state_path=tmp_path / "q.json").status()["left_out"] == [
+        {"label": "two lines", "why": "wrong", "reason": None},
+        {"label": "three", "why": "unchecked", "reason": "this backup has no signature"},
+    ]
+
+
+def test_left_out_backups_beside_one_already_merged_are_refused_whole(queue, monkeypatch):
+    """A batch whose only other backup is skipped as already merged would import no backup: refused, not started for the
+    large data listed beside it (the second security read of #2757)."""
+    import src.backup.stream_backup as SB
+
+    monkeypatch.setattr(SB, "backup_passphrase_check", lambda p, k: ("wrong", None))
+    monkeypatch.setattr(ImportQueueManager, "_already_merged", staticmethod(lambda p: p == "/b/merged"))
+    with pytest.raises(ValueError, match="Wrong passphrase for two"):
+        queue.start(
+            [{"kind": "corpus", "path": "/b/merged"}, {"kind": "corpus", "path": "/b/2", "label": "two"}, {"kind": "blobs", "path": "/b"}],
+            passphrase="w",
+        )
+    assert queue.status()["state"] == "idle" and queue._vols.calls == []
+
+
+def test_clear_forgets_the_left_out_list(queue, monkeypatch):
+    import src.backup.stream_backup as SB
+
+    monkeypatch.setattr(SB, "backup_passphrase_check", lambda p, k: ("wrong", None) if p == "/b/2" else ("none", None))
+    queue.start([{"kind": "corpus", "path": "/b/1"}, {"kind": "corpus", "path": "/b/2", "label": "two"}], passphrase="w")
+    assert _drain(queue)["left_out"]
+    assert queue.clear()["left_out"] == []
 
 
 def test_keys_are_dropped_even_when_the_run_itself_raises(queue, monkeypatch):
