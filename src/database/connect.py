@@ -1914,17 +1914,16 @@ def open_hosted(path: Path | str, opener: Any) -> Any:
             if conn is None:
                 release()
             else:
+                # Row 1190: marked as never verified BEFORE the close is tried, so no failure of the close, an interrupt
+                # included and wherever it lands, can leave this never-checked marking read as checked (before, only an
+                # ``Exception`` from the close marked it, after the fact). A close that releases takes the mark away with
+                # the count (``_drain_releases_locked``); conservative where another hosting of the file stays open: it is
+                # then re-checked too, and refused while that one holds it.
+                with _hosted_locked():
+                    _UNVERIFIED.add(ident)
                 try:
                     conn.close()
                 except BaseException as close_exc:  # still open: left marked; its __del__ releases after its close
-                    # Row 1190: any failure of the close, an interrupt included, keeps the marking UNVERIFIED (before, only
-                    # an ``Exception`` did, and an interrupted close left a never-checked marking read as checked).
-                    with _hosted_locked():
-                        _drain_releases_locked()
-                        # still marked (a close that released, then raised, is not); conservative where another hosting of
-                        # the file stays open: it is then re-checked too, and refused while that one holds it
-                        if _HOSTED.get(ident, 0) > 0:
-                            _UNVERIFIED.add(ident)  # never verified: the next hosted open of the file checks again
                     if not isinstance(close_exc, Exception):
                         raise  # an interrupt goes on in place of the refusal (which stays its __context__)
                 else:
@@ -1939,7 +1938,8 @@ def _mark_swapped(conn: Any, swapped: _Ident, release: Any) -> None:
     and the connection's successful close (its own, or the one its ``__del__`` makes) releases both files, each once. Stated limits: ``swapped`` is where the name led just
     after the open, the best this process can tell of the file the driver opened (a name that then led nowhere marks
     nothing); a standard-library connection ALREADY on that file is not seen, only new opens of it are refused (and the
-    refusal's close of the sqlcipher3 connection, which has run no statement, happens beside it); and an
+    refusal's close of the sqlcipher3 connection, which has run no statement, happens beside it and drops this process's
+    POSIX locks on that file, that connection's included); and an
     asynchronous interrupt inside the locked section below can leave the file counted with nothing to give it back (refused
     until the app restarts) or marked unverified at a count of zero (one extra descriptor read): the refusing side, both."""
     once = threading.Lock()

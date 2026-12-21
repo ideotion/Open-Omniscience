@@ -256,6 +256,8 @@ def _attach(conn: Any, path: Path, keys: Iterable[str | None]) -> None:
             if held_by_another(exc):
                 # Row 156: another program holds the staged lane member: not a key question, and no other key opens it now.
                 raise LaneMemberInUse(member_in_use(path.name)) from None
+    if not encrypted:  # row 1190: never a key question for a member that is not encrypted
+        raise LaneMergeError("the lane member could not be attached, so nothing was merged from it")
     raise LaneMergeError(
         "the lane member is encrypted and none of the available passphrases open it; "
         "pass the source store's own passphrase to merge it"

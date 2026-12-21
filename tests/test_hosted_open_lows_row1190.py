@@ -29,7 +29,7 @@ def _hosting_state_restored():
     yield
     with connect_mod._hosted_locked():
         connect_mod._drain_releases_locked()
-        for ident in set(connect_mod._HOSTED) | set(counts):
+        for ident in set(connect_mod._HOSTED) | set(counts) | set(connect_mod._UNVERIFIED) | unverified:
             if ident in counts:
                 connect_mod._HOSTED[ident] = counts[ident]
             else:
@@ -284,3 +284,50 @@ def test_a_swap_onto_a_file_already_hosted_keeps_its_verified_standing(tmp_path)
     finally:
         holder.close()
     assert swapped not in connect_mod._HOSTED
+
+
+@needs_driver
+@posix_only
+def test_the_refused_open_is_marked_unverified_before_its_close_is_tried(tmp_path, monkeypatch):
+    """Row 1190 (read on ee22513bd): the mark comes BEFORE the close, so an interrupt anywhere in the close's handling
+    cannot leave the never-checked marking read as checked."""
+    p = _plain(tmp_path / "store.db")
+    answers = iter([0, 2])
+    real = connect_mod._descriptors_on
+
+    def reads(ident):
+        v = next(answers, None)
+        return real(ident) if v is None else v
+
+    monkeypatch.setattr(connect_mod, "_descriptors_on", reads)
+    kept: list = []
+    ident = connect_mod._file_ident(p)
+    seen: list[bool] = []
+    try:
+        with pytest.raises(SharedOpenRefused):
+            connect_mod.open_hosted(p, _stuck_opener(p, kept, RuntimeError("simulated failed close"),
+                                                     on_close=lambda: seen.append(ident in connect_mod._UNVERIFIED)))
+        assert seen == [True], "the close was tried before the marking was set as never verified"
+    finally:
+        if kept:
+            type(kept[0]).fail = False
+            kept[0].close()
+    assert ident not in connect_mod._UNVERIFIED and not hosted_holds(p)
+
+
+@needs_driver
+def test_a_plaintext_member_that_fails_to_attach_is_never_a_key_question(tmp_path, monkeypatch):
+    from sqlcipher3 import dbapi2 as sqc
+
+    from src.backup import lane_merge
+
+    p = tmp_path / "member.db"
+    p.write_bytes(b"SQLite format 3\x00" + b"\x00" * 4080)  # reads as plaintext SQLite by its header, attaches as nothing
+    monkeypatch.setattr(connect_mod, "keyless_attach_refusal", lambda _c, _p: None)
+    keyed = sqc.connect(":memory:")
+    try:
+        with pytest.raises(lane_merge.LaneMergeError) as caught:
+            lane_merge._attach(keyed, p, [None])
+        assert "passphrase" not in str(caught.value)
+    finally:
+        keyed.close()
