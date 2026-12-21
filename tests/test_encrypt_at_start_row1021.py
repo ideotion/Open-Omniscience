@@ -498,6 +498,11 @@ def test_an_open_that_fails_after_the_library_was_encrypted_drops_the_key_and_sa
         unlock._open_after_the_answer(encrypted=False)
     assert said.value.detail == unlock.AT_START_NOT_OPENED and held == []
     assert offline == [1, 1] and app_main._boot_open_state == "failed"  # no lock screen follows: the opening gate stays closed
+    # round 6 read A of #2744: after a refusal at the quiet point, the refusal's words come first, then the open's own
+    with pytest.raises(HTTPException) as said:
+        unlock._open_after_the_answer(encrypted=False, said_first="Refused words.")
+    assert said.value.status_code == 500 and said.value.detail == f"Refused words. {unlock.AT_START_NOT_OPENED}"
+    assert said_status[-1][1]["error"] == unlock.AT_START_NOT_OPENED  # a reload is told the open's words (row 1226 widens this)
 
 
 def test_the_unlock_is_refused_while_a_start_waits_for_its_answer_or_runs(monkeypatch):

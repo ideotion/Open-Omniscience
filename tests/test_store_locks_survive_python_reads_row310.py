@@ -698,7 +698,7 @@ _UNAUDITED_OPENERS = {
         "segment open, R826 stage 3b, which opens a corpus segment, never the live main store); reencrypt_plain_to and "
         "copy_at_current_settings wrap theirs, which open only the private copy row 1020 makes, never the live store; row 1021's "
         "reencrypt_direct opens the live plaintext library at the start-time encryption, wrapped, through open_hosted, inside "
-        "sqlite_opens.refusing (no standard-library connection of it in this process) under its exclusive lock"),
+        "sqlite_opens.refusing (no standard-library connection of it in this process), and takes its exclusive lock before reading"),
     ("sqlcipher-connect", "src/backup/staged_key.py"): (3, "_open_with's two and seal_plaintext's, each inside "
         "sqlite_opening; they open an import's staged copy, never a live store"),
     ("sqlcipher-connect", "src/database/verify.py"): (1, ":memory: probe, no file"),

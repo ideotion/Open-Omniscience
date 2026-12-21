@@ -422,9 +422,9 @@ _NOT_SCANNED = {"i18n.js", "sw.js", "oo-on.js"}
 #: with the reason it is safe as it is. The test checks every entry still makes that request, still does not confirm and is
 #: not on that table, so an entry cannot outlive the reason for it.
 _REQUEST_EXEMPT = {
-    "_renderAtStartRequest": "row 1021: asks the next start to encrypt (a marker only, after an explicit consent box) or cancels "
-    "that request (/api/system/encrypt-at-next-start); nothing is encrypted or removed until the next start asks for the "
-    "passphrase twice",
+    "_renderAtStartRequest": "row 1021: withdraws the request to encrypt at the next start (POST cancel to "
+    "/api/system/encrypt-at-next-start); the request itself is made in _offerAtNextStart after a confirm() with consent; "
+    "nothing is encrypted or removed until the next start asks for the passphrase twice",
     "dismissEarlierCopies": "marks the earlier-copies notice read (/api/database/earlier-copies/dismiss); no file or record is touched",
     "_dismissCardNow": "files a dismissed card with its reason; the briefing's Restore puts it back (/api/briefing/restore)",
     "maintPairAct": "confirms or withdraws ONE host pair (/api/quarantine/host-pairs): each undoes the other, only the next "

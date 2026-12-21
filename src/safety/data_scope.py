@@ -277,7 +277,7 @@ _DB_NAMES = ("open_omniscience.db", "custody_log.db", "anchors.db")
 
 #: Name shapes the app gives its copies and staging: a retained pre-restore snapshot, a pre-encryption copy, a repair's
 #: salvage and damaged copies, a backup or restore staging folder, a reassembling archive part, a free-space scrub file.
-_PREFIXES = ("pre-restore-", "pre-encrypt-", ".bak-build-", ".restore-", ".oo-vllm-pip-build", ".oo-backup-", ".oo_scrub_", ".merge-probe-",
+_PREFIXES = ("pre-restore-", "pre-encrypt-", ".encrypt-at-next-start.", ".bak-build-", ".restore-", ".oo-vllm-pip-build", ".oo-backup-", ".oo_scrub_", ".merge-probe-",
              "oo-osm-reference-run-")
 _INFIXES = (".salvage-", ".damaged-", ".rebuild-", ".pre-rebuild-")
 _SUFFIXES = (".oopart", ".reassembling")

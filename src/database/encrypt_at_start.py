@@ -156,11 +156,14 @@ def request() -> None:
 
 def withdraw() -> bool:
     """Remove a request made in this session or earlier (the Settings "Cancel" and "Start without encrypting"). True when no
-    request is left on disk."""
+    request is left on disk. Under the file's lock, as the request is written (round 6 read S2 of #2744: a Cancel racing an
+    Ask never answers "removed" while the Ask's rename puts the request back)."""
+    from src.safety.file_lock import file_lock
+
+    p = _marker()
     try:
-        _marker().unlink()
-    except FileNotFoundError:
-        pass
+        with file_lock(p):
+            p.unlink(missing_ok=True)
     except OSError:
         return False
     return True

@@ -306,3 +306,12 @@ def test_a_refusal_whose_request_cannot_be_removed_still_opens_and_says_the_next
     assert out["detail"] == f"{encrypt_tool.AT_START_OTHER_PROGRAM} {encrypt_tool.AT_START_REQUEST_LEFT}"
     assert out["after"] == "unlocked-plaintext" and out["sources_status"] == 200
     assert out["file_encrypted"] is False and out["marker_left"] is True
+
+
+def test_a_marker_temp_left_by_a_kill_is_the_apps_own():
+    """Round 6 reads of #2744: a kill between the temp's creation and its rename leaves ``.encrypt-at-next-start.<x>.tmp``; the
+    data folder's scope still reads it as the app's (an erase takes it), and the marker's lock sidecar too."""
+    from src.safety.data_scope import is_app_owned
+
+    assert is_app_owned(".encrypt-at-next-start.ab12cd.tmp")
+    assert is_app_owned("encrypt-at-next-start.json") and is_app_owned("encrypt-at-next-start.json.lock")
