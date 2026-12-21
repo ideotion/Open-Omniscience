@@ -182,6 +182,7 @@
   "Read them now (this slows the import's analysis while it runs)": "এখনই পড়ুন (পড়ার সময় এটি আমদানির বিশ্লেষণ ধীর করে)",
   "{n} of {m} corpus files could not be searched.": "{m}টি কর্পাস-ফাইলের মধ্যে {n}টিতে খোঁজা যায়নি।",
   "This kind of search does not cover the other parts of your corpus yet.": "এই ধরনের খোঁজ এখনও আপনার সংগ্রহের অন্য অংশগুলোতে পৌঁছায় না।",
-  "Ranked separately in each part of your library, so the order can differ from a single-file search; the set of results is the same.": "আপনার লাইব্রেরির প্রতিটি অংশে আলাদাভাবে ক্রম সাজানো হয়, তাই ক্রমটি একটি ফাইলের অনুসন্ধানের চেয়ে আলাদা হতে পারে; ফলাফলের সমষ্টি একই।"
+  "Ranked separately in each part of your library, so the order can differ from a single-file search; the set of results is the same.": "আপনার লাইব্রেরির প্রতিটি অংশে আলাদাভাবে ক্রম সাজানো হয়, তাই ক্রমটি একটি ফাইলের অনুসন্ধানের চেয়ে আলাদা হতে পারে; ফলাফলের সমষ্টি একই।",
+  "Ranked separately in each part of your library, and only the best matches of each part were kept, so the order and which articles are shown and counted can differ from a single-file search.": "আপনার লাইব্রেরির প্রতিটি অংশে আলাদাভাবে ক্রমানুসারে সাজানো হয়েছে, এবং প্রতিটি অংশের কেবল সেরা মিলগুলো রাখা হয়েছে, তাই ক্রম এবং কোন নিবন্ধগুলো দেখানো ও গণনা করা হয় তা একটি ফাইলের অনুসন্ধানের চেয়ে আলাদা হতে পারে।"
  }
 }

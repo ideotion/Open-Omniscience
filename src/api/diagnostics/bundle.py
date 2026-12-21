@@ -3994,7 +3994,7 @@ def _all_diagnostics_worker(ctx, profile: str = "full", mode: str = "thorough", 
             try:
                 from src.scheduler.hygiene import release_after_burst
 
-                release_after_burst("a diagnostics export")
+                release_after_burst("the all-diagnostics archive build")
             except Exception:  # noqa: BLE001 - the trim (and its import) never replaces this work's outcome
                 pass
     except BaseException as exc:

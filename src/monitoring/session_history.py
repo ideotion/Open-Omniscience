@@ -493,7 +493,7 @@ def _pressure_record(hwm: dict[str, Any]) -> dict[str, Any] | None:
     out["threads_in_snapshot"] = len([t for t in snap.get("threads") or [] if isinstance(t, dict)])
 
     def texts_cut() -> int:
-        """How many TEXTS (a name or a frame) of the threads still in the record were cut: counted from what is in it."""
+        """How many TEXTS (a name, a frame or a route) of the threads still in the record were cut: counted from what is in it."""
         return sum(1 for t in out.get("threads", []) for k in ("name", "frame", "route") if isinstance(t.get(k), str) and t[k].endswith(_CUT_MARK))
 
     cut: dict[str, Any] = {"texts_cut": texts_cut()} if texts_cut() else {}

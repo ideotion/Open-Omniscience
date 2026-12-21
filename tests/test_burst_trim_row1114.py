@@ -4,10 +4,11 @@ Open Omniscience - Global Intelligence Platform for Investigative Journalism
 Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 
 Field evidence (the 12-16 diagnostics, glibc 2.41): RSS stayed near 3.6 GB after a burst while the Python block count fell
-from 36 M to 9 M; ``malloc_trim`` ran only after collect passes and merges. These tests hold that a briefing refresh, the
-alert strip's refresh, a qualification run and a diagnostics export each end with one trim, however they end; that the
-trim is skipped off glibc (no ``libc.so.6`` is loaded there); that it can be turned off; and that two bursts in a row trim
-once.
+from 36 M to 9 M; ``malloc_trim`` ran only after collect passes and merges. These tests hold that a background briefing refresh
+that ran, an alert-strip refresh that ran its convergence scan, and every bulk qualification run and all-diagnostics
+archive build (however they end) are followed by a trim once their locks and session are let go; that the trim is skipped
+off glibc (no ``libc.so.6`` is loaded there); that it can be turned off; and that one trim runs at a time, with one more
+walk for a burst that ends during it.
 """
 
 from __future__ import annotations
@@ -50,7 +51,7 @@ def test_a_burst_that_ends_during_a_trim_gets_one_more_walk_of_it(trims, monkeyp
         walks.append("walk")
         if len(walks) == 1:
             assert hygiene.release_after_burst("the alert strip's refresh") is None
-            assert hygiene.release_after_burst("a qualification run") is None
+            assert hygiene.release_after_burst("a bulk qualification run") is None
         return True
 
     monkeypatch.setattr(hygiene, "_malloc_trim", trim_while_others_end)
@@ -120,7 +121,7 @@ def test_where_no_trim_is_possible_nothing_is_attempted(trims, monkeypatch):
 
 def test_turned_off_it_does_nothing(trims, monkeypatch):
     monkeypatch.setenv("OO_PASS_HYGIENE", "0")
-    assert hygiene.release_after_burst("a diagnostics export") is None
+    assert hygiene.release_after_burst("the all-diagnostics archive build") is None
     assert trims == []
 
 
@@ -235,7 +236,7 @@ def test_a_qualification_run_ends_with_a_trim(monkeypatch, fails):
             source_management._bulk_qualification_worker(None, batch_size=5)
     else:
         source_management._bulk_qualification_worker(None, batch_size=5)
-    assert seen == ["a qualification run"]
+    assert seen == ["a bulk qualification run"]
 
 
 @pytest.mark.parametrize("fails", [False, True], ids=["ends", "raises"])
@@ -258,7 +259,7 @@ def test_a_diagnostics_export_ends_with_a_trim(monkeypatch, fails, tmp_path):
             bundle._all_diagnostics_worker(None)
     else:
         bundle._all_diagnostics_worker(None)
-    assert seen == ["a diagnostics export"]
+    assert seen == ["the all-diagnostics archive build"]
 
 
 @pytest.mark.parametrize("scans", [True, False], ids=["scanned", "no-store"])

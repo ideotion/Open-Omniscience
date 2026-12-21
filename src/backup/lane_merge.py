@@ -96,8 +96,9 @@ class LaneMergeError(RuntimeError):
 
 
 class LaneMemberInUse(LaneMergeError):
-    """Row 156: another program held the staged lane member at ATTACH. Not a key question and not the
-    backup's fault: the lane stays owed and the try is not counted against ``MAX_LANE_ATTEMPTS``."""
+    """Row 156: another program held the staged lane member at ATTACH (row 1019: or a standard connection of this app
+    held it beside the encrypting driver). Not a key question and not the backup's fault: the lane stays owed and the
+    try is not counted against ``MAX_LANE_ATTEMPTS``."""
 
 
 def member_name(kind: str) -> str:
@@ -219,6 +220,16 @@ def _attach(conn: Any, path: Path, keys: Iterable[str | None]) -> None:
     # carries (view bodies, defaults, generated columns, virtual-table modules) may run only
     # with functions SQLite marks innocuous. _refuse_unsafe_inc then refuses the rest by name.
     conn.execute("PRAGMA trusted_schema = OFF")
+    if not encrypted:
+        # Row 1019: a plaintext member attached keyless through sqlcipher3 (or through the standard library while sqlcipher3
+        # hosts it) is refused while the other library holds it, before the ATTACH opens anything.
+        from src.database.connect import keyless_attach_refusal
+
+        refusal = keyless_attach_refusal(conn, path)  # one of two fixed sentences, never a path or a driver's text
+        if refusal is not None:
+            if refusal.cannot_tell:  # retrying will not help: an ordinary failed try, counted
+                raise LaneMergeError(str(refusal))
+            raise LaneMemberInUse(str(refusal))  # this app's own connection: in use, try again
     for key in candidates:
         try:
             # Some driver builds refuse a wrong key at ATTACH, others at the first read.
