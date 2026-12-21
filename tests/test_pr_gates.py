@@ -236,10 +236,11 @@ def test_unusual_file_names_are_still_classified(tmp_path):
     (repo / "src" / "ingest" / "fé.py").write_text("x = 1\n", encoding="utf-8")
     (repo / "logo.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00\xff\xfe")
     g("add", "-A")
-    # A tab cannot be in a Windows file name (OSError 22), so the file goes straight into the index, the same on every system
+    # A tab cannot be in a Windows file name (OSError 22), so the file goes straight into the index, the same on every system.
+    # Git for Windows also refuses such a path in the index unless core.protectNTFS is off for this one call (exit 128 otherwise).
     blob = subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=repo, input=b"import os, socket\n", check=True,
                           capture_output=True).stdout.decode().strip()
-    g("update-index", "--add", "--cacheinfo", f"100644,{blob},src/api/né\tx.py")
+    g("-c", "core.protectNTFS=false", "update-index", "--add", "--cacheinfo", f"100644,{blob},src/api/né\tx.py")
     g("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "head")
     import os
     cwd = os.getcwd()
