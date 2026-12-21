@@ -395,6 +395,17 @@ def _filters_blob(filters: dict | None) -> str | None:
     return json.dumps(stored, sort_keys=True) if stored else None
 
 
+#: Row 1198: "no concept handed in" (``None`` is a real answer: no ring).
+_NO_CONCEPT = object()
+
+
+def _adv_of_blob(blob: str | None):
+    """Row 1198: the ``AdvancedSearch`` a stored filter blob reads as (the default when none), for the save check."""
+    from src.api.search_filters import AdvancedSearch
+
+    return AdvancedSearch.from_dict(json.loads(blob) if blob else None)
+
+
 def watch_filters(w: Watch):
     """The watch's advanced filter set (an ``AdvancedSearch``; the default when none)."""
     from src.api.search_filters import AdvancedSearch
@@ -413,6 +424,69 @@ def watch_filters(w: Watch):
     return adv
 
 
+class WatchQueryShapeError(ValueError):
+    """Row 1121: a watch query holding an exclusion no search can run; its text is a translation key (x12). Row 1198:
+    also a query too long or nested too deep (:func:`watch_refusal_code` names which)."""
+
+
+def watch_refusal_code(sentence: str) -> str:
+    """Row 1198: the API code for a :class:`WatchQueryShapeError`'s sentence (one of the fixed translation keys)."""
+    from src.database.fts import (
+        EXCLUSION_SHAPE_CODE,
+        QUERY_LIMIT_CODE,
+        QUERY_TOO_DEEP,
+        QUERY_TOO_LONG,
+    )
+
+    return QUERY_LIMIT_CODE if sentence in (QUERY_TOO_LONG, QUERY_TOO_DEEP) else EXCLUSION_SHAPE_CODE
+
+
+def _refuse_exclusion_shape(query: str | None, session: Session | None = None, adv=None, concept=_NO_CONCEPT) -> None:
+    """Row 1121: a watch whose query holds an exclusion no search can run ("climate OR -coal") would fail every pass;
+    refused when saved (ValueError, a 422 at the API). Other parse errors keep their old handling."""
+    from src.database.fts import (
+        EXCLUSION_OF_EXCLUSIONS,
+        EXCLUSIONS_IN_OR,
+        NEAR_DEFAULT,
+        QUERY_TOO_DEEP,
+        QUERY_TOO_LONG,
+        ExclusionShapeError,
+        QueryTooComplexError,
+        SearchQueryError,
+        check_search_readable,
+    )
+
+    try:
+        # Rendered, not only parsed (row 1198): a query inside the typed bounds whose MATCH SQLite's FTS5 parser cannot
+        # read is refused here too, rather than saved to fail every pass. Rendered as the pass renders it: the same
+        # variants, the excluded part, and the same expansion (the watch's concept, none under "exact"; with no
+        # session, as if every word had a sibling, the deepest a concept renders it).
+        exact = bool(getattr(adv, "exact", False))
+        if exact:
+            expand = None
+        elif concept is not _NO_CONCEPT:
+            expand = concept  # the caller's own watch_concept (the row reads it anyway)
+        elif session is not None:
+            expand = watch_concept(session, query or "")
+        else:
+            expand = lambda term: [term + "s"]  # noqa: E731
+        check_search_readable(query, expand=expand, near_default=getattr(adv, "near", None) or NEAR_DEFAULT, exact=exact)
+    except QueryTooComplexError as exc:
+        from src.monitoring.secret_scrub import http_detail
+
+        # Row 1198: a watch whose query is too long or nested too deep would fail every pass; refused when saved.
+        said = http_detail(exc)
+        raise WatchQueryShapeError(said if said in (QUERY_TOO_LONG, QUERY_TOO_DEEP) else QUERY_TOO_LONG) from None
+    except ExclusionShapeError as exc:
+        from src.monitoring.secret_scrub import http_detail
+
+        # One of the two fixed sentences (translation keys); anything else is not shown as typed.
+        said = http_detail(exc)
+        raise WatchQueryShapeError(said if said in (EXCLUSIONS_IN_OR, EXCLUSION_OF_EXCLUSIONS) else EXCLUSIONS_IN_OR) from None
+    except (SearchQueryError, RecursionError):
+        pass
+
+
 def create_watch(
     session: Session, *, name: str, query: str, threshold: int = 3, window_days: int = 7,
     enabled: bool = True, filters: dict | None = None,
@@ -424,6 +498,7 @@ def create_watch(
     cross, so it can never fire or surface a Lead card. A saved search may hold filters
     and no query text (every German article from these three sources, say)."""
     blob = _filters_blob(filters)
+    _refuse_exclusion_shape(query, session, _adv_of_blob(blob))
     name = (name or "").strip() or (query or "").strip()[:120] or "watch"
     if not (query or "").strip() and not (int(threshold) == 0 and blob):
         raise ValueError("a watch needs a query condition")
@@ -439,6 +514,8 @@ def create_watch(
 
 def list_watches(session: Session, *, history_limit: int = 5) -> list[dict]:
     """Every watch with its recent firing history (the Watches panel data). No score."""
+    from src.monitoring.secret_scrub import http_detail
+
     out = []
     for w in session.execute(select(Watch).order_by(Watch.created_at.desc())).scalars():
         hist = (
@@ -448,10 +525,23 @@ def list_watches(session: Session, *, history_limit: int = 5) -> list[dict]:
             ).scalars().all()
         )
         row = {**_watch_dict(w), "history": [_match_dict(m) for m in hist]}
+        concept = watch_concept(session, w.query)
+        # Row 1121: a watch saved before 0.7 with an exclusion no search can run ("climate OR -coal") now fails every pass;
+        # the row says so (a translation key), rather than looking evaluated while it never fires. Row 1198: so does one a
+        # pass cannot render for SQLite (checked with this row's own concept, as the pass expands it).
+        try:
+            _refuse_exclusion_shape(w.query, session, watch_filters(w), concept)
+        except WatchQueryShapeError as exc:
+            row["query_refused"] = http_detail(exc)
+        except Exception as exc:  # noqa: BLE001 - a disclosure must never break the list
+            import logging
+
+            from src.monitoring.secret_scrub import log_failure
+
+            log_failure(logging.getLogger(__name__), "watch row: query check failed", exc, level=logging.WARNING)
         # Q510's other half: the row DISCLOSES the ring. A watch that silently widened
         # what interrupts the reader would be the informed-consent rule broken on the one
         # surface that reaches out to them rather than waiting to be opened.
-        concept = watch_concept(session, w.query)
         disclosure = concept.disclosure() if concept is not None else None
         if disclosure is not None:
             row["cross_language"] = disclosure
@@ -529,7 +619,14 @@ def update_watch(session: Session, watch_id: int, **fields) -> Watch | None:
         return None
     if "name" in fields and fields["name"]:
         w.name = str(fields["name"]).strip()[:120]
-    if "query" in fields and str(fields["query"]).strip() and str(fields["query"]).strip() != w.query:
+    new_query = "query" in fields and str(fields["query"]).strip()
+    new_filters = fields.get("filters") is not None
+    if new_query or new_filters:
+        # Row 1198: the pair the pass will run, whichever half changed: a filters-only edit (dropping "exact") can make
+        # the same query render deeper.
+        adv = _adv_of_blob(_filters_blob(fields["filters"])) if new_filters else watch_filters(w)
+        _refuse_exclusion_shape(str(fields["query"]) if new_query else w.query, session, adv)
+    if new_query and new_query != w.query:
         w.query = str(fields["query"]).strip()
         w.last_seen_ids = None  # a different question: everything it matches is new to it (row 1146)
     if "threshold" in fields and fields["threshold"] is not None:

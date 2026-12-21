@@ -33,7 +33,9 @@ CALLS = {"type", "isinstance", "log_failure", "note_error", "log_failure_once", 
          # Retry-After header only; ``download_failure_label`` keeps the class name and the status code, never the words
          "is_transient", "retry_after_s", "download_failure_label", "http_status_of", "_plan_retry",
          # row 236: the local-AI clients' error text -- record_text with every address in it masked (its other call sites are classified)
-         "error_text"}
+         "error_text",
+         # row 1198: the search routes' one refusal mapping (src/api/search_refusal.py); it hands the exception to http_detail only
+         "search_query_http_error"}
 #: Packages the earlier slices named one by one; every OTHER package of ``src/`` and the top-level modules are read by slice 5's glob (the
 #: sweep reads the whole program). ``static`` holds no Python; a module added to any package is read from its first commit.
 _SWEEP_DONE = {"scheduler", "wiki", "backup", "ingest", "database", "monitoring", "api", "static", "__pycache__"}
@@ -432,6 +434,8 @@ _DATABASE_CLASSIFIED: dict[str, dict[tuple[str, str], int]] = {
     },
     'src/database/fts.py': {
         ('fts_status', 'out["error"] = failure_text(exc)'): 4,
+        # row 1198: the MATCH probe reads SQLite's own "parser stack overflow" to choose a fixed refusal; the words go nowhere
+        ('_refuse_unreadable_match', 'overflow = "parser stack overflow" in str(exc)'): 1,
     },
     'src/database/fts_norm.py': {
         ('_normalize_sql', 'named = exc.args[0] if exc.args and exc.args[0] in ("jieba", "sudachipy") else "word-segmentation"'): 3,

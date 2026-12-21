@@ -29,10 +29,10 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from src.analytics.quarantine_scope import _DELETING_SOURCES_SQL
+from src.api.search_refusal import search_query_http_error
 from src.database.fts import SearchQueryError, search_ids, search_total
 from src.database.models import Article
 from src.database.stand_in import not_a_stand_in_article
-from src.monitoring.secret_scrub import http_detail
 
 #: R856 (4)'s half of the search gate in the form ``fts._user_gate`` writes it (an article with no source is kept).
 # Row 1178 (lane R's read): filtered on the row's own source_id, so each chunk reads only the (tiny) open-delete intent
@@ -101,8 +101,8 @@ def query_scope_ids(db: Session, query: str, *, limit: int | None = None) -> lis
             raise too_large(total, cap)
         # cap + 1: an article stored between the count and this read cannot slip a cut set past the check below
         ids = search_ids(db, query, limit=cap + 1, ranked=False, exclude_quarantined=True) or []
-    except SearchQueryError as exc:
-        raise HTTPException(status_code=400, detail=http_detail(exc, "Invalid query: ")) from exc
+    except SearchQueryError as exc:  # row 1198: too long / too deep is the named 422, as on every search route
+        raise search_query_http_error(exc, "Invalid query: ") from exc
     if len(ids) > cap:
         # articles were stored between the count and the read: count again, so the refusal names the exact number
         try:

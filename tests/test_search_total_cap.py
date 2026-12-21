@@ -172,7 +172,7 @@ def test_a_query_of_exclusions_alone_is_refused_in_the_list_and_the_export(clien
 
     r = client.get("/api/articles", params={"query": q})
     assert r.status_code == 400, r.text
-    assert r.json()["detail"] == {"error": EXCLUSIONS_ONLY_NOTICE, "code": EXCLUSIONS_ONLY_CODE}
+    assert r.json()["detail"] == {"error": EXCLUSIONS_ONLY_NOTICE, "code": EXCLUSIONS_ONLY_CODE, "i18n": True}  # row 1122
     for fmt in ("csv", "json"):
         e = client.get("/api/articles/export", params={"query": q, "format": fmt})
         assert e.status_code == 400, e.text  # no file of the whole corpus with the query in its header
