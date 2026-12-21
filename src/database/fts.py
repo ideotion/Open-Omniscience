@@ -176,7 +176,7 @@ def _match_probe() -> sqlite3.Connection | None:
     if con is None:
         try:
             con = sqlite3.connect(":memory:")
-            con.execute("CREATE VIRTUAL TABLE probe USING fts5(title, content)")
+            con.execute("CREATE VIRTUAL TABLE match_probe USING fts5(title, content)")
         except sqlite3.Error:
             con = False
         _MATCH_PROBE.con = con
@@ -196,7 +196,7 @@ def _refuse_unreadable_match(match: str | None) -> str | None:
         return match
     overflow = False
     try:
-        con.execute("SELECT rowid FROM probe WHERE probe MATCH ?", (match,)).fetchall()
+        con.execute("SELECT rowid FROM match_probe WHERE match_probe MATCH ?", (match,)).fetchall()
     except sqlite3.OperationalError as exc:
         overflow = "parser stack overflow" in str(exc)
     if overflow:

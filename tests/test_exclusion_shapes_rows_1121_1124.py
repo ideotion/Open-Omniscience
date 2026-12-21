@@ -292,10 +292,9 @@ def test_the_ai_prompt_run_reads_an_object_refusal_through_the_shared_reader():
     """#2743 second read: the AI prompt run panel showed an exclusion_shape / query_too_complex refusal (an object
     detail) as "[object Object]"; it now reads an object detail through ``_apiErrorMessage``."""
     import re
-    from pathlib import Path
 
-    analysis = (Path(__file__).resolve().parent.parent / "src" / "static" / "app-analysis.js").read_text(encoding="utf-8")
-    body = analysis[analysis.index("const resp = await fetch(url, {"):]
-    body = body[: body.index("run.task = resp.headers.get")]
+    from tests.js_source_helper import function_body, read_static
+
+    body = function_body(read_static("app-analysis.js"), "aiRunPromptStart")
     assert re.search(r'typeof j\.detail === "object"\)\s*\?\s*_apiErrorMessage\(j, resp\)', body)
     assert "if (j.detail) detail = j.detail;" not in body

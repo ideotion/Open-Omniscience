@@ -6,6 +6,7 @@ itself as well as at the API layer, so a route that never checks still refuses r
 
 from __future__ import annotations
 
+import importlib.util
 import json
 from pathlib import Path
 
@@ -297,7 +298,14 @@ def test_an_older_watch_sqlite_cannot_read_is_marked_on_its_row(client):
 @pytest.mark.parametrize(
     "call",
     [
-        lambda c, q: c.get("/api/framing", params={"query": q}),
+        pytest.param(
+            lambda c, q: c.get("/api/framing", params={"query": q}),
+            # the framing router needs the [analysis] extra: on a core-only install the route is not mounted (404)
+            marks=pytest.mark.skipif(
+                importlib.util.find_spec("vaderSentiment") is None, reason="framing needs the [analysis] extra"
+            ),
+            id="framing",
+        ),
         lambda c, q: c.post("/api/reports/evidence", json={"query": q}),
         lambda c, q: c.post("/api/reports/methods", json={"query": q}),
         lambda c, q: c.post("/api/claims/trail-bundle", json={"claim": "glaciers melt", "query": q}),
