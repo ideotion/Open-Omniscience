@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-21,docs,rows 1167-1169 Help x12 back in step with the English + section guard,shipped,PR #2755,docs/i18n/*/USER_MANUAL.md docs/i18n/*/QUICKSTART.md tests/test_help_docs_in_step.py,"All 11 translations of the user manual said less than the English in 8 to 13 sections (English-only commits 2026-11-14..11-21); brought up to the English, AI-written (R721). New test fails when a translated section lacks an English code span, list item, table row or paragraph."
