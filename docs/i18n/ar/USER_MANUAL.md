@@ -3587,7 +3587,7 @@ POST /api/commodities/{symbol}/prices/import-csv      (multipart file upload)
 دون اتصال:
 
 ```bash
-python scripts/verify_custody.py custody_bundle.json [--pin]
+python scripts/verify_custody.py custody_bundle.json [--pin] [--accept-unendorsed-rotation]
 ```
 
 REST: `POST /api/custody/log`، `GET /api/custody/{item}`، `.../verify`،

@@ -1966,11 +1966,20 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
   - **Relire chaque volume après l'écriture et le vérifier** (activé par défaut). Lorsque le dernier volume est écrit, chaque volume est
     relu depuis la destination et sa somme de contrôle comparée à celle enregistrée lors de son
     écriture. Cela relit chaque octet une seconde fois, ce qui double à peu près la durée d'un
-    export sur un disque lent ; c'est la seule chose qui détecte un disque qui a accepté
-    l'écriture et stocké autre chose. Le panneau de fin affiche alors **« Vérifiée »** —
-    et sinon, il indique laquelle des quatre raisons s'applique : la vérification était désactivée,
-    elle a été annulée, le lot n'a pas pu être relu, ou elle a **échoué**, et il nomme alors les
-    volumes.
+    export sur un disque lent. La relecture passe outre le cache de cet ordinateur là où cela peut
+    être fait et vérifié (Linux et macOS vident chaque volume sur le disque, abandonnent ses pages en cache
+    puis vérifient qu'il n'en reste aucune en mémoire ; Windows lit en contournant son cache de fichiers), si
+    bien qu'elle détecte un disque qui a accepté l'écriture et stocké autre chose ; le panneau de fin
+    affiche alors **« Vérifiée »**. Aucune relecture ne passe outre le cache interne du disque lui-même.
+    Là où cela ne peut pas être fait ou vérifié (un partage réseau ; une image disque ou un conteneur de fichiers ;
+    ZFS, btrfs, tmpfs, FUSE ou un autre système de fichiers dont le cache ne peut pas être vérifié ; sous
+    Windows, un volume dont la taille de secteur dépasse 4 Kio, ou un fichier compressé, chiffré (EFS),
+    fragmenté (sparse) ou dédupliqué),
+    la relecture ne peut montrer que les octets que cet ordinateur a envoyés : le
+    panneau affiche alors **« Écrit et relu »**, jamais « Vérifiée » (la parité et les sommes de contrôle
+    que lit une restauration vérifient toujours le disque). S'il n'affiche ni l'un ni l'autre, il indique laquelle des quatre
+    raisons s'applique : la vérification était désactivée, elle a été annulée, le lot n'a pas pu être
+    relu, ou elle a **échoué**, et il nomme alors les volumes.
   - **`BACKUP_SUMMARY.md`** est écrit à côté de `volumes.json` à la fin de chaque export :
     les mêmes faits que ceux du panneau de fin — volumes, octets, lignes par table avec
     les articles en premier, fichiers copiés par catégorie, durée écoulée, destination, état du chiffrement,
@@ -2010,6 +2019,12 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
     que l'essai de qualification des sources (une page de menu de navigation, une liste de liens, une
     extraction ratée). Un article en quarantaine est exclu de la recherche et des analyses mais
     reste dans la base de données et voyage dans vos sauvegardes ; le décompte figure dans le rapport d'import.
+    Depuis 0.5.1, « analyses » inclut tous les chiffres de mots-clés (les décomptes, les fenêtres, les
+    tendances, quel que soit le stockage qui y répond), les séries par langue de la Bibliothèque et le
+    réglage d'équilibre des langues qui règle le rythme de la collecte : auparavant, ils le comptaient encore. Les
+    stockages plus rapides derrière les graphiques de mots-clés se mettent à jour après leur prochaine reconstruction en arrière-plan,
+    et d'ici là l'application répond depuis les tables vivantes, qui l'excluent déjà. Une
+    sélection brossée sur un graphique de tendance indique combien d'articles en quarantaine elle a exclus.
   > **Chemins anciens / de migration (conservés pour les anciennes sauvegardes).** Un panneau séparé restaure une
   > **ancienne archive mono-fichier `oo-backup-2`** avec le même **aperçu** de fusion additive
   > (nouveau / doublon / conflit) avant **Appliquer (Apply)** (sur une copie préparée et vérifiée, échange atomique,
