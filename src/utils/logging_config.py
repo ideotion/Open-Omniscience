@@ -66,6 +66,11 @@ def setup_logging(
 
     # File handler (rotating log)
     file_path = AUDIT_DIR / log_file
+    if log_file == "api.log":
+        # Row 1237 (R1111): past search text out of the api log and its rotations, once, before the handler opens the file.
+        from src.utils.log_query_scrub import scrub_api_logs
+
+        scrub_api_logs(AUDIT_DIR, log_file)
     file_handler = RotatingFileHandler(
         filename=file_path,
         maxBytes=10 * 1024 * 1024,  # 10 MB
@@ -89,6 +94,14 @@ def setup_logging(
     # ``logger.exception`` among them) carries what the exception said, and the audit file keeps it.
     logger.addHandler(protect_handler(file_handler))
     logger.addHandler(protect_handler(console_handler))
+    if log_file == "api.log":
+        from src.utils.log_query_scrub import STATE as scrub_state
+
+        if scrub_state.get("left"):
+            logger.warning(
+                "Past search text could not be removed from %d api log file(s); the next start tries again (row 1237)",
+                len(scrub_state["left"]),
+            )
 
     return logger
 

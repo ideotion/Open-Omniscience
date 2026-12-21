@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-22,privacy,"row 1237: search and export queries out of the local api log, old lines rewritten once",shipped,PR pending,src/utils/log_query_scrub.py src/utils/logging_config.py src/api/main.py tests/test_api_log_query_text_row1237.py,"api.log request lines carry the query's length and kind only; at the first start after the update api.log and its rotations are rewritten atomically without past query text, marker written only when every file was done, files left shown in /api/health and a start-up warning (R1111)"
