@@ -38,9 +38,6 @@ work below); the release notes generated from `docs/ledger/shipped.csv` carry th
 - **Exports from a filtered analysis window** (row 1180): an evidence bundle or methods appendix made from the
   analysis window holds the whole query, not the window's date, source or language filters. The review before
   saving now says so; carrying the filters into the file is still to come.
-- **Memory during the background source check** (row 1111 follow-up): on a very large library the background
-  check that qualifies sources loads the list of every article of every source it checks at once. This is in
-  0.3.0 to 0.7.0, and a fix is planned for a later release.
 - **An AI model install after a forced stop** (row 1126): on Linux and macOS, stopping the app with its own Stop
   button, closing its terminal or logging out, and on any system a forced quit, can leave an install download
   running until a later fix. Ctrl-C ends it.
@@ -136,6 +133,13 @@ work below); the release notes generated from `docs/ledger/shipped.csv` carry th
   so instead of "disk I/O error".
 - **Model files on Windows** (row 1004): before the originals are deleted, every copy is read again byte for byte;
   a mismatch deletes nothing. On macOS, and on Linux drives without a real change time, the same check runs.
+- **One unencrypted file, one engine at a time** (row 1019): while the app holds an unencrypted database file through
+  its encryption library (merging a backup, sealing an import's staged copy), its own standard opens of that file
+  are refused, and on Linux and macOS it first checks that nothing else of its own has the file open. A refused
+  step stops before anything reaches the library and can be retried. Stated limit: where the app cannot list its own
+  open files (Unix systems other than Linux and macOS, or Linux without /proc), importing a backup whose library is
+  not encrypted, and merging a backup on an install that is not encrypted, do not work in this build. No released
+  version was found to lose data this way on a path you could reach.
 
 ### Search and speed
 
@@ -162,8 +166,13 @@ work below); the release notes generated from `docs/ledger/shipped.csv` carry th
   on a synthetic 300,000-article library, 750 MiB to 112 MiB for the alert strip and 830 MiB to 295 MiB for the
   briefing, with the same results.
 - **Memory handed back** (rows 1114, 1119): after a briefing or alert refresh, a bulk qualification run or a
-  diagnostics archive, freed memory goes back to the system on Linux; memory snapshots name the route a request
-  served, by its template only.
+  diagnostics archive, freed memory goes back to the system on Linux with glibc; memory snapshots name the route a
+  request served, by its template only.
+- **The background source check** (row 1111 follow-up): it reads one source's articles at a time instead of the list
+  of every article in the library at once, which was one of the large memory spikes before the out-of-memory stops
+  on a library of about 1.9 million articles. A source with more than 800 articles is now always sampled the same
+  way, so its "site furniture" share can change once. Affected: 0.3.0 to 0.6.0 (not in the `v0.6.0` release
+  commit; listed there as known).
 - **Re-analysis workers** (row 1067) end with the app.
 
 ### Imports

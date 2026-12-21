@@ -100,7 +100,7 @@ def _malloc_trim() -> bool:
 
 #: Row 1114: whether a burst's trim is running, and the burst that ended while it ran. No timer and no extra thread: a
 #: burst that ends while another burst's trim runs leaves a note, and the running trim walks the arenas once more when it
-#: is done, so what the later burst freed is given back too. Bursts are minutes of work each, so trims cannot pile up.
+#: is done, so what the later burst freed is given back too. Bursts last seconds to minutes; one trim runs at a time, so trims cannot pile up.
 _burst_trim_lock = threading.Lock()
 _burst_trim: dict[str, Any] = {"running": False, "again": None}
 
