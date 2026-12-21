@@ -455,6 +455,11 @@ UNCHECKED_PASSPHRASE = (
 )
 
 
+#: Row 1231: bounds on the persisted left-out list read back from the queue file (a hand-edited file draws no wall of text).
+_LEFT_OUT_MAX = 1000
+_LEFT_OUT_LABEL_MAX = 300
+
+
 def _left_out_for_status(raw: object) -> list[dict[str, Any]]:
     """Row 1231: the persisted ``left_out`` list, keeping only the three fields it is made of. Anything else reads as none,
     and a reason is kept only when it is one of the fixed R795 reasons (the file is read back as untrusted input)."""
@@ -468,8 +473,10 @@ def _left_out_for_status(raw: object) -> list[dict[str, Any]]:
             reason = lo.get("reason")
             if lo["why"] == "unchecked" and reason not in known:
                 continue  # an unchecked entry is said with its reason; one this build does not know is not drawn
+            if len(out) >= _LEFT_OUT_MAX:
+                break
             out.append({
-                "label": "".join(c if c.isprintable() else " " for c in str(lo.get("label") or "")),
+                "label": "".join(c if c.isprintable() else " " for c in str(lo.get("label") or ""))[:_LEFT_OUT_LABEL_MAX],
                 "why": lo["why"],
                 "reason": reason if lo["why"] == "unchecked" else None,
             })
@@ -1058,6 +1065,10 @@ class ImportQueueManager:
             elif verdict == "unchecked" and reason in UNCHECKED_REASONS:
                 # only a fixed R795 reason, the one set a reload keeps (``_left_out_for_status``), so the list never shrinks
                 left_out.append({"label": name, "why": "unchecked", "reason": str(reason)})
+            elif verdict == "unchecked" and reason:
+                # A reason this build does not know (none today: ``backup_passphrase_check`` answers only those): refused whole
+                # in the old words, as before row 1231, never let into the run, where its restore would refuse mid-group.
+                raise ValueError(sentence.said(UNCHECKED_PASSPHRASE, name=name, reason=sentence.judged(reason)))
             else:
                 kept.append(raw)
                 restores = True

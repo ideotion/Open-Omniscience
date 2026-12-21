@@ -324,6 +324,38 @@ def test_a_single_file_backup_beside_left_out_ones_starts_the_run(monkeypatch):
     assert left_out == [{"label": "two", "why": "wrong", "reason": None}]
 
 
+def test_an_unchecked_verdict_with_a_reason_this_build_does_not_know_still_refuses_the_start(queue, monkeypatch):
+    """Never fail open: only the four fixed R795 reasons are left out; any other unchecked answer refuses, as before row 1231."""
+    import src.backup.stream_backup as SB
+
+    monkeypatch.setattr(SB, "backup_passphrase_check", lambda p, k: ("unchecked", "a fifth reason") if p == "/b/2" else ("none", None))
+    with pytest.raises(ValueError, match="Could not check the passphrase for two"):
+        queue.start([{"kind": "corpus", "path": "/b/1"}, {"kind": "corpus", "path": "/b/2", "label": "two"}], passphrase="w")
+    assert queue.status()["state"] == "idle" and queue._vols.calls == []
+
+
+def test_every_reason_the_check_can_give_is_one_the_queue_leaves_out():
+    import inspect
+    import re
+
+    import src.backup.stream_backup as SB
+
+    src = inspect.getsource(SB._why_the_volume_list_is_not_ours)
+    returns = re.findall(r"^\s*return (.+)$", src, flags=re.M)
+    named = set(re.findall(r"\bREASON_\w+", " ".join(returns)))
+    # every return is None or a named reason constant, and every one of those is in the set the queue leaves out
+    assert all(re.fullmatch(r"(None|REASON_\w+|None if \w+ else REASON_\w+)", r.strip()) for r in returns), returns
+    assert named and {getattr(SB, n) for n in named} <= set(SB.UNCHECKED_REASONS)
+
+
+def test_a_persisted_left_out_list_is_bounded(tmp_path):
+    (tmp_path / "q.json").write_text(json.dumps({
+        "state": "done", "items": [], "left_out": [{"label": "x" * 5000, "why": "wrong"}] * 1500,
+    }), encoding="utf-8")
+    got = ImportQueueManager(state_path=tmp_path / "q.json").status()["left_out"]
+    assert len(got) == 1000 and len(got[0]["label"]) == 300
+
+
 def test_clear_forgets_the_left_out_list(queue, monkeypatch):
     import src.backup.stream_backup as SB
 
