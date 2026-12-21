@@ -122,9 +122,9 @@ work below); the release notes generated from `docs/ledger/shipped.csv` carry th
   first.
 - **Annotations and settings files** (rows 1028, 1052, 1053): a damaged annotations, collapse or dismissal file is
   kept beside the original under a dated name and never written over; a restore merges annotations one by one.
-- **Volume backups** (rows 1031, 1057): "Verify after write" says "Verified" only when it could re-read past the
-  computer's file cache, "Written and re-read" otherwise; starting a backup never removes or writes over an earlier
-  one.
+- **Volume backups** (rows 1031, 1057): the re-read after writing (the "verify" option) says "Verified" only when it
+  could re-read past the computer's file cache, "Written and re-read" otherwise; before, a backup marked Verified may
+  have been re-read from that cache (0.5.0 and 0.6.0). Starting a backup never removes or writes over an earlier one.
 - **Power cuts** (rows 1072 to 1074): on macOS each point where a file is said to be on disk also flushes the
   drive's cache (about 1.9 ms each on the CI runner); after a restore the library's folder is flushed too, so a power
   cut right after a restore no longer brings the old library back; a restore or a volume backup that runs out of room
@@ -273,6 +273,10 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   commit): a methods appendix or evidence bundle made from a search reads the query's words literally, while Search
   also adds forms in other languages, so the file can hold fewer articles than Search listed. This is in 0.4.0 to
   0.6.0. Fixed in 0.7.0.
+- **Backups marked Verified** (row 1031; added after the release commit): in 0.5.0 and 0.6.0 a backup marked Verified
+  may have been re-read from this computer's own cache, so a drive that stored different bytes might not show;
+  parity and the checksums a restore reads still check the drive. 0.7 says Written and re-read where it cannot read
+  past the cache.
 - **Memory during the background source check** (row 1111 follow-up): on a very large library, the background check that
   qualifies sources can still use a lot of memory, because it loads the list of every article of every source it
   checks at once. This is in 0.3.0 to 0.6.0, and a fix is planned for a later release.
