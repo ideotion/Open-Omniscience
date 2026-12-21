@@ -921,3 +921,40 @@ def test_trending_holds_only_the_keywords_it_ranks(tmp_path, monkeypatch):
     assert set(held["recent"]) == over
     assert set(held["prior"]) <= over
     assert res["keywords_with_recent_mentions"] == len(every)
+
+
+def test_a_merge_stopped_partway_closes_every_day_cursor_it_opened(tmp_path, monkeypatch, caplog):
+    """Row 1187: the per-day cursors the streamed merge holds open are closed when the merge stops PARTWAY (here
+    ``keep`` raises on its third keyword, with every day's cursor mid-stream), and the serve then reads live
+    (``None``) as for any other doubt. An open cursor left behind would hold a read on the table past the request."""
+    import logging
+
+    from sqlalchemy.engine import Connection
+
+    monkeypatch.setattr(day_counts, "_STREAM_CHUNK", 1)  # every day's cursor is still mid-stream when keep raises
+    eng, s, _ex = _corpus(tmp_path, n=12)
+    _build(eng)
+    day_reads: list = []
+    real = Connection.exec_driver_sql
+
+    def _spy(self, statement, *a, **k):
+        res = real(self, statement, *a, **k)
+        if statement.startswith(f"SELECT keyword_id, mentions FROM {day_counts.TABLE} WHERE observed_on = ?"):
+            day_reads.append(res)
+        return res
+
+    monkeypatch.setattr(Connection, "exec_driver_sql", _spy)
+    calls = []
+
+    def _keep(_k, _v):
+        calls.append(1)
+        if len(calls) == 3:
+            raise RuntimeError("stopped partway")
+        return True
+
+    with caplog.at_level(logging.WARNING, logger=day_counts._LOG.name):
+        assert _kept(s, _keep) is None
+    assert len(calls) == 3, "the merge must have stopped partway, not before its first keyword"
+    assert len(day_reads) >= 2, "the scenario needs several days streaming at once"
+    assert all(r.closed for r in day_reads), "a day cursor was left open after the merge stopped"
+    assert "serve failed; reading live" in caplog.text

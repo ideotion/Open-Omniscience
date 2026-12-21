@@ -4824,6 +4824,7 @@
   "Ranges, not equal-width bins — compare one bar with another, not the shape.": "这是区间，不是等宽分箱 — 请比较柱与柱，而不是整体形状。",
   "Rank": "排名",
   "Ranked by a disclosed order (independent sources → sample magnitude → recency), never a score.": "按公开的顺序排列（独立来源 → 样本量 → 时效），从不打分。",
+  "Ranked separately in each part of your library, and only the best matches of each part were kept, so the order and which articles are shown and counted can differ from a single-file search.": "在您资料库的每个部分中分别排序，并且每个部分只保留了最佳匹配，因此顺序以及显示和计数的文章可能与单文件搜索不同。",
   "Ranked separately in each part of your library, so the order can differ from a single-file search; the set of results is the same.": "在您资料库的每个部分中分别排序，因此顺序可能与单文件搜索不同；结果集合相同。",
   "Ranked table": "排序表",
   "Ranked table · 1 area with data": "排名表 · 1 个有数据的区域",
