@@ -3802,7 +3802,11 @@ def count_articles(  # plain def -> threadpool, as the search it completes
 def _export_exact_total(db, **kw) -> int | None:
     """Row 1137 (R1080): the exact number of matches of a capped export, counted as ``/api/articles/count`` counts it (every
     match, unranked and uncapped, same gate and filters, under the same deadline); None when that count is not made (past
-    the deadline, the memory guard, a corpus file not counted, any database error), so the file never states a guess."""
+    the deadline, the memory guard, a corpus file not counted), so the file never states a guess. Any other error is
+    raised, as count_articles raises it, so an erased data folder, a store switch or a damaged file reaches its own path
+    rather than turning into a file with an empty column. Deliberately outside the one-count-at-a-time register: it is
+    bounded by the same deadline and memory guard, runs only for a capped CSV export, and the export route is rate
+    limited."""
     from src.analytics import corpus_files as _cf
     from src.database.maintenance import MemoryShort, StatementTimeout, statement_deadline
 
@@ -3814,11 +3818,6 @@ def _export_exact_total(db, **kw) -> int | None:
     except (MemoryShort, StatementTimeout, CountOverSegments):
         # No rollback, as count_articles: the count only read, and a rollback would expire the export's loaded rows (up to
         # the cap), each then read again one by one while the file is written.
-        return None
-    except Exception as exc:  # noqa: BLE001 - the count is extra: a failed one leaves the column empty, never the export
-        from src.monitoring.secret_scrub import log_failure
-
-        log_failure(logger, "export exact count", exc, level=logging.WARNING)
         return None
     if not seg_cov and _cf.read_missed_segments(before):
         return None  # segment files exist and were not counted: not every file
@@ -3920,8 +3919,12 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
         # search_articles does, and excludes quarantined articles for the same reason: an
         # explicit set must not resurface one. Order follows the request so an export
         # matches the list the reader was looking at. Bounded at 1000, the same bound.
-        asked = list(dict.fromkeys(int(x) for x in ids.split(",") if x.strip().lstrip("-").isdigit()))
-        id_list = asked[:1000]
+        from src.analytics import corpus_files as _cf_ids
+        from src.database import segment_search as _ss_ids
+
+        ids_seg_before = _cf_ids.snapshot()  # row 1137: before the read, so a set opened and closed during it is seen
+        asked = [int(x) for x in ids.split(",") if x.strip().lstrip("-").isdigit()]
+        id_list = asked[:1000]  # the same parse and cut as search_articles (repeats kept), so the two lists agree
         by_id = {
             a.id: a
             for a in (
@@ -3936,11 +3939,13 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
         # Row 1137 (R1080): an id set past the bound is cut (the file holds its first 1000: a cap applied); the file is
         # the whole set only when nothing was cut and no segment file exists (this path reads the main file only, so a
         # set's articles in a part would be missing from it).
-        from src.analytics import corpus_files as _cf_ids
-        from src.database import segment_search as _ss_ids
-
         ids_cut = len(asked) > len(id_list)
-        if not ids_cut and _ss_ids.active() is None and not _cf_ids.segments_closed_with_files():
+        if (
+            not ids_cut
+            and _ss_ids.active() is None
+            and not _cf_ids.segments_closed_with_files()
+            and not _cf_ids.read_missed_segments(ids_seg_before)
+        ):
             export_exact_total = len(articles)
     else:
         # limit=None -> export every matching row, faithful to the filter. The SAME call
@@ -3972,7 +3977,7 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             capped=export_capped,
             coverage=export_cov,
         )
-        if export_capped:
+        if export_capped and format == "csv":  # only the CSV file carries the figure: a JSON export does not wait for it
             export_exact_total = _export_exact_total(
                 db, query=query, source=source, start_date=start_date, end_date=end_date, language=language, tags=tags,
                 provenance=provenance, source_type=source_type, expand=expander, adv=adv,
@@ -4025,7 +4030,7 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
                 "Feed Entry Date (no date of its own)",
                 # Row 1137 (R1080), last for the same reason: the file alone says whether it holds every match. "Cap
                 # Applied" is true when more articles matched than the search ranks (the file holds the most relevant
-                # ones only); "Matches Total" is the exact number of matches when it could be counted, empty otherwise.
+                # ones only), or when a chosen id set was cut at 1000; "Matches Total" is the exact number of matches when it could be counted, empty otherwise.
                 "Cap Applied",
                 "Matches Total",
             ]

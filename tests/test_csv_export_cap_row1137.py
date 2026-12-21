@@ -105,15 +105,70 @@ def test_the_exact_count_gives_up_quietly_on_a_deadline(client, monkeypatch):
     assert {(row[-2], row[-1]) for row in rows[1:]} == {("true", "")}
 
 
-def test_an_id_set_past_the_bound_says_the_cap_applied_and_states_no_total(client, monkeypatch):
-
+def test_an_id_set_past_the_bound_says_the_cap_applied_and_states_no_total(client):
     ids = ",".join(str(i) for i in range(1, 1201))  # more than the export's bound of 1000
     r = client.get("/api/articles/export", params={"ids": ids, "format": "csv"})
     rows = _rows(r)
     assert rows[1:] and {(row[-2], row[-1]) for row in rows[1:]} == {("true", "")}
     assert "articles-capped.csv" in r.headers["Content-Disposition"]
     rows = _rows(client.get("/api/articles/export", params={"ids": "1,2,2,3", "format": "csv"}))
-    assert {(row[-2], row[-1]) for row in rows[1:]} == {("false", "3")}  # the set asked for, whole (a repeat counted once)
+    # The same parse and cut as /api/articles: a repeated id stays, so the file holds the rows the list showed.
+    assert [(row[0], row[-2], row[-1]) for row in rows[1:]] == [("1", "false", "4"), ("2", "false", "4"), ("2", "false", "4"), ("3", "false", "4")]
+    # 1,001 entries are cut like the list cuts them, even when a repeat would bring the distinct set under the bound.
+    rows = _rows(client.get("/api/articles/export", params={"ids": ",".join(["1"] * 1001), "format": "csv"}))
+    assert len(rows) - 1 == 1000 and {(row[-2], row[-1]) for row in rows[1:]} == {("true", "")}
+
+
+@pytest.mark.parametrize("where", ["open", "closed", "missed"])
+def test_segment_files_leave_the_total_empty_without_claiming_a_cap(client, monkeypatch, where):
+    """A segment file this path does not read (a set open, closed with files, or appearing during the read) means the file
+    may miss articles: no cap applied, but the total is not stated either."""
+    from src.analytics import corpus_files as cf
+    from src.database import segment_search as ss
+
+    if where == "open":
+        monkeypatch.setattr(ss, "active", lambda: object())
+    elif where == "closed":
+        monkeypatch.setattr(cf, "segments_closed_with_files", lambda: True)
+    else:
+        monkeypatch.setattr(cf, "read_missed_segments", lambda before: True)
+    rows = _rows(client.get("/api/articles/export", params={"ids": "1,2", "format": "csv"}))
+    assert {(row[-2], row[-1]) for row in rows[1:]} == {("false", "")}
+    if where == "missed":  # the uncapped search path checks the same thing
+        rows = _rows(client.get("/api/articles/export", params={"query": "weather", "format": "csv"}))
+        assert [(row[-2], row[-1]) for row in rows[1:]] == [("false", "")]
+
+
+def test_a_capped_json_export_does_not_wait_for_a_count_it_does_not_carry(client, monkeypatch):
+    import src.api.main as m
+
+    calls: list[dict] = []
+    monkeypatch.setattr(m, "_export_exact_total", lambda db, **kw: calls.append(kw) or 7)
+    r = client.get("/api/articles/export", params={"query": "harbour", "format": "json"})
+    assert r.status_code == 200, r.text
+    assert calls == []
+    client.get("/api/articles/export", params={"query": "harbour", "format": "csv"})
+    assert len(calls) == 1
+
+
+def test_a_store_refusal_during_the_count_is_raised_not_hidden(client, monkeypatch):
+    """Only the deadline, the memory guard and an uncounted file leave the column empty; any other error reaches its own
+    path (an erased data folder, a store switch, a damaged file), as on /api/articles/count."""
+    import src.api.main as m
+
+    class Boom(RuntimeError):
+        pass
+
+    real = m._query_articles
+
+    def failing(*a, **kw):
+        if kw.get("count_all"):
+            raise Boom("store gone")
+        return real(*a, **kw)
+
+    monkeypatch.setattr(m, "_query_articles", failing)
+    with pytest.raises(Boom):
+        client.get("/api/articles/export", params={"query": "harbour", "format": "csv"})
 
 
 def test_rows_stay_loaded_after_a_count_that_gives_up(client, monkeypatch):
@@ -125,14 +180,23 @@ def test_rows_stay_loaded_after_a_count_that_gives_up(client, monkeypatch):
 
     real = m._query_articles
     statements: list[str] = []
+    binds: list = []
+
+    def listener(*ev):
+        statements.append(ev[2])
 
     def counting(db, *a, **kw):
         if kw.get("count_all"):
-            event.listen(db.get_bind(), "before_cursor_execute", lambda *ev: statements.append(ev[2]))
+            binds.append(db.get_bind())
+            event.listen(binds[-1], "before_cursor_execute", listener)
             raise StatementTimeout("past the deadline")
         return real(db, *a, **kw)
 
     monkeypatch.setattr(m, "_query_articles", counting)
-    rows = _rows(client.get("/api/articles/export", params={"query": "harbour", "format": "csv"}))
+    try:
+        rows = _rows(client.get("/api/articles/export", params={"query": "harbour", "format": "csv"}))
+    finally:
+        for bind in binds:
+            event.remove(bind, "before_cursor_execute", listener)
     assert len(rows) - 1 == 3
     assert not [q for q in statements if "FROM articles" in q and "WHERE articles.id =" in q], statements
