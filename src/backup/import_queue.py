@@ -460,14 +460,8 @@ def _left_out_for_status(raw: object) -> list[dict[str, Any]]:
     and a reason is kept only when it is one of the fixed R795 reasons (the file is read back as untrusted input)."""
     if not isinstance(raw, list):
         return []
-    from src.backup.stream_backup import (
-        REASON_BAD_SIGNATURE,
-        REASON_OTHER_INSTALLATION,
-        REASON_OWN_KEY_UNREADABLE,
-        REASON_UNSIGNED,
-    )
+    from src.backup.stream_backup import UNCHECKED_REASONS as known
 
-    known = (REASON_UNSIGNED, REASON_BAD_SIGNATURE, REASON_OTHER_INSTALLATION, REASON_OWN_KEY_UNREADABLE)
     out: list[dict[str, Any]] = []
     for lo in raw:
         if isinstance(lo, dict) and lo.get("why") in ("wrong", "unchecked"):
@@ -1040,7 +1034,7 @@ class ImportQueueManager:
         The start is still refused, in the same words as before, when no backup at all (a volume backup or a single-file
         one, not one skipped as already merged) would be left to import: large data or newsletters alone are not started in
         place of the backups the person chose, which they would then have to sort out by hand."""
-        from src.backup.stream_backup import backup_passphrase_check
+        from src.backup.stream_backup import UNCHECKED_REASONS, backup_passphrase_check
 
         kept: list[dict] = []
         left_out: list[dict[str, Any]] = []
@@ -1061,7 +1055,8 @@ class ImportQueueManager:
             name = "".join(c if c.isprintable() else " " for c in str(raw.get("label") or Path(str(raw.get("path"))).name))
             if verdict == "wrong":
                 left_out.append({"label": name, "why": "wrong", "reason": None})
-            elif verdict == "unchecked" and reason:
+            elif verdict == "unchecked" and reason in UNCHECKED_REASONS:
+                # only a fixed R795 reason, the one set a reload keeps (``_left_out_for_status``), so the list never shrinks
                 left_out.append({"label": name, "why": "unchecked", "reason": str(reason)})
             else:
                 kept.append(raw)
@@ -3006,7 +3001,9 @@ def queue_state_for_diagnostics() -> dict:
         with mgr._lock:
             items = [dict(it) for it in mgr._items]
             head = {"state": mgr._state, "started_at": mgr._started_at, "ended_at": mgr._ended_at,
-                    "checkpoint_k": mgr._checkpoint_k if mgr._state == "running" else import_checkpoint_k()}
+                    "checkpoint_k": mgr._checkpoint_k if mgr._state == "running" else import_checkpoint_k(),
+                    # row 1231: how many backups the run left out at its start (a count, never a name)
+                    "left_out_total": len(mgr._left_out)}
     except Exception as exc:  # noqa: BLE001 - the rest of the zip is written whatever this reads
         return {"unread": type(exc).__name__}
     by_state: dict[str, int] = {}

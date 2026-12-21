@@ -74,7 +74,7 @@ def test_left_out_backups_are_named_visibly_with_the_reason_and_isolated(drawn):
     html = drawn["both"]
     lines = html.split('<div class="card-caveat">')[1:]
     assert len(lines) == 2  # one line for the wrong ones together, one per unchecked backup; visible, never behind a toggle
-    iso = '<bdi translate="no" dir="ltr">{}</bdi>'
+    iso = '<bdi translate="no">{}</bdi>'
     assert lines[0] == WRONG.format(names=iso.format("a&lt;b&gt;") + ", " + iso.format("c")) + "</div>"
     assert lines[1] == UNCHECKED.format(name=iso.format("d"), reason="T[this backup has no signature]") + "</div>"
     assert "<b>" not in html  # a folder name is text, never markup

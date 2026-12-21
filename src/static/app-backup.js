@@ -2148,6 +2148,9 @@
         full: running,
         interrupted: !running && hasRun && st.state === "interrupted",
         stage4: !running && hasRun && _uxImStage4Owed(rx),
+        // Row 1231: the backups a finished run left out (their passphrase does not open them) stay named on a reopen, after a
+        // background import or a restart, so the person can import them again with the right passphrase.
+        leftOut: !running && hasRun && Array.isArray(st.left_out) && st.left_out.length > 0,
       };
     }
 
@@ -2487,11 +2490,12 @@
 
     // Row 1231: the backups the run LEFT OUT at its start because their passphrase does not open them, named with the reason
     // and visible for as long as the run is shown, so the person can import them again with the right passphrase. Each name is
-    // the person's data: isolated (<bdi dir="ltr">) so a right-to-left line cannot reorder it, and translate="no".
+    // the person's data: isolated (<bdi>) so a right-to-left line cannot reorder it, and translate="no".
     function _uxImLeftOutHtml(st, t, tf) {
       const lo = Array.isArray(st && st.left_out) ? st.left_out : [];
       if (!lo.length) return "";
-      const named = (x) => `<bdi translate="no" dir="ltr">${esc(String((x && x.label) || ""))}</bdi>`;
+      // dir is left to the name itself, as the item rows do: a backup name is not a path.
+      const named = (x) => `<bdi translate="no">${esc(String((x && x.label) || ""))}</bdi>`;
       const mark = "\u0001names\u0002";
       const lines = [];
       const wrong = lo.filter((x) => x && x.why === "wrong");
@@ -4121,11 +4125,12 @@
       _uxImLastStatus = st;
       _uxImView = "fresh";
       if (rows) _uxPruneRows(rows, []);
-      if (!view.interrupted && !view.stage4) { box.style.display = "none"; return; }
+      if (!view.interrupted && !view.stage4 && !view.leftOut) { box.style.display = "none"; return; }
       box.style.display = "";
       if (note) {
         _uxPruneRows(note, ["body"]);
-        const body = view.interrupted ? _uxImInterruptedHtml(t) + (typeof _uxImLandingUnknownRunHtml === "function" ? _uxImLandingUnknownRunHtml(t, st) : "") : "";
+        const body = (view.leftOut ? _uxImLeftOutHtml(st, t, tf) : "")
+          + (view.interrupted ? _uxImInterruptedHtml(t) + (typeof _uxImLandingUnknownRunHtml === "function" ? _uxImLandingUnknownRunHtml(t, st) : "") : "");
         _uxPatchRow(note, "body", body, body);
       }
       if (view.stage4) {
