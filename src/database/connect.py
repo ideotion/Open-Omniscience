@@ -1914,16 +1914,19 @@ def open_hosted(path: Path | str, opener: Any) -> Any:
             if conn is None:
                 release()
             else:
-                # Row 1190: marked as never verified BEFORE the close is tried, so no failure of the close, an interrupt
-                # included and wherever it lands, can leave this never-checked marking read as checked (before, only an
-                # ``Exception`` from the close marked it, after the fact). A close that releases takes the mark away with
-                # the count (``_drain_releases_locked``); conservative where another hosting of the file stays open: it is
-                # then re-checked too, and refused while that one holds it.
-                with _hosted_locked():
-                    _UNVERIFIED.add(ident)
+                # Row 1190: a file not verified before this open is marked as never verified BEFORE the close is tried, so
+                # a failed close, or an interrupt landing in the close, cannot leave this never-checked marking read as
+                # checked (before, only an ``Exception`` from the close marked it, after the fact). A close that releases
+                # takes the mark away with the count (``_drain_releases_locked``). Stated limit: an interrupt landing in the
+                # few steps between entering this handler and the mark (the lock's setup, the ``add``) still leaves it
+                # unmarked; closing that would take signal masking. A file already hosted and verified keeps its standing:
+                # the connection beside its holder is a sqlcipher3 one, which leaves that verification true.
+                if not already:
+                    with _hosted_locked():
+                        _UNVERIFIED.add(ident)
                 try:
                     conn.close()
-                except BaseException as close_exc:  # still open: left marked; its __del__ releases after its close
+                except BaseException as close_exc:  # still open: its __del__ releases after its close
                     if not isinstance(close_exc, Exception):
                         raise  # an interrupt goes on in place of the refusal (which stays its __context__)
                 else:

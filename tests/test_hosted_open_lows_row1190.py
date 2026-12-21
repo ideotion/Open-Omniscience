@@ -316,6 +316,38 @@ def test_the_refused_open_is_marked_unverified_before_its_close_is_tried(tmp_pat
 
 
 @needs_driver
+@posix_only
+def test_a_refused_second_open_of_a_verified_file_leaves_it_verified(tmp_path):
+    """Row 1190 (read on 057b9173d): a verified hosting is open and a second hosted open of the same file is refused
+    because the name led elsewhere during the open. Its close succeeds: the verified file keeps its standing, so a later
+    hosted open of it is not refused while the first holder lives."""
+    from sqlcipher3 import dbapi2 as sqc
+
+    p = _plain(tmp_path / "store.db")
+    other = _plain(tmp_path / "other.db")
+    holder = connect_mod.connect(p, sqlcipher_host=True)  # hosted and checked
+    ident = connect_mod._file_ident(p)
+
+    def opener(factory):
+        conn = sqc.connect(str(p), factory=factory)
+        os.rename(p, tmp_path / "moved.db")
+        os.replace(other, p)  # the name now leads to another file
+        return conn
+
+    try:
+        with pytest.raises(SharedOpenRefused):
+            connect_mod.open_hosted(p, opener)
+        os.replace(p, tmp_path / "other-back.db")
+        os.rename(tmp_path / "moved.db", p)
+        assert connect_mod._HOSTED.get(ident) == 1 and ident not in connect_mod._UNVERIFIED
+        again = connect_mod.connect(p, sqlcipher_host=True)
+        again.close()
+    finally:
+        holder.close()
+    assert ident not in connect_mod._HOSTED and ident not in connect_mod._UNVERIFIED
+
+
+@needs_driver
 def test_a_plaintext_member_that_fails_to_attach_is_never_a_key_question(tmp_path, monkeypatch):
     from sqlcipher3 import dbapi2 as sqc
 
