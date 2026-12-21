@@ -95,7 +95,7 @@ def _paragraphs(lines: list[str]) -> int:
 
 
 def section_gaps(english: str, draft: str) -> list[tuple[str, str]]:
-    """[(English heading, what the draft lacks)] for each section whose code spans, list items or table rows differ."""
+    """[(English heading, what the draft lacks)] for each section whose code spans, code-fence lines, list items, table rows or paragraphs fall short."""
     en, tr = sections(english), sections(draft)
     if len(en) != len(tr):
         return [("", f"{len(tr) - 1} headings against the English {len(en) - 1} (the skeleton test names the first)")]
