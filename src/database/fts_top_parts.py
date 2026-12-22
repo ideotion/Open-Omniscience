@@ -501,17 +501,18 @@ def _prepare(label: int, reads: Any, gate: str, leaving: list[int] | None, plan:
             raise _No("bad_list")
     totals = gr.file_totals(reads)
     if totals is None:
-        # No statistics. Empty only if nothing here matches the query and no row has a size: a file whose statistics are
-        # damaged is never left out of a page that says exact.
-        if reads.execute("SELECT 1 FROM article_fts_docsize LIMIT 1", {}).fetchone() is not None or any(
+        # No statistics. Empty only if no row has a size, it holds no index page besides those two records and nothing here
+        # matches the query: a file whose statistics are damaged is never left out of a page that says exact.
+        if reads.execute("SELECT 1 FROM article_fts_docsize LIMIT 1", {}).fetchone() is not None or reads.execute(
+                "SELECT 1 FROM article_fts_data WHERE id NOT IN (1, 10) LIMIT 1", {}).fetchone() is not None or any(
                 reads.execute("SELECT 1 FROM article_fts WHERE article_fts MATCH :q LIMIT 1", {"q": p.match}).fetchone()
                 for p in plan.phrases):
             raise _No("bad_list")
         return None
     if _segments(reads) < 1 and (totals.tokens > 0 or reads.execute(
             "SELECT 1 FROM article_fts_data WHERE id NOT IN (1, 10) LIMIT 1", {}).fetchone() or reads.execute(
-            "SELECT 1 FROM article_fts_docsize WHERE typeof(sz) <> 'blob' OR length(sz) > :m OR sz <> zeroblob(length(sz))"
-            " LIMIT 1", {"m": _MAX_SIZE_BLOB}).fetchone()):
+            "SELECT 1 FROM article_fts_docsize WHERE typeof(sz) <> 'blob' OR length(sz) > :m OR length(sz) < 2"
+            " OR sz <> zeroblob(length(sz)) LIMIT 1", {"m": _MAX_SIZE_BLOB}).fetchone()):
         # Words but no segment: MATCH would find nothing here, and the file would drop out of the page. Only an index whose
         # rows all hold no word writes no segment: its averages say no token, it holds no index page besides those two
         # records, and every row's size is zero (all three are read, so damage to any one or two of them does not let a
@@ -562,10 +563,14 @@ def _prepare(label: int, reads: Any, gate: str, leaving: list[int] | None, plan:
         raise _No("stale")
     by_term = {t: [p.index for p in plan.phrases if plan.terms[p.index] == t] for t in terms}
     listed_len: dict[int, int] = {}
-    for term, aid, tn, bn, d in reads.execute(
-        f"SELECT term, article_id, title_n, body_n, len FROM {fts_top.TOP} WHERE term IN (SELECT value FROM json_each(:t))",  # noqa: S608  # nosec B608 # a module constant
-        {"t": fts_top._json(terms)},
-    ).fetchall():
+    most = sum(int(meta[t][10]) for t in terms)  # a list holds at most its n rows (fewer once rows are deleted)
+    rows = reads.execute(
+        f"SELECT term, article_id, title_n, body_n, len FROM {fts_top.TOP} WHERE term IN (SELECT value FROM json_each(:t))"  # noqa: S608  # nosec B608 # a module constant
+        " LIMIT :n", {"t": fts_top._json(terms), "n": most + 1},
+    ).fetchall()
+    if len(rows) > most:
+        raise _No("bad_list")  # more rows than the lists say: no build's
+    for term, aid, tn, bn, d in rows:
         row = _listed_row(aid, tn, bn, d)
         if row is None:
             raise _No("bad_list")  # a listed count no build writes: never trusted
@@ -602,15 +607,18 @@ _BAD_VALUE = (TypeError, ValueError, IndexError, ArithmeticError)
 
 
 def _sane(m: Any) -> bool:
-    """A list's meta row as a build writes it: numbers, finite, of the right sign (a forged or damaged value would lower the
-    bound and pass a page as exact, or fail the search where it should fall back). Every value read later is parsed here."""
+    """A list's meta row as a build writes it: numbers, finite, of the right sign, no deeper than a build lists (a forged or
+    damaged value would lower the bound and pass a page as exact, fail the search where it should fall back, or hold the
+    page on a list longer than any build's). Every value read later is parsed here."""
+    from src.database import fts_top
+
     try:
         wt, wb, tokens, bound = float(m[1]), float(m[2]), float(m[4]), float(m[8])
         rows, hits, watermark, since, depth, n = int(m[3]), int(m[5]), int(m[6]), int(m[7]), int(m[9]), int(m[10])
     except _BAD_VALUE:
         return False
     return (all(math.isfinite(v) for v in (wt, wb, tokens, bound)) and rows > 0 and tokens > 0 and 0 < hits <= rows
-            and tokens >= hits and bound >= 0 and depth > 0 and 0 <= n <= depth + 1 and watermark >= 0 and since >= 0)
+            and tokens >= hits and bound >= 0 and 0 < depth <= fts_top.DEPTH and 0 <= n <= depth + 1 and watermark >= 0 and since >= 0)
 
 
 def _listed_row(aid: Any, tn: Any, bn: Any, d: Any) -> tuple[int, int, int, int] | None:

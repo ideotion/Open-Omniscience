@@ -641,6 +641,9 @@ def test_a_lifted_bound_holds_whatever_the_library_statistics_become():
     ("both", "", 2**40, "bad_list"),  # the size and the list forged together: the score loop would run 2**40 times
     ("both", "", fts_top_parts.MAX_ROW_TOKENS, "too_many_words"),  # every row at the ceiling: the page's budget, not each row's
     ("nostats", "", None, "bad_list"),  # statistics and sizes both gone, the rows still matched: never left out
+    ("nostats", "", True, "bad_list"),  # ... and no segment either: the index pages remain
+    ("words", "depth", 2001, "bad_list"),  # deeper than any build lists
+    ("words", "n", 0, "bad_list"),  # more listed rows than the list says
     ("index", "block", b"\x05" * 1000, "bad_list"),  # an averages record no index writes, never parsed at length
     ("docsize", "sz", b"\x05" * 1000, "bad_list"),
     ("index", "block", 10**8, "bad_list"),  # a number where the index keeps bytes: bytes(n) would build n of them
@@ -660,6 +663,8 @@ def test_a_lifted_bound_holds_whatever_the_library_statistics_become():
     ("zerotok", "leaves", True, "bad_list"),  # ... and every size zeroed too: the index pages remain
     ("zerotok", "sizes", True, "bad_list"),  # ... and the index pages removed: the rows' sizes still show words
     ("zerotok", "nullsize", True, "bad_list"),  # ... index pages removed, sizes NULL: no size FTS5 writes
+    ("zerotok", "longzero", True, "bad_list"),  # ... sizes zero but longer than any row's
+    ("zerotok", "shortzero", True, "bad_list"),  # ... sizes zero but shorter than one count a column
 ])
 def test_a_list_with_a_value_no_build_writes_is_not_trusted(tmp_path, monkeypatch, table, column, value, reason):
     """A damaged or forged value in a part's lists or index is refused (bad_list, or bad_value where a stored value cannot be
@@ -687,13 +692,17 @@ def test_a_list_with_a_value_no_build_writes_is_not_trusted(tmp_path, monkeypatc
                     con.execute("UPDATE article_fts_data SET block = ? WHERE id = 10", (b"\x00" * 40,))
                 if column == "leaves":
                     con.execute("UPDATE article_fts_docsize SET sz = x'0000'")
-                if column in ("sizes", "nullsize"):
+                if column in ("sizes", "nullsize", "longzero", "shortzero"):
                     con.execute("DELETE FROM article_fts_data WHERE id NOT IN (1, 10)")
                 if column == "nullsize":
                     con.execute("UPDATE article_fts_docsize SET sz = NULL")
+                if column in ("longzero", "shortzero"):
+                    con.execute("UPDATE article_fts_docsize SET sz = zeroblob(?)", (100 if column == "longzero" else 0,))
             elif table == "nostats":
                 con.execute("DELETE FROM article_fts_data WHERE id = 1")
                 con.execute("DELETE FROM article_fts_docsize")
+                if value:
+                    con.execute("UPDATE article_fts_data SET block = ? WHERE id = 10", (b"\x00" * 40,))
             elif table == "both":
                 con.execute("UPDATE article_fts_docsize SET sz = ?", (_varint(value) + _varint(0),))
                 con.execute(f"UPDATE {fts_top.TOP} SET len = ?, title_n = ?, body_n = 0", (value, value))  # noqa: S608  # nosec B608 # test constants
