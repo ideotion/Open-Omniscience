@@ -51,7 +51,7 @@ def read(text: str) -> list[dict[str, str]]:
             raise ValueError(f"line {n}: added and review_by must be YYYY-MM-DD dates") from None
         if not added < review <= added + dt.timedelta(days=MAX_DAYS):
             raise ValueError(f"line {n}: review_by must fall within {MAX_DAYS} days after added")
-        if not row["remove_row"].isdigit():
+        if not re.fullmatch(r"[0-9]+", row["remove_row"]):
             raise ValueError(f"line {n}: remove_row must be a docket row number")
         rows.append(row)
     if not header_seen:
@@ -62,10 +62,14 @@ def read(text: str) -> list[dict[str, str]]:
 
 
 def flags(rows: list[dict[str, str]], today: dt.date) -> tuple[list[str], list[str]]:
-    """(the pip-audit arguments for rows still in date, the ids whose review date has passed)."""
+    """(the pip-audit arguments for rows still in date, the ids whose review date has passed).
+
+    Raises ValueError for a row dated after ``today``: a future ``added`` would otherwise stretch the 30 days to any length."""
     out: list[str] = []
     expired: list[str] = []
     for row in rows:
+        if dt.date.fromisoformat(row["added"]) > today:
+            raise ValueError(f"{row['id']}: added {row['added']} is after today ({today}); an ignore cannot be dated ahead")
         if today > dt.date.fromisoformat(row["review_by"]):
             expired.append(row["id"])
         else:
@@ -76,12 +80,12 @@ def flags(rows: list[dict[str, str]], today: dt.date) -> tuple[list[str], list[s
 def main() -> int:
     try:
         rows = read(TABLE.read_text(encoding="utf-8"))
+        out, expired = flags(rows, dt.datetime.now(dt.UTC).date())
     except (OSError, ValueError) as exc:
         print(f"::error::configs/pip_audit_ignores.tsv: {exc}", file=sys.stderr)
         return 1
-    out, expired = flags(rows, dt.datetime.now(dt.UTC).date())
     for vid in expired:
-        print(f"::warning::pip-audit ignore for {vid} has passed its review date: it is no longer applied (configs/pip_audit_ignores.tsv)", file=sys.stderr)
+        print(f"::warning::pip-audit ignore for {vid} has passed its review date: it is no longer applied: review the advisory and configs/pip_audit_ignores.tsv (remove_row names the docket row)", file=sys.stderr)
     print(" ".join(out))
     return 0
 

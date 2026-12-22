@@ -2,7 +2,8 @@
 # An ignore is allowed only when NO fixed version exists AND the vulnerable function is shown unreachable from the app
 # (R1113 step 3). scripts/pip_audit_ignores.py turns these rows into --ignore-vuln flags for both pip-audit steps of
 # .github/workflows/ci.yml, and STOPS passing a row once its review_by date has passed, so CI goes red again and forces
-# the review. review_by is at most 30 days after added. remove_row is the docket row that removes the ignore.
+# the review. review_by is at most 30 days after added, and added may not be later than the day it runs. remove_row is the
+# docket row that removes the ignore. package is for the reader: pip-audit matches the id (and its aliases) alone.
 # Enforced by tests/test_pip_audit_ignores.py.
 id	package	added	review_by	remove_row	reason
-GHSA-rr9w-vmjp-9cg9	pillow	2026-12-22	2027-01-21	1244	CVE-2026-137940: ImageMath integer divide/modulo of INT32_MIN by -1 crashes (SIGFPE). No fixed pillow exists (13.0.0 is the newest; the advisory lists no fix). Unreachable: no file in this repo uses ImageMath or _imagingmath, and no runtime dependency or extra (all but dev/uiwalk, checked 2026-12-22; llm is only httpx) calls it; the app's only Pillow use is the EXIF reader in src/verification/metadata.py. v0.6.0 (cd65cb990) ships the same pillow 13.0.0, equally unreachable.
+GHSA-rr9w-vmjp-9cg9	pillow	2026-12-22	2027-01-21	1244	CVE-2026-137940: ImageMath integer divide/modulo of INT32_MIN by -1 crashes (SIGFPE). No fixed pillow exists (13.0.0 is the newest; the advisory lists no fix). Unreachable: no file in this repo uses ImageMath or _imagingmath, and no runtime dependency or extra (all but dev/uiwalk, checked 2026-12-22; llm is only httpx) calls it; the app uses Pillow only to read image metadata (src/verification/metadata.py) and to hand PDF page images to OCR (src/ingest/pdf.py, [ocr] extra), and neither calls ImageMath. v0.6.0 (cd65cb990) ships the same pillow 13.0.0, equally unreachable.

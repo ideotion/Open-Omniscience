@@ -55,6 +55,22 @@ def test_an_ignore_applies_through_its_review_date_and_not_a_day_after():
     assert pai.flags(rows, dt.date(2027, 1, 22)) == ([], ["GHSA-rr9w-vmjp-9cg9"])
 
 
+def test_a_row_dated_ahead_is_refused_so_the_30_days_cannot_be_stretched():
+    rows = pai.read(f"{_HEAD}\n{_ROW.replace('2026-12-22', '2030-01-01').replace('2027-01-21', '2030-01-30')}")
+    with pytest.raises(ValueError, match="after today"):
+        pai.flags(rows, dt.date(2026, 12, 22))
+
+
+def test_a_unicode_digit_is_not_a_docket_row():
+    with pytest.raises(ValueError, match="docket row"):
+        pai.read(f"{_HEAD}\n{_ROW.replace(chr(9) + '1244' + chr(9), chr(9) + '12\u00b2' + chr(9))}")
+
+
+def test_no_workflow_carries_an_inline_ignore():
+    for wf in (ROOT / ".github" / "workflows").glob("*.y*ml"):
+        assert "--ignore-vuln" not in wf.read_text(encoding="utf-8"), f"{wf.name}: an ignore belongs in configs/pip_audit_ignores.tsv"
+
+
 def test_the_script_prints_flags_and_fails_closed_on_a_bad_table(tmp_path, monkeypatch):
     out = subprocess.run([sys.executable, "-I", str(ROOT / "scripts" / "pip_audit_ignores.py")], capture_output=True, text=True, check=True)
     assert set(out.stdout.split()) <= {"--ignore-vuln"} | {r["id"] for r in pai.read(pai.TABLE.read_text(encoding="utf-8"))}
