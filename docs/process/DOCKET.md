@@ -1556,3 +1556,9 @@ Rows already in this docket: the newest owner/status Plan's working log and GitH
 - 1202: #2737 merged af8162445.
 - 1214: #2740 merged e227a5d71 (2026-12-22 05:00Z); the flip #2741 no longer waits on it.
 - 1237: #2758 merged 7a25fbe0f (R1111).
+
+## 2026-12-22 (lane H8, Plan; R1123): row 1275
+
+| # | Item | Owner | Size |
+|---|---|---|---|
+| 1275 | DEPENDENCY SECURITY, coordinator-class (R1123): pip-audit flags pypdf 6.21.4 for CVE-2026-150312 / GHSA-vxwm-8m4v-3m2w (a crafted PDF's /ToUnicode cmap exhausts memory during `extract_text`; every pypdf before 7.2.0). Reachable through `src/ingest/pdf.py` from imported PDFs, tracked law PDFs and the IPCC summaries; shipped in 0.2.0 and 0.3.0 (the [pdf] extra), 0.4.0 and 0.5.0 (locked 6.19.0) and 0.6.0 (locked 6.21.4). Measured: 7.2.0 still splits the whole cmap before any check (a 24 KB file peaks at about 290 MB, as on 6.21.4); pypdf 7.3.1 (#4613) limits that work early, so the floor is 7.4.2. A Known line for 0.2.0 to 0.6.0 goes to the coordinator first. The 0.7.0 release commit waits on it. | lane H8, PR pending | medium |
