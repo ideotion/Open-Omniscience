@@ -1462,3 +1462,42 @@ Rows already in this docket: the newest owner/status Plan's working file gives, 
 - 1140: Plan's working file says "lane L2, after its rows"; the row above says lane L, #2733 (for Plan to settle).
 - 1141: as 1140.
 - 1145: "P #2727 (row 1145 test race) MERGED 96e9d6ae6 from 803d60df1" (12-19 01:03Z).
+
+## 2026-12-22 (lane H8, row 1245): rows 1214-1245 back-filled from Plan's working docket
+
+Owner and status as Plan's working log states them from 2026-12-19 to 2026-12-22, with each PR's state read on GitHub on 2026-12-22; a lane re-confirms a row on fresh main before working on it. Rulings R1099-R1113 are in RULINGS_INDEX.md and rulings.d/.
+
+| Row | What | Owner and status | Size |
+|---|---|---|---|
+| 1214 | Export and methods appendix took the literal query while Search showed the cross-language expansion, and claimed completeness (audit M-1 on the 0.7.0 flip #2741, new in 0.7; coordinator class). R1099, amended by R1101: full fix first, the export and appendix take exactly the article set Search showed, the signed manifest records expand, the expanded terms and their languages, the 100,000 cap and the exact-count refusal apply to the expanded set. | lane L2, #2740 open (holds the flip #2741) | |
+| 1215 | CHANGES 0.7.0 open list (audit low on #2741). | lane R, folded into #2741 (open) | low |
+| 1216 | Top bar wording (audit low on #2741). | lane R, folded into #2741 (open) | low |
+| 1217 | English-only action_token MISSING and drive-wait refusals; refusals in the reader's language x12. | lane F3, #2745 open | |
+| 1218 | DOCKET rows 1109/1110 and RULINGS_INDEX gaps (audit 12-19). | lane H8, covered by #2739, merged a4f8f75af | |
+| 1219 | The 30 s refusal limit (audit low on #2741). | lane R, folded into #2741 (open) | low |
+| 1220 | The bounded zstd/lz4 readers of row 1035 run in no CI job (audit L-6). | lane H8, built d200afa88 (4 reads clean), PR after 1213 | |
+| 1221 | Export carries the Search expansion (R1099 step 2). | folded into 1214 by R1101; closed unless the literal-scope fallback is used | |
+| 1222 | Did v0.6.0 and earlier export the literal query behind an expanded Search? Yes for v0.4.0, v0.5.0 and cd65cb990, with no completeness claim. R1103: Known line in main's CHANGES 0.6.0 list ("added after the release commit") and a 0.7.0 Fixed line, via #2741; the tag commit is unchanged. | lane L2, line in #2741 (open) | |
+| 1223 | Analysis exports carry the full row 1180 filters. | lane F3, built on 1214 (0.7.x) | |
+| 1224 | Coarse-timestamp gap between the export close and the swap (R1105 stated limit): hold the lock, or use a timestamp-free check. | lane F1 | |
+| 1225 | Leftover copies from a stopped at-start run fail the room checks silently. | lane F1 | |
+| 1226 | Row 1021 lows: refusal words after "opens as usual"; a node test splits a sentence. | lane F1 | low |
+| 1227 | verify_custody: ISSUES and rotation notes can print text that spoofs the VERIFIED line (R1106). | lane L2, after 1179; affected versions and a Known-line view to the coordinator | |
+| 1228 | verify_custody prints ml_dsa_variant without the public key (R1106). | lane L2, with 1227 | |
+| 1229 | Two tests in tests/test_pr_gates.py fail on every Windows run (a tab in a file name; core.fileMode=false). Interim: a merge may go ahead if only those two fail, log-verified and named in the CI row. | lane H8, #2748 open (with row 1242) | |
+| 1230 | Right-to-left terminals may reorder continuation lines; mitigation: the RESULT line last (candidate). | lane L2 | low |
+| 1231 | A batch import leaves out a backup whose passphrase is wrong, whose signature does not verify or that another installation signed, and runs the rest (coordinator class; R1108 conditions). | thread "Skip backups with wrong passwords", #2757 open | |
+| 1232 | Row 1231 follow-up lows. | same thread | low |
+| 1233 | (1) A refused stored watch query token was logged with its traceback into the debug bundle (coordinator class: privacy); (2) a whitespace-only re-save resets the mark. | lane F2, built 762d32025 (local) | |
+| 1234 | The diagnostics zip (home-cards.json) carries a saved query and a watch name. R1110: fixed placeholder, counts kept, every member checked, marker test; 0.7 line with affected versions; two security reads. | lane F2 | |
+| 1235 | The frontend error reporter may post a search 400 that quotes the query (to verify). | lane F2 | |
+| 1236 | record_text and the traceback path ignore QUOTES_USER_INPUT. | lane F2 | |
+| 1237 | api.log keeps search queries at INFO even with history off. R1111: never log the query text (length and kind only), rewrite past lines at first start, check wipe/uninstall/clear coverage, sweep other INFO lines; affected 0.2.0-0.6.0. | lane F2, #2758 open | |
+| 1238 | The panic wipe misses the audit/ folder (R1112, first). | lane F2 | |
+| 1239 | Uninstall deletes audit/ without overwriting it (R1112). | lane F2 | |
+| 1240 | Clear history does not cover the audit logs (R1112). | lane F2 | |
+| 1241 | Other INFO logs carry typed text: source management, duckduckgo, Wikipedia page names; also main.py "List sources request" raw fields and api.keyword "Error processing text" (R1112). | lane F2 | |
+| 1242 | pip-audit flags pillow 13.0.0 for GHSA-rr9w-vmjp-9cg9 / CVE-2026-137940 (ImageMath divide/modulo); no fix exists and no app path reaches it, so an ignore with a review date (R1113). | lane H8, #2748 open (with row 1229) | |
+| 1243 | Row 1237 api.log rewrite lows: fstat vs lstat, directory flush, rotation temps. | lane F2, last | low |
+| 1244 | Remove the pip-audit ignore for GHSA-rr9w-vmjp-9cg9 / CVE-2026-137940 once a fixed pillow ships (bump), or by 2027-01-21 at the latest re-check reachability and the fix status. | lane H8, by 2027-01-21 | |
+| 1245 | Register catch-up: RULINGS_INDEX and rulings.d for R1099-R1113, DOCKET rows 1214-1245. | lane H8, this PR | |

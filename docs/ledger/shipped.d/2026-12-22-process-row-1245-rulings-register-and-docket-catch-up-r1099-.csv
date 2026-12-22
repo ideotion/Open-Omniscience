@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-22,process,"row 1245 rulings register and docket catch-up R1099-R1113, rows 1214-1245",shipped,PR pending; row 1245,docs/ledger/RULINGS_INDEX.md; docs/ledger/rulings.d/; docs/process/DOCKET.md,"Fifteen full-text ruling files R1099-R1113, copied verbatim from Plan's working register, with one RULINGS_INDEX line each; a new DOCKET section for rows 1214-1245 with owner and status from Plan's 12-19 to 12-22 log and each PR's state on GitHub. R1106's ruling text is held by lane L2 and its file carries the register's note."

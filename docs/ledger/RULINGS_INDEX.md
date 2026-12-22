@@ -1342,3 +1342,18 @@ with the sheet's `Q11xx` rows is in each row; the confirmation round is `docs/de
 | R1096 | 2026-12-19 | row 1180: filtered analysis export holds the whole query (v0.2.0-4d07f5413), 0.6.0 known-issue line, full fix in 0.7 | web project register (full text) | [`rulings.d/ruling-R1096-2026-12-19.md`](rulings.d/ruling-R1096-2026-12-19.md) |
 | R1097 | 2026-12-19 | row 1178: Pending-delete gap is new in the planned 0.6.0 head | web project register (full text) | [`rulings.d/ruling-R1097-2026-12-19.md`](rulings.d/ruling-R1097-2026-12-19.md) |
 | R1098 | 2026-12-19 | row 1152 UCDP release removal: explicit and person-started, confirm names release and row count, covered by backup, restore and wipe | web project register (full text) | [`rulings.d/ruling-R1098-2026-12-19.md`](rulings.d/ruling-R1098-2026-12-19.md) |
+| R1099 | 2026-12-19 | rows 1214 / 1221 / 1222 — export scope vs cross-language Search | web project register (full text) | [`rulings.d/ruling-R1099-2026-12-19.md`](rulings.d/ruling-R1099-2026-12-19.md) |
+| R1100 | 2026-12-19 | reviewer airplane rule | web project register (full text) | [`rulings.d/ruling-R1100-2026-12-19.md`](rulings.d/ruling-R1100-2026-12-19.md) |
+| R1101 | 2026-12-19 | amends R1099 — row 1214 full fix first | web project register (full text) | [`rulings.d/ruling-R1101-2026-12-19.md`](rulings.d/ruling-R1101-2026-12-19.md) |
+| R1102 | 2026-12-19 | K8 twelve security conditions for gate rows 1081.19 and 1081.21 | web project register (full text) | [`rulings.d/ruling-R1102-2026-12-19.md`](rulings.d/ruling-R1102-2026-12-19.md) |
+| R1103 | 2026-12-19 | row 1222 | web project register (full text) | [`rulings.d/ruling-R1103-2026-12-19.md`](rulings.d/ruling-R1103-2026-12-19.md) |
+| R1104 | 2026-12-19 | amends R1062, row 1021 — option (a) | web project register (full text) | [`rulings.d/ruling-R1104-2026-12-19.md`](rulings.d/ruling-R1104-2026-12-19.md) |
+| R1105 | 2026-12-19 | amends R1062/R1104, row 1021 | web project register (full text) | [`rulings.d/ruling-R1105-2026-12-19.md`](rulings.d/ruling-R1105-2026-12-19.md) |
+| R1106 | 2026-12-19 | rows 1227/1228 verifier spoofing | web project register (full text) | [`rulings.d/ruling-R1106-2026-12-19.md`](rulings.d/ruling-R1106-2026-12-19.md) |
+| R1107 | 2026-12-21 | row 1031 "Verified" backup re-read overclaim (F5 report) | web project register (full text) | [`rulings.d/ruling-R1107-2026-12-21.md`](rulings.d/ruling-R1107-2026-12-21.md) |
+| R1108 | 2026-12-21 | row 1231 left-out backups | web project register (full text) | [`rulings.d/ruling-R1108-2026-12-21.md`](rulings.d/ruling-R1108-2026-12-21.md) |
+| R1109 | 2026-12-21 | green-head squash over a moved main | web project register (full text) | [`rulings.d/ruling-R1109-2026-12-21.md`](rulings.d/ruling-R1109-2026-12-21.md) |
+| R1110 | 2026-12-21 | row 1234 diagnostics zip | web project register (full text) | [`rulings.d/ruling-R1110-2026-12-21.md`](rulings.d/ruling-R1110-2026-12-21.md) |
+| R1111 | 2026-12-21 | row 1237 api.log query text | web project register (full text) | [`rulings.d/ruling-R1111-2026-12-21.md`](rulings.d/ruling-R1111-2026-12-21.md) |
+| R1112 | 2026-12-21 | rows 1238-1241 (audit logs) + 1237 Known line accepted | web project register (full text) | [`rulings.d/ruling-R1112-2026-12-21.md`](rulings.d/ruling-R1112-2026-12-21.md) |
+| R1113 | 2026-12-22 | row 1242, pillow 13.0.0 CVE-2026-137940 (pip-audit) | web project register (full text) | [`rulings.d/ruling-R1113-2026-12-22.md`](rulings.d/ruling-R1113-2026-12-22.md) |
