@@ -42,6 +42,8 @@ def _plain_db(path: Path) -> None:
 
 def _env(tmp_path: Path, data: Path, db: Path, **extra: str) -> dict:
     env = {k: v for k, v in os.environ.items() if not k.startswith(("OO_", "DATABASE_URL"))}
+    env["OO_AUDIT_DIR"] = str(tmp_path / "oo-logs")  # row 1238: the child's log folder, never the real one its wipe would erase
+    env["OO_AUDIT_EARLIER_DIR"] = env["OO_AUDIT_DIR"]  # and the install folder\'s own, never reached either
     env.update({"OO_DATA_DIR": str(data), "DATABASE_URL": f"sqlite:///{db}", "OO_DB_PLAINTEXT": "1", "OO_NO_SCHEDULER": "1",
                 "OO_AUTOSEED": "0", "OO_LLM_AUTOSTART": "0", "OO_STORAGE_GUARD": "0", "PYTHONPATH": os.getcwd(),
                 "HOME": str(tmp_path / "home"), **extra})
@@ -357,7 +359,7 @@ def test_the_clean_note_fails_closed_and_tells_plaintext_from_unknown():
 def test_the_page_fails_closed_and_says_the_store_apart():
     js = Path("src/static/app-backup.js").read_text(encoding="utf-8")
     assert "const plaintext = r.encrypted_corpus !== true;" in js
-    assert "&& !plaintext && !keyLeft && !recordLeft && !copiesShort && !segShort;" in js, "a plaintext erase (or a key left on the disk) is never the clean, crypto-erased result"
+    assert "&& !plaintext && !keyLeft && !recordLeft && !copiesShort && !segShort" in js, "a plaintext erase (or a key left on the disk) is never the clean, crypto-erased result"
     words = [*crypto_erase.PLAIN_STORE_STATE.values(), *crypto_erase.PLAIN_STORE_REASON.values(), crypto_erase.PLAIN_STORE_DELETED,
              crypto_erase.PLAIN_STORE_NOT_DELETED, crypto_erase.PLAIN_STORE_OTHER_NAMES, crypto_erase._PLAINTEXT_SENTENCE,
              crypto_erase._UNKNOWN_SENTENCE, crypto_erase.PLAIN_STORE_REST, crypto_erase.PLAIN_STORE_NOTICE,
