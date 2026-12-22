@@ -103,7 +103,7 @@ def test_what_a_left_out_backup_took_with_it_is_named_with_it(drawn):
 def test_both_sentences_ship_in_every_locale_and_keep_their_placeholders():
     for path in sorted((_ROOT / "src" / "static" / "locales").glob("*.json")):
         table = json.loads(path.read_text(encoding="utf-8"))
-        for key, slots in ((WRONG, ("{names}",)), (UNCHECKED, ("{name}", "{reason}"))):
+        for key, slots in ((WRONG, ("{names}",)), (UNCHECKED, ("{name}", "{reason}")), (LARGE, ("{name}",)), (MODELS, ("{name}",))):
             assert key in table, (path.name, key[:40])
             for slot in slots:
                 assert table[key].count(slot) == 1, (path.name, slot)

@@ -564,3 +564,16 @@ def test_an_exported_backups_large_data_as_the_scan_finds_it_is_left_out_with_it
                             {c["path"]: ("wrong", None) for c in corpus}, monkeypatch)
     assert [it["kind"] for it in kept] == ["corpus"] and kept[0]["path"] == "/b/other"
     assert left_out and all(lo["with"] == ["large_data"] for lo in left_out)
+
+
+def test_only_large_data_goes_with_a_left_out_backup(monkeypatch, tmp_path):
+    """Row 1250 (correctness read): a newsletters item or a single-file backup rooted in the left-out backup's folder is
+    not part of that backup, so it stays in the run."""
+    out = tmp_path / "out"
+    out.mkdir()
+    kept, left_out = _leave(
+        [{"kind": "corpus", "path": "/b/1"}, {"kind": "corpus", "path": str(out), "label": "out"},
+         {"kind": "newsletters", "path": str(out)}, {"kind": "legacy", "path": str(out)}],
+        {str(out): ("wrong", None)}, monkeypatch,
+    )
+    assert [it["kind"] for it in kept] == ["corpus", "newsletters", "legacy"] and left_out[0]["with"] == []
