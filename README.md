@@ -5,7 +5,7 @@
 ---
 
 **Author:** [Ideotion](https://github.com/ideotion)
-**Version:** 0.6.0 (alpha — the elections-and-climate cycle; latest tagged release: `v0.5.0`, a pre-release, until `v0.6.0` is tagged)
+**Version:** 0.7.0 (alpha — the medical-papers and subnational-law cycle; latest tagged release: `v0.5.0`, a pre-release, until the maintainer tags `v0.6.0` and `v0.7.0`)
 **License:** [GNU GPLv3](LICENSE)
 
 ---
@@ -20,17 +20,28 @@
 > The `0.3` cycle, **measured & verified** — the recursive improvement loop,
 > scale-recalibrated analytics, and the browser-verification burn-down — was **tagged
 > `v0.3.0`**, the `0.4` cycle, **living sources**, was **tagged `v0.4.0`**, the `0.5`
-> cycle, **the investigator's desk**, was **tagged `v0.5.0`**, and the `0.6` cycle,
-> **elections and climate, plus breadth**, sets the version to `0.6.0`.
-> `0.6.0` is honest about every limit, not finished; beta and `1.0` still have to be
+> cycle, **the investigator's desk**, was **tagged `v0.5.0`**, the `0.6` cycle,
+> **elections and climate, plus breadth**, produced `0.6.0` (its tag commit is `cd65cb990` on its release line), and the `0.7`
+> cycle, **medical papers, subnational law and the widening**, sets the version to `0.7.0`.
+> `0.7.0` is honest about every limit, not finished; beta and `1.0` still have to be
 > earned. Development cycles were historically named after the version they produce
 > (branch `0.06 → … → 0.09 → 0.1 → 0.2` ⇒ `0.0.6 → … → 0.0.9 → 0.1.0 → 0.2.0`); since
 > 2026-07-15 the default branch is permanently **`main`** and the branch name and version
 > are independent. See [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md).
 
-## Status — v0.6.0: elections and climate, plus breadth
+## Status — v0.7.0: medical papers, subnational law and the widening
 
-> **`0.6.0` is the current version** (set 2026-12-10; the `v0.6.0` tag is the maintainer's to push). The `0.6`
+> **`0.7.0` is the current version** (set 2026-12-19; the `v0.7.0` tag is the maintainer's to push). The `0.7`
+> cycle adds a **retraction check** for the medical papers your articles cite (Crossref, keyless, on one consented
+> click), lets **laws be filed under a state, province, Land, canton or Indian state** (130 regions placed in the
+> coverage report, none tracked yet), and records what each OpenStreetMap cut measured. Most of the cycle went to the
+> fixes from a full audit of the app and to large libraries: memory, search past a million articles, and the safety of
+> backups, restores, wipes and leftover copies; a faster import into library parts is built and switched off. Rows A
+> to C of the release gate, [`docs/product/RELEASE_0.7_GATE.md`](docs/product/RELEASE_0.7_GATE.md), close on operator
+> steps that are named there. See `docs/CHANGES.md` 0.7.0.
+
+> **`0.6.0` — elections and climate, plus breadth** (version set 2026-12-10; the maintainer tags `v0.6.0` on
+> `cd65cb990`, the release line that carries its last fixes). The `0.6`
 > cycle added the published records a reader checks a story against: a **Climate** tab of six keyless datasets
 > and an **elections calendar** that states, for each of the 140 countries where one of the twelve interface
 > languages is spoken, where its next national election stands (122 still with no entry on the curated list); maps
