@@ -185,19 +185,19 @@ def _child_env(tmpdir: str | None = None) -> dict[str, str]:
     return env
 
 
-def _child_interpreter() -> str:
-    """The interpreter to run the child with.
+def _child_interpreter() -> str | None:
+    """The interpreter to run the child with, or None when none can be run safely.
 
     On Windows a virtual environment's ``python.exe`` is a launcher that starts the real
-    interpreter as ITS child, which would sit outside the memory job and survive a kill of the
-    launcher; so the base interpreter is run directly (pypdf's directory is passed in the request).
+    interpreter as ITS child, which would sit outside the memory job; so the base interpreter
+    is run directly (pypdf's directory is passed in the request), and when it cannot be found
+    the reader is refused rather than run through the launcher.
     """
     import sys
 
     if os.name == "nt" and sys.prefix != sys.base_prefix:
         base = getattr(sys, "_base_executable", "") or ""
-        if base and os.path.isfile(base):
-            return base
+        return base if base and base != sys.executable and os.path.isfile(base) else None
     return sys.executable
 
 
@@ -222,7 +222,6 @@ def _read_in_child(data: bytes) -> dict:
     """Run ``pdf_child.py`` on ``data`` under the budgets. Returns its report, or a parent verdict."""
     import json
     import subprocess
-    import sys
 
     from src.ingest import child_job
 
@@ -235,28 +234,27 @@ def _read_in_child(data: bytes) -> dict:
     # directory on a full disk, a thread that cannot start) is a reader that could not be run.
     try:
         with _CHILDREN, tempfile.TemporaryDirectory(prefix="oo-pdf-", ignore_cleanup_errors=True) as tmpdir:
-            child = None
-            # Never fall back to a Windows venv's launcher: the parser would escape the memory job.
-            fallback = () if _child_interpreter() != sys.executable else (sys.executable,)
-            for interpreter in dict.fromkeys((_child_interpreter(), *fallback)):
-                try:
-                    # -I -S: no environment variables, no user site and no site-packages at all,
-                    # so the child sees the standard library and the one pypdf the parent names.
-                    child = subprocess.Popen(  # noqa: S603 - fixed argv: an interpreter and our own script
-                        [interpreter, "-I", "-S", _CHILD_SCRIPT],
-                        stdin=subprocess.PIPE,
-                        stdout=subprocess.PIPE,
-                        stderr=subprocess.DEVNULL,
-                        env=_child_env(tmpdir),
-                        cwd=tmpdir,
-                        close_fds=True,
-                        creationflags=creationflags,
-                        start_new_session=os.name != "nt",
-                    )
-                    break
-                except OSError as exc:
-                    log_failure(_LOG, "pdf reader process did not start", exc, level=logging.WARNING)
-            if child is None:
+            interpreter = _child_interpreter()
+            if interpreter is None:
+                _LOG.warning("pdf reader: no base interpreter for this virtual environment; not run")
+                return {"parent": "start"}
+            try:
+                # One attempt. -I -S: no environment variables, no user site and no
+                # site-packages, so the child sees the standard library and the directory the
+                # parent names for pypdf.
+                child = subprocess.Popen(  # noqa: S603 - fixed argv: an interpreter and our own script
+                    [interpreter, "-I", "-S", _CHILD_SCRIPT],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    env=_child_env(tmpdir),
+                    cwd=tmpdir,
+                    close_fds=True,
+                    creationflags=creationflags,
+                    start_new_session=os.name != "nt",
+                )
+            except OSError as exc:
+                log_failure(_LOG, "pdf reader process did not start", exc, level=logging.WARNING)
                 return {"parent": "start"}
             return _run_child(child, child_job, data, header, limits, max_output)
     except Exception as exc:  # noqa: BLE001 - never an exception to the caller, always a reason

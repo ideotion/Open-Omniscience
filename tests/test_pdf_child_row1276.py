@@ -183,7 +183,9 @@ def test_the_import_tally_counts_both_refusals():
     _tally_one(tally, {"status": "skipped", "filename": "a.pdf", "reason": f"{REASON_SAFETY_LIMIT} (time)"})
     _tally_one(tally, {"status": "skipped", "filename": "b.pdf", "reason": f"1 of 4 {REASON_PAGES_UNREADABLE}"})
     _tally_one(tally, {"status": "skipped", "filename": "c.pdf", "reason": "encrypted pdf (password required)"})
-    assert (tally["skipped"], tally["refused_limit"], tally["pages_unreadable"]) == (3, 1, 1)
+    # Matched whole: a reason that only ENDS like the reader's sentence is not counted.
+    _tally_one(tally, {"status": "skipped", "filename": "d.pdf", "reason": "pdf extraction failed: x 3 of 40 pages unreadable"})
+    assert (tally["skipped"], tally["refused_limit"], tally["pages_unreadable"]) == (4, 1, 1)
 
 
 def test_the_child_gets_none_of_the_apps_environment(monkeypatch, tmp_path):
@@ -240,6 +242,12 @@ def test_a_child_that_cannot_load_pypdf_says_so():
     )
     out = subprocess.run([sys.executable, "-I", "-c", probe], capture_output=True, text=True, timeout=60)  # noqa: S603
     assert out.stdout.strip() == "pypdf could not be loaded by the reader process", out.stderr
+
+
+def test_no_reader_is_run_through_a_windows_venv_launcher(monkeypatch):
+    # Without a base interpreter the launcher would put the parser outside the memory job.
+    monkeypatch.setattr(pdfmod, "_child_interpreter", lambda: None)
+    assert pdfmod._read_in_child(b"%PDF-1.4") == {"parent": "start"}
 
 
 def test_a_child_refuses_a_pypdf_other_than_the_one_named():
@@ -377,9 +385,12 @@ def test_every_reason_the_reader_stores_is_said_in_the_active_language():
     block = core[core.index("function ooPdfReasonText"):core.index("function ooSaidHtml")]
     mapped = dict(re.findall(r'"([^"]+)": "(Refused by a safety limit: [^"]+)"', block))
     assert causes <= set(mapped), causes - set(mapped)
+    ended = re.search(r"const ended = /\^(.+?)\$/\.exec", block)
+    assert ended, "ooPdfReasonText no longer matches the reader-ended sentence"
+    pattern = ended.group(1)  # the JS literal's escapes read the same in Python's re
     for reason in produced - {f"{REASON_SAFETY_LIMIT} ({c})" for c in causes}:
-        # what is left is the reader-ended sentence, matched by its own pattern in the JS
-        assert re.fullmatch(r"pdf extraction failed: the reader process ended unexpectedly \(code (-?\d+|unknown)\)", reason), reason
+        # what is left is the reader-ended sentence: the JS's own pattern must match it
+        assert re.fullmatch(pattern, reason), (pattern, reason)
     keys = set(mapped.values()) | {
         "{n} of {m} pages could not be read; not stored",
         "The PDF reader stopped unexpectedly (code {code}); not stored",

@@ -249,9 +249,16 @@ def main() -> int:
         stdout.write(b'{"error": "bad request"}')
         return 2
     out: dict = {"memory_limited": _limit_memory(int(limits.get("memory_bytes", 0)))}
-    _limit_cpu(int(limits.get("seconds", 60)) + 5)
-    _no_network()
-    _no_programs()
+    try:
+        _limit_cpu(int(limits.get("seconds", 60)) + 5)
+        _no_network()
+        _no_programs()
+    except MemoryError:
+        # The document leaves no room to set the reader up under its cap: a memory stop. Exit
+        # now, never read the document without the guards.
+        stdout.write(b'{"stopped": "memory", "text": ""}')
+        stdout.flush()
+        return 0
     try:
         out.update(extract(data, limits))
     except MemoryError:
