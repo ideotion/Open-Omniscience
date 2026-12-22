@@ -374,3 +374,45 @@ def test_keys_are_dropped_even_when_the_run_itself_raises(queue, monkeypatch):
     with pytest.raises(RuntimeError):
         queue._run()
     assert queue._secrets() == ()
+
+
+def test_the_live_left_out_list_is_held_as_a_reload_reads_it(queue, monkeypatch, tmp_path):
+    """Row 1232: a label is cut and made printable while the run is live too, so the dialog never draws a longer or
+    different name before a restart than after one."""
+    import src.backup.stream_backup as SB
+
+    long = "x" * 400 + "\nend"
+    monkeypatch.setattr(SB, "backup_passphrase_check", lambda p, k: ("wrong", None) if p == "/b/2" else ("none", None))
+    queue.start([{"kind": "corpus", "path": "/b/1"}, {"kind": "corpus", "path": "/b/2", "label": long}], passphrase="w")
+    live = queue.status()["left_out"]
+    assert live == [{"label": "x" * 300, "why": "wrong", "reason": None}]
+    _drain(queue)
+    assert ImportQueueManager(state_path=tmp_path / "q.json").status()["left_out"] == live
+
+
+def test_diagnostics_count_the_left_out_backups_and_never_name_them(queue, monkeypatch):
+    """Row 1232: the Diagnostics zip carries how many backups the run left out, never their names."""
+    import src.backup.import_queue as IQ
+    import src.backup.stream_backup as SB
+
+    monkeypatch.setattr(SB, "backup_passphrase_check", lambda p, k: ("wrong", None) if p != "/b/1" else ("none", None))
+    queue.start([{"kind": "corpus", "path": "/b/1"}, {"kind": "corpus", "path": "/b/2", "label": "secret-two"},
+                 {"kind": "corpus", "path": "/b/3", "label": "secret-three"}], passphrase="w")
+    _drain(queue)
+    monkeypatch.setattr(IQ, "_MANAGER", queue)
+    diag = IQ.queue_state_for_diagnostics()
+    assert diag["left_out_total"] == 2
+    assert "secret-two" not in json.dumps(diag) and "secret-three" not in json.dumps(diag)
+
+
+def test_the_task_manager_row_counts_the_left_out_backups(queue, monkeypatch):
+    """Row 1232: the running import's task-manager row says how many backups were left out (the import view names them)."""
+    import src.api.jobs as J
+    import src.backup.import_queue as IQ
+
+    monkeypatch.setattr(IQ, "get_import_queue", lambda: queue)
+    base = {"state": "running", "items_total": 1, "items_done": 0, "current": None, "stages_done": 0, "stages_total": 1}
+    monkeypatch.setattr(queue, "status", lambda: {**base, "left_out": [{"label": "a", "why": "wrong", "reason": None}] * 2})
+    assert J._import_queue_jobs()[0]["items_left_out"] == 2
+    monkeypatch.setattr(queue, "status", lambda: {**base, "left_out": []})
+    assert J._import_queue_jobs()[0]["items_left_out"] == 0

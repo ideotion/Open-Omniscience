@@ -414,6 +414,10 @@ def test_a_surrogate_escaped_name_from_the_walk_renders_as_json_on_every_platfor
 
 def test_the_closed_dialog_toast_never_calls_an_incomplete_restore_complete():
     js = (ROOT / "src" / "static" / "app-backup.js").read_text(encoding="utf-8")
-    i = js.index('toast(t("Import complete."))')
-    before = js[i - 400 : i]
-    assert "s2.incomplete" in before and 'toast(t("Import incomplete — some files were not restored")' in before
+    # row 1232: the choice lives in _uxImEndToast (run as code in import_tail_phase_node_test.js); here, its order
+    fn = js[js.index("function _uxImEndToast(") :]
+    fn = fn[: fn.index("\n    }\n")]
+    i = fn.index('t("Import complete.")')
+    before = fn[:i]
+    assert "s2.incomplete" in before and 't("Import incomplete — some files were not restored")' in before
+    assert "_uxImEndToast(st, summaries, t)" in js

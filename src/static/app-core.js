@@ -3392,6 +3392,9 @@
           if (a.includes("cancel"))
             acts.push(`<button class="tiny secondary" data-on-click="jobCancel(${esc(JSON.stringify(j.id))})">${esc(t("Cancel"))}</button>`);
         }
+        // Row 1232: an import run that left backups out at its start (passphrase) says how many; the import view names them.
+        if (j.id === "import-queue" && Number(j.items_left_out) > 0)
+          prog += `<div class="muted" style="font-size:11px">${esc(ooLabelText(t("Left out"), fmtNum(Number(j.items_left_out), 0)))}</div>`;
         const qpos = j.queue_position ? ` <span class="muted">#${j.queue_position} ${esc(t("in queue"))}</span>` : "";
         // A fixed job label is keyed ×12; one carrying a value arrives as a frame (_jobLabel).
         return `<div style="display:flex;align-items:center;gap:8px;padding:3px 0;flex-wrap:wrap">` +

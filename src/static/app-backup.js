@@ -2276,6 +2276,18 @@
       return i >= 0 && i < items.length - 1;
     }
 
+    // The toast a run's end raises when the import window is closed, as [text, kind] or null. Pure, so the
+    // choice is tested as it ships (row 1232).
+    function _uxImEndToast(st, summaries, t) {
+      // R778/R779: a run that left files out is never announced as complete, dialog open or not.
+      if (st.state === "done" && (summaries || []).some((s2) => s2 && s2.incomplete)) return [t("Import incomplete — some files were not restored"), "err"];
+      // Row 1231: a run that left backups out at its start is never announced as complete either.
+      if (st.state === "done" && Array.isArray(st.left_out) && st.left_out.length) return [t("Import finished, some backups left out"), "err"];
+      if (st.state === "done") return [t("Import complete."), undefined];
+      if (st.state === "stopped") return [t("Import stopped."), undefined];
+      if (st.state === "error") return [t("Import finished with errors."), "err"];
+      return null;
+    }
     async function _uxImTickQueue(st, t, gen) {
       // Stage 4 is a SEPARATE, resumable job that outlives this run, so its numbers
       // come from the job itself rather than from the queue (which would be reporting
@@ -2387,13 +2399,8 @@
       } catch (_e) {}
       const dlg = document.getElementById("ux-import");
       if (dlg && !dlg.open) {
-        // R778/R779: a run that left files out is never announced as complete, dialog open or not.
-        if (st.state === "done" && summaries.some((s2) => s2 && s2.incomplete)) toast(t("Import incomplete — some files were not restored"), "err");
-        // Row 1231: a run that left backups out at its start is never announced as complete either.
-        else if (st.state === "done" && Array.isArray(st.left_out) && st.left_out.length) toast(t("Import finished, some backups left out"), "err");
-        else if (st.state === "done") toast(t("Import complete."));
-        else if (st.state === "stopped") toast(t("Import stopped."));
-        else if (st.state === "error") toast(t("Import finished with errors."), "err");
+        const end = _uxImEndToast(st, summaries, t);
+        if (end) toast(end[0], end[1]);
       }
       // The run is over; stage 4 is not (I1). Keep its row counting while someone can
       // see it -- the drain only starts once the run's window has closed.
@@ -2500,11 +2507,11 @@
       const lines = [];
       const wrong = lo.filter((x) => x && x.why === "wrong");
       if (wrong.length) {
-        lines.push(esc(tf("Left out of this import because the passphrase is wrong: {names}. Nothing from these backups was imported; the other backups go ahead. Import them again with the right passphrase.", { names: mark }))
+        lines.push(esc(tf("Left out of this import because the passphrase is wrong: {names}. Nothing from these backups was imported, and the other backups did not wait for them. Import them again with the right passphrase.", { names: mark }))
           .replace(mark, () => wrong.map(named).join(", ")));
       }
       for (const x of lo.filter((y) => y && y.why === "unchecked")) {
-        lines.push(esc(tf("Left out of this import: {name}. Its first volume does not open with the passphrase given, and its list of volumes could not be authenticated ({reason}), so a wrong passphrase cannot be told apart from a changed backup. Nothing from it was imported; the other backups go ahead.", { name: mark, reason: t(String(x.reason || "")) }))
+        lines.push(esc(tf("Left out of this import: {name}. Its first volume does not open with the passphrase given, and its list of volumes could not be authenticated ({reason}), so a wrong passphrase cannot be told apart from a changed backup. Nothing from it was imported, and the other backups did not wait for it.", { name: mark, reason: t(String(x.reason || "")) }))
           .replace(mark, () => named(x)));
       }
       return lines.map((l) => `<div class="card-caveat">${l}</div>`).join("");
