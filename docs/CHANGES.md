@@ -84,14 +84,16 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   versions wrote are rewritten without it, every other line kept. Affected: 0.2.0 to 0.6.0; copies of the log made
   before the update, and lines printed to a terminal or service journal, keep the old text. Other logs still record
   their own queries: the source search and the web discovery logs (`audit/source_management_api.log`,
-  `audit/duckduckgo.log`).
-- **A web page you visit can no longer change things in the app** (rows 1078, 1034, 1120): every request that changes
-  something must carry a token the app makes at each start; the panic wipe, the uninstall and declining the legal
-  documents, which a plain request could trigger before, are accepted only from the app's own page, and the panic wipe
-  and uninstall also work from the lock screen; the Quit button of the "waiting for the data drive" page is accepted
-  only from that page. Stated limit: a program running on your computer can still read the token and send the same
-  requests (it could delete the files itself anyway). Affected: the token, 0.2.0 to 0.6.0; the wipe, from a web page
-  in 0.2.0 to 0.4.0 and from another program on this computer in 0.2.0 to 0.6.0; the Quit button, 0.5.0 to 0.6.0.
+  `audit/duckduckgo.log`). The `audit/` folder sits in the install folder, outside the data folder: the panic wipe
+  does not remove it, so delete it yourself if you need those lines gone.
+- **Changes need the app's own token** (rows 1078, 1034, 1120): every request that changes something must carry a
+  token the app makes at each start; the panic wipe, the uninstall and declining the legal documents, which a plain
+  request could trigger before, are accepted only from the app's own page, and the panic wipe and uninstall also work
+  from the lock screen; the Quit button of the "waiting for the data drive" page is accepted only from that page.
+  Stated limit: a program running on your computer can still read the token and send the same requests (it could
+  delete the files itself anyway). Affected: from a web page you visited, 0.2.0 to 0.4.0 (0.5.0 and 0.6.0 refused a
+  request naming another site); from another program on this computer, 0.2.0 to 0.6.0; the Quit button, 0.5.0 to
+  0.6.0.
 - **Less kept in the browser** (rows 1025, 1027, 1077): no browser cache of pages and answers; with history off, no
   open search tabs in the browser's storage and no last search in simple mode's session storage; the panic wipe
   removes the personal entries the page kept in the browser. The wipe messages no longer claim to clear the browser's
@@ -343,6 +345,8 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   else does not. Fixed in 0.7.0 (#2763 and row 1214): every checker prints bundle text escaped, and cut or wrapped
   with an indent, shows the keys the signature was checked with, and ends every check of a bundle with a RESULT line
   built from its exit code alone.
+- **Other security faults found later** (added after the release commit): the 0.7.0 section's Security list
+  names every fault fixed in 0.7.0 with the versions it affects, 0.6.0 included; this list does not repeat them.
 - **Memory during the background source check** (row 1111 follow-up): on a very large library, the background check that
   qualifies sources can still use a lot of memory, because it loads the list of every article of every source it
   checks at once. This is in 0.3.0 to 0.6.0, and a fix is planned for a later release.
