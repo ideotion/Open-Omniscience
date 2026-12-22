@@ -57,10 +57,10 @@ const appSrc = ESC +
   statement(APP, "const _LOCAL_JOB_KINDS") + "\n" +
   statement(APP, "const _dlKey") + "\n" +
   extract(APP, "_jobWhy") + "\n" + extract(APP, "_jobPct") + "\n" + extract(APP, "_jobLabel") + "\n" +
-  extract(APP, "_jobRow");
+  extract(APP, "ooLabelText") + "\n" + extract(APP, "_jobRow");
 const appRow = (() => {
   const m = { exports: {} };
-  new Function("module", "exports", "function ooLtrIsolate(s){return String(s==null?'':s);} function ooLtrPct(s){return String(s==null?'':s);}\n" + appSrc + "\nmodule.exports = _jobRow;")(m, m.exports);
+  new Function("module", "exports", "var window = {}; function ooLtrIsolate(s){return String(s==null?'':s);} function ooLtrPct(s){return String(s==null?'':s);}\n" + appSrc + "\nmodule.exports = _jobRow;")(m, m.exports);
   return (j, t) => m.exports(j, {}, t);
 })();
 
@@ -78,7 +78,7 @@ const tmSrc = extract(TM, "esc") + "\n" + extract(TM, "fmtBytes") + "\n" + extra
   varFn(TM, "var dlKey = function") + "\n" + extract(TM, "jobWhy") + "\n" + extract(TM, "jobRow");
 const tmRow = (j, t) => {
   const m = { exports: {} };
-  new Function("module", "exports", "t", "function ooLtrIsolate(s){return String(s==null?'':s);} function ooLtrPct(s){return String(s==null?'':s);}\n" + tmSrc + "\nmodule.exports = jobRow;")(m, m.exports, t);
+  new Function("module", "exports", "t", "var window = {}; function ooLtrIsolate(s){return String(s==null?'':s);} function ooLtrPct(s){return String(s==null?'':s);}\n" + tmSrc + "\nmodule.exports = jobRow;")(m, m.exports, t);
   return m.exports(j, {});
 };
 
@@ -117,6 +117,14 @@ for (const [R, row] of [["app-core.js _jobRow", appRow], ["taskmanager.html jobR
 
   // --- a download is untouched: its own grammar still draws ----------------------------- //
   assert.deepStrictEqual(labels(row({ id: "dump:x", kind: "wiki-dump", state: "running", label: "d" }, t)), ["Pause"], R);
+
+  // --- row 1232: an import run that left backups out says how many, and only then ---- //
+  const imp = (n) => ({ id: "import-queue", kind: "import", state: "running", label: "Importing", actions: ["cancel"],
+    items_left_out: n, progress: { done: 1, total: 4, unit: "stages", percent: 25 } });
+  assert.ok(row(imp(2), t).includes("Left out: 2"), R + ": the left-out count is shown: " + row(imp(2), t));
+  assert.ok(!row(imp(0), t).includes("Left out"), R + ": none left out, nothing said");
+  assert.ok(!row({ id: "other", kind: "import", state: "running", label: "x", items_left_out: 3 }, t).includes("Left out"),
+    R + ": only the import run's row reads the field");
 
   // --- the label and the buttons go through the translator ----------------------------- //
   const shout = (s) => s.toUpperCase();

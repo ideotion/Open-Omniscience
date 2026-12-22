@@ -2276,6 +2276,18 @@
       return i >= 0 && i < items.length - 1;
     }
 
+    // The toast a run's end raises when the import window is closed, as [text, kind] or null. Pure, so the
+    // choice is tested as it ships (row 1232).
+    function _uxImEndToast(st, summaries, t) {
+      // R778/R779: a run that left files out is never announced as complete, dialog open or not.
+      if (st.state === "done" && (summaries || []).some((s2) => s2 && s2.incomplete)) return [t("Import incomplete — some files were not restored"), "err"];
+      // Row 1231: a run that left backups out at its start is never announced as complete either.
+      if (st.state === "done" && Array.isArray(st.left_out) && st.left_out.length) return [t("Import finished, some backups left out"), "err"];
+      if (st.state === "done") return [t("Import complete."), undefined];
+      if (st.state === "stopped") return [t("Import stopped."), undefined];
+      if (st.state === "error") return [t("Import finished with errors."), "err"];
+      return null;
+    }
     async function _uxImTickQueue(st, t, gen) {
       // Stage 4 is a SEPARATE, resumable job that outlives this run, so its numbers
       // come from the job itself rather than from the queue (which would be reporting
@@ -2387,13 +2399,8 @@
       } catch (_e) {}
       const dlg = document.getElementById("ux-import");
       if (dlg && !dlg.open) {
-        // R778/R779: a run that left files out is never announced as complete, dialog open or not.
-        if (st.state === "done" && summaries.some((s2) => s2 && s2.incomplete)) toast(t("Import incomplete — some files were not restored"), "err");
-        // Row 1231: a run that left backups out at its start is never announced as complete either.
-        else if (st.state === "done" && Array.isArray(st.left_out) && st.left_out.length) toast(t("Import finished, some backups left out"), "err");
-        else if (st.state === "done") toast(t("Import complete."));
-        else if (st.state === "stopped") toast(t("Import stopped."));
-        else if (st.state === "error") toast(t("Import finished with errors."), "err");
+        const end = _uxImEndToast(st, summaries, t);
+        if (end) toast(end[0], end[1]);
       }
       // The run is over; stage 4 is not (I1). Keep its row counting while someone can
       // see it -- the drain only starts once the run's window has closed.
@@ -2500,12 +2507,20 @@
       const lines = [];
       const wrong = lo.filter((x) => x && x.why === "wrong");
       if (wrong.length) {
-        lines.push(esc(tf("Left out of this import because the passphrase is wrong: {names}. Nothing from these backups was imported; the other backups go ahead. Import them again with the right passphrase.", { names: mark }))
+        lines.push(esc(tf("Left out of this import because the passphrase is wrong: {names}. Nothing from these backups was imported, and the other backups did not wait for them. Import them again with the right passphrase.", { names: mark }))
           .replace(mark, () => wrong.map(named).join(", ")));
       }
       for (const x of lo.filter((y) => y && y.why === "unchecked")) {
-        lines.push(esc(tf("Left out of this import: {name}. Its first volume does not open with the passphrase given, and its list of volumes could not be authenticated ({reason}), so a wrong passphrase cannot be told apart from a changed backup. Nothing from it was imported; the other backups go ahead.", { name: mark, reason: t(String(x.reason || "")) }))
+        lines.push(esc(tf("Left out of this import: {name}. Its first volume does not open with the passphrase given, and its list of volumes could not be authenticated ({reason}), so a wrong passphrase cannot be told apart from a changed backup. Nothing from it was imported, and the other backups did not wait for it.", { name: mark, reason: t(String(x.reason || "")) }))
           .replace(mark, () => named(x)));
+      }
+      // Row 1250 (R1114): what each left-out backup took out of the run with it, named with it.
+      for (const x of lo) {
+        const w = Array.isArray(x && x.with) ? x.with : [];
+        if (w.includes("large_data"))
+          lines.push(esc(tf("Left out with {name}: the large data in its folder.", { name: mark })).replace(mark, () => named(x)));
+        if (w.includes("hf_models"))
+          lines.push(esc(tf("Left out with {name}: the Hugging Face models it carries.", { name: mark })).replace(mark, () => named(x)));
       }
       return lines.map((l) => `<div class="card-caveat">${l}</div>`).join("");
     }
@@ -5434,7 +5449,7 @@
         && !["encrypted", "n/a"].includes(corpusState));
       // Row 1025 (R1020) + row 1027 (R1021): the wipe reaches what this page stored in the browser, never the browser's own
       // cache and history, and says so in the same breath.
-      if (!confirm(t("PANIC WIPE: irreversibly delete the corpus and keys on this machine, and the searches this page kept in the browser?") + "\n\n" +
+      if (!confirm(t("PANIC WIPE: irreversibly delete the corpus, the keys and the app’s logs on this machine, and the searches this page kept in the browser?") + "\n\n" +
                    t("Your browser's own history and cache are outside the app's reach: its history keeps the addresses of the pages you opened here, searches included, and versions up to 0.6.0 also let its cache keep the articles you read. Clear them in your browser (Clear browsing data: browsing history and cached files).") + "\n\n" +
                    (firstPageOnly ? t("On this system, the erase overwrites only the first page of an unencrypted main database; the rest of that file is deleted but not overwritten, so it may be recoverable from the disk.") + "\n\n" : "") +
                    t("This cannot be undone. Type-confirm follows."))) return;
@@ -5487,6 +5502,16 @@
         const keysLeftNames = _list(r.keys_left_names), leftUntouched = _list(r.left_untouched), leftCommon = _list(r.left_common_names);
         const keysLeft = Number(r.keys_left) || 0;  // the app's own key files still in keys (their unlink failed): a count only
         const leftOver = (r.not_removed || []).length > 0 || keysLeft > 0;
+        // Row 1238 (R1112): the app's log folder (audit): what was removed, and by name what is still there (never said to be gone).
+        const audit = r.audit_logs && typeof r.audit_logs === "object" ? r.audit_logs : null;
+        const auditLeft = audit && Array.isArray(audit.left) ? audit.left.map(String) : [];
+        // removed without being written (a link, a file that also had another name): its content may still be on the disk
+        const auditUnwritten = audit && Array.isArray(audit.removed_not_overwritten) ? audit.removed_not_overwritten.map(String) : [];
+        // not the app's (an operator's file, a folder): named, never erased, never counted against the erase
+        const auditKept = audit && Array.isArray(audit.kept) ? audit.kept.map(String) : [];
+        // at most 20 names per list on the page, then how many more (as the command line says them)
+        const auditNames = (xs) => esc(xs.slice(0, 20).join(", ")) + (xs.length > 20 ? " " + esc(window.OOI18N && OOI18N.tf ? OOI18N.tf("+ {n} more (not shown)", { n: xs.length - 20 }) : `+ ${xs.length - 20} more (not shown)`) : "");
+        const auditSaid = !!audit && !!(audit.not_erased || Number(audit.seen) || auditUnwritten.length || auditLeft.length || auditKept.length);
         // R809: the marked data drive was not there (nothing on it touched: a FAILURE, never "removed", never clean), or it went away
         // during the erase (partially erased, the rest not checked).
         const driveAbsent = r.drive_absent === true;
@@ -5505,7 +5530,7 @@
         // Security reads (row 402): a corpus folder that could not be reached counts too (the server says "not_overwritten" with no file)
         const segShort = Math.max((Number(seg.partially_overwritten) || 0) + (Number(seg.not_overwritten) || 0) + (Number(seg.left) || 0),
           (seg.corpus === "not_overwritten" || seg.corpus === "partially_overwritten") ? 1 : 0);
-        const clean = holder === "none" && unlisted === 0 && partial === 0 && failed === 0 && !back && !notRemoved && !keysLink && !leftOver && !shapedN && !hfTokenLeft.length && !linkedLeft && !linkedRefused && !linkedKeys && !driveAbsent && !driveLost && !plaintext && !keyLeft && !recordLeft && !copiesShort && !segShort;
+        const clean = holder === "none" && unlisted === 0 && partial === 0 && failed === 0 && !back && !notRemoved && !keysLink && !leftOver && !shapedN && !hfTokenLeft.length && !linkedLeft && !linkedRefused && !linkedKeys && !driveAbsent && !driveLost && !plaintext && !keyLeft && !recordLeft && !copiesShort && !segShort && !auditLeft.length && !auditUnwritten.length;
         // R815 (2)/(4): the plaintext main database kept outside the data folder, said apart from the file count, never in it.
         const tfwNow = (window.OOI18N && OOI18N.tf)
           ? OOI18N.tf
@@ -5626,6 +5651,14 @@
           (segOver ? `<div class="hint">${esc(tfw("Corpus files that could not be shown to be encrypted were overwritten in full instead of being crypto-erased (count: {n}).", { n: fmtNum(segOver, 0) }))}</div>` : "") +
           (copiesShort ? `<div class="card-caveat">${esc(tfw("Database copies that could not be shown to be encrypted were only partially overwritten, or not at all, so the erase may be incomplete (count: {n}).", { n: fmtNum(copiesShort, 0) }))}</div>` : "") +
           (copiesOver ? `<div class="hint">${esc(tfw("Database copies that could not be shown to be encrypted were overwritten in full rather than crypto-erased (count: {n}).", { n: fmtNum(copiesOver, 0) }))}</div>` : "") +
+          // Row 1238 (R1112): the log folder, its own line: files removed of files seen, and what is still there by name.
+          (audit && audit.not_erased ? `<div class="card-caveat">${esc(tfw("The app’s log folder ({folder}) was not erased: remove the log files in it by hand.", { folder: "\u0001folder\u0002" })).replace("\u0001folder\u0002", () => `<bdi translate="no" dir="ltr">${esc(String(audit.path || audit.folder || "audit"))}</bdi>`)}</div>` : "") +
+          // the lists are said whether or not the folder itself was erased (what else the report names, such as the install
+          // folder's earlier audit/, comes by full path); "." is the folder not erased, said in the line above
+          (auditSaid && (!audit.not_erased || auditUnwritten.length || auditKept.length || auditLeft.some((x) => x !== ".")) ? `<div class="${auditLeft.length || auditUnwritten.length ? "card-caveat" : "hint"}">${audit.not_erased ? "" : esc(tfw("The app’s log folder ({folder}): {done} of {total} files overwritten and removed.", { folder: "\u0001folder\u0002", done: fmtNum(Number(audit.overwritten) || 0, 0), total: fmtNum(Number(audit.seen) || 0, 0) })).replace("\u0001folder\u0002", () => `<bdi translate="no" dir="ltr">${esc(String(audit.path || audit.folder || "audit"))}</bdi>`)}` +
+            (auditUnwritten.length ? ` ${esc(t("Removed but not overwritten in full (a link, a file that also had another name, or a write that failed), so their content may still be on the disk:"))} <bdi translate="no" dir="ltr">${auditNames(auditUnwritten)}</bdi>` : "") +
+            (auditLeft.some((x) => x !== ".") ? ` ${esc(t("These are still in it, so the erase of the logs is not complete: remove them by hand."))} <bdi translate="no" dir="ltr">${auditNames(auditLeft.filter((x) => x !== "."))}</bdi>` : "") +
+            (auditKept.length ? ` ${esc(t("Not the app’s, left untouched:"))} <bdi translate="no" dir="ltr">${auditNames(auditKept)}</bdi>` : "") + `</div>` : "") +
           (recordLeft ? `<div class="card-caveat">${esc(t("The app’s at-rest record could not be overwritten and removed, so key material may remain on the disk: the erase may be incomplete."))}</div>` : "") +
           (keysLeft ? `<div class="card-caveat">${esc(tfw("Some of the app’s own key files could not be removed from the {folder} folder, so the erase may be incomplete: remove them by hand.", { folder: "\u0001folder\u0002" })).replace("\u0001folder\u0002", `<bdi translate="no">keys</bdi>`)}` +
             // the app's own exact file names only (never another entry of the folder), so the operator knows which to remove

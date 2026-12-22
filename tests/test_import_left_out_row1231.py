@@ -21,13 +21,13 @@ import pytest
 _ROOT = Path(__file__).resolve().parents[1]
 _APP = _ROOT / "src" / "static" / "app-backup.js"
 WRONG = (
-    "Left out of this import because the passphrase is wrong: {names}. Nothing from these backups was imported; the "
-    "other backups go ahead. Import them again with the right passphrase."
+    "Left out of this import because the passphrase is wrong: {names}. Nothing from these backups was imported, and "
+    "the other backups did not wait for them. Import them again with the right passphrase."
 )
 UNCHECKED = (
     "Left out of this import: {name}. Its first volume does not open with the passphrase given, and its list of volumes "
     "could not be authenticated ({reason}), so a wrong passphrase cannot be told apart from a changed backup. Nothing "
-    "from it was imported; the other backups go ahead."
+    "from it was imported, and the other backups did not wait for it."
 )
 
 _NODE = r"""
@@ -50,6 +50,11 @@ const out = {
     { label: "a<b>", why: "wrong", reason: null },
     { label: "c", why: "wrong", reason: null },
     { label: "d", why: "unchecked", reason: "this backup has no signature" },
+  ] }, t, tf),
+  with: fn({ left_out: [
+    { label: "c", why: "wrong", reason: null, with: ["large_data"] },
+    { label: "d<i>", why: "unchecked", reason: "this backup has no signature", with: ["large_data", "hf_models"] },
+    { label: "e", why: "wrong", reason: null, with: ["something else"] },
   ] }, t, tf),
 };
 console.log(JSON.stringify(out));
@@ -80,14 +85,29 @@ def test_left_out_backups_are_named_visibly_with_the_reason_and_isolated(drawn):
     assert "<b>" not in html  # a folder name is text, never markup
 
 
+LARGE = "Left out with {name}: the large data in its folder."
+MODELS = "Left out with {name}: the Hugging Face models it carries."
+
+
+def test_what_a_left_out_backup_took_with_it_is_named_with_it(drawn):
+    """Row 1250 (R1114): the large data of its folder and the models it carries are named with the backup."""
+    lines = drawn["with"].split('<div class="card-caveat">')[1:]
+    iso = '<bdi translate="no">{}</bdi>'
+    tail = [ln.removesuffix("</div>") for ln in lines[2:]]
+    assert tail == [LARGE.format(name=iso.format("c")), LARGE.format(name=iso.format("d&lt;i&gt;")),
+                    MODELS.format(name=iso.format("d&lt;i&gt;"))]
+    assert "something else" not in drawn["with"]
+    assert "Left out with" not in drawn["both"]  # nothing taken with it, nothing said
+
+
 def test_both_sentences_ship_in_every_locale_and_keep_their_placeholders():
     for path in sorted((_ROOT / "src" / "static" / "locales").glob("*.json")):
         table = json.loads(path.read_text(encoding="utf-8"))
-        for key, slots in ((WRONG, ("{names}",)), (UNCHECKED, ("{name}", "{reason}"))):
+        for key, slots in ((WRONG, ("{names}",)), (UNCHECKED, ("{name}", "{reason}")), (LARGE, ("{name}",)), (MODELS, ("{name}",))):
             assert key in table, (path.name, key[:40])
             for slot in slots:
                 assert table[key].count(slot) == 1, (path.name, slot)
-        for key in ("Import finished, some backups left out", "Left out"):
+        for key in ("Import finished, some backups left out", "Left out", LARGE, MODELS):
             assert table.get(key), (path.name, key)
     app = _APP.read_text(encoding="utf-8")
     assert WRONG in app and UNCHECKED in app
