@@ -33,8 +33,6 @@ work below); the release notes generated from `docs/ledger/shipped.csv` carry th
 
 ### Known in this release
 
-- **Watches on very broad searches** (row 1138): a watch whose search matches more than 20,000 articles can
-  count too few new matches, or never fire. This is in 0.2.0 to 0.7.0; narrow such a watch meanwhile.
 - **Exports from a filtered analysis window** (row 1180): an evidence bundle or methods appendix made from the
   analysis window holds the whole query, not the window's date, source or language filters. The review before
   saving now says so; carrying the filters into the file is still to come.
@@ -159,6 +157,18 @@ work below); the release notes generated from `docs/ledger/shipped.csv` carry th
   results).
 - **Start** (row 1076): the app answers in the browser while it opens your library and shows its progress.
 - **Smaller speed-ups** (rows 1065, 1066).
+- **Watches on broad searches** (rows 1138, 1146): a watch counts every matching article in its window, not only
+  the best 20,000, and "New since the watch last fired" counts only articles added since then; a watch over 5,000
+  articles opens the 5,000 most recently added and says so. Affected: every release up to 0.6.0.
+- **Exclusions and nested brackets** (rows 1121, 1122, 1124, 1198): exclusions inside brackets or an OR now apply,
+  and a query whose OR alternative holds only exclusions is refused with a reason in your language (a watch saved
+  earlier with one stops firing until edited, and Watches says so); a search nested too deep is refused before it
+  runs instead of failing, and a search is at most 2,000 characters. Affected: every release up to 0.6.0.
+- **"At least" counts** (row 1143): source and language counts on the analysis window's filter chips, and the count
+  of a window opened from a who, where or when value, are marked "at least" when only the most relevant matches were
+  read, or some parts of a split library were not.
+- **Per-source counts after collection** (row 1117): found through the date index instead of reading every article
+  (it took 37 to 52 minutes on a large encrypted library); the counts are the same. Affected: 0.6.0.
 
 ### Memory on large libraries
 
@@ -193,6 +203,10 @@ work below); the release notes generated from `docs/ledger/shipped.csv` carry th
   switches them on in this release. A library in one file, which is every library today, is unchanged.
 - **Feeds** (row 1049): an article that failed to save is asked for again at the next pass. **Hazard feeds** (row
   1051): a failed feed keeps its earlier events and Home says which feed failed.
+- **A wrong passphrase leaves one backup out, not the batch** (row 1231): when several backups are imported at once,
+  one whose passphrase does not open it is left out and named with the reason, nothing of it is read past its first
+  volume, and the import ends "Import finished, some backups left out". Affected: every version with the import
+  queue, up to 0.6.0.
 
 ### Interface, accessibility and languages
 

@@ -31,6 +31,10 @@ from datetime import UTC, datetime
 
 from src.monitoring.secret_scrub import log_failure
 
+#: The most ids the analysis window opens from an id list (``openAnalysisForIds`` in app-analysis.js), as the watch
+#: engine's firing cap is (row 1138).
+_ANALYSIS_OPENS = 5_000
+
 _LOG = logging.getLogger(__name__)
 
 # Display / precedence order (least → most severe). "urgent" is the highest, and it is
@@ -414,6 +418,11 @@ def compute_alerts(
                 "query": w.get("query"),
                 "n_articles": w.get("n_articles"),
                 "matched_at": w.get("matched_at"),
+                # Row 1138: how many of this watch's articles the tier's "Open corpus" opens (set once the tier's ids are
+                # ordered, below), and whether that is fewer than it counts
+                "ids_capped": False,
+                "n_opened": 0,
+                "_ids": [int(a) for a in (w.get("article_ids") or [])],
             }
         )
         tiers["watch"]["article_ids"].update(int(a) for a in (w.get("article_ids") or []))
@@ -486,7 +495,16 @@ def compute_alerts(
         tiers[t]["count"] = (
             len(hz) + len(tiers[t]["watches"]) + tiers[t]["convergences_total"]
         )
-        tiers[t]["article_ids"] = sorted(tiers[t]["article_ids"])
+        # Newest first: the analysis window opens the first 5,000 of an id list, so a larger tier opens its latest.
+        tiers[t]["article_ids"] = sorted(tiers[t]["article_ids"], reverse=True)
+        opened = set(tiers[t]["article_ids"][:_ANALYSIS_OPENS])
+        for wt in tiers[t].get("watches", []):
+            mine = wt.pop("_ids", [])
+            wt["n_opened"] = sum(1 for a in mine if a in opened)
+            n = wt.get("n_articles")
+            # Unlike a watch card's flag (the firing cap only), the strip flags ANY gap between what a watch counts and
+            # what its tier opens: the firing cap and the tier's own cut both make one, and the note says what opens.
+            wt["ids_capped"] = isinstance(n, int) and n > wt["n_opened"]
 
     highest = None
     for t in reversed(TIERS):  # urgent, watch, info
