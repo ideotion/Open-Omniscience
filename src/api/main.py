@@ -5696,6 +5696,14 @@ def _serve() -> None:
     # boot answer nothing for its whole ``init_db`` (12 s at 10k articles, 55 s at 100k), and the lifespan did the same work again
     # (``run_deferred_startup``: ``init_db``, then the catalogue seeding under OO_AUTOSEED). The lifespan now runs it in a background
     # thread for a real launch, and the opening gate answers meanwhile.
+    # Row 1237 (R1111) via row 1255: past search text out of api.log here, in the server's own start path, never at import.
+    try:
+        from src.utils.logging_config import scrub_api_log_for_server
+
+        scrub_api_log_for_server()
+    except Exception as exc:  # noqa: BLE001 - the clean-up never blocks startup; the next start tries again
+        log_failure(logger, "could not clean past search text out of the api log", exc)
+
     global _BOOT_IN_BACKGROUND
     _BOOT_IN_BACKGROUND = True
 
