@@ -184,7 +184,7 @@ _BARS: dict[str, dict] = {}
 
 #: The K13 blocks a bar may be keyed to: the names _k13_verticals builds, in its order (tests/test_kpi_bars.py holds the two
 #: lists equal).
-K13_BLOCKS = ("climate", "elections", "law", "medical", "osm", "wiki")
+K13_BLOCKS = ("climate", "conflict", "elections", "law", "medical", "osm", "wiki")
 
 
 def _bar_key_known(key) -> bool:

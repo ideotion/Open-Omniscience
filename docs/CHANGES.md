@@ -274,9 +274,10 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
 - **Conflict events in a country's dossier** (rows 1150 to 1152, 1186): a country's dossier has a Conflict events tab
   listing the UCDP events held for that country, GED (final) and Candidate (preliminary) apart and never added
   together, each with its version, load day and licence line; deaths are shown as a range, with the events left out of
-  the sums counted beside them, never read as 0. Diagnostics (K13) counts the datasets with a release loaded and shows
-  GED and Candidate events apart; each release's version and load day, beside its last attempt, are in the diagnostics
-  bundle. A held release can be removed from Settings, Advanced, Conflict events, after a confirm that names
+  the sums counted beside them, never read as 0. The task manager's System tab (K13) counts the datasets with a release
+  loaded and shows GED and Candidate events apart; Settings, Diagnostics shows the block's load date beside its bar;
+  each release's version and load day, beside its last attempt, are in the diagnostics bundle. A held release can be
+  removed from Settings, Advanced, Conflict events, after a confirm that names
   it and its event count; nothing is removed in the background, and a fetch or import says when it would replace the
   release held. A restore's report names each reason it noted for conflict events it left behind, once each, instead
   of only the last. Stated limits: the counts are reports coded by one project, not a full count; a backup taken
