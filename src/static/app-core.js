@@ -2551,6 +2551,7 @@
       // Row 1127: keep each entry byte-equal to its Python constant (the test reads both).
       const _OO_WHOLE_REFUSALS = [
         "This action is accepted only from the app's own page; reload the page and try again.",
+        "This request did not carry the app's action token (X-OO-Action-Token): reload the page and try again. A script reads the token from GET /api/legal/action-token.",
         "The AI install window reached its deadline. The download that had already started was allowed to finish, but this new install step needs the network again: allow the AI install online to continue.",
         "Network is OFF (airplane mode): refusing the next vLLM install step. Turn airplane mode off, or allow the AI install to go online on its own.",
         "Network is OFF (airplane mode): refusing to install vLLM. Turn airplane mode off, or allow the AI install to go online on its own.",
@@ -2565,8 +2566,8 @@
         "None of this search's most relevant matches passes its filters, and the full count could not be made; narrow the search words so the run can reach every match.",
       ];
       // Row 1127 (G-7): fixed server refusals, each one whole sentence, shown in the reader's language. The texts are the Python
-      // constants, pinned by tests/test_server_refusals_translated_row1127.py: the per-start token refusal (src/api/action_token.py
-      // REFUSED), the AI install refusals (src/llm/install_transport.py PAST_DEADLINE_REFUSAL and the airplane-mode ones of
+      // constants, pinned by tests/test_server_refusals_translated_row1127.py: the per-start token refusals (src/api/action_token.py
+      // REFUSED, and MISSING for any action sent without the token, row 1217), the AI install refusals (src/llm/install_transport.py PAST_DEADLINE_REFUSAL and the airplane-mode ones of
       // ollama.py, installer.py, vllm_lifecycle.py) and the refusals for encrypting a library stored in parts
       // (src/database/encrypt_segments.py), and an AI run's refusal when the search's cut left it nothing (src/api/selection_cut.py,
       // rows 1140/1141).
@@ -4133,6 +4134,10 @@
       } else {
         msg = d;
       }
+      // Row 1217: the refusal of an action sent without the app's token (marked by its own answer header) is one of
+      // ooServerText's whole sentences, so the reader sees it in their language.
+      if (typeof msg === "string" && res && res.headers && typeof res.headers.get === "function"
+          && res.headers.get("X-OO-Action-Token-Refused") && typeof ooServerText === "function") msg = ooServerText(msg);
       if (msg) return msg;
       return res ? (res.status + " " + res.statusText) : ((data && data.message) || String(data || ""));
     }
