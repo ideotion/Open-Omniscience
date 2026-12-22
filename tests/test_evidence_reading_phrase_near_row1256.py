@@ -71,6 +71,8 @@ def test_title_filters_and_a_phrase_inside_near_are_named_as_typed():
     assert "title:climat*" in parts["prefixes"] and "climate change" in parts["phrases"]
     assert unwidened_parts('NEAR("a b" c, 2)')["near_groups"] == ['"a b" c']
     assert unwidened_parts("title:climate")["phrases"] == [], "a one-word title filter is widened like a word"
+    # delta read: a phrase prefix keeps its quotes, bare or in a title filter
+    assert unwidened_parts('"a b"* OR title:"c d"*')["prefixes"] == ['"a b"*', 'title:"c d"*']
 
 
 def test_malformed_new_keys_never_break_the_appendix():

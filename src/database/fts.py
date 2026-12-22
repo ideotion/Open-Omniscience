@@ -2184,6 +2184,10 @@ def unwidened_parts(query: str | None) -> dict:
         if value not in out[key]:
             out[key].append(value)
 
+    def _shown(value) -> str:
+        # a multi-word item keeps its quotes, so a phrase never reads as separate words (``"a b"*`` is one prefix)
+        return f'"{value}"' if len(str(value).split()) > 1 else str(value)
+
     stack = [ast]
     while stack:
         node = stack.pop()
@@ -2191,17 +2195,17 @@ def unwidened_parts(query: str | None) -> dict:
             if len(str(node.value).split()) > 1:
                 add("phrases", str(node.value))
         elif isinstance(node, _Prefix):
-            add("prefixes", str(node.value) + "*")
+            add("prefixes", _shown(node.value) + "*")
         elif isinstance(node, _Near):
             # a quoted phrase among the items keeps its quotes, so a phrase and a word never read as three words
-            add("near_groups", " ".join(f'"{v}"' if len(str(v).split()) > 1 else str(v) for v in node.items))
+            add("near_groups", " ".join(_shown(v) for v in node.items))
             if node.distance is not None:
                 add("near_distances", max(NEAR_MIN, min(NEAR_MAX, int(node.distance))))
         elif isinstance(node, FieldFilter) and node.in_index:
             # a title filter the index answers (``_render_field``): a prefix is never widened; a contains filter is
             # looked up whole, like a bare word or phrase, so only a multi-word value is a phrase here
             if node.mode == "prefix":
-                add("prefixes", f"{node.field}:{node.value}*")
+                add("prefixes", f"{node.field}:{_shown(node.value)}*")
             elif len(str(node.value).split()) > 1:
                 add("phrases", str(node.value))
         elif isinstance(node, _Or):
