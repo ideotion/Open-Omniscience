@@ -97,18 +97,37 @@ def test_an_address_that_is_not_a_plain_web_address_is_text():
     from src.reporting.methods import _url_cell
 
     assert _url_cell("https://e.example/a_b?x=1&y=(2)#f|g") == "<https://e.example/a_b?x=1&y=(2)#f\\|g>"
-    assert _url_cell("javascript:alert(1)") == "javascript:alert\\(1\\)"
-    assert _url_cell("https://e.example/<x>") == "https://e.example/\\<x\\>"
+    # anything else is a code span: shown as stored, never read as Markdown, never linked by a viewer
+    assert _url_cell("javascript:alert(1)") == "`javascript:alert(1)`"
+    assert _url_cell("https://e.example/<x>") == "`https://e.example/<x>`"
     # a renderer could read these differently from the stored address, so they are text, never a link
-    assert _url_cell("https://e.example/\\|b") == "https://e.example/\\\\\\|b"
-    assert _url_cell("https://e.example/?a=&amp;b") == "https://e.example/?a=\\&amp;b"
-    assert _url_cell("https://e.example/\u202ex") == "https://e.example/x"
-    assert _url_cell("https://e.example/\u200bx") == "https://e.example/\u200bx"
+    assert _url_cell("https://e.example/\\|b") == "`https://e.example/\\\\|b`"
+    assert _url_cell("https://e.example/?a=&amp;b") == "`https://e.example/?a=&amp;b`"
+    assert _url_cell("https://e.example/\u202ex") == "`https://e.example/x`"
+    assert _url_cell("https://e.example/\u200fx") == "`https://e.example/x`"
+    assert _url_cell("https://e.example/\u200bx") == "`https://e.example/\u200bx`"
+    assert _url_cell("https://e.example/a`b c") == "``https://e.example/a`b c``"
     assert _url_cell("HTTPS://e.example/a") == "<HTTPS://e.example/a>"
     # percent-encoded, a bidi override or a line break would come back in a renderer that decodes the link text
     assert not _url_cell("https://e.example/%E2%80%AEfdp.exe").startswith("<")
     assert not _url_cell("https://e.example/a%0Ab").startswith("<")
+    # an invisible space or a line separator, raw or percent-encoded, would show as nothing or a break
+    for hidden in ("%E2%80%A8", "%C2%A0", "%E2%80%AF", "\u00a0"):
+        assert _url_cell(f"https://e.example/a{hidden}b").startswith("`"), hidden
     assert _url_cell("https://e.example/a%20b%C3%A9") == "<https://e.example/a%20b%C3%A9>"
+
+
+def test_each_plain_address_is_one_link_in_its_row():
+    md = _md([_art(1, "t"), _art(2, "u", url="https://e.example/a|b")])
+    rows = [ln for ln in md.splitlines() if ln.startswith(("| 1 |", "| 2 |"))]
+    assert "| <https://e.example/1> |" in rows[0] and "| <https://e.example/a\\|b> |" in rows[1], rows
+
+
+def test_notes_with_other_line_ends_are_kept_line_by_line():
+    md = _md([_art(1, "t")], notes="one\r\ntwo\rthree")
+    lines = md.splitlines()
+    start = lines.index("- **Analyst notes** (as written):")
+    assert lines[start + 3:start + 6] == ["one", "two", "three"] and lines[start + 6] == lines[start + 2]
 
 
 def test_no_notes_no_block():
