@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-19,strings,row 1217: refusals in the reader's language,shipped,PR #2745,src/api/action_token.py;src/safety/data_volume.py;src/static/app-core.js;tests/test_refusals_translated_row1217.py,"The no-token action refusal and the drive-waiting server's answers (Quit refused, address refused, bad length, stopped) show in the reader's language x12, header and route names verbatim; the waiting server reads each shipped locale once and takes two-letter codes only."
