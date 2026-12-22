@@ -33,9 +33,10 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
 
 ### Known in this release
 
-- **Exports from a filtered analysis window** (row 1180): an evidence bundle or methods appendix made from the
-  analysis window holds the whole query, not the window's date, source or language filters. The review before
-  saving now says so; carrying the filters into the file is still to come.
+- **Exports from filtered searches** (row 1180): an evidence bundle or methods appendix made from the analysis
+  window, or from a search narrowed with the Search tab's source, language or date filters, holds the whole query,
+  not those filters. The evidence bundle's review before saving says so (the methods appendix does not); carrying
+  the filters into the file is still to come.
 - **A Pillow advisory** (row 1242): Pillow 13.0.0, which this release and 0.6.0 ship, has an advisory
   (GHSA-rr9w-vmjp-9cg9) for a crash in its ImageMath divide and modulo, with no fixed Pillow yet. The app and the
   libraries it installs to run never use ImageMath, so the app is not affected; the dependency audit ignores this one
@@ -62,6 +63,9 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
 - **Bundles made from large searches** (rows 1135, 1136): bundles and appendices made by 0.2.0 to 0.6.0 from a
   search over 20,000 matches held only the best 20,000; make them again with 0.7.0, which holds every match or
   refuses past 100,000.
+- **Bundles made from searches in other languages** (row 1214): bundles and appendices made by 0.4.0 to 0.6.0 from a
+  search read its words literally and could hold fewer articles than Search listed; make them again with 0.7.0,
+  which holds exactly what Search lists.
 - No analysis stage changed version in this release, so no re-analysis is asked for.
 
 ### Security and privacy
