@@ -121,7 +121,7 @@
     // the snapshot reads only the in-process instruments and what each instrument recorded, never a scan or a fetch).
     // Each measure stands alone, as the snapshot says: no total, no count of the ones that meet their target, no score.
     // A measure with no value reads "unknown", never 0; its method rides the hover bubble (#17), and the caveat line
-    // stays on screen. K13 lists its six blocks (climate, elections, law, medical papers, maps, Wikipedia) with their own counts,
+    // stays on screen. K13 lists its seven blocks (climate, conflict events, elections, law, medical papers, maps, Wikipedia) with their own counts,
     // date and method; a count a block could not read is "unknown", a count it never carries is not drawn.
     const _KPI_VERDICT = {
       "green": "meets its target",
@@ -129,10 +129,13 @@
       "not-measurable-here": "not measurable here",
       "measured-no-bar": "measured, no target set yet",
     };
-    const _KPI_VERTICAL = {climate: "Climate", elections: "Elections", law: "Law", medical: "Medical papers", osm: "OpenStreetMap",
+    const _KPI_VERTICAL = {climate: "Climate", conflict: "Conflict events", elections: "Elections", law: "Law", medical: "Medical papers", osm: "OpenStreetMap",
       wiki: "Wikipedia"};
     const _KPI_FIGURES = {
       climate: [["datasets_fetched", "datasets fetched"], ["datasets_listed", "datasets listed"]],
+      // Row 1151: GED and Candidate apart, never one figure.
+      conflict: [["datasets_loaded", "datasets with a release loaded"], ["ged_events", "GED events"],
+        ["candidate_events", "Candidate events (preliminary)"]],
       elections: [["floor_countries", "countries on the floor"], ["covered", "countries covered"],
         ["only_passed_projection", "only a passed projection"], ["present_but_dateless", "present but dateless"],
         ["missing", "missing"], ["snapshot_rows", "snapshot rows"]],
