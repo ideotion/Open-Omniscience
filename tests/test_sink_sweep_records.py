@@ -33,7 +33,9 @@ CALLS = {"type", "isinstance", "log_failure", "note_error", "log_failure_once", 
          # Retry-After header only; ``download_failure_label`` keeps the class name and the status code, never the words
          "is_transient", "retry_after_s", "download_failure_label", "http_status_of", "_plan_retry",
          # row 236: the local-AI clients' error text -- record_text with every address in it masked (its other call sites are classified)
-         "error_text"}
+         "error_text",
+         # row 1198: the search routes' one refusal mapping (src/api/search_refusal.py); it hands the exception to http_detail only
+         "search_query_http_error"}
 #: Packages the earlier slices named one by one; every OTHER package of ``src/`` and the top-level modules are read by slice 5's glob (the
 #: sweep reads the whole program). ``static`` holds no Python; a module added to any package is read from its first commit.
 _SWEEP_DONE = {"scheduler", "wiki", "backup", "ingest", "database", "monitoring", "api", "static", "__pycache__"}
@@ -103,8 +105,9 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
     # phrase (and, after a wrong-passphrase error, its chained cause) to tell a crash's hot journal from a live writer's.
     # Stage 4d's final read: the remembered failure keeps its detail as well as its reason, and a copy that could not be
     # MADE (``_CopyNotMade``) is re-raised with those two fixed fields only, never remembered. R871: ``open_staged_segment``
-    # hands its exception to ``_held_or_unreadable`` (the SQLite result code only), as the opener does.
-    "src/database/segment_open.py": {"the caught exception 'exc' is used outside a scrubbing call": 20},
+    # hands its exception to ``_held_or_unreadable`` (the SQLite result code only), as the opener does. Row 1019: a hosted
+    # open's refusal is read for its ``cannot_tell`` flag only (a bool) to choose between "unreadable" and "in_use".
+    "src/database/segment_open.py": {"the caught exception 'exc' is used outside a scrubbing call": 21},
     # R871: the settle reads a refusal's fixed reason code (``SegmentUnavailable.reason``) to tell a passing one from a real one.
     "src/database/segment_write.py": {"the caught exception 'exc' is used outside a scrubbing call": 2},
     # Row 535 (R873/R887): the restore's fold of a backup's segments reads only fixed fields of its refusals: a failed open's
@@ -139,7 +142,9 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
     "src/analytics/queries.py": {"conn.info is kept as a name, a log call the scan cannot read": 2},
     # R695: ``_deadline_stopped(exc)`` answers whether a caught error is a statement deadline's stop: an isinstance test, then the
     # driver text compared to the one fixed word ``interrupted``; it stores nothing and logs nothing, and the two callers only re-raise
-    "src/analytics/watches.py": {"the caught exception 'exc' is used outside a scrubbing call": 4},
+    # Row 1138: ``_PassWindows.window`` asks the same of a failed window read (an isinstance test, then ``_deadline_stopped``)
+    # before it logs the failure through ``log_failure``
+    "src/analytics/watches.py": {"the caught exception 'exc' is used outside a scrubbing call": 5},
     # R826 condition (1), PR #2554: ``segment_search._stopped_by(watch, exc)`` answers whether a segment read's error is the
     # interrupt a stopped watch caused: the class NAME ``OperationalError`` (stdlib or SQLCipher's own), then the driver text
     # compared to the one fixed word ``interrupt``; it stores nothing and logs nothing, and the caller only decides whether to
@@ -429,6 +434,8 @@ _DATABASE_CLASSIFIED: dict[str, dict[tuple[str, str], int]] = {
     },
     'src/database/fts.py': {
         ('fts_status', 'out["error"] = failure_text(exc)'): 4,
+        # row 1198: the MATCH probe reads SQLite's own "parser stack overflow" to choose a fixed refusal; the words go nowhere
+        ('_refuse_unreadable_match', 'overflow = "parser stack overflow" in str(exc)'): 1,
     },
     'src/database/fts_norm.py': {
         ('_normalize_sql', 'named = exc.args[0] if exc.args and exc.args[0] in ("jieba", "sudachipy") else "word-segmentation"'): 3,

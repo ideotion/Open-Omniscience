@@ -1082,6 +1082,7 @@ def _checked_connect(
     """The factory's open of a prechecked segment, its failures named with the fixed reasons."""
     from src.database.connect import (
         DatabaseLockedError,
+        SharedOpenRefused,
         StoreHeldError,
         WrongPassphraseError,
         connect,
@@ -1098,6 +1099,10 @@ def _checked_connect(
             cipher_page_size=SEGMENT_PAGE_SIZE,
             sqlcipher_host=sqlcipher_host,
         )
+    except SharedOpenRefused as exc:
+        # Row 1019: a standard connection of this process holds the file a hosted open needs alone ("in_use", passes), or
+        # this system cannot list its own open files ("unreadable": trying again does not help).
+        raise SegmentUnavailable(seg.seg_no, "unreadable" if exc.cannot_tell else "in_use") from None
     except StoreHeldError:
         raise SegmentUnavailable(seg.seg_no, "in_use") from None
     except WrongPassphraseError as exc:

@@ -76,6 +76,7 @@ from src.api.search_filters import (
     published_until,
     result_ordering,
 )
+from src.api.search_refusal import refuse_query_limits, search_query_http_error
 from src.catalog.provenance import (
     NEWSLETTER_DOMAINS,
     PROVENANCE_CLASSES,
@@ -2895,10 +2896,13 @@ def _query_articles(
     # BROWSE with one more condition, so it takes the uncapped browse path below rather
     # than search_ids' bounded candidate list (the displayed total must never be a cap).
     if query:
+        refuse_query_limits(query)  # row 1198: too long or nested too deep, refused (422) before any work
         try:
             _fo = field_only_where(query, near_default=adv.near, exact=adv.exact)
         except SearchQueryError as exc:
-            raise HTTPException(status_code=400, detail=http_detail(exc, "Invalid search query: ")) from exc
+            # Row 1121: an exclusion no search can run, and row 1198: a query too long or nested too deep, are named
+            # refusals whose sentences are translation keys; any other parse error keeps its old 400.
+            raise search_query_http_error(exc) from exc
         if _fo is not None:
             from sqlalchemy import text as _sql_text
 
@@ -2913,7 +2917,9 @@ def _query_articles(
             # Row 1030 (audit D4-1): exclusions alone name nothing to look for. Refused, in the list and the export
             # alike, with the omnibar's own words -- never answered with every article, the excluded ones included.
             raise HTTPException(
-                status_code=400, detail={"error": EXCLUSIONS_ONLY_NOTICE, "code": EXCLUSIONS_ONLY_CODE}
+                # Row 1122 (G-2): marked a translation key, so every surface (simple mode, the analysis subtabs) shows it in
+                # the reader's language, not only the main list that knows the code.
+                status_code=400, detail={"error": EXCLUSIONS_ONLY_NOTICE, "code": EXCLUSIONS_ONLY_CODE, "i18n": True}
             )
 
     fts_ids: list | None = None
@@ -2998,7 +3004,7 @@ def _query_articles(
                     if capped is not None:
                         capped["cap"] = _MAX_FTS_CANDIDATES
         except SearchQueryError as exc:
-            raise HTTPException(status_code=400, detail=http_detail(exc, "Invalid search query: ")) from exc
+            raise search_query_http_error(exc) from exc
         if _timer is not None:
             _timer.phase("fts")
 
@@ -3328,6 +3334,15 @@ def _across_parts(coverage: dict | None) -> bool:
     return bool(coverage) and int((coverage or {}).get("searched") or 0) >= 1 and not (coverage or {}).get("relevance_exact")
 
 
+def _parts_capped(coverage: dict | None) -> bool:
+    """Row 1123: a search over the shared file and at least one segment file passed the candidate cap, and its rows were not
+    proved to be the one-file rows: each file kept its own best matches before the merge, so the set kept can differ from
+    one file's. ``relevance_exact`` on a capped list is that proof (row 1089's ``reorder`` gives it only when no row past the
+    cap can reach the rows asked for, the whole list for an export), so it says nothing then, as before."""
+    c = coverage or {}
+    return int(c.get("searched") or 0) >= 1 and bool(c.get("capped")) and not c.get("relevance_exact")
+
+
 def _segments_unread(coverage: dict) -> int:
     """Row 557: the segment files a search could not read: not searched, less those this kind of search does not reach yet
     (``not_covered``, which the page names with its own reason). 0 when there are none."""
@@ -3561,6 +3576,7 @@ def search_articles(  # plain def -> Starlette threadpool (S2.5): the synchronou
         "ordering": result_ordering(
             query if has_ranked_part(query) else None, sort_by, sort_dir, keyword_resolved=kw_id is not None,
             capped_at=capped.get("cap"), across_parts=_across_parts(seg_coverage),
+            parts_capped=_parts_capped(seg_coverage),
         ),
     }
     if capped:
@@ -3915,10 +3931,11 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             capped=export_capped,
             coverage=export_cov,
         )
-        if _across_parts(export_cov):
+        if _across_parts(export_cov):  # _parts_capped implies it
             ordering = result_ordering(
                 query if has_ranked_part(query) else None, sort_by, sort_dir,
-                keyword_resolved=kw_id is not None, across_parts=True,
+                keyword_resolved=kw_id is not None, across_parts=_across_parts(export_cov),
+                parts_capped=_parts_capped(export_cov),
             )
         if export_capped:
             # R864 (3): the file says what the list says -- the rows are the most relevant matches only,
@@ -3926,7 +3943,7 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             ordering = result_ordering(
                 query if has_ranked_part(query) else None, sort_by, sort_dir,
                 keyword_resolved=kw_id is not None, capped_at=export_capped["cap"],
-                across_parts=_across_parts(export_cov),
+                across_parts=_across_parts(export_cov), parts_capped=_parts_capped(export_cov),
             )
     cap_note = (
         f"More articles match than the {export_capped['cap']} most relevant listed here."
