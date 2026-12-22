@@ -242,8 +242,8 @@ def test_a_backup_whose_key_is_wrong_is_left_out_and_the_others_import(queue, mo
     assert queue._vols.calls == [("/b/1", "shared backup words", None), ("/b/4", "fourth own words", None)]
     assert [it["label"] for it in st["items"]] == ["one", "four"]
     assert st["left_out"] == [
-        {"label": "two", "why": "wrong", "reason": None},
-        {"label": "three", "why": "unchecked", "reason": "this backup has no signature"},
+        {"label": "two", "why": "wrong", "reason": None, "with": []},
+        {"label": "three", "why": "unchecked", "reason": "this backup has no signature", "with": []},
     ]
     on_disk = (tmp_path / "q.json").read_text(encoding="utf-8")
     for k in ("typo words", "other typo", "shared backup words", "fourth own words"):
@@ -280,7 +280,7 @@ def test_a_new_run_does_not_carry_the_last_runs_left_out_list(queue, monkeypatch
     assert _drain(queue)["left_out"] == []
 
 
-def test_a_persisted_left_out_list_keeps_only_its_three_fields(tmp_path):
+def test_a_persisted_left_out_list_keeps_only_its_four_fields(tmp_path):
     (tmp_path / "q.json").write_text(json.dumps({
         "state": "done", "items": [],
         "left_out": [
@@ -292,8 +292,8 @@ def test_a_persisted_left_out_list_keeps_only_its_three_fields(tmp_path):
         ],
     }), encoding="utf-8")
     assert ImportQueueManager(state_path=tmp_path / "q.json").status()["left_out"] == [
-        {"label": "two lines", "why": "wrong", "reason": None},
-        {"label": "three", "why": "unchecked", "reason": "this backup has no signature"},
+        {"label": "two lines", "why": "wrong", "reason": None, "with": []},
+        {"label": "three", "why": "unchecked", "reason": "this backup has no signature", "with": []},
     ]
 
 
@@ -321,7 +321,7 @@ def test_a_single_file_backup_beside_left_out_ones_starts_the_run(monkeypatch):
         [{"kind": "corpus", "path": "/b/2", "label": "two"}, {"kind": "legacy", "path": "/b/old.zip"}], "w"
     )
     assert kept == [{"kind": "legacy", "path": "/b/old.zip"}]
-    assert left_out == [{"label": "two", "why": "wrong", "reason": None}]
+    assert left_out == [{"label": "two", "why": "wrong", "reason": None, "with": []}]
 
 
 def test_an_unchecked_verdict_with_a_reason_this_build_does_not_know_still_refuses_the_start(queue, monkeypatch):
@@ -385,7 +385,7 @@ def test_the_live_left_out_list_is_held_as_a_reload_reads_it(queue, monkeypatch,
     monkeypatch.setattr(SB, "backup_passphrase_check", lambda p, k: ("wrong", None) if p == "/b/2" else ("none", None))
     queue.start([{"kind": "corpus", "path": "/b/1"}, {"kind": "corpus", "path": "/b/2", "label": long}], passphrase="w")
     live = queue.status()["left_out"]
-    assert live == [{"label": "x" * 300, "why": "wrong", "reason": None}]
+    assert live == [{"label": "x" * 300, "why": "wrong", "reason": None, "with": []}]
     _drain(queue)
     assert ImportQueueManager(state_path=tmp_path / "q.json").status()["left_out"] == live
 
@@ -429,3 +429,79 @@ def test_the_live_left_out_list_is_never_cut_short(queue, monkeypatch):
     queue.start([{"kind": "corpus", "path": f"/b/{i}", "label": f"b{i}"} for i in range(5)], passphrase="w")
     assert [lo["label"] for lo in queue.status()["left_out"]] == ["b1", "b2", "b3", "b4"]
     _drain(queue)
+
+
+# ── Row 1250 (R1114): nothing of a left-out backup is imported, a test per path ─────────────────────────────────────────
+
+def _leave(items, verdicts, monkeypatch):
+    import src.backup.stream_backup as SB
+
+    monkeypatch.setattr(SB, "backup_passphrase_check", lambda p, k: verdicts.get(p, ("none", None)))
+    return ImportQueueManager._leave_out_wrong_backup_passphrases(items, "w")
+
+
+@pytest.mark.parametrize("verdict", [("wrong", None), ("unchecked", "this backup has no signature")])
+def test_the_large_data_of_a_left_out_backups_folder_is_left_out_with_it(monkeypatch, tmp_path, verdict):
+    """Wrong and unchecked alike: a large-data item rooted in the left-out backup's folder is left out and named with it,
+    however the path is spelled; large data rooted in a restoring backup's folder goes ahead."""
+    out, ok = tmp_path / "out", tmp_path / "ok"
+    out.mkdir(), ok.mkdir()
+    kept, left_out = _leave(
+        [
+            {"kind": "corpus", "path": str(ok), "label": "ok"},
+            {"kind": "corpus", "path": str(out), "label": "out"},
+            {"kind": "blobs", "path": str(out) + "/", "label": "Large data"},
+            {"kind": "blobs", "path": str(tmp_path / "ok" / ".." / "out"), "label": "Large data"},
+            {"kind": "blobs", "path": str(ok), "label": "Large data"},
+        ],
+        {str(out): verdict}, monkeypatch,
+    )
+    assert [(it["kind"], it["path"]) for it in kept] == [("corpus", str(ok)), ("blobs", str(ok))]
+    assert [(lo["label"], lo["with"]) for lo in left_out] == [("out", ["large_data"])]
+
+
+def test_the_models_a_left_out_backup_was_asked_to_place_are_named_with_it(monkeypatch):
+    """The Hugging Face models a backup carries are placed by its own item, so they are left out with it; a tick that asked
+    for them is named, and no tick names nothing."""
+    _kept, left_out = _leave(
+        [{"kind": "corpus", "path": "/b/1"},
+         {"kind": "corpus", "path": "/b/2", "label": "two", "place_hf_models": True},
+         {"kind": "corpus", "path": "/b/3", "label": "three", "place_hf_models": False}],
+        {"/b/2": ("wrong", None), "/b/3": ("wrong", None)}, monkeypatch,
+    )
+    assert [(lo["label"], lo["with"]) for lo in left_out] == [("two", ["hf_models"]), ("three", [])]
+
+
+def test_a_run_whose_only_other_item_is_the_left_out_backups_own_large_data_is_refused(queue, monkeypatch, tmp_path):
+    """Every item left out: the start is refused whole and nothing runs, so the run never reports success."""
+    import src.backup.stream_backup as SB
+
+    monkeypatch.setattr(SB, "backup_passphrase_check", lambda p, k: ("wrong", None))
+    with pytest.raises(ValueError, match="Wrong passphrase for two"):
+        queue.start([{"kind": "corpus", "path": str(tmp_path), "label": "two"}, {"kind": "blobs", "path": str(tmp_path)}],
+                    passphrase="w")
+    assert queue.status()["state"] == "idle" and queue._vols.calls == []
+
+
+def test_the_run_never_starts_a_left_out_backups_large_data(queue, monkeypatch, tmp_path):
+    """End to end through start(): the run's items hold no large data of the left-out folder, the left-out entry names it,
+    and the list read back after a restart still does."""
+    import src.backup.stream_backup as SB
+
+    out = tmp_path / "out"
+    out.mkdir()
+    monkeypatch.setattr(SB, "backup_passphrase_check", lambda p, k: ("wrong", None) if p == str(out) else ("none", None))
+    queue.start([{"kind": "corpus", "path": "/b/1", "label": "one"}, {"kind": "corpus", "path": str(out), "label": "out"},
+                 {"kind": "blobs", "path": str(out), "label": "Large data"}], passphrase="w")
+    st = _drain(queue)
+    assert [it["label"] for it in st["items"]] == ["one"]
+    assert st["left_out"] == [{"label": "out", "why": "wrong", "reason": None, "with": ["large_data"]}]
+    assert ImportQueueManager(state_path=tmp_path / "q.json").status()["left_out"] == st["left_out"]
+
+
+def test_a_persisted_with_list_keeps_only_known_names():
+    from src.backup.import_queue import _left_out_for_status
+
+    got = _left_out_for_status([{"label": "a", "why": "wrong", "with": ["hf_models", "x", "large_data", "large_data"]},
+                                {"label": "b", "why": "wrong", "with": "large_data"}])
+    assert [lo["with"] for lo in got] == [["large_data", "hf_models"], []]

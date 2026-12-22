@@ -2507,12 +2507,20 @@
       const lines = [];
       const wrong = lo.filter((x) => x && x.why === "wrong");
       if (wrong.length) {
-        lines.push(esc(tf("Left out of this import because the passphrase is wrong: {names}. Their encrypted corpus was not imported; any large data chosen in this import is restored separately, and the other backups did not wait for them. Import them again with the right passphrase.", { names: mark }))
+        lines.push(esc(tf("Left out of this import because the passphrase is wrong: {names}. Nothing from these backups was imported, and the other backups did not wait for them. Import them again with the right passphrase.", { names: mark }))
           .replace(mark, () => wrong.map(named).join(", ")));
       }
       for (const x of lo.filter((y) => y && y.why === "unchecked")) {
-        lines.push(esc(tf("Left out of this import: {name}. Its first volume does not open with the passphrase given, and its list of volumes could not be authenticated ({reason}), so a wrong passphrase cannot be told apart from a changed backup. Its encrypted corpus was not imported; any large data chosen in this import is restored separately, and the other backups did not wait for it.", { name: mark, reason: t(String(x.reason || "")) }))
+        lines.push(esc(tf("Left out of this import: {name}. Its first volume does not open with the passphrase given, and its list of volumes could not be authenticated ({reason}), so a wrong passphrase cannot be told apart from a changed backup. Nothing from it was imported, and the other backups did not wait for it.", { name: mark, reason: t(String(x.reason || "")) }))
           .replace(mark, () => named(x)));
+      }
+      // Row 1250 (R1114): what each left-out backup took out of the run with it, named with it.
+      for (const x of lo) {
+        const w = Array.isArray(x && x.with) ? x.with : [];
+        if (w.includes("large_data"))
+          lines.push(esc(tf("Left out with {name}: the large data in its folder.", { name: mark })).replace(mark, () => named(x)));
+        if (w.includes("hf_models"))
+          lines.push(esc(tf("Left out with {name}: the Hugging Face models it carries.", { name: mark })).replace(mark, () => named(x)));
       }
       return lines.map((l) => `<div class="card-caveat">${l}</div>`).join("");
     }

@@ -460,8 +460,27 @@ _LEFT_OUT_MAX = 1000
 _LEFT_OUT_LABEL_MAX = 300
 
 
+#: Row 1250: what a left-out backup takes out of the run with it, besides its encrypted corpus (named in the run view).
+_LEFT_OUT_WITH = ("large_data", "hf_models")
+
+
+def _carried(raw: dict) -> list[str]:
+    """Row 1250: the Hugging Face models a left-out backup carries are not placed when the person ticked them."""
+    return ["hf_models"] if raw.get("place_hf_models") is True else []
+
+
+def _same_dir_key(path: str) -> str:
+    """Row 1250: one spelling for a folder, so a large-data item and the backup it belongs to compare as the same folder
+    however each path was written (a trailing separator, ``..``, a link). Never raises: an unresolvable path keeps its own
+    normalised spelling."""
+    try:
+        return os.path.normcase(str(Path(path).resolve()))
+    except (OSError, RuntimeError, ValueError):
+        return os.path.normcase(os.path.normpath(path))
+
+
 def _left_out_for_status(raw: object, *, capped: bool = True) -> list[dict[str, Any]]:
-    """Row 1231: the persisted ``left_out`` list, keeping only the three fields it is made of. Anything else reads as none,
+    """Row 1231: the persisted ``left_out`` list, keeping only the four fields it is made of (row 1250 added "with"). Anything else reads as none,
     and a reason is kept only when it is one of the fixed R795 reasons (the file is read back as untrusted input).
     ``capped=False`` (row 1232, the live list at a run's start): every entry is kept, so the run names each backup it left out
     (R1108); only the labels are cut and made printable, as a reload reads them."""
@@ -477,10 +496,13 @@ def _left_out_for_status(raw: object, *, capped: bool = True) -> list[dict[str, 
                 continue  # an unchecked entry is said with its reason; one this build does not know is not drawn
             if capped and len(out) >= _LEFT_OUT_MAX:
                 break
+            raw_with = lo.get("with")
             out.append({
                 "label": "".join(c if c.isprintable() else " " for c in str(lo.get("label") or ""))[:_LEFT_OUT_LABEL_MAX],
                 "why": lo["why"],
                 "reason": reason if lo["why"] == "unchecked" else None,
+                # row 1250: only the known names, once each, in a fixed order
+                "with": [w for w in _LEFT_OUT_WITH if isinstance(raw_with, list) and w in raw_with],
             })
     return out
 
@@ -1049,6 +1071,7 @@ class ImportQueueManager:
 
         kept: list[dict] = []
         left_out: list[dict[str, Any]] = []
+        left_out_paths: list[str] = []  # row 1250: the folders of the backups left out
         # Whether a backup the run will really restore is left: a single-file backup, or a volume backup that is not skipped
         # as already merged. A batch whose other backups are all left out beside one already in your corpus imports no backup.
         restores = False
@@ -1065,10 +1088,12 @@ class ImportQueueManager:
             # one line per name: a folder name's own line breaks or control characters never start a line of their own
             name = "".join(c if c.isprintable() else " " for c in str(raw.get("label") or Path(str(raw.get("path"))).name))
             if verdict == "wrong":
-                left_out.append({"label": name, "why": "wrong", "reason": None})
+                left_out.append({"label": name, "why": "wrong", "reason": None, "with": _carried(raw)})
+                left_out_paths.append(str(raw["path"]))
             elif verdict == "unchecked" and reason in UNCHECKED_REASONS:
                 # only a fixed R795 reason, the one set a reload keeps (``_left_out_for_status``), so the list never shrinks
-                left_out.append({"label": name, "why": "unchecked", "reason": str(reason)})
+                left_out.append({"label": name, "why": "unchecked", "reason": str(reason), "with": _carried(raw)})
+                left_out_paths.append(str(raw["path"]))
             elif verdict == "unchecked" and reason:
                 # A reason this build does not know (none today: ``backup_passphrase_check`` answers only those): refused whole
                 # in the old words, as before row 1231, never let into the run, where its restore would refuse mid-group.
@@ -1076,6 +1101,24 @@ class ImportQueueManager:
             else:
                 kept.append(raw)
                 restores = True
+        if left_out:
+            # Row 1250 (R1114): nothing of a left-out backup is imported. The large data of its own folder is part of it, so
+            # every large-data item rooted there is left out with it and named with it ("with"); large data rooted anywhere
+            # else goes ahead. The Hugging Face models the backup carries are placed by its own item, so they are left out
+            # with it already; a tick that asked for them is named too.
+            by_dir: dict[str, list[dict[str, Any]]] = {}
+            for lo, lo_path in zip(left_out, left_out_paths, strict=True):
+                by_dir.setdefault(_same_dir_key(lo_path), []).append(lo)
+            still: list[dict] = []
+            for it in kept:
+                owners = by_dir.get(_same_dir_key(str(it["path"]))) if it.get("kind") == "blobs" and it.get("path") else None
+                if owners:
+                    for lo in owners:
+                        if "large_data" not in lo["with"]:
+                            lo["with"].append("large_data")
+                    continue
+                still.append(it)
+            kept = still
         if left_out and not restores:
             # Nothing the person chose to restore would be left: refuse the whole start, as before row 1231, one whole
             # sentence per line so the page translates every line on its own.
