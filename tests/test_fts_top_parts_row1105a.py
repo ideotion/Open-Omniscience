@@ -1013,3 +1013,74 @@ def test_the_structure_record_is_read_as_fts5_reads_it():
     assert seg(1, 2**31 + 1) == 1  # FTS5 reads 1
     assert seg(1, 2001) == 0 and seg(2001, 1) == 0  # past FTS5_MAX_SEGMENT: no index's
     assert seg(1, 2000) == 2000 and seg(2000, 1) == 1  # at it: still an index's
+
+
+@pytest.mark.parametrize("secure", [0, 1])
+def test_a_part_whose_rows_were_all_deleted_is_left_out_not_refused(tmp_path, monkeypatch, secure):
+    """Deleting every row of a part (a source delete covering all of it) leaves no statistics but its segments listed: the
+    index says no row matches, so the part is left out of the page, which is still the one-file page."""
+    rng = random.Random(7)
+    monkeypatch.setattr(fts_top, "DEPTH", 40)
+    split, whole = _library(tmp_path, monkeypatch, 3, rng, lists=(True, True, True))
+    part = _part_paths(split)[0]
+    con = sqlite3.connect(part, isolation_level=None)
+    fts_norm.register(con)
+    con.execute("PRAGMA trusted_schema = ON")
+    try:
+        con.execute("INSERT INTO article_fts(article_fts, rank) VALUES ('secure-delete', ?)", (secure,))
+        con.execute("BEGIN")
+        con.execute("DELETE FROM keyword_mentions")
+        con.execute("DELETE FROM articles")
+        con.execute("COMMIT")
+        assert gr.file_totals(con) is None
+        assert fts_top_parts._segments(con) >= 1  # what this pins: the deletes' segments stay listed
+        assert con.execute("SELECT 1 FROM article_fts_data WHERE id NOT IN (1, 10) LIMIT 1").fetchone() is not None
+    finally:
+        con.close()
+    _mirror(split, whole, [])
+    monkeypatch.setenv("OO_DATA_DIR", str(split))
+    sset = g._open(split)
+    eng = app_sqlite_engine(split / "open_omniscience.db")
+    try:
+        with Session(eng) as s:
+            for words in ("harbour", "rail"):
+                out: list = []
+                match = fts.build_match(words, grammar=True)
+                got = fts_top_parts.parts_page(s, sset, fts_top.plan_of(s, match), 5, outcome=out)
+                assert out[-1].reason == "used"
+                assert got is not None and _right(list(got[0]), _whole_scores(whole, match), 5)
+    finally:
+        eng.dispose()
+        sset.close()
+
+
+def test_listed_rows_with_no_size_the_change_log_does_not_name_are_refused_before_any_match(tmp_path, monkeypatch):
+    """No write leaves a listed row without its article (a delete takes its list rows and logs it): rows forged into a list
+    are refused before a MATCH seeks each of them through every segment."""
+    rng = random.Random(5)
+    monkeypatch.setattr(fts_top, "DEPTH", 40)
+    split, _whole = _library(tmp_path, monkeypatch, 3, rng, lists=(True, True, True))
+    part = _part_paths(split)[0]
+    con = sqlite3.connect(part, isolation_level=None)
+    try:
+        (term,) = con.execute(f"SELECT term FROM {fts_top.WORDS} WHERE term LIKE '%harbour%' LIMIT 1").fetchone()  # noqa: S608  # nosec B608 # test constants
+        con.execute(f"INSERT INTO {fts_top.TOP}(term, article_id, title_n, body_n, len) VALUES (?, 1, 0, 1, 5)", (term,))  # noqa: S608  # nosec B608 # test constants
+        con.execute(f"UPDATE {fts_top.WORDS} SET n = n + 1 WHERE term = ?", (term,))  # noqa: S608  # nosec B608 # test constants
+    finally:
+        con.close()
+    monkeypatch.setenv("OO_DATA_DIR", str(split))
+    sset = g._open(split)
+    eng = app_sqlite_engine(split / "open_omniscience.db")
+    seen: list = []
+    real = fts_top_parts._gone
+    monkeypatch.setattr(fts_top_parts, "_gone", lambda f, plan, ids: (seen.append(set(ids)), real(f, plan, ids))[1])
+    try:
+        with Session(eng) as s:
+            out: list = []
+            plan = fts_top.plan_of(s, fts.build_match("harbour", grammar=True))
+            assert fts_top_parts.parts_page(s, sset, plan, 5, outcome=out) is None
+            assert out[-1].reason == "bad_list"
+            assert 1 not in set().union(*seen)  # never handed to a MATCH
+    finally:
+        eng.dispose()
+        sset.close()

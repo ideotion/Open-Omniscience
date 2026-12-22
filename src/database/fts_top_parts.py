@@ -503,8 +503,12 @@ def _prepare(label: int, reads: Any, gate: str, leaving: list[int] | None, plan:
     if totals is None:
         # No statistics. Empty only if no row has a size, it holds no index page besides those two records and nothing here
         # matches the query: a file whose statistics are damaged is never left out of a page that says exact.
-        if reads.execute("SELECT 1 FROM article_fts_docsize LIMIT 1", {}).fetchone() is not None or reads.execute(
-                "SELECT 1 FROM article_fts_data WHERE id NOT IN (1, 10) LIMIT 1", {}).fetchone() is not None or any(
+        # (Index pages left over count only when no segment is listed: deleting every row leaves its segments listed, and
+        # the MATCH below then answers for them.)
+        if reads.execute("SELECT 1 FROM article_fts_docsize LIMIT 1", {}).fetchone() is not None or (
+                _segments(reads) < 1
+                and reads.execute("SELECT 1 FROM article_fts_data WHERE id NOT IN (1, 10) LIMIT 1", {}).fetchone() is not None
+        ) or any(
                 reads.execute("SELECT 1 FROM article_fts WHERE article_fts MATCH :q LIMIT 1", {"q": p.match}).fetchone()
                 for p in plan.phrases):
             raise _No("bad_list")
@@ -588,7 +592,13 @@ def _prepare(label: int, reads: Any, gate: str, leaving: list[int] | None, plan:
     f.unread |= {i for i in changed if i <= watermark}
     keep = _gated(f, sorted(set(listed_len) | f.unread))
     f.lengths = _lengths(f, keep)
-    _gone(f, plan, set(keep) - set(f.lengths))
+    missing = set(keep) - set(f.lengths)
+    if missing - f.unread:
+        # A listed row with no size the change log does not name: deleting an article deletes its list rows in the same
+        # transaction (and logs it), so no build or write leaves one. Refused before any MATCH over them, which costs a
+        # seek per id per segment.
+        raise _No("bad_list")
+    _gone(f, plan, missing)
     for aid in keep:
         if aid in listed_len and aid not in f.unread and f.lengths.get(aid) != listed_len[aid]:
             raise _No("length_moved")  # a rewrite no trigger saw: never trusted
@@ -609,7 +619,8 @@ _BAD_VALUE = (TypeError, ValueError, IndexError, ArithmeticError)
 def _sane(m: Any) -> bool:
     """A list's meta row as a build writes it: numbers, finite, of the right sign, no deeper than a build lists (a forged or
     damaged value would lower the bound and pass a page as exact, fail the search where it should fall back, or hold the
-    page on a list longer than any build's). Every value read later is parsed here."""
+    page on a list longer than any build's; lists built under a larger ``fts_top.DEPTH`` fall back until rebuilt). Every
+    value read later is parsed here."""
     from src.database import fts_top
 
     try:
