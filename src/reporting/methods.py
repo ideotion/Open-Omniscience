@@ -15,6 +15,7 @@ corpus or in the request.
 from __future__ import annotations
 
 import re
+import unicodedata
 from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError, version
 
@@ -28,10 +29,27 @@ def _app_version() -> str:
         return "unknown"
 
 
+#: Row 1261: kept as they are although invisible: the zero-width non-joiner and joiner shape letters in Persian, Indic
+#: scripts and emoji, and reorder nothing.
+_JOINERS = frozenset("\u200c\u200d")
+
+
+def _visible(ch: str) -> str:
+    """Row 1261: an invisible control (a bidi override or isolate, a zero-width or format character, a control
+    character, a lone surrogate) as a visible escape such as ``<U+202E>``, so text a reader typed or a ring holds can
+    never reorder or hide what the published appendix shows; a tab reads as the space FTS reads it as."""
+    if ch == "\t":
+        return " "
+    if ch in _JOINERS or unicodedata.category(ch) not in ("Cc", "Cf", "Cs", "Zl", "Zp"):
+        return ch
+    return f"<U+{ord(ch):04X}>"
+
+
 def _one_line(text: str) -> str:
     """A value printed into one Markdown line: every line break becomes a space, so a query or case name cannot add
-    lines of its own (a fake count line, a heading) to the appendix; FTS reads any whitespace the same way."""
-    return " ".join(str(text).splitlines())
+    lines of its own (a fake count line, a heading) to the appendix; FTS reads any whitespace the same way. Row 1261:
+    every other invisible control is shown as a visible escape (:func:`_visible`)."""
+    return "".join(_visible(ch) for ch in " ".join(str(text).splitlines()))
 
 
 def _code_span(text: str) -> str:

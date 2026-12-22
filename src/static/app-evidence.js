@@ -106,6 +106,16 @@
 
     // Row 1214 (R1101): how the search was read, as Search read it: the forms in other languages each word added (and
     // their languages), a word left as typed because it has several meanings, or expansion off. Text only.
+    // row 1261: an invisible control a reader typed or a ring holds (a bidi override or isolate, a zero-width or
+    // format character, a control character) is shown as a visible escape such as <U+202E>, so it can never reorder
+    // or hide what the review shows, nor close the isolate around a word early; the zero-width joiner and non-joiner
+    // shape letters in Persian, Indic scripts and emoji, and are kept
+    function evVisible(s) {
+      return String(s == null ? "" : s).replace(/\t/g, " ").replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu, (ch) =>
+        (ch === "\u200c" || ch === "\u200d") ? ch
+          : "<U+" + ch.codePointAt(0).toString(16).toUpperCase().padStart(4, "0") + ">");
+    }
+
     function evidenceReadingHtml(plan, t, tf) {
       const r = plan && plan.reading;
       if (!r) return "";
@@ -126,7 +136,7 @@
       const terms = (r.expanded_terms || []).map((x) => {
         const langs = x.languages || {};
         // each word isolated (FSI…PDI) so a right-to-left form cannot reorder its neighbours
-        const iso = (w) => "\u2068" + w + "\u2069";
+        const iso = (w) => "\u2068" + evVisible(w) + "\u2069";
         const parts = Object.keys(langs).sort().map((l) => l + ": " + (langs[l] || []).map(iso).join(", "));
         return iso(x.term) + " → " + parts.join("; ");
       });
@@ -136,25 +146,25 @@
       const nw = (r.not_widened && typeof r.not_widened === "object") ? r.not_widened : {};
       const list = (v) => (Array.isArray(v) ? v : []);
       const unwidened = [].concat(list(nw.phrases).map((x) => "\u201c" + x + "\u201d"), list(nw.prefixes),
-        list(nw.near_groups).map((x) => "NEAR(" + x + ")"), list(nw.field_filters)).map((w) => "\u2068" + w + "\u2069");
+        list(nw.near_groups).map((x) => "NEAR(" + x + ")"), list(nw.field_filters)).map((w) => "\u2068" + evVisible(w) + "\u2069");
       // read B: "added nothing" only when no word was left as typed for its several meanings either
       let out = terms.length
         ? `<p class="muted">${esc(tf("Also searched in other languages, as in Search: {terms}", {terms: terms.join(" · ")}))}</p>`
         : (several.length || (r.not_expanded_single_letter || []).length || unwidened.length ? "" : `<p class="muted">${esc(t("The app's list of forms in other languages added nothing to this search."))}</p>`);
       if (unwidened.length) out += `<p class="muted">${esc(tf("Searched as typed: {terms}. Search widens a whole word or a whole quoted phrase, never the words inside a phrase, a prefix, a NEAR group or a filter such as author:name.", {terms: unwidened.join(", ")}))}</p>`;
-      if (several.length) out += `<p class="muted">${esc(tf("Not widened, because each has several meanings: {terms}", {terms: several.map((w) => "\u2068" + w + "\u2069").join(", ")}))}</p>`;
+      if (several.length) out += `<p class="muted">${esc(tf("Not widened, because each has several meanings: {terms}", {terms: several.map((w) => "\u2068" + evVisible(w) + "\u2069").join(", ")}))}</p>`;
       const letters = r.not_expanded_single_letter || [];
-      if (letters.length) out += `<p class="muted">${esc(tf("Not widened, because each is a single letter (as in Search): {terms}", {terms: letters.map((w) => "\u2068" + w + "\u2069").join(", ")}))}</p>`;
+      if (letters.length) out += `<p class="muted">${esc(tf("Not widened, because each is a single letter (as in Search): {terms}", {terms: letters.map((w) => "\u2068" + evVisible(w) + "\u2069").join(", ")}))}</p>`;
       // read B: a meaning chosen in Search that the word does not have was ignored there, and the review says so too
       (r.senses_not_applied || []).forEach((pin) => {
         const word = String(pin).replace(/:[^:]*$/, "");
-        out += `<p class="muted">${esc("\u2068" + word + "\u2069: " + t("The sense you chose is not one this word belongs to, so it was ignored."))}</p>`;
+        out += `<p class="muted">${esc("\u2068" + evVisible(word) + "\u2069: " + t("The sense you chose is not one this word belongs to, so it was ignored."))}</p>`;
       });
       // row 1322: a meaning chosen in Search that was applied, by its concept's name where the record holds one
       const chosen = list(r.senses).map((pin) => {
         const m = /^([\s\S]*):([^:]*)$/.exec(String(pin)) || [null, String(pin), ""];
         const hit = (r.expanded_terms || []).find((x) => x && x.term === m[1]);
-        return "\u2068" + m[1] + "\u2069 (\u2068" + ((hit && hit.concept) || m[2]) + "\u2069)";
+        return "\u2068" + evVisible(m[1]) + "\u2069 (\u2068" + evVisible((hit && hit.concept) || m[2]) + "\u2069)";
       });
       if (chosen.length) out += `<p class="muted">${esc(tf("Read with the meaning you chose: {terms}", {terms: chosen.join(", ")}))}</p>`;
       return out + factLine;
@@ -176,7 +186,7 @@
         + evidenceDossierHtml(plan, t, tf)
         + `<p class="card-caveat">${esc(t("Plaintext: the file is not encrypted. It lists each article's address, title and date, and anyone who has the file can read them. The articles' text is not in it, only its SHA-256."))}</p>`
         + `<p class="card-caveat">${esc(caseName
-          ? tf("The case name written in the file, readable by anyone who has it: {name}", {name: "\u2068" + caseName + "\u2069"})
+          ? tf("The case name written in the file, readable by anyone who has it: {name}", {name: "\u2068" + evVisible(caseName) + "\u2069"})
           : t("No case name is written in the file."))}</p>`
         + `<p class="card-caveat">${esc(signer.state === "unreadable"
           ? t("A key file is already on this machine but cannot be read as an Ed25519 key, so saving will fail. Nothing is replaced for you: move that file aside, or restore the right one.")

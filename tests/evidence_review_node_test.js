@@ -40,7 +40,7 @@ function extract(name) {
   return SRC.slice(at, j);
 }
 
-const FNS = ["_evNum", "evidenceLeftOutHtml", "evidenceSaveBody", "_evListChanged", "_evChangedPart", "evidenceMembersHtml", "evidenceDossierHtml", "evidenceReadingHtml", "evidenceReviewHtml", "evidenceDoneHtml", "evidenceScopeRefusal"];
+const FNS = ["_evNum", "evVisible", "evidenceLeftOutHtml", "evidenceSaveBody", "_evListChanged", "_evChangedPart", "evidenceMembersHtml", "evidenceDossierHtml", "evidenceReadingHtml", "evidenceReviewHtml", "evidenceDoneHtml", "evidenceScopeRefusal"];
 const src =
   "function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;'); }\n" +
   FNS.map(extract).join("\n") + "\n" +
@@ -357,3 +357,15 @@ assert.ok(rtl.includes("\u2068مناخ\u2069"), "a right-to-left form is isolate
 const esc1 = R.evidenceReadingHtml({ reading: { expand: true, expanded_terms: [{ term: "<b>", languages: {} }] } }, t, tf);
 assert.ok(!esc1.includes("<b>") && esc1.includes("&lt;b&gt;"), "a term is escaped, never markup");
 console.log("evidence_review_node_test row 1214: reading assertions passed");
+
+// row 1261: an invisible control typed into the query or held by a ring is shown as a visible escape, never as is, so
+// it cannot reorder or hide what the review shows nor close the isolate around a word early; joiners are kept
+{
+  const ctl = rd({ expand: true, expanded_terms: [{ term: "a\u202eb", languages: { fr: ["c\u2069d"] } }],
+    not_expanded_several_senses: ["e\u200bf"], not_widened: { phrases: ["g\u200dh"], prefixes: [], near_groups: [] } });
+  assert.ok(ctl.includes("a<U+202E>b") && ctl.includes("c<U+2069>d") && ctl.includes("e<U+200B>f"), ctl);
+  assert.ok(ctl.includes("g\u200dh"), "a zero-width joiner shapes letters and is kept");
+  assert.ok(!/[\u202a-\u202e\u2066\u2067\u200b]/.test(ctl), "no bidi or zero-width control reaches the review");
+  assert.strictEqual(R.evVisible("x\ty\u0007"), "x y<U+0007>");
+  assert.strictEqual(R.evVisible(null), "");
+}
