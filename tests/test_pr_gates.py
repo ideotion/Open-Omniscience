@@ -211,7 +211,8 @@ def test_draft_warns_ready_fails(tmp_path, capsys, monkeypatch):
     body.write_text(_body(PLAIN_ROWS.replace(HEAD, other).replace(HEAD[:9], other[:9])), encoding="utf-8")
     assert pg.main(args) == 1
     assert pg.main([*args, "--draft"]) == 0
-    body.write_text(_body(PLAIN_ROWS.replace(HEAD, head).replace(HEAD[:9], head[:9])), encoding="utf-8")
+    # The full head, never head[:9]: a 9-character prefix of digits only reads as a number, not a SHA.
+    body.write_text(_body(PLAIN_ROWS.replace(HEAD, head).replace(HEAD[:9], head)), encoding="utf-8")
     assert pg.main(args) == 0
 
 
@@ -392,7 +393,8 @@ def test_criss_cross_merge_bases_are_refused(tmp_path, capsys, monkeypatch):
     else:
         raise AssertionError("criss-cross history was judged")
     body = tmp_path / "b.md"
-    body.write_text(_body(PLAIN_ROWS.replace(HEAD, head).replace(HEAD[:9], head[:9])), encoding="utf-8")
+    # The full head, never head[:9]: a 9-character prefix of digits only reads as a number, not a SHA.
+    body.write_text(_body(PLAIN_ROWS.replace(HEAD, head).replace(HEAD[:9], head)), encoding="utf-8")
     args = ["--head", head, "--base", base, "--body-file", str(body)]
     assert pg.main(args) == 1
     assert pg.main([*args, "--draft"]) == 1
