@@ -130,17 +130,18 @@ def _code_cell(text: str) -> str:
     bidirectional controls or marks, never read as Markdown and never turned into a link, even by a viewer that links
     bare web addresses; ``|`` is escaped for the table (GFM removes that backslash before it reads the span). An empty or
     all-space value is an empty cell (an empty span would show its two backticks)."""
-    if not str(text).strip():
+    body = "".join(ch for ch in _one_line(text) if ch not in _BIDI_CONTROLS)
+    if not body.strip():
         return ""
-    return _code_span("".join(ch for ch in _one_line(text) if ch not in _BIDI_CONTROLS)).replace("|", "\\|")
+    return _code_span(body).replace("|", "\\|")
 
 
 def _url_cell(url: str) -> str:
     """Row 1181: the article's address as one link whose target and text are exactly the stored address (``<…>``, with
     ``|`` escaped for the table). An address a renderer could read differently (a line break, a backslash, an entity, an
     invisible format character such as a bidirectional control or an invisible space, raw or percent-encoded) is shown as
-    code instead (``_code_cell``), so no viewer can link it to another address. Some renderers show the link text percent-decoded or an internationalised host in Unicode; the target is
-    the stored address either way."""
+    code instead (``_code_cell``), so no viewer can link it to another address. Some renderers show the link text
+    percent-decoded or an internationalised host in Unicode; the target is the stored address either way."""
     one = str(url)
     if (_WEB_ADDRESS.fullmatch(one) and not _ENTITY.search(one) and _no_hidden(one)
             and _no_hidden(urllib.parse.unquote(one))):  # a renderer may show the link text percent-decoded
