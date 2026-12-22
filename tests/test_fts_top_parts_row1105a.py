@@ -58,14 +58,8 @@ def _whole_scores(whole: Path, match: str) -> dict[int, float]:
 
 
 def _right(got: list[int], scores: dict[int, float], k: int) -> bool:
-    """``got`` is the one-file page: the same scores in the same places (a near-tie, 1e-12, may be listed either way)."""
-    want = sorted(scores, key=lambda i: (scores[i], i))[:k]
-    if len(got) != len(want) or any(i not in scores for i in got):
-        return False
-    for a, b in zip(got, want, strict=True):
-        if abs(scores[a] - scores[b]) > 1e-12 * abs(scores[b]):
-            return False
-    return True
+    """``got`` is the one-file page: the same ids in the same order as the one file lists them (near-ties by id, R1047)."""
+    return got == gr._tie_sorted(scores)[:k]
 
 
 def _part_paths(split: Path) -> list[Path]:
@@ -457,11 +451,8 @@ def test_an_error_reading_a_part_falls_back_to_the_search_as_before(tmp_path, mo
     m, split, sset = _app_split(tmp_path, monkeypatch, 67)
     eng = app_sqlite_engine(split / "open_omniscience.db")
 
-    class DriverError(Exception):
-        pass
-
     def boom(*_a, **_k):
-        raise DriverError("disk I/O error")
+        raise sqlite3.OperationalError("disk I/O error")  # a driver's error: the search ranks as before
 
     try:
         with Session(eng) as s:
@@ -475,6 +466,13 @@ def test_an_error_reading_a_part_falls_back_to_the_search_as_before(tmp_path, mo
             ids, total = _ask(m, s, "harbour")
             assert total == with_lists[1] and len(ids) == len(with_lists[0])  # ranked by the segment path, as before
             assert fts_top.STATS.get("parts_error", 0) == 1
+
+            def bug(*_a, **_k):
+                raise KeyError("not a driver's error")
+
+            monkeypatch.setattr(fts_top_parts, "parts_page", bug)  # a bug in the lists' code is raised, never hidden
+            with pytest.raises(KeyError):
+                fts_top_parts.top_page_over_parts(s, sset, "harbour", 3, cap=3)
     finally:
         eng.dispose()
         sset.close()
@@ -584,3 +582,80 @@ def test_a_source_delete_over_parts_takes_the_list_rows_of_its_articles(data, se
         assert segment_open.check_schema(con)
     finally:
         con.close()
+
+
+def test_a_lifted_bound_holds_whatever_the_library_statistics_become():
+    """A list's bound lifted to the library's statistics is never below what an unlisted row can score now: drawn over
+    lengths, frequencies and average lengths that grow and shrink. Without the average-length factor it falls below."""
+    rng = random.Random(1105)
+
+    def term(a: float, d: float, idf: float, avgdl: float) -> float:
+        return idf * (a * (gr.K1 + 1.0)) / (a + gr.K1 * (1 - gr.B + gr.B * d / avgdl))
+
+    broke_without = 0
+    for _ in range(20000):
+        a, d = rng.uniform(0.5, 30.0), rng.uniform(1.0, 400.0)
+        idf_then, idf_now = rng.uniform(1e-6, 8.0), rng.uniform(1e-6, 8.0)
+        avgdl_then, avgdl_now = rng.uniform(3.0, 200.0), rng.uniform(3.0, 200.0)
+        b = term(a, d, idf_then, avgdl_then)  # the row at the bound (no unlisted row scored more)
+        now = term(a, d, idf_now, avgdl_now)
+        assert now <= fts_top_parts.lifted_bound(b, idf_then, avgdl_then, idf_now, avgdl_now) * (1 + 1e-12)
+        broke_without += now > idf_now * (b / idf_then) * (1 + 1e-12)
+    assert broke_without > 0  # the factor is needed: without it the bound is too low somewhere
+
+
+def test_a_list_with_a_value_no_build_writes_is_not_trusted(tmp_path, monkeypatch):
+    """A negative or not-finite bound (a damaged or forged part) would lower the bound: the page is refused, never exact."""
+    rng = random.Random(5)
+    monkeypatch.setattr(fts_top, "DEPTH", 12)
+    split, _whole = _library(tmp_path, monkeypatch, 3, rng, lists=(False, True, True))
+    for path in _part_paths(split):
+        con = sqlite3.connect(path, isolation_level=None)
+        try:
+            con.execute(f"UPDATE {fts_top.WORDS} SET bound = -1.0")  # noqa: S608  # nosec B608 # a module constant
+        finally:
+            con.close()
+    monkeypatch.setenv("OO_DATA_DIR", str(split))
+    sset = g._open(split)
+    eng = app_sqlite_engine(split / "open_omniscience.db")
+    try:
+        with Session(eng) as s:
+            out: list = []
+            plan = fts_top.plan_of(s, fts.build_match("harbour", grammar=True))
+            assert fts_top_parts.parts_page(s, sset, plan, 5, outcome=out) is None
+            assert out and out[-1].reason == "bad_list"
+    finally:
+        eng.dispose()
+        sset.close()
+
+
+def test_a_page_over_parts_keeps_the_request_deadline_on_its_connection(tmp_path, monkeypatch):
+    """No rollback on the way: the connection the request's deadline is armed on stays the session's (a rollback would hand
+    it back to the pool, the deadline with it)."""
+    from src.database.maintenance import statement_deadline
+
+    m, split, sset = _app_split(tmp_path, monkeypatch, 67)
+    from sqlalchemy.pool import QueuePool
+
+    eng = app_sqlite_engine(split / "open_omniscience.db", poolclass=QueuePool)  # as the app's file engine pools
+    try:
+        with Session(eng) as s:
+            for w in _WORDS:
+                assert fts_top.build_term(s, w)
+            s.commit()
+            fts_top.STATS.clear()
+            rollbacks: list = []
+            real_rollback = s.rollback
+            monkeypatch.setattr(s, "rollback", lambda: (rollbacks.append(1), real_rollback())[1])
+            with statement_deadline(s, seconds=30):
+                before = s.connection().connection.dbapi_connection
+                _ask(m, s, "harbour")
+                assert fts_top.STATS.get("parts_used", 0) == 1  # the page came from the lists
+                _ask(m, s, "harbour rail")
+                with Session(eng) as other:  # another request takes a connection: never the one this one's deadline is on
+                    assert other.connection().connection.dbapi_connection is not before
+                    assert s.connection().connection.dbapi_connection is before
+                assert rollbacks == []  # a rollback hands the connection back to the pool, and with it the deadline
+    finally:
+        eng.dispose()
+        sset.close()

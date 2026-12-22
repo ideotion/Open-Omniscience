@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import math
 import os
 import threading
 from collections.abc import Callable, Iterator, Sequence
@@ -56,6 +57,29 @@ from dataclasses import dataclass, field
 from typing import Any
 
 _LOG = logging.getLogger(__name__)
+
+#: A query with more phrases than this is ranked as before: each phrase costs a count and a list read in every file.
+MAX_PHRASES = 16
+
+
+def _driver_errors() -> tuple[type[BaseException], ...]:
+    """The error classes of the drivers a search reads through: the standard library's, SQLAlchemy's wrapper, and
+    sqlcipher3's own (it shares no base class with sqlite3's)."""
+    import sqlite3
+
+    from sqlalchemy.exc import DBAPIError
+
+    out: list[type[BaseException]] = [sqlite3.Error, DBAPIError]
+    try:
+        from sqlcipher3 import dbapi2 as _sqlcipher  # type: ignore[import-not-found,unused-ignore]
+
+        out.append(_sqlcipher.Error)
+    except ImportError:  # pragma: no cover - a build without SQLCipher has no encrypted part to read
+        pass
+    return tuple(out)
+
+
+_DRIVER_ERRORS = _driver_errors()
 
 
 def part_min() -> int:
@@ -111,12 +135,14 @@ def _session_over(con: Any) -> Iterator[Any]:
     from sqlalchemy.orm import Session
     from sqlalchemy.pool import StaticPool
 
-    eng = create_engine("sqlite://", creator=lambda: _NoClose(con), poolclass=StaticPool, hide_parameters=True)
+    eng = None
     try:
+        eng = create_engine("sqlite://", creator=lambda: _NoClose(con), poolclass=StaticPool, hide_parameters=True)
         with Session(bind=eng) as s:
             yield s
     finally:
-        eng.dispose()
+        if eng is not None:
+            eng.dispose()
 
 
 def build_part_lists(con: Any, *, stop: threading.Event | None = None) -> int:
@@ -221,6 +247,10 @@ def _list_of(con: Any, term: str, totals: Any, weights: tuple[float, float],
 
 class _No(Exception):
     """The page cannot be proved from the lists (the reason is counted, never the query)."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason  # one of this module's fixed words
 
 
 @dataclass
@@ -403,6 +433,8 @@ def _prepare(label: int, reads: Any, gate: str, leaving: list[int] | None, plan:
     state = _state(reads) if meta else ()
     usable = (len(meta) == len(terms) and state[1:2] == (tok,)
               and all(float(m[1]) == weights[0] and float(m[2]) == weights[1] and int(m[9]) >= k for m in meta.values()))
+    if usable and not all(_sane(m) for m in meta.values()):
+        raise _No("bad_list")  # a value no build writes: the lists are not trusted
     f = _File(label, reads, gate, totals, {}, {p.index: {} for p in plan.phrases}, {})
     # Read again at the end: the page stands only when the index (its totals key moves with any write to it) and, when used,
     # the lists (the same build, rows and state) are what they were here.
@@ -460,6 +492,17 @@ def _prepare(label: int, reads: Any, gate: str, leaving: list[int] | None, plan:
     return f
 
 
+def _sane(m: Any) -> bool:
+    """A list's meta row as a build writes it: finite numbers of the right sign (a forged or damaged value would lower the
+    bound and pass a page as exact)."""
+    try:
+        rows, tokens, hits, bound, depth, n = int(m[3]), float(m[4]), int(m[5]), float(m[8]), int(m[9]), int(m[10])
+    except (TypeError, ValueError):
+        return False
+    return (rows > 0 and math.isfinite(tokens) and tokens > 0 and 0 < hits <= rows and math.isfinite(bound) and bound >= 0
+            and depth > 0 and 0 <= n <= depth + 1 and int(m[6]) >= 0)
+
+
 def _owner_ranges(seg_set: Any) -> list[tuple[int, int]]:
     return [(int(s.id_lo), int(s.id_hi)) for s in seg_set.segments if getattr(s, "seg_no", 0) >= 1]
 
@@ -477,7 +520,8 @@ def _part_gate(session: Any) -> tuple[list[int], str]:
 
 
 def parts_page(session: Any, seg_set: Any, plan: Any, k: int, *, weights: tuple[float, float] | None = None,
-               check_bound: bool = True, outcome: list | None = None) -> tuple[list[int], dict[int, int]] | None:
+               check_bound: bool = True, outcome: list | None = None,
+               watch: Any = None) -> tuple[list[int], dict[int, int]] | None:
     """The first ``k`` ids of the ranking one file holding the whole library would give for ``plan`` (main file and every
     part of ``seg_set``), and the part of each id that is in a part; None when that cannot be proved (module text)."""
     from src.database import fts, fts_top
@@ -505,18 +549,19 @@ def parts_page(session: Any, seg_set: Any, plan: Any, k: int, *, weights: tuple[
             got = _prepare(0, main_reads, fts._user_gate(), None, plan, k, (wt, wb), tok)
             if got is not None and any(lo <= i <= hi for i in got.lengths for lo, hi in ranges):
                 raise _No("overlap")  # a part's number in the main file: the part's row is the one listed (segment_search)
-            files = ([got] if got is not None else []) + _prepare_parts(stack, seg_set, part_gate, leaving, plan, k, (wt, wb), tok)
+            files = ([got] if got is not None else []) + _prepare_parts(stack, seg_set, part_gate, leaving, plan, k, (wt, wb), tok, watch)
             return _rank(files, plan, k, (wt, wb), check_bound, no, outcome)
         except _No as exc:
-            return no(str(exc))
+            return no(exc.reason)
         except gr.TextMoved:
             return no("length_moved")
 
 
 def _prepare_parts(stack: contextlib.ExitStack, seg_set: Any, gate: str, leaving: list[int], plan: Any, k: int,
-                   weights: tuple[float, float], tok: str) -> list[_File]:
+                   weights: tuple[float, float], tok: str, watch: Any = None) -> list[_File]:
     """Each part's :func:`_prepare`, its connection borrowed until ``stack`` closes (the page's end), so no close or
-    rollover takes it while the page reads it again."""
+    rollover takes it while the page reads it again; under ``watch`` (the request's deadline and memory stop, as
+    ``segment_search.fan_out`` arms it) while it is lent."""
     out: list[_File] = []
     for seg in sorted(seg_set.segments, key=lambda s: s.seg_no):
         if seg.seg_no < 1:
@@ -524,11 +569,35 @@ def _prepare_parts(stack: contextlib.ExitStack, seg_set: Any, gate: str, leaving
         con = stack.enter_context(seg_set.borrow(seg.seg_no))
         if con is None:
             raise _No("part_not_open")  # the search says which parts it could not read; this page cannot
+        _arm(stack, con, watch)
         got = _prepare(seg.seg_no, con, gate, leaving, plan, k, weights, tok)
         if got is None:
             continue
         out.append(got)
     return out
+
+
+def _arm(stack: contextlib.ExitStack, con: Any, watch: Any) -> None:
+    """The request's deadline and memory stop on a borrowed part connection, taken off when ``stack`` closes."""
+    if watch is None:
+        return
+    from src.database.segment_search import PROGRESS_STEPS
+
+    con.set_progress_handler(watch.check, PROGRESS_STEPS)
+    stack.callback(_disarm, con)
+
+
+def _disarm(con: Any) -> None:
+    with contextlib.suppress(Exception):
+        con.set_progress_handler(None, 0)
+
+
+def lifted_bound(b: float, idf_then: float, avgdl_then: float, idf_now: float, avgdl_now: float) -> float:
+    """A list's bound ``b`` (no unlisted row scored more for its word, with the build's idf and average length) lifted to
+    the library's statistics. The term is idf * a(K1+1)/(a + K1(1 - B + B d/avgdl)): its idf part scales by
+    ``idf_now/idf_then``, and a longer average length raises it by at most ``avgdl_now/avgdl_then`` (a shorter one only
+    lowers it)."""
+    return idf_now * (b / idf_then) * max(1.0, avgdl_now / avgdl_then)
 
 
 def _rank(files: list[_File], plan: Any, k: int, weights: tuple[float, float], check_bound: bool,
@@ -547,12 +616,14 @@ def _rank(files: list[_File], plan: Any, k: int, weights: tuple[float, float], c
 
     def phrase_bound(f: _File, pi: int) -> float:
         b, idf_then, avgdl_then = f.listed[pi]
-        return shared.idf[pi] * (b / idf_then) * max(1.0, avgdl / avgdl_then)
+        return lifted_bound(b, idf_then, avgdl_then, shared.idf[pi], avgdl)
 
     def factor(f: _File) -> float:
         file_avgdl = f.totals.tokens / f.totals.rows
-        return max(1.0, avgdl / file_avgdl) * max(shared.idf[pi] / gr.idf(f.totals.rows, f.hits[pi]) for pi in positive
-                                                    if f.hits.get(pi))
+        ratios = [shared.idf[pi] / gr.idf(f.totals.rows, f.hits[pi]) for pi in positive if f.hits.get(pi)]
+        if not ratios:
+            raise _No("moved")  # rows ranked although no phrase counted any: the file was written between the two reads
+        return max(1.0, avgdl / file_avgdl) * max(ratios)
 
     unseen = 0.0
     for f in files:
@@ -645,36 +716,51 @@ def top_page_over_parts(session: Any, seg_set: Any, query: str, k: int, *, cap: 
     )
     if not has or match is None or neg or extra:
         return None
+    from src.database.maintenance import other_connection_watch
+
+    watch = other_connection_watch(session)  # the request's deadline and memory stop, on the parts' statements too
     try:
         plan = fts_top.plan_of(session, match)
         if plan is None or plan.prefixes or any(fts_top.is_prefix(t) for t in plan.terms.values()):
             return None  # parts have no prefix lists: ranked as before
-        if not _capped_over_parts(session, seg_set, plan, cap):
+        if len(plan.phrases) > MAX_PHRASES:
+            return None  # every phrase costs a count and a list read in every file: ranked as before
+        if not _capped_over_parts(session, seg_set, plan, cap, watch):
             return None  # the list's total is a real count: the search answers it as before
         outcome: list = []
-        got = parts_page(session, seg_set, plan, k, outcome=outcome)
+        got = parts_page(session, seg_set, plan, k, outcome=outcome, watch=watch)
         for _ in range(2):  # a file's index moved during the read (a collector write): read again
             if got is not None or not outcome or outcome[-1].reason != "moved":
                 break
-            session.rollback()
-            got = parts_page(session, seg_set, plan, k, outcome=outcome)
+            # No rollback here or on success: each statement already reads the latest commit (pysqlite starts no
+            # transaction for a read), and a rollback hands the session's connection, on which an enclosing
+            # statement_deadline armed its handler, back to the pool.
+            got = parts_page(session, seg_set, plan, k, outcome=outcome, watch=watch)
         return got
-    except Exception as exc:  # noqa: BLE001 - either driver's error (sqlcipher3's shares no base with sqlite3's), an interrupt
-        # from a close: the search ranks as before, as segment_search.fan_out does for a part it cannot read
-        from src.database.maintenance import StatementTimeout
+    except _DRIVER_ERRORS as exc:
+        # Either driver's error (sqlcipher3's shares no base with sqlite3's), an interrupt from a close: the search ranks
+        # as before, as segment_search.fan_out does for a part it cannot read. Any other error is a bug, and raised.
+        if watch is not None and watch.stopped is not None:
+            watch.raise_if_stopped()  # the request's deadline or memory stop on a part: the caller's to handle
+        fts_top._count("parts_error")
         from src.monitoring.engine_text import engine_text
 
-        if isinstance(exc, StatementTimeout):
-            raise  # a deadline or a memory stop is the caller's to handle
-        fts_top._count("parts_error")
         _LOG.warning("search top lists over parts not read: %s", engine_text(exc))
-        session.rollback()
+        session.rollback()  # a failed statement: the session's state is ended before the search ranks as before
         return None
-    finally:
-        session.rollback()
 
 
-def _capped_over_parts(session: Any, seg_set: Any, plan: Any, cap: int) -> bool:
+def _count_part(seg_set: Any, seg_no: int, one: Callable[[Any, str], int], gate: str, watch: Any) -> int | None:
+    """``one`` on part ``seg_no`` under ``watch``; None when the part is not open (no count)."""
+    with contextlib.ExitStack() as stack:
+        con = stack.enter_context(seg_set.borrow(seg_no))
+        if con is None:
+            return None
+        _arm(stack, con, watch)
+        return one(con, gate)
+
+
+def _capped_over_parts(session: Any, seg_set: Any, plan: Any, cap: int, watch: Any = None) -> bool:
     """More than ``cap`` articles of the whole library hold the query and pass the user gate (counted per file, each up to
     the cap)."""
     from src.database import fts
@@ -692,8 +778,8 @@ def _capped_over_parts(session: Any, seg_set: Any, plan: Any, cap: int) -> bool:
             break
         if seg.seg_no < 1:
             continue
-        with seg_set.borrow(seg.seg_no) as con:
-            if con is None:
-                return False
-            n += one(con, part_gate)
+        got = _count_part(seg_set, seg.seg_no, one, part_gate, watch)
+        if got is None:
+            return False
+        n += got
     return n > cap

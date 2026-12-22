@@ -2891,7 +2891,9 @@ def _query_articles(
     call. The ids are the same by construction: every id on the page was read from the
     article table moments earlier in the same read transaction, and the row load only keeps
     the ids it finds. A segmented search still loads its page (a segment that fails while
-    its rows load leaves the set, which only a load can tell), then returns the ids.
+    its rows load leaves the set, which only a load can tell), then returns the ids; a page
+    from the search top lists over parts (row 1105 A) returns its ids without a load, since
+    every id on it was read from its file in the same pass that proved the page.
 
     ``capped`` (a dict the caller passes in) gets ``{"cap": N}`` when a text query matched MORE
     articles than the N candidates full-text search ranks (R864, row 508): the total is then the
