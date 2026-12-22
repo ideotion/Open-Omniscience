@@ -651,8 +651,12 @@ def test_a_lifted_bound_holds_whatever_the_library_statistics_become():
     ("index10", "block", "x", "bad_list"),
     ("index10", "block", b"\x00" * 40, "bad_list"),  # MATCH would find nothing and the part would drop out of the page
     ("index10", "block", b"\x00" * 4 + b"\x01\x01" + b"\x00" * (2 << 20), "bad_list"),  # a valid header, too long
-    ("index10", "block", b"\x00" * 4 + b"\x01" + _varint(2**31) + b"\x00\x00\x00", "bad_list"),  # 0 segments to FTS5
+    # 0 segments to FTS5 (it reads 31 bits), and more segments than FTS5 allows:
+    ("index10", "block", b"\x00" * 4 + b"\x01" + _varint(2**31) + b"\x00\x00\x00", "bad_list"),
     ("index10", "block", b"\x00" * 4 + b"\x01" + _varint(2**32) + b"\x00\x00\x00", "bad_list"),
+    ("index10", "block", b"\x00" * 4 + b"\x01" + _varint(2001) + b"\x00\x00\x00", "bad_list"),
+    ("zerotok", "", False, "bad_list"),  # averages with no token over rows that hold the word
+    ("zerotok", "", True, "bad_list"),  # ... and no segment either: the rows' sizes still show words
 ])
 def test_a_list_with_a_value_no_build_writes_is_not_trusted(tmp_path, monkeypatch, table, column, value, reason):
     """A damaged or forged value in a part's lists or index is refused (bad_list, or bad_value where a stored value cannot be
@@ -668,11 +672,17 @@ def test_a_list_with_a_value_no_build_writes_is_not_trusted(tmp_path, monkeypatc
     monkeypatch.setattr(fts_top, "DEPTH", 12)
     split, _whole = _library(tmp_path, monkeypatch, 3, rng, lists=(False, True, True))
     name = {"words": fts_top.WORDS, "top": fts_top.TOP, "changes": fts_top.CHANGES, "index": "article_fts_data",
-            "docsize": "article_fts_docsize", "both": "", "nostats": "", "index10": "article_fts_data"}[table]
+            "docsize": "article_fts_docsize", "both": "", "nostats": "", "index10": "article_fts_data", "zerotok": ""}[table]
     for path in _part_paths(split):
         con = sqlite3.connect(path, isolation_level=None)
         try:
-            if table == "nostats":
+            if table == "zerotok":
+                (avg,) = con.execute("SELECT block FROM article_fts_data WHERE id = 1").fetchone()
+                rows, _i = gr._varint(bytes(avg), 0)
+                con.execute("UPDATE article_fts_data SET block = ? WHERE id = 1", (_varint(rows) + b"\x00\x00",))
+                if value:
+                    con.execute("UPDATE article_fts_data SET block = ? WHERE id = 10", (b"\x00" * 40,))
+            elif table == "nostats":
                 con.execute("DELETE FROM article_fts_data WHERE id = 1")
                 con.execute("DELETE FROM article_fts_docsize")
             elif table == "both":
@@ -948,20 +958,39 @@ def test_the_blob_limits_fit_the_index_columns(tmp_path):
 
 
 def test_an_honest_part_whose_rows_hold_no_token_is_not_refused():
-    """FTS5 writes rows but no segment for rows that hold no token: nothing can match them, and such a file is no damage."""
+    """FTS5 writes rows but no segment for rows that hold no token: nothing can match them, and such a file is no damage. The
+    file is read through the page's own preparation, never refused."""
     from src.database import fts as fts_mod
 
     con = sqlite3.connect(":memory:")
     try:
-        con.execute("CREATE TABLE articles (id INTEGER PRIMARY KEY, title TEXT, content TEXT)")
+        con.execute("CREATE TABLE articles (id INTEGER PRIMARY KEY, title TEXT, content TEXT, quarantined INTEGER DEFAULT 0)")
         con.execute(fts_mod._article_fts_ddl())
         con.executemany("INSERT INTO article_fts(rowid, title, content) VALUES (?, '', '')", [(1,), (2,)])
         con.commit()
         totals = gr.file_totals(con)
         assert totals is not None and totals.rows == 2 and totals.tokens == 0
-        assert fts_top_parts._segments(con) == 0  # so the check asks for tokens first
-        con.executemany("INSERT INTO article_fts(rowid, title, content) VALUES (?, 'harbour', '')", [(3,)])
-        con.commit()
-        assert fts_top_parts._segments(con) >= 1
+        assert fts_top_parts._segments(con) == 0
+        match = fts.build_match("harbour", grammar=True)
+        tree, phrases = gr.phrases_of(match)
+        plan = fts_top.Plan(match, tree, list(phrases), {p.index: "harbour" for p in phrases}, {})
+        f = fts_top_parts._prepare(1, con, "", [], plan, 5, fts._bm25_weights(), gr._tokenizer_of(con))
+        assert f is not None and not any(f.hits.values())  # its rows count in the statistics; nothing of it matches
     finally:
         con.close()
+
+
+def test_the_structure_record_is_read_as_fts5_reads_it():
+    """Segment counts in 31 bits, as FTS5's 32-bit varint read keeps them, and none past FTS5's most segments."""
+    def seg(levels: int, segments: int) -> int:
+        con = sqlite3.connect(":memory:")
+        try:
+            con.execute("CREATE TABLE article_fts_data (id INTEGER PRIMARY KEY, block BLOB)")
+            con.execute("INSERT INTO article_fts_data VALUES (10, ?)", (b"\x00" * 4 + _varint(levels) + _varint(segments),))
+            return fts_top_parts._segments(con)
+        finally:
+            con.close()
+
+    assert seg(1, 3) == 3
+    assert seg(1, 2**31 + 1) == 1  # FTS5 reads 1
+    assert seg(1, 2001) == 0 and seg(2001, 1) == 0  # past FTS5_MAX_SEGMENT: no index's

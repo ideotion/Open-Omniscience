@@ -508,9 +508,11 @@ def _prepare(label: int, reads: Any, gate: str, leaving: list[int] | None, plan:
                 for p in plan.phrases):
             raise _No("bad_list")
         return None
-    if totals.tokens > 0 and _segments(reads) < 1:
-        # Tokens but no segment: MATCH would find nothing here, and the file would drop out of the page. (An index whose rows
-        # hold no token writes no segment, and nothing can match it.)
+    if _segments(reads) < 1 and (totals.tokens > 0 or reads.execute(
+            "SELECT 1 FROM article_fts_docsize WHERE typeof(sz) <> 'blob' OR sz <> zeroblob(length(sz)) LIMIT 1", {}).fetchone()):
+        # Words but no segment: MATCH would find nothing here, and the file would drop out of the page. Only an index whose
+        # rows all hold no word writes no segment: its averages say no token AND every row's size is zero (both are read,
+        # so neither alone, if damaged, lets a file with words through as empty).
         raise _No("bad_list")
     if gr._tokenizer_of(reads) != tok:
         raise _No("tokenizer")  # other terms: the library's statistics would add up words that differ
@@ -533,6 +535,8 @@ def _prepare(label: int, reads: Any, gate: str, leaving: list[int] | None, plan:
     f.start.append(totals.key)
     f.hits = {p.index: int(reads.execute("SELECT count(*) FROM (SELECT rowid FROM article_fts WHERE article_fts MATCH :q)",
                                          {"q": p.match}).fetchone()[0] or 0) for p in plan.phrases}
+    if totals.tokens < max(f.hits.values(), default=0):
+        raise _No("bad_list")  # fewer tokens than rows holding a word of the query: averages no index writes
     if not any(f.hits.values()):
         return f  # no row of the query: its statistics count, nothing else
     if not usable:
