@@ -19,14 +19,16 @@ the street view's frame budget on the reference machine, and the live robots, te
 subnational law source with one regional law ingested end to end. No subnational jurisdiction is tracked or
 verified yet. Speed figures below come from synthetic libraries on build machines and say so beside each one.
 The translated text is written by AI and says so.
-**The two per-release checks ran on main's code
-`af8162445` (2026-12-19), in a sandbox:** the no-telemetry claim was re-checked (the socket-importer ratchet and
-the airplane socket guard pass, 84 tests; since 0.6.0 no module was added to the ratchet's allowlist, and the two
-new hosts, `api.crossref.org` and `ucdp.uu.se`, are each reached only on a consented click), and the encrypted
-click-through walked two seeded encrypted states in through the real unlock screen, each measured encrypted at rest
-before and after; 173 of 176 coverage rows verified and 3 blocked, as at 0.6.0, none of them a failure: the AI
-pill's "starting" and "serving" states need a local AI backend the sandbox does not have, and the post-import
-content drill needs a prepared import artifact the run was not given. Nothing it found was caused by encryption.
+**The two per-release checks ran on main's code `af8162445` (2026-12-19), in a sandbox:** the no-telemetry claim was
+re-checked (the socket-importer ratchet and the airplane socket guard pass, 84 tests, and pass again on main's code
+`26fbd1aa2` (2026-12-22), the code this release ships; since 0.6.0 one module joined the ratchet's allowlist,
+`src/safety/data_volume.py`, for the IPv6 listening socket of the drive-waiting page, which never connects anywhere
+(row 1176); the two new hosts, `api.crossref.org` and `ucdp.uu.se`, are each reached only on a consented click), and
+the encrypted click-through walked two seeded encrypted states in through the real unlock screen, each measured
+encrypted at rest before and after; 173 of 176 coverage rows verified and 3 blocked, as at 0.6.0, none of them a
+failure: the AI pill's "starting" and "serving" states need a local AI backend the sandbox does not have, and the
+post-import content drill needs a prepared import artifact the run was not given. Nothing it found was caused by
+encryption.
 The per-item lines this section is drawn
 from are in `docs/process/release-notes-0.7.0-lines.md` (and `release-notes-0.8.0-lines.md` for most of the
 early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv` carry the PR numbers.
@@ -77,20 +79,24 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   signer lines show the keys the signature was checked with. In 0.2.0 to 0.6.0 a crafted custody or evidence bundle
   (and in 0.5.0 and 0.6.0 a claim-trail bundle) could show a false "VERIFIED : True" line; the exit code was always
   right.
-- **Search text out of the local log** (row 1237): searches and exports no longer write what you typed into
+- **Search text out of the API log** (row 1237): searches and exports no longer write what you typed into
   `audit/api.log`, which now notes only the search's length and whether it used operators; at start-up, lines older
   versions wrote are rewritten without it, every other line kept. Affected: 0.2.0 to 0.6.0; copies of the log made
-  before the update, and lines printed to a terminal or service journal, keep the old text.
-- **A web page you visit can no longer change things in the app** (rows 1078, 1034, 1120): every request that
-  changes something must carry a token the app makes at each start (a program running on your computer can still
-  read it); the panic wipe, the uninstall and declining the legal documents, which another program on this computer
-  could trigger before, are accepted only from the app's own page, and the panic wipe and uninstall also work from the
-  lock screen; the Quit button of the "waiting for the data drive" page is accepted only from that page. Affected:
-  the token, 0.2.0 to 0.6.0; the Quit button, 0.5.0 to 0.6.0.
-- **Nothing kept in the browser** (rows 1025, 1027, 1077): no browser cache of pages and answers; with history off,
-  no open search tabs in the browser's storage and no last search in simple mode's session storage; the panic
-  wipe removes the personal entries the page kept in the browser. The wipe messages no longer claim to clear the
-  browser's cache.
+  before the update, and lines printed to a terminal or service journal, keep the old text. Other logs still record
+  their own queries: the source search and the web discovery logs (`audit/source_management_api.log`,
+  `audit/duckduckgo.log`).
+- **A web page you visit can no longer change things in the app** (rows 1078, 1034, 1120): every request that changes
+  something must carry a token the app makes at each start; the panic wipe, the uninstall and declining the legal
+  documents, which a plain request could trigger before, are accepted only from the app's own page, and the panic wipe
+  and uninstall also work from the lock screen; the Quit button of the "waiting for the data drive" page is accepted
+  only from that page. Stated limit: a program running on your computer can still read the token and send the same
+  requests (it could delete the files itself anyway). Affected: the token and the wipe, 0.2.0 to 0.6.0; the Quit
+  button, 0.5.0 to 0.6.0.
+- **Less kept in the browser** (rows 1025, 1027, 1077): no browser cache of pages and answers; with history off, no
+  open search tabs in the browser's storage and no last search in simple mode's session storage; the panic wipe
+  removes the personal entries the page kept in the browser. The wipe messages no longer claim to clear the browser's
+  cache. The browser's own history (the addresses of pages the app opened) is out of the app's reach: clear it
+  yourself.
 - **Crafted files** (rows 1033, 1035, 1036): a trail bundle or a backup built to exhaust memory is refused with a
   plain reason, and each compressed text expands only to the size it declares; one declaring more than 256 MiB is
   refused, including one an older version stored.
@@ -105,12 +111,12 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   articles the review showed, not only their count; an article id too large for the database is refused as an invalid
   request; the review says that date, source and language filters are not applied. (Leaving out set-aside articles,
   rows 1178 and 1188, shipped in 0.6.0.)
-- **Evidence from a search reads the query as Search does** (row 1214): a methods appendix or signed evidence bundle made
-  from a search holds exactly the articles the query matches as Search reads it, including the forms in other
+- **Evidence from a search reads the query as Search does** (row 1214): a methods appendix or signed evidence bundle
+  made from a search holds exactly the articles the query matches as Search reads it, including the forms in other
   languages Search adds, the meanings you pinned and the NEAR distance (the Search tab's source, language and date
   filters still do not reach the file: row 1180); the file records how the search was read, and saving a signed
-  evidence bundle is refused if the search matches other articles since its review. In 0.4.0 to 0.6.0 these files
-  read the query's words literally, so they could hold fewer articles than Search listed.
+  evidence bundle is refused if the search matches other articles since its review. In 0.4.0 to 0.6.0 these files read
+  the query's words literally, so they could hold fewer articles than Search listed.
 - **Capped CSV exports say so** (row 1137): every row of a search's CSV export says whether the search reached its
   cap ("Cap Applied") and how many articles matched in total ("Matches Total", empty when that could not be
   counted), and such a file is named
@@ -331,13 +337,12 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   text into the local log file `audit/api.log` (fixed in 0.7.0, which also removes past lines). This is in 0.2.0 to
   0.6.0.
 - **Offline checkers misled on screen** (rows 1227, 1228; added after the release commit): the offline checkers can be
-  misled on screen by a crafted bundle. `scripts/verify_custody.py` and `scripts/verify_evidence.py` print text from
-  the bundle as it is in 0.2.0 to 0.5.0, and in 0.6.0 escape it but can still let a long or wide field wrap to the
-  start of a row; `scripts/verify_claim_trail.py` (in 0.5.0 and 0.6.0) prints it as it is. So a bundle can show a line
-  that reads "VERIFIED : True", even above the real verdict. The exit code was always right: 0 means verified,
-  anything else does not. Fixed in 0.7.0 (#2763 and row 1214): every checker prints bundle text escaped, and cut or
-  wrapped with an indent, shows the keys the signature was checked with, and ends every check of a bundle with a
-  RESULT line built from its exit code alone.
+  misled on screen by a crafted bundle. In 0.2.0 to 0.6.0 (`scripts/verify_custody.py`, `scripts/verify_evidence.py`)
+  and in 0.5.0 and 0.6.0 (`scripts/verify_claim_trail.py`), a crafted bundle can make the output show a line that
+  reads "VERIFIED : True", even above the real verdict. The exit code was always right: 0 means verified, anything
+  else does not. Fixed in 0.7.0 (#2763 and row 1214): every checker prints bundle text escaped, and cut or wrapped
+  with an indent, shows the keys the signature was checked with, and ends every check of a bundle with a RESULT line
+  built from its exit code alone.
 - **Memory during the background source check** (row 1111 follow-up): on a very large library, the background check that
   qualifies sources can still use a lot of memory, because it loads the list of every article of every source it
   checks at once. This is in 0.3.0 to 0.6.0, and a fix is planned for a later release.
