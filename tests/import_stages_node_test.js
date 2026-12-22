@@ -917,6 +917,12 @@ test("1246: one backup ran beside the left-out ones: its own figure and outcome,
   assert(line.indexOf("700 articles planned") !== -1 && line.indexOf("did not complete") !== -1 && line.indexOf("Left out: 2") !== -1, line);
 });
 
+test("1246: a left-out report listed first never takes over the line of a run that failed", () => {
+  const s = mod._uxImRunSummary([lo(), rep({ filename: "restore-2.json", outcome: "killed" }), rep({ filename: "restore-1.json" })]);
+  assert(s.filename === "restore-2.json" && s.kind !== "leftout" && s.outcome === "killed" && s.left_out_total === 2, JSON.stringify(s));
+  assert(mod._uxImLastLineHtml(s, t, tf).indexOf("did not complete") !== -1);
+});
+
 test("1246: a run where only the left-out report exists claims no articles and no failure", () => {
   const s = mod._uxImRunSummary([lo()]);
   const line = mod._uxImLastLineHtml(s, t, tf);

@@ -1268,11 +1268,14 @@
       if (ran.length === 1) return { ...ran[0], left_out_total: leftOut };
       const whole = ran.length > 0 && ran.every((r) => r.articles != null && r.articles_basis === "merged");
       const failed = ran.find((r) => r.outcome && r.outcome !== "ok");
+      // The line stands on the newest report that RAN (its link, kind and outcome), never on the left-out one, whatever
+      // order the files' times put them in.
+      const top = ran[0] || head;
       return {
-        ...head,
+        ...top,
         articles: whole ? ran.reduce((a, r) => a + Number(r.articles || 0), 0) : null,
-        articles_basis: whole ? "merged" : head.articles_basis,
-        outcome: failed ? failed.outcome : head.outcome,
+        articles_basis: whole ? "merged" : top.articles_basis,
+        outcome: failed ? failed.outcome : top.outcome,
         newly_followed: members.reduce((a, r) => a + Number(r.newly_followed || 0), 0),
         lanes_owed: members.reduce((a, r) => a + Number(r.lanes_owed || 0), 0),
         left_out_total: leftOut,
