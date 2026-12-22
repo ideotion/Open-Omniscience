@@ -75,6 +75,8 @@ _MAX_AVERAGES_BLOB = 3 * 9
 _MAX_STRUCTURE_BLOB = 1 << 20
 #: FTS5's marker of a version-2 structure record, after its 4-byte cookie (``FTS5_STRUCTURE_V2``).
 _STRUCTURE_V2 = b"\xff\x00\x00\x01"
+#: FTS5's most segments (``FTS5_MAX_SEGMENT``): a structure record claiming more levels or segments is no index's.
+_MAX_SEGMENTS = 2000
 _SPENT = threading.local()
 
 
@@ -331,8 +333,13 @@ def _segments(reads: Any) -> int:
     i = 4 + (len(_STRUCTURE_V2) if blob[4:8] == _STRUCTURE_V2 else 0)
     if len(blob) <= i:
         return 0
-    _levels, i = gr._varint(blob, i)
+    # FTS5 reads both counts as 32-bit varints (``fts5GetVarint32``: the low 31 bits), so read them the same way: a count
+    # that is large in 64 bits and zero to FTS5 must not pass here as "has segments".
+    levels, i = gr._varint(blob, i)
     segments, _i = gr._varint(blob, i)
+    levels, segments = levels & 0x7FFFFFFF, segments & 0x7FFFFFFF
+    if levels > _MAX_SEGMENTS or segments > _MAX_SEGMENTS:
+        return 0  # no index's: refused as if empty of segments
     return segments
 
 
@@ -359,7 +366,8 @@ def _lengths(f: _File, ids: Sequence[int]) -> dict[int, int]:
         # Type and length in SQL first, the value only when it is bytes of a size an index writes (length() of a blob reads
         # no content): a number or text there would make bytes(n) build n bytes, a long blob would be fetched whole.
         for rid, kind, size, sz in f.reads.execute(
-            "SELECT id, typeof(sz), length(sz), CASE WHEN typeof(sz) = 'blob' AND length(sz) <= :m THEN sz END"
+            "SELECT id, typeof(sz), CASE WHEN typeof(sz) = 'blob' THEN length(sz) END,"
+            " CASE WHEN typeof(sz) = 'blob' AND length(sz) <= :m THEN sz END"
             " FROM article_fts_docsize WHERE id IN (SELECT value FROM json_each(:ids))",
             {"m": _MAX_SIZE_BLOB, "ids": gr._ids_json(ids[at : at + gr._CHUNK])},
         ):
@@ -485,9 +493,10 @@ def _prepare(label: int, reads: Any, gate: str, leaving: list[int] | None, plan:
     from src.database import global_rank as gr
 
     # The averages (1) and structure (10) records, checked in SQL before either is fetched: bytes, of a length an index writes
-    # (length() of a blob reads no content; of a number it counts digits, which typeof() refuses first).
-    for rid, kind, size in reads.execute("SELECT id, typeof(block), length(block) FROM article_fts_data WHERE id IN (1, 10)",
-                                         {}).fetchall():
+    # (length() is taken of a blob only, which reads no content; any other type is refused).
+    for rid, kind, size in reads.execute(
+            "SELECT id, typeof(block), CASE WHEN typeof(block) = 'blob' THEN length(block) END FROM article_fts_data"
+            " WHERE id IN (1, 10)", {}).fetchall():
         if str(kind) not in ("blob", "null") or int(size or 0) > (_MAX_AVERAGES_BLOB if int(rid) == 1 else _MAX_STRUCTURE_BLOB):
             raise _No("bad_list")
     totals = gr.file_totals(reads)
@@ -499,8 +508,10 @@ def _prepare(label: int, reads: Any, gate: str, leaving: list[int] | None, plan:
                 for p in plan.phrases):
             raise _No("bad_list")
         return None
-    if _segments(reads) < 1:
-        raise _No("bad_list")  # rows but no segment: MATCH would find nothing here, and the file would drop out of the page
+    if totals.tokens > 0 and _segments(reads) < 1:
+        # Tokens but no segment: MATCH would find nothing here, and the file would drop out of the page. (An index whose rows
+        # hold no token writes no segment, and nothing can match it.)
+        raise _No("bad_list")
     if gr._tokenizer_of(reads) != tok:
         raise _No("tokenizer")  # other terms: the library's statistics would add up words that differ
 

@@ -650,7 +650,9 @@ def test_a_lifted_bound_holds_whatever_the_library_statistics_become():
     ("index10", "block", 2**62, "bad_list"),  # the structure record: a number, text, no segments, or longer than any index's
     ("index10", "block", "x", "bad_list"),
     ("index10", "block", b"\x00" * 40, "bad_list"),  # MATCH would find nothing and the part would drop out of the page
-    ("index10", "block", b"\x00" * (2 << 20), "bad_list"),
+    ("index10", "block", b"\x00" * 4 + b"\x01\x01" + b"\x00" * (2 << 20), "bad_list"),  # a valid header, too long
+    ("index10", "block", b"\x00" * 4 + b"\x01" + _varint(2**31) + b"\x00\x00\x00", "bad_list"),  # 0 segments to FTS5
+    ("index10", "block", b"\x00" * 4 + b"\x01" + _varint(2**32) + b"\x00\x00\x00", "bad_list"),
 ])
 def test_a_list_with_a_value_no_build_writes_is_not_trusted(tmp_path, monkeypatch, table, column, value, reason):
     """A damaged or forged value in a part's lists or index is refused (bad_list, or bad_value where a stored value cannot be
@@ -943,3 +945,23 @@ def test_the_blob_limits_fit_the_index_columns(tmp_path):
         con.close()
     assert 9 * ncols == fts_top_parts._MAX_SIZE_BLOB
     assert 9 * (ncols + 1) == fts_top_parts._MAX_AVERAGES_BLOB
+
+
+def test_an_honest_part_whose_rows_hold_no_token_is_not_refused():
+    """FTS5 writes rows but no segment for rows that hold no token: nothing can match them, and such a file is no damage."""
+    from src.database import fts as fts_mod
+
+    con = sqlite3.connect(":memory:")
+    try:
+        con.execute("CREATE TABLE articles (id INTEGER PRIMARY KEY, title TEXT, content TEXT)")
+        con.execute(fts_mod._article_fts_ddl())
+        con.executemany("INSERT INTO article_fts(rowid, title, content) VALUES (?, '', '')", [(1,), (2,)])
+        con.commit()
+        totals = gr.file_totals(con)
+        assert totals is not None and totals.rows == 2 and totals.tokens == 0
+        assert fts_top_parts._segments(con) == 0  # so the check asks for tokens first
+        con.executemany("INSERT INTO article_fts(rowid, title, content) VALUES (?, 'harbour', '')", [(3,)])
+        con.commit()
+        assert fts_top_parts._segments(con) >= 1
+    finally:
+        con.close()
