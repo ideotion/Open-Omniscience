@@ -149,7 +149,7 @@ def test_a_page_refused_by_pypdf_refuses_the_whole_file_rather_than_storing_the_
     ])
     text, reason = extract_pdf_text(data)
     assert text is None, "a file with a refused page must never be stored as a partial body"
-    assert reason == f"{REASON_SAFETY_LIMIT} (a page's font map)"
+    assert reason == f"{REASON_SAFETY_LIMIT} (a reader limit on a page)"
 
 
 @pytest.mark.parametrize(
@@ -157,13 +157,13 @@ def test_a_page_refused_by_pypdf_refuses_the_whole_file_rather_than_storing_the_
     [
         ({"parent": "time"}, f"{REASON_SAFETY_LIMIT} (time)"),
         ({"parent": "size"}, f"{REASON_SAFETY_LIMIT} (text size)"),
-        ({"parent": "ended", "returncode": -9}, f"{REASON_SAFETY_LIMIT} (the reader stopped, likely its memory limit)"),
+        ({"parent": "ended", "returncode": -9}, f"{REASON_SAFETY_LIMIT} (the reader was stopped, memory or time limit)"),
         ({"parent": "ended", "returncode": -24}, f"{REASON_SAFETY_LIMIT} (time)"),
-        ({"parent": "ended", "returncode": 0xC0000017}, f"{REASON_SAFETY_LIMIT} (the reader stopped, likely its memory limit)"),
+        ({"parent": "ended", "returncode": 0xC0000017}, f"{REASON_SAFETY_LIMIT} (the reader was stopped, memory or time limit)"),
         ({"parent": "ended", "returncode": 1}, "pdf extraction failed: the reader process ended unexpectedly (code 1)"),
         ({"stopped": "memory"}, f"{REASON_SAFETY_LIMIT} (memory)"),
         ({"stopped": "pages"}, f"{REASON_SAFETY_LIMIT} (page count)"),
-        ({"limited": 1, "pages": 3}, f"{REASON_SAFETY_LIMIT} (a page's font map)"),
+        ({"limited": 1, "pages": 3}, f"{REASON_SAFETY_LIMIT} (a reader limit on a page)"),
         ({"failed": 2, "pages": 9}, f"2 of 9 {REASON_PAGES_UNREADABLE}"),
         ({"encrypted": True}, "encrypted pdf (password required)"),
         ({"pages": 3, "read": 3, "failed": 0, "limited": 0, "text": "x"}, None),
@@ -228,15 +228,25 @@ def test_an_overlong_text_in_a_report_is_refused_by_size():
     assert checked is not None and checked["stopped"] == "chars" and checked["text"] == ""
 
 
-def test_a_child_that_cannot_load_pypdf_says_so(monkeypatch):
-    monkeypatch.setattr(pdfmod, "_pypdf_path", lambda: "")
+def test_a_child_that_cannot_load_pypdf_says_so():
+    script = str(_ROOT / "src" / "ingest" / "pdf_child.py")
     probe = (
-        "import runpy, sys; mod = runpy.run_path(%r)\n"
+        f"import runpy, sys; mod = runpy.run_path({script!r})\n"
         "sys.modules['pypdf'] = None\n"
-        "print(mod['extract'](b'%%PDF-1.4', {})['error'])\n"
-    ) % str(_ROOT / "src" / "ingest" / "pdf_child.py")
+        "print(mod['extract'](b'%PDF-1.4', {})['error'])\n"
+    )
     out = subprocess.run([sys.executable, "-I", "-c", probe], capture_output=True, text=True, timeout=60)  # noqa: S603
     assert out.stdout.strip() == "pypdf could not be loaded by the reader process", out.stderr
+
+
+def test_a_child_refuses_a_pypdf_other_than_the_one_named():
+    script = str(_ROOT / "src" / "ingest" / "pdf_child.py")
+    probe = (
+        f"import runpy; mod = runpy.run_path({script!r})\n"
+        "print(mod['extract'](b'%PDF-1.4', {'pypdf_path': '/not/the/apps/site-packages'})['error'])\n"
+    )
+    out = subprocess.run([sys.executable, "-I", "-c", probe], capture_output=True, text=True, timeout=60)  # noqa: S603
+    assert out.stdout.strip() == "the reader process loaded another pypdf than the app's", out.stderr
 
 
 def test_a_form_pypdf_could_not_decode_refuses_the_page():
@@ -257,7 +267,7 @@ def test_a_form_pypdf_could_not_decode_refuses_the_page():
     ])
     text, reason = extract_pdf_text(data)
     assert text is None
-    assert reason == f"{REASON_SAFETY_LIMIT} (a page's font map)" or reason.endswith(REASON_PAGES_UNREADABLE), reason
+    assert reason == f"{REASON_SAFETY_LIMIT} (a reader limit on a page)" or reason.endswith(REASON_PAGES_UNREADABLE), reason
 
 
 @pytest.mark.skipif(os.name == "nt", reason="a shell script stands in for the decoder")
@@ -266,10 +276,9 @@ def test_the_child_starts_no_program(tmp_path, monkeypatch):
     marker = tmp_path / "ran"
     fake = tmp_path / "bin" / "jbig2dec"
     fake.parent.mkdir()
-    fake.write_text("#!/bin/sh\ntouch %s\n" % marker)
+    fake.write_text(f"#!/bin/sh\ntouch {marker}\n")
     fake.chmod(0o755)
     monkeypatch.setenv("PATH", f"{fake.parent}{os.pathsep}{os.environ.get('PATH', '')}")
-    prose = b"BT /F1 12 Tf 72 720 Td (" + b"Ordinary legal text about the statute and its provisions. " * 8 + b") Tj ET"
     blob = b"DOCUMENT BYTES " * 100
     data = _pdf([
         b"<< /Type /Catalog /Pages 2 0 R >>",
@@ -280,17 +289,17 @@ def test_the_child_starts_no_program(tmp_path, monkeypatch):
     ])
     extract_pdf_text(data)
     assert not marker.exists()
-    del prose
 
 
 def test_the_child_refuses_every_network_call():
+    script = str(_ROOT / "src" / "ingest" / "pdf_child.py")
     probe = (
-        "import runpy, socket; mod = runpy.run_path(%r); mod['_no_network']()\n"
+        f"import runpy, socket; mod = runpy.run_path({script!r}); mod['_no_network']()\n"
         "for call in (lambda: socket.socket(), lambda: socket.create_connection(('127.0.0.1', 9)),\n"
         "             lambda: socket.getaddrinfo('example.org', 80)):\n"
         "    try:\n        call()\n    except OSError:\n        continue\n    raise SystemExit('reached the network')\n"
         "print('refused')\n"
-    ) % str(_ROOT / "src" / "ingest" / "pdf_child.py")
+    )
     out = subprocess.run([sys.executable, "-I", "-c", probe], capture_output=True, text=True, timeout=60)  # noqa: S603
     assert out.returncode == 0, out.stderr
     assert out.stdout.strip() == "refused"
@@ -298,12 +307,19 @@ def test_the_child_refuses_every_network_call():
 
 def test_a_killed_child_leaves_no_temporary_directory(budgets, monkeypatch, tmp_path):
     # Each reader gets a directory of its own (its TMPDIR and working directory); it is removed
-    # afterwards whatever the child did, a kill included.
+    # afterwards whatever the child did. Here the child writes a file there and never answers,
+    # so the parent's wall-clock kill is what ends it.
     budgets(OO_PDF_MAX_SECONDS=1)
-    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
-    content = b"BT /F1 12 Tf 72 720 Td " + b"(A) Tj " * 1_900_000 + b"ET"
-    extract_pdf_text(_shared_content_pdf(content, pages=4))
-    assert list(tmp_path.iterdir()) == []
+    roots = tmp_path / "roots"
+    roots.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(roots))
+    stuck = tmp_path / "stuck.py"
+    stuck.write_text("import os, time\nopen(os.path.join(os.getcwd(), 'copy.pdf'), 'wb').write(b'x')\ntime.sleep(600)\n")
+    monkeypatch.setattr(pdfmod, "_CHILD_SCRIPT", str(stuck))
+    started = time.monotonic()
+    assert pdfmod._read_in_child(b"%PDF-1.4") == {"parent": "time"}
+    assert time.monotonic() - started < 30
+    assert list(roots.iterdir()) == []
 
 
 def test_the_letter_ratio_is_counted_not_listed():
@@ -314,13 +330,50 @@ def test_the_letter_ratio_is_counted_not_listed():
 def test_no_module_parses_pdfs_in_the_apps_own_process():
     # The child script is the one place pypdf is imported; the law tracker, the importer and the
     # IPCC fetch all reach it through extract_pdf_text.
+    import ast
+
     offenders = []
     for path in (_ROOT / "src").rglob("*.py"):
         if path.name == "pdf_child.py":
             continue
         source = path.read_text(encoding="utf-8", errors="replace")
-        if "import pypdf\n" in source or "from pypdf" in source:
-            offenders.append(str(path.relative_to(_ROOT)))
+        for node in ast.walk(ast.parse(source)):
+            names = []
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                names = [node.module or ""]
+            elif isinstance(node, ast.Call) and ast.unparse(node.func).endswith(("import_module", "__import__")):
+                names = [arg.value for arg in node.args[:1] if isinstance(arg, ast.Constant) and isinstance(arg.value, str)]
+            if any(name == "pypdf" or name.startswith("pypdf.") for name in names):
+                offenders.append(str(path.relative_to(_ROOT)))
     assert offenders == []
     track = (_ROOT / "src" / "law" / "track.py").read_text(encoding="utf-8")
     assert "from src.ingest.pdf import extract_pdf_text" in track
+
+
+def test_every_reason_the_reader_stores_is_said_in_the_active_language():
+    # R1125: the reasons are shown x12. Every "(cause)" _refusal_reason can produce must be one
+    # ooPdfReasonText knows, and every text it maps to must be a key in all 12 locales.
+    import json
+    import re
+
+    source = (_ROOT / "src" / "ingest" / "pdf.py").read_text(encoding="utf-8")
+    produced = set(re.findall(r'\{REASON_SAFETY_LIMIT\} \(([^)"{]+(?:\([^)]*\))?[^)"{]*)\)', source))
+    produced |= {"time", "text size", "memory", "page count", "pdf structure"}  # the "stopped" table
+    core = (_ROOT / "src" / "static" / "app-core.js").read_text(encoding="utf-8")
+    block = core[core.index("function ooPdfReasonText"):core.index("function ooSaidHtml")]
+    mapped = dict(re.findall(r'"([^"]+)": "(Refused by a safety limit: [^"]+)"', block))
+    assert produced <= set(mapped), produced - set(mapped)
+    keys = set(mapped.values()) | {"{n} of {m} pages could not be read; not stored"}
+    for path in (_ROOT / "src" / "static" / "locales").glob("*.json"):
+        missing = keys - set(json.loads(path.read_text(encoding="utf-8")))
+        assert not missing, (path.name, missing)
+
+
+def test_a_law_whose_latest_fetch_was_not_fully_read_says_so():
+    from src.api.law import _verdict_of
+
+    assert _verdict_of(f"{REASON_SAFETY_LIMIT} (time)") == "not_fully_read"
+    assert _verdict_of(f"3 of 40 {REASON_PAGES_UNREADABLE}") == "not_fully_read"
+    assert _verdict_of("no usable text extracted") == "empty"

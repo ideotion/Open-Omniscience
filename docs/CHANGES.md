@@ -338,7 +338,9 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   when the optional [pdf] extra is installed, and in 0.4.0, 0.5.0 and 0.6.0. 0.7.0 requires pypdf 7.4.2, which fixes
   the case the advisory describes, and reads every PDF's text layer in a separate process held to a time limit, and
   to a memory limit on Linux and Windows (row 1276), so a crafted PDF is refused instead of exhausting the computer
-  (the optional OCR fallback for imported scans still runs in the app's own process). Until you
+  (the optional OCR fallback for imported scans still runs in the app's own process). A PDF that earlier versions
+  imported with some pages silently missing is now refused as a whole, and the import report says why; copies
+  already stored by earlier versions may be missing pages and are not re-checked. Until you
   update, import PDFs only from sources you trust, and pause tracking of law sources you do not trust; stop the job
   or the app if it slows sharply.
 - **Watches on very broad searches** (row 1138): a watch whose search matches more than 20,000 articles can count

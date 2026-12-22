@@ -9,12 +9,15 @@ whose cmap inflates to 12 MB peaked at 290 MB and 13-16 s on both 6.21.4 and 7.2
 Every reachable path goes through ``src.ingest.pdf.extract_pdf_text``: an imported PDF
 (``src/ingest/pdf_import.py``), a tracked law page (``src/law/track.py``) and the IPCC
 summaries (``src/ingest/ipcc_spm.py``). These fixtures are built in memory, so the test
-needs no network and commits no binary. The memory figure is ``tracemalloc``'s peak, which
-sees pypdf's allocations because pypdf is pure Python.
+needs no network and commits no binary. Since row 1276 that function reads the PDF in a child
+process, so the memory and time figures here are taken from pypdf run IN THIS PROCESS on the
+same bytes (``tracemalloc``'s peak sees pypdf's allocations because pypdf is pure Python):
+they pin pypdf's own bounds, and the app's result is checked separately.
 """
 
 from __future__ import annotations
 
+import contextlib
 import io
 import time
 import tracemalloc
@@ -67,6 +70,15 @@ def _hostile_cmap_pdf(pairs: int) -> bytes:
     ])
 
 
+def _pypdf_reads(data: bytes) -> None:
+    # What the reader process does with the bytes, done here so tracemalloc can see it.
+    with contextlib.suppress(pypdf.errors.LimitReachedError):
+        reader = pypdf.PdfReader(io.BytesIO(data))
+        for page in reader.pages:
+            with contextlib.suppress(pypdf.errors.LimitReachedError):
+                page.extract_text()
+
+
 def _measured(data: bytes) -> tuple[tuple[str | None, str], float, float]:
     # Tracing may already be on (PYTHONTRACEMALLOC, -X tracemalloc): reset the peak rather than
     # read the session's, and leave tracing as it was found.
@@ -77,12 +89,13 @@ def _measured(data: bytes) -> tuple[tuple[str | None, str], float, float]:
     base, _ = tracemalloc.get_traced_memory()
     started = time.monotonic()
     try:
-        result = extract_pdf_text(data)
+        _pypdf_reads(data)
         _, peak = tracemalloc.get_traced_memory()
     finally:
         if not was_tracing:
             tracemalloc.stop()
-    return result, (peak - base) / 1e6, time.monotonic() - started
+    seconds = time.monotonic() - started
+    return extract_pdf_text(data), (peak - base) / 1e6, seconds
 
 
 def test_a_hostile_tounicode_cmap_stays_bounded():

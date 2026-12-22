@@ -217,13 +217,14 @@ _CHILDREN = threading.BoundedSemaphore(2)
 # Exit statuses a memory cap produces when the child could not report it: a signal on POSIX
 # (SIGKILL, SIGSEGV, SIGABRT, SIGBUS), and on Windows an access violation or STATUS_NO_MEMORY.
 _MEMORY_EXITS = frozenset({0xC0000005, 0xC0000017, 0xC00000FD})
-_CPU_SIGNAL = 24  # SIGXCPU: the child's own CPU-time limit
+_CPU_SIGNAL = 24  # SIGXCPU: the child's own CPU-time limit (its hard limit then sends SIGKILL)
 
 
 def _read_in_child(data: bytes) -> dict:
     """Run ``pdf_child.py`` on ``data`` under the budgets. Returns its report, or a parent verdict."""
     import json
     import subprocess
+    import sys
 
     from src.ingest import child_job
 
@@ -232,23 +233,35 @@ def _read_in_child(data: bytes) -> dict:
     max_output = limits["max_chars"] * 12 + 65536
     header = json.dumps({**limits, "pypdf_path": _pypdf_path()}).encode("utf-8")
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
-    with _CHILDREN, tempfile.TemporaryDirectory(prefix="oo-pdf-") as tmpdir:
-        try:
-            child = subprocess.Popen(  # noqa: S603 - fixed argv: an interpreter and our own script
-                [_child_interpreter(), "-I", _CHILD_SCRIPT],
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                env=_child_env(tmpdir),
-                cwd=tmpdir,
-                close_fds=True,
-                creationflags=creationflags,
-                start_new_session=os.name != "nt",
-            )
-        except OSError as exc:
-            log_failure(_LOG, "pdf reader process did not start", exc, level=logging.WARNING)
-            return {"parent": "start"}
-        return _run_child(child, child_job, data, header, limits, max_output)
+    # Callers expect a reason, never an exception: anything unexpected here (no temporary
+    # directory on a full disk, a thread that cannot start) is a reader that could not be run.
+    try:
+        with _CHILDREN, tempfile.TemporaryDirectory(prefix="oo-pdf-", ignore_cleanup_errors=True) as tmpdir:
+            child = None
+            for interpreter in dict.fromkeys((_child_interpreter(), sys.executable)):
+                try:
+                    # -I -S: no environment variables, no user site and no site-packages at all,
+                    # so the child sees the standard library and the one pypdf the parent names.
+                    child = subprocess.Popen(  # noqa: S603 - fixed argv: an interpreter and our own script
+                        [interpreter, "-I", "-S", _CHILD_SCRIPT],
+                        stdin=subprocess.PIPE,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.DEVNULL,
+                        env=_child_env(tmpdir),
+                        cwd=tmpdir,
+                        close_fds=True,
+                        creationflags=creationflags,
+                        start_new_session=os.name != "nt",
+                    )
+                    break
+                except OSError as exc:
+                    log_failure(_LOG, "pdf reader process did not start", exc, level=logging.WARNING)
+            if child is None:
+                return {"parent": "start"}
+            return _run_child(child, child_job, data, header, limits, max_output)
+    except Exception as exc:  # noqa: BLE001 - never an exception to the caller, always a reason
+        log_failure(_LOG, "pdf reader could not be run", exc, level=logging.WARNING)
+        return {"parent": "start"}
 
 
 def _kill(child) -> None:
@@ -283,7 +296,8 @@ def _run_child(child, child_job, data: bytes, header: bytes, limits: dict, max_o
             state["size"] += len(block)
             if state["size"] > max_output:
                 state["over"] = True
-                _kill(child)
+                with suppress(OSError):
+                    child.kill()  # the process only: the main thread may be reaping it now
                 return
             chunks.append(block)
 
@@ -296,29 +310,32 @@ def _run_child(child, child_job, data: bytes, header: bytes, limits: dict, max_o
             child.stdin.close()
 
     timed_out = False
+    threads = [threading.Thread(target=_drain, daemon=True), threading.Thread(target=_feed, daemon=True)]
     try:
-        reader = threading.Thread(target=_drain, daemon=True)
-        writer = threading.Thread(target=_feed, daemon=True)
-        reader.start()
-        writer.start()
+        for thread in threads:
+            thread.start()
         try:
             child.wait(timeout=limits["seconds"] + 5)
         except subprocess.TimeoutExpired:
             timed_out = True
     finally:
-        # Every way out of here, an exception included, ends the child before the pipes close.
-        if child.poll() is None:
-            _kill(child)
-            with suppress(subprocess.TimeoutExpired):
-                child.wait(timeout=10)
-        elif os.name != "nt":
-            _kill(child)  # anything the child left in its session
-        reader.join(timeout=10)
-        writer.join(timeout=10)
-        child_job.close(job)
-        if child.stdout is not None:
-            with suppress(OSError):
-                child.stdout.close()
+        try:
+            # Every way out of here, an exception included, ends the child before the pipes
+            # close. The group is signalled only while the child is unreaped (a zombie still
+            # holds its process-group id), never after, when that id may belong to another.
+            if child.poll() is None:
+                _kill(child)
+                with suppress(subprocess.TimeoutExpired):
+                    child.wait(timeout=10)
+            for thread in threads:
+                if thread.ident is not None:
+                    thread.join(timeout=10)
+        finally:
+            child_job.close(job)
+            for pipe in (child.stdout, child.stdin):
+                if pipe is not None:
+                    with suppress(OSError):
+                        pipe.close()
     if timed_out:
         return {"parent": "time"}
     if state["over"]:
@@ -362,6 +379,11 @@ def _checked_report(report, max_chars: int) -> dict | None:
     if len(text) > max_chars + out["pages"]:
         stopped = "chars"
         text = ""
+    # A lone surrogate (a font map can produce one) cannot be stored as UTF-8: replace it.
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        text = text.encode("utf-8", "replace").decode("utf-8")
     out.update(text=text, stopped=stopped, error=error, encrypted=report.get("encrypted") is True)
     return out
 
@@ -378,7 +400,7 @@ def _refusal_reason(result: dict) -> str | None:
         if isinstance(code, int) and code == -_CPU_SIGNAL:
             return f"{REASON_SAFETY_LIMIT} (time)"
         if isinstance(code, int) and (code < 0 or (code & 0xFFFFFFFF) in _MEMORY_EXITS):
-            return f"{REASON_SAFETY_LIMIT} (the reader stopped, likely its memory limit)"
+            return f"{REASON_SAFETY_LIMIT} (the reader was stopped, memory or time limit)"
         return f"pdf extraction failed: the reader process ended unexpectedly (code {code})"
     if result.get("error") == "bad request":
         return "pdf extraction failed: the reader refused the request"
@@ -392,7 +414,7 @@ def _refusal_reason(result: dict) -> str | None:
                  "pdf": "pdf structure"}.get(stopped, "limit")
         return f"{REASON_SAFETY_LIMIT} ({which})"
     if result.get("limited"):
-        return f"{REASON_SAFETY_LIMIT} (a page's font map)"
+        return f"{REASON_SAFETY_LIMIT} (a reader limit on a page)"
     failed = int(result.get("failed") or 0)
     if failed:
         return f"{failed} of {int(result.get('pages') or 0)} {REASON_PAGES_UNREADABLE}"

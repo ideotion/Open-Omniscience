@@ -2064,7 +2064,7 @@
         `${n(tl.skipped)} ${esc(t("skipped"))}`;
       if (tl.skipped_non_pdf) html += ` · ${n(tl.skipped_non_pdf)} ${esc(t("not PDF"))}`;
       // Row 1276 (R1125): a PDF stopped by a safety limit, or with pages that could not be read, is never imported
-      // as a partial body; say how many, in the active language (the per-file reasons below stay the server's words).
+      // as a partial body; say how many, in the active language, and each file's reason below too (ooPdfReasonText).
       if (tl.refused_limit) html += `<div class="muted" style="margin-top:5px">${n(tl.refused_limit)} ${esc(t("refused by a safety limit, not imported"))}</div>`;
       if (tl.pages_unreadable) html += `<div class="muted" style="margin-top:5px">${n(tl.pages_unreadable)} ${esc(t("with pages that could not be read, not imported"))}</div>`;
       // OCR-derived documents are LOWER-TRUST (a scan Tesseract read) — flag them, never hide it.
@@ -2073,7 +2073,11 @@
       const reasons = (tl.results || []).filter((r) => r.status === "skipped" && r.reason);
       if (reasons.length) {
         html += `<div class="muted" style="margin-top:5px">` +
-          reasons.slice(0, 8).map((r) => `${esc(r.filename || "")}: ${ooSaidHtml(r, "reason")}`).join("<br>") + `</div>`;
+          reasons.slice(0, 8).map((r) => {
+            // Row 1276 (R1125): the PDF reader's own refusals are said in the active language; any other reason stays the server's words.
+            const said = ooPdfReasonText(r.reason);
+            return `${esc(r.filename || "")}: ${said ? esc(said) : ooSaidHtml(r, "reason")}`;
+          }).join("<br>") + `</div>`;
       }
       return html;
     }

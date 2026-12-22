@@ -3,8 +3,8 @@
 Open Omniscience - Global Intelligence Platform for Investigative Journalism
 Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 
-This file is run as a SCRIPT by ``src/ingest/pdf.py`` (``python -I <this file>``),
-never imported by the app. It holds only the standard library and pypdf, so the child holds
+This file is run as a SCRIPT by ``src/ingest/pdf.py`` (``python -I -S <this file>``),
+never imported by the app. It holds only the standard library and the pypdf the parent names, so the child holds
 nothing of the app's: no database handle, no key material, no settings, no network client.
 The parent starts it with an empty environment apart from what an interpreter needs, and it
 reads the PDF from stdin rather than from a file, so a child that is killed leaves no
@@ -126,14 +126,23 @@ def extract(data: bytes, limits: dict) -> dict:
 
     path = limits.get("pypdf_path")
     if isinstance(path, str) and path and path not in sys.path:
-        # ``-I`` drops PYTHONPATH and the user site: the parent says where pypdf is installed.
-        # Appended, so the standard library always wins over anything in that directory.
+        # Run with ``-I -S``, the child has no site-packages: the parent says where the app's
+        # pypdf is. Appended, so the standard library always wins over that directory.
         sys.path.append(path)
     try:
+        import pypdf
         from pypdf import PdfReader
     except ImportError:
         out["error"] = "pypdf could not be loaded by the reader process"
         return out
+    import os
+
+    if isinstance(path, str) and path:
+        here = os.path.dirname(os.path.dirname(os.path.abspath(pypdf.__file__ or "")))
+        if os.path.normcase(here) != os.path.normcase(os.path.abspath(path)):
+            # Another pypdf than the app's (a base install's on Windows): not the pinned one.
+            out["error"] = "the reader process loaded another pypdf than the app's"
+            return out
     try:
         from pypdf import overwrite_configuration
 
@@ -244,7 +253,12 @@ def main() -> int:
         out["stopped"] = "memory"
         out["text"] = ""
     del data
-    stdout.write(json.dumps(out, ensure_ascii=True).encode("ascii"))
+    try:
+        payload = json.dumps(out, ensure_ascii=True).encode("ascii")
+    except MemoryError:
+        out = {"stopped": "memory", "text": ""}
+        payload = json.dumps(out).encode("ascii")
+    stdout.write(payload)
     stdout.flush()
     return 0
 

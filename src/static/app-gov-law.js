@@ -1097,7 +1097,7 @@
     // table but never surfaced loudly -- classify it (verdict, from the API) into
     // a small coloured badge, keeping the REAL message on hover (never invented).
     const _LAW_VERDICT_PILL = {
-      never_checked: "", robots_blocked: "warn", robots_unread: "warn", error: "warn", empty: "warn",
+      never_checked: "", robots_blocked: "warn", robots_unread: "warn", error: "warn", empty: "warn", not_fully_read: "warn",
       changed: "ok", reverted: "", baselined: "ok", unchanged: "", other: "",
       re_extracted: "ok",
       // A deferral (R406, Q1013 = a) is neither a warning nor a success: the host's own Crawl-delay put the check off.
@@ -1121,14 +1121,19 @@
         error: tr("fetch error"), empty: tr("no usable text"), changed: tr("changed"),
         reverted: tr("reverted"), baselined: tr("baselined"), unchanged: tr("unchanged"),
         other: tr("other"), re_extracted: tr("re-read by us"), deferred: tr("deferred"),
+        // Row 1276 (R1126): the latest fetch could not be fully read; nothing was stored from it.
+        not_fully_read: tr("latest fetch not fully read; last good copy kept"),
       };
       return labels[verdict] || verdict;
     }
     function lawVerdictBadge(x) {
       const tr = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const cls = _LAW_VERDICT_PILL[x.verdict] || "";
-      const label = lawVerdictLabel(x.verdict, x.robots_host);
-      const hover = x.last_status ? esc(x.last_status) : tr("Never fetched yet.");
+      let label = lawVerdictLabel(x.verdict, x.robots_host);
+      // R1126: when the latest fetch could not be fully read, say when, so a stale law never looks freshly checked.
+      if (x.verdict === "not_fully_read" && x.last_checked_at) label += ` (${fmtAgo(x.last_checked_at)})`;
+      const said = (typeof ooPdfReasonText === "function") ? ooPdfReasonText(x.last_status) : null;
+      const hover = said ? esc(said) : (x.last_status ? esc(x.last_status) : tr("Never fetched yet."));
       return `<span class="pill ${cls}" title="${hover}">${esc(label)}</span>`;
     }
     let _lawDocsById = {};
