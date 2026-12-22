@@ -179,7 +179,7 @@ def _filtered_scope_ids(
         raise search_query_http_error(exc, "Invalid query: ") from exc
     if not matched:
         return []
-    # sorted in place, no copy: the matches are held once (ids only, about 30 MB per million) and kept chunk by chunk
+    # sorted in place, no copy: the matches are held once (ids only, about 36 MB per million) and kept chunk by chunk
     matched.sort()
     ordered = matched
     kept: list[int] = []

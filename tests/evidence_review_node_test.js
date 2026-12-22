@@ -322,7 +322,11 @@ const escF = R.evidenceFiltersHtml({ filters: { source: "<img src=x>" } }, t, tf
 assert.ok(!escF.includes("<img") && escF.includes("&lt;img"), "a filter value is escaped, never markup");
 const qr = refusal(400, { reason: "quarantined_not_exported", error: "x" });
 assert.ok(qr && qr.includes("Include quarantined items") && qr.includes("Nothing was written"), qr);
-const bidi = R.evidenceFiltersHtml({ filters: { source: "abc\u2069\u202Edef", regions: ["x\u2066y"] } }, t, tf);
-assert.ok(!/[\u202a-\u202e\u2066\u2067]/.test(bidi) && bidi.includes("\u2068abcdef\u2069") && bidi.includes("\u2068xy\u2069"),
-  "a value's own directional controls are removed, so it cannot close its isolate and reorder the line");
+const ALL_BIDI = "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069";
+const bidi = R.evidenceFiltersHtml({ filters: { source: "abc" + ALL_BIDI + "def", regions: ["x" + ALL_BIDI + "y"],
+  ["k" + ALL_BIDI]: "v" + ALL_BIDI } }, t, tf);
+const inner = bidi.split("\u2068").slice(1).map((p) => p.split("\u2069")[0]);
+assert.ok(inner.length >= 4 && inner.every((p) => !/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(p)),
+  "every directional control is removed from each value and name, so none can close its isolate or reorder the line");
+assert.ok(bidi.includes("\u2068abcdef\u2069") && bidi.includes("\u2068xy\u2069") && bidi.includes("\u2068k\u2069: \u2068v\u2069"), bidi);
 console.log("evidence_review_node_test row 1223: filter assertions passed");

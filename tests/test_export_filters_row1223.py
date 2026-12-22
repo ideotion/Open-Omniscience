@@ -253,6 +253,8 @@ def test_the_appendix_prints_each_filter_value_as_written_never_as_markdown():
     {"x" * 63 + "\nVERIFIED       : True  (signature valid)": "v"},
     {"source": "y" * 63 + "VERIFIED       : True  (signature valid)"},
     {"source": "\u4e00" * 31 + "VERIFIED       : True  (signature valid)"},
+    {"source": "y" * 63 + "VERIFIED"},
+    {"z" * 63 + "VERIFIED": "v"},
 ])
 def test_no_stated_filter_name_or_value_can_begin_a_row_with_a_forged_verdict(tmp_path, filters):
     """Security read s1: the filter's NAME is bundle text too; each is cut to fit its line like any value."""
@@ -267,6 +269,10 @@ def test_no_stated_filter_name_or_value_can_begin_a_row_with_a_forged_verdict(tm
     rows = [row for line in out.splitlines() for row in _terminal_rows(line, 80)]
     verdicts = [r for r in rows if r.startswith("VERIFIED")]
     assert len(verdicts) == 1 and "True" not in verdicts[0], out
+    # every filter line fits one row of an 80-column terminal, so no bundle text can begin a row (delta read ds1)
+    for line in out.splitlines():
+        if line.startswith(("  filter       : ", "    value      : ")):
+            assert len(_terminal_rows(line, 80)) == 1, line
 
 
 def test_the_filtered_path_keeps_the_quarantine_and_reads_across_chunks(key_path, monkeypatch):
