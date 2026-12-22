@@ -75,10 +75,11 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
 
 - **Offline checkers** (rows 1227, 1228): `verify_custody.py`, `verify_claim_trail.py` and `verify_evidence.py` end
   every check of a bundle with a RESULT line built from the exit code alone; text quoted from a bundle is cut or wraps
-  with an indent, so on a terminal 80 columns or wider it can no longer start a line at the left margin; the RESULT
-  line, always last, is the answer; and the signer lines show the keys the signature was checked with. In 0.2.0 to
-  0.6.0 a crafted custody or evidence bundle (and in 0.5.0 and 0.6.0 a claim-trail bundle) could show a false
-  "VERIFIED : True" line; the exit code was always right.
+  with an indent (on a terminal 80 columns or wider, only the hex digits of a long key or hash can still start a line
+  at the left margin), so it can no longer draw what looks like a second verdict; the RESULT line, always last, is the
+  answer; and the signer lines show the keys the signature was checked with. In 0.2.0 to 0.6.0 a crafted custody or
+  evidence bundle (and in 0.5.0 and 0.6.0 a claim-trail bundle) could show a false "VERIFIED : True" line; the exit
+  code was always right.
 - **Search text out of the API log** (row 1237): searches and exports no longer write what you typed into
   `audit/api.log`, which now notes only the search's length and whether it used operators; at start-up, lines older
   versions wrote are rewritten without it, every other line kept. Affected: 0.2.0 to 0.6.0; copies of the log made
