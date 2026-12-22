@@ -52,7 +52,7 @@ _REMOVED = b"query removed (row 1237)"
 #: A request line in any shape but the new one (length and kind; the export's format only as csv, json or "(other)").
 _REQUEST_LINE = re.compile(
     rb"^(" + _HEAD + rb"INFO - (?:Search|Export) request: )"
-    rb"(?!(?:length=\d+, kind=(?:none|words|advanced), limit=\d+, offset=\d+"
+    rb"(?!(?:length=\d+, kind=(?:none|words|advanced), limit=-?\d+, offset=-?\d+"
     rb"|format=(?:csv|json|\(other\)), length=\d+, kind=(?:none|words|advanced)|" + re.escape(_REMOVED) + rb")\r?\n?\Z)"
 )
 _RATE_LINE = re.compile(rb"^(" + _HEAD + rb"WARNING - Rate limit exceeded for [^\n?]*)\?(?!\(" + re.escape(_REMOVED) + rb"\))")

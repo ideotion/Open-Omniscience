@@ -29,6 +29,7 @@ Author: Ideotion
 """
 
 import logging
+import multiprocessing
 import os
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -85,8 +86,10 @@ def setup_logging(
 
     # File handler (rotating log)
     file_path = AUDIT_DIR / log_file
-    if log_file == "api.log":
+    if log_file == "api.log" and multiprocessing.parent_process() is None:
         # Row 1237 (R1111): past search text out of the api log and its rotations, once, before the handler opens the file.
+        # Row 1255: only in the server's own process. A re-analysis worker (spawn/forkserver re-imports src.api.main) would
+        # otherwise replace the live api.log under the server's open handler, and the server's later lines would be lost.
         from src.utils.log_query_scrub import scrub_api_logs
 
         scrub_api_logs(AUDIT_DIR, log_file)
