@@ -2165,6 +2165,46 @@ def is_exclusions_only(query: str | None) -> bool:
     return parsed.negative_only and not parsed.fields
 
 
+def unwidened_parts(query: str | None) -> dict:
+    """Rows 1256/1257: the parts of ``query`` cross-language expansion never widens, and the NEAR distances it names.
+
+    Expansion looks a whole literal up (:func:`_render_term`): a single word, or a quoted phrase as one unit, so a word
+    inside a phrase is not widened on its own; a prefix (``climat*``) and every item of a ``NEAR(...)`` group take only
+    their index forms. ``phrases``, ``prefixes`` and ``near_groups`` name them as typed, so the appendix and the review
+    never say that no word of such a query has forms in other languages. ``near_distances`` holds each distance a
+    ``NEAR(..., n)`` names (as rendered: clamped to its bounds), so the appendix never states only the default.
+    A query that does not parse gives empty lists (the scope read refuses it before any record is written)."""
+    out: dict = {"phrases": [], "prefixes": [], "near_groups": [], "near_distances": []}
+    try:
+        ast = parse_query(query, grammar=True).ast
+    except SearchQueryError:
+        return out
+
+    def add(key: str, value) -> None:
+        if value not in out[key]:
+            out[key].append(value)
+
+    stack = [ast]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, _Term):
+            if len(str(node.value).split()) > 1:
+                add("phrases", str(node.value))
+        elif isinstance(node, _Prefix):
+            add("prefixes", str(node.value) + "*")
+        elif isinstance(node, _Near):
+            add("near_groups", " ".join(str(v) for v in node.items))
+            if node.distance is not None:
+                add("near_distances", max(NEAR_MIN, min(NEAR_MAX, int(node.distance))))
+        elif isinstance(node, _Or):
+            stack.extend(reversed(node.children))
+        elif isinstance(node, _AndGroup):
+            stack.extend(reversed(node.excludes))
+            stack.extend(reversed(node.includes))
+    out["near_distances"].sort()
+    return out
+
+
 def field_only_where(
     query: str | None, *, near_default: int = NEAR_DEFAULT, exact: bool = False
 ) -> tuple[str, dict] | None:

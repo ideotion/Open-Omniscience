@@ -4089,6 +4089,7 @@
   "Not verified. The problems found:": "未通过验证。发现的问题：",
   "Not widened, because each has several meanings: {terms}": "未扩展，因为每个词都有多种含义：{terms}",
   "Not widened, because each is a single letter (as in Search): {terms}": "未扩展，因为每个都只是单个字母（与搜索相同）：{terms}",
+  "Searched as typed, because Search widens whole words only, never inside a phrase, a prefix or a NEAR group: {terms}": "按输入原样搜索，因为搜索只扩展完整的词，从不扩展短语、前缀或 NEAR 组内部的词：{terms}",
   "Not yet confirmed in Bitcoin: until it is, this is not a proof of time. Verify the .ots proof independently with the ots client or a Bitcoin node.": "尚未在比特币中确认:在确认之前,这不是时间证明。请使用 ots 客户端或比特币节点独立验证该 .ots 证明。",
   "Not yet looked at": "尚未查看",
   "Not yet recorded: how many of these have never been attempted.": "尚未记录：其中有多少从未尝试过。",

@@ -295,6 +295,13 @@ assert.ok(missed.includes("bank: The sense you chose is not one this word belong
 const letter = rd({ expand: true, expanded_terms: [], not_expanded_single_letter: ["d"] });
 assert.ok(letter.includes("Not widened, because each is a single letter (as in Search): d") &&
   !letter.includes("No word of this search"), "a lone letter is named, never hidden behind silence or a false 'no forms'");
+// rows 1256/1257: a phrase, a prefix and a NEAR group are never widened, so they are named as searched as typed and
+// "no word has forms" is never said of them (the audit's NEAR(climate x, 3) case)
+const nearQ = rd({ expand: true, expanded_terms: [], not_widened: { phrases: ["sea level"], prefixes: ["climat*"], near_groups: ["climate x"] } });
+assert.ok(nearQ.includes("Searched as typed, because Search widens whole words only, never inside a phrase, a prefix or a NEAR group: \u201csea level\u201d, climat*, NEAR(climate x)") &&
+  !nearQ.includes("No word of this search"), nearQ);
+assert.ok(rd({ expand: true, expanded_terms: [], not_widened: { phrases: [], prefixes: [], near_groups: [] } }).includes("No word of this search"));
+assert.ok(rd({ expand: true, expanded_terms: [], not_widened: "junk" }).includes("No word of this search"), "a malformed record shows nothing new");
 const onlySeveral = rd({ expand: true, expanded_terms: [], not_expanded_several_senses: ["bank"] });
 assert.ok(onlySeveral.includes("Not widened") && !onlySeveral.includes("No word of this search"),
   "a word left as typed for its meanings has forms: the review never says no word has any");

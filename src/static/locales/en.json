@@ -4089,6 +4089,7 @@
   "Not verified. The problems found:": "Not verified. The problems found:",
   "Not widened, because each has several meanings: {terms}": "Not widened, because each has several meanings: {terms}",
   "Not widened, because each is a single letter (as in Search): {terms}": "Not widened, because each is a single letter (as in Search): {terms}",
+  "Searched as typed, because Search widens whole words only, never inside a phrase, a prefix or a NEAR group: {terms}": "Searched as typed, because Search widens whole words only, never inside a phrase, a prefix or a NEAR group: {terms}",
   "Not yet confirmed in Bitcoin: until it is, this is not a proof of time. Verify the .ots proof independently with the ots client or a Bitcoin node.": "Not yet confirmed in Bitcoin: until it is, this is not a proof of time. Verify the .ots proof independently with the ots client or a Bitcoin node.",
   "Not yet looked at": "Not yet looked at",
   "Not yet recorded: how many of these have never been attempted.": "Not yet recorded: how many of these have never been attempted.",

@@ -4089,6 +4089,7 @@
   "Not verified. The problems found:": "Nicht bestätigt. Die gefundenen Probleme:",
   "Not widened, because each has several meanings: {terms}": "Nicht erweitert, weil jedes mehrere Bedeutungen hat: {terms}",
   "Not widened, because each is a single letter (as in Search): {terms}": "Nicht erweitert, weil jedes ein einzelner Buchstabe ist (wie in der Suche): {terms}",
+  "Searched as typed, because Search widens whole words only, never inside a phrase, a prefix or a NEAR group: {terms}": "Wie eingegeben gesucht, weil die Suche nur ganze Wörter erweitert, nie innerhalb einer Wortgruppe, eines Präfixes oder einer NEAR-Gruppe: {terms}",
   "Not yet confirmed in Bitcoin: until it is, this is not a proof of time. Verify the .ots proof independently with the ots client or a Bitcoin node.": "Noch nicht in Bitcoin bestätigt: Bis dahin ist dies kein Zeitnachweis. Prüfen Sie den .ots-Nachweis unabhängig mit dem ots-Client oder einem Bitcoin-Knoten.",
   "Not yet looked at": "Noch nicht angesehen",
   "Not yet recorded: how many of these have never been attempted.": "Noch nicht aufgezeichnet: wie viele davon nie versucht wurden.",
