@@ -21,13 +21,15 @@ import pytest
 _ROOT = Path(__file__).resolve().parents[1]
 _APP = _ROOT / "src" / "static" / "app-backup.js"
 WRONG = (
-    "Left out of this import because the passphrase is wrong: {names}. Nothing from these backups was imported, and "
-    "the other backups did not wait for them. Import them again with the right passphrase."
+    "Left out of this import because the passphrase is wrong: {names}. Their encrypted corpus was not imported; any large "
+    "data chosen in this import is restored separately, and the other backups did not wait for them. Import them again "
+    "with the right passphrase."
 )
 UNCHECKED = (
     "Left out of this import: {name}. Its first volume does not open with the passphrase given, and its list of volumes "
-    "could not be authenticated ({reason}), so a wrong passphrase cannot be told apart from a changed backup. Nothing "
-    "from it was imported, and the other backups did not wait for it."
+    "could not be authenticated ({reason}), so a wrong passphrase cannot be told apart from a changed backup. Its "
+    "encrypted corpus was not imported; any large data chosen in this import is restored separately, and the other "
+    "backups did not wait for it."
 )
 
 _NODE = r"""
