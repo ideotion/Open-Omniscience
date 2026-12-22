@@ -2193,9 +2193,17 @@ def unwidened_parts(query: str | None) -> dict:
         elif isinstance(node, _Prefix):
             add("prefixes", str(node.value) + "*")
         elif isinstance(node, _Near):
-            add("near_groups", " ".join(str(v) for v in node.items))
+            # a quoted phrase among the items keeps its quotes, so a phrase and a word never read as three words
+            add("near_groups", " ".join(f'"{v}"' if len(str(v).split()) > 1 else str(v) for v in node.items))
             if node.distance is not None:
                 add("near_distances", max(NEAR_MIN, min(NEAR_MAX, int(node.distance))))
+        elif isinstance(node, FieldFilter) and node.in_index:
+            # a title filter the index answers (``_render_field``): a prefix is never widened; a contains filter is
+            # looked up whole, like a bare word or phrase, so only a multi-word value is a phrase here
+            if node.mode == "prefix":
+                add("prefixes", f"{node.field}:{node.value}*")
+            elif len(str(node.value).split()) > 1:
+                add("phrases", str(node.value))
         elif isinstance(node, _Or):
             stack.extend(reversed(node.children))
         elif isinstance(node, _AndGroup):

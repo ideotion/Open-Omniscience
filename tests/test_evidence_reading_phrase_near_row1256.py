@@ -46,15 +46,15 @@ def test_a_near_query_is_never_said_to_have_no_forms_and_its_distance_is_stated(
         assert bundle["manifest"]["scope"]["reading"] == reading, "the signed record is what the review showed"
         md = client.post("/api/reports/methods", json={"query": query, "ui_lang": "en"}).json()["markdown"]
     assert "No term of the query has forms in other languages" not in md
-    assert f"never inside a phrase, a prefix or a NEAR group: `NEAR(climate {marker})`" in md
-    assert "by default (a NEAR group with its own distance used it: 3)" in md
+    assert f"never the words inside a phrase, a prefix or a NEAR group: `NEAR(climate {marker})`" in md
+    assert "by default (each NEAR group that names its own distance used it: 3)" in md
 
 
 def test_a_phrase_is_named_as_searched_as_typed():
     text = "\n".join(_reading_lines({"expand": True, "near": 10, "expanded_terms": [], "near_in_query": [],
                                      "not_widened": {"phrases": ["climate change"], "prefixes": [], "near_groups": []}}))
     assert "No term of the query has forms" not in text
-    assert 'never inside a phrase, a prefix or a NEAR group: `"climate change"`' in text
+    assert 'never the words inside a phrase, a prefix or a NEAR group: `"climate change"`' in text
     assert "NEAR distance 10 by default;" in text
 
 
@@ -62,3 +62,25 @@ def test_a_reading_made_before_row_1257_reads_as_before():
     text = "\n".join(_reading_lines({"expand": True, "near": 10, "expanded_terms": []}))
     assert "NEAR distance 10;" in text and "by default" not in text
     assert "No term of the query has forms in other languages" in text
+
+
+def test_title_filters_and_a_phrase_inside_near_are_named_as_typed():
+    """Read A/B on the first head: a title prefix is never widened, a multi-word title value is looked up whole, and a
+    quoted phrase among NEAR items keeps its quotes (so a phrase and a word never read as three words)."""
+    parts = unwidened_parts('title:climat* vote OR title:"climate change"')
+    assert "title:climat*" in parts["prefixes"] and "climate change" in parts["phrases"]
+    assert unwidened_parts('NEAR("a b" c, 2)')["near_groups"] == ['"a b" c']
+    assert unwidened_parts("title:climate")["phrases"] == [], "a one-word title filter is widened like a word"
+
+
+def test_malformed_new_keys_never_break_the_appendix():
+    base = {"expand": True, "near": 10, "expanded_terms": []}
+    for extra in ({"near_in_query": 5}, {"near_in_query": "35"}, {"not_widened": {"phrases": 5}},
+                  {"not_widened": {"phrases": "ab"}}, {"not_widened": "junk"}):
+        text = "\n".join(_reading_lines({**base, **extra}))
+        assert "No term of the query has forms" in text and '`"a"`' not in text, (extra, text)
+
+
+def test_several_named_distances_are_each_a_groups_own():
+    text = "\n".join(_reading_lines({"expand": False, "near": 10, "near_in_query": [3, 5]}))
+    assert "NEAR distance 10 by default (each NEAR group that names its own distance used it: 3, 5)" in text

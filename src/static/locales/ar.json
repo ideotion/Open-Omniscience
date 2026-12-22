@@ -4089,7 +4089,7 @@
   "Not verified. The problems found:": "لم يُتحقق منه. المشكلات التي وُجدت:",
   "Not widened, because each has several meanings: {terms}": "لم تُوسَّع، لأن لكل منها عدة معانٍ: {terms}",
   "Not widened, because each is a single letter (as in Search): {terms}": "لم تُوسَّع، لأن كلًّا منها حرف واحد (كما في البحث): {terms}",
-  "Searched as typed, because Search widens whole words only, never inside a phrase, a prefix or a NEAR group: {terms}": "بُحث عنها كما كُتبت، لأن البحث لا يوسّع إلا الكلمات الكاملة، ولا يوسّع أبدًا داخل عبارة أو بادئة أو مجموعة NEAR: {terms}",
+  "Searched as typed, because Search widens a whole word or a whole quoted phrase, never the words inside a phrase, a prefix or a NEAR group: {terms}": "بُحث عنها كما كُتبت، لأن البحث يوسّع كلمة كاملة أو عبارة كاملة بين علامتي اقتباس، ولا يوسّع أبدًا الكلمات داخل عبارة أو بادئة أو مجموعة NEAR: {terms}",
   "Not yet confirmed in Bitcoin: until it is, this is not a proof of time. Verify the .ots proof independently with the ots client or a Bitcoin node.": "لم يُؤكَّد بعد في بيتكوين: وإلى أن يُؤكَّد، فهذا ليس دليلًا على الوقت. تحقّق من دليل ‎.ots‎ بشكل مستقل باستخدام عميل ots أو عقدة بيتكوين.",
   "Not yet looked at": "لم يُطَّلع عليه بعد",
   "Not yet recorded: how many of these have never been attempted.": "لم يُسجَّل بعد: كم من هذه لم تُجرَّب قط.",

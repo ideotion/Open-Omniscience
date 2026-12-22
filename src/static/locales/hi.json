@@ -4089,7 +4089,7 @@
   "Not verified. The problems found:": "सत्यापित नहीं। मिली समस्याएँ:",
   "Not widened, because each has several meanings: {terms}": "विस्तार नहीं किया गया, क्योंकि हर एक के कई अर्थ हैं: {terms}",
   "Not widened, because each is a single letter (as in Search): {terms}": "विस्तार नहीं किया गया, क्योंकि हर एक केवल एक अक्षर है (खोज की तरह): {terms}",
-  "Searched as typed, because Search widens whole words only, never inside a phrase, a prefix or a NEAR group: {terms}": "जैसा लिखा गया वैसा ही खोजा गया, क्योंकि खोज केवल पूरे शब्दों का विस्तार करती है, किसी वाक्यांश, उपसर्ग या NEAR समूह के भीतर कभी नहीं: {terms}",
+  "Searched as typed, because Search widens a whole word or a whole quoted phrase, never the words inside a phrase, a prefix or a NEAR group: {terms}": "जैसा लिखा गया वैसा ही खोजा गया, क्योंकि खोज किसी पूरे शब्द या उद्धरण चिह्नों में दिए पूरे वाक्यांश का विस्तार करती है, किसी वाक्यांश, उपसर्ग या NEAR समूह के भीतर के शब्दों का कभी नहीं: {terms}",
   "Not yet confirmed in Bitcoin: until it is, this is not a proof of time. Verify the .ots proof independently with the ots client or a Bitcoin node.": "अभी Bitcoin में पुष्टि नहीं हुई: जब तक पुष्टि नहीं होती, यह समय का प्रमाण नहीं है। .ots प्रमाण को ots क्लाइंट या किसी Bitcoin नोड से स्वतंत्र रूप से जाँचें।",
   "Not yet looked at": "अभी देखा नहीं गया",
   "Not yet recorded: how many of these have never been attempted.": "अभी दर्ज नहीं: इनमें से कितनों का कभी प्रयास नहीं हुआ।",

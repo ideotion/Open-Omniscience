@@ -4089,7 +4089,7 @@
   "Not verified. The problems found:": "Tidak terverifikasi. Masalah yang ditemukan:",
   "Not widened, because each has several meanings: {terms}": "Tidak diperluas, karena masing-masing memiliki beberapa arti: {terms}",
   "Not widened, because each is a single letter (as in Search): {terms}": "Tidak diperluas, karena masing-masing hanya satu huruf (seperti di Pencarian): {terms}",
-  "Searched as typed, because Search widens whole words only, never inside a phrase, a prefix or a NEAR group: {terms}": "Dicari sesuai ketikan, karena Pencarian hanya memperluas kata utuh, tidak pernah di dalam frasa, awalan, atau grup NEAR: {terms}",
+  "Searched as typed, because Search widens a whole word or a whole quoted phrase, never the words inside a phrase, a prefix or a NEAR group: {terms}": "Dicari sesuai ketikan, karena Pencarian memperluas satu kata utuh atau satu frasa utuh dalam tanda kutip, tidak pernah kata-kata di dalam frasa, awalan, atau grup NEAR: {terms}",
   "Not yet confirmed in Bitcoin: until it is, this is not a proof of time. Verify the .ots proof independently with the ots client or a Bitcoin node.": "Belum dikonfirmasi di Bitcoin: selama belum, ini bukan bukti waktu. Verifikasi bukti .ots secara independen dengan klien ots atau node Bitcoin.",
   "Not yet looked at": "Belum dilihat",
   "Not yet recorded: how many of these have never been attempted.": "Belum dicatat: berapa banyak dari ini yang belum pernah dicoba.",

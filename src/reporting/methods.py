@@ -57,11 +57,12 @@ def _near_text(reading: dict) -> str:
     """Row 1257: the default NEAR distance, and each distance a ``NEAR(..., n)`` in the query names (which wins for
     that group). A reading made before row 1257 has no ``near_in_query`` and prints the default as before."""
     text = f"NEAR distance {int(reading.get('near', 0))}"
-    named = [int(n) for n in reading.get("near_in_query") or [] if isinstance(n, int) and not isinstance(n, bool)]
+    given = reading.get("near_in_query")
+    named = [int(n) for n in (given if isinstance(given, list) else []) if isinstance(n, int) and not isinstance(n, bool)]
     if "near_in_query" in reading:
         text = f"NEAR distance {int(reading.get('near', 0))} by default"
         if named:
-            text += " (a NEAR group with its own distance used it: " + ", ".join(str(n) for n in named) + ")"
+            text += " (each NEAR group that names its own distance used it: " + ", ".join(str(n) for n in named) + ")"
     return text
 
 
@@ -72,7 +73,8 @@ def _unwidened(reading: dict) -> list[str]:
         return []
     out: list[str] = []
     for key in ("phrases", "prefixes", "near_groups"):
-        for x in nw.get(key) or []:
+        items = nw.get(key)
+        for x in (items if isinstance(items, list) else []):
             text = f'"{x}"' if key == "phrases" else f"NEAR({x})" if key == "near_groups" else str(x)
             if text not in out:
                 out.append(text)
@@ -108,8 +110,8 @@ def _reading_lines(reading: dict | None) -> list[str]:
         if unwidened:
             # row 1256: Search widens a word or a quoted phrase as one unit, never the words inside a phrase, a prefix
             # or a NEAR group, so these were searched as typed whatever forms their words have
-            out.append("  - Searched as typed, because Search widens whole words only, never inside a phrase, a prefix "
-                       "or a NEAR group: " + ", ".join(_code_span(x) for x in unwidened) + ".")
+            out.append("  - Searched as typed, because Search widens a whole word or a whole quoted phrase, never the words "
+                       "inside a phrase, a prefix or a NEAR group: " + ", ".join(_code_span(x) for x in unwidened) + ".")
         if not unwidened and not any(reading.get(k) for k in ("expanded_terms", "not_expanded_several_senses",
                                                               "not_expanded_single_letter")):
             out.append("  - No term of the query has forms in other languages, so only the words as typed were searched.")
