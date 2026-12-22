@@ -1657,6 +1657,8 @@ The custody checker exits 0 when verified, 3 for the older, weaker bundle format
 because you passed `--accept-unendorsed-rotation`: its VERIFIED line then says the key change was unendorsed, never a
 plain "verified", since accepting it proves nothing about who made that change.
 
+**The exit code is the result.** Each offline checker (`verify_custody.py`, `verify_evidence.py`, `verify_claim_trail.py`) ends with a `RESULT` line built from its exit code alone; its own `VERIFIED` line says the same thing. Any other line that looks like a verdict is text quoted from the bundle, and if anything on the screen disagrees with `RESULT`, `RESULT` is the answer.
+
 The full design — and exactly what each mechanism does and does **not** prove — is
 in [`docs/USER_MANUAL.md`](USER_MANUAL.md). *(A planned overhaul to make
 this tab dummy-proof and largely automatic is captured in
