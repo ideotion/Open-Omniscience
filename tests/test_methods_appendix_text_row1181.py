@@ -106,7 +106,7 @@ def test_an_address_that_is_not_a_plain_web_address_is_text():
     assert _url_cell("https://e.example/\u202ex") == "`https://e.example/x`"
     assert _url_cell("https://e.example/\u200fx") == "`https://e.example/x`"
     assert _url_cell("https://e.example/\u061cx") == "`https://e.example/x`"
-    assert _url_cell("https://e.example/a`") == "`` https://e.example/a` ``", "a backtick at the end is padded off the fence"
+    assert _url_cell("ftp://e.example/a`") == "`` ftp://e.example/a` ``", "a backtick at the end is padded off the fence"
     assert _url_cell("") == "" and _url_cell("   ") == "", "an empty address is an empty cell, not two backticks"
     assert _url_cell("https://e.example/\u200bx") == "`https://e.example/\u200bx`"
     assert _url_cell("https://e.example/a`b c") == "``https://e.example/a`b c``"
