@@ -1469,6 +1469,12 @@ Rows already in this docket: the newest owner/status Plan's working file gives, 
 - 1141: as 1140.
 - 1145: "P #2727 (row 1145 test race) MERGED 96e9d6ae6 from 803d60df1" (12-19 01:03Z).
 
+## 2026-12-19 (web lane F3): row 1217
+
+| Row | What | Owner | Size |
+|---|---|---|---|
+| 1217 | STRINGS x12 (regression audit of the 0.7 flip, C1 F1 and C2 L2): three kinds of refusal reached the reader in English: the refusal of an action sent without the app's token (`src/api/action_token.py` `MISSING`, row 1078), and the drive-waiting server's answers to a Quit from elsewhere, to an address it does not answer at and to a bad request length (`src/safety/data_volume.py`, row 1120), plus its "has stopped" answer. Fix: `MISSING` is one whole sentence pair that is a key in all 12 locales and one of `ooServerText`'s whole refusals; the page's API helper reads it back when the answer carries `X-OO-Action-Token-Refused`; the waiting server answers in the language its page is shown in (`_said`, the same Accept-Language choice; English when there is no such locale or key). The header and route names and the default address stay as written in every language. A script still reads the same 403 and header; only the English words changed. Affected: none released (rows 1078 and 1120 are new in 0.7). | lane F3, PR #2745 | low |
+
 ## 2026-12-22 (web lane F3): row 1181
 
 | Row | What | Owner | Size |
