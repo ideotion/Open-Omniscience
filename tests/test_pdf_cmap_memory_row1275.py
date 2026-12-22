@@ -1,4 +1,4 @@
-"""Row 1275 (R1123): PDF text extraction stays bounded in time and memory on hostile inputs.
+"""Row 1275 (R1123): the advisory's hostile /ToUnicode case stays bounded; other PDF shapes are row 1276.
 
 pypdf before 7.2.0 carries CVE-2026-150312 / GHSA-vxwm-8m4v-3m2w: a crafted /ToUnicode cmap
 makes ``extract_text`` split the whole map into tokens before any size check. 7.2.0 moved
@@ -73,7 +73,8 @@ def _measured(data: bytes) -> tuple[tuple[str | None, str], float, float]:
     was_tracing = tracemalloc.is_tracing()
     if not was_tracing:
         tracemalloc.start()
-    tracemalloc.reset_peak()
+    tracemalloc.reset_peak()  # the peak becomes what is traced now, not zero: subtract that
+    base, _ = tracemalloc.get_traced_memory()
     started = time.monotonic()
     try:
         result = extract_pdf_text(data)
@@ -81,7 +82,7 @@ def _measured(data: bytes) -> tuple[tuple[str | None, str], float, float]:
     finally:
         if not was_tracing:
             tracemalloc.stop()
-    return result, peak / 1e6, time.monotonic() - started
+    return result, (peak - base) / 1e6, time.monotonic() - started
 
 
 def test_a_hostile_tounicode_cmap_stays_bounded():
