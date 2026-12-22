@@ -455,6 +455,34 @@ UNCHECKED_PASSPHRASE = (
 )
 
 
+#: Row 1231: bounds on the persisted left-out list read back from the queue file (a hand-edited file draws no wall of text).
+_LEFT_OUT_MAX = 1000
+_LEFT_OUT_LABEL_MAX = 300
+
+
+def _left_out_for_status(raw: object) -> list[dict[str, Any]]:
+    """Row 1231: the persisted ``left_out`` list, keeping only the three fields it is made of. Anything else reads as none,
+    and a reason is kept only when it is one of the fixed R795 reasons (the file is read back as untrusted input)."""
+    if not isinstance(raw, list):
+        return []
+    from src.backup.stream_backup import UNCHECKED_REASONS as known
+
+    out: list[dict[str, Any]] = []
+    for lo in raw:
+        if isinstance(lo, dict) and lo.get("why") in ("wrong", "unchecked"):
+            reason = lo.get("reason")
+            if lo["why"] == "unchecked" and reason not in known:
+                continue  # an unchecked entry is said with its reason; one this build does not know is not drawn
+            if len(out) >= _LEFT_OUT_MAX:
+                break
+            out.append({
+                "label": "".join(c if c.isprintable() else " " for c in str(lo.get("label") or ""))[:_LEFT_OUT_LABEL_MAX],
+                "why": lo["why"],
+                "reason": reason if lo["why"] == "unchecked" else None,
+            })
+    return out
+
+
 def prestage_enabled() -> bool:
     """Row 422 P1: stage the next corpus backup while this one merges. ``OO_IMPORT_PRESTAGE=0`` turns it off (each item
     then stages at its own turn, as before)."""
@@ -542,6 +570,10 @@ class ImportQueueManager:
         # dict (the items ARE persisted), dropped with the backup passphrase the moment the run ends.
         self._corpus_passphrase: str = ""
         self._item_keys: dict[str, tuple[str, str]] = {}
+        # Row 1231: the backups this run LEFT OUT at its start because their passphrase does not open them, each
+        # ``{"label", "why": "wrong" | "unchecked", "reason"}`` (the backup's name and the fixed reason, never a key). Persisted
+        # with the run so the dialog still names them after a reload.
+        self._left_out: list[dict[str, Any]] = []
         self._collection_paused = False
         # True when the exclusive window could not be established for the run in flight: collection was NOT paused, so the
         # dialog says that instead of staying silent (the case where the risk is largest).
@@ -613,6 +645,7 @@ class ImportQueueManager:
                 "corpus_check": self._corpus_check,
                 "safety_copies": self._safety_copies,
                 "run_id": self._run_id,
+                "left_out": self._left_out,
             }
             p = self._path()
             p.parent.mkdir(parents=True, exist_ok=True)
@@ -645,6 +678,7 @@ class ImportQueueManager:
         raw_tuning_done = raw.get("tuning_done")
         sc = raw.get("safety_copies")
         self._safety_copies = sc if isinstance(sc, dict) else None
+        self._left_out = _left_out_for_status(raw.get("left_out"))
         cc = raw.get("corpus_check")
         self._corpus_check = (
             _corpus_check_for_status(cc) if isinstance(cc, dict) and cc.get("state") in ("ok", "failed", "unchecked") else None
@@ -780,7 +814,9 @@ class ImportQueueManager:
             raise restore_claim.RestoreBusy()
         self._refuse_a_store_no_restore_may_enter(items)
         self._refuse_unreadable_backup_manifests(items)
-        self._refuse_wrong_backup_passphrases(items, passphrase)
+        # Row 1231: a backup whose passphrase does not open it is LEFT OUT of the run, by name and with the reason, and the
+        # others start; the whole start is refused only when no backup would be left to import.
+        items, left_out = self._leave_out_wrong_backup_passphrases(items, passphrase)
         with self._lock:
             if self._state == "running" and self._thread is not None and self._thread.is_alive():
                 raise RuntimeError("An import is already running.")
@@ -851,7 +887,7 @@ class ImportQueueManager:
             before = (
                 self._state, self._items, self._cursor, self._started_at, self._ended_at,
                 self._tuning_done, self._tuned, self._collection_window_failed, self._run_id, self._corpus_check,
-                self._safety_copies,
+                self._safety_copies, self._left_out,
             )
             self._stop.clear()
             self._items = queued
@@ -867,6 +903,7 @@ class ImportQueueManager:
             self._passphrase = passphrase or ""
             self._corpus_passphrase = corpus_passphrase or ""
             self._item_keys = item_keys
+            self._left_out = left_out
             self._started_at = time.time()
             self._ended_at = None
             self._state = "running"
@@ -887,7 +924,7 @@ class ImportQueueManager:
                 (
                     self._state, self._items, self._cursor, self._started_at, self._ended_at,
                     self._tuning_done, self._tuned, self._collection_window_failed, self._run_id, self._corpus_check,
-                    self._safety_copies,
+                    self._safety_copies, self._left_out,
                 ) = before
                 self._drop_keys()
                 self._save()
@@ -987,40 +1024,66 @@ class ImportQueueManager:
             return False
 
     @staticmethod
-    def _refuse_wrong_backup_passphrases(items: list[dict], passphrase: str) -> None:
-        """Refuse the whole run, before anything starts, when a backup's passphrase is certainly wrong.
+    def _leave_out_wrong_backup_passphrases(items: list[dict], passphrase: str) -> tuple[list[dict], list[dict[str, Any]]]:
+        """Leave out of the run, before anything starts, every backup whose passphrase does not open it (row 1231).
 
-        A run of many backups commits them in groups (``import_checkpoint_k``): one backup failing on a typo in its own
-        passphrase discards the work of the backups staged with it, which is many minutes per backup on a large import.
-        Checking every backup's key first costs well under a second each (one key derivation and one chunk; the volume
-        is hashed only when the chunk does not open). Two answers refuse (``backup_passphrase_check``): a passphrase that is
-        certainly wrong, and one that does not open a first volume whose list of volumes cannot be authenticated (R795: the
-        reason is named, never called a wrong passphrase). A set that cannot be read is left to the restore, which says
-        what is wrong with it."""
-        from src.backup.stream_backup import backup_passphrase_check
+        Returns ``(items to run, left out)``. A run of many backups commits them in groups (``import_checkpoint_k``): one
+        backup failing on a typo in its own passphrase would discard the work of the backups staged with it, which is many
+        minutes per backup on a large import, so each backup's key is checked first, at well under a second each (one key
+        derivation and one chunk; the volume is hashed only when the chunk does not open). Two answers leave a backup out
+        (``backup_passphrase_check``): a passphrase that is certainly wrong, and one that does not open a first volume whose
+        list of volumes cannot be authenticated (R795: the reason is named, never called a wrong passphrase). Either way the
+        restore could not have read it with that passphrase, so leaving it out loses nothing, and nothing of it is read past
+        that first volume or imported. Its own keys are never kept. A set that cannot be read is left to the restore, which
+        says what is wrong with it.
 
-        wrong: list[str] = []
-        unchecked: list[tuple[str, str]] = []
+        Until row 1231 one such backup refused the whole start, so a batch with one forgotten passphrase imported nothing.
+        The start is still refused, in the same words as before, when no backup at all (a volume backup or a single-file
+        one, not one skipped as already merged) would be left to import: large data or newsletters alone are not started in
+        place of the backups the person chose, which they would then have to sort out by hand."""
+        from src.backup.stream_backup import UNCHECKED_REASONS, backup_passphrase_check
+
+        kept: list[dict] = []
+        left_out: list[dict[str, Any]] = []
+        # Whether a backup the run will really restore is left: a single-file backup, or a volume backup that is not skipped
+        # as already merged. A batch whose other backups are all left out beside one already in your corpus imports no backup.
+        restores = False
         for raw in items or []:
+            if raw.get("kind") == "legacy":
+                restores = True
             if raw.get("kind") != "corpus" or not raw.get("path"):
+                kept.append(raw)
                 continue
-            # a backup the run skips as already merged is never opened, so an old passphrase for it cannot stop the start
             if not raw.get("force") and ImportQueueManager._already_merged(str(raw["path"])):
+                kept.append(raw)  # skipped as already merged and never opened, so an old passphrase for it cannot leave it out
                 continue
             verdict, reason = backup_passphrase_check(str(raw["path"]), str(raw.get("passphrase") or passphrase or ""))
-            # one line per refusal: a folder name's own line breaks or control characters never start a line of their own
+            # one line per name: a folder name's own line breaks or control characters never start a line of their own
             name = "".join(c if c.isprintable() else " " for c in str(raw.get("label") or Path(str(raw.get("path"))).name))
             if verdict == "wrong":
-                wrong.append(name)
+                left_out.append({"label": name, "why": "wrong", "reason": None})
+            elif verdict == "unchecked" and reason in UNCHECKED_REASONS:
+                # only a fixed R795 reason, the one set a reload keeps (``_left_out_for_status``), so the list never shrinks
+                left_out.append({"label": name, "why": "unchecked", "reason": str(reason)})
             elif verdict == "unchecked" and reason:
-                unchecked.append((name, reason))
-        lines = []
-        if wrong:
-            lines.append(WRONG_PASSPHRASES.format(names=", ".join(wrong)))
-        lines.extend(UNCHECKED_PASSPHRASE.format(name=name, reason=reason) for name, reason in unchecked)
-        if lines:
-            # one sentence per line, each whole, so the page translates every line on its own
+                # A reason this build does not know (none today: ``backup_passphrase_check`` answers only those): refused whole
+                # in the old words, as before row 1231, never let into the run, where its restore would refuse mid-group.
+                raise ValueError(sentence.said(UNCHECKED_PASSPHRASE, name=name, reason=sentence.judged(reason)))
+            else:
+                kept.append(raw)
+                restores = True
+        if left_out and not restores:
+            # Nothing the person chose to restore would be left: refuse the whole start, as before row 1231, one whole
+            # sentence per line so the page translates every line on its own.
+            wrong = [lo["label"] for lo in left_out if lo["why"] == "wrong"]
+            lines = [WRONG_PASSPHRASES.format(names=", ".join(wrong))] if wrong else []
+            lines.extend(
+                UNCHECKED_PASSPHRASE.format(name=lo["label"], reason=lo["reason"]) for lo in left_out if lo["why"] == "unchecked"
+            )
             raise ValueError("\n".join(lines))
+        if left_out:
+            _LOG.info("import run: %d backup(s) left out because their passphrase does not open them", len(left_out))
+        return kept, left_out
 
     def stop(self) -> None:
         """Stop the run IMMEDIATELY (ruling item 15). The item in flight is cancelled
@@ -2634,6 +2697,7 @@ class ImportQueueManager:
             window_failed = self._collection_window_failed
             corpus_check = self._corpus_check
             safety_copies = self._safety_copies
+            left_out = [dict(lo) for lo in self._left_out]
             tuned = self._tuned
             tuning_done = self._tuning_done
             k = self._checkpoint_k
@@ -2700,6 +2764,9 @@ class ImportQueueManager:
             # R833: the run's own safety copy (removed when no item reached its swap, else kept with the reason) and the
             # safety copies in the data folder by count and total size.
             "safety_copies": safety_copies,
+            # Row 1231: the backups this run left out at its start because their passphrase does not open them (by name,
+            # with the reason), so the person can import them again with the right one. Empty when none was left out.
+            "left_out": left_out,
             "stages": self._stage_rows(items, live, tuning_done, state),
             "state": state,
             "items": items,
@@ -2779,6 +2846,7 @@ class ImportQueueManager:
             if self._state == "running":
                 raise RuntimeError("An import is still running.")
             self._items = []
+            self._left_out = []  # row 1231: a forgotten run names no backups it left out
             self._cursor = -1
             self._state = "idle"
             self._started_at = self._ended_at = None
@@ -2944,7 +3012,9 @@ def queue_state_for_diagnostics() -> dict:
         with mgr._lock:
             items = [dict(it) for it in mgr._items]
             head = {"state": mgr._state, "started_at": mgr._started_at, "ended_at": mgr._ended_at,
-                    "checkpoint_k": mgr._checkpoint_k if mgr._state == "running" else import_checkpoint_k()}
+                    "checkpoint_k": mgr._checkpoint_k if mgr._state == "running" else import_checkpoint_k(),
+                    # row 1231: how many backups the run left out at its start (a count, never a name)
+                    "left_out_total": len(mgr._left_out)}
     except Exception as exc:  # noqa: BLE001 - the rest of the zip is written whatever this reads
         return {"unread": type(exc).__name__}
     by_state: dict[str, int] = {}
