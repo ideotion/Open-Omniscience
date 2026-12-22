@@ -8608,7 +8608,7 @@
   "refreshing search statistics": "refreshing search statistics",
   "refreshing the Home briefing": "refreshing the Home briefing",
   "refused": "refused",
-  "refused by a safety limit (time, memory or size), not imported": "refused by a safety limit (time, memory or size), not imported",
+  "refused by a safety limit, not imported": "refused by a safety limit, not imported",
   "refused by airplane mode; no request was sent": "refused by airplane mode; no request was sent",
   "refused by the site's robots.txt": "refused by the site's robots.txt",
   "refused or switched off, never collected from": "refused or switched off, never collected from",

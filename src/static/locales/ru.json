@@ -8608,7 +8608,7 @@
   "refreshing search statistics": "обновление статистики поиска",
   "refreshing the Home briefing": "обновление сводки на главной",
   "refused": "отклонено",
-  "refused by a safety limit (time, memory or size), not imported": "отклонены ограничением безопасности (время, память или размер), не импортированы",
+  "refused by a safety limit, not imported": "отклонены ограничением безопасности, не импортированы",
   "refused by airplane mode; no request was sent": "отклонено режимом «в самолёте»; запрос не отправлялся",
   "refused by the site's robots.txt": "отклонено файлом robots.txt сайта",
   "refused or switched off, never collected from": "отклонённые или отключённые, без сбора",

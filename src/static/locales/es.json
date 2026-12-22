@@ -8608,7 +8608,7 @@
   "refreshing search statistics": "actualizando estadísticas de búsqueda",
   "refreshing the Home briefing": "actualizando el resumen de Inicio",
   "refused": "rechazado",
-  "refused by a safety limit (time, memory or size), not imported": "rechazados por un límite de seguridad (tiempo, memoria o tamaño), no importados",
+  "refused by a safety limit, not imported": "rechazados por un límite de seguridad, no importados",
   "refused by airplane mode; no request was sent": "rechazado por el modo avión; no se envió ninguna solicitud",
   "refused by the site's robots.txt": "rechazados por el robots.txt del sitio",
   "refused or switched off, never collected from": "rechazadas o desactivadas, nunca recopiladas",

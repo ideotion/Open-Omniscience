@@ -8608,7 +8608,7 @@
   "refreshing search statistics": "検索統計を更新しています",
   "refreshing the Home briefing": "ホームのブリーフィングを更新中",
   "refused": "拒否",
-  "refused by a safety limit (time, memory or size), not imported": "安全上の制限（時間、メモリ、サイズ）により拒否、インポートされていません",
+  "refused by a safety limit, not imported": "安全上の制限により拒否、インポートされていません",
   "refused by airplane mode; no request was sent": "機内モードにより拒否されました。リクエストは送信されていません",
   "refused by the site's robots.txt": "サイトの robots.txt が拒否",
   "refused or switched off, never collected from": "却下または停止、未収集",

@@ -12,9 +12,12 @@ temporary copy of the document behind.
 
 What it guards, in this order, before pypdf is imported:
   * no core dump (a dump would hold the document's text);
-  * an address-space limit where the system enforces one (Linux; elsewhere the parent's
-    wall-clock limit is the bound, and the parent says so);
-  * no network: every socket call raises before reaching the system.
+  * an address-space limit where the system enforces one (Linux; Windows uses the parent's
+    job object; on macOS the parent's wall-clock kill is the bound), and a CPU-time limit;
+  * no network: the ``socket`` module's constructors, lookups and connects raise (a guard
+    against accidental egress, not a sandbox: pypdf has no network code);
+  * no programs: ``subprocess`` and ``os.system`` raise, and pypdf is told it has no
+    ``jbig2dec``, so no decoder outlives a kill or writes the document to a temporary file.
 
 Then it reads every page, stopping between pages once the document's time budget, its page
 budget or its character budget is spent, and reports what happened as one JSON object on
@@ -42,7 +45,8 @@ def _no_core_dump() -> None:
 
 def _limit_memory(limit_bytes: int) -> bool:
     """Cap the address space where the system enforces it. True when a limit was set."""
-    if limit_bytes <= 0:
+    if limit_bytes <= 0 or sys.platform == "darwin":
+        # macOS accepts RLIMIT_AS without enforcing it: never report a cap that does not hold.
         return False
     try:
         import resource
@@ -56,11 +60,21 @@ def _limit_memory(limit_bytes: int) -> bool:
         try:
             _soft, hard = resource.getrlimit(which)
             cap = limit_bytes if hard in (resource.RLIM_INFINITY, -1) else min(limit_bytes, hard)
-            resource.setrlimit(which, (cap, hard))
+            resource.setrlimit(which, (cap, cap))  # the hard limit too: it cannot be raised back
             applied = True
         except (ValueError, OSError):
             continue
     return applied
+
+
+def _limit_cpu(seconds: int) -> None:
+    # A second bound beside the parent's kill: if the parent dies, the child still stops.
+    try:
+        import resource
+
+        resource.setrlimit(resource.RLIMIT_CPU, (seconds, seconds + 5))  # SIGXCPU, then SIGKILL
+    except Exception:  # noqa: BLE001,S110 - Windows has no resource module; the job closes it
+        pass
 
 
 class _NoNetwork(OSError):
@@ -80,6 +94,18 @@ def _no_network() -> None:
     socket.socketpair = _refuse  # type: ignore[assignment]
 
 
+def _refuse_program(*_args, **_kwargs):
+    raise OSError("programs refused in the PDF reader")
+
+
+def _no_programs() -> None:
+    import os
+    import subprocess
+
+    subprocess.Popen = _refuse_program  # type: ignore[assignment,misc]
+    os.system = _refuse_program  # type: ignore[assignment]
+
+
 def _read_request(stream) -> tuple[dict, bytes]:
     head = stream.read(4)
     if len(head) != 4:
@@ -96,12 +122,46 @@ def extract(data: bytes, limits: dict) -> dict:
     max_chars = int(limits.get("max_chars", 10_000_000))
     out: dict = {"pages": 0, "read": 0, "failed": 0, "limited": 0, "stopped": None, "text": ""}
 
-    from pypdf import PdfReader
+    import logging
 
+    path = limits.get("pypdf_path")
+    if isinstance(path, str) and path and path not in sys.path:
+        # ``-I`` drops PYTHONPATH and the user site: the parent says where pypdf is installed.
+        # Appended, so the standard library always wins over anything in that directory.
+        sys.path.append(path)
+    try:
+        from pypdf import PdfReader
+    except ImportError:
+        out["error"] = "pypdf could not be loaded by the reader process"
+        return out
+    try:
+        from pypdf import overwrite_configuration
+
+        overwrite_configuration(jbig2dec_binary=None)
+    except Exception:  # noqa: BLE001,S110 - an older pypdf; _no_programs still refuses the call
+        pass
     try:
         from pypdf.errors import LimitReachedError
     except ImportError:  # an older pypdf: no such class, so nothing is counted as one
         LimitReachedError = ()  # type: ignore[assignment,misc]
+
+    # pypdf catches some failures inside a page (a form XObject it could not decode, the form
+    # invocation limit) and only logs them, returning the rest of the page. Those pages lost
+    # text, so they are counted exactly like a page that raised.
+    lost = {"limited": 0, "failed": 0}
+
+    class _Lost(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            template = str(record.msg)
+            values = record.args if isinstance(record.args, dict) else {}
+            if isinstance(values.get("exception"), LimitReachedError) or template.startswith("Exceeded"):
+                lost["limited"] += 1
+            elif template.startswith("Impossible to decode"):
+                lost["failed"] += 1
+
+    pypdf_log = logging.getLogger("pypdf")
+    pypdf_log.setLevel(logging.WARNING)
+    pypdf_log.addHandler(_Lost())
 
     try:
         reader = PdfReader(io.BytesIO(data))
@@ -118,6 +178,9 @@ def extract(data: bytes, limits: dict) -> dict:
     except LimitReachedError:  # type: ignore[misc]
         out["stopped"] = "pdf"
         return out
+    except MemoryError:
+        out["stopped"] = "memory"
+        return out
     except Exception as exc:  # noqa: BLE001 - corrupt / unsupported: an honest gap
         out["error"] = type(exc).__name__
         return out
@@ -132,8 +195,11 @@ def extract(data: bytes, limits: dict) -> dict:
         if time.monotonic() > deadline:
             out["stopped"] = "time"
             break
+        lost["limited"] = lost["failed"] = 0
         try:
             text = pages[index].extract_text() or ""
+            if not isinstance(text, str):
+                text = ""
         except LimitReachedError:  # type: ignore[misc]
             out["limited"] += 1
             continue
@@ -141,6 +207,12 @@ def extract(data: bytes, limits: dict) -> dict:
             out["stopped"] = "memory"
             break
         except Exception:  # noqa: BLE001 - one bad page is counted, never hidden
+            out["failed"] += 1
+            continue
+        if lost["limited"]:
+            out["limited"] += 1
+            continue
+        if lost["failed"]:
             out["failed"] += 1
             continue
         out["read"] += 1
@@ -163,7 +235,9 @@ def main() -> int:
         stdout.write(b'{"error": "bad request"}')
         return 2
     out: dict = {"memory_limited": _limit_memory(int(limits.get("memory_bytes", 0)))}
+    _limit_cpu(int(limits.get("seconds", 60)) + 5)
     _no_network()
+    _no_programs()
     try:
         out.update(extract(data, limits))
     except MemoryError:

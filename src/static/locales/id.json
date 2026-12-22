@@ -8608,7 +8608,7 @@
   "refreshing search statistics": "menyegarkan statistik pencarian",
   "refreshing the Home briefing": "menyegarkan ringkasan Beranda",
   "refused": "ditolak",
-  "refused by a safety limit (time, memory or size), not imported": "ditolak oleh batas keamanan (waktu, memori, atau ukuran), tidak diimpor",
+  "refused by a safety limit, not imported": "ditolak oleh batas keamanan, tidak diimpor",
   "refused by airplane mode; no request was sent": "ditolak oleh mode pesawat; tidak ada permintaan yang dikirim",
   "refused by the site's robots.txt": "ditolak oleh robots.txt situs",
   "refused or switched off, never collected from": "ditolak atau dimatikan, tidak pernah dikumpulkan",

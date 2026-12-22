@@ -25,6 +25,8 @@ import io
 import logging
 import os
 import re
+import tempfile
+import threading
 from contextlib import suppress
 
 from src.monitoring.secret_scrub import log_failure
@@ -70,11 +72,17 @@ def _looks_like_real_text(text: str) -> bool:
     stripped = text.strip()
     if len(stripped) < _MIN_CHARS:
         return False
-    non_space = [c for c in stripped if not c.isspace()]
+    # Counted, never listed: a list of every character of a 4-million-character body costs
+    # hundreds of MB in the app's own process (row 1276's reads measured 540 MB).
+    non_space = alpha = 0
+    for c in stripped:
+        if not c.isspace():
+            non_space += 1
+            if c.isalpha():
+                alpha += 1
     if not non_space:
         return False
-    alpha = sum(1 for c in non_space if c.isalpha())
-    return (alpha / len(non_space)) >= _MIN_ALPHA_RATIO
+    return (alpha / non_space) >= _MIN_ALPHA_RATIO
 
 
 def extract_pdf_text(
@@ -133,8 +141,8 @@ def extract_pdf_text(
 # summaries. The child (``pdf_child.py``, run as a script with ``python -I``) holds no
 # database handle, no key and no network; it gets the PDF on stdin, so a kill leaves no
 # temporary copy; its memory is capped where the system enforces a cap (setrlimit on
-# Linux, a job object on Windows; on macOS the wall clock is the bound, and
-# ``PDF_LIMITS_NOTE`` says so); its text comes back over a pipe the parent stops reading
+# Linux, a job object on Windows; on macOS the wall clock is the bound, as docs/SECURITY.md
+# says); it may start no program; its text comes back over a pipe the parent stops reading
 # past a fixed size; and the parent kills it at a wall-clock deadline on every system.
 # A document stopped by any of these, or with a page pypdf refused under its own safety
 # limits, is REFUSED, never stored as "ok"; one with pages that could not be read is
@@ -147,69 +155,122 @@ REASON_PAGES_UNREADABLE = "pages unreadable"
 _CHILD_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pdf_child.py")
 
 
-def _limit(name: str, default: int) -> int:
+def _limit(name: str, default: int, ceiling: int) -> int:
+    """A positive whole number from the environment, at most ``ceiling``; else ``default``."""
     try:
         value = int(float(os.getenv(name, "") or default))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return default
-    return value if value > 0 else default
+    return min(value, ceiling) if value > 0 else default
 
 
 def pdf_limits() -> dict[str, int]:
-    """The per-document budgets, each overridable by an environment variable."""
+    """The per-document budgets, each overridable by an environment variable (and bounded)."""
     return {
-        "seconds": _limit("OO_PDF_MAX_SECONDS", 120),
-        "memory_bytes": _limit("OO_PDF_MAX_MEMORY_MB", 1024) * 1024 * 1024,
-        "max_pages": _limit("OO_PDF_MAX_PAGES", 5000),
-        "max_chars": _limit("OO_PDF_MAX_CHARS", 10_000_000),
+        "seconds": _limit("OO_PDF_MAX_SECONDS", 120, 3600),
+        "memory_bytes": _limit("OO_PDF_MAX_MEMORY_MB", 1024, 16384) * 1024 * 1024,
+        "max_pages": _limit("OO_PDF_MAX_PAGES", 5000, 100_000),
+        "max_chars": _limit("OO_PDF_MAX_CHARS", 4_000_000, 20_000_000),
     }
 
 
-PDF_LIMITS_NOTE = (
-    "Each PDF is read in a separate process that is stopped after a time limit on every system. "
-    "Its memory is capped on Linux and Windows; on macOS the time limit is the only bound."
-)
-
-
-def _child_env() -> dict[str, str]:
+def _child_env(tmpdir: str | None = None) -> dict[str, str]:
     """Only what an interpreter needs to start: never the app's settings, keys or proxies."""
-    keep = ("PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "LANG", "LC_ALL")
+    keep = ("PATH", "SYSTEMROOT", "WINDIR", "LANG", "LC_ALL")
     env = {name: os.environ[name] for name in keep if name in os.environ}
-    env["PYTHONIOENCODING"] = "utf-8"
+    if tmpdir:
+        # A directory of the call's own, removed afterwards whatever the child did.
+        env["TMPDIR"] = env["TEMP"] = env["TMP"] = tmpdir
     return env
+
+
+def _child_interpreter() -> str:
+    """The interpreter to run the child with.
+
+    On Windows a virtual environment's ``python.exe`` is a launcher that starts the real
+    interpreter as ITS child, which would sit outside the memory job and survive a kill of the
+    launcher; so the base interpreter is run directly (pypdf's directory is passed in the request).
+    """
+    import sys
+
+    if os.name == "nt" and sys.prefix != sys.base_prefix:
+        base = getattr(sys, "_base_executable", "") or ""
+        if base and os.path.isfile(base):
+            return base
+    return sys.executable
+
+
+def _pypdf_path() -> str:
+    """The directory pypdf is installed in, without importing it into the app's process."""
+    try:
+        spec = importlib.util.find_spec("pypdf")
+    except (ImportError, ValueError):
+        return ""
+    locations = list(getattr(spec, "submodule_search_locations", None) or [])
+    return os.path.dirname(os.path.abspath(locations[0])) if locations else ""
+
+
+# At most two readers at once: the law tracker, an import and an IPCC fetch can coincide,
+# and each child may use up to the memory budget.
+_CHILDREN = threading.BoundedSemaphore(2)
+
+# Exit statuses a memory cap produces when the child could not report it: a signal on POSIX
+# (SIGKILL, SIGSEGV, SIGABRT, SIGBUS), and on Windows an access violation or STATUS_NO_MEMORY.
+_MEMORY_EXITS = frozenset({0xC0000005, 0xC0000017, 0xC00000FD})
+_CPU_SIGNAL = 24  # SIGXCPU: the child's own CPU-time limit
 
 
 def _read_in_child(data: bytes) -> dict:
     """Run ``pdf_child.py`` on ``data`` under the budgets. Returns its report, or a parent verdict."""
     import json
-    import struct
     import subprocess
-    import sys
-    import threading
 
     from src.ingest import child_job
 
     limits = pdf_limits()
     # The text is capped at max_chars characters; JSON escapes a character to at most 12 bytes.
     max_output = limits["max_chars"] * 12 + 65536
-    header = json.dumps(limits).encode("utf-8")
-    request = struct.pack(">I", len(header)) + header + data
+    header = json.dumps({**limits, "pypdf_path": _pypdf_path()}).encode("utf-8")
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
-    try:
-        child = subprocess.Popen(  # noqa: S603 - fixed argv: this interpreter and our own script
-            [sys.executable, "-I", _CHILD_SCRIPT],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            env=_child_env(),
-            close_fds=True,
-            creationflags=creationflags,
-        )
-    except OSError as exc:
-        log_failure(_LOG, "pdf reader process did not start", exc, level=logging.WARNING)
-        return {"parent": "start"}
+    with _CHILDREN, tempfile.TemporaryDirectory(prefix="oo-pdf-") as tmpdir:
+        try:
+            child = subprocess.Popen(  # noqa: S603 - fixed argv: an interpreter and our own script
+                [_child_interpreter(), "-I", _CHILD_SCRIPT],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                env=_child_env(tmpdir),
+                cwd=tmpdir,
+                close_fds=True,
+                creationflags=creationflags,
+                start_new_session=os.name != "nt",
+            )
+        except OSError as exc:
+            log_failure(_LOG, "pdf reader process did not start", exc, level=logging.WARNING)
+            return {"parent": "start"}
+        return _run_child(child, child_job, data, header, limits, max_output)
+
+
+def _kill(child) -> None:
+    """Kill the child and anything it started (its own session on POSIX; the job on Windows)."""
+    import signal
+
+    if os.name != "nt":
+        with suppress(OSError):
+            os.killpg(child.pid, signal.SIGKILL)
+    with suppress(OSError):
+        child.kill()
+
+
+def _run_child(child, child_job, data: bytes, header: bytes, limits: dict, max_output: int) -> dict:
+    import json
+    import struct
+    import subprocess
+
     # On Windows the cap is set before the child is given the document (it blocks on stdin).
     job = child_job.limit_child_memory(child.pid, limits["memory_bytes"])
+    if os.name == "nt" and job is None:
+        _LOG.warning("pdf reader: the memory cap could not be applied; the time limit still holds")
     chunks: list[bytes] = []
     state = {"size": 0, "over": False}
 
@@ -222,32 +283,36 @@ def _read_in_child(data: bytes) -> dict:
             state["size"] += len(block)
             if state["size"] > max_output:
                 state["over"] = True
-                with suppress(OSError):
-                    child.kill()
+                _kill(child)
                 return
             chunks.append(block)
 
     def _feed() -> None:
         assert child.stdin is not None
         with suppress(OSError):  # the child may stop reading once it has been killed
-            child.stdin.write(request)
+            child.stdin.write(struct.pack(">I", len(header)) + header)
+            child.stdin.write(data)
         with suppress(OSError):
             child.stdin.close()
 
-    reader = threading.Thread(target=_drain, daemon=True)
-    writer = threading.Thread(target=_feed, daemon=True)
-    reader.start()
-    writer.start()
     timed_out = False
     try:
-        child.wait(timeout=limits["seconds"] + 5)
-    except subprocess.TimeoutExpired:
-        timed_out = True
-        with suppress(OSError):
-            child.kill()
-        with suppress(subprocess.TimeoutExpired):
-            child.wait(timeout=10)
+        reader = threading.Thread(target=_drain, daemon=True)
+        writer = threading.Thread(target=_feed, daemon=True)
+        reader.start()
+        writer.start()
+        try:
+            child.wait(timeout=limits["seconds"] + 5)
+        except subprocess.TimeoutExpired:
+            timed_out = True
     finally:
+        # Every way out of here, an exception included, ends the child before the pipes close.
+        if child.poll() is None:
+            _kill(child)
+            with suppress(subprocess.TimeoutExpired):
+                child.wait(timeout=10)
+        elif os.name != "nt":
+            _kill(child)  # anything the child left in its session
         reader.join(timeout=10)
         writer.join(timeout=10)
         child_job.close(job)
@@ -260,13 +325,45 @@ def _read_in_child(data: bytes) -> dict:
         return {"parent": "size"}
     try:
         report = json.loads(b"".join(chunks).decode("ascii"))
-    except (ValueError, UnicodeDecodeError):
-        # No report: the child ended without writing one. A memory cap ends a process this way.
+    except (ValueError, UnicodeDecodeError, RecursionError):
+        report = None
+    chunks.clear()
+    checked = _checked_report(report, limits["max_chars"])
+    if checked is None:
+        # No usable report: the child ended without writing one.
         return {"parent": "ended", "returncode": child.returncode}
+    return checked
+
+
+_STOPS = frozenset({"time", "memory", "chars", "pages", "pdf"})
+
+
+def _checked_report(report, max_chars: int) -> dict | None:
+    """The child's report with every field of the expected type, or None.
+
+    The child is our own script, but it parses hostile bytes; a report that does not have the
+    shape it writes is treated as no report at all.
+    """
     if not isinstance(report, dict):
-        return {"parent": "ended", "returncode": child.returncode}
-    report["memory_capped"] = bool(report.get("memory_limited")) or job is not None
-    return report
+        return None
+    out: dict = {}
+    for key in ("pages", "read", "failed", "limited"):
+        value = report.get(key, 0)
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            return None
+        out[key] = value
+    text = report.get("text", "")
+    stopped = report.get("stopped")
+    error = report.get("error")
+    if not isinstance(text, str) or (stopped is not None and stopped not in _STOPS):
+        return None
+    if error is not None and (not isinstance(error, str) or len(error) > 80):
+        return None
+    if len(text) > max_chars + out["pages"]:
+        stopped = "chars"
+        text = ""
+    out.update(text=text, stopped=stopped, error=error, encrypted=report.get("encrypted") is True)
+    return out
 
 
 def _refusal_reason(result: dict) -> str | None:
@@ -277,7 +374,12 @@ def _refusal_reason(result: dict) -> str | None:
     if parent in ("time", "size"):
         return f"{REASON_SAFETY_LIMIT} ({'time' if parent == 'time' else 'text size'})"
     if parent == "ended":
-        return f"{REASON_SAFETY_LIMIT} (the reader stopped, likely its memory limit)"
+        code = result.get("returncode")
+        if isinstance(code, int) and code == -_CPU_SIGNAL:
+            return f"{REASON_SAFETY_LIMIT} (time)"
+        if isinstance(code, int) and (code < 0 or (code & 0xFFFFFFFF) in _MEMORY_EXITS):
+            return f"{REASON_SAFETY_LIMIT} (the reader stopped, likely its memory limit)"
+        return f"pdf extraction failed: the reader process ended unexpectedly (code {code})"
     if result.get("error") == "bad request":
         return "pdf extraction failed: the reader refused the request"
     if result.get("encrypted"):

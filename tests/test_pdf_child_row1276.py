@@ -158,6 +158,9 @@ def test_a_page_refused_by_pypdf_refuses_the_whole_file_rather_than_storing_the_
         ({"parent": "time"}, f"{REASON_SAFETY_LIMIT} (time)"),
         ({"parent": "size"}, f"{REASON_SAFETY_LIMIT} (text size)"),
         ({"parent": "ended", "returncode": -9}, f"{REASON_SAFETY_LIMIT} (the reader stopped, likely its memory limit)"),
+        ({"parent": "ended", "returncode": -24}, f"{REASON_SAFETY_LIMIT} (time)"),
+        ({"parent": "ended", "returncode": 0xC0000017}, f"{REASON_SAFETY_LIMIT} (the reader stopped, likely its memory limit)"),
+        ({"parent": "ended", "returncode": 1}, "pdf extraction failed: the reader process ended unexpectedly (code 1)"),
         ({"stopped": "memory"}, f"{REASON_SAFETY_LIMIT} (memory)"),
         ({"stopped": "pages"}, f"{REASON_SAFETY_LIMIT} (page count)"),
         ({"limited": 1, "pages": 3}, f"{REASON_SAFETY_LIMIT} (a page's font map)"),
@@ -180,13 +183,104 @@ def test_the_import_tally_counts_both_refusals():
     assert (tally["skipped"], tally["refused_limit"], tally["pages_unreadable"]) == (3, 1, 1)
 
 
-def test_the_child_gets_none_of_the_apps_environment(monkeypatch):
+def test_the_child_gets_none_of_the_apps_environment(monkeypatch, tmp_path):
     monkeypatch.setenv("OO_DB_PASSPHRASE", "not-for-the-child")
     monkeypatch.setenv("HTTPS_PROXY", "http://proxy.invalid:1")
     monkeypatch.setenv("PYTHONPATH", "/somewhere")
-    env = pdfmod._child_env()
+    env = pdfmod._child_env(str(tmp_path))
     assert not any(name.startswith(("OO_", "PYTHONPATH")) for name in env)
     assert not any("proxy" in name.lower() for name in env)
+    assert env["TMPDIR"] == env["TEMP"] == env["TMP"] == str(tmp_path)
+
+
+@pytest.mark.parametrize("value", ["inf", "1e999", "nan", "-5", "abc", ""])
+def test_a_bad_budget_value_falls_back_rather_than_raising(monkeypatch, value):
+    monkeypatch.setenv("OO_PDF_MAX_SECONDS", value)
+    assert pdfmod.pdf_limits()["seconds"] == 120
+
+
+def test_budgets_are_bounded(monkeypatch):
+    monkeypatch.setenv("OO_PDF_MAX_MEMORY_MB", "99999999")
+    monkeypatch.setenv("OO_PDF_MAX_SECONDS", "1e9")
+    limits = pdfmod.pdf_limits()
+    assert limits["memory_bytes"] == 16384 * 1024 * 1024
+    assert limits["seconds"] == 3600
+
+
+@pytest.mark.parametrize(
+    "report",
+    [
+        {"pages": "x", "failed": 1},
+        {"pages": 1, "text": 7},
+        {"pages": 1, "stopped": "anything"},
+        {"pages": 1, "error": "x" * 500},
+        {"pages": -1},
+        [1, 2],
+        None,
+    ],
+)
+def test_a_report_of_the_wrong_shape_is_no_report(report):
+    assert pdfmod._checked_report(report, 1000) is None
+
+
+def test_an_overlong_text_in_a_report_is_refused_by_size():
+    checked = pdfmod._checked_report({"pages": 1, "read": 1, "text": "a" * 5000}, 1000)
+    assert checked is not None and checked["stopped"] == "chars" and checked["text"] == ""
+
+
+def test_a_child_that_cannot_load_pypdf_says_so(monkeypatch):
+    monkeypatch.setattr(pdfmod, "_pypdf_path", lambda: "")
+    probe = (
+        "import runpy, sys; mod = runpy.run_path(%r)\n"
+        "sys.modules['pypdf'] = None\n"
+        "print(mod['extract'](b'%%PDF-1.4', {})['error'])\n"
+    ) % str(_ROOT / "src" / "ingest" / "pdf_child.py")
+    out = subprocess.run([sys.executable, "-I", "-c", probe], capture_output=True, text=True, timeout=60)  # noqa: S603
+    assert out.stdout.strip() == "pypdf could not be loaded by the reader process", out.stderr
+
+
+def test_a_form_pypdf_could_not_decode_refuses_the_page():
+    # pypdf catches its own limit on a form XObject and only logs it, returning the rest of the
+    # page: that page lost text, so the file is refused rather than stored without it.
+    prose = b"BT /F1 12 Tf 72 720 Td (" + b"The statute applies to every person in the territory. " * 10 + b") Tj ET /Fm1 Do"
+    form = b"BT /F1 12 Tf 72 700 Td (SECRET CLAUSE) Tj ET " + b" " * 80_000_000
+    packed = zlib.compress(form, 9)
+    data = _pdf([
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [6 0 R] /Count 1 >>",
+        _stream(prose),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Type /XObject /Subtype /Form /BBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> "
+        b"/Length %d /Filter /FlateDecode >>\nstream\n" % len(packed) + packed + b"\nendstream",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        b"/Resources << /Font << /F1 4 0 R >> /XObject << /Fm1 5 0 R >> >> /Contents 3 0 R >>",
+    ])
+    text, reason = extract_pdf_text(data)
+    assert text is None
+    assert reason == f"{REASON_SAFETY_LIMIT} (a page's font map)" or reason.endswith(REASON_PAGES_UNREADABLE), reason
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a shell script stands in for the decoder")
+def test_the_child_starts_no_program(tmp_path, monkeypatch):
+    # pypdf runs jbig2dec from PATH for a JBIG2 stream; the child must never start it.
+    marker = tmp_path / "ran"
+    fake = tmp_path / "bin" / "jbig2dec"
+    fake.parent.mkdir()
+    fake.write_text("#!/bin/sh\ntouch %s\n" % marker)
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake.parent}{os.pathsep}{os.environ.get('PATH', '')}")
+    prose = b"BT /F1 12 Tf 72 720 Td (" + b"Ordinary legal text about the statute and its provisions. " * 8 + b") Tj ET"
+    blob = b"DOCUMENT BYTES " * 100
+    data = _pdf([
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [5 0 R] /Count 1 >>",
+        b"<< /Length %d /Filter /JBIG2Decode >>\nstream\n" % len(blob) + blob + b"\nendstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 3 0 R >>",
+    ])
+    extract_pdf_text(data)
+    assert not marker.exists()
+    del prose
 
 
 def test_the_child_refuses_every_network_call():
@@ -202,13 +296,19 @@ def test_the_child_refuses_every_network_call():
     assert out.stdout.strip() == "refused"
 
 
-def test_a_killed_child_leaves_no_temporary_copy(budgets):
+def test_a_killed_child_leaves_no_temporary_directory(budgets, monkeypatch, tmp_path):
+    # Each reader gets a directory of its own (its TMPDIR and working directory); it is removed
+    # afterwards whatever the child did, a kill included.
     budgets(OO_PDF_MAX_SECONDS=1)
-    before = set(os.listdir(tempfile.gettempdir()))
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     content = b"BT /F1 12 Tf 72 720 Td " + b"(A) Tj " * 1_900_000 + b"ET"
     extract_pdf_text(_shared_content_pdf(content, pages=4))
-    after = set(os.listdir(tempfile.gettempdir()))
-    assert not {name for name in after - before if "pdf" in name.lower() or name.startswith("tmp")}
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_the_letter_ratio_is_counted_not_listed():
+    assert pdfmod._looks_like_real_text("Ordinary words of a statute. " * 20)
+    assert not pdfmod._looks_like_real_text("%$#@! 12345 " * 40)
 
 
 def test_no_module_parses_pdfs_in_the_apps_own_process():

@@ -8608,7 +8608,7 @@
   "refreshing search statistics": "অনুসন্ধান পরিসংখ্যান রিফ্রেশ করা হচ্ছে",
   "refreshing the Home briefing": "হোমের ব্রিফিং রিফ্রেশ হচ্ছে",
   "refused": "প্রত্যাখ্যাত",
-  "refused by a safety limit (time, memory or size), not imported": "নিরাপত্তা সীমার (সময়, মেমরি বা আকার) কারণে প্রত্যাখ্যাত, আমদানি করা হয়নি",
+  "refused by a safety limit, not imported": "নিরাপত্তা সীমার কারণে প্রত্যাখ্যাত, আমদানি করা হয়নি",
   "refused by airplane mode; no request was sent": "এয়ারপ্লেন মোড প্রত্যাখ্যান করেছে; কোনো অনুরোধ পাঠানো হয়নি",
   "refused by the site's robots.txt": "সাইটের robots.txt প্রত্যাখ্যান করেছে",
   "refused or switched off, never collected from": "প্রত্যাখ্যাত বা বন্ধ, কখনও সংগ্রহ করা হয়নি",
