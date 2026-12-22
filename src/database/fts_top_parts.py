@@ -96,9 +96,11 @@ def _driver_errors() -> tuple[type[BaseException], ...]:
 
     out: list[type[BaseException]] = [sqlite3.Error, DBAPIError]
     try:
-        from sqlcipher3 import dbapi2 as _sqlcipher  # type: ignore[import-not-found,unused-ignore]
+        # Its exception class only: a module that imports the driver's connect is a reviewed opener
+        # (tests/test_import_scoped_file_check.py), and this one opens nothing through it.
+        from sqlcipher3.dbapi2 import Error as _SqlcipherError  # type: ignore[import-not-found,unused-ignore]
 
-        out.append(_sqlcipher.Error)
+        out.append(_SqlcipherError)
     except ImportError:  # pragma: no cover - a build without SQLCipher has no encrypted part to read
         pass
     return tuple(out)
