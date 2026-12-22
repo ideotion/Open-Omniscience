@@ -621,36 +621,50 @@ def test_a_lifted_bound_holds_whatever_the_library_statistics_become():
     assert broke_without > 0  # the factor is needed: without it the bound is too low somewhere
 
 
-@pytest.mark.parametrize("table, column, value", [
-    ("words", "bound", -1.0),  # would lower the bound
-    ("words", "wt", "x"),  # text: the list tables are not STRICT
-    ("words", "rows", 1e999),  # an infinity in an integer column
-    ("words", "depth", 1e999),
-    ("words", "change_seq", "x"),
-    ("top", "title_n", -1),  # a listed count no build writes
-    ("top", "len", "x"),
-    ("top", "title_n", 10**12),  # in range, but more than the row's words: the score loop would run 10**12 times
-    ("words", "tokens", 1e-320),  # fewer tokens than matching rows: an average length near zero, an infinite bound
-    ("changes", "article_id", "x"),  # a change-log row no trigger writes
-    ("changes", "article_id", 1e999),
-    ("index", "block", "x"),  # the part's own FTS5 statistics damaged
-    ("index", "block", b"\x80"),  # a truncated varint
-    ("index", "block", b""),  # no statistics for rows the part holds: never left out of a page that says exact
-    ("docsize", "sz", _varint(2**40) + _varint(3)),  # a size no article has (FTS5 reads 31 bits of it)
-    ("both", "", 2**40),  # the size and the list forged together: the score loop would run 2**40 times
+@pytest.mark.parametrize("table, column, value, reason", [
+    ("words", "bound", -1.0, "bad_list"),  # would lower the bound
+    ("words", "wt", "x", "bad_list"),  # text: the list tables are not STRICT
+    ("words", "rows", 1e999, "bad_list"),  # an infinity in an integer column
+    ("words", "depth", 1e999, "bad_list"),
+    ("words", "change_seq", "x", "bad_list"),
+    ("top", "title_n", -1, "bad_list"),  # a listed count no build writes
+    ("top", "len", "x", "bad_list"),
+    ("top", "title_n", 10**12, "bad_list"),  # in range, but more than the row's words: the score loop would run 10**12 times
+    ("words", "tokens", 1e-320, "bad_list"),  # fewer tokens than matching rows: an average length near zero, an infinite bound
+    ("changes", "article_id", "x", "bad_value"),  # a change-log row no trigger writes
+    ("changes", "article_id", 1e999, "bad_value"),
+    ("index", "block", "x", "bad_value"),  # the part's own FTS5 statistics damaged
+    ("index", "block", b"\x80", "bad_value"),  # a truncated varint
+    ("index", "block", b"", "bad_list"),  # no statistics for rows the part holds: never left out of a page that says exact
+    ("docsize", "sz", _varint(2**40) + _varint(3), "bad_list"),  # a size no article has (FTS5 reads 31 bits of it)
+    ("both", "", 2**40, "bad_list"),  # the size and the list forged together: the score loop would run 2**40 times
+    ("both", "", fts_top_parts.MAX_ROW_TOKENS, "too_many_words"),  # every row at the ceiling: the page's budget, not each row's
+    ("nostats", "", None, "bad_list"),  # statistics and sizes both gone, the rows still matched: never left out
+    ("index", "block", b"\x05" * 1000, "bad_list"),  # an averages record no index writes, never parsed at length
+    ("docsize", "sz", b"\x05" * 1000, "bad_list"),
 ])
-def test_a_list_with_a_value_no_build_writes_is_not_trusted(tmp_path, monkeypatch, table, column, value):
-    """A damaged or forged value in a part's list is refused as bad_list (the search ranks as before), never a page and never
-    a failed search."""
+def test_a_list_with_a_value_no_build_writes_is_not_trusted(tmp_path, monkeypatch, table, column, value, reason):
+    """A damaged or forged value in a part's lists or index is refused (bad_list, or bad_value where a stored value cannot be
+    used, or too_many_words past the page's budget): the search ranks as before, never a page and never a failed search."""
+    real_freq = gr._freq
+
+    def freq(title: int, body: int, weights):  # a guard that regressed fails here, never hangs the run
+        assert title + body <= 10**6, "the score loop was handed a count no article has"
+        return real_freq(title, body, weights)
+
+    monkeypatch.setattr(gr, "_freq", freq)
     rng = random.Random(5)
     monkeypatch.setattr(fts_top, "DEPTH", 12)
     split, _whole = _library(tmp_path, monkeypatch, 3, rng, lists=(False, True, True))
     name = {"words": fts_top.WORDS, "top": fts_top.TOP, "changes": fts_top.CHANGES, "index": "article_fts_data",
-            "docsize": "article_fts_docsize", "both": ""}[table]
+            "docsize": "article_fts_docsize", "both": "", "nostats": ""}[table]
     for path in _part_paths(split):
         con = sqlite3.connect(path, isolation_level=None)
         try:
-            if table == "both":
+            if table == "nostats":
+                con.execute("DELETE FROM article_fts_data WHERE id = 1")
+                con.execute("DELETE FROM article_fts_docsize")
+            elif table == "both":
                 con.execute("UPDATE article_fts_docsize SET sz = ?", (_varint(value) + _varint(0),))
                 con.execute(f"UPDATE {fts_top.TOP} SET len = ?, title_n = ?, body_n = 0", (value, value))  # noqa: S608  # nosec B608 # test constants
             elif table == "changes":
@@ -669,7 +683,7 @@ def test_a_list_with_a_value_no_build_writes_is_not_trusted(tmp_path, monkeypatc
             out: list = []
             plan = fts_top.plan_of(s, fts.build_match("harbour", grammar=True))
             assert fts_top_parts.parts_page(s, sset, plan, 5, outcome=out) is None
-            assert out and out[-1].reason in ("bad_list", "bad_value")
+            assert out and out[-1].reason == reason
     finally:
         eng.dispose()
         sset.close()
@@ -797,7 +811,7 @@ def test_two_lists_giving_one_row_two_lengths_are_refused(tmp_path, monkeypatch)
             out: list = []
             plan = fts_top.plan_of(s, fts.build_match("harbour rail", grammar=True))
             assert fts_top_parts.parts_page(s, sset, plan, 5, outcome=out) is None
-            assert out and out[-1].reason in ("bad_list", "length_moved")
+            assert out and out[-1].reason == "bad_list"
     finally:
         eng.dispose()
         sset.close()
@@ -823,6 +837,48 @@ def test_a_lost_connection_rolls_the_session_back_and_the_search_goes_on(tmp_pat
             assert fts_top_parts.top_page_over_parts(s, sset, "harbour", 3, cap=3) is None
             assert rollbacks == [1]
             assert s.execute(text("SELECT 1")).scalar() == 1
+    finally:
+        eng.dispose()
+        sset.close()
+
+
+def test_a_count_derived_from_a_score_above_its_row_is_never_scored(tmp_path, monkeypatch):
+    """Counts a file without lists derives from its scores (or reads again) are held to the row's length: a count above it is
+    no row's, so it is read again and then refused, never charged to the page's budget as if real."""
+    rng = random.Random(97)
+    monkeypatch.setattr(fts_top, "DEPTH", 12)
+    split, _whole = _library(tmp_path, monkeypatch, 3, rng, lists=(False, True, True))
+    real_count = gr._count_from
+    monkeypatch.setattr(gr, "_count_from", lambda score, idf_value, doc_len, avgdl:
+                        10**9 if real_count(score, idf_value, doc_len, avgdl) else 0)
+    monkeypatch.setenv("OO_DATA_DIR", str(split))
+    sset = g._open(split)
+    eng = app_sqlite_engine(split / "open_omniscience.db")
+    try:
+        with Session(eng) as s:
+            out: list = []
+            plan = fts_top.plan_of(s, fts.build_match("harbour", grammar=True))
+            assert fts_top_parts.parts_page(s, sset, plan, 5, outcome=out) is None
+            assert out and out[-1].reason == "bad_list"
+    finally:
+        eng.dispose()
+        sset.close()
+
+
+def test_an_honest_page_stays_far_below_the_page_budget(tmp_path, monkeypatch):
+    """The budget refuses only what no article holds: a page over honest lists spends a small part of it."""
+    rng = random.Random(101)
+    monkeypatch.setattr(fts_top, "DEPTH", 40)
+    split, _whole = _library(tmp_path, monkeypatch, 3, rng, lists=(True, True, True))
+    monkeypatch.setenv("OO_DATA_DIR", str(split))
+    sset = g._open(split)
+    eng = app_sqlite_engine(split / "open_omniscience.db")
+    try:
+        with Session(eng) as s:
+            out: list = []
+            plan = fts_top.plan_of(s, fts.build_match("harbour rail", grammar=True))
+            fts_top_parts.parts_page(s, sset, plan, 10, outcome=out)
+            assert 0 < fts_top_parts._SPENT.n < fts_top_parts.PAGE_WORDS // 1000
     finally:
         eng.dispose()
         sset.close()

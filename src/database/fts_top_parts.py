@@ -64,6 +64,21 @@ MAX_PHRASES = 16
 #: (``global_rank._freq``, one step per counted word, which no statement deadline can stop) stays near a second. A size
 #: past it in a part's index or lists is no build's: the search ranks as before.
 MAX_ROW_TOKENS = 1 << 24
+#: The most counted words one page may score (each one a step of ``global_rank._freq``, measured at about 25 ns): about a
+#: second. An honest page is far below it (at most DEPTH + 1 rows a word a file, each with the few instances an article
+#: holds); past it the search ranks as before, so no file, damaged or not, can hold a request in Python no deadline stops.
+PAGE_WORDS = 1 << 25
+#: The longest blob an honest index stores for a row's sizes (a varint per column, two columns) and for its averages record.
+_MAX_SIZE_BLOB = 2 * 9
+_MAX_AVERAGES_BLOB = 3 * 9
+_SPENT = threading.local()
+
+
+def _charge(words: int) -> None:
+    """Count ``words`` scoring steps against the page's :data:`PAGE_WORDS`, before they are taken."""
+    _SPENT.n = getattr(_SPENT, "n", 0) + max(0, int(words))
+    if _SPENT.n > PAGE_WORDS:
+        raise _No("too_many_words")
 
 
 def _driver_errors() -> tuple[type[BaseException], ...]:
@@ -310,7 +325,10 @@ def _lengths(f: _File, ids: Sequence[int]) -> dict[int, int]:
     for at in range(0, len(ids), gr._CHUNK):
         for rid, sz in f.reads.execute("SELECT id, sz FROM article_fts_docsize WHERE id IN (SELECT value FROM json_each(:ids))",
                                        {"ids": gr._ids_json(ids[at : at + gr._CHUNK])}):
-            d = sum(gr._varints(bytes(sz or b"")))
+            blob = bytes(sz or b"")
+            if len(blob) > _MAX_SIZE_BLOB:
+                raise _No("bad_list")  # more than a size a column: no build's, and never parsed at length here
+            d = sum(gr._varints(blob))
             if d > MAX_ROW_TOKENS:
                 raise _No("bad_list")  # a size no article has (FTS5 reads only 31 bits of it): never scored here
             out[int(rid)] = d
@@ -404,6 +422,7 @@ def _counts_from_scores(f: _File, plan: Any, weights: tuple[float, float]) -> No
             continue
         if t_n < 0 or b_n < 0 or t_n + b_n > d:
             continue  # no count of this row: read again below
+        _charge(t_n + b_n)
         a = gr._freq(t_n, b_n, weights)
         again = -local_idf * ((a * (gr.K1 + 1.0)) / (a + gr.K1 * (1 - gr.B + gr.B * d / avgdl))) if a > 0 else 0.0
         if a <= 0 or abs(again - s) > 1e-12 * max(1e-300, abs(s)):
@@ -427,11 +446,18 @@ def _prepare(label: int, reads: Any, gate: str, leaving: list[int] | None, plan:
     from src.database import fts_top
     from src.database import global_rank as gr
 
+    blob = reads.execute("SELECT length(block) FROM article_fts_data WHERE id = 1", {}).fetchone()
+    if blob is not None and int(blob[0] or 0) > _MAX_AVERAGES_BLOB:
+        raise _No("bad_list")  # an averages record longer than any index writes: never parsed at length here
     totals = gr.file_totals(reads)
     if totals is None:
-        if reads.execute("SELECT 1 FROM article_fts_docsize LIMIT 1", {}).fetchone() is not None:
-            raise _No("bad_list")  # rows but no statistics: a damaged index, never left out of a page that says exact
-        return None  # an empty index: no row, no statistics
+        # No statistics. Empty only if nothing here matches the query and no row has a size: a file whose statistics are
+        # damaged is never left out of a page that says exact.
+        if reads.execute("SELECT 1 FROM article_fts_docsize LIMIT 1", {}).fetchone() is not None or any(
+                reads.execute("SELECT 1 FROM article_fts WHERE article_fts MATCH :q LIMIT 1", {"q": p.match}).fetchone()
+                for p in plan.phrases):
+            raise _No("bad_list")
+        return None
     if gr._tokenizer_of(reads) != tok:
         raise _No("tokenizer")  # other terms: the library's statistics would add up words that differ
 
@@ -573,6 +599,7 @@ def parts_page(session: Any, seg_set: Any, plan: Any, k: int, *, weights: tuple[
         return no("prefix")
     wt, wb = weights if weights is not None else fts._bm25_weights()
     leaving, part_gate = _part_gate(session)
+    _SPENT.n = 0  # this page's scoring steps (PAGE_WORDS), on this thread
     main_reads = gr._SessionReads(session)
     tok = gr._tokenizer_of(main_reads)
     ranges = _owner_ranges(seg_set)
@@ -676,6 +703,7 @@ def _rank(files: list[_File], plan: Any, k: int, weights: tuple[float, float], c
     owner: dict[int, _File] = {}
 
     def score(f: _File, ids: list[int]) -> None:
+        _charge(sum(sum(f.counts[pi][i]) for i in ids for pi in f.counts if i in f.counts[pi]))
         fc = gr.FileCounts(f.totals, f.hits, f.lengths, f.counts)
         for i, s in gr.score_rows(plan.tree, plan.phrases, fc, shared, weights, ids).items():
             if s < 0.0:
@@ -683,6 +711,7 @@ def _rank(files: list[_File], plan: Any, k: int, weights: tuple[float, float], c
 
     def term(f: _File, pi: int, i: int) -> float:
         t_n, b_n = f.counts[pi][i]
+        _charge(t_n + b_n)
         a = gr._freq(t_n, b_n, weights)
         return shared.idf[pi] * ((a * (gr.K1 + 1.0)) / (a + gr.K1 * (1 - gr.B + gr.B * f.lengths[i] / avgdl)))
 
