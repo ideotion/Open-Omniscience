@@ -20,6 +20,18 @@ import unicodedata
 # Zl/Zp: U+2028/U+2029; Cs: lone surrogates; Co/Cn: private use and unassigned, which a console may draw as anything.
 _UNSAFE_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp", "Cs", "Co", "Cn"})
 
+#: Row 1214 (round 6 reads): set by :func:`use_stream` when the console is not UTF-8. Every non-ASCII character is then
+#: written as its escape HERE, so what is measured is what is printed (the stream's own backslashreplace would print
+#: an unencodable character as a 6- or 10-column escape the width count never saw).
+_ascii_only = False
+
+
+def use_stream(stream) -> None:
+    """Measure and escape for ``stream``: a console that is not UTF-8 gets ASCII only (see ``_ascii_only``)."""
+    global _ascii_only
+    enc = (getattr(stream, "encoding", None) or "").lower().replace("_", "-")
+    _ascii_only = enc not in ("utf-8", "utf8", "utf-8-sig")
+
 
 def console_safe(value: object) -> str:
     """``str(value)`` with every non-printing character escaped and backslashes doubled; one line, always."""
@@ -27,7 +39,7 @@ def console_safe(value: object) -> str:
     for ch in str(value):
         if ch == "\\":
             out.append("\\\\")
-        elif unicodedata.category(ch) in _UNSAFE_CATEGORIES:
+        elif unicodedata.category(ch) in _UNSAFE_CATEGORIES or (_ascii_only and ord(ch) > 0x7E):
             code = ord(ch)
             out.append(
                 f"\\x{code:02x}"
@@ -42,10 +54,30 @@ def console_safe(value: object) -> str:
 
 
 FIELD_MAX = 64
+
+
+def display_width(text: str) -> int:
+    """Terminal columns ``text`` takes once escaped (row 1214's security reads): an escaped character counts as long as
+    its escape, any other non-ASCII character 2, ASCII 1. An over-count is safe (a field is cut sooner), an under-count
+    is not."""
+    return sum(_char_width(ch) for ch in str(text))
+
+
+def _char_width(ch: str) -> int:
+    # the ESCAPE first (round 5 reads): a private-use, unassigned or format character prints as its escape, whatever
+    # its East Asian width says, so it takes the escape's columns (a soft hyphen 4, U+E000 6, U+F0000 10)
+    shown = console_safe(ch)
+    if shown != ch:
+        return len(shown)
+    # any other non-ASCII character counts 2 (round 6 reads): terminals and Unicode versions disagree on which symbols
+    # are wide (hexagrams, emoji, regional indicators, ambiguous letters), and an over-count only cuts a field sooner
+    return 1 if ord(ch) < 0x80 else 2
+
+
 _HEX = frozenset("0123456789abcdefABCDEF")
 
 
-def console_field(value: object, limit: int = FIELD_MAX) -> str:
+def console_field(value: object, limit: int = FIELD_MAX, *, whole_hex: bool = True) -> str:
     """A bundle-supplied field for a ``label : value`` line, cut so that its ESCAPED form fits ``limit`` characters.
 
     Escaping (``console_safe``, applied once to the whole line by the caller) keeps a field on ONE logical line, but a
@@ -55,11 +87,13 @@ def console_field(value: object, limit: int = FIELD_MAX) -> str:
     spell a verdict. Returns RAW text: the caller escapes the line, so nothing is escaped twice.
     """
     text = str(value)
-    if (text and set(text) <= _HEX) or len(console_safe(text)) <= limit:
+    # row 1214 (security read): ``whole_hex=False`` for a field that is not a key or a hash (a query, a word): there a
+    # long hex value is cut like any other, since it could push the NEXT field to the start of a visual row
+    if (whole_hex and text and set(text) <= _HEX) or display_width(text) <= limit:
         return text
     kept, used = 0, 0
     for ch in text:
-        width = len(console_safe(ch))
+        width = _char_width(ch)
         if used + width > limit:
             break
         kept += 1
