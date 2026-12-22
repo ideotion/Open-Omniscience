@@ -1,6 +1,302 @@
 # Changelog
 
-> The repository’s **default branch is `main`** (permanently, since 2026-07-15 — the branch name and the version number are independent). Historically each cycle branch `0.0N` produced release `0.0.N`, the consolidated `0.09` cycle produced **`0.1.0`, the first alpha**, and since then each `0.N` cycle has closed with **`v0.N.0`** — the `0.2` cycle produced **`0.2.0`, data safety at scale** (tagged `v0.2.0` after the live-corpus P0 validation), the `0.3` cycle produced **`0.3.0`, measured & verified** (tagged `v0.3.0`), the `0.4` cycle produced **`0.4.0`, living sources** (tagged `v0.4.0`), the `0.5` cycle produced **`0.5.0`, the investigator's desk** (tagged `v0.5.0`), and the `0.6` cycle produces **`0.6.0`, elections and climate, plus breadth** (see the README’s version note and CONTRIBUTING’s cycle↔version table).
+> The repository’s **default branch is `main`** (permanently, since 2026-07-15 — the branch name and the version number are independent). Historically each cycle branch `0.0N` produced release `0.0.N`, the consolidated `0.09` cycle produced **`0.1.0`, the first alpha**, and since then each `0.N` cycle has closed with **`v0.N.0`** — the `0.2` cycle produced **`0.2.0`, data safety at scale** (tagged `v0.2.0` after the live-corpus P0 validation), the `0.3` cycle produced **`0.3.0`, measured & verified** (tagged `v0.3.0`), the `0.4` cycle produced **`0.4.0`, living sources** (tagged `v0.4.0`), the `0.5` cycle produced **`0.5.0`, the investigator's desk** (tagged `v0.5.0`), the `0.6` cycle produced **`0.6.0`, elections and climate, plus breadth** (its `v0.6.0` tag commit is `cd65cb990`, on its release line), and the `0.7` cycle produces **`0.7.0`, medical papers, subnational law and the widening** (see the README’s version note and CONTRIBUTING’s cycle↔version table).
+
+## 0.7.0 — medical papers, subnational law and the widening (the `0.7` cycle, version set 2026-12-19)
+
+The `0.7` cycle adds a retraction check for the medical papers your articles cite, lets laws be filed under a
+state, province, Land, canton or Indian state, and records what each OpenStreetMap cut measured on the machine
+that made it. Most of the cycle went to the fixes from a full audit of the app and to
+the field reports of large libraries: memory, search speed past a million articles, and the safety of backups,
+restores, wipes and leftover copies. The groundwork for a faster import into library parts is built and tested,
+and switched off.
+
+**What this release does not claim.** Rows A to C of the gate,
+[`docs/product/RELEASE_0.7_GATE.md`](product/RELEASE_0.7_GATE.md), close on operator steps that no sandbox can
+take, and none has been taken: the USPTO patents precondition (`scripts/uspto_precondition_check.py --online`),
+a real PubMed fetch and Crossref check, a second and third OpenStreetMap country tracked with measured figures,
+the street view's frame budget on the reference machine, and the live robots, terms and licence check of each
+subnational law source with one regional law ingested end to end. No subnational jurisdiction is tracked or
+verified yet. Speed figures below come from synthetic libraries on build machines and say so beside each one.
+The translated text is written by AI and says so.
+**The two per-release checks ran on main's code `af8162445` (2026-12-19), in a sandbox:** the no-telemetry claim was
+re-checked (the socket-importer ratchet and the airplane socket guard pass, 84 tests, and pass again on main's code
+`be39ea94e` (2026-12-22), and are run again on the release commit; since 0.6.0 one module joined the ratchet's
+allowlist, `src/safety/data_volume.py`, for the IPv6 listening socket of the drive-waiting page, which never connects
+anywhere (row 1176); the two new hosts, `api.crossref.org` and `ucdp.uu.se`, are each reached only on a consented
+click), and the encrypted click-through walked two seeded encrypted states in through the real unlock screen, each
+measured encrypted at rest before and after; 173 of 176 coverage rows verified and 3 blocked, as at 0.6.0, none of
+them a failure: the AI pill's "starting" and "serving" states need a local AI backend the sandbox does not have, and
+the post-import content drill needs a prepared import artifact the run was not given. Nothing it found was caused by
+encryption.
+The per-item lines this section is drawn
+from are in `docs/process/release-notes-0.7.0-lines.md` (and `release-notes-0.8.0-lines.md` for most of the
+early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv` carry the PR numbers.
+
+### Known in this release
+
+- **Exports from filtered searches** (row 1180): an evidence bundle or methods appendix made from the analysis
+  window, or from a search narrowed with the Search tab's source, language or date filters, holds the whole query,
+  not those filters. The evidence bundle's review before saving says so (the methods appendix does not); carrying
+  the filters into the file is still to come.
+- **A Pillow advisory** (row 1242): Pillow 13.0.0, which this release and 0.6.0 ship, has an advisory
+  (GHSA-rr9w-vmjp-9cg9) for a crash in its ImageMath divide and modulo, with no fixed Pillow yet. The app and the
+  libraries it installs to run never use ImageMath, so the app is not affected; the dependency audit ignores this one
+  advisory until 2027-01-21, when it is checked again.
+- **An AI model install after a forced stop** (row 1126): on Linux and macOS, stopping the app with its own Stop
+  button, closing its terminal or logging out, and on any system a forced quit, can leave an install download
+  running until a later fix. Ctrl-C ends it.
+
+### Updating from 0.6.0
+
+- **Scripts that call the app** (row 1078): every request that changes something must now carry the token the
+  app makes at each start, in the `X-OO-Action-Token` header; the app's own pages send it for you. Read it again
+  after a restart (the quick start shows how).
+- **Your browser's own copies** (row 1025): the app now tells the browser to keep no copy of what it shows. Up
+  to 0.6.0 your articles, search results and searches could stay in the browser's cache, unencrypted, even after
+  a panic wipe: clear the browser's history and cached files once if you want them gone.
+- **Open search tabs** (row 1027): with search history off (the default), tabs saved in the browser by an earlier
+  version are removed the first time 0.7 loads.
+- **Annotations from backups** (rows 1079, 1028): an annotation restored from a backup this installation did not
+  sign is marked "imported" and never signed as yours. Annotations an earlier version adopted that way carry no
+  mark: remove any you do not recognise before you export.
+- **A store from the first weeks of the project** (row 1029, about 4 to 12 June 2026, never upgraded by hand) is
+  corrected once at its next start; every value cleared is kept in a list you can download.
+- **Bundles made from large searches** (rows 1135, 1136): bundles and appendices made by 0.2.0 to 0.6.0 from a
+  search over 20,000 matches held only the best 20,000; make them again with 0.7.0, which holds every match or
+  refuses past 100,000.
+- **Bundles made from searches Search widened to other languages** (row 1214): bundles and appendices made by 0.4.0
+  to 0.6.0 from a search read its words literally and could hold fewer articles than Search listed; make them again
+  with 0.7.0, which reads the query as Search reads it (not the Search tab's source, language or date filters: row
+  1180).
+- No analysis stage changed version in this release, so no re-analysis is asked for.
+
+### Security and privacy
+
+- **Offline checkers** (rows 1227, 1228): `verify_custody.py`, `verify_claim_trail.py` and `verify_evidence.py` end
+  every check of a bundle with a RESULT line built from the exit code alone; text quoted from a bundle is cut or wraps
+  with an indent (on a terminal 80 columns or wider, only the hex digits of a long key or hash can still start a line
+  at the left margin), so it can no longer draw what looks like a second verdict; the RESULT line, always last, is the
+  answer; and the signer lines show the keys the signature was checked with. In 0.2.0 to 0.6.0 a crafted custody or
+  evidence bundle (and in 0.5.0 and 0.6.0 a claim-trail bundle) could show a false "VERIFIED : True" line; the exit
+  code still gave the checker's own result. Before 0.6.0 the custody checker itself could also pass some bundles that
+  had been changed, and could print a post-quantum signer key that the check had not covered after that half had been
+  removed (even with --pin); 0.6.0 fixed both, and refuses bundles exported by 0.5.0 or earlier, which carry no signed
+  head (export them again).
+- **Search text out of the API log** (row 1237): searches and exports no longer write what you typed into
+  `audit/api.log`, which now notes only the search's length and whether it used operators; at start-up, lines older
+  versions wrote are rewritten without it, every other line kept. Affected: 0.2.0 to 0.6.0; copies of the log made
+  before the update, and lines printed to a terminal or service journal, keep the old text. Other logs still record
+  their own queries: the source search and the web discovery logs (`audit/source_management_api.log`,
+  `audit/duckduckgo.log`). The `audit/` folder sits in the install folder, outside the data folder: the panic wipe
+  does not remove it, so delete it yourself if you need those lines gone.
+- **Changes need the app's own token** (rows 1078, 1034, 1120): every request that changes something must carry a
+  token the app makes at each start; the panic wipe, the uninstall and declining the legal documents, which a plain
+  request could trigger before, are accepted only from the app's own page, and the panic wipe and uninstall also work
+  from the lock screen; the Quit button of the "waiting for the data drive" page is accepted only from that page.
+  Stated limit: a program running on your computer can still read the token and send the same requests (it could
+  delete the files itself anyway). Affected: from a web page you visited, 0.2.0 to 0.4.0 (0.5.0 and 0.6.0 also refused
+  a page whose stated origin named no site, or one on another local port); from another program on this computer with
+  a plain request (no token), 0.2.0 to 0.6.0; the Quit button, from a web page you visited, 0.5.0 to 0.6.0.
+- **Less kept in the browser** (rows 1025, 1027, 1077): no browser cache of pages and answers; with history off, no
+  open search tabs in the browser's storage and no last search in simple mode's session storage; the panic wipe
+  removes the personal entries the page kept in the browser. The wipe messages no longer claim to clear the browser's
+  cache. The browser's own history (the addresses of pages the app opened) is out of the app's reach: clear it
+  yourself.
+- **Crafted files** (rows 1033, 1035, 1036): a trail bundle or a backup built to exhaust memory is refused with a
+  plain reason, and each compressed text expands only to the size it declares; one declaring more than 256 MiB is
+  refused, including one an older version stored.
+- **Going offline stops an AI model install** (row 1026): airplane mode, the kill switch or going offline used to
+  leave an install download running while the app showed it was offline; now each stops it at once. An install you
+  started while the AI download window was open keeps downloading past the window's deadline until it finishes, you
+  close the window, press the window's Stop or go offline; the window and the network indicator say so and show Stop,
+  and the network log records it. (Known: row 1126, above.)
+- **Middle-click** (row 1037) on an external link now asks before it opens, as a click does.
+- **Signed evidence** (rows 1135, 1136, 1189, 1202, 1180 part): bundles and appendices made from a search hold every
+  match and say so, or are refused past 100,000 matches; a save from a list or a dossier is checked against the very
+  articles the review showed, not only their count; an article id too large for the database is refused as an invalid
+  request; the review says that date, source and language filters are not applied. (Leaving out set-aside articles,
+  rows 1178 and 1188, shipped in 0.6.0.)
+- **Evidence from a search reads the query as Search does** (row 1214): a methods appendix or signed evidence bundle
+  made from a search holds exactly the articles the query matches as Search reads it, including the forms in other
+  languages Search adds, the meanings you pinned and the NEAR distance (the Search tab's source, language and date
+  filters still do not reach the file: row 1180); the file records how the search was read, and saving a signed
+  evidence bundle is refused if the search matches other articles since its review. In 0.4.0 to 0.6.0 these files read
+  the query's words literally, so they could hold fewer articles than Search listed.
+- **Capped CSV exports say so** (row 1137): every row of a search's CSV export says whether the search reached its
+  cap ("Cap Applied") and how many articles matched in total ("Matches Total", empty when that could not be
+  counted), and such a file is named
+  `articles-capped.csv`; before, only the download's headers said so, and a browser drops them. Affected: all
+  versions with the search cap.
+- **The data-drive waiting page on IPv6** (rows 1176, 1177): with `OO_HOST` set to an IPv6 address, the waiting page
+  now shows on it and the printed address is a URL with brackets. Affected: 0.5.0 and 0.6.0.
+- **Stated warnings** (rows 1062, 1068): the newsletter import says "known tracker parameters are stripped;
+  per-recipient tokens can remain", and the manual and startup log warn that `OO_HOST` set off loopback gives
+  every device that can reach it full control.
+
+### Medical papers and patents (row A)
+
+- **Retraction check** (rows 1001, 1002, 1050): one click sends the DOIs of the papers kept here to Crossref
+  (which includes Retraction Watch), after the network consent; each paper then shows what Crossref listed and
+  when, or that it was not checked, and keeps earlier answers with their dates when the answer changes. No
+  account, no key, no contact detail sent.
+- **Patents precondition**: `scripts/uspto_precondition_check.py` checks whether USPTO bulk patent files can be
+  downloaded without a key and writes the gate row with its verdict. Patents stay blocked until it is run.
+
+### OpenStreetMap (row B)
+
+- **Cut figures** (S07-02, row 1013): the diagnostics file records what each country cut measured (extract size,
+  reader, seconds, objects kept, finish time, and the kind of computer, never its name); a cut that did not finish
+  says "not measured" and why.
+
+### Laws (row C)
+
+- **Subnational law** (row 1000): a law can be filed under a state, province, Land, canton or Indian state (ISO
+  3166-2), and the coverage report places 130 regions of five families, each in exactly one state. The vetting
+  board lists 8 candidate sources; a source with no explicit licence enters only under R1007's conditions. No
+  region is tracked or verified yet (operator step).
+
+### Backups, restores and your data on disk
+
+- **Leftover copies** (rows 1046, 1048, 1107, 1108, 1087, 1088): safety copies left by a failed restore and
+  full-size copies left by an interrupted encryption are listed under Import, Safety copies, with a Delete button
+  that asks first; a copy in use or still being written is never deleted, and an unencrypted one is overwritten
+  first.
+- **Annotations and settings files** (rows 1028, 1052, 1053): a damaged annotations, collapse or dismissal file is
+  kept beside the original under a dated name and never written over; a restore merges annotations one by one.
+- **Volume backups** (rows 1031, 1057): the re-read after writing (the "verify" option) says "Verified" only when it
+  could re-read past the computer's file cache, "Written and re-read" otherwise; before, a backup marked Verified may
+  have been re-read from that cache (0.4.0 to 0.6.0). Starting a backup never removes or writes over an earlier one.
+- **Power cuts** (rows 1072 to 1074): on macOS each point where a file is said to be on disk also flushes the
+  drive's cache (about 1.9 ms each on the CI runner); after a restore the library's folder is flushed too, so a power
+  cut right after a restore no longer brings the old library back; a restore or a volume backup that runs out of room
+  no longer suggests the volume backup.
+- **Encryption and restore messages** (rows 1047, 1022, 1023): a full drive is named as such; a store in use says
+  so instead of "disk I/O error".
+- **Model files on Windows** (row 1004): before the originals are deleted, every copy is read again byte for byte;
+  a mismatch deletes nothing. On macOS, and on Linux drives without a real change time, the same check runs.
+- **One unencrypted file, one engine at a time** (row 1019): while the app holds an unencrypted database file through
+  its encryption library (merging a backup, sealing an import's staged copy), its own standard opens of that file
+  are refused, and on Linux and macOS it first checks that nothing else of its own has the file open. A refused
+  step stops before anything reaches the library and can be retried. Stated limit: where the app cannot list its own
+  open files (Unix systems other than Linux and macOS, or Linux without /proc), importing a backup whose library is
+  not encrypted, and merging a backup on an install that is not encrypted, do not work in this build. No released
+  version was found to have one library remove or shorten a file the other was still using, on a path you could
+  reach.
+
+### Search and speed
+
+- **Searches that said too little** (rows 1030, 1054, 1055, 1140, 1141): a search made only of exclusions is
+  refused instead of listing everything; a minus in front of a word now excludes it; a date range says how many
+  undated matches it leaves out; summaries, translations and AI keywords over a search cover every match up to
+  20,000 and say so past that.
+- **Common words and short prefixes** (rows 1093, 1104 B, 1106): for words and two- or three-letter starts found in
+  100,000 articles or more, the app keeps each one's best 2,000 articles inside the library file and shows that
+  page only when it is provably the exact page. On a synthetic 1-million-article library: one-word searches 21 to
+  25 ms instead of 180 to 725 ms (encrypted), `t5*` about 130 ms instead of 9.1 s (unencrypted). At 1 million
+  articles the lists take about 47 MB for words and at most about 86 MB for starts, plus an index by article of
+  about 50 to 100 MB; they are built when the computer is idle, and a deleted article leaves them at once.
+- **A prefix only one word has** (row 1104): `harb*` is answered like that word, from the same lists: about 110 ms
+  instead of 470 to 740 ms (synthetic, unencrypted, 1 million articles).
+- **Full re-analysis** (row 1032): about 2.5 times faster (10,000 synthetic articles: 876 s to 343 s, identical
+  results).
+- **Start** (row 1076): the app answers in the browser while it opens your library and shows its progress.
+- **Smaller speed-ups** (rows 1065, 1066).
+- **Watches on broad searches** (rows 1138, 1146): a watch counts every matching article in its window, not only
+  the first 20,000 matches, and "New since the watch last fired" counts only articles added since then; a watch over 5,000
+  articles opens the 5,000 most recently added and says so. Affected: every release up to 0.6.0.
+- **Exclusions and nested brackets** (rows 1121, 1122, 1124, 1198): exclusions inside brackets now apply ("(NOT a)
+  climate", or "(-a) climate"), and a query whose OR alternative holds only exclusions ("climate OR NOT a") is refused
+  with a reason in your language (a watch saved earlier with one stops firing until edited, and Watches says so); a
+  search nested too deep is refused before it runs instead of failing, and a search is at most 2,000 characters.
+  Affected: exclusions written with NOT and row 1198, every release up to 0.6.0; exclusions written with a minus sign,
+  development builds only.
+- **"At least" counts** (row 1143): source and language counts on the analysis window's filter chips, and the count
+  of a window opened from a who, where or when value, are marked "at least" when only the most relevant matches were
+  read, or some parts of a split library were not.
+- **Per-source counts after collection** (row 1117): found through the date index instead of reading every article
+  (it took 37 to 52 minutes on a large encrypted library); the counts are the same. Affected: 0.6.0.
+
+### Memory on large libraries
+
+- **The convergence scan** behind the Home briefing and the alert strip (row 1113) keeps a compact list per place:
+  on a synthetic 300,000-article library, 750 MiB to 112 MiB for the alert strip and 830 MiB to 295 MiB for the
+  briefing, with the same results.
+- **Memory handed back** (rows 1114, 1119): after a briefing or alert refresh, a bulk qualification run or a
+  diagnostics archive, freed memory goes back to the system on Linux with glibc; memory snapshots name the route a
+  request served, by its template only.
+- **The background source check** (row 1111 follow-up): it reads one source's articles at a time instead of the list
+  of every article in the library at once, which was one of the large memory spikes before the out-of-memory stops
+  on a library of about 1.9 million articles. A source with more than 800 articles is now always sampled the same
+  way, so its "site furniture" share can change once. Affected: 0.3.0 to 0.6.0 (not in the `v0.6.0` release
+  commit; listed there as known).
+- **Re-analysis workers** (row 1067) end with the app.
+
+### Imports
+
+- **Imports wait instead of failing, in most cases** (row 1110): five background jobs pause at a safe point while an
+  import runs and start again after it (indexing for Insights then, or when Insights next opens if other work is
+  still running; the language detection with the next collection pass); the import waits for other writers and says
+  what it waits for. Some work is still refused, naming the job: the summary and translation queue, the later backups
+  of a group the Import queue commits together, and work that starts after a backup is unpacked. Stated limit: a
+  single-file item of the Import queue, or one unpacked ahead, can still be refused after 30 s when one of the five
+  paused jobs has not yet reached its safe point (row 1219).
+- **Keep analysis where a sample matches** (row 1085): a new import option, off unless ticked, re-analyses up to 300
+  random articles per language from a backup made by another version and keeps that language's analysis where every
+  one matches, marking each article (likely under 1% differing, 95% confidence). On a synthetic 20,000-article backup
+  in 8 languages: 142 s instead of about 340 s.
+- **Faster import into library parts — groundwork, switched off** (rows 1081 to 1084, 1088 to 1092, 1109): the
+  import, encryption, search order and file exports for a library stored in parts are built and tested, and nothing
+  switches them on in this release. A library in one file, which is every library today, is unchanged.
+- **Feeds** (row 1049): an article that failed to save is asked for again at the next pass. **Hazard feeds** (row
+  1051): a failed feed keeps its earlier events and Home says which feed failed.
+- **A wrong passphrase leaves one backup out, not the batch** (row 1231): when several backups are imported at once,
+  one whose passphrase does not open it is left out and named with the reason, nothing of it is read past its first
+  volume, and the import ends "Import finished, some backups left out". Affected: every version with the import
+  queue, up to 0.6.0.
+
+### Interface, accessibility and languages
+
+- **Top bar** (rows 1038, 1128, 1129, 1131): above 600 px nothing moves when collection starts or an import runs;
+  the activity chip keeps a fixed place and shows its whole status on hover. Between about 1100 and 1240 px the
+  top bar now takes two rows; on phones a hidden chip or import pill no longer makes it taller.
+- **Keyboard and screen readers** (rows 1041, 1042, 1071): calendar cells, cards, rows and pills open with the
+  keyboard; every dialog has a name; the Leads carousel no longer announces every slide and stops turning when
+  reduced motion is set.
+- **Contrast and colour** (rows 1043, 1044). **Languages** (rows 1039, 1040, 1045, 1069, 1070, 1127): labels, Lead
+  titles, country names, counts, times of day and refusals that showed in English now follow your language.
+- **Documents** (rows 1056, 1058 to 1061, 1075): the manual, README and quick start match the app.
+
+### Also in this build: early 0.8 work
+
+- **Conflict events** (row 1149): one consented click downloads UCDP's GED or Candidate release (CC BY 4.0) from
+  ucdp.uu.se, or you import a file you downloaded yourself; the source, version and licence stay with the events.
+- **Conflict events in a country's dossier** (rows 1150 to 1152, 1186): a country's dossier has a Conflict events tab
+  listing the UCDP events held for that country, GED (final) and Candidate (preliminary) apart and never added
+  together, each with its version, load day and licence line; deaths are shown as a range, with the events left out of
+  the sums counted beside them, never read as 0. Diagnostics (K13) shows the release last loaded per dataset beside
+  the last attempt. A held release can be removed from Settings, Advanced, Conflict events, after a confirm that names
+  it and its event count; nothing is removed in the background, and a fetch or import says when it would replace the
+  release held. A restore's report names each reason it noted for conflict events it left behind, once each, instead
+  of only the last. Stated limits: the counts are reports coded by one project, not a full count; a backup taken
+  before a removal still carries the release.
+- **The user manual** (row 1165) describes the 0.7 changes, in all 12 languages; the 0.8 gate records the map, law
+  and Wikipedia reach (row 1164); a design note plans published polls (row 1166); pull requests carry a gates table
+  that a check reads (row 1182).
+- **Measures beside their bars** (rows 1156, 1157): Settings, Diagnostics shows each measure the app keeps beside
+  the target or bar it is judged against, with the method on hover; a bar still to be set from real runs reads "no
+  bar set yet", and a value no run has recorded reads "not measured yet".
+
+### Fixed in 0.6.0, not repeated here
+
+The fixes for rows 1005, 1017, 1018, 1020, 1111 (Home trends memory), 1178, 1188 and 1197 were picked onto the
+`v0.6.0` release line before its tag, so they are listed in the 0.6.0 section below; their 0.7 lines say "fixed in
+0.6.0" (row 1197 has no 0.7 line).
+
+### Open at this release
+
+The gate's operator rows (A: patents precondition, live medical fetch; B: second and third country, frame budget
+on the reference machine; C: live source checks and one regional law end to end).
 
 ## 0.6.0 — elections and climate, plus breadth (the `0.6` cycle, version set 2026-12-10)
 
@@ -29,6 +325,45 @@ before and after; 173 of 176 coverage rows verified, the other 3 blocked for wan
 fixture, as at 0.5.0, and nothing it found was caused by encryption. The release notes generated from `docs/ledger/shipped.csv` carry
 the per-item PR numbers; the per-item lines this section is drawn from are in
 `docs/process/release-notes-0.6.0-lines.md`.
+
+### Known in this release
+
+- **Watches on very broad searches** (row 1138): a watch whose search matches more than 20,000 articles can count
+  too few new matches, or never fire, when its recent matches rank outside the best 20,000. This is in 0.2.0 to
+  0.6.0, and a fix is planned for a later release. Until then, narrow a broad watch so that it matches fewer than 20,000 articles.
+- **Evidence bundles and methods appendices from large searches** (rows 1135, 1136): a signed evidence bundle or a
+  methods appendix made from a search with more than 20,000 matches holds only the 20,000 best matches, and the
+  appendix's "Articles selected" counts only those. This is in 0.2.0 to 0.6.0, and a fix is planned for a later release. Until
+  then, keep the search under 20,000 matches, and make any such bundle or appendix again once the fix is released.
+- **Exports from a filtered analysis window** (row 1180): an export or an appendix made from a filtered analysis
+  window holds the whole query, every source, language and date, not just the filtered view. A fix is planned for a
+  later release.
+- **Evidence bundles and methods appendices from a search, in other languages** (row 1222; added after the release
+  commit): a methods appendix or evidence bundle made from a search reads the query's words literally, while Search
+  also adds forms in other languages, so the file can hold fewer articles than Search listed. This is in 0.4.0 to
+  0.6.0. Fixed in 0.7.0 for how the query is read (the Search tab's source, language and date filters still do not
+  reach the file: row 1180).
+- **Backups marked Verified** (row 1031; added after the release commit): in 0.4.0, 0.5.0 and 0.6.0 a backup marked
+  Verified may have been re-read from this computer's own cache, so a drive that stored different bytes might not
+  show; parity and the checksums a restore reads still check the drive. 0.7 says Written and re-read where it cannot
+  read past the cache.
+- **Search text in a local log** (row 1237; added after the release commit): searches and exports write the search
+  text into the local log file `audit/api.log` (fixed in 0.7.0, which also removes past lines). This is in 0.2.0 to
+  0.6.0.
+- **Offline checkers misled on screen** (rows 1227, 1228; added after the release commit): the offline checkers can be
+  misled on screen by a crafted bundle. In 0.2.0 to 0.6.0 (`scripts/verify_custody.py`, `scripts/verify_evidence.py`)
+  and in 0.5.0 and 0.6.0 (`scripts/verify_claim_trail.py`), a crafted bundle can make the output show a line that
+  reads "VERIFIED : True", even above the real verdict. The exit code still gave the checker's own result: 0 means
+  verified (for `scripts/verify_custody.py`, 3 and 4 also mean verified, with a stated weakness), and any other code
+  means not verified. Fixed in 0.7.0 (#2763 and row 1214): every checker prints bundle text escaped, and cut or
+  wrapped with an indent, shows the keys the signature was checked with, and ends every check of a bundle with a
+  RESULT line built from its exit code alone.
+- **Other security faults found later** (added after the release commit): the 0.7.0 section's "Security and privacy"
+  list names the security faults fixed in 0.7.0, with the versions they affect where known; this list repeats only
+  some of them.
+- **Memory during the background source check** (row 1111 follow-up): on a very large library, the background check that
+  qualifies sources can still use a lot of memory, because it loads the list of every article of every source it
+  checks at once. This is in 0.3.0 to 0.6.0, and a fix is planned for a later release.
 
 ### Updating from 0.5.0
 
@@ -78,6 +413,37 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   button runs only when you press it (#1746);
   addresses in reports, field data and logs hide query values and path tokens (#2067, #2082); passphrases stay out
   of every log line, the libraries' included (#2079); an imported backup can no longer run SQL of its own (#2396).
+- **Evidence bundles from a list of articles or a dossier** (rows 1178, 1188): in 0.3.0 to 0.5.0, a signed evidence
+  bundle or a methods appendix made from a list of article ids could include articles that were set aside
+  (quarantined), and in 0.5.0 so could the review shown before saving. Builds after 0.5.0, never a tagged release,
+  could also include articles from a source being deleted, and a dossier's evidence bundle could sign such articles,
+  titles included. They are now left out, as search leaves them out: the review shows how many were left out, the
+  signed bundle records the count, and a list whose articles are all left out is refused before anything is signed.
+  A dossier's page still lists them, and its file says how many were left out; a save whose counts no longer match
+  the review is refused, and the review is read again.
+  A signed evidence bundle or methods appendix made from a search no longer signs an article that was set aside, or
+  whose source's delete opened, while it was being made: it is left out and counted, or the save is refused (row
+  1197; for a source being deleted, builds after 0.5.0 only).
+- **Turning on encryption while the app was saving** (#2682): in 0.2.0 to 0.5.0 on Linux and macOS, turning on
+  encryption while the app had a store open could lose what the app saved to that store in the moments right after,
+  and could stop the app at that moment. If you turned encryption on while the app was idle, there is nothing to do.
+  If it was collecting, importing or otherwise saving then, look at what it saved around that time: anything missing
+  can be collected or imported again. Windows was not affected. Encryption now reads a private copy of the store,
+  made by the app's own database engine, and never opens the store itself; the copy is overwritten and removed when
+  the step ends, and one left by a crash is removed later (within limits stated in the per-item lines). A store that cannot be copied stays
+  unencrypted, with a plain message. **This needs more free space:** turning on encryption now needs about three
+  times the store's size free (the file and its write-ahead file), up from two, so a 130 GB library needs about
+  390 GB free; the message says how much is needed and how much is free. It also takes longer on a large store.
+  The overwrite is a precaution only: SSDs and copy-on-write file systems can keep old blocks.
+- **Finishing encryption at unlock on Windows** (#2681): at unlock, the app finishes encrypting any store an earlier
+  encryption left unencrypted. If another connection is still holding the custody log's write-ahead file at that
+  moment, the app tries again for about three seconds; if it is still held, the log stays unencrypted with every
+  entry kept, its status says "Not finished", and the next unlock tries again. A source store that is saving at that
+  moment likewise waits for the next unlock, and its save is kept. On every system, a store other than the library
+  that another program writes to while it is being encrypted is left unencrypted for the next unlock, never swapped.
+  Stated limits: such a write is seen by the store's size, modification time and write-ahead file, so on a disk with
+  coarse times (FAT, exFAT, HFS+) one that changes none of them can go unseen, and on Linux and macOS a write in the
+  instant before the swap is not seen.
 
 ### Elections and climate (row A)
 
@@ -150,7 +516,14 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   its store in the per-item lines.
 - **Storage**: backups carry Living sources, laws, maps and medical papers (#2036, #2169); each separate store can
   be rebuilt from Settings → Maintenance (#2220); an older library can be rebuilt at the current storage settings
-  (#2044).
+  (#2044). On an install that keeps its data unencrypted, that rebuild reads a private copy of the store, as
+  encryption does, so on Linux and macOS it can no longer stop the app or lose what the app saves to that store
+  meanwhile (#2682); it needs free room for one more copy of the store.
+- **Memory on a large library** (#2712): Home's rising keywords are read from the per-day keyword counts day by
+  day, merged as they stream, keeping only the keywords that pass its floor, with the same numbers shown. An earlier build of
+  this cycle loaded the totals for every keyword of the whole window at once, twice over, and on a large library the app could be stopped
+  for running out of memory a few seconds after Home loaded. On a synthetic, unencrypted library of 8 million keywords,
+  that read now needs about 0.4 GB more memory instead of about 2.4 GB; 0.5.0 did not have it.
 
 ### Restore, erase and uninstall
 
