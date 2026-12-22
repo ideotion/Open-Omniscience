@@ -381,7 +381,8 @@
     // keyed constant could go in as English for the i18n walker to re-translate on a switch, but the walker skips
     // every [data-i18n-dyn] container, where that English would then stand unlabelled.)
     // Row 1276 (R1125): the PDF reader's refusals, in the active language. The server stores
-    // "refused by a safety limit (<cause>)" or "<n> of <m> pages unreadable" (src/ingest/pdf.py);
+    // "refused by a safety limit (<cause>)", "<n> of <m> pages unreadable" or "... ended
+    // unexpectedly (code <c>)" (src/ingest/pdf.py's REASON_* sentences);
     // anything else returns null and stays the server's own words.
     function ooPdfReasonText(reason) {
       if (typeof reason !== "string") return null;
@@ -395,12 +396,13 @@
         "page count": "Refused by a safety limit: page count",
         "pdf structure": "Refused by a safety limit: PDF structure",
         "a reader limit on a page": "Refused by a safety limit: a reader limit on a page",
-        "the reader was stopped, memory or time limit": "Refused by a safety limit: the reader was stopped (memory or time limit)",
       };
       const limit = /^refused by a safety limit \((.+)\)$/.exec(reason);
       if (limit) return causes[limit[1]] ? t(causes[limit[1]]) : null;
       const pages = /^(\d+) of (\d+) pages unreadable$/.exec(reason);
       if (pages) return tf("{n} of {m} pages could not be read; not stored", {n: fmtNum(+pages[1], 0), m: fmtNum(+pages[2], 0)});
+      const ended = /^pdf extraction failed: the reader process ended unexpectedly \(code (-?\d+|unknown)\)$/.exec(reason);
+      if (ended) return tf("The PDF reader stopped unexpectedly (code {code}); not stored", {code: ended[1]});
       return null;
     }
 

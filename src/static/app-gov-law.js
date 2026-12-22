@@ -1131,6 +1131,8 @@
       const cls = _LAW_VERDICT_PILL[x.verdict] || "";
       let label = lawVerdictLabel(x.verdict, x.robots_host);
       // R1126: when the latest fetch could not be fully read, say when, so a stale law never looks freshly checked.
+      // With no baseline there is no earlier copy to keep: say so rather than claim one.
+      if (x.verdict === "not_fully_read" && !x.has_baseline) label = tr("latest fetch not fully read; nothing stored yet");
       if (x.verdict === "not_fully_read" && x.last_checked_at) label += ` (${fmtAgo(x.last_checked_at)})`;
       const said = (typeof ooPdfReasonText === "function") ? ooPdfReasonText(x.last_status) : null;
       const hover = said ? esc(said) : (x.last_status ? esc(x.last_status) : tr("Never fetched yet."));

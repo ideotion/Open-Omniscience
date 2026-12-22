@@ -129,7 +129,7 @@ def test_a_whitespace_padded_font_map_is_stopped_by_the_memory_cap(budgets):
     assert len(data) < 200_000
     text, reason = extract_pdf_text(data)
     assert text is None
-    assert reason.startswith(REASON_SAFETY_LIMIT), reason
+    assert reason == f"{REASON_SAFETY_LIMIT} (memory)", reason
 
 
 def test_a_page_refused_by_pypdf_refuses_the_whole_file_rather_than_storing_the_rest():
@@ -157,10 +157,13 @@ def test_a_page_refused_by_pypdf_refuses_the_whole_file_rather_than_storing_the_
     [
         ({"parent": "time"}, f"{REASON_SAFETY_LIMIT} (time)"),
         ({"parent": "size"}, f"{REASON_SAFETY_LIMIT} (text size)"),
-        ({"parent": "ended", "returncode": -9}, f"{REASON_SAFETY_LIMIT} (the reader was stopped, memory or time limit)"),
         ({"parent": "ended", "returncode": -24}, f"{REASON_SAFETY_LIMIT} (time)"),
-        ({"parent": "ended", "returncode": 0xC0000017}, f"{REASON_SAFETY_LIMIT} (the reader was stopped, memory or time limit)"),
+        # Plan's condition on R1125: a cause we did not see is never named as one of our limits.
+        ({"parent": "ended", "returncode": -9}, "pdf extraction failed: the reader process ended unexpectedly (code -9)"),
+        ({"parent": "ended", "returncode": -11}, "pdf extraction failed: the reader process ended unexpectedly (code -11)"),
+        ({"parent": "ended", "returncode": 0xC0000017}, f"pdf extraction failed: the reader process ended unexpectedly (code {0xC0000017})"),
         ({"parent": "ended", "returncode": 1}, "pdf extraction failed: the reader process ended unexpectedly (code 1)"),
+        ({"parent": "ended", "returncode": None}, "pdf extraction failed: the reader process ended unexpectedly (code unknown)"),
         ({"stopped": "memory"}, f"{REASON_SAFETY_LIMIT} (memory)"),
         ({"stopped": "pages"}, f"{REASON_SAFETY_LIMIT} (page count)"),
         ({"limited": 1, "pages": 3}, f"{REASON_SAFETY_LIMIT} (a reader limit on a page)"),
@@ -314,11 +317,16 @@ def test_a_killed_child_leaves_no_temporary_directory(budgets, monkeypatch, tmp_
     roots.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(roots))
     stuck = tmp_path / "stuck.py"
-    stuck.write_text("import os, time\nopen(os.path.join(os.getcwd(), 'copy.pdf'), 'wb').write(b'x')\ntime.sleep(600)\n")
+    sentinel = tmp_path / "wrote"
+    stuck.write_text(
+        "import os, time\nopen(os.path.join(os.getcwd(), 'copy.pdf'), 'wb').write(b'x')\n"
+        f"open({str(sentinel)!r}, 'w').write(os.getcwd())\ntime.sleep(600)\n"
+    )
     monkeypatch.setattr(pdfmod, "_CHILD_SCRIPT", str(stuck))
     started = time.monotonic()
     assert pdfmod._read_in_child(b"%PDF-1.4") == {"parent": "time"}
     assert time.monotonic() - started < 30
+    assert sentinel.read_text().startswith(str(roots)), "the child did not write in its own directory"
     assert list(roots.iterdir()) == []
 
 
@@ -353,22 +361,50 @@ def test_no_module_parses_pdfs_in_the_apps_own_process():
 
 
 def test_every_reason_the_reader_stores_is_said_in_the_active_language():
-    # R1125: the reasons are shown x12. Every "(cause)" _refusal_reason can produce must be one
-    # ooPdfReasonText knows, and every text it maps to must be a key in all 12 locales.
+    # R1125: the reasons are shown x12. Every reason _refusal_reason can produce for a reader
+    # refusal, driven through the function itself, must be one ooPdfReasonText knows, and every
+    # text it maps to must be a key in all 12 locales.
     import json
     import re
 
-    source = (_ROOT / "src" / "ingest" / "pdf.py").read_text(encoding="utf-8")
-    produced = set(re.findall(r'\{REASON_SAFETY_LIMIT\} \(([^)"{]+(?:\([^)]*\))?[^)"{]*)\)', source))
-    produced |= {"time", "text size", "memory", "page count", "pdf structure"}  # the "stopped" table
+    outcomes = [{"stopped": stop} for stop in pdfmod._STOPS]
+    outcomes += [{"parent": "time"}, {"parent": "size"}, {"limited": 1, "pages": 1}]
+    outcomes += [{"parent": "ended", "returncode": code} for code in (-pdfmod._CPU_SIGNAL, -9, 1, None)]
+    produced = {_refusal_reason(outcome) for outcome in outcomes}
+    causes = {m.group(1) for r in produced if (m := re.fullmatch(r"refused by a safety limit \((.+)\)", r))}
+    assert len(causes) >= 6, causes
     core = (_ROOT / "src" / "static" / "app-core.js").read_text(encoding="utf-8")
     block = core[core.index("function ooPdfReasonText"):core.index("function ooSaidHtml")]
     mapped = dict(re.findall(r'"([^"]+)": "(Refused by a safety limit: [^"]+)"', block))
-    assert produced <= set(mapped), produced - set(mapped)
-    keys = set(mapped.values()) | {"{n} of {m} pages could not be read; not stored"}
+    assert causes <= set(mapped), causes - set(mapped)
+    for reason in produced - {f"{REASON_SAFETY_LIMIT} ({c})" for c in causes}:
+        # what is left is the reader-ended sentence, matched by its own pattern in the JS
+        assert re.fullmatch(r"pdf extraction failed: the reader process ended unexpectedly \(code (-?\d+|unknown)\)", reason), reason
+    keys = set(mapped.values()) | {
+        "{n} of {m} pages could not be read; not stored",
+        "The PDF reader stopped unexpectedly (code {code}); not stored",
+        "latest fetch not fully read; last good copy kept",
+        "latest fetch not fully read; nothing stored yet",
+    }
     for path in (_ROOT / "src" / "static" / "locales").glob("*.json"):
         missing = keys - set(json.loads(path.read_text(encoding="utf-8")))
         assert not missing, (path.name, missing)
+
+
+def test_an_encrypted_pdf_with_an_empty_password_still_reads_without_site_packages():
+    # The child runs with -S: pypdf's optional cryptography must still load from the directory
+    # the parent names.
+    pypdf = pytest.importorskip("pypdf")
+    pytest.importorskip("cryptography")
+    reader = pypdf.PdfReader(str(_FIX / "text_statute.pdf"))
+    writer = pypdf.PdfWriter()
+    for page in reader.pages:
+        writer.add_page(page)
+    writer.encrypt(user_password="", owner_password="owner", algorithm="AES-256")
+    buffer = io.BytesIO()
+    writer.write(buffer)
+    text, reason = extract_pdf_text(buffer.getvalue())
+    assert reason == "ok" and text
 
 
 def test_a_law_whose_latest_fetch_was_not_fully_read_says_so():
@@ -376,4 +412,9 @@ def test_a_law_whose_latest_fetch_was_not_fully_read_says_so():
 
     assert _verdict_of(f"{REASON_SAFETY_LIMIT} (time)") == "not_fully_read"
     assert _verdict_of(f"3 of 40 {REASON_PAGES_UNREADABLE}") == "not_fully_read"
+    assert _verdict_of("pdf extraction failed: the reader process ended unexpectedly (code -9)") == "not_fully_read"
     assert _verdict_of("no usable text extracted") == "empty"
+    # Matched whole: a remote error message ending in the same words is not a reader refusal
+    # (the security reads built one from a zip member name).
+    steered = "gesetze-im-internet zip archive refused: archive member unreadable: File name 'x 3 of 40 pages unreadable"
+    assert _verdict_of(steered) != "not_fully_read"

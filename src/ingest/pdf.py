@@ -151,6 +151,7 @@ def extract_pdf_text(
 
 REASON_SAFETY_LIMIT = "refused by a safety limit"
 REASON_PAGES_UNREADABLE = "pages unreadable"
+REASON_READER_ENDED = "pdf extraction failed: the reader process ended unexpectedly"
 
 _CHILD_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pdf_child.py")
 
@@ -214,10 +215,7 @@ def _pypdf_path() -> str:
 # and each child may use up to the memory budget.
 _CHILDREN = threading.BoundedSemaphore(2)
 
-# Exit statuses a memory cap produces when the child could not report it: a signal on POSIX
-# (SIGKILL, SIGSEGV, SIGABRT, SIGBUS), and on Windows an access violation or STATUS_NO_MEMORY.
-_MEMORY_EXITS = frozenset({0xC0000005, 0xC0000017, 0xC00000FD})
-_CPU_SIGNAL = 24  # SIGXCPU: the child's own CPU-time limit (its hard limit then sends SIGKILL)
+_CPU_SIGNAL = 24  # SIGXCPU: the child's own CPU-time limit
 
 
 def _read_in_child(data: bytes) -> dict:
@@ -238,7 +236,9 @@ def _read_in_child(data: bytes) -> dict:
     try:
         with _CHILDREN, tempfile.TemporaryDirectory(prefix="oo-pdf-", ignore_cleanup_errors=True) as tmpdir:
             child = None
-            for interpreter in dict.fromkeys((_child_interpreter(), sys.executable)):
+            # Never fall back to a Windows venv's launcher: the parser would escape the memory job.
+            fallback = () if _child_interpreter() != sys.executable else (sys.executable,)
+            for interpreter in dict.fromkeys((_child_interpreter(), *fallback)):
                 try:
                     # -I -S: no environment variables, no user site and no site-packages at all,
                     # so the child sees the standard library and the one pypdf the parent names.
@@ -321,8 +321,8 @@ def _run_child(child, child_job, data: bytes, header: bytes, limits: dict, max_o
     finally:
         try:
             # Every way out of here, an exception included, ends the child before the pipes
-            # close. The group is signalled only while the child is unreaped (a zombie still
-            # holds its process-group id), never after, when that id may belong to another.
+            # close. Its group is signalled only while it is unreaped; a normal exit needs none,
+            # since the child may start no program.
             if child.poll() is None:
                 _kill(child)
                 with suppress(subprocess.TimeoutExpired):
@@ -398,10 +398,10 @@ def _refusal_reason(result: dict) -> str | None:
     if parent == "ended":
         code = result.get("returncode")
         if isinstance(code, int) and code == -_CPU_SIGNAL:
-            return f"{REASON_SAFETY_LIMIT} (time)"
-        if isinstance(code, int) and (code < 0 or (code & 0xFFFFFFFF) in _MEMORY_EXITS):
-            return f"{REASON_SAFETY_LIMIT} (the reader was stopped, memory or time limit)"
-        return f"pdf extraction failed: the reader process ended unexpectedly (code {code})"
+            return f"{REASON_SAFETY_LIMIT} (time)"  # the child's own CPU-time limit: ours
+        # Any other end without a report (a crash, a signal we did not send) is not named as
+        # one of our limits: we did not see which it was.
+        return f"{REASON_READER_ENDED} (code {code if isinstance(code, int) else 'unknown'})"
     if result.get("error") == "bad request":
         return "pdf extraction failed: the reader refused the request"
     if result.get("encrypted"):

@@ -4,7 +4,9 @@ Open Omniscience - Global Intelligence Platform for Investigative Journalism
 Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 
 This file is run as a SCRIPT by ``src/ingest/pdf.py`` (``python -I -S <this file>``),
-never imported by the app. It holds only the standard library and the pypdf the parent names, so the child holds
+never imported by the app. Its path is the standard library and the site-packages directory
+the parent names (where the app's pypdf is; nothing else there is imported but pypdf's own
+dependencies), so the child holds
 nothing of the app's: no database handle, no key material, no settings, no network client.
 The parent starts it with an empty environment apart from what an interpreter needs, and it
 reads the PDF from stdin rather than from a file, so a child that is killed leaves no
@@ -134,6 +136,9 @@ def extract(data: bytes, limits: dict) -> dict:
         from pypdf import PdfReader
     except ImportError:
         out["error"] = "pypdf could not be loaded by the reader process"
+        return out
+    except MemoryError:  # a document near the memory budget leaves no room to import pypdf
+        out["stopped"] = "memory"
         return out
     import os
 

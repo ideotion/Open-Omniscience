@@ -107,7 +107,7 @@ def test_a_hostile_tounicode_cmap_stays_bounded():
     assert peak_mb < 100, f"extracting a 24 KB PDF peaked at {peak_mb:.0f} MB"
     assert seconds < 10, f"extracting a 24 KB PDF took {seconds:.1f} s"
     assert text is None
-    assert reason
+    assert reason == "refused by a safety limit (a reader limit on a page)", reason
     # The map itself is refused (the page's own text, four letters, is under any prose
     # threshold, so the gap above would hold on any pypdf; this is what tells them apart).
     with pytest.raises(pypdf.errors.LimitReachedError):

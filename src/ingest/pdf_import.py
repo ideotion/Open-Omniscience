@@ -30,6 +30,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
 from datetime import UTC, datetime
 
 from sqlalchemy.exc import IntegrityError
@@ -168,9 +169,9 @@ def _tally_one(tally: dict, res: dict) -> None:
     if res.get("method") == "ocr":
         tally["ocr"] = tally.get("ocr", 0) + 1
     reason = str(res.get("reason") or "") if res.get("status") == "skipped" else ""
-    if reason.startswith(REASON_SAFETY_LIMIT):
+    if re.fullmatch(re.escape(REASON_SAFETY_LIMIT) + r" \([a-z' ]+\)", reason):
         tally["refused_limit"] = tally.get("refused_limit", 0) + 1
-    elif reason.endswith(REASON_PAGES_UNREADABLE):
+    elif re.fullmatch(r"\d+ of \d+ " + re.escape(REASON_PAGES_UNREADABLE), reason):
         tally["pages_unreadable"] = tally.get("pages_unreadable", 0) + 1
     tally["results"].append(res)
 

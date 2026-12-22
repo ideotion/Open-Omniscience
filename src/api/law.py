@@ -12,6 +12,7 @@ mirror, never legal advice — every record links back to its official source.
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Annotated
@@ -34,6 +35,14 @@ router = APIRouter(prefix="/api/law", tags=["law"])
 _CAVEAT = (
     "A research mirror, not the authoritative source and not legal advice. Every "
     "document links back to its official gazette; changes are surfaced, never judged."
+)
+
+
+# Row 1276 (R1126): the PDF reader's own refusals, matched whole (never a substring a remote
+# error message could carry): src/ingest/pdf.py's REASON_* sentences.
+_PDF_NOT_FULLY_READ = re.compile(
+    r"refused by a safety limit \([a-z' ]+\)|\d+ of \d+ pages unreadable"
+    r"|pdf extraction failed: the reader process ended unexpectedly \(code (-?\d+|unknown)\)"
 )
 
 
@@ -77,7 +86,7 @@ def _verdict_of(last_status: str | None) -> str:
         return "robots_blocked"
     if s.startswith("fetch error") or s.startswith("error:"):
         return "error"
-    if s.startswith("refused by a safety limit") or s.endswith("pages unreadable"):
+    if _PDF_NOT_FULLY_READ.fullmatch(s):
         # Row 1276 (R1126): the latest fetch could not be FULLY read. No revision and no diff
         # were made from it; the last good revision stays current, and the badge says so.
         return "not_fully_read"
