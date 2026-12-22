@@ -1,0 +1,141 @@
+"""Row 1275 (R1123): PDF text extraction stays bounded in time and memory on hostile inputs.
+
+pypdf before 7.2.0 carries CVE-2026-150312 / GHSA-vxwm-8m4v-3m2w: a crafted /ToUnicode cmap
+makes ``extract_text`` split the whole map into tokens before any size check. 7.2.0 moved
+one check, but ``prepare_cm`` still split the map on ``<`` first: measured here, a 24 KB PDF
+whose cmap inflates to 12 MB peaked at 290 MB and 13-16 s on both 6.21.4 and 7.2.0, and a
+70 KB one at 866 MB. 7.3.1 limits that work early (pypdf #4613), so the floor is 7.4.2.
+
+Every reachable path goes through ``src.ingest.pdf.extract_pdf_text``: an imported PDF
+(``src/ingest/pdf_import.py``), a tracked law page (``src/law/track.py``) and the IPCC
+summaries (``src/ingest/ipcc_spm.py``). These fixtures are built in memory, so the test
+needs no network and commits no binary. The memory figure is ``tracemalloc``'s peak, which
+sees pypdf's allocations because pypdf is pure Python.
+"""
+
+from __future__ import annotations
+
+import io
+import time
+import tracemalloc
+import zlib
+
+import pytest
+
+pypdf = pytest.importorskip("pypdf")
+
+from src.ingest.pdf import extract_pdf_text  # noqa: E402
+
+
+def _pdf(objects: list[bytes]) -> bytes:
+    """A minimal PDF with a correct cross-reference table; object 1 is the catalog."""
+    out = io.BytesIO()
+    out.write(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+    offsets = []
+    for number, body in enumerate(objects, 1):
+        offsets.append(out.tell())
+        out.write(b"%d 0 obj\n" % number + body + b"\nendobj\n")
+    xref = out.tell()
+    out.write(b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1))
+    for offset in offsets:
+        out.write(b"%010d 00000 n \n" % offset)
+    out.write(b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref))
+    return out.getvalue()
+
+
+def _stream(data: bytes, extra: bytes = b"") -> bytes:
+    packed = zlib.compress(data, 9)
+    return b"<< /Length %d /Filter /FlateDecode %s>>\nstream\n" % (len(packed), extra) + packed + b"\nendstream"
+
+
+def _hostile_cmap_pdf(pairs: int) -> bytes:
+    """One page whose font's /ToUnicode map holds ``pairs`` bfchar entries on one line."""
+    cmap = (
+        b"/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n"
+        b"1 begincodespacerange\n<00> <FF>\nendcodespacerange\n"
+        b"1 beginbfchar\n" + b"<41> <0041> " * pairs + b"\nendbfchar\nendcmap\nend\nend\n"
+    )
+    content = b"BT /F1 12 Tf 72 720 Td (AAAA) Tj ET"
+    return _pdf([
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        b"/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+        b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 6 0 R >>",
+        _stream(cmap),
+    ])
+
+
+def _measured(data: bytes) -> tuple[tuple[str | None, str], float, float]:
+    tracemalloc.start()
+    started = time.monotonic()
+    try:
+        result = extract_pdf_text(data)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    return result, peak / 1e6, time.monotonic() - started
+
+
+def test_a_hostile_tounicode_cmap_stays_bounded():
+    # 1,000,000 entries: 24 KB on disk, 12 MB once inflated. 6.21.4 and 7.2.0 both peaked at
+    # 290 MB here; 7.4.2 refuses the map early at about 27 MB.
+    data = _hostile_cmap_pdf(1_000_000)
+    assert len(data) < 40_000
+    (text, reason), peak_mb, seconds = _measured(data)
+    assert peak_mb < 100, f"extracting a 24 KB PDF peaked at {peak_mb:.0f} MB"
+    assert seconds < 10, f"extracting a 24 KB PDF took {seconds:.1f} s"
+    # The page's map is refused, so the page yields nothing and the file is an honest gap.
+    assert text is None
+    assert reason
+
+
+def test_pypdf_floor_is_the_one_that_bounds_cmap_work():
+    from importlib.metadata import version
+
+    major, minor, patch = (int(part) for part in version("pypdf").split(".")[:3])
+    assert (major, minor, patch) >= (7, 4, 2)
+
+
+def test_an_encrypted_pdf_with_a_password_is_an_honest_gap():
+    writer = pypdf.PdfWriter()
+    writer.add_blank_page(width=612, height=792)
+    writer.encrypt(user_password="secret", owner_password="owner", algorithm="RC4-128")
+    buffer = io.BytesIO()
+    writer.write(buffer)
+    text, reason = extract_pdf_text(buffer.getvalue())
+    assert text is None
+    assert reason == "encrypted pdf (password required)"
+
+
+def test_a_huge_page_count_stays_bounded():
+    writer = pypdf.PdfWriter()
+    for _ in range(5_000):
+        writer.add_blank_page(width=612, height=792)
+    buffer = io.BytesIO()
+    writer.write(buffer)
+    (text, reason), peak_mb, seconds = _measured(buffer.getvalue())
+    assert text is None and reason
+    assert peak_mb < 200, f"5,000 blank pages peaked at {peak_mb:.0f} MB"
+    assert seconds < 60, f"5,000 blank pages took {seconds:.1f} s"
+
+
+def test_a_large_embedded_stream_the_text_never_uses_stays_bounded():
+    # An embedded file that inflates to 50 MB beside a one-line page: text extraction must not
+    # decode it.
+    content = b"BT /F1 12 Tf 72 720 Td (Hello) Tj ET"
+    data = _pdf([
+        b"<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles << /Names [(blob.bin) 6 0 R] >> >> >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        b"/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+        b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Type /Filespec /F (blob.bin) /EF << /F 7 0 R >> >>",
+        _stream(b"\0" * 50_000_000, b"/Type /EmbeddedFile "),
+    ])
+    (_text, reason), peak_mb, seconds = _measured(data)
+    assert reason
+    assert peak_mb < 40, f"a page beside a 50 MB embedded file peaked at {peak_mb:.0f} MB"
+    assert seconds < 10

@@ -334,7 +334,9 @@
         && !(Array.isArray(r.hf_token_left) && r.hf_token_left.length) && !n(lf.left) && !n(lf.refused) && !n(lf.keys)
         && r.drive_absent !== true && r.drive_lost !== true && r.encrypted_corpus === true
         && r.corpus_encryption !== "encrypted_key_left" && r.at_rest_record !== "left"
-        && !(sum(r.copies_partially_overwritten) + sum(r.copies_not_overwritten)) && !segShort;
+        && !(sum(r.copies_partially_overwritten) + sum(r.copies_not_overwritten)) && !segShort
+        && !(r.audit_logs && Array.isArray(r.audit_logs.left) && r.audit_logs.left.length)  // row 1238: a log file still there
+        && !(r.audit_logs && Array.isArray(r.audit_logs.removed_not_overwritten) && r.audit_logs.removed_not_overwritten.length);
     }
     function _lockPanicLines(r) {
       const clean = _eraseClean(r);
@@ -347,6 +349,28 @@
       }
       lines.push(tfl(driveAbsent ? "Files erased outside the data drive: {done} of {total}." : "{done} of {total} files erased.",
         { done: String(r.files_wiped || 0), total: String(r.files_seen || 0) }));
+      // Row 1238 (R1112): the app's log folder, what was removed and by name what is still there (never said to be gone).
+      const audit = r.audit_logs && typeof r.audit_logs === "object" ? r.audit_logs : null;
+      if (audit) {
+        const ltr = (x) => "\u2066" + x + "\u2069";  // names and the folder kept left-to-right inside a right-to-left sentence
+        // at most 20 names per list, then how many more (as the command line says them)
+        const names = (xs) => ltr(xs.slice(0, 20).join(", ")) + (xs.length > 20 ? " " + tfl("+ {n} more (not shown)", { n: String(xs.length - 20) }) : "");
+        // "." is the folder not erased, said in its own line; what else the report names (such as the install folder's earlier
+        // audit/, by full path) is said whether or not the folder itself was erased
+        const left = Array.isArray(audit.left) ? audit.left.map(String).filter((x) => x !== ".") : [];
+        const unwritten = Array.isArray(audit.removed_not_overwritten) ? audit.removed_not_overwritten.map(String) : [];
+        const kept = Array.isArray(audit.kept) ? audit.kept.map(String) : [];  // not the app's: named, never erased or counted against
+        const head = audit.not_erased
+          ? tfl("The app’s log folder ({folder}) was not erased: remove the log files in it by hand.", { folder: ltr(String(audit.path || audit.folder || "audit")) })
+          : (Number(audit.seen) || left.length || unwritten.length || kept.length)
+            ? tfl("The app’s log folder ({folder}): {done} of {total} files overwritten and removed.",
+              { folder: ltr(String(audit.path || audit.folder || "audit")), done: String(Number(audit.overwritten) || 0), total: String(Number(audit.seen) || 0) })
+            : "";
+        if (head) lines.push(head
+          + (unwritten.length ? " " + t("Removed but not overwritten in full (a link, a file that also had another name, or a write that failed), so their content may still be on the disk:") + " " + names(unwritten) : "")
+          + (left.length ? " " + t("These are still in it, so the erase of the logs is not complete: remove them by hand.") + " " + names(left) : "")
+          + (kept.length ? " " + t("Not the app’s, left untouched:") + " " + names(kept) : ""));
+      }
       if (r.drive_lost === true) lines.push(t("The data drive disconnected during the erase: it was only partially erased, and what was left on it could not be checked."));
       const enc = {
         encrypted: "The main database was encrypted, and its key was destroyed.",
@@ -401,7 +425,7 @@
     }
     async function lockPanic(btn) {
       // Row 610: the at-rest state cannot be read while locked, so the first-page line is said (said when in doubt).
-      if (!confirm(t("PANIC WIPE: irreversibly delete the corpus and keys on this machine, and the searches this page kept in the browser?") + "\n\n" +
+      if (!confirm(t("PANIC WIPE: irreversibly delete the corpus, the keys and the app’s logs on this machine, and the searches this page kept in the browser?") + "\n\n" +
                    t(_BROWSER_LINE) + "\n\n" +
                    t("On this system, the erase overwrites only the first page of an unencrypted main database; the rest of that file is deleted but not overwritten, so it may be recoverable from the disk.") + "\n\n" +
                    t("This cannot be undone. Type-confirm follows."))) return;
