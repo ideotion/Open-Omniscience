@@ -507,7 +507,7 @@ def _sane(m: Any) -> bool:
     except _BAD_VALUE:
         return False
     return (all(math.isfinite(v) for v in (wt, wb, tokens, bound)) and rows > 0 and tokens > 0 and 0 < hits <= rows
-            and bound >= 0 and depth > 0 and 0 <= n <= depth + 1 and watermark >= 0 and since >= 0)
+            and tokens >= hits and bound >= 0 and depth > 0 and 0 <= n <= depth + 1 and watermark >= 0 and since >= 0)
 
 
 def _listed_row(aid: Any, tn: Any, bn: Any, d: Any) -> tuple[int, int, int, int] | None:
@@ -516,7 +516,9 @@ def _listed_row(aid: Any, tn: Any, bn: Any, d: Any) -> tuple[int, int, int, int]
         row = (int(aid), int(tn), int(bn), int(d))
     except _BAD_VALUE:
         return None
-    return row if min(row) >= 0 else None
+    aid, tn, bn, d = row
+    # A word appears at most once per token: a larger count is no build's, and the score loop runs once per counted word.
+    return row if min(row) >= 0 and tn + bn <= d else None
 
 
 def _owner_ranges(seg_set: Any) -> list[tuple[int, int]]:
@@ -571,6 +573,10 @@ def parts_page(session: Any, seg_set: Any, plan: Any, k: int, *, weights: tuple[
             return no(exc.reason)
         except gr.TextMoved:
             return no("length_moved")
+        except _BAD_VALUE:
+            # A part's index statistics, change log or lists hold a value no build writes (the tables are not STRICT): the
+            # search ranks as before, as it does for a part it cannot read.
+            return no("bad_list")
 
 
 def _prepare_parts(stack: contextlib.ExitStack, seg_set: Any, gate: str, leaving: list[int], plan: Any, k: int,
@@ -647,6 +653,8 @@ def _rank(files: list[_File], plan: Any, k: int, weights: tuple[float, float], c
             unseen = max(unseen, sum(phrase_bound(f, pi) for pi in positive))
         if f.region > 0.0:
             unseen = max(unseen, f.region * factor(f))
+    if not math.isfinite(unseen):
+        raise _No("bad_list")  # an infinity or NaN (max() drops a NaN silently) would make any page pass: never trusted
     scores: dict[int, float] = {}
     upper: dict[int, float] = {}
     owner: dict[int, _File] = {}
@@ -758,13 +766,14 @@ def top_page_over_parts(session: Any, seg_set: Any, query: str, k: int, *, cap: 
         if watch is not None and (watch.stopped is not None or watch.check()):
             # The request's deadline or memory stop, on a part (the watch stopped it) or on the session's own statement
             # (its handler did; check() reads the same clock and floor): the caller's to handle, never a fallback after it.
+            # A memory stop whose reading has recovered by now falls back; the fallback runs under the same handler.
             watch.raise_if_stopped()
         fts_top._count("parts_error")
         from src.monitoring.engine_text import engine_text
 
         _LOG.warning("search top lists over parts not read: %s", engine_text(exc))
-        if not (session.new or session.dirty or session.deleted):
-            session.rollback()  # a failed statement ends the read; never a caller's unflushed change
+        if getattr(exc, "connection_invalidated", False):
+            session.rollback()  # a lost connection: the session cannot go on until its transaction is ended
         return None
 
 

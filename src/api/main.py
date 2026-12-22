@@ -2894,7 +2894,7 @@ def _query_articles(
     its rows load leaves the set, which only a load can tell), then returns the ids; a page
     from the search top lists over parts (row 1105 A) returns its ids without a load, since
     every id on it was read from its file's index, and the page's end check (the index's totals
-    key) saw no write to that file since.
+    key) saw no write to that file's index since.
 
     ``capped`` (a dict the caller passes in) gets ``{"cap": N}`` when a text query matched MORE
     articles than the N candidates full-text search ranks (R864, row 508): the total is then the

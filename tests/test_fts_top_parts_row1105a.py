@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 
 import tests.test_search_golden_one_file_vs_split_row1083 as g
 import tests.test_search_relevance_one_order_row1089 as r89
-from src.database import fts, fts_norm, fts_top, fts_top_parts, segment_open
+from src.database import fts, fts_norm, fts_top, fts_top_parts, models, segment_open
 from src.database import global_rank as gr
 from tests._app_engine import app_sqlite_engine
 
@@ -468,6 +468,12 @@ def test_an_error_reading_a_part_falls_back_to_the_search_as_before(tmp_path, mo
             assert total == with_lists[1] and len(ids) == len(with_lists[0])  # ranked by the segment path, as before
             assert fts_top.STATS.get("parts_error", 0) == 1
 
+            pending = models.SourceGroup(name="unsaved caller change")
+            s.add(pending)  # a driver's error in the lists ends no transaction of the caller's (the connection is not lost)
+            assert fts_top_parts.top_page_over_parts(s, sset, "harbour", 3, cap=3) is None
+            assert pending in s  # flushed by the search's own reads, and not rolled back (a rollback would expunge it)
+            s.rollback()
+
             def bug(*_a, **_k):
                 raise KeyError("not a driver's error")
 
@@ -613,6 +619,11 @@ def test_a_lifted_bound_holds_whatever_the_library_statistics_become():
     ("words", "change_seq", "x"),
     ("top", "title_n", -1),  # a listed count no build writes
     ("top", "len", "x"),
+    ("top", "title_n", 10**12),  # in range, but more than the row's words: the score loop would run 10**12 times
+    ("words", "tokens", 1e-320),  # fewer tokens than matching rows: an average length near zero, an infinite bound
+    ("changes", "article_id", "x"),  # a change-log row no trigger writes
+    ("changes", "article_id", 1e999),
+    ("index", "block", "x"),  # the part's own FTS5 statistics damaged
 ])
 def test_a_list_with_a_value_no_build_writes_is_not_trusted(tmp_path, monkeypatch, table, column, value):
     """A damaged or forged value in a part's list is refused as bad_list (the search ranks as before), never a page and never
@@ -620,11 +631,16 @@ def test_a_list_with_a_value_no_build_writes_is_not_trusted(tmp_path, monkeypatc
     rng = random.Random(5)
     monkeypatch.setattr(fts_top, "DEPTH", 12)
     split, _whole = _library(tmp_path, monkeypatch, 3, rng, lists=(False, True, True))
-    name = fts_top.WORDS if table == "words" else fts_top.TOP
+    name = {"words": fts_top.WORDS, "top": fts_top.TOP, "changes": fts_top.CHANGES, "index": "article_fts_data"}[table]
     for path in _part_paths(split):
         con = sqlite3.connect(path, isolation_level=None)
         try:
-            con.execute(f"UPDATE {name} SET {column} = ?", (value,))  # noqa: S608  # nosec B608 # test constants
+            if table == "changes":
+                con.execute(f"INSERT INTO {name}({column}) VALUES (?)", (value,))  # noqa: S608  # nosec B608 # test constants
+            elif table == "index":
+                con.execute(f"UPDATE {name} SET {column} = ? WHERE id = 1", (value,))  # noqa: S608  # nosec B608 # test constants
+            else:
+                con.execute(f"UPDATE {name} SET {column} = ?", (value,))  # noqa: S608  # nosec B608 # test constants
         finally:
             con.close()
     monkeypatch.setenv("OO_DATA_DIR", str(split))
@@ -676,8 +692,7 @@ def test_a_page_over_parts_ends_no_transaction_of_the_callers(tmp_path, monkeypa
 def test_the_request_deadline_stops_a_part_read(tmp_path, monkeypatch):
     """A part's statement runs under the request's deadline (the watch armed on its borrowed connection): once it has passed,
     the search is stopped with the caller's typed error, never a fallback after the deadline."""
-    from src.database import maintenance
-    from src.database import segment_search
+    from src.database import maintenance, segment_search
 
     m, split, sset = _app_split(tmp_path, monkeypatch, 73)
     eng = app_sqlite_engine(split / "open_omniscience.db")

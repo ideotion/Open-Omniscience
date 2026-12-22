@@ -151,8 +151,10 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
     # move the segment view
     "src/database/segment_search.py": {"the caught exception 'exc' is used outside a scrubbing call": 3},
     # Row 1105 A: ``parts_page`` counts a refusal by ``exc.reason``, one of fts_top_parts' own fixed words that ``_No`` is
-    # raised with (never a query word or driver text); nothing else of the exception is stored, served or said
-    "src/database/fts_top_parts.py": {"the caught exception 'exc' is used outside a scrubbing call": 1},
+    # raised with (never a query word or driver text), and ``top_page_over_parts`` reads a driver error's
+    # ``connection_invalidated`` flag to decide whether the session must be rolled back; nothing else of the exception is
+    # stored, served or said (its log line goes through ``engine_text``)
+    "src/database/fts_top_parts.py": {"the caught exception 'exc' is used outside a scrubbing call": 2},
     # row 1023: ``_held_by_another(exc)`` reads SQLite's own error name (else its fixed message) to choose between two of the tool's
     # fixed sentences; nothing of the exception is stored, served or said (the log line goes through ``log_failure``)
     "src/database/encrypt_tool.py": {"the caught exception 'exc' is used outside a scrubbing call": 3},
