@@ -36,6 +36,7 @@ import contextlib
 import json
 import os
 import re
+import secrets
 import stat
 from datetime import UTC, datetime
 from pathlib import Path
@@ -49,16 +50,24 @@ _REMOVED = b"query removed (row 1237)"
 #: A request line in any shape but the new one (length and kind; the export's format only as csv, json or "(other)").
 _REQUEST_LINE = re.compile(
     rb"^(" + _HEAD + rb"INFO - (?:Search|Export) request: )"
-    rb"(?!length=\d+, kind=|format=(?:csv|json|\(other\)), length=\d+, kind=|" + re.escape(_REMOVED) + rb")"
+    rb"(?!(?:length=\d+, kind=(?:none|words|advanced), limit=\d+, offset=\d+"
+    rb"|format=(?:csv|json|\(other\)), length=\d+, kind=(?:none|words|advanced)|" + re.escape(_REMOVED) + rb")\r?\n?\Z)"
 )
 _RATE_LINE = re.compile(rb"^(" + _HEAD + rb"WARNING - Rate limit exceeded for [^\n?]*)\?(?!\(" + re.escape(_REMOVED) + rb"\))")
-_UNHANDLED = re.compile(rb"^" + _HEAD + rb"ERROR - unhandled error on ")
+#: 0.2.0 to 0.4.0's catch-all ("unhandled error on GET /path"); from 0.5.0 it reads "unhandled error on route ..." and its traceback
+#: holds no driver text (``log_failure``), so those records are left as they are.
+_UNHANDLED = re.compile(rb"^" + _HEAD + rb"ERROR - unhandled error on (?!route )")
 _PARAMETERS = re.compile(rb"^\[parameters: (?!removed \(row 1237\)\])")
 _TEXT_REMOVED = b"(error text removed, row 1237)"
-#: Traceback lines that carry no error text: frames (indented), the header and the chaining sentences.
+#: Traceback lines that carry no error text: a frame's "File" line (the source line under it is kept too), a caret marker, the
+#: header and the chaining sentences, and lines already rewritten. Every other line of such a record is the error's own text.
+_FRAME_FILE = re.compile(rb'^[ \t]+File "[^\n]*", line \d+')
 _FRAME = re.compile(
-    rb"^(?:[ \t]|Traceback \(most recent call last\):|During handling of the above exception|The above exception was the direct cause"
-    rb"|\(Background on this error at: |\[parameters: removed \(row 1237\)\]|" + re.escape(_TEXT_REMOVED) + rb")"
+    rb"^(?:[ \t]+[\^~]+[ \t]*\r?\n?\Z|Traceback \(most recent call last\):\r?\n?\Z"
+    rb"|During handling of the above exception, another exception occurred:\r?\n?\Z"
+    rb"|The above exception was the direct cause of the following exception:\r?\n?\Z"
+    rb"|\(Background on this error at: https://sqlalche\.me/e/[\w/]+\)\r?\n?\Z"
+    rb"|\[parameters: removed \(row 1237\)\]|" + re.escape(_TEXT_REMOVED) + rb")"
 )
 _NEEDLES = (b"request: ", b"Rate limit exceeded for ", b"[parameters: ", b"unhandled error on ")
 
@@ -80,58 +89,73 @@ def query_shape(query: str | None) -> str:
     return f"length={len(q)}, kind={kind}"
 
 
-def _lf_lines(data: bytes) -> list[bytes]:
-    parts = data.split(b"\n")
-    lines = [p + b"\n" for p in parts[:-1]]
-    if parts[-1]:
-        lines.append(parts[-1])
-    return lines
+def _lf_lines(data: bytes):
+    start = 0
+    size = len(data)
+    while start < size:
+        nl = data.find(b"\n", start)
+        stop = size if nl < 0 else nl + 1
+        yield data[start:stop]
+        start = stop
 
 
 def _scrubbed(data: bytes) -> tuple[bytes, int]:
     """``data`` with every line that carries search or error text rewritten (see the module); the number of lines rewritten."""
     if not any(n in data for n in _NEEDLES):
         return data, 0
-    out: list[bytes] = []
+    out = bytearray()
     n = 0
     record = b""  # "request" (drop spill-over), "unhandled" (keep frames only) or "" (keep)
+    after_file = False  # the line under a frame's "File" line is its source code
     for line in _lf_lines(data):
         end = b"\r\n" if line.endswith(b"\r\n") else (b"\n" if line.endswith(b"\n") else b"")
         if _RECORD_START.match(line):
             record = b""
+            after_file = False
             m = _REQUEST_LINE.match(line)
             if m:
-                out.append(m.group(1) + _REMOVED + end)
+                out += m.group(1) + _REMOVED + end
                 n += 1
                 record = b"request"
                 continue
             r = _RATE_LINE.match(line)
             if r:
-                out.append(r.group(1) + b"?(" + _REMOVED + b")" + end)
+                out += r.group(1) + b"?(" + _REMOVED + b")" + end
                 n += 1
                 continue
             if _UNHANDLED.match(line):
                 record = b"unhandled"
-            out.append(line)
+            out += line
             continue
         if record == b"request":
             continue  # the rest of a query that held a line break: the same record
         if _PARAMETERS.match(line):
-            out.append(b"[parameters: removed (row 1237)]" + end)
+            out += b"[parameters: removed (row 1237)]" + end
             n += 1
+            after_file = False
             continue
-        if record == b"unhandled" and line.strip() and not _FRAME.match(line):
-            out.append(_TEXT_REMOVED + end)
-            n += 1
-            continue
-        out.append(line)
-    if out and data.endswith(b"\n") and not out[-1].endswith(b"\n"):
-        out[-1] += b"\n"
-    return b"".join(out), n
+        if record == b"unhandled" and line.strip():
+            if _FRAME_FILE.match(line):
+                after_file = True
+                out += line
+                continue
+            if after_file and line[:1] in (b" ", b"\t"):
+                after_file = False
+                out += line
+                continue
+            after_file = False
+            if not _FRAME.match(line):
+                out += _TEXT_REMOVED + end
+                n += 1
+                continue
+        out += line
+    if data.endswith(b"\n") and not out.endswith(b"\n"):
+        out += b"\n"
+    return bytes(out), n
 
 
 def _fingerprint(st: os.stat_result) -> list[int]:
-    return [st.st_ino, st.st_size, st.st_mtime_ns]
+    return [st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns]
 
 
 def _api_logs(folder: Path, base: str) -> tuple[list[tuple[Path, os.stat_result]], list[str], bool]:
@@ -163,10 +187,8 @@ def _api_logs(folder: Path, base: str) -> tuple[list[tuple[Path, os.stat_result]
 def _replace_keeping_mode(path: Path, data: bytes, mode: int) -> None:
     """Write ``data`` to a temp beside ``path`` created with ``mode``, flush it and move it over ``path``; the temp goes on failure."""
     from src.paths import refuse_if_erased
-    from src.safety.file_lock import temp_name
-
     refuse_if_erased(path)
-    tmp = temp_name(path)
+    tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}.{secrets.token_hex(6)}")  # never one a killed start left
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), mode)
     try:
         with os.fdopen(fd, "wb") as fh:
@@ -184,17 +206,39 @@ def _replace_keeping_mode(path: Path, data: bytes, mode: int) -> None:
 
 def scrub_api_logs(folder: Path, base: str = "api.log") -> dict:
     """Rewrite ``folder``'s ``base`` log and its rotations (see the module). Never raises; updates and returns :data:`STATE`."""
+    try:
+        return _scrub(folder, base)
+    except Exception:  # noqa: BLE001 - start-up goes on; nothing is claimed
+        STATE.update(done=False, files=0, rewritten=0, lines=0, left=[base])
+        return STATE
+
+
+def _sweep_own_temps(folder: Path, base: str) -> None:
+    """Remove the temps a killed earlier pass left (they hold rewritten lines only)."""
+    own = re.compile(re.escape(base) + r"(\.\d+)?\.tmp\.\d+\.[0-9a-f]{12}")
+    with contextlib.suppress(OSError):
+        for p in folder.iterdir():
+            if own.fullmatch(p.name) and p.is_file() and not p.is_symlink():
+                with contextlib.suppress(OSError):
+                    p.unlink()
+
+
+def _scrub(folder: Path, base: str) -> dict:
     marker = folder / MARKER_NAME
     try:
-        seen = json.loads(marker.read_text(encoding="utf-8")).get("seen") or {}
-    except (OSError, ValueError, AttributeError):
+        seen = json.loads(marker.read_text(encoding="utf-8")).get("seen")
+    except (OSError, ValueError, AttributeError, RecursionError):
+        seen = None
+    if not isinstance(seen, dict):
         seen = {}
+    clean = [v for v in seen.values() if isinstance(v, list)]
+    _sweep_own_temps(folder, base)
     files, left, exists = _api_logs(folder, base)
     read = rewritten = lines = 0
     after: dict[str, list[int]] = {}
     for path, st in files:
-        if seen.get(path.name) == _fingerprint(st):
-            after[path.name] = seen[path.name]
+        if _fingerprint(st) in clean:  # read clean before, under this name or another (a rotation renames)
+            after[path.name] = _fingerprint(st)
             continue
         try:
             from src.safety.file_lock import file_lock

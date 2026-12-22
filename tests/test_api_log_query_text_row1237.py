@@ -334,3 +334,75 @@ def test_setup_logging_warns_when_a_file_is_left(tmp_path: Path, monkeypatch, ca
         for h in list(logging.getLogger(name).handlers):
             h.close()
         logging.getLogger(name).handlers.clear()
+
+
+def test_newer_error_records_pass_through_byte_for_byte(tmp_path: Path):
+    from src.monitoring.secret_scrub import log_failure
+
+    log = tmp_path / "api.log"
+    name = "row1237-test-passthrough"
+    lg = logging.getLogger(name)
+    lg.handlers.clear()
+    h = logging.FileHandler(log, encoding="utf-8")
+    h.setFormatter(logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s", datefmt="%Y-%m-%d %H:%M:%S"))
+    lg.addHandler(h)
+    lg.propagate = False
+    try:
+        try:
+            raise ValueError("boom")
+        except ValueError as exc:
+            log_failure(lg, "unhandled error on route GET /api/articles", exc)
+    finally:
+        h.close()
+        lg.handlers.clear()
+    before = log.read_bytes()
+    assert b"unhandled error on route" in before
+    state = scrub_api_logs(tmp_path)
+    assert log.read_bytes() == before and state["rewritten"] == 0
+
+
+def test_indented_error_text_in_an_old_record_is_removed():
+    data = (
+        "2026-08-01 10:00:00 - api - ERROR - unhandled error on GET /api/articles\n"
+        "Traceback (most recent call last):\n"
+        '  File "/app/x.py", line 3, in f\n'
+        "    raise ValueError(q)\n"
+        "    ^^^^^^^^^^^^^^^^^^^\n"
+        f"ValueError: bad query:\n"
+        f"    {MARK}\n"
+        f"  | ValueError: near {MARK}\n"
+    ).encode()
+    out, n = scrub._scrubbed(data)
+    assert MARK.encode() not in out and n == 3
+    assert b"    raise ValueError(q)\n" in out and b"    ^^^^^^^^^^^^^^^^^^^\n" in out
+
+
+def test_an_old_export_line_shaped_to_look_new_is_still_rewritten():
+    data = f"2026-01-01 00:00:00 - api - INFO - Export request: format=csv, length=1, kind=words, query={MARK}, source=None\n".encode()
+    out, n = scrub._scrubbed(data)
+    assert MARK.encode() not in out and n == 1
+
+
+@pytest.mark.parametrize("seen", ["[1]", '"x"', "7", "null", "not json"])
+def test_a_damaged_marker_never_stops_the_start(tmp_path: Path, seen):
+    (tmp_path / "api.log").write_text(OLD, encoding="utf-8")
+    (tmp_path / MARKER_NAME).write_text(f'{{"seen": {seen}}}' if seen != "not json" else seen, encoding="utf-8")
+    state = scrub_api_logs(tmp_path)
+    assert state["done"] is True and MARK not in (tmp_path / "api.log").read_text(encoding="utf-8")
+
+
+def test_a_rotation_does_not_read_the_renamed_files_again(tmp_path: Path):
+    (tmp_path / "api.log").write_text(OLD, encoding="utf-8")
+    scrub_api_logs(tmp_path)
+    os.rename(tmp_path / "api.log", tmp_path / "api.log.1")
+    (tmp_path / "api.log").write_text("2026-12-22 10:00:00 - api - INFO - fresh\n", encoding="utf-8")
+    state = scrub_api_logs(tmp_path)
+    assert state["files"] == 1  # only the new api.log
+
+
+def test_a_temp_left_by_a_killed_pass_is_swept(tmp_path: Path):
+    stale = tmp_path / "api.log.tmp.1.0123456789ab"
+    stale.write_text("rewritten lines", encoding="utf-8")
+    (tmp_path / "api.log").write_text(OLD, encoding="utf-8")
+    state = scrub_api_logs(tmp_path)
+    assert state["done"] is True and not stale.exists()
