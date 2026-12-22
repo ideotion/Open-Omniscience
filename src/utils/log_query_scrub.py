@@ -18,8 +18,8 @@ every ``api.log`` file (the rotated ones included) is rewritten without that tex
   traceback frame (the error's own text) says the text was removed; the frames (file, line, code) are kept;
 - every other line is kept byte for byte. Lines are split on LF only, so a carriage return in a query stays inside its record.
 
-Every pattern is anchored on the logger name having no space, so a crafted line costs one attempt per line (linear time), and
-a rewritten line never matches again. A file is rewritten only when it holds such a line, under ``file_lock`` (two starts at
+The record patterns are anchored on the logger name having no space and the others on the line start, so a crafted line costs
+one attempt per line (linear time), and a rewritten line never matches again. A file is rewritten only when it holds such a line, under ``file_lock`` (two starts at
 once cannot both replace it), through a temp created with the file's own permissions, flushed and moved over it.
 
 A marker beside the logs (running totals and each file's fingerprint: device, inode, size, modification time) records a finished pass; a later
