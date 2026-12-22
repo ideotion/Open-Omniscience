@@ -21,7 +21,7 @@ verified yet. Speed figures below come from synthetic libraries on build machine
 The translated text is written by AI and says so.
 **The two per-release checks ran on main's code `af8162445` (2026-12-19), in a sandbox:** the no-telemetry claim was
 re-checked (the socket-importer ratchet and the airplane socket guard pass, 84 tests, and pass again on main's code
-`26fbd1aa2` (2026-12-22), the code this release ships; since 0.6.0 one module joined the ratchet's allowlist,
+`be39ea94e` (2026-12-22), the code this release ships; since 0.6.0 one module joined the ratchet's allowlist,
 `src/safety/data_volume.py`, for the IPv6 listening socket of the drive-waiting page, which never connects anywhere
 (row 1176); the two new hosts, `api.crossref.org` and `ucdp.uu.se`, are each reached only on a consented click), and
 the encrypted click-through walked two seeded encrypted states in through the real unlock screen, each measured
@@ -271,6 +271,14 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
 
 - **Conflict events** (row 1149): one consented click downloads UCDP's GED or Candidate release (CC BY 4.0) from
   ucdp.uu.se, or you import a file you downloaded yourself; the source, version and licence stay with the events.
+- **Conflict events in a country's dossier** (rows 1150 to 1152, 1186): a country's dossier has a Conflict events tab
+  listing the UCDP events held for that country, GED (final) and Candidate (preliminary) apart and never added
+  together, each with its version, load day and licence line; deaths are shown as a range, with the events left out of
+  the sums counted beside them, never read as 0. Diagnostics (K13) shows the release last loaded per dataset beside
+  the last attempt. A held release can be removed from Settings, Advanced, Conflict events, after a confirm that names
+  it and its event count; nothing is removed in the background, and a fetch or import says when it would replace the
+  release held. A restore's report names every reason it left conflict events behind. Stated limits: the counts are
+  reports coded by one project, not a full count; a backup taken before a removal still carries the release.
 - **The user manual** (row 1165) describes the 0.7 changes, in all 12 languages; the 0.8 gate records the map, law
   and Wikipedia reach (row 1164); a design note plans published polls (row 1166); pull requests carry a gates table
   that a check reads (row 1182).
@@ -287,8 +295,7 @@ The fixes for rows 1005, 1017, 1018, 1020, 1111 (Home trends memory), 1178, 1188
 ### Open at this release
 
 The gate's operator rows (A: patents precondition, live medical fetch; B: second and third country, frame budget
-on the reference machine; C: live source checks and one regional law end to end) and docket row 1152 (removing a
-held UCDP release).
+on the reference machine; C: live source checks and one regional law end to end).
 
 ## 0.6.0 — elections and climate, plus breadth (the `0.6` cycle, version set 2026-12-10)
 
