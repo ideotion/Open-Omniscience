@@ -205,6 +205,10 @@ _ALLOWED_SOCKET_IMPORTERS: dict[str, str] = {
         "CONSTANTS ONLY -- socket.AF_INET/AF_INET6 to filter psutil.net_if_addrs() "
         "when listing LOCAL interface IPs for the consent popup (invariant #14). "
         "No socket is constructed and nothing connects",
+    "src/safety/data_volume.py":
+        "constants only, no connect -- socket.AF_INET6 sets the address family of the drive-waiting page's own LISTENING server "
+        "(row 1176: OO_HOST=::1 or ::), and setsockopt(IPPROTO_IPV6, IPV6_V6ONLY) keeps that listening socket IPv6-only; "
+        "bound to the app's own address and port, it never resolves or connects anywhere",
     "src/tui/panel.py":
         "the launcher window's terminal panel (R600). http.client to the literal HOST "
         "127.0.0.1 on the app's own port, never read from argv or the environment; "

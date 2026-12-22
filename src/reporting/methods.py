@@ -14,6 +14,7 @@ corpus or in the request.
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError, version
 
@@ -47,6 +48,49 @@ def _code_span(text: str) -> str:
     return f"{fence}{pad}{text}{pad}{fence}"
 
 
+def _lang_code(lang: str) -> str:
+    """A language code as printed: letters, digits and hyphens only (the rings' own codes are such)."""
+    return re.sub(r"[^A-Za-z0-9-]", "", str(lang))[:16] or "?"
+
+
+def _reading_lines(reading: dict | None) -> list[str]:
+    """Row 1214 (R1101): how the query was read, as Search read it: cross-language expansion on or off, the forms each
+    expanded term added and their languages, the NEAR distance and the case/accent mode. ``None`` (an appendix made
+    before row 1214 had a reading to state) prints nothing."""
+    if not reading:
+        return []
+    out: list[str] = []
+    mode = "case and accents matched exactly" if reading.get("exact") else "case and accents folded"
+    if reading.get("expand"):
+        per = reading.get("forms_per_term")
+        cap = (f"at most {int(per)} forms per term" if isinstance(per, int) and not isinstance(per, bool)
+               else "at most 40 forms per term" if reading.get("literal_cap", True) else "every form of the concept")
+        out.append(f"- **Read as Search reads it:** cross-language expansion on ({cap}); NEAR distance "
+                   f"{int(reading.get('near', 0))}; {mode}.")
+        for t in reading.get("expanded_terms") or []:
+            langs = t.get("languages") or {}
+            forms = "; ".join(f"{_lang_code(lang)}: " + ", ".join(_code_span(f) for f in fs)
+                              for lang, fs in sorted(langs.items()))
+            out.append(f"  - {_code_span(t.get('term', ''))} also searched as {forms or 'no other form'}.")
+        for term in reading.get("not_expanded_several_senses") or []:
+            out.append(f"  - {_code_span(term)} not expanded: it names several concepts (as Search says).")
+        for pin in reading.get("senses_not_applied") or []:
+            out.append(f"  - The meaning chosen for {_code_span(str(pin).rsplit(':', 1)[0])} is not one of its "
+                       "meanings, so it was ignored (as Search says).")
+        for term in reading.get("not_expanded_single_letter") or []:
+            out.append(f"  - {_code_span(term)} not expanded: a single letter of an alphabet is never widened (as in Search).")
+        if not any(reading.get(k) for k in ("expanded_terms", "not_expanded_several_senses",
+                                            "not_expanded_single_letter")):
+            out.append("  - No term of the query has forms in other languages, so only the words as typed were searched.")
+    else:
+        why = ("exact mode" if reading.get("exact")
+               else "field filters only: Search widens no word of such a query, not even an excluded one"
+               if reading.get("field_only") else "turned off")
+        out.append(f"- **Read as Search reads it:** cross-language expansion off ({why}): only the words as typed; "
+                   f"NEAR distance {int(reading.get('near', 0))}; {mode}.")
+    return out
+
+
 def build_methods_markdown(
     articles,
     *,
@@ -57,6 +101,7 @@ def build_methods_markdown(
     corpus_range: tuple[str | None, str | None],
     ids_given: int | None = None,
     left_out: dict | None = None,
+    reading: dict | None = None,
 ) -> str:
     """Render the appendix. ``articles`` are ORM Article rows (already selected), in id order, any iterable.
 
@@ -86,8 +131,9 @@ def build_methods_markdown(
     lines.append("## Selection")
     if query:
         lines.append(f"- **Query (as entered, line breaks shown as spaces; Boolean FTS):** {_code_span(query)}")
-        lines.append(f"- **Articles selected:** {n} (exact: every article the query matched, all listed below; "
-                     f"none chosen by relevance)")
+        lines.extend(_reading_lines(reading))
+        lines.append(f"- **Articles selected:** {n} (exact: every article the search matched, read as stated here, "
+                     f"all listed below; none chosen by relevance)")
     else:
         given = ids_given if ids_given is not None else n
         lines.append(f"- **Selection:** {given} explicitly listed article id(s) (no query).")
