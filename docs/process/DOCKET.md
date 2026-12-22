@@ -1467,3 +1467,9 @@ Rows already in this docket: the newest owner/status Plan's working file gives, 
 - 1140: Plan's working file says "lane L2, after its rows"; the row above says lane L, #2733 (for Plan to settle).
 - 1141: as 1140.
 - 1145: "P #2727 (row 1145 test race) MERGED 96e9d6ae6 from 803d60df1" (12-19 01:03Z).
+
+## 2026-12-22 (web lane F3): row 1181
+
+| Row | What | Owner | Size |
+|---|---|---|---|
+| 1181 | PUBLISHED ACCURACY, low (Plan 12-19, from the row 1135 reads): the methods appendix printed the analyst's notes raw, so a note could add lines of its own (a heading, a second "Articles selected" count), and a title, source name or address with a line break ended its table row and started a broken one. Fix: the notes are shown as written in a fenced block (fence longer than any backtick run inside, line breaks kept); every table cell is on one line, without bidirectional controls, with Markdown's active characters backslash-escaped (`_cell`), so a scraped title or source name is shown as text, never rendered as a link, an image, raw HTML or a second column (a GFM viewer may still link a bare web address inside a title; that link shows its own address); the article's address is one whole link (`<…>`, `_url_cell`) only when its target is exactly the stored address (plain http(s); no backslash, entity, control or invisible format character, raw or percent-encoded), else text; some renderers show the link text percent-decoded or a host in Unicode, the target staying the stored address. Also ru: the review step is «просмотр» in the row 1178 refusal (it read «проверка», the word the same dialog uses for checking the signature). Affected: v0.2.0 to v0.6.0 (notes and cells). | lane L (built), lane F3 (landed), PR #2766 | low |
