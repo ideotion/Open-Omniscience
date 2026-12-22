@@ -599,7 +599,9 @@ def test_a_file_system_without_file_numbers_never_matches_by_identity(monkeypatc
         def __getattr__(self, k):
             return getattr(self._st, k)
 
-    monkeypatch.setattr(IQ.os, "stat", lambda p, *a, **k: _NoIno(real(p, *a, **k)))
+    from tests.os_scope import scope_os
+
+    scope_os(monkeypatch, IQ, stat=lambda p, *a, **k: _NoIno(real(p, *a, **k)))
     monkeypatch.setattr(IQ, "_same_dir_key", lambda p: p)
     kept, left_out = _leave(
         [{"kind": "corpus", "path": str(ok)}, {"kind": "corpus", "path": str(out), "label": "out"},
