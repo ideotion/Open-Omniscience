@@ -1463,13 +1463,15 @@ Rows already in this docket: the newest owner/status Plan's working file gives, 
 - 1141: as 1140.
 - 1145: "P #2727 (row 1145 test race) MERGED 96e9d6ae6 from 803d60df1" (12-19 01:03Z).
 
-## 2026-12-22 (lane H8, row 1245): rows 1214-1245 back-filled from Plan's working docket
+## 2026-12-22 (lane H8, row 1245): rows 1211, 1212 and 1214-1245 back-filled from Plan's working docket
 
 Owner and status as Plan's working log states them from 2026-12-19 to 2026-12-22, with each PR's state read on GitHub on 2026-12-22; a lane re-confirms a row on fresh main before working on it. Rulings R1099-R1113 are in RULINGS_INDEX.md and rulings.d/.
-Rows 1192-1213 other than 1198 and 1201-1203 are not in this docket yet; Plan's working file gives their content before 12-19 11:20Z, outside this back-fill (row 1210 or a later catch-up).
+Rows 1192-1213 other than 1198, 1201-1203, 1211 and 1212 are not in this docket yet; Plan's working file gives their content before 12-19 11:20Z, outside this back-fill (row 1210 or a later catch-up).
 
 | Row | What | Owner and status | Size |
 |---|---|---|---|
+| 1211 | The hang-watchdog probe's time budget made a macOS shard flaky (`test_hang_watchdog` probe timeout, seen on #2729's run; one rerun allowed). | lane M2, then lane F4; #2746 merged c671c2f94 (with 1187) | test |
+| 1212 | `test_sample_check_row1085` never reached the carry guard it was written to test. | import thread; #2753 merged 7c662c5c4 (with 1143) | test |
 | 1214 | Export and methods appendix took the literal query while Search showed the cross-language expansion, and claimed completeness (audit M-1 on the 0.7.0 flip #2741, new in 0.7; coordinator class). R1099, amended by R1101: full fix first, the export and appendix take exactly the article set Search showed, the signed manifest records expand, the expanded terms and their languages, the 100,000 cap and the exact-count refusal apply to the expanded set. | lane L2, #2740 open; the flip #2741 waits on it | |
 | 1215 | CHANGES 0.7.0 open list (audit low on #2741). | lane R, folded into #2741 (open) | low |
 | 1216 | Top bar wording (audit low on #2741). | lane R, folded into #2741 (open) | low |
@@ -1501,14 +1503,18 @@ Rows 1192-1213 other than 1198 and 1201-1203 are not in this docket yet; Plan's 
 | 1242 | pip-audit flags pillow 13.0.0 for GHSA-rr9w-vmjp-9cg9 / CVE-2026-137940 (ImageMath divide/modulo); no fix exists and no app path reaches it, so an ignore with a review date (R1113). | lane H8, #2748 open (with row 1229) | |
 | 1243 | Row 1237 api.log rewrite lows: fstat vs lstat, directory flush, rotation temps. | lane F2, last | low |
 | 1244 | Remove the pip-audit ignore for GHSA-rr9w-vmjp-9cg9 / CVE-2026-137940 once a fixed pillow ships (bump), or by 2027-01-21 at the latest re-check reachability and the fix status. | lane H8, by 2027-01-21 | |
-| 1245 | Register catch-up: RULINGS_INDEX and rulings.d for R1099-R1113, DOCKET rows 1214-1245. | lane H8, this PR | |
+| 1245 | Register catch-up: RULINGS_INDEX and rulings.d for R1099-R1113, DOCKET rows 1211, 1212 and 1214-1245; with audit run 3's items for it (rows 1251, 1253, 1254 and lane H8's part of 1247): the full text of R1092 and R1093, R1034/R1046/R1070 marked as lane summaries with the register text beside them, the ruling-range note, and the newer status of rows 1019, 1111, 1143 and 1187. | lane H8, this PR | |
 
 Rows already in this docket: the newest owner/status Plan's working log and GitHub give, where it differs from the row above (2026-12-22).
 
+- 1019: #2729 merged 03cdeca42 (2026-12-19 13:48Z).
+- 1111: the follow-up #2715 merged 8e40bfd46 (2026-12-21 18:03Z).
 - 1112: crash thread, #2754 open (furniture share per source; figures may change once, 0.7 line, affected 0.2.0-0.6.0).
 - 1115: crash thread, #2717 open (rebased 487f5117b).
 - 1123: #2735 merged 2026-12-21 18:01Z.
+- 1143: #2753 merged 7c662c5c4 (2026-12-22 00:56Z), with 1212.
 - 1176, 1177: in lane L2's #2740 (open), with 1214.
+- 1187: #2746 merged c671c2f94 (2026-12-21 18:03Z), with 1211.
 - 1191: #2739 merged a4f8f75af.
 - 1198: #2743 merged 0d736927a.
 - 1202: #2737 merged af8162445.
