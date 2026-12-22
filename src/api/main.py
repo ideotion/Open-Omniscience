@@ -3936,17 +3936,18 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             )
         }
         articles = [by_id[i] for i in id_list if i in by_id]
-        # Row 1137 (R1080): an id set past the bound is cut (the file holds its first 1000: a cap applied); the file is
-        # the whole set only when nothing was cut and no segment file exists (this path reads the main file only, so a
-        # set's articles in a part would be missing from it).
-        ids_cut = len(asked) > len(id_list)
+        # Row 1137 (R1080): an id set past the bound is cut (the file holds its first 1000 entries: a cap applied, unless
+        # every entry past the bound repeats one already in); the file is the whole set only when nothing was cut and no
+        # segment file exists (this path reads the main file only, so a set's articles in a part would be missing from
+        # it). The total counts articles, so a repeated id counts once (the file keeps the repeat, as the list does).
+        ids_cut = bool(set(asked[1000:]) - set(id_list))
         if (
             not ids_cut
             and _ss_ids.active() is None
             and not _cf_ids.segments_closed_with_files()
             and not _cf_ids.read_missed_segments(ids_seg_before)
         ):
-            export_exact_total = len(articles)
+            export_exact_total = len({a.id for a in articles})
     else:
         # limit=None -> export every matching row, faithful to the filter. The SAME call
         # /api/articles makes, with the same arguments, so the two cannot disagree.
@@ -3977,11 +3978,12 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             capped=export_capped,
             coverage=export_cov,
         )
-        if export_capped and format == "csv":  # only the CSV file carries the figure: a JSON export does not wait for it
-            export_exact_total = _export_exact_total(
-                db, query=query, source=source, start_date=start_date, end_date=end_date, language=language, tags=tags,
-                provenance=provenance, source_type=source_type, expand=expander, adv=adv,
-            )
+        if export_capped:
+            if format == "csv":  # only the CSV file carries the figure: a JSON export does not wait for it
+                export_exact_total = _export_exact_total(
+                    db, query=query, source=source, start_date=start_date, end_date=end_date, language=language,
+                    tags=tags, provenance=provenance, source_type=source_type, expand=expander, adv=adv,
+                )
         elif _coverage_complete(export_cov) and not (not export_cov and _cf_export.read_missed_segments(export_seg_before)):
             export_exact_total = len(articles)  # every match of every file is in the file
         if _across_parts(export_cov):  # _parts_capped implies it
@@ -4004,6 +4006,11 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
         if export_capped else None
     )
 
+    # Row 1137: the search cap is reached before the structured filters run, so a filtered search can hold every match
+    # although the cap was reached; the exact count says so, and then the file is whole (not capped).
+    file_capped = (bool(export_capped) or ids_cut) and not (
+        export_exact_total is not None and export_exact_total == len({a.id for a in articles})
+    )
     if format == "csv":
         stream = io.StringIO()
         writer = csv.writer(stream)
@@ -4035,7 +4042,7 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
                 "Matches Total",
             ]
         )
-        cap_applied = "true" if (export_capped or ids_cut) else "false"
+        cap_applied = "true" if file_capped else "false"
         matches_total = "" if export_exact_total is None else str(export_exact_total)
         for a in articles:
             writer.writerow(
@@ -4062,7 +4069,7 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             media_type="text/csv",
             headers={
                 # R1080: a capped file says so in its name too.
-                "Content-Disposition": "attachment; filename=" + ("articles-capped.csv" if (export_capped or ids_cut) else "articles.csv"),
+                "Content-Disposition": "attachment; filename=" + ("articles-capped.csv" if file_capped else "articles.csv"),
                 # Versioned export contract (WP2/RM-15): provenance travels as
                 # headers so the CSV body stays plain columns.
                 **envelope_headers(kind="articles", query=envelope_query),

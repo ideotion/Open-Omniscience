@@ -112,11 +112,15 @@ def test_an_id_set_past_the_bound_says_the_cap_applied_and_states_no_total(clien
     assert rows[1:] and {(row[-2], row[-1]) for row in rows[1:]} == {("true", "")}
     assert "articles-capped.csv" in r.headers["Content-Disposition"]
     rows = _rows(client.get("/api/articles/export", params={"ids": "1,2,2,3", "format": "csv"}))
-    # The same parse and cut as /api/articles: a repeated id stays, so the file holds the rows the list showed.
-    assert [(row[0], row[-2], row[-1]) for row in rows[1:]] == [("1", "false", "4"), ("2", "false", "4"), ("2", "false", "4"), ("3", "false", "4")]
-    # 1,001 entries are cut like the list cuts them, even when a repeat would bring the distinct set under the bound.
-    rows = _rows(client.get("/api/articles/export", params={"ids": ",".join(["1"] * 1001), "format": "csv"}))
-    assert len(rows) - 1 == 1000 and {(row[-2], row[-1]) for row in rows[1:]} == {("true", "")}
+    # The same parse and cut as /api/articles: a repeated id stays, so the file holds the rows the list showed; the
+    # total counts articles, so the repeat counts once.
+    assert [(row[0], row[-2], row[-1]) for row in rows[1:]] == [("1", "false", "3"), ("2", "false", "3"), ("2", "false", "3"), ("3", "false", "3")]
+    # 1,001 entries are cut like the list cuts them; when every entry past the bound repeats one already in, nothing of
+    # the set is missing, so no cap applied.
+    r = client.get("/api/articles/export", params={"ids": ",".join(["1"] * 1001), "format": "csv"})
+    rows = _rows(r)
+    assert len(rows) - 1 == 1000 and {(row[-2], row[-1]) for row in rows[1:]} == {("false", "1")}
+    assert "filename=articles.csv" in r.headers["Content-Disposition"]
 
 
 @pytest.mark.parametrize("where", ["open", "closed", "missed"])
@@ -200,3 +204,39 @@ def test_rows_stay_loaded_after_a_count_that_gives_up(client, monkeypatch):
             event.remove(bind, "before_cursor_execute", listener)
     assert len(rows) - 1 == 3
     assert not [q for q in statements if "FROM articles" in q and "WHERE articles.id =" in q], statements
+
+
+def test_a_capped_search_whose_count_equals_its_rows_is_whole(client, monkeypatch):
+    """The cap is reached before the structured filters run, so a filtered search can hold every match: when the exact
+    count equals the rows, the file is whole and says so (no cap, plain name)."""
+    import src.api.main as m
+
+    monkeypatch.setattr(m, "_export_exact_total", lambda db, **kw: 3)  # the three rows the cap keeps are every match
+    r = client.get("/api/articles/export", params={"query": "harbour", "format": "csv"})
+    rows = _rows(r)
+    assert len(rows) - 1 == 3 and {(row[-2], row[-1]) for row in rows[1:]} == {("false", "3")}
+    assert "filename=articles.csv" in r.headers["Content-Disposition"]
+
+
+def test_the_count_gets_the_exports_own_filters(client, monkeypatch):
+    import src.api.main as m
+
+    real = m._query_articles
+    seen: list[dict] = []
+
+    def spy(*a, **kw):
+        if kw.get("count_all"):
+            seen.append(kw)
+        return real(*a, **kw)
+
+    monkeypatch.setattr(m, "_query_articles", spy)
+    params = {"query": "harbour", "format": "csv", "source": "Port", "language": "en", "start_date": "2000-01-01",
+              "end_date": "2100-01-01"}
+    client.get("/api/articles/export", params=params)
+    client.get("/api/articles/export", params={"query": "harbour", "format": "csv"})
+    assert len(seen) == 2  # every row passes these filters, so the filtered export reaches the cap and counts too
+    kw = seen[0]
+    for k in ("source", "language"):
+        assert kw[k] == params[k], k
+    assert kw["start_date"] is not None and kw["end_date"] is not None
+    assert seen[1]["language"] is None
