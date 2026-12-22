@@ -135,7 +135,7 @@ def _left_out_markdown(report: dict[str, Any]) -> str:
     through the same sanitiser as the history listing."""
     from src.backup.import_queue import _left_out_for_status
 
-    named = _left_out_for_status(report.get("left_out"))
+    named = _left_out_for_status(report.get("left_out"), capped=False)
     lines = ["# Import report (backups left out)", ""]
     lines.append(
         "These backups were left out of the import because the passphrase given does not open them or could not be checked. "
@@ -819,7 +819,9 @@ def _left_out_facts(data: dict[str, Any]) -> dict[str, Any]:
     run = data.get("import_run")
     if isinstance(run, dict) and isinstance(run.get("id"), str) and run["id"]:
         out["run_id"] = run["id"]
-    named = _left_out_for_status(data.get("left_out"))
+    # Every entry, as the run named them (R1108): the reload's bound is for the queue's state, and a cut list would count
+    # fewer backups than the run left out.
+    named = _left_out_for_status(data.get("left_out"), capped=False)
     for lo in named:
         lo["label"] = scrubbed_value(lo["label"])
     out["left_out"] = named

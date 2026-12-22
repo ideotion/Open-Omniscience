@@ -207,3 +207,17 @@ def test_the_field_data_file_never_names_a_left_out_backup(reports):
     for got in (build_import_reports(), import_queue_and_reports_for_bundle()):
         text = json.dumps(got)
         assert "private-backup-name" not in text and "leftout" in text, text[:400]
+
+
+def test_the_listing_counts_every_backup_the_run_left_out(reports, monkeypatch):
+    """The queue's reload bound never cuts the report: the run named each backup it left out (R1108)."""
+    import src.backup.import_queue as IQ
+    from src.backup.import_reports import list_import_reports, render_import_report_markdown
+
+    monkeypatch.setattr(IQ, "_LEFT_OUT_MAX", 2)
+    entries = [{"label": f"b{i}", "why": "wrong"} for i in range(5)]
+    reports.mkdir(parents=True)
+    (reports / "leftout-20261222T000000Z-abc.json").write_text(json.dumps({"kind": "leftout", "left_out": entries}), encoding="utf-8")
+    (row,) = list_import_reports()
+    assert row["left_out_total"] == 5 and [lo["label"] for lo in row["left_out"]] == [f"b{i}" for i in range(5)]
+    assert render_import_report_markdown({"kind": "leftout", "left_out": entries}).count("\n- `b") == 5

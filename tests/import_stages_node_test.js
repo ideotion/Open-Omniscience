@@ -910,6 +910,13 @@ test("1246: a run's left-out report is counted on the line, never in its article
   assert(none.indexOf("Left out") === -1, "nothing left out, nothing said: " + none);
 });
 
+test("1246: one backup ran beside the left-out ones: its own figure and outcome, as before", () => {
+  const s = mod._uxImRunSummary([rep({ articles: 700, articles_basis: "planned", outcome: "killed" }), lo()]);
+  assert(s.articles === 700 && s.articles_basis === "planned" && s.outcome === "killed" && s.left_out_total === 2, JSON.stringify(s));
+  const line = mod._uxImLastLineHtml(s, t, tf);
+  assert(line.indexOf("700 articles planned") !== -1 && line.indexOf("did not complete") !== -1 && line.indexOf("Left out: 2") !== -1, line);
+});
+
 test("1246: a run where only the left-out report exists claims no articles and no failure", () => {
   const s = mod._uxImRunSummary([lo()]);
   const line = mod._uxImLastLineHtml(s, t, tf);

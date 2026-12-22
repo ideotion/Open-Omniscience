@@ -1263,6 +1263,9 @@
       // Row 1246: the run's left-out report names backups that added nothing and did not run. It is counted on the
       // line, never in the article total (it has no figure, and a 0 would be a count) or the outcome.
       const ran = members.filter((r) => r.kind !== "leftout");
+      const leftOut = members.reduce((a, r) => a + (r.kind === "leftout" ? Number(r.left_out_total || 0) : 0), 0);
+      // One backup ran: its own report is the run's figure, exactly as before a left-out report sat beside it.
+      if (ran.length === 1) return { ...ran[0], left_out_total: leftOut };
       const whole = ran.length > 0 && ran.every((r) => r.articles != null && r.articles_basis === "merged");
       const failed = ran.find((r) => r.outcome && r.outcome !== "ok");
       return {
@@ -1272,7 +1275,7 @@
         outcome: failed ? failed.outcome : head.outcome,
         newly_followed: members.reduce((a, r) => a + Number(r.newly_followed || 0), 0),
         lanes_owed: members.reduce((a, r) => a + Number(r.lanes_owed || 0), 0),
-        left_out_total: members.reduce((a, r) => a + (r.kind === "leftout" ? Number(r.left_out_total || 0) : 0), 0),
+        left_out_total: leftOut,
       };
     }
 
