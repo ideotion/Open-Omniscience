@@ -158,7 +158,7 @@ any other difference is still refused, as R909's exact check intends (no foreign
 alternative, «after the freeze no column is ever added to the eight tables», would make the blob store's
 `articles.blob_addr` impossible and is not recommended.
 
-**RULED (coordinator, 2026-12-18): approved as gate row 1081.19, under these conditions.** (a) Only a part whose schema
+**RULED (coordinator, 2026-12-18, R1092): approved as gate row 1081.19, under these conditions.** (a) Only a part whose schema
 exactly equals a schema an EARLIER build of this app made is brought up to date, matched against a list compiled into
 the build; «any nullable column or index is fine» is refused, because parts stay untrusted input (R908, R909). (b) That
 exact comparison happens before anything evaluates an expression stored in the part. (c) The change runs in one
@@ -168,7 +168,7 @@ refused, never altered. (e) Each upgrade is recorded (part, from, to) and shown 
 no stage or indexer bump. Coordinator-class gates (two security reads and two independent reads on the exact final
 head). The alternative, freezing the eight tables for good, is refused.
 
-**Ruled again (coordinator, 2026-12-18 at 20:58 UTC), after the independent read.** (1) Condition (c) is REPLACED: the
+**Ruled again (coordinator, 2026-12-18 at 20:58 UTC, R1092), after the independent read.** (1) Condition (c) is REPLACED: the
 original part is never opened read-write. A free-space check comes first; the full open checks and the compiled-list
 match run on a read-only open; the upgrade runs on a COPY, which must pass the normal exact check and is fsynced and then
 renamed atomically over the original. The original stays untouched until the copy passes; a leftover copy is removed at
