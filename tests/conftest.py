@@ -56,6 +56,15 @@ _PARENT_DATA_DIR = os.environ.get(_DEFAULT_MARK)
 if os.environ.get("OO_DATA_DIR") and os.environ.get("OO_DATA_DIR") == os.environ.get(_DEFAULT_MARK):
     os.environ["OO_DATA_DIR"] = _ISOLATED
 os.environ.setdefault("OO_DATA_DIR", _ISOLATED)
+# Row 1238: the app's log folder, this process's own (never the real ``audit/``, which a panic wipe a test makes would otherwise
+# overwrite and remove, and never a folder another worker writes): a sibling of the data folder, never inside it (a data-folder
+# count would then include the logs). A child a test starts inherits it, so its wipe reaches this one too.
+_AUDIT = tempfile.mkdtemp(prefix="oo-tests-audit-")
+atexit.register(shutil.rmtree, _AUDIT, ignore_errors=True)
+os.environ["OO_AUDIT_DIR"] = _AUDIT
+# and the folder the wipe also reaches when the logs were moved (the install folder's ``audit/``, where earlier versions wrote):
+# the same one, so no test reaches a developer's real logs there either
+os.environ["OO_AUDIT_EARLIER_DIR"] = _AUDIT
 if os.environ["OO_DATA_DIR"] == _ISOLATED:
     os.environ[_DEFAULT_MARK] = _ISOLATED
 # The directory this process was started on. ``src.database.session`` binds its engine to ``OO_DATA_DIR`` at its first import, so
