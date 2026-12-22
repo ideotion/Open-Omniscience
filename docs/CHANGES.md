@@ -157,7 +157,8 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   step stops before anything reaches the library and can be retried. Stated limit: where the app cannot list its own
   open files (Unix systems other than Linux and macOS, or Linux without /proc), importing a backup whose library is
   not encrypted, and merging a backup on an install that is not encrypted, do not work in this build. No released
-  version was found to do this on a path you could reach.
+  version was found to have one library remove or shorten a file the other was still using, on a path you could
+  reach.
 
 ### Search and speed
 
@@ -180,9 +181,9 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
 - **Watches on broad searches** (rows 1138, 1146): a watch counts every matching article in its window, not only
   the first 20,000 matches, and "New since the watch last fired" counts only articles added since then; a watch over 5,000
   articles opens the 5,000 most recently added and says so. Affected: every release up to 0.6.0.
-- **Exclusions and nested brackets** (rows 1121, 1122, 1124, 1198): exclusions inside brackets now apply ("(-a)
-  climate"), and a query whose OR alternative holds only exclusions ("climate OR -a") is refused with a reason in
-  your language (a watch saved earlier with one stops firing until edited, and Watches says so); a search nested too
+- **Exclusions and nested brackets** (rows 1121, 1122, 1124, 1198): exclusions inside brackets now apply ("(NOT a)
+  climate", or "(-a) climate"), and a query whose OR alternative holds only exclusions ("climate OR NOT a") is
+  refused with a reason in your language (a watch saved earlier with one stops firing until edited, and Watches says so); a search nested too
   deep is refused before it runs instead of failing, and a search is at most 2,000 characters. Affected: exclusions
   written with NOT and row 1198, every release up to 0.6.0; exclusions written with a minus sign, development builds
   only.
