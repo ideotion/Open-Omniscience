@@ -187,10 +187,15 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   library open or writes to it, if changes an earlier stop left in its write-ahead log cannot be saved first, if the
   library cannot be opened for the check, if its quick check finds a problem, or if a rollback journal lies beside
   it, nothing is encrypted, the library opens as usual, the request is removed (if it cannot be, the app says the
-  next start asks again) and the app says why. A library with parts is encrypted only from Settings; other stores,
-  where it cannot be proven that nothing has them open, at a later unlock with room for three copies. Stated limit:
-  on a drive that keeps file times only to the second or coarser (FAT), a change another program saves within one
-  tick between the end of the encryption and the swap is lost (row 1224 closes this).
+  next start asks again) and the app says why. Any other failure before the swap changes nothing and the page asks
+  again; the encrypted copy is still checked before the original is replaced, and a run that stops before the end
+  leaves the library as it was (a snapshot and an unfinished copy may be left beside it; Settings lists them). A
+  library with parts is encrypted only from Settings; other stores are encrypted the same way at that start where it
+  can be proven that nothing has them open, otherwise at a later unlock with room for three copies. Stated limits: a
+  write by another program in the moment before the encryption takes its lock makes it refuse, and nothing is lost;
+  on a drive that keeps file times only to the second or coarser (FAT), a change another program saves, with its
+  write-ahead log emptied, within one tick between the end of the encryption and the swap is lost (row 1224 closes
+  this).
 - **One unencrypted file, one engine at a time** (row 1019): while the app holds an unencrypted database file through
   its encryption library (merging a backup, sealing an import's staged copy), its own standard opens of that file
   are refused, and on Linux and macOS it first checks that nothing else of its own has the file open. A refused
