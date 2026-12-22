@@ -175,6 +175,17 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   so instead of "disk I/O error".
 - **Model files on Windows** (row 1004): before the originals are deleted, every copy is read again byte for byte;
   a mismatch deletes nothing. On macOS, and on Linux drives without a real change time, the same check runs.
+- **Model files on Windows, held while checked** (row 1016): each copy is held open from its check until the
+  originals are deleted, so other programs can read it but not change, replace or delete it; where the hold cannot be
+  taken or the drive does not enforce it, no original is deleted and the app says why. Stated limit: kernel drivers
+  that skip Windows' sharing checks and programs on a file server holding the folder are not stopped.
+- **Encrypt at the next start** (row 1021): when encrypting needs room for three copies of a store and only two fit,
+  Settings offers to encrypt at the next start instead (a 130 GB library: about 260 GB free instead of 390 GB). No
+  passphrase is written down; at that start the app says the library is not encrypted yet and asks for the
+  passphrase twice. If it cannot prove that nothing else has the library open, or the library's quick check finds a
+  problem, nothing is encrypted, the library opens as usual, the request is removed and the app says why. Stated
+  limit: on a drive that keeps file times only to the second or coarser (FAT), a change another program saves within
+  one tick between the end of the encryption and the swap is lost (row 1224 closes this).
 - **One unencrypted file, one engine at a time** (row 1019): while the app holds an unencrypted database file through
   its encryption library (merging a backup, sealing an import's staged copy), its own standard opens of that file
   are refused, and on Linux and macOS it first checks that nothing else of its own has the file open. A refused
