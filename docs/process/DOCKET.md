@@ -1510,3 +1510,5 @@ Rows already in this docket: the newest owner/status Plan's working log and GitH
 - 1123: #2735 merged 2026-12-21 18:01Z.
 - 1176, 1177: in lane L2's #2740 (open), with 1214.
 - 1191: #2739 merged a4f8f75af.
+- 1198: #2743 merged 0d736927a.
+- 1202: #2737 merged af8162445.
