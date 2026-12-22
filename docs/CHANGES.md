@@ -74,8 +74,9 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
 - **Offline checkers** (rows 1227, 1228): `verify_custody.py`, `verify_claim_trail.py` and `verify_evidence.py` end
   every check of a bundle with a RESULT line built from the exit code alone; text quoted from a bundle wraps with an
   indent, so on a terminal 80 columns or wider it can no longer draw what looks like a second verdict, and the
-  signer lines show the keys the signature was checked with. In 0.2.0 to 0.6.0 a crafted custody bundle (and in
-  0.5.0 and 0.6.0 a claim-trail bundle) could show a false "VERIFIED : True" line; the exit code was always right.
+  signer lines show the keys the signature was checked with. In 0.2.0 to 0.6.0 a crafted custody or evidence bundle
+  (and in 0.5.0 and 0.6.0 a claim-trail bundle) could show a false "VERIFIED : True" line; the exit code was always
+  right.
 - **Search text out of the local log** (row 1237): searches and exports no longer write what you typed into
   `audit/api.log`, which now notes only the search's length and whether it used operators; at start-up, lines older
   versions wrote are rewritten without it, every other line kept. Affected: 0.2.0 to 0.6.0; copies of the log made
@@ -104,7 +105,7 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   articles the review showed, not only their count; an article id too large for the database is refused as an invalid
   request; the review says that date, source and language filters are not applied. (Leaving out set-aside articles,
   rows 1178 and 1188, shipped in 0.6.0.)
-- **Evidence from a search equals what Search listed** (row 1214): a methods appendix or signed evidence bundle made
+- **Evidence from a search reads the query as Search does** (row 1214): a methods appendix or signed evidence bundle made
   from a search holds exactly the articles the query matches as Search reads it, including the forms in other
   languages Search adds, the meanings you pinned and the NEAR distance (the Search tab's source, language and date
   filters still do not reach the file: row 1180); the file records how the search was read, and saving a signed
@@ -193,11 +194,11 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   the first 20,000 matches, and "New since the watch last fired" counts only articles added since then; a watch over 5,000
   articles opens the 5,000 most recently added and says so. Affected: every release up to 0.6.0.
 - **Exclusions and nested brackets** (rows 1121, 1122, 1124, 1198): exclusions inside brackets now apply ("(NOT a)
-  climate", or "(-a) climate"), and a query whose OR alternative holds only exclusions ("climate OR NOT a") is
-  refused with a reason in your language (a watch saved earlier with one stops firing until edited, and Watches says so); a search nested too
-  deep is refused before it runs instead of failing, and a search is at most 2,000 characters. Affected: exclusions
-  written with NOT and row 1198, every release up to 0.6.0; exclusions written with a minus sign, development builds
-  only.
+  climate", or "(-a) climate"), and a query whose OR alternative holds only exclusions ("climate OR NOT a") is refused
+  with a reason in your language (a watch saved earlier with one stops firing until edited, and Watches says so); a
+  search nested too deep is refused before it runs instead of failing, and a search is at most 2,000 characters.
+  Affected: exclusions written with NOT and row 1198, every release up to 0.6.0; exclusions written with a minus sign,
+  development builds only.
 - **"At least" counts** (row 1143): source and language counts on the analysis window's filter chips, and the count
   of a window opened from a who, where or when value, are marked "at least" when only the most relevant matches were
   read, or some parts of a split library were not.
@@ -320,7 +321,8 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
 - **Evidence bundles and methods appendices from a search, in other languages** (row 1222; added after the release
   commit): a methods appendix or evidence bundle made from a search reads the query's words literally, while Search
   also adds forms in other languages, so the file can hold fewer articles than Search listed. This is in 0.4.0 to
-  0.6.0. Fixed in 0.7.0.
+  0.6.0. Fixed in 0.7.0 for how the query is read (the Search tab's source, language and date filters still do not
+  reach the file: row 1180).
 - **Backups marked Verified** (row 1031; added after the release commit): in 0.4.0, 0.5.0 and 0.6.0 a backup marked
   Verified may have been re-read from this computer's own cache, so a drive that stored different bytes might not
   show; parity and the checksums a restore reads still check the drive. 0.7 says Written and re-read where it cannot
@@ -329,13 +331,13 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   text into the local log file `audit/api.log` (fixed in 0.7.0, which also removes past lines). This is in 0.2.0 to
   0.6.0.
 - **Offline checkers misled on screen** (rows 1227, 1228; added after the release commit): the offline checkers can be
-  misled on screen by a crafted bundle: `scripts/verify_custody.py` prints text from the bundle as it is in 0.2.0 to
-  0.5.0, and in 0.6.0 lets a long line of it wrap to the start of a row; `scripts/verify_claim_trail.py` (in 0.5.0
-  and 0.6.0) prints it as it is. So a bundle can show a line that reads "VERIFIED : True", in older versions even
-  above the real verdict (`scripts/verify_evidence.py` had the same fault in 0.2.0 to 0.5.0, fixed in 0.6.0). The exit code was always right:
-  0 means verified, anything else does not. Fixed in 0.7.0 (#2763): every checker prints bundle text escaped and
-  wrapped with an indent, shows the keys the signature was checked with, and ends every check of a bundle with a
-  RESULT line built from its exit code alone.
+  misled on screen by a crafted bundle. `scripts/verify_custody.py` and `scripts/verify_evidence.py` print text from
+  the bundle as it is in 0.2.0 to 0.5.0, and in 0.6.0 escape it but can still let a long or wide field wrap to the
+  start of a row; `scripts/verify_claim_trail.py` (in 0.5.0 and 0.6.0) prints it as it is. So a bundle can show a
+  line that reads "VERIFIED : True", even above the real verdict. The exit code was always right: 0 means verified,
+  anything else does not. Fixed in 0.7.0 (#2763 and row 1214): every checker prints bundle text escaped and wrapped
+  with an indent, shows the keys the signature was checked with, and ends every check of a bundle with a RESULT line
+  built from its exit code alone.
 - **Memory during the background source check** (row 1111 follow-up): on a very large library, the background check that
   qualifies sources can still use a lot of memory, because it loads the list of every article of every source it
   checks at once. This is in 0.3.0 to 0.6.0, and a fix is planned for a later release.
