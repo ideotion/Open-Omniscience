@@ -526,8 +526,8 @@ def test_a_left_out_backups_large_data_reached_by_a_link_is_left_out(monkeypatch
 
 
 def test_a_folder_named_differently_but_the_same_on_disk_is_the_same_folder(monkeypatch, tmp_path):
-    """The identity check: when the spellings differ in a way resolving does not undo (here a second link that the spelling
-    check is made blind to), the folder's identity on disk still matches."""
+    """The identity check: the same folder spelled with a trailing "/." while the spelling check is made blind still matches
+    by its identity on disk; a file system with no file numbers (st_ino 0) never matches that way."""
     import src.backup.import_queue as IQ
 
     out = tmp_path / "out"
@@ -577,3 +577,33 @@ def test_only_large_data_goes_with_a_left_out_backup(monkeypatch, tmp_path):
         {str(out): ("wrong", None)}, monkeypatch,
     )
     assert [it["kind"] for it in kept] == ["corpus", "newsletters", "legacy"] and left_out[0]["with"] == []
+
+
+def test_a_file_system_without_file_numbers_never_matches_by_identity(monkeypatch, tmp_path):
+    """Row 1250 (security read): where st_ino is 0 for everything (some FAT or network volumes), identity would make every
+    folder on the volume the same one and drop a restoring backup's large data, so identity is not used there."""
+    import os as _os
+
+    import src.backup.import_queue as IQ
+
+    out, ok = tmp_path / "out", tmp_path / "ok"
+    out.mkdir(), ok.mkdir()
+    real = _os.stat
+
+    class _NoIno:
+        def __init__(self, st):
+            self._st = st
+            self.st_ino = 0
+            self.st_dev = st.st_dev
+
+        def __getattr__(self, k):
+            return getattr(self._st, k)
+
+    monkeypatch.setattr(IQ.os, "stat", lambda p, *a, **k: _NoIno(real(p, *a, **k)))
+    monkeypatch.setattr(IQ, "_same_dir_key", lambda p: p)
+    kept, left_out = _leave(
+        [{"kind": "corpus", "path": str(ok)}, {"kind": "corpus", "path": str(out), "label": "out"},
+         {"kind": "blobs", "path": str(ok)}],
+        {str(out): ("wrong", None)}, monkeypatch,
+    )
+    assert [it["path"] for it in kept] == [str(ok), str(ok)] and left_out[0]["with"] == []

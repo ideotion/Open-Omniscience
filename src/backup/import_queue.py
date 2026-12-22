@@ -482,14 +482,20 @@ def _same_dir_key(path: str) -> str:
 def _left_out_owners(path: str, by_dir: dict[str, list[dict[str, Any]]], left_out: list[dict[str, Any]],
                      left_out_paths: list[str]) -> list[dict[str, Any]]:
     """Row 1250: the left-out backups whose folder ``path`` is, by spelling (``_same_dir_key``) or, failing that, by the
-    folder's identity on disk (``os.path.samefile``: a case-insensitive file system, a second link to it). Any error in the
+    folder's identity on disk (``os.path.samestat``, only where the file system numbers its files: a case-insensitive file system, a second link to it). Any error in the
     identity check reads as a different folder; the spelling check has already run."""
     owners = list(by_dir.get(_same_dir_key(path)) or ())
     if owners:
         return owners
+    try:
+        mine = os.stat(path)
+    except (OSError, ValueError):
+        return owners
+    if not mine.st_ino:
+        return owners  # a file system with no file numbers (st_ino 0) would make every folder on the volume "the same"
     for lo, lo_path in zip(left_out, left_out_paths, strict=True):
         try:
-            if os.path.samefile(path, lo_path):
+            if os.path.samestat(mine, os.stat(lo_path)):
                 owners.append(lo)
         except (OSError, ValueError):
             continue
