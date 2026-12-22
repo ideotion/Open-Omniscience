@@ -2071,7 +2071,10 @@ Official **figures** are not here at all — they are data, so they live under
   The two **irreversible** actions live one section further down, under **Advanced →
   Uninstall & wipe**, deliberately away from everything above:
 
-  - **Panic wipe** — irreversibly deletes the corpus and keys on this machine, and what this
+  - **Panic wipe** — irreversibly deletes the corpus and keys on this machine, the app's log
+    files (in a git checkout, every file at the top of its own `audit/` folder; elsewhere,
+    such as a folder set with `OO_AUDIT_DIR` or a packaged install, only the files with the
+    app's log names; a subfolder is left and named), and what this
     page kept in the browser's storage (your search tabs, among others) (double-confirmed).
     **Your browser's own history and cache are outside the app's reach:** its history keeps
     the addresses of the pages you opened, searches included, and versions up to 0.6.0 also

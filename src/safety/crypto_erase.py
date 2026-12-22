@@ -3871,7 +3871,7 @@ def _left_entries(base: Path, dfd: int | None = None, *, shaped: set[str] | None
 
 def quick_crypto_erase(
     confirm: bool = False, *, data_dir: Path | None = None, hold_for_rescrub: bool = False, hold_generation: int = 0,
-    settle: bool = True, off_drive_only: bool = False,
+    settle: bool = True, off_drive_only: bool = False, audit_dir: Path | None = None,
 ) -> dict:
     """Instant crypto-erase then remove the data dir. Requires ``confirm=True``.
 
@@ -3883,7 +3883,9 @@ def quick_crypto_erase(
     (5b) the head of every other file under the data dir (encrypted snapshots and copies); (6) a full overwrite and
     unlink of everything left, then ``rmtree``. In a data folder the app does not own (R711), 5b and 6 reach only the app's
     own entries and the folder is kept (``scope`` in the report). No link is written through except the app's own databases. Fast at any corpus size (the encrypted body is never rewritten —
-    its key is gone). ``data_dir`` overrides the target (tests/tools).
+    its key is gone). ``data_dir`` overrides the target (tests/tools). (5c) The app's log folder (row 1238), after the
+    passphrase and before step 6: every file in it overwritten whole and removed, the real one for the default store, ``audit_dir``
+    when given (tests/tools); none for an explicit ``data_dir`` without it. Reported apart (``audit_logs``), never in the counts.
 
     ``hold_for_rescrub`` (the panic wipe, POSIX only) keeps a descriptor on every main file, -wal and -journal before
     it is unlinked, so :func:`rescrub_held` can destroy what a transaction already under way writes into the unlinked
@@ -3912,7 +3914,7 @@ def quick_crypto_erase(
         # R802: the erase latches its folder before it touches a byte; its own overwrites, on this thread, are the writes let through.
         with erase_owned():
             report = _quick_crypto_erase(data_dir=data_dir, generation=generation, missed=missed, close_own_pool=own,
-                                         drive_fds=drive_fds, off_drive_only=off_drive_only)
+                                         drive_fds=drive_fds, off_drive_only=off_drive_only, audit_dir=audit_dir)
             report["files_not_kept"] = len(missed)  # a count: the names are never reported
             if own:
                 # R818 (b): the pool was closed before the erase (close_own_pool); its count says whether it really was.
@@ -4246,8 +4248,392 @@ def _close_own_pool() -> int | None:
         return None
 
 
+def _install_root() -> Path:
+    """The folder the app runs from (the checkout, or site-packages on a wheel install), as ``logging_config`` places ``audit/``."""
+    return Path(__file__).resolve().parent.parent.parent
+
+
+def _default_audit_dir() -> Path:
+    """The app's log folder: the one ``src/utils/logging_config`` placed its handlers in when that module is loaded (so the erase
+    reaches the folder the logs are in, whatever the environment says now), else worked out as that module does (``OO_AUDIT_DIR``,
+    else ``audit/`` in the install folder) without importing it, which makes the folder: the erase never makes one."""
+    lc = sys.modules.get("src.utils.logging_config")
+    placed = getattr(lc, "AUDIT_DIR", None) if lc is not None else None
+    if isinstance(placed, (str, os.PathLike)):
+        return Path(os.path.abspath(placed))
+    return Path(os.path.abspath(os.environ.get("OO_AUDIT_DIR") or (_install_root() / "audit")))
+
+
+def _audit_dir_is_the_default(audit_dir: Path, held: tuple[int, int] | None = None) -> bool:
+    """Row 1238 (round 4 to 6 reads): whether ``audit_dir`` is the app's own ``audit/`` in its own git checkout (``pyproject.toml``,
+    ``src/safety`` and ``.git`` in the install folder), whatever ``OO_AUDIT_DIR`` says: the app owns every file there, so the erase
+    takes every regular file in it, not only the names on the list. Judged by identity: the checkout's ``audit`` entry must be a real
+    folder (never a link or junction to somewhere else) and the very folder the erase holds (``held``, else ``audit_dir`` looked at
+    without following a link). A wheel install's ``audit/`` sits in site-packages, which other packages share, and a source copy
+    without ``.git`` cannot be told from one: there the list applies."""
+    root = _install_root()
+    try:
+        if not ((root / "pyproject.toml").is_file() and (root / "src" / "safety").is_dir() and (root / ".git").exists()):
+            return False
+        own = root / "audit"
+        isjunction = getattr(os.path, "isjunction", None)
+        if isjunction is not None and isjunction(own):
+            return False
+        st = os.lstat(own)
+        if not stat.S_ISDIR(st.st_mode) or st.st_ino == 0 or os.path.ismount(own):
+            return False  # a volume with no inode numbers cannot tell folders apart; a mount point is another volume's folder
+        if held is None:
+            looked = os.lstat(audit_dir)
+            if not stat.S_ISDIR(looked.st_mode):
+                return False
+            held = (looked.st_dev, looked.st_ino)
+        return (st.st_dev, st.st_ino) == held
+    except (OSError, ValueError):
+        return False
+
+
+def _release_audit_handlers(audit_dir: Path) -> int:
+    """Row 1238 (R1112): the app's own log handlers writing into ``audit_dir`` are made inert, taken off their loggers and closed,
+    so the files can be removed (on Windows an open file cannot be) and nothing writes there again in this process (the erase's own
+    lines then go to the console only). Inert first: a closed file handler reopens its file on the next record, so a thread that had
+    already picked the handler up would otherwise make the file again after the erase. Never raises. Returns how many were released."""
+    try:
+        real = os.path.realpath(audit_dir)
+    except (OSError, ValueError):
+        return 0
+    n = 0
+    try:
+        # a snapshot: another thread making a logger meanwhile must not stop the erase (the table is a live dict)
+        loggers = [logging.getLogger(), *(lg for lg in list(logging.Logger.manager.loggerDict.values()) if isinstance(lg, logging.Logger))]
+    except Exception:  # noqa: BLE001 - never stops the erase; the root logger alone is still looked at
+        loggers = [logging.getLogger()]
+    for lg in loggers:
+        for h in list(lg.handlers):
+            name = getattr(h, "baseFilename", None)
+            if not isinstance(name, str):
+                continue
+            try:  # only a handler writing straight into the folder (the app writes no subfolder there)
+                inside = real in {os.path.dirname(os.path.realpath(name)), os.path.realpath(os.path.dirname(os.path.abspath(name)))}
+            except (OSError, ValueError):
+                inside = False
+            if not inside:
+                continue
+            with contextlib.suppress(Exception):
+                h.emit = lambda record: None  # type: ignore[method-assign]  # a record already on its way writes nothing
+                h.setLevel(logging.CRITICAL + 1)
+            with contextlib.suppress(Exception):
+                lg.removeHandler(h)
+            with contextlib.suppress(Exception):
+                h.close()
+            n += 1
+    return n
+
+
+def _audit_by_handle() -> bool:
+    """Row 1238: whether this platform can walk the log folder by handle (POSIX), as step 6 walks the data folder (row 387)."""
+    return (os.open in os.supports_dir_fd and os.stat in os.supports_dir_fd and os.unlink in os.supports_dir_fd
+            and os.rmdir in os.supports_dir_fd and os.listdir in os.supports_fd)
+
+
+#: Row 1238 (round 2 and 3 reads): the shapes of the names the app writes in its log folder: a log file and its rotations, the row-1237
+#: marker, and the lock sidecars and temps of either. Only a name whose base is one of the app's own log files
+#: (:func:`_app_log_files`) is erased; anything else in the folder is left untouched and named apart, never erased and never counted
+#: against the erase.
+_LOG_NAME_SHAPE = re.compile(
+    r"(?P<base>[A-Za-z0-9_][A-Za-z0-9_.-]*?\.log|\.api-log-query-text-removed\.json)(?:\.(?P<rot>[1-9]\d{0,2}))?"
+    r"(?:\.lock|\.tmp\.\d+\.\d+|\.tmp\.\d+\.[0-9a-f]{12})?")
+#: On a filesystem that ignores letter case (Windows, macOS), ``API.LOG`` is the file the ``api.log`` handler appends to.
+_CASELESS_NAMES = sys.platform in ("win32", "darwin")
+_MARKER_BASE = ".api-log-query-text-removed.json"
+
+
+def _app_log_files() -> frozenset[str]:
+    """The app's own log file names: the fixed list, and any set up under another name in this process (never raises). A name not
+    ending in ``.log`` (none today: every ``setup_logging`` call names one, the guard test holds them to the list) matches only as
+    itself, never its rotations or sidecars."""
+    try:  # read only if loaded: importing it makes its log folder, and the erase never makes one
+        logging_config = sys.modules["src.utils.logging_config"]
+        return frozenset((*logging_config.APP_LOG_FILES, *logging_config.OPENED_LOG_FILES, _MARKER_BASE))
+    except Exception:  # noqa: BLE001 - the fixed list below is the same as the module's
+        return frozenset(("api.log", "api.keyword.log", "api.keyword_analysis.log", "duckduckgo.log",
+                          "services.article_intelligence.log", "source_management_api.log", "source_manager.log", _MARKER_BASE))
+
+
+def _log_rotations() -> int:
+    """How many rotations each log keeps (``logging_config.LOG_ROTATIONS``; 5, the same, if it cannot be read)."""
+    try:  # read only if loaded (as above)
+        n = int(sys.modules["src.utils.logging_config"].LOG_ROTATIONS)
+        return n if n > 0 else 5
+    except Exception:  # noqa: BLE001 - the module's own value
+        return 5
+
+
+def _is_app_log_name(name: str, own: frozenset[str]) -> bool:
+    key = name.casefold() if _CASELESS_NAMES else name
+    names = {n.casefold() for n in own} if _CASELESS_NAMES else own
+    if key in names:
+        return True
+    m = _LOG_NAME_SHAPE.fullmatch(key)
+    if m is None or (m.group("rot") is not None and int(m.group("rot")) > _log_rotations()):
+        return False
+    return m.group("base") in names
+
+
+def _identity(p) -> tuple[int, int] | None:
+    try:
+        st = os.stat(p)
+    except (OSError, ValueError):
+        return None
+    return (st.st_dev, st.st_ino)
+
+
+def _home_identity() -> tuple[int, int] | None:
+    try:
+        return _identity(Path.home())
+    except (RuntimeError, KeyError, OSError):  # no home folder to be found: nothing to compare with
+        return None
+
+
+def _audit_refusal(audit_dir: Path, held: tuple[int, int], data_base: Path | None) -> str | None:
+    """Row 1238: why the log folder is not erased at all, or None, judged by the identity of the folder the erase holds (case and
+    links do not matter): it is a filesystem root or the home folder, or it is the data folder or one of its parents. A log folder
+    inside the data folder is erased here like any other (round 5 reads: the data folder's own erase may leave it, when that folder
+    is not the app's own and only the app's entries go)."""
+    try:
+        real = Path(os.path.realpath(audit_dir))
+        if held in {_identity(real.anchor), _home_identity()} - {None}:
+            return "not the app's own log folder"
+        if data_base is not None:
+            data = Path(os.path.realpath(data_base))
+            if held in {_identity(q) for q in (data, *data.parents)}:
+                return "it holds the data folder"
+    except (OSError, ValueError, RuntimeError):
+        return "could not be looked at"
+    return None
+
+
+def _erase_audit_logs(audit_dir: Path, track, unlisted, *, data_base: Path | None = None, whole: bool | None = None,
+                      data_whole: bool = False, drive_off: bool = False) -> dict:
+    """Row 1238 (R1112): every file the app writes in its log folder, rotated ones included, overwritten whole and removed by the
+    same ``_track`` as the stores (a file that also has another name is removed but not written; a failed write is said there too). A
+    link or other non-file with one of the app's names is removed, never written through. Anything else in the folder is not the
+    app's: left untouched and named apart (``kept``). Only the folder's own entries (the app writes no subfolder there). The folder
+    is opened once without following a link and checked to be the folder looked at; on POSIX every look, write and unlink goes through
+    that handle (row 387's method), on Windows by path. Never raises.
+
+    Returns ``{"folder", "path" (full), "seen", "overwritten", "removed_not_overwritten", "left", "kept"}`` (``not_erased`` too when
+    the folder was not erased at all): ``overwritten`` counts the files written whole AND removed; ``removed_not_overwritten``
+    names what was removed without being written in full (a link, a file that also had another name, a write that failed or stopped
+    at the drive's reserve), whose content may still be on the disk; ``left`` names the app's files still there when the folder is
+    read again afterwards; ``kept`` what is not the app's (empty for a folder inside the data folder, whose own erase decides those).
+    Never a file's content."""
+    out: dict = {"folder": audit_dir.name, "path": os.path.abspath(audit_dir), "seen": 0, "overwritten": 0,
+                 "removed_not_overwritten": [], "left": [], "kept": []}
+    if drive_off and data_base is not None and _under(audit_dir, data_base):
+        # R809/R812 (round 9 read): the data drive was not there, was another one, or was to be left whole: nothing under its path
+        # is read or erased, the log folder there included; named as not erased, never claimed. The app's handlers on it stop
+        # first (only descriptors closed), so nothing more is written there either.
+        _release_audit_handlers(audit_dir)
+        return _audit_not_reached(audit_dir, "on the data drive, which was not erased")
+    kind = _kind(audit_dir)
+    if kind == "absent":
+        return out
+    if kind == "unreached":
+        return _audit_not_reached(audit_dir, "could not be looked at")
+    if kind != "dir":
+        _release_audit_handlers(audit_dir)  # the app's handlers writing through the link stop: nothing more is written there
+        return _audit_not_reached(audit_dir, "a link or not a folder")  # never followed, never claimed
+    own = _app_log_files()
+
+    def one(p: Path, at: _At | None, entry_kind: str) -> None:
+        if entry_kind != "file":  # a link, a FIFO, a device with an app's name: removed, never opened
+            if _unlink_at(p, at):
+                out["removed_not_overwritten"].append(p.name)
+            return
+        seen, overwritten, unlinked = track(p, keyed=False) if at is None else track(p, keyed=False, at=at)
+        out["seen"] += 1 if seen else 0
+        if unlinked and overwritten is True:
+            out["overwritten"] += 1
+        elif unlinked:
+            out["removed_not_overwritten"].append(p.name)
+
+    by_handle = _audit_by_handle()
+    fd: int | None = None
+    try:
+        before = os.lstat(audit_dir)
+        if by_handle:
+            fd = os.open(audit_dir, _DIR_FLAGS)
+    except OSError:
+        return _audit_not_reached(audit_dir, "could not be opened")
+    try:
+        now = os.fstat(fd) if fd is not None else before  # Windows: no folder handle here, the walk goes by path
+        held = (now.st_dev, now.st_ino)
+        if held != (before.st_dev, before.st_ino):
+            return _audit_not_reached(audit_dir, "changed while it was opened")
+        _release_audit_handlers(audit_dir)  # first, even for a folder refused below: step 6 may yet remove it (Windows: closed files)
+        why = _audit_refusal(audit_dir, held, data_base)
+        if why is not None:
+            return _audit_not_reached(audit_dir, why)
+        if whole is None:  # the checkout's own folder, by the identity of the folder held: every file in it is the app's
+            whole = _audit_dir_is_the_default(audit_dir, held)
+        lister: int | Path = fd if fd is not None else audit_dir
+        try:
+            names = sorted(os.listdir(lister))
+        except OSError as exc:
+            if unlisted is not None:
+                unlisted(OSError(exc.errno, "", str(audit_dir)))  # by its path, never a handle number
+            return _audit_not_reached(audit_dir, "could not be listed")
+        _audit_erase_names(audit_dir, names, fd, one, own, whole)
+        try:
+            after = sorted(os.listdir(lister))  # read again: what a writer made meanwhile is named too
+        except OSError:
+            return _audit_not_reached(audit_dir, "could not be listed again")
+        if fd is None and _identity(audit_dir) != held:
+            return _audit_not_reached(audit_dir, "changed during the erase")
+        mine = _audit_mine(audit_dir, after, fd, own, whole)
+    finally:
+        if fd is not None:
+            _close_quietly(fd)
+    out["left"] = sorted(n for n in after if n in mine)
+    # what is not the app's: named as left untouched, unless the folder sits in a data folder that step 6 then erases whole and
+    # counts (``data_whole``); in a data folder whose erase takes only the app's entries they stay, so they stay named
+    in_data = data_whole and _audit_in_data_folder(audit_dir, data_base)
+    out["kept"] = [] if in_data else sorted(n for n in after if n not in mine)
+    out["removed_not_overwritten"] = sorted(set(out["removed_not_overwritten"]) - set(out["left"]))
+    return out
+
+
+def _audit_in_data_folder(audit_dir: Path, data_base: Path | None) -> bool:
+    if data_base is None:
+        return False
+    try:
+        data = _identity(os.path.realpath(data_base))
+        if data is None or data[1] == 0:  # no inode numbers: cannot be told, so the entries stay named
+            return False
+        return data in {_identity(q) for q in Path(os.path.realpath(audit_dir)).parents}
+    except (OSError, ValueError):
+        return False
+
+
+def _erase_earlier_audit_folder(first: dict, logs_dir: Path | None, track, unlisted, base: Path, data_whole: bool,
+                                drive_off: bool = False) -> dict:
+    """Row 1238 (round 7 reads): the install folder's own ``audit/`` when the logs now go elsewhere (``OO_AUDIT_DIR``): erased as any
+    log folder is (by the app's names unless it is a git checkout's own), and folded into ``first``: its counts added, its names
+    given by full path, a folder not erased given as its full path among what is left (so never clean). ``OO_AUDIT_EARLIER_DIR``
+    names another folder in its place (the test suite points it at its own, so no test reaches a developer's real logs). Never
+    raises."""
+    earlier = Path(os.path.abspath(os.environ.get("OO_AUDIT_EARLIER_DIR") or (_install_root() / "audit")))
+    try:
+        if logs_dir is not None and _same_folder_erased(first, logs_dir, earlier):
+            return first
+        second = _erase_audit_logs(earlier, track, unlisted, data_base=base, data_whole=data_whole, drive_off=drive_off)
+    except Exception as exc:  # noqa: BLE001 - the wipe goes on; the folder is named as left
+        log_failure(_LOG, "could not erase the install folder's log folder", exc, level=logging.WARNING)
+        second = _audit_not_reached(earlier, "the step failed")
+    if not audit_logs_said(second):
+        return first
+    where = second.get("path") or os.path.abspath(earlier)
+    out = dict(first)
+    for key in ("removed_not_overwritten", "left", "kept"):
+        # the earlier folder's first: the 20-name cap on every line then never hides them behind the first folder's
+        out[key] = [*(os.path.join(where, n) if n != "." else where for n in second.get(key, [])), *first.get(key, [])]
+    out["seen"] = int(first.get("seen", 0)) + int(second.get("seen", 0))
+    out["overwritten"] = int(first.get("overwritten", 0)) + int(second.get("overwritten", 0))
+    return out
+
+
+def _same_folder_erased(first: dict, logs_dir: Path, earlier: Path) -> bool:
+    """Whether the earlier folder is the one the first pass already erased: the same path, or the same identity on a volume with inode
+    numbers (with none, two folders cannot be told apart, so the earlier one is gone through too). A first folder not erased (a link,
+    a refusal) never counts: the earlier one is then gone through on its own."""
+    if first.get("not_erased"):
+        return False
+    if os.path.abspath(logs_dir) == os.path.abspath(earlier):
+        return True
+    one, two = _identity(logs_dir), _identity(earlier)
+    return one is not None and one[1] != 0 and one == two
+
+
+def _audit_erase_names(audit_dir: Path, names: list[str], fd: int | None, one, own: frozenset[str], whole: bool) -> None:
+    """Each entry of the log folder that is the app's, in a frame with no cleanup around its loop (src/utils/interrupts.py: the
+    command-line wipe runs this on the main thread)."""
+    for name in names:
+        _audit_erase_name(audit_dir, name, fd, one, own, whole)
+
+
+def _audit_erase_name(audit_dir: Path, name: str, fd: int | None, one, own: frozenset[str], whole: bool) -> None:
+    at = _At(fd, name) if fd is not None else None
+    entry_kind = _kind(audit_dir / name, None, at)
+    if entry_kind not in ("file", "link", "other"):
+        return  # a folder (the app writes none there) or one that cannot be looked at: named by the re-read
+    if whole or _is_app_log_name(name, own):
+        one(audit_dir / name, at, entry_kind)
+
+
+def _audit_mine(audit_dir: Path, names: list[str], fd: int | None, own: frozenset[str], whole: bool) -> set[str]:
+    """Of what is still in the log folder, the entries that are the app's (a file, a link or other non-folder with one of its names,
+    any such entry in its own folder): the rest is not the app's. Loop with no cleanup around it, as above."""
+    mine: set[str] = set()
+    for name in names:
+        if _audit_is_mine(audit_dir, name, fd, own, whole):
+            mine.add(name)
+    return mine
+
+
+def _audit_is_mine(audit_dir: Path, name: str, fd: int | None, own: frozenset[str], whole: bool) -> bool:
+    if _kind(audit_dir / name, None, _At(fd, name) if fd is not None else None) == "dir":
+        return False
+    return whole or _is_app_log_name(name, own)
+
+
+def _audit_not_reached(audit_dir: Path, why: str = "not reached") -> dict:
+    """Row 1238: the log folder's report when the erase did not erase it (the step failed, or the folder is not one the erase may
+    empty): named by its full path as not erased, never said to be gone."""
+    return {"folder": audit_dir.name, "path": os.path.abspath(audit_dir), "not_erased": why, "seen": 0, "overwritten": 0,
+            "removed_not_overwritten": [], "left": ["."], "kept": []}
+
+
+def _names_said(names) -> str:
+    """File names for a terminal line: a character that is not printable shown as ``?`` (a name is never a control sequence), at most
+    20, then how many more."""
+    shown = ["".join(c if c.isprintable() else "?" for c in str(n)) for n in list(names)[:20]]
+    more = len(list(names)) - len(shown)
+    return ", ".join(shown) + (f" and {more} more" if more > 0 else "")
+
+
+def audit_logs_said(a) -> bool:
+    """Row 1238: whether the log folder has a line to say (it held anything, or it was not erased); an absent or empty folder has none."""
+    return isinstance(a, dict) and bool(a.get("not_erased") or a.get("seen") or a.get("removed_not_overwritten") or a.get("left")
+                                        or a.get("kept"))
+
+
+def audit_logs_sentence(report: dict) -> str | None:
+    """Row 1238 (R1112): the log folder's line for the command-line wipes (the page says the same in its own words, x12); None when
+    the folder held nothing (absent or empty: nothing was outside the data folder there)."""
+    a = report.get("audit_logs")
+    if not isinstance(a, dict) or not audit_logs_said(a):
+        return None
+    if a.get("not_erased"):  # what else the report names (the install folder's earlier audit/, by full path) is said after it
+        line = (f"The app's log folder ({_names_said([a.get('path') or a.get('folder') or 'audit'])}) was not erased "
+                f"({_names_said([a['not_erased']])}): remove the log files in it by hand.")
+    else:
+        line = (f"The app's log folder ({_names_said([a.get('path') or a.get('folder') or 'audit'])}): {a.get('overwritten', 0)} of "
+                f"{a.get('seen', 0)} files overwritten and removed.")
+    gone = [str(x) for x in (a.get("removed_not_overwritten") or [])]
+    if gone:
+        line += (" Removed but not overwritten in full (a link, a file that also had another name, or a write that failed), so their "
+                 "content may still be on the disk: " + _names_said(gone) + ".")
+    left = [str(x) for x in (a.get("left") or []) if str(x) != "."]  # "." is the folder not erased, said above
+    if left:
+        line += " These are still in it, so the erase of the logs is not complete: remove them by hand. " + _names_said(left) + "."
+    kept = [str(x) for x in (a.get("kept") or [])]
+    if kept:
+        line += " Not the app's, left untouched: " + _names_said(kept) + "."
+    return line
+
+
 def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[str], close_own_pool: bool = False,
-                        drive_fds: list[int] | None = None, off_drive_only: bool = False) -> dict:
+                        drive_fds: list[int] | None = None, off_drive_only: bool = False, audit_dir: Path | None = None) -> dict:
     """The erase itself (see :func:`quick_crypto_erase`); keeps its descriptors under ``generation`` and names in ``missed``
     each file of a store that existed but could not be kept."""
 
@@ -4944,6 +5330,31 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
         with contextlib.suppress(OSError):
             os.close(cdfd)
 
+    # 5c) Row 1238 (R1112): the app's log folder (``audit/``, in the install folder): every file the app writes in it, rotated ones
+    #     included, overwritten whole and removed, by the same _track as the stores and with the same limits (a link removed and
+    #     never written through, a file with another name not written, each said; anything not the app's left and named; a folder
+    #     that is or holds the data folder, a filesystem root or the home folder never emptied; one inside the data folder erased
+    #     here like any other; old blocks on SSD/flash/CoW media are not reached, and the free-space
+    #     overwrite fills only the data folder's drive). AFTER the keys, the cache, the anchors, the passphrase and the copies' heads
+    #     (a large log folder costs time and nothing may delay those), before the slow step 6. Its files are not in the data
+    #     folder's counts: the folder has its own line. What is still there afterwards is named, never said to be gone.
+    audit_logs: dict | None = None
+    logs_dir: Path | None = None
+    # step 6 takes the data folder whole (and so what a log folder inside it holds besides logs) only when it runs on it at all
+    drive_off = off_drive_only or _off_drive()  # nothing under the data drive's path is touched then (R809, R812)
+    data_whole = not app_only and not drive_absent and not drive_stopped
+    try:
+        logs_dir = Path(audit_dir) if audit_dir is not None else (_default_audit_dir() if data_dir is None else None)
+        if logs_dir is not None:
+            audit_logs = _erase_audit_logs(logs_dir, _track, _unlisted, data_base=base, data_whole=data_whole, drive_off=drive_off)
+    except Exception as exc:  # noqa: BLE001 - the wipe goes on; the folder is named as not erased
+        log_failure(_LOG, "could not erase the app's log folder", exc, level=logging.WARNING)
+        audit_logs = _audit_not_reached(logs_dir if logs_dir is not None else _install_root() / "audit", "the step failed")
+    if audit_dir is None and data_dir is None and audit_logs is not None:
+        # Round 7 security read: a log folder moved with OO_AUDIT_DIR leaves the logs earlier versions wrote in the install
+        # folder's audit/; that one is erased too, its lines folded into the same report by full path.
+        audit_logs = _erase_earlier_audit_folder(audit_logs, logs_dir, _track, _unlisted, base, data_whole, drive_off)
+
     # 6) Overwrite + unlink everything else still under the data dir, then rmtree. The
     #    encrypted DBs/keys/anchors are already gone; remaining files are small side
     #    files, so a full overwrite here is cheap and complete (no 4 MiB cap — OO-02).
@@ -5184,6 +5595,10 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
         "other_heads_destroyed": heads_elsewhere,
         "keys_destroyed": keys_destroyed,
         "overwrite_failures": overwrite_failures,
+        # Row 1238 (R1112): the app's log folder, apart from files_seen / files_wiped: files overwritten and removed of files seen,
+        # and by name what was removed without being written and what is still there; None when no log folder was in scope (an
+        # explicit data_dir without audit_dir).
+        "audit_logs": audit_logs,
         "passphrase_cleared": passphrase_cleared,
         "encrypted_corpus": None if page1_moved else encrypted,  # row 602 (R895): not established
         # R819 (4): the three states said in words (CORPUS_ENCRYPTION), on the CLI and in the HTTP answer.
@@ -5266,6 +5681,7 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
            # R828 (2): with the record left, the clean guarantee is never said beside "key material may remain"; row 378: nor beside
            # "the erase of the data folder is not complete" or a sign-in token that may remain
            else _DEFENCE_TAIL.lstrip() if (record_state == "left" or shaped_items or hf_token_left or link_counts["left"]
+                                           or (audit_logs is not None and (audit_logs["left"] or audit_logs["removed_not_overwritten"]))
                                            or link_counts["refused"] or link_counts["keys"] or any(shorts.values()))
            and guaranteed is True
            else _clean_note(guaranteed)),

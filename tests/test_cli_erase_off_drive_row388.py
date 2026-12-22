@@ -54,6 +54,8 @@ def _layout(tmp_path: Path, drive: str) -> tuple[dict, Path, dict[Path, bytes], 
     con.close()
     outside[db] = db.read_bytes()
     env = {k: v for k, v in os.environ.items() if not k.startswith(("OO_", "DATABASE_URL"))}
+    env["OO_AUDIT_DIR"] = str(tmp_path / "oo-logs")  # row 1238: the child's log folder, never the real one its wipe would erase
+    env["OO_AUDIT_EARLIER_DIR"] = env["OO_AUDIT_DIR"]  # and the install folder\'s own, never reached either
     env.update({"OO_DATA_DIR": str(data), data_volume.ENV_ID: "a1b2c3d4e5f60718", "OO_COLUMNAR_DIR": str(columnar),
                 "DATABASE_URL": f"sqlite:///{db}", "PYTHONPATH": os.getcwd(), "HOME": str(tmp_path / "home")})
     return env, data, on_drive, outside
@@ -130,6 +132,8 @@ def test_asked_first_and_wipe_erases_outside(tmp_path):
 def test_nothing_outside_is_said_as_such(tmp_path):
     data = tmp_path / "drive" / "OOS data"
     env = {k: v for k, v in os.environ.items() if not k.startswith(("OO_", "DATABASE_URL"))}
+    env["OO_AUDIT_DIR"] = str(tmp_path / "oo-logs")  # row 1238: the child's log folder, never the real one its wipe would erase
+    env["OO_AUDIT_EARLIER_DIR"] = env["OO_AUDIT_DIR"]  # and the install folder\'s own, never reached either
     env.update({"OO_DATA_DIR": str(data), data_volume.ENV_ID: "a1b2c3d4e5f60718", "PYTHONPATH": os.getcwd(),
                 "HOME": str(tmp_path / "home")})
     run = _run(env, "--yes")

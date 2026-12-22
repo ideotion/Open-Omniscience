@@ -5305,7 +5305,7 @@ def _panic_cli(*, force: bool) -> None:
         notice = crypto_erase.first_page_only_notice(main_db, check=True)  # row 610: before the question, never only after
         if notice:
             print(notice)
-        ans = input(f"Irreversibly wipe the app's data under {target}? Type 'wipe' to confirm: ")
+        ans = input(f"Irreversibly wipe the app's data under {target}, and the app's log files? Type 'wipe' to confirm: ")
         if ans.strip().lower() != "wipe":
             print("Aborted.")
             return
@@ -5317,6 +5317,8 @@ def _panic_cli(*, force: bool) -> None:
         # apart, and nothing reassures: the keys are on the drive, so nothing erased here makes it unreadable.
         print("ERASE FAILED: " + report["limit"])
         print(f"Files erased outside the data drive: {report['files_wiped']} of {report['files_seen']}.")
+        if (logs_line := crypto_erase.audit_logs_sentence(report)):
+            print(logs_line)  # row 1238: the log folder is outside the data drive
         if report.get("corpus_encryption") in CORPUS_ENCRYPTION:
             print(CORPUS_ENCRYPTION[report["corpus_encryption"]])  # R819 (4): only for a main database the erase reached
         for line in plaintext_store_sentences(report):  # R815 (2): the plaintext main database, never in the count above
@@ -5326,6 +5328,8 @@ def _panic_cli(*, force: bool) -> None:
         sys.exit(2)
     if not report.get("drive_lost"):  # R809: a drive that went away is never "wiped"; its sentence leads report["limit"] below
         print(f"Wiped {report['files_wiped']}/{report['files_seen']} files under {report['data_dir']}.")
+    if (logs_line := crypto_erase.audit_logs_sentence(report)):
+        print(logs_line)  # row 1238 (R1112): the log folder, and by name what is still there
     if report.get("corpus_encryption") in CORPUS_ENCRYPTION:
         print(CORPUS_ENCRYPTION[report["corpus_encryption"]])  # R819 (4): encrypted, not encrypted, or could not be determined
     for line in plaintext_store_sentences(report):  # R815 (2): the plaintext main database outside the folder, never in "Wiped"
