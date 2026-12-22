@@ -91,7 +91,7 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   and uninstall also work from the lock screen; the Quit button of the "waiting for the data drive" page is accepted
   only from that page. Stated limit: a program running on your computer can still read the token and send the same
   requests (it could delete the files itself anyway). Affected: the token, 0.2.0 to 0.6.0; the wipe, from a web page
-  in 0.2.0 to 0.5.0 and from another program on this computer in 0.2.0 to 0.6.0; the Quit button, 0.5.0 to 0.6.0.
+  in 0.2.0 to 0.4.0 and from another program on this computer in 0.2.0 to 0.6.0; the Quit button, 0.5.0 to 0.6.0.
 - **Less kept in the browser** (rows 1025, 1027, 1077): no browser cache of pages and answers; with history off, no
   open search tabs in the browser's storage and no last search in simple mode's session storage; the panic wipe
   removes the personal entries the page kept in the browser. The wipe messages no longer claim to clear the browser's
