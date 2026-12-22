@@ -206,16 +206,16 @@ def test_rows_stay_loaded_after_a_count_that_gives_up(client, monkeypatch):
     assert not [q for q in statements if "FROM articles" in q and "WHERE articles.id =" in q], statements
 
 
-def test_a_capped_search_whose_count_equals_its_rows_is_whole(client, monkeypatch):
-    """The cap is reached before the structured filters run, so a filtered search can hold every match: when the exact
-    count equals the rows, the file is whole and says so (no cap, plain name)."""
+def test_a_capped_search_is_never_called_whole_from_its_count(client, monkeypatch):
+    """The count is a later read than the rows, so an equal number need not be the same articles: a capped search stays
+    capped whatever the count says, and its headers and rows agree."""
     import src.api.main as m
 
-    monkeypatch.setattr(m, "_export_exact_total", lambda db, **kw: 3)  # the three rows the cap keeps are every match
+    monkeypatch.setattr(m, "_export_exact_total", lambda db, **kw: 3)  # as many as the rows the cap keeps
     r = client.get("/api/articles/export", params={"query": "harbour", "format": "csv"})
     rows = _rows(r)
-    assert len(rows) - 1 == 3 and {(row[-2], row[-1]) for row in rows[1:]} == {("false", "3")}
-    assert "filename=articles.csv" in r.headers["Content-Disposition"]
+    assert len(rows) - 1 == 3 and {(row[-2], row[-1]) for row in rows[1:]} == {("true", "3")}
+    assert "articles-capped.csv" in r.headers["Content-Disposition"] and r.headers.get("X-OO-Candidate-Cap")
 
 
 def test_the_count_gets_the_exports_own_filters(client, monkeypatch):
@@ -238,5 +238,5 @@ def test_the_count_gets_the_exports_own_filters(client, monkeypatch):
     kw = seen[0]
     for k in ("source", "language"):
         assert kw[k] == params[k], k
-    assert kw["start_date"] is not None and kw["end_date"] is not None
+    assert str(kw["start_date"])[:10] == "2000-01-01" and str(kw["end_date"])[:10] == "2100-01-01"
     assert seen[1]["language"] is None

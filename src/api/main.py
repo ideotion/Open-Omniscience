@@ -4006,11 +4006,11 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
         if export_capped else None
     )
 
-    # Row 1137: the search cap is reached before the structured filters run, so a filtered search can hold every match
-    # although the cap was reached; the exact count says so, and then the file is whole (not capped).
-    file_capped = (bool(export_capped) or ids_cut) and not (
-        export_exact_total is not None and export_exact_total == len({a.id for a in articles})
-    )
+    # Row 1137: "Cap Applied" says the search reached its cap (R864, as the headers say) or a chosen set was cut. The
+    # search cap is reached before the structured filters run, so a filtered capped file can still hold every match;
+    # "Matches Total" tells. The file is never called whole from the count: the count is a later read than the rows, so
+    # an equal number need not be the same articles (a delete in between could make it so).
+    file_capped = bool(export_capped) or ids_cut
     if format == "csv":
         stream = io.StringIO()
         writer = csv.writer(stream)
@@ -4036,8 +4036,10 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
                 # page gave none of its own ("Published At" stays the article's own date, empty when it has none).
                 "Feed Entry Date (no date of its own)",
                 # Row 1137 (R1080), last for the same reason: the file alone says whether it holds every match. "Cap
-                # Applied" is true when more articles matched than the search ranks (the file holds the most relevant
-                # ones only), or when a chosen id set was cut at 1000; "Matches Total" is the exact number of matches when it could be counted, empty otherwise.
+                # Applied" is true when the search reached its cap (the file holds the most relevant candidates only,
+                # though filters may have left every match among them) or a chosen id set was cut at 1000 entries with
+                # a new id past the bound; "Matches Total" is the exact number of matching articles when it could be
+                # counted, empty otherwise.
                 "Cap Applied",
                 "Matches Total",
             ]
