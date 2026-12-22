@@ -2605,7 +2605,9 @@ class ConflictEvent(Base):
 
     __table_args__ = (
         UniqueConstraint("dataset", "version", "event_id", name="uq_conflict_event"),
-        Index("ix_conflict_event_country", "dataset", "version", "iso2", "date_start"),
+        # Covering for the dossier's per-country read (row 1150): the death and violence-type columns ride in the index.
+        Index("ix_conflict_event_country_tally", "dataset", "version", "iso2", "date_start", "violence_type",
+              "deaths_low", "deaths_best", "deaths_high"),
     )
 
 

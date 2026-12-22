@@ -931,6 +931,120 @@ def read_medical_fetch() -> dict | None:
     return _read_record(_MEDICAL_FILE, _MEDICAL_SCHEMA)
 
 
+_CONFLICT_FILE, _CONFLICT_SCHEMA = "vertical-conflict.json", "oo-vertical-conflict-1"
+_CONFLICT_LOCK = threading.Lock()  # a GED and a Candidate load finishing together must not drop each other's entry
+_CONFLICT_DATASETS = ("ged", "candidate")
+_CONFLICT_STATES = ("loaded", "already_held", "older_than_held", "removed")
+_CONFLICT_VERSION = re.compile(r"[0-9]{2}\.(1|0\.([1-9]|1[0-2]))")
+
+
+def record_conflict_load(record: dict) -> dict | None:
+    """Write down one UCDP load (K13, row 1151). Called by the load job once it ended, never by the KPI GET.
+
+    Kept per DATASET (GED and Candidate apart, never added together): the last attempt (its time, fetch or file, the state
+    or the failure's reason TOKEN) and, beside it, the last load that put a release in, so a refused file never erases the
+    release a fetch loaded. Counts, UCDP's public version string and fixed tokens only: this file is plaintext beside the
+    encrypted library, so no file name, path or exception text is written, and every value is rebuilt here."""
+    if not isinstance(record, dict):
+        return None
+    dataset = record.get("dataset")
+    if dataset not in _CONFLICT_DATASETS:
+        return None
+    reasons: tuple[str, ...] = ()
+    try:
+        from src.conflict.fetch import FAILURE_REASONS
+
+        reasons = tuple(FAILURE_REASONS)
+    except Exception:  # noqa: BLE001 - without the token list no reason is written
+        reasons = ()
+    try:
+        at = datetime.fromisoformat(str(record.get("at"))).isoformat()
+    except (TypeError, ValueError):
+        at = _now()
+    version = record.get("version")
+    version = str(version) if isinstance(version, str) and _CONFLICT_VERSION.fullmatch(version) else None
+    state = record.get("state") if record.get("state") in _CONFLICT_STATES else None
+    reason = record.get("reason") if record.get("reason") in reasons else None
+    entry: dict = {
+        "at": at, "origin": record.get("origin") if record.get("origin") in ("fetch", "remove") else "file",
+        "ok": record.get("ok") is True,
+        "state": state, "reason": None if record.get("ok") is True else reason, "version": version,
+        "events": _medical_count(record.get("events")),
+    }
+    with _CONFLICT_LOCK:
+        prev: dict = _read_record(_CONFLICT_FILE, _CONFLICT_SCHEMA) or {}
+        held = prev.get("datasets")
+        datasets: dict = ({k: v for k, v in held.items() if k in _CONFLICT_DATASETS and isinstance(v, dict)}
+                          if isinstance(held, dict) else {})
+        earlier = datasets.get(dataset) or {}
+        if entry["ok"] and state == "loaded" and version and isinstance(entry["events"], int):
+            entry["last_loaded"] = {"at": at, "version": version, "events": entry["events"], "origin": entry["origin"]}
+        elif entry["ok"] and state == "removed":
+            pass  # row 1152: the person removed the release, so no release is held and none is kept as loaded
+        elif isinstance(earlier.get("last_loaded"), dict):
+            entry["last_loaded"] = earlier["last_loaded"]
+        datasets[dataset] = entry
+        return _write_record(_CONFLICT_FILE, _CONFLICT_SCHEMA, {"datasets": dict(sorted(datasets.items()))})
+
+
+def read_conflict_loads() -> dict | None:
+    return _read_record(_CONFLICT_FILE, _CONFLICT_SCHEMA)
+
+
+def _conflict_block() -> dict:
+    rec = read_conflict_loads()
+    datasets = (rec or {}).get("datasets")
+    if rec is None or not isinstance(datasets, dict) or not datasets:
+        return {"vertical": "conflict", "state": "not-measured", "first_slice": False,
+                **_method([_fr("no UCDP load has been recorded on this machine (Settings, Advanced, Conflict events: a "
+                               "fetch or an import records one)")], "reason")}
+    rows = []
+    for name in _CONFLICT_DATASETS:
+        d = datasets.get(name)
+        if not isinstance(d, dict):
+            continue
+        kept = d.get("last_loaded") if isinstance(d.get("last_loaded"), dict) else None
+        if d.get("ok") is not True:
+            outcome = "last attempt refused or failed"
+        elif d.get("state") == "loaded":
+            outcome = "last attempt loaded a release"
+        elif d.get("state") == "removed":
+            outcome = "last action removed the held release (the person's request)"
+        elif d.get("state") in ("already_held", "older_than_held"):
+            outcome = "last attempt changed nothing (that release or a newer one was held)"
+        else:
+            outcome = "last attempt ended, what it did was not recorded"
+        rows.append({
+            "dataset": name, "status": "preliminary" if name == "candidate" else "final",
+            "last_attempt_at": d.get("at"), "last_attempt_origin": d.get("origin"), "outcome": outcome,
+            "reason": d.get("reason"), "loaded_at": kept.get("at") if kept else None,
+            "age_days": _age_days(kept.get("at")) if kept else None,
+            "version": kept.get("version") if kept else None, "events": kept.get("events") if kept else None,
+        })
+    if not rows:
+        return {"vertical": "conflict", "state": "not-measured", "first_slice": False,
+                **_method([_fr("the UCDP load record holds no readable dataset entry")], "reason")}
+    loaded = [r for r in rows if isinstance(r["events"], int) and r["events"] > 0]
+    by = {r["dataset"]: r for r in rows}
+    dated = [r["loaded_at"] for r in rows if r["loaded_at"]]
+    return {
+        "vertical": "conflict", "state": "recorded", "first_slice": bool(loaded),
+        "as_of": max(dated) if dated else None, "datasets_loaded": len(loaded), "datasets_listed": len(_CONFLICT_DATASETS),
+        "ged_events": (by.get("ged") or {}).get("events"), "candidate_events": (by.get("candidate") or {}).get("events"),
+        "datasets": rows,
+        **_method([
+            _fr("the last recorded load of each UCDP dataset, GED (final) and Candidate (preliminary) apart and never added "
+                "together: {n} of {listed} datasets with a release loaded on this machine, each with its version, its "
+                "event count and when it was loaded, beside the last attempt and its outcome. ",
+                n=len(loaded), listed=len(_CONFLICT_DATASETS)),
+            _fr("Each age is the load's own; no freshness bar is set (S08-02 S2), so no release is called fresh or stale. "
+                "Counts, versions and outcome tokens only; nothing from the file or the library is written to the record. "
+                "A release carried in by a restore is not a load and is not recorded here, and neither is an attempt "
+                "refused before its dataset was known. A release the person removed is no longer counted as loaded."),
+        ]),
+    }
+
+
 def _medical_block() -> dict:
     rec = read_medical_fetch()
     if rec is None:
@@ -1387,8 +1501,8 @@ def _k13_verticals(spec: dict) -> dict:
     """K13: one block per vertical and per lane (R751(a)), read from what each recorded. The value is a COUNT (blocks whose
     first slice is in), with n = the blocks listed; never a share, never a blend of their figures."""
     blocks = []
-    for name, build in (("climate", _climate_block), ("elections", _elections_block), ("law", _law_block),
-                        ("medical", _medical_block), ("osm", _osm_block), ("wiki", _wiki_block)):
+    for name, build in (("climate", _climate_block), ("conflict", _conflict_block), ("elections", _elections_block),
+                        ("law", _law_block), ("medical", _medical_block), ("osm", _osm_block), ("wiki", _wiki_block)):
         try:
             blocks.append(build())
         except Exception as exc:  # noqa: BLE001 - one vertical's fault never hides the others
