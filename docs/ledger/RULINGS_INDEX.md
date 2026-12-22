@@ -1351,10 +1351,10 @@ with the sheet's `Q11xx` rows is in each row; the confirmation round is `docs/de
 | R1103 | 2026-12-19 | row 1222 | web project register (full text) | [`rulings.d/ruling-R1103-2026-12-19.md`](rulings.d/ruling-R1103-2026-12-19.md) |
 | R1104 | 2026-12-19 | amends R1062, row 1021 — option (a) | web project register (full text) | [`rulings.d/ruling-R1104-2026-12-19.md`](rulings.d/ruling-R1104-2026-12-19.md) |
 | R1105 | 2026-12-19 | amends R1062/R1104, row 1021 | web project register (full text) | [`rulings.d/ruling-R1105-2026-12-19.md`](rulings.d/ruling-R1105-2026-12-19.md) |
-| R1106 | 2026-12-19 | rows 1227/1228 verifier spoofing | web project register (full text) | [`rulings.d/ruling-R1106-2026-12-19.md`](rulings.d/ruling-R1106-2026-12-19.md) |
+| R1106 | 2026-12-19 | rows 1227/1228 verifier spoofing | web project register (lane L2's account; the coordinator's text is held by lane L2) | [`rulings.d/ruling-R1106-2026-12-19.md`](rulings.d/ruling-R1106-2026-12-19.md) |
 | R1107 | 2026-12-21 | row 1031 "Verified" backup re-read overclaim (F5 report) | web project register (full text) | [`rulings.d/ruling-R1107-2026-12-21.md`](rulings.d/ruling-R1107-2026-12-21.md) |
 | R1108 | 2026-12-21 | row 1231 left-out backups | web project register (full text) | [`rulings.d/ruling-R1108-2026-12-21.md`](rulings.d/ruling-R1108-2026-12-21.md) |
-| R1109 | 2026-12-21 | green-head squash over a moved main | web project register (full text) | [`rulings.d/ruling-R1109-2026-12-21.md`](rulings.d/ruling-R1109-2026-12-21.md) |
+| R1109 | 2026-12-21 | green-head squash over a moved main | web project register (full text; Plan's ruling) | [`rulings.d/ruling-R1109-2026-12-21.md`](rulings.d/ruling-R1109-2026-12-21.md) |
 | R1110 | 2026-12-21 | row 1234 diagnostics zip | web project register (full text) | [`rulings.d/ruling-R1110-2026-12-21.md`](rulings.d/ruling-R1110-2026-12-21.md) |
 | R1111 | 2026-12-21 | row 1237 api.log query text | web project register (full text) | [`rulings.d/ruling-R1111-2026-12-21.md`](rulings.d/ruling-R1111-2026-12-21.md) |
 | R1112 | 2026-12-21 | rows 1238-1241 (audit logs) + 1237 Known line accepted | web project register (full text) | [`rulings.d/ruling-R1112-2026-12-21.md`](rulings.d/ruling-R1112-2026-12-21.md) |

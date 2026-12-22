@@ -1466,7 +1466,7 @@ Rows already in this docket: the newest owner/status Plan's working file gives, 
 ## 2026-12-22 (lane H8, row 1245): rows 1192-1254 back-filled from Plan's working docket (except those already in this docket)
 
 Owner and status as Plan's working log states them from 2026-12-19 to 2026-12-22, with each PR's state read on GitHub on 2026-12-22; a lane re-confirms a row on fresh main before working on it. Rulings R1099-R1114 are in RULINGS_INDEX.md and rulings.d/.
-Rows 1198 and 1201-1203 were already in this docket and stay where they are. Where Plan's log gives a row only an assignment and no status, the row reads "open, lane X".
+Rows 1198, 1201-1203 and 1237 were already in this docket and stay where they are. Where Plan's log gives a row only an assignment and no status, the row reads "open, lane X".
 
 | Row | What | Owner and status | Size |
 |---|---|---|---|
@@ -1505,14 +1505,13 @@ Rows 1198 and 1201-1203 were already in this docket and stay where they are. Whe
 | 1228 | verify_custody prints ml_dsa_variant without the public key (R1106). | lane L2, with 1227 | |
 | 1229 | Two tests in tests/test_pr_gates.py fail on every Windows run (a tab in a file name; core.fileMode=false). Interim: a merge may go ahead if only those two fail, log-verified and named in the CI row. | lane H8, #2748 merged eeba1aaff (with row 1242); lane R also carried the same patch in #2741 | |
 | 1230 | Right-to-left terminals may reorder continuation lines; mitigation: the RESULT line last (candidate). | lane L2 | low |
-| 1231 | A batch import leaves out a backup whose passphrase is wrong, whose signature does not verify or that another installation signed, and runs the rest (coordinator class; R1108 conditions). | thread "Skip backups with wrong passwords", #2757 open | |
+| 1231 | A batch import leaves out a backup whose passphrase is wrong, whose signature does not verify or that another installation signed, and runs the rest (coordinator class; R1108 conditions). | thread "Skip backups with wrong passwords", #2757 merged 56004790e | |
 | 1232 | Row 1231 follow-up lows. | same thread, #2760 open (held for R1114) | low |
 | 1233 | (1) A refused stored watch query token was logged with its traceback into the debug bundle (coordinator class: privacy); (2) a whitespace-only re-save resets the mark. | lane F2, built 762d32025 (local) | |
 | 1234 | The diagnostics zip (home-cards.json) carries a saved query and a watch name. R1110: fixed placeholder, counts kept, every member checked, marker test; 0.7 line with affected versions; two security reads. | lane F2 | |
 | 1235 | The frontend error reporter may post a search 400 that quotes the query (to verify). | lane F2 | |
 | 1236 | record_text and the traceback path ignore QUOTES_USER_INPUT. | lane F2 | |
-| 1237 | api.log keeps search queries at INFO even with history off. R1111: never log the query text (length and kind only), rewrite past lines at first start, check wipe/uninstall/clear coverage, sweep other INFO lines; affected 0.2.0-0.6.0. | lane F2, #2758 merged 7a25fbe0f | |
-| 1238 | The panic wipe misses the audit/ folder (R1112, first). | lane F2 | |
+| 1238 | The panic wipe misses the audit/ folder (R1112, first). | lane F2, #2761 open | |
 | 1239 | Uninstall deletes audit/ without overwriting it (R1112). | lane F2 | |
 | 1240 | Clear history does not cover the audit logs (R1112). | lane F2 | |
 | 1241 | Other INFO logs carry typed text: source management, duckduckgo, Wikipedia page names; also main.py "List sources request" raw fields and api.keyword "Error processing text" (R1112). | lane F2 | |
@@ -1537,9 +1536,12 @@ Rows already in this docket: the newest owner/status Plan's working log and GitH
 - 1112: crash thread, #2754 open (furniture share per source; figures may change once, 0.7 line, affected 0.2.0-0.6.0).
 - 1115: crash thread, #2717 open (rebased 487f5117b).
 - 1123: #2735 merged 2026-12-21 18:01Z.
+- 1138: #2721 merged d1c4f7e96.
 - 1143: #2753 merged 7c662c5c4 (2026-12-22 00:56Z), with 1212.
+- 1146: #2721 merged d1c4f7e96.
 - 1176, 1177: in lane L2's #2740 (open), with 1214.
 - 1187: #2746 merged c671c2f94 (2026-12-21 18:03Z), with 1211.
 - 1191: #2739 merged a4f8f75af.
 - 1198: #2743 merged 0d736927a.
 - 1202: #2737 merged af8162445.
+- 1237: #2758 merged 7a25fbe0f (R1111).
