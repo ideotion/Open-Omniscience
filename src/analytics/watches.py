@@ -26,26 +26,48 @@ By ruling, deliberately MINIMAL and honest:
 
 from __future__ import annotations
 
+import heapq
 import json
+import logging
+from array import array
+from bisect import bisect_left
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
-from typing import Any, Callable
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from src.database.maintenance import StatementTimeout
 from src.database.models import Article, Watch, WatchMatch
-from src.monitoring.secret_scrub import record_text
+from src.monitoring.secret_scrub import log_failure, record_text
+
+_LOG = logging.getLogger(__name__)
 
 # A matcher maps (session, query) -> the list of article ids matching the query, best
-# first. Injectable so the firing logic is unit-testable without an FTS table.
+# first. Injectable so the firing logic is unit-testable without an FTS table. The production
+# matchers (marked ``takes_window``) also take ``keep=``: every match is then streamed through it,
+# unranked and unlimited, and the list they return is empty (row 1138).
 Matcher = Callable[[Session, str], "list[int] | None"]
 
-# Keep the stored "already reported" set bounded (one busy window's worth is plenty).
+# The stored ids of the last firing, bounded; its highest id is the watch's mark: an in-window match above it was
+# ingested since the watch last fired (row 1146).
 _MAX_SEEN = 500
+# The ids a firing stores and carries (row 1138), newest first: the highest this many (latest ingested). It is the most
+# the analysis window opens from an id list (``openAnalysisForIds`` in app-analysis.js keeps 5,000), so the set a
+# surface names is the set it opens. Its COUNT is never capped ("a cap may bound which EXAMPLES are listed; it must
+# never bound a displayed NUMBER", 2026-07-18), and every surface says when it opens fewer than it counts.
+_MAX_FIRING_IDS = 5_000
+
+
+def _ids_capped(n: object, ids: list[int]) -> bool:
+    """Whether a firing opens fewer articles than it counts because of the :data:`_MAX_FIRING_IDS` cap (row 1138): the
+    one gap every surface showing a firing discloses. Any other gap is not excused."""
+    return isinstance(n, int) and n > len(ids) and len(ids) >= _MAX_FIRING_IDS
+
+
 # Chunk size for the Article.id IN(...) date lookup in _recent_matching (audit finding
-# 2026-07-17): the default matcher (_fts_matcher -> search_ids) can return up to its own
-# _MAX_CANDIDATES (20000, src/database/fts.py) -- well past SQLite's historical ~999
+# 2026-07-17): the ids it reads can number far more than 999 (every match in the window
+# for a filtered watch since row 1138; up to _MAX_CANDIDATES before) -- well past SQLite's historical ~999
 # bound-variable ceiling used everywhere else in this codebase (_IN_CHUNK/
 # GRAPH_ARTICLE_CAP/_FTS_ID_CHUNK/_BULK_ID_CHUNK). A broad watch query would otherwise
 # raise "too many SQL variables" on EVERY scrape pass, silently swallowed by
@@ -79,7 +101,7 @@ def watch_concept(session: Session, query: str):
         return None
 
 
-def _fts_matcher(session: Session, query: str) -> list[int] | None:
+def _fts_matcher(session: Session, query: str, *, keep: Callable[[int], bool] | None = None) -> list[int] | None:
     """The production matcher: FTS5 ids for ``query`` (None = no positive constraint).
 
     Quarantined articles are excluded. A watch does not merely display a result --
@@ -107,7 +129,7 @@ def _fts_matcher(session: Session, query: str) -> list[int] | None:
     from src.database.fts import search_ids
 
     return search_ids(
-        session, query, exclude_quarantined=True, expand=watch_concept(session, query)
+        session, query, exclude_quarantined=True, expand=watch_concept(session, query), **_every_match(keep)
     )
 
 
@@ -121,27 +143,228 @@ def _filtered_matcher(adv) -> Matcher:
     applies where the reader asked for it, when the saved search is re-opened."""
     from src.database.fts import search_ids
 
-    def _m(session: Session, query: str) -> list[int] | None:
+    def _m(session: Session, query: str, *, keep: Callable[[int], bool] | None = None) -> list[int] | None:
         return search_ids(
             session, query, exclude_quarantined=True,
             expand=None if adv.exact else watch_concept(session, query),
-            near_default=adv.near, exact=adv.exact,
+            near_default=adv.near, exact=adv.exact, **_every_match(keep),
         )
 
+    _m.takes_window = True  # type: ignore[attr-defined]
     return _m
+
+
+def _every_match(keep: Callable[[int], bool] | None) -> dict:
+    """The search arguments of a windowed watch read (row 1138, R1081): every match, unranked, streamed through ``keep``.
+    Without ``keep``, the search as it always was (the best ``MAX_CANDIDATES`` by relevance)."""
+    if keep is None:
+        return {}
+    return {"keep": keep, "limit": -1, "ranked": False}
+
+
+_fts_matcher.takes_window = True  # type: ignore[attr-defined]
+
+
+class _IdSet:
+    """A set of article ids held as one sorted ``array('q')``: 8 bytes an id, where a Python ``set`` of ints costs ~60."""
+
+    __slots__ = ("_ids",)
+
+    def __init__(self, ids: Iterable[int]) -> None:
+        arr = array("q")
+        last = None
+        ordered = True
+        for i in ids:  # straight from the cursor into the array: no list of Python ints for the whole read
+            i = int(i)
+            if last is not None and i < last:
+                ordered = False
+            arr.append(i)
+            last = i
+        # The reads ask SQLite for id order (its sorter, under the statement deadline and the memory guard), so this
+        # sort runs only for an iterable handed in some other order.
+        self._ids = arr if ordered else array("q", sorted(arr))
+
+    def __contains__(self, aid: object) -> bool:
+        if not isinstance(aid, int):
+            return False
+        k = bisect_left(self._ids, aid)
+        return k < len(self._ids) and self._ids[k] == aid
+
+    def __len__(self) -> int:
+        return len(self._ids)
+
+
+_NO_IDS = _IdSet(())
+
+#: A stored date the date indexes may settle: it starts with a four-digit year, a two-digit month and a two-digit day.
+#: An empty text, and any other text that sorts at or above the window's lower bound (an unpadded day, a word), is sent
+#: to the row read, where the watch's own rule reads it as it always did; one that sorts below the bound (a number, a
+#: leading space) is judged before the window, where the old rule failed the whole watch on it.
+_WELL_FORMED = "GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'"
+
+
+def _index_ids(session: Session, forced: bool, col: str, cond: str, **bound) -> Iterable[int]:
+    """The ids of the articles whose ``col`` meets ``cond``, read from that column's index, in id order."""
+    hint = f" INDEXED BY idx_article_{col}" if forced else ""
+    sql = f"SELECT id FROM articles{hint} WHERE {cond} ORDER BY id"  # nosec B608 # col, hint and cond are literals here
+    return (r[0] for r in session.execute(text(sql), bound))
+
+
+def _date_indexes_forced(session: Session) -> bool:
+    """Whether the window reads may be forced onto the two date indexes. Without statistics SQLite may answer a range on
+    a date column by reading every article row (row 1117's lesson); a store without the indexes runs the same reads
+    unforced."""
+    from src.analytics.source_article_counts import _have
+
+    return _have(session, "idx_article_published_at", "idx_article_created_at")
+
+
+def _stored_text(cutoff_naive: datetime, days: int) -> str:
+    """The cutoff moved by ``days``, written as a stored date is (a four-digit year, zero-padded), clamped to the first
+    and last day a date can hold, so a window of any length compares as text the way its dates compare as dates."""
+    try:
+        d = cutoff_naive + timedelta(days=days)
+    except OverflowError:
+        d = datetime.min if days < 0 else datetime.max
+    return f"{d.year:04d}-{d.month:02d}-{d.day:02d} {d.hour:02d}:{d.minute:02d}:{d.second:02d}"
+
+
+class _Undated:
+    """The articles with no published date, which the window judges by their ingest date: read once per pass and shared
+    by every window length (row 1138). Those with no ingest date either are always recent; those whose published or
+    ingest date is an empty text go to the row read."""
+
+    def __init__(self, session: Session) -> None:
+        from sqlalchemy import func
+
+        self.forced = _date_indexes_forced(session)
+        self.top = int(session.query(func.max(Article.id)).scalar() or 0)  # before the ranges: see _DateWindow
+        f = self.forced
+        self.pub_none = _IdSet(_index_ids(session, f, "published_at", "published_at IS NULL"))
+        self.pub_blank = _IdSet(_index_ids(session, f, "published_at", "published_at = ''"))
+        if self.pub_none:
+            none = self.pub_none
+            self.made_none = _IdSet(i for i in _index_ids(session, f, "created_at", "created_at IS NULL") if i in none)
+            self.made_blank = _IdSet(i for i in _index_ids(session, f, "created_at", "created_at = ''") if i in none)
+        else:
+            self.made_none = self.made_blank = _NO_IDS
+
+
+class _DateWindow:
+    """Which articles are in a watch's window, read from the two date indexes alone (row 1138, R1081).
+
+    An article is recent when its published date, else its ingest date, is at or after the cutoff, or it has neither.
+    Read as stored text against bounds a day either side of the cutoff, each index range gives ids that are SURELY in
+    the window (a well-formed date beyond the upper bound) or on its EDGE (between the two, or a date text the indexes
+    cannot read); the exact rule above is then asked of an edge article by reading its row, as the watch always did.
+    Every range is index-only, sorted by SQLite and held as an :class:`_IdSet`. The ingest-date ranges are read only
+    when some article has no published date, and kept only for those, the only ones they decide. What is held follows
+    the articles published in the window plus the undated ones, not the library. Built once per pass for each window
+    length, and only for a watch whose search matched something; dropped after the last watch of that length.
+
+    An article committed after the window (or the pass's undated set) was read is in none of its ranges, so any id above
+    the highest id seen when the first of them was read goes to the row read instead of being judged "out". An article
+    re-dated, or deleted and its id reused, during the pass is judged by the dates read for the window (the next pass
+    reads them again); a well-formed but impossible date beyond the upper bound (a 13th month) counts as in."""
+
+    def __init__(self, session: Session, cutoff_naive: datetime, undated: _Undated) -> None:
+        lo, hi = _stored_text(cutoff_naive, -1), _stored_text(cutoff_naive, 1)
+        self.undated = undated
+        self.top = undated.top  # read before every range of the pass
+        f = undated.forced
+
+        def ids(col: str, cond: str) -> _IdSet:
+            return _IdSet(_index_ids(session, f, col, cond, lo=lo, hi=hi))
+
+        self.pub_sure = ids("published_at", f"published_at >= :hi AND published_at {_WELL_FORMED}")
+        self.pub_edge = ids("published_at", f"published_at >= :lo AND (published_at < :hi OR NOT published_at {_WELL_FORMED})")
+        none = undated.pub_none
+        if none:
+            self.made_sure = _IdSet(
+                i for i in _index_ids(session, f, "created_at", f"created_at >= :hi AND created_at {_WELL_FORMED}", hi=hi)
+                if i in none
+            )
+            self.made_edge = _IdSet(
+                i for i in _index_ids(
+                    session, f, "created_at",
+                    f"created_at >= :lo AND (created_at < :hi OR NOT created_at {_WELL_FORMED})", lo=lo, hi=hi,
+                )
+                if i in none
+            )
+        else:
+            self.made_sure = self.made_edge = _NO_IDS
+
+    def sort(self, aid: int) -> str:
+        """``"in"``, ``"edge"`` (ask the row) or ``"out"`` for one article id."""
+        u = self.undated
+        if aid > self.top:
+            return "edge"
+        if aid in self.pub_sure:
+            return "in"
+        if aid in self.pub_edge or aid in u.pub_blank:
+            return "edge"
+        if aid not in u.pub_none:
+            return "out"
+        if aid in self.made_sure or aid in u.made_none:
+            return "in"
+        return "edge" if aid in self.made_edge or aid in u.made_blank else "out"
+
+
+class _RowRead:
+    """The window of a pass whose date indexes could not be read: every match goes to the row read (the old rule)."""
+
+    @staticmethod
+    def sort(aid: int) -> str:
+        return "edge"
+
+
+_ROW_READ = _RowRead()
+
+
+class _PassWindows:
+    """The windows one evaluation pass shares: the undated set once, a :class:`_DateWindow` per window length."""
+
+    def __init__(self) -> None:
+        self.undated: _Undated | None = None
+        self.unreadable = False  # the date indexes failed once this pass: every later window reads rows too
+        self.by_cutoff: dict[datetime, _DateWindow | _RowRead] = {}
+
+    def window(self, session: Session, cutoff_naive: datetime) -> _DateWindow | _RowRead:
+        found = self.by_cutoff.get(cutoff_naive)
+        if found is not None:
+            return found
+        if self.unreadable:
+            self.by_cutoff[cutoff_naive] = _ROW_READ
+            return _ROW_READ
+        try:
+            if self.undated is None:
+                self.undated = _Undated(session)
+            made: _DateWindow | _RowRead = _DateWindow(session, cutoff_naive, self.undated)
+        except Exception as exc:  # noqa: BLE001 - a window the indexes cannot give falls back to the rows, never to a miss
+            if isinstance(exc, StatementTimeout) or _deadline_stopped(exc):
+                raise  # the pass's deadline (R695): the watch stays unstamped
+            log_failure(_LOG, "watch pass: the date indexes could not be read; the watches read their rows instead",
+                        exc, level=logging.WARNING)
+            self.unreadable = True
+            made = _ROW_READ
+        self.by_cutoff[cutoff_naive] = made
+        return made
+
+    def drop(self, cutoff_naive: datetime) -> None:
+        self.by_cutoff.pop(cutoff_naive, None)
 
 
 def _id_list(blob: str | None) -> list[int]:
     if not blob:
         return []
     try:
-        return [int(x) for x in json.loads(blob)]
-    except (ValueError, TypeError):
+        loaded = json.loads(blob)
+    except (ValueError, TypeError, RecursionError):  # stored text no writer of ours produces: no ids
         return []
-
-
-def _loads_ids(blob: str | None) -> set[int]:
-    return set(_id_list(blob))
+    if not isinstance(loaded, list):
+        return []
+    # Only what a writer of ours stores: ids above 0 in SQLite's range. Anything else (a hand edit) reads as no ids.
+    return [x for x in loaded if type(x) is int and 0 < x < 2**63]
 
 
 # --------------------------------------------------------------------------- #
@@ -189,7 +412,7 @@ def watch_filters(w: Watch):
 
     try:
         data = json.loads(w.filters) if w.filters else None
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         data = None
     adv = AdvancedSearch.from_dict(data)
     if not (isinstance(data, dict) and "near" in data):
@@ -340,12 +563,53 @@ def _watch_dict(w: Watch) -> dict:
     }
 
 
+def _firing_ids(blob: str | None) -> list[int]:
+    """A stored firing's ids as every surface opens them: the :data:`_MAX_FIRING_IDS` highest, newest first. A firing
+    stored by an older version holds up to 20,000 ids, oldest first; read this way it opens its latest and, being longer
+    than the cap, says so (row 1138)."""
+    return heapq.nlargest(_MAX_FIRING_IDS, _id_list(blob))
+
+
 def _match_dict(m: WatchMatch) -> dict:
+    ids = _firing_ids(m.article_ids)
     return {
         "matched_at": m.matched_at.isoformat() if m.matched_at else None,
         "n_articles": m.n_articles, "new_articles": m.new_articles,
-        "article_ids": _id_list(m.article_ids),
+        "article_ids": ids, "ids_capped": _ids_capped(m.n_articles, ids),
     }
+
+
+def _stored_filters_blob(stored: str | None) -> str | None:
+    """A watch's stored filter set in today's stored form, so a re-save of the same filters is not read as a change.
+
+    Stored text that is not a JSON object (unparseable, ``null``, a list) is read by watch_filters as the default
+    set, so it compares as the default set here too: re-saving the default filters is then not a change.
+    """
+    if not stored:
+        return None
+    try:
+        loaded = json.loads(stored)
+    except (ValueError, TypeError, RecursionError):
+        return None
+    if not isinstance(loaded, dict):
+        return None
+    try:
+        return _filters_blob(loaded)
+    except Exception:  # noqa: BLE001 - a stored set today's rules refuse (a merge, an older version, a hand edit)
+        pass
+    # Compared as the watch reads it: a set the reader takes as the default compares as the default; any other is never
+    # equal to a valid set, so saving valid filters over it is a change and is never refused for the old value.
+    from src.api.search_filters import AdvancedSearch
+
+    try:
+        adv = AdvancedSearch.from_dict(loaded)
+    except Exception:  # noqa: BLE001 - the reader cannot read it either: never equal, so saving over it is a change
+        return "\x00refused"
+    if not adv.is_default:
+        return "\x00refused"
+    # The default set, but watch_filters keeps an explicit NEAR whenever the stored set names one (its own default),
+    # and applies the reader's preference otherwise: compare as that, as _filters_blob keeps an explicit NEAR.
+    return _filters_blob({"near": adv.near}) if "near" in loaded else None
 
 
 def update_watch(session: Session, watch_id: int, **fields) -> Watch | None:
@@ -362,12 +626,16 @@ def update_watch(session: Session, watch_id: int, **fields) -> Watch | None:
         # the same query render deeper.
         adv = _adv_of_blob(_filters_blob(fields["filters"])) if new_filters else watch_filters(w)
         _refuse_exclusion_shape(str(fields["query"]) if new_query else w.query, session, adv)
-    if new_query:
+    if new_query and new_query != w.query:
         w.query = str(fields["query"]).strip()
+        w.last_seen_ids = None  # a different question: everything it matches is new to it (row 1146)
     if "threshold" in fields and fields["threshold"] is not None:
         w.threshold = max(0, int(fields["threshold"]))
     if "filters" in fields and fields["filters"] is not None:
-        w.filters = _filters_blob(fields["filters"])
+        blob = _filters_blob(fields["filters"])
+        if blob != _stored_filters_blob(w.filters):
+            w.last_seen_ids = None  # a different question: everything it matches is new to it (row 1146)
+        w.filters = blob
     if "window_days" in fields and fields["window_days"] is not None:
         w.window_days = max(1, int(fields["window_days"]))
     if "enabled" in fields and fields["enabled"] is not None:
@@ -397,8 +665,9 @@ def watch_history(session: Session, watch_id: int, *, limit: int = 50) -> list[d
 # Evaluation — the engine (runs after each scrape pass; ON by default)
 # --------------------------------------------------------------------------- #
 def _recent_matching(
-    session: Session, query: str, window_days: int, matcher: Matcher, adv=None
-) -> list[int]:
+    session: Session, query: str, window_days: int, matcher: Matcher, adv=None, *,
+    cutoff_naive: datetime | None = None, windows: _PassWindows | None = None,
+) -> array:
     """Article ids matching ``query`` whose date falls within ``window_days``.
 
     Uses published_at when present, else created_at (the ingest time) — so a freshly
@@ -407,31 +676,55 @@ def _recent_matching(
     ``adv`` is the watch's advanced filter set; its conditions narrow the matched ids in
     the same chunked lookup that reads the dates, so a watch saved from a filtered view
     fires on that view, never on the wider query.
+
+    Row 1138 (R1081): with the production matchers every match is read, unranked, and only those the window can hold
+    are kept as they stream by, so the count is exact however broad the query (it was the window among the best 20,000
+    by relevance). The ids come back as an ``array('q')``, 8 bytes each. ``windows`` lets one pass share its undated set
+    and a :class:`_DateWindow` between the watches of the same window length; ``cutoff_naive`` is the pass's cutoff.
+
+    Cost: the match list of the query is read whole (streamed, never held), and a row is read for each match the date
+    indexes cannot settle: those within a day of the cutoff, and, for a watch with advanced filters, every match in the
+    window, since its conditions are asked of the row.
     """
-    ids = matcher(session, query)
-    if not ids:  # None (no positive constraint) or [] (matched nothing) -> nothing fires
-        return []
+    if cutoff_naive is None:
+        cutoff_naive = (datetime.now(UTC) - timedelta(days=window_days)).replace(tzinfo=None)  # stored UTC is naive
     conds = adv.conditions(session) if adv is not None and not adv.is_default else []
     if conds:
         conds.append(Article.quarantined.isnot(True))
-    cutoff = datetime.now(UTC) - timedelta(days=window_days)
-    cutoff_naive = cutoff.replace(tzinfo=None)  # stored datetimes are naive UTC
-    rows: list[Any] = []
-    for i in range(0, len(ids), _IN_CHUNK):
-        chunk = ids[i : i + _IN_CHUNK]
-        rows.extend(
-            session.execute(
-                select(Article.id, Article.published_at, Article.created_at)
-                .where(Article.id.in_(chunk), *conds)
-            ).all()
-        )
-    recent = []
-    for aid, pub, created in rows:
-        when = pub or created
-        if when is not None and when.tzinfo is not None:
-            when = when.replace(tzinfo=None)  # normalise: stored UTC is naive
-        if when is None or when >= cutoff_naive:
-            recent.append(aid)
+    recent = array("q")
+    ids: Iterable[int]
+    if getattr(matcher, "takes_window", False):
+        shared = windows if windows is not None else _PassWindows()
+        edge = array("q")
+
+        def keep(aid: int) -> bool:
+            # built on the first match, so a query that matches nothing reads no index
+            where = shared.window(session, cutoff_naive).sort(aid)
+            if where == "in" and not conds:
+                recent.append(aid)
+            elif where != "out":
+                edge.append(aid)
+            return False
+
+        if matcher(session, query, keep=keep) is None:  # type: ignore[call-arg]
+            return recent
+        ids = edge
+    else:
+        ids = matcher(session, query) or []
+    # The rows are read for the articles whose date the indexes could not settle (and for every candidate when the
+    # watch has advanced filters). Each chunk is judged as it is read.
+    pending = ids if isinstance(ids, (list, array)) else list(ids)
+    for i in range(0, len(pending), _IN_CHUNK):
+        chunk = [int(a) for a in pending[i : i + _IN_CHUNK]]
+        rows = session.execute(
+            select(Article.id, Article.published_at, Article.created_at).where(Article.id.in_(chunk), *conds)
+        ).all()
+        for aid, pub, created in rows:
+            when = pub or created
+            if when is not None and when.tzinfo is not None:
+                when = when.replace(tzinfo=None)  # normalise: stored UTC is naive
+            if when is None or when >= cutoff_naive:
+                recent.append(aid)
     return recent
 
 
@@ -484,6 +777,24 @@ def _stop_if_spent(session: Session) -> None:
         raise StatementTimeout("the watch pass reached its deadline between watches")
 
 
+def _lower_mark(w: Watch, top: int) -> None:
+    """Row 1146: when a watch's mark is above the store's highest id, the newest articles were deleted since it was set
+    and SQLite may hand their ids out again; lower it to the top, so an article that reuses one of them is new."""
+    seen = _id_list(w.last_seen_ids)
+    if seen and max(seen) > top:
+        # An emptied store (top 0) keeps no mark: every article ingested later is new either way.
+        w.last_seen_ids = json.dumps(sorted({a for a in seen if a <= top} | {top})) if top > 0 else None
+
+
+def _pass_cutoff(pass_now: datetime, window_days: object) -> datetime | None:
+    """The naive cutoff of a window length for one pass, or None when no date can hold it (a stored length out of range
+    or not a number): that watch then fails alone, as it always did."""
+    try:
+        return (pass_now - timedelta(days=window_days)).replace(tzinfo=None)  # type: ignore[arg-type]
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def _evaluate_each(session: Session, now_naive: datetime, matcher: Matcher, stop: type[BaseException]) -> list[dict]:
     """:func:`evaluate_watches`' loop over the enabled watches. A ``stop`` (a deadline's) propagates; any other error is one
     bad watch's."""
@@ -491,40 +802,76 @@ def _evaluate_each(session: Session, now_naive: datetime, matcher: Matcher, stop
     watches = session.execute(
         select(Watch).where(Watch.enabled.is_(True), Watch.threshold > 0)
     ).scalars().all()
-    for w in watches:
+    pass_now = datetime.now(UTC)
+    from sqlalchemy import func
+
+    # The store's highest id as the pass starts: a firing records it as the watch's mark (row 1146), so "new" means
+    # ingested after that firing, whatever matched then.
+    pass_top = int(session.query(func.max(Article.id)).scalar() or 0)
+    windows = _PassWindows()
+    # One cutoff per window length for the whole pass, so the watches sharing it share one _DateWindow. The watches of
+    # one length run together (in their usual order otherwise), so one window is held at a time and dropped after the
+    # last of them. A window length no date can hold stays that watch's own error, raised inside its try below.
+    cutoffs = [_pass_cutoff(pass_now, w.window_days) for w in watches]
+    # Shortest windows first (the latest cutoff; stable, so listed order within a length): the cheapest and most
+    # time-sensitive are not the ones a deadline leaves for the next pass. A length no date can hold runs last.
+    order = sorted(range(len(watches)), key=lambda k: cutoffs[k] or datetime.min, reverse=True)
+    prev: datetime | None = None
+    for k in order:
+        w, cutoff = watches[k], cutoffs[k]
         _stop_if_spent(session)
+        if prev is not None and prev != cutoff:
+            windows.drop(prev)  # the watches of that length are done
+        prev = cutoff
+        _lower_mark(w, pass_top)  # before the watch's own read, so a watch that fails still has its mark kept true
         try:
+            if cutoff is None:
+                cutoff = (pass_now - timedelta(days=w.window_days)).replace(tzinfo=None)  # raises: this watch's error
             adv = watch_filters(w)
             if adv.is_default:
-                recent = _recent_matching(session, w.query, w.window_days, matcher)
+                recent = _recent_matching(session, w.query, w.window_days, matcher,
+                                          cutoff_naive=cutoff, windows=windows)
             else:
                 recent = _recent_matching(
                     session, w.query, w.window_days,
                     matcher if matcher is not _fts_matcher else _filtered_matcher(adv), adv,
+                    cutoff_naive=cutoff, windows=windows,
                 )
+            # Row 1146: new = ingested since the watch last fired: above its mark (ids are given in ingest order). It was
+            # "not among the 500 ids remembered", which past 500 matches counted old articles as new and fired the watch on
+            # every pass. Counted, never listed. Ids only, never a clock: an ingest time can be ahead of the firing's (a
+            # clock corrected, a merged article), and comparing them would count one article new on every pass. The cost
+            # is the stated limit: ids reused after a delete and refilled past the old mark between two passes are not new.
+            seen = _id_list(w.last_seen_ids)
+            mark = max(seen) if seen else None
+            n_new = len(recent) if mark is None else sum(1 for a in recent if a > mark)
         except stop:
             raise  # the pass's deadline, not this watch's fault: this watch stays unstamped (R695)
         except Exception as exc:  # noqa: BLE001 - one bad watch query must never break the pass
             if _deadline_stopped(exc):
                 raise  # the deadline surfaces here as the driver's interrupt; statement_deadline names it on the way out (R695)
+            log_failure(_LOG, "watch pass: one watch could not be evaluated", exc, level=logging.WARNING)
             w.last_evaluated_at = now_naive
             continue
         w.last_evaluated_at = now_naive
-        seen = _loads_ids(w.last_seen_ids)
-        new_ids = [a for a in recent if a not in seen]
-        if len(recent) >= w.threshold and new_ids:
+        if len(recent) >= w.threshold and n_new:
+            # Row 1138: the COUNT is every match in the window; the ids kept with a firing are the _MAX_FIRING_IDS highest
+            # (the latest ingested), newest first, so any surface that opens fewer still opens the latest. Every surface
+            # says so when it opens fewer than it counts.
+            listed = heapq.nlargest(_MAX_FIRING_IDS, recent)
             m = WatchMatch(
                 watch_id=w.id, matched_at=now_naive,
-                n_articles=len(recent), new_articles=len(new_ids),
-                article_ids=json.dumps(sorted(recent)),
+                n_articles=len(recent), new_articles=n_new,
+                article_ids=json.dumps(listed),
             )
             session.add(m)
             w.last_matched_at = now_naive
             # Remember this firing set (bounded) so we only fire again on NEW evidence.
-            w.last_seen_ids = json.dumps(sorted(recent)[-_MAX_SEEN:])
+            # The 500 highest ids it fired on (the form older versions read) and the store's top: the largest is the mark.
+            w.last_seen_ids = json.dumps(sorted(set(listed[:_MAX_SEEN]) | {pass_top}))
             row = {"id": w.id, "name": w.name, "query": w.query,
-                   "n_articles": len(recent), "new_articles": len(new_ids),
-                   "article_ids": sorted(recent)}
+                   "n_articles": len(recent), "new_articles": n_new,
+                   "article_ids": listed, "ids_capped": _ids_capped(len(recent), listed)}
             # The Lead card is where a firing reaches the reader, so the concept travels
             # with it -- otherwise the card names a count over a set the reader cannot
             # reconstruct from the query it also shows them.
@@ -533,6 +880,8 @@ def _evaluate_each(session: Session, now_naive: datetime, matcher: Matcher, stop
             if _d is not None:
                 row["cross_language"] = _d
             fired.append(row)
+    pos = {w.id: k for k, w in enumerate(watches)}
+    fired.sort(key=lambda r: pos[r["id"]])  # the order the watches are listed in, whatever order they ran in
     return fired
 
 
@@ -559,8 +908,9 @@ def recent_fired_watches(session: Session, *, within_hours: int = 48, limit: int
             "id": w.id, "name": w.name, "query": w.query,
             "n_articles": latest.n_articles, "new_articles": latest.new_articles,
             "matched_at": latest.matched_at.isoformat() if latest.matched_at else None,
-            "article_ids": _id_list(latest.article_ids),
+            "article_ids": _firing_ids(latest.article_ids),
         }
+        row["ids_capped"] = _ids_capped(latest.n_articles, row["article_ids"])  # type: ignore[arg-type]
         _c = watch_concept(session, w.query)
         _d = _c.disclosure() if _c is not None else None
         if _d is not None:
