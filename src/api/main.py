@@ -102,6 +102,7 @@ from src.safety.state_file import StateFileUnavailable
 
 # Configure logging using shared config
 from src.utils.access_log import install_access_line_filter
+from src.utils.log_query_scrub import query_shape
 from src.utils.logging_config import setup_logging, uvicorn_log_config
 from src.utils.url_utils import fetched_host_fields, off_the_source_site
 from src.versioned.store import SWAPPING_WORDS, LaneSwapping
@@ -1594,6 +1595,14 @@ async def health_check():
         # not be read says so (total null), never 0; so does one still starting (row 1084). Absent for a corpus with no segment
         # file (every corpus today).
         out["segments"] = segments
+    try:
+        from src.utils.log_query_scrub import STATE as _log_scrub
+
+        if _log_scrub.get("left"):
+            # Row 1237 (R1111): past search text could not be removed from these api log files; said, never claimed done.
+            out["api_log_query_text_left"] = list(_log_scrub["left"])
+    except Exception:  # noqa: BLE001 - health never fails on this question
+        pass
     return out
 
 
@@ -3424,7 +3433,7 @@ def search_articles(  # plain def -> Starlette threadpool (S2.5): the synchronou
     NEAR settings. The response's ``ordering`` states what order the list is in, because
     a relevance-ranked list is not a sample of anything (LESSONS.md, 2026-09-05).
     """
-    logger.info(f"Search request: query={query}, source={source}, limit={limit}, offset={offset}")
+    logger.info(f"Search request: {query_shape(query)}, limit={limit}, offset={offset}")  # row 1237: never the query
 
     # Treat "all"/"" as no provenance filter; otherwise it must be a known class.
     provenance = (provenance or "").strip().lower() or None
@@ -3847,7 +3856,7 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
       "the matched articles" of a 3-article corpus received every article they hold.
       Verified against the running app before the fix.
     """
-    logger.info(f"Export request: format={format}, query={query}, source={source}")
+    logger.info(f"Export request: format={format if format in ('csv', 'json') else '(other)'}, {query_shape(query)}")  # row 1237
 
     if format not in ("csv", "json"):
         raise HTTPException(status_code=400, detail="Unsupported format. Use 'csv' or 'json'.")
