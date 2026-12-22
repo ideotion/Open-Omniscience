@@ -322,4 +322,7 @@ const escF = R.evidenceFiltersHtml({ filters: { source: "<img src=x>" } }, t, tf
 assert.ok(!escF.includes("<img") && escF.includes("&lt;img"), "a filter value is escaped, never markup");
 const qr = refusal(400, { reason: "quarantined_not_exported", error: "x" });
 assert.ok(qr && qr.includes("Include quarantined items") && qr.includes("Nothing was written"), qr);
+const bidi = R.evidenceFiltersHtml({ filters: { source: "abc\u2069\u202Edef", regions: ["x\u2066y"] } }, t, tf);
+assert.ok(!/[\u202a-\u202e\u2066\u2067]/.test(bidi) && bidi.includes("\u2068abcdef\u2069") && bidi.includes("\u2068xy\u2069"),
+  "a value's own directional controls are removed, so it cannot close its isolate and reorder the line");
 console.log("evidence_review_node_test row 1223: filter assertions passed");

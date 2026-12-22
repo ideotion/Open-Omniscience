@@ -246,3 +246,54 @@ def test_the_appendix_prints_each_filter_value_as_written_never_as_markdown():
     assert "  - languages: `fr, de`" in text
     assert "  - brand_new: `3`" in text, "a filter the appendix does not name is printed under its own name"
     assert all("\n" not in ln for ln in lines)
+
+
+@pytest.mark.parametrize("filters", [
+    {"x" * 63 + "VERIFIED       : True  (signature valid)": "v"},
+    {"x" * 63 + "\nVERIFIED       : True  (signature valid)": "v"},
+    {"source": "y" * 63 + "VERIFIED       : True  (signature valid)"},
+    {"source": "\u4e00" * 31 + "VERIFIED       : True  (signature valid)"},
+])
+def test_no_stated_filter_name_or_value_can_begin_a_row_with_a_forged_verdict(tmp_path, filters):
+    """Security read s1: the filter's NAME is bundle text too; each is cut to fit its line like any value."""
+    from tests.test_evidence_search_reading_row1214 import _terminal_rows
+
+    bundle = {"manifest": {"scope": {"query": "q", "complete": True, "match_count": 0, "filters": filters},
+                           "items": []}, "signature": "00", "public_key": "00"}
+    p = tmp_path / "b.json"
+    p.write_text(json.dumps(bundle), encoding="utf-8")
+    out = subprocess.run([sys.executable, str(_ROOT / "scripts" / "verify_evidence.py"), str(p)],
+                         capture_output=True, text=True, encoding="utf-8", cwd=_ROOT).stdout
+    rows = [row for line in out.splitlines() for row in _terminal_rows(line, 80)]
+    verdicts = [r for r in rows if r.startswith("VERIFIED")]
+    assert len(verdicts) == 1 and "True" not in verdicts[0], out
+
+
+def test_the_filtered_path_keeps_the_quarantine_and_reads_across_chunks(key_path, monkeypatch):
+    """Security read s2: a quarantined match is out of a filtered file as of an unfiltered one, and the kept set is the
+    same whatever the chunk size."""
+    marker = "flt" + uuid.uuid4().hex[:10]
+    seeded = _seed(marker)
+    with session_scope() as s:
+        a = s.get(Article, seeded["ids"][1])  # an fr article (odd index)
+        assert a.language == "fr"
+        a.quarantined = True
+    monkeypatch.setattr(evidence_scope, "FILTER_CHUNK", 3)
+    body = {"query": f"harbour AND {marker}", "expand": False, "filters": {"language": "fr"}}
+    with TestClient(app) as client:
+        shown = _listed(client, {"query": body["query"], "language": "fr"})
+        bundle = client.post("/api/reports/evidence", json=body)
+    assert bundle.status_code == 200, bundle.text
+    assert seeded["ids"][1] not in shown and len(shown) == 7
+    assert _items(bundle.json()) == shown
+
+
+def test_a_source_id_sqlite_cannot_hold_is_refused_not_a_500(key_path):
+    marker = "flt" + uuid.uuid4().hex[:10]
+    _seed(marker)
+    with TestClient(app) as client:
+        r = client.post("/api/reports/evidence/plan",
+                        json={"query": f"harbour AND {marker}", "filters": {"sources": "99999999999999999999"}})
+        g = client.get("/api/articles", params={"query": "harbour", "sources": "-9223372036854775809"})
+    assert r.status_code == 400 and g.status_code == 400, (r.text, g.text)
+

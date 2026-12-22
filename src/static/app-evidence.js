@@ -134,7 +134,9 @@
         "mentions_from", "mentions_to"];
       const f = plan && plan.filters;
       if (!f || typeof f !== "object") return "";
-      const iso = (w) => "\u2068" + String(w) + "\u2069";
+      // a value's own directional controls are removed first, so it cannot close its isolate early and reorder the
+      // rest of the line (security read s1)
+      const iso = (w) => "\u2068" + String(w).replace(/[\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c]/g, "") + "\u2069";
       const list = (v) => (Array.isArray(v) ? v : [v]).map(iso).join(", ");
       const has = (k) => f[k] != null && f[k] !== "";
       const range = (a, b) => (has(a) ? iso(f[a]) : "…") + " – " + (has(b) ? iso(f[b]) : "…");

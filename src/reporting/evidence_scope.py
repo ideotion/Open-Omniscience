@@ -179,7 +179,9 @@ def _filtered_scope_ids(
         raise search_query_http_error(exc, "Invalid query: ") from exc
     if not matched:
         return []
-    ordered = sorted(set(matched))
+    # sorted in place, no copy: the matches are held once (ids only, about 30 MB per million) and kept chunk by chunk
+    matched.sort()
+    ordered = matched
     kept: list[int] = []
     # each chunk's ids are ONE bound JSON value read by json_each: an expanding IN of thousands of ids is compiled per
     # statement, which cost seconds per million matches (row 1223 read o2), and a JSON value has no bind-count limit
