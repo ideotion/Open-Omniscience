@@ -26,10 +26,10 @@ from collections import deque
 from datetime import UTC, datetime
 from typing import Any
 
-#: The most raw JSON the slot asks for (``diagnostics_slots``). MEASURED on this module's own test: the
-#: fixed part with all nine rails and the not-joined codes of a country and of a non-country in the tally
-#: is 1,046 bytes, and one opening is 205 (not a country) to 262 bytes (a country), so 2,400 keeps about the
-#: five newest; the tally covers every opening whatever the cut.
+#: The most raw JSON the slot asks for (``diagnostics_slots``). MEASURED again with ten rails (conflict, row
+#: 1150): the fixed part with every rail and the not-joined codes of a country and of a non-country in the
+#: tally is about 1,200 bytes, and one opening is 212 (not a country) to 282 bytes (a country), so 2,400 keeps
+#: about the four newest; the tally covers every opening whatever the cut, and the cut is named.
 DEFAULT_MAX_BYTES = 2_400
 
 #: The newest openings kept in memory (the member shows as many of them as fit).
