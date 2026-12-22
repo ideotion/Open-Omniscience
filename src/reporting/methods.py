@@ -51,6 +51,17 @@ def _visible(ch: str) -> str:
     return f"<U+{ord(ch):04X}>"
 
 
+_CELL_ENTITIES = {"&": "&amp;", "\\": "&#92;", "|": "\\|", "<": "&lt;", ">": "&gt;"}
+
+
+def _cell(text: str) -> str:
+    """Row 1261: a fetched title, source name or URL as one provenance-table cell: one line with its invisible controls
+    shown (:func:`_one_line`), and every character that could end the cell or become markup escaped: a pipe as ``\\|``
+    as before, a backslash (which could otherwise un-escape that pipe) and raw HTML as entities, so the cell shows the
+    text as it is and the table keeps its columns."""
+    return "".join(_CELL_ENTITIES.get(ch, ch) for ch in _one_line(text))
+
+
 def _one_line(text: str) -> str:
     """A value printed into one Markdown line: every line break becomes a space, so a query or case name cannot add
     lines of its own (a fake count line, a heading) to the appendix; FTS reads any whitespace the same way. Row 1261:
@@ -177,10 +188,9 @@ def build_methods_markdown(
     rows: list[str] = []
     for i, a in enumerate(articles, 1):
         pub = a.published_at.date().isoformat() if a.published_at else ""
-        # row 1261: a fetched title, source name or URL is one line with its invisible controls shown, like the query
-        src = _one_line(getattr(a.source, "name", "") or "").replace("|", "\\|")
-        title = _one_line(a.title or "(untitled)").replace("|", "\\|")
-        url = _one_line(a.url).replace("|", "\\|")
+        src = _cell(getattr(a.source, "name", "") or "")
+        title = _cell(a.title or "(untitled)")
+        url = _cell(a.url)
         rows.append(f"| {i} | {title} | {src} | {pub} | {url} | `{a.hash}` |")
     n = len(rows)
     lines: list[str] = []

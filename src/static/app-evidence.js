@@ -113,7 +113,9 @@
     function evVisible(s) {
       // a line break or tab reads as a space, as the appendix prints it; the second class is methods.py's
       // _INVISIBLE_LETTERS (invisible, though not controls)
-      return String(s == null ? "" : s).replace(/\r\n|[\t\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/g, " ")
+      // (one final break is dropped, as Python's splitlines drops it)
+      return String(s == null ? "" : s).replace(/(?:\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029])$/, "")
+        .replace(/\r\n|[\t\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/g, " ")
         .replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180f\u3164\uffa0]/gu, (ch) =>
         (ch === "\u200c" || ch === "\u200d") ? ch
           : "<U+" + ch.codePointAt(0).toString(16).toUpperCase().padStart(4, "0") + ">");

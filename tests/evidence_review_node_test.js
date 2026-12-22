@@ -372,3 +372,5 @@ console.log("evidence_review_node_test row 1214: reading assertions passed");
 // row 1261 reads: line breaks read as spaces like the appendix; invisible letters (not controls) are shown too
 assert.strictEqual(R.evVisible("a\r\nb\u2028c\u0085d"), "a b c d");
 assert.strictEqual(R.evVisible("x\u034fy\u3164z\u2764\ufe0f"), "x<U+034F>y<U+3164>z\u2764\ufe0f");
+assert.strictEqual(R.evVisible("a\n"), "a");
+assert.strictEqual(R.evVisible("a\n\n"), "a ");

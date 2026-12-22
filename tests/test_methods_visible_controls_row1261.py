@@ -10,6 +10,7 @@ which shape letters in Persian, Indic scripts and emoji, are kept. The review's 
 
 from __future__ import annotations
 
+import re
 import unicodedata
 
 from src.reporting.methods import _code_span, _one_line, _reading_lines, build_methods_markdown
@@ -62,6 +63,15 @@ def test_invisible_letters_and_fetched_provenance_cells_are_shown_too():
     md = build_methods_markdown([_Art()], query="q", case_name=None, notes=None, corpus_total=1,
                                 corpus_range=(None, None))
     row = next(x for x in md.splitlines() if x.startswith("| 1 |"))
-    assert "Real<U+202E> title \\| 2 \\| fake \\|" in row and "So<U+202E>urce" in row and "/<U+2066>x" in row
+    assert "Real&lt;U+202E&gt; title \\| 2 \\| fake \\|" in row, row
+    assert "So&lt;U+202E&gt;urce" in row and "/&lt;U+2066&gt;x" in row
+    assert len(re.findall(r"(?<!\\)\|", row)) == 7, "six cells: a backslash or pipe in a title cannot add a column"
     assert not any(x.startswith("| 2 |") for x in md.splitlines()), "a title cannot add a table row"
     assert "invisible characters shown as <U+code>; the evidence bundle holds the exact text" in md
+
+
+def test_a_cell_writes_pipes_backslashes_and_markup_as_entities():
+    from src.reporting.methods import _cell
+
+    assert _cell("a\\|b <a href=x>t</a> & c") == "a&#92;\\|b &lt;a href=x&gt;t&lt;/a&gt; &amp; c"
+    assert _cell("https://e.example/a?b=1&c=%20#f") == "https://e.example/a?b=1&amp;c=%20#f"
