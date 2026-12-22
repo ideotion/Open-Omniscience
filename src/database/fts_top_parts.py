@@ -60,6 +60,10 @@ _LOG = logging.getLogger(__name__)
 
 #: A query with more phrases than this is ranked as before: each phrase costs a count and a list read in every file.
 MAX_PHRASES = 16
+#: The most tokens one row may hold here: more than any article (some 30 MB of text), and few enough that the score loop
+#: (``global_rank._freq``, one step per counted word, which no statement deadline can stop) stays near a second. A size
+#: past it in a part's index or lists is no build's: the search ranks as before.
+MAX_ROW_TOKENS = 1 << 24
 
 
 def _driver_errors() -> tuple[type[BaseException], ...]:
@@ -306,7 +310,10 @@ def _lengths(f: _File, ids: Sequence[int]) -> dict[int, int]:
     for at in range(0, len(ids), gr._CHUNK):
         for rid, sz in f.reads.execute("SELECT id, sz FROM article_fts_docsize WHERE id IN (SELECT value FROM json_each(:ids))",
                                        {"ids": gr._ids_json(ids[at : at + gr._CHUNK])}):
-            out[int(rid)] = sum(gr._varints(bytes(sz or b"")))
+            d = sum(gr._varints(bytes(sz or b"")))
+            if d > MAX_ROW_TOKENS:
+                raise _No("bad_list")  # a size no article has (FTS5 reads only 31 bits of it): never scored here
+            out[int(rid)] = d
     return out
 
 
@@ -395,6 +402,8 @@ def _counts_from_scores(f: _File, plan: Any, weights: tuple[float, float]) -> No
             b_n = gr._count_from(s_b, local_idf, float(d), avgdl)
         except ArithmeticError:
             continue
+        if t_n < 0 or b_n < 0 or t_n + b_n > d:
+            continue  # no count of this row: read again below
         a = gr._freq(t_n, b_n, weights)
         again = -local_idf * ((a * (gr.K1 + 1.0)) / (a + gr.K1 * (1 - gr.B + gr.B * d / avgdl))) if a > 0 else 0.0
         if a <= 0 or abs(again - s) > 1e-12 * max(1e-300, abs(s)):
@@ -420,6 +429,8 @@ def _prepare(label: int, reads: Any, gate: str, leaving: list[int] | None, plan:
 
     totals = gr.file_totals(reads)
     if totals is None:
+        if reads.execute("SELECT 1 FROM article_fts_docsize LIMIT 1", {}).fetchone() is not None:
+            raise _No("bad_list")  # rows but no statistics: a damaged index, never left out of a page that says exact
         return None  # an empty index: no row, no statistics
     if gr._tokenizer_of(reads) != tok:
         raise _No("tokenizer")  # other terms: the library's statistics would add up words that differ
@@ -473,9 +484,10 @@ def _prepare(label: int, reads: Any, gate: str, leaving: list[int] | None, plan:
         aid, tn, bn, d = row
         if aid in changed or aid > watermark:
             continue
+        if listed_len.setdefault(aid, d) != d:
+            raise _No("bad_list")  # two lists give one row two lengths: no build's
         for pi in by_term[str(term)]:
             f.counts[pi][aid] = (tn, bn)
-        listed_len[aid] = d
     for p in plan.phrases:
         m = meta[plan.terms[p.index]]
         f.listed[p.index] = (float(m[8]), gr.idf(int(m[3]), int(m[5])), float(m[4]) / float(m[3]))
@@ -495,7 +507,9 @@ def _prepare(label: int, reads: Any, gate: str, leaving: list[int] | None, plan:
     return f
 
 
-_BAD_VALUE = (TypeError, ValueError, OverflowError)  # text in a column that is not STRICT, or an infinity made an integer
+#: A stored value no build writes: text in a column that is not STRICT, an infinity made an integer, a truncated varint,
+#: a zero where a count divides.
+_BAD_VALUE = (TypeError, ValueError, IndexError, ArithmeticError)
 
 
 def _sane(m: Any) -> bool:
@@ -518,7 +532,7 @@ def _listed_row(aid: Any, tn: Any, bn: Any, d: Any) -> tuple[int, int, int, int]
         return None
     aid, tn, bn, d = row
     # A word appears at most once per token: a larger count is no build's, and the score loop runs once per counted word.
-    return row if min(row) >= 0 and tn + bn <= d else None
+    return row if min(row) >= 0 and tn + bn <= d <= MAX_ROW_TOKENS else None
 
 
 def _owner_ranges(seg_set: Any) -> list[tuple[int, int]]:
@@ -573,10 +587,12 @@ def parts_page(session: Any, seg_set: Any, plan: Any, k: int, *, weights: tuple[
             return no(exc.reason)
         except gr.TextMoved:
             return no("length_moved")
-        except _BAD_VALUE:
-            # A part's index statistics, change log or lists hold a value no build writes (the tables are not STRICT): the
-            # search ranks as before, as it does for a part it cannot read.
-            return no("bad_list")
+        except _BAD_VALUE as exc:
+            # A file's index statistics, change log or lists hold a value no build writes (the tables are not STRICT): the
+            # search ranks as before, as segment_search.fan_out does for a part it cannot read. It only ever falls back, never
+            # a page; a bug of these classes would fall back too, so its class is logged.
+            _LOG.warning("search top lists over parts: a stored value could not be used (%s)", type(exc).__name__)
+            return no("bad_value")
 
 
 def _prepare_parts(stack: contextlib.ExitStack, seg_set: Any, gate: str, leaving: list[int], plan: Any, k: int,
@@ -654,7 +670,7 @@ def _rank(files: list[_File], plan: Any, k: int, weights: tuple[float, float], c
         if f.region > 0.0:
             unseen = max(unseen, f.region * factor(f))
     if not math.isfinite(unseen):
-        raise _No("bad_list")  # an infinity or NaN (max() drops a NaN silently) would make any page pass: never trusted
+        raise _No("bad_list")  # an infinite bound would make any page fail; the inputs are checked finite before this
     scores: dict[int, float] = {}
     upper: dict[int, float] = {}
     owner: dict[int, _File] = {}
@@ -697,6 +713,10 @@ def _rank(files: list[_File], plan: Any, k: int, weights: tuple[float, float], c
         for f in {id(owner[i]): owner[i] for i in batch}.values():
             mine = [i for i in batch if owner[i] is f]
             lens, got = gr._read_candidates(f.reads, plan.phrases, mine, f.totals, {p.match: f.hits.get(p.index, 0) for p in plan.phrases})
+            for i in mine:  # the score loop runs once per counted word: a size or count no article has is never scored
+                d = lens.get(i, f.lengths.get(i, 0))
+                if d > MAX_ROW_TOKENS or any(sum(got.get(p.match, {}).get(i, (0, 0))) > d for p in plan.phrases):
+                    raise _No("bad_list")
             for p in plan.phrases:
                 for i in mine:
                     if i in got.get(p.match, {}):

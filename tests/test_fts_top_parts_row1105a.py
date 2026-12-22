@@ -58,6 +58,16 @@ def _whole_scores(whole: Path, match: str) -> dict[int, float]:
         eng.dispose()
 
 
+def _varint(v: int) -> bytes:
+    """SQLite's FTS5 varint for ``v`` (big-endian 7-bit groups), as the docsize and averages records hold it."""
+    out = [v & 0x7F]
+    v >>= 7
+    while v:
+        out.append(0x80 | (v & 0x7F))
+        v >>= 7
+    return bytes(reversed(out))
+
+
 def _right(got: list[int], scores: dict[int, float], k: int) -> bool:
     """``got`` is the one-file page: the same ids in the same order as the one file lists them (near-ties by id, R1047)."""
     return got == gr._tie_sorted(scores)[:k]
@@ -624,6 +634,10 @@ def test_a_lifted_bound_holds_whatever_the_library_statistics_become():
     ("changes", "article_id", "x"),  # a change-log row no trigger writes
     ("changes", "article_id", 1e999),
     ("index", "block", "x"),  # the part's own FTS5 statistics damaged
+    ("index", "block", b"\x80"),  # a truncated varint
+    ("index", "block", b""),  # no statistics for rows the part holds: never left out of a page that says exact
+    ("docsize", "sz", _varint(2**40) + _varint(3)),  # a size no article has (FTS5 reads 31 bits of it)
+    ("both", "", 2**40),  # the size and the list forged together: the score loop would run 2**40 times
 ])
 def test_a_list_with_a_value_no_build_writes_is_not_trusted(tmp_path, monkeypatch, table, column, value):
     """A damaged or forged value in a part's list is refused as bad_list (the search ranks as before), never a page and never
@@ -631,11 +645,15 @@ def test_a_list_with_a_value_no_build_writes_is_not_trusted(tmp_path, monkeypatc
     rng = random.Random(5)
     monkeypatch.setattr(fts_top, "DEPTH", 12)
     split, _whole = _library(tmp_path, monkeypatch, 3, rng, lists=(False, True, True))
-    name = {"words": fts_top.WORDS, "top": fts_top.TOP, "changes": fts_top.CHANGES, "index": "article_fts_data"}[table]
+    name = {"words": fts_top.WORDS, "top": fts_top.TOP, "changes": fts_top.CHANGES, "index": "article_fts_data",
+            "docsize": "article_fts_docsize", "both": ""}[table]
     for path in _part_paths(split):
         con = sqlite3.connect(path, isolation_level=None)
         try:
-            if table == "changes":
+            if table == "both":
+                con.execute("UPDATE article_fts_docsize SET sz = ?", (_varint(value) + _varint(0),))
+                con.execute(f"UPDATE {fts_top.TOP} SET len = ?, title_n = ?, body_n = 0", (value, value))  # noqa: S608  # nosec B608 # test constants
+            elif table == "changes":
                 con.execute(f"INSERT INTO {name}({column}) VALUES (?)", (value,))  # noqa: S608  # nosec B608 # test constants
             elif table == "index":
                 con.execute(f"UPDATE {name} SET {column} = ? WHERE id = 1", (value,))  # noqa: S608  # nosec B608 # test constants
@@ -651,7 +669,7 @@ def test_a_list_with_a_value_no_build_writes_is_not_trusted(tmp_path, monkeypatc
             out: list = []
             plan = fts_top.plan_of(s, fts.build_match("harbour", grammar=True))
             assert fts_top_parts.parts_page(s, sset, plan, 5, outcome=out) is None
-            assert out and out[-1].reason == "bad_list"
+            assert out and out[-1].reason in ("bad_list", "bad_value")
     finally:
         eng.dispose()
         sset.close()
@@ -734,6 +752,77 @@ def test_the_request_deadline_on_the_sessions_own_read_is_raised_not_a_fallback(
             with pytest.raises(maintenance.StatementTimeout), maintenance.statement_deadline(s, seconds=0.01):
                 fts_top_parts.top_page_over_parts(s, sset, "harbour", 3, cap=3)
             assert fts_top.STATS.get("parts_error", 0) == 0
+    finally:
+        eng.dispose()
+        sset.close()
+
+
+def test_a_stored_value_no_build_writes_is_refused_where_it_is_parsed():
+    """The checks themselves, without a library: a count above the row's length or past any article's size, a negative
+    count, text; a meta row with fewer tokens than matching rows, or text."""
+    lr = fts_top_parts._listed_row
+    assert lr(7, 2, 1, 50) == (7, 2, 1, 50)
+    assert lr(7, 10**12, 0, 50) is None and lr(7, 30, 30, 50) is None  # more words than the row holds
+    assert lr(7, 1, 0, fts_top_parts.MAX_ROW_TOKENS + 1) is None  # a size no article has
+    assert lr(7, -1, 0, 50) is None and lr("x", 1, 0, 50) is None
+    good = ("w", 1.0, 1.0, 10, 200, 5, 9, 0, 1.5, 12, 12)
+    assert fts_top_parts._sane(good)
+    assert not fts_top_parts._sane(good[:4] + (4,) + good[5:])  # 4 tokens, 5 matching rows
+    assert not fts_top_parts._sane(good[:3] + ("x",) + good[4:])
+    assert not fts_top_parts._sane(good[:8] + (float("inf"),) + good[9:])
+
+
+def test_two_lists_giving_one_row_two_lengths_are_refused(tmp_path, monkeypatch):
+    """A row on two words' lists has one length: a forged row on one list, whose length the other list's row would put back
+    before the check, is refused, never scored with its count."""
+    rng = random.Random(83)
+    monkeypatch.setattr(fts_top, "DEPTH", 40)
+    split, _whole = _library(tmp_path, monkeypatch, 3, rng, lists=(False, True, True))
+    for path in _part_paths(split):
+        con = sqlite3.connect(path, isolation_level=None)
+        try:
+            both = con.execute(f"SELECT article_id FROM {fts_top.TOP} WHERE term IN ('harbour', 'rail')"  # noqa: S608  # nosec B608 # a module constant
+                               " GROUP BY article_id HAVING count(*) = 2").fetchall()
+            assert both  # rows on both lists, so the forged length meets the other list's
+            for (aid,) in both:
+                con.execute(f"UPDATE {fts_top.TOP} SET title_n = 10000000, body_n = 0, len = 10000000"  # noqa: S608  # nosec B608 # a module constant
+                            " WHERE term = 'harbour' AND article_id = ?", (aid,))
+        finally:
+            con.close()
+    monkeypatch.setenv("OO_DATA_DIR", str(split))
+    sset = g._open(split)
+    eng = app_sqlite_engine(split / "open_omniscience.db")
+    try:
+        with Session(eng) as s:
+            out: list = []
+            plan = fts_top.plan_of(s, fts.build_match("harbour rail", grammar=True))
+            assert fts_top_parts.parts_page(s, sset, plan, 5, outcome=out) is None
+            assert out and out[-1].reason in ("bad_list", "length_moved")
+    finally:
+        eng.dispose()
+        sset.close()
+
+
+def test_a_lost_connection_rolls_the_session_back_and_the_search_goes_on(tmp_path, monkeypatch):
+    """Only a lost connection needs the session's transaction ended: then it is, and the session stays usable."""
+    from sqlalchemy.exc import OperationalError
+
+    m, split, sset = _app_split(tmp_path, monkeypatch, 89)
+    eng = app_sqlite_engine(split / "open_omniscience.db")
+
+    def lost(*_a, **_k):
+        raise OperationalError("SELECT 1", {}, sqlite3.OperationalError("lost"), connection_invalidated=True)
+
+    try:
+        with Session(eng) as s:
+            rollbacks: list = []
+            real_rollback = s.rollback
+            monkeypatch.setattr(s, "rollback", lambda: (rollbacks.append(1), real_rollback())[1])
+            monkeypatch.setattr(fts_top_parts, "parts_page", lost)
+            monkeypatch.setattr(fts_top_parts, "_capped_over_parts", lambda *_a, **_k: True)
+            assert fts_top_parts.top_page_over_parts(s, sset, "harbour", 3, cap=3) is None
+            assert rollbacks == [1]
+            assert s.execute(text("SELECT 1")).scalar() == 1
     finally:
         eng.dispose()
         sset.close()
