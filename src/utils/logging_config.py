@@ -29,14 +29,33 @@ Author: Ideotion
 """
 
 import logging
+import os
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from src.monitoring.secret_scrub import protect_handler
 
-# Ensure audit directory exists
-AUDIT_DIR = Path(__file__).parent.parent.parent / "audit"
+# Ensure audit directory exists. Row 1238: ``OO_AUDIT_DIR`` moves it (the test suite points it at a folder of its own, so a panic
+# wipe a test makes never reaches the real logs); the panic wipe erases this same folder, wherever it is.
+AUDIT_DIR = Path(os.path.abspath(os.environ.get("OO_AUDIT_DIR") or (Path(__file__).parent.parent.parent / "audit")))
 AUDIT_DIR.mkdir(exist_ok=True, parents=True)
+
+#: Row 1238: the log files the app's modules set up in ``AUDIT_DIR`` (``setup_logging(name)`` writes ``<name>.log``). The panic wipe
+#: erases these, their rotations and their lock and temp files, and nothing else in the folder, so a folder ``OO_AUDIT_DIR`` names
+#: that holds other programs' logs keeps them. tests/test_panic_wipe_audit_logs_row1238.py checks every ``setup_logging`` call in
+#: ``src`` names one of these; a file set up under another name in this process is added to ``OPENED_LOG_FILES`` and erased too.
+APP_LOG_FILES = (
+    "api.log",
+    "api.keyword.log",
+    "api.keyword_analysis.log",
+    "duckduckgo.log",
+    "services.article_intelligence.log",
+    "source_management_api.log",
+    "source_manager.log",
+)
+#: Rotations the handlers keep (``backupCount``): the wipe takes ``<file>.1`` .. ``<file>.5`` as the app's, no other number.
+LOG_ROTATIONS = 5
+OPENED_LOG_FILES: set[str] = set()
 
 
 def setup_logging(
@@ -66,10 +85,16 @@ def setup_logging(
 
     # File handler (rotating log)
     file_path = AUDIT_DIR / log_file
+    if log_file == "api.log":
+        # Row 1237 (R1111): past search text out of the api log and its rotations, once, before the handler opens the file.
+        from src.utils.log_query_scrub import scrub_api_logs
+
+        scrub_api_logs(AUDIT_DIR, log_file)
+    OPENED_LOG_FILES.add(file_path.name)
     file_handler = RotatingFileHandler(
         filename=file_path,
         maxBytes=10 * 1024 * 1024,  # 10 MB
-        backupCount=5,
+        backupCount=LOG_ROTATIONS,
         encoding="utf-8",
     )
     file_handler.setLevel(level)
@@ -89,6 +114,14 @@ def setup_logging(
     # ``logger.exception`` among them) carries what the exception said, and the audit file keeps it.
     logger.addHandler(protect_handler(file_handler))
     logger.addHandler(protect_handler(console_handler))
+    if log_file == "api.log":
+        from src.utils.log_query_scrub import STATE as scrub_state
+
+        if scrub_state.get("left"):
+            logger.warning(
+                "Past search text could not be removed from %d api log item(s) (a file, or the log folder); the next start tries again (row 1237)",
+                len(scrub_state["left"]),
+            )
 
     return logger
 

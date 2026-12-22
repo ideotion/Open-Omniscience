@@ -33,6 +33,8 @@ from __future__ import annotations
 import logging
 import os as _os
 import re
+import sqlite3
+import threading
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -119,6 +121,89 @@ _HAS_WORD_CHAR = re.compile(r"\w", re.UNICODE)
 
 class SearchQueryError(ValueError):
     """Raised when a search query cannot be parsed (e.g. unbalanced parentheses)."""
+
+
+#: Row 1198: the longest search, in characters. A search that long is pasted text, not a typed question; the same bound
+#: the claim checker's query takes (src/api/claims.py).
+QUERY_MAX_CHARS = 2000
+#: Row 1198: the deepest nesting of brackets a search may have. The parser recurses once per level, so a query of many
+#: "(" ran out of Python's stack (a RecursionError, a 500); every reader's search sits far below this.
+QUERY_MAX_DEPTH = 32
+#: Row 1198: the two refusals, translation keys (x12). The length sentence names :data:`QUERY_MAX_CHARS` (a test keeps them
+#: equal); the depth sentence names no number, because SQLite's own MATCH parser can refuse a query well inside
+#: :data:`QUERY_MAX_DEPTH` (its stack holds about 100 entries, and some shapes spend six a level: see _refuse_unreadable_match).
+QUERY_TOO_LONG = "This search is too long. A search can have at most 2,000 characters."
+QUERY_TOO_DEEP = "This search has too many brackets inside one another. Use fewer levels of brackets."
+#: The code the API gives either refusal (a 422).
+QUERY_LIMIT_CODE = "query_too_complex"
+
+
+class QueryTooComplexError(SearchQueryError):
+    """Row 1198: the query is longer than :data:`QUERY_MAX_CHARS` or nests brackets deeper than
+    :data:`QUERY_MAX_DEPTH`. Its text is :data:`QUERY_TOO_LONG` or :data:`QUERY_TOO_DEEP`. Not a half-typed query: a
+    caller that retries a bad query as a quoted phrase (the omnibar) must not, since the phrase is as long."""
+
+
+def check_query_limits(query: str | None) -> None:
+    """Row 1198: refuse a query past either bound before any work is done on it (:class:`QueryTooComplexError`).
+    The depth counted here is that of the brackets outside quotes; the parser counts again as it descends."""
+    if not query:
+        return
+    if len(query) > QUERY_MAX_CHARS:
+        raise QueryTooComplexError(QUERY_TOO_LONG)
+    depth = 0
+    quoted = False
+    for ch in query:
+        if ch == '"':
+            quoted = not quoted
+        elif quoted:
+            continue
+        elif ch == "(":
+            depth += 1
+            if depth > QUERY_MAX_DEPTH:
+                raise QueryTooComplexError(QUERY_TOO_DEEP)
+        elif ch == ")" and depth:
+            depth -= 1
+
+
+#: Row 1198: one in-memory FTS5 table per thread, only ever handed a MATCH to parse; False where this Python's
+#: sqlite3 has no FTS5 (then the check is skipped, and the search reports what SQLite says, as before).
+_MATCH_PROBE = threading.local()
+
+
+def _match_probe() -> sqlite3.Connection | None:
+    con = getattr(_MATCH_PROBE, "con", None)
+    if con is None:
+        try:
+            con = sqlite3.connect(":memory:")
+            con.execute("CREATE VIRTUAL TABLE match_probe USING fts5(title, content)")
+        except sqlite3.Error:
+            con = False
+        _MATCH_PROBE.con = con
+    return con if isinstance(con, sqlite3.Connection) else None
+
+
+def _refuse_unreadable_match(match: str | None) -> str | None:
+    """Row 1198: SQLite's FTS5 parser has a fixed stack (about 100 entries); a MATCH nested past it fails at search time
+    with "parser stack overflow" (a 500). How deep that is depends on the shape: "a (b OR c OR d -(" spends six entries a
+    level, so 11 typed levels overflow, while plain brackets reach 32. So the rendered MATCH is handed to an empty
+    in-memory FTS5 table first, which parses it exactly as the search will, and an overflow is refused by name
+    (:data:`QUERY_TOO_DEEP`). Any other error is left for the search itself to report, as before."""
+    if not match or "(" not in match:
+        return match
+    con = _match_probe()
+    if con is None:
+        return match
+    overflow = False
+    try:
+        con.execute("SELECT rowid FROM match_probe WHERE match_probe MATCH ?", (match,)).fetchall()
+    except sqlite3.OperationalError as exc:
+        overflow = "parser stack overflow" in str(exc)
+    if overflow:
+        # Raised outside the except: the refusal must not carry SQLite's error as its context (http_detail would then
+        # withhold the sentence as a driver's words).
+        raise QueryTooComplexError(QUERY_TOO_DEEP)
+    return match
 
 
 @dataclass
@@ -253,6 +338,7 @@ class _Parser:
         self._tokens = tokens
         self._i = 0
         self._grammar = grammar
+        self._depth = 0  # row 1198: brackets open around the current atom
 
     def _peek(self):
         return self._tokens[self._i] if self._i < len(self._tokens) else None
@@ -308,7 +394,12 @@ class _Parser:
     def _parse_atom(self):
         tok = self._next()
         if tok == "(":
+            # Row 1198: the bound holds in the parser itself, whatever a caller checked before.
+            if self._depth >= QUERY_MAX_DEPTH:
+                raise QueryTooComplexError(QUERY_TOO_DEEP)
+            self._depth += 1
             inner = self._parse_or()
+            self._depth -= 1
             if self._peek() != ")":
                 raise SearchQueryError("unbalanced parentheses: missing ')'")
             self._next()  # consume ')'
@@ -497,6 +588,58 @@ def _render(
     raise AssertionError(f"unknown node type: {type(node)!r}")
 
 
+#: Row 1121 (regression audit G-1): an OR alternative made only of exclusions ("-a OR -b", "c OR -a") names every article
+#: but some; FTS5 cannot run it, and the renderer dropped it (the whole corpus listed, or the exclusion lost). Refused.
+EXCLUSIONS_IN_OR = (
+    "An alternative of OR is made only of exclusions (NOT … or -word), which a search cannot run. "
+    "Write a word to find in it, or put the exclusion outside the OR."
+)
+#: An exclusion of a group made only of exclusions ("NOT (-a)") is refused for the same reason.
+EXCLUSION_OF_EXCLUSIONS = "An exclusion of exclusions (NOT (NOT …)) cannot be searched. Write the words to find instead."
+#: The code the API gives either refusal; the two sentences are translation keys (x12).
+EXCLUSION_SHAPE_CODE = "exclusion_shape"
+
+
+class ExclusionShapeError(SearchQueryError):
+    """Row 1121: the query parses, but an exclusion sits where no search can run it (:data:`EXCLUSIONS_IN_OR`,
+    :data:`EXCLUSION_OF_EXCLUSIONS`). Not a half-typed query: a caller that retries a bad query as a quoted phrase (the
+    omnibar) must not, since the phrase would find the very words the reader excluded."""
+
+
+def _exclusions_only_group(node) -> bool:
+    return isinstance(node, _AndGroup) and not node.includes and bool(node.excludes)
+
+
+def _lift_exclusions(node):
+    """Row 1121 (G-1): a group made only of exclusions inside an AND (``(-a) c``, ``(NOT a) AND (NOT b)``) is its
+    exclusions applied to that AND, so they move up to it; the renderer dropped them before (``c`` alone was searched,
+    or nothing and so the whole corpus). One inside an OR, or excluded itself, cannot be run: refused, never dropped.
+    Every other query comes back as the same tree, so its MATCH is unchanged."""
+    if isinstance(node, _Or):
+        kids = [_lift_exclusions(c) for c in node.children]
+        if any(_exclusions_only_group(c) for c in kids):
+            raise ExclusionShapeError(EXCLUSIONS_IN_OR)
+        return _Or(kids)
+    if isinstance(node, _AndGroup):
+        inc: list = []
+        exc: list = []
+        for c in node.includes:
+            c = _lift_exclusions(c)
+            if _exclusions_only_group(c):
+                exc.extend(c.excludes)
+            else:
+                inc.append(c)
+        for c in node.excludes:
+            c = _lift_exclusions(c)
+            if _exclusions_only_group(c):
+                raise ExclusionShapeError(EXCLUSION_OF_EXCLUSIONS)
+            exc.append(c)
+        if len(inc) == 1 and not exc:
+            return inc[0]
+        return _AndGroup(inc, exc)
+    return node
+
+
 def _is_sql_field(node) -> bool:
     return isinstance(node, FieldFilter) and not node.in_index
 
@@ -515,6 +658,8 @@ _SQL_FIELD_PLACEMENT = (
     "author:, source:, url:, tag: and title:= can only be combined with AND or NOT at the "
     "top level of a query, never inside OR or parentheses"
 )
+# (A bracketed group of exclusions beside the rest, "(-author:x) climate", is not "inside parentheses" by then: row 1121
+# lifts it to the top level before the fields are split off, so it runs as "-author:x climate" does.)
 
 
 @dataclass
@@ -539,10 +684,11 @@ def parse_query(query: str | None, *, grammar: bool = True) -> ParsedQuery:
     anywhere but the top level (:data:`_SQL_FIELD_PLACEMENT`)."""
     if not query or not query.strip():
         return ParsedQuery(None)
+    check_query_limits(query)  # row 1198: too long or nested too deep is a named refusal, never a RecursionError
     tokens = _tokenize(query, grammar)
     if not tokens:
         return ParsedQuery(None)
-    root = _Parser(tokens, grammar).parse()
+    root = _lift_exclusions(_Parser(tokens, grammar).parse())
     if not grammar:
         return ParsedQuery(root)
     fields: list[FieldFilter] = []
@@ -590,7 +736,7 @@ def build_negative_match(
     parts = [p for p in (_render(c, expand, variants, near_default) for c in parsed.ast.excludes) if p]
     if not parts:
         return None
-    return parts[0] if len(parts) == 1 else "(" + " OR ".join(parts) + ")"
+    return _refuse_unreadable_match(parts[0] if len(parts) == 1 else "(" + " OR ".join(parts) + ")")
 
 
 def build_match(
@@ -626,7 +772,7 @@ def build_match(
     parsed = parse_query(query, grammar=grammar)
     if parsed.negative_only:
         return None
-    return _render(parsed.ast, expand, variants, near_default)
+    return _refuse_unreadable_match(_render(parsed.ast, expand, variants, near_default))
 
 
 # --------------------------------------------------------------------------- #
@@ -1767,6 +1913,15 @@ def exact_where(parsed: ParsedQuery, *, outer: str, prefix: str = "oox") -> tupl
     )
 
 
+def check_search_readable(
+    query: str | None, *, expand: ExpandTerms | None = None, near_default: int = NEAR_DEFAULT, exact: bool = False
+) -> None:
+    """Row 1198: render ``query`` exactly as :func:`search_ids` does (grammar on, the article index's variants, the
+    excluded part too) and refuse it as a search would (:class:`QueryTooComplexError`, :class:`ExclusionShapeError`, any
+    :class:`SearchQueryError`), without running it. For a caller that stores a query to run later (a watch)."""
+    _grammar_sql(query, expand=expand, near_default=near_default, exact=exact, outer="article_fts.rowid")
+
+
 def _grammar_sql(
     query: str | None,
     *,
@@ -1779,7 +1934,7 @@ def _grammar_sql(
     from src.database.fts_norm import query_variants
 
     parsed = parse_query(query, grammar=True)
-    match = None if parsed.negative_only else _render(parsed.ast, expand, query_variants, near_default)
+    match = None if parsed.negative_only else _refuse_unreadable_match(_render(parsed.ast, expand, query_variants, near_default))
     neg = build_negative_match(parsed, expand=expand, variants=query_variants, near_default=near_default)
     where_parts: list[str] = []
     params: dict = {}
@@ -1809,6 +1964,7 @@ def search_ids(
     exact: bool = False,
     ranked: bool = True,
     exclude_stand_ins: bool = False,
+    keep: Callable[[int], bool] | None = None,
 ) -> list[int] | None:
     """Return article ids matching ``query``, ranked best-first (BM25F).
 
@@ -1852,6 +2008,11 @@ def search_ids(
 
     ``ranked=False`` (R864 (2), row 509) leaves the order out: the SAME matches in no particular order, with no
     bm25 score computed, for a caller that only COUNTS them. ``limit=-1`` is no limit (SQLite's own reading).
+
+    ``keep`` (row 1138, R1081) is asked of each match AS IT IS READ, and only the ones it keeps are returned: the result is
+    streamed from the cursor rather than fetched whole, so a caller that wants the matches inside a set it holds (the
+    watches' date window) never holds every match of a broad query. Pass it with ``ranked=False, limit=-1`` to see every
+    match: a limit or an order still applies before ``keep``.
     """
     from src.database.fts_norm import query_variants
 
@@ -1871,10 +2032,12 @@ def search_ids(
         if match is None:
             return _field_only_ids(
                 session, query, limit=limit, exclude_quarantined=exclude_quarantined,
-                expand=expand, near_default=near_default, exact=exact, neg=neg,
+                expand=expand, near_default=near_default, exact=exact, neg=neg, ranked=ranked, keep=keep,
             )
     sql, bound = _ranked_sql(match, extra, params, weights=weights, exclude_quarantined=exclude_quarantined,
                              limit=limit, with_score=False, ranked=ranked, exclude_stand_ins=exclude_stand_ins)
+    if keep is not None:
+        return [r[0] for r in session.execute(text(sql), bound) if keep(r[0])]
     rows = session.execute(text(sql), bound).fetchall()
     return [r[0] for r in rows]
 
@@ -2030,7 +2193,8 @@ def field_only_where(
 
 
 def _field_only_ids(session: Session, query, *, limit, exclude_quarantined, expand,
-                    near_default, exact, neg) -> list[int]:
+                    near_default, exact, neg, ranked: bool = True,
+                    keep: Callable[[int], bool] | None = None) -> list[int]:
     where, params = _field_only_sql(
         query, exclude_quarantined=exclude_quarantined, expand=expand,
         near_default=near_default, exact=exact, neg=neg,
@@ -2038,8 +2202,11 @@ def _field_only_ids(session: Session, query, *, limit, exclude_quarantined, expa
     sql = (
         "SELECT a0.id FROM articles a0 WHERE "  # nosec B608 # `where` is built by _field_only_sql from literals and bound :params only
         + where
-        + " ORDER BY a0.published_at DESC, a0.id DESC LIMIT :lim"
+        + (" ORDER BY a0.published_at DESC, a0.id DESC" if ranked else "")
+        + " LIMIT :lim"
     )
+    if keep is not None:
+        return [r[0] for r in session.execute(text(sql), {**params, "lim": limit}) if keep(r[0])]
     return [r[0] for r in session.execute(text(sql), {**params, "lim": limit}).fetchall()]
 
 

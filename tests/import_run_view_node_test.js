@@ -288,6 +288,23 @@ test("a run that has ended never brings the pill back, and one seen ending leave
   assert(timers.length === 1, "one timer to clear the slot, no poll");
 });
 
+test("row 1231: a run that left backups out at its start never reads as a clean finish", () => {
+  const lo = [{ label: "x", why: "wrong", reason: null }, { label: "y", why: "wrong", reason: null }];
+  const m = M._uxImRunModel(run({ state: "done", cursor: -1, items: [{ id: "a", state: "done" }], left_out: lo }));
+  assert(m.tally.leftOut === 2, "counted from left_out: " + JSON.stringify(m.tally));
+  assert(M._uxImRunTitle(m, t) === "Import finished, some backups left out", M._uxImRunTitle(m, t));
+  const html = M._uxImHeroHtml(m, t, tf);
+  assert(html.indexOf("Left out: 2") !== -1 && html.indexOf("imp-tone-warn") !== -1 && html.indexOf("imp-tone-ok") === -1, "a warn chip and tone");
+  const failed = M._uxImRunModel(run({ state: "done", cursor: -1, items: [{ id: "a", state: "error" }], left_out: lo }));
+  assert(M._uxImRunTitle(failed, t) === "Import finished with errors", "a failure still reads as errors");
+  DOM = pillDom();
+  M._ooImportPillPaint(run());
+  M._ooImportPillPaint(run({ state: "done", stages_done: 4, cursor: -1, items: [{ id: "a", state: "done" }], left_out: lo }));
+  assert(DOM["imp-pill-pct"].textContent === "!", "no tick in the top bar: " + DOM["imp-pill-pct"].textContent);
+  assert(DOM["imp-pill"].title.indexOf("Left out: 2") !== -1, "and the hover counts them: " + DOM["imp-pill"].title);
+  assert(M._uxImRunModel(run()).tally.leftOut === 0, "none sent, none counted");
+});
+
 test("the pill and the hero have no poll of their own", () => {
   const pillSrc = extract("function _ooImportPillPaint(") + extract("async function ooImportPillBoot(")
     + extract("function _uxImRenderHero(");

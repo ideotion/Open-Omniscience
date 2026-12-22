@@ -318,9 +318,10 @@ def test_both_exports_carry_it_and_the_csv_keeps_every_earlier_column_in_place(c
     r = client.get("/api/articles/export?format=csv")
     assert r.status_code == 200, r.text
     rows = list(csv.reader(io.StringIO(r.text)))
-    assert rows[0][-2:] == ["Fetched From Host", "Feed Entry Date (no date of its own)"]
+    # Row 1137 (R1080) appended "Cap Applied" and "Matches Total" after them: every earlier column stays in its place.
+    assert rows[0][9:11] == ["Fetched From Host", "Feed Entry Date (no date of its own)"]
     assert rows[0][:9] == ["ID", "Title", "URL", "Canonical URL", "Source", "Published At", "Language", "Content", "Hash"]
-    assert {row[0]: (row[5], row[-1]) for row in rows[1:]} == {
+    assert {row[0]: (row[5], row[10]) for row in rows[1:]} == {
         "1": ("", FEED_DATE.isoformat()), "2": (OWN_DATE.isoformat(), ""), "3": ("", ""),
     }
     j = client.get("/api/articles/export?format=json").json()

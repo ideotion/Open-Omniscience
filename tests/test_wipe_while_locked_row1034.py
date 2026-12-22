@@ -112,6 +112,8 @@ print("RESULT " + json.dumps(out, default=str))
 
 def _env(tmp_path: Path, data: Path, app: Path) -> dict:
     env = {k: v for k, v in os.environ.items() if not k.startswith(("OO_", "DATABASE_URL"))}
+    env["OO_AUDIT_DIR"] = str(tmp_path / "oo-logs")  # row 1238: the child's log folder, never the real one its wipe would erase
+    env["OO_AUDIT_EARLIER_DIR"] = env["OO_AUDIT_DIR"]  # and the install folder\'s own, never reached either
     env.update({"OO_DATA_DIR": str(data), "OO_NO_SCHEDULER": "1", "OO_AUTOSEED": "0", "OO_LLM_AUTOSTART": "0",
                 "OO_STORAGE_GUARD": "0", "PYTHONPATH": os.getcwd(), "HOME": str(tmp_path / "home"), "FAKE_APP": str(app)})
     return env
@@ -196,7 +198,7 @@ def test_the_lock_screen_offers_both_wipes_with_the_apps_own_confirmations():
     js = (_ROOT / "src/static/unlock.js").read_text(encoding="utf-8")
     backup = (_ROOT / "src/static/app-backup.js").read_text(encoding="utf-8")
     for sentence in (
-        "PANIC WIPE: irreversibly delete the corpus and keys on this machine, and the searches this page kept in the browser?",
+        "PANIC WIPE: irreversibly delete the corpus, the keys and the app’s logs on this machine, and the searches this page kept in the browser?",
         "This cannot be undone. Type-confirm follows.",
         "To confirm, type WIPE in capitals:",
         "UNINSTALL: remove the virtualenv and desktop launchers, then stop the server.",

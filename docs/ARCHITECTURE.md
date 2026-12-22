@@ -433,7 +433,10 @@ Machine-readable exports carry a stable, self-describing contract (schema `oo-ex
   the same envelope rides as HTTP headers (`X-OO-Export-Schema`, `X-OO-App-Version`,
   `X-OO-Generated-At`, `X-OO-Query`). The columns keep their order, and a new one is only
   ever appended: `Fetched From Host` (queue item 61), the host the page was fetched from after
-  its redirects, empty when not recorded; the JSON export carries it as `fetched_host`.
+  its redirects, empty when not recorded (the JSON export carries it as `fetched_host`); then
+  `Feed Entry Date (no date of its own)` (row 457); then `Cap Applied` and `Matches Total`
+  (row 1137, R1080: whether the search cap or the id-set bound applied, and the exact number
+  of matches when it could be counted; a capped file is named `articles-capped.csv`).
 - **Citation graph** (`/api/links/export.graphml`, `.json`): the who-cites-whom graph
   (stored articles → external registrable domains). **Counts only — no inferred
   credibility, no scores**; the caveat is embedded in the file itself. GraphML opens in

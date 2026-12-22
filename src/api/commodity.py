@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from src.api.fts_resolve import INDEX_FORM_MIN_IDS, INDEX_FORM_RATIO, _have_index
+from src.api.search_refusal import search_query_http_error
 from src.commodity.correlation import correlate_price_with_counts
 from src.commodity.csv_import import parse_price_csv
 from src.commodity.units import UnitError, convert_price
@@ -231,7 +232,7 @@ def correlation(
             # them in SQLite's memory) would cost memory (row 1111).
             every = matches_sql(query, exclude_quarantined=True)
         except SearchQueryError as exc:
-            raise HTTPException(status_code=400, detail=http_detail(exc, "Invalid query: ")) from exc
+            raise search_query_http_error(exc, "Invalid query: ") from exc
         article_counts: dict[date, int] = {}
         not_yet = 0
         undated_found: list[int] = []
