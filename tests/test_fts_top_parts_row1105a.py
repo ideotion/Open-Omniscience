@@ -656,7 +656,10 @@ def test_a_lifted_bound_holds_whatever_the_library_statistics_become():
     ("index10", "block", b"\x00" * 4 + b"\x01" + _varint(2**32) + b"\x00\x00\x00", "bad_list"),
     ("index10", "block", b"\x00" * 4 + b"\x01" + _varint(2001) + b"\x00\x00\x00", "bad_list"),
     ("zerotok", "", False, "bad_list"),  # averages with no token over rows that hold the word
-    ("zerotok", "", True, "bad_list"),  # ... and no segment either: the rows' sizes still show words
+    ("zerotok", "", True, "bad_list"),  # ... and no segment either: the index pages and the rows' sizes still show words
+    ("zerotok", "leaves", True, "bad_list"),  # ... and every size zeroed too: the index pages remain
+    ("zerotok", "sizes", True, "bad_list"),  # ... and the index pages removed: the rows' sizes still show words
+    ("zerotok", "nullsize", True, "bad_list"),  # ... index pages removed, sizes NULL: no size FTS5 writes
 ])
 def test_a_list_with_a_value_no_build_writes_is_not_trusted(tmp_path, monkeypatch, table, column, value, reason):
     """A damaged or forged value in a part's lists or index is refused (bad_list, or bad_value where a stored value cannot be
@@ -682,6 +685,12 @@ def test_a_list_with_a_value_no_build_writes_is_not_trusted(tmp_path, monkeypatc
                 con.execute("UPDATE article_fts_data SET block = ? WHERE id = 1", (_varint(rows) + b"\x00\x00",))
                 if value:
                     con.execute("UPDATE article_fts_data SET block = ? WHERE id = 10", (b"\x00" * 40,))
+                if column == "leaves":
+                    con.execute("UPDATE article_fts_docsize SET sz = x'0000'")
+                if column in ("sizes", "nullsize"):
+                    con.execute("DELETE FROM article_fts_data WHERE id NOT IN (1, 10)")
+                if column == "nullsize":
+                    con.execute("UPDATE article_fts_docsize SET sz = NULL")
             elif table == "nostats":
                 con.execute("DELETE FROM article_fts_data WHERE id = 1")
                 con.execute("DELETE FROM article_fts_docsize")
@@ -994,3 +1003,4 @@ def test_the_structure_record_is_read_as_fts5_reads_it():
     assert seg(1, 3) == 3
     assert seg(1, 2**31 + 1) == 1  # FTS5 reads 1
     assert seg(1, 2001) == 0 and seg(2001, 1) == 0  # past FTS5_MAX_SEGMENT: no index's
+    assert seg(1, 2000) == 2000 and seg(2000, 1) == 1  # at it: still an index's

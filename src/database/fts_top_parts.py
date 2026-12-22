@@ -509,10 +509,13 @@ def _prepare(label: int, reads: Any, gate: str, leaving: list[int] | None, plan:
             raise _No("bad_list")
         return None
     if _segments(reads) < 1 and (totals.tokens > 0 or reads.execute(
-            "SELECT 1 FROM article_fts_docsize WHERE typeof(sz) <> 'blob' OR sz <> zeroblob(length(sz)) LIMIT 1", {}).fetchone()):
+            "SELECT 1 FROM article_fts_data WHERE id NOT IN (1, 10) LIMIT 1", {}).fetchone() or reads.execute(
+            "SELECT 1 FROM article_fts_docsize WHERE typeof(sz) <> 'blob' OR length(sz) > :m OR sz <> zeroblob(length(sz))"
+            " LIMIT 1", {"m": _MAX_SIZE_BLOB}).fetchone()):
         # Words but no segment: MATCH would find nothing here, and the file would drop out of the page. Only an index whose
-        # rows all hold no word writes no segment: its averages say no token AND every row's size is zero (both are read,
-        # so neither alone, if damaged, lets a file with words through as empty).
+        # rows all hold no word writes no segment: its averages say no token, it holds no index page besides those two
+        # records, and every row's size is zero (all three are read, so damage to any one or two of them does not let a
+        # file with words through as empty; a file forged empty in all of them is index damage FTS5 does not report).
         raise _No("bad_list")
     if gr._tokenizer_of(reads) != tok:
         raise _No("tokenizer")  # other terms: the library's statistics would add up words that differ
