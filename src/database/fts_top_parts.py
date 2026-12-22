@@ -351,17 +351,17 @@ def _gone(f: _File, plan: Any, ids: set[int]) -> None:
 
     if not ids:
         return
-    for p in plan.phrases:
-        if f.hits.get(p.index) == 0:
-            continue  # nothing matches the phrase here (the same MATCH, counted on the same file)
-        if f.reads.execute(_GONE, {"q": p.match, "ids": gr._ids_json(sorted(ids))}).fetchone() is not None:
+    listed = gr._ids_json(sorted(ids))
+    for match in dict.fromkeys(p.match for p in plan.phrases if f.hits.get(p.index) != 0):  # once each; none matching nothing
+        if f.reads.execute(_GONE, {"q": match, "ids": listed}).fetchone() is not None:
             raise _No("bad_list")
 
 
-#: Whether ids still match a phrase: the phrase's matches read once and the ids looked up in them, about the cost of the
-#: count the page already took. Never a seek per id: its cost is ids times segments, or ids times the word's list where a
-#: file leaves out its doclist index, and a file can be forged to make either large.
-_GONE = "SELECT 1 FROM json_each(:ids) WHERE value IN (SELECT rowid FROM article_fts WHERE article_fts MATCH :q) LIMIT 1"
+#: Whether ids still match a phrase: the phrase's matches streamed once, each looked up in the ids (a small list), about
+#: the cost of the count the page already took and in constant memory, stopping at the first. Never a seek per id (the
+#: ``+`` keeps the ids from FTS5): its cost is ids times segments, or ids times the word's list where a file leaves out its
+#: doclist index, and a file can be forged to make either large.
+_GONE = "SELECT 1 FROM article_fts WHERE article_fts MATCH :q AND +rowid IN (SELECT value FROM json_each(:ids)) LIMIT 1"
 
 
 def _lengths(f: _File, ids: Sequence[int]) -> dict[int, int]:
@@ -553,8 +553,12 @@ def _prepare(label: int, reads: Any, gate: str, leaving: list[int] | None, plan:
     # the lists (the same build, rows and state) are what they were here.
     f.checks.append(key)
     f.start.append(totals.key)
-    f.hits = {p.index: int(reads.execute("SELECT count(*) FROM (SELECT rowid FROM article_fts WHERE article_fts MATCH :q)",
-                                         {"q": p.match}).fetchone()[0] or 0) for p in plan.phrases}
+    counted: dict[str, int] = {}  # a phrase repeated in the query is counted once
+    for p in plan.phrases:
+        if p.match not in counted:
+            counted[p.match] = int(reads.execute(
+                "SELECT count(*) FROM (SELECT rowid FROM article_fts WHERE article_fts MATCH :q)", {"q": p.match}).fetchone()[0] or 0)
+    f.hits = {p.index: counted[p.match] for p in plan.phrases}
     if totals.tokens < max(f.hits.values(), default=0):
         raise _No("bad_list")  # fewer tokens than rows holding a word of the query: averages no index writes
     if not any(f.hits.values()):

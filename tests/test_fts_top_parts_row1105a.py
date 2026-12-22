@@ -1167,9 +1167,11 @@ def test_rows_left_without_a_size_are_looked_for_in_one_read_of_each_phrase():
         for i, body in ((5, "harbour"), (6, "crane")):
             con.execute("INSERT INTO articles(id, title, content) VALUES (?, 'rail', ?)", (i, body))
             con.execute("INSERT INTO article_fts(rowid, title, content) VALUES (?, 'rail', ?)", (i, body))
-        plan = [row[-1] for row in con.execute("EXPLAIN QUERY PLAN " + fts_top_parts._GONE, {"q": "harbour", "ids": "[5]"})]
-        scan = " ".join(str(r) for r in plan)
-        assert "LIST SUBQUERY" in scan and scan.index("json_each") < scan.index("article_fts")  # matches read once
+        plan = [str(row[-1]) for row in con.execute("EXPLAIN QUERY PLAN " + fts_top_parts._GONE, {"q": "harbour", "ids": "[5]"})]
+        fts_row = plan[0]
+        assert "article_fts" in fts_row  # the matches are the outer loop, never a list built of them
+        assert "=" not in fts_row.split("INDEX", 1)[-1]  # no rowid handed to FTS5: its matches streamed once, no seek per id
+        assert any("LIST SUBQUERY" in r for r in plan)  # the ids, a list looked up per match
         for ids, found in (("[5, 99]", True), ("[6]", False), ("[99]", False)):  # 6 exists, the phrase does not match it
             assert (con.execute(fts_top_parts._GONE, {"q": "harbour", "ids": ids}).fetchone() is not None) is found
 
@@ -1177,13 +1179,15 @@ def test_rows_left_without_a_size_are_looked_for_in_one_read_of_each_phrase():
 
         class Reads:
             def execute(self, sql, args):
+                assert sql is fts_top_parts._GONE
                 sent.append(args["q"])
                 return con.execute(sql, args)
 
-        phrases = [SimpleNamespace(index=0, match="harbour"), SimpleNamespace(index=1, match="pilot")]
-        f = SimpleNamespace(reads=Reads(), hits={0: 1, 1: 0})
+        phrases = [SimpleNamespace(index=0, match="harbour"), SimpleNamespace(index=1, match="pilot"),
+                   SimpleNamespace(index=2, match="harbour")]
+        f = SimpleNamespace(reads=Reads(), hits={0: 1, 1: 0, 2: 1})
         fts_top_parts._gone(f, SimpleNamespace(phrases=phrases), {6, 99})  # gone rows: left out
-        assert sent == ["harbour"]  # the phrase with no match here is never read
+        assert sent == ["harbour"]  # read once though repeated; the phrase with no match here is never read
         with pytest.raises(fts_top_parts._No):
             fts_top_parts._gone(f, SimpleNamespace(phrases=phrases), {5})  # a row the phrase still matches
     finally:
@@ -1208,5 +1212,35 @@ def test_a_main_file_whose_index_is_not_built_is_named_unindexed_not_damaged():
             with pytest.raises(fts_top_parts._No) as no:
                 fts_top_parts._prepare(label, con, "", [], plan, 5, fts._bm25_weights(), gr._tokenizer_of(con))
             assert no.value.reason == reason
+    finally:
+        con.close()
+
+
+def test_a_phrase_repeated_in_the_query_is_counted_once():
+    """The same MATCH gives the same count: a query repeating one word sixteen times reads its matches once."""
+    from src.database import fts as fts_mod
+
+    con = sqlite3.connect(":memory:")
+    counts: list = []
+
+    class Reads:
+        def execute(self, sql, args=()):
+            if sql.startswith("SELECT count(*) FROM (SELECT rowid FROM article_fts"):
+                counts.append(args["q"])
+            return con.execute(sql, args)
+
+    try:
+        con.execute("CREATE TABLE articles (id INTEGER PRIMARY KEY, title TEXT, content TEXT, quarantined INTEGER DEFAULT 0)")
+        con.execute(fts_mod._article_fts_ddl())
+        con.execute("INSERT INTO articles(id, title, content) VALUES (1, 'rail', 'harbour')")
+        con.execute("INSERT INTO article_fts(rowid, title, content) VALUES (1, 'rail', 'harbour')")
+        con.commit()
+        match = fts.build_match("harbour harbour harbour", grammar=True)
+        tree, phrases = gr.phrases_of(match)
+        assert len(phrases) == 3
+        plan = fts_top.Plan(match, tree, list(phrases), {p.index: "harbour" for p in phrases}, {})
+        f = fts_top_parts._prepare(1, Reads(), "", [], plan, 5, fts._bm25_weights(), gr._tokenizer_of(con))
+        assert f is not None and set(f.hits.values()) == {1} and len(f.hits) == 3
+        assert len(counts) == 1
     finally:
         con.close()
