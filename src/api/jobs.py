@@ -575,6 +575,8 @@ def _import_queue_jobs() -> list[dict]:
             # the honest answer to "how many backups went in".
             "items_done": done,
             "items_total": total,
+            # Row 1232: the backups the run left out at its start (passphrase), a count; the import view names them.
+            "items_left_out": len(s.get("left_out") or []),
             # No ETA: the items are different kinds of work over different units, so
             # extrapolating one from the others would be a fabricated number.
             "eta_seconds": None,
