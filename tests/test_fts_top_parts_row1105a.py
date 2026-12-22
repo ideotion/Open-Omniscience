@@ -33,6 +33,7 @@ _MULTI = ["w1*", "w2*", "st*"]
 
 @pytest.fixture(autouse=True)
 def _closed_after():
+    fts_top_parts._SPENT.n = 0  # a test that calls the page's parts directly starts with a fresh budget
     yield
     segment_open.close_all()
 
@@ -633,7 +634,7 @@ def test_a_lifted_bound_holds_whatever_the_library_statistics_become():
     ("words", "tokens", 1e-320, "bad_list"),  # fewer tokens than matching rows: an average length near zero, an infinite bound
     ("changes", "article_id", "x", "bad_value"),  # a change-log row no trigger writes
     ("changes", "article_id", 1e999, "bad_value"),
-    ("index", "block", "x", "bad_value"),  # the part's own FTS5 statistics damaged
+    ("index", "block", "x", "bad_list"),  # the part's own FTS5 statistics damaged
     ("index", "block", b"\x80", "bad_value"),  # a truncated varint
     ("index", "block", b"", "bad_list"),  # no statistics for rows the part holds: never left out of a page that says exact
     ("docsize", "sz", _varint(2**40) + _varint(3), "bad_list"),  # a size no article has (FTS5 reads 31 bits of it)
@@ -642,6 +643,9 @@ def test_a_lifted_bound_holds_whatever_the_library_statistics_become():
     ("nostats", "", None, "bad_list"),  # statistics and sizes both gone, the rows still matched: never left out
     ("index", "block", b"\x05" * 1000, "bad_list"),  # an averages record no index writes, never parsed at length
     ("docsize", "sz", b"\x05" * 1000, "bad_list"),
+    ("index", "block", 10**8, "bad_list"),  # a number where the index keeps bytes: bytes(n) would build n of them
+    ("index", "block", 2**62, "bad_list"),
+    ("docsize", "sz", 2**62, "bad_list"),
 ])
 def test_a_list_with_a_value_no_build_writes_is_not_trusted(tmp_path, monkeypatch, table, column, value, reason):
     """A damaged or forged value in a part's lists or index is refused (bad_list, or bad_value where a stored value cannot be
@@ -848,7 +852,13 @@ def test_a_count_derived_from_a_score_above_its_row_is_never_scored(tmp_path, mo
     rng = random.Random(97)
     monkeypatch.setattr(fts_top, "DEPTH", 12)
     split, _whole = _library(tmp_path, monkeypatch, 3, rng, lists=(False, True, True))
-    real_count = gr._count_from
+    real_count, real_freq = gr._count_from, gr._freq
+
+    def freq(title: int, body: int, weights):  # a regressed guard fails here, never hangs the run
+        assert title + body <= 10**6, "the score loop was handed a count no article has"
+        return real_freq(title, body, weights)
+
+    monkeypatch.setattr(gr, "_freq", freq)
     monkeypatch.setattr(gr, "_count_from", lambda score, idf_value, doc_len, avgdl:
                         10**9 if real_count(score, idf_value, doc_len, avgdl) else 0)
     monkeypatch.setenv("OO_DATA_DIR", str(split))
@@ -877,8 +887,54 @@ def test_an_honest_page_stays_far_below_the_page_budget(tmp_path, monkeypatch):
         with Session(eng) as s:
             out: list = []
             plan = fts_top.plan_of(s, fts.build_match("harbour rail", grammar=True))
-            fts_top_parts.parts_page(s, sset, plan, 10, outcome=out)
-            assert 0 < fts_top_parts._SPENT.n < fts_top_parts.PAGE_WORDS // 1000
+            assert fts_top_parts.parts_page(s, sset, plan, 10, outcome=out) is not None
+            assert out[-1].reason == "used"
+            assert 0 < fts_top_parts._SPENT.n < fts_top_parts.PAGE_WORDS // 1000  # on this library
     finally:
         eng.dispose()
         sset.close()
+
+
+def test_a_row_the_query_still_matches_without_a_size_is_never_left_out(tmp_path, monkeypatch):
+    """A row whose size record is gone while the index still matches it (a damaged part) refuses the page: only a row the
+    index no longer matches may be left out."""
+    rng = random.Random(3)
+    monkeypatch.setattr(fts_top, "DEPTH", 12)
+    split, _whole = _library(tmp_path, monkeypatch, 3, rng, lists=(False, True, True))
+    for path in _part_paths(split):
+        con = sqlite3.connect(path, isolation_level=None)
+        try:
+            (victim,) = con.execute(f"SELECT min(article_id) FROM {fts_top.TOP} WHERE term = 'harbour'").fetchone()  # noqa: S608  # nosec B608 # a module constant
+            con.execute(f"INSERT INTO {fts_top.CHANGES}(article_id) VALUES (?)", (victim,))  # noqa: S608  # nosec B608 # a module constant
+            con.execute("DELETE FROM article_fts_docsize WHERE id = ?", (victim,))
+        finally:
+            con.close()
+    monkeypatch.setenv("OO_DATA_DIR", str(split))
+    sset = g._open(split)
+    eng = app_sqlite_engine(split / "open_omniscience.db")
+    try:
+        with Session(eng) as s:
+            for k in (1, 3, 5):
+                out: list = []
+                plan = fts_top.plan_of(s, fts.build_match("harbour", grammar=True))
+                assert fts_top_parts.parts_page(s, sset, plan, k, outcome=out) is None
+                assert out[-1].reason == "bad_list"
+    finally:
+        eng.dispose()
+        sset.close()
+
+
+def test_the_blob_limits_fit_the_index_columns(tmp_path):
+    """The size and averages limits are a varint (9 bytes at most) a column of article_fts, and one more for the row count:
+    a column added to the index must move them."""
+    from src.database import fts as fts_mod
+
+    con = sqlite3.connect(":memory:")
+    try:
+        con.execute("CREATE TABLE articles (id INTEGER PRIMARY KEY, title TEXT, content TEXT)")
+        con.execute(fts_mod._article_fts_ddl())
+        ncols = sum(1 for r in con.execute("PRAGMA table_info(article_fts)"))
+    finally:
+        con.close()
+    assert 9 * ncols == fts_top_parts._MAX_SIZE_BLOB
+    assert 9 * (ncols + 1) == fts_top_parts._MAX_AVERAGES_BLOB

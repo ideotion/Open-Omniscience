@@ -64,7 +64,7 @@ MAX_PHRASES = 16
 #: (``global_rank._freq``, one step per counted word, which no statement deadline can stop) stays near a second. A size
 #: past it in a part's index or lists is no build's: the search ranks as before.
 MAX_ROW_TOKENS = 1 << 24
-#: The most counted words one page may score (each one a step of ``global_rank._freq``, measured at about 25 ns): about a
+#: The most counted words one page attempt may score (each one a step of ``global_rank._freq``, measured at about 25 ns): about a
 #: second. An honest page is far below it (at most DEPTH + 1 rows a word a file, each with the few instances an article
 #: holds); past it the search ranks as before, so no file, damaged or not, can hold a request in Python no deadline stops.
 PAGE_WORDS = 1 << 25
@@ -317,6 +317,19 @@ def _gated(f: _File, ids: Sequence[int]) -> list[int]:
     return sorted(out)
 
 
+def _gone(f: _File, plan: Any, ids: set[int]) -> None:
+    """Rows with no size are left out only if the index no longer matches them (deleted since): a row the query still
+    matches without a size is a damaged index, never left out of a page that says exact."""
+    from src.database import global_rank as gr
+
+    if not ids:
+        return
+    for p in plan.phrases:
+        if f.reads.execute("SELECT 1 FROM article_fts WHERE article_fts MATCH :q AND rowid IN (SELECT value FROM json_each(:ids))"
+                           " LIMIT 1", {"q": p.match, "ids": gr._ids_json(sorted(ids))}).fetchone() is not None:
+            raise _No("bad_list")
+
+
 def _lengths(f: _File, ids: Sequence[int]) -> dict[int, int]:
     from src.database import global_rank as gr
 
@@ -325,6 +338,8 @@ def _lengths(f: _File, ids: Sequence[int]) -> dict[int, int]:
     for at in range(0, len(ids), gr._CHUNK):
         for rid, sz in f.reads.execute("SELECT id, sz FROM article_fts_docsize WHERE id IN (SELECT value FROM json_each(:ids))",
                                        {"ids": gr._ids_json(ids[at : at + gr._CHUNK])}):
+            if sz is not None and not isinstance(sz, (bytes, bytearray, memoryview)):
+                raise _No("bad_list")  # a number or text where the index keeps bytes: bytes(n) would make n of them
             blob = bytes(sz or b"")
             if len(blob) > _MAX_SIZE_BLOB:
                 raise _No("bad_list")  # more than a size a column: no build's, and never parsed at length here
@@ -446,9 +461,9 @@ def _prepare(label: int, reads: Any, gate: str, leaving: list[int] | None, plan:
     from src.database import fts_top
     from src.database import global_rank as gr
 
-    blob = reads.execute("SELECT length(block) FROM article_fts_data WHERE id = 1", {}).fetchone()
-    if blob is not None and int(blob[0] or 0) > _MAX_AVERAGES_BLOB:
-        raise _No("bad_list")  # an averages record longer than any index writes: never parsed at length here
+    blob = reads.execute("SELECT typeof(block), length(CAST(block AS BLOB)) FROM article_fts_data WHERE id = 1", {}).fetchone()
+    if blob is not None and (str(blob[0]) not in ("blob", "null") or int(blob[1] or 0) > _MAX_AVERAGES_BLOB):
+        raise _No("bad_list")  # not bytes, or longer than any index writes: never parsed here
     totals = gr.file_totals(reads)
     if totals is None:
         # No statistics. Empty only if nothing here matches the query and no row has a size: a file whose statistics are
@@ -487,6 +502,7 @@ def _prepare(label: int, reads: Any, gate: str, leaving: list[int] | None, plan:
         _take_region(f, _ranked(f, plan, k, weights, leaving, None), k)
         f.unread = set(_gated(f, sorted(f.unread)))
         f.lengths = _lengths(f, sorted(f.unread))
+        _gone(f, plan, f.unread - set(f.lengths))
         f.unread &= set(f.lengths)  # an index row gone since the ranking: nothing to rank
         _counts_from_scores(f, plan, weights)
         return f
@@ -521,6 +537,7 @@ def _prepare(label: int, reads: Any, gate: str, leaving: list[int] | None, plan:
     f.unread |= {i for i in changed if i <= watermark}
     keep = _gated(f, sorted(set(listed_len) | f.unread))
     f.lengths = _lengths(f, keep)
+    _gone(f, plan, set(keep) - set(f.lengths))
     for aid in keep:
         if aid in listed_len and aid not in f.unread and f.lengths.get(aid) != listed_len[aid]:
             raise _No("length_moved")  # a rewrite no trigger saw: never trusted
