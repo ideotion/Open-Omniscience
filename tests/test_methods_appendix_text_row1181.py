@@ -105,6 +105,9 @@ def test_an_address_that_is_not_a_plain_web_address_is_text():
     assert _url_cell("https://e.example/?a=&amp;b") == "`https://e.example/?a=&amp;b`"
     assert _url_cell("https://e.example/\u202ex") == "`https://e.example/x`"
     assert _url_cell("https://e.example/\u200fx") == "`https://e.example/x`"
+    assert _url_cell("https://e.example/\u061cx") == "`https://e.example/x`"
+    assert _url_cell("https://e.example/a`") == "`` https://e.example/a` ``", "a backtick at the end is padded off the fence"
+    assert _url_cell("") == "" and _url_cell("   ") == "", "an empty address is an empty cell, not two backticks"
     assert _url_cell("https://e.example/\u200bx") == "`https://e.example/\u200bx`"
     assert _url_cell("https://e.example/a`b c") == "``https://e.example/a`b c``"
     assert _url_cell("HTTPS://e.example/a") == "<HTTPS://e.example/a>"
@@ -112,7 +115,7 @@ def test_an_address_that_is_not_a_plain_web_address_is_text():
     assert not _url_cell("https://e.example/%E2%80%AEfdp.exe").startswith("<")
     assert not _url_cell("https://e.example/a%0Ab").startswith("<")
     # an invisible space or a line separator, raw or percent-encoded, would show as nothing or a break
-    for hidden in ("%E2%80%A8", "%C2%A0", "%E2%80%AF", "\u00a0"):
+    for hidden in ("%E2%80%A8", "%C2%A0", "%E2%80%AF", "%E3%80%80", "\u00a0"):
         assert _url_cell(f"https://e.example/a{hidden}b").startswith("`"), hidden
     assert _url_cell("https://e.example/a%20b%C3%A9") == "<https://e.example/a%20b%C3%A9>"
 

@@ -126,9 +126,12 @@ def _no_hidden(text: str) -> bool:
 
 
 def _code_cell(text: str) -> str:
-    """Row 1181: a value printed into one table cell as a code span: shown exactly as stored (on one line, without
-    bidirectional controls), never read as Markdown and never turned into a link, even by a viewer that links bare web
-    addresses; ``|`` is escaped for the table (GFM removes that backslash before it reads the span)."""
+    """Row 1181: a value printed into one table cell as a code span: shown as stored, on one line and without
+    bidirectional controls or marks, never read as Markdown and never turned into a link, even by a viewer that links
+    bare web addresses; ``|`` is escaped for the table (GFM removes that backslash before it reads the span). An empty or
+    all-space value is an empty cell (an empty span would show its two backticks)."""
+    if not str(text).strip():
+        return ""
     return _code_span("".join(ch for ch in _one_line(text) if ch not in _BIDI_CONTROLS)).replace("|", "\\|")
 
 
