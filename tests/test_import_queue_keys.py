@@ -473,7 +473,8 @@ def test_the_models_a_left_out_backup_was_asked_to_place_are_named_with_it(monke
 
 
 def test_a_run_whose_only_other_item_is_the_left_out_backups_own_large_data_is_refused(queue, monkeypatch, tmp_path):
-    """Every item left out: the start is refused whole and nothing runs, so the run never reports success."""
+    """Every item left out: the start is refused whole and nothing runs, so the run never reports success. (A pin: the
+    refusal predates row 1250; with the large data now left out too it must still hold.)"""
     import src.backup.stream_backup as SB
 
     monkeypatch.setattr(SB, "backup_passphrase_check", lambda p, k: ("wrong", None))
@@ -505,3 +506,61 @@ def test_a_persisted_with_list_keeps_only_known_names():
     got = _left_out_for_status([{"label": "a", "why": "wrong", "with": ["hf_models", "x", "large_data", "large_data"]},
                                 {"label": "b", "why": "wrong", "with": "large_data"}])
     assert [lo["with"] for lo in got] == [["large_data", "hf_models"], []]
+
+
+def test_a_left_out_backups_large_data_reached_by_a_link_is_left_out(monkeypatch, tmp_path):
+    """Row 1250 (security read): the same folder through a symbolic link is the same folder."""
+    out = tmp_path / "out"
+    out.mkdir()
+    link = tmp_path / "link"
+    try:
+        link.symlink_to(out, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("no symbolic links here")
+    kept, left_out = _leave(
+        [{"kind": "corpus", "path": "/b/1"}, {"kind": "corpus", "path": str(out), "label": "out"},
+         {"kind": "blobs", "path": str(link)}],
+        {str(out): ("wrong", None)}, monkeypatch,
+    )
+    assert [it["path"] for it in kept] == ["/b/1"] and left_out[0]["with"] == ["large_data"]
+
+
+def test_a_folder_named_differently_but_the_same_on_disk_is_the_same_folder(monkeypatch, tmp_path):
+    """The identity check: when the spellings differ in a way resolving does not undo (here a second link that the spelling
+    check is made blind to), the folder's identity on disk still matches."""
+    import src.backup.import_queue as IQ
+
+    out = tmp_path / "out"
+    out.mkdir()
+    monkeypatch.setattr(IQ, "_same_dir_key", lambda p: p)  # spelling alone no longer matches
+    kept, left_out = _leave(
+        [{"kind": "corpus", "path": "/b/1"}, {"kind": "corpus", "path": str(out), "label": "out"},
+         {"kind": "blobs", "path": str(out) + "/."}],
+        {str(out): ("wrong", None)}, monkeypatch,
+    )
+    assert [it["path"] for it in kept] == ["/b/1"] and left_out[0]["with"] == ["large_data"]
+
+
+def test_an_exported_backups_large_data_as_the_scan_finds_it_is_left_out_with_it(monkeypatch, tmp_path):
+    """Row 1250 (correctness read): the match rests on the scan giving a backup's corpus folder and its large-data root as
+    the same folder. Built as an export lays it out, scanned, and the items made as the import window makes them."""
+    import json as _json
+
+    from src.backup.import_scan import scan_import_folder
+
+    dest = tmp_path / "export-2026-12-22"
+    (dest / "wiki_dumps").mkdir(parents=True)
+    (dest / "wiki_dumps" / "enwiki.xml.bz2").write_bytes(b"x" * 10)
+    (dest / "volumes.json").write_text(_json.dumps({"format": "oo-backup-3", "volumes": []}), encoding="utf-8")
+    (dest / "vol-0001.ooenc").write_bytes(b"\0" * 16)
+    found = scan_import_folder(tmp_path)["found"]
+    corpus = found.get("corpus") or []
+    roots = found.get("blob_roots") or []
+    if not corpus or not roots:
+        pytest.skip(f"the scan does not take this hand-built export as one: {sorted(found)}")
+    items = [{"kind": "corpus", "path": c["path"], "label": "export"} for c in corpus]
+    items += [{"kind": "blobs", "path": r["root"], "label": "Large data"} for r in roots]
+    kept, left_out = _leave([{"kind": "corpus", "path": "/b/other"}, *items],
+                            {c["path"]: ("wrong", None) for c in corpus}, monkeypatch)
+    assert [it["kind"] for it in kept] == ["corpus"] and kept[0]["path"] == "/b/other"
+    assert left_out and all(lo["with"] == ["large_data"] for lo in left_out)

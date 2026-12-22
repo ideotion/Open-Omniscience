@@ -479,6 +479,23 @@ def _same_dir_key(path: str) -> str:
         return os.path.normcase(os.path.normpath(path))
 
 
+def _left_out_owners(path: str, by_dir: dict[str, list[dict[str, Any]]], left_out: list[dict[str, Any]],
+                     left_out_paths: list[str]) -> list[dict[str, Any]]:
+    """Row 1250: the left-out backups whose folder ``path`` is, by spelling (``_same_dir_key``) or, failing that, by the
+    folder's identity on disk (``os.path.samefile``: a case-insensitive file system, a second link to it). Any error in the
+    identity check reads as a different folder; the spelling check has already run."""
+    owners = list(by_dir.get(_same_dir_key(path)) or ())
+    if owners:
+        return owners
+    for lo, lo_path in zip(left_out, left_out_paths, strict=True):
+        try:
+            if os.path.samefile(path, lo_path):
+                owners.append(lo)
+        except (OSError, ValueError):
+            continue
+    return owners
+
+
 def _left_out_for_status(raw: object, *, capped: bool = True) -> list[dict[str, Any]]:
     """Row 1231: the persisted ``left_out`` list, keeping only the four fields it is made of (row 1250 added "with"). Anything else reads as none,
     and a reason is kept only when it is one of the fixed R795 reasons (the file is read back as untrusted input).
@@ -1111,7 +1128,8 @@ class ImportQueueManager:
                 by_dir.setdefault(_same_dir_key(lo_path), []).append(lo)
             still: list[dict] = []
             for it in kept:
-                owners = by_dir.get(_same_dir_key(str(it["path"]))) if it.get("kind") == "blobs" and it.get("path") else None
+                owners = _left_out_owners(str(it["path"]), by_dir, left_out, left_out_paths) \
+                    if it.get("kind") == "blobs" and it.get("path") else None
                 if owners:
                     for lo in owners:
                         if "large_data" not in lo["with"]:
