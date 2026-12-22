@@ -688,6 +688,20 @@ down is a RECORD of that date and carries its own disposition table.)*
   and validated before the fetch, and — since 2026-09-07 — every address the request actually
   resolves or connects to is validated as it happens, closing the DNS-rebinding window
   between the two (`src/ingest/ssrf_guard.py`).
+- **Untrusted PDFs** (row 1276, R1125). Every PDF's text layer (imported files, tracked law
+  pages fetched without a click, the IPCC summaries) is read in a separate process
+  (`src/ingest/pdf_child.py`, run with `python -I`) that gets the document on stdin, an
+  environment holding only what an interpreter needs (no key, no setting, no proxy), no
+  database handle, and every socket call replaced by a refusal before pypdf is imported. The
+  parent kills it at a wall-clock deadline on every system (`OO_PDF_MAX_SECONDS`, default 120)
+  and stops reading its output past a fixed size; the child stops between pages at its page
+  and character budgets (`OO_PDF_MAX_PAGES`, `OO_PDF_MAX_CHARS`). Memory is capped at
+  `OO_PDF_MAX_MEMORY_MB` (default 1024) by `setrlimit` on Linux and by a job object on Windows
+  (`src/ingest/child_job.py`); **macOS does not enforce the cap, so there the time limit is
+  the only bound.** A document stopped by any budget, or with a page pypdf refused under its
+  own limits, is refused with a named reason, and one with unreadable pages is refused with
+  how many: neither is ever stored as a partial body. The OCR fallback (pypdfium2, import
+  path only, the optional `[ocr]` extra) still renders in the app's process.
 - **The local API.** A state-changing request whose `Origin` (or `Referer`, when no `Origin` is
   sent) does not name this server is refused (403): it must carry the same hostname and the same
   port as the `Host` header, so another web app on a different loopback port is cross-origin

@@ -153,14 +153,25 @@ def _empty_tally() -> dict:
         "ocr": 0,  # of the imported, how many came via OCR (lower-trust, may mis-read)
         "duplicate": 0,
         "skipped": 0,
+        # Of the skipped (row 1276, R1125): refused by a safety limit (time, memory, size, a page's
+        # font map), and refused because some pages could not be read. Neither stores anything.
+        "refused_limit": 0,
+        "pages_unreadable": 0,
         "results": [],
     }
 
 
 def _tally_one(tally: dict, res: dict) -> None:
+    from src.ingest.pdf import REASON_PAGES_UNREADABLE, REASON_SAFETY_LIMIT
+
     tally[res["status"]] = tally.get(res["status"], 0) + 1
     if res.get("method") == "ocr":
         tally["ocr"] = tally.get("ocr", 0) + 1
+    reason = str(res.get("reason") or "") if res.get("status") == "skipped" else ""
+    if reason.startswith(REASON_SAFETY_LIMIT):
+        tally["refused_limit"] = tally.get("refused_limit", 0) + 1
+    elif reason.endswith(REASON_PAGES_UNREADABLE):
+        tally["pages_unreadable"] = tally.get("pages_unreadable", 0) + 1
     tally["results"].append(res)
 
 

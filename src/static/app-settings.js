@@ -2063,6 +2063,10 @@
       let html = `<b>${n(tl.imported)}</b> ${esc(t("imported"))} · ${n(tl.duplicate)} ${esc(t("duplicates skipped"))} · ` +
         `${n(tl.skipped)} ${esc(t("skipped"))}`;
       if (tl.skipped_non_pdf) html += ` · ${n(tl.skipped_non_pdf)} ${esc(t("not PDF"))}`;
+      // Row 1276 (R1125): a PDF stopped by a safety limit, or with pages that could not be read, is never imported
+      // as a partial body; say how many, in the active language (the per-file reasons below stay the server's words).
+      if (tl.refused_limit) html += `<div class="muted" style="margin-top:5px">${n(tl.refused_limit)} ${esc(t("refused by a safety limit (time, memory or size), not imported"))}</div>`;
+      if (tl.pages_unreadable) html += `<div class="muted" style="margin-top:5px">${n(tl.pages_unreadable)} ${esc(t("with pages that could not be read, not imported"))}</div>`;
       // OCR-derived documents are LOWER-TRUST (a scan Tesseract read) — flag them, never hide it.
       if (tl.ocr) html += `<div class="muted" style="margin-top:5px">${n(tl.ocr)} ${esc(t("read from a scan via OCR — may contain recognition errors; the original PDF is the source of truth"))}</div>`;
       // Surface WHY files were skipped (scanned / encrypted / mis-decoded) — honest, never hidden.

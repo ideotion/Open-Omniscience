@@ -336,8 +336,8 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   import, through PDF pages of the laws you track, which are fetched from third-party servers without a click for
   each page, and, in 0.6.0, through the four IPCC summary PDFs fetched when you click. This is in 0.2.0 and 0.3.0
   when the optional [pdf] extra is installed, and in 0.4.0, 0.5.0 and 0.6.0. 0.7.0 requires pypdf 7.4.2, which fixes
-  the case the advisory describes; a crafted PDF can still make the app use a lot of memory and time in other ways,
-  which a later release will bound (row 1276). Until you
+  the case the advisory describes, and reads every PDF in a separate process held to a time limit, and to a memory
+  limit on Linux and Windows (row 1276), so a crafted PDF is refused instead of exhausting the computer. Until you
   update, import PDFs only from sources you trust, and pause tracking of law sources you do not trust; stop the job
   or the app if it slows sharply.
 - **Watches on very broad searches** (row 1138): a watch whose search matches more than 20,000 articles can count

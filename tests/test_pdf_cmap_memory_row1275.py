@@ -103,10 +103,10 @@ def test_a_hostile_tounicode_cmap_stays_bounded():
 
 def test_pypdf_floor_is_the_one_that_bounds_cmap_work():
     import re
-    from importlib.metadata import version
 
-    # The leading release numbers only, so "8.0" or "7.5.0rc1" parse too.
-    release = tuple(int(part) for part in re.findall(r"\d+", version("pypdf"))[:3])
+    # The module actually imported, not the installed metadata; the leading release
+    # numbers only, so "8.0" or "7.5.0rc1" parse too.
+    release = tuple(int(part) for part in re.findall(r"\d+", pypdf.__version__)[:3])
     assert release + (0,) * (3 - len(release)) >= (7, 4, 2)
 
 

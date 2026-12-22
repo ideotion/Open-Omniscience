@@ -110,30 +110,12 @@ def extract_pdf_text(
         # knob that is already on.
         return None, "pdf extractor not installed (pypdf is missing from this install)"
 
-    try:
-        from pypdf import PdfReader
+    result = _read_in_child(data)
+    refusal = _refusal_reason(result)
+    if refusal is not None:
+        return None, refusal
 
-        reader = PdfReader(io.BytesIO(data))
-        if reader.is_encrypted:
-            unlocked = False
-            try:
-                # many public gazettes have no user password (empty-password decrypt)
-                unlocked = bool(reader.decrypt(""))
-            except Exception:  # noqa: BLE001 - undecryptable → honest gap
-                unlocked = False
-            if not unlocked:
-                return None, "encrypted pdf (password required)"
-        parts: list[str] = []
-        for page in reader.pages:
-            try:
-                parts.append(page.extract_text() or "")
-            except Exception:  # noqa: BLE001 - one bad page must not lose the rest
-                continue
-    except Exception as exc:  # noqa: BLE001 - corrupt / unsupported → honest gap, never a crash
-        log_failure(_LOG, "pdf extraction failed", exc, level=logging.DEBUG)
-        return None, f"pdf extraction failed: {type(exc).__name__}"
-
-    text = _WS_RE.sub(" ", "\n".join(parts))
+    text = _WS_RE.sub(" ", result.get("text") or "")
     text = "\n".join(ln.strip() for ln in text.splitlines() if ln.strip())
     if len(text.strip()) < min_chars or not _looks_like_real_text(text):
         # No usable text layer (a scanned PDF). Fall back to OCR only when asked
@@ -142,6 +124,177 @@ def extract_pdf_text(
             return ocr_pdf(data, min_chars=min_chars)
         return None, "no extractable text (likely a scanned/image pdf)"
     return text, "ok"
+
+
+# --------------------------------------------------------------------------- #
+# The text layer is read in a CHILD PROCESS (row 1276, R1125). A crafted PDF can cost a
+# reader gigabytes and minutes per document even on a current pypdf (#2773's reads), and
+# these bytes come from imports, from law pages fetched without a click, and from the IPCC
+# summaries. The child (``pdf_child.py``, run as a script with ``python -I``) holds no
+# database handle, no key and no network; it gets the PDF on stdin, so a kill leaves no
+# temporary copy; its memory is capped where the system enforces a cap (setrlimit on
+# Linux, a job object on Windows; on macOS the wall clock is the bound, and
+# ``PDF_LIMITS_NOTE`` says so); its text comes back over a pipe the parent stops reading
+# past a fixed size; and the parent kills it at a wall-clock deadline on every system.
+# A document stopped by any of these, or with a page pypdf refused under its own safety
+# limits, is REFUSED, never stored as "ok"; one with pages that could not be read is
+# refused with how many, never stored as a partial body.
+# --------------------------------------------------------------------------- #
+
+REASON_SAFETY_LIMIT = "refused by a safety limit"
+REASON_PAGES_UNREADABLE = "pages unreadable"
+
+_CHILD_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pdf_child.py")
+
+
+def _limit(name: str, default: int) -> int:
+    try:
+        value = int(float(os.getenv(name, "") or default))
+    except (TypeError, ValueError):
+        return default
+    return value if value > 0 else default
+
+
+def pdf_limits() -> dict[str, int]:
+    """The per-document budgets, each overridable by an environment variable."""
+    return {
+        "seconds": _limit("OO_PDF_MAX_SECONDS", 120),
+        "memory_bytes": _limit("OO_PDF_MAX_MEMORY_MB", 1024) * 1024 * 1024,
+        "max_pages": _limit("OO_PDF_MAX_PAGES", 5000),
+        "max_chars": _limit("OO_PDF_MAX_CHARS", 10_000_000),
+    }
+
+
+PDF_LIMITS_NOTE = (
+    "Each PDF is read in a separate process that is stopped after a time limit on every system. "
+    "Its memory is capped on Linux and Windows; on macOS the time limit is the only bound."
+)
+
+
+def _child_env() -> dict[str, str]:
+    """Only what an interpreter needs to start: never the app's settings, keys or proxies."""
+    keep = ("PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "LANG", "LC_ALL")
+    env = {name: os.environ[name] for name in keep if name in os.environ}
+    env["PYTHONIOENCODING"] = "utf-8"
+    return env
+
+
+def _read_in_child(data: bytes) -> dict:
+    """Run ``pdf_child.py`` on ``data`` under the budgets. Returns its report, or a parent verdict."""
+    import json
+    import struct
+    import subprocess
+    import sys
+    import threading
+
+    from src.ingest import child_job
+
+    limits = pdf_limits()
+    # The text is capped at max_chars characters; JSON escapes a character to at most 12 bytes.
+    max_output = limits["max_chars"] * 12 + 65536
+    header = json.dumps(limits).encode("utf-8")
+    request = struct.pack(">I", len(header)) + header + data
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+    try:
+        child = subprocess.Popen(  # noqa: S603 - fixed argv: this interpreter and our own script
+            [sys.executable, "-I", _CHILD_SCRIPT],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=_child_env(),
+            close_fds=True,
+            creationflags=creationflags,
+        )
+    except OSError as exc:
+        log_failure(_LOG, "pdf reader process did not start", exc, level=logging.WARNING)
+        return {"parent": "start"}
+    # On Windows the cap is set before the child is given the document (it blocks on stdin).
+    job = child_job.limit_child_memory(child.pid, limits["memory_bytes"])
+    chunks: list[bytes] = []
+    state = {"size": 0, "over": False}
+
+    def _drain() -> None:
+        assert child.stdout is not None
+        while True:
+            block = child.stdout.read(65536)
+            if not block:
+                return
+            state["size"] += len(block)
+            if state["size"] > max_output:
+                state["over"] = True
+                with suppress(OSError):
+                    child.kill()
+                return
+            chunks.append(block)
+
+    def _feed() -> None:
+        assert child.stdin is not None
+        with suppress(OSError):  # the child may stop reading once it has been killed
+            child.stdin.write(request)
+        with suppress(OSError):
+            child.stdin.close()
+
+    reader = threading.Thread(target=_drain, daemon=True)
+    writer = threading.Thread(target=_feed, daemon=True)
+    reader.start()
+    writer.start()
+    timed_out = False
+    try:
+        child.wait(timeout=limits["seconds"] + 5)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        with suppress(OSError):
+            child.kill()
+        with suppress(subprocess.TimeoutExpired):
+            child.wait(timeout=10)
+    finally:
+        reader.join(timeout=10)
+        writer.join(timeout=10)
+        child_job.close(job)
+        if child.stdout is not None:
+            with suppress(OSError):
+                child.stdout.close()
+    if timed_out:
+        return {"parent": "time"}
+    if state["over"]:
+        return {"parent": "size"}
+    try:
+        report = json.loads(b"".join(chunks).decode("ascii"))
+    except (ValueError, UnicodeDecodeError):
+        # No report: the child ended without writing one. A memory cap ends a process this way.
+        return {"parent": "ended", "returncode": child.returncode}
+    if not isinstance(report, dict):
+        return {"parent": "ended", "returncode": child.returncode}
+    report["memory_capped"] = bool(report.get("memory_limited")) or job is not None
+    return report
+
+
+def _refusal_reason(result: dict) -> str | None:
+    """None when every page was read within budget; otherwise the stored reason."""
+    parent = result.get("parent")
+    if parent == "start":
+        return "pdf extraction failed: the reader process did not start"
+    if parent in ("time", "size"):
+        return f"{REASON_SAFETY_LIMIT} ({'time' if parent == 'time' else 'text size'})"
+    if parent == "ended":
+        return f"{REASON_SAFETY_LIMIT} (the reader stopped, likely its memory limit)"
+    if result.get("error") == "bad request":
+        return "pdf extraction failed: the reader refused the request"
+    if result.get("encrypted"):
+        return "encrypted pdf (password required)"
+    if result.get("error"):
+        return f"pdf extraction failed: {result['error']}"
+    stopped = result.get("stopped")
+    if stopped:
+        which = {"time": "time", "memory": "memory", "chars": "text size", "pages": "page count",
+                 "pdf": "pdf structure"}.get(stopped, "limit")
+        return f"{REASON_SAFETY_LIMIT} ({which})"
+    if result.get("limited"):
+        return f"{REASON_SAFETY_LIMIT} (a page's font map)"
+    failed = int(result.get("failed") or 0)
+    if failed:
+        return f"{failed} of {int(result.get('pages') or 0)} {REASON_PAGES_UNREADABLE}"
+    return None
 
 
 # --------------------------------------------------------------------------- #

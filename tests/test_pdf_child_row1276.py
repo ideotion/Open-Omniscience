@@ -1,0 +1,226 @@
+"""Row 1276 (R1125): a PDF's text is read in a child process held to time, memory and size budgets.
+
+#2773's security reads found that even pypdf 7.4.2 lets one crafted PDF cost gigabytes and
+minutes (whitespace-padded font maps, many pages sharing one large text stream, pages of tiny
+text tokens), and that a page the reader refused was dropped while the rest was stored as
+"ok". These tests build such files in memory and check that the app refuses them under a
+named reason, inside its budget, without storing a partial body; that the child gets none of
+the app's environment and no network; and that no other module parses PDFs in the app's own
+process.
+"""
+
+from __future__ import annotations
+
+import io
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import zlib
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("pypdf")
+
+from src.ingest import pdf as pdfmod  # noqa: E402
+from src.ingest.pdf import (  # noqa: E402
+    REASON_PAGES_UNREADABLE,
+    REASON_SAFETY_LIMIT,
+    _refusal_reason,
+    extract_pdf_text,
+)
+
+_ROOT = Path(__file__).resolve().parents[1]
+_FIX = Path(__file__).parent / "fixtures" / "pdf"
+
+
+def _pdf(objects: list[bytes]) -> bytes:
+    out = io.BytesIO()
+    out.write(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+    offsets = []
+    for number, body in enumerate(objects, 1):
+        offsets.append(out.tell())
+        out.write(b"%d 0 obj\n" % number + body + b"\nendobj\n")
+    xref = out.tell()
+    out.write(b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1))
+    for offset in offsets:
+        out.write(b"%010d 00000 n \n" % offset)
+    out.write(b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref))
+    return out.getvalue()
+
+
+def _stream(data: bytes) -> bytes:
+    packed = zlib.compress(data, 9)
+    return b"<< /Length %d /Filter /FlateDecode >>\nstream\n" % len(packed) + packed + b"\nendstream"
+
+
+def _shared_content_pdf(content: bytes, pages: int, to_unicode: bytes | None = None) -> bytes:
+    """``pages`` pages that all draw the same content stream (object 3) in font F1."""
+    font = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
+    objects = [b"", b"", _stream(content), font]
+    if to_unicode is not None:
+        objects[3] = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 5 0 R >>"
+        objects.append(_stream(to_unicode))
+    first = len(objects) + 1
+    for _ in range(pages):
+        objects.append(
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 4 0 R >> >> /Contents 3 0 R >>"
+        )
+    objects[0] = b"<< /Type /Catalog /Pages 2 0 R >>"
+    kids = b" ".join(b"%d 0 R" % (first + i) for i in range(pages))
+    objects[1] = b"<< /Type /Pages /Kids [" + kids + b"] /Count %d >>" % pages
+    return _pdf(objects)
+
+
+_CMAP_HEAD = (
+    b"/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n"
+    b"1 begincodespacerange\n<00> <FF>\nendcodespacerange\n"
+)
+
+
+@pytest.fixture
+def budgets(monkeypatch):
+    def _set(**values):
+        for name, value in values.items():
+            monkeypatch.setenv(name, str(value))
+
+    return _set
+
+
+def test_a_normal_pdf_still_reads_through_the_child():
+    text, reason = extract_pdf_text((_FIX / "text_statute.pdf").read_bytes())
+    assert reason == "ok"
+    assert text and len(text) > 200
+
+
+def test_many_pages_sharing_a_large_text_stream_are_refused_by_size(budgets):
+    budgets(OO_PDF_MAX_CHARS=200_000)
+    content = b"BT /F1 12 Tf 72 720 Td (" + b"Lorem ipsum " * 50_000 + b") Tj ET"
+    data = _shared_content_pdf(content, pages=30)
+    assert len(data) < 50_000
+    started = time.monotonic()
+    text, reason = extract_pdf_text(data)
+    assert text is None
+    assert reason == f"{REASON_SAFETY_LIMIT} (text size)"
+    assert time.monotonic() - started < 60
+
+
+def test_pages_of_tiny_text_tokens_are_stopped_by_the_clock(budgets):
+    budgets(OO_PDF_MAX_SECONDS=1)
+    content = b"BT /F1 12 Tf 72 720 Td " + b"(A) Tj " * 1_900_000 + b"ET"
+    data = _shared_content_pdf(content, pages=4)
+    started = time.monotonic()
+    text, reason = extract_pdf_text(data)
+    elapsed = time.monotonic() - started
+    assert text is None
+    assert reason == f"{REASON_SAFETY_LIMIT} (time)"
+    # one second of budget, then at most one page's work before the check, or the parent's kill
+    assert elapsed < 20, f"took {elapsed:.1f} s"
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="macOS does not enforce a child's memory cap; the clock bounds it")
+def test_a_whitespace_padded_font_map_is_stopped_by_the_memory_cap(budgets):
+    budgets(OO_PDF_MAX_MEMORY_MB=300, OO_PDF_MAX_SECONDS=120)
+    cmap = _CMAP_HEAD + b"1 beginbfchar\n41" + b" " * 70_000_000 + b"0041\nendbfchar\nendcmap\nend\nend\n"
+    data = _shared_content_pdf(b"BT /F1 12 Tf 72 720 Td (AAAA) Tj ET", pages=1, to_unicode=cmap)
+    assert len(data) < 200_000
+    text, reason = extract_pdf_text(data)
+    assert text is None
+    assert reason.startswith(REASON_SAFETY_LIMIT), reason
+
+
+def test_a_page_refused_by_pypdf_refuses_the_whole_file_rather_than_storing_the_rest():
+    prose = b"BT /F1 12 Tf 72 720 Td (" + b"The statute applies to every person in the territory. " * 20 + b") Tj ET"
+    hostile = _CMAP_HEAD + b"1 beginbfchar\n" + b"<41> <0041> " * 1_000_000 + b"\nendbfchar\nendcmap\nend\nend\n"
+    hostile_font = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 6 0 R >>"
+    plain_font = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
+    data = _pdf([
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [7 0 R 8 0 R] /Count 2 >>",
+        _stream(prose),
+        plain_font,
+        hostile_font,
+        _stream(hostile),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 3 0 R >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 3 0 R >>",
+    ])
+    text, reason = extract_pdf_text(data)
+    assert text is None, "a file with a refused page must never be stored as a partial body"
+    assert reason == f"{REASON_SAFETY_LIMIT} (a page's font map)"
+
+
+@pytest.mark.parametrize(
+    ("report", "expected"),
+    [
+        ({"parent": "time"}, f"{REASON_SAFETY_LIMIT} (time)"),
+        ({"parent": "size"}, f"{REASON_SAFETY_LIMIT} (text size)"),
+        ({"parent": "ended", "returncode": -9}, f"{REASON_SAFETY_LIMIT} (the reader stopped, likely its memory limit)"),
+        ({"stopped": "memory"}, f"{REASON_SAFETY_LIMIT} (memory)"),
+        ({"stopped": "pages"}, f"{REASON_SAFETY_LIMIT} (page count)"),
+        ({"limited": 1, "pages": 3}, f"{REASON_SAFETY_LIMIT} (a page's font map)"),
+        ({"failed": 2, "pages": 9}, f"2 of 9 {REASON_PAGES_UNREADABLE}"),
+        ({"encrypted": True}, "encrypted pdf (password required)"),
+        ({"pages": 3, "read": 3, "failed": 0, "limited": 0, "text": "x"}, None),
+    ],
+)
+def test_every_child_outcome_has_one_named_reason(report, expected):
+    assert _refusal_reason(report) == expected
+
+
+def test_the_import_tally_counts_both_refusals():
+    from src.ingest.pdf_import import _empty_tally, _tally_one
+
+    tally = _empty_tally()
+    _tally_one(tally, {"status": "skipped", "filename": "a.pdf", "reason": f"{REASON_SAFETY_LIMIT} (time)"})
+    _tally_one(tally, {"status": "skipped", "filename": "b.pdf", "reason": f"1 of 4 {REASON_PAGES_UNREADABLE}"})
+    _tally_one(tally, {"status": "skipped", "filename": "c.pdf", "reason": "encrypted pdf (password required)"})
+    assert (tally["skipped"], tally["refused_limit"], tally["pages_unreadable"]) == (3, 1, 1)
+
+
+def test_the_child_gets_none_of_the_apps_environment(monkeypatch):
+    monkeypatch.setenv("OO_DB_PASSPHRASE", "not-for-the-child")
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.invalid:1")
+    monkeypatch.setenv("PYTHONPATH", "/somewhere")
+    env = pdfmod._child_env()
+    assert not any(name.startswith(("OO_", "PYTHONPATH")) for name in env)
+    assert not any("proxy" in name.lower() for name in env)
+
+
+def test_the_child_refuses_every_network_call():
+    probe = (
+        "import runpy, socket; mod = runpy.run_path(%r); mod['_no_network']()\n"
+        "for call in (lambda: socket.socket(), lambda: socket.create_connection(('127.0.0.1', 9)),\n"
+        "             lambda: socket.getaddrinfo('example.org', 80)):\n"
+        "    try:\n        call()\n    except OSError:\n        continue\n    raise SystemExit('reached the network')\n"
+        "print('refused')\n"
+    ) % str(_ROOT / "src" / "ingest" / "pdf_child.py")
+    out = subprocess.run([sys.executable, "-I", "-c", probe], capture_output=True, text=True, timeout=60)  # noqa: S603
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip() == "refused"
+
+
+def test_a_killed_child_leaves_no_temporary_copy(budgets):
+    budgets(OO_PDF_MAX_SECONDS=1)
+    before = set(os.listdir(tempfile.gettempdir()))
+    content = b"BT /F1 12 Tf 72 720 Td " + b"(A) Tj " * 1_900_000 + b"ET"
+    extract_pdf_text(_shared_content_pdf(content, pages=4))
+    after = set(os.listdir(tempfile.gettempdir()))
+    assert not {name for name in after - before if "pdf" in name.lower() or name.startswith("tmp")}
+
+
+def test_no_module_parses_pdfs_in_the_apps_own_process():
+    # The child script is the one place pypdf is imported; the law tracker, the importer and the
+    # IPCC fetch all reach it through extract_pdf_text.
+    offenders = []
+    for path in (_ROOT / "src").rglob("*.py"):
+        if path.name == "pdf_child.py":
+            continue
+        source = path.read_text(encoding="utf-8", errors="replace")
+        if "import pypdf\n" in source or "from pypdf" in source:
+            offenders.append(str(path.relative_to(_ROOT)))
+    assert offenders == []
+    track = (_ROOT / "src" / "law" / "track.py").read_text(encoding="utf-8")
+    assert "from src.ingest.pdf import extract_pdf_text" in track
