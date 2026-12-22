@@ -38,6 +38,7 @@ the one place it cannot go is the drive that just disappeared.
 
 from __future__ import annotations
 
+import functools
 import hmac
 import html
 import ipaddress
@@ -297,18 +298,50 @@ def _restart_process() -> None:
     os.execve(sys.executable, [sys.executable, *argv[1:]], {**os.environ, **taken_environment()})
 
 
-def _locale_map(accept: str) -> tuple[str, dict[str, str]]:
-    """The UI's own locale files, picked from Accept-Language (English fallback)."""
+#: Row 1217: how many Accept-Language entries are looked at (a browser sends a handful; a long header is not a loop of file checks).
+_ACCEPT_PARTS_MAX = 8
+
+
+@functools.lru_cache(maxsize=1)
+def _locale_codes() -> frozenset[str]:
+    """Row 1217: the two-letter codes the locales folder holds, listed once; only these reach ``_locale_strings``, so a
+    request naming codes with no file cannot push the real ones out of its cache."""
     root = Path(__file__).resolve().parents[1] / "static" / "locales"
-    for part in (accept or "").split(","):
+    try:
+        return frozenset(f.stem for f in root.glob("*.json") if len(f.stem) == 2 and f.stem.isascii() and f.stem.isalpha())
+    except OSError:
+        return frozenset()
+
+
+@functools.lru_cache(maxsize=16)
+def _locale_strings(code: str) -> dict[str, str] | None:
+    """Row 1217: one locale file's strings, read once per process (the waiting server answers every refused request in the
+    reader's language, so a refusal must not re-read a megabyte of JSON). ``None`` when there is no such file or it cannot
+    be read. ``code`` is two ASCII letters (checked by the caller), so it names a file in the locales folder and nowhere else."""
+    f = Path(__file__).resolve().parents[1] / "static" / "locales" / f"{code}.json"
+    if not f.is_file():
+        return None
+    try:
+        data = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return {k: v for k, v in data.items() if isinstance(v, str)}
+
+
+def _locale_map(accept: str) -> tuple[str, dict[str, str]]:
+    """The UI's own locale files, picked from Accept-Language (English fallback). Row 1217: a language code is two ASCII
+    letters or it is skipped (``/x`` or ``c:`` named a file outside the locales folder), and only the first entries count."""
+    for part in (accept or "").split(",")[:_ACCEPT_PARTS_MAX]:
         code = part.split(";")[0].strip().lower()[:2]
-        f = root / f"{code}.json"
-        if code and f.is_file():
-            try:
-                data = json.loads(f.read_text(encoding="utf-8"))
-                return code, {k: v for k, v in data.items() if isinstance(v, str)}
-            except (OSError, ValueError):
-                break
+        if not (len(code) == 2 and code.isascii() and code.isalpha()):
+            continue
+        if code == "en":
+            return "en", {}
+        if code not in _locale_codes():
+            continue
+        strings = _locale_strings(code)
+        if strings is not None:
+            return code, strings
     return "en", {}
 
 
@@ -356,14 +389,21 @@ def waiting_page(state: dict[str, Any], accept: str = "", nonce: str = "") -> st
 _LOOPBACK_NAMES = frozenset({"127.0.0.1", "localhost", "::1"})
 _QUIT_BODY_MAX = 1024
 _QUIT_REFUSED = (
-    b"Refused: Quit is accepted only from this page (its own address, Origin and page value). "
-    b"Reload the page and try again; if it keeps failing, stop the app from its terminal."
+    "Refused: Quit is accepted only from this page (its own address, Origin and page value). "
+    "Reload the page and try again; if it keeps failing, stop the app from its terminal."
 )
 _HOST_REFUSED = (
-    b"Refused: this server answers only at the address and port it was started on (shown in its terminal; by default "
-    b"http://127.0.0.1:8000), over plain http."
+    "Refused: this server answers only at the address and port it was started on (shown in its terminal; by default "
+    "http://127.0.0.1:8000), over plain http."
 )
-_BODY_REFUSED = b"Refused: the request's length was missing, invalid or too long for a Quit."
+_BODY_REFUSED = "Refused: the request's length was missing, invalid or too long for a Quit."
+_QUIT_DONE = "Open Omniscience has stopped."
+
+
+def _said(text: str, accept: str) -> bytes:
+    """Row 1217: one of the waiting server's fixed answers in the reader's language, as its page is (the UI's own locale
+    files, picked from Accept-Language; English when the language has no file or the file lacks the sentence)."""
+    return _locale_map(accept)[1].get(text, text).encode("utf-8")
 
 
 def _new_nonce() -> str:
@@ -465,7 +505,7 @@ def _waiting_handler(current: dict[str, Any], quit_flag: threading.Event, bound_
         def do_GET(self) -> None:  # noqa: N802 - http.server's name
             if _host_allowed(self.headers.get("Host"), bound_host, bound_port) is None:
                 # Row 1120: a name rebound to this address reads neither the page (its nonce) nor the drive's state.
-                self._send(403, _HOST_REFUSED, "text/plain; charset=utf-8")
+                self._send(403, _said(_HOST_REFUSED, self.headers.get("Accept-Language", "")), "text/plain; charset=utf-8")
                 return
             if self.path.startswith("/api/"):
                 # 200 so the launcher opens the browser at once rather than after 20 s.
@@ -484,13 +524,13 @@ def _waiting_handler(current: dict[str, Any], quit_flag: threading.Event, bound_
             except ValueError:
                 length = -1
             if not 0 <= length <= _QUIT_BODY_MAX:
-                self._send(403, _BODY_REFUSED, "text/plain; charset=utf-8")
+                self._send(403, _said(_BODY_REFUSED, self.headers.get("Accept-Language", "")), "text/plain; charset=utf-8")
                 return
             body = self.rfile.read(length) if length else b""
             if not _quit_allowed(self.headers.get("Host"), self.headers.get("Origin"), body, bound_host, bound_port, nonce):
-                self._send(403, _QUIT_REFUSED, "text/plain; charset=utf-8")
+                self._send(403, _said(_QUIT_REFUSED, self.headers.get("Accept-Language", "")), "text/plain; charset=utf-8")
                 return
-            self._send(200, b"Open Omniscience has stopped.", "text/plain; charset=utf-8")
+            self._send(200, _said(_QUIT_DONE, self.headers.get("Accept-Language", "")), "text/plain; charset=utf-8")
             quit_flag.set()
 
         def log_message(self, *_a: Any) -> None:
