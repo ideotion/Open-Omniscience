@@ -100,7 +100,8 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   limits as the rest of the wipe apply: an SSD or copy-on-write drive can keep old blocks, and copies of the logs and
   lines printed to a terminal or service journal are out of its reach. Affected: 0.2.0 to 0.6.0. If you ran a panic
   wipe with one of them, the logs are still in the `audit/` folder of the install folder (site-packages for a pip
-  install): delete it, knowing a plain delete does not overwrite, or run the 0.7.0 panic wipe, which overwrites it.
+  install): delete it, knowing a plain delete does not overwrite, or run the 0.7.0 panic wipe, which overwrites it
+  but also erases your current data, corpus and keys included.
 - **Changes need the app's own token** (rows 1078, 1034, 1120): every request that changes something must carry a
   token the app makes at each start; the panic wipe, the uninstall and declining the legal documents, which a plain
   request could trigger before, are accepted only from the app's own page, and the panic wipe and uninstall also work
