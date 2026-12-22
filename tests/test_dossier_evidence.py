@@ -413,3 +413,24 @@ def test_a_bundle_signed_the_0_6_0_way_is_named_as_that_fault_not_as_altered_row
     tampered = copy.deepcopy(sent)
     tampered["manifest"]["dossier"]["articles_total"] += 1
     assert ev.verify_bundle(tampered) == (False, "signature does not match (manifest altered or wrong key)")
+    # An injected value beside its other spelling (review of 89ec34be7): the plain verdict, never the named fault.
+    forged = added_spelling(key)
+    assert ev.verify_bundle(forged) == (False, "signature does not match (manifest altered or wrong key)")
+
+
+def added_spelling(key):
+    """Signed {"fr": 2}, presented {"FRA": 999, "fr": 2}: the inverse folds the injected key away; never named as the fault."""
+    old = ev.build_manifest([])
+    old["dossier"] = {"jurisdictions": {"fr": 2}}  # signed the 0.6.0 way, in the inside form
+    signed = ev.sign_manifest(old, key)
+    signed["manifest"] = {**signed["manifest"], "dossier": {"jurisdictions": {"FRA": 999, "fr": 2}}}
+    return signed
+
+
+def test_an_offline_checker_without_the_web_layer_gives_the_plain_verdict_row1263(db, seeded, lanes, key_path, monkeypatch):  # noqa: F811
+    import sys
+
+    bundle = ev.sign_manifest(ev.build_manifest([]), ev.load_or_create_signing_key())
+    bundle["manifest"]["case_name"] = "changed"
+    monkeypatch.setitem(sys.modules, "src.api.country_wire", None)  # as if fastapi were not installed
+    assert ev.verify_bundle(bundle) == (False, "signature does not match (manifest altered or wrong key)")

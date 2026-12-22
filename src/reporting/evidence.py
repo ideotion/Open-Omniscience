@@ -611,7 +611,8 @@ def _codes_as_signed_before_row1263(payload):
     """``payload`` with each wire-form country code (``FRA``) put back in the inside form a 0.6.0 build signed (``fr``).
 
     The inverse of :func:`src.api.country_wire.to_wire` on the same fields; a value that is not a recognised code is
-    left as it is. Used only to NAME the row 1263 fault in a verdict, never to pass a bundle.
+    left as it is. Approximate: a code the wire form cannot give back (``uk`` sent as ``GBR``, ``int``) is read as the
+    usual alpha-2, so such a bundle gets the plain verdict. Used only to NAME the row 1263 fault, never to pass a bundle.
     """
     from src.api.country_wire import CODE_FIELDS, CODE_KEYED_FIELDS, CODE_LIST_FIELDS
     from src.catalog.countries import country_payload_iso2
@@ -686,10 +687,20 @@ def verify_bundle(bundle: dict, *, trusted_public_key: str | None = None) -> tup
         # Row 1263 (R1119): a bundle signed before the fix was signed over its country codes' inside form ("fr") and
         # sent in their wire form ("FRA"). Checked again with the codes read back in the inside form; a match is named
         # as that known fault, never passed: the bytes as presented are still not the bytes that were signed.
+        # Named only when the presented manifest is EXACTLY the wire form of what was signed: a code added beside its
+        # other spelling, or anything else changed, folds differently and gets the plain verdict.
+        mismatch = (False, "signature does not match (manifest altered or wrong key)")
         try:
-            pub.verify(bytes.fromhex(bundle["signature"]), canonical_bytes(_codes_as_signed_before_row1263(manifest)))
+            from src.api.country_wire import to_wire
+
+            as_signed = _codes_as_signed_before_row1263(manifest)
+            if to_wire(as_signed) != manifest:
+                return mismatch
+            pub.verify(bytes.fromhex(bundle["signature"]), canonical_bytes(as_signed))
+        except ImportError:  # an offline checker without the app's web layer: the plain verdict, never a traceback
+            return mismatch
         except (InvalidSignature, KeyError, ValueError, TypeError):
-            return False, "signature does not match (manifest altered or wrong key)"
+            return mismatch
         return False, SIGNED_BEFORE_ROW_1263
 
     # 3. Row 1135 (R1078): the counts the manifest states must describe the items it carries. ``item_count`` has
