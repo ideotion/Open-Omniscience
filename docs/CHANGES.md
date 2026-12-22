@@ -62,6 +62,10 @@ work below); the release notes generated from `docs/ledger/shipped.csv` carry th
 
 ### Security and privacy
 
+- **Search text out of the local log** (row 1237): searches and exports no longer write what you typed into
+  `audit/api.log`, which now notes only the search's length and whether it used operators; at start-up, lines older
+  versions wrote are rewritten without it, every other line kept. Affected: 0.2.0 to 0.6.0; copies of the log made
+  before the update, and lines printed to a terminal or service journal, keep the old text.
 - **A web page you visit can no longer change things in the app** (rows 1078, 1034, 1120): every request that
   changes something must carry a token the app makes at each start (a program running on your computer can still
   read it); the panic wipe, the uninstall and declining the legal documents, which another program on this computer
