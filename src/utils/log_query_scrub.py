@@ -200,6 +200,8 @@ def _api_logs(folder: Path, base: str) -> tuple[list[tuple[Path, os.stat_result]
 def _replace_keeping_mode(path: Path, data: bytes, mode: int) -> None:
     """Write ``data`` to a temp beside ``path`` created with ``mode``, flush it and move it over ``path``; the temp goes on failure."""
     from src.paths import refuse_if_erased
+    from src.utils.drive_flush import drive_flush
+
     refuse_if_erased(path)
     tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}.{secrets.token_hex(6)}")  # never one a killed start left
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), mode)
@@ -208,6 +210,7 @@ def _replace_keeping_mode(path: Path, data: bytes, mode: int) -> None:
             fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
+            drive_flush(fh.fileno())  # row 1074: macOS's drive cache too, as every rewrite that replaces a kept file
         if os.name != "nt":
             os.chmod(tmp, mode)  # the umask narrowed the create mode; the file keeps exactly the permissions it had
         os.replace(tmp, path)
@@ -229,11 +232,20 @@ def scrub_api_logs(folder: Path, base: str = "api.log") -> dict:
 def _sweep_own_temps(folder: Path, name: str) -> None:
     """Remove the temps a killed earlier pass left for ``name`` (they hold rewritten lines only); called under its lock."""
     own = re.compile(re.escape(name) + r"\.tmp\.\d+\.[0-9a-f]{12}")
+    try:
+        entries = list(folder.iterdir())
+    except OSError:
+        return
+    for p in entries:  # no cleanup around the loop (src/utils/interrupts.py): this runs on the main thread at start-up
+        _remove_own_temp(p, own)
+
+
+def _remove_own_temp(p: Path, own: re.Pattern[str]) -> None:
+    if not own.fullmatch(p.name):
+        return
     with contextlib.suppress(OSError):
-        for p in folder.iterdir():
-            if own.fullmatch(p.name) and p.is_file() and not p.is_symlink():
-                with contextlib.suppress(OSError):
-                    p.unlink()
+        if p.is_file() and not p.is_symlink():
+            p.unlink()
 
 
 def _scrub(folder: Path, base: str) -> dict:
