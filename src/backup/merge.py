@@ -8536,7 +8536,7 @@ def _tally_or_none(value):
 def _has_table_nocase(con: sqlite3.Connection, schema: str, name: str) -> bool:
     """Whether ``schema`` holds table ``name`` as SQLite resolves it, ASCII case ignored (row 1206); schema is a literal."""
     if schema not in ("main", "inc"):
-        raise ValueError(schema)
+        raise ValueError("a conflict table is looked up in the main or the incoming schema only")
     return bool(con.execute(
         f"SELECT 1 FROM {schema}.sqlite_master WHERE type = 'table' AND name = ? COLLATE NOCASE", (name,)  # noqa: S608  # nosec B608 # schema checked against two literals
     ).fetchone())
