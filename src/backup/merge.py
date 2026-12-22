@@ -4159,6 +4159,10 @@ def _merge_steps() -> tuple[tuple[str, Callable[..., None]], ...]:
     )
 
 
+#: ASCII-only case fold, as SQLite folds identifiers (``str.lower`` also folds non-ASCII).
+_ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+
+
 def _unmerged_tables(con: sqlite3.Connection) -> tuple[dict[str, int], list[str]]:
     """Tables present in the incoming corpus that no handler covered.
 
@@ -4176,7 +4180,10 @@ def _unmerged_tables(con: sqlite3.Connection) -> tuple[dict[str, int], list[str]
         "SELECT name FROM inc.sqlite_master WHERE type='table' "
         "AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'article_fts%'",
     ):
-        if name in _MERGE_HANDLED or name in _MERGE_IGNORED:
+        # SQLite resolves table names ignoring ASCII case, so a handler's ``inc.<name>``
+        # read covers a table stored as ``Conflict_Events`` too (row 1206): compare the
+        # same way, ASCII only, or one report says those rows were carried and left behind.
+        if name.translate(_ASCII_LOWER) in _MERGE_HANDLED or name.translate(_ASCII_LOWER) in _MERGE_IGNORED:
             continue
         if not _SAFE_TABLE_NAME.fullmatch(name):
             rejected.append(name)

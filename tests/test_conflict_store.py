@@ -1486,8 +1486,11 @@ def test_a_backup_whose_conflict_tables_differ_in_case_is_carried(tmp_path):
     con.commit()
     con.close()
     _corpus(live)
-    r = merge_corpus(inc, live, _META)[0]["conflict_events"]
+    out = merge_corpus(inc, live, _META)[0]
+    r = out["conflict_events"]
     assert (r["new"], r.get("deferred", 0)) == (3, 0)
+    # The same rows are never also reported as left behind.
+    assert not {"Conflict_Events", "CONFLICT_DATASETS"} & set(out.get("_unmerged_tables", {}))
     assert _rows(_corpus(live)) == ([("ged", "26.1")], 3)
 
 
