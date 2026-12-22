@@ -36,6 +36,10 @@ work below); the release notes generated from `docs/ledger/shipped.csv` carry th
 - **Exports from a filtered analysis window** (row 1180): an evidence bundle or methods appendix made from the
   analysis window holds the whole query, not the window's date, source or language filters. The review before
   saving now says so; carrying the filters into the file is still to come.
+- **A Pillow advisory** (row 1242): Pillow 13.0.0, which this release and 0.6.0 ship, has an advisory
+  (GHSA-rr9w-vmjp-9cg9) for a crash in its ImageMath divide and modulo, with no fixed Pillow yet. The app and the
+  libraries it installs to run never use ImageMath, so the app is not affected; the dependency audit ignores this one
+  advisory until 2027-01-21, when it is checked again.
 - **An AI model install after a forced stop** (row 1126): on Linux and macOS, stopping the app with its own Stop
   button, closing its terminal or logging out, and on any system a forced quit, can leave an install download
   running until a later fix. Ctrl-C ends it.
@@ -90,6 +94,17 @@ work below); the release notes generated from `docs/ledger/shipped.csv` carry th
   articles the review showed, not only their count; an article id too large for the database is refused as an invalid
   request; the review says that date, source and language filters are not applied. (Leaving out set-aside articles,
   rows 1178 and 1188, shipped in 0.6.0.)
+- **Evidence from a search equals what Search listed** (row 1214): a methods appendix or signed evidence bundle made
+  from a search holds exactly the articles Search listed, including the forms in other languages Search adds, the
+  meanings you pinned and the NEAR distance; the file records how the search was read, and saving is refused if the
+  search matches other articles since the review. In 0.4.0 to 0.6.0 these files read the query's words literally,
+  so they could hold fewer articles than Search listed.
+- **Capped CSV exports say so** (row 1137): every row of a search's CSV export says whether the search reached its
+  cap ("Cap Applied") and how many articles matched in total ("Matches Total"), and such a file is named
+  `articles-capped.csv`; before, only the download's headers said so, and a browser drops them. Affected: all
+  versions with the search cap.
+- **The data-drive waiting page on IPv6** (rows 1176, 1177): with `OO_HOST` set to an IPv6 address, the waiting page
+  now shows on it and the printed address is a URL with brackets. Affected: 0.5.0 and 0.6.0.
 - **Stated warnings** (rows 1062, 1068): the newsletter import says "known tracker parameters are stripped;
   per-recipient tokens can remain", and the manual and startup log warn that `OO_HOST` set off loopback gives
   every device that can reach it full control.
