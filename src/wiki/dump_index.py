@@ -230,12 +230,23 @@ def search(
     base_dir: Path | None = None,
     index_file: Path | None = None,
 ) -> dict:
-    """Full-text search over indexed dump BODIES (same Boolean syntax as article search).
+    """Full-text search over indexed dump BODIES (same Boolean syntax as article search, without the advanced grammar:
+    no prefix, NEAR or field filters; ``-word`` excludes, as ``NOT`` does).
 
     Returns ranked hits ``{wiki, title, pageid, snippet}`` — each openable via the local
-    dump reader. ``None`` FTS query (empty/positive-less) yields no items, honestly.
+    dump reader. A query that names nothing to look for (exclusions alone) returns no items
+    with ``reason: "exclusions-only"`` (row 1124), one with an exclusion no search can run ``"exclusion-shape"`` and its
+    sentence in ``detail`` (row 1121), one too long or nested too deep ``"query-too-complex"`` and its sentence (row 1198),
+    one that does not parse ``"search-error"``.
     """
-    from src.database.fts import build_match
+    from src.database.fts import (
+        ExclusionShapeError,
+        QueryTooComplexError,
+        SearchQueryError,
+        build_match,
+        parse_query,
+    )
+    from src.monitoring.secret_scrub import http_detail
 
     path = index_file or index_path(base_dir)
     out: dict = {
@@ -250,8 +261,23 @@ def search(
     if not path.exists():
         out["reason"] = "no-index"
         return out
-    match = build_match(query)
+    try:
+        match = build_match(query)
+        negative = match is None and parse_query(query, grammar=False).ast is not None
+    except ExclusionShapeError as exc:
+        out["reason"] = "exclusion-shape"  # row 1121: it parsed; an exclusion sits where no search can run it
+        out["detail"] = http_detail(exc)  # a translation key (x12)
+        return out
+    except QueryTooComplexError as exc:
+        out["reason"] = "query-too-complex"  # row 1198: too long or nested too deep
+        out["detail"] = http_detail(exc)  # a translation key (x12)
+        return out
+    except SearchQueryError:
+        out["reason"] = "search-error"
+        return out
     if match is None:
+        if negative:
+            out["reason"] = "exclusions-only"  # row 1124 (G-4): "-foo" alone names nothing; say so, never a silent empty list
         return out
     lim = max(1, min(int(limit), 100))
     params: dict = {"q": match, "lim": lim}
