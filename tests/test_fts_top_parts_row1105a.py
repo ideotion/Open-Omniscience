@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import random
 import sqlite3
+import time
 from pathlib import Path
 
 import pytest
@@ -604,15 +605,26 @@ def test_a_lifted_bound_holds_whatever_the_library_statistics_become():
     assert broke_without > 0  # the factor is needed: without it the bound is too low somewhere
 
 
-def test_a_list_with_a_value_no_build_writes_is_not_trusted(tmp_path, monkeypatch):
-    """A negative or not-finite bound (a damaged or forged part) would lower the bound: the page is refused, never exact."""
+@pytest.mark.parametrize("table, column, value", [
+    ("words", "bound", -1.0),  # would lower the bound
+    ("words", "wt", "x"),  # text: the list tables are not STRICT
+    ("words", "rows", 1e999),  # an infinity in an integer column
+    ("words", "depth", 1e999),
+    ("words", "change_seq", "x"),
+    ("top", "title_n", -1),  # a listed count no build writes
+    ("top", "len", "x"),
+])
+def test_a_list_with_a_value_no_build_writes_is_not_trusted(tmp_path, monkeypatch, table, column, value):
+    """A damaged or forged value in a part's list is refused as bad_list (the search ranks as before), never a page and never
+    a failed search."""
     rng = random.Random(5)
     monkeypatch.setattr(fts_top, "DEPTH", 12)
     split, _whole = _library(tmp_path, monkeypatch, 3, rng, lists=(False, True, True))
+    name = fts_top.WORDS if table == "words" else fts_top.TOP
     for path in _part_paths(split):
         con = sqlite3.connect(path, isolation_level=None)
         try:
-            con.execute(f"UPDATE {fts_top.WORDS} SET bound = -1.0")  # noqa: S608  # nosec B608 # a module constant
+            con.execute(f"UPDATE {name} SET {column} = ?", (value,))  # noqa: S608  # nosec B608 # test constants
         finally:
             con.close()
     monkeypatch.setenv("OO_DATA_DIR", str(split))
@@ -629,9 +641,9 @@ def test_a_list_with_a_value_no_build_writes_is_not_trusted(tmp_path, monkeypatc
         sset.close()
 
 
-def test_a_page_over_parts_keeps_the_request_deadline_on_its_connection(tmp_path, monkeypatch):
-    """No rollback on the way: the connection the request's deadline is armed on stays the session's (a rollback would hand
-    it back to the pool, the deadline with it)."""
+def test_a_page_over_parts_ends_no_transaction_of_the_callers(tmp_path, monkeypatch):
+    """No rollback on the way (each read already sees the latest commit): a caller's transaction and pooled connection are
+    left as they were."""
     from src.database.maintenance import statement_deadline
 
     m, split, sset = _app_split(tmp_path, monkeypatch, 67)
@@ -655,7 +667,58 @@ def test_a_page_over_parts_keeps_the_request_deadline_on_its_connection(tmp_path
                 with Session(eng) as other:  # another request takes a connection: never the one this one's deadline is on
                     assert other.connection().connection.dbapi_connection is not before
                     assert s.connection().connection.dbapi_connection is before
-                assert rollbacks == []  # a rollback hands the connection back to the pool, and with it the deadline
+                assert rollbacks == []  # a rollback would end the caller's transaction and hand its connection back
+    finally:
+        eng.dispose()
+        sset.close()
+
+
+def test_the_request_deadline_stops_a_part_read(tmp_path, monkeypatch):
+    """A part's statement runs under the request's deadline (the watch armed on its borrowed connection): once it has passed,
+    the search is stopped with the caller's typed error, never a fallback after the deadline."""
+    from src.database import maintenance
+    from src.database import segment_search
+
+    m, split, sset = _app_split(tmp_path, monkeypatch, 73)
+    eng = app_sqlite_engine(split / "open_omniscience.db")
+    monkeypatch.setattr(segment_search, "PROGRESS_STEPS", 1)
+    try:
+        with Session(eng) as s:
+            for w in _WORDS:
+                assert fts_top.build_term(s, w)
+            s.commit()
+            fts_top.STATS.clear()
+            # Only the parts' watch has passed (the session has no deadline): what stops is a part's statement.
+            monkeypatch.setattr(maintenance, "other_connection_watch",
+                                lambda _s, cancel=None: maintenance.OtherConnectionWatch(time.monotonic() - 1.0, None))
+            with pytest.raises(maintenance.StatementTimeout):
+                fts_top_parts.top_page_over_parts(s, sset, "harbour", 3, cap=3)
+            assert fts_top.STATS.get("parts_error", 0) == 0
+    finally:
+        eng.dispose()
+        sset.close()
+
+
+def test_the_request_deadline_on_the_sessions_own_read_is_raised_not_a_fallback(tmp_path, monkeypatch):
+    """The session's own handler stopping a main-file read (its deadline passed) is the caller's, as a part's is: never
+    counted as a lists error and ranked again after the deadline."""
+    from src.database import maintenance
+
+    m, split, sset = _app_split(tmp_path, monkeypatch, 79)
+    eng = app_sqlite_engine(split / "open_omniscience.db")
+
+    def interrupted(*_a, **_k):
+        time.sleep(0.05)
+        raise sqlite3.OperationalError("interrupted")  # as the session's handler leaves it
+
+    try:
+        with Session(eng) as s:
+            fts_top.STATS.clear()
+            monkeypatch.setattr(fts_top_parts, "parts_page", interrupted)
+            monkeypatch.setattr(fts_top_parts, "_capped_over_parts", lambda *_a, **_k: True)
+            with pytest.raises(maintenance.StatementTimeout), maintenance.statement_deadline(s, seconds=0.01):
+                fts_top_parts.top_page_over_parts(s, sset, "harbour", 3, cap=3)
+            assert fts_top.STATS.get("parts_error", 0) == 0
     finally:
         eng.dispose()
         sset.close()

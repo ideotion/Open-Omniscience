@@ -431,10 +431,10 @@ def _prepare(label: int, reads: Any, gate: str, leaving: list[int] | None, plan:
     terms = sorted(set(plan.terms.values()))
     meta = _meta(reads, terms) if _has_lists(reads) else {}
     state = _state(reads) if meta else ()
+    if not all(_sane(m) for m in meta.values()):
+        raise _No("bad_list")  # a value no build writes (the tables are not STRICT): the lists are not trusted
     usable = (len(meta) == len(terms) and state[1:2] == (tok,)
               and all(float(m[1]) == weights[0] and float(m[2]) == weights[1] and int(m[9]) >= k for m in meta.values()))
-    if usable and not all(_sane(m) for m in meta.values()):
-        raise _No("bad_list")  # a value no build writes: the lists are not trusted
     f = _File(label, reads, gate, totals, {}, {p.index: {} for p in plan.phrases}, {})
     # Read again at the end: the page stands only when the index (its totals key moves with any write to it) and, when used,
     # the lists (the same build, rows and state) are what they were here.
@@ -467,12 +467,15 @@ def _prepare(label: int, reads: Any, gate: str, leaving: list[int] | None, plan:
         f"SELECT term, article_id, title_n, body_n, len FROM {fts_top.TOP} WHERE term IN (SELECT value FROM json_each(:t))",  # noqa: S608  # nosec B608 # a module constant
         {"t": fts_top._json(terms)},
     ).fetchall():
-        aid = int(aid)
+        row = _listed_row(aid, tn, bn, d)
+        if row is None:
+            raise _No("bad_list")  # a listed count no build writes: never trusted
+        aid, tn, bn, d = row
         if aid in changed or aid > watermark:
             continue
         for pi in by_term[str(term)]:
-            f.counts[pi][aid] = (int(tn), int(bn))
-        listed_len[aid] = int(d)
+            f.counts[pi][aid] = (tn, bn)
+        listed_len[aid] = d
     for p in plan.phrases:
         m = meta[plan.terms[p.index]]
         f.listed[p.index] = (float(m[8]), gr.idf(int(m[3]), int(m[5])), float(m[4]) / float(m[3]))
@@ -492,15 +495,28 @@ def _prepare(label: int, reads: Any, gate: str, leaving: list[int] | None, plan:
     return f
 
 
+_BAD_VALUE = (TypeError, ValueError, OverflowError)  # text in a column that is not STRICT, or an infinity made an integer
+
+
 def _sane(m: Any) -> bool:
-    """A list's meta row as a build writes it: finite numbers of the right sign (a forged or damaged value would lower the
-    bound and pass a page as exact)."""
+    """A list's meta row as a build writes it: numbers, finite, of the right sign (a forged or damaged value would lower the
+    bound and pass a page as exact, or fail the search where it should fall back). Every value read later is parsed here."""
     try:
-        rows, tokens, hits, bound, depth, n = int(m[3]), float(m[4]), int(m[5]), float(m[8]), int(m[9]), int(m[10])
-    except (TypeError, ValueError):
+        wt, wb, tokens, bound = float(m[1]), float(m[2]), float(m[4]), float(m[8])
+        rows, hits, watermark, since, depth, n = int(m[3]), int(m[5]), int(m[6]), int(m[7]), int(m[9]), int(m[10])
+    except _BAD_VALUE:
         return False
-    return (rows > 0 and math.isfinite(tokens) and tokens > 0 and 0 < hits <= rows and math.isfinite(bound) and bound >= 0
-            and depth > 0 and 0 <= n <= depth + 1 and int(m[6]) >= 0)
+    return (all(math.isfinite(v) for v in (wt, wb, tokens, bound)) and rows > 0 and tokens > 0 and 0 < hits <= rows
+            and bound >= 0 and depth > 0 and 0 <= n <= depth + 1 and watermark >= 0 and since >= 0)
+
+
+def _listed_row(aid: Any, tn: Any, bn: Any, d: Any) -> tuple[int, int, int, int] | None:
+    """A listed row's id, title and body counts and length as numbers a build writes (none negative), else None."""
+    try:
+        row = (int(aid), int(tn), int(bn), int(d))
+    except _BAD_VALUE:
+        return None
+    return row if min(row) >= 0 else None
 
 
 def _owner_ranges(seg_set: Any) -> list[tuple[int, int]]:
@@ -622,7 +638,7 @@ def _rank(files: list[_File], plan: Any, k: int, weights: tuple[float, float], c
         file_avgdl = f.totals.tokens / f.totals.rows
         ratios = [shared.idf[pi] / gr.idf(f.totals.rows, f.hits[pi]) for pi in positive if f.hits.get(pi)]
         if not ratios:
-            raise _No("moved")  # rows ranked although no phrase counted any: the file was written between the two reads
+            raise _No("moved")  # cannot happen (a ranked region implies a counted phrase): read again rather than divide by nothing
         return max(1.0, avgdl / file_avgdl) * max(ratios)
 
     unseen = 0.0
@@ -733,20 +749,22 @@ def top_page_over_parts(session: Any, seg_set: Any, query: str, k: int, *, cap: 
             if got is not None or not outcome or outcome[-1].reason != "moved":
                 break
             # No rollback here or on success: each statement already reads the latest commit (pysqlite starts no
-            # transaction for a read), and a rollback hands the session's connection, on which an enclosing
-            # statement_deadline armed its handler, back to the pool.
+            # transaction for a read), and a rollback would end a transaction the caller may still hold open.
             got = parts_page(session, seg_set, plan, k, outcome=outcome, watch=watch)
         return got
     except _DRIVER_ERRORS as exc:
         # Either driver's error (sqlcipher3's shares no base with sqlite3's), an interrupt from a close: the search ranks
         # as before, as segment_search.fan_out does for a part it cannot read. Any other error is a bug, and raised.
-        if watch is not None and watch.stopped is not None:
-            watch.raise_if_stopped()  # the request's deadline or memory stop on a part: the caller's to handle
+        if watch is not None and (watch.stopped is not None or watch.check()):
+            # The request's deadline or memory stop, on a part (the watch stopped it) or on the session's own statement
+            # (its handler did; check() reads the same clock and floor): the caller's to handle, never a fallback after it.
+            watch.raise_if_stopped()
         fts_top._count("parts_error")
         from src.monitoring.engine_text import engine_text
 
         _LOG.warning("search top lists over parts not read: %s", engine_text(exc))
-        session.rollback()  # a failed statement: the session's state is ended before the search ranks as before
+        if not (session.new or session.dirty or session.deleted):
+            session.rollback()  # a failed statement ends the read; never a caller's unflushed change
         return None
 
 

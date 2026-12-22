@@ -224,7 +224,7 @@ _DIRECT_SQLCIPHER_CONNECTS = {
                                "creates encrypted (no caller holds such a file through the standard library), and row "
                                "1020's private plaintext copies (no other connection knows their name)"),
     "backup/staged_key.py": (2, "_open_with: keyed opens of registered sealed staging files only"),
-    "database/segment_open.py": (3, "in-memory connections (the reference schema, and row 1105 A's list schema)"),
+    "database/segment_open.py": (3, "in-memory connections (the ANALYZE probe, the reference schema, and row 1105 A's list schema)"),
     "database/verify.py": (1, "in-memory probe"),
     "monitoring/machine_record.py": (2, "in-memory probes"),
     "monitoring/merge_diag.py": (3, "the diagnostic's in-memory probe and the two scratch files it makes and closes"),
