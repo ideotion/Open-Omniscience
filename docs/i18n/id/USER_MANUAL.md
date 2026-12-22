@@ -1600,7 +1600,7 @@ python scripts/verify_custody.py custody_bundle.json [--pin]
 python scripts/verify_evidence.py bundle.json [signer_pubkey]
 ```
 
-**Kode keluar adalah hasilnya.** Setiap pemeriksa luring (`verify_custody.py`, `verify_evidence.py`, `verify_claim_trail.py`) diakhiri dengan baris `RESULT` yang dibuat hanya dari kode keluarnya; baris lain yang tampak seperti putusan adalah teks yang dikutip dari bundel.
+**Kode keluar adalah hasilnya.** Setiap pemeriksa luring (`verify_custody.py`, `verify_evidence.py`, `verify_claim_trail.py`) diakhiri dengan baris `RESULT` yang dibuat hanya dari kode keluarnya; baris `VERIFIED` miliknya sendiri menyatakan hal yang sama. Baris lain yang tampak seperti putusan adalah teks yang dikutip dari bundel, dan jika ada apa pun di layar yang berbeda dengan `RESULT`, `RESULT`-lah jawabannya.
 
 Rancangan lengkapnya — dan apa persisnya yang dibuktikan dan **tidak** dibuktikan oleh setiap mekanisme — ada
 di [`docs/USER_MANUAL.md`](USER_MANUAL.md). *(Rencana perombakan untuk membuat

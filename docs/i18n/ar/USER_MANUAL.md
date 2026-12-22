@@ -1572,7 +1572,7 @@ python scripts/verify_custody.py custody_bundle.json [--pin]
 python scripts/verify_evidence.py bundle.json [signer_pubkey]
 ```
 
-**رمز الخروج هو النتيجة.** ينتهي كل مدقِّق يعمل دون اتصال (`verify_custody.py` و`verify_evidence.py` و`verify_claim_trail.py`) بسطر `RESULT` مبني من رمز خروجه وحده؛ وأي سطر آخر يبدو كحكم هو نص مقتبس من الحزمة.
+**رمز الخروج هو النتيجة.** ينتهي كل مدقِّق يعمل دون اتصال (`verify_custody.py` و`verify_evidence.py` و`verify_claim_trail.py`) بسطر `RESULT` مبني من رمز خروجه وحده؛ وسطر `VERIFIED` الخاص به يقول الشيء نفسه. أي سطر آخر يبدو كحكم هو نص مقتبس من الحزمة، وإذا خالف أيُّ شيء على الشاشة سطرَ `RESULT` فإن `RESULT` هو الجواب.
 
 التصميم الكامل — وما تثبته كل آلية بالضبط وما **لا** تثبته — موجود
 في [`docs/USER_MANUAL.md`](USER_MANUAL.md). *(إصلاح شامل مخطط له لجعل

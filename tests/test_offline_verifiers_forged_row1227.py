@@ -140,3 +140,18 @@ def test_a_cut_field_with_its_note_never_passes_the_limit():
 
     for n in (63, 64, 200, 5000):
         assert display_width(console_field("x" * n, limit=62, whole_hex=False)) <= 62
+
+
+def test_a_huge_left_out_count_is_bounded_like_any_value(tmp_path):
+    """Row 1227 (final read): a whole number is all hex digits, so the default ``console_field`` would show a 4,000-digit
+    count whole; the counts are cut like any value, and every row of the evidence checker's output fits 79 columns."""
+    p = tmp_path / "evidence.json"
+    p.write_text(json.dumps({"manifest": {"case_name": "c", "items": [],
+                                          "left_out": {"quarantined": int("9" * 4000), "source_being_deleted": 1}},
+                             "public_key": "00"}), encoding="utf-8")
+    r = subprocess.run([sys.executable, str(_ROOT / "scripts" / "verify_evidence.py"), str(p)], capture_output=True,
+                       text=True, encoding="utf-8", cwd=_ROOT)
+    assert "Traceback" not in r.stderr, r.stderr
+    assert r.returncode == 1 and "more characters)" in r.stdout, r.stdout
+    assert max(len(row) for row in r.stdout.splitlines()) <= 79, r.stdout
+    assert r.stdout.splitlines()[-1] == "RESULT         : NOT VERIFIED (exit code 1)"

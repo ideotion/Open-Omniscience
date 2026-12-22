@@ -148,8 +148,10 @@ def main(argv: list[str]) -> int:
                                  first="format         : ", rest=" " * 17):
             _say(line)
     unendorsed = ok and report["accepted_unendorsed"]
-    _say(f"VERIFIED       : {ok}" + (" (old format: weaker guarantee)" if ok and report["format_note"] else "")
-          + (f" -- UNENDORSED KEY CHANGE ACCEPTED: {ACCEPTED_UNENDORSED_NOTE}" if unendorsed else ""))
+    verdict = (f"{ok}" + (" (old format: weaker guarantee)" if ok and report["format_note"] else "")
+               + (f" -- UNENDORSED KEY CHANGE ACCEPTED: {ACCEPTED_UNENDORSED_NOTE}" if unendorsed else ""))
+    for line in console_wrap(verdict, first="VERIFIED       : ", rest=" " * 17):
+        _say(line)
     if issues:
         _say("ISSUES:")
         for i in issues:
@@ -159,7 +161,7 @@ def main(argv: list[str]) -> int:
         code, meaning = 1, "NOT VERIFIED"
     elif unendorsed:
         # R716: never a plain "verified" when an unendorsed key change was accepted
-        code, meaning = 4, "verified only by accepting an unendorsed key change"
+        code, meaning = 4, "verified, unendorsed key change accepted"  # fits one 79-column row
     elif report["format_note"]:
         code, meaning = 3, "verified, older and weaker bundle format"  # R714: never the same answer
     else:

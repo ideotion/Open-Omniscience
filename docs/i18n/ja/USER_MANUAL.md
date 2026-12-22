@@ -1544,7 +1544,7 @@ python scripts/verify_custody.py custody_bundle.json [--pin]
 python scripts/verify_evidence.py bundle.json [signer_pubkey]
 ```
 
-**終了コードが結果です。** オフラインの各検証ツール（`verify_custody.py`、`verify_evidence.py`、`verify_claim_trail.py`）は、終了コードだけから作られる `RESULT` 行で終わります。判定のように見えるほかの行は、バンドルから引用されたテキストです。
+**終了コードが結果です。** オフラインの各検証ツール（`verify_custody.py`、`verify_evidence.py`、`verify_claim_trail.py`）は、終了コードだけから作られる `RESULT` 行で終わります。検証ツール自身の `VERIFIED` 行も同じことを示します。判定のように見えるほかの行は、バンドルから引用されたテキストです。画面上の何かが `RESULT` と食い違う場合は、`RESULT` が答えです。
 
 設計の全体像 — そして各仕組みが何を証明し、何を証明 **しない** のか — は
 [`docs/USER_MANUAL.md`](USER_MANUAL.md) にあります。*（このタブを誰にでも扱えて、ほぼ自動で動くものに

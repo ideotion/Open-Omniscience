@@ -1527,7 +1527,7 @@ python scripts/verify_custody.py custody_bundle.json [--pin]
 python scripts/verify_evidence.py bundle.json [signer_pubkey]
 ```
 
-**退出码就是结果。** 每个离线校验程序（`verify_custody.py`、`verify_evidence.py`、`verify_claim_trail.py`）都以一行 `RESULT` 结束，这一行只根据它的退出码生成；其他任何看起来像结论的行，都是从捆绑包中引用的文本。
+**退出码就是结果。** 每个离线校验程序（`verify_custody.py`、`verify_evidence.py`、`verify_claim_trail.py`）都以一行 `RESULT` 结束，这一行只根据它的退出码生成；它自己的 `VERIFIED` 行也给出同样的结论。其他任何看起来像结论的行，都是从捆绑包中引用的文本；如果屏幕上有任何内容与 `RESULT` 不一致，以 `RESULT` 为准。
 
 完整设计——以及每种机制能证明什么、**不能**证明什么——
 见 [`docs/USER_MANUAL.md`](USER_MANUAL.md)。*（一项计划中的改造，旨在让
