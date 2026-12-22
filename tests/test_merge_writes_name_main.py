@@ -97,7 +97,7 @@ _ORM_NAMES = {"Session", "sessionmaker", "scoped_session", "AsyncSession"}
 
 #: Statements the scan cannot read to a text, or that name no schema on purpose, each with the reason. Keyed ``function: expression``.
 _ALLOWED: dict[str, str] = {
-    "_merge_conflict_events: _conflict_iso2_sql()": "row 1149: one UPDATE main.conflict_events built from the app's own Gleditsch-Ward table (integers and two capital letters, checked as built); it names main",
+    "_merge_conflict_events: _conflict_iso2_sql()": "row 1149: one UPDATE main.conflict_events built from the app's own Gleditsch-Ward table (integers, two capital letters and regex-checked dates, checked as built); it names main",
     "_fts_insert_suspended: trigger_sql": "the CREATE TRIGGER text (the main FTS insert trigger's or the title index's) read back from main's own sqlite_master, replayed on the same connection: it creates in main",
     "merge_corpus: fts_trigger_ddl": "the same stored CREATE TRIGGER text, handed to _restore_fts_insert_trigger",
     "merge_corpus: fts_title_trigger_ddl": "the title index's stored CREATE TRIGGER text, read from main's sqlite_master and handed to _restore_fts_insert_trigger",

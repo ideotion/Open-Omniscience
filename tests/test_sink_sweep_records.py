@@ -33,7 +33,9 @@ CALLS = {"type", "isinstance", "log_failure", "note_error", "log_failure_once", 
          # Retry-After header only; ``download_failure_label`` keeps the class name and the status code, never the words
          "is_transient", "retry_after_s", "download_failure_label", "http_status_of", "_plan_retry",
          # row 236: the local-AI clients' error text -- record_text with every address in it masked (its other call sites are classified)
-         "error_text"}
+         "error_text",
+         # row 1198: the search routes' one refusal mapping (src/api/search_refusal.py); it hands the exception to http_detail only
+         "search_query_http_error"}
 #: Packages the earlier slices named one by one; every OTHER package of ``src/`` and the top-level modules are read by slice 5's glob (the
 #: sweep reads the whole program). ``static`` holds no Python; a module added to any package is read from its first commit.
 _SWEEP_DONE = {"scheduler", "wiki", "backup", "ingest", "database", "monitoring", "api", "static", "__pycache__"}
@@ -80,9 +82,9 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
     # row 1149 (R1087): the UCDP load hands its exception to ``failure_reason``, which reads the class (and, like climate's, our own
     # kill-switch sentence at the START of the text, R298) and returns one token of ``FAILURE_REASONS``; that token is all the
     # last-outcome record (``_note``, served as ``last``) keeps. The re-raised exception reaches the job's error and log only through
-    # BackgroundJob's scrubbed ``record_text``, and ``FetchRefused``/``ReleaseRefused``/``UcdpFormatError`` carry only the modules'
+    # BackgroundJob's scrubbed ``record_text`` (the error) and ``log_failure`` (the log), and ``FetchRefused``/``ReleaseRefused``/``UcdpFormatError`` carry only the modules'
     # own fixed sentences (integers, limits, the required column names, the regex-checked release name; never a byte of the file or
-    # of the server's answer); the upload endpoint serves that sentence and the fixed ``reason`` token.
+    # of the server's answer); the upload endpoint serves that sentence, its ``reason`` choosing the status (413 for too_large, else 422).
     "src/conflict/fetch.py": {"the caught exception 'exc' is used outside a scrubbing call": 4},
     "src/api/conflict.py": {"the caught exception 'exc' is used outside a scrubbing call": 4},
     # row 1149: ``zlib.error`` is the exception CLASS in the tuple of what reading a ZIP member can raise, never a log call
@@ -140,12 +142,19 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
     "src/analytics/queries.py": {"conn.info is kept as a name, a log call the scan cannot read": 2},
     # R695: ``_deadline_stopped(exc)`` answers whether a caught error is a statement deadline's stop: an isinstance test, then the
     # driver text compared to the one fixed word ``interrupted``; it stores nothing and logs nothing, and the two callers only re-raise
-    "src/analytics/watches.py": {"the caught exception 'exc' is used outside a scrubbing call": 4},
+    # Row 1138: ``_PassWindows.window`` asks the same of a failed window read (an isinstance test, then ``_deadline_stopped``)
+    # before it logs the failure through ``log_failure``
+    "src/analytics/watches.py": {"the caught exception 'exc' is used outside a scrubbing call": 5},
     # R826 condition (1), PR #2554: ``segment_search._stopped_by(watch, exc)`` answers whether a segment read's error is the
     # interrupt a stopped watch caused: the class NAME ``OperationalError`` (stdlib or SQLCipher's own), then the driver text
     # compared to the one fixed word ``interrupt``; it stores nothing and logs nothing, and the caller only decides whether to
     # move the segment view
     "src/database/segment_search.py": {"the caught exception 'exc' is used outside a scrubbing call": 3},
+    # Row 1105 A: ``parts_page`` counts a refusal by ``exc.reason``, one of fts_top_parts' own fixed words that ``_No`` is
+    # raised with (never a query word or driver text), and ``top_page_over_parts`` reads a driver error's
+    # ``connection_invalidated`` flag to decide whether the session must be rolled back; nothing else of the exception is
+    # stored, served or said (its log line goes through ``engine_text``)
+    "src/database/fts_top_parts.py": {"the caught exception 'exc' is used outside a scrubbing call": 2},
     # row 1023: ``_held_by_another(exc)`` reads SQLite's own error name (else its fixed message) to choose between two of the tool's
     # fixed sentences; nothing of the exception is stored, served or said (the log line goes through ``log_failure``)
     "src/database/encrypt_tool.py": {"the caught exception 'exc' is used outside a scrubbing call": 3},
@@ -202,7 +211,7 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
                                      # kept, served or logged
                                      "the caught exception 'fault' is used outside a scrubbing call": 2},  # row 1048 (R1039): the same failure points as own_net's delete (opening the folder, the last look at the name, the unlink), said with ``strerror`` only, never the path
     "src/database/drive_pin.py": {"the caught exception 'exc' is used outside a scrubbing call": 2},  # row 390: reads whether a SQLite or DuckDB error says the connection is ALREADY closed (nothing left to close or delete) rather than not knowing (pinned); its words are stored and logged nowhere
-    "src/safety/crypto_erase.py": {"the caught exception 'exc' is used outside a scrubbing call": 11},  # R798 (row 333): ``_absent`` reads the class and errno of a failed lstat or stat to tell "not there" from "could not be looked at", and ``_listing`` hands a failed listing to the R798 callback, which takes only its ``filename`` (the folder, for the report and a masked log line); its words are not used. Row 402: ``_copy_folder`` and ``_db_copies`` hand a copy folder that cannot be opened or listed through its handle to the same callback. Row 387: ``_listing`` (through the data folder's handle), ``_open_below`` and ``_fd_files`` hand a folder the walk cannot open or list to the same callback, rebuilt from its errno and path only. Row 378: ``_shaped_folder`` hands a shaped folder it cannot open or list to the same callback, rebuilt from its errno and path only. Row 380: ``_keys_walk_fd`` hands a keys folder it cannot list through its handle to the same callback, rebuilt from its errno and path only
+    "src/safety/crypto_erase.py": {"the caught exception 'exc' is used outside a scrubbing call": 12},  # R798 (row 333): ``_absent`` reads the class and errno of a failed lstat or stat to tell "not there" from "could not be looked at", and ``_listing`` hands a failed listing to the R798 callback, which takes only its ``filename`` (the folder, for the report and a masked log line); its words are not used. Row 402: ``_copy_folder`` and ``_db_copies`` hand a copy folder that cannot be opened or listed through its handle to the same callback. Row 387: ``_listing`` (through the data folder's handle), ``_open_below`` and ``_fd_files`` hand a folder the walk cannot open or list to the same callback, rebuilt from its errno and path only. Row 378: ``_shaped_folder`` hands a shaped folder it cannot open or list to the same callback, rebuilt from its errno and path only. Row 380: ``_keys_walk_fd`` hands a keys folder it cannot list through its handle to the same callback, rebuilt from its errno and path only. Row 1238: ``_erase_audit_logs`` hands a log folder it cannot list through its handle to the same callback, rebuilt from its errno and path only
 }
 
 #: Functions that take a caught exception to CLASSIFY it (a bool, an enum, an int, a class name) or to build an in-memory dedupe
@@ -430,6 +439,8 @@ _DATABASE_CLASSIFIED: dict[str, dict[tuple[str, str], int]] = {
     },
     'src/database/fts.py': {
         ('fts_status', 'out["error"] = failure_text(exc)'): 4,
+        # row 1198: the MATCH probe reads SQLite's own "parser stack overflow" to choose a fixed refusal; the words go nowhere
+        ('_refuse_unreadable_match', 'overflow = "parser stack overflow" in str(exc)'): 1,
     },
     'src/database/fts_norm.py': {
         ('_normalize_sql', 'named = exc.args[0] if exc.args and exc.args[0] in ("jieba", "sudachipy") else "word-segmentation"'): 3,
@@ -922,7 +933,7 @@ _S5_CHAINED_RAISES: dict[str, int] = {
     "src/llm/ollama.py": 11,  # +1 R671: _require_local_model wraps an unreadable /api/tags exactly as list_installed does (record_text)
     "src/llm/vllm_client.py": 7,  # +2 R688: server_kind chains the connection error when the server does not answer its /api/tags or /v1/models read
     # src/llm/vllm_lifecycle.py: 0 -- its one site (pip's unpack directory) now raises a fixed phrase "from None" and logs the detail
-    "src/reporting/evidence_scope.py": 1,  # row 1135: the query refusal moved from src/api/reporting.py; detail via http_detail
+    "src/reporting/evidence_scope.py": 2,  # row 1135: the query refusal moved from src/api/reporting.py; row 1214: the field-only parse refusal (both through search_query_http_error, row 1198; detail via http_detail)
     "src/safety/crypto.py": 4,
     "src/safety/settings.py": 1,
     "src/services/duckduckgo.py": 1,

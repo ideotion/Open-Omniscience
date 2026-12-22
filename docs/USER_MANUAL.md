@@ -1657,6 +1657,8 @@ The custody checker exits 0 when verified, 3 for the older, weaker bundle format
 because you passed `--accept-unendorsed-rotation`: its VERIFIED line then says the key change was unendorsed, never a
 plain "verified", since accepting it proves nothing about who made that change.
 
+**The exit code is the result.** Each offline checker (`verify_custody.py`, `verify_evidence.py`, `verify_claim_trail.py`) ends with a `RESULT` line built from its exit code alone; its own `VERIFIED` line says the same thing. Any other line that looks like a verdict is text quoted from the bundle, and if anything on the screen disagrees with `RESULT`, `RESULT` is the answer.
+
 The full design — and exactly what each mechanism does and does **not** prove — is
 in [`docs/USER_MANUAL.md`](USER_MANUAL.md). *(A planned overhaul to make
 this tab dummy-proof and largely automatic is captured in
@@ -2071,7 +2073,10 @@ Official **figures** are not here at all — they are data, so they live under
   The two **irreversible** actions live one section further down, under **Advanced →
   Uninstall & wipe**, deliberately away from everything above:
 
-  - **Panic wipe** — irreversibly deletes the corpus and keys on this machine, and what this
+  - **Panic wipe** — irreversibly deletes the corpus and keys on this machine, the app's log
+    files (in a git checkout, every file at the top of its own `audit/` folder; elsewhere,
+    such as a folder set with `OO_AUDIT_DIR` or a packaged install, only the files with the
+    app's log names; a subfolder is left and named), and what this
     page kept in the browser's storage (your search tabs, among others) (double-confirmed).
     **Your browser's own history and cache are outside the app's reach:** its history keeps
     the addresses of the pages you opened, searches included, and versions up to 0.6.0 also
@@ -3821,9 +3826,17 @@ without it you get an honest "not reachable" message.
 
 - Machine-readable exports now carry a stable contract (`oo-export-1`): JSON exports are
   self-describing envelopes (schema, app version, generated-at, the exact query, count);
-  CSV columns keep their order, with the same provenance as `X-OO-*` HTTP headers. The last
-  column, **Fetched From Host** (`fetched_host` in JSON), is the host the page was actually
-  fetched from after its redirects; it is empty for an article stored before it was recorded.
+  CSV columns keep their order, with the same provenance as `X-OO-*` HTTP headers. New columns
+  are only appended. **Fetched From Host** (`fetched_host` in JSON) is the host the page was
+  actually fetched from after its redirects; it is empty for an article stored before it was
+  recorded. **Feed Entry Date** follows it. The last two, **Cap Applied** and **Matches Total**,
+  say on every row whether the search reached its cap (the file holds only its most relevant
+  candidates; filters may still have left every match among them), or a chosen set of more than
+  1,000 ids was cut to its first 1,000 (an id past them that repeats one already in does not count),
+  and how many articles matched in all
+  (a repeated id counts once; empty when that count could not be made, when a chosen set was cut,
+  or when library parts were not read: "false" with an empty total means the file may still miss
+  articles kept in a part). In either capped case the file is named `articles-capped.csv`.
 - The **citation graph** — which external domains your stored articles cite, counts only,
   no inferred credibility — exports as GraphML (`/api/links/export.graphml`) for
   Gephi/yEd/NetworkX, or JSON.

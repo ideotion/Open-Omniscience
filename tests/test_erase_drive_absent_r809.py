@@ -99,6 +99,24 @@ def test_a_different_drive_at_the_path_is_never_touched(marked):
     assert out["keys_destroyed"] == [] and out["headers_destroyed"] == []
 
 
+def test_a_log_folder_on_another_drive_at_the_path_is_never_touched(marked, monkeypatch):
+    """Row 1238 (round 9 read): a log folder under the data drive's path is the drive's: with another drive there, it is neither
+    read nor erased, and is named as not erased."""
+    import src.utils.logging_config as lc
+
+    data, _outside = marked
+    _app_files(data, marker_id="ffffffffffffffff")
+    logs = data / "logs"
+    logs.mkdir()
+    (logs / "api.log").write_bytes(b"the other drive's log")
+    monkeypatch.setattr(lc, "AUDIT_DIR", logs)
+    monkeypatch.setenv("OO_AUDIT_EARLIER_DIR", str(logs))
+    out = _erase(data)
+    assert out["drive_absent"] is True
+    assert out["audit_logs"]["not_erased"] == "on the data drive, which was not erased", out["audit_logs"]
+    assert (logs / "api.log").read_bytes() == b"the other drive's log"
+
+
 def test_the_marked_drive_there_is_erased_as_before(marked, monkeypatch):
     data, _outside = marked
     forgot = []
@@ -244,6 +262,8 @@ def test_the_real_cli_in_a_fresh_process_exits_2_without_a_traceback(tmp_path, l
     if layout == "mismatch":
         files = _app_files(data, marker_id="ffffffffffffffff")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("OO_", "DATABASE_URL"))}
+    env["OO_AUDIT_DIR"] = str(tmp_path / "oo-logs")  # row 1238: the child's log folder, never the real one its wipe would erase
+    env["OO_AUDIT_EARLIER_DIR"] = env["OO_AUDIT_DIR"]  # and the install folder\'s own, never reached either
     env.update({"OO_DATA_DIR": str(data), data_volume.ENV_ID: "a1b2c3d4e5f60718", "PYTHONPATH": os.getcwd(),
                 "HOME": str(tmp_path / "home")})
     run = subprocess.run([sys.executable, "-m", "src.api.main", "panic", "--yes"], env=env, capture_output=True, text=True,
@@ -364,6 +384,8 @@ def test_the_real_cli_says_could_not_be_identified(tmp_path):
     _app_files(data, marker_id=None)
     (data / data_volume.MARKER_NAME).write_text("{not json", encoding="utf-8")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("OO_", "DATABASE_URL"))}
+    env["OO_AUDIT_DIR"] = str(tmp_path / "oo-logs")  # row 1238: the child's log folder, never the real one its wipe would erase
+    env["OO_AUDIT_EARLIER_DIR"] = env["OO_AUDIT_DIR"]  # and the install folder\'s own, never reached either
     env.update({"OO_DATA_DIR": str(data), data_volume.ENV_ID: "a1b2c3d4e5f60718", "PYTHONPATH": os.getcwd(),
                 "HOME": str(tmp_path / "home")})
     run = subprocess.run([sys.executable, "-m", "src.api.main", "panic", "--yes"], env=env, capture_output=True, text=True,
@@ -456,6 +478,8 @@ def _run_child(tmp_path, scen):
     script = tmp_path / "child.py"
     script.write_text(_CHILD, encoding="utf-8")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("OO_", "DATABASE_URL"))}
+    env["OO_AUDIT_DIR"] = str(tmp_path / "oo-logs")  # row 1238: the child's log folder, never the real one its wipe would erase
+    env["OO_AUDIT_EARLIER_DIR"] = env["OO_AUDIT_DIR"]  # and the install folder\'s own, never reached either
     env.update({"OO_DATA_DIR": str(data), data_volume.ENV_ID: "a1b2c3d4e5f60718", "OO_DB_PLAINTEXT": "1",
                 "OO_NO_SCHEDULER": "1", "OO_AUTOSEED": "0", "OO_LLM_AUTOSTART": "0", "OO_STORAGE_GUARD": "0",
                 "PYTHONPATH": os.getcwd(), "HOME": str(tmp_path / "home")})

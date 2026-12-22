@@ -301,6 +301,7 @@ def test_a_bad_answer_is_refused_by_name_and_nothing_else_is_tried(monkeypatch, 
     with pytest.raises(F.FetchRefused) as exc:
         F.download("ged", session=object(), robots=lambda u: None)
     assert exc.value.reason == reason and F.failure_reason(exc.value) == reason
+    assert "text/html" not in str(exc.value), "no byte of the server's answer is echoed"
     assert len(seen) == 1
 
 
@@ -356,10 +357,14 @@ def test_the_fetch_needs_consent_and_names_airplane_mode(client, monkeypatch):
     assert client.post("/api/conflict/fetch", json={"dataset": "ged"}).status_code == 400
     assert client.post("/api/conflict/fetch", json={"dataset": "acled", "consent": True}).status_code == 422
     assert client.started == []
-    assert client.post("/api/conflict/fetch", json={"dataset": "ged", "consent": True}).json()["started"] is True
-    assert client.started == [{"origin": "fetch", "dataset": "ged"}]
+    # R1098: the consent names what is held; a request that does not, or names it in another shape, is refused.
+    assert client.post("/api/conflict/fetch", json={"dataset": "ged", "consent": True}).status_code == 422
+    assert client.post("/api/conflict/fetch", json={"dataset": "ged", "consent": True, "held": "26.1"}).status_code == 422
+    assert client.started == []
+    assert client.post("/api/conflict/fetch", json={"dataset": "ged", "consent": True, "held": "none"}).json()["started"] is True
+    assert client.started == [{"origin": "fetch", "dataset": "ged", "held": {"ged": "none"}}]
     monkeypatch.setattr(ingest, "kill_switch_active", lambda: True)
-    r = client.post("/api/conflict/fetch", json={"dataset": "ged", "consent": True})
+    r = client.post("/api/conflict/fetch", json={"dataset": "ged", "consent": True, "held": "none"})
     assert r.status_code == 409 and "airplane" in r.text.lower()
 
 
@@ -368,19 +373,22 @@ def test_the_offline_import_works_in_airplane_mode_and_checks_the_file(client, m
     from src.api import conflict as api
 
     monkeypatch.setattr(ingest, "kill_switch_active", lambda: True)
-    r = client.post("/api/conflict/import?name=GEDEvent_v26_0_10.csv", content=_csv(2),
+    assert client.post("/api/conflict/import?name=GEDEvent_v26_0_10.csv", content=_csv(2),
+                       headers={"Content-Type": "application/octet-stream"}).status_code == 422, "the confirm's held releases"
+    r = client.post("/api/conflict/import?name=GEDEvent_v26_0_10.csv&ged=26.1:300&candidate=none", content=_csv(2),
                     headers={"Content-Type": "application/octet-stream"})
     assert r.status_code == 200 and r.json()["dataset"] == "candidate" and r.json()["version"] == "26.0.10"
     assert client.started[-1]["origin"] == "file" and api._PENDING
+    assert client.started[-1]["held"] == {"ged": "26.1:300", "candidate": "none"}
     octet = {"Content-Type": "application/octet-stream"}
-    bad = client.post("/api/conflict/import?name=page.html", content=b"<html></html>", headers=octet)
+    bad = client.post("/api/conflict/import?name=page.html&ged=none&candidate=none", content=b"<html></html>", headers=octet)
     assert bad.status_code == 422 and "HTML" in bad.json()["detail"]
     # The cross-site types a browser sends without a preflight (and no type at all) are never read (R315).
     for ctype in ("text/plain", "application/x-www-form-urlencoded", "multipart/form-data", None):
         h = {"Content-Type": ctype} if ctype else {}
         assert client.post("/api/conflict/import?name=GEDEvent_v26_1.csv", content=_csv(2), headers=h).status_code == 415
     monkeypatch.setattr(R, "MAX_FILE_BYTES", 10)
-    assert client.post("/api/conflict/import?name=GEDEvent_v26_1.csv", content=_csv(2), headers=octet).status_code == 413
+    assert client.post("/api/conflict/import?name=GEDEvent_v26_1.csv&ged=none&candidate=none", content=_csv(2), headers=octet).status_code == 413
 
 
 def test_the_load_worker_imports_a_file_end_to_end(factory, monkeypatch):
@@ -397,9 +405,20 @@ def test_the_load_worker_imports_a_file_end_to_end(factory, monkeypatch):
         def set_progress(self, **_kw):
             pass
 
-    out = api._load_worker(Ctx(), origin="file", ticket="t")
+    import src.monitoring.kpi as K
+
+    recorded = []
+    monkeypatch.setattr(K, "record_conflict_load", lambda rec: recorded.append(rec))
+    out = api._load_worker(Ctx(), origin="file", ticket="t", held={"ged": "none", "candidate": "none"})
     assert out["state"] == "loaded" and out["events"] == 4 and api.last_outcome()["ok"] is True
     assert not api._PENDING
+    # K13 (row 1151): what the load did, as fixed tokens and counts.
+    assert [(r["dataset"], r["ok"], r["state"], r["version"], r["events"], r["origin"]) for r in recorded] == [
+        ("ged", True, "loaded", "26.1", 4, "file")]
+    api._PENDING["u"] = (b"not a release", "x.csv")
+    with pytest.raises(Exception):  # noqa: B017 - the refusal's own type is tested elsewhere
+        api._load_worker(Ctx(), origin="file", ticket="u", held={"ged": "none", "candidate": "none"})
+    assert recorded[-1]["ok"] is False and recorded[-1]["reason"] in F.FAILURE_REASONS
 
 
 def test_a_fetch_of_another_version_than_asked_is_refused(factory, monkeypatch):
@@ -416,7 +435,7 @@ def test_a_fetch_of_another_version_than_asked_is_refused(factory, monkeypatch):
             pass
 
     with pytest.raises(F.FetchRefused, match="not ged 26.1"):
-        api._load_worker(Ctx(), origin="fetch", dataset="ged")
+        api._load_worker(Ctx(), origin="fetch", dataset="ged", held={"ged": "none"})
     assert api.last_outcome()["reason"] == "wrong_version"
     assert _rows(factory) == ([], 0)
 
@@ -743,7 +762,7 @@ def test_an_import_whose_release_is_too_large_answers_413(client):
     for sig, at_size in ((b"PK\x03\x04", 22), (b"PK\x01\x02", 24)):
         at = big.find(sig)
         big[at + at_size:at + at_size + 4] = (R.MAX_CSV_BYTES + 1).to_bytes(4, "little")
-    r = client.post("/api/conflict/import?name=x.zip", content=bytes(big), headers={"Content-Type": "application/zip"})
+    r = client.post("/api/conflict/import?name=x.zip&ged=none&candidate=none", content=bytes(big), headers={"Content-Type": "application/zip"})
     assert r.status_code == 413
 
 
@@ -982,3 +1001,429 @@ def test_a_backup_holding_conflict_events_carries_ucdps_licence_line():
     lines = [a for a in attribution_dicts(signals_from_tables({"conflict_events": 3})) if a["key"] == "ucdp"]
     assert lines and "CC BY 4.0" in lines[0]["text"] and lines[0]["because"] == "table:conflict_events"
     assert not [a for a in attribution_dicts(signals_from_tables({"conflict_events": 0})) if a["key"] == "ucdp"]
+
+
+# --------------------------------------------------------------------------- row 1152 (R1098): removing a held release
+def test_a_removal_takes_the_pointer_and_every_row_of_that_dataset_only(factory):
+    _load(factory, _zip("GEDEvent_v26_1.csv", _csv(5)), "ged.zip")
+    _load(factory, _csv(3, start=100), "GEDEvent_v26_0_10.csv")
+    out = S.remove_release(factory, "ged", version="26.1", events=5)
+    assert (out["state"], out["rows_removed"], out["rows_left"]) == ("removed", 5, 0)
+    with factory() as s:
+        assert s.get(ConflictDataset, "ged") is None and s.get(ConflictDataset, "candidate") is not None
+    assert _rows(factory, "ged")[1] == 0 and _rows(factory, "candidate")[1] == 3
+
+
+@pytest.mark.parametrize("version,events", [("25.1", 5), ("26.1", 4)])
+def test_a_removal_of_a_release_that_moved_since_the_confirm_removes_nothing(factory, version, events):
+    _load(factory, _zip("GEDEvent_v26_1.csv", _csv(5)), "ged.zip")
+    out = S.remove_release(factory, "ged", version=version, events=events)
+    assert (out["state"], out["held_version"], out["held_events"]) == ("moved", "26.1", 5)
+    assert _rows(factory, "ged")[1] == 5
+    nothing = S.remove_release(factory, "candidate", version="26.0.10", events=3)
+    assert nothing["state"] == "moved" and nothing["held_version"] is None
+    with pytest.raises(ValueError):
+        S.remove_release(factory, "acled", version="26.1", events=5)
+
+
+def test_a_stopped_removal_leaves_no_pointer_and_the_next_load_clears_what_is_left(factory, monkeypatch):
+    _load(factory, _zip("GEDEvent_v26_1.csv", _csv(5)), "ged.zip")
+    monkeypatch.setattr(S, "DELETE_BATCH", 2)
+    calls = iter([False, True])
+    out = S.remove_release(factory, "ged", version="26.1", events=5, stopping=lambda: next(calls, True))
+    assert (out["state"], out["rows_removed"], out["rows_left"]) == ("removed", 2, 3)
+    with factory() as s:
+        assert s.get(ConflictDataset, "ged") is None
+    _load(factory, _zip("GEDEvent_v26_1.csv", _csv(4, start=50)), "ged.zip")
+    assert _rows(factory, "ged") == ([("ged", "26.1")], 4)
+
+
+def test_the_removal_needs_the_persons_confirm_and_a_known_dataset(client):
+    body = {"dataset": "ged", "version": "26.1", "events": 4}
+    assert client.post("/api/conflict/remove", json=body).status_code == 400
+    assert client.post("/api/conflict/remove", json={**body, "dataset": "acled", "confirm": True}).status_code == 422
+    assert client.started == []
+    assert client.post("/api/conflict/remove", json={**body, "confirm": True}).json()["started"] is True
+    assert client.started == [{"origin": "remove", "dataset": "ged", "version": "26.1", "events": 4}]
+    # A version not of UCDP's shape, a negative count, or a version without its count is refused before any job starts.
+    for bad in ({"version": "../x"}, {"events": -1}, {"events": None}):
+        assert client.post("/api/conflict/remove", json={**body, **bad, "confirm": True}).status_code == 422
+    # With no version it asks only to clear the rows a stopped removal left.
+    assert client.post("/api/conflict/remove", json={"dataset": "candidate", "confirm": True}).json()["started"] is True
+    assert client.started[-1] == {"origin": "remove", "dataset": "candidate", "version": None, "events": None}
+
+
+def test_the_removal_worker_records_the_persons_removal_for_k13(factory, monkeypatch):
+    import src.database.session as sess
+    import src.monitoring.kpi as K
+    from src.api import conflict as api
+
+    monkeypatch.setattr(sess, "SessionLocal", factory)
+    _load(factory, _zip("GEDEvent_v26_1.csv", _csv(4)), "ged.zip")
+
+    class Ctx:
+        stopping = False
+
+        def set_progress(self, **_kw):
+            pass
+
+    recorded = []
+    monkeypatch.setattr(K, "record_conflict_load", lambda rec: recorded.append(rec))
+    moved = api._load_worker(Ctx(), origin="remove", dataset="ged", version="26.1", events=3)
+    # Nothing failed and nothing was removed: no past-failure line, and nothing recorded as removed.
+    assert moved["state"] == "moved" and recorded == [] and api.last_outcome()["ok"] is True
+    out = api._load_worker(Ctx(), origin="remove", dataset="ged", version="26.1", events=4)
+    assert out["state"] == "removed" and api.last_outcome()["origin"] == "remove"
+    assert [(r["dataset"], r["ok"], r["state"], r["origin"]) for r in recorded] == [("ged", True, "removed", "remove")]
+
+
+def test_a_removal_stops_clearing_rows_once_a_release_is_held_again(factory, monkeypatch):
+    # A restore swap (or a load) putting a release back meanwhile keeps its rows: each batch looks at the pointer again.
+    _load(factory, _zip("GEDEvent_v26_1.csv", _csv(5)), "ged.zip")
+    monkeypatch.setattr(S, "DELETE_BATCH", 2)
+    with factory() as s:
+        snapshot = {c.name: getattr(s.get(ConflictDataset, "ged"), c.name) for c in ConflictDataset.__table__.columns}
+    seen = []
+
+    def stopping():
+        seen.append(1)
+        if len(seen) == 2:  # after the first batch, the release comes back as a restore swap would bring it
+            with factory() as s:
+                s.add(ConflictDataset(**snapshot))
+                s.commit()
+        return False
+
+    out = S.remove_release(factory, "ged", version="26.1", events=5, stopping=stopping)
+    assert (out["state"], out["rows_removed"], out["held_version"]) == ("held_again", 2, "26.1")
+    assert _rows(factory, "ged")[1] == 3, "the release held again keeps the rows it still has"
+
+
+def test_a_sweep_that_fails_reports_it_and_the_release_stays_removed(factory, monkeypatch):
+    from sqlalchemy.exc import OperationalError
+
+    _load(factory, _zip("GEDEvent_v26_1.csv", _csv(5)), "ged.zip")
+    real = S.delete
+
+    def failing(table):
+        if table is S.EventRow:
+            raise OperationalError("DELETE", {}, Exception("disk full"))
+        return real(table)
+
+    monkeypatch.setattr(S, "delete", failing)
+    out = S.remove_release(factory, "ged", version="26.1", events=5)
+    assert (out["state"], out["rows_removed"], out["rows_left"], out["sweep_failed"]) == ("removed", 0, 5, True)
+    with factory() as s:
+        assert S.status(s)["datasets"]["ged"] == {"held": False, "status": S.DATASETS["ged"], "unheld_rows": 5}
+
+
+def test_clearing_leftovers_needs_no_release_held_and_removes_only_unheld_rows(factory, monkeypatch):
+    _load(factory, _zip("GEDEvent_v26_1.csv", _csv(5)), "ged.zip")
+    monkeypatch.setattr(S, "DELETE_BATCH", 2)
+    S.remove_release(factory, "ged", version="26.1", events=5, stopping=iter([False, True]).__next__)
+    assert S.unheld_rows(factory, "ged") == 3
+    out = S.remove_release(factory, "ged", version=None, events=None)
+    assert (out["state"], out["rows_removed"], out["rows_left"]) == ("cleared", 3, 0)
+    _load(factory, _zip("GEDEvent_v26_1.csv", _csv(4)), "ged.zip")
+    held = S.remove_release(factory, "ged", version=None, events=None)
+    assert held["state"] == "moved" and _rows(factory, "ged")[1] == 4 and S.unheld_rows(factory, "ged") == 0
+
+
+def test_the_panel_says_what_a_removal_did():
+    import subprocess
+
+    proc = subprocess.run(["node", str(Path(__file__).with_name("conflict_remove_node_test.js"))],
+                          capture_output=True, text=True, encoding="utf-8", check=False)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "conflict_remove_node_test: ok" in proc.stdout
+
+
+def test_every_reason_a_restore_left_conflict_rows_behind_reaches_the_report(tmp_path):
+    # Row 1186: two problems in one backup are both named; the last no longer overwrites the first.
+    from sqlalchemy import text
+
+    from src.backup.merge import merge_corpus
+
+    inc, live = tmp_path / "inc.db", tmp_path / "live.db"
+    _load(_corpus(inc), _csv(3), "GEDEvent_v26_1.csv")
+    _load(_corpus(inc), _csv(2, start=100), "GEDEvent_v26_0_10.csv")
+    with _corpus(inc)() as s:
+        s.execute(text("UPDATE conflict_datasets SET version = '99.9' WHERE dataset = 'candidate'"))
+        s.execute(text("UPDATE conflict_events SET deaths_best = -1 WHERE dataset = 'ged' AND event_id = 1"))
+        s.commit()
+    _corpus(live)
+    results, _ = merge_corpus(inc, live, _META)
+    d = results["conflict_events"]
+    assert d["new"] == 2 and d["deferred"] == 2
+    assert "not a UCDP GED or Candidate version" in d["note"], d["note"]
+    assert "not carried (outside the bounds a load writes, or an id repeated): 1" in d["note"], d["note"]
+
+
+# --------------------------------------------------------------------------- PR #2736 reads: replacement as confirmed (R1098)
+def test_a_load_replaces_only_the_release_the_confirm_named(factory):
+    _load(factory, _zip("GEDEvent_v25_1.csv", _csv(5)), "ged.zip")
+    # The confirm named nothing held (an older page), but GED 26.1 is held: nothing is written or replaced.
+    out = _load(factory, _csv(3, start=50), "GEDEvent_v26_0_10.csv", check_held=True, expect_held=None)
+    assert out["state"] == "loaded", "Candidate is its own dataset: nothing of it was held"
+    out = _load(factory, _zip("GEDEvent_v26_1.csv", _csv(2, start=70)), "ged.zip", check_held=True, expect_held=None)
+    assert (out["state"], out["held_version"], out["held_events"]) == ("held_changed", "25.1", 5)
+    assert _rows(factory, "ged") == ([("ged", "25.1")], 5)
+    out = _load(factory, _zip("GEDEvent_v26_1.csv", _csv(2, start=70)), "ged.zip", check_held=True, expect_held=("25.1", 4))
+    assert out["state"] == "held_changed" and _rows(factory, "ged") == ([("ged", "25.1")], 5)
+    out = _load(factory, _zip("GEDEvent_v26_1.csv", _csv(2, start=70)), "ged.zip", check_held=True, expect_held=("25.1", 5))
+    assert out["state"] == "loaded" and _rows(factory, "ged") == ([("ged", "26.1")], 2)
+
+
+def test_a_release_that_changes_while_the_file_is_read_is_not_replaced(factory, monkeypatch):
+    # The check runs again in the flip's own session: a restore or another load landing mid-read wins.
+    _load(factory, _zip("GEDEvent_v25_1.csv", _csv(5)), "ged.zip")
+    real = S._write
+
+    def write_then_change(sf, rows):
+        n = real(sf, rows)
+        with sf() as s:
+            s.get(ConflictDataset, "ged").events = 6
+            s.commit()
+        return n
+
+    monkeypatch.setattr(S, "_write", write_then_change)
+    out = _load(factory, _zip("GEDEvent_v26_1.csv", _csv(2, start=70)), "ged.zip", check_held=True, expect_held=("25.1", 5))
+    assert (out["state"], out["held_events"]) == ("held_changed", 6)
+    assert _rows(factory, "ged") == ([("ged", "25.1")], 5), "the rows this load wrote are gone; the held ones stay"
+
+
+def test_the_load_worker_passes_the_confirmed_release_and_records_nothing_when_it_changed(factory, monkeypatch):
+    import src.database.session as sess
+    import src.monitoring.kpi as K
+    from src.api import conflict as api
+
+    monkeypatch.setattr(sess, "SessionLocal", factory)
+    _load(factory, _zip("GEDEvent_v25_1.csv", _csv(5)), "ged.zip")
+
+    class Ctx:
+        stopping = False
+
+        def set_progress(self, **_kw):
+            pass
+
+    recorded = []
+    monkeypatch.setattr(K, "record_conflict_load", lambda rec: recorded.append(rec))
+    api._PENDING["t"] = (_zip("GEDEvent_v26_1.csv", _csv(2, start=70)), "x.zip")
+    out = api._load_worker(Ctx(), origin="file", dataset="ged", ticket="t", held={"ged": "none", "candidate": "none"})
+    assert out["state"] == "held_changed" and recorded == [] and api.last_outcome()["ok"] is True
+    api._PENDING["t"] = (_zip("GEDEvent_v26_1.csv", _csv(2, start=70)), "x.zip")
+    out = api._load_worker(Ctx(), origin="file", dataset="ged", ticket="t", held={"ged": "25.1:5", "candidate": "none"})
+    assert out["state"] == "loaded" and recorded[-1]["state"] == "loaded"
+
+
+def test_a_removal_whose_last_count_fails_is_still_reported_as_a_removal(factory, monkeypatch):
+    _load(factory, _zip("GEDEvent_v25_1.csv", _csv(5)), "ged.zip")
+
+    def broken(*_a, **_k):
+        raise RuntimeError("store busy")
+
+    monkeypatch.setattr(S, "unheld_rows", broken)
+    out = S.remove_release(factory, "ged", version="25.1", events=5)
+    assert (out["state"], out["rows_left"]) == ("removed", None), "the count stays unknown"
+    assert "sweep_failed" not in out and "state_unread" not in out, "the sweep finished and the pointer was read back"
+    assert out["rows_left_unread"] is True
+
+
+def test_a_removal_a_restore_undid_says_the_release_is_held_again(factory, monkeypatch):
+    _load(factory, _zip("GEDEvent_v25_1.csv", _csv(5)), "ged.zip")
+    with factory() as s:
+        snapshot = {c.name: getattr(s.get(ConflictDataset, "ged"), c.name) for c in ConflictDataset.__table__.columns}
+
+    def put_back():
+        with factory() as s:
+            if s.get(ConflictDataset, "ged") is None:
+                s.add(ConflictDataset(**snapshot))
+                s.commit()
+        return False
+
+    out = S.remove_release(factory, "ged", version="25.1", events=5, stopping=put_back)
+    assert (out["state"], out["held_version"], out["held_events"]) == ("held_again", "25.1", 5)
+    assert _rows(factory, "ged")[1] == 5
+
+
+def test_a_forged_table_repeating_a_bad_row_writes_one_bounded_note(tmp_path):
+    from sqlalchemy import text
+
+    from src.backup.merge import merge_corpus
+
+    inc, live = tmp_path / "inc.db", tmp_path / "live.db"
+    f = _corpus(inc)
+    with f() as s:
+        s.execute(text("DROP TABLE conflict_datasets"))
+        s.execute(text("CREATE TABLE conflict_datasets (dataset TEXT, version TEXT, origin TEXT, loaded_at TEXT, events INT,"
+                       " tally_json TEXT, replaced_version TEXT, replaced_events INT, attribution TEXT)"))
+        for _ in range(500):
+            s.execute(text("INSERT INTO conflict_datasets (dataset, version) VALUES ('acled', '1')"))
+        s.commit()
+    _corpus(live)
+    results, _ = merge_corpus(inc, live, _META)
+    note = results["conflict_events"]["note"]
+    assert "(x" in note and len(note) < 400, note
+
+
+def test_the_dossiers_method_and_caveat_are_keyed_in_every_language():
+    import json
+
+    from src.entities import dossier
+
+    loc = Path(__file__).resolve().parents[1] / "src" / "static" / "locales"
+    for f in sorted(loc.glob("*.json")):
+        keys = json.loads(f.read_text(encoding="utf-8"))
+        for s in (dossier.METHOD, dossier.COUNTRY_METHOD, dossier.CAVEAT):
+            assert s in keys, (f.name, s[:60])
+
+
+def test_a_load_without_the_confirmed_release_is_refused_never_unchecked():
+    from src.api import conflict as api
+
+    with pytest.raises(ValueError):
+        api._held_check(None, "ged")
+    with pytest.raises(ValueError):
+        api._held_check({"candidate": "none"}, "ged")
+    assert api._held_check({"ged": "26.1:4"}, "ged") == {"check_held": True, "expect_held": ("26.1", 4)}
+
+
+def test_no_conflict_job_starts_while_a_restore_is_being_applied(client, monkeypatch):
+    import src.ingest as ingest
+    from src.jobs import background as B
+
+    monkeypatch.setattr(ingest, "kill_switch_active", lambda: False)
+    B.hold_starts_for_restore()
+    try:
+        r = client.post("/api/conflict/fetch", json={"dataset": "ged", "consent": True, "held": "none"}).json()
+        assert (r["started"], r["restore"]) == (False, True)
+        r = client.post("/api/conflict/remove", json={"dataset": "ged", "version": "26.1", "events": 4, "confirm": True}).json()
+        assert (r["started"], r["restore"]) == (False, True)
+        assert client.started == []
+    finally:
+        B.release_restore_hold()
+
+
+def test_the_flip_never_overwrites_a_pointer_written_after_it_was_read(factory, monkeypatch):
+    # A pointer written between the flip's read and its write (a restore) wins: compare-and-swap, held_changed, rows cleaned.
+    real = S._held_ref
+    calls = {"n": 0}
+
+    def sneaky(s, dataset):
+        got = real(s, dataset)
+        calls["n"] += 1
+        if calls["n"] == 1:  # the flip's own read: a restore lands right after it
+            with factory() as o:
+                o.add(ConflictDataset(dataset="ged", version="25.1", origin="file", events=9, attribution="x"))
+                o.commit()
+        return got
+
+    monkeypatch.setattr(S, "_held_ref", sneaky)
+    out = _load(factory, _zip("GEDEvent_v26_1.csv", _csv(3)), "ged.zip")
+    assert (out["state"], out["held_version"], out["held_events"]) == ("held_changed", "25.1", 9)
+    assert _rows(factory, "ged") == ([], 0)
+    with factory() as s:
+        assert s.get(ConflictDataset, "ged").version == "25.1"
+
+
+def test_a_failed_load_never_removes_the_rows_of_the_release_held_under_its_version(factory, monkeypatch):
+    # A restore of the same version landing mid-load: the load's cleanup leaves the held release's rows alone.
+    real = S._write
+    state = {"n": 0}
+
+    def write_then_restore_then_fail(sf, rows):
+        state["n"] += 1
+        if state["n"] == 1:
+            n = real(sf, rows)
+            with sf() as s:
+                s.add(ConflictDataset(dataset="ged", version="26.1", origin="file", events=n, attribution="x"))
+                s.commit()
+            return n
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(S, "_write", write_then_restore_then_fail)
+    monkeypatch.setattr(S, "BATCH", 2)
+    with pytest.raises(RuntimeError):
+        _load(factory, _zip("GEDEvent_v26_1.csv", _csv(5)), "ged.zip")
+    assert _rows(factory, "ged") == ([("ged", "26.1")], 2)
+
+
+def test_a_removal_whose_state_cannot_be_read_back_says_so_and_is_still_recorded(factory, monkeypatch):
+    import src.database.session as sess
+    import src.monitoring.kpi as K
+    from src.api import conflict as api
+
+    monkeypatch.setattr(sess, "SessionLocal", factory)
+    _load(factory, _zip("GEDEvent_v26_1.csv", _csv(4)), "ged.zip")
+    real = S._held_ref
+
+    def failing_after_the_delete(s, dataset):
+        if s.get(ConflictDataset, dataset) is None:  # the read back, after the pointer's guarded DELETE
+            raise RuntimeError("busy")
+        return real(s, dataset)
+
+    monkeypatch.setattr(S, "_held_ref", failing_after_the_delete)
+
+    class Ctx:
+        stopping = False
+
+        def set_progress(self, **_kw):
+            pass
+
+    recorded = []
+    monkeypatch.setattr(K, "record_conflict_load", lambda rec: recorded.append(rec))
+    out = api._load_worker(Ctx(), origin="remove", dataset="ged", version="26.1", events=4)
+    assert out["state"] == "removed" and out["state_unread"] is True and "sweep_failed" not in out
+    assert [(r["state"], r["origin"]) for r in recorded] == [("removed", "remove")], "the removal happened: it is recorded"
+
+
+def test_the_flip_never_replaces_a_release_changed_after_it_was_read(factory, monkeypatch):
+    # The guarded UPDATE path: an older release is held, and changes between the flip's read and its write.
+    _load(factory, _zip("GEDEvent_v25_1.csv", _csv(5)), "ged.zip")
+    real = S._held_ref
+    calls = {"n": 0}
+
+    def sneaky(s, dataset):
+        got = real(s, dataset)
+        calls["n"] += 1
+        if calls["n"] == 1:
+            with factory() as o:
+                o.get(ConflictDataset, "ged").events = 9
+                o.commit()
+        return got
+
+    monkeypatch.setattr(S, "_held_ref", sneaky)
+    out = _load(factory, _zip("GEDEvent_v26_1.csv", _csv(3, start=40)), "ged.zip")
+    assert (out["state"], out["held_version"], out["held_events"]) == ("held_changed", "25.1", 9)
+    assert _rows(factory, "ged") == ([("ged", "25.1")], 5)
+    with factory() as s:
+        assert (s.get(ConflictDataset, "ged").version, s.get(ConflictDataset, "ged").events) == ("25.1", 9)
+
+
+def test_an_import_asked_during_a_restore_does_not_start_and_keeps_no_file(client, monkeypatch):
+    from src.api import conflict as api
+    from src.jobs import background as B
+
+    api._PENDING.clear()
+    B.hold_starts_for_restore()
+    try:
+        r = client.post("/api/conflict/import?name=GEDEvent_v26_1.csv&ged=none&candidate=none", content=_csv(2),
+                        headers={"Content-Type": "application/octet-stream"}).json()
+        assert (r["started"], r["restore"]) == (False, True) and "dataset" not in r and not api._PENDING
+    finally:
+        B.release_restore_hold()
+
+
+def test_a_worker_asked_to_load_without_the_confirmed_release_refuses_before_any_download(monkeypatch):
+    from src.api import conflict as api
+    from src.conflict import fetch as F
+
+    monkeypatch.setattr(F, "download", lambda ds: pytest.fail("downloaded"))
+
+    class Ctx:
+        stopping = False
+
+        def set_progress(self, **_kw):
+            pass
+
+    with pytest.raises(ValueError):
+        api._load_worker(Ctx(), origin="fetch", dataset="ged")

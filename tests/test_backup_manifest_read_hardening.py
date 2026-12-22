@@ -107,12 +107,12 @@ def test_an_already_merged_backup_under_an_old_passphrase_never_stops_the_start(
     monkeypatch.setattr(MG, "artifact_source_digest", lambda p: "d" * 64 if Path(p) == merged else None)
     monkeypatch.setattr(MG, "find_completed_import", lambda d: {"batch_id": 7, "imported_at": "x"} if d else None)
     monkeypatch.setattr(LM, "lanes_pending", lambda d: False)
-    ImportQueueManager._refuse_wrong_backup_passphrases(
+    ImportQueueManager._leave_out_wrong_backup_passphrases(
         [{"kind": "corpus", "path": str(merged), "passphrase": "old words"}, {"kind": "corpus", "path": str(fresh)}], "new words"
     )
     assert tried == ["fresh"]  # the merged backup's key is never tried
     with pytest.raises(ValueError, match="Wrong passphrase for merged"):  # force reads it again, so its key is checked
-        ImportQueueManager._refuse_wrong_backup_passphrases(
+        ImportQueueManager._leave_out_wrong_backup_passphrases(
             [{"kind": "corpus", "path": str(merged), "passphrase": "old words", "force": True}], "new words"
         )
 
@@ -140,7 +140,7 @@ def test_a_backup_the_run_would_open_again_still_has_its_key_tried(tmp_path, mon
         monkeypatch.setattr(MG, "artifact_source_digest", _raises)
         monkeypatch.setattr(LM, "lanes_pending", lambda d: False)
     with pytest.raises(ValueError, match="Wrong passphrase for merged"):
-        ImportQueueManager._refuse_wrong_backup_passphrases(
+        ImportQueueManager._leave_out_wrong_backup_passphrases(
             [{"kind": "corpus", "path": str(merged), "passphrase": "old words"}], "new words"
         )
 
