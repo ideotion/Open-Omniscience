@@ -416,3 +416,16 @@ def test_the_task_manager_row_counts_the_left_out_backups(queue, monkeypatch):
     assert J._import_queue_jobs()[0]["items_left_out"] == 2
     monkeypatch.setattr(queue, "status", lambda: {**base, "left_out": []})
     assert J._import_queue_jobs()[0]["items_left_out"] == 0
+
+
+def test_the_live_left_out_list_is_never_cut_short(queue, monkeypatch):
+    """Row 1232 (security read): the live list keeps every backup it left out, past the reload's bound, so the run names
+    each one (R1108) and every count of them is whole."""
+    import src.backup.import_queue as IQ
+    import src.backup.stream_backup as SB
+
+    monkeypatch.setattr(IQ, "_LEFT_OUT_MAX", 2)
+    monkeypatch.setattr(SB, "backup_passphrase_check", lambda p, k: ("wrong", None) if p != "/b/0" else ("none", None))
+    queue.start([{"kind": "corpus", "path": f"/b/{i}", "label": f"b{i}"} for i in range(5)], passphrase="w")
+    assert [lo["label"] for lo in queue.status()["left_out"]] == ["b1", "b2", "b3", "b4"]
+    _drain(queue)

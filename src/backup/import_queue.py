@@ -460,9 +460,11 @@ _LEFT_OUT_MAX = 1000
 _LEFT_OUT_LABEL_MAX = 300
 
 
-def _left_out_for_status(raw: object) -> list[dict[str, Any]]:
+def _left_out_for_status(raw: object, *, capped: bool = True) -> list[dict[str, Any]]:
     """Row 1231: the persisted ``left_out`` list, keeping only the three fields it is made of. Anything else reads as none,
-    and a reason is kept only when it is one of the fixed R795 reasons (the file is read back as untrusted input)."""
+    and a reason is kept only when it is one of the fixed R795 reasons (the file is read back as untrusted input).
+    ``capped=False`` (row 1232, the live list at a run's start): every entry is kept, so the run names each backup it left out
+    (R1108); only the labels are cut and made printable, as a reload reads them."""
     if not isinstance(raw, list):
         return []
     from src.backup.stream_backup import UNCHECKED_REASONS as known
@@ -473,7 +475,7 @@ def _left_out_for_status(raw: object) -> list[dict[str, Any]]:
             reason = lo.get("reason")
             if lo["why"] == "unchecked" and reason not in known:
                 continue  # an unchecked entry is said with its reason; one this build does not know is not drawn
-            if len(out) >= _LEFT_OUT_MAX:
+            if capped and len(out) >= _LEFT_OUT_MAX:
                 break
             out.append({
                 "label": "".join(c if c.isprintable() else " " for c in str(lo.get("label") or ""))[:_LEFT_OUT_LABEL_MAX],
@@ -904,7 +906,7 @@ class ImportQueueManager:
             self._corpus_passphrase = corpus_passphrase or ""
             self._item_keys = item_keys
             # row 1232: held in the shape and bounds a reload reads back, so the live list and the reopened one are the same
-            self._left_out = _left_out_for_status(left_out)
+            self._left_out = _left_out_for_status(left_out, capped=False)
             self._started_at = time.time()
             self._ended_at = None
             self._state = "running"
