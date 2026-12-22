@@ -646,6 +646,11 @@ def test_a_lifted_bound_holds_whatever_the_library_statistics_become():
     ("index", "block", 10**8, "bad_list"),  # a number where the index keeps bytes: bytes(n) would build n of them
     ("index", "block", 2**62, "bad_list"),
     ("docsize", "sz", 2**62, "bad_list"),
+    ("docsize", "sz", "x", "bad_list"),
+    ("index10", "block", 2**62, "bad_list"),  # the structure record: a number, text, no segments, or longer than any index's
+    ("index10", "block", "x", "bad_list"),
+    ("index10", "block", b"\x00" * 40, "bad_list"),  # MATCH would find nothing and the part would drop out of the page
+    ("index10", "block", b"\x00" * (2 << 20), "bad_list"),
 ])
 def test_a_list_with_a_value_no_build_writes_is_not_trusted(tmp_path, monkeypatch, table, column, value, reason):
     """A damaged or forged value in a part's lists or index is refused (bad_list, or bad_value where a stored value cannot be
@@ -661,7 +666,7 @@ def test_a_list_with_a_value_no_build_writes_is_not_trusted(tmp_path, monkeypatc
     monkeypatch.setattr(fts_top, "DEPTH", 12)
     split, _whole = _library(tmp_path, monkeypatch, 3, rng, lists=(False, True, True))
     name = {"words": fts_top.WORDS, "top": fts_top.TOP, "changes": fts_top.CHANGES, "index": "article_fts_data",
-            "docsize": "article_fts_docsize", "both": "", "nostats": ""}[table]
+            "docsize": "article_fts_docsize", "both": "", "nostats": "", "index10": "article_fts_data"}[table]
     for path in _part_paths(split):
         con = sqlite3.connect(path, isolation_level=None)
         try:
@@ -673,8 +678,8 @@ def test_a_list_with_a_value_no_build_writes_is_not_trusted(tmp_path, monkeypatc
                 con.execute(f"UPDATE {fts_top.TOP} SET len = ?, title_n = ?, body_n = 0", (value, value))  # noqa: S608  # nosec B608 # test constants
             elif table == "changes":
                 con.execute(f"INSERT INTO {name}({column}) VALUES (?)", (value,))  # noqa: S608  # nosec B608 # test constants
-            elif table == "index":
-                con.execute(f"UPDATE {name} SET {column} = ? WHERE id = 1", (value,))  # noqa: S608  # nosec B608 # test constants
+            elif table in ("index", "index10"):
+                con.execute(f"UPDATE {name} SET {column} = ? WHERE id = ?", (value, 10 if table == "index10" else 1))  # noqa: S608  # nosec B608 # test constants
             else:
                 con.execute(f"UPDATE {name} SET {column} = ?", (value,))  # noqa: S608  # nosec B608 # test constants
         finally:

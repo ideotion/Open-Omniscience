@@ -71,6 +71,10 @@ PAGE_WORDS = 1 << 25
 #: The longest blob an honest index stores for a row's sizes (a varint per column, two columns) and for its averages record.
 _MAX_SIZE_BLOB = 2 * 9
 _MAX_AVERAGES_BLOB = 3 * 9
+#: The longest structure record (rowid 10) read here: an honest one lists the index's segments in a few bytes each.
+_MAX_STRUCTURE_BLOB = 1 << 20
+#: FTS5's marker of a version-2 structure record, after its 4-byte cookie (``FTS5_STRUCTURE_V2``).
+_STRUCTURE_V2 = b"\xff\x00\x00\x01"
 _SPENT = threading.local()
 
 
@@ -317,9 +321,25 @@ def _gated(f: _File, ids: Sequence[int]) -> list[int]:
     return sorted(out)
 
 
+def _segments(reads: Any) -> int:
+    """The segment count the index's structure record holds (``fts5StructureDecode``: a 4-byte cookie, the version-2 marker
+    if any, then the level and segment counts as varints). An index with rows has at least one."""
+    from src.database import global_rank as gr
+
+    row = reads.execute("SELECT block FROM article_fts_data WHERE id = 10", {}).fetchone()
+    blob = bytes(row[0] or b"") if row is not None else b""
+    i = 4 + (len(_STRUCTURE_V2) if blob[4:8] == _STRUCTURE_V2 else 0)
+    if len(blob) <= i:
+        return 0
+    _levels, i = gr._varint(blob, i)
+    segments, _i = gr._varint(blob, i)
+    return segments
+
+
 def _gone(f: _File, plan: Any, ids: set[int]) -> None:
-    """Rows with no size are left out only if the index no longer matches them (deleted since): a row the query still
-    matches without a size is a damaged index, never left out of a page that says exact."""
+    """Rows with no size are left out only if no phrase of the query matches them any more (deleted since): a row one still
+    matches without a size is a damaged index, never left out of a page that says exact. (Defensive where FTS5 ranked the
+    rows itself, since its ranking reads their sizes; it is what catches a row the lists or the change log name.)"""
     from src.database import global_rank as gr
 
     if not ids:
@@ -336,13 +356,16 @@ def _lengths(f: _File, ids: Sequence[int]) -> dict[int, int]:
     out: dict[int, int] = {}
     ids = list(ids)
     for at in range(0, len(ids), gr._CHUNK):
-        for rid, sz in f.reads.execute("SELECT id, sz FROM article_fts_docsize WHERE id IN (SELECT value FROM json_each(:ids))",
-                                       {"ids": gr._ids_json(ids[at : at + gr._CHUNK])}):
-            if sz is not None and not isinstance(sz, (bytes, bytearray, memoryview)):
-                raise _No("bad_list")  # a number or text where the index keeps bytes: bytes(n) would make n of them
+        # Type and length in SQL first, the value only when it is bytes of a size an index writes (length() of a blob reads
+        # no content): a number or text there would make bytes(n) build n bytes, a long blob would be fetched whole.
+        for rid, kind, size, sz in f.reads.execute(
+            "SELECT id, typeof(sz), length(sz), CASE WHEN typeof(sz) = 'blob' AND length(sz) <= :m THEN sz END"
+            " FROM article_fts_docsize WHERE id IN (SELECT value FROM json_each(:ids))",
+            {"m": _MAX_SIZE_BLOB, "ids": gr._ids_json(ids[at : at + gr._CHUNK])},
+        ):
+            if str(kind) not in ("blob", "null") or int(size or 0) > _MAX_SIZE_BLOB:
+                raise _No("bad_list")
             blob = bytes(sz or b"")
-            if len(blob) > _MAX_SIZE_BLOB:
-                raise _No("bad_list")  # more than a size a column: no build's, and never parsed at length here
             d = sum(gr._varints(blob))
             if d > MAX_ROW_TOKENS:
                 raise _No("bad_list")  # a size no article has (FTS5 reads only 31 bits of it): never scored here
@@ -461,9 +484,12 @@ def _prepare(label: int, reads: Any, gate: str, leaving: list[int] | None, plan:
     from src.database import fts_top
     from src.database import global_rank as gr
 
-    blob = reads.execute("SELECT typeof(block), length(CAST(block AS BLOB)) FROM article_fts_data WHERE id = 1", {}).fetchone()
-    if blob is not None and (str(blob[0]) not in ("blob", "null") or int(blob[1] or 0) > _MAX_AVERAGES_BLOB):
-        raise _No("bad_list")  # not bytes, or longer than any index writes: never parsed here
+    # The averages (1) and structure (10) records, checked in SQL before either is fetched: bytes, of a length an index writes
+    # (length() of a blob reads no content; of a number it counts digits, which typeof() refuses first).
+    for rid, kind, size in reads.execute("SELECT id, typeof(block), length(block) FROM article_fts_data WHERE id IN (1, 10)",
+                                         {}).fetchall():
+        if str(kind) not in ("blob", "null") or int(size or 0) > (_MAX_AVERAGES_BLOB if int(rid) == 1 else _MAX_STRUCTURE_BLOB):
+            raise _No("bad_list")
     totals = gr.file_totals(reads)
     if totals is None:
         # No statistics. Empty only if nothing here matches the query and no row has a size: a file whose statistics are
@@ -473,6 +499,8 @@ def _prepare(label: int, reads: Any, gate: str, leaving: list[int] | None, plan:
                 for p in plan.phrases):
             raise _No("bad_list")
         return None
+    if _segments(reads) < 1:
+        raise _No("bad_list")  # rows but no segment: MATCH would find nothing here, and the file would drop out of the page
     if gr._tokenizer_of(reads) != tok:
         raise _No("tokenizer")  # other terms: the library's statistics would add up words that differ
 
