@@ -8291,7 +8291,9 @@ def _merge_watches(con, batch_id, results) -> None:
         "INSERT INTO main.watches (name, query, threshold, window_days, enabled, created_at,"
         " last_evaluated_at, last_matched_at, last_seen_ids, filters)"
         " SELECT i.name, i.query, i.threshold, i.window_days, i.enabled, i.created_at,"
-        " i.last_evaluated_at, i.last_matched_at, i.last_seen_ids, i.filters"
+        # last_seen_ids holds the INCOMING corpus's article ids and its highest is the watch's "new since" mark (row
+        # 1146): meaningless against this corpus's ids, so a merged watch starts with none and counts all it matches
+        " i.last_evaluated_at, i.last_matched_at, NULL, i.filters"
         " FROM inc.watches i"
         " WHERE NOT EXISTS (SELECT 1 FROM watches m WHERE m.name = i.name)",
     )

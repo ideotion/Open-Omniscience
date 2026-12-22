@@ -2491,6 +2491,12 @@ def space_time_convergence(session) -> list[Card]:
     return cards
 
 
+_WATCH_CAVEAT = (
+    "A watch is a saved search reaching your own threshold — a prompt to "
+    "read, never a verdict that something happened or is important."
+)
+
+
 def watch_matches(session) -> list[Card]:
     """Surface watches that recently FIRED as "watch" Lead cards (ruling #3, ON by default).
 
@@ -2502,6 +2508,7 @@ def watch_matches(session) -> list[Card]:
     There are NO escalation tiers beyond this card (the ruling).
     """
     try:
+        from src.analytics import watches as _watches
         from src.analytics.watches import recent_fired_watches
 
         fired = recent_fired_watches(session)
@@ -2512,6 +2519,23 @@ def watch_matches(session) -> list[Card]:
     cards: list[Card] = []
     for f in fired:
         n, new = f["n_articles"], f["new_articles"]
+        ids = list(f.get("article_ids", []))
+        rows = [
+            ("Articles matching the watch in its window", str(n)),
+            ("New since the watch last fired", str(new)),
+        ]
+        # Row 1138: n counts every match in the window; a firing keeps the latest-ingested 5,000 (_MAX_FIRING_IDS) ids, so past that the
+        # card opens fewer than it counts, and says so. Only that cap is excused: any other gap between n and the ids
+        # stays for the card audit to show.
+        capped = _watches._ids_capped(n, ids)
+        if capped:
+            rows.append(("Articles the card opens (the latest ingested)", str(len(ids))))
+        # Past the cap the caveat beside the open action says what the set holds, not only the math; the number rides
+        # as a number, so each language writes it its own way. It is named {opened}: an interface that opens fewer
+        # (simple mode, 500 per request) puts its own count there.
+        caveat_fx = {"caveat": [frame(_WATCH_CAVEAT)] + (
+            [frame("It counts every match in its window and opens the latest {opened} ingested.", opened=len(ids))] if capped else []
+        )}
         cards.append(
             Card(
                 type="watch_match",
@@ -2525,6 +2549,7 @@ def watch_matches(session) -> list[Card]:
                             query=f["query"], n=n, new=new,
                         )
                     ],
+                    **caveat_fx,
                 ),
                 bucket="watch",
                 signal={
@@ -2533,28 +2558,22 @@ def watch_matches(session) -> list[Card]:
                     "new_articles": new,
                     "query": f["query"],
                     "watch_id": f["id"],
+                    **({"ids_capped": True} if capped else {}),
                 },
                 method=(
                     "A saved local watch fired: the count of articles matching your "
                     "query in its recent window crossed the threshold you set, with new "
                     "evidence since it last fired. No score, no network."
                 ),
-                caveat=(
-                    "A watch is a saved search reaching your own threshold — a prompt to "
-                    "read, never a verdict that something happened or is important."
-                ),
-                # The EXACT firing set, so the card opens the analysis window over it.
-                article_ids=list(f.get("article_ids", [])),
+                # The firing set (its latest-ingested 5,000 past that size), so the card opens the analysis window over it.
+                article_ids=ids,
                 n=n,
                 key=str(f["id"]),
                 trigger=_trigger(
                     "You saved a watch for this. The engine fires it when enough new "
                     "articles match the condition you set — it is your reminder to look, "
                     "nothing more.",
-                    [
-                        ("Articles matching the watch in its window", str(n)),
-                        ("New since the watch last fired", str(new)),
-                    ],
+                    rows,
                 ),
             )
         )
@@ -3176,7 +3195,7 @@ def severity_alerts(session) -> list[Card]:
     is ONLY ever a provider-declared red hazard alert; nothing is a fabricated urgency, and
     no figure is a score. Degrades to [] when there is nothing to show."""
     try:
-        from src.analytics.alerts import ALERT_CAVEAT, ALERT_METHOD, compute_alerts
+        from src.analytics.alerts import _ANALYSIS_OPENS, ALERT_CAVEAT, ALERT_METHOD, compute_alerts
 
         alerts = compute_alerts(session)
     except Exception as exc:  # noqa: BLE001 - an alert-scan problem must never blank the feed
@@ -3193,6 +3212,7 @@ def severity_alerts(session) -> list[Card]:
         hazards = data.get("hazards", [])
         watches = data.get("watches", [])
         convergences = data.get("convergences", [])
+        tier_ids = list(data.get("article_ids", []))
         # Row 502: the convergence count is the scan's total; the list beside it is capped.
         n_haz, n_watch = len(hazards), len(watches)
         n_conv = max(int(data.get("convergences_total") or 0), len(convergences))
@@ -3237,6 +3257,10 @@ def severity_alerts(session) -> list[Card]:
             Card(
                 type="severity_alert",
                 **_fx(
+                    caveat=[frame(ALERT_CAVEAT)] + (
+                        [frame("It opens the latest {opened} ingested of the articles behind this tier.", opened=_ANALYSIS_OPENS)]
+                        if len(tier_ids) > _ANALYSIS_OPENS else []
+                    ),
                     title=[
                         frame(
                             "{tier}: {n} alert signal(s)",
@@ -3257,11 +3281,11 @@ def severity_alerts(session) -> list[Card]:
                     "hazards_as_of": alerts.get("hazards_as_of"),
                 },
                 method=ALERT_METHOD,
-                caveat=ALERT_CAVEAT,
                 evidence=evidence,
                 # The corpus article ids behind the tier's watch/convergence evidence
-                # (hazard records are external feed items, not corpus articles).
-                article_ids=list(data.get("article_ids", [])),
+                # (hazard records are external feed items, not corpus articles), newest first and as many as the
+                # analysis window opens; past that the caveat says so (row 1138).
+                article_ids=tier_ids[:_ANALYSIS_OPENS],
                 n=count,
                 key=f"alert:{tier}",
                 trigger=_trigger(

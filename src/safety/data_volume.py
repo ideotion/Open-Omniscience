@@ -46,6 +46,7 @@ import json
 import logging
 import os
 import secrets
+import socket
 import sys
 import threading
 import time
@@ -538,6 +539,40 @@ def _waiting_handler(current: dict[str, Any], quit_flag: threading.Event, bound_
     return _Handler
 
 
+def _bind_address(host: str) -> str:
+    """Row 1176: the address to bind for ``OO_HOST`` (an IPv6 literal may be written in brackets, as in a URL)."""
+    return host.strip().strip("[]")
+
+
+def _url_netloc(host: str, port: int) -> str:
+    """Row 1177: ``host:port`` as a URL writes it: an IPv6 literal goes in brackets (``[::1]:8000``), or the address is ambiguous."""
+    bind = _bind_address(host)
+    return f"[{bind}]:{port}" if ":" in bind else f"{bind}:{port}"
+
+
+class _WaitingServerV6(ThreadingHTTPServer):
+    """Row 1176: the waiting page's IPv6 server. IPv6 only (``IPV6_V6ONLY``), like the app's own server: asyncio sets that
+    option on every IPv6 listening socket, so ``OO_HOST=::`` never answers IPv4 there, and the waiting page must not either."""
+
+    address_family = socket.AF_INET6
+
+    def server_bind(self) -> None:
+        if hasattr(socket, "IPPROTO_IPV6") and hasattr(socket, "IPV6_V6ONLY"):
+            self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+        super().server_bind()
+
+
+def _server_class(host: str) -> type[ThreadingHTTPServer]:
+    """Row 1176: ``ThreadingHTTPServer`` binds IPv4 only, so an IPv6 bind (``OO_HOST=::1`` or ``::``) failed as if the port
+    were taken and the page never showed; an IPv6 literal (bare or in brackets) gets the IPv6-only server."""
+    return _WaitingServerV6 if ":" in _bind_address(host) else ThreadingHTTPServer
+
+
+def _waiting_server(host: str, port: int, handler: Any) -> ThreadingHTTPServer:
+    """Row 1176: the waiting page's server on the app's own address (see ``_server_class``)."""
+    return _server_class(host)((_bind_address(host), port), handler)
+
+
 def wait_for_volume(state: dict[str, Any]) -> None:
     """Serve the waiting page on the app's own address until the marker is back, then
     re-execute; the Quit button exits (row 1120: only from this page). Never returns."""
@@ -549,13 +584,13 @@ def wait_for_volume(state: dict[str, Any]) -> None:
     _Handler = _waiting_handler(current, quit_flag, host, port, _new_nonce())
 
     try:
-        server = ThreadingHTTPServer((host, port), _Handler)
+        server = _waiting_server(host, port, _Handler)
     except OSError:
         server = None   # the port is taken; keep waiting without a page
         _LOG.warning("the data drive at %s is not connected; waiting for it", configured_folder())
     if server is not None:
         threading.Thread(target=server.serve_forever, name="oo-drive-page", daemon=True).start()
-        _LOG.warning("the data drive is not connected; see http://%s:%s/", host, port)
+        _LOG.warning("the data drive is not connected; see http://%s/", _url_netloc(host, port))
     while True:
         if quit_flag.wait(POLL_SECONDS):
             record_incident("boot_wait_quit")

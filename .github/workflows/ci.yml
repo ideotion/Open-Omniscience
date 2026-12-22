@@ -103,7 +103,11 @@ jobs:
       - name: Dependency audit (pip-audit)
         run: |
           python -m pip install pip-audit==2.10.1  # pinned (OO-D15-004): an unpinned audit tool can redden PRs through no code change, exactly like bandit/mypy
-          pip-audit --skip-editable
+          # Row 1242 (R1113): advisories with no fix and no reachable path, each with its reason and a review date in configs/pip_audit_ignores.tsv.
+          # The script fails on a malformed table and drops an ignore once its review date has passed, so CI goes red again for the review.
+          ignores="$(python scripts/pip_audit_ignores.py)"
+          # shellcheck disable=SC2086 # one word per flag and id, by construction
+          pip-audit --skip-editable $ignores
 
   # ----------------------------------------------------------------------- #
   # DOCS-ONLY FAST PATH (R462). A pull request whose every changed file is documentation (scripts/ci_changed_kind.py: docs/, root Markdown, the two
@@ -621,7 +625,11 @@ jobs:
       - name: Dependency audit (pip-audit)
         run: |
           python -m pip install pip-audit==2.10.1  # pinned (OO-D15-004): an unpinned audit tool can redden PRs through no code change, exactly like bandit/mypy
-          pip-audit --skip-editable
+          # Row 1242 (R1113): advisories with no fix and no reachable path, each with its reason and a review date in configs/pip_audit_ignores.tsv.
+          # The script fails on a malformed table and drops an ignore once its review date has passed, so CI goes red again for the review.
+          ignores="$(python scripts/pip_audit_ignores.py)"
+          # shellcheck disable=SC2086 # one word per flag and id, by construction
+          pip-audit --skip-editable $ignores
 
   # `test-all` IS THE REQUIRED CHECK `test`: green only if all three legs above and the `static` job are (R668). `if: always()` because a job that needs a failed job is SKIPPED otherwise, and a
   # skipped required check reads as passing; `needs.test.result` is `success` only when every leg of the matrix succeeded (a cancelled or skipped leg is not

@@ -736,3 +736,110 @@ def _judged_without_the_r845_evidence_gate(monkeypatch):
     from src.catalog import qualification as _q
 
     monkeypatch.setattr(_q, "evidence_shortfall", lambda session, source_ids, *, now: {})
+
+
+@pytest.mark.parametrize("cap", [800, 2])
+def test_the_cohort_cut_reads_one_sources_ids_at_a_time_and_draws_the_same_sample(monkeypatch, cap):
+    """The 2026-12-16 field diagnostics caught this cut holding EVERY article id of the corpus at once (an
+    un-ordered ``sq_source_to_articles`` IN read of every source, 1.9 M ORM rows, a 36 M-block burst on a 4.8 GB machine). It now reads one
+    source's ids at a time, always ascending by id (the old IN read had no ORDER BY, so after ANALYZE its order could
+    follow another index). On this unanalysed fixture both orders are ascending, so the seeded sample, the DF and the
+    shares are identical. ``cap=2`` forces the sample to draw, which is where an order change would show."""
+    monkeypatch.setattr(sq, "FINGERPRINT_SAMPLE_CAP", cap)
+    s, _bad, _good = _mixed_corpus()
+    _inject_shared_term(s, "readmore", ["bad.example"] + [f"healthy{i}.example" for i in range(5)])
+    old_map = sa.sq_source_to_articles(s, source_ids=None)  # every id, as the cut's IN read of every source gave them
+    for sid, ids in old_map.items():
+        assert ids == sa._source_article_ids(s, sid)  # noqa: SLF001 - same ids, same order, per source
+
+    calls: list = []
+    real = sa.sq_source_to_articles
+
+    def _spy(*a, **k):
+        calls.append(k.get("source_ids"))
+        return real(*a, **k)
+
+    monkeypatch.setattr(sa, "sq_source_to_articles", _spy)
+    frozen = sa.frozen_cohort(s, min_articles=TRIAL_MIN_ARTICLES)
+    assert calls == [], "the cohort cut read every source's article ids at once"
+    assert frozen["furniture_df"].get("readmore", 0) >= 5  # anti-vacuity: the DF is not empty
+
+    monkeypatch.setattr(sa, "_source_article_ids", lambda _s, sid: list(old_map.get(int(sid), [])))
+    before = sa.frozen_cohort(s, min_articles=TRIAL_MIN_ARTICLES)
+    assert before["furniture_df"] == frozen["furniture_df"]
+    assert before["furniture_n_sources"] == frozen["furniture_n_sources"]
+    assert {k: v["furniture_share"] for k, v in before["per_source"].items()} == {
+        k: v["furniture_share"] for k, v in frozen["per_source"].items()
+    }
+
+
+def test_the_furniture_loop_consults_the_pause_callback_per_source():
+    s, _bad, _good = _mixed_corpus()
+    seen: list[int] = []
+
+    def _pause():
+        seen.append(1)
+        return len(seen) > 3 and stage["furniture"]
+
+    stage = {"furniture": False}
+    real = sa._source_article_ids  # noqa: SLF001
+
+    def _ids(sess, sid):
+        stage["furniture"] = True  # the scan's own loops are done once the first source's ids are read
+        return real(sess, sid)
+
+    import unittest.mock as _m
+
+    with _m.patch.object(sa, "_source_article_ids", _ids), pytest.raises(sq.ScanPaused):
+        sa.frozen_cohort(s, min_articles=TRIAL_MIN_ARTICLES, should_pause=_pause)
+
+
+def test_two_runs_draw_the_same_sample_whatever_plan_sqlite_picks(monkeypatch):
+    """R1073: the sample a source above the cap draws must not depend on the query plan. The read orders by id
+    explicitly, so ANALYZE (which can move an un-ordered read onto another index) changes nothing."""
+    monkeypatch.setattr(sq, "FINGERPRINT_SAMPLE_CAP", 2)  # every fixture source is above the cap: the sample draws
+    s, _bad, _good = _mixed_corpus()
+    _inject_shared_term(s, "readmore", ["bad.example"] + [f"healthy{i}.example" for i in range(5)])
+
+    def _run():
+        f = sa.frozen_cohort(s, min_articles=TRIAL_MIN_ARTICLES)
+        return f["furniture_df"], {k: v["furniture_share"] for k, v in f["per_source"].items()}
+
+    seen: list[str] = []
+
+    def _listen(_conn, _cur, statement, _params, _ctx, _many):
+        low = " ".join(statement.split()).lower()
+        if low.startswith("select articles.id") and "articles.source_id = ?" in low:
+            seen.append(low)
+
+    event.listen(s.get_bind(), "before_cursor_execute", _listen)
+    try:
+        first = _run()
+    finally:
+        event.remove(s.get_bind(), "before_cursor_execute", _listen)
+    # What makes the order plan-independent is the explicit ORDER BY: ANALYZE on a fixture this small need not move
+    # the plan, so the statement itself is pinned (read A on #2715: the rest of this test passes without it).
+    assert seen and all(q.endswith("order by articles.id") for q in seen), seen
+    ids_before = {sid: sa._source_article_ids(s, sid) for sid in first[1]}  # noqa: SLF001
+    s.connection().exec_driver_sql("ANALYZE")
+    s.commit()
+    assert _run() == first
+    for sid, ids in ids_before.items():
+        assert sa._source_article_ids(s, sid) == ids == sorted(ids)  # noqa: SLF001
+    assert first[0].get("readmore", 0) >= 5  # anti-vacuity
+
+
+def test_a_source_at_or_under_the_cap_shows_exactly_the_figure_it_showed_before(monkeypatch):
+    """R1073: below the 800-article cap no sample is drawn, so the order the ids arrive in cannot matter -- the share
+    must be the old one whatever order the old un-ordered read happened to return (here: reversed)."""
+    s, _bad, _good = _mixed_corpus()
+    _inject_shared_term(s, "readmore", ["bad.example"] + [f"healthy{i}.example" for i in range(5)])
+    old_map = sa.sq_source_to_articles(s, source_ids=None)
+    assert max(len(v) for v in old_map.values()) <= sq.FINGERPRINT_SAMPLE_CAP
+    now = sa.frozen_cohort(s, min_articles=TRIAL_MIN_ARTICLES)
+    monkeypatch.setattr(sa, "_source_article_ids", lambda _s, sid: list(reversed(old_map.get(int(sid), []))))
+    before = sa.frozen_cohort(s, min_articles=TRIAL_MIN_ARTICLES)
+    assert {k: v["furniture_share"] for k, v in now["per_source"].items()} == {
+        k: v["furniture_share"] for k, v in before["per_source"].items()
+    }
+    assert any(v["furniture_share"] > 0 for v in now["per_source"].values())  # anti-vacuity
