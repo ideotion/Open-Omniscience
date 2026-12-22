@@ -89,7 +89,8 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   before the update, and lines printed to a terminal or service journal, keep the old text. Other logs still record
   their own queries: the source search and the web discovery logs (`audit/source_management_api.log`,
   `audit/duckduckgo.log`). The `audit/` folder sits in the install folder, outside the data folder; since row 1238 the
-  panic wipe overwrites and removes it too, rotated files included, and names any file it could not remove.
+  panic wipe overwrites and removes the app's log files in it, rotated ones included (every file, for a source
+  checkout's own `audit/`), and names any file it could not remove or kept as not the app's.
 - **Changes need the app's own token** (rows 1078, 1034, 1120): every request that changes something must carry a
   token the app makes at each start; the panic wipe, the uninstall and declining the legal documents, which a plain
   request could trigger before, are accepted only from the app's own page, and the panic wipe and uninstall also work
