@@ -50,7 +50,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.custody.log import ACCEPTED_UNENDORSED_NOTE, scope_note, verify_export_report  # noqa: E402
-from src.reporting.console_text import console_field, console_safe  # noqa: E402
+from src.reporting.console_text import console_field, console_safe, use_stream  # noqa: E402
 
 
 def _say(line: object, *, file=None) -> None:
@@ -63,6 +63,7 @@ def main(argv: list[str]) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="backslashreplace")
+    use_stream(sys.stdout)  # row 1214: measure what this console will really print
     args = [a for a in argv[1:] if not a.startswith("--")]
     flags = {a for a in argv[1:] if a.startswith("--")}
     unknown = flags - {"--pin", "--accept-unendorsed-rotation"}
@@ -96,11 +97,14 @@ def main(argv: list[str]) -> int:
     # From the signed head when there is one (row 46): the bundle's top-level copies are not signed.
     raw_head = bundle.get("head")
     shown: dict = raw_head if isinstance(raw_head, dict) else bundle
-    _say(f"log_version    : {console_field(shown.get('log_version'))}")
-    _say(f"item_id        : {console_field(shown.get('item_id'))}")
-    _say(f"entry_count    : {console_field(shown.get('entry_count'))}")
-    _say(f"signer ed25519 : {console_field(signer.get('ed25519_pub'))}")
-    _say(f"signer ml-dsa  : {console_field(signer.get('ml_dsa_variant'))} {console_field(signer.get('ml_dsa_pub'))}")
+    # row 1214 (round 6 security reads): each bundle value alone at the end of its own line, cut so label and value
+    # fit 79 columns; a key is shown whole only when it is hex (compared by eye; hex cannot spell a verdict)
+    _say(f"log_version    : {console_field(shown.get('log_version'), limit=62, whole_hex=False)}")
+    _say(f"item_id        : {console_field(shown.get('item_id'), limit=62, whole_hex=False)}")
+    _say(f"entry_count    : {console_field(shown.get('entry_count'), limit=62, whole_hex=False)}")
+    _say(f"signer ed25519 : {console_field(signer.get('ed25519_pub'), limit=62)}")
+    _say(f"signer ml-dsa  : {console_field(signer.get('ml_dsa_variant'), limit=62, whole_hex=False)}")
+    _say(f"  ml-dsa key   : {console_field(signer.get('ml_dsa_pub'), limit=62)}")
     if ok:  # what a "verified" covers, said only beside one
         _say(f"scope          : {scope_note(bundle, report['notes'])}")
         for n in report["notes"]:
