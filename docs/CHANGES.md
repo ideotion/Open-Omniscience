@@ -72,8 +72,8 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
 ### Security and privacy
 
 - **Offline checkers** (rows 1227, 1228): `verify_custody.py`, `verify_claim_trail.py` and `verify_evidence.py` end
-  every check of a bundle with a RESULT line built from the exit code alone; text quoted from a bundle wraps with an
-  indent, so on a terminal 80 columns or wider it can no longer draw what looks like a second verdict, and the
+  every check of a bundle with a RESULT line built from the exit code alone; text quoted from a bundle is cut or wraps
+  with an indent, so on a terminal 80 columns or wider it can no longer draw what looks like a second verdict, and the
   signer lines show the keys the signature was checked with. In 0.2.0 to 0.6.0 a crafted custody or evidence bundle
   (and in 0.5.0 and 0.6.0 a claim-trail bundle) could show a false "VERIFIED : True" line; the exit code was always
   right.
@@ -333,11 +333,11 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
 - **Offline checkers misled on screen** (rows 1227, 1228; added after the release commit): the offline checkers can be
   misled on screen by a crafted bundle. `scripts/verify_custody.py` and `scripts/verify_evidence.py` print text from
   the bundle as it is in 0.2.0 to 0.5.0, and in 0.6.0 escape it but can still let a long or wide field wrap to the
-  start of a row; `scripts/verify_claim_trail.py` (in 0.5.0 and 0.6.0) prints it as it is. So a bundle can show a
-  line that reads "VERIFIED : True", even above the real verdict. The exit code was always right: 0 means verified,
-  anything else does not. Fixed in 0.7.0 (#2763 and row 1214): every checker prints bundle text escaped and wrapped
-  with an indent, shows the keys the signature was checked with, and ends every check of a bundle with a RESULT line
-  built from its exit code alone.
+  start of a row; `scripts/verify_claim_trail.py` (in 0.5.0 and 0.6.0) prints it as it is. So a bundle can show a line
+  that reads "VERIFIED : True", even above the real verdict. The exit code was always right: 0 means verified,
+  anything else does not. Fixed in 0.7.0 (#2763 and row 1214): every checker prints bundle text escaped, and cut or
+  wrapped with an indent, shows the keys the signature was checked with, and ends every check of a bundle with a
+  RESULT line built from its exit code alone.
 - **Memory during the background source check** (row 1111 follow-up): on a very large library, the background check that
   qualifies sources can still use a lot of memory, because it loads the list of every article of every source it
   checks at once. This is in 0.3.0 to 0.6.0, and a fix is planned for a later release.
