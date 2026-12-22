@@ -143,26 +143,49 @@ def test_the_server_start_rewrites_and_the_logger_keeps_writing(tmp_path: Path, 
 
 
 def test_only_the_server_start_path_calls_the_clean_up():
-    # Source anchor: the one call is in src.api.main._serve; nothing at module level (import time) and nothing in setup_logging.
+    # Source anchor over all of src: the server's start (src.api.main._serve, and the lifespan for a server started another way)
+    # calls it; nothing at module level (import time) and nothing in setup_logging.
     callers = []
-    for folder in ("api", "utils"):
-        for path in (ROOT / "src" / folder).rglob("*.py"):
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-            owner: dict[int, str] = {}
-            for fn in ast.walk(tree):
-                if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    for node in ast.walk(fn):
-                        owner.setdefault(id(node), fn.name)
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Call):
-                    f = node.func
-                    called = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", None)
-                    if called in ("scrub_api_logs", "scrub_api_log_for_server"):
-                        callers.append((path.relative_to(ROOT).as_posix(), owner.get(id(node), "<module>"), called))
+    for path in (ROOT / "src").rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        owner: dict[int, str] = {}
+        for fn in ast.walk(tree):
+            if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for node in ast.walk(fn):
+                    owner.setdefault(id(node), fn.name)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                f = node.func
+                called = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", None)
+                if called in ("scrub_api_logs", "scrub_api_log_for_server"):
+                    callers.append((path.relative_to(ROOT).as_posix(), owner.get(id(node), "<module>"), called))
     assert sorted(set(callers)) == [
         ("src/api/main.py", "_serve", "scrub_api_log_for_server"),
+        ("src/api/main.py", "lifespan", "scrub_api_log_for_server"),
         ("src/utils/logging_config.py", "scrub_api_log_for_server", "scrub_api_logs"),
     ]
+
+
+def test_a_server_started_without_serve_cleans_up_in_the_lifespan(tmp_path: Path, monkeypatch):
+    # ``python -m uvicorn src.api.main:app --loop asyncio`` (the encrypted click-through) never runs _serve: the lifespan does it,
+    # once per process (STATE["done"] is None until something ran it).
+    from fastapi.testclient import TestClient
+
+    import src.utils.logging_config as lc
+
+    calls: list[int] = []
+    monkeypatch.setenv("OO_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("OO_NO_SCHEDULER", "1")
+    monkeypatch.setattr(lc, "scrub_api_log_for_server", lambda *a, **k: calls.append(1) or scrub.STATE)
+    from src.api.main import app
+
+    with TestClient(app, base_url="http://127.0.0.1:8000"):
+        pass
+    assert calls == [1]
+    scrub.STATE.update(done=True)
+    with TestClient(app, base_url="http://127.0.0.1:8000"):
+        pass
+    assert calls == [1], "a process whose start already cleaned up never does it again"
 
 
 def test_a_new_line_with_a_negative_limit_or_offset_is_never_rewritten(tmp_path: Path):
