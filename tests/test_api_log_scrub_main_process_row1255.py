@@ -143,18 +143,22 @@ def test_the_server_start_rewrites_and_the_logger_keeps_writing(tmp_path: Path, 
 
 
 def test_only_the_server_start_path_calls_the_clean_up():
-    # Source anchor: the one call is in src.api.main._serve; setup_logging (run at import) holds none.
+    # Source anchor: the one call is in src.api.main._serve; nothing at module level (import time) and nothing in setup_logging.
     callers = []
-    for path in (ROOT / "src").rglob("*.py"):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for fn in ast.walk(tree):
-            if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                for node in ast.walk(fn):
-                    if isinstance(node, ast.Call):
-                        f = node.func
-                        called = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", None)
-                        if called in ("scrub_api_logs", "scrub_api_log_for_server"):
-                            callers.append((path.relative_to(ROOT).as_posix(), fn.name, called))
+    for folder in ("api", "utils"):
+        for path in (ROOT / "src" / folder).rglob("*.py"):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            owner: dict[int, str] = {}
+            for fn in ast.walk(tree):
+                if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    for node in ast.walk(fn):
+                        owner.setdefault(id(node), fn.name)
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Call):
+                    f = node.func
+                    called = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", None)
+                    if called in ("scrub_api_logs", "scrub_api_log_for_server"):
+                        callers.append((path.relative_to(ROOT).as_posix(), owner.get(id(node), "<module>"), called))
     assert sorted(set(callers)) == [
         ("src/api/main.py", "_serve", "scrub_api_log_for_server"),
         ("src/utils/logging_config.py", "scrub_api_log_for_server", "scrub_api_logs"),
