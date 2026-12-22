@@ -28,8 +28,8 @@ before and after; 173 of 176 coverage rows verified and 3 blocked, as at 0.6.0, 
 pill's "starting" and "serving" states need a local AI backend the sandbox does not have, and the post-import
 content drill needs a prepared import artifact the run was not given. Nothing it found was caused by encryption.
 The per-item lines this section is drawn
-from are in `docs/process/release-notes-0.7.0-lines.md` (and `release-notes-0.8.0-lines.md` for the early 0.8
-work below); the release notes generated from `docs/ledger/shipped.csv` carry the PR numbers.
+from are in `docs/process/release-notes-0.7.0-lines.md` (and `release-notes-0.8.0-lines.md` for most of the
+early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv` carry the PR numbers.
 
 ### Known in this release
 
@@ -96,11 +96,12 @@ work below); the release notes generated from `docs/ledger/shipped.csv` carry th
   rows 1178 and 1188, shipped in 0.6.0.)
 - **Evidence from a search equals what Search listed** (row 1214): a methods appendix or signed evidence bundle made
   from a search holds exactly the articles Search listed, including the forms in other languages Search adds, the
-  meanings you pinned and the NEAR distance; the file records how the search was read, and saving is refused if the
-  search matches other articles since the review. In 0.4.0 to 0.6.0 these files read the query's words literally,
+  meanings you pinned and the NEAR distance; the file records how the search was read, and saving a signed evidence
+  bundle is refused if the search matches other articles since its review. In 0.4.0 to 0.6.0 these files read the query's words literally,
   so they could hold fewer articles than Search listed.
 - **Capped CSV exports say so** (row 1137): every row of a search's CSV export says whether the search reached its
-  cap ("Cap Applied") and how many articles matched in total ("Matches Total"), and such a file is named
+  cap ("Cap Applied") and how many articles matched in total ("Matches Total", empty when that could not be
+  counted), and such a file is named
   `articles-capped.csv`; before, only the download's headers said so, and a browser drops them. Affected: all
   versions with the search cap.
 - **The data-drive waiting page on IPv6** (rows 1176, 1177): with `OO_HOST` set to an IPv6 address, the waiting page
@@ -156,7 +157,7 @@ work below); the release notes generated from `docs/ledger/shipped.csv` carry th
   step stops before anything reaches the library and can be retried. Stated limit: where the app cannot list its own
   open files (Unix systems other than Linux and macOS, or Linux without /proc), importing a backup whose library is
   not encrypted, and merging a backup on an install that is not encrypted, do not work in this build. No released
-  version was found to lose data this way on a path you could reach.
+  version was found to do this on a path you could reach.
 
 ### Search and speed
 
@@ -177,12 +178,14 @@ work below); the release notes generated from `docs/ledger/shipped.csv` carry th
 - **Start** (row 1076): the app answers in the browser while it opens your library and shows its progress.
 - **Smaller speed-ups** (rows 1065, 1066).
 - **Watches on broad searches** (rows 1138, 1146): a watch counts every matching article in its window, not only
-  the best 20,000, and "New since the watch last fired" counts only articles added since then; a watch over 5,000
+  the first 20,000 matches, and "New since the watch last fired" counts only articles added since then; a watch over 5,000
   articles opens the 5,000 most recently added and says so. Affected: every release up to 0.6.0.
-- **Exclusions and nested brackets** (rows 1121, 1122, 1124, 1198): exclusions inside brackets or an OR now apply,
-  and a query whose OR alternative holds only exclusions is refused with a reason in your language (a watch saved
-  earlier with one stops firing until edited, and Watches says so); a search nested too deep is refused before it
-  runs instead of failing, and a search is at most 2,000 characters. Affected: every release up to 0.6.0.
+- **Exclusions and nested brackets** (rows 1121, 1122, 1124, 1198): exclusions inside brackets now apply ("(-a)
+  climate"), and a query whose OR alternative holds only exclusions ("climate OR -a") is refused with a reason in
+  your language (a watch saved earlier with one stops firing until edited, and Watches says so); a search nested too
+  deep is refused before it runs instead of failing, and a search is at most 2,000 characters. Affected: exclusions
+  written with NOT and row 1198, every release up to 0.6.0; exclusions written with a minus sign, development builds
+  only.
 - **"At least" counts** (row 1143): source and language counts on the analysis window's filter chips, and the count
   of a window opened from a who, where or when value, are marked "at least" when only the most relevant matches were
   read, or some parts of a split library were not.
