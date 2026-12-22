@@ -1260,15 +1260,19 @@
       if (!head || !head.run_id) return head || null;
       const members = reports.filter((r) => r && r.run_id === head.run_id);
       if (members.length < 2) return head;
-      const whole = members.every((r) => r.articles != null && r.articles_basis === "merged");
-      const failed = members.find((r) => r.outcome && r.outcome !== "ok");
+      // Row 1246: the run's left-out report names backups that added nothing and did not run. It is counted on the
+      // line, never in the article total (it has no figure, and a 0 would be a count) or the outcome.
+      const ran = members.filter((r) => r.kind !== "leftout");
+      const whole = ran.length > 0 && ran.every((r) => r.articles != null && r.articles_basis === "merged");
+      const failed = ran.find((r) => r.outcome && r.outcome !== "ok");
       return {
         ...head,
-        articles: whole ? members.reduce((a, r) => a + Number(r.articles || 0), 0) : null,
+        articles: whole ? ran.reduce((a, r) => a + Number(r.articles || 0), 0) : null,
         articles_basis: whole ? "merged" : head.articles_basis,
         outcome: failed ? failed.outcome : head.outcome,
         newly_followed: members.reduce((a, r) => a + Number(r.newly_followed || 0), 0),
         lanes_owed: members.reduce((a, r) => a + Number(r.lanes_owed || 0), 0),
+        left_out_total: members.reduce((a, r) => a + (r.kind === "leftout" ? Number(r.left_out_total || 0) : 0), 0),
       };
     }
 
@@ -1296,9 +1300,14 @@
       if (Number(rep.lanes_owed) > 0) {
         bits.push(`<span style="color:var(--caveat)" title="${esc(t("Import this backup again once the import queue has finished. Its living sources merge then; its articles are not imported twice."))}">${esc(t("Living sources not merged yet"))}</span>`);
       }
+      // Row 1246: backups the import left out (wrong or unchecked passphrase), counted; the history names them.
+      if (Number(rep.left_out_total) > 0) {
+        bits.push(`<span style="color:var(--caveat)">${esc(ooLabelText(t("Left out"), fmtNum(Number(rep.left_out_total), 0)))}</span>`);
+      }
       // Coloured text, never the toast `.note` box inside a sentence (Y2, as I9 did for
       // the run header): the box's padding and shadow broke the one quiet line apart.
-      if (rep.outcome && rep.outcome !== "ok") {
+      // A left-out report on its own is not a run that failed: its outcome word says what it records.
+      if (rep.outcome && rep.outcome !== "ok" && rep.kind !== "leftout") {
         bits.push(`<span style="color:var(--err)">${esc(t("did not complete"))}</span>`);
       }
       const href = `/api/backup/import-reports/${encodeURIComponent(rep.filename)}?format=md`;
@@ -3650,6 +3659,14 @@
       return reports.map((r) => {
         const bits = [];
         bits.push(`<b>${esc(fmtDateTime(r.created_at))}</b>`);
+        if (r && r.kind === "leftout") {
+          // Row 1246: the backups an import left out, named with why and what went with them, in the import window's own
+          // sentences. No article figure: they added none, and "not recorded" would say a count was lost.
+          bits.push(`<span style="color:var(--caveat)">${esc(ooLabelText(t("Left out"), fmtNum(Number(r.left_out_total || 0), 0)))}</span>`);
+          const href = `/api/backup/import-reports/${encodeURIComponent(r.filename)}?format=md`;
+          bits.push(`<a href="${href}" target="_blank" rel="noopener">${esc(t("open report"))}</a>`);
+          return `<div>${bits.join(" \u00b7 ")}${_uxImLeftOutHtml({ left_out: r.left_out }, t, tf)}</div>`;
+        }
         if (r.kind) bits.push(`<span class="muted">${esc(r.kind)}</span>`);
         // The backup it came from (I7), isolated for RTL like every folder name (I12).
         if (r.label) bits.push(`<bdi style="overflow-wrap:anywhere">${esc(r.label)}</bdi>`);
