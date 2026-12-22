@@ -132,4 +132,16 @@ assert.strictEqual(build({})(new URLSearchParams("query=x&words_min=abc")).filte
 assert.ok(!("filters" in build({"an-query": "x"})(new URLSearchParams("article_ids=4&source=Reuters"))),
   "an id set is exported as listed: no filter rides with it");
 
+// --- the keys sent are every filter the analysis window's builder can set (read o1): a filter added there later and
+// not here would make the file wider than the view, which the server cannot see --- //
+{
+  const ANA = require("fs").readFileSync(require("path").join(__dirname, "..", "src", "static", "app-analysis.js"), "utf-8");
+  const m = /const ADV_KEYS = (\[[^\]]*\]);/.exec(ANA);
+  assert.ok(m, "ADV_KEYS not found in app-analysis.js -- was it renamed?");
+  const adv = new Function("return " + m[1])().filter((k) => k !== "exact" && k !== "near");
+  const sent = build({})(new URLSearchParams("query=x&" + adv.map((k) => k + "=" + (k.startsWith("words") ? "1" : "true")).join("&"))).filters;
+  assert.deepStrictEqual(Object.keys(sent).sort(), adv.slice().sort(),
+    "every advanced-search filter (ADV_KEYS but the reading's exact and near) is sent with an export");
+}
+
 console.log("report_scope_node_test: all assertions passed");

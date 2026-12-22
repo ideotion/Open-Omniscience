@@ -385,6 +385,8 @@ def _scope_filters(req, db) -> tuple[list, dict | None]:
                                  ("start_date", _s(f.start_date)), ("end_date", _s(f.end_date))) if v}
     # the advanced set as it was applied (its own normalised form); exact and NEAR are the reading's, recorded there
     record.update({k: v for k, v in adv.to_dict().items() if k not in ("exact", "near")})
+    if not record.get("langs"):
+        record.pop("lang_basis", None)  # a basis without languages restricts nothing, so it is no filter (read o1)
     if record.get("countries"):
         # the app's JSON boundary sends a country code as its alpha-3 (country_wire, Q304): recorded in that form
         # before signing, so the signed manifest leaves byte-identical (a code rewritten after signing broke the

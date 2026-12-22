@@ -21,6 +21,7 @@ allocations, by tracemalloc, in scripts/evidence_scope_memory.py).
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from collections.abc import Iterator, Sequence
 
@@ -49,6 +50,9 @@ _NOT_LEAVING = f"(articles.source_id IS NULL OR articles.source_id NOT IN ({_DEL
 
 #: Rows loaded per read while a bundle or an appendix is built.
 CHUNK = 500
+
+#: Row 1223: matched ids kept per filter statement (ids only, bound as one JSON value, so no row is loaded).
+FILTER_CHUNK = 50_000
 
 
 def _max_articles() -> int:
@@ -177,9 +181,12 @@ def _filtered_scope_ids(
         return []
     ordered = sorted(set(matched))
     kept: list[int] = []
-    for start in range(0, len(ordered), CHUNK):
-        part = ordered[start : start + CHUNK]
-        kept.extend(r[0] for r in db.query(Article.id).filter(Article.id.in_(part), *conds))
+    # each chunk's ids are ONE bound JSON value read by json_each: an expanding IN of thousands of ids is compiled per
+    # statement, which cost seconds per million matches (row 1223 read o2), and a JSON value has no bind-count limit
+    for start in range(0, len(ordered), FILTER_CHUNK):
+        part = ordered[start : start + FILTER_CHUNK]
+        in_part = text("articles.id IN (SELECT value FROM json_each(:scope_ids))").bindparams(scope_ids=json.dumps(part))
+        kept.extend(r[0] for r in db.query(Article.id).filter(in_part, *conds))
     if len(kept) > cap:
         raise too_large(len(kept), cap)
     return sorted(kept)

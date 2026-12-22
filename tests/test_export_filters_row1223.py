@@ -142,11 +142,12 @@ def test_no_filter_states_no_filter_and_every_match(key_path):
     with TestClient(app) as client:
         plan = client.post("/api/reports/evidence/plan", json=body).json()
         bundle = client.post("/api/reports/evidence", json=body).json()
-        empty = client.post("/api/reports/evidence/plan", json={**body, "filters": {"source": " ", "language": ""}}).json()
+        empty = client.post("/api/reports/evidence/plan",
+                            json={**body, "filters": {"source": " ", "language": "", "lang_basis": "asserted"}}).json()
         md = client.post("/api/reports/methods", json=body).json()["markdown"]
     assert plan["articles"] == 16 and "filters" not in plan
     assert "filters" not in bundle["manifest"]["scope"]
-    assert empty["articles"] == 16 and "filters" not in empty, "an empty filter is no filter"
+    assert empty["articles"] == 16 and "filters" not in empty, "an empty filter (or a basis with no language) is no filter"
     assert "**Filters:** none; the selection follows the query alone." in md
     assert "(exact: every article the search matched, read as stated here" in md
 
