@@ -68,13 +68,19 @@ def _hostile_cmap_pdf(pairs: int) -> bytes:
 
 
 def _measured(data: bytes) -> tuple[tuple[str | None, str], float, float]:
-    tracemalloc.start()
+    # Tracing may already be on (PYTHONTRACEMALLOC, -X tracemalloc): reset the peak rather than
+    # read the session's, and leave tracing as it was found.
+    was_tracing = tracemalloc.is_tracing()
+    if not was_tracing:
+        tracemalloc.start()
+    tracemalloc.reset_peak()
     started = time.monotonic()
     try:
         result = extract_pdf_text(data)
         _, peak = tracemalloc.get_traced_memory()
     finally:
-        tracemalloc.stop()
+        if not was_tracing:
+            tracemalloc.stop()
     return result, peak / 1e6, time.monotonic() - started
 
 
@@ -86,16 +92,21 @@ def test_a_hostile_tounicode_cmap_stays_bounded():
     (text, reason), peak_mb, seconds = _measured(data)
     assert peak_mb < 100, f"extracting a 24 KB PDF peaked at {peak_mb:.0f} MB"
     assert seconds < 10, f"extracting a 24 KB PDF took {seconds:.1f} s"
-    # The page's map is refused, so the page yields nothing and the file is an honest gap.
     assert text is None
     assert reason
+    # The map itself is refused (the page's own text, four letters, is under any prose
+    # threshold, so the gap above would hold on any pypdf; this is what tells them apart).
+    with pytest.raises(pypdf.errors.LimitReachedError):
+        pypdf.PdfReader(io.BytesIO(data)).pages[0].extract_text()
 
 
 def test_pypdf_floor_is_the_one_that_bounds_cmap_work():
+    import re
     from importlib.metadata import version
 
-    major, minor, patch = (int(part) for part in version("pypdf").split(".")[:3])
-    assert (major, minor, patch) >= (7, 4, 2)
+    # The leading release numbers only, so "8.0" or "7.5.0rc1" parse too.
+    release = tuple(int(part) for part in re.findall(r"\d+", version("pypdf"))[:3])
+    assert release + (0,) * (3 - len(release)) >= (7, 4, 2)
 
 
 def test_an_encrypted_pdf_with_a_password_is_an_honest_gap():
