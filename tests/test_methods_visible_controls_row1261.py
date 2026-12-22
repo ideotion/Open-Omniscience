@@ -73,5 +73,8 @@ def test_invisible_letters_and_fetched_provenance_cells_are_shown_too():
 def test_a_cell_writes_pipes_backslashes_and_markup_as_entities():
     from src.reporting.methods import _cell
 
-    assert _cell("a\\|b <a href=x>t</a> & c") == "a&#92;\\|b &lt;a href=x&gt;t&lt;/a&gt; &amp; c"
-    assert _cell("https://e.example/a?b=1&c=%20#f") == "https://e.example/a?b=1&amp;c=%20#f"
+    assert _cell("a\\|b <a href=x>t</a> & c") == "a&#92;\\|b &lt;a href=x&gt;t&lt;/a&gt; & c"
+    assert _cell("https://e.example/a?b=1&c=%20#f") == "https://e.example/a?b=1&c=%20#f", "a URL stays copyable"
+    assert _cell("x&#124;y &amp;") == "x&amp;#124;y &amp;amp;", "an entity in a title prints as typed"
+    assert _cell("![](https://t.example/p.png) [x](https://e.example)") == (
+        "!&#91;&#93;(https://t.example/p.png) &#91;x&#93;(https://e.example)"), "no image or link from a title"

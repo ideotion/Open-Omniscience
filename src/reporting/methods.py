@@ -51,15 +51,18 @@ def _visible(ch: str) -> str:
     return f"<U+{ord(ch):04X}>"
 
 
-_CELL_ENTITIES = {"&": "&amp;", "\\": "&#92;", "|": "\\|", "<": "&lt;", ">": "&gt;"}
+_CELL_ENTITIES = {"\\": "&#92;", "|": "\\|", "<": "&lt;", ">": "&gt;", "[": "&#91;", "]": "&#93;"}
+_ENTITY_START = re.compile(r"&(?=#?\w+;)")
 
 
 def _cell(text: str) -> str:
     """Row 1261: a fetched title, source name or URL as one provenance-table cell: one line with its invisible controls
-    shown (:func:`_one_line`), and every character that could end the cell or become markup escaped: a pipe as ``\\|``
-    as before, a backslash (which could otherwise un-escape that pipe) and raw HTML as entities, so the cell shows the
-    text as it is and the table keeps its columns."""
-    return "".join(_CELL_ENTITIES.get(ch, ch) for ch in _one_line(text))
+    shown (:func:`_one_line`), with a pipe escaped as ``\\|`` as before and, as entities, a backslash (which could
+    otherwise un-escape that pipe), raw HTML, square brackets (so a title cannot become a link or an image that a
+    viewer fetches) and an ``&`` that would begin an entity (an ordinary ``&`` in a URL stays copyable). The table
+    keeps its columns; emphasis such as ``**b**`` may still render, which changes no text."""
+    out = _ENTITY_START.sub("&amp;", _one_line(text))
+    return "".join(_CELL_ENTITIES.get(ch, ch) for ch in out)
 
 
 def _one_line(text: str) -> str:
