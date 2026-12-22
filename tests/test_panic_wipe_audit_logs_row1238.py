@@ -542,8 +542,11 @@ def test_a_file_that_cannot_be_removed_is_named_never_claimed(tmp_path: Path, mo
     audit = _logs(tmp_path)
     real_unlink, real_path_unlink = os.unlink, Path.unlink
 
+    by_handle: list[str] = []
+
     def refuse(path, *a, **k):
         if os.path.basename(str(path)) == "api.log.1":
+            by_handle.append(str(path))
             raise PermissionError("held open")
         return real_unlink(path, *a, **k)
 
@@ -552,13 +555,17 @@ def test_a_file_that_cannot_be_removed_is_named_never_claimed(tmp_path: Path, mo
             raise PermissionError("held open")
         return real_path_unlink(self, *a, **k)
 
-    scope_os(monkeypatch, crypto_erase, unlink=refuse)
+    # In supports_dir_fd too, so the erase still walks by handle and the refusal hits its os.unlink(name, dir_fd=...) (where the
+    # platform walks by path, the Path.unlink patch below takes it).
+    scope_os(monkeypatch, crypto_erase, unlink=refuse, supports_dir_fd=os.supports_dir_fd | {refuse})
     monkeypatch.setattr(Path, "unlink", refuse_path)
     report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=_data(tmp_path), audit_dir=audit)
     assert report["audit_logs"]["left"] == ["api.log.1"]
     assert report["audit_logs"]["overwritten"] == report["audit_logs"]["seen"] - 1
     assert "not complete" in crypto_erase.audit_logs_sentence(report)
     assert MARK not in (audit / "api.log.1").read_bytes()  # overwritten all the same
+    if os.unlink in os.supports_dir_fd:  # the walk by handle: its own unlink was the one refused
+        assert by_handle == ["api.log.1"]
 
 
 def test_the_apps_own_log_handlers_are_released_first(tmp_path: Path):
