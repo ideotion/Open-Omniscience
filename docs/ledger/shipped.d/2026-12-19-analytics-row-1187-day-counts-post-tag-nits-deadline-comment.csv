@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-19,analytics,"row 1187 day_counts post-tag nits: deadline comment, __all__, partial-merge cursor test",shipped,PR #2746,src/analytics/day_counts.py;tests/test_day_counts.py,"The streamed per-day merge's comment names which callers arm a statement deadline (Insights routes, briefing producers with a budget) and says others run it unbounded; windowed_kept_counts in __all__; a test stops the merge partway and checks every per-day cursor is closed. No behaviour change."

@@ -7,7 +7,8 @@ The operator's ask: a run must import backups locked with different passphrases,
 shares one) is typed once. So the run carries DEFAULT keys (the backup's, and the corpus store passphrase of the
 instance that made the backup) and each item may carry its own. Pinned here: each item's restore gets the right pair,
 no key ever reaches the queue file, every key is scrubbed, and all of them are dropped when the run ends. Plus the
-early wrong-passphrase refusal, which must refuse an intact volume and never a damaged one.
+early wrong-passphrase check, which must refuse an intact volume and never a damaged one; since row 1231 a backup it
+refuses is left out of the run by name and the others import.
 """
 
 from __future__ import annotations
@@ -211,26 +212,157 @@ def test_a_set_whose_passphrase_is_certainly_wrong_is_named_and_nothing_else_is(
     assert backup_passphrase_is_wrong(tmp_path / "nowhere", "the wrong words") is False  # unreadable: no verdict
 
 
-def test_the_run_is_refused_before_anything_starts_when_one_backup_key_is_wrong(queue, monkeypatch, tmp_path):
-    """A typo in one backup's own passphrase must not cost the backups staged with it: the whole run is checked first."""
+def test_a_backup_whose_key_is_wrong_is_left_out_and_the_others_import(queue, monkeypatch, tmp_path):
+    """Row 1231 (the operator's ask, 2026-12-21): a batch where one backup's passphrase is wrong imports the others and
+    leaves that one out by name, instead of refusing the whole start. Every key is still checked before anything runs, so
+    a typo never costs the backups staged with it; the left-out backup's own key is never held for the run; nothing of it
+    reaches the restore."""
     import src.backup.stream_backup as SB
 
     seen: list[tuple[str, str]] = []
 
-    def wrong(path, key):
+    def check(path, key):
         seen.append((path, key))
-        return ("wrong", None) if path == "/b/2" else ("none", None)
+        return {"/b/2": ("wrong", None), "/b/3": ("unchecked", "this backup has no signature")}.get(path, ("none", None))
 
-    monkeypatch.setattr(SB, "backup_passphrase_check", wrong)
+    monkeypatch.setattr(SB, "backup_passphrase_check", check)
+    queue.start(
+        [
+            {"kind": "corpus", "path": "/b/1", "label": "one"},
+            {"kind": "corpus", "path": "/b/2", "label": "two", "passphrase": "typo words"},
+            {"kind": "corpus", "path": "/b/3", "label": "three", "passphrase": "other typo"},
+            {"kind": "corpus", "path": "/b/4", "label": "four", "passphrase": "fourth own words"},
+        ],
+        passphrase="shared backup words",
+    )
+    assert "typo words" not in json.dumps(queue._item_keys) and "other typo" not in json.dumps(queue._item_keys)
+    st = _drain(queue)
+    assert seen == [("/b/1", "shared backup words"), ("/b/2", "typo words"), ("/b/3", "other typo"), ("/b/4", "fourth own words")]
+    assert st["state"] == "done"
+    assert queue._vols.calls == [("/b/1", "shared backup words", None), ("/b/4", "fourth own words", None)]
+    assert [it["label"] for it in st["items"]] == ["one", "four"]
+    assert st["left_out"] == [
+        {"label": "two", "why": "wrong", "reason": None},
+        {"label": "three", "why": "unchecked", "reason": "this backup has no signature"},
+    ]
+    on_disk = (tmp_path / "q.json").read_text(encoding="utf-8")
+    for k in ("typo words", "other typo", "shared backup words", "fourth own words"):
+        assert k not in on_disk and k not in json.dumps(st)
+    # the list is kept with the run, so the dialog still names them after a restart
+    again = ImportQueueManager(state_path=tmp_path / "q.json")
+    assert again.status()["left_out"] == st["left_out"]
+    assert queue._secrets() == ()
+
+
+def test_the_run_is_refused_whole_when_every_backup_key_is_wrong(queue, monkeypatch):
+    """Nothing the person chose to restore would be left: the start is refused in the old words, and large data or
+    newsletters listed beside the backups are not started in their place."""
+    import src.backup.stream_backup as SB
+
+    monkeypatch.setattr(SB, "backup_passphrase_check", lambda p, k: ("wrong", None))
     with pytest.raises(ValueError, match="Wrong passphrase for two") as err:
         queue.start(
-            [{"kind": "corpus", "path": "/b/1"}, {"kind": "corpus", "path": "/b/2", "label": "two", "passphrase": "typo words"}],
+            [{"kind": "corpus", "path": "/b/2", "label": "two", "passphrase": "typo words"}, {"kind": "blobs", "path": "/b"}],
             passphrase="shared backup words",
         )
-    assert "typo words" not in str(err.value)
-    assert seen == [("/b/1", "shared backup words"), ("/b/2", "typo words")]
+    assert "typo words" not in str(err.value) and "Nothing was started" in str(err.value)
     assert queue.status()["state"] == "idle" and queue._vols.calls == []
-    assert queue._secrets() == ()
+    assert queue._secrets() == () and queue.status()["left_out"] == []
+
+
+def test_a_new_run_does_not_carry_the_last_runs_left_out_list(queue, monkeypatch):
+    import src.backup.stream_backup as SB
+
+    monkeypatch.setattr(SB, "backup_passphrase_check", lambda p, k: ("wrong", None) if p == "/b/2" else ("none", None))
+    queue.start([{"kind": "corpus", "path": "/b/1"}, {"kind": "corpus", "path": "/b/2", "label": "two"}], passphrase="w")
+    assert [lo["label"] for lo in _drain(queue)["left_out"]] == ["two"]
+    queue.start([{"kind": "corpus", "path": "/b/1"}], passphrase="w")
+    assert _drain(queue)["left_out"] == []
+
+
+def test_a_persisted_left_out_list_keeps_only_its_three_fields(tmp_path):
+    (tmp_path / "q.json").write_text(json.dumps({
+        "state": "done", "items": [],
+        "left_out": [
+            {"label": "two\nlines", "why": "wrong", "reason": "dropped", "passphrase": "never"},
+            {"label": "three", "why": "unchecked", "reason": "this backup has no signature"},
+            {"label": "four", "why": "unchecked", "reason": "\u0001names\u0002 not a reason this build knows"},
+            {"why": "other"},
+            "x",
+        ],
+    }), encoding="utf-8")
+    assert ImportQueueManager(state_path=tmp_path / "q.json").status()["left_out"] == [
+        {"label": "two lines", "why": "wrong", "reason": None},
+        {"label": "three", "why": "unchecked", "reason": "this backup has no signature"},
+    ]
+
+
+def test_left_out_backups_beside_one_already_merged_are_refused_whole(queue, monkeypatch):
+    """A batch whose only other backup is skipped as already merged would import no backup: refused, not started for the
+    large data listed beside it (the second security read of #2757)."""
+    import src.backup.stream_backup as SB
+
+    monkeypatch.setattr(SB, "backup_passphrase_check", lambda p, k: ("wrong", None))
+    monkeypatch.setattr(ImportQueueManager, "_already_merged", staticmethod(lambda p: p == "/b/merged"))
+    with pytest.raises(ValueError, match="Wrong passphrase for two"):
+        queue.start(
+            [{"kind": "corpus", "path": "/b/merged"}, {"kind": "corpus", "path": "/b/2", "label": "two"}, {"kind": "blobs", "path": "/b"}],
+            passphrase="w",
+        )
+    assert queue.status()["state"] == "idle" and queue._vols.calls == []
+
+
+def test_a_single_file_backup_beside_left_out_ones_starts_the_run(monkeypatch):
+    """A single-file backup is one the run restores, so the run starts for it and the left-out volume backup is named."""
+    import src.backup.stream_backup as SB
+
+    monkeypatch.setattr(SB, "backup_passphrase_check", lambda p, k: ("wrong", None))
+    kept, left_out = ImportQueueManager._leave_out_wrong_backup_passphrases(
+        [{"kind": "corpus", "path": "/b/2", "label": "two"}, {"kind": "legacy", "path": "/b/old.zip"}], "w"
+    )
+    assert kept == [{"kind": "legacy", "path": "/b/old.zip"}]
+    assert left_out == [{"label": "two", "why": "wrong", "reason": None}]
+
+
+def test_an_unchecked_verdict_with_a_reason_this_build_does_not_know_still_refuses_the_start(queue, monkeypatch):
+    """Never fail open: only the four fixed R795 reasons are left out; any other unchecked answer refuses, as before row 1231."""
+    import src.backup.stream_backup as SB
+
+    monkeypatch.setattr(SB, "backup_passphrase_check", lambda p, k: ("unchecked", "a fifth reason") if p == "/b/2" else ("none", None))
+    with pytest.raises(ValueError, match="Could not check the passphrase for two"):
+        queue.start([{"kind": "corpus", "path": "/b/1"}, {"kind": "corpus", "path": "/b/2", "label": "two"}], passphrase="w")
+    assert queue.status()["state"] == "idle" and queue._vols.calls == []
+
+
+def test_every_reason_the_check_can_give_is_one_the_queue_leaves_out():
+    import inspect
+    import re
+
+    import src.backup.stream_backup as SB
+
+    src = inspect.getsource(SB._why_the_volume_list_is_not_ours)
+    returns = re.findall(r"^\s*return (.+)$", src, flags=re.M)
+    named = set(re.findall(r"\bREASON_\w+", " ".join(returns)))
+    # every return is None or a named reason constant, and every one of those is in the set the queue leaves out
+    assert all(re.fullmatch(r"(None|REASON_\w+|None if \w+ else REASON_\w+)", r.strip()) for r in returns), returns
+    assert named and {getattr(SB, n) for n in named} <= set(SB.UNCHECKED_REASONS)
+
+
+def test_a_persisted_left_out_list_is_bounded(tmp_path):
+    (tmp_path / "q.json").write_text(json.dumps({
+        "state": "done", "items": [], "left_out": [{"label": "x" * 5000, "why": "wrong"}] * 1500,
+    }), encoding="utf-8")
+    got = ImportQueueManager(state_path=tmp_path / "q.json").status()["left_out"]
+    assert len(got) == 1000 and len(got[0]["label"]) == 300
+
+
+def test_clear_forgets_the_left_out_list(queue, monkeypatch):
+    import src.backup.stream_backup as SB
+
+    monkeypatch.setattr(SB, "backup_passphrase_check", lambda p, k: ("wrong", None) if p == "/b/2" else ("none", None))
+    queue.start([{"kind": "corpus", "path": "/b/1"}, {"kind": "corpus", "path": "/b/2", "label": "two"}], passphrase="w")
+    assert _drain(queue)["left_out"]
+    assert queue.clear()["left_out"] == []
 
 
 def test_keys_are_dropped_even_when_the_run_itself_raises(queue, monkeypatch):

@@ -49,3 +49,30 @@ def test_one_delegated_listener_and_no_inline_handler_on_the_new_button():
     assert 'button[data-wt-hist]' in function_body(_INS, "_wtWireOpen")
     assert "data-on-click" not in function_body(_INS, "wtHistMoreHtml")
     assert "saved_search" in function_body(_INS, "wtHistMoreHtml"), "a saved search never fires, so no button"
+
+
+def test_a_firing_row_says_when_its_set_is_fewer_than_its_count():
+    """Row 1138: a firing counts every match in its window but keeps the latest-ingested 5,000 ids, so the history row
+    names the smaller set beside its link, as the Home card does."""
+    row = function_body(_INS, "wtHistRowHtml")
+    assert "h.ids_capped" in row, "the server's flag: only the firing cap is disclosed as the cap"
+    assert 'tf("opens the latest {n} ingested", {n: fmtNum(h.article_ids.length, 0)})' in row
+    assert '"ids_capped": _ids_capped(m.n_articles, ids)' in _ENGINE
+
+
+def test_the_alert_strip_says_when_a_watch_opens_fewer_than_it_counts():
+    """Row 1138: the Home alert strip shows a watch's count beside the tier's "Open corpus"; past the cap it says so."""
+    home = (_ROOT / "src" / "static" / "app-home.js").read_text(encoding="utf-8")
+    alerts = (_ROOT / "src" / "analytics" / "alerts.py").read_text(encoding="utf-8")
+    assert '_tfn("opens the latest {n} ingested", { n: fmtNum(w.n_opened, 0) })' in home and "w.ids_capped" in home
+    assert 'wt["n_opened"] = sum(1 for a in mine if a in opened)' in alerts
+
+
+def test_the_alert_strip_says_when_a_tier_opens_its_latest_5000():
+    home = (_ROOT / "src" / "static" / "app-home.js").read_text(encoding="utf-8")
+    alerts = (_ROOT / "src" / "analytics" / "alerts.py").read_text(encoding="utf-8")
+    assert 'T.article_ids.length > 5000' in home and '_tfn("opens the latest {n} ingested", { n: fmtNum(5000, 0) })' in home
+    assert 'sorted(tiers[t]["article_ids"], reverse=True)' in alerts
+    from src.analytics.alerts import _ANALYSIS_OPENS
+
+    assert _ANALYSIS_OPENS == 5000  # the literal in the strip is the server's cut; move both together

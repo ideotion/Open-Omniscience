@@ -22,7 +22,7 @@ from src.backup.import_queue import ImportQueueManager
 def mgr(tmp_path, monkeypatch):
     # The other pre-flights read the backup itself; this file pins the store's own.
     monkeypatch.setattr(ImportQueueManager, "_refuse_unreadable_backup_manifests", staticmethod(lambda items: None))
-    monkeypatch.setattr(ImportQueueManager, "_refuse_wrong_backup_passphrases", staticmethod(lambda items, p: None))
+    monkeypatch.setattr(ImportQueueManager, "_leave_out_wrong_backup_passphrases", staticmethod(lambda items, p: (items, [])))
     monkeypatch.setattr(ImportQueueManager, "_already_merged", staticmethod(lambda p: False))
     return ImportQueueManager(state_path=tmp_path / "q.json")
 
@@ -82,7 +82,7 @@ def test_the_store_is_asked_before_the_backups_are_read():
 
     src = inspect.getsource(ImportQueueManager.start)
     at = src.index("_refuse_a_store_no_restore_may_enter(")
-    assert at < src.index("_refuse_unreadable_backup_manifests(") < src.index("_refuse_wrong_backup_passphrases(")
+    assert at < src.index("_refuse_unreadable_backup_manifests(") < src.index("_leave_out_wrong_backup_passphrases(")
 
 
 def test_refuse_while_writer_jobs_run_still_refuses_through_the_shared_words(monkeypatch):
