@@ -91,6 +91,13 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   `audit/duckduckgo.log`). The `audit/` folder sits in the install folder, outside the data folder; since row 1238 the
   panic wipe overwrites and removes the app's log files in it, rotated ones included (every file, for a source
   checkout's own `audit/`), and names any file it could not remove or kept as not the app's.
+- **The panic wipe erases the app's log folder** (row 1238): the panic wipe overwrote and removed the data folder
+  only, so the app's log folder (`audit/`, in the install folder) kept its logs, which could hold what you typed into
+  searches and exports, while the page said "Local data wiped." It now also overwrites and removes the app's log
+  files there, rotated ones included (every file, for a source checkout's own `audit/`), and the result names the
+  log folder and any file it could not remove or kept as not the app's (the first 20 of each on screen, with how many
+  more). Affected: 0.2.0 to 0.6.0; if you ran a panic wipe with one of them, delete the `audit/` folder in the app's
+  folder by hand.
 - **Changes need the app's own token** (rows 1078, 1034, 1120): every request that changes something must carry a
   token the app makes at each start; the panic wipe, the uninstall and declining the legal documents, which a plain
   request could trigger before, are accepted only from the app's own page, and the panic wipe and uninstall also work
