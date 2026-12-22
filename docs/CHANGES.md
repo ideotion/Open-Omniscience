@@ -79,9 +79,10 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   at the left margin), so it can no longer draw what looks like a second verdict; the RESULT line, always last, is the
   answer; and the signer lines show the keys the signature was checked with. In 0.2.0 to 0.6.0 a crafted custody or
   evidence bundle (and in 0.5.0 and 0.6.0 a claim-trail bundle) could show a false "VERIFIED : True" line; the exit
-  code still gave the checker's own result. Before 0.6.0 the custody checker itself could also pass some bundles whose
-  entries had been changed, and it could also name a post-quantum signature as checked after that half had been
-  removed from the bundle; 0.6.0 fixed both and reports bundles made before it as the weaker format (exit code 3).
+  code still gave the checker's own result. Before 0.6.0 the custody checker itself could also pass some bundles that
+  had been changed, and could print a post-quantum signer key that the check had not covered after that half had been
+  removed (even with --pin); 0.6.0 fixed both, and refuses bundles exported before it, which carry no signed head
+  (export them again).
 - **Search text out of the API log** (row 1237): searches and exports no longer write what you typed into
   `audit/api.log`, which now notes only the search's length and whether it used operators; at start-up, lines older
   versions wrote are rewritten without it, every other line kept. Affected: 0.2.0 to 0.6.0; copies of the log made
