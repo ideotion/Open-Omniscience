@@ -1084,3 +1084,70 @@ def test_listed_rows_with_no_size_the_change_log_does_not_name_are_refused_befor
     finally:
         eng.dispose()
         sset.close()
+
+
+def test_a_part_with_articles_and_no_statistics_is_refused_even_where_the_query_finds_nothing():
+    """Statistics and sizes gone while the part still holds articles: the part's rows count in the library's statistics,
+    so it is refused, not left out, even for a query none of its rows match."""
+    from src.database import fts as fts_mod
+
+    con = sqlite3.connect(":memory:")
+    try:
+        con.execute("CREATE TABLE articles (id INTEGER PRIMARY KEY, title TEXT, content TEXT, quarantined INTEGER DEFAULT 0)")
+        con.execute(fts_mod._article_fts_ddl())
+        for i in (1, 2, 3):
+            con.execute("INSERT INTO articles(id, title, content) VALUES (?, 'rail', 'rail crane pilot')", (i,))
+            con.execute("INSERT INTO article_fts(rowid, title, content) VALUES (?, 'rail', 'rail crane pilot')", (i,))
+        con.commit()
+        con.execute("DELETE FROM article_fts_data WHERE id = 1")
+        con.execute("DELETE FROM article_fts_docsize")
+        con.commit()
+        assert gr.file_totals(con) is None
+        match = fts.build_match("harbour", grammar=True)
+        tree, phrases = gr.phrases_of(match)
+        plan = fts_top.Plan(match, tree, list(phrases), {p.index: "harbour" for p in phrases}, {})
+        with pytest.raises(fts_top_parts._No) as no:
+            fts_top_parts._prepare(1, con, "", [], plan, 5, fts._bm25_weights(), gr._tokenizer_of(con))
+        assert no.value.reason == "bad_list"
+    finally:
+        con.close()
+
+
+def test_a_listed_article_deleted_while_the_page_reads_moves_it(tmp_path, monkeypatch):
+    """A delete between the list read and the size read (its list rows and log entries go with it) is a moved index, read
+    again, never counted as a damaged list."""
+    rng = random.Random(9)
+    monkeypatch.setattr(fts_top, "DEPTH", 40)
+    split, _whole = _library(tmp_path, monkeypatch, 3, rng, lists=(True, True, True))
+    part = _part_paths(split)[0]
+    monkeypatch.setenv("OO_DATA_DIR", str(split))
+    sset = g._open(split)
+    eng = app_sqlite_engine(split / "open_omniscience.db")
+    real = fts_top_parts._lengths
+    done: list = []
+
+    def lengths(f, ids):
+        if f.label == 1 and ids and not done:
+            con = sqlite3.connect(part, isolation_level=None)
+            fts_norm.register(con)
+            con.execute("PRAGMA trusted_schema = ON")
+            try:
+                con.execute("BEGIN")
+                con.execute("DELETE FROM keyword_mentions WHERE article_id = ?", (ids[0],))
+                con.execute("DELETE FROM articles WHERE id = ?", (ids[0],))
+                con.execute("COMMIT")
+            finally:
+                con.close()
+            done.append(ids[0])
+        return real(f, ids)
+
+    monkeypatch.setattr(fts_top_parts, "_lengths", lengths)
+    try:
+        with Session(eng) as s:
+            out: list = []
+            plan = fts_top.plan_of(s, fts.build_match("harbour", grammar=True))
+            assert fts_top_parts.parts_page(s, sset, plan, 5, outcome=out) is None
+            assert done and out[-1].reason == "moved"
+    finally:
+        eng.dispose()
+        sset.close()

@@ -352,7 +352,8 @@ def _gone(f: _File, plan: Any, ids: set[int]) -> None:
     if not ids:
         return
     for p in plan.phrases:
-        if f.reads.execute("SELECT 1 FROM article_fts WHERE article_fts MATCH :q AND rowid IN (SELECT value FROM json_each(:ids))"
+        # The phrase's matches read once (a list, then a lookup per id), never a seek per id through every segment.
+        if f.reads.execute("SELECT 1 FROM json_each(:ids) WHERE value IN (SELECT rowid FROM article_fts WHERE article_fts MATCH :q)"
                            " LIMIT 1", {"q": p.match, "ids": gr._ids_json(sorted(ids))}).fetchone() is not None:
             raise _No("bad_list")
 
@@ -501,11 +502,11 @@ def _prepare(label: int, reads: Any, gate: str, leaving: list[int] | None, plan:
             raise _No("bad_list")
     totals = gr.file_totals(reads)
     if totals is None:
-        # No statistics. Empty only if no row has a size, it holds no index page besides those two records and nothing here
-        # matches the query: a file whose statistics are damaged is never left out of a page that says exact.
-        # (Index pages left over count only when no segment is listed: deleting every row leaves its segments listed, and
-        # the MATCH below then answers for them.)
-        if reads.execute("SELECT 1 FROM article_fts_docsize LIMIT 1", {}).fetchone() is not None or (
+        # No statistics. Empty only if it holds no article, no row has a size, nothing here matches the query and, when no
+        # segment is listed, no index page besides those two records (deleting every row leaves its segments listed): a
+        # file whose statistics are damaged is never left out of a page that says exact, since its articles still count.
+        if reads.execute("SELECT 1 FROM articles LIMIT 1", {}).fetchone() is not None or reads.execute(
+                "SELECT 1 FROM article_fts_docsize LIMIT 1", {}).fetchone() is not None or (
                 _segments(reads) < 1
                 and reads.execute("SELECT 1 FROM article_fts_data WHERE id NOT IN (1, 10) LIMIT 1", {}).fetchone() is not None
         ) or any(
@@ -594,10 +595,11 @@ def _prepare(label: int, reads: Any, gate: str, leaving: list[int] | None, plan:
     f.lengths = _lengths(f, keep)
     missing = set(keep) - set(f.lengths)
     if missing - f.unread:
-        # A listed row with no size the change log does not name: deleting an article deletes its list rows in the same
-        # transaction (and logs it), so no build or write leaves one. Refused before any MATCH over them, which costs a
-        # seek per id per segment.
-        raise _No("bad_list")
+        # A listed row with no size the change log does not name. Deleting an article deletes its list rows and its
+        # change-log entries in the same transaction (row 1106), so no build or write leaves one; a delete since this
+        # page began moved the index, and the page is read again. Either way it is answered here, before any MATCH over
+        # the listed ids (the length check below would refuse it too, after).
+        raise _No("moved" if [c() for c in f.checks] != f.start else "bad_list")
     _gone(f, plan, missing)
     for aid in keep:
         if aid in listed_len and aid not in f.unread and f.lengths.get(aid) != listed_len[aid]:
