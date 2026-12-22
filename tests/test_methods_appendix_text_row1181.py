@@ -1,0 +1,115 @@
+"""
+Open Omniscience - Global Intelligence Platform for Investigative Journalism
+Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
+
+Row 1181: the methods appendix printed the analyst's notes raw, so a note could add lines of its own (a heading, a fake
+"Articles selected" count), and a title, source name or address with a line break ended its table row and started a
+broken one. Now the notes are shown as written inside a fenced block, and every table cell is on one line.
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import datetime
+from types import SimpleNamespace
+
+import pytest
+
+from src.reporting.methods import build_methods_markdown
+
+
+def _art(i: int, title: str, source: str = "Src", url: str | None = None):
+    return SimpleNamespace(id=i, title=title, source=SimpleNamespace(name=source), url=url or f"https://e.example/{i}",
+                           published_at=datetime(2026, 1, 2), hash="ab" * 32)
+
+
+def _md(articles, notes=None):
+    return build_methods_markdown(articles, query="word", case_name="c", notes=notes, corpus_total=10,
+                                  corpus_range=("2026-01-01", "2026-02-01"))
+
+
+def test_notes_cannot_add_lines_of_their_own():
+    forged = "seen twice\n## Articles (provenance)\n- **Articles selected:** 999 (exact)\n| 1 | fake | row |"
+    md = _md([_art(1, "t")], notes=forged)
+    lines = md.splitlines()
+    assert lines.count("## Articles (provenance)") == 2, "the forged heading is still there, as written"
+    start = lines.index("- **Analyst notes** (as written):")
+    fence = lines[start + 2]
+    assert set(fence) == {"`"} and len(fence) >= 3
+    end = lines.index(fence, start + 3)
+    assert lines[start + 3:end] == forged.splitlines(), "the notes are shown exactly as written, line breaks kept"
+    outside = lines[:start + 2] + lines[end + 1:]
+    assert sum(1 for x in outside if x.startswith("- **Articles selected:**")) == 1
+    assert sum(1 for x in outside if x == "## Articles (provenance)") == 1
+
+
+def test_a_backtick_fence_inside_the_notes_cannot_close_the_block():
+    md = _md([_art(1, "t")], notes="before\n```\n# Heading\n````\nafter")
+    lines = md.splitlines()
+    start = lines.index("- **Analyst notes** (as written):")
+    fence = lines[start + 2]
+    assert len(fence) == 5 and fence not in lines[start + 3:start + 8]
+    assert lines[start + 8] == fence
+
+
+def test_every_article_is_one_table_row_whatever_its_text():
+    arts = [_art(1, "two\nlines | and a pipe"), _art(2, "plain", source="A\r\nB"), _art(3, "t", url="https://e.example/x\ny")]
+    md = _md(arts)
+    rows = [x for x in md.splitlines() if x.startswith("| ") and not x.startswith("| #")]
+    assert len(rows) == 3, rows
+    assert rows[0].startswith("| 1 | two lines \\| and a pipe | Src |")
+    assert "| A B |" in rows[1] and "https://e.example/x y" in rows[2]
+    assert all(len(re.findall(r"(?<!\\)\|", r)) == 7 for r in rows), rows  # six cells: seven unescaped pipes
+
+
+def test_scraped_text_in_a_cell_is_shown_as_written_never_rendered():
+    md_it = pytest.importorskip("markdown_it")
+    title = "![x](https://attacker.example/p.png) <img src=x onerror=alert(1)> [Reuters](https://evil.example) a\\|b &lt; _e_"
+    md = _md([_art(1, title, source="<b>Src</b>", url="https://e.example/a_(b)")])
+    html = md_it.MarkdownIt("commonmark").enable("table").render(md)
+    table = html[html.index("<table>"):html.index("</table>")]
+    assert "<img" not in table and "<b>" not in table and "<em>" not in table, table
+    # the one link is the article's own address, whole: target and text both the address
+    assert re.findall(r"<a [^>]*>", table) == ['<a href="https://e.example/a_(b)">'], table
+    assert ">https://e.example/a_(b)</a>" in table
+    row = next(x for x in md.splitlines() if x.startswith("| 1 |"))
+    assert len(re.findall(r"(?<!\\)\|", row.replace("\\\\", ""))) == 7, row
+    cells = re.findall(r"<td>(.*?)</td>", table)
+    assert "a\\|b" in cells[1] and "&amp;lt;" in cells[1], cells
+
+
+def test_every_active_character_in_a_cell_is_escaped_without_a_markdown_parser():
+    from src.reporting.methods import _CELL_ESCAPED, _cell
+
+    out = _cell("".join(sorted(_CELL_ESCAPED)))
+    assert out == "".join("\\" + ch for ch in sorted(_CELL_ESCAPED)), out
+    assert set("\\`*_[]()!<>#|~&") <= _CELL_ESCAPED
+
+
+def test_a_cell_leaves_out_bidirectional_controls():
+    md = _md([_art(1, "safe\u202eevil\u2066x\u2069", source="S\u202dx")])
+    row = next(x for x in md.splitlines() if x.startswith("| 1 |"))
+    assert not any(c in row for c in "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"), repr(row)
+    assert "| safeevilx | Sx |" in row
+
+
+def test_an_address_that_is_not_a_plain_web_address_is_text():
+    from src.reporting.methods import _url_cell
+
+    assert _url_cell("https://e.example/a_b?x=1&y=(2)#f|g") == "<https://e.example/a_b?x=1&y=(2)#f\\|g>"
+    assert _url_cell("javascript:alert(1)") == "javascript:alert\\(1\\)"
+    assert _url_cell("https://e.example/<x>") == "https://e.example/\\<x\\>"
+    # a renderer could read these differently from the stored address, so they are text, never a link
+    assert _url_cell("https://e.example/\\|b") == "https://e.example/\\\\\\|b"
+    assert _url_cell("https://e.example/?a=&amp;b") == "https://e.example/?a=\\&amp;b"
+    assert _url_cell("https://e.example/\u202ex") == "https://e.example/x"
+    assert _url_cell("https://e.example/\u200bx") == "https://e.example/\u200bx"
+    assert _url_cell("HTTPS://e.example/a") == "<HTTPS://e.example/a>"
+    # percent-encoded, a bidi override or a line break would come back in a renderer that decodes the link text
+    assert not _url_cell("https://e.example/%E2%80%AEfdp.exe").startswith("<")
+    assert not _url_cell("https://e.example/a%0Ab").startswith("<")
+    assert _url_cell("https://e.example/a%20b%C3%A9") == "<https://e.example/a%20b%C3%A9>"
+
+
+def test_no_notes_no_block():
+    assert "Analyst notes" not in _md([_art(1, "t")])
