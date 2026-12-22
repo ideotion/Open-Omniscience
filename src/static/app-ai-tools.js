@@ -1028,6 +1028,24 @@
     // it. A bare string or no argument keeps the Search tab's behaviour exactly.
     // Returns null when nothing scopes the report, and the CALLER says so -- this
     // helper never toasts, so the two messages stay each button's own.
+    // Row 1214 (R1101): how Search read the query (the one lens every search request carries: cross-language expansion,
+    // its cap, the reader's language, sense choices; exact mode and NEAR from the advanced search), sent with a search
+    // scope so the file holds exactly the article set Search showed.
+    function _reportReading(p) {
+      const base = new URLSearchParams(p || "");
+      const q = (typeof _anApplyLens === "function") ? _anApplyLens(base) : base;
+      const out = {expand: q.get("expand") !== "false", literal_cap: q.get("literal_cap") !== "false"};
+      const lang = q.get("ui_lang") || ((window.OOI18N && OOI18N.current) ? OOI18N.current() : "");
+      if (lang) out.ui_lang = lang;
+      const senses = q.getAll("sense");
+      if (senses.length) out.sense = senses;
+      const ex = q.get("exact");
+      if (ex === "true" || ex === "1") out.exact = true;
+      const near = parseInt(q.get("near") || "", 10);
+      if (!isNaN(near)) out.near = near;
+      return out;
+    }
+
     function _reportScope(arg) {
       if (arg && typeof arg.get === "function") {          // URLSearchParams
         const ids = (arg.get("article_ids") || "")
@@ -1039,10 +1057,13 @@
           return {article_ids: ids, case_name: lab || null};
         }
         const q = (arg.get("query") || "").trim();
-        return q ? {query: q, case_name: q} : null;
+        return q ? Object.assign({query: q, case_name: q}, _reportReading(arg)) : null;
       }
       const q = (arg != null ? String(arg) : ($("q") ? $("q").value : "")).trim();
-      return q ? {query: q, case_name: q} : null;
+      if (!q) return null;
+      // the Search tab's own request: its query and its advanced reading, through the same lens
+      const p = (arg == null && typeof searchParams === "function") ? searchParams() : new URLSearchParams({query: q});
+      return Object.assign({query: q, case_name: q}, _reportReading(p));
     }
 
     async function exportMethods(scope) {

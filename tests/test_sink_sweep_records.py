@@ -82,9 +82,9 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
     # row 1149 (R1087): the UCDP load hands its exception to ``failure_reason``, which reads the class (and, like climate's, our own
     # kill-switch sentence at the START of the text, R298) and returns one token of ``FAILURE_REASONS``; that token is all the
     # last-outcome record (``_note``, served as ``last``) keeps. The re-raised exception reaches the job's error and log only through
-    # BackgroundJob's scrubbed ``record_text``, and ``FetchRefused``/``ReleaseRefused``/``UcdpFormatError`` carry only the modules'
+    # BackgroundJob's scrubbed ``record_text`` (the error) and ``log_failure`` (the log), and ``FetchRefused``/``ReleaseRefused``/``UcdpFormatError`` carry only the modules'
     # own fixed sentences (integers, limits, the required column names, the regex-checked release name; never a byte of the file or
-    # of the server's answer); the upload endpoint serves that sentence and the fixed ``reason`` token.
+    # of the server's answer); the upload endpoint serves that sentence, its ``reason`` choosing the status (413 for too_large, else 422).
     "src/conflict/fetch.py": {"the caught exception 'exc' is used outside a scrubbing call": 4},
     "src/api/conflict.py": {"the caught exception 'exc' is used outside a scrubbing call": 4},
     # row 1149: ``zlib.error`` is the exception CLASS in the tuple of what reading a ZIP member can raise, never a log call
@@ -930,7 +930,7 @@ _S5_CHAINED_RAISES: dict[str, int] = {
     "src/llm/ollama.py": 11,  # +1 R671: _require_local_model wraps an unreadable /api/tags exactly as list_installed does (record_text)
     "src/llm/vllm_client.py": 7,  # +2 R688: server_kind chains the connection error when the server does not answer its /api/tags or /v1/models read
     # src/llm/vllm_lifecycle.py: 0 -- its one site (pip's unpack directory) now raises a fixed phrase "from None" and logs the detail
-    "src/reporting/evidence_scope.py": 1,  # row 1135: the query refusal moved from src/api/reporting.py; detail via http_detail
+    "src/reporting/evidence_scope.py": 2,  # row 1135: the query refusal moved from src/api/reporting.py; row 1214: the field-only parse refusal (both through search_query_http_error, row 1198; detail via http_detail)
     "src/safety/crypto.py": 4,
     "src/safety/settings.py": 1,
     "src/services/duckduckgo.py": 1,

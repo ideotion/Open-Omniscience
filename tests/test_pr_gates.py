@@ -234,10 +234,13 @@ def test_unusual_file_names_are_still_classified(tmp_path):
     g("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "base")
     (repo / "src" / "ingest").mkdir(parents=True)
     (repo / "src" / "ingest" / "fé.py").write_text("x = 1\n", encoding="utf-8")
-    (repo / "src" / "api").mkdir(parents=True)
-    (repo / "src" / "api" / "né\tx.py").write_text("import os, socket\n", encoding="utf-8")
     (repo / "logo.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00\xff\xfe")
     g("add", "-A")
+    # A tab cannot be in a Windows file name (OSError 22), so the file goes straight into the index, the same on every system.
+    # Git for Windows also refuses such a path in the index unless core.protectNTFS is off for this one call (exit 128 otherwise).
+    blob = subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=repo, input=b"import os, socket\n", check=True,
+                          capture_output=True).stdout.decode().strip()
+    g("-c", "core.protectNTFS=false", "update-index", "--add", "--cacheinfo", f"100644,{blob},src/api/né\tx.py")
     g("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "head")
     import os
     cwd = os.getcwd()
@@ -490,11 +493,13 @@ def test_delta_sees_mode_changes_and_commits_merged_away(tmp_path, monkeypatch):
     g("commit", "-qm", "reviewed")
     reviewed = g("rev-parse", "HEAD")
     (repo / "run.sh").chmod(0o755)
-    g("commit", "-qam", "chmod")
+    g("update-index", "--chmod=+x", "run.sh")  # Windows git (core.filemode=false) records no mode from the file system
+    g("commit", "-qm", "chmod")
     monkeypatch.chdir(repo)
     since = pg._delta_files(g("rev-parse", "main"), g("rev-parse", "HEAD"))
     assert set(since(reviewed)) == {"run.sh"}
     (repo / "run.sh").chmod(0o644)
+    g("update-index", "--chmod=-x", "run.sh")
     (repo / "src" / "ingest" / "f.py").write_text("x = 3\n", encoding="utf-8")
     g("commit", "-qam", "change")
     (repo / "src" / "ingest" / "f.py").write_text("x = 1\n", encoding="utf-8")
