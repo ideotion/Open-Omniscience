@@ -2462,6 +2462,7 @@
 .dossier-tabs { position: static; margin-top: 8px; overflow-x: auto; } /* one label wider than a phone scrolls in the strip, never the page */
 .dossier-tabs > button { white-space: nowrap; }
 .dossier-panel .dossier-list { margin-top: 4px; }
+.dossier-conflict { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--border, rgba(127,127,127,.25)); }
 .dossier-source { margin: 0 0 6px; }
 .dossier-date { unicode-bidi: isolate; direction: ltr; white-space: nowrap; }
 .claim-check { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0 2px; }

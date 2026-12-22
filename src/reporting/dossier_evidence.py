@@ -132,6 +132,8 @@ def _signals(session, article_ids: list[int], rails: list[dict]) -> set[str]:
         out.add(lane_signal("osm"))
     if ((by_key.get("wikipedia") or {}).get("lane") or {}).get("pages"):
         out.add(lane_signal("wiki"))
+    if (by_key.get("conflict") or {}).get("count"):
+        out.add(table_signal("conflict_events"))
     return out
 
 
