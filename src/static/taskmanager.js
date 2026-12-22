@@ -316,6 +316,9 @@
     } else if (j.elapsed_s != null) {
       prog = '<div class="muted" style="font-size:11px">' + esc(tf("running for {t}", { t: fmtDur(j.elapsed_s) })) + "</div>";
     }
+    // Row 1232: an import run that left backups out at its start (passphrase) says how many; the import view names them.
+    if (j.id === "import-queue" && Number(j.items_left_out) > 0)
+      prog += '<div class="muted" style="font-size:11px">' + esc(tf("{prefix}: {text}", { prefix: t("Left out"), text: fmtNum(Number(j.items_left_out), 0) })) + "</div>";
     var acts = [];
     if (j.id === "collect:current")
       acts.push('<button class="tbtn danger" title="' + esc(t("Stopping collection engages the network kill switch — the app goes offline.")) + '" data-tm="cancel" data-id="' + esc(j.id) + '">' + esc(t("Stop")) + "</button>");

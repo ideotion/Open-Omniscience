@@ -26,7 +26,7 @@ ON_THE_DRIVE = ("The stores and keys the app keeps on the data drive were not er
                 "again.")
 NOTHING_OUTSIDE = "Nothing the app keeps outside the data drive was found to erase."
 ASK = ("The data drive is not there or could not be identified, so only what the app keeps outside it can be erased now. "
-       "Erase that? It cannot be undone. Type 'wipe' to confirm: ")
+       "Erase that, with the app's log files outside the data drive? It cannot be undone. Type 'wipe' to confirm: ")
 
 
 def drive_failure_for_panic(argv: list[str]) -> str | None:
@@ -99,10 +99,14 @@ def precheck(argv: list[str]) -> None:
         found = crypto_erase._drive_failure_sentence(report)
         if found and found != sentence:  # the erase read the drive again and found it otherwise: its reading is the one said
             print("ERASE FAILED: " + found)
+    # row 1238: the log folder is said when it held anything (it is outside the data drive); an empty one is "nothing outside"
+    logs_line = crypto_erase.audit_logs_sentence(report)
     if report.get("files_seen") or report.get("plaintext_store"):
         print(f"Files erased outside the data drive: {report['files_wiped']} of {report['files_seen']}.")
-    else:
+    elif not logs_line:
         print(NOTHING_OUTSIDE)
+    if logs_line:
+        print(logs_line)  # row 1238: the log folder has its own line, outside the counts above
     if report.get("corpus_encryption") in crypto_erase.CORPUS_ENCRYPTION:
         print(crypto_erase.CORPUS_ENCRYPTION[report["corpus_encryption"]])  # R819 (4): only for a main database it reached
     for line in crypto_erase.plaintext_store_sentences(report):  # R815 (2): apart from the count above, never in it
