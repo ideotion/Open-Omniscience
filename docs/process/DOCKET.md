@@ -1466,25 +1466,26 @@ Rows already in this docket: the newest owner/status Plan's working file gives, 
 ## 2026-12-22 (lane H8, row 1245): rows 1214-1245 back-filled from Plan's working docket
 
 Owner and status as Plan's working log states them from 2026-12-19 to 2026-12-22, with each PR's state read on GitHub on 2026-12-22; a lane re-confirms a row on fresh main before working on it. Rulings R1099-R1113 are in RULINGS_INDEX.md and rulings.d/.
+Rows 1192-1213 other than 1198 and 1201-1203 are not in this docket yet; Plan's working file gives their content before 12-19 11:20Z, outside this back-fill (row 1210 or a later catch-up).
 
 | Row | What | Owner and status | Size |
 |---|---|---|---|
-| 1214 | Export and methods appendix took the literal query while Search showed the cross-language expansion, and claimed completeness (audit M-1 on the 0.7.0 flip #2741, new in 0.7; coordinator class). R1099, amended by R1101: full fix first, the export and appendix take exactly the article set Search showed, the signed manifest records expand, the expanded terms and their languages, the 100,000 cap and the exact-count refusal apply to the expanded set. | lane L2, #2740 open (holds the flip #2741) | |
+| 1214 | Export and methods appendix took the literal query while Search showed the cross-language expansion, and claimed completeness (audit M-1 on the 0.7.0 flip #2741, new in 0.7; coordinator class). R1099, amended by R1101: full fix first, the export and appendix take exactly the article set Search showed, the signed manifest records expand, the expanded terms and their languages, the 100,000 cap and the exact-count refusal apply to the expanded set. | lane L2, #2740 open; the flip #2741 waits on it | |
 | 1215 | CHANGES 0.7.0 open list (audit low on #2741). | lane R, folded into #2741 (open) | low |
 | 1216 | Top bar wording (audit low on #2741). | lane R, folded into #2741 (open) | low |
 | 1217 | English-only action_token MISSING and drive-wait refusals; refusals in the reader's language x12. | lane F3, #2745 open | |
 | 1218 | DOCKET rows 1109/1110 and RULINGS_INDEX gaps (audit 12-19). | lane H8, covered by #2739, merged a4f8f75af | |
 | 1219 | The 30 s refusal limit (audit low on #2741). | lane R, folded into #2741 (open) | low |
-| 1220 | The bounded zstd/lz4 readers of row 1035 run in no CI job (audit L-6). | lane H8, built d200afa88 (4 reads clean), PR after 1213 | |
+| 1220 | The bounded zstd/lz4 readers of row 1035 run in no CI job (audit L-6). | lane H8, after 1213 (per lane H8 on 12-22: built at d200afa88, 2 security + 2 Opus reads clean) | |
 | 1221 | Export carries the Search expansion (R1099 step 2). | folded into 1214 by R1101; closed unless the literal-scope fallback is used | |
 | 1222 | Did v0.6.0 and earlier export the literal query behind an expanded Search? Yes for v0.4.0, v0.5.0 and cd65cb990, with no completeness claim. R1103: Known line in main's CHANGES 0.6.0 list ("added after the release commit") and a 0.7.0 Fixed line, via #2741; the tag commit is unchanged. | lane L2, line in #2741 (open) | |
-| 1223 | Analysis exports carry the full row 1180 filters. | lane F3, built on 1214 (0.7.x) | |
+| 1223 | Analysis exports carry the full row 1180 filters. | lane F3, to build on top of 1214 (0.7.x) | |
 | 1224 | Coarse-timestamp gap between the export close and the swap (R1105 stated limit): hold the lock, or use a timestamp-free check. | lane F1 | |
 | 1225 | Leftover copies from a stopped at-start run fail the room checks silently. | lane F1 | |
 | 1226 | Row 1021 lows: refusal words after "opens as usual"; a node test splits a sentence. | lane F1 | low |
-| 1227 | verify_custody: ISSUES and rotation notes can print text that spoofs the VERIFIED line (R1106). | lane L2, after 1179; affected versions and a Known-line view to the coordinator | |
+| 1227 | verify_custody: ISSUES and rotation notes can print text that spoofs the VERIFIED line (R1106). | lane L2, right after #2740 and before 1179 (R1106); affected v0.5.0 and v0.6.0; Known line in a separate PR after the fix merges | |
 | 1228 | verify_custody prints ml_dsa_variant without the public key (R1106). | lane L2, with 1227 | |
-| 1229 | Two tests in tests/test_pr_gates.py fail on every Windows run (a tab in a file name; core.fileMode=false). Interim: a merge may go ahead if only those two fail, log-verified and named in the CI row. | lane H8, #2748 open (with row 1242) | |
+| 1229 | Two tests in tests/test_pr_gates.py fail on every Windows run (a tab in a file name; core.fileMode=false). Interim: a merge may go ahead if only those two fail, log-verified and named in the CI row. | lane H8, #2748 open (with row 1242); lane R also carries the same patch in #2741 | |
 | 1230 | Right-to-left terminals may reorder continuation lines; mitigation: the RESULT line last (candidate). | lane L2 | low |
 | 1231 | A batch import leaves out a backup whose passphrase is wrong, whose signature does not verify or that another installation signed, and runs the rest (coordinator class; R1108 conditions). | thread "Skip backups with wrong passwords", #2757 open | |
 | 1232 | Row 1231 follow-up lows. | same thread | low |
@@ -1501,3 +1502,11 @@ Owner and status as Plan's working log states them from 2026-12-19 to 2026-12-22
 | 1243 | Row 1237 api.log rewrite lows: fstat vs lstat, directory flush, rotation temps. | lane F2, last | low |
 | 1244 | Remove the pip-audit ignore for GHSA-rr9w-vmjp-9cg9 / CVE-2026-137940 once a fixed pillow ships (bump), or by 2027-01-21 at the latest re-check reachability and the fix status. | lane H8, by 2027-01-21 | |
 | 1245 | Register catch-up: RULINGS_INDEX and rulings.d for R1099-R1113, DOCKET rows 1214-1245. | lane H8, this PR | |
+
+Rows already in this docket: the newest owner/status Plan's working log and GitHub give, where it differs from the row above (2026-12-22).
+
+- 1112: crash thread, #2754 open (furniture share per source; figures may change once, 0.7 line, affected 0.2.0-0.6.0).
+- 1115: crash thread, #2717 open (rebased 487f5117b).
+- 1123: #2735 merged 2026-12-21 18:01Z.
+- 1176, 1177: in lane L2's #2740 (open), with 1214.
+- 1191: #2739 merged a4f8f75af.
