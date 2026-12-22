@@ -351,24 +351,17 @@ def _gone(f: _File, plan: Any, ids: set[int]) -> None:
 
     if not ids:
         return
-    seeks = len(ids) * max(_segments(f.reads), 1)
     for p in plan.phrases:
-        hits = f.hits.get(p.index)
-        if hits == 0:
-            continue  # nothing matches the phrase here
-        if f.reads.execute(_gone_sql(seeks, hits), {"q": p.match, "ids": gr._ids_json(sorted(ids))}).fetchone() is not None:
+        if f.hits.get(p.index) == 0:
+            continue  # nothing matches the phrase here (the same MATCH, counted on the same file)
+        if f.reads.execute(_GONE, {"q": p.match, "ids": gr._ids_json(sorted(ids))}).fetchone() is not None:
             raise _No("bad_list")
 
 
-#: Whether ids still match a phrase: a seek per id through every segment, or the phrase's matches read once and the ids
-#: looked up in them. Each is cheap where the other is not (a forged change log over many segments; a common word).
-_GONE_SEEK = "SELECT 1 FROM article_fts WHERE article_fts MATCH :q AND rowid IN (SELECT value FROM json_each(:ids)) LIMIT 1"
-_GONE_SCAN = "SELECT 1 FROM json_each(:ids) WHERE value IN (SELECT rowid FROM article_fts WHERE article_fts MATCH :q) LIMIT 1"
-
-
-def _gone_sql(seeks: int, hits: int | None) -> str:
-    """The cheaper read: ``seeks`` (ids times segments) against the phrase's ``hits`` (unknown: read the matches)."""
-    return _GONE_SEEK if hits is not None and seeks < hits else _GONE_SCAN
+#: Whether ids still match a phrase: the phrase's matches read once and the ids looked up in them, about the cost of the
+#: count the page already took. Never a seek per id: its cost is ids times segments, or ids times the word's list where a
+#: file leaves out its doclist index, and a file can be forged to make either large.
+_GONE = "SELECT 1 FROM json_each(:ids) WHERE value IN (SELECT rowid FROM article_fts WHERE article_fts MATCH :q) LIMIT 1"
 
 
 def _lengths(f: _File, ids: Sequence[int]) -> dict[int, int]:
@@ -520,7 +513,9 @@ def _prepare(label: int, reads: Any, gate: str, leaving: list[int] | None, plan:
         # file whose statistics are damaged is never left out of a page that says exact, since its articles still count.
         has_articles = reads.execute("SELECT 1 FROM articles LIMIT 1", {}).fetchone() is not None
         if has_articles and label == 0:
-            raise _No("unindexed")  # the main file's index not built yet (or a rebuild interrupted): not damage
+            # The main file's index not built yet, a rebuild interrupted, or its averages record unreadable: it falls back,
+            # not counted as a damaged list.
+            raise _No("unindexed")
         if has_articles or reads.execute(
                 "SELECT 1 FROM article_fts_docsize LIMIT 1", {}).fetchone() is not None or (
                 _segments(reads) < 1

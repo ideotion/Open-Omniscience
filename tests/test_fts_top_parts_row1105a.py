@@ -1153,26 +1153,39 @@ def test_a_listed_article_deleted_while_the_page_reads_moves_it(tmp_path, monkey
         sset.close()
 
 
-def test_rows_left_without_a_size_are_looked_for_by_the_cheaper_read():
-    """A seek per id through every segment where ids are few and the word common; the word's matches read once where a
-    forged change log names many ids over many segments (a seek each held a page for seconds)."""
-    assert fts_top_parts._gone_sql(200 * 1997, 50) is fts_top_parts._GONE_SCAN
-    assert fts_top_parts._gone_sql(200 * 1997, None) is fts_top_parts._GONE_SCAN
-    assert fts_top_parts._gone_sql(5, 1_000_000) is fts_top_parts._GONE_SEEK
+def test_rows_left_without_a_size_are_looked_for_in_one_read_of_each_phrase():
+    """The phrase's matches read once and the ids looked up in them (never a seek per id, which a forged file makes cost
+    ids times segments or ids times a word's list); a phrase that matched nothing here is not read again."""
+    from types import SimpleNamespace
+
     from src.database import fts as fts_mod
 
     con = sqlite3.connect(":memory:")
     try:
         con.execute("CREATE TABLE articles (id INTEGER PRIMARY KEY, title TEXT, content TEXT)")
         con.execute(fts_mod._article_fts_ddl())
-        con.execute("INSERT INTO article_fts(rowid, title, content) VALUES (5, 'rail', 'harbour')")
-        args = {"q": "harbour", "ids": "[5, 99]"}
-        scan = " ".join(str(r[-1]) for r in con.execute("EXPLAIN QUERY PLAN " + fts_top_parts._GONE_SCAN, args))
+        for i, body in ((5, "harbour"), (6, "crane")):
+            con.execute("INSERT INTO articles(id, title, content) VALUES (?, 'rail', ?)", (i, body))
+            con.execute("INSERT INTO article_fts(rowid, title, content) VALUES (?, 'rail', ?)", (i, body))
+        plan = [row[-1] for row in con.execute("EXPLAIN QUERY PLAN " + fts_top_parts._GONE, {"q": "harbour", "ids": "[5]"})]
+        scan = " ".join(str(r) for r in plan)
         assert "LIST SUBQUERY" in scan and scan.index("json_each") < scan.index("article_fts")  # matches read once
-        assert "=M" in " ".join(str(r[-1]) for r in con.execute("EXPLAIN QUERY PLAN " + fts_top_parts._GONE_SEEK, args))
-        for sql in (fts_top_parts._GONE_SCAN, fts_top_parts._GONE_SEEK):
-            assert con.execute(sql, args).fetchone() is not None
-            assert con.execute(sql, {"q": "harbour", "ids": "[99]"}).fetchone() is None
+        for ids, found in (("[5, 99]", True), ("[6]", False), ("[99]", False)):  # 6 exists, the phrase does not match it
+            assert (con.execute(fts_top_parts._GONE, {"q": "harbour", "ids": ids}).fetchone() is not None) is found
+
+        sent: list = []
+
+        class Reads:
+            def execute(self, sql, args):
+                sent.append(args["q"])
+                return con.execute(sql, args)
+
+        phrases = [SimpleNamespace(index=0, match="harbour"), SimpleNamespace(index=1, match="pilot")]
+        f = SimpleNamespace(reads=Reads(), hits={0: 1, 1: 0})
+        fts_top_parts._gone(f, SimpleNamespace(phrases=phrases), {6, 99})  # gone rows: left out
+        assert sent == ["harbour"]  # the phrase with no match here is never read
+        with pytest.raises(fts_top_parts._No):
+            fts_top_parts._gone(f, SimpleNamespace(phrases=phrases), {5})  # a row the phrase still matches
     finally:
         con.close()
 
