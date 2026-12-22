@@ -4161,6 +4161,8 @@ def _merge_steps() -> tuple[tuple[str, Callable[..., None]], ...]:
 
 #: ASCII-only case fold, as SQLite folds identifiers (``str.lower`` also folds non-ASCII).
 _ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+#: Handled tables whose handler looks them up ignoring ASCII case (``_has_table_nocase``).
+_NOCASE_HANDLED = frozenset({"conflict_datasets", "conflict_events"})
 
 
 def _unmerged_tables(con: sqlite3.Connection) -> tuple[dict[str, int], list[str]]:
@@ -4180,10 +4182,13 @@ def _unmerged_tables(con: sqlite3.Connection) -> tuple[dict[str, int], list[str]
         "SELECT name FROM inc.sqlite_master WHERE type='table' "
         "AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'article_fts%'",
     ):
-        # SQLite resolves table names ignoring ASCII case, so a handler's ``inc.<name>``
-        # read covers a table stored as ``Conflict_Events`` too (row 1206): compare the
-        # same way, ASCII only, or one report says those rows were carried and left behind.
-        if name.translate(_ASCII_LOWER) in _MERGE_HANDLED or name.translate(_ASCII_LOWER) in _MERGE_IGNORED:
+        if name in _MERGE_HANDLED or name in _MERGE_IGNORED:
+            continue
+        # Row 1206: the conflict handler finds its tables as SQLite resolves names, ignoring
+        # ASCII case, so a table stored as ``Conflict_Events`` is carried and must not also be
+        # listed here. Only those two: every other handler checks for its table by exact case
+        # and skips a differently-cased one, which therefore still belongs in this report.
+        if name.translate(_ASCII_LOWER) in _NOCASE_HANDLED:
             continue
         if not _SAFE_TABLE_NAME.fullmatch(name):
             rejected.append(name)

@@ -1494,6 +1494,30 @@ def test_a_backup_whose_conflict_tables_differ_in_case_is_carried(tmp_path):
     assert _rows(_corpus(live)) == ([("ged", "26.1")], 3)
 
 
+def test_a_differently_cased_table_another_handler_skips_is_still_reported(tmp_path):
+    """Row 1206 delta: only the conflict tables are matched ignoring case; a cased table that its
+    handler skips by exact name stays in the left-behind report, never dropped unreported."""
+    import sqlite3
+
+    from src.backup.merge import merge_corpus
+
+    inc, live = tmp_path / "inc.db", tmp_path / "live.db"
+    _corpus(inc)
+    con = sqlite3.connect(inc)
+    con.execute(
+        "INSERT INTO ipcc_predictions (spm_key, sentence_hash, sentence, decision, method_version, decided_at) "
+        "VALUES ('A.1', 'h', 's', 'keep', 1, '2026-01-01 00:00:00')"
+    )
+    con.execute("ALTER TABLE ipcc_predictions RENAME TO tmp_ipcc")
+    con.execute("ALTER TABLE tmp_ipcc RENAME TO IPCC_Predictions")
+    con.commit()
+    con.close()
+    _corpus(live)
+    out = merge_corpus(inc, live, _META)[0]
+    carried = sqlite3.connect(live).execute("SELECT COUNT(*) FROM ipcc_predictions").fetchone()[0]
+    assert carried == 1 or out.get("_unmerged_tables", {}).get("IPCC_Predictions") == 1
+
+
 def test_a_backup_holding_only_one_conflict_table_is_named_not_skipped(tmp_path):
     """Row 1206: one of the two tables missing is never passed over in silence."""
     import sqlite3
