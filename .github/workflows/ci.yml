@@ -929,6 +929,9 @@ jobs:
     continue-on-error: true  # observation lane: graduates to required when green
     # 60 min per leg: a third of the suite is about 28 min on Linux and 16-21 min here under four workers (run 44355305198); a leg that needs more than
     # twice that is a finding, and the cap keeps it from burning hours before anyone reads the log.
+    # A leg that shows "The job was not acquired by Runner of type hosted even after multiple attempts" never started: no runner
+    # name, no step ran, and the time it shows is queue time, not this cap (row 1271: GitHub's macOS arm64 capacity on 2026-12-22,
+    # seven runs). Raising the cap or splitting the leg changes nothing; one re-run of the failed jobs is the remedy (R1120).
     timeout-minutes: 60
     defaults:
       run:

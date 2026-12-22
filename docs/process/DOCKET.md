@@ -1549,3 +1549,9 @@ Rows already in this docket: the newest owner/status Plan's working log and GitH
 - 1202: #2737 merged af8162445.
 - 1214: #2740 merged e227a5d71 (2026-12-22 05:00Z); the flip #2741 no longer waits on it.
 - 1237: #2758 merged 7a25fbe0f (R1111).
+
+## 2026-12-22 (lane H8, Plan): row 1271
+
+| # | Item | Owner | Size |
+|---|---|---|---|
+| 1271 | CI, macOS observation legs (Plan 12-22): "Portability observation (macos-latest, shard 2 of 3)" looked as if it now hit its 60-minute cap on seven runs, where #2748's took 32 minutes. It did not: none of the cancelled legs ever got a runner (empty runner name, no step ran, annotation "The job was not acquired by Runner of type hosted even after multiple attempts" beside GitHub's notice on macOS arm64 capacity), and the minutes shown were queue time, 2 to 112. Every leg that did run took 30 to 40 minutes. So the cap, the shard split and the tests are unchanged; a comment in `ci.yml` says how to read such a leg, and R1120 says how the gates count it: one re-run of the failed jobs, and if it is still not acquired while the same leg passed on the PR's previous head or on main within the last day, it is "no result", named in the CI row as "obs leg not acquired (GitHub capacity), R1120". Required macOS test legs must still run and be green. | lane H8, this PR | low |
