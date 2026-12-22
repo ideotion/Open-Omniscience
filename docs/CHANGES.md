@@ -277,8 +277,9 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   the sums counted beside them, never read as 0. Diagnostics (K13) shows the release last loaded per dataset beside
   the last attempt. A held release can be removed from Settings, Advanced, Conflict events, after a confirm that names
   it and its event count; nothing is removed in the background, and a fetch or import says when it would replace the
-  release held. A restore's report names every reason it left conflict events behind. Stated limits: the counts are
-  reports coded by one project, not a full count; a backup taken before a removal still carries the release.
+  release held. A restore's report names each reason it noted for conflict events it left behind, once each, instead
+  of only the last. Stated limits: the counts are reports coded by one project, not a full count; a backup taken
+  before a removal still carries the release.
 - **The user manual** (row 1165) describes the 0.7 changes, in all 12 languages; the 0.8 gate records the map, law
   and Wikipedia reach (row 1164); a design note plans published polls (row 1166); pull requests carry a gates table
   that a check reads (row 1182).
