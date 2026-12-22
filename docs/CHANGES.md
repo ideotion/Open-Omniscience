@@ -70,6 +70,11 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
 
 ### Security and privacy
 
+- **Offline checkers** (rows 1227, 1228): `verify_custody.py`, `verify_claim_trail.py` and `verify_evidence.py` end
+  with a RESULT line built from the exit code alone; text quoted from a bundle wraps with an indent, so it can no
+  longer draw what looks like a second verdict, and the signer lines show the keys the signature was checked with.
+  In 0.2.0 to 0.6.0 a crafted custody bundle (and in 0.5.0 and 0.6.0 a claim-trail bundle) could show a false
+  "VERIFIED : True" line; the exit code was always right.
 - **Search text out of the local log** (row 1237): searches and exports no longer write what you typed into
   `audit/api.log`, which now notes only the search's length and whether it used operators; at start-up, lines older
   versions wrote are rewritten without it, every other line kept. Affected: 0.2.0 to 0.6.0; copies of the log made
@@ -321,6 +326,13 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
 - **Search text in a local log** (row 1237; added after the release commit): searches and exports write the search
   text into the local log file `audit/api.log` (fixed in 0.7.0, which also removes past lines). This is in 0.2.0 to
   0.6.0.
+- **Offline checkers misled on screen** (rows 1227, 1228; added after the release commit): the offline checkers can be
+  misled on screen by a crafted bundle: `scripts/verify_custody.py` (in every release from 0.2.0) and
+  `scripts/verify_claim_trail.py` (in 0.5.0 and 0.6.0) print text from the bundle as it is, so a bundle can show a
+  line that reads "VERIFIED : True", in older versions even above the real verdict. The exit code was always right:
+  0 means verified, anything else does not. Fixed in 0.7.0 (#2763): every checker prints bundle text escaped and
+  wrapped with an indent, shows the keys the signature was checked with, and ends with a RESULT line built from its
+  exit code alone.
 - **Memory during the background source check** (row 1111 follow-up): on a very large library, the background check that
   qualifies sources can still use a lot of memory, because it loads the list of every article of every source it
   checks at once. This is in 0.3.0 to 0.6.0, and a fix is planned for a later release.
