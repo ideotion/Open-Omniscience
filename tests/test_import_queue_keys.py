@@ -378,7 +378,7 @@ def test_keys_are_dropped_even_when_the_run_itself_raises(queue, monkeypatch):
 
 def test_the_live_left_out_list_is_held_as_a_reload_reads_it(queue, monkeypatch, tmp_path):
     """Row 1232: a label is cut and made printable while the run is live too, so the dialog never draws a longer or
-    different name before a restart than after one."""
+    different name before a restart than after one (the entry count is not capped live: see the next-but-two test)."""
     import src.backup.stream_backup as SB
 
     long = "x" * 400 + "\nend"

@@ -905,7 +905,8 @@ class ImportQueueManager:
             self._passphrase = passphrase or ""
             self._corpus_passphrase = corpus_passphrase or ""
             self._item_keys = item_keys
-            # row 1232: held in the shape and bounds a reload reads back, so the live list and the reopened one are the same
+            # row 1232: labels cut and made printable as a reload reads them; every entry kept live (R1108: each one named),
+            # while a reload still bounds the persisted list (_LEFT_OUT_MAX)
             self._left_out = _left_out_for_status(left_out, capped=False)
             self._started_at = time.time()
             self._ended_at = None
