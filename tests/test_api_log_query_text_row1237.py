@@ -96,7 +96,7 @@ def test_rewrite_removes_query_text_and_keeps_every_other_line(tmp_path: Path):
         "  kept frame line",
     ]
     assert state == {"done": True, "files": 1, "rewritten": 1, "lines": 5, "left": []}  # three request lines, two spilled
-    marker = json.loads((tmp_path / MARKER_NAME).read_text())
+    marker = json.loads((tmp_path / MARKER_NAME).read_text(encoding="utf-8"))
     assert marker["lines_total"] == 5 and MARK not in json.dumps(marker)
 
 
@@ -438,7 +438,7 @@ def test_marker_keeps_running_totals(tmp_path: Path):
     with log.open("a", encoding="utf-8") as fh:
         fh.write("2026-12-22 10:00:00 - api - INFO - fresh\n")
     scrub_api_logs(tmp_path)
-    assert json.loads((tmp_path / MARKER_NAME).read_text())["lines_total"] == 5
+    assert json.loads((tmp_path / MARKER_NAME).read_text(encoding="utf-8"))["lines_total"] == 5
 
 
 def test_an_oversized_file_is_named_not_read(tmp_path: Path, monkeypatch):
