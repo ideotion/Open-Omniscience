@@ -73,7 +73,7 @@ def test_old_export_lines_with_a_crafted_format_are_rewritten():
         "2026-08-01 10:00:02 - api - INFO - Export request: format=csv, length=3, kind=words\n"
     ).encode()
     out, n = scrub._scrubbed(data)
-    assert MARK.encode() not in out and n == 2
+    assert MARK.encode() not in out and n == 3  # two request lines and one spilled line
     assert out.endswith(b"Export request: format=csv, length=3, kind=words\n")
 
 
@@ -95,9 +95,9 @@ def test_rewrite_removes_query_text_and_keeps_every_other_line(tmp_path: Path):
         "Traceback (most recent call last):",
         "  kept frame line",
     ]
-    assert state == {"done": True, "files": 1, "rewritten": 1, "lines": 3, "left": []}
+    assert state == {"done": True, "files": 1, "rewritten": 1, "lines": 5, "left": []}  # three request lines, two spilled
     marker = json.loads((tmp_path / MARKER_NAME).read_text())
-    assert marker["lines"] == 3 and MARK not in json.dumps(marker)
+    assert marker["lines_total"] == 5 and MARK not in json.dumps(marker)
 
 
 def test_rotated_files_are_rewritten_and_others_left_alone(tmp_path: Path):
@@ -109,7 +109,7 @@ def test_rotated_files_are_rewritten_and_others_left_alone(tmp_path: Path):
     for name in ("api.log", "api.log.1", "api.log.5"):
         assert MARK not in (tmp_path / name).read_text(encoding="utf-8")
     assert other.read_text(encoding="utf-8") == OLD  # only the api log's lines were named by R1111
-    assert state["rewritten"] == 3 and state["lines"] == 9
+    assert state["rewritten"] == 3 and state["lines"] == 15
 
 
 def test_a_file_without_query_lines_is_byte_for_byte_unchanged(tmp_path: Path):
@@ -329,7 +329,7 @@ def test_setup_logging_warns_when_a_file_is_left(tmp_path: Path, monkeypatch, ca
     try:
         with caplog.at_level(logging.WARNING, logger=name):
             lc.setup_logging(name, "api.log")
-        assert any("could not be removed from 1 api log file" in r.getMessage() for r in caplog.records)
+        assert any("could not be removed from 1 api log item" in r.getMessage() for r in caplog.records)
     finally:
         for h in list(logging.getLogger(name).handlers):
             h.close()
@@ -406,3 +406,53 @@ def test_a_temp_left_by_a_killed_pass_is_swept(tmp_path: Path):
     (tmp_path / "api.log").write_text(OLD, encoding="utf-8")
     state = scrub_api_logs(tmp_path)
     assert state["done"] is True and not stale.exists()
+
+
+def test_a_crafted_format_cannot_hide_a_query_after_a_new_shape_line():
+    data = f"2026-08-01 10:00:00 - api - INFO - Export request: format=csv, length=1, kind=words\n, query={MARK}, source=None\n".encode()
+    out, n = scrub._scrubbed(data)
+    assert MARK.encode() not in out and n == 1
+    assert out == b"2026-08-01 10:00:00 - api - INFO - Export request: format=csv, length=1, kind=words\n"
+
+
+def test_crafted_frame_lines_keep_no_text():
+    data = (
+        "2026-08-01 10:00:00 - api - ERROR - unhandled error on GET /api/articles\n"
+        "Traceback (most recent call last):\n"
+        f'  File "/app/x.py", line 3, in f {MARK}\n'
+        f"(Background on this error at: https://sqlalche.me/e/{MARK})\n"
+        '  File "/app/y.py", line 9, in g\n'
+        "    call(a,\n"
+        "         b)\n"
+        "ValueError: x\n"
+    ).encode()
+    out, _ = scrub._scrubbed(data)
+    assert MARK.encode() not in out
+    assert b"    call(a,\n         b)\n" in out  # a source span over several lines stays whole
+
+
+def test_marker_keeps_running_totals(tmp_path: Path):
+    log = tmp_path / "api.log"
+    log.write_text(OLD, encoding="utf-8")
+    scrub_api_logs(tmp_path)
+    with log.open("a", encoding="utf-8") as fh:
+        fh.write("2026-12-22 10:00:00 - api - INFO - fresh\n")
+    scrub_api_logs(tmp_path)
+    assert json.loads((tmp_path / MARKER_NAME).read_text())["lines_total"] == 5
+
+
+def test_an_oversized_file_is_named_not_read(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(scrub, "MAX_FILE_BYTES", 10)
+    (tmp_path / "api.log").write_text(OLD, encoding="utf-8")
+    state = scrub_api_logs(tmp_path)
+    assert state["done"] is False and state["left"] == ["api.log"]
+
+
+def test_health_omits_the_field_when_nothing_is_left():
+    from fastapi.testclient import TestClient
+
+    from src.api.main import app
+
+    scrub.STATE.update(done=True, left=[])
+    with TestClient(app) as client:
+        assert "api_log_query_text_left" not in client.get("/api/health").json()

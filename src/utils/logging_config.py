@@ -99,7 +99,7 @@ def setup_logging(
 
         if scrub_state.get("left"):
             logger.warning(
-                "Past search text could not be removed from %d api log file(s); the next start tries again (row 1237)",
+                "Past search text could not be removed from %d api log item(s) (a file, or the log folder); the next start tries again (row 1237)",
                 len(scrub_state["left"]),
             )
 

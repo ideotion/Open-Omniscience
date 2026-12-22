@@ -22,7 +22,7 @@ Every pattern is anchored on the logger name having no space, so a crafted line 
 a rewritten line never matches again. A file is rewritten only when it holds such a line, under ``file_lock`` (two starts at
 once cannot both replace it), through a temp created with the file's own permissions, flushed and moved over it.
 
-A marker beside the logs (counts and each file's fingerprint: inode, size, modification time) records a finished pass; a later
+A marker beside the logs (running totals and each file's fingerprint: device, inode, size, modification time) records a finished pass; a later
 start reads a file only when its fingerprint changed (the live ``api.log``, a newly rotated one, a file copied or restored into
 the folder), so neither the clock nor a preserved modification time can hide one. Nothing is claimed that was not done: a file
 that could not be read or rewritten, a matching name that is a link or not a regular file, a file with a second hard link (the
@@ -43,6 +43,8 @@ from pathlib import Path
 
 #: The marker that says a pass finished (it names no query).
 MARKER_NAME = ".api-log-query-text-removed.json"
+#: Larger than any file the rotation (10 MB) ever wrote: such a file is named, never read whole into memory.
+MAX_FILE_BYTES = 64 * 1024 * 1024
 #: Time and logger name: the formatter's "YYYY-MM-DD HH:MM:SS - name - ", with a name that holds no space (every "api" logger).
 _HEAD = rb"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} - [^\s]+ - "
 _RECORD_START = re.compile(rb"^" + _HEAD + rb"(?:DEBUG|INFO|WARNING|ERROR|CRITICAL) - ")
@@ -61,14 +63,15 @@ _PARAMETERS = re.compile(rb"^\[parameters: (?!removed \(row 1237\)\])")
 _TEXT_REMOVED = b"(error text removed, row 1237)"
 #: Traceback lines that carry no error text: a frame's "File" line (the source line under it is kept too), a caret marker, the
 #: header and the chaining sentences, and lines already rewritten. Every other line of such a record is the error's own text.
-_FRAME_FILE = re.compile(rb'^[ \t]+File "[^\n]*", line \d+')
+_FRAME_FILE = re.compile(rb'^([ \t]+)File "[^"\n]*", line \d+(?:, in [^\s]+)?\r?\n?\Z')
 _FRAME = re.compile(
     rb"^(?:[ \t]+[\^~]+[ \t]*\r?\n?\Z|Traceback \(most recent call last\):\r?\n?\Z"
     rb"|During handling of the above exception, another exception occurred:\r?\n?\Z"
     rb"|The above exception was the direct cause of the following exception:\r?\n?\Z"
-    rb"|\(Background on this error at: https://sqlalche\.me/e/[\w/]+\)\r?\n?\Z"
+    rb"|\(Background on this error at: https://sqlalche\.me/e/\d+/\w{4}\)\r?\n?\Z"
     rb"|\[parameters: removed \(row 1237\)\]|" + re.escape(_TEXT_REMOVED) + rb")"
 )
+_ANY_REQUEST = re.compile(rb"^" + _HEAD + rb"INFO - (?:Search|Export) request: ")
 _NEEDLES = (b"request: ", b"Rate limit exceeded for ", b"[parameters: ", b"unhandled error on ")
 
 #: What the last run found: ``{"done": bool, "files": int, "rewritten": int, "lines": int, "left": [names]}``.
@@ -106,17 +109,21 @@ def _scrubbed(data: bytes) -> tuple[bytes, int]:
     out = bytearray()
     n = 0
     record = b""  # "request" (drop spill-over), "unhandled" (keep frames only) or "" (keep)
-    after_file = False  # the line under a frame's "File" line is its source code
+    frame_indent = 0  # after a frame's "File" line, the lines indented deeper are its source code (and caret markers)
     for line in _lf_lines(data):
         end = b"\r\n" if line.endswith(b"\r\n") else (b"\n" if line.endswith(b"\n") else b"")
         if _RECORD_START.match(line):
             record = b""
-            after_file = False
+            frame_indent = 0
             m = _REQUEST_LINE.match(line)
             if m:
                 out += m.group(1) + _REMOVED + end
                 n += 1
                 record = b"request"
+                continue
+            if _ANY_REQUEST.match(line):
+                record = b"request"  # a request line is one line: anything spilled after it is typed text (a crafted format)
+                out += line
                 continue
             r = _RATE_LINE.match(line)
             if r:
@@ -128,23 +135,25 @@ def _scrubbed(data: bytes) -> tuple[bytes, int]:
             out += line
             continue
         if record == b"request":
+            n += 1
             continue  # the rest of a query that held a line break: the same record
         if _PARAMETERS.match(line):
             out += b"[parameters: removed (row 1237)]" + end
             n += 1
-            after_file = False
+            frame_indent = 0
             continue
-        if record == b"unhandled" and line.strip():
-            if _FRAME_FILE.match(line):
-                after_file = True
+        if record == b"unhandled":
+            f = _FRAME_FILE.match(line)
+            if f:
+                frame_indent = len(f.group(1))
                 out += line
                 continue
-            if after_file and line[:1] in (b" ", b"\t"):
-                after_file = False
+            indent = len(line) - len(line.lstrip(b" \t"))
+            if frame_indent and line.strip() and indent > frame_indent:
                 out += line
                 continue
-            after_file = False
-            if not _FRAME.match(line):
+            frame_indent = 0
+            if line.strip() and not _FRAME.match(line):
                 out += _TEXT_REMOVED + end
                 n += 1
                 continue
@@ -152,6 +161,10 @@ def _scrubbed(data: bytes) -> tuple[bytes, int]:
     if data.endswith(b"\n") and not out.endswith(b"\n"):
         out += b"\n"
     return bytes(out), n
+
+
+def _int(v: object) -> int:
+    return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else 0
 
 
 def _fingerprint(st: os.stat_result) -> list[int]:
@@ -213,9 +226,9 @@ def scrub_api_logs(folder: Path, base: str = "api.log") -> dict:
         return STATE
 
 
-def _sweep_own_temps(folder: Path, base: str) -> None:
-    """Remove the temps a killed earlier pass left (they hold rewritten lines only)."""
-    own = re.compile(re.escape(base) + r"(\.\d+)?\.tmp\.\d+\.[0-9a-f]{12}")
+def _sweep_own_temps(folder: Path, name: str) -> None:
+    """Remove the temps a killed earlier pass left for ``name`` (they hold rewritten lines only); called under its lock."""
+    own = re.compile(re.escape(name) + r"\.tmp\.\d+\.[0-9a-f]{12}")
     with contextlib.suppress(OSError):
         for p in folder.iterdir():
             if own.fullmatch(p.name) and p.is_file() and not p.is_symlink():
@@ -226,13 +239,15 @@ def _sweep_own_temps(folder: Path, base: str) -> None:
 def _scrub(folder: Path, base: str) -> dict:
     marker = folder / MARKER_NAME
     try:
-        seen = json.loads(marker.read_text(encoding="utf-8")).get("seen")
-    except (OSError, ValueError, AttributeError, RecursionError):
-        seen = None
+        old = json.loads(marker.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        old = None
+    if not isinstance(old, dict):
+        old = {}
+    seen = old.get("seen")
     if not isinstance(seen, dict):
         seen = {}
     clean = [v for v in seen.values() if isinstance(v, list)]
-    _sweep_own_temps(folder, base)
     files, left, exists = _api_logs(folder, base)
     read = rewritten = lines = 0
     after: dict[str, list[int]] = {}
@@ -243,15 +258,24 @@ def _scrub(folder: Path, base: str) -> dict:
         try:
             from src.safety.file_lock import file_lock
 
+            if st.st_size > MAX_FILE_BYTES:
+                raise OSError("larger than a rotation of this log ever was")  # never read whole into memory; named
             with file_lock(path, create_folder=False):
-                data = path.read_bytes()
+                _sweep_own_temps(folder, path.name)  # under the lock: never another start's temp in flight
+                with path.open("rb") as fh:
+                    data = fh.read(MAX_FILE_BYTES + 1)
+                    seen_now = os.fstat(fh.fileno())
                 read += 1
+                if len(data) != seen_now.st_size:
+                    raise OSError("the file changed while it was read")  # another writer: read again next start
                 new, n = _scrubbed(data)
                 if n:
-                    _replace_keeping_mode(path, new, stat.S_IMODE(path.stat().st_mode))
+                    _replace_keeping_mode(path, new, stat.S_IMODE(seen_now.st_mode))
                     rewritten += 1
                     lines += n
-                after[path.name] = _fingerprint(path.stat())
+                    after[path.name] = _fingerprint(path.stat())
+                else:
+                    after[path.name] = _fingerprint(seen_now)
         except Exception:  # noqa: BLE001 - a file that cannot be rewritten is named, never claimed
             left.append(path.name)
     done = not left
@@ -261,7 +285,8 @@ def _scrub(folder: Path, base: str) -> dict:
 
             atomic_replace(marker, json.dumps({
                 "row": 1237, "at": datetime.now(UTC).isoformat(timespec="seconds"),
-                "rewritten": rewritten, "lines": lines, "seen": after,
+                "rewritten_total": _int(old.get("rewritten_total")) + rewritten,
+                "lines_total": _int(old.get("lines_total")) + lines, "seen": after,
             }))
     STATE.update(done=done, files=read, rewritten=rewritten, lines=lines, left=left)
     return STATE
