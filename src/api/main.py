@@ -2772,6 +2772,49 @@ def _query_segmented(
     return result, len(ordered_ids)
 
 
+def _parts_top_page(session, segs, query: str, offset: int, limit: int, *, expand, adv, ids_only: bool, coverage, capped,
+                    where_out, timer) -> tuple[list, int] | None:
+    """Row 1105 A: a capped relevance page over the main file and every part from the search top lists
+    (``fts_top_parts.top_page_over_parts``), with what the segment path reports beside it; None (the search runs as before)
+    when the lists cannot prove it or a part's rows cannot be read."""
+    from src.database import fts_top_parts
+    from src.database import segment_search as ss
+
+    got = fts_top_parts.top_page_over_parts(session, segs, query, offset + limit, cap=_MAX_FTS_CANDIDATES, expand=expand,
+                                           near_default=adv.near, exact=adv.exact)
+    if got is None:
+        return None
+    ids, where = got
+    page_ids = ids[offset : offset + limit]
+    if timer is not None:
+        timer.phase("fts")
+    rows: list = list(page_ids)
+    if not ids_only:
+        by_seg: dict[int, list[int]] = {}
+        for i in page_ids:
+            if i in where:
+                by_seg.setdefault(where[i], []).append(i)
+        seg_rows, missed = ss.load_rows(session, segs, by_seg) if by_seg else ({}, [])
+        if missed:
+            return None  # a part could not be read: the segment path says which
+        shared = {a.id: a for a in _load_articles_in_order(session, [i for i in page_ids if i not in where])}
+        rows = [r for r in (shared.get(i) or seg_rows.get(i) for i in page_ids) if r is not None]
+        if len(rows) != len(page_ids):
+            return None  # a row left between the page and its load: ranked again as before
+        if timer is not None:
+            timer.phase("load")
+    n = len(segs.segments)
+    if coverage is not None:
+        coverage.update(ss.Coverage(searched=n, total=n, capped=True, cap=_MAX_FTS_CANDIDATES).to_dict())
+        coverage["relevance_exact"] = True
+    if capped is not None:
+        capped["cap"] = _MAX_FTS_CANDIDATES
+    if where_out is not None:
+        where_out.update({i: where[i] for i in page_ids if i in where})
+    _record_search_timing(timer)
+    return rows, _MAX_FTS_CANDIDATES
+
+
 def _query_articles(
     session,
     *,
@@ -2848,7 +2891,10 @@ def _query_articles(
     call. The ids are the same by construction: every id on the page was read from the
     article table moments earlier in the same read transaction, and the row load only keeps
     the ids it finds. A segmented search still loads its page (a segment that fails while
-    its rows load leaves the set, which only a load can tell), then returns the ids.
+    its rows load leaves the set, which only a load can tell), then returns the ids; a page
+    from the search top lists over parts (row 1105 A) returns its ids without a load, since
+    every id on it was read from its file's index, and the page's end check (the index's totals
+    key) saw no write to that file's index since.
 
     ``capped`` (a dict the caller passes in) gets ``{"cap": N}`` when a text query matched MORE
     articles than the N candidates full-text search ranks (R864, row 508): the total is then the
@@ -2965,6 +3011,15 @@ def _query_articles(
                     raise CountOverSegments("a corpus segment could not be counted")
                 fts_ids = None if _hits is None else _hits.ids
             elif _segs is not None:
+                # Row 1105 A (R1069): the page from the lists in the main file and in every part, when they prove it is the
+                # one-file ranking's page (row 1089), for the same capped relevance list as the single-file path below.
+                if (sort_by in (None, "relevance") and not filters and not _dgate and not adv.include_quarantined
+                        and limit is not None and offset is not None):
+                    _over = _parts_top_page(session, _segs, query, int(offset), int(limit), expand=expand, adv=adv,
+                                            ids_only=ids_only, coverage=coverage, capped=capped, where_out=where_out,
+                                            timer=_timer)
+                    if _over is not None:
+                        return _over
                 _hits = _segsearch.search_everywhere(
                     session, _segs, query, expand=expand, near_default=adv.near, exact=adv.exact,
                     exclude_quarantined=not adv.include_quarantined,  # R875, row 541: as the single-file path below
