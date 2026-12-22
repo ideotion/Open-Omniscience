@@ -1046,6 +1046,33 @@
       return out;
     }
 
+    // Row 1223 (R1091): the filters the request carries beside its query (the Search tab's source, language and dates;
+    // the analysis window's advanced set), sent with a search scope so the file holds the set the reader looked at and
+    // its manifest names them. The names are /api/articles' own parameters; the server refuses one it does not know,
+    // so a filter is never dropped on the way and the file never wider than the view. null when none is set.
+    function _reportFilters(p) {
+      const KEYS = ["source", "language", "start_date", "end_date", "langs", "lang_basis", "sources",
+        "countries", "regions", "collected_from", "collected_to", "words_min", "words_max", "sentiment",
+        "mentions_from", "mentions_to", "include_quarantined"];
+      const q = new URLSearchParams(p || "");
+      const out = {};
+      for (const k of KEYS) {
+        const v = (q.get(k) || "").trim();
+        if (!v) continue;
+        if (k === "words_min" || k === "words_max") {
+          const n = Number(v);
+          out[k] = Number.isFinite(n) ? n : v;      // a non-number is the server's to refuse, never silently dropped
+        } else if (k === "include_quarantined") {
+          if (v === "true" || v === "1") out[k] = true;
+        } else out[k] = v;
+      }
+      return Object.keys(out).length ? out : null;
+    }
+    function _withFilters(scope, p) {
+      const f = _reportFilters(p);
+      return f ? Object.assign(scope, {filters: f}) : scope;
+    }
+
     function _reportScope(arg) {
       if (arg && typeof arg.get === "function") {          // URLSearchParams
         const ids = (arg.get("article_ids") || "")
@@ -1057,13 +1084,13 @@
           return {article_ids: ids, case_name: lab || null};
         }
         const q = (arg.get("query") || "").trim();
-        return q ? Object.assign({query: q, case_name: q}, _reportReading(arg)) : null;
+        return q ? _withFilters(Object.assign({query: q, case_name: q}, _reportReading(arg)), arg) : null;
       }
       const q = (arg != null ? String(arg) : ($("q") ? $("q").value : "")).trim();
       if (!q) return null;
       // the Search tab's own request: its query and its advanced reading, through the same lens
       const p = (arg == null && typeof searchParams === "function") ? searchParams() : new URLSearchParams({query: q});
-      return Object.assign({query: q, case_name: q}, _reportReading(p));
+      return _withFilters(Object.assign({query: q, case_name: q}, _reportReading(p)), p);
     }
 
     async function exportMethods(scope) {

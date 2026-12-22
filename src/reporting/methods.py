@@ -53,6 +53,46 @@ def _lang_code(lang: str) -> str:
     return re.sub(r"[^A-Za-z0-9-]", "", str(lang))[:16] or "?"
 
 
+#: Row 1223 (R1091): how each recorded filter is named in the appendix, in the order it is printed. The record is the
+#: normalised form ``src.api.reporting._scope_filters`` builds (``/api/articles``' parameters and the advanced set's own
+#: field names); a key not named here is printed under its own name rather than dropped.
+_FILTER_NAMES = (
+    ("source", "source (by name)"),
+    ("language", "language"),
+    ("start_date", "published on or after"),
+    ("end_date", "published on or before"),
+    ("langs", "languages"),
+    ("lang_basis", "which language fact"),
+    ("source_ids", "sources (by id)"),
+    ("countries", "source countries"),
+    ("regions", "source regions"),
+    ("published_from", "published on or after"),
+    ("published_to", "published on or before"),
+    ("collected_from", "collected on or after"),
+    ("collected_to", "collected on or before"),
+    ("words_min", "at least this many words"),
+    ("words_max", "at most this many words"),
+    ("sentiments", "stored sentiment"),
+    ("mentions_from", "mentions a date on or after"),
+    ("mentions_to", "mentions a date on or before"),
+)
+
+
+def _filter_lines(filters: dict | None) -> list[str]:
+    """Row 1223 (R1091): the filters applied beside the query, one line each, each value as a code span (it is the
+    reader's own text, never Markdown). None or empty prints the statement that no filter narrowed the search."""
+    if not filters:
+        return ["- **Filters:** none; the selection follows the query alone."]
+    named = dict(_FILTER_NAMES)
+    keys = [k for k, _ in _FILTER_NAMES if k in filters] + sorted(k for k in filters if k not in named)
+    out = ["- **Filters applied beside the query** (an article is selected only if it passes every one):"]
+    for k in keys:
+        v = filters[k]
+        text_v = ", ".join(str(x) for x in v) if isinstance(v, list | tuple) else str(v)
+        out.append(f"  - {named.get(k, k)}: {_code_span(text_v)}")
+    return out
+
+
 def _reading_lines(reading: dict | None) -> list[str]:
     """Row 1214 (R1101): how the query was read, as Search read it: cross-language expansion on or off, the forms each
     expanded term added and their languages, the NEAR distance and the case/accent mode. ``None`` (an appendix made
@@ -102,6 +142,7 @@ def build_methods_markdown(
     ids_given: int | None = None,
     left_out: dict | None = None,
     reading: dict | None = None,
+    filters: dict | None = None,
 ) -> str:
     """Render the appendix. ``articles`` are ORM Article rows (already selected), in id order, any iterable.
 
@@ -132,7 +173,10 @@ def build_methods_markdown(
     if query:
         lines.append(f"- **Query (as entered, line breaks shown as spaces; Boolean FTS):** {_code_span(query)}")
         lines.extend(_reading_lines(reading))
-        lines.append(f"- **Articles selected:** {n} (exact: every article the search matched, read as stated here, "
+        lines.extend(_filter_lines(filters))
+        which = ("every article the search matched that passes every filter above" if filters
+                 else "every article the search matched")
+        lines.append(f"- **Articles selected:** {n} (exact: {which}, read as stated here, "
                      f"all listed below; none chosen by relevance)")
     else:
         given = ids_given if ids_given is not None else n

@@ -1467,3 +1467,9 @@ Rows already in this docket: the newest owner/status Plan's working file gives, 
 - 1140: Plan's working file says "lane L2, after its rows"; the row above says lane L, #2733 (for Plan to settle).
 - 1141: as 1140.
 - 1145: "P #2727 (row 1145 test race) MERGED 96e9d6ae6 from 803d60df1" (12-19 01:03Z).
+
+## 2026-12-22 (web lane F3): row 1223
+
+| Row | What | Owner | Size |
+|---|---|---|---|
+| 1223 | PUBLISHED ACCURACY, coordinator-class (R1091; the full row 1180 fix after R1096's interim line): a signed evidence bundle or methods appendix made from Search or the analysis window sent the query alone, so the file held every source, language and date the query matched while the reader looked at a filtered view. Fix: the request carries the filters applied beside the query under /api/articles' own names (Search's source, language and dates; the window's advanced set); the server builds them with the functions the search builds them with (`_structured_filters`, `AdvancedSearch.conditions`), reads every match unranked and keeps those the filters keep, so the file holds the set the search lists, and the 100,000 cap and its refusal count that set; the signed manifest (`scope.filters`), the review and the appendix name every filter; "every article the search matched" is said alone only when no filter narrowed it; an unknown filter (422), a filter beside a listed set, a dossier or no query (400), and a view including quarantined items (400, x12) are refused, never signed wider or narrower than shown. Country codes are recorded in their wire form (alpha-3) before signing, because the app's JSON boundary rewrites a code after the handler returns. Stated limits: a filter value carrying a bidi control prints as typed in the appendix, like the query (lane L's row 1261 covers both); a corpus stored in several parts is refused as before (R1046). Affected: v0.2.0 to v0.6.0 (appendix from v0.4.0), per R1096's Known line. | lane F3, PR #NNNN | medium |
