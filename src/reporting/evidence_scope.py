@@ -29,6 +29,7 @@ from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
 from src.analytics.quarantine_scope import _DELETING_SOURCES_SQL
+from src.api.search_refusal import search_query_http_error
 from src.database.fts import (
     NEAR_DEFAULT,
     ExpandTerms,
@@ -39,7 +40,6 @@ from src.database.fts import (
 )
 from src.database.models import Article
 from src.database.stand_in import not_a_stand_in_article
-from src.monitoring.secret_scrub import http_detail
 
 #: R856 (4)'s half of the search gate in the form ``fts._user_gate`` writes it (an article with no source is kept).
 # Row 1178 (lane R's read): filtered on the row's own source_id, so each chunk reads only the (tiny) open-delete intent
@@ -121,8 +121,8 @@ def query_scope_ids(
         # row 1214 (read A): a query of field filters with no positive text part (``source:x NOT climate``) is a browse
         # with one more condition in Search (``field_only_where``), never ``search_total``'s None: the same set here
         fo = field_only_where(query, near_default=near_default, exact=exact)
-    except SearchQueryError as exc:
-        raise HTTPException(status_code=400, detail=http_detail(exc, "Invalid query: ")) from exc
+    except SearchQueryError as exc:  # row 1198: the same named refusal as the search below
+        raise search_query_http_error(exc, "Invalid query: ") from exc
     if fo is not None:
         return _field_only_scope_ids(db, fo, cap)
     try:
@@ -134,8 +134,8 @@ def query_scope_ids(
         # cap + 1: an article stored between the count and this read cannot slip a cut set past the check below
         ids = search_ids(db, query, limit=cap + 1, ranked=False, exclude_quarantined=True, expand=expand,
                          near_default=near_default, exact=exact) or []
-    except SearchQueryError as exc:
-        raise HTTPException(status_code=400, detail=http_detail(exc, "Invalid query: ")) from exc
+    except SearchQueryError as exc:  # row 1198: too long / too deep is the named 422, as on every search route
+        raise search_query_http_error(exc, "Invalid query: ") from exc
     if len(ids) > cap:
         # articles were stored between the count and the read: count again, so the refusal names the exact number
         try:
