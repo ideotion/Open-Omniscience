@@ -104,8 +104,9 @@ def test_an_import_queue_is_refused_while_a_folder_restore_runs(monkeypatch, tmp
     mgr, gate = _blocking_folder_restore(monkeypatch, tmp_path)
     try:
         q = iq.ImportQueueManager()
-        for name in ("_refuse_a_store_no_restore_may_enter", "_refuse_unreadable_backup_manifests", "_refuse_wrong_backup_passphrases"):
+        for name in ("_refuse_a_store_no_restore_may_enter", "_refuse_unreadable_backup_manifests"):
             monkeypatch.setattr(q, name, lambda *a, **k: None)
+        monkeypatch.setattr(q, "_leave_out_wrong_backup_passphrases", lambda items, *a, **k: (items, []))
         with pytest.raises(RuntimeError) as got:
             q.start([{"kind": "blobs", "path": str(tmp_path / "bk")}])
         assert str(got.value) == rc.BUSY
@@ -279,7 +280,7 @@ def test_a_queue_start_is_told_busy_before_its_backups_are_read(monkeypatch, tmp
         def _wrong(*_a, **_k):
             raise ValueError("wrong passphrase")
 
-        for name in ("_refuse_a_store_no_restore_may_enter", "_refuse_unreadable_backup_manifests", "_refuse_wrong_backup_passphrases"):
+        for name in ("_refuse_a_store_no_restore_may_enter", "_refuse_unreadable_backup_manifests", "_leave_out_wrong_backup_passphrases"):
             monkeypatch.setattr(q, name, _wrong)
         with pytest.raises(RuntimeError) as got:
             q.start([{"kind": "blobs", "path": str(tmp_path / "bk")}], passphrase="x")
@@ -392,8 +393,9 @@ def test_a_real_queue_runs_its_folder_item_under_its_own_claim(monkeypatch, tmp_
     monkeypatch.setattr(fb, "get_folder_manager", lambda: mgr)
     (tmp_path / "bk").mkdir()
     q = iq.ImportQueueManager(state_path=tmp_path / "q.json")
-    for name in ("_refuse_a_store_no_restore_may_enter", "_refuse_unreadable_backup_manifests", "_refuse_wrong_backup_passphrases"):
+    for name in ("_refuse_a_store_no_restore_may_enter", "_refuse_unreadable_backup_manifests"):
         monkeypatch.setattr(q, name, lambda *a, **k: None)
+    monkeypatch.setattr(q, "_leave_out_wrong_backup_passphrases", lambda items, *a, **k: (items, []))
     monkeypatch.setattr(q, "_tune_after_run", lambda: None)
     q.start([{"kind": "blobs", "path": str(tmp_path / "bk")}])
     q._thread.join(20)
