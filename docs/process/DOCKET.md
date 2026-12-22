@@ -1503,7 +1503,7 @@ Rows 1198 and 1201-1203 were already in this docket and stay where they are. Whe
 | 1226 | Row 1021 lows: refusal words after "opens as usual"; a node test splits a sentence. | lane F1 | low |
 | 1227 | verify_custody: ISSUES and rotation notes can print text that spoofs the VERIFIED line (R1106). | lane L2, right after #2740 and before 1179 (R1106); affected v0.5.0 and v0.6.0; Known line in a separate PR after the fix merges | |
 | 1228 | verify_custody prints ml_dsa_variant without the public key (R1106). | lane L2, with 1227 | |
-| 1229 | Two tests in tests/test_pr_gates.py fail on every Windows run (a tab in a file name; core.fileMode=false). Interim: a merge may go ahead if only those two fail, log-verified and named in the CI row. | lane H8, #2748 open (with row 1242); lane R also carries the same patch in #2741 | |
+| 1229 | Two tests in tests/test_pr_gates.py fail on every Windows run (a tab in a file name; core.fileMode=false). Interim: a merge may go ahead if only those two fail, log-verified and named in the CI row. | lane H8, #2748 merged eeba1aaff (with row 1242); lane R also carried the same patch in #2741 | |
 | 1230 | Right-to-left terminals may reorder continuation lines; mitigation: the RESULT line last (candidate). | lane L2 | low |
 | 1231 | A batch import leaves out a backup whose passphrase is wrong, whose signature does not verify or that another installation signed, and runs the rest (coordinator class; R1108 conditions). | thread "Skip backups with wrong passwords", #2757 open | |
 | 1232 | Row 1231 follow-up lows. | same thread, #2760 open (held for R1114) | low |
@@ -1511,12 +1511,12 @@ Rows 1198 and 1201-1203 were already in this docket and stay where they are. Whe
 | 1234 | The diagnostics zip (home-cards.json) carries a saved query and a watch name. R1110: fixed placeholder, counts kept, every member checked, marker test; 0.7 line with affected versions; two security reads. | lane F2 | |
 | 1235 | The frontend error reporter may post a search 400 that quotes the query (to verify). | lane F2 | |
 | 1236 | record_text and the traceback path ignore QUOTES_USER_INPUT. | lane F2 | |
-| 1237 | api.log keeps search queries at INFO even with history off. R1111: never log the query text (length and kind only), rewrite past lines at first start, check wipe/uninstall/clear coverage, sweep other INFO lines; affected 0.2.0-0.6.0. | lane F2, #2758 open | |
+| 1237 | api.log keeps search queries at INFO even with history off. R1111: never log the query text (length and kind only), rewrite past lines at first start, check wipe/uninstall/clear coverage, sweep other INFO lines; affected 0.2.0-0.6.0. | lane F2, #2758 merged 7a25fbe0f | |
 | 1238 | The panic wipe misses the audit/ folder (R1112, first). | lane F2 | |
 | 1239 | Uninstall deletes audit/ without overwriting it (R1112). | lane F2 | |
 | 1240 | Clear history does not cover the audit logs (R1112). | lane F2 | |
 | 1241 | Other INFO logs carry typed text: source management, duckduckgo, Wikipedia page names; also main.py "List sources request" raw fields and api.keyword "Error processing text" (R1112). | lane F2 | |
-| 1242 | pip-audit flags pillow 13.0.0 for GHSA-rr9w-vmjp-9cg9 / CVE-2026-137940 (ImageMath divide/modulo); no fix exists and no app path reaches it, so an ignore with a review date (R1113). | lane H8, #2748 open (with row 1229) | |
+| 1242 | pip-audit flags pillow 13.0.0 for GHSA-rr9w-vmjp-9cg9 / CVE-2026-137940 (ImageMath divide/modulo); no fix exists and no app path reaches it, so an ignore with a review date (R1113). | lane H8, #2748 merged eeba1aaff (with row 1229) | |
 | 1243 | Row 1237 api.log rewrite lows: fstat vs lstat, directory flush, rotation temps. | lane F2, last | low |
 | 1244 | Remove the pip-audit ignore for GHSA-rr9w-vmjp-9cg9 / CVE-2026-137940 once a fixed pillow ships (bump), or by 2027-01-21 at the latest re-check reachability and the fix status. | lane H8, by 2027-01-21 | |
 | 1245 | Register catch-up: RULINGS_INDEX and rulings.d for R1099-R1114, DOCKET rows 1192-1254 not already in the docket; with audit run 3's items for it (rows 1251, 1253, 1254 and lane H8's part of 1247): the full text of R1092 and R1093, R1034/R1046/R1070 marked as lane summaries with the register text beside them, the ruling-range note, and the newer status of rows 1019, 1111, 1143 and 1187. | lane H8, this PR | |
