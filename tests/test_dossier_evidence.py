@@ -357,3 +357,59 @@ def test_a_dossier_swap_that_keeps_the_counts_is_refused_by_the_reviewed_set_row
         for k in ("a1", "a2"):
             db.get(Article, seeded[k]).quarantined = False
         db.commit()
+
+
+# --------------------------------------------------------------------------- row 1263: the bundle as the real app sends it
+@pytest.fixture
+def app_client(db, key_path):  # noqa: F811 - the imported fixture
+    """The app itself, so its JSON boundary (main.py's default_response_class, which rewrites country codes) is in the path."""
+    from src.api.main import app
+
+    app.dependency_overrides[get_db] = lambda: db
+    try:
+        yield TestClient(app)
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+
+def _a_country_item(db):  # noqa: F811
+    """ZED made a country item, so recognised codes sit both in its places and in the item's own country."""
+    from src.database.models import Place
+
+    db.query(Place).filter(Place.id == ZED_PLACE).update({"country": "fr"})
+    db.add(Place(id="relation/2202162", qid=ZED, kind="country", name="France", country="fr", country_alpha3="FRA"))
+    db.commit()
+
+
+def test_a_dossier_naming_real_countries_verifies_as_the_app_sends_it_row1263(app_client, db, seeded, lanes):  # noqa: F811
+    _a_country_item(db)
+    r = app_client.post("/api/reports/evidence", json={"dossier_qid": ZED})
+    assert r.status_code == 200, r.text
+    bundle = r.json()
+    d = bundle["manifest"]["dossier"]
+    places = next(x for x in d["rails"] if x["key"] == "places")["places"]
+    # The item's own country names its forms (iso2/iso3), which the boundary never rewrites; a place's code is rewritten.
+    assert d["country"] == {"iso2": "fr", "iso3": "FRA"}
+    assert {p["country"] for p in places} == {"FRA"}, "codes travel in their wire form"
+    assert ev.verify_bundle(bundle)[0] is True, "signed over the bytes it is sent in"
+    assert ev.verify_bundle(json.loads(json.dumps(bundle)))[0] is True
+    pinned = app_client.post("/api/reports/evidence/verify", json={"bundle": bundle, "trusted_public_key": bundle["public_key"]})
+    assert pinned.json()["verified"] is True
+
+
+def test_a_bundle_signed_the_0_6_0_way_is_named_as_that_fault_not_as_altered_row1263(db, seeded, lanes, key_path):  # noqa: F811
+    from src.api.country_wire import to_wire
+    from src.reporting.evidence_scope import iter_articles
+
+    _a_country_item(db)
+    sel = DE.dossier_selection(db, ZED, "en")
+    key = ev.load_or_create_signing_key()
+    old = ev.build_manifest(iter_articles(db, sel.article_ids), dossier=sel.block)
+    old["dossier"] = sel.block  # what 0.6.0 signed: the inside form ("fr")
+    sent = to_wire(ev.sign_manifest(old, key))  # what its response sent: the wire form ("FRA")
+    assert {p["country"] for r in sent["manifest"]["dossier"]["rails"] if r["key"] == "places" for p in r["places"]} == {"FRA"}
+    ok, reason = ev.verify_bundle(sent)
+    assert ok is False and reason == ev.SIGNED_BEFORE_ROW_1263
+    tampered = copy.deepcopy(sent)
+    tampered["manifest"]["dossier"]["articles_total"] += 1
+    assert ev.verify_bundle(tampered) == (False, "signature does not match (manifest altered or wrong key)")
