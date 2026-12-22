@@ -1151,3 +1151,49 @@ def test_a_listed_article_deleted_while_the_page_reads_moves_it(tmp_path, monkey
     finally:
         eng.dispose()
         sset.close()
+
+
+def test_rows_left_without_a_size_are_looked_for_by_the_cheaper_read():
+    """A seek per id through every segment where ids are few and the word common; the word's matches read once where a
+    forged change log names many ids over many segments (a seek each held a page for seconds)."""
+    assert fts_top_parts._gone_sql(200 * 1997, 50) is fts_top_parts._GONE_SCAN
+    assert fts_top_parts._gone_sql(200 * 1997, None) is fts_top_parts._GONE_SCAN
+    assert fts_top_parts._gone_sql(5, 1_000_000) is fts_top_parts._GONE_SEEK
+    from src.database import fts as fts_mod
+
+    con = sqlite3.connect(":memory:")
+    try:
+        con.execute("CREATE TABLE articles (id INTEGER PRIMARY KEY, title TEXT, content TEXT)")
+        con.execute(fts_mod._article_fts_ddl())
+        con.execute("INSERT INTO article_fts(rowid, title, content) VALUES (5, 'rail', 'harbour')")
+        args = {"q": "harbour", "ids": "[5, 99]"}
+        scan = " ".join(str(r[-1]) for r in con.execute("EXPLAIN QUERY PLAN " + fts_top_parts._GONE_SCAN, args))
+        assert "LIST SUBQUERY" in scan and scan.index("json_each") < scan.index("article_fts")  # matches read once
+        assert "=M" in " ".join(str(r[-1]) for r in con.execute("EXPLAIN QUERY PLAN " + fts_top_parts._GONE_SEEK, args))
+        for sql in (fts_top_parts._GONE_SCAN, fts_top_parts._GONE_SEEK):
+            assert con.execute(sql, args).fetchone() is not None
+            assert con.execute(sql, {"q": "harbour", "ids": "[99]"}).fetchone() is None
+    finally:
+        con.close()
+
+
+def test_a_main_file_whose_index_is_not_built_is_named_unindexed_not_damaged():
+    """The main file holding articles with no index statistics (its index not built yet, or a rebuild interrupted that the
+    next start heals) falls back under its own reason, never counted as a damaged list."""
+    from src.database import fts as fts_mod
+
+    con = sqlite3.connect(":memory:")
+    try:
+        con.execute("CREATE TABLE articles (id INTEGER PRIMARY KEY, title TEXT, content TEXT, quarantined INTEGER DEFAULT 0)")
+        con.execute(fts_mod._article_fts_ddl())
+        con.execute("INSERT INTO articles(id, title, content) VALUES (1, 'rail', 'harbour')")
+        con.commit()
+        match = fts.build_match("harbour", grammar=True)
+        tree, phrases = gr.phrases_of(match)
+        plan = fts_top.Plan(match, tree, list(phrases), {p.index: "harbour" for p in phrases}, {})
+        for label, reason in ((0, "unindexed"), (1, "bad_list")):
+            with pytest.raises(fts_top_parts._No) as no:
+                fts_top_parts._prepare(label, con, "", [], plan, 5, fts._bm25_weights(), gr._tokenizer_of(con))
+            assert no.value.reason == reason
+    finally:
+        con.close()
