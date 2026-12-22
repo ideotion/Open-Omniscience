@@ -1474,3 +1474,84 @@ Rows already in this docket: the newest owner/status Plan's working file gives, 
 | Row | What | Owner | Size |
 |---|---|---|---|
 | 1217 | STRINGS x12 (regression audit of the 0.7 flip, C1 F1 and C2 L2): three kinds of refusal reached the reader in English: the refusal of an action sent without the app's token (`src/api/action_token.py` `MISSING`, row 1078), and the drive-waiting server's answers to a Quit from elsewhere, to an address it does not answer at and to a bad request length (`src/safety/data_volume.py`, row 1120), plus its "has stopped" answer. Fix: `MISSING` is one whole sentence pair that is a key in all 12 locales and one of `ooServerText`'s whole refusals; the page's API helper reads it back when the answer carries `X-OO-Action-Token-Refused`; the waiting server answers in the language its page is shown in (`_said`, the same Accept-Language choice; English when there is no such locale or key). The header and route names and the default address stay as written in every language. A script still reads the same 403 and header; only the English words changed. Affected: none released (rows 1078 and 1120 are new in 0.7). | lane F3, PR #2745 | low |
+
+## 2026-12-22 (lane H8, row 1245): rows 1192-1254 back-filled from Plan's working docket (except those already in this docket)
+
+Owner and status as Plan's working log states them from 2026-12-19 to 2026-12-22, with each PR's state read on GitHub on 2026-12-22; a lane re-confirms a row on fresh main before working on it. Rulings R1099-R1114 are in RULINGS_INDEX.md and rulings.d/.
+Rows 1198, 1201-1204, 1214, 1227, 1228 and 1237 were already in this docket and stay where they are. Where Plan's log gives a row only an assignment and no status, the row reads "open, lane X".
+
+| Row | What | Owner and status | Size |
+|---|---|---|---|
+| 1192 | Performance point on the 0.6.0 release head (lane L2, for 0.6.1 or main). | lane L2; closed by the faster-filter delta on fa5ed5fd0 (12-19 04:33Z) | |
+| 1193 | Restore: a sparse key range loops the window endlessly; use a keyset (first of P's restore rows). | lane P, #2738 open | |
+| 1194 | Restore: `_without_comments` ignores string literals. | lane P, #2738 open | |
+| 1195 | Restore: a missing window table fails opaquely. | lane P, #2738 open | |
+| 1196 | Restore: custody refusals say "corpus". | lane P, #2738 open | |
+| 1197 | 0.6.0 release: the evidence QUERY path signed articles from a source whose delete is open (search-to-read gap). | lane L2; re-gated in the combined release patch 50ba78cbd..46123855c, handed to lane R (12-19 06:21Z) | |
+| 1199 | `/methods` with `include_bundle` and an unusable key answered a bare 500 (coordinator class). | open, lane P (built 12-19 07:23Z; P's queue after 1209) | |
+| 1200 | Restore: a missing non-key column fails opaquely. | folded into 1195; lane P, #2738 open | |
+| 1205 | Three test gaps in C8's conflict rows (follow-up to #2736). | open, lane C8 (built locally 12-19 08:53Z) | test |
+| 1206 | `_merge_conflict_events` looks up the table by exact case and silently skips. | open, lane C8, with 1205 (built locally) | |
+| 1207 | Restore: `avg_row_bytes` column quoting. | lane P, #2738 open | |
+| 1208 | Restore: index-name PRAGMA quoting. | lane P, #2738 open | |
+| 1209 | Two English-only restore refusals. | open, lane P (built 12-19 12:09Z; next in P's queue) | |
+| 1210 | Carry the gates-check read lows (/mnt/project-files/lane-h8/carry-nits-2734.md), plus the DOCKET duplicate ids and the RULINGS_INDEX gaps named there. | open, lane H8, after 1191 (12-19 10:15Z); lane H8's order then 1213, 1220 (12-19 14:01Z) | |
+| 1211 | The hang-watchdog probe's time budget made a macOS shard flaky (`test_hang_watchdog` probe timeout, seen on #2729's run; one rerun allowed). | lane M2, then lane F4; #2746 merged c671c2f94 (with 1187) | test |
+| 1212 | `test_sample_check_row1085` never reached the carry guard it was written to test. | import thread; #2753 merged 7c662c5c4 (with 1143) | test |
+| 1213 | The gates check counted main's changes, carried in by a merge, as the PR's own delta; DOCKET was outside R1059's patterns; locale values. Plan's strict CI rule: the CI row names the head once a merge brings any main path other than the docket, a lines file or a locale. | lane H8, built 5e48c9df6 (4 reads clean, round 5); PR not opened yet | |
+| 1215 | CHANGES 0.7.0 open list (audit low on #2741). | lane R, folded into #2741 (merged aa6d32383) | low |
+| 1216 | Top bar wording (audit low on #2741). | lane R, folded into #2741 (merged aa6d32383) | low |
+| 1217 | English-only action_token MISSING and drive-wait refusals; refusals in the reader's language x12. | lane F3, #2745 open | |
+| 1218 | DOCKET rows 1109/1110 and RULINGS_INDEX gaps (audit 12-19). | lane H8, covered by #2739, merged a4f8f75af | |
+| 1219 | The 30 s refusal limit (audit low on #2741). | lane R, folded into #2741 (merged aa6d32383) | low |
+| 1220 | The bounded zstd/lz4 readers of row 1035 run in no CI job (audit L-6). | lane H8, after 1213 (per lane H8 on 12-22: built at d200afa88, 2 security + 2 Opus reads clean) | |
+| 1221 | Export carries the Search expansion (R1099 step 2). | folded into 1214 by R1101; closed unless the literal-scope fallback is used | |
+| 1222 | Did v0.6.0 and earlier export the literal query behind an expanded Search? Yes for v0.4.0, v0.5.0 and cd65cb990, with no completeness claim. R1103: Known line in main's CHANGES 0.6.0 list ("added after the release commit") and a 0.7.0 Fixed line, via #2741; the tag commit is unchanged. | lane L2, line in #2741 (merged aa6d32383) | |
+| 1223 | Analysis exports carry the full row 1180 filters. | lane F3, to build on top of 1214 (0.7.x) | |
+| 1224 | Coarse-timestamp gap between the export close and the swap (R1105 stated limit): hold the lock, or use a timestamp-free check. | lane F1 | |
+| 1225 | Leftover copies from a stopped at-start run fail the room checks silently. | lane F1 | |
+| 1226 | Row 1021 lows: refusal words after "opens as usual"; a node test splits a sentence. | lane F1 | low |
+| 1229 | Two tests in tests/test_pr_gates.py fail on every Windows run (a tab in a file name; core.fileMode=false). Interim: a merge may go ahead if only those two fail, log-verified and named in the CI row. | lane H8, #2748 merged eeba1aaff (with row 1242); lane R also carried the same patch in #2741 | |
+| 1230 | Right-to-left terminals may reorder continuation lines; mitigation: the RESULT line last (candidate). | lane L2 | low |
+| 1231 | A batch import leaves out a backup whose passphrase is wrong, whose signature does not verify or that another installation signed, and runs the rest (coordinator class; R1108 conditions). | thread "Skip backups with wrong passwords", #2757 merged 56004790e | |
+| 1232 | Row 1231 follow-up lows. | same thread, #2760 open (held for R1114) | low |
+| 1233 | (1) A refused stored watch query token was logged with its traceback into the debug bundle (coordinator class: privacy); (2) a whitespace-only re-save resets the mark. | lane F2, built 762d32025 (local) | |
+| 1234 | The diagnostics zip (home-cards.json) carries a saved query and a watch name. R1110: fixed placeholder, counts kept, every member checked, marker test; 0.7 line with affected versions; two security reads. | lane F2 | |
+| 1235 | The frontend error reporter may post a search 400 that quotes the query (to verify). | lane F2 | |
+| 1236 | record_text and the traceback path ignore QUOTES_USER_INPUT. | lane F2 | |
+| 1238 | The panic wipe misses the audit/ folder (R1112, first). | lane F2, #2761 open | |
+| 1239 | Uninstall deletes audit/ without overwriting it (R1112). | lane F2 | |
+| 1240 | Clear history does not cover the audit logs (R1112). | lane F2 | |
+| 1241 | Other INFO logs carry typed text: source management, duckduckgo, Wikipedia page names; also main.py "List sources request" raw fields and api.keyword "Error processing text" (R1112). | lane F2 | |
+| 1242 | pip-audit flags pillow 13.0.0 for GHSA-rr9w-vmjp-9cg9 / CVE-2026-137940 (ImageMath divide/modulo); no fix exists and no app path reaches it, so an ignore with a review date (R1113). | lane H8, #2748 merged eeba1aaff (with row 1229) | |
+| 1243 | Row 1237 api.log rewrite lows: fstat vs lstat, directory flush, rotation temps. | lane F2, last | low |
+| 1244 | Remove the pip-audit ignore for GHSA-rr9w-vmjp-9cg9 / CVE-2026-137940 once a fixed pillow ships (bump), or by 2027-01-21 at the latest re-check reachability and the fix status. | lane H8, by 2027-01-21 | |
+| 1245 | Register catch-up: RULINGS_INDEX and rulings.d for R1099-R1114, DOCKET rows 1192-1254 not already in the docket; with audit run 3's items for it (rows 1251, 1253, 1254 and lane H8's part of 1247): the full text of R1092 and R1093, R1034/R1046/R1070 marked as lane summaries with the register text beside them, the ruling-range note, and the newer status of rows 1019, 1111, 1143 and 1187. | lane H8, this PR | |
+| 1246 | Left-out backups shown in Import history (a new report kind; schema, so a design note first). | open, the row 1231 thread, after #2760 | |
+| 1247 | Audit run 3 M-2: DOCKET 1081.19 and SCHEMA_FREEZE_AUDIT §2b still described the in-place upgrade; 1081.21, R1092's text and R1102 missing on main. | lane K8 via #2742 (open) for 1081.19/1081.21/§2b; lane H8 here for R1092 and R1102 | |
+| 1248 | Audit run 3 L-7: an article revised in place no longer fires its watch (state it, 0.7 line, fix later). | open, lane F4 | low |
+| 1249 | Audit run 3 L-8: #2715's version range reads 0.3.0-0.5.0 in one place and 0.3.0-0.6.0 in another. | lane R, in the flip #2741 (merged aa6d32383) | low |
+| 1250 | Audit run 3 L-9: the wrong-passphrase text says nothing was imported while Large-data from that backup's folder still was. R1114: option (b), nothing of a left-out backup is imported. | the row 1231 thread, #2760 (open) or its own PR | |
+| 1251 | Audit run 3 L-10: DOCKET rows still read pending after their PRs merged; rows 1211, 1212 and 1231 missing; R1108 not in the index. | lane H8, here | low |
+| 1252 | Audit run 3 L-11: #2739's line sits in the 0.8 lines file. | lane R, done in the flip #2741 (merged aa6d32383) | low |
+| 1253 | Audit run 3 L-12: the R1034, R1046 and R1070 files are lane paraphrases labelled "full text". | lane H8, here | low |
+| 1254 | Audit run 3 L-13: the R1100-R1299 ruling range was not recorded in the repo. | lane H8, here | low |
+
+Rows already in this docket: the newest owner/status Plan's working log and GitHub give, where it differs from the row above (2026-12-22).
+
+- 1019: #2729 merged 03cdeca42 (2026-12-19 13:48Z).
+- 1111: the follow-up #2715 merged 8e40bfd46 (2026-12-21 18:03Z).
+- 1112: crash thread, #2754 open (furniture share per source; figures may change once, 0.7 line, affected 0.2.0-0.6.0).
+- 1115: crash thread, #2717 open (rebased 487f5117b).
+- 1123: #2735 merged 2026-12-21 18:01Z.
+- 1137: #2759 merged c11a6cd4c.
+- 1138: #2721 merged d1c4f7e96.
+- 1143: #2753 merged 7c662c5c4 (2026-12-22 00:56Z), with 1212.
+- 1146: #2721 merged d1c4f7e96.
+- 1176, 1177: #2740 merged e227a5d71, with 1214.
+- 1187: #2746 merged c671c2f94 (2026-12-21 18:03Z), with 1211.
+- 1191: #2739 merged a4f8f75af.
+- 1198: #2743 merged 0d736927a.
+- 1202: #2737 merged af8162445.
+- 1214: #2740 merged e227a5d71 (2026-12-22 05:00Z); the flip #2741 no longer waits on it.
+- 1237: #2758 merged 7a25fbe0f (R1111).
