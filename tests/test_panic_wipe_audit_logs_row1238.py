@@ -11,6 +11,7 @@ import pytest
 
 from src.safety import crypto_erase
 from tests.js_source_helper import function_body, read_static
+from tests.os_scope import scope_os
 from tests.test_erase_encryption_state_r819 import (
     GUARANTEE,
     _encrypted_db,
@@ -518,8 +519,8 @@ def test_a_folder_swapped_after_it_was_looked_at_is_never_entered(tmp_path: Path
             swapped.append(1)
         return real_open(path, flags, *a, **k)
 
-    monkeypatch.setattr(os, "supports_dir_fd", os.supports_dir_fd | {swap})  # still the walk by handle
-    monkeypatch.setattr(os, "open", swap)
+    # Scoped to the module under test (R351): still the walk by handle, with ``open`` swapped.
+    scope_os(monkeypatch, crypto_erase, supports_dir_fd=os.supports_dir_fd | {swap}, open=swap)
     report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=_data(tmp_path), audit_dir=audit)
     assert swapped and (audit / "api.log").read_bytes() == MARK  # the folder now at the name is not the one looked at
     assert report["audit_logs"]["not_erased"]
@@ -551,7 +552,7 @@ def test_a_file_that_cannot_be_removed_is_named_never_claimed(tmp_path: Path, mo
             raise PermissionError("held open")
         return real_path_unlink(self, *a, **k)
 
-    monkeypatch.setattr(os, "unlink", refuse)
+    scope_os(monkeypatch, crypto_erase, unlink=refuse)
     monkeypatch.setattr(Path, "unlink", refuse_path)
     report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=_data(tmp_path), audit_dir=audit)
     assert report["audit_logs"]["left"] == ["api.log.1"]
