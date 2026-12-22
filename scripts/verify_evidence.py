@@ -21,7 +21,13 @@ from pathlib import Path
 # Allow running from a checkout without installation.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from src.reporting.console_text import console_field, console_safe, use_stream  # noqa: E402
+from src.reporting.console_text import (  # noqa: E402
+    console_field,
+    console_safe,
+    console_wrap,
+    result_line,
+    use_stream,
+)
 from src.reporting.evidence import verify_bundle  # noqa: E402
 
 #: Row 1214: a value printed alone after a 17-column label is cut to this many terminal columns (wide characters count
@@ -63,7 +69,15 @@ def main(argv: list[str]) -> int:
         )
         return 2
     # The browser saves UTF-8; never the locale's codec (cp1252 on Windows broke non-ASCII bundles, row 198).
-    bundle = json.loads(Path(argv[1]).read_text(encoding="utf-8-sig"))
+    try:
+        bundle = json.loads(Path(argv[1]).read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError, RecursionError) as exc:  # ValueError: JSONDecodeError, UnicodeDecodeError, big ints
+        # row 1227 (security read): an unreadable file is refused by name and ends with the RESULT line, never a traceback
+        _say("VERIFIED       : False")
+        for line in console_wrap(f"not a readable evidence bundle ({type(exc).__name__})", first="  - ", rest="    "):
+            _say(line)
+        _say(result_line(1, "NOT VERIFIED"))
+        return 1
     trusted = argv[2] if len(argv) == 3 else None
     try:
         ok, reason = verify_bundle(bundle, trusted_public_key=trusted)
@@ -85,7 +99,9 @@ def main(argv: list[str]) -> int:
         # row 1214 (security reads): each value the bundle supplies sits ALONE at the end of its own line, cut so that
         # label and value fit 79 columns, so no bundle text can begin a visual row of its own (only this script's fixed
         # "... (+N more" note can wrap); none of these is a key or a hash, so none is shown whole for being hex
-        _say("scope          : stated by the signer (checked against the items below, not proof of the library)")
+        for line in console_wrap("stated by the signer (checked against the items below, not proof of the library)",
+                                 first="scope          : ", rest=" " * 17):
+            _say(line)
         _say(f"  query        : {_value(scope.get('query'))}")
         _say(f"  matched      : {_value(scope.get('match_count'))}")
         _say(f"  complete     : {_value(scope.get('complete'))}")
@@ -112,11 +128,15 @@ def main(argv: list[str]) -> int:
         elif reading is not None:
             _say("reading        : present but not an object (not checked)")
         else:
-            _say("reading        : not recorded (made before 0.7.0's row 1214: the query was read literally, "
-                 "without the forms in other languages Search adds)")
+            for line in console_wrap("not recorded (made before 0.7.0's row 1214: the query was read literally, "
+                                     "without the forms in other languages Search adds)",
+                                     first="reading        : ", rest=" " * 17):
+                _say(line)
     else:
-        _say("scope          : not recorded (an explicit selection, or a bundle made before 0.7: a search bundle "
-             "made then held at most the 20,000 most relevant matches)")
+        for line in console_wrap("not recorded (an explicit selection, or a bundle made before 0.7: a search bundle "
+                                 "made then held at most the 20,000 most relevant matches)",
+                                 first="scope          : ", rest=" " * 17):
+            _say(line)
     # row 1178: a bundle made from a list of ids or a dossier says how many articles it left out and why
     left_out = manifest.get("left_out")
     well_formed = (isinstance(left_out, dict) and set(left_out) == {"quarantined", "source_being_deleted"}
@@ -124,10 +144,18 @@ def main(argv: list[str]) -> int:
     if "left_out" in manifest and not well_formed:
         _say("left_out       : present but malformed (the check below fails it)")
     elif well_formed:
-        _say(f"left_out       : {console_field(left_out.get('quarantined'))} set aside (quarantined), "
-             f"{console_field(left_out.get('source_being_deleted'))} from a source being deleted (as stated by the signer)")
+        # row 1227 (final read): a count is bounded like any other value (a whole number is all hex digits, so the
+        # default would show a 4,000-digit one whole), and the line wraps with an indented rest
+        counts = (f"{console_field(left_out.get('quarantined'), 24, whole_hex=False)} set aside (quarantined), "
+                  f"{console_field(left_out.get('source_being_deleted'), 24, whole_hex=False)} from a source being "
+                  "deleted (as stated by the signer)")
+        for line in console_wrap(counts, first="left_out       : ", rest=" " * 17):
+            _say(line)
     _say(f"public_key     : {_key(bundle.get('public_key') if isinstance(bundle, dict) else None)}")
-    _say(f"VERIFIED       : {ok}  ({reason})")
+    for line in console_wrap(f"{ok}  ({reason})", first="VERIFIED       : ", rest=" " * 17):
+        _say(line)
+    # row 1227 (coordinator ruling): the verdict again, last, from the exit code alone: no bundle text is on this line
+    _say(result_line(0 if ok else 1, "VERIFIED" if ok else "NOT VERIFIED"))
     return 0 if ok else 1
 
 
