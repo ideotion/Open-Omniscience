@@ -86,8 +86,9 @@ def test_a_capped_csv_whose_count_cannot_be_made_leaves_the_total_empty(client, 
     import src.api.main as m
 
     monkeypatch.setattr(m, "_export_exact_total", lambda db, **kw: None)
-    rows = _rows(client.get("/api/articles/export", params={"query": "harbour", "format": "csv"}))
-    assert {(row[-2], row[-1]) for row in rows[1:]} == {("true", "")}  # never a guess
+    r = client.get("/api/articles/export", params={"query": "harbour", "format": "csv"})
+    assert {(row[-2], row[-1]) for row in _rows(r)[1:]} == {("true", "")}  # never a guess
+    assert (r.headers["X-OO-Cap-Applied"], r.headers["X-OO-Matches-Total"]) == ("true", "")  # row 1259: empty, like the column
 
 
 def test_the_exact_count_gives_up_quietly_on_a_deadline(client, monkeypatch):
@@ -111,6 +112,7 @@ def test_an_id_set_past_the_bound_says_the_cap_applied_and_states_no_total(clien
     rows = _rows(r)
     assert rows[1:] and {(row[-2], row[-1]) for row in rows[1:]} == {("true", "")}
     assert "articles-capped.csv" in r.headers["Content-Disposition"]
+    assert (r.headers["X-OO-Cap-Applied"], r.headers["X-OO-Matches-Total"]) == ("true", "")  # row 1259
     rows = _rows(client.get("/api/articles/export", params={"ids": "1,2,2,3", "format": "csv"}))
     # The same parse and cut as /api/articles: a repeated id stays, so the file holds the rows the list showed; the
     # total counts articles, so the repeat counts once.
