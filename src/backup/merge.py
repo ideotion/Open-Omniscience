@@ -8480,7 +8480,7 @@ def _latest_ucdp_year() -> int:
 
 def _conflict_iso2_sql() -> str:
     """One UPDATE setting each carried event's country code from its Gleditsch-Ward number and date, as a load does
-    (src/conflict/gw.py iso2_for). Built from the app's own fixed table: integers and two capital letters, never input."""
+    (src/conflict/gw.py iso2_for). Built from the app's own fixed tables: integers, two capital letters and regex-checked dates, never input."""
     from src.conflict.gw import GW_TO_ISO2, PREDECESSOR_UNTIL
 
     whens = " ".join(f"WHEN {int(gw)} THEN '{code}'" for gw, code in sorted(GW_TO_ISO2.items())
@@ -8534,6 +8534,10 @@ def _merge_conflict_events(con, batch_id, results) -> None:
     from src.conflict.store import attribution
 
     d = DomainResult()
+    notes: dict[str, int] = {}  # row 1186: every reason reaches the report once, with how often it came; never only the last one
+
+    def note(reason: str) -> None:  # bounded by the fixed reasons, however many rows a forged table repeats
+        notes[reason] = notes.get(reason, 0) + 1
     if not (
         _inc_has_table(con, "conflict_datasets") and _inc_has_table(con, "conflict_events")
         and _local_has_table(con, "conflict_datasets") and _local_has_table(con, "conflict_events")
@@ -8552,14 +8556,14 @@ def _merge_conflict_events(con, batch_id, results) -> None:
         ds, version, origin, loaded_at, _events, tally = (_utf8_or_none(v) if i != 4 else v for i, v in enumerate(raw))
         if ds in seen:  # a forged table without its key: one release per dataset, the first one read
             d.deferred += 1
-            d.note = "an incoming conflict dataset listed twice: only the first row read was considered"
+            note("an incoming conflict dataset listed twice: only the first row read was considered")
             continue
         if isinstance(ds, str):
             seen.add(ds)
         if (ds not in _UCDP_VERSION or not isinstance(version, str) or not _UCDP_VERSION[ds].fullmatch(version)
                 or int(version[:2]) > _latest_ucdp_year()):
             d.deferred += 1
-            d.note = "an incoming conflict release that is not a UCDP GED or Candidate version was not carried"
+            note("an incoming conflict release that is not a UCDP GED or Candidate version was not carried")
             continue
         n = _count(con, "SELECT COUNT(*) FROM inc.conflict_events i NOT INDEXED WHERE i.dataset = ? COLLATE BINARY AND i.version = ? COLLATE BINARY" + _CONFLICT_EVENT_VALID,  # nosec B608 # two literals joined; the values are bound
                    (ds, version))
@@ -8575,7 +8579,7 @@ def _merge_conflict_events(con, batch_id, results) -> None:
             ) - n_ids
             if left:  # rows outside the bounds a load writes, or repeats of an id: named, as on the carrying path
                 d.deferred += left
-                d.note = f"incoming conflict events not carried (outside the bounds a load writes, or an id repeated): {left}"
+                note(f"{ds}: incoming conflict events not carried (outside the bounds a load writes, or an id repeated): {left}")
             if local[ds] == version:
                 d.duplicate += n_ids
             else:
@@ -8585,7 +8589,7 @@ def _merge_conflict_events(con, batch_id, results) -> None:
         if n == 0:
             # A pointer with no readable rows behind it would claim a release this library does not hold.
             d.deferred += 1
-            d.note = "an incoming conflict release with no readable events was not carried"
+            note(f"{ds}: an incoming conflict release with no readable events was not carried")
             continue
         con.execute("DELETE FROM main.conflict_events WHERE dataset = ?", (ds,))  # leftovers of an unfinished local load
         inserted = _insert_tracked(
@@ -8615,12 +8619,14 @@ def _merge_conflict_events(con, batch_id, results) -> None:
         ) - inserted
         if not inserted:  # one release not carried, counted as one, like the path with no readable events
             d.deferred += 1
-            d.note = f"an incoming conflict release none of whose {not_carried} events could be carried was not carried"
+            note(f"{ds}: an incoming conflict release none of whose {not_carried} events could be carried was not carried")
         elif not_carried:
             d.deferred += not_carried
-            d.note = f"incoming conflict events not carried (outside the bounds a load writes, or an id repeated): {not_carried}"
+            note(f"{ds}: incoming conflict events not carried (outside the bounds a load writes, or an id repeated): {not_carried}")
         # The count is what was carried (a backup that repeats an event id carries it once), never the incoming claim.
         con.execute("UPDATE main.conflict_datasets SET events = ? WHERE dataset = ?", (inserted, ds))
+    if notes:
+        d.note = "; ".join(f"{reason} (x{n})" if n > 1 else reason for reason, n in notes.items())
     results["conflict_events"] = d
 
 

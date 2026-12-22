@@ -1714,6 +1714,8 @@ python scripts/verify_custody.py custody_bundle.json [--pin]
 python scripts/verify_evidence.py bundle.json [signer_pubkey]
 ```
 
+**Le code de sortie est le résultat.** Chaque vérificateur hors ligne (`verify_custody.py`, `verify_evidence.py`, `verify_claim_trail.py`) se termine par une ligne `RESULT` construite à partir de son seul code de sortie ; sa propre ligne `VERIFIED` dit la même chose. Toute autre ligne qui ressemble à un verdict est du texte cité depuis le lot, et si quoi que ce soit à l’écran contredit `RESULT`, c’est `RESULT` qui fait foi.
+
 La conception complète — et ce que chaque mécanisme prouve et ne prouve **pas** exactement — se trouve
 dans [`docs/USER_MANUAL.md`](USER_MANUAL.md). *(Une refonte prévue pour rendre
 cet onglet utilisable sans connaissances particulières et en grande partie automatique est décrite dans

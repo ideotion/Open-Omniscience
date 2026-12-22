@@ -80,8 +80,16 @@ def test_r716_the_cli_says_unendorsed_and_exits_4_never_a_plain_verified(tmp_pat
     assert refused.returncode == 1 and "--accept-unendorsed-rotation" not in refused.stderr
     accepted = subprocess.run(cli + ["--accept-unendorsed-rotation"], capture_output=True, text=True, cwd=ROOT)
     assert accepted.returncode == 4, accepted.stdout + accepted.stderr
-    line = next(ln for ln in accepted.stdout.splitlines() if ln.startswith("VERIFIED"))
+    # row 1227: the VERIFIED line wraps at 79 columns with an indented rest; joined back, it is the one line it was
+    rows = accepted.stdout.splitlines()
+    at = next(i for i, ln in enumerate(rows) if ln.startswith("VERIFIED"))
+    line = rows[at]
+    for nxt in rows[at + 1:]:
+        if not nxt.startswith(" " * 17):
+            break
+        line += nxt[17:]
     assert "UNENDORSED KEY CHANGE ACCEPTED" in line and ACCEPTED_UNENDORSED_NOTE in line
+    assert accepted.stdout.splitlines()[-1] == "RESULT         : verified, unendorsed key change accepted (exit code 4)"
 
 
 def test_r716_the_verify_instructions_name_the_flag_when_and_what_it_does_not_prove():
