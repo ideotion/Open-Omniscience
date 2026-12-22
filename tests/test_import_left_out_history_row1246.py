@@ -221,3 +221,15 @@ def test_the_listing_counts_every_backup_the_run_left_out(reports, monkeypatch):
     (row,) = list_import_reports()
     assert row["left_out_total"] == 5 and [lo["label"] for lo in row["left_out"]] == [f"b{i}" for i in range(5)]
     assert render_import_report_markdown({"kind": "leftout", "left_out": entries}).count("\n- `b") == 5
+
+
+def test_a_huge_left_out_report_lists_a_bounded_set_of_names_and_the_whole_count(reports, monkeypatch):
+    """Security read: a planted report from someone else's backup never makes one listing carry every name it holds."""
+    import src.backup.import_reports as IR
+
+    monkeypatch.setattr(IR, "_LEFT_OUT_LISTED_MAX", 3)
+    reports.mkdir(parents=True)
+    entries = [{"label": f"b{i}", "why": "wrong"} for i in range(10)]
+    (reports / "leftout-20261222T000000Z-abc.json").write_text(json.dumps({"kind": "leftout", "left_out": entries}), encoding="utf-8")
+    (row,) = IR.list_import_reports()
+    assert row["left_out_total"] == 10 and [lo["label"] for lo in row["left_out"]] == ["b0", "b1", "b2"]

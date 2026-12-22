@@ -808,6 +808,10 @@ def _report_facts(p: Path, size_bytes: int) -> dict[str, Any]:
 _LEFT_OUT_KIND = "leftout"
 
 
+#: Row 1246: the most left-out names one listing entry carries (the import queue's reload bound).
+_LEFT_OUT_LISTED_MAX = 1000
+
+
 def _left_out_facts(data: dict[str, Any]) -> dict[str, Any]:
     """Row 1246: what the history and the "Last import" line say of a left-out report: its run, and the backups it names,
     read back through the import queue's own sanitiser (the file is untrusted input, as the queue's persisted state is), each
@@ -819,13 +823,15 @@ def _left_out_facts(data: dict[str, Any]) -> dict[str, Any]:
     run = data.get("import_run")
     if isinstance(run, dict) and isinstance(run.get("id"), str) and run["id"]:
         out["run_id"] = run["id"]
-    # Every entry, as the run named them (R1108): the reload's bound is for the queue's state, and a cut list would count
-    # fewer backups than the run left out.
-    named = _left_out_for_status(data.get("left_out"), capped=False)
+    # The count is every entry the run named (R1108); the names the listing carries stop at the queue's own bound, so a
+    # planted report from someone else's backup cannot make one listing tens of megabytes (security read). The report itself,
+    # opened from the history, names them all.
+    every = _left_out_for_status(data.get("left_out"), capped=False)
+    named = every[:_LEFT_OUT_LISTED_MAX]
     for lo in named:
         lo["label"] = scrubbed_value(lo["label"])
     out["left_out"] = named
-    out["left_out_total"] = len(named)
+    out["left_out_total"] = len(every)
     return out
 
 
