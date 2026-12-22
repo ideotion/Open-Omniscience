@@ -3821,9 +3821,17 @@ without it you get an honest "not reachable" message.
 
 - Machine-readable exports now carry a stable contract (`oo-export-1`): JSON exports are
   self-describing envelopes (schema, app version, generated-at, the exact query, count);
-  CSV columns keep their order, with the same provenance as `X-OO-*` HTTP headers. The last
-  column, **Fetched From Host** (`fetched_host` in JSON), is the host the page was actually
-  fetched from after its redirects; it is empty for an article stored before it was recorded.
+  CSV columns keep their order, with the same provenance as `X-OO-*` HTTP headers. New columns
+  are only appended. **Fetched From Host** (`fetched_host` in JSON) is the host the page was
+  actually fetched from after its redirects; it is empty for an article stored before it was
+  recorded. **Feed Entry Date** follows it. The last two, **Cap Applied** and **Matches Total**,
+  say on every row whether the search reached its cap (the file holds only its most relevant
+  candidates; filters may still have left every match among them), or a chosen set of more than
+  1,000 ids was cut to its first 1,000 (an id past them that repeats one already in does not count),
+  and how many articles matched in all
+  (a repeated id counts once; empty when that count could not be made, when a chosen set was cut,
+  or when library parts were not read: "false" with an empty total means the file may still miss
+  articles kept in a part). In either capped case the file is named `articles-capped.csv`.
 - The **citation graph** — which external domains your stored articles cite, counts only,
   no inferred credibility — exports as GraphML (`/api/links/export.graphml`) for
   Gephi/yEd/NetworkX, or JSON.
