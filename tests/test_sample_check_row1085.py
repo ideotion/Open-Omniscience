@@ -406,11 +406,8 @@ def test_the_sample_is_drawn_only_from_what_would_be_carried(backup, tmp_path):
     assert planned == [(0,)]
 
 
-def test_repeating_keyword_ids_are_never_sampled(backup, tmp_path):
-    """The comparison reads one term per mention, the carry one mention per keyword row: a keywords table whose ids repeat (a staged
-    file need not declare its key) keeps the keyword half out of the sample altogether."""
-    _forge(backup, kw={"python": "3.99"}, www={"python": "3.99"})
-    con = sqlite3.connect(backup)
+def _repeat_keyword_ids(path: Path) -> None:
+    con = sqlite3.connect(path)
     con.executescript(
         "CREATE TABLE k2 AS SELECT * FROM keywords;"
         "INSERT INTO k2 SELECT * FROM keywords WHERE id = (SELECT MIN(id) FROM keywords);"
@@ -418,14 +415,50 @@ def test_repeating_keyword_ids_are_never_sampled(backup, tmp_path):
         "DROP TABLE keywords; ALTER TABLE k2 RENAME TO keywords;"
     )
     con.close()
+
+
+def _plan_sample(backup: Path, tmp: Path) -> tuple[bool, dict, dict]:
+    """Row 1212: run the sample plan on its own, against a target with this machine's schema and the backup attached as ``inc``, as
+    merge_corpus does, so the keyword-id guard is reached even where the keyword merge would refuse the file first."""
+    from src.analytics.engine_identity import baseline_engine_ids
+    from src.backup.merge import _sample_check_plan
+
+    target = tmp / f"plan-{secrets.token_hex(4)}.db"
+    _schema(target)
+    con = sqlite3.connect(target)
     try:
-        counts, _b, working = _restore(backup, tmp_path, sample=True)
-    except sqlite3.IntegrityError:
-        return  # today's keyword merge refuses such a file before any carry (rep_keywords); the guard below is the second line
-    report = counts["_derived_carry"]["sample_check"]
-    assert report.get("kw_reason") == "keyword_ids_repeat" and report["not_sampled"].get("kw:keyword_ids_repeat")
-    assert not [g for g in report["groups"] if g["half"] == "kw"]
-    assert _q(working, "SELECT COUNT(*) FROM article_sample_checks WHERE half = 'kw'") == [(0,)]
+        con.execute("ATTACH DATABASE ? AS inc", (str(backup),))
+        con.execute("CREATE TEMP TABLE merge_options (key TEXT PRIMARY KEY, value TEXT)")
+        con.execute("INSERT INTO temp.merge_options VALUES (?, '1')", (sc.OPTION,))
+        plan: dict = {}
+        enabled, eligible = _sample_check_plan(con, plan, baseline_engine_ids(), www_engine_id())
+        return enabled, eligible, plan.get("sample_check", {})
+    finally:
+        con.close()
+
+
+def test_repeating_keyword_ids_are_never_sampled(backup, tmp_path):
+    """The comparison reads one term per mention, the carry one mention per keyword row: a keywords table whose ids repeat (a staged
+    file need not declare its key) keeps the keyword half out of the sample altogether. Row 1212: today the keyword merge refuses such
+    a file first (rep_keywords), so the guard is the second line; it is reached here by running the sample plan on its own."""
+    forged = _forge(backup, kw={"python": "3.99"}, www={"python": "3.99"})
+    clean = tmp_path / "clean.db"
+    shutil.copyfile(backup, clean)
+    # Control: with unique keyword ids the same forged engine IS eligible, so what refuses below is the guard and nothing else.
+    enabled, eligible, report = _plan_sample(clean, tmp_path)
+    assert enabled and forged["kw"] in eligible["kw"] and "kw_reason" not in report, (eligible, report)
+    assert "no_kw" not in eligible
+
+    _repeat_keyword_ids(backup)
+    enabled, eligible, report = _plan_sample(backup, tmp_path)
+    assert enabled and report.get("kw_reason") == "keyword_ids_repeat", report
+    assert report["not_sampled"].get("kw:keyword_ids_repeat", 0) > 0
+    assert not eligible["kw"] and eligible.get("no_kw") == {"keyword_ids_repeat"}
+    assert forged["www"] in eligible["www"]  # the other half is judged as before
+
+    # End to end the first line holds: the keyword merge refuses the file before any carry or sample is written.
+    with pytest.raises(sqlite3.IntegrityError, match="rep_keywords"):
+        _restore(backup, tmp_path, sample=True)
 
 
 def test_the_confirm_bumps_the_epoch_at_start_and_end_even_when_stopped(backup, tmp_path, monkeypatch):

@@ -2777,10 +2777,11 @@ def _refuse_a_wrong_backup_passphrase(src: Path, m: dict[str, Any], passphrase: 
 def backup_passphrase_check(src_dir: Path | str, passphrase: str) -> tuple[str, str | None]:
     """``("wrong", None)``, ``("unchecked", reason)`` or ``("none", None)`` for the volume set at ``src_dir``.
 
-    The import queue asks this of every backup before its run starts, so a typo in one backup's passphrase stops the run
-    before anything is merged, rather than failing that backup halfway through and discarding the work of the backups
-    staged with it. ``wrong``: the first volume is exactly what this installation signed and does not open. ``unchecked``:
-    it does not open and the list it matches cannot be trusted (R795), so the run is refused with the reason. Anything
+    The import queue asks this of every backup before its run starts, so a typo in one backup's passphrase is found before
+    anything is merged, rather than failing that backup halfway through and discarding the work of the backups staged with
+    it: since row 1231 that backup is left out of the run, named with the reason, and the others go ahead (the start is
+    refused only when none would be left). ``wrong``: the first volume is exactly what this installation signed and does
+    not open. ``unchecked``: it does not open and the list it matches cannot be trusted (R795), and the reason is named. Anything
     this cannot read (no manifest, another kind of set, a damaged volume) answers ``none``: the restore itself reports
     those, exactly as before."""
     src = Path(src_dir)
