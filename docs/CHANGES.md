@@ -79,7 +79,8 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   at the left margin), so it can no longer draw what looks like a second verdict; the RESULT line, always last, is the
   answer; and the signer lines show the keys the signature was checked with. In 0.2.0 to 0.6.0 a crafted custody or
   evidence bundle (and in 0.5.0 and 0.6.0 a claim-trail bundle) could show a false "VERIFIED : True" line; the exit
-  code was always right.
+  code still gave the checker's own result. Before 0.6.0 the custody checker itself could also pass some bundles whose
+  entries had been changed; 0.6.0 fixed that and reports bundles made before it as the weaker format (exit code 3).
 - **Search text out of the API log** (row 1237): searches and exports no longer write what you typed into
   `audit/api.log`, which now notes only the search's length and whether it used operators; at start-up, lines older
   versions wrote are rewritten without it, every other line kept. Affected: 0.2.0 to 0.6.0; copies of the log made
@@ -93,8 +94,8 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   from the lock screen; the Quit button of the "waiting for the data drive" page is accepted only from that page.
   Stated limit: a program running on your computer can still read the token and send the same requests (it could
   delete the files itself anyway). Affected: from a web page you visited, 0.2.0 to 0.4.0 (0.5.0 and 0.6.0 also refused
-  a page whose stated origin named no site, or one on another local port); from another program on this computer,
-  0.2.0 to 0.6.0; the Quit button, from a web page you visited, 0.5.0 to 0.6.0.
+  a page whose stated origin named no site, or one on another local port); from another program on this computer with
+  a plain request (no token), 0.2.0 to 0.6.0; the Quit button, from a web page you visited, 0.5.0 to 0.6.0.
 - **Less kept in the browser** (rows 1025, 1027, 1077): no browser cache of pages and answers; with history off, no
   open search tabs in the browser's storage and no last search in simple mode's session storage; the panic wipe
   removes the personal entries the page kept in the browser. The wipe messages no longer claim to clear the browser's
@@ -342,11 +343,11 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
 - **Offline checkers misled on screen** (rows 1227, 1228; added after the release commit): the offline checkers can be
   misled on screen by a crafted bundle. In 0.2.0 to 0.6.0 (`scripts/verify_custody.py`, `scripts/verify_evidence.py`)
   and in 0.5.0 and 0.6.0 (`scripts/verify_claim_trail.py`), a crafted bundle can make the output show a line that
-  reads "VERIFIED : True", even above the real verdict. The exit code was always right: 0 means verified (for
-  `scripts/verify_custody.py`, 3 and 4 also mean verified, with a stated weakness), and any other code means not
-  verified. Fixed in 0.7.0 (#2763 and row 1214): every checker prints bundle text escaped, and cut or wrapped with an
-  indent, shows the keys the signature was checked with, and ends every check of a bundle with a RESULT line built
-  from its exit code alone.
+  reads "VERIFIED : True", even above the real verdict. The exit code still gave the checker's own result: 0 means
+  verified (for `scripts/verify_custody.py`, 3 and 4 also mean verified, with a stated weakness), and any other code
+  means not verified. Fixed in 0.7.0 (#2763 and row 1214): every checker prints bundle text escaped, and cut or
+  wrapped with an indent, shows the keys the signature was checked with, and ends every check of a bundle with a
+  RESULT line built from its exit code alone.
 - **Other security faults found later** (added after the release commit): the 0.7.0 section's "Security and privacy"
   list names the security faults fixed in 0.7.0, with the versions they affect where known; this list repeats only
   some of them.
