@@ -32,6 +32,7 @@ _ROOT = Path(__file__).resolve().parent.parent
 def key_path(tmp_path, monkeypatch) -> Path:
     p = tmp_path / "keys" / "evidence_ed25519.pem"
     monkeypatch.setattr(ev, "_default_key_path", lambda: p)
+    monkeypatch.setenv("OO_READ_MEMORY_STOP", "0")  # read: a nearly full machine must not turn a route test's 503 into the memory stop
     return p
 
 
@@ -132,6 +133,7 @@ def test_a_field_only_scope_past_the_deadline_is_refused(key_path, monkeypatch):
 
 
 def test_a_recount_past_the_deadline_never_names_a_lower_bound_as_the_count(monkeypatch):
+    monkeypatch.setenv("OO_READ_MEMORY_STOP", "0")
     """read 2 (A, B): articles stored between the count and the read make the read return cap + 1; if the recount
     then runs past the deadline, cap + 1 is only a lower bound, so the answer is the 503, never a 413 stating it."""
     calls = {"n": 0}

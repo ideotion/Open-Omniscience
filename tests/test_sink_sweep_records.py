@@ -38,7 +38,7 @@ CALLS = {"type", "isinstance", "log_failure", "note_error", "log_failure_once", 
          "search_query_http_error",
          # row 1179: the evidence scope's deadline refusal (src/reporting/evidence_scope.py): a fixed sentence, or a
          # MemoryShort's own words copied unchained and handed to http_detail (that one line is classified below)
-         "_bounded_refusal"}
+         "_scope_deadline_refusal"}
 #: Packages the earlier slices named one by one; every OTHER package of ``src/`` and the top-level modules are read by slice 5's glob (the
 #: sweep reads the whole program). ``static`` holds no Python; a module added to any package is read from its first commit.
 _SWEEP_DONE = {"scheduler", "wiki", "backup", "ingest", "database", "monitoring", "api", "static", "__pycache__"}
@@ -939,7 +939,7 @@ _S5_CHAINED_RAISES: dict[str, int] = {
     "src/llm/ollama.py": 11,  # +1 R671: _require_local_model wraps an unreadable /api/tags exactly as list_installed does (record_text)
     "src/llm/vllm_client.py": 7,  # +2 R688: server_kind chains the connection error when the server does not answer its /api/tags or /v1/models read
     # src/llm/vllm_lifecycle.py: 0 -- its one site (pip's unpack directory) now raises a fixed phrase "from None" and logs the detail
-    "src/reporting/evidence_scope.py": 5,  # row 1135: the query refusal moved from src/api/reporting.py; row 1214: the field-only parse refusal (both through search_query_http_error, row 1198; detail via http_detail); row 1179: three deadline refusals (_bounded_refusal: a fixed sentence, or an unchained MemoryShort copy through http_detail)
+    "src/reporting/evidence_scope.py": 5,  # row 1135: the query refusal moved from src/api/reporting.py; row 1214: the field-only parse refusal (both through search_query_http_error, row 1198; detail via http_detail); row 1179: three deadline refusals (_scope_deadline_refusal: a fixed sentence, or an unchained MemoryShort copy through http_detail)
     "src/safety/crypto.py": 4,
     "src/safety/settings.py": 1,
     "src/services/duckduckgo.py": 1,
@@ -1117,7 +1117,7 @@ _S5_CLASSIFIED: dict[str, dict[tuple[str, str], int]] = {
         # row 1179: a MemoryShort's message is the app's own text (the reason and the memory figures, no query, no SQL);
         # it is copied into a new, unchained MemoryShort so the driver's interrupt chained under the original is dropped,
         # and the copy still goes through http_detail (tests/test_evidence_scope_deadline_row1179.py pins the words)
-        ('_bounded_refusal', 'return HTTPException(status_code=503, detail=http_detail(MemoryShort(str(exc))))'): 1,
+        ('_scope_deadline_refusal', 'return HTTPException(status_code=503, detail=http_detail(MemoryShort(str(exc))))'): 1,
     },
     'src/ai_layer/source_tags_job.py': {
         # outage_detail reads an exception through record_text (llm/backend.py); pinned by tests/test_outage_detail_scrub.py

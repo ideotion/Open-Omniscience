@@ -140,7 +140,7 @@ SCOPE_COUNT_TIMEOUT = (
 )
 
 
-def _bounded_refusal(exc: StatementTimeout) -> HTTPException:
+def _scope_deadline_refusal(exc: StatementTimeout) -> HTTPException:
     """Row 1179: a scope count stopped by the statement deadline (or the memory stop) is a 503 that says so; nothing is
     written, as for every other refusal before the key."""
     if isinstance(exc, MemoryShort):
@@ -180,7 +180,7 @@ def query_scope_ids(
             with statement_deadline(db):
                 return _field_only_scope_ids(db, fo, cap)
         except StatementTimeout as exc:
-            raise _bounded_refusal(exc) from exc
+            raise _scope_deadline_refusal(exc) from exc
     try:
         with statement_deadline(db):
             total = search_total(db, query, exclude_quarantined=True, expand=expand, near_default=near_default,
@@ -195,7 +195,7 @@ def query_scope_ids(
     except SearchQueryError as exc:  # row 1198: too long / too deep is the named 422, as on every search route
         raise search_query_http_error(exc, "Invalid query: ") from exc
     except StatementTimeout as exc:
-        raise _bounded_refusal(exc) from exc
+        raise _scope_deadline_refusal(exc) from exc
     if len(ids) > cap:
         # articles were stored between the count and the read: count again, so the refusal names the exact number
         try:
@@ -206,7 +206,7 @@ def query_scope_ids(
             recount = None
         except StatementTimeout as exc:
             # the recount ran past the deadline: cap + 1 is only a lower bound, and the 413 promises the exact count
-            raise _bounded_refusal(exc) from exc
+            raise _scope_deadline_refusal(exc) from exc
         raise too_large(max(recount or 0, len(ids)), cap)
     return sorted(ids)
 
