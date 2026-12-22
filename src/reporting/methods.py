@@ -33,6 +33,11 @@ def _app_version() -> str:
 #: scripts and emoji, and reorder nothing.
 _JOINERS = frozenset("\u200c\u200d")
 
+#: Row 1261: invisible although not a control: the combining grapheme joiner, the Hangul fillers, the Khmer inherent
+#: vowels and the Mongolian free variation selectors (the emoji variation selectors U+FE00-FE0F stay: they choose
+#: how a visible character is drawn and hide nothing). The review's ``evVisible`` lists the same characters.
+_INVISIBLE_LETTERS = frozenset("\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u3164\uffa0")
+
 
 def _visible(ch: str) -> str:
     """Row 1261: an invisible control (a bidi override or isolate, a zero-width or format character, a control
@@ -40,7 +45,8 @@ def _visible(ch: str) -> str:
     never reorder or hide what the published appendix shows; a tab reads as the space FTS reads it as."""
     if ch == "\t":
         return " "
-    if ch in _JOINERS or unicodedata.category(ch) not in ("Cc", "Cf", "Cs", "Zl", "Zp"):
+    if ch in _JOINERS or (ch not in _INVISIBLE_LETTERS
+                           and unicodedata.category(ch) not in ("Cc", "Cf", "Cs", "Zl", "Zp")):
         return ch
     return f"<U+{ord(ch):04X}>"
 
@@ -171,9 +177,10 @@ def build_methods_markdown(
     rows: list[str] = []
     for i, a in enumerate(articles, 1):
         pub = a.published_at.date().isoformat() if a.published_at else ""
-        src = (getattr(a.source, "name", "") or "").replace("|", "\\|")
-        title = (a.title or "(untitled)").replace("|", "\\|")
-        url = a.url.replace("|", "\\|")
+        # row 1261: a fetched title, source name or URL is one line with its invisible controls shown, like the query
+        src = _one_line(getattr(a.source, "name", "") or "").replace("|", "\\|")
+        title = _one_line(a.title or "(untitled)").replace("|", "\\|")
+        url = _one_line(a.url).replace("|", "\\|")
         rows.append(f"| {i} | {title} | {src} | {pub} | {url} | `{a.hash}` |")
     n = len(rows)
     lines: list[str] = []
@@ -184,7 +191,8 @@ def build_methods_markdown(
     lines.append("")
     lines.append("## Selection")
     if query:
-        lines.append(f"- **Query (as entered, line breaks shown as spaces; Boolean FTS):** {_code_span(query)}")
+        lines.append(f"- **Query (as entered, line breaks and tabs shown as spaces, invisible characters shown as <U+code>; "
+                     f"the evidence bundle holds the exact text; Boolean FTS):** {_code_span(query)}")
         lines.extend(_reading_lines(reading))
         lines.append(f"- **Articles selected:** {n} (exact: every article the search matched, read as stated here, "
                      f"all listed below; none chosen by relevance)")

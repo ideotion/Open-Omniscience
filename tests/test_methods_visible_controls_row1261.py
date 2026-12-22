@@ -44,3 +44,24 @@ def test_the_appendix_publishes_no_control_from_the_query_or_the_reading():
                                 corpus_range=(None, None))
     assert not _hidden(md), [hex(ord(c)) for c in _hidden(md)]
     assert "vote<U+202E> AND x" in md and "case<U+2067> name" in md
+
+
+def test_invisible_letters_and_fetched_provenance_cells_are_shown_too():
+    for ch in "\u034f\u115f\u1160\u17b4\u17b5\u180b\u180f\u3164\uffa0":
+        assert _one_line(f"a{ch}b") == f"a<U+{ord(ch):04X}>b"
+    assert _one_line("\u2764\ufe0f") == "\u2764\ufe0f", "an emoji variation selector hides nothing and is kept"
+
+    class _Src:
+        name = "So\u202eurce"
+
+    class _Art:
+        id, hash, published_at, source = 1, "ab", None, _Src()
+        title = "Real\u202e title\n| 2 | fake |"
+        url = "https://e.example/\u2066x"
+
+    md = build_methods_markdown([_Art()], query="q", case_name=None, notes=None, corpus_total=1,
+                                corpus_range=(None, None))
+    row = next(x for x in md.splitlines() if x.startswith("| 1 |"))
+    assert "Real<U+202E> title \\| 2 \\| fake \\|" in row and "So<U+202E>urce" in row and "/<U+2066>x" in row
+    assert not any(x.startswith("| 2 |") for x in md.splitlines()), "a title cannot add a table row"
+    assert "invisible characters shown as <U+code>; the evidence bundle holds the exact text" in md
