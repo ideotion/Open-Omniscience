@@ -1469,7 +1469,7 @@ Rows already in this docket: the newest owner/status Plan's working file gives, 
 ## 2026-12-22 (lane H8, row 1245): rows 1192-1254 back-filled from Plan's working docket (except those already in this docket)
 
 Owner and status as Plan's working log states them from 2026-12-19 to 2026-12-22, with each PR's state read on GitHub on 2026-12-22; a lane re-confirms a row on fresh main before working on it. Rulings R1099-R1114 are in RULINGS_INDEX.md and rulings.d/.
-Rows 1198, 1201-1203 and 1237 were already in this docket and stay where they are. Where Plan's log gives a row only an assignment and no status, the row reads "open, lane X".
+Rows 1198, 1201-1203, 1214 and 1237 were already in this docket and stay where they are. Where Plan's log gives a row only an assignment and no status, the row reads "open, lane X".
 
 | Row | What | Owner and status | Size |
 |---|---|---|---|
@@ -1491,7 +1491,6 @@ Rows 1198, 1201-1203 and 1237 were already in this docket and stay where they ar
 | 1211 | The hang-watchdog probe's time budget made a macOS shard flaky (`test_hang_watchdog` probe timeout, seen on #2729's run; one rerun allowed). | lane M2, then lane F4; #2746 merged c671c2f94 (with 1187) | test |
 | 1212 | `test_sample_check_row1085` never reached the carry guard it was written to test. | import thread; #2753 merged 7c662c5c4 (with 1143) | test |
 | 1213 | The gates check counted main's changes, carried in by a merge, as the PR's own delta; DOCKET was outside R1059's patterns; locale values. Plan's strict CI rule: the CI row names the head once a merge brings any main path other than the docket, a lines file or a locale. | lane H8, built 5e48c9df6 (4 reads clean, round 5); PR not opened yet | |
-| 1214 | Export and methods appendix took the literal query while Search showed the cross-language expansion, and claimed completeness (audit M-1 on the 0.7.0 flip #2741, new in 0.7; coordinator class). R1099, amended by R1101: full fix first, the export and appendix take exactly the article set Search showed, the signed manifest records expand, the expanded terms and their languages, the 100,000 cap and the exact-count refusal apply to the expanded set. | lane L2, #2740 open; the flip #2741 waits on it | |
 | 1215 | CHANGES 0.7.0 open list (audit low on #2741). | lane R, folded into #2741 (open) | low |
 | 1216 | Top bar wording (audit low on #2741). | lane R, folded into #2741 (open) | low |
 | 1217 | English-only action_token MISSING and drive-wait refusals; refusals in the reader's language x12. | lane F3, #2745 open | |
@@ -1539,12 +1538,14 @@ Rows already in this docket: the newest owner/status Plan's working log and GitH
 - 1112: crash thread, #2754 open (furniture share per source; figures may change once, 0.7 line, affected 0.2.0-0.6.0).
 - 1115: crash thread, #2717 open (rebased 487f5117b).
 - 1123: #2735 merged 2026-12-21 18:01Z.
+- 1137: #2759 merged c11a6cd4c.
 - 1138: #2721 merged d1c4f7e96.
 - 1143: #2753 merged 7c662c5c4 (2026-12-22 00:56Z), with 1212.
 - 1146: #2721 merged d1c4f7e96.
-- 1176, 1177: in lane L2's #2740 (open), with 1214.
+- 1176, 1177: #2740 merged e227a5d71, with 1214.
 - 1187: #2746 merged c671c2f94 (2026-12-21 18:03Z), with 1211.
 - 1191: #2739 merged a4f8f75af.
 - 1198: #2743 merged 0d736927a.
 - 1202: #2737 merged af8162445.
+- 1214: #2740 merged e227a5d71 (2026-12-22 05:00Z); the flip #2741 no longer waits on it.
 - 1237: #2758 merged 7a25fbe0f (R1111).
