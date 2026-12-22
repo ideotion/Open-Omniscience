@@ -612,6 +612,9 @@ _NOT_CORPUS_OBJECTS = frozenset({
     "wiki_lane_iq_rev_ai", "wiki_lane_iq_warm_ai", "wiki_lane_iq_warm_au",
     # Row 1092: the relevance re-score's own in-memory scratch index (src/database/global_rank.py ``_Scratch``), never a file.
     "scratch_rows", "scratch_rows_i", "scratch_phrase", "scratch_phrase_i",
+    # Row 1198: the per-thread in-memory FTS5 table a MATCH is parsed against before a search (src/database/fts.py
+    # ``_match_probe``), never a file and never holding a row.
+    "match_probe",
 })
 
 

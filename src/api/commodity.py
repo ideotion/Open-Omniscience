@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from src.analytics.quarantine_scope import split_not_screened
+from src.api.search_refusal import search_query_http_error
 from src.commodity.correlation import correlate_price_with_counts
 from src.commodity.csv_import import parse_price_csv
 from src.commodity.units import UnitError, convert_price
@@ -215,7 +216,7 @@ def correlation(
             # existed. Counts on a chart are figures, not a list of results.
             ids = search_ids(db, query, exclude_quarantined=True)
         except SearchQueryError as exc:
-            raise HTTPException(status_code=400, detail=http_detail(exc, "Invalid query: ")) from exc
+            raise search_query_http_error(exc, "Invalid query: ") from exc
         ids, not_yet = split_not_screened(db, list(ids or []))
         if not ids:
             article_counts: dict[date, int] = {}

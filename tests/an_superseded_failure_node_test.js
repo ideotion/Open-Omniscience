@@ -80,6 +80,8 @@ const HARNESS = `
 const SRC = HARNESS
   + fnSource("loadAnalysis") + "\n"
   + fnSource("_anLoadArtFacets") + "\n"
+  + fnSource("_anCountPartial") + "\n"
+  + fnSource("_anFacetDataOf") + "\n"
   + fnSource("loadAnContext") + "\n"
   + "module.exports = { loadAnalysis, _anLoadArtFacets, loadAnContext, pending, snapshot, els,"
   + " setKw, runSeq, get articlesCalls() { return articlesCalls; } };";

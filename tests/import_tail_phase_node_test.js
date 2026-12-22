@@ -110,6 +110,7 @@ const src = [
   extract("function ooLibraryChangeLibs("),
   extract("function _uxImRenderStatements("),
   extract("function _uxImRenderStages("),
+  extract("function _uxImLeftOutHtml("),
   extract("function _uxImRenderQueue("),
   // Row 859: the advice an interrupted newsletters or large-data row reads.
   extract("function _uxImAgainSafeLine("),
