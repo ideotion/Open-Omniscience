@@ -1361,6 +1361,7 @@
     .law-diff .dl.add { background:color-mix(in srgb, var(--ok) 16%, transparent); }
     .law-diff .dl.del { background:color-mix(in srgb, var(--err) 16%, transparent); }
     .law-diff .dl.ctx { color:var(--muted); }
+    .law-diff .dl.note { color:var(--muted); font-style:italic; }
     /* Most-cited sources (co-citation) */
     .cs-row { border:1px solid var(--border); border-radius:8px; margin-bottom:6px; overflow:hidden; background:var(--panel2); }
     .cs-head { position:relative; display:flex; align-items:center; gap:10px; padding:8px 12px; cursor:pointer; }
