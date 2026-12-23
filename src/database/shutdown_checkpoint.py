@@ -142,6 +142,8 @@ def checkpoint_before_dispose(path: Path | str | None = None) -> dict[str, Any]:
             out["why"] = "no file"
         elif (state := locked_state(db)) not in ("unlocked-plaintext", "unlocked-encrypted"):
             out["why"] = state  # "locked" or "fresh": this process never opened it
+        elif _at_start_waiting():
+            out["why"] = "encrypt-at-start"  # row 1021: a plaintext library whose start-page answer is awaited: never opened here
         else:
             out["wal_bytes_before"] = _wal_bytes(db)
             with library_generation.connecting():
@@ -189,3 +191,10 @@ def checkpoint_before_dispose(path: Path | str | None = None) -> dict[str, Any]:
         except Exception as exc2:  # noqa: BLE001
             log_failure(_LOG, "shutdown checkpoint: could not record its failure in the storage journal", exc2, level=logging.DEBUG)
     return out
+
+
+def _at_start_waiting() -> bool:
+    """Row 1021: whether this start's answer to "encrypt now?" is still awaited or running (the library was not opened yet)."""
+    from src.database import encrypt_at_start
+
+    return encrypt_at_start.waiting()
