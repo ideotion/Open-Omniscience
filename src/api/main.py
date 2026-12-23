@@ -239,10 +239,33 @@ def _stops_at_shutdown(upkeep: Callable[[], None]) -> Callable[[], None]:
         try:
             upkeep()
         except _UpkeepStopped:
+            _airplane_steps_of_a_stopped_upkeep()
             if not sys.is_finalizing():
                 logger.info("the startup upkeep stopped at the shutdown; its remaining steps run at the next start")
 
     return run
+
+
+def _airplane_steps_of_a_stopped_upkeep() -> None:
+    """Row 1285: the upkeep's two airplane steps, for an upkeep the shutdown stopped before it reached them, so a stop never skips an
+    airplane step: the socket guard is installed (idempotent) and, unless ``OO_NO_SCHEDULER=1`` (the processes that manage the kill
+    switch themselves), the kill switch is engaged, under the upkeep's own rule: never over an operator's crossing online since this
+    boot, never again when already engaged. Local only, no network. Never raises."""
+    try:
+        from src.ingest.airplane import install_airplane_socket_guard
+
+        install_airplane_socket_guard()
+    except Exception as exc:  # noqa: BLE001 - a shutdown-time step never raises
+        log_failure(logger, "could not install the airplane socket guard at a stopped upkeep", exc, level=logging.ERROR)
+    if os.getenv("OO_NO_SCHEDULER", "0") == "1":
+        return
+    try:
+        from src.ingest import activate_kill_switch, crossed_online_since_boot, kill_switch_active
+
+        if not kill_switch_active() and not crossed_online_since_boot():
+            activate_kill_switch()
+    except Exception as exc:  # noqa: BLE001 - a shutdown-time step never raises
+        log_failure(logger, "could not engage airplane mode at a stopped upkeep", exc, level=logging.WARNING)
 
 
 
@@ -890,7 +913,8 @@ def _run_startup_upkeep() -> None:
     # costs nothing during collection. It is installed whatever OO_NO_SCHEDULER says
     # (R646): a headless instance an operator later takes offline needs it as much as a
     # desktop one, and OO_AIRPLANE_SOCKET_GUARD=0 is the only switch that leaves it out.
-    _upkeep_gate()
+    # Row 1285: no stop check before these two steps (an upkeep stopped earlier runs them in ``_stops_at_shutdown``): a stop never
+    # skips an airplane step.
     try:
         from src.ingest.airplane import install_airplane_socket_guard
 
@@ -899,7 +923,6 @@ def _run_startup_upkeep() -> None:
         log_failure(logger, "could not install the airplane socket guard at boot", exc, level=logging.ERROR)
     # Only the ENGAGE is gated by OO_NO_SCHEDULER, so tests/headless setups, which
     # manage the kill switch themselves, are untouched.
-    _upkeep_gate()
     if os.getenv("OO_NO_SCHEDULER", "0") != "1":
         try:
             from src.ingest import activate_kill_switch, crossed_online_since_boot, kill_switch_active

@@ -80,6 +80,54 @@ def test_a_step_the_shutdown_refused_ends_the_upkeep_with_one_info_line(main_mod
     assert len(stopped) == 1 and stopped[0].levelno == logging.INFO
 
 
+def _record_airplane(monkeypatch) -> list[str]:
+    from src import ingest
+    from src.ingest import airplane
+
+    calls: list[str] = []
+    monkeypatch.setattr(airplane, "install_airplane_socket_guard", lambda *a, **k: calls.append("guard"))
+    monkeypatch.setattr(ingest, "kill_switch_active", lambda: False)
+    monkeypatch.setattr(ingest, "crossed_online_since_boot", lambda: False)
+    monkeypatch.setattr(ingest, "activate_kill_switch", lambda *a, **k: calls.append("engage"))
+    monkeypatch.setenv("OO_NO_SCHEDULER", "0")
+    return calls
+
+
+def test_a_stop_never_skips_the_airplane_steps(main_mod, monkeypatch):
+    """Ruled with R1132: a stop set before the upkeep starts still installs the socket guard and engages airplane mode."""
+    calls = _record_airplane(monkeypatch)
+    monkeypatch.setattr(main_mod, "_arm_database_check", lambda: None)
+    main_mod._boot_open_stop.set()
+    main_mod._run_startup_upkeep()
+    assert calls == ["guard", "engage"]
+
+
+def test_a_stop_set_mid_upkeep_still_reaches_the_airplane_steps(main_mod, monkeypatch):
+    from src.analytics import supergroup_seed
+    from src.database.after_shutdown import WriteAfterShutdownRefused
+
+    calls = _record_airplane(monkeypatch)
+
+    def refused(_session):
+        main_mod._boot_open_stop.set()
+        raise WriteAfterShutdownRefused("the app is shutting down; the background job oo-startup-upkeep may no longer use the database")
+
+    monkeypatch.setattr(supergroup_seed, "seed_supergroups", refused)
+    main_mod._run_startup_upkeep()
+    assert calls == ["guard", "engage"]
+
+
+def test_the_stopped_upkeep_never_engages_over_an_operator_who_went_online(main_mod, monkeypatch):
+    from src import ingest
+
+    calls = _record_airplane(monkeypatch)
+    monkeypatch.setattr(ingest, "crossed_online_since_boot", lambda: True)
+    monkeypatch.setattr(main_mod, "_arm_database_check", lambda: None)
+    main_mod._boot_open_stop.set()
+    main_mod._run_startup_upkeep()
+    assert calls == ["guard"]
+
+
 def test_started_is_never_said_after_the_shutdown_asked_the_upkeep_to_stop(main_mod, monkeypatch, caplog):
     from src.ingest import seed_sources
 
