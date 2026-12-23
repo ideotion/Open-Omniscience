@@ -203,7 +203,7 @@ def test_the_lock_screen_offers_both_wipes_with_the_apps_own_confirmations():
         "PANIC WIPE: irreversibly delete the corpus, the keys and the app’s logs on this machine, and the searches this page kept in the browser?",
         "This cannot be undone. Type-confirm follows.",
         "To confirm, type WIPE in capitals:",
-        "UNINSTALL: remove the virtualenv and desktop launchers, then stop the server.",
+        "UNINSTALL: remove the desktop launchers and the virtualenv if it is the app's own, then stop the server.",
         "To confirm, type UNINSTALL in capitals:",
         "Also WIPE your data and keys — IRREVERSIBLE.",
     ):

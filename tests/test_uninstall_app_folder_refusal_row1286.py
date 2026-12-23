@@ -196,6 +196,7 @@ def test_the_request_says_the_folder_is_kept_and_why(tmp_path, monkeypatch):
                               _spawn=lambda *a: spawned.append(a), _arm_shutdown=lambda: spawned.append("arm"))
     assert res["scheduled"] is False and spawned == [], res  # nothing else to remove: nothing is started
     keys = [p["i18n"] for p in res["note_parts"]]
+    assert keys[0] == U.NOTE_NOTHING_WILL_BE_REMOVED, keys  # never "delete the app folder manually"
     assert U.NOTE_APP_FOLDER_REFUSED["python_packages"] in keys, keys
     assert "pip uninstall open-omniscience" in res["note"], res["note"]
     assert (site / "requests" / "__init__.py").exists()
@@ -326,8 +327,11 @@ def test_a_kept_venv_is_said_not_hidden(tmp_path, monkeypatch):
     (folder / ".venv").mkdir(parents=True)
     plan = U.plan_uninstall(folder)
     assert plan["venv"] is None and plan["venv_kept"] == str(folder / ".venv"), plan
-    res = U.request_uninstall(confirm=True, src_dir=folder, _spawn=lambda *a: None, _arm_shutdown=lambda: None)
-    assert U.NOTE_VENV_KEPT in [p["i18n"] for p in res["note_parts"]], res["note_parts"]
+    spawned = []
+    res = U.request_uninstall(confirm=True, src_dir=folder, _spawn=lambda *a: spawned.append(a), _arm_shutdown=lambda: None)
+    assert res["scheduled"] is False and spawned == [], res  # a kept venv is nothing to remove: the app is not stopped for it
+    keys = [p["i18n"] for p in res["note_parts"]]
+    assert keys == [U.NOTE_NOTHING_WILL_BE_REMOVED, U.NOTE_VENV_KEPT], keys  # never "no virtualenv found"
     launcher = Path(os.environ["HOME"]) / ".local" / "share" / "applications" / f"{U.APP_NAME}.desktop"
     launcher.write_text("x", encoding="utf-8")  # something to remove, so the scheduled note is said
     res = U.request_uninstall(confirm=True, src_dir=folder, _spawn=lambda *a: None, _arm_shutdown=lambda: None)

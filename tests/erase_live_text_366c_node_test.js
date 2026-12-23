@@ -146,6 +146,7 @@ async function main() {
     const h = harness({ "uninstall-result": box, "uninstall-mode": { value: "minimal" } });
     h.switchTo("fr");
     h.type("UNINSTALL");
+    h.answer("/api/safety/uninstall/plan", { venv: "/app/.venv", venv_kept: null, app_folder_refused: null });
     h.answer("/api/safety/uninstall", { scheduled: true, note: "N" });
     await h.fns.uninstallApp();
     const fr = h.fr;

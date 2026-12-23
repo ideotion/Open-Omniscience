@@ -5879,10 +5879,10 @@
     const _APP_FOLDER_REFUSED = {
       python_packages: "The app folder {path} is kept: it is, or holds, a Python packages folder that other programs use too (the app was installed with pip). To remove the app there, run: pip uninstall open-omniscience",
       installed_packages: "The app folder {path} is kept: Python packages were installed straight into it (it holds their .dist-info folders), so other programs may use what is in it.",
-      interpreter_folder: "The app folder {path} is kept: it sits inside a Python installation's folder, or holds a Python environment other than its own .venv, so nothing in it is deleted.",
+      interpreter_folder: "The app folder {path} is kept: it sits inside a Python installation's folder, or holds a Python environment other than its own .venv, so it is not deleted (its own .venv still is).",
       home: "The app folder {path} is kept: it is, or holds, your home folder.",
       root: "The app folder {path} is kept: it is the root of a drive or of the file system.",
-      not_identified: "The app folder {path} is kept: it could not be identified as this app's own install folder, so nothing in it is deleted.",
+      not_identified: "The app folder {path} is kept: it could not be identified as this app's own install folder, so it is not deleted.",
     };
     function _uninstallPreviewHtml(p) {
       // Rows 499/501 (R861 e): every sentence is keyed and says what WILL be done; a folder rides as a value, isolated so a
@@ -5946,7 +5946,8 @@
       let plan = null;
       try { plan = await api(`/api/safety/uninstall/plan?mode=${encodeURIComponent(sel.mode)}&remove_folder=${sel.remove_folder}&wipe_data=${sel.wipe_data}`); }
       catch (_e) { plan = null; }
-      let msg = (plan && plan.venv_kept) ? t("UNINSTALL: remove the desktop launchers, then stop the server.")
+      let msg = !plan ? t("UNINSTALL: remove the desktop launchers and the virtualenv if it is the app's own, then stop the server.")
+        : plan.venv_kept ? t("UNINSTALL: remove the desktop launchers, then stop the server.")
         : t("UNINSTALL: remove the virtualenv and desktop launchers, then stop the server.");
       if (sel.remove_folder) {
         let folderLine = t("Also delete the app folder.");

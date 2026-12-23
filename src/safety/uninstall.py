@@ -1513,7 +1513,7 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
         except Exception:  # noqa: BLE001 - unknown scope: reported as unknown, and the wipe below keeps to the app's names
             data_scope = {"broad": True, "reason": "unknown"}
     removable = bool(
-        venv.exists() or launchers or (app_folder and root.exists()) or wipe_data_dir
+        venv_ok or launchers or (app_folder and root.exists()) or wipe_data_dir
     )
     # Row 524 (R867): what is kept inside the app folder (a source checkout keeps its data in <repo>/data): named in the preview
     # before the user confirms, and never removed with the folder.
@@ -1566,8 +1566,16 @@ _INSTALLER_RUNTIMES = (".python-runtime", ".python-x64")
 
 def _same_or_under(path: str, folder: str) -> bool:
     """``path`` is ``folder`` or below it, spelled after both are resolved (a link, ``..``) and compared case-blind on every system
-    (a case-insensitive disk on macOS as on Windows): a check that refuses, so the looser match is the safe one."""
+    (a case-insensitive disk on macOS as on Windows): for a check that refuses, where the looser match is the safe one (an
+    exemption uses :func:`_exactly_under`)."""
     a, b = os.path.realpath(path).casefold(), os.path.realpath(folder).casefold()
+    return a == b or a.startswith(b.rstrip(os.sep) + os.sep)
+
+
+def _exactly_under(path: str, folder: str) -> bool:
+    """As :func:`_same_or_under`, but case-blind only where the system's own path rules are (Windows): used for an exemption,
+    where the looser match would be the unsafe one."""
+    a, b = os.path.normcase(os.path.realpath(path)), os.path.normcase(os.path.realpath(folder))
     return a == b or a.startswith(b.rstrip(os.sep) + os.sep)
 
 
@@ -1618,7 +1626,7 @@ def _venv_base(real: str) -> str | None:
                     home = os.path.realpath(value.strip())
                     base = os.path.dirname(home) if os.path.basename(home).casefold() in ("bin", "scripts") else home
                     rel = os.path.relpath(base, real).replace("\\", "/").split("/")
-                    if (os.path.isdir(base) and not os.path.samefile(base, real) and _same_or_under(base, real)
+                    if (os.path.isdir(base) and not os.path.samefile(base, real) and _exactly_under(base, real)
                             and rel[0].casefold() in _INSTALLER_RUNTIMES):
                         return base
     except (OSError, ValueError):
@@ -1648,7 +1656,7 @@ def app_folder_refusal(root: Path) -> str | None:
             return "installed_packages"  # packages installed straight into it (pip install --target, a prefix)
         own_runtime = _venv_base(real)
         for p in _interpreter_folders():
-            if _same_or_under(p, own_venv) or (own_runtime and _same_or_under(p, own_runtime)):
+            if _exactly_under(p, own_venv) or (own_runtime and _exactly_under(p, own_runtime)):
                 continue
             packages = os.path.basename(os.path.realpath(p)).casefold() in names
             if _same_or_under(real, p) or _same_or_under(p, real):
@@ -2061,6 +2069,8 @@ def _default_arm_shutdown(delay: float = 2.0) -> None:
 
 #: Row 499 (R861 e): the sentences of the note the Settings page shows when an uninstall is asked for. Each is a translation key
 #: (the page renders ``note_parts`` through OOI18N.tf); ``note`` keeps the same sentences in English for API callers.
+#: Row 1286: opens the answer when nothing goes because what is there is kept (the reasons follow it), never "delete it manually".
+NOTE_NOTHING_WILL_BE_REMOVED = "Nothing will be removed."
 #: Row 1286: a .venv kept with the folder it is in.
 NOTE_VENV_KEPT = "The virtualenv {path} is kept: the folder it is in is not the app's own install folder."
 NOTE_NOTHING_TO_REMOVE = "Nothing to remove (no virtualenv or launchers found). Delete the app folder manually if needed."
@@ -2088,11 +2098,11 @@ NOTE_APP_FOLDER_REFUSED = {
     "installed_packages": ("The app folder {path} is kept: Python packages were installed straight into it (it holds their "
                            ".dist-info folders), so other programs may use what is in it."),
     "interpreter_folder": ("The app folder {path} is kept: it sits inside a Python installation's folder, or holds a Python "
-                           "environment other than its own .venv, so nothing in it is deleted."),
+                           "environment other than its own .venv, so it is not deleted (its own .venv still is)."),
     "home": "The app folder {path} is kept: it is, or holds, your home folder.",
     "root": "The app folder {path} is kept: it is the root of a drive or of the file system.",
-    "not_identified": ("The app folder {path} is kept: it could not be identified as this app's own install folder, so nothing "
-                       "in it is deleted."),
+    "not_identified": ("The app folder {path} is kept: it could not be identified as this app's own install folder, so it is "
+                       "not deleted."),
 }
 NOTE_APP_FOLDER_KEPT = ("The app folder {path} is kept: your data is inside it, and this system cannot delete the rest of it "
                         "safely.")
@@ -2213,7 +2223,7 @@ def request_uninstall(*, confirm: bool, remove_folder: bool = False, wipe_data: 
     if not plan["removable"]:
         refused = plan.get("app_folder_refused")  # row 1286: a folder kept is said, with why, also when nothing else goes
         return {**plan, "scheduled": False, "data_kept": not plan.get("data_erased_earlier"),  # nothing is wiped from here
-                **_note_fields([_part(NOTE_NOTHING_TO_REMOVE)]
+                **_note_fields([_part(NOTE_NOTHING_WILL_BE_REMOVED if refused or plan.get("venv_kept") else NOTE_NOTHING_TO_REMOVE)]
                                + ([_part(NOTE_APP_FOLDER_REFUSED[refused["why"]], path=str(refused["path"]))] if refused else [])
                                + ([_part(NOTE_VENV_KEPT, path=str(plan["venv_kept"]))] if plan.get("venv_kept") else []))}
     _spawn(plan, os.getpid())
