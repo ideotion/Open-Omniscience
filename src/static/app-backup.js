@@ -5884,6 +5884,13 @@
       root: "The app folder {path} is kept: it is the root of a drive or of the file system.",
       not_identified: "The app folder {path} is kept: it could not be identified as this app's own install folder, so it is not deleted.",
     };
+    // Row 1289: what the removal keeps at a device boundary (src/safety/uninstall.py NOTE_BOUNDARY_KEPT, the same keys).
+    const _BOUNDARY_KEPT = {
+      other_device: "{path} is on another disk or file system: it is kept, untouched (the uninstall never crosses into another disk).",
+      mount_point: "{path} is a mount point: it is kept, untouched (the uninstall never crosses into another disk).",
+      reparse_point: "{path} is a junction or another reparse point: it is kept, untouched (the uninstall never crosses into another disk).",
+      unreadable: "{path} could not be looked at: it is kept, untouched.",
+    };
     function _uninstallPreviewHtml(p) {
       // Rows 499/501 (R861 e): every sentence is keyed and says what WILL be done; a folder rides as a value, isolated so a
       // right-to-left line cannot reorder it (R835), and the caveat never says "encrypted" or "destroyed" in advance.
@@ -5918,6 +5925,12 @@
           ? "Your columnar store at {path} is inside the app folder and is kept: the rest of the app folder is deleted around it."
           : "Your data at {path} is inside the app folder and is kept: the rest of the app folder is deleted around it.", k.path)}</strong>`);
       }
+      // Row 1289 (R1135): what the removal keeps because it never crosses into another disk, a mount point or a junction.
+      for (const b of (Array.isArray(p.boundary_kept) ? p.boundary_kept : [])) {
+        if (_BOUNDARY_KEPT[b.why]) lines.push(`<strong>${withPath(_BOUNDARY_KEPT[b.why], b.path)}</strong>`);
+      }
+      if (p.boundary_more) lines.push(esc(tfp("{n} more such items are kept, untouched; the uninstall log names them.", { n: fmtNum(p.boundary_more, 0) })));
+      if (p.boundary_checked === false) lines.push(esc(t("Not every folder could be checked now: anything on another disk, a mount point or a junction found when the uninstall runs is kept untouched, and the uninstall log names it.")));
       let html = lines.join(" ");
       if (p.wipe_data_dir && Array.isArray(p.overwrite_limit_parts)) {
         html += ` <span class="muted">${esc(p.overwrite_limit_parts.map((x) => tfp(x.i18n, x.vars || {})).join(" "))}</span>`;
