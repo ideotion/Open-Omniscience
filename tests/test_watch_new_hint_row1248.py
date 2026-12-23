@@ -31,7 +31,7 @@ def test_the_watch_card_carries_the_hint_on_its_new_row(monkeypatch):
     assert rows[LABEL]["value"] == "1"
     assert rows[LABEL]["hint"] == producers.WATCH_NEW_HINT
     assert "updated in place" in producers.WATCH_NEW_HINT and "not counted as new" in producers.WATCH_NEW_HINT
-    assert "Before its first firing" in producers.WATCH_NEW_HINT  # a watch with no mark counts every match as new
+    assert "Before its first firing" in producers.WATCH_NEW_HINT and "filters" in producers.WATCH_NEW_HINT and "merged backup" in producers.WATCH_NEW_HINT  # a watch with no mark counts every match as new
     # Only that row carries a hint; the others keep their two keys, so nothing else a reader of the math sees changes.
     assert all(set(r) == {"label", "value"} for lb, r in rows.items() if lb != LABEL)
 
@@ -66,4 +66,4 @@ def test_the_manual_states_the_limit():
     manual = (ROOT / "docs" / "USER_MANUAL.md").read_text(encoding="utf-8")
     i = manual.index("**Watches**")
     section = " ".join(manual[i : i + 1200].split())
-    assert "article updated in place" in section and "a revision alone does not fire it again" in section and "every match counts as new" in section
+    assert "article updated in place" in section and "a revision alone does not fire it again" in section and "every match counts as new" in section and "filters" in section and "merged backup" in section
