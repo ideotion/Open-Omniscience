@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-23,tests,row 1294 node programs as files,shipped,PR #2785,tests/node_program.py;tests/test_node_program_files_row1294.py,"Tests hand node their JavaScript as a temporary file instead of node -e, so page-code harnesses past 32,767 characters run on Windows (two failed with WinError 206 after #2782); 31 call sites in 30 files, guarded by a test."

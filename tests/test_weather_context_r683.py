@@ -29,6 +29,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from tests.node_program import node_file
+
 _ROOT = Path(__file__).resolve().parents[1]
 _BODY = (b'{"daily": {"time": ["2023-05-01"], "precipitation_sum": [1.0]},'
          b' "daily_units": {"precipitation_sum": "mm"}}')
@@ -81,7 +83,7 @@ def test_the_page_rounds_the_same_numbers_the_same_way():
 
     body = function_body((_ROOT / "src" / "static" / "app-home.js").read_text(encoding="utf-8"), "ooRoundPlace")
     script = "function ooRoundPlace(v) " + body + "\nconsole.log(JSON.stringify(" + repr(values) + ".map(ooRoundPlace)));\n"
-    proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=60, cwd=_ROOT)
+    proc = subprocess.run(["node", node_file(script)], capture_output=True, text=True, encoding="utf-8", timeout=60, cwd=_ROOT)
     assert proc.returncode == 0, proc.stderr
     import json
 

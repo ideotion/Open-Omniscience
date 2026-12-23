@@ -15,6 +15,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.node_program import node_file
+
 ROOT = Path(__file__).resolve().parents[1]
 JS = (ROOT / "src/static/app-backup.js").read_text(encoding="utf-8")
 
@@ -47,4 +49,4 @@ const asFunction = frame.replace("\u0001path\u0002", () => `<b>${path}</b>`);
 if (asFunction !== "left in <b>/data/$&/$'x</b> folder") throw new Error("function form: " + asFunction);
 if (asString === asFunction) throw new Error("the string form no longer garbles, so this test proves nothing");
 """
-    subprocess.run(["node", "-e", script], check=True, timeout=30)
+    subprocess.run(["node", node_file(script)], check=True, timeout=30)

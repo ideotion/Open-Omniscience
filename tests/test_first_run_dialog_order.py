@@ -23,6 +23,7 @@ import subprocess
 import pytest
 
 from tests.js_source_helper import function_source, read_static
+from tests.node_program import node_file
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
 
@@ -56,7 +57,7 @@ async function api() {{ return {{ counts: {{ articles: 0 }} }}; }}
                                 afterWizardClosed: guideOpened }}));
 }})();
 """
-    r = subprocess.run(["node", "-e", harness], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    r = subprocess.run(["node", node_file(harness)], capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert r.returncode == 0, f"node failed:\n{r.stdout}\n{r.stderr}"
     return json.loads(r.stdout.strip().splitlines()[-1])
 

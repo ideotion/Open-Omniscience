@@ -22,6 +22,7 @@ from pathlib import Path
 import pytest
 
 from src.tui.locale import Translator, plural_category
+from tests.node_program import node_file
 
 _ROOT = Path(__file__).resolve().parents[1]
 _LOCALES = _ROOT / "src" / "static" / "locales"
@@ -159,7 +160,7 @@ def test_terminal_rules_match_the_browsers_intl_plural_rules():
         "}"
         "console.log(JSON.stringify(out));"
     )
-    proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True)
+    proc = subprocess.run(["node", node_file(script)], capture_output=True, text=True, encoding="utf-8", check=True)
     browser = json.loads(proc.stdout)
     # Only the languages whose files may hold plural values must agree exactly; elsewhere the
     # terminal's one/other is a fallback the browser refines with "many" for round millions.
