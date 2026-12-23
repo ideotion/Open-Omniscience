@@ -158,6 +158,12 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
 - **Stated warnings** (rows 1062, 1068): the newsletter import says "known tracker parameters are stripped;
   per-recipient tokens can remain", and the manual and startup log warn that `OO_HOST` set off loopback gives
   every device that can reach it full control.
+- **Uninstall on a pip install** (row 1288; also on the 0.6.0 release line): the Full and Secure uninstall modes
+  deleted the whole Python packages folder the app was installed into when it was installed with pip from a wheel or
+  source archive on the Releases page. The app folder is now deleted only when it is the app's own install folder;
+  otherwise it is kept, and the preview, the confirmation and the result say so and why, with `pip uninstall
+  open-omniscience` on a pip install. Installs made with git and install.sh, or with the offline installer, were not
+  affected. Affected: 0.2.0 to 0.5.0 (wheels were published for each).
 - **PDFs read in a separate, limited process** (rows 1275, 1276): pypdf is now 7.4.2, which fixes the case of the
   pypdf advisory (CVE-2026-150312), and the text layer of every PDF (files you import, PDF pages of laws you track,
   the IPCC summaries) is read in a separate process that holds no key, settings or network, is stopped after about two
@@ -309,6 +315,10 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   on a library of about 1.9 million articles. A source with more than 800 articles is now always sampled the same
   way, so its "site furniture" share can change once. Affected: 0.3.0 to 0.6.0 (not in the `v0.6.0` release
   commit; listed there as known).
+- **The Sources report** (row 1112): the Sources quality report and the diagnostics audit read one source's articles
+  at a time instead of every article at once, in the same order source qualification uses, so both draw the same
+  sample. A source with more than 800 articles can draw a different sample once, which can shift other sources'
+  furniture shares slightly once too. Affected: 0.2.0 to 0.6.0.
 - **The whole-library source check** (row 1115): the check that decides which news sources are trustworthy enough to
   collect from held over a kilobyte for every article at once (more than 1 GB at 1.9 million articles); it now holds
   about 210 bytes per article, with the same results, and takes about one and a half times as long. Affected: 0.3.0 to
@@ -534,6 +544,16 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   A signed evidence bundle or methods appendix made from a search no longer signs an article that was set aside, or
   whose source's delete opened, while it was being made: it is left out and counted, or the save is refused (row
   1197; for a source being deleted, builds after 0.5.0 only).
+- **Uninstall on a pip install** (row 1288; ported onto the release line after `cd65cb990`): in 0.2.0 to 0.5.0, if you
+  installed the app with pip from a wheel or source archive on the Releases page, rather than with git and install.sh,
+  the Full and Secure uninstall modes deleted the whole Python packages folder the app was installed into, with every
+  other package in it. Now the app folder is deleted only when it holds the app's own install files and is not, nor
+  holds, a Python packages folder or another Python environment, nor sits inside a Python installation's folder, nor
+  is or holds your home folder or a drive's root; otherwise it is kept, and the preview, the confirmation and the
+  result say so and why. On a pip install they show the command that removes the app: `pip uninstall
+  open-omniscience`. Installs made with git and install.sh, or with the offline installer, were not affected. With
+  0.2.0 to 0.5.0, remove a pip install with `pip uninstall open-omniscience` only, never with the app's Full or Secure
+  mode.
 - **Turning on encryption while the app was saving** (#2682): in 0.2.0 to 0.5.0 on Linux and macOS, turning on
   encryption while the app had a store open could lose what the app saved to that store in the moments right after,
   and could stop the app at that moment. If you turned encryption on while the app was idle, there is nothing to do.
