@@ -263,12 +263,13 @@ def test_an_attach_made_before_the_export_lists_its_own_descriptors_refuses(ledg
 
     monkeypatch.setattr(sqlite_opens, "descriptors_on", _attach_first)
     try:
-        with pytest.raises(encrypt_tool.EncryptToolError):
+        with pytest.raises(encrypt_tool.EncryptToolError) as said:
             _encrypt_library(p)
     finally:
         for c in other:
             c.close()
     assert other, "the ATTACH was made"
+    assert str(said.value) == encrypt_tool.said_not_proven_quiet(p.name), "refused by this check, not by a later look"
     assert is_encrypted_file(p) is False and _plain_rows(p) == 200
     _no_leftovers(tmp_path)
 

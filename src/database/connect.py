@@ -2745,7 +2745,10 @@ def held_direct_export(src_plain: Path | str, dest: Path | str, key: str) -> Ite
     standard library), so sqlcipher3 never recovers or folds a log into the live plaintext file.
 
     Row 1224: the connection is kept open, with its exclusive lock, for the caller's block (yielded as a :class:`HeldExport`): the
-    caller verifies and swaps inside it. Leaving the block closes it; then, unless the caller marked the swap as made, the descriptor
+    caller verifies and swaps inside it. Stated limit (reads A2 and S1b of #2775): the lock is POSIX's, so it holds only while nothing
+    else in this process opens and closes the store: a standard-library connection that ATTACHes it and lets it go again inside the
+    hold drops the lock unseen (no part of the app does; :func:`attach` refuses a hosted store), and from then on only the size and
+    time look guards the swap. Leaving the block closes it; then, unless the caller marked the swap as made, the descriptor
     look is taken again (an ATTACH refuses, :class:`NotProvenQuiet`)."""
     if not have_driver():  # pragma: no cover - core dependency
         raise DatabaseLockedError("sqlcipher3 driver unavailable")

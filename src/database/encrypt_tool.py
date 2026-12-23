@@ -227,14 +227,14 @@ def _disk_free(where: Path) -> int:
 #: Row 1225: said after a room refusal when unfinished encrypted copies an earlier encryption left beside the store
 #: (``<name>.enc-<time>``) take room on its drive. Import, Safety copies lists exactly these (``enc_leftover.NAME``), with a Delete.
 ROOM_LEFTOVERS = (
-    "Unfinished encrypted copies left beside it by an earlier encryption take {size} of that drive; you can delete them under "
+    "Unfinished copies left beside it by an earlier encryption take {size} of that drive; you can delete them under "
     "Import, Safety copies."
 )
 #: Row 1225: said after a room refusal when plaintext snapshots an earlier encryption kept (``pre-encrypt-<time>-<name>``) take
 #: room on its drive. No list in the app offers to delete them (the at-rest status names them and says to delete them by hand).
 ROOM_SNAPSHOTS = (
-    "Unencrypted pre-encrypt copies of it, kept by an earlier encryption, take {size} of that drive; delete them from the data "
-    "folder yourself once you no longer need them."
+    "Unencrypted pre-encrypt copies of it, kept by an earlier encryption, take {size} of that drive; delete them yourself from "
+    "the folder that holds it once you no longer need them."
 )
 _LEFTOVER_STAMP = r"[0-9]{8}T[0-9]{6}Z"
 
@@ -245,7 +245,7 @@ def leftover_copies_beside(p: Path) -> tuple[int, int]:
     (``pre-encrypt-<time>-<name>``). A replaced file's second name (``<name>.replaced-<time>``) is not counted: the app removes it at
     the next unlock once the store opens encrypted, and a stop just before a swap leaves it as a second name of the store itself.
     By one folder listing and ``lstat`` only, never by opening a file (R789); a link, anything that is not a regular file, and a
-    second name of the store's own file are not counted; an entry that cannot be read is left out. Never raises: ``(0, 0)`` when
+    file with more than one name (a second name of the store's own file among them) are not counted; an entry that cannot be read is left out. Never raises: ``(0, 0)`` when
     nothing is known. Nothing is removed here: these copies go only through the erase path the person chooses (R1035, R1039)."""
     name = re.escape(p.name)
     unfinished_name = re.compile(rf"^{name}\.enc-{_LEFTOVER_STAMP}\Z")
@@ -263,10 +263,13 @@ def leftover_copies_beside(p: Path) -> tuple[int, int]:
                 if not snap and not unfinished_name.match(entry.name):
                     continue
                 try:
-                    st = entry.stat(follow_symlinks=False)
+                    # Windows' scandir entry carries no file id: lstat fills it (still no open, no link followed)
+                    st = os.lstat(entry.path) if os.name == "nt" else entry.stat(follow_symlinks=False)
                 except OSError:
                     continue
-                if not stat.S_ISREG(st.st_mode) or (st.st_dev, st.st_ino) == own_id:
+                # a file with a second name (of the store, of another store, of another copy) frees nothing when one name goes, and
+                # the Delete under Import, Safety copies refuses it: only a regular file with one name is counted
+                if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or (st.st_dev, st.st_ino) == own_id:
                     continue
                 if snap:
                     snapshots += st.st_size

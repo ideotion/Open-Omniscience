@@ -195,10 +195,11 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   program in the moment before the encryption takes its lock makes it refuse, and nothing is lost; on a drive that
   keeps file times only to the second or coarser (FAT), a change another program saves, with its write-ahead log
   emptied, within one tick in the very last moment before the swap is lost. On Linux and macOS the library now stays
-  locked until the swap, which shuts out every program that uses SQLite's own locking; on Windows, which cannot
+  locked until the swap, which shuts out every program that uses SQLite's own locking (except across a network drive
+  that does not pass the lock on); on Windows, which cannot
   replace a file held open, the limit stays for that last moment (row 1224). When there is not enough room, the
-  message also says how much of the drive an earlier encryption's leftovers take: unfinished encrypted copies
-  (delete them under Import, Safety copies) and kept pre-encrypt copies (delete them from the data folder yourself)
+  message also says how much of the drive an earlier encryption's leftovers take: unfinished copies (delete them
+  under Import, Safety copies) and kept pre-encrypt copies (delete them yourself from the folder that holds the store)
   (row 1225).
 - **One unencrypted file, one engine at a time** (row 1019): while the app holds an unencrypted database file through
   its encryption library (merging a backup, sealing an import's staged copy), its own standard opens of that file

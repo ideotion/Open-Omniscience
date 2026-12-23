@@ -8,7 +8,8 @@ why the drive is full. What is pinned here:
 
 * the refusal says how much of the drive those copies take and where each kind goes, in a sentence of its own after the room
   sentence: unfinished encrypted copies under Import, Safety copies (the list that shows them), the plaintext snapshots from the
-  data folder by hand (no list in the app offers them); a replaced file's second name is not counted (the app removes it at the
+  folder that holds the store, by hand (no list in the app offers them); neither is called "encrypted", which only a header read
+  may say (R1039), and a file with a second name is not counted (deleting one name frees nothing); a replaced file's second name is not counted (the app removes it at the
   next unlock, and a stop just before a swap leaves it as a second name of the store itself); with no such copy nothing is added;
 * the copies are counted by one folder listing and ``lstat`` only: never opened (R789), a link or a folder with the same name is
   not counted, another store's copies are not counted, and NOTHING is removed (R1035, R1039: only the erase path the person
@@ -82,12 +83,18 @@ def test_what_is_not_such_a_copy_is_not_counted(tmp_path):
     assert encrypt_tool.leftover_copies_beside(p) == (0, 0)
 
 
-def test_a_second_name_of_the_store_itself_takes_no_room_and_is_not_counted(tmp_path):
-    """Reads B and S2 of #2775: deleting a hard link of the live store frees nothing."""
+def test_a_file_with_a_second_name_takes_no_room_and_is_not_counted(tmp_path):
+    """Reads of #2775: deleting one name of a file that has another (the live store, another store, another copy) frees nothing, and
+    the Delete under Import, Safety copies refuses it."""
     p = _store(tmp_path)
+    other = tmp_path / "custody_log.db"
+    other.write_bytes(b"x" * 5000)
     try:
         os.link(p, tmp_path / f"corpus.db.enc-{TS}")
         os.link(p, tmp_path / f"pre-encrypt-{TS}-corpus.db")
+        os.link(other, tmp_path / "corpus.db.enc-20261201T000000Z")
+        (tmp_path / "corpus.db.enc-20261202T000000Z").write_bytes(b"y" * 300)
+        os.link(tmp_path / "corpus.db.enc-20261202T000000Z", tmp_path / "corpus.db.enc-20261203T000000Z")
     except OSError:
         pytest.skip("no hard links here")
     assert encrypt_tool.leftover_copies_beside(p) == (0, 0)
@@ -95,13 +102,15 @@ def test_a_second_name_of_the_store_itself_takes_no_room_and_is_not_counted(tmp_
 
 def test_the_unfinished_copies_are_the_ones_import_safety_copies_lists():
     """The sentence sends the person to Import, Safety copies for the ``.enc`` copies only: that list (enc_leftover.NAME) shows
-    exactly those; the snapshot is sent to the data folder."""
+    exactly those; the snapshot is sent to the folder that holds the store. R1039: "encrypted" is said from a copy's header, never its
+    name, and these are counted by name only."""
     from src.database import enc_leftover
 
     assert enc_leftover.NAME.match(f"corpus.db.enc-{TS}")
     assert not enc_leftover.NAME.match(f"pre-encrypt-{TS}-corpus.db")
     assert "Import, Safety copies" in encrypt_tool.ROOM_LEFTOVERS
-    assert "Import" not in encrypt_tool.ROOM_SNAPSHOTS and "data folder" in encrypt_tool.ROOM_SNAPSHOTS
+    assert "Import" not in encrypt_tool.ROOM_SNAPSHOTS and "folder that holds it" in encrypt_tool.ROOM_SNAPSHOTS
+    assert " encrypted" not in encrypt_tool.ROOM_LEFTOVERS.lower() and "data folder" not in encrypt_tool.ROOM_SNAPSHOTS
 
 
 def test_a_folder_that_cannot_be_listed_counts_nothing_and_never_raises(tmp_path):
