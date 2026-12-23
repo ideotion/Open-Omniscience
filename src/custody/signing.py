@@ -147,6 +147,10 @@ class SigningError(RuntimeError):
     """Raised when signing cannot proceed (e.g. a requested algorithm is absent)."""
 
 
+class NotEd25519KeyError(SigningError):
+    """Row 1293: the key file holds (or opened to) a key of another algorithm, refused before OpenSSL reads it."""
+
+
 class PostQuantumUnavailable(SigningError):
     """Post-quantum signing is wanted and the log's key has an ML-DSA half, but this machine lacks the library: nothing
     is signed with the Ed25519 half alone (custody rows 42-44), and an entry stays owed until the library is back."""
@@ -292,7 +296,7 @@ def parse_ed25519_key(
         except TypeError:
             form = "pkcs8"  # a PEM that is itself password-protected
         except pem_bounds.NotEd25519:  # row 1293: refused before its parameters are read
-            raise SigningError(f"{path.name} does not hold an Ed25519 private key; this signer only uses Ed25519.") from None
+            raise NotEd25519KeyError(f"{path.name} does not hold an Ed25519 private key; this signer only uses Ed25519.") from None
         except (ValueError, UnsupportedAlgorithm):  # row 1293: an algorithm the library has no code for, too
             unreadable = True  # truncated, or a PEM of another kind (a public key, a certificate)
         if unreadable:
@@ -302,6 +306,20 @@ def parse_ed25519_key(
                 "(signatures made by the old key stay verifiable against its public key)."
             )
         if form == "pkcs8":
+            # row 1293: the protection's own form first, so a scheme this app never wrote or too many rounds is named
+            # as such, never as a missing or wrong passphrase
+            try:
+                pem_bounds.check_before_any_parse(raw)
+            except pem_bounds.KdfRefused:
+                raise SigningError(
+                    f"{path.name}: {pem_bounds.KDF_REFUSED}. Nothing is replaced for you: move it aside to have a new "
+                    "key made."
+                ) from None
+            except pem_bounds.Refused:
+                raise SigningError(
+                    f"{path.name} is password-protected in a form this app never wrote, so it was not read. Nothing is "
+                    "replaced for you: move it aside to have a new key made."
+                ) from None
             if not passphrase:
                 raise SigningError(
                     f"the signing key {path.name} is wrapped but no passphrase is held "
@@ -315,7 +333,7 @@ def parse_ed25519_key(
                     "key made."
                 ) from None
             except pem_bounds.NotEd25519:
-                raise SigningError(
+                raise NotEd25519KeyError(
                     f"{path.name} does not hold an Ed25519 private key; this signer only uses Ed25519."
                 ) from None
             except Exception:  # noqa: BLE001 - a wrong passphrase and a damaged file end here alike

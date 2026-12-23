@@ -8471,7 +8471,7 @@
   "not met": "не достигнут",
   "not observed yet": "ещё не наблюдалось",
   "not offered": "не предлагается",
-  "not one Ed25519 private key in a form this app writes (another kind of key, several in one file, or a damaged file), so it was not read; it is not written and stays in the backup": "это не один закрытый ключ Ed25519 в форме, которую записывает это приложение (ключ другого типа, несколько ключей в одном файле или повреждённый файл), поэтому он не был прочитан; он не записывается и остаётся в резервной копии",
+  "not one Ed25519 private key in a form this app writes (another kind of key, several in one file, a password protection this app never used, or a damaged file), so it was not read; it is not written and stays in the backup": "это не один закрытый ключ Ed25519 в форме, которую записывает это приложение (ключ другого типа, несколько ключей в одном файле, защита паролем, которую это приложение никогда не использовало, или повреждённый файл), поэтому он не был прочитан; он не записывается и остаётся в резервной копии",
   "not read": "не прочитано",
   "not recorded": "не измерено",
   "not recorded for the corpus": "корпус: не измерено",

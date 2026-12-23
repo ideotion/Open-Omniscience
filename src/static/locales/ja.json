@@ -8471,7 +8471,7 @@
   "not met": "未達成",
   "not observed yet": "まだ観測されていません",
   "not offered": "提供されていません",
-  "not one Ed25519 private key in a form this app writes (another kind of key, several in one file, or a damaged file), so it was not read; it is not written and stays in the backup": "このアプリが書き込む形式の Ed25519 秘密鍵 1 つではない（別の種類の鍵、1 つのファイルに複数、または破損したファイル）ため、読み込まれませんでした。書き込まれず、バックアップに残ります",
+  "not one Ed25519 private key in a form this app writes (another kind of key, several in one file, a password protection this app never used, or a damaged file), so it was not read; it is not written and stays in the backup": "このアプリが書き込む形式の Ed25519 秘密鍵 1 つではない（別の種類の鍵、1 つのファイルに複数、このアプリが一度も使ったことのないパスワード保護、または破損したファイル）ため、読み込まれませんでした。書き込まれず、バックアップに残ります",
   "not read": "未読み取り",
   "not recorded": "未記録",
   "not recorded for the corpus": "コーパス：未記録",

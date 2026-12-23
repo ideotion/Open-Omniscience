@@ -8471,7 +8471,7 @@
   "not met": "no cumplido",
   "not observed yet": "aún no observado",
   "not offered": "no ofrecido",
-  "not one Ed25519 private key in a form this app writes (another kind of key, several in one file, or a damaged file), so it was not read; it is not written and stays in the backup": "no es una única clave privada Ed25519 en un formato que esta aplicación escribe (otro tipo de clave, varias en un archivo o un archivo dañado), así que no se leyó; no se escribe y permanece en la copia de seguridad",
+  "not one Ed25519 private key in a form this app writes (another kind of key, several in one file, a password protection this app never used, or a damaged file), so it was not read; it is not written and stays in the backup": "no es una única clave privada Ed25519 en un formato que esta aplicación escribe (otro tipo de clave, varias en un archivo, una protección con contraseña que esta aplicación nunca usó o un archivo dañado), así que no se leyó; no se escribe y permanece en la copia de seguridad",
   "not read": "no leído",
   "not recorded": "no registrado",
   "not recorded for the corpus": "no registrado para el corpus",

@@ -176,8 +176,22 @@ def test_a_password_protected_key_outside_the_one_scheme_is_refused_before_any_d
         signing.parse_ed25519_key(tmp_path / "key.pem", raw, PASS)
     if scheme == "rounds":
         assert "asks for more key-derivation work than this app ever writes" in str(got.value)
-    else:  # never named as too much work: it is a scheme this app never wrote
-        assert "key-derivation" not in str(got.value)
+    else:  # never named as too much work, nor as a wrong passphrase: it is a scheme this app never wrote
+        assert "password-protected in a form this app never wrote" in str(got.value)
+    # with no passphrase held, the form is still named first rather than "unlock the app"
+    with pytest.raises(signing.SigningError) as unheld:
+        signing.parse_ed25519_key(tmp_path / "key.pem", raw, None)
+    assert str(unheld.value) == str(got.value)
+
+
+def test_an_openssh_key_is_named_unreadable_never_another_algorithm(no_openssl_parse, tmp_path):
+    raw = Ed25519PrivateKey.generate().private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.OpenSSH, serialization.NoEncryption()
+    )
+    with pytest.raises(signing.SigningError, match="not a readable PEM private key"):
+        signing.parse_ed25519_key(tmp_path / "k.pem", raw, None)
+    with pytest.raises(ev.EvidenceKeyError, match="not a readable PEM private key"):
+        ev._parse_key(tmp_path / "k.pem", raw, None)
 
 
 def test_the_encrypted_form_within_the_bound_loads_and_a_wrong_passphrase_is_not_called_too_much_work(tmp_path):
@@ -199,6 +213,14 @@ def test_an_encrypted_key_of_another_algorithm_is_refused_after_opening_before_o
     monkeypatch.setattr(pem_bounds.serialization, "load_der_private_key", boom)
     with pytest.raises(signing.SigningError, match="does not hold an Ed25519"):
         signing.parse_ed25519_key(tmp_path / "key.pem", raw, PASS)
+
+
+def test_a_carried_encrypted_key_of_another_algorithm_is_named_not_left_as_unopened(tmp_path):
+    from src.backup import merge
+
+    raw = _protected(Ed448PrivateKey.generate(), PASS)
+    why = merge._reseal_key("ed25519", tmp_path / "ed.pem", raw, [b"held", b"other", PASS], b"held")
+    assert why == merge._KEY_NOT_A_FORM_WRITTEN
 
 
 def test_the_load_skips_rsa_checks_as_a_second_layer(monkeypatch, tmp_path):

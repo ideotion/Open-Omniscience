@@ -8471,7 +8471,7 @@
   "not met": "未达标",
   "not observed yet": "尚未出现",
   "not offered": "未提供",
-  "not one Ed25519 private key in a form this app writes (another kind of key, several in one file, or a damaged file), so it was not read; it is not written and stays in the backup": "不是本应用所写格式的单个 Ed25519 私钥（其他类型的密钥、一个文件中有多个密钥，或文件已损坏），因此未读取；不会写入，仍保留在备份中",
+  "not one Ed25519 private key in a form this app writes (another kind of key, several in one file, a password protection this app never used, or a damaged file), so it was not read; it is not written and stays in the backup": "不是本应用所写格式的单个 Ed25519 私钥（其他类型的密钥、一个文件中有多个密钥、本应用从未使用过的密码保护方式，或文件已损坏），因此未读取；不会写入，仍保留在备份中",
   "not read": "未读取",
   "not recorded": "未记录",
   "not recorded for the corpus": "语料库：未记录",
