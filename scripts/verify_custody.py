@@ -50,7 +50,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.custody.log import ACCEPTED_UNENDORSED_NOTE, scope_note, verify_export_report  # noqa: E402
-from src.reporting.console_text import console_field, console_safe  # noqa: E402
+from src.reporting.console_text import (  # noqa: E402
+    console_field,
+    console_safe,
+    console_wrap,
+    result_line,
+    use_stream,
+)
 
 
 def _say(line: object, *, file=None) -> None:
@@ -63,6 +69,7 @@ def main(argv: list[str]) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="backslashreplace")
+    use_stream(sys.stdout)  # row 1214: measure what this console will really print
     args = [a for a in argv[1:] if not a.startswith("--")]
     flags = {a for a in argv[1:] if a.startswith("--")}
     unknown = flags - {"--pin", "--accept-unendorsed-rotation"}
@@ -82,7 +89,10 @@ def main(argv: list[str]) -> int:
         # A file cut mid-record is not JSON at all: refused by name, never a traceback.
         _say("VERIFIED       : False")
         _say("ISSUES:")
-        _say(f"  - not a readable custody bundle ({type(exc).__name__}: {exc}); a file cut mid-record reads like this")
+        for line in console_wrap(f"not a readable custody bundle ({type(exc).__name__}: {exc}); a file cut mid-record "
+                                 "reads like this", first="  - ", rest="    "):
+            _say(line)
+        _say(result_line(1, "NOT VERIFIED"))
         return 1
     if not isinstance(bundle, dict):
         bundle = {"entries": bundle}
@@ -96,29 +106,69 @@ def main(argv: list[str]) -> int:
     # From the signed head when there is one (row 46): the bundle's top-level copies are not signed.
     raw_head = bundle.get("head")
     shown: dict = raw_head if isinstance(raw_head, dict) else bundle
-    _say(f"log_version    : {console_field(shown.get('log_version'))}")
-    _say(f"item_id        : {console_field(shown.get('item_id'))}")
-    _say(f"entry_count    : {console_field(shown.get('entry_count'))}")
-    _say(f"signer ed25519 : {console_field(signer.get('ed25519_pub'))}")
-    _say(f"signer ml-dsa  : {console_field(signer.get('ml_dsa_variant'))} {console_field(signer.get('ml_dsa_pub'))}")
+    # row 1214 (round 6 security reads): each bundle value alone at the end of its own line, cut so label and value
+    # fit 79 columns; a key is shown whole only when it is hex (compared by eye; hex cannot spell a verdict)
+    _say(f"log_version    : {console_field(shown.get('log_version'), limit=62, whole_hex=False)}")
+    _say(f"item_id        : {console_field(shown.get('item_id'), limit=62, whole_hex=False)}")
+    _say(f"entry_count    : {console_field(shown.get('entry_count'), limit=62, whole_hex=False)}")
+    _say(f"signer ed25519 : {console_field(signer.get('ed25519_pub'), limit=62)}")
+    # row 1228: the signer block is not signed, and nothing compares its ml_dsa_variant with anything. The variant
+    # shown as the signer's is the head signature's own (the one its check used); the bundle's named variant is shown
+    # only as unsigned text, when there is no ML-DSA key or when it differs from the signature's
+    has_ml_key = isinstance(signer.get("ml_dsa_pub"), str) and bool(signer.get("ml_dsa_pub"))
+    # read from the raw bundle whatever the verdict was, so every shape is taken apart by hand: never a traceback
+    raw_head_sig = bundle.get("head_signature")
+    raw_ml = raw_head_sig.get("ml_dsa") if isinstance(raw_head_sig, dict) and raw_head_sig.get("algorithm") == "hybrid" \
+        else None
+    signed_variant = raw_ml.get("variant") if has_ml_key and isinstance(raw_ml, dict) else None
+    if not isinstance(signed_variant, str):
+        signed_variant = None
+    named = signer.get("ml_dsa_variant")
+    if not has_ml_key:
+        _say("signer ml-dsa  : none (no ML-DSA key in this bundle, so nothing checked it)")
+    elif signed_variant is None:
+        _say("signer ml-dsa  : none (the head signature has no ML-DSA half)")
+    else:
+        _say(f"signer ml-dsa  : {console_field(signed_variant, limit=62, whole_hex=False)}")
+    if named is not None and named != signed_variant:
+        _say(f"  unsigned text: {console_field(named, limit=62, whole_hex=False)}")
+    _say(f"  ml-dsa key   : {console_field(signer.get('ml_dsa_pub'), limit=62)}")
+    # row 1227 (security read): these lines are what the bundle carries; only a pass checks them against its head
+    _say("signer checked : " + ("yes (the keys above; lines marked unsigned text are not)" if ok else "no (the check failed: lines above are the bundle's word)"))
     if ok:  # what a "verified" covers, said only beside one
-        _say(f"scope          : {scope_note(bundle, report['notes'])}")
+        # row 1227: a line that may quote the bundle is wrapped by this script, every continuation indented, so no
+        # row of the bundle's text starts at column 0 where it could read as a verdict
+        for line in console_wrap(scope_note(bundle, report["notes"]), first="scope          : ", rest=" " * 17):
+            _say(line)
         for n in report["notes"]:
-            _say(f"key rotation   : {n}")
+            for line in console_wrap(n, first="key rotation   : ", rest=" " * 17):
+                _say(line)
         # R714: an old-format bundle is never reported as equal to a new one.
-        _say(f"format         : {report['format_note'] or 'the signed head commits to every entry hash'}")
+        for line in console_wrap(report["format_note"] or "the signed head commits to every entry hash",
+                                 first="format         : ", rest=" " * 17):
+            _say(line)
     unendorsed = ok and report["accepted_unendorsed"]
-    _say(f"VERIFIED       : {ok}" + (" (old format: weaker guarantee)" if ok and report["format_note"] else "")
-          + (f" -- UNENDORSED KEY CHANGE ACCEPTED: {ACCEPTED_UNENDORSED_NOTE}" if unendorsed else ""))
+    verdict = (f"{ok}" + (" (old format: weaker guarantee)" if ok and report["format_note"] else "")
+               + (f" -- UNENDORSED KEY CHANGE ACCEPTED: {ACCEPTED_UNENDORSED_NOTE}" if unendorsed else ""))
+    for line in console_wrap(verdict, first="VERIFIED       : ", rest=" " * 17):
+        _say(line)
     if issues:
         _say("ISSUES:")
         for i in issues:
-            _say(f"  - {i}")
+            for line in console_wrap(i, first="  - ", rest="    "):
+                _say(line)
     if not ok:
-        return 1
-    if unendorsed:
-        return 4  # R716: never a plain "verified" when an unendorsed key change was accepted
-    return 3 if report["format_note"] else 0  # R714: never the same answer for the weaker format
+        code, meaning = 1, "NOT VERIFIED"
+    elif unendorsed:
+        # R716: never a plain "verified" when an unendorsed key change was accepted
+        code, meaning = 4, "verified, unendorsed key change accepted"  # fits one 79-column row
+    elif report["format_note"]:
+        code, meaning = 3, "verified, older and weaker bundle format"  # R714: never the same answer
+    else:
+        code, meaning = 0, "VERIFIED"
+    # row 1227 (coordinator ruling): the verdict again, last, from the exit code alone: no bundle text is on this line
+    _say(result_line(code, meaning))
+    return code
 
 
 if __name__ == "__main__":

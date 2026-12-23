@@ -1028,6 +1028,24 @@
     // it. A bare string or no argument keeps the Search tab's behaviour exactly.
     // Returns null when nothing scopes the report, and the CALLER says so -- this
     // helper never toasts, so the two messages stay each button's own.
+    // Row 1214 (R1101): how Search read the query (the one lens every search request carries: cross-language expansion,
+    // its cap, the reader's language, sense choices; exact mode and NEAR from the advanced search), sent with a search
+    // scope so the file holds exactly the article set Search showed.
+    function _reportReading(p) {
+      const base = new URLSearchParams(p || "");
+      const q = (typeof _anApplyLens === "function") ? _anApplyLens(base) : base;
+      const out = {expand: q.get("expand") !== "false", literal_cap: q.get("literal_cap") !== "false"};
+      const lang = q.get("ui_lang") || ((window.OOI18N && OOI18N.current) ? OOI18N.current() : "");
+      if (lang) out.ui_lang = lang;
+      const senses = q.getAll("sense");
+      if (senses.length) out.sense = senses;
+      const ex = q.get("exact");
+      if (ex === "true" || ex === "1") out.exact = true;
+      const near = parseInt(q.get("near") || "", 10);
+      if (!isNaN(near)) out.near = near;
+      return out;
+    }
+
     function _reportScope(arg) {
       if (arg && typeof arg.get === "function") {          // URLSearchParams
         const ids = (arg.get("article_ids") || "")
@@ -1039,10 +1057,13 @@
           return {article_ids: ids, case_name: lab || null};
         }
         const q = (arg.get("query") || "").trim();
-        return q ? {query: q, case_name: q} : null;
+        return q ? Object.assign({query: q, case_name: q}, _reportReading(arg)) : null;
       }
       const q = (arg != null ? String(arg) : ($("q") ? $("q").value : "")).trim();
-      return q ? {query: q, case_name: q} : null;
+      if (!q) return null;
+      // the Search tab's own request: its query and its advanced reading, through the same lens
+      const p = (arg == null && typeof searchParams === "function") ? searchParams() : new URLSearchParams({query: q});
+      return Object.assign({query: q, case_name: q}, _reportReading(p));
     }
 
     async function exportMethods(scope) {
@@ -1986,7 +2007,12 @@
                            // more than one source folder: another folder's originals may already be gone (said, never hidden)
                            ? tf("Originals deleted: {removed}. In at least one model folder, a copied file and its original no longer read as the same bytes just before deletion, or one could not be read, so every original in that folder was kept.", {removed: n(r.removed)})
                            : t("Nothing was deleted: just before deletion, a copied model file and its original no longer read as the same bytes, or one could not be read, so every original was kept. Either file may be damaged: check that the model works from its original folder before removing anything."))
-                        : (r.reason || t("Could not copy the models."))), r.ok ? "" : "err");
+                        // Row 1016 (R1060), Windows: a copy could not be held shut to writing and deleting before its check.
+                        : r.why === "copy-not-held"
+                          ? (r.removed
+                             ? tf("Originals deleted: {removed}. In at least one model folder, another program had a copied file open for changing or deleting, or that file was no longer the one the app had checked, so every original in that folder was kept.", {removed: n(r.removed)}) + " " + t("It can also mean that this drive or the system would not let the app hold the copy shut to changes.")
+                             : t("Nothing was deleted: just before deletion, another program had a copied model file open for changing or deleting, or that file was no longer the one the app had checked, so every original was kept. Close programs that may use the models folder and try again. If it happens again, check that the model works from its original folder before removing anything.") + " " + t("It can also mean that this drive or the system would not let the app hold the copy shut to changes."))
+                          : (r.reason || t("Could not copy the models."))), r.ok ? "" : "err");
       } catch (e) {
         toast(_apiErrorMessage ? _apiErrorMessage(e) : String(e), "err");
       } finally {

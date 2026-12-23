@@ -380,6 +380,32 @@
     // Drawn in the page's language, like every t() line: a surface follows a language switch when it redraws. (A
     // keyed constant could go in as English for the i18n walker to re-translate on a switch, but the walker skips
     // every [data-i18n-dyn] container, where that English would then stand unlabelled.)
+    // Row 1276 (R1125): the PDF reader's refusals, in the active language. The server stores
+    // "refused by a safety limit (<cause>)", "<n> of <m> pages unreadable" or "... ended
+    // unexpectedly (code <c>)" (src/ingest/pdf.py's REASON_* sentences);
+    // anything else returns null and stays the server's own words.
+    function ooPdfReasonText(reason) {
+      if (typeof reason !== "string") return null;
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : (s) => s;
+      const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf
+        : ((s, v) => String(s).replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null) ? String(v[k]) : m));
+      const causes = {
+        "time": "Refused by a safety limit: time",
+        "text size": "Refused by a safety limit: text size",
+        "memory": "Refused by a safety limit: memory",
+        "page count": "Refused by a safety limit: page count",
+        "pdf structure": "Refused by a safety limit: PDF structure",
+        "a reader limit on a page": "Refused by a safety limit: a reader limit on a page",
+      };
+      const limit = /^refused by a safety limit \((.+)\)$/.exec(reason);
+      if (limit) return causes[limit[1]] ? t(causes[limit[1]]) : null;
+      const pages = /^(\d+) of (\d+) pages unreadable$/.exec(reason);
+      if (pages) return tf("{n} of {m} pages could not be read; not stored", {n: fmtNum(+pages[1], 0), m: fmtNum(+pages[2], 0)});
+      const ended = /^pdf extraction failed: the reader process ended unexpectedly \(code (-?\d+|unknown)\)$/.exec(reason);
+      if (ended) return tf("The PDF reader stopped unexpectedly (code {code}); not stored", {code: ended[1]});
+      return null;
+    }
+
     function ooSaidHtml(obj, field) {
       const r = _ooSaidFramed(obj, field);
       if (!r.english) return esc(r.text);
@@ -2551,6 +2577,7 @@
       // Row 1127: keep each entry byte-equal to its Python constant (the test reads both).
       const _OO_WHOLE_REFUSALS = [
         "This action is accepted only from the app's own page; reload the page and try again.",
+        "This request did not carry the app's action token (X-OO-Action-Token): reload the page and try again. A script reads the token from GET /api/legal/action-token.",
         "The AI install window reached its deadline. The download that had already started was allowed to finish, but this new install step needs the network again: allow the AI install online to continue.",
         "Network is OFF (airplane mode): refusing the next vLLM install step. Turn airplane mode off, or allow the AI install to go online on its own.",
         "Network is OFF (airplane mode): refusing to install vLLM. Turn airplane mode off, or allow the AI install to go online on its own.",
@@ -2565,8 +2592,8 @@
         "None of this search's most relevant matches passes its filters, and the full count could not be made; narrow the search words so the run can reach every match.",
       ];
       // Row 1127 (G-7): fixed server refusals, each one whole sentence, shown in the reader's language. The texts are the Python
-      // constants, pinned by tests/test_server_refusals_translated_row1127.py: the per-start token refusal (src/api/action_token.py
-      // REFUSED), the AI install refusals (src/llm/install_transport.py PAST_DEADLINE_REFUSAL and the airplane-mode ones of
+      // constants, pinned by tests/test_server_refusals_translated_row1127.py: the per-start token refusals (src/api/action_token.py
+      // REFUSED, and MISSING for any action sent without the token, row 1217), the AI install refusals (src/llm/install_transport.py PAST_DEADLINE_REFUSAL and the airplane-mode ones of
       // ollama.py, installer.py, vllm_lifecycle.py) and the refusals for encrypting a library stored in parts
       // (src/database/encrypt_segments.py), and an AI run's refusal when the search's cut left it nothing (src/api/selection_cut.py,
       // rows 1140/1141).
@@ -3392,6 +3419,9 @@
           if (a.includes("cancel"))
             acts.push(`<button class="tiny secondary" data-on-click="jobCancel(${esc(JSON.stringify(j.id))})">${esc(t("Cancel"))}</button>`);
         }
+        // Row 1232: an import run that left backups out at its start (passphrase) says how many; the import view names them.
+        if (j.id === "import-queue" && Number(j.items_left_out) > 0)
+          prog += `<div class="muted" style="font-size:11px">${esc(ooLabelText(t("Left out"), fmtNum(Number(j.items_left_out), 0)))}</div>`;
         const qpos = j.queue_position ? ` <span class="muted">#${j.queue_position} ${esc(t("in queue"))}</span>` : "";
         // A fixed job label is keyed ×12; one carrying a value arrives as a frame (_jobLabel).
         return `<div style="display:flex;align-items:center;gap:8px;padding:3px 0;flex-wrap:wrap">` +
@@ -4130,6 +4160,10 @@
       } else {
         msg = d;
       }
+      // Row 1217: the refusal of an action sent without the app's token (marked by its own answer header) is one of
+      // ooServerText's whole sentences, so the reader sees it in their language.
+      if (typeof msg === "string" && res && res.headers && typeof res.headers.get === "function"
+          && res.headers.get("X-OO-Action-Token-Refused") && typeof ooServerText === "function") msg = ooServerText(msg);
       if (msg) return msg;
       return res ? (res.status + " " + res.statusText) : ((data && data.message) || String(data || ""));
     }

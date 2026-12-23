@@ -1669,6 +1669,8 @@ O verificador de custódia sai com 0 quando verificado, 3 para o formato de paco
 porque você passou `--accept-unendorsed-rotation`: a sua linha VERIFIED diz então que a mudança de chave não foi endossada, nunca um
 simples "verificado", já que aceitá-la não prova nada sobre quem fez essa mudança.
 
+**O código de saída é o resultado.** Cada verificador offline (`verify_custody.py`, `verify_evidence.py`, `verify_claim_trail.py`) termina com uma linha `RESULT` construída apenas a partir do seu código de saída; a sua própria linha `VERIFIED` diz o mesmo. Qualquer outra linha que pareça um veredito é texto citado do pacote, e se algo na tela contradisser `RESULT`, a resposta é `RESULT`.
+
 O projeto completo — e exatamente o que cada mecanismo prova e **não** prova — está
 em [`docs/USER_MANUAL.md`](USER_MANUAL.md). *(Uma reformulação planejada para tornar
 esta aba à prova de leigos e em grande parte automática está registrada em

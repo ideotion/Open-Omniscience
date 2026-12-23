@@ -29,6 +29,9 @@ EXPECTED = {
     ("api/unlock.py", "encrypt_db"),
     ("api/unlock.py", "_unlock_locked"),
     ("api/unlock.py", "create_db"),
+    # Row 1021 (R1062): the encryption at a start asked for it, from the "encrypt-at-start" state, which the lock gate treats as
+    # locked (no corpus served, nothing opened); it closes the plaintext-era serves after it holds the key all the same.
+    ("api/unlock.py", "encrypt_at_start_now"),
     ("backup/country_migration.py", "main"),
 }
 
@@ -69,5 +72,6 @@ def test_no_restore_or_repair_path_sets_a_key():
 def test_the_encryption_in_place_closes_the_plaintext_era_serves_after_it_holds_the_key():
     from tests.js_source_helper import python_function_source
 
-    body = python_function_source((ROOT / "api/unlock.py").read_text(encoding="utf-8"), "encrypt_db")
-    assert body.index("set_passphrase(body.passphrase)") < body.index("_close_plaintext_serves()")
+    for name in ("encrypt_db", "encrypt_at_start_now"):
+        body = python_function_source((ROOT / "api/unlock.py").read_text(encoding="utf-8"), name)
+        assert body.index("set_passphrase(body.passphrase)") < body.index("_close_plaintext_serves()"), name

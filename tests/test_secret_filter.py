@@ -851,6 +851,7 @@ _BUILDERS = frozenset(
 #: every other handler that exists then: the module names the filter, so it is not listed here.)
 _HANDLER_CLASSES = {
     "monitoring/vitals_history.py": "``_CountHandler`` counts the records by logger and level and keeps no text of them",
+    "ingest/pdf_child.py": "``_Lost`` counts pypdf's lost-page records by their message template, in the reader child, and keeps no text of them",
 }
 
 

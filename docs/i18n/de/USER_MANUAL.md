@@ -1679,6 +1679,8 @@ Die Verwahrungsprüfung endet mit 0, wenn geprüft, mit 3 für das ältere, schw
 weil Sie `--accept-unendorsed-rotation` übergeben haben: Ihre VERIFIED-Zeile sagt dann, dass der Schlüsselwechsel unbestätigt war, nie ein
 schlichtes „verified“, da das Akzeptieren nichts darüber beweist, wer diesen Wechsel vorgenommen hat.
 
+**Der Exit-Code ist das Ergebnis.** Jedes Offline-Prüfprogramm (`verify_custody.py`, `verify_evidence.py`, `verify_claim_trail.py`) endet mit einer `RESULT`-Zeile, die allein aus seinem Exit-Code gebildet wird; seine eigene `VERIFIED`-Zeile sagt dasselbe. Jede andere Zeile, die wie ein Urteil aussieht, ist aus dem Paket zitierter Text, und wenn irgendetwas auf dem Bildschirm `RESULT` widerspricht, gilt `RESULT`.
+
 Der vollständige Entwurf — und genau, was jeder Mechanismus beweist und was er **nicht** beweist — steht
 in [`docs/USER_MANUAL.md`](USER_MANUAL.md). *(Eine geplante Überarbeitung, die
 diesen Reiter narrensicher und weitgehend automatisch machen soll, ist festgehalten in

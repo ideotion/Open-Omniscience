@@ -1699,6 +1699,8 @@ El verificador de custodia sale con 0 cuando verifica, con 3 para el formato de 
 porque usted pasó `--accept-unendorsed-rotation`: su línea VERIFIED dice entonces que el cambio de clave no estaba avalado, nunca un
 simple «verificado», ya que aceptarlo no demuestra nada sobre quién hizo ese cambio.
 
+**El código de salida es el resultado.** Cada verificador sin conexión (`verify_custody.py`, `verify_evidence.py`, `verify_claim_trail.py`) termina con una línea `RESULT` construida solo a partir de su código de salida; su propia línea `VERIFIED` dice lo mismo. Cualquier otra línea que parezca un veredicto es texto citado del paquete, y si algo en la pantalla contradice `RESULT`, la respuesta es `RESULT`.
+
 El diseño completo, y exactamente lo que cada mecanismo demuestra y lo que **no** demuestra, está
 en [`docs/USER_MANUAL.md`](USER_MANUAL.md). *(Una revisión prevista para que
 esta pestaña sea a prueba de errores y en gran parte automática se recoge en

@@ -205,7 +205,7 @@ def test_a_staged_member_is_not_sealed_while_a_standard_connection_holds_it(tmp_
     try:
         with pytest.raises(staged_key.StagedKeyError) as e:
             staged_key.seal_plaintext(p)
-        assert str(e.value) == staged_key.NOT_PREPARED
+        assert str(e.value) == staged_key.IN_USE_HERE  # row 1190: held elsewhere in this app
         assert p.read_bytes() == before and not staged_key.is_keyed(p)
         assert not p.with_name(p.name + ".sealing").exists()
     finally:
@@ -224,7 +224,7 @@ _DIRECT_SQLCIPHER_CONNECTS = {
                                "creates encrypted (no caller holds such a file through the standard library), and row "
                                "1020's private plaintext copies (no other connection knows their name)"),
     "backup/staged_key.py": (2, "_open_with: keyed opens of registered sealed staging files only"),
-    "database/segment_open.py": (2, "in-memory connections"),
+    "database/segment_open.py": (3, "in-memory connections (the ANALYZE probe, the reference schema, and row 1105 A's list schema)"),
     "database/verify.py": (1, "in-memory probe"),
     "monitoring/machine_record.py": (2, "in-memory probes"),
     "monitoring/merge_diag.py": (3, "the diagnostic's in-memory probe and the two scratch files it makes and closes"),
@@ -260,7 +260,8 @@ def test_every_keyless_sqlcipher3_open_of_a_plaintext_file_goes_through_the_host
     assert branch.count("open_hosted(") == 2, "the sqlcipher_host branch opens through open_hosted"
     assert "open_hosted(" in inspect.getsource(staged_key.seal_plaintext)
     assert "refuse_keyless_attach_beside_standard(" in inspect.getsource(connect_mod.attach)
-    assert "keyless_attach_refusal(" in inspect.getsource(lane_merge._attach)
+    assert "_refuse_beside_other_library(" in inspect.getsource(lane_merge._attach)  # row 1190: inside sqlite_opening()
+    assert "keyless_attach_refusal(" in inspect.getsource(lane_merge._refuse_beside_other_library)
     src = Path(connect_mod.__file__).resolve().parents[1]
     connects: dict[str, int] = {}
     attaches: dict[str, int] = {}

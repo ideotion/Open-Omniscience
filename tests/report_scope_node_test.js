@@ -31,14 +31,22 @@ function extract(name) {
 }
 
 // $() is the app's id lookup; the two ids this resolver can touch are stubbed.
-function build(stubs) {
+// Row 1214: a query scope also carries Search's own reading (expansion, cap, senses,
+// NEAR) through _reportReading, so the file holds the set Search showed. `lens`, when
+// given, stands in for the analysis window's _anApplyLens; `sp` for searchParams().
+function build(stubs, lens, sp) {
   const src =
     "const _els = " + JSON.stringify(stubs) + ";\n" +
+    "const window = {};\n" +
     "function $(id){ return Object.prototype.hasOwnProperty.call(_els, id)" +
     " ? {textContent: _els[id], value: _els[id]} : null; }\n" +
+    (lens ? "const _anApplyLens = " + lens + ";\n" : "") +
+    (sp ? "const searchParams = " + sp + ";\n" : "") +
+    extract("_reportReading") + "\n" +
     extract("_reportScope") + "\nreturn _reportScope;";
   return new Function(src)();
 }
+const READ = {expand: true, literal_cap: true};   // the default reading: Search's own
 
 // --- an id-seeded corpus reaches the endpoint that was already waiting for it --- //
 const withIds = build({"an-query": "“Rare earth supply”"});
@@ -61,15 +69,31 @@ assert.deepStrictEqual(unlabelled.article_ids, [9]);
 
 // --- a query-defined corpus is unchanged --------------------------------------- //
 const q = build({})(new URLSearchParams("query=lithium+mining&source=x"));
-assert.deepStrictEqual(q, {query: "lithium mining", case_name: "lithium mining"});
+assert.deepStrictEqual(q, Object.assign({query: "lithium mining", case_name: "lithium mining"}, READ));
 assert.ok(!("article_ids" in q));
 
 // --- the Search tab's own call shapes keep working exactly ---------------------- //
 assert.deepStrictEqual(build({q: "cobalt"})(undefined),
-  {query: "cobalt", case_name: "cobalt"}, "no argument reads the Search tab input");
+  Object.assign({query: "cobalt", case_name: "cobalt"}, READ), "no argument reads the Search tab input");
 assert.deepStrictEqual(build({q: "  cobalt  "})(undefined).query, "cobalt");
 assert.deepStrictEqual(build({})("typed string"),
-  {query: "typed string", case_name: "typed string"}, "a bare string still scopes");
+  Object.assign({query: "typed string", case_name: "typed string"}, READ), "a bare string still scopes");
+
+// --- row 1214: the lens Search applied travels with the query ------------------- //
+const LENS = "(q) => { q.set('expand', 'false'); q.set('literal_cap', 'false'); q.set('ui_lang', 'fr');" +
+  " q.append('sense', 'bank:r1'); q.append('sense', 'bat:r2'); return q; }";
+assert.deepStrictEqual(build({}, LENS)(new URLSearchParams("query=bank")),
+  {query: "bank", case_name: "bank", expand: false, literal_cap: false, ui_lang: "fr", sense: ["bank:r1", "bat:r2"]},
+  "expansion off, cap off, language and every pinned sense travel as Search sent them");
+assert.deepStrictEqual(build({}, null)(new URLSearchParams("query=x&exact=true&near=12")),
+  Object.assign({query: "x", case_name: "x"}, READ, {exact: true, near: 12}),
+  "exact mode and an explicit NEAR distance travel too");
+assert.deepStrictEqual(build({}, null)(new URLSearchParams("query=x&near=abc")),
+  Object.assign({query: "x", case_name: "x"}, READ), "an unparsable NEAR is not sent");
+// the Search tab (no argument) reads through searchParams(), not a bare query
+const SP = "() => new URLSearchParams('query=cobalt&exact=1')";
+assert.deepStrictEqual(build({q: "cobalt"}, null, SP)(undefined),
+  Object.assign({query: "cobalt", case_name: "cobalt"}, READ, {exact: true}));
 
 // --- nothing to scope returns null, so the CALLER owns its own message ---------- //
 assert.strictEqual(build({q: ""})(undefined), null);
