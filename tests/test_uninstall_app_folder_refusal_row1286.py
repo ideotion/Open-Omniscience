@@ -388,6 +388,18 @@ def test_a_linked_venv_in_the_apps_own_folder_is_said_as_a_link(tmp_path, monkey
     (app / ".venv").symlink_to(inner, target_is_directory=True)  # its target goes with the folder: nothing said to stay
     res = U.request_uninstall(confirm=True, remove_folder=True, src_dir=app, _spawn=lambda *a: None, _arm_shutdown=lambda: None)
     assert res["venv_link"] is None and U.NOTE_VENV_LINK not in [p["i18n"] for p in res["note_parts"]], res
+    data = app / "data"
+    data.mkdir()
+    monkeypatch.setenv("OO_DATA_DIR", str(data))
+    monkeypatch.setattr(U, "_folder_handles", lambda: False)  # the app folder is then kept whole (row 524): so is the target
+    res = U.request_uninstall(confirm=True, remove_folder=True, src_dir=app, _spawn=lambda *a: None, _arm_shutdown=lambda: None)
+    assert res["app_folder_kept"] and res["venv_link"] == str(app / ".venv"), res
+    assert [p["i18n"] for p in res["note_parts"]][0] == U.NOTE_STOP_LAUNCHERS, res["note_parts"]
+    monkeypatch.setattr(U, "_folder_handles", lambda: True)
+    (app / ".venv").unlink()
+    (data / "venv").mkdir()
+    (app / ".venv").symlink_to(data / "venv", target_is_directory=True)  # into a folder kept inside: it stays
+    assert U.plan_uninstall(app, remove_folder=True)["venv_link"] == str(app / ".venv")
     (app / ".venv").unlink()
     (app / ".venv").write_text("not a folder", encoding="utf-8")  # a plain file is no link and no virtualenv
     assert U.plan_uninstall(app, remove_folder=True)["venv_link"] is None
