@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-23,tests,row 1281: no test may connect outside the machine,shipped,PR #2776,tests/real_egress_guard.py tests/conftest.py tests/test_network_starts_collection.py tests/test_loopback_rule_r767.py,"A network-toggle test let the Wikipedia live lane connect to stream.wikimedia.org; it now stubs the lane. An audit-hook guard refuses and fails, by test id, target and thread, any connect that is not AF_UNIX or loopback or that goes to the environment's proxy; exempt only with allow_real_egress(reason=...)."
