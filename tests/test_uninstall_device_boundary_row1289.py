@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -36,6 +37,8 @@ def _shift(r, p):
 def _stat(p, *a, **k): return _shift(_real_stat(p, *a, **k), p)
 def _lstat(p, *a, **k): return _shift(_real_lstat(p, *a, **k), p)
 _os.stat, _os.lstat = _stat, _lstat
+if _real_stat in _os.supports_dir_fd:   # the stand-ins still take a folder handle, so the watcher keeps its by-handle walk
+    _os.supports_dir_fd = set(_os.supports_dir_fd) | {_stat, _lstat}
 '''
 
 
@@ -128,6 +131,7 @@ def test_a_secure_wipe_never_writes_or_removes_what_is_on_another_device(tmp_pat
     assert not (data / "annotations" / "n.json").exists() and not (data / "open_omniscience.db").exists(), text
     assert "kept untouched <data>/.../OTHERDEV in the data folder" in text, text
     assert "THE ERASE MAY BE INCOMPLETE" in text, text
+    assert ("went by path" not in text) == (by_handle and os.name == "posix"), text   # each arm walks the way it says
 
 
 @pytest.mark.skipif(not _can_mount(), reason="needs mount (root on Linux)")
@@ -587,3 +591,56 @@ def test_a_data_folder_that_is_a_link_is_said_kept_as_a_link_once_emptied(tmp_pa
     assert not os.listdir(real) and data.is_symlink(), text
     assert "is a link or a junction: what it leads to was emptied, and the link itself is kept" in text, text
     assert "remove it by hand" not in text, text
+
+
+def _watcher_reparse_boundary():
+    """The watcher's own ``reparse_boundary``, taken out of its source, so the tag rule runs on every system (Windows CI too)."""
+    src = U._WATCHER_SRC
+    a = src.index("def reparse_boundary(")
+    b = src.index("def boundary(", a)
+    ns: dict = {}
+    exec(src[a:b], ns)   # noqa: S102 - the app's own source, a pure function of a stat result
+    return ns["reparse_boundary"]
+
+
+@pytest.mark.parametrize(("attrs", "tag", "kept"), [
+    (0, 0, False),                 # not a reparse point
+    (0x400, 0xA0000003, True),     # a junction or a volume mount point (IO_REPARSE_TAG_MOUNT_POINT)
+    (0x400, 0xA000000C, True),     # a symbolic link (name surrogate)
+    (0x400, 0, True),              # a reparse point whose tag could not be read: kept, fail safe
+    (0x400, 0x9000001A, False),    # a OneDrive placeholder (IO_REPARSE_TAG_CLOUD_6): an ordinary file
+    (0x400, 0x80000013, False),    # a deduplicated file (IO_REPARSE_TAG_DEDUP)
+    (0x400, 0x80000017, False),    # a compressed file (IO_REPARSE_TAG_WOF)
+    (0x400, 0x8000001B, False),    # an app execution alias (IO_REPARSE_TAG_APPEXECLINK)
+])
+def test_only_a_name_surrogate_or_unreadable_reparse_point_is_a_boundary(attrs, tag, kept):
+    """Coordinator 12-23, aligned with R779: the planner and the watcher apply the same tag rule."""
+    import types
+
+    st = types.SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_dev=1, st_file_attributes=attrs, st_reparse_tag=tag)
+    assert U._reparse_boundary(st) is kept
+    assert _watcher_reparse_boundary()(st) is kept
+    assert (U._boundary_why("x", st, 1, set()) == "reparse_point") is kept
+
+
+def test_the_planner_names_an_unreadable_venv_and_never_twice(tmp_path, monkeypatch):
+    venv = tmp_path / "app" / ".venv"
+    venv.mkdir(parents=True)
+    real = os.lstat
+
+    def refuse(p, *a, **k):
+        if os.fspath(p) == str(venv):
+            raise PermissionError(13, "denied", str(venv))
+        return real(p, *a, **k)
+
+    from tests.os_scope import scope_os
+
+    with pytest.MonkeyPatch.context() as mp:   # R351: os.lstat replaced as this module sees it, never process-wide
+        scope_os(mp, U, lstat=refuse)
+        found, _ = U._boundary_points([], tops=[str(venv)])
+    assert found == [{"path": str(venv), "why": "unreadable"}], found
+    monkeypatch.setattr(U, "_mount_points", lambda: {str(venv)})
+    monkeypatch.setattr(U, "_BOUNDARY_MAX_DIRS", 1)
+    found, complete = U._boundary_points([str(tmp_path / "app")], tops=[str(venv)])
+    assert [f["path"] for f in found].count(str(venv)) == 1, found
+

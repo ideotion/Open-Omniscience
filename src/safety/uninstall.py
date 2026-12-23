@@ -334,12 +334,17 @@ def _mount_points():
     return out
 MOUNTS = _mount_points()
 crossed = []   # (where: app folder / venv / data / store, path, why) kept because removing it would cross a boundary
+def reparse_boundary(st_):   # row 1289 (coordinator 12-23, as R779): a name-surrogate reparse point (a junction, a volume mount
+    # point, a link) or one whose tag cannot be read; a cloud placeholder, a deduplicated or compressed file is an ordinary file
+    if not getattr(st_, "st_file_attributes", 0) & 0x400: return False
+    tag = getattr(st_, "st_reparse_tag", 0) or 0
+    return not tag or bool(tag & 0x20000000)
 def boundary(path, st_, dev):   # why the entry at path is kept, or None; st_ is its lstat, dev the device of the folder removed
     try:
         if st_ is None: return "unreadable"
         if stat.S_ISLNK(st_.st_mode): return None   # a link goes as a link, never followed
         if st_.st_dev != dev: return "other_device"
-        if getattr(st_, "st_reparse_tag", 0) or getattr(st_, "st_file_attributes", 0) & 0x400: return "reparse_point"
+        if reparse_boundary(st_): return "reparse_point"
         if MOUNTS and (os.path.abspath(path) in MOUNTS or os.path.realpath(path) in MOUNTS): return "mount_point"
         return None
     except Exception: return "unreadable"   # noqa: BLE001 - fail safe: kept
@@ -448,7 +453,7 @@ def rmtree_bounded(p, where, own_top=False):   # removes the folder p (by handle
         except OSError: why = "unreadable"
         if why: cross_keep(where, p, why); return False
     if not stat.S_ISDIR(top_.st_mode): return False   # only a real folder is removed here (a link to one is never followed)
-    if getattr(top_, "st_reparse_tag", 0) or getattr(top_, "st_file_attributes", 0) & 0x400:
+    if reparse_boundary(top_):
         if own_top:   # the folder itself a junction (the operator's choice, as a link is): what it leads to is emptied, it stays
             try: _rm_path(os.path.realpath(p), os.stat(p).st_dev, where, keep_top=True)
             except OSError: pass
@@ -461,7 +466,8 @@ def rmtree_bounded(p, where, own_top=False):   # removes the folder p (by handle
         f_ = os.fstat(fd)
         if (f_.st_dev, f_.st_ino) != (top_.st_dev, top_.st_ino): return False   # another folder there now: never removed
         try: emptied = _rm_fd(fd, p, top_.st_dev, where)
-        except (RecursionError, MemoryError): emptied = False   # too deep to walk: left
+        except (RecursionError, MemoryError, OSError): emptied = False   # too deep to walk, or a read error: left, never a stop
+    except OSError: return False   # never stops the watcher before what comes after (the data wipe)
     finally: os.close(fd)
     if emptied:
         try: os.rmdir(p)
@@ -1300,12 +1306,15 @@ elif wd and os.path.isdir(wd):
                 else: tree_left["n"] += 1                                  # walk looked at it (rm checks it is still that one)
             if "keys" in keep_names:
                 left = not_apps(kd)
+                # row 1289: a keys folder kept at a device boundary keeps the app's key files in it too: never said to be wiped
+                wiped_ = ("the app's own files in it were wiped" if not held_by_crossing(kd)
+                          and not any(lkind(p) != "absent" for p in app_keys(kd))
+                          else "not every one of the app's own files in it was wiped (named below)")
                 if left is None:
-                    rec("kept the data folder %s because its keys folder could not be checked; the app's own files in it were wiped"
-                        % tok(wd))
+                    rec("kept the data folder %s because its keys folder could not be checked; %s" % (tok(wd), wiped_))
                 else:
-                    rec("kept the data folder %s because it holds items the app did not create (count: %d) (in its keys folder); "
-                        "the app's own files in it were wiped" % (tok(wd), left))
+                    rec("kept the data folder %s because it holds items the app did not create (count: %d) (in its keys folder); %s"
+                        % (tok(wd), left, wiped_))
             shaped_note()
     else:
         # a data folder whose handle could not be held had nothing under it written; its files are not removed by path either,
@@ -1846,6 +1855,16 @@ def _mount_points() -> set[str]:
     return out
 
 
+def _reparse_boundary(st: object) -> bool:
+    """Row 1289 (coordinator 12-23, aligned with R779): a Windows reparse point is a boundary when it is a name surrogate (a junction,
+    a volume mount point, a symbolic link: tag bit 0x20000000) or its tag cannot be read (kept, fail safe). A OneDrive placeholder, a
+    deduplicated or a compressed file is an ordinary file. The watcher's ``reparse_boundary``, the same test."""
+    if not getattr(st, "st_file_attributes", 0) & 0x400:
+        return False
+    tag = getattr(st, "st_reparse_tag", 0) or 0
+    return not tag or bool(tag & 0x20000000)
+
+
 def _boundary_why(path: str, st: os.stat_result | None, dev: int, mounts: set[str]) -> str | None:
     """Row 1289: why ``path`` is kept by a removal of the folder on device ``dev``, or None. The watcher's ``boundary``."""
     if st is None:
@@ -1854,7 +1873,7 @@ def _boundary_why(path: str, st: os.stat_result | None, dev: int, mounts: set[st
         return None  # a link goes as a link, never followed
     if st.st_dev != dev:
         return "other_device"
-    if getattr(st, "st_reparse_tag", 0) or getattr(st, "st_file_attributes", 0) & 0x400:
+    if _reparse_boundary(st):
         return "reparse_point"
     if mounts and (os.path.abspath(path) in mounts or os.path.realpath(path) in mounts):
         return "mount_point"
@@ -1885,12 +1904,18 @@ def _boundary_points(roots: list[str], skip: list[str] | None = None, tops: list
 
     for p in [*(tops or ()), *(files or ())]:
         # the folder holding it is followed (a store folder linked to another drive is the operator's choice, as the watcher has it)
-        st, up = lst(p), lst(os.path.dirname(os.path.abspath(p)), follow=True)
-        if st is None or up is None:
-            if os.path.lexists(p):
-                complete = False   # there, but not looked at: never "nothing found"
+        try:
+            tst = os.lstat(p)
+        except FileNotFoundError:
             continue
-        why = _boundary_why(p, st, up.st_dev, mounts)
+        except OSError:
+            found.append({"path": p, "why": "unreadable"})   # there, but not looked at: kept, and named (the watcher's own reason)
+            continue
+        up = lst(os.path.dirname(os.path.abspath(p)), follow=True)
+        if up is None:
+            complete = False
+            continue
+        why = _boundary_why(p, tst, up.st_dev, mounts)
         if why:
             found.append({"path": p, "why": why})
             roots = [r for r in roots if os.path.abspath(r) != os.path.abspath(p)]
@@ -1909,7 +1934,7 @@ def _boundary_points(roots: list[str], skip: list[str] | None = None, tops: list
         stack = [root]
         while stack:
             if dirs_seen >= _BOUNDARY_MAX_DIRS or time.monotonic() > deadline:
-                return found, False
+                return _named_once(found), False
             d = stack.pop()
             dirs_seen += 1
             try:
@@ -1919,7 +1944,7 @@ def _boundary_points(roots: list[str], skip: list[str] | None = None, tops: list
                 continue
             for i, nm in enumerate(names):
                 if i % 2000 == 1999 and time.monotonic() > deadline:
-                    return found, False
+                    return _named_once(found), False
                 path = os.path.join(d, nm)
                 try:
                     st = os.lstat(path)
@@ -1940,10 +1965,15 @@ def _boundary_points(roots: list[str], skip: list[str] | None = None, tops: list
                     found.append({"path": path, "why": why})
                 elif st is not None and stat.S_ISDIR(st.st_mode):
                     stack.append(path)
+    return _named_once(found), complete
+
+
+def _named_once(found: list[dict]) -> list[dict]:
     unique: dict[str, dict] = {}
     for f in found:
         unique.setdefault(f["path"], f)   # named once, at its first place
-    return list(unique.values()), complete
+    return list(unique.values())
+
 
 
 #: Row 1288: why an app folder asked for in Full or Secure mode is kept. Each is said x12 (``NOTE_APP_FOLDER_REFUSED``).
