@@ -5875,6 +5875,15 @@
       } catch (e) { ooLiveHtml(box, null); box.textContent = ""; }
     }
 
+    // Row 1288: why the app folder asked for is kept (src/safety/uninstall.py NOTE_APP_FOLDER_REFUSED, the same keys).
+    const _APP_FOLDER_REFUSED = {
+      python_packages: "The app folder {path} is kept: it is, or holds, a Python packages folder that other programs use too (the app was installed with pip). To remove the app there, run: pip uninstall open-omniscience",
+      installed_packages: "The app folder {path} is kept: Python packages were installed straight into it (it holds their .dist-info folders), so other programs may use what is in it.",
+      interpreter_folder: "The app folder {path} is kept: it sits inside a Python installation's folder, or holds a Python environment other than its own .venv, so it is not deleted.",
+      home: "The app folder {path} is kept: it is, or holds, your home folder.",
+      root: "The app folder {path} is kept: it is the root of a drive or of the file system.",
+      not_identified: "The app folder {path} is kept: it could not be identified as this app's own install folder, so it is not deleted.",
+    };
     function _uninstallPreviewHtml(p) {
       // Rows 499/501 (R861 e): every sentence is keyed and says what WILL be done; a folder rides as a value, isolated so a
       // right-to-left line cannot reorder it (R835), and the caveat never says "encrypted" or "destroyed" in advance.
@@ -5884,7 +5893,9 @@
         () => `<bdi translate="no" dir="ltr"><code>${esc(String(path || ""))}</code></bdi>`);  // a function: "$&" in a folder name stays text
       const nL = (p.launchers || []).length;
       const lines = [
-        esc(p.venv ? t("Will remove the virtualenv.") : t("No virtualenv found.")),
+        // row 1288: a .venv that is there but kept is said, with why, never "No virtualenv found."
+        (p.venv || p.venv_in_folder) ? esc(t("Will remove the virtualenv.")) : p.venv_kept ? withPath("The virtualenv {path} is kept: the folder it is in is not the app's own install folder.", p.venv_kept)
+          : p.venv_link ? withPath("{path} is a link: the virtualenv it points to is not removed.", p.venv_link) : esc(t("No virtualenv found.")),
         esc(nL === 0 ? t("No desktop launchers found.")
           : nL === 1 ? tfp("Will remove {n} desktop launcher.", { n: fmtNum(1, 0) })
             : tfp("Will remove {n} desktop launchers.", { n: fmtNum(nL, 0) })),
@@ -5892,6 +5903,9 @@
       if (p.app_folder && p.app_folder_kept) {   // row 524 (R867 c): no folder handle can remove the rest around the data
         lines.push(`<strong>${withPath("The app folder {path} is kept: your data is inside it, and this system cannot delete the rest of it safely.", p.app_folder)}</strong>`);
       } else if (p.app_folder) lines.push(withPath("Will delete the app folder {path}.", p.app_folder));
+      // Row 1288: the folder asked for is kept when it is not positively the app's own install (a pip install's packages folder)
+      const refused = p.app_folder_refused && _APP_FOLDER_REFUSED[p.app_folder_refused.why];
+      if (refused) lines.push(`<strong>${withPath(refused, p.app_folder_refused.path)}</strong>`);
       if (p.wipe_data_dir) lines.push(`<strong>${withPath("Will overwrite and delete your data and keys at {path}.", p.wipe_data_dir)}</strong>`);
       // Row 524 (R867): a data folder or columnar store inside the app folder is kept, and the line says where, before confirming.
       const inside = Array.isArray(p.kept_inside) && !p.app_folder_kept ? p.kept_inside : [];
@@ -5927,8 +5941,38 @@
           t("Cancel = continue WITHOUT a backup"));
         if (backFirst) { openUnifiedExport(); return; }
       }
-      let msg = t("UNINSTALL: remove the virtualenv and desktop launchers, then stop the server.");
-      if (sel.remove_folder) msg += "\n" + t("Also delete the app folder.");
+      // Row 1288: the confirm never says a folder or the virtualenv goes when the plan keeps it: the plan is read again here (the
+      // preview may be stale) and its reasons said in it; when it cannot be read the confirm says only what the server does in
+      // every case.
+      let plan = null;
+      try { plan = await api(`/api/safety/uninstall/plan?mode=${encodeURIComponent(sel.mode)}&remove_folder=${sel.remove_folder}&wipe_data=${sel.wipe_data}`); }
+      catch (_e) { plan = null; }
+      if (plan && plan.removable === false) {
+        // Row 1288: nothing would go: said with its reasons, as the server says it, and no confirm asks to go ahead with it.
+        const tfr = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((tpl, v) => tpl.replace(/\{(\w+)\}/g, (_m, k) => v[k]));
+        const say = () => {   // computed at each render, so a language switch says it again in the new language (ooLive)
+          const kept = plan.app_folder_refused || plan.install_refused;
+          const why = kept && _APP_FOLDER_REFUSED[kept.why];
+          const parts = (why || plan.venv_kept || plan.venv_link) ? [t("Nothing will be removed.")]
+            : [t("Nothing to remove (no virtualenv or launchers found). Delete the app folder manually if needed.")];
+          if (why) parts.push(tfr(why, { path: kept.path }));
+          if (plan.venv_kept) parts.push(tfr("The virtualenv {path} is kept: the folder it is in is not the app's own install folder.", { path: plan.venv_kept }));
+          if (plan.venv_link) parts.push(tfr("{path} is a link: the virtualenv it points to is not removed.", { path: plan.venv_link }));
+          return parts.join(" ");
+        };
+        ooLive($("uninstall-result"), say);
+        return;
+      }
+      let msg = !plan ? t("UNINSTALL: remove the desktop launchers and the virtualenv if it is the app's own, then stop the server.")
+        : (plan.venv_kept || plan.venv_link) ? t("UNINSTALL: remove the desktop launchers, then stop the server.")
+        : t("UNINSTALL: remove the virtualenv and desktop launchers, then stop the server.");
+      if (sel.remove_folder) {
+        let folderLine = t("Also delete the app folder.");
+        const why = plan && plan.app_folder_refused && _APP_FOLDER_REFUSED[plan.app_folder_refused.why];
+        if (!plan) folderLine = t("The app folder is deleted only if it is the app's own install folder.");
+        else if (why) { const where = plan.app_folder_refused.path; folderLine = t(why).replace("{path}", () => where); }
+        msg += "\n" + folderLine;
+      }
       if (sel.wipe_data) msg += "\n" + t("Also WIPE your data and keys — IRREVERSIBLE.") + "\n\n" + t("Your browser's own history and cache are outside the app's reach: its history keeps the addresses of the pages you opened here, searches included, and versions up to 0.6.0 also let its cache keep the articles you read. Clear them in your browser (Clear browsing data: browsing history and cached files).");
       else msg += "\n" + t("Your data is KEPT.");
       if (!confirm(msg + "\n\n" + t("Continue?"))) return;
