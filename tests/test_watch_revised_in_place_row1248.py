@@ -176,6 +176,69 @@ def test_the_first_pass_after_the_upgrade_only_records(db):
     assert fired and fired[0]["new_articles"] == 1, fired
 
 
+def test_the_first_pass_records_only_articles_the_watch_matches(db):
+    """A mark also holds the store's top at the firing, which the watch may never have matched; the record-only pass keeps
+    hashes only for what it matches now, so revising that top article to match is a new match by its id rule, never a
+    revision (the same answer a watch whose hashes came from a firing gives)."""
+    a1, a2 = _art(db), _art(db)
+    top = _art(db, "a quiet day in the valley")
+    wid = _watch(db)
+    _pass(db)
+    assert set(json.loads(db.execute(text("SELECT last_seen_ids FROM watches")).scalar())) == {a1, a2, top}
+    db.execute(text("UPDATE watches SET last_seen_hashes = NULL WHERE id = :i"), {"i": wid})
+    db.commit()
+    assert _pass(db) == []
+    assert set(_hashes(db, wid)) == {str(a1), str(a2)}
+    _revise(db, top, "flood now")
+    assert _pass(db) == []
+
+
+def test_stored_ids_of_any_length_cost_one_bounded_read_and_never_break_the_pass(db):
+    """A restored or hand-edited ``last_seen_ids`` can hold more ids than SQLite takes in one statement; the record-only
+    pass and the comparison read at most the 501 highest, and another watch still fires."""
+    ids = [_art(db) for _ in range(3)]
+    far = Article(id=40_001, url="https://x.test/far", canonical_url="https://x.test/far", source_id=1, title="far",
+                  content="nothing here", hash="far", language="en")
+    db.add(far)  # the store's top above every stored id, so the mark is not lowered and the ids are all kept
+    db.commit()
+    bad = _watch(db, "flood", threshold=100)
+    _watch(db, "valley", threshold=1)
+    many = json.dumps(list(range(1, 40_001)))
+    hashes = json.dumps({str(i): "x" for i in range(1, 40_001)})
+    db.execute(text("UPDATE watches SET last_seen_ids = :s WHERE id = :i"), {"s": many, "i": bad})
+    db.commit()
+    fired = _pass(db)  # record-only for "bad" (NULL hashes), a first firing for the other
+    assert [r["query"] for r in fired] == ["valley"], fired
+    assert _hashes(db, bad) is None  # only the 501 highest stored ids are looked at; none of them matches
+    assert ids
+    db.execute(text("UPDATE watches SET last_seen_hashes = :h WHERE id = :i"), {"h": hashes, "i": bad})
+    db.commit()
+    _pass(db)  # compares at most the 501 highest stored ids: no error, nothing logged as a failed watch
+    w = db.get(Watch, bad)
+    assert w.last_evaluated_at is not None
+
+
+def test_a_firing_reads_its_hashes_before_it_changes_the_watch(db, monkeypatch):
+    """A read cut at the firing leaves the watch as it was (no firing kept with the previous firing's hashes, which would
+    count the same revision twice)."""
+    ids = [_art(db) for _ in range(2)]
+    wid = _watch(db)
+    _pass(db)
+    before = _hashes(db, wid)
+    _revise(db, ids[0], "flood, revised")
+
+    def boom(session, ids_):
+        raise RuntimeError("read failed")
+
+    monkeypatch.setattr(W, "_hashes_of", boom)
+    assert _pass(db) == []  # this watch's own error: no firing recorded
+    assert _hashes(db, wid) == before
+    assert db.execute(text("SELECT count(*) FROM watch_matches")).scalar() == 1
+    monkeypatch.undo()
+    fired = _pass(db)
+    assert fired and fired[0]["new_articles"] == 1, fired
+
+
 def test_a_watch_that_never_fired_records_nothing_until_it_fires(db):
     _watch(db, threshold=5)
     wid = W.list_watches(db)[0]["id"]

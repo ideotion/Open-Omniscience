@@ -396,7 +396,8 @@ def _hash_map(blob: str | None) -> dict[int, str] | None:
 
 
 def _hashes_of(session: Session, ids: Iterable[int]) -> dict[int, str]:
-    """The stored content hash of each of ``ids`` still in the store (at most :data:`_MAX_SEEN` + 1 ids: one IN list)."""
+    """The stored content hash of each of ``ids`` still in the store. Every caller passes at most :data:`_MAX_SEEN` + 1
+    ids (one IN list, far under SQLite's variable limit)."""
     wanted = sorted(set(ids))
     if not wanted:
         return {}
@@ -911,9 +912,24 @@ def _evaluate_each(session: Session, now_naive: datetime, matcher: Matcher, stop
             # never fires it by itself.
             kept = _hash_map(w.last_seen_hashes) if mark is not None else None
             if kept is not None:
-                in_mark = set(seen)
+                # only the ids a writer of ours keeps (at most _MAX_SEEN and the top), whatever length the stored text has,
+                # so the comparison is one bounded read
+                in_mark = set(heapq.nlargest(_MAX_SEEN + 1, set(seen)))
                 kept = {a: h for a, h in kept.items() if a in in_mark}
             n_new += len(_revised(session, recent, mark, kept))
+            fires = len(recent) >= w.threshold and n_new > 0
+            listed = heapq.nlargest(_MAX_FIRING_IDS, recent) if fires else []
+            # Row 1248: the hashes to remember, read here, before anything is changed and inside this watch's own try: a
+            # read that fails is this watch's error alone, and a deadline that cuts it leaves the watch as it was.
+            new_hashes: dict[int, str] | None = None
+            if fires:
+                new_hashes = _hashes_of(session, listed[:_MAX_SEEN])  # the articles this firing keeps
+            elif mark is not None and kept is None:
+                # The first pass that finds no hashes (after the update that added them) only records them, for the articles
+                # the watch kept: those of its mark that it matches now (a mark also holds the store's top then, which it
+                # may never have matched), at most _MAX_SEEN, so stored ids of any length cost one bounded read.
+                marked = set(heapq.nlargest(_MAX_SEEN + 1, set(seen)))
+                new_hashes = _hashes_of(session, heapq.nlargest(_MAX_SEEN, (a for a in recent if a in marked)))
         except stop:
             raise  # the pass's deadline, not this watch's fault: this watch stays unstamped (R695)
         except Exception as exc:  # noqa: BLE001 - one bad watch query must never break the pass
@@ -923,15 +939,12 @@ def _evaluate_each(session: Session, now_naive: datetime, matcher: Matcher, stop
             w.last_evaluated_at = now_naive
             continue
         w.last_evaluated_at = now_naive
-        if mark is not None and kept is None and not (len(recent) >= w.threshold and n_new):
-            # Row 1248: the first pass that finds no hashes (after the upgrade that added them) only records them, for the
-            # articles of its mark, so a later revision of one can be told. It counts nothing.
-            w.last_seen_hashes = _hashes_blob(_hashes_of(session, seen))
-        if len(recent) >= w.threshold and n_new:
+        if not fires and new_hashes is not None:
+            w.last_seen_hashes = _hashes_blob(new_hashes)  # recorded, nothing counted (row 1248)
+        if fires:
             # Row 1138: the COUNT is every match in the window; the ids kept with a firing are the _MAX_FIRING_IDS highest
             # (the latest ingested), newest first, so any surface that opens fewer still opens the latest. Every surface
             # says so when it opens fewer than it counts.
-            listed = heapq.nlargest(_MAX_FIRING_IDS, recent)
             m = WatchMatch(
                 watch_id=w.id, matched_at=now_naive,
                 n_articles=len(recent), new_articles=n_new,
@@ -943,7 +956,7 @@ def _evaluate_each(session: Session, now_naive: datetime, matcher: Matcher, stop
             # The 500 highest ids it fired on (the form older versions read) and the store's top: the largest is the mark.
             w.last_seen_ids = json.dumps(sorted(set(listed[:_MAX_SEEN]) | {pass_top}))
             # Row 1248: and the content hash of each kept article, to tell a later revision in place.
-            w.last_seen_hashes = _hashes_blob(_hashes_of(session, listed[:_MAX_SEEN]))
+            w.last_seen_hashes = _hashes_blob(new_hashes or {})
             row = {"id": w.id, "name": w.name, "query": w.query,
                    "n_articles": len(recent), "new_articles": n_new,
                    "article_ids": listed, "ids_capped": _ids_capped(len(recent), listed)}
