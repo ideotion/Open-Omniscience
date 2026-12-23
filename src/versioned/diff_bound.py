@@ -268,9 +268,10 @@ def refined_opcodes(old: list[str], new: list[str], unaligned: list[int] | None 
     same length and blank lines in the same places (a rewrite in place); otherwise it is shown
     removed and then added, since pairing by position would set a blank line against a
     paragraph once one side shifts. Equal pairs inside a paired block are shown as equal.
-    Such a block was NOT aligned line by line: when ``unaligned`` is given, the number of its
-    lines (old plus new) is appended to it, so the view can say so rather than present the
-    pairing as an alignment.
+    Such a block was NOT aligned line by line: when ``unaligned`` is given, the number of rows
+    it shows as changed (paired lines that differ, or every removed and added line) is appended
+    to it -- the same rows the view's changed/added/removed tally counts -- so the view can say
+    so rather than present the pairing as an alignment.
     """
     ops = bounded_opcodes(old, new, autojunk=True)
     if ops is None:
@@ -285,8 +286,6 @@ def refined_opcodes(old: list[str], new: list[str], unaligned: list[int] | None 
         try:
             sub = _opcodes(a, b, autojunk=False, popular=frozenset(), budget=budget)
         except _OutOfSteps:
-            if unaligned is not None:
-                unaligned.append(len(a) + len(b))
             same_shape = len(a) == len(b) and all(
                 bool(x.strip()) == bool(y.strip()) for x, y in zip(a, b, strict=True))
             if same_shape:
@@ -295,8 +294,12 @@ def refined_opcodes(old: list[str], new: list[str], unaligned: list[int] | None 
                 sub = [("equal" if x == y else "replace", k, k + 1, k, k + 1)
                        for k, (x, y) in enumerate(zip(a, b, strict=True))]
                 sub = [(t, k1, k2, k1, k2) for t, k1, k2, _, _ in _runs(sub)]
+                if unaligned is not None:
+                    unaligned.append(sum(x != y for x, y in zip(a, b, strict=True)))
             else:
                 sub = [("delete", 0, len(a), 0, 0), ("insert", len(a), len(a), 0, len(b))]
+                if unaligned is not None:
+                    unaligned.append(len(a) + len(b))
         out += [(t, i1 + x1, i1 + x2, j1 + y1, j1 + y2) for t, x1, x2, y1, y2 in sub]
     return _merged(out)
 

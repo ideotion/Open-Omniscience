@@ -81,6 +81,16 @@ def _legacy_row(db, doc: LawDocument, **kw) -> LawRevision:
     return rev
 
 
+def _moved_row(db, doc: LawDocument, **kw) -> LawRevision:
+    """An aligned move as track_document stores it: flagged "moved", removed and added lines."""
+    rev = LawRevision(document_id=doc.id, observed_at=datetime.now(UTC), content_hash="h-moved",
+                      size=100, delta_bytes=0, diff="-b\n+b", flagged=True,
+                      flag_reasons=track.MOVED_REASON, diff_basis="previous", **kw)
+    db.add(rev)
+    db.commit()
+    return rev
+
+
 def test_a_reorder_is_recorded_flagged_with_its_reason_and_says_so(db, monkeypatch):
     doc, res = _reordered(db, monkeypatch)
     assert res["status"] == "changed"
@@ -147,16 +157,18 @@ def test_the_reader_page_names_it_in_words(db):
     doc = _doc(db)
     _legacy_row(db, doc)
     assert law_api._FLAG_WORDS[track.REORDERED_REASON] == "reordered; order not compared"
+    assert law_api._FLAG_WORDS[track.MOVED_REASON] == "lines moved; none added or removed"
     src = (ROOT / "src" / "api" / "law.py").read_text(encoding="utf-8")
     assert "law_flag_reasons(r.flag_reasons, r.diff)" in src
     assert "if law_is_flagged(r.flagged, r.diff)" in src
 
 
-def test_the_living_overview_counts_it(db):
+@pytest.mark.parametrize("stored", ["legacy", "moved"])
+def test_the_living_overview_counts_it(db, stored):
     from src.api.living import _law
 
     doc = _doc(db)
-    _legacy_row(db, doc)
+    (_moved_row if stored == "moved" else _legacy_row)(db, doc)
     out = _law(db, datetime.now(UTC) - timedelta(days=7))
     assert out["changes"] == 1 and out["flagged"] == 1
 
@@ -176,11 +188,12 @@ def test_the_home_card_says_reordered_not_plus_zero_bytes(db):
     assert cards[0].signal["flag_reasons"] == [track.REORDERED_REASON]
 
 
-def test_this_week_names_the_reordered_versions(db):
+@pytest.mark.parametrize("stored", ["legacy", "moved"])
+def test_this_week_names_the_reordered_versions(db, stored):
     from src.law.analytics import changed_this_week
 
     doc = _doc(db)
-    _legacy_row(db, doc)
+    (_moved_row if stored == "moved" else _legacy_row)(db, doc)
     db.add(LawRevision(document_id=doc.id, observed_at=datetime.now(UTC), content_hash="h2", size=110,
                        delta_bytes=10, diff="+more", diff_basis="previous"))
     db.commit()
@@ -188,7 +201,7 @@ def test_this_week_names_the_reordered_versions(db):
     assert len(items) == 1 and items[0]["changes"] == 2 and items[0]["reordered"] == 1
 
 
-@pytest.mark.parametrize("stored", ["legacy", "tracked"])
+@pytest.mark.parametrize("stored", ["legacy", "tracked", "moved"])
 def test_the_bulletin_counts_and_names_it_apart_from_the_large_ones(db, stored):
     from src.bulletin import sections
     from src.bulletin.i18n import Translator
@@ -198,6 +211,8 @@ def test_the_bulletin_counts_and_names_it_apart_from_the_large_ones(db, stored):
     doc = _doc(db)
     if stored == "legacy":
         _legacy_row(db, doc)
+    elif stored == "moved":
+        _moved_row(db, doc)
     else:  # as track_document stores it now: flagged, with its reason
         db.add(LawRevision(document_id=doc.id, observed_at=datetime.now(UTC), content_hash="h-t", size=100,
                            delta_bytes=0, diff=track.REORDER_ONLY_DIFF, flagged=True,
@@ -217,11 +232,13 @@ def test_the_bulletin_counts_and_names_it_apart_from_the_large_ones(db, stored):
     assert out["law_revisions_flagged"] == 2  # the two large ones, never the reorder
     assert out["law_revisions_reordered"] == 1
     ex = {e["delta_bytes"]: e for e in out["law_examples"]}
-    assert ex[0]["reorder"] == "reordered" and ex[0]["flagged"] is False
+    kind = "moved" if stored == "moved" else "reordered"
+    assert ex[0]["reorder"] == kind and ex[0]["flagged"] is False
     assert ex[5000]["reorder"] is None and ex[5000]["flagged"] is True
     assert ex[4000]["reorder"] is None and ex[4000]["flagged"] is True
     rows = [d for _label, items in _section_groups(out, Translator("en")) for _s, d in items]
-    assert any("reordered; order not compared" in d for d in rows), rows
+    label = "lines moved; none added or removed" if stored == "moved" else "reordered; order not compared"
+    assert any(label in d for d in rows), rows
     assert any("2 flagged as large, 1 with lines only moved or reordered" in d for d in rows), rows
 
 
@@ -348,9 +365,51 @@ def test_the_compare_view_says_when_blocks_were_not_aligned(monkeypatch):
     b = ["| x"] + a[:-1]
     monkeypatch.setattr(bound, "COUNTED_MAX_STEPS", 0)
     out = side_by_side("\n".join(a), "\n".join(b))
-    assert out["method"] == "line" and out["unaligned_lines"] == 600, out["unaligned_lines"]
+    # In the units of the tally beside it: the rows shown as changed, added or removed.
+    assert out["method"] == "line"
+    assert 0 < out["unaligned_lines"] <= out["changed"] + out["added"] + out["removed"], out
     monkeypatch.setattr(bound, "COUNTED_MAX_STEPS", 10**9)
     full = side_by_side("\n".join(a), "\n".join(b))
     assert full["method"] == "line" and full["unaligned_lines"] == 0
     js = (ROOT / "src" / "static" / "ooversions.js").read_text(encoding="utf-8")
     assert "c.unaligned_lines ?" in js
+
+
+@pytest.mark.parametrize("stored", ["moved"])
+def test_the_version_picker_names_a_moved_version(db, stored):
+    from src.law.versions import reader_payload
+
+    doc = _doc(db)
+    db.add(LawRevision(document_id=doc.id, observed_at=datetime.now(UTC) - timedelta(days=1), content_hash="h0",
+                       size=100, delta_bytes=0, diff="", full_text="a\nb", diff_basis="first"))
+    db.commit()
+    _moved_row(db, doc, full_text="b\na")
+    kinds = sorted(str(v["reorder"]) for v in reader_payload(db, doc)["versions"])
+    assert kinds == ["None", "moved"]
+
+
+def test_the_ai_prompt_says_a_moved_version_only_moved(db):
+    from src.law.summarize import _build_prompt
+
+    doc = _doc(db)
+    moved = _moved_row(db, doc)
+    assert "the same lines only moved" in _build_prompt(doc, moved)
+    plain = LawRevision(document_id=doc.id, diff="-a\n+b", flag_reasons=None)
+    assert "only moved" not in _build_prompt(doc, plain)
+
+
+def test_a_same_shape_unaligned_block_counts_only_its_changed_rows():
+    import src.versioned.diff_bound as bound
+
+    a = [f"line {i}" for i in range(10)]
+    b = list(a)
+    b[3], b[7] = "changed 3", "changed 7"
+    got: list[int] = []
+    old = bound.COUNTED_MAX_STEPS
+    try:
+        bound.COUNTED_MAX_STEPS = 0
+        ops = bound.refined_opcodes(a, b, got)
+    finally:
+        bound.COUNTED_MAX_STEPS = old
+    assert ops is not None
+    assert sum(got) in (0, 2), got  # 0 when the first pass already isolated the two lines
