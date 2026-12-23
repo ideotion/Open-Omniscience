@@ -383,6 +383,12 @@ def test_a_linked_venv_in_the_apps_own_folder_is_said_as_a_link(tmp_path, monkey
     keys = [p["i18n"] for p in res["note_parts"]]
     assert keys[0] == U.NOTE_STOP_LAUNCHERS_AND_FOLDER and U.NOTE_VENV_LINK in keys and U.NOTE_VENV_KEPT not in keys, keys
     (app / ".venv").unlink()
+    other_case = Path(str(app).swapcase())
+    if other_case.exists() and os.path.samefile(other_case, app):  # a disk that ignores case: the same folder spelled otherwise
+        (app / ".venv-x").mkdir()
+        (app / ".venv").symlink_to(other_case / ".venv-x", target_is_directory=True)
+        assert U.plan_uninstall(app, remove_folder=True)["venv_link"] is None  # it goes with the folder: never said to stay
+        (app / ".venv").unlink()
     inner = app / ".venv-3.13"
     inner.mkdir()
     (app / ".venv").symlink_to(inner, target_is_directory=True)  # its target goes with the folder: nothing said to stay

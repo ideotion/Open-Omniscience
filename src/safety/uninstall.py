@@ -1652,7 +1652,7 @@ def _venv_link(venv: Path, root: Path, folder_goes: bool, kept: list | None = No
         target = os.path.realpath(venv)
         if not os.path.isdir(target):
             return None
-        if (folder_goes and _exactly_under(target, os.path.realpath(root))
+        if (folder_goes and _inside(target, str(root))  # by identity, as the watcher removes it (unsure: inside, nothing said to stay)
                 and not any(_under_by_identity(target, k) for k in kept or ())):
             return None
         return str(venv)
