@@ -9,10 +9,12 @@ from pathlib import Path
 
 import pytest
 
+from src.database.connect import connect
 from src.safety import crypto_erase
 from tests.js_source_helper import function_body, read_static
 from tests.os_scope import scope_os
 from tests.test_erase_encryption_state_r819 import (
+    _PW,
     GUARANTEE,
     _encrypted_db,
     _forget_evidence,
@@ -358,7 +360,16 @@ def test_a_log_left_keeps_the_closing_guarantee_off_the_limit(tmp_path: Path, mo
         (audit / "api.log.1").write_bytes(MARK)
         real = crypto_erase._audit_erase_name
         monkeypatch.setattr(crypto_erase, "_audit_erase_name", lambda d, n, *a: None if n == "api.log.1" else real(d, n, *a))
-    report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=data, audit_dir=audit)
+    # Row 1284: the evidence that the store is encrypted is, on Windows, a keyed handle still open on it when the erase asks (row
+    # 594), as the app's pool holds the library until the erase closes it; POSIX keeps it past the close (R789). Without it Windows
+    # answers "could not be determined", which is the store's question, not the logs' this test is about.
+    held = connect(main, key=_PW)
+    if os.name != "nt":
+        held.close()
+    try:
+        report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=data, audit_dir=audit)
+    finally:
+        held.close()
     assert report["encrypted_corpus"] is True
     assert report["audit_logs"]["left"] == (["api.log.1"] if leftover is True else []) and report["audit_logs"]["kept"] == ["mine.txt"]
     assert report["audit_logs"]["removed_not_overwritten"] == (["api.log.1"] if leftover == "unwritten" else [])
@@ -589,7 +600,8 @@ def test_the_cli_sentence():
     empty = {"audit_logs": {"folder": "audit", "seen": 0, "overwritten": 0, "removed_not_overwritten": [], "left": []}}
     assert crypto_erase.audit_logs_sentence(empty) is None  # nothing there: nothing is said
     gone = {"audit_logs": crypto_erase._audit_not_reached(Path("/x/audit"), "the step failed")}
-    assert crypto_erase.audit_logs_sentence(gone) == ("The app's log folder (/x/audit) was not erased (the step failed): remove the "
+    where = os.path.abspath(Path("/x/audit"))  # row 1284: the full path, as the OS writes it (D:\\x\\audit on Windows)
+    assert crypto_erase.audit_logs_sentence(gone) == (f"The app's log folder ({where}) was not erased (the step failed): remove the "
                                                       "log files in it by hand.")
 
 
