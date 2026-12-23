@@ -52,6 +52,9 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   (`audit/duckduckgo.log`), the words of errors over text sent to the keyword tools (`audit/api.keyword.log`,
   `audit/api.log`), and a tracked Wikipedia page's title and the data folder's path (`audit/api.log`). They stay in the
   old logs until 0.8, which rewrites past lines without them. Affected: 0.2.0 to 0.7.0.
+- **Moved clauses in tracked laws** (R1136): Tracked laws: when a new version only moves text around, it is recorded
+  as reordered and gets no summary or flag, so a clause that moves from one section to another (for example from
+  'prohibited' to 'permitted') is not reported as a change. 0.8 will flag such versions.
 
 ### Updating from 0.6.0
 
@@ -165,6 +168,9 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   with such a page is not sent to OCR either. Stated limits: copies stored by earlier versions may be missing pages
   and are not re-checked; with the optional OCR extra, an imported PDF with no text layer is still rendered in the
   app's own process. Affected: see the 0.6.0 Known line (0.2.0 and 0.3.0 with the [pdf] extra, 0.4.0 to 0.6.0).
+- **No test reaches the internet** (row 1281): the test suite now fails any test that opens a connection outside the
+  machine it runs on, naming the test and the address; one test had let the Wikipedia live lane connect to
+  stream.wikimedia.org during a test run. The app itself is unchanged.
 
 ### Medical papers and patents (row A)
 
@@ -347,8 +353,10 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
 - **Contrast and colour** (rows 1043, 1044). **Languages** (rows 1039, 1040, 1045, 1069, 1070, 1127): labels, Lead
   titles, country names, counts, times of day and refusals that showed in English now follow your language.
 - **Documents** (rows 1056, 1058 to 1061, 1075): the manual, README and quick start match the app.
-- **Refusals in your language** (row 1217): the refusal of an action sent without the app's own token, and the answers
-  of the page shown while the app waits for its data drive, now show in your language.
+- **Refusals in your language** (rows 1217, 1209): the refusal of an action sent without the app's own token, the
+  answers of the page shown while the app waits for its data drive, and the last restore refusals that showed in
+  English (a backup holding a trigger, view, generated column or virtual table the app does not make, a definition of
+  an unknown kind, a backup copy that could not be prepared, a staged copy open elsewhere) now show in your language.
 
 ### Also in this build: early 0.8 work
 
