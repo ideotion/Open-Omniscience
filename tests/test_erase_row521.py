@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from tests._app_install import mark_app_install, with_app_ident
 from tests._watcher_script import watcher_file
 
 posix_only = pytest.mark.skipif(os.name != "posix", reason="folder handles (POSIX)")
@@ -30,7 +31,7 @@ def _watch(tmp_path: Path, plan: dict, prelude: str = "") -> str:
     home = tmp_path / "home"
     home.mkdir(exist_ok=True)
     plan = {"audit_log": str(tmp_path / "audit.log"), "evidence_on_stdin": True, **plan}
-    subprocess.run([sys.executable, watcher_file(prelude + _WATCHER_SRC), str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), timeout=120, check=True,
+    subprocess.run([sys.executable, watcher_file(prelude + _WATCHER_SRC), str(dead.pid)], input=(json.dumps(with_app_ident(plan)) + "\n").encode("ascii"), timeout=120, check=True,
                    env={**os.environ, "HOME": str(home), "USERPROFILE": str(home)})
     return (tmp_path / "audit.log").read_text(encoding="utf-8")
 
@@ -151,7 +152,7 @@ def test_python_3_9_and_3_10_walk_by_handle_and_the_watcher_reaches_its_log(tmp_
     home.mkdir()
     plan = {"audit_log": str(tmp_path / "audit.log"), "evidence_on_stdin": True, "wipe_data_dir": str(data),
             "base_idents": {str(data): _ident(data)}}
-    subprocess.run([python, "-I", watcher_file(_WATCHER_SRC), str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), timeout=120, check=True,
+    subprocess.run([python, "-I", watcher_file(_WATCHER_SRC), str(dead.pid)], input=(json.dumps(with_app_ident(plan)) + "\n").encode("ascii"), timeout=120, check=True,
                    env={"PATH": os.environ.get("PATH", ""), "HOME": str(home)})
     text = (tmp_path / "audit.log").read_text(encoding="utf-8")
     assert "uninstall watcher done" in text and "went by path" not in text, text
@@ -330,6 +331,7 @@ def test_a_data_folder_left_inside_the_app_folder_keeps_the_app_folder(tmp_path)
     data.mkdir(parents=True)
     (data / "a.bin").write_bytes(b"A" * 100)
     (app / "README.md").write_text("readme\n", encoding="utf-8")
+    mark_app_install(app)
     text = _watch(tmp_path, {"wipe_data_dir": str(data), "app_folder": str(app), "base_idents": {str(data): _other_ident(data)},
                              "keep_dirs": [["data", str(data), *_ident(data)]]})
     assert (data / "a.bin").read_bytes() == b"A" * 100, text
@@ -350,6 +352,7 @@ def test_a_wiped_data_folder_inside_the_app_folder_goes_with_it(tmp_path):
     data = app / "data"
     data.mkdir(parents=True)
     (data / "a.bin").write_bytes(b"A" * 100)
+    mark_app_install(app)
     text = _watch(tmp_path, {"wipe_data_dir": str(data), "app_folder": str(app), "base_idents": {str(data): _ident(data)}})
     assert not app.exists(), text
     assert "removed app folder" in text, text
@@ -431,7 +434,7 @@ def _watch_any(tmp_path: Path, plan: dict, prelude: str = "") -> tuple[int, str]
     home = tmp_path / "home"
     home.mkdir(exist_ok=True)
     plan = {"audit_log": str(tmp_path / "audit.log"), "evidence_on_stdin": True, **plan}
-    r = subprocess.run([sys.executable, watcher_file(prelude + _WATCHER_SRC), str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), timeout=120,
+    r = subprocess.run([sys.executable, watcher_file(prelude + _WATCHER_SRC), str(dead.pid)], input=(json.dumps(with_app_ident(plan)) + "\n").encode("ascii"), timeout=120,
                        env={**os.environ, "HOME": str(home), "USERPROFILE": str(home)}, capture_output=True)
     log = tmp_path / "audit.log"
     return r.returncode, (log.read_text(encoding="utf-8") if log.exists() else "")
@@ -505,6 +508,7 @@ def test_a_data_folder_that_appears_inside_the_app_folder_after_the_plan_keeps_t
 
     app = tmp_path / "app"
     app.mkdir()
+    mark_app_install(app)
     data = app / "data"
     keep = _keep_dirs({"data_dir": str(data)})
     assert keep == [["data", str(data), -1, -1]]
