@@ -34,6 +34,7 @@ import inspect
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -1313,6 +1314,39 @@ def remove_around(af_real, af_id, keep_ids, cnt):   # empties the app folder by 
     finally: os.close(fd)
     if clean: os.rmdir(af_real); cnt["gone"] += 1
     return clean
+# Row 1288: a second check here, as the plan's own (app_folder_refusal): a Python packages folder, a folder holding installed
+# packages' .dist-info, a root, a folder holding the home folder, one without the app's install.sh, src/safety/uninstall.py and
+# pyproject.toml naming open-omniscience, or a folder that is not the one planned (by identity) is never removed, whatever the
+# plan says.
+def _app_folder_ok(path):
+    try:
+        real = os.path.realpath(path); home = os.path.realpath(os.path.expanduser("~")).casefold()
+        low = real.casefold(); parts = [x for x in low.replace("\\", "/").split("/") if x]
+        if "site-packages" in parts or "dist-packages" in parts or os.path.dirname(real) == real:
+            return False
+        if home and home not in ("~", os.sep) and (home == low or home.startswith(low.rstrip(os.sep) + os.sep)):
+            return False
+        if any(e.casefold().endswith(".dist-info") for e in os.listdir(real)):
+            return False
+        if not (os.path.isfile(os.path.join(real, "install.sh")) and os.path.isfile(os.path.join(real, "src", "safety", "uninstall.py"))):
+            return False
+        with open(os.path.join(real, "pyproject.toml"), encoding="utf-8") as f:
+            if not re.search(r'(?m)^\s*name\s*=\s*["\']open-omniscience["\']\s*$', f.read(1 << 20)):
+                return False
+        want = plan.get("app_folder_ident")
+        st = os.lstat(real)
+        if not want or [st.st_dev, st.st_ino] != [int(want[0]), int(want[1])]:
+            return False
+        return True
+    except Exception:
+        return False
+if af and _app_folder_ok(af):
+    af = os.path.realpath(af)  # from here the folder checked, by its resolved place, not the spelling handed over
+elif af:
+    rec("app folder KEPT %s: it is not positively the folder planned as the app's own install folder (a Python packages "
+        "folder, a root, your home folder, another folder now at that place, or not the app's own install files), so it was "
+        "not removed" % tok(af))
+    af = None
 if af and os.path.isdir(af):
     try:
         af_real = os.path.realpath(af); af_id = ident_of(os.lstat(af_real))
@@ -1425,7 +1459,11 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
     ``remove_folder``/``wipe_data`` widen the plan beyond the always-removed venv +
     launchers. The data dir is reported for honesty whether or not it is wiped."""
     root = Path(src_dir) if src_dir else repo_root()
+    # Row 1288: the venv inside it, and the folder itself, go only when ``root`` is positively the app's own install folder.
+    root_refused = app_folder_refusal(root)
     venv = root / ".venv"
+    # the venv goes when the folder holds the app's install files and is not a packages folder, the home folder or a root
+    venv_ok = _is_real_venv(str(venv)) and root_refused not in ("python_packages", "installed_packages", "home", "root") and _has_app_files(root)
     launchers = [p for p in _launcher_paths() if p.exists()]
     erased_earlier = False
     try:
@@ -1452,7 +1490,17 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
     except Exception:  # pragma: no cover - columnar extra may be absent
         store = None
     install_script = root / "install.sh"
-    app_folder = str(root) if remove_folder else None
+    # Row 1288 (coordinator ruling 12-23): the folder goes only when it is positively the app's own install. On a wheel or pip
+    # install ``root`` is the Python packages folder (site-packages), shared with every other program installed there: never removed.
+    app_folder_refused = root_refused if remove_folder else None
+    app_folder = str(root) if remove_folder and app_folder_refused is None else None
+    app_folder_ident = None
+    if app_folder:
+        try:  # the watcher removes the folder only if it is still this one (a link or a folder swapped in since is kept)
+            st = os.stat(os.path.realpath(root))
+            app_folder_ident = [st.st_dev, st.st_ino]
+        except OSError:
+            app_folder, app_folder_refused = None, "not_identified"
     wipe_data_dir = data if (wipe_data and data and data_exists) else None
     wipe_store_dir = store if (wipe_data and store and Path(store).is_dir()) else None
     # R711: the scope of the data folder, read now (the watcher only applies it). A broad one is wiped by the app's names only.
@@ -1465,7 +1513,7 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
         except Exception:  # noqa: BLE001 - unknown scope: reported as unknown, and the wipe below keeps to the app's names
             data_scope = {"broad": True, "reason": "unknown"}
     removable = bool(
-        venv.exists() or launchers or (remove_folder and root.exists()) or wipe_data_dir
+        venv_ok or launchers or (app_folder and root.exists()) or wipe_data_dir
     )
     # Row 524 (R867): what is kept inside the app folder (a source checkout keeps its data in <repo>/data): named in the preview
     # before the user confirms, and never removed with the folder.
@@ -1481,15 +1529,28 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
             if p and Path(p).is_dir() and (not wiped or stays) and _inside(p, app_folder):
                 kept_inside.append({"what": what, "path": p, "wiped": bool(wiped)})
     app_folder_kept = bool(kept_inside) and not _folder_handles()
+    folder_goes = bool(app_folder) and not app_folder_kept
+    venv_link = _venv_link(venv, root, folder_goes, [k["path"] for k in kept_inside])
     return {
         "mode": _mode_label(remove_folder=remove_folder, wipe_data=wipe_data),
         "src_dir": str(root),
-        "venv": str(venv) if venv.exists() else None,
+        "venv": str(venv) if venv_ok else None,
+        # row 1288: a .venv that is there but kept, because the folder it is in is not the app's own install folder
+        "venv_kept": str(venv) if _is_real_venv(str(venv)) and not venv_ok else None,
+        # row 1288: a .venv that is a link (or a junction): only the link can go (with the folder); what it points to is never removed
+        "venv_link": venv_link,
+        # row 1288: a .venv that is a link into the app folder that goes: what it points to goes with the folder
+        "venv_in_folder": str(venv) if folder_goes and not venv_ok and venv_link is None and _links_to_folder(venv) else None,
         "launchers": [str(p) for p in launchers],
         "data_dir": data,                       # reported for honesty, always
         "install_script": str(install_script) if install_script.exists() else None,
         "remove_folder": remove_folder,
         "app_folder": app_folder,               # the folder removed in full/secure
+        "app_folder_ident": app_folder_ident,   # row 1288: [st_dev, st_ino] of the folder planned, checked by the watcher
+        # row 1288: why the folder asked for is kept (``APP_FOLDER_REFUSALS``), with its path; None when it goes or was not asked for
+        "app_folder_refused": {"path": str(root), "why": app_folder_refused} if app_folder_refused else None,
+        # row 1288: why the app's folder would be kept, in every mode (said when nothing goes, never "delete it manually")
+        "install_refused": {"path": str(root), "why": root_refused} if root_refused else None,
         "wipe_data": wipe_data,
         "wipe_data_dir": wipe_data_dir,         # the data dir wiped in secure
         # R802: the data was erased by a wipe earlier in this process and its folder is gone: never "kept", never made again.
@@ -1502,6 +1563,179 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
         "audit_log": str(AUDIT_LOG),
         "removable": removable,
     }
+
+
+#: Row 1288: why an app folder asked for in Full or Secure mode is kept. Each is said x12 (``NOTE_APP_FOLDER_REFUSED``).
+APP_FOLDER_REFUSALS = ("python_packages", "installed_packages", "interpreter_folder", "home", "root", "not_identified")
+_PACKAGES_NAMES = ("site-packages", "dist-packages")
+#: The folders the app's own installers put a Python in, inside the app folder (install-offline.sh, the older install.ps1).
+_INSTALLER_RUNTIMES = (".python-runtime", ".python-x64")
+
+
+def _same_or_under(path: str, folder: str) -> bool:
+    """``path`` is ``folder`` or below it, spelled after both are resolved (a link, ``..``) and compared case-blind on every system
+    (a case-insensitive disk on macOS as on Windows): for a check that refuses, where the looser match is the safe one (an
+    exemption uses :func:`_exactly_under`)."""
+    a, b = os.path.realpath(path).casefold(), os.path.realpath(folder).casefold()
+    return a == b or a.startswith(b.rstrip(os.sep) + os.sep)
+
+
+def _exactly_under(path: str, folder: str) -> bool:
+    """As :func:`_same_or_under`, but case-blind only where the system's own path rules are (Windows): used for an exemption,
+    where the looser match would be the unsafe one."""
+    a, b = os.path.normcase(os.path.realpath(path)), os.path.normcase(os.path.realpath(folder))
+    return a == b or a.startswith(b.rstrip(os.sep) + os.sep)
+
+
+def _interpreter_folders() -> list[str]:
+    """The folders the running Python and its installs live in: its prefixes and every packages folder it reads."""
+    import site
+    import sysconfig
+
+    out = {sys.prefix, sys.base_prefix, sys.exec_prefix, getattr(sys, "base_exec_prefix", sys.exec_prefix)}
+    with contextlib.suppress(Exception):
+        out.update(site.getsitepackages())
+    with contextlib.suppress(Exception):
+        out.add(site.getusersitepackages())
+    for key in ("purelib", "platlib", "stdlib", "platstdlib"):
+        with contextlib.suppress(Exception):
+            out.add(sysconfig.get_paths()[key])
+    return [p for p in out if p]
+
+
+def _is_app_pyproject(folder: str) -> bool:
+    """The folder's ``pyproject.toml`` names this app's distribution (``open-omniscience``): a wheel never ships one at the top
+    of a packages folder, and another project's names itself."""
+    try:
+        with open(os.path.join(folder, "pyproject.toml"), encoding="utf-8") as f:
+            text = f.read(1 << 20)
+    except OSError:
+        return False
+    return re.search(r'(?m)^\s*name\s*=\s*["\']open-omniscience["\']\s*$', text) is not None
+
+
+def _has_app_files(root: Path) -> bool:
+    """``root`` holds the app's ``install.sh``, ``src/safety/uninstall.py`` and a ``pyproject.toml`` naming the app."""
+    real = os.path.realpath(root)
+    return (os.path.isfile(os.path.join(real, "install.sh")) and os.path.isfile(os.path.join(real, "src", "safety", "uninstall.py"))
+            and _is_app_pyproject(real))
+
+
+def _is_real_venv(path: str) -> bool:
+    """A ``.venv`` folder that is really there, at that place: not itself a link, nor a junction (its resolved place is its folder's
+    resolved place plus its name; a link ABOVE it, such as macOS /tmp, is fine). The watcher's rmtree never follows a link, so a
+    linked one would be said to go and stay."""
+    return (os.path.isdir(path) and not os.path.islink(path)
+            and os.path.normcase(os.path.realpath(path))
+            == os.path.normcase(os.path.join(os.path.realpath(os.path.dirname(os.path.abspath(path))), os.path.basename(path))))
+
+
+def _under_by_identity(path: str, folder: str) -> bool:
+    """``path`` is ``folder`` or under it, by the identity of each folder above it (as the watcher keeps folders), never by
+    spelling. False when it cannot be told: used to say a folder STAYS, so the unsure answer is "it may not"."""
+    try:
+        want = os.stat(folder)
+        cur = os.path.realpath(path)
+        while True:
+            st = os.stat(cur)
+            if (st.st_dev, st.st_ino) == (want.st_dev, want.st_ino):
+                return True
+            up = os.path.dirname(cur)
+            if up == cur:
+                return False
+            cur = up
+    except OSError:
+        return False
+
+
+def _links_to_folder(venv: Path) -> bool:
+    """``venv`` is a link (or a junction) to a folder that is there: not a real .venv."""
+    try:
+        return (not _is_real_venv(str(venv)) and (venv.is_symlink() or venv.is_dir())
+                and os.path.isdir(os.path.realpath(venv)))
+    except OSError:
+        return False
+
+
+def _venv_link(venv: Path, root: Path, folder_goes: bool, kept: list | None = None) -> str | None:
+    """Row 1288: ``venv`` when it is a link (or a junction) to a folder that stays: never removed through the link. None for a real
+    .venv, a plain file, a dangling link, or a link into the app folder when that folder goes (its target goes with it), unless
+    the target is in a folder kept inside it (row 524's ``kept``)."""
+    try:
+        if _is_real_venv(str(venv)) or not (venv.is_symlink() or venv.is_dir()):
+            return None
+        target = os.path.realpath(venv)
+        if not os.path.isdir(target):
+            return None
+        if (folder_goes and _inside(target, str(root))  # by identity, as the watcher removes it (unsure: inside, nothing said to stay)
+                and not any(_under_by_identity(target, k) for k in kept or ())):
+            return None
+        return str(venv)
+    except OSError:
+        return None
+
+
+def _venv_base(real: str) -> str | None:
+    """The Python the folder's own ``.venv`` was built on, when it sits inside the folder (the offline installer's bundled
+    runtime, ``.python-runtime``; an older Windows installer's ``.python-x64``): part of the app's own install, so it goes with
+    it. Read from ``.venv/pyvenv.cfg``'s ``home``, and only when it sits in one of those two installer folders: any other Python
+    in the folder (a conda the user put there) is someone else's and keeps the folder. None otherwise."""
+    try:
+        with open(os.path.join(real, ".venv", "pyvenv.cfg"), encoding="utf-8") as f:
+            for line in f.read(1 << 16).splitlines():
+                key, sep, value = line.partition("=")
+                if sep and key.strip().casefold() == "home":
+                    home = os.path.realpath(value.strip())
+                    base = os.path.dirname(home) if os.path.basename(home).casefold() in ("bin", "scripts") else home
+                    rel = os.path.relpath(base, real).replace("\\", "/").split("/")
+                    if (os.path.isdir(base) and not os.path.samefile(base, real) and _exactly_under(base, real)
+                            and rel[0] in _INSTALLER_RUNTIMES):
+                        return base
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+def app_folder_refusal(root: Path) -> str | None:
+    """Row 1288: None when ``root`` is positively the app's own install folder and may be removed whole; otherwise why it may not
+    (one of :data:`APP_FOLDER_REFUSALS`). Positively the app's: it holds the app's ``install.sh``, ``src/safety/uninstall.py`` and
+    a ``pyproject.toml`` naming ``open-omniscience``, and no installed package's ``*.dist-info`` (a ``pip install --target``
+    folder); it is not a Python packages folder nor inside one, it is not inside an interpreter's folder and holds none other
+    than its own ``.venv``'s, and it is not, nor holds, the home folder or a drive or file system root. Fails safe: a check that
+    cannot be made refuses."""
+    try:
+        real = os.path.realpath(root)
+        own_venv = os.path.join(real, ".venv")
+        if os.path.dirname(real) == real or os.path.splitdrive(real)[1] in ("", os.sep, "/"):
+            return "root"
+        home = os.path.expanduser("~")
+        if home and home != "~" and _same_or_under(home, real):
+            return "home"
+        names = {n.casefold() for n in _PACKAGES_NAMES}
+        if {x.casefold() for x in Path(real).parts} & names:
+            return "python_packages"
+        if os.path.isdir(real) and any(e.casefold().endswith(".dist-info") for e in os.listdir(real)):
+            return "installed_packages"  # packages installed straight into it (pip install --target, a prefix)
+        own_runtime = _venv_base(real)
+        # its own .venv only when it is a real folder at that place (a .venv linked to the folder or above it exempts nothing)
+        if not _is_real_venv(own_venv):
+            own_venv, own_runtime = os.path.join(real, ".venv-not-its-own"), None  # nor the Python its config names
+        # every match is weighed before one is said, packages folders first, so the reason (and the virtualenv's fate and the pip
+        # advice that follow it) never depends on the order a set gives
+        matched = set()
+        for p in sorted(_interpreter_folders()):
+            if _exactly_under(p, own_venv) or (own_runtime and _exactly_under(p, own_runtime)):
+                continue
+            if _same_or_under(real, p) or _same_or_under(p, real):
+                matched.add("python_packages" if os.path.basename(os.path.realpath(p)).casefold() in names
+                            else "interpreter_folder")
+        if matched:
+            return "python_packages" if "python_packages" in matched else "interpreter_folder"
+        if not _has_app_files(Path(real)):
+            return "not_identified"
+        return None
+    except Exception:  # noqa: BLE001 - fail safe: a folder that cannot be checked is kept
+        return "not_identified"
 
 
 def _inside(path: str, folder: str) -> bool:
@@ -1805,6 +2039,7 @@ def _default_spawn(plan: dict, server_pid: int) -> None:
         "files": plan["launchers"],
         "venv": plan["venv"],
         "app_folder": plan.get("app_folder"),
+        "app_folder_ident": plan.get("app_folder_ident"),  # row 1288: the watcher removes the folder only if it is still this one
         "keep_dirs": _keep_dirs(plan) if plan.get("app_folder") else [],  # row 524: never removed with the app folder
         "wipe_data_dir": plan.get("wipe_data_dir"),
         "wipe_store_dir": plan.get("wipe_store_dir"),  # OO_COLUMNAR_DIR override, if set
@@ -1904,8 +2139,17 @@ def _default_arm_shutdown(delay: float = 2.0) -> None:
 
 #: Row 499 (R861 e): the sentences of the note the Settings page shows when an uninstall is asked for. Each is a translation key
 #: (the page renders ``note_parts`` through OOI18N.tf); ``note`` keeps the same sentences in English for API callers.
+#: Row 1288: opens the answer when nothing goes because what is there is kept (the reasons follow it), never "delete it manually".
+NOTE_NOTHING_WILL_BE_REMOVED = "Nothing will be removed."
+#: Row 1288: a .venv kept with the folder it is in.
+NOTE_VENV_KEPT = "The virtualenv {path} is kept: the folder it is in is not the app's own install folder."
+#: Row 1288: a .venv that is a link: what it points to is never removed.
+NOTE_VENV_LINK = "{path} is a link: the virtualenv it points to is not removed."
+NOTE_STOP_LAUNCHERS_AND_FOLDER = "The app will stop in a moment, then the desktop launchers will be removed and the app folder deleted."
 NOTE_NOTHING_TO_REMOVE = "Nothing to remove (no virtualenv or launchers found). Delete the app folder manually if needed."
 NOTE_STOP = "The app will stop in a moment, then the virtualenv and desktop launchers will be removed."
+#: Row 1288: said when the .venv there is kept (``venv_kept``): only the launchers go.
+NOTE_STOP_LAUNCHERS = "The app will stop in a moment, then the desktop launchers will be removed."
 NOTE_STOP_AND_FOLDER = ("The app will stop in a moment, then the virtualenv and desktop launchers will be removed and the app "
                         "folder deleted.")
 NOTE_DATA_WILL_BE_OVERWRITTEN = ("Your data and keys will be overwritten (irreversible); the uninstall log records whether every "
@@ -1920,6 +2164,19 @@ NOTE_KEPT_INSIDE = {
 }
 NOTE_KEPT_AFTER_WIPE = ("The folder {path} inside the app folder is kept after the wipe, with anything in it the app did not "
                         "write: the rest of the app folder is deleted around it.")
+#: Row 1288: the app folder asked for is kept, and why.
+NOTE_APP_FOLDER_REFUSED = {
+    "python_packages": ("The app folder {path} is kept: it is, or holds, a Python packages folder that other programs use too "
+                        "(the app was installed with pip). To remove the app there, run: pip uninstall open-omniscience"),
+    "installed_packages": ("The app folder {path} is kept: Python packages were installed straight into it (it holds their "
+                           ".dist-info folders), so other programs may use what is in it."),
+    "interpreter_folder": ("The app folder {path} is kept: it sits inside a Python installation's folder, or holds a Python "
+                           "environment other than its own .venv, so it is not deleted."),
+    "home": "The app folder {path} is kept: it is, or holds, your home folder.",
+    "root": "The app folder {path} is kept: it is the root of a drive or of the file system.",
+    "not_identified": ("The app folder {path} is kept: it could not be identified as this app's own install folder, so it is "
+                       "not deleted."),
+}
 NOTE_APP_FOLDER_KEPT = ("The app folder {path} is kept: your data is inside it, and this system cannot delete the rest of it "
                         "safely.")
 
@@ -2037,8 +2294,15 @@ def request_uninstall(*, confirm: bool, remove_folder: bool = False, wipe_data: 
     if passes is not None:
         plan["passes"] = passes  # honored by the watcher only when data is wiped
     if not plan["removable"]:
+        # row 1288: a folder kept is said, with why, also when nothing else goes, and in every mode (a pip install's packages
+        # folder is never "deleted manually")
+        refused = plan.get("app_folder_refused") or plan.get("install_refused")
         return {**plan, "scheduled": False, "data_kept": not plan.get("data_erased_earlier"),  # nothing is wiped from here
-                **_note_fields([_part(NOTE_NOTHING_TO_REMOVE)])}
+                **_note_fields([_part(NOTE_NOTHING_WILL_BE_REMOVED if refused or plan.get("venv_kept") or plan.get("venv_link")
+                                      else NOTE_NOTHING_TO_REMOVE)]
+                               + ([_part(NOTE_APP_FOLDER_REFUSED[refused["why"]], path=str(refused["path"]))] if refused else [])
+                               + ([_part(NOTE_VENV_KEPT, path=str(plan["venv_kept"]))] if plan.get("venv_kept") else [])
+                               + ([_part(NOTE_VENV_LINK, path=str(plan["venv_link"]))] if plan.get("venv_link") else []))}
     _spawn(plan, os.getpid())
     if plan.get("wipe_data_dir"):
         # R802 (4): the erase is under way from here (the watcher wipes once this process has gone): for the rest of this process nothing
@@ -2053,13 +2317,23 @@ def request_uninstall(*, confirm: bool, remove_folder: bool = False, wipe_data: 
     limit = overwrite_limit_fields(plan["wipe_data_dir"], bool((plan.get("data_scope") or {}).get("broad"))) if plan.get("wipe_data_dir") else {"overwrite_limit": None, "overwrite_limit_parts": []}
     # R861 (e), row 499: said when the erase is SCHEDULED, so it says what will be done, never the outcome (the erase can still end
     # partly overwritten or INCOMPLETE; the uninstall log says which). Sent as keyed sentences the page translates.
-    parts = [_part(NOTE_STOP_AND_FOLDER if plan.get("app_folder") and not plan.get("app_folder_kept") else NOTE_STOP)]
+    no_venv = bool(plan.get("venv_kept") or plan.get("venv_link"))  # a .venv is there and does not go: never "the virtualenv ... removed"
+    folder_goes = plan.get("app_folder") and not plan.get("app_folder_kept")
+    parts = [_part((NOTE_STOP_LAUNCHERS_AND_FOLDER if no_venv else NOTE_STOP_AND_FOLDER) if folder_goes
+                   else NOTE_STOP_LAUNCHERS if no_venv else NOTE_STOP)]
     if plan.get("wipe_data_dir"):
         parts.append(_part(NOTE_DATA_WILL_BE_OVERWRITTEN))
     elif plan.get("data_erased_earlier"):
         parts.append(_part(NOTE_DATA_ERASED_EARLIER))
     else:
         parts.append(_part(NOTE_DATA_KEPT))
+    refused = plan.get("app_folder_refused")
+    if refused:
+        parts.append(_part(NOTE_APP_FOLDER_REFUSED[refused["why"]], path=str(refused["path"])))
+    if plan.get("venv_kept"):
+        parts.append(_part(NOTE_VENV_KEPT, path=str(plan["venv_kept"])))
+    if plan.get("venv_link"):
+        parts.append(_part(NOTE_VENV_LINK, path=str(plan["venv_link"])))
     if plan.get("app_folder_kept"):
         parts.append(_part(NOTE_APP_FOLDER_KEPT, path=str(plan["app_folder"])))
     else:
