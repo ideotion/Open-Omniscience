@@ -67,9 +67,8 @@ def test_a_test_that_opts_in_with_a_reason_is_not_refused():
 
 
 def test_a_datagram_sent_outside_without_a_connect_is_refused_and_named(request):
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-        with pytest.raises(guard.RealEgressInTestError):
-            s.sendto(b"x", ("192.0.2.1", 9))
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s, pytest.raises(guard.RealEgressInTestError):
+        s.sendto(b"x", ("192.0.2.1", 9))
     hits = guard.end()
     guard.begin(request.node.nodeid, allowed=False)
     assert [target for _, target, _ in hits] == ["192.0.2.1:9"]
