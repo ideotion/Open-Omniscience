@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-23,ingest/pdf,Row 1276: every PDF read in a bounded child process,shipped,PR #2774,src/ingest/pdf_child.py; src/ingest/pdf.py; src/ingest/child_job.py; src/api/law.py; src/static/app-core.js,"pypdf runs in a child (python -I -S) with time, memory and output limits, no sockets or programs, killed as a group; refuses a PDF with any unreadable page with a named reason x12 (R1126); a tracked law keeps its last good copy and shows not fully read"

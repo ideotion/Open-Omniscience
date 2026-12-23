@@ -239,20 +239,139 @@ def _resource_limits_set(tree: ast.AST) -> list[str]:
     return found
 
 
+_CHILD_SCRIPT = "ingest/pdf_child.py"  # runs only as its own child process; see below
+
+
+_PARENT = "ingest/pdf.py"  # the one module that starts the child, by its path
+
+
+def _brings_in_the_child(rel: str, tree: ast.AST) -> list[str]:
+    """Where a module under src could load the child script into its own process. Three rules, read from the
+    syntax tree: no import of it in any form (absolute, relative, several on one line, bracketed); no string that
+    names it outside a docstring, so no loader (importlib, runpy, exec, a file loader) can be handed its name
+    or path, by position, keyword or variable; and its path ``_CHILD_SCRIPT`` is used only by the parent, and
+    there only as an item of the argument list ``Popen`` starts the new process with (the file name only inside
+    that path's one assignment). A name built at run time, or a loop importing every module of a package, is
+    beyond a source check; the child also sets its limits only when run as a script, never when imported."""
+    docstrings = {
+        id(body[0].value)
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+        and (body := node.body) and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant)
+    }
+    # The parent's two allowed uses: the literal file name inside the one assignment of ``_CHILD_SCRIPT``,
+    # and the path as an item of the argument list that is the first argument of ``Popen``.
+    in_definition = {
+        id(sub)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "_CHILD_SCRIPT" for t in node.targets)
+        for sub in ast.walk(node)
+    }
+    in_argv = {
+        id(e)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and (node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")) == "Popen"
+        and node.args and isinstance(node.args[0], ast.List)
+        for e in node.args[0].elts
+    }
+    found: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            found += [f"line {node.lineno}" for a in node.names if a.name.split(".")[-1] == "pdf_child"]
+        elif isinstance(node, ast.ImportFrom):
+            if (node.module or "").split(".")[-1] == "pdf_child" or any(a.name in {"pdf_child", "*", "_CHILD_SCRIPT"} for a in node.names):
+                found.append(f"line {node.lineno}")
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and "pdf_child" in node.value:
+            if id(node) not in docstrings and not (rel == _PARENT and id(node) in in_definition):
+                found.append(f"line {node.lineno}")
+        elif isinstance(node, (ast.Name, ast.Attribute)) and (node.id if isinstance(node, ast.Name) else node.attr) == "_CHILD_SCRIPT":
+            defined = isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store) and id(node) in in_definition
+            if rel != _PARENT or not (defined or id(node) in in_argv):
+                found.append(f"line {node.lineno}")
+    return found
+
+
+def test_the_child_script_is_never_imported_by_the_app():
+    """The exception above holds only while the child script stays out of the app process: no module under src
+    may import it or load it by name (the parent runs it by path, as its own process)."""
+    importers = {}
+    for p in _SRC.rglob("*.py"):
+        rel = p.relative_to(_SRC).as_posix()
+        if rel != _CHILD_SCRIPT:
+            hits = _brings_in_the_child(rel, ast.parse(p.read_text(encoding="utf-8")))
+            if hits:
+                importers[rel] = hits
+    assert not importers, importers
+
+
+@pytest.mark.parametrize(
+    "rel, code",
+    [
+        ("ingest/x.py", "import src.ingest.pdf_child"),
+        ("ingest/x.py", "import os, src.ingest.pdf_child as c"),
+        ("ingest/x.py", "x = 1; import src.ingest.pdf_child"),
+        ("ingest/x.py", "from src.ingest import (\n    pdf,\n    pdf_child,\n)"),
+        ("ingest/x.py", "from src.ingest.pdf_child import main"),
+        ("ingest/x.py", "from . import pdf_child"),
+        ("ingest/x.py", "from . import *"),
+        ("ingest/x.py", "from .pdf_child import main"),
+        ("api/x.py", "from ..ingest import pdf_child"),
+        ("api/x.py", "from ..ingest.pdf_child import main"),
+        ("api/x.py", "from src.ingest.pdf import _CHILD_SCRIPT as P"),
+        ("ingest/x.py", "importlib.import_module('src.ingest.pdf_child')"),
+        ("ingest/x.py", "importlib.import_module(name='src.ingest.' + 'pdf_child')"),
+        ("ingest/x.py", "__import__('src.ingest', fromlist=['pdf_child'])"),
+        ("ingest/x.py", "exec(open('src/ingest/pdf_child.py').read())"),
+        ("ingest/x.py", "NAME = 'pdf_child'"),
+        ("ingest/pdf.py", "runpy.run_path(_CHILD_SCRIPT, run_name='__main__')"),
+        ("ingest/pdf.py", "runpy.run_path(path_name=_CHILD_SCRIPT)"),
+        ("ingest/pdf.py", "SourceFileLoader('c', _CHILD_SCRIPT).load_module()"),
+        ("ingest/pdf.py", "path = _CHILD_SCRIPT"),
+        ("ingest/pdf.py", "x = 'src.ingest.pdf_child'"),
+        ("ingest/pdf.py", "exec(open(os.path.join(HERE, 'pdf_child.py')).read())"),
+        ("ingest/pdf.py", "P = os.path.join(HERE, 'pdf_child.py')"),
+        ("ingest/pdf.py", "runpy.run_path([_CHILD_SCRIPT][0])"),
+        ("ingest/pdf.py", "runpy.run_path(*[_CHILD_SCRIPT])"),
+        ("api/x.py", "from src.ingest import pdf\nrunpy.run_path(pdf._CHILD_SCRIPT)"),
+        ("api/x.py", "subprocess.Popen([sys.executable, _CHILD_SCRIPT])"),
+    ],
+)
+def test_the_child_import_check_sees_every_form(rel, code):
+    """The check above is only worth its exception if it sees the child loaded however that is written."""
+    assert _brings_in_the_child(rel, ast.parse(code)), code
+
+
+def test_the_child_import_check_lets_the_parent_start_it_and_name_it_in_prose():
+    """What the parent does today passes: the path built from the file name, used in the argument list."""
+    code = (
+        '"""Runs ``pdf_child.py``."""\n'
+        '_CHILD_SCRIPT = os.path.join(os.path.dirname(__file__), "pdf_child.py")\n'
+        'subprocess.Popen([sys.executable, "-I", "-S", _CHILD_SCRIPT])\n'
+    )
+    assert _brings_in_the_child("ingest/pdf.py", ast.parse(code)) == []
+
+
 def test_no_code_path_imposes_an_address_space_rlimit():
     """A self-imposed RLIMIT_AS is a FALSE ceiling: DuckDB and numpy reserve
     virtual space far above RSS, so it raises MemoryError in unrelated code long
     before the process is actually large. The cgroup (S1.5) is the real one.
 
-    The ONE resource limit the app sets is RLIMIT_CORE, in ``src/monitoring/core_guard.py``: a core dump of an
-    unlocked process holds the passphrase, so a crash must not write one. Every other limit, set under any name,
-    is refused here, so a cap on memory cannot arrive as ``prlimit`` or through a constant that is not spelled
-    ``RLIMIT_AS``.
+    The ONE resource limit the app process sets is RLIMIT_CORE, in ``src/monitoring/core_guard.py``: a core dump
+    of an unlocked process holds the passphrase, so a crash must not write one. Every other limit, set under any
+    name, is refused here, so a cap on memory cannot arrive as ``prlimit`` or through a constant that is not
+    spelled ``RLIMIT_AS``.
+
+    The one exception is ``src/ingest/pdf_child.py`` (row 1276, R1125), which never runs in the app process: it is
+    the script of a separate ``python -I -S`` child that reads one untrusted PDF with pypdf and nothing else, and
+    caps its own memory, CPU and core dumps so a crafted file cannot exhaust the machine. There the cap is the
+    point, and it binds only that child.
     """
     offenders = []
     for path in _SRC.rglob("*.py"):
         text = path.read_text(encoding="utf-8", errors="ignore")
         rel = path.relative_to(_SRC).as_posix()
+        if rel == _CHILD_SCRIPT:
+            continue
         # comment-stripped: the explanation of why this is absent necessarily
         # names the thing it forbids.
         code = "\n".join(
