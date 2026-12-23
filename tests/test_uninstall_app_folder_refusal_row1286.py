@@ -511,3 +511,17 @@ def test_a_venv_junction_is_a_link_and_exempts_nothing(tmp_path, monkeypatch):
     _winapi.CreateJunction(str(conda), str(app / ".venv"))
     monkeypatch.setattr(U, "_interpreter_folders", lambda: [str(app / ".venv")])
     assert U.app_folder_refusal(app) == "interpreter_folder"  # a junction to another Python in the folder is no exemption
+
+
+def test_a_folder_holding_a_prefix_and_its_packages_folder_says_packages_whatever_the_order(tmp_path, monkeypatch):
+    """The reason never depends on the order the interpreter folders come in: a packages folder is said first."""
+    app = mark_app_install(tmp_path / "app")
+    (app / ".venv").mkdir()
+    env = app / "env"
+    site = env / "lib" / "python3.13" / "site-packages"
+    site.mkdir(parents=True)
+    for order in ([str(env), str(site)], [str(site), str(env)]):
+        monkeypatch.setattr(U, "_interpreter_folders", lambda order=order: list(order))
+        assert U.app_folder_refusal(app) == "python_packages", order
+        plan = U.plan_uninstall(app, remove_folder=True)
+        assert plan["venv"] is None and plan["venv_kept"] == str(app / ".venv"), plan

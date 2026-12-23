@@ -1720,12 +1720,17 @@ def app_folder_refusal(root: Path) -> str | None:
         # its own .venv only when it is a real folder at that place (a .venv linked to the folder or above it exempts nothing)
         if not _is_real_venv(own_venv):
             own_venv, own_runtime = os.path.join(real, ".venv-not-its-own"), None  # nor the Python its config names
-        for p in _interpreter_folders():
+        # every match is weighed before one is said, packages folders first, so the reason (and the virtualenv's fate and the pip
+        # advice that follow it) never depends on the order a set gives
+        matched = set()
+        for p in sorted(_interpreter_folders()):
             if _exactly_under(p, own_venv) or (own_runtime and _exactly_under(p, own_runtime)):
                 continue
-            packages = os.path.basename(os.path.realpath(p)).casefold() in names
             if _same_or_under(real, p) or _same_or_under(p, real):
-                return "python_packages" if packages else "interpreter_folder"
+                matched.add("python_packages" if os.path.basename(os.path.realpath(p)).casefold() in names
+                            else "interpreter_folder")
+        if matched:
+            return "python_packages" if "python_packages" in matched else "interpreter_folder"
         if not _has_app_files(Path(real)):
             return "not_identified"
         return None
