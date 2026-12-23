@@ -8471,7 +8471,7 @@
   "not met": "पूरा नहीं",
   "not observed yet": "अभी तक नहीं देखा गया",
   "not offered": "पेश नहीं किया गया",
-  "not one Ed25519 private key in a form this app writes (another kind of key, several in one file, a password protection this app never used, or a damaged file), so it was not read; it is not written and stays in the backup": "यह इस ऐप द्वारा लिखे जाने वाले रूप में केवल एक Ed25519 निजी कुंजी नहीं है (कोई अन्य प्रकार की कुंजी, एक फ़ाइल में कई, ऐसी पासवर्ड सुरक्षा जिसका इस ऐप ने कभी उपयोग नहीं किया, या क्षतिग्रस्त फ़ाइल), इसलिए इसे पढ़ा नहीं गया; इसे लिखा नहीं जाता और यह बैकअप में रहती है",
+  "not one Ed25519 private key in a form this app writes (another kind of key, several in one file, a password protection this app never used, or a damaged file), so it was not read; it is not written and stays in the backup": "यह इस ऐप द्वारा लिखे जाने वाले रूप में ठीक एक Ed25519 निजी कुंजी नहीं है (कोई अन्य प्रकार की कुंजी, एक फ़ाइल में कई, ऐसी पासवर्ड सुरक्षा जिसका इस ऐप ने कभी उपयोग नहीं किया, या क्षतिग्रस्त फ़ाइल), इसलिए इसे पढ़ा नहीं गया; इसे लिखा नहीं जाता और यह बैकअप में रहती है",
   "not read": "पढ़ा नहीं गया",
   "not recorded": "दर्ज नहीं",
   "not recorded for the corpus": "कॉर्पस के लिए दर्ज नहीं",
