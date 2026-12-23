@@ -3828,7 +3828,7 @@ sem ele, você recebe uma mensagem honesta de "não acessível".
   **Feed Entry Date** vem logo depois. As duas últimas, **Cap Applied** e **Matches Total**,
   dizem em cada linha se a pesquisa atingiu seu limite (o arquivo contém apenas os candidatos mais relevantes;
   os filtros ainda podem ter deixado todas as correspondências entre eles), ou se um conjunto escolhido de mais de
-  1,000 ids foi cortado para os seus primeiros 1,000 (um id além deles que repete um já incluído não conta),
+  1.000 ids foi cortado para os seus primeiros 1.000 (um id além deles que repete um já incluído não conta),
   e quantos artigos corresponderam no total
   (um id repetido conta uma vez; vazio quando essa contagem não pôde ser feita, quando um conjunto escolhido foi cortado,
   ou quando partes da biblioteca não foram lidas: "false" com um total vazio significa que o arquivo ainda pode deixar de fora

@@ -3821,7 +3821,7 @@ tanpanya Anda mendapat pesan jujur "tidak dapat dijangkau".
   **Feed Entry Date** menyusul sesudahnya. Dua kolom terakhir, **Cap Applied** dan **Matches Total**,
   menyatakan di setiap baris apakah pencarian mencapai batasnya (file hanya memuat kandidat yang paling relevan;
   filter mungkin tetap menyisakan semua kecocokan di antaranya), atau sebuah set pilihan berisi lebih dari
-  1,000 id dipangkas menjadi 1,000 id pertamanya (id di luar itu yang mengulang id yang sudah masuk tidak dihitung),
+  1.000 id dipangkas menjadi 1.000 id pertamanya (id di luar itu yang mengulang id yang sudah masuk tidak dihitung),
   dan berapa banyak artikel yang cocok secara keseluruhan
   (id yang berulang dihitung sekali; kosong bila hitungan itu tidak dapat dibuat, bila set pilihan dipangkas,
   atau bila bagian-bagian pustaka tidak dibaca: "false" dengan total kosong berarti file itu mungkin masih melewatkan

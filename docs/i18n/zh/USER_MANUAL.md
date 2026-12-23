@@ -3706,8 +3706,8 @@ export evidence bundle  ->  take its merkle_root  ->  POST /api/custody/anchor
   最后两列 **Cap Applied** 和 **Matches Total** 在每一行中说明：搜索是否达到了上限（文件只包含最相关的
   候选项；过滤条件仍可能让所有匹配项都留在其中），或者一个超过 1,000 个 id 的所选集合是否被截取为其前 1,000 个
   （超出这些之后、与已包含的 id 重复的 id 不计入），以及总共有多少篇文章匹配
-  （重复的 id 只计一次；当无法得出该计数、所选集合被截取，或未读取资料库的分部时为空：
-  "false" 加上空的总数表示该文件可能仍遗漏保存在某个分部中的文章）。在任一受上限限制的情况下，文件名均为 `articles-capped.csv`。
+  （重复的 id 只计一次；当无法得出该计数、所选集合被截取，或未读取资料库的部分时为空：
+  "false" 加上空的总数表示该文件可能仍遗漏保存在某个部分中的文章）。在任一受上限限制的情况下，文件名均为 `articles-capped.csv`。
 - **引用图谱**——你存储的文章引用了哪些外部域名，只有计数，
   不推断可信度——可导出为 GraphML（`/api/links/export.graphml`），供
   Gephi/yEd/NetworkX 使用，也可导出为 JSON。
