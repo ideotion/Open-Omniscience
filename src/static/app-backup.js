@@ -5894,7 +5894,8 @@
       const nL = (p.launchers || []).length;
       const lines = [
         // row 1286: a .venv that is there but kept is said, with why, never "No virtualenv found."
-        p.venv ? esc(t("Will remove the virtualenv.")) : (p.venv_kept ? withPath("The virtualenv {path} is kept: the folder it is in is not the app's own install folder.", p.venv_kept) : esc(t("No virtualenv found."))),
+        p.venv ? esc(t("Will remove the virtualenv.")) : p.venv_kept ? withPath("The virtualenv {path} is kept: the folder it is in is not the app's own install folder.", p.venv_kept)
+          : p.venv_link ? withPath("{path} is a link: the virtualenv it points to is not removed.", p.venv_link) : esc(t("No virtualenv found.")),
         esc(nL === 0 ? t("No desktop launchers found.")
           : nL === 1 ? tfp("Will remove {n} desktop launcher.", { n: fmtNum(1, 0) })
             : tfp("Will remove {n} desktop launchers.", { n: fmtNum(nL, 0) })),
@@ -5947,7 +5948,7 @@
       try { plan = await api(`/api/safety/uninstall/plan?mode=${encodeURIComponent(sel.mode)}&remove_folder=${sel.remove_folder}&wipe_data=${sel.wipe_data}`); }
       catch (_e) { plan = null; }
       let msg = !plan ? t("UNINSTALL: remove the desktop launchers and the virtualenv if it is the app's own, then stop the server.")
-        : plan.venv_kept ? t("UNINSTALL: remove the desktop launchers, then stop the server.")
+        : (plan.venv_kept || plan.venv_link) ? t("UNINSTALL: remove the desktop launchers, then stop the server.")
         : t("UNINSTALL: remove the virtualenv and desktop launchers, then stop the server.");
       if (sel.remove_folder) {
         let folderLine = t("Also delete the app folder.");

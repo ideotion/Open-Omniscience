@@ -351,7 +351,7 @@ def test_a_linked_venv_exempts_no_runtime_and_is_said_kept(tmp_path, monkeypatch
     monkeypatch.setattr(U, "_interpreter_folders", lambda: [str(outside), str(runtime)])
     assert U.app_folder_refusal(app) == "interpreter_folder"
     plan = U.plan_uninstall(app)
-    assert plan["venv"] is None and plan["venv_kept"] == str(app / ".venv"), plan  # never "will be removed" for a link
+    assert plan["venv"] is None and plan["venv_link"] == str(app / ".venv") and plan["venv_kept"] is None, plan
     via = tmp_path / "via-link"  # a link ABOVE a real .venv (macOS /tmp) changes nothing
     real_app = mark_app_install(tmp_path / "real-app")
     (real_app / ".venv").mkdir()
@@ -362,6 +362,26 @@ def test_a_linked_venv_exempts_no_runtime_and_is_said_kept(tmp_path, monkeypatch
 def test_the_interpreter_reason_never_says_what_happens_to_the_venv():
     """Whether the .venv goes is said by the stop sentence or NOTE_VENV_KEPT, from the plan; a fixed reason cannot know it."""
     assert ".venv still" not in U.NOTE_APP_FOLDER_REFUSED["interpreter_folder"]
+
+
+@pytest.mark.skipif(not hasattr(os, "symlink"), reason="needs symbolic links")
+def test_a_linked_venv_in_the_apps_own_folder_is_said_as_a_link(tmp_path, monkeypatch):
+    """Full mode on the app's own folder whose .venv links elsewhere: the folder goes (with the link), what it points to stays,
+    and nothing says the virtualenv is removed or that the folder is not the app's."""
+    home = _home(tmp_path, monkeypatch)
+    monkeypatch.setattr(U, "_interpreter_folders", lambda: [])
+    app = mark_app_install(tmp_path / "app")
+    shared = tmp_path / "shared-venv"
+    shared.mkdir()
+    try:
+        (app / ".venv").symlink_to(shared, target_is_directory=True)
+    except OSError:
+        pytest.skip("this system refuses symbolic links here")
+    (home / ".local" / "share" / "applications" / f"{U.APP_NAME}.desktop").write_text("x", encoding="utf-8")
+    res = U.request_uninstall(confirm=True, remove_folder=True, src_dir=app, _spawn=lambda *a: None, _arm_shutdown=lambda: None)
+    assert res["app_folder"] == str(app) and res["venv"] is None and res["venv_link"] == str(app / ".venv"), res
+    keys = [p["i18n"] for p in res["note_parts"]]
+    assert keys[0] == U.NOTE_STOP_LAUNCHERS_AND_FOLDER and U.NOTE_VENV_LINK in keys and U.NOTE_VENV_KEPT not in keys, keys
 
 
 def test_a_kept_venv_is_said_not_hidden(tmp_path, monkeypatch):

@@ -1534,7 +1534,9 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
         "src_dir": str(root),
         "venv": str(venv) if venv_ok else None,
         # row 1286: a .venv that is there but kept, because the folder it is in is not the app's own install folder
-        "venv_kept": str(venv) if (venv.exists() or venv.is_symlink()) and not venv_ok else None,
+        "venv_kept": str(venv) if _is_real_venv(str(venv)) and not venv_ok else None,
+        # row 1286: a .venv that is a link (or a junction): only the link can go (with the folder); what it points to is never removed
+        "venv_link": str(venv) if (venv.is_symlink() or venv.exists()) and not _is_real_venv(str(venv)) else None,
         "launchers": [str(p) for p in launchers],
         "data_dir": data,                       # reported for honesty, always
         "install_script": str(install_script) if install_script.exists() else None,
@@ -2085,6 +2087,9 @@ def _default_arm_shutdown(delay: float = 2.0) -> None:
 NOTE_NOTHING_WILL_BE_REMOVED = "Nothing will be removed."
 #: Row 1286: a .venv kept with the folder it is in.
 NOTE_VENV_KEPT = "The virtualenv {path} is kept: the folder it is in is not the app's own install folder."
+#: Row 1286: a .venv that is a link: what it points to is never removed.
+NOTE_VENV_LINK = "{path} is a link: the virtualenv it points to is not removed."
+NOTE_STOP_LAUNCHERS_AND_FOLDER = "The app will stop in a moment, then the desktop launchers will be removed and the app folder deleted."
 NOTE_NOTHING_TO_REMOVE = "Nothing to remove (no virtualenv or launchers found). Delete the app folder manually if needed."
 NOTE_STOP = "The app will stop in a moment, then the virtualenv and desktop launchers will be removed."
 #: Row 1286: said when the .venv there is kept (``venv_kept``): only the launchers go.
@@ -2235,9 +2240,11 @@ def request_uninstall(*, confirm: bool, remove_folder: bool = False, wipe_data: 
     if not plan["removable"]:
         refused = plan.get("app_folder_refused")  # row 1286: a folder kept is said, with why, also when nothing else goes
         return {**plan, "scheduled": False, "data_kept": not plan.get("data_erased_earlier"),  # nothing is wiped from here
-                **_note_fields([_part(NOTE_NOTHING_WILL_BE_REMOVED if refused or plan.get("venv_kept") else NOTE_NOTHING_TO_REMOVE)]
+                **_note_fields([_part(NOTE_NOTHING_WILL_BE_REMOVED if refused or plan.get("venv_kept") or plan.get("venv_link")
+                                      else NOTE_NOTHING_TO_REMOVE)]
                                + ([_part(NOTE_APP_FOLDER_REFUSED[refused["why"]], path=str(refused["path"]))] if refused else [])
-                               + ([_part(NOTE_VENV_KEPT, path=str(plan["venv_kept"]))] if plan.get("venv_kept") else []))}
+                               + ([_part(NOTE_VENV_KEPT, path=str(plan["venv_kept"]))] if plan.get("venv_kept") else [])
+                               + ([_part(NOTE_VENV_LINK, path=str(plan["venv_link"]))] if plan.get("venv_link") else []))}
     _spawn(plan, os.getpid())
     if plan.get("wipe_data_dir"):
         # R802 (4): the erase is under way from here (the watcher wipes once this process has gone): for the rest of this process nothing
@@ -2252,8 +2259,10 @@ def request_uninstall(*, confirm: bool, remove_folder: bool = False, wipe_data: 
     limit = overwrite_limit_fields(plan["wipe_data_dir"], bool((plan.get("data_scope") or {}).get("broad"))) if plan.get("wipe_data_dir") else {"overwrite_limit": None, "overwrite_limit_parts": []}
     # R861 (e), row 499: said when the erase is SCHEDULED, so it says what will be done, never the outcome (the erase can still end
     # partly overwritten or INCOMPLETE; the uninstall log says which). Sent as keyed sentences the page translates.
-    parts = [_part(NOTE_STOP_AND_FOLDER if plan.get("app_folder") and not plan.get("app_folder_kept")
-                   else NOTE_STOP_LAUNCHERS if plan.get("venv_kept") else NOTE_STOP)]
+    no_venv = bool(plan.get("venv_kept") or plan.get("venv_link"))  # a .venv is there and does not go: never "the virtualenv ... removed"
+    folder_goes = plan.get("app_folder") and not plan.get("app_folder_kept")
+    parts = [_part((NOTE_STOP_LAUNCHERS_AND_FOLDER if no_venv else NOTE_STOP_AND_FOLDER) if folder_goes
+                   else NOTE_STOP_LAUNCHERS if no_venv else NOTE_STOP)]
     if plan.get("wipe_data_dir"):
         parts.append(_part(NOTE_DATA_WILL_BE_OVERWRITTEN))
     elif plan.get("data_erased_earlier"):
@@ -2265,6 +2274,8 @@ def request_uninstall(*, confirm: bool, remove_folder: bool = False, wipe_data: 
         parts.append(_part(NOTE_APP_FOLDER_REFUSED[refused["why"]], path=str(refused["path"])))
     if plan.get("venv_kept"):
         parts.append(_part(NOTE_VENV_KEPT, path=str(plan["venv_kept"])))
+    if plan.get("venv_link"):
+        parts.append(_part(NOTE_VENV_LINK, path=str(plan["venv_link"])))
     if plan.get("app_folder_kept"):
         parts.append(_part(NOTE_APP_FOLDER_KEPT, path=str(plan["app_folder"])))
     else:
