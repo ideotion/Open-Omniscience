@@ -101,7 +101,10 @@ def _passive_checkpoint(budget_s: float) -> dict[str, Any]:
             out["why"] = "no file"
             return out
         db = Path(DB_FILE)
-        if not db.exists() or locked_state(db) not in ("unlocked-plaintext", "unlocked-encrypted"):
+        from src.database import encrypt_at_start
+
+        # row 1021: a start asked to encrypt has not opened the library before the page's answer
+        if not db.exists() or locked_state(db) not in ("unlocked-plaintext", "unlocked-encrypted") or encrypt_at_start.waiting():
             out["why"] = "not open here"
             return out
         with library_generation.connecting():

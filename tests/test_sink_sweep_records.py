@@ -156,8 +156,10 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
     # stored, served or said (its log line goes through ``engine_text``)
     "src/database/fts_top_parts.py": {"the caught exception 'exc' is used outside a scrubbing call": 2},
     # row 1023: ``_held_by_another(exc)`` reads SQLite's own error name (else its fixed message) to choose between two of the tool's
-    # fixed sentences; nothing of the exception is stored, served or said (the log line goes through ``log_failure``)
-    "src/database/encrypt_tool.py": {"the caught exception 'exc' is used outside a scrubbing call": 3},
+    # fixed sentences; nothing of the exception is stored, served or said (the log line goes through ``log_failure``). Row 1021
+    # (R1104): _settle_library_at_start reads the same, and SQLite's error name and result code, to choose among the fixed
+    # at-start refusals; it keeps nothing of the exception
+    "src/database/encrypt_tool.py": {"the caught exception 'exc' is used outside a scrubbing call": 6},
     "src/analytics/rollup_serve.py": {"the caught exception 'exc' is used outside a scrubbing call": 1},  # ``_library_replaced(exc)`` walks the exception's ``__cause__``/``__context__`` chain for the generation guard's class; it reads no text, stores nothing and logs nothing
     # RobotsUnavailable's own ``cause`` word, not an exception; and ``_carries_airplane_refusal(exc)`` (R620), which walks the exception's
     # ``__cause__``/``__context__``/``args``/``MaxRetryError.reason`` links for the guard's class: it reads no text, stores nothing and logs
@@ -1611,6 +1613,7 @@ def test_the_fixed_unreadable_text_sentence_is_kept_at_exactly_the_sites_that_ha
             ("src/api/unlock.py", "_file_opens_with"): 1,
             ("src/api/unlock.py", "_unlock_locked"): 1,
             ("src/api/unlock.py", "encrypt_db"): 4,  # the 400, row 323 (R793): the 409 with a room refusal and the 507, row 324 (R794): the 500
+            ("src/api/unlock.py", "encrypt_at_start_now"): 5,  # row 1021: the partial run's words, the 507, an unclassed refusal, the 500, the 400
         }
     )
     lacking = Counter((rel, fn.split(":")[0]) for (rel, fn), has in calls.items() if not has)
