@@ -1041,10 +1041,11 @@ opt-in via the spaCy `[nlp]` extra.)*
     threshold + a window. When the corpus gains enough new matching articles a **watch
     Lead** appears on Home. Local-only, no notifications, no network, no telemetry;
     create / enable / edit / delete, with a match history. **"New since the watch last
-    fired" counts articles added to your library since then.** An article updated in place
-    (a Wikipedia page, a law, a hazard or a statistics series that changed) keeps its place
-    and is not counted as new, so a revision alone does not fire a watch; the hover on that
-    figure in the card's exact math says the same.
+    fired" counts articles added to your library since then.** Once a watch has fired, an
+    article updated in place (a Wikipedia page, a law, a hazard or a statistics series that
+    changed) keeps its place and is not counted as new, so a revision alone does not fire it
+    again. Before its first firing, or after its query is edited, every match counts as new.
+    The hover on that figure in the card's exact math says the same.
 
 Every figure is a real aggregate with its sample size and a caveat. See
 [`docs/USER_MANUAL.md`](USER_MANUAL.md). To tune which keywords appear, use the

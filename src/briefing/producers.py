@@ -236,11 +236,12 @@ def _trigger(plain: str, math_rows: Sequence[tuple[str, ...]]) -> dict:
 
 
 #: Row 1248 (R1117): the hover on a watch card's "New since the watch last fired". Since row 1146 "new" means added to the library
-#: after the watch last fired; an article revised in place keeps its place, so a revision alone does not fire the watch.
+#: after the watch last fired; an article revised in place keeps its place, so a revision alone does not fire it again. A watch with
+#: no mark (never fired, or its query or filters edited) counts every match as new (watches.py ``_evaluate_each``).
 WATCH_NEW_HINT = (
-    "Counts articles added to your library since the watch last fired. An article updated in place (a Wikipedia page, a law, "
-    "a hazard or a statistics series that changed) keeps its place and is not counted as new, so a revision alone does not "
-    "fire the watch."
+    "Counts articles added to your library since the watch last fired. Once it has fired, an article updated in place (a "
+    "Wikipedia page, a law, a hazard or a statistics series that changed) keeps its place and is not counted as new, so a "
+    "revision alone does not fire it again. Before its first firing, or after its query is edited, every match counts as new."
 )
 
 
