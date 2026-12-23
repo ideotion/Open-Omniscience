@@ -9591,6 +9591,7 @@
   "{path} is a link: the virtualenv it points to is not removed.": "{path} একটি লিংক: এটি যে ভার্চুয়াল এনভায়রনমেন্টের দিকে নির্দেশ করে সেটি সরানো হয় না।",
   "{path} is a mount point: it is kept, untouched (the uninstall never crosses into another disk).": "{path} একটি মাউন্ট পয়েন্ট: এটি অক্ষত রাখা হয় (আনইনস্টল কখনো অন্য ডিস্কে যায় না)।",
   "{path} is on another disk or file system: it is kept, untouched (the uninstall never crosses into another disk).": "{path} অন্য একটি ডিস্ক বা ফাইল সিস্টেমে আছে: এটি অক্ষত রাখা হয় (আনইনস্টল কখনো অন্য ডিস্কে যায় না)।",
+  "{path} is on another disk or is a mount point, and holds your data folder or columnar store: those are wiped as planned, and everything else in it is kept, untouched.": "{path} অন্য একটি ডিস্কে আছে বা একটি মাউন্ট পয়েন্ট, এবং এতে আপনার ডেটা ফোল্ডার বা কলামনার স্টোর আছে: সেগুলো পরিকল্পনা অনুযায়ী মুছে ফেলা হয়, এবং এর ভেতরের বাকি সবকিছু অক্ষত রাখা হয়।",
   "{pct}%": "{pct}%",
   "{pct}% of sources carry a country": "{pct}% উৎসে দেশ উল্লেখ আছে",
   "{pct}% of the average": "গড়ের {pct}%",

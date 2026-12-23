@@ -9591,6 +9591,7 @@
   "{path} is a link: the virtualenv it points to is not removed.": "{path} — это ссылка: виртуальное окружение, на которое она указывает, не удаляется.",
   "{path} is a mount point: it is kept, untouched (the uninstall never crosses into another disk).": "{path} — точка монтирования: она сохраняется нетронутой (удаление никогда не переходит на другой диск).",
   "{path} is on another disk or file system: it is kept, untouched (the uninstall never crosses into another disk).": "{path} находится на другом диске или в другой файловой системе: он сохраняется нетронутым (удаление никогда не переходит на другой диск).",
+  "{path} is on another disk or is a mount point, and holds your data folder or columnar store: those are wiped as planned, and everything else in it is kept, untouched.": "{path} находится на другом диске или является точкой монтирования и содержит вашу папку данных или столбцовое хранилище: они стираются, как запланировано, а всё остальное в нём сохраняется нетронутым.",
   "{pct}%": "{pct} %",
   "{pct}% of sources carry a country": "у {pct}% источников указана страна",
   "{pct}% of the average": "{pct}% от среднего",

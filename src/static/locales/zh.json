@@ -9591,6 +9591,7 @@
   "{path} is a link: the virtualenv it points to is not removed.": "{path} 是一个链接：它所指向的虚拟环境不会被移除。",
   "{path} is a mount point: it is kept, untouched (the uninstall never crosses into another disk).": "{path} 是一个挂载点：将原样保留（卸载绝不会跨入另一个磁盘）。",
   "{path} is on another disk or file system: it is kept, untouched (the uninstall never crosses into another disk).": "{path} 位于另一个磁盘或文件系统上：将原样保留（卸载绝不会跨入另一个磁盘）。",
+  "{path} is on another disk or is a mount point, and holds your data folder or columnar store: those are wiped as planned, and everything else in it is kept, untouched.": "{path} 位于另一个磁盘上或是一个挂载点，并且包含您的数据文件夹或列式存储：这些会按计划被擦除，其中的其他所有内容都原样保留。",
   "{pct}%": "{pct}%",
   "{pct}% of sources carry a country": "{pct}% 的来源标有国家",
   "{pct}% of the average": "平均值的 {pct}%",

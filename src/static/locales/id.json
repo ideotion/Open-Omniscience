@@ -9591,6 +9591,7 @@
   "{path} is a link: the virtualenv it points to is not removed.": "{path} adalah tautan: lingkungan virtual yang ditunjuknya tidak dihapus.",
   "{path} is a mount point: it is kept, untouched (the uninstall never crosses into another disk).": "{path} adalah titik kait (mount point): dipertahankan, tidak disentuh (penghapusan instalasi tidak pernah masuk ke disk lain).",
   "{path} is on another disk or file system: it is kept, untouched (the uninstall never crosses into another disk).": "{path} berada di disk atau sistem berkas lain: dipertahankan, tidak disentuh (penghapusan instalasi tidak pernah masuk ke disk lain).",
+  "{path} is on another disk or is a mount point, and holds your data folder or columnar store: those are wiped as planned, and everything else in it is kept, untouched.": "{path} berada di disk lain atau merupakan titik kait, dan berisi folder data atau penyimpanan kolumnar Anda: keduanya dihapus sesuai rencana, dan semua hal lain di dalamnya dipertahankan tanpa disentuh.",
   "{pct}%": "{pct}%",
   "{pct}% of sources carry a country": "{pct}% sumber memiliki negara",
   "{pct}% of the average": "{pct}% dari rata-rata",

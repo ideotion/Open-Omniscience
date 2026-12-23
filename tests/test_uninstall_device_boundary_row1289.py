@@ -449,19 +449,22 @@ def test_a_store_inside_the_data_folder_is_looked_into_and_on_its_own_disk_is_wi
         _umount(inner)
     if not _tmpfs(store):
         pytest.skip("this system refuses the mount")
-    try:   # the store folder on its own disk: the operator's choice, wiped by its own pass and never called untouched
+    try:   # the store folder on its own disk: the operator's choice, its files wiped by its own pass, named as such
         (store / "analytics.duckdb").write_bytes(os.urandom(4096))
+        (store / "theirs.txt").write_bytes(b"theirs")
         found, complete = U._boundary_points([str(data)], skip=[str(data)], held=held)
-        assert found == [] and complete, found
+        assert found == [{"path": str(store), "why": "holds_wiped"}] and complete, found
         text = _watch(tmp_path, {**_secure_payload(data), "wipe_store_dir": str(store)})
         assert not (store / "analytics.duckdb").exists() and not (data / "open_omniscience.db").exists(), text
-        assert "kept untouched" not in text, text
+        assert (store / "theirs.txt").read_bytes() == b"theirs", text
+        assert "kept untouched <" not in text and "holds the data folder or the columnar store, which were wiped" in text, text
     finally:
         _umount(store)
 
 
 @pytest.mark.skipif(not _can_mount(), reason="needs mount (root on Linux)")
-def test_a_mount_in_the_app_folder_holding_the_wiped_data_folder_is_not_called_untouched(tmp_path, monkeypatch):
+@pytest.mark.parametrize("by_handle", [True, False])
+def test_a_mount_in_the_app_folder_holding_the_wiped_data_folder_is_named_as_holding_it(tmp_path, monkeypatch, by_handle):
     monkeypatch.setattr(U, "_interpreter_folders", lambda: [])
     app = _app(tmp_path)
     x = app / "x"
@@ -474,11 +477,15 @@ def test_a_mount_in_the_app_folder_holding_the_wiped_data_folder_is_not_called_u
         (x / "other.txt").write_bytes(b"theirs")
         monkeypatch.setenv("OO_DATA_DIR", str(data))
         plan = U.plan_uninstall(app, remove_folder=True, wipe_data=True)
-        assert all(b["path"] != str(x) for b in plan["boundary_kept"]), plan
+        assert {"path": str(x), "why": "holds_wiped"} in plan["boundary_kept"], plan
         payload = {**_secure_payload(data), "app_folder": str(app), "keep_dirs": U._keep_dirs({"data_dir": str(data)})}
-        text = _watch(tmp_path, payload)
+        text = _watch(tmp_path, payload, "" if by_handle else "import os as _o2\n_o2.supports_dir_fd = set()\n")
         assert (x / "other.txt").read_bytes() == b"theirs" and not (data / "open_omniscience.db").exists(), text
-        assert "kept untouched .../x" not in text and "kept untouched <app>" not in text, text
+        assert not (app / "src").exists(), text
+        assert "kept untouched ." not in text and "holds the data folder or the columnar store" in text, text
+        lines = [ln.split("  ", 1)[-1] for ln in text.splitlines()]
+        assert not [ln for ln in lines if ln.startswith("removed app folder") and "kept inside it" not in ln], text
+        assert not [ln for ln in lines if ln.startswith("app folder KEPT")], text
     finally:
         _umount(x)
 
@@ -502,3 +509,68 @@ def test_a_venv_link_into_a_kept_mount_is_never_said_to_be_removed(tmp_path, mon
     plan = U.plan_uninstall(app, remove_folder=True)
     assert {"path": str(app / "venvs"), "why": "mount_point"} in plan["boundary_kept"], plan
     assert not plan["venv"] and not plan["venv_in_folder"], plan
+
+
+@pytest.mark.skipif(not _can_mount(), reason="needs mount (root on Linux)")
+def test_a_mount_in_the_data_folder_holding_the_store_is_named_and_the_rest_kept(tmp_path):
+    data = tmp_path / "data"
+    m = data / "m"
+    m.mkdir(parents=True)
+    (data / "open_omniscience.db").write_bytes(b"SQLite format 3\x00" + os.urandom(8176))
+    if not _tmpfs(m):
+        pytest.skip("this system refuses the mount")
+    try:
+        store = m / "columnar"
+        store.mkdir()
+        (store / "analytics.duckdb").write_bytes(os.urandom(4096))
+        (m / "notes.txt").write_bytes(b"theirs")
+        found, complete = U._boundary_points([str(data)], skip=[str(data)], held=[str(data), str(store)])
+        assert found == [{"path": str(m), "why": "holds_wiped"}] and complete, found
+        text = _watch(tmp_path, {**_secure_payload(data), "wipe_store_dir": str(store)})
+        assert not (store / "analytics.duckdb").exists() and (m / "notes.txt").read_bytes() == b"theirs", text
+        assert "kept <data>/.../m in the data folder" in text and "THE ERASE MAY BE INCOMPLETE" in text, text
+    finally:
+        _umount(m)
+
+
+@pytest.mark.skipif(not _can_mount(), reason="needs mount (root on Linux)")
+def test_a_file_mounted_in_the_keys_folder_is_named_in_the_log(tmp_path):
+    data, token, key = _data_with_mountable_models_and_keys(tmp_path)
+    src = tmp_path / "elsewhere.bin"
+    src.write_bytes(b"theirs")
+    bound = data / "keys" / "bound.bin"
+    bound.write_bytes(b"")
+    if not _mount("--bind", str(src), str(bound)):
+        pytest.skip("this system refuses the mount")
+    try:
+        text = _watch(tmp_path, _secure_payload(data))
+        assert src.read_bytes() == b"theirs", text
+        assert [ln for ln in text.splitlines() if "kept untouched" in ln and "bound.bin" in ln], text
+    finally:
+        _umount(bound)
+
+
+def test_a_venv_link_into_a_kept_mount_is_said_as_a_link(tmp_path, monkeypatch):
+    monkeypatch.setattr(U, "_interpreter_folders", lambda: [])
+    app = _app(tmp_path)
+    (app / "venvs" / "py" / "bin").mkdir(parents=True)
+    (app / ".venv").symlink_to(app / "venvs" / "py", target_is_directory=True)
+    monkeypatch.setattr(U, "_mount_points", lambda: {str(app / "venvs")})
+    res = U.request_uninstall(confirm=True, src_dir=app, remove_folder=True, _spawn=lambda p, pid: None, _arm_shutdown=lambda: None)
+    assert res["venv_link"] == str(app / ".venv"), res
+    assert [p["i18n"] for p in res["note_parts"]][0] == U.NOTE_STOP_LAUNCHERS_AND_FOLDER, res["note_parts"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="a junction is a Windows folder link")
+def test_a_data_folder_that_is_a_junction_is_wiped_through_it_and_kept(tmp_path):
+    target = tmp_path / "elsewhere" / "data"
+    target.mkdir(parents=True)
+    (target / "open_omniscience.db").write_bytes(b"SQLite format 3\x00" + os.urandom(8176))
+    (target / "sub").mkdir()
+    (target / "sub" / "f").write_bytes(b"x")
+    data = tmp_path / "data"
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(data), str(target)], check=True, capture_output=True)
+    text = _watch(tmp_path, _secure_payload(data))
+    assert not (target / "open_omniscience.db").exists() and not (target / "sub" / "f").exists(), text
+    assert "kept untouched" not in text, text
+

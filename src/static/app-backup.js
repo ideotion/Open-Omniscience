@@ -5890,6 +5890,7 @@
       mount_point: "{path} is a mount point: it is kept, untouched (the uninstall never crosses into another disk).",
       reparse_point: "{path} is a junction or another reparse point: it is kept, untouched (the uninstall never crosses into another disk).",
       unreadable: "{path} could not be looked at: it is kept, untouched.",
+      holds_wiped: "{path} is on another disk or is a mount point, and holds your data folder or columnar store: those are wiped as planned, and everything else in it is kept, untouched.",
     };
     function _uninstallPreviewHtml(p) {
       // Rows 499/501 (R861 e): every sentence is keyed and says what WILL be done; a folder rides as a value, isolated so a

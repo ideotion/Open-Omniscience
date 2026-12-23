@@ -9591,6 +9591,7 @@
   "{path} is a link: the virtualenv it points to is not removed.": "{path} est un lien : l’environnement virtuel vers lequel il pointe n’est pas supprimé.",
   "{path} is a mount point: it is kept, untouched (the uninstall never crosses into another disk).": "{path} est un point de montage : il est conservé, intact (la désinstallation ne passe jamais sur un autre disque).",
   "{path} is on another disk or file system: it is kept, untouched (the uninstall never crosses into another disk).": "{path} est sur un autre disque ou système de fichiers : il est conservé, intact (la désinstallation ne passe jamais sur un autre disque).",
+  "{path} is on another disk or is a mount point, and holds your data folder or columnar store: those are wiped as planned, and everything else in it is kept, untouched.": "{path} est sur un autre disque ou est un point de montage, et contient votre dossier de données ou votre stockage en colonnes : ceux-ci sont effacés comme prévu, et tout le reste qu'il contient est conservé intact.",
   "{pct}%": "{pct} %",
   "{pct}% of sources carry a country": "{pct} % des sources ont un pays",
   "{pct}% of the average": "{pct} % de la moyenne",
