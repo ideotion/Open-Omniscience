@@ -455,6 +455,85 @@ UNCHECKED_PASSPHRASE = (
 )
 
 
+#: Row 1231: bounds on the persisted left-out list read back from the queue file (a hand-edited file draws no wall of text).
+_LEFT_OUT_MAX = 1000
+_LEFT_OUT_LABEL_MAX = 300
+
+
+#: Row 1250: what a left-out backup takes out of the run with it, besides its encrypted corpus (named in the run view).
+_LEFT_OUT_WITH = ("large_data", "hf_models")
+
+
+def _carried(raw: dict) -> list[str]:
+    """Row 1250: the Hugging Face models a left-out backup carries are not placed when the person ticked them."""
+    return ["hf_models"] if raw.get("place_hf_models") is True else []
+
+
+def _same_dir_key(path: str) -> str:
+    """Row 1250: one spelling for a folder, so a large-data item and the backup it belongs to compare as the same folder
+    however each path was written (a trailing separator, ``..``, a link). Never raises: an unresolvable path keeps its own
+    normalised spelling."""
+    try:
+        return os.path.normcase(str(Path(path).resolve()))
+    except (OSError, RuntimeError, ValueError):
+        return os.path.normcase(os.path.normpath(path))
+
+
+def _left_out_owners(path: str, by_dir: dict[str, list[dict[str, Any]]], left_out: list[dict[str, Any]],
+                     left_out_paths: list[str]) -> list[dict[str, Any]]:
+    """Row 1250: the left-out backups whose folder ``path`` is, by spelling (``_same_dir_key``) or, failing that, by the
+    folder's identity on disk (``os.path.samestat``, only where the file system numbers its files: a case-insensitive file system, a second link to it). Any error in the
+    identity check reads as a different folder; the spelling check has already run."""
+    owners = list(by_dir.get(_same_dir_key(path)) or ())
+    if owners:
+        return owners
+    try:
+        mine = os.stat(path)
+    except (OSError, ValueError):
+        return owners
+    if not mine.st_ino:
+        return owners  # a file system with no file numbers (st_ino 0) would make every folder on the volume "the same"
+    for lo, lo_path in zip(left_out, left_out_paths, strict=True):
+        try:
+            if os.path.samestat(mine, os.stat(lo_path)):
+                owners.append(lo)
+        except (OSError, ValueError):
+            continue
+    return owners
+
+
+#: Row 1246: the import report kind (and its outcome word) that names the backups a run left out.
+LEFT_OUT_REPORT_KIND = "leftout"
+
+
+def _left_out_for_status(raw: object, *, capped: bool = True) -> list[dict[str, Any]]:
+    """Row 1231: the persisted ``left_out`` list, keeping only the four fields it is made of (row 1250 added "with"). Anything else reads as none,
+    and a reason is kept only when it is one of the fixed R795 reasons (the file is read back as untrusted input).
+    ``capped=False`` (row 1232, the live list at a run's start): every entry is kept, so the run names each backup it left out
+    (R1108); only the labels are cut and made printable, as a reload reads them."""
+    if not isinstance(raw, list):
+        return []
+    from src.backup.stream_backup import UNCHECKED_REASONS as known
+
+    out: list[dict[str, Any]] = []
+    for lo in raw:
+        if isinstance(lo, dict) and lo.get("why") in ("wrong", "unchecked"):
+            reason = lo.get("reason")
+            if lo["why"] == "unchecked" and reason not in known:
+                continue  # an unchecked entry is said with its reason; one this build does not know is not drawn
+            if capped and len(out) >= _LEFT_OUT_MAX:
+                break
+            raw_with = lo.get("with")
+            out.append({
+                "label": "".join(c if c.isprintable() else " " for c in str(lo.get("label") or ""))[:_LEFT_OUT_LABEL_MAX],
+                "why": lo["why"],
+                "reason": reason if lo["why"] == "unchecked" else None,
+                # row 1250: only the known names, once each, in a fixed order
+                "with": [w for w in _LEFT_OUT_WITH if isinstance(raw_with, list) and w in raw_with],
+            })
+    return out
+
+
 def prestage_enabled() -> bool:
     """Row 422 P1: stage the next corpus backup while this one merges. ``OO_IMPORT_PRESTAGE=0`` turns it off (each item
     then stages at its own turn, as before)."""
@@ -542,6 +621,10 @@ class ImportQueueManager:
         # dict (the items ARE persisted), dropped with the backup passphrase the moment the run ends.
         self._corpus_passphrase: str = ""
         self._item_keys: dict[str, tuple[str, str]] = {}
+        # Row 1231: the backups this run LEFT OUT at its start because their passphrase does not open them, each
+        # ``{"label", "why": "wrong" | "unchecked", "reason"}`` (the backup's name and the fixed reason, never a key). Persisted
+        # with the run so the dialog still names them after a reload.
+        self._left_out: list[dict[str, Any]] = []
         self._collection_paused = False
         # True when the exclusive window could not be established for the run in flight: collection was NOT paused, so the
         # dialog says that instead of staying silent (the case where the risk is largest).
@@ -613,6 +696,7 @@ class ImportQueueManager:
                 "corpus_check": self._corpus_check,
                 "safety_copies": self._safety_copies,
                 "run_id": self._run_id,
+                "left_out": self._left_out,
             }
             p = self._path()
             p.parent.mkdir(parents=True, exist_ok=True)
@@ -645,6 +729,7 @@ class ImportQueueManager:
         raw_tuning_done = raw.get("tuning_done")
         sc = raw.get("safety_copies")
         self._safety_copies = sc if isinstance(sc, dict) else None
+        self._left_out = _left_out_for_status(raw.get("left_out"))
         cc = raw.get("corpus_check")
         self._corpus_check = (
             _corpus_check_for_status(cc) if isinstance(cc, dict) and cc.get("state") in ("ok", "failed", "unchecked") else None
@@ -780,7 +865,9 @@ class ImportQueueManager:
             raise restore_claim.RestoreBusy()
         self._refuse_a_store_no_restore_may_enter(items)
         self._refuse_unreadable_backup_manifests(items)
-        self._refuse_wrong_backup_passphrases(items, passphrase)
+        # Row 1231: a backup whose passphrase does not open it is LEFT OUT of the run, by name and with the reason, and the
+        # others start; the whole start is refused only when no backup would be left to import.
+        items, left_out = self._leave_out_wrong_backup_passphrases(items, passphrase)
         with self._lock:
             if self._state == "running" and self._thread is not None and self._thread.is_alive():
                 raise RuntimeError("An import is already running.")
@@ -851,7 +938,7 @@ class ImportQueueManager:
             before = (
                 self._state, self._items, self._cursor, self._started_at, self._ended_at,
                 self._tuning_done, self._tuned, self._collection_window_failed, self._run_id, self._corpus_check,
-                self._safety_copies,
+                self._safety_copies, self._left_out,
             )
             self._stop.clear()
             self._items = queued
@@ -867,6 +954,9 @@ class ImportQueueManager:
             self._passphrase = passphrase or ""
             self._corpus_passphrase = corpus_passphrase or ""
             self._item_keys = item_keys
+            # row 1232: labels cut and made printable as a reload reads them; every entry kept live (R1108: each one named),
+            # while a reload still bounds the persisted list (_LEFT_OUT_MAX)
+            self._left_out = _left_out_for_status(left_out, capped=False)
             self._started_at = time.time()
             self._ended_at = None
             self._state = "running"
@@ -887,12 +977,13 @@ class ImportQueueManager:
                 (
                     self._state, self._items, self._cursor, self._started_at, self._ended_at,
                     self._tuning_done, self._tuned, self._collection_window_failed, self._run_id, self._corpus_check,
-                    self._safety_copies,
+                    self._safety_copies, self._left_out,
                 ) = before
                 self._drop_keys()
                 self._save()
                 self._give_back_claim()
                 raise
+            self._persist_left_out_report(len(queued))
             return self.status()
 
     @staticmethod
@@ -987,40 +1078,88 @@ class ImportQueueManager:
             return False
 
     @staticmethod
-    def _refuse_wrong_backup_passphrases(items: list[dict], passphrase: str) -> None:
-        """Refuse the whole run, before anything starts, when a backup's passphrase is certainly wrong.
+    def _leave_out_wrong_backup_passphrases(items: list[dict], passphrase: str) -> tuple[list[dict], list[dict[str, Any]]]:
+        """Leave out of the run, before anything starts, every backup whose passphrase does not open it (row 1231).
 
-        A run of many backups commits them in groups (``import_checkpoint_k``): one backup failing on a typo in its own
-        passphrase discards the work of the backups staged with it, which is many minutes per backup on a large import.
-        Checking every backup's key first costs well under a second each (one key derivation and one chunk; the volume
-        is hashed only when the chunk does not open). Two answers refuse (``backup_passphrase_check``): a passphrase that is
-        certainly wrong, and one that does not open a first volume whose list of volumes cannot be authenticated (R795: the
-        reason is named, never called a wrong passphrase). A set that cannot be read is left to the restore, which says
-        what is wrong with it."""
-        from src.backup.stream_backup import backup_passphrase_check
+        Returns ``(items to run, left out)``. A run of many backups commits them in groups (``import_checkpoint_k``): one
+        backup failing on a typo in its own passphrase would discard the work of the backups staged with it, which is many
+        minutes per backup on a large import, so each backup's key is checked first, at well under a second each (one key
+        derivation and one chunk; the volume is hashed only when the chunk does not open). Two answers leave a backup out
+        (``backup_passphrase_check``): a passphrase that is certainly wrong, and one that does not open a first volume whose
+        list of volumes cannot be authenticated (R795: the reason is named, never called a wrong passphrase). Either way the
+        restore could not have read it with that passphrase, so leaving it out loses nothing, and nothing of it is read past
+        that first volume or imported. Its own keys are never kept. A set that cannot be read is left to the restore, which
+        says what is wrong with it.
 
-        wrong: list[str] = []
-        unchecked: list[tuple[str, str]] = []
+        Until row 1231 one such backup refused the whole start, so a batch with one forgotten passphrase imported nothing.
+        The start is still refused, in the same words as before, when no backup at all (a volume backup or a single-file
+        one, not one skipped as already merged) would be left to import: large data or newsletters alone are not started in
+        place of the backups the person chose, which they would then have to sort out by hand."""
+        from src.backup.stream_backup import UNCHECKED_REASONS, backup_passphrase_check
+
+        kept: list[dict] = []
+        left_out: list[dict[str, Any]] = []
+        left_out_paths: list[str] = []  # row 1250: the folders of the backups left out
+        # Whether a backup the run will really restore is left: a single-file backup, or a volume backup that is not skipped
+        # as already merged. A batch whose other backups are all left out beside one already in your corpus imports no backup.
+        restores = False
         for raw in items or []:
+            if raw.get("kind") == "legacy":
+                restores = True
             if raw.get("kind") != "corpus" or not raw.get("path"):
+                kept.append(raw)
                 continue
-            # a backup the run skips as already merged is never opened, so an old passphrase for it cannot stop the start
             if not raw.get("force") and ImportQueueManager._already_merged(str(raw["path"])):
+                kept.append(raw)  # skipped as already merged and never opened, so an old passphrase for it cannot leave it out
                 continue
             verdict, reason = backup_passphrase_check(str(raw["path"]), str(raw.get("passphrase") or passphrase or ""))
-            # one line per refusal: a folder name's own line breaks or control characters never start a line of their own
+            # one line per name: a folder name's own line breaks or control characters never start a line of their own
             name = "".join(c if c.isprintable() else " " for c in str(raw.get("label") or Path(str(raw.get("path"))).name))
             if verdict == "wrong":
-                wrong.append(name)
+                left_out.append({"label": name, "why": "wrong", "reason": None, "with": _carried(raw)})
+                left_out_paths.append(str(raw["path"]))
+            elif verdict == "unchecked" and reason in UNCHECKED_REASONS:
+                # only a fixed R795 reason, the one set a reload keeps (``_left_out_for_status``), so the list never shrinks
+                left_out.append({"label": name, "why": "unchecked", "reason": str(reason), "with": _carried(raw)})
+                left_out_paths.append(str(raw["path"]))
             elif verdict == "unchecked" and reason:
-                unchecked.append((name, reason))
-        lines = []
-        if wrong:
-            lines.append(WRONG_PASSPHRASES.format(names=", ".join(wrong)))
-        lines.extend(UNCHECKED_PASSPHRASE.format(name=name, reason=reason) for name, reason in unchecked)
-        if lines:
-            # one sentence per line, each whole, so the page translates every line on its own
+                # A reason this build does not know (none today: ``backup_passphrase_check`` answers only those): refused whole
+                # in the old words, as before row 1231, never let into the run, where its restore would refuse mid-group.
+                raise ValueError(sentence.said(UNCHECKED_PASSPHRASE, name=name, reason=sentence.judged(reason)))
+            else:
+                kept.append(raw)
+                restores = True
+        if left_out:
+            # Row 1250 (R1114): nothing of a left-out backup is imported. The large data of its own folder is part of it, so
+            # every large-data item rooted there is left out with it and named with it ("with"); large data rooted anywhere
+            # else goes ahead. The Hugging Face models the backup carries are placed by its own item, so they are left out
+            # with it already; a tick that asked for them is named too.
+            by_dir: dict[str, list[dict[str, Any]]] = {}
+            for lo, lo_path in zip(left_out, left_out_paths, strict=True):
+                by_dir.setdefault(_same_dir_key(lo_path), []).append(lo)
+            still: list[dict] = []
+            for it in kept:
+                owners = _left_out_owners(str(it["path"]), by_dir, left_out, left_out_paths) \
+                    if it.get("kind") == "blobs" and it.get("path") else None
+                if owners:
+                    for lo in owners:
+                        if "large_data" not in lo["with"]:
+                            lo["with"].append("large_data")
+                    continue
+                still.append(it)
+            kept = still
+        if left_out and not restores:
+            # Nothing the person chose to restore would be left: refuse the whole start, as before row 1231, one whole
+            # sentence per line so the page translates every line on its own.
+            wrong = [lo["label"] for lo in left_out if lo["why"] == "wrong"]
+            lines = [WRONG_PASSPHRASES.format(names=", ".join(wrong))] if wrong else []
+            lines.extend(
+                UNCHECKED_PASSPHRASE.format(name=lo["label"], reason=lo["reason"]) for lo in left_out if lo["why"] == "unchecked"
+            )
             raise ValueError("\n".join(lines))
+        if left_out:
+            _LOG.info("import run: %d backup(s) left out because their passphrase does not open them", len(left_out))
+        return kept, left_out
 
     def stop(self) -> None:
         """Stop the run IMMEDIATELY (ruling item 15). The item in flight is cancelled
@@ -1804,6 +1943,34 @@ class ImportQueueManager:
             "position": position,
             "items_total": len(self._items),
         }
+
+    def _persist_left_out_report(self, items_total: int) -> None:
+        """Row 1246: the backups this run left out (row 1231, R1114), as an import report of their own kind, so Settings >
+        Import history, the "Last import" line and the backup export keep naming them after the run, a restart or a clear.
+
+        Written once, as the run starts (they never run, so no later step has news of them), stamped with the run like
+        every report of it. Only the four sanitised fields of each entry go in (label, why, a fixed reason, what went with
+        it); the run's keys are scrubbed from it as from every report. Best-effort: a record never costs the import."""
+        left_out = list(self._left_out)
+        if not left_out:
+            return
+        try:
+            from src.backup.import_reports import persist_import_report
+
+            persist_import_report(
+                LEFT_OUT_REPORT_KIND,
+                {
+                    "kind": LEFT_OUT_REPORT_KIND,
+                    "outcome": LEFT_OUT_REPORT_KIND,
+                    "left_out": left_out,
+                    "left_out_total": len(left_out),
+                    "import_run": {"id": self._run_id, "items_total": items_total + len(left_out)},
+                },
+                run_id=str(self._run_id or ""),
+                secrets=self._secrets(),
+            )
+        except Exception as exc:  # noqa: BLE001 - a record must never cost the import it records
+            _LOG.warning("could not persist the left-out report of run %s (%s)", self._run_id, type(exc).__name__)
 
     def _persist_held_report(self, item: dict, committed_by: dict | None) -> None:
         """A HELD backup's own import report, written once its checkpoint has landed.
@@ -2634,6 +2801,7 @@ class ImportQueueManager:
             window_failed = self._collection_window_failed
             corpus_check = self._corpus_check
             safety_copies = self._safety_copies
+            left_out = [dict(lo) for lo in self._left_out]
             tuned = self._tuned
             tuning_done = self._tuning_done
             k = self._checkpoint_k
@@ -2700,6 +2868,9 @@ class ImportQueueManager:
             # R833: the run's own safety copy (removed when no item reached its swap, else kept with the reason) and the
             # safety copies in the data folder by count and total size.
             "safety_copies": safety_copies,
+            # Row 1231: the backups this run left out at its start because their passphrase does not open them (by name,
+            # with the reason), so the person can import them again with the right one. Empty when none was left out.
+            "left_out": left_out,
             "stages": self._stage_rows(items, live, tuning_done, state),
             "state": state,
             "items": items,
@@ -2779,6 +2950,7 @@ class ImportQueueManager:
             if self._state == "running":
                 raise RuntimeError("An import is still running.")
             self._items = []
+            self._left_out = []  # row 1231: a forgotten run names no backups it left out
             self._cursor = -1
             self._state = "idle"
             self._started_at = self._ended_at = None
@@ -2944,7 +3116,9 @@ def queue_state_for_diagnostics() -> dict:
         with mgr._lock:
             items = [dict(it) for it in mgr._items]
             head = {"state": mgr._state, "started_at": mgr._started_at, "ended_at": mgr._ended_at,
-                    "checkpoint_k": mgr._checkpoint_k if mgr._state == "running" else import_checkpoint_k()}
+                    "checkpoint_k": mgr._checkpoint_k if mgr._state == "running" else import_checkpoint_k(),
+                    # row 1231: how many backups the run left out at its start (a count, never a name)
+                    "left_out_total": len(mgr._left_out)}
     except Exception as exc:  # noqa: BLE001 - the rest of the zip is written whatever this reads
         return {"unread": type(exc).__name__}
     by_state: dict[str, int] = {}

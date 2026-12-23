@@ -571,7 +571,7 @@ def test_every_engine_the_app_builds_hides_its_statements_values():
                 hides = any(k.arg == "hide_parameters" and isinstance(k.value, ast.Constant) and k.value.value is True
                             for k in node.keywords)
                 calls.append((str(path.relative_to(root)), node.lineno, hides))
-    assert len(calls) == 10, calls  # the corpus (SQLite and other), the read snapshot, the migration, the lanes, the two test stores, the golden output pass (R824), a corpus segment's borrowed connection (R826 stage 4c), the sample check's scratch store in memory (row 1085)
+    assert len(calls) == 11, calls  # the corpus (SQLite and other), the read snapshot, the migration, the lanes, the two test stores, the golden output pass (R824), a corpus segment's borrowed connection (R826 stage 4c), the sample check's scratch store in memory (row 1085), the part being sealed while its search lists are built (row 1105 A)
     assert all(hides for *_, hides in calls), [c for c in calls if not c[2]]
 
 

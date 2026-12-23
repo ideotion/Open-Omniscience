@@ -2,8 +2,8 @@
 
 # Pedoman Etika untuk Open Omniscience
 
-> **Status (diperiksa ulang 2026-12-10):** perangkat lunak ini adalah **alfa** yang berfungsi dan teruji
-> (`0.6.0` — lihat README repositori untuk apa yang sudah berfungsi saat ini; kata-kata era 0.0.9 di bawah
+> **Status (diperiksa ulang 2026-12-19):** perangkat lunak ini adalah **alfa** yang berfungsi dan teruji
+> (`0.7.0` — lihat README repositori untuk apa yang sudah berfungsi saat ini; kata-kata era 0.0.9 di bawah
 > dipertahankan sebagai catatan sejarah tentang kapan pedoman ini mulai berlaku). Rilis-rilis awal memuat
 > spanduk "tidak berfungsi" di sini; hal itu sudah tidak benar lagi dan telah dihapus —
 > pedoman ini **berlaku sekarang**, bukan sekadar rujukan untuk masa depan.

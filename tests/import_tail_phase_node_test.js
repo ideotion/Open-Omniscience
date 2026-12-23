@@ -110,7 +110,9 @@ const src = [
   extract("function ooLibraryChangeLibs("),
   extract("function _uxImRenderStatements("),
   extract("function _uxImRenderStages("),
+  extract("function _uxImLeftOutHtml("),
   extract("function _uxImRenderQueue("),
+  extract("function _uxImEndToast("),
   // Row 859: the advice an interrupted newsletters or large-data row reads.
   extract("function _uxImAgainSafeLine("),
   // The interrupted line the header shares with the fresh page (I9), and the two pieces
@@ -155,7 +157,7 @@ const src = [
     assert(at !== -1, "could not find const _LOCAL_JOB_KINDS");
     return APP.slice(at, APP.indexOf(";", at) + 1);
   })(),
-  "return { _uxImRenderQueue, _uxImLive, _uxImPhaseBits, _uxVolPhase, _jobRow, _uxImInterruptedHtml, _uxImLandingUnknownRunHtml };",
+  "return { _uxImRenderQueue, _uxImEndToast, _uxImLive, _uxImPhaseBits, _uxVolPhase, _jobRow, _uxImInterruptedHtml, _uxImLandingUnknownRunHtml };",
 ].join("\n");
 
 // A DOM small enough to be obviously faithful: the elements the renderer asks for,
@@ -647,6 +649,30 @@ test("row 859: an interrupted newsletters or large-data row says importing it ag
   assert(!rowHtml[2].includes(S859), "a backup killed mid-merge keeps its words: " + rowHtml[2]);
   assert(!rowHtml[3].includes(S859) && rowHtml[3].includes(S832), "an undecided backup keeps its own sentence: " + rowHtml[3]);
   assert(!rowHtml[4].includes(S859), "a cancelled newsletters row gains nothing: " + rowHtml[4]);
+});
+
+// Row 1232: the header counts the backups the run left out at its start, and the closed-window toast never says complete.
+test("row 1232: the header total counts the left-out backups", () => {
+  const lo = [{ label: "b2", why: "wrong", reason: null }, { label: "b3", why: "wrong", reason: null }];
+  const html = render({ state: "done", elapsed_s: 30, items_done: 1, items_total: 1, stages_done: 1, stages_total: 1,
+    items: [DONE_ITEM], left_out: lo });
+  assert(html.includes("1 of 3 backups imported"), "the two left out are in the total: " + html);
+  assert(html.includes("b2") && html.includes("b3"), "and named: " + html);
+  const clean = render({ state: "done", elapsed_s: 30, items_done: 1, items_total: 1, stages_done: 1, stages_total: 1,
+    items: [DONE_ITEM] });
+  assert(clean.includes("1 of 1 backups imported"), "none left out: the total is the items: " + clean);
+});
+
+test("row 1232: the closed-window end toast names a run that left backups out, never complete", () => {
+  const t = (s) => s;
+  const lo = [{ label: "b2", why: "wrong", reason: null }];
+  const pick = (st, sm) => JSON.stringify(mod._uxImEndToast(st, sm, t));
+  assert(pick({ state: "done", left_out: lo }, []) === JSON.stringify(["Import finished, some backups left out", "err"]), pick({ state: "done", left_out: lo }, []));
+  assert(pick({ state: "done", left_out: [] }, []) === JSON.stringify(["Import complete.", undefined]), "none left out: complete");
+  assert(pick({ state: "done", left_out: lo }, [{ incomplete: true }]).includes("Import incomplete"), "files left out still first (R778)");
+  assert(pick({ state: "stopped", left_out: lo }, []).includes("Import stopped."), "a stop says stopped");
+  assert(pick({ state: "error", left_out: lo }, []).includes("errors"), "an error says errors");
+  assert(mod._uxImEndToast({ state: "running" }, [], t) === null, "a running run raises none");
 });
 
 console.log(`\n${passed} passed`);

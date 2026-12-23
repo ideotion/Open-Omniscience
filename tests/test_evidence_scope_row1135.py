@@ -78,7 +78,8 @@ def test_a_search_bundle_holds_every_match_and_says_so(key_path, monkeypatch):
     assert plan["articles"] == 7 and plan["scope_complete"] is True
     m = bundle["manifest"]
     assert sorted(it["id"] for it in m["items"]) == sorted(ids)
-    assert m["scope"] == {"query": word, "complete": True, "match_count": 7}
+    assert {k: v for k, v in m["scope"].items() if k != "reading"} == {"query": word, "complete": True, "match_count": 7}
+    assert m["scope"]["reading"]["expand"] is True  # row 1214: how Search read the query is recorded
     assert m["item_count"] == 7
     assert ev.verify_bundle(bundle)[0] is True
 
@@ -215,7 +216,7 @@ def test_the_appendix_prints_the_exact_count_and_which_set_it_is(key_path, monke
         given = client.post("/api/reports/methods", json={"article_ids": [*ids, 99_999_999]}).json()
         both = client.post("/api/reports/methods", json={"query": word, "include_bundle": True}).json()
     assert q["article_count"] == 3
-    assert "- **Articles selected:** 3 (exact: every article the query matched, all listed below; none chosen by relevance)" in q["markdown"]
+    assert "- **Articles selected:** 3 (exact: every article the search matched, read as stated here, all listed below; none chosen by relevance)" in q["markdown"]
     assert "at least" not in q["markdown"].lower()
     assert given["article_count"] == 3
     assert "- **Selection:** 4 explicitly listed article id(s) (no query)." in given["markdown"]
@@ -254,7 +255,9 @@ def test_a_field_only_query_counts_and_reads_the_same_set(key_path):
         bundle = client.post("/api/reports/evidence", json={"query": q}).json()
     assert plan["articles"] == 4, plan
     assert sorted(it["id"] for it in bundle["manifest"]["items"]) == sorted(ids)
-    assert bundle["manifest"]["scope"] == {"query": q, "complete": True, "match_count": 4}
+    scope = {k: v for k, v in bundle["manifest"]["scope"].items() if k != "reading"}
+    assert scope == {"query": q, "complete": True, "match_count": 4}
+    assert bundle["manifest"]["scope"]["reading"]["field_only"] is True  # row 1214: a browse, as in Search
 
 
 def test_a_quarantined_match_is_left_out_of_count_and_items_alike(key_path):
