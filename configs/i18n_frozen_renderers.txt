@@ -45,7 +45,6 @@ taskmanager.js refresh
 taskmanager.js renderHistory
 unlock.js _afterAtStartFailure
 unlock.js _lockWipeFailed
-unlock.js _sayStartError
 unlock.js _waitOutTheRun
 unlock.js dlCheck
 unlock.js dlContinue

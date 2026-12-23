@@ -31,7 +31,7 @@ from pathlib import Path
 import pytest
 
 from src.database import encrypt_tool
-from tests.js_source_helper import function_source, page_source
+from tests.js_source_helper import array_literal, function_source, page_source
 
 ROOT = Path(__file__).resolve().parents[1]
 LANGS = ("en", "fr", "de", "es", "pt", "ru", "ar", "zh", "ja", "hi", "bn", "id")
@@ -170,10 +170,14 @@ def _fake_i18n(lang: str) -> str:
 
 def _at_start(lang: str, words: str) -> str:
     js = page_source("unlock.html")
-    at = js.index("const AT_START_REASONS = [")
-    end = js.index("]);", js.index("const AT_START_SENTENCES = ", at)) + 3
+    # the page's own list of the refusals' sentences, and the two request sentences it adds (the server's, word for word)
+    request = [encrypt_tool.AT_START_REQUEST_REMOVED, encrypt_tool.AT_START_REQUEST_LEFT]
+    assert "const AT_START_SENTENCES = AT_START_REASONS.concat([" in js and all(json.dumps(r) in js for r in request)
     script = (
-        _fake_i18n(lang) + js[at:end] + "\n" + function_source(js, "atStartText") + "\n"
+        _fake_i18n(lang)
+        + "const AT_START_REASONS = " + array_literal(js, "AT_START_REASONS") + ";\n"
+        + "const AT_START_SENTENCES = AT_START_REASONS.concat(" + json.dumps(request) + ");\n"
+        + function_source(js, "atStartText") + "\n"
         "console.log(JSON.stringify(atStartText(" + json.dumps(words) + ")));\n"
     )
     return _node(script)

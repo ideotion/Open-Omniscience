@@ -77,6 +77,11 @@ _ALLOWED: dict[tuple[str, str], str] = {
     ("backup/timing.py", "sub"): "emits a 'begin' event to a callback; nothing is held",
     ("briefing/registry.py", "_wal_guard"): "drains a list of pending items in the session the caller owns; the session's own scope releases it",
     ("config/kv_store.py", "_write_slot"): "an environment read then the slot token; the slot is taken inside the try (tests/test_kv_store_write_hold.py)",
+    ("database/connect.py", "held_direct_export"): (
+        "row 1224: the three statements before the with-blocks only CHECK (the driver is present, the key guard is engaged, "
+        "the key encodes) and raise before anything is taken; refusing() and the connection are with-blocks, and the held "
+        "connection is closed by the try's finally"
+    ),
     ("database/connect.py", "_interrupt_when"): "starts a daemon watcher thread that ends with the process; the Event it waits on is local and set by the finally",
     ("database/maintenance.py", "statement_deadline"): "reads a setting; the progress handler is installed after the memory check and removed in a finally",
     ("database/pool_reserve.py", "collector_role"): _THREAD_LOCAL,
