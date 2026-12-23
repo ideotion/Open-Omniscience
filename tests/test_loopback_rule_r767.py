@@ -166,12 +166,20 @@ def test_a_localhost_answering_a_public_address_is_never_connected(monkeypatch):
     assert reached == [], "a public answer for localhost reached the real connect"
 
 
-def test_outside_the_scope_the_same_answer_is_not_this_checks_business(monkeypatch):
-    """Control: the refusal above is the scope's, not some other gate's -- outside it the connect is attempted."""
+def test_outside_the_scope_the_same_answer_is_not_this_checks_business(monkeypatch, request):
+    """Control: the refusal above is the scope's, not some other gate's -- outside it the connect is attempted.
+
+    The suite's own guard (row 1281, tests/real_egress_guard.py) refuses that connect before it reaches the network, and
+    this test takes the record of it: the attempt is what it proves, and no packet leaves the machine."""
+    from tests import real_egress_guard as guard
+
     reached = _lying_localhost(monkeypatch)
-    with pytest.raises(OSError):
+    with pytest.raises(guard.RealEgressInTestError):
         socket.create_connection(("localhost", 9), timeout=0.2)
+    hits = guard.end()
+    guard.begin(request.node.nodeid, allowed=False)
     assert reached and reached[0][0] == PUBLIC
+    assert [target for _, target, _ in hits] == [f"{PUBLIC}:9"]
 
 
 def test_connect_ex_loopback_refuses_a_public_answer_for_localhost(monkeypatch):
