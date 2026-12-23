@@ -223,6 +223,22 @@ def _held_by_a_descriptor(ids: set[tuple[int, int]], ignore: frozenset[str] = fr
     return False
 
 
+def one_per_file(fds: frozenset[str]) -> bool:
+    """Row 1224: whether the descriptors ``fds`` (from :func:`descriptors_on`) are each on a different file. One that cannot be read
+    (closed since) answers False: nothing is proven."""
+    seen: set[tuple[int, int]] = set()
+    for name in fds:
+        try:
+            st = os.fstat(int(name))
+        except (OSError, ValueError):
+            return False
+        key = (st.st_dev, st.st_ino)
+        if key in seen:
+            return False
+        seen.add(key)
+    return True
+
+
 def descriptors_on(ids: set[tuple[int, int]]) -> frozenset[str] | None:
     """Row 1224: the numbers of this process's descriptors that are one of ``ids`` right now (the parked header readers left out, as
     in :func:`_held_by_a_descriptor`). None where the list cannot be read (Windows, or a POSIX system without one): nothing is known."""

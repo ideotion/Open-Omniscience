@@ -2805,6 +2805,11 @@ def held_direct_export(src_plain: Path | str, dest: Path | str, key: str) -> Ite
             # Row 1224: this connection's own descriptors on the store, taken under its lock, before the first page is read; any other
             # one :meth:`HeldExport.others_hold` finds later is a connection of this process the hosting did not refuse (an ATTACH)
             held.own_fds = sqlite_opens.descriptors_on(ids)
+            # Reads A and S1 of #2775: that list is every descriptor of this process on the store, so an ATTACH made between the proof
+            # and here would pass as the export's own. SQLite opens a file once per connection: a second descriptor on one file is
+            # another connection, refused as the hosting refuses it.
+            if held.own_fds is not None and not sqlite_opens.one_per_file(held.own_fds):
+                raise NotProvenQuiet(sentence.said(NOT_PROVEN_QUIET, name=src_p.name))
             conn.execute("PRAGMA temp_store = MEMORY")  # a sorter or temp table spilled to disk would be plaintext
             conn.execute(f"ATTACH DATABASE ? AS enc KEY '{_sql_literal_escape(key)}'", (str(dest_p),))
             _match_source_pragmas(conn, "enc")

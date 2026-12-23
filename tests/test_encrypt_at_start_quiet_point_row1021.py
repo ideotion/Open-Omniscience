@@ -238,6 +238,41 @@ def test_an_attach_by_a_connection_of_this_process_refuses_before_the_swap(ledge
     _no_leftovers(tmp_path)
 
 
+def test_an_attach_made_before_the_export_lists_its_own_descriptors_refuses(ledger, tmp_path, monkeypatch):
+    """Reads A and S1 of #2775: a standard-library ATTACH of the library made between the proof and the moment the export lists its
+    own descriptors would otherwise pass as one of them. A second descriptor on one file is another connection: refused, the
+    library stays plaintext with every row."""
+    import sqlite3
+
+    from src.database import encrypt_tool
+    from src.database.connect import is_encrypted_file
+
+    if sqlite_opens.descriptors_on(set()) is None:
+        pytest.skip("no descriptor list on this system (Windows)")
+    p = _store(tmp_path / "open_omniscience.db")
+    real = sqlite_opens.descriptors_on
+    other = []
+
+    def _attach_first(ids):
+        if not other:
+            c = sqlite3.connect(":memory:")
+            c.execute("ATTACH DATABASE ? AS lib", (str(p),))
+            c.execute("SELECT COUNT(*) FROM lib.t").fetchone()
+            other.append(c)
+        return real(ids)
+
+    monkeypatch.setattr(sqlite_opens, "descriptors_on", _attach_first)
+    try:
+        with pytest.raises(encrypt_tool.EncryptToolError):
+            _encrypt_library(p)
+    finally:
+        for c in other:
+            c.close()
+    assert other, "the ATTACH was made"
+    assert is_encrypted_file(p) is False and _plain_rows(p) == 200
+    _no_leftovers(tmp_path)
+
+
 def test_a_log_left_in_the_gap_is_kept_and_the_export_refused(ledger, tmp_path, monkeypatch):
     """Coordinator 2026-12-19 13:14Z (R1062 as amended, the stated limit): another program commits into the -wal and stops between
     the export's first look and its lock. The export is refused; sqlcipher3's close folds that log into the still-plaintext

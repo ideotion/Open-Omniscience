@@ -640,7 +640,8 @@ def _open_after_the_answer(*, encrypted: bool, said_first: str = "") -> None:
             AT_START_ENCRYPTED_NOT_OPENED if encrypted else AT_START_NOT_OPENED_AFTER_ALL if said_first else AT_START_NOT_OPENED
         )
         said = f"{said_first} {words}" if said_first else words
-        # row 1226: a reload or a second tab is told the whole of it too, the refusal first, as the answering page is
+        # row 1226: the start-up status carries the whole of it, the refusal first, as the answering page is told (a page that
+        # reloads during the run, or the unlock form after an encrypted open failed, reads it back)
         _close_until_restart(encrypted, said)
         raise HTTPException(status_code=409 if waits_for_migration else 500, detail=said) from None
     app_main._boot_open_state = "open"

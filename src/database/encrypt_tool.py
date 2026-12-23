@@ -224,39 +224,57 @@ def _disk_free(where: Path) -> int:
     return int(shutil.disk_usage(where).free)
 
 
-#: Row 1225: said after a room refusal when copies an earlier encryption left beside the store take room on its drive.
+#: Row 1225: said after a room refusal when unfinished encrypted copies an earlier encryption left beside the store
+#: (``<name>.enc-<time>``) take room on its drive. Import, Safety copies lists exactly these (``enc_leftover.NAME``), with a Delete.
 ROOM_LEFTOVERS = (
-    "Copies left beside it by an earlier encryption that did not finish take {size} of that drive; you can delete them under "
+    "Unfinished encrypted copies left beside it by an earlier encryption take {size} of that drive; you can delete them under "
     "Import, Safety copies."
 )
-_LEFTOVER_STAMP = r"\d{8}T\d{6}Z"
+#: Row 1225: said after a room refusal when plaintext snapshots an earlier encryption kept (``pre-encrypt-<time>-<name>``) take
+#: room on its drive. No list in the app offers to delete them (the at-rest status names them and says to delete them by hand).
+ROOM_SNAPSHOTS = (
+    "Unencrypted pre-encrypt copies of it, kept by an earlier encryption, take {size} of that drive; delete them from the data "
+    "folder yourself once you no longer need them."
+)
+_LEFTOVER_STAMP = r"[0-9]{8}T[0-9]{6}Z"
 
 
 def leftover_copies_beside(p: Path) -> tuple[int, int]:
-    """Row 1225: how many copies an earlier encryption of ``p`` left beside it, and their bytes: its plaintext snapshot
-    (``pre-encrypt-<time>-<name>``), an unfinished encrypted copy (``<name>.enc-<time>``) and a replaced file's second name
-    (``<name>.replaced-<time>``). By one folder listing and ``lstat`` only, never by opening a file (R789); a link or anything that is
-    not a regular file is not counted, and an entry that cannot be read is left out. Never raises: ``(0, 0)`` when nothing is known.
-    Nothing is removed here: these copies go only through the erase path the person chooses (R1035, R1039)."""
+    """Row 1225: the bytes taken beside ``p`` by copies an earlier encryption of it left, as ``(unfinished, snapshots)``: its
+    unfinished encrypted copies (``<name>.enc-<time>``, the names Import, Safety copies lists) and its plaintext snapshots
+    (``pre-encrypt-<time>-<name>``). A replaced file's second name (``<name>.replaced-<time>``) is not counted: the app removes it at
+    the next unlock once the store opens encrypted, and a stop just before a swap leaves it as a second name of the store itself.
+    By one folder listing and ``lstat`` only, never by opening a file (R789); a link, anything that is not a regular file, and a
+    second name of the store's own file are not counted; an entry that cannot be read is left out. Never raises: ``(0, 0)`` when
+    nothing is known. Nothing is removed here: these copies go only through the erase path the person chooses (R1035, R1039)."""
     name = re.escape(p.name)
-    pattern = re.compile(rf"^(?:pre-encrypt-{_LEFTOVER_STAMP}-{name}|{name}\.enc-{_LEFTOVER_STAMP}|{name}{re.escape(RETIRED_INFIX)}{_LEFTOVER_STAMP})$")
-    count = total = 0
+    unfinished_name = re.compile(rf"^{name}\.enc-{_LEFTOVER_STAMP}\Z")
+    snapshot_name = re.compile(rf"^pre-encrypt-{_LEFTOVER_STAMP}-{name}\Z")
+    unfinished = snapshots = 0
+    try:
+        own = os.stat(p)
+        own_id = (own.st_dev, own.st_ino)
+    except OSError:
+        own_id = None
     try:
         with os.scandir(p.parent) as entries:
             for entry in entries:
-                if not pattern.match(entry.name):
+                snap = bool(snapshot_name.match(entry.name))
+                if not snap and not unfinished_name.match(entry.name):
                     continue
                 try:
                     st = entry.stat(follow_symlinks=False)
                 except OSError:
                     continue
-                if not stat.S_ISREG(st.st_mode):
+                if not stat.S_ISREG(st.st_mode) or (st.st_dev, st.st_ino) == own_id:
                     continue
-                count += 1
-                total += st.st_size
+                if snap:
+                    snapshots += st.st_size
+                else:
+                    unfinished += st.st_size
     except OSError:
         return 0, 0
-    return count, total
+    return unfinished, snapshots
 
 
 def room_refusal(name: str, path: Path | str, *, copies: int = 3) -> str | None:
@@ -292,9 +310,11 @@ def room_refusal(name: str, path: Path | str, *, copies: int = 3) -> str | None:
         return None
     words = NO_ROOM if copies == 3 else NO_ROOM_AT_START
     said = words.format(store=label, needed=human_bytes(needed), free=human_bytes(free))
-    left, left_bytes = leftover_copies_beside(p)  # row 1225: room an earlier run's copies take is named, never removed here
-    if left:
-        said += " " + ROOM_LEFTOVERS.format(size=human_bytes(left_bytes))
+    unfinished, snapshots = leftover_copies_beside(p)  # row 1225: room an earlier run's copies take is named, never removed here
+    if unfinished:
+        said += " " + ROOM_LEFTOVERS.format(size=human_bytes(unfinished))
+    if snapshots:
+        said += " " + ROOM_SNAPSHOTS.format(size=human_bytes(snapshots))
     return said
 
 
