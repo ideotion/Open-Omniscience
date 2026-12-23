@@ -10459,6 +10459,15 @@ _KEY_KINDS: dict[str, frozenset[str]] = {
 _KEY_UNREADABLE = (
     "not a regular file, or larger than any key file, so it was not read; it is not written and stays in the backup"
 )
+#: Row 1293: a carried Ed25519 key file refused before it is parsed (src/custody/pem_bounds.py), once per backup, since
+#: no passphrase changes the answer
+_KEY_TOO_LARGE_TO_PARSE = (
+    "larger than any Ed25519 key file this app reads, so it was not read; it is not written and stays in the backup"
+)
+_KEY_KDF_REFUSED = (
+    "a password-protected key that asks for more key-derivation work than this app ever writes, so it was not read; it "
+    "is not written and stays in the backup"
+)
 _KEY_PAIR_LONE = "only one half of this key pair was in the backup; it is not written and stays in the backup"
 #: R811 (a security read of row 386): a manifest may list one name twice; no copy of it is placed, nor the rest of its pair
 _KEY_LISTED_TWICE = "the backup lists this key file more than once; no copy is written, and it stays in the backup"
@@ -10522,6 +10531,16 @@ def _reseal_key(
 
     if kind == "ml_dsa" and not signing.PQC_AVAILABLE:
         return _move_wrapped_mldsa(raw, candidates, held)
+    if kind == "ed25519":
+        from src.custody import pem_bounds
+
+        # row 1293: the refusals no passphrase changes are made once, before any parse; and a PEM that is not
+        # password-protected reads the same under every candidate, so it is parsed once
+        refused = pem_bounds.refusal_before_parse(raw)
+        if refused:
+            return _KEY_TOO_LARGE_TO_PARSE if refused == "too_large" else _KEY_KDF_REFUSED
+        if signing._PEM_START in raw and not pem_bounds.needs_a_passphrase(raw):
+            candidates = candidates[:1]
     for i, cand in enumerate(candidates):
         try:
             if kind == "ed25519":
