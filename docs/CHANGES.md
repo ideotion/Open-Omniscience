@@ -251,6 +251,10 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
 - **Watches on broad searches** (rows 1138, 1146): a watch counts every matching article in its window, not only
   the first 20,000 matches, and "New since the watch last fired" counts only articles added since then; a watch over 5,000
   articles opens the 5,000 most recently added and says so. Affected: every release up to 0.6.0.
+- **What a watch counts as new** (row 1248; stated limit): once a watch has fired, an article updated in place (a
+  Wikipedia page, a law, a hazard or a statistics series that changed) is not counted as new, so a revision alone does
+  not fire it again; before its first firing, after its query or filters are edited, or when it came from a merged
+  backup, every match counts as new. The manual and a hover on that figure say so.
 - **Counts drawn from a broad search** (rows 1139, 1142, 1144): the daily article counts drawn against a commodity's
   price (and the correlation computed from them), the framing comparison's total of matching articles and the Home
   card click check in Diagnostics now count every article the search matched, not only the best 20,000; before, they
@@ -435,6 +439,10 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   means not verified. Fixed in 0.7.0 (#2763 and row 1214): every checker prints bundle text escaped, and cut or
   wrapped with an indent, shows the keys the signature was checked with, and ends every check of a bundle with a
   RESULT line built from its exit code alone.
+- **An error after quitting** (row 1285; added after the release commit): 0.2.0 to 0.6.0: quitting while the startup
+  upkeep was still running could end the app with an error after its clean shutdown (the app's error window; on macOS,
+  'Python quit unexpectedly'). The error came after the app had saved and closed its data; no data loss from it is
+  known. Fixed in 0.7.0.
 - **Other security faults found later** (added after the release commit): the 0.7.0 section's "Security and privacy"
   list names the security faults fixed in 0.7.0, with the versions they affect where known; this list repeats only
   some of them.
