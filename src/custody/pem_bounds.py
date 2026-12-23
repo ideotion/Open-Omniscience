@@ -133,7 +133,8 @@ def _one_block(raw: bytes) -> tuple[bytes, bytes]:
         raise NotOurForm
     label, body = m.group(1), m.group(2)
     if label not in (_PLAIN, _ENCRYPTED):
-        raise NotEd25519 if label.endswith(_PLAIN) else NotOurForm
+        # another algorithm's own label; anything else (an OpenSSH key, which may well be Ed25519) is a form not read
+        raise NotEd25519 if label in (b"RSA PRIVATE KEY", b"EC PRIVATE KEY", b"DSA PRIVATE KEY") else NotOurForm
     if b":" in body:  # PEM headers ("Proc-Type: 4,ENCRYPTED", ...): a form this app never wrote
         raise NotOurForm
     try:
@@ -181,7 +182,7 @@ def _pbes2(der: bytes) -> tuple[type[hashes.SHA1] | type[hashes.SHA256], bytes, 
     prf: type[hashes.SHA1] | type[hashes.SHA256] = hashes.SHA1
     if rest:
         pa = _seq(rest[0][1]) if rest[0][0] == 0x30 else []
-        if len(rest) != 1 or not pa or pa[0][0] != 0x06 or pa[0][1] not in _PRF or len(pa) > 2:
+        if len(rest) != 1 or not pa or pa[0][0] != 0x06 or pa[0][1] not in _PRF or pa[1:] not in ([], [(0x05, b"")]):
             raise NotOurForm
         prf = _PRF[pa[0][1]]
     enc = _seq(parts[1][1])

@@ -8114,7 +8114,7 @@
   "not measured: the source audit of {at} recorded no healthy count, so no share exists": "غير مقيس: تدقيق المصادر في {at} لم يسجّل عددًا للسليمة، لذا لا توجد حصة",
   "not met": "غير مُستوفى",
   "not observed yet": "لم يُرصد بعد",
-  "not one Ed25519 private key in a form this app writes (another kind of key, several in one file, or a damaged file), so it was not read; it is not written and stays in the backup": "ليس مفتاح Ed25519 خاصًا واحدًا بصيغة يكتبها هذا التطبيق (نوع آخر من المفاتيح، أو عدة مفاتيح في ملف واحد، أو ملف تالف)، لذا لم تتم قراءته؛ لا تتم كتابته ويبقى في النسخة الاحتياطية",
+  "not one Ed25519 private key in a form this app writes (another kind of key, several in one file, a password protection this app never used, or a damaged file), so it was not read; it is not written and stays in the backup": "ليس مفتاح Ed25519 خاصًا واحدًا بصيغة يكتبها هذا التطبيق (نوع آخر من المفاتيح، أو عدة مفاتيح في ملف واحد، أو حماية بكلمة مرور لم يستخدمها هذا التطبيق قط، أو ملف تالف)، لذا لم تتم قراءته؛ لا تتم كتابته ويبقى في النسخة الاحتياطية",
   "not read": "لم تُقرأ",
   "not recorded": "غير مسجَّل",
   "not recorded for the corpus": "غير مسجَّل للمجموعة",

@@ -8114,7 +8114,7 @@
   "not measured: the source audit of {at} recorded no healthy count, so no share exists": "non mesuré : l'audit des sources du {at} n'a enregistré aucun nombre de sources saines, donc aucune part n'existe",
   "not met": "non atteint",
   "not observed yet": "pas encore observé",
-  "not one Ed25519 private key in a form this app writes (another kind of key, several in one file, or a damaged file), so it was not read; it is not written and stays in the backup": "ce n'est pas une seule clé privée Ed25519 dans une forme que cette application écrit (un autre type de clé, plusieurs dans un fichier, ou un fichier endommagé), il n'a donc pas été lu ; il n'est pas écrit et reste dans la sauvegarde",
+  "not one Ed25519 private key in a form this app writes (another kind of key, several in one file, a password protection this app never used, or a damaged file), so it was not read; it is not written and stays in the backup": "ce n'est pas une seule clé privée Ed25519 dans une forme que cette application écrit (un autre type de clé, plusieurs dans un fichier, une protection par mot de passe que cette application n'a jamais utilisée, ou un fichier endommagé), il n'a donc pas été lu ; il n'est pas écrit et reste dans la sauvegarde",
   "not read": "non lu",
   "not recorded": "non enregistré",
   "not recorded for the corpus": "non enregistré pour le corpus",

@@ -9584,8 +9584,8 @@ _KEY_KDF_REFUSED = (
     "is not written and stays in the backup"
 )
 _KEY_NOT_A_FORM_WRITTEN = (
-    "not one Ed25519 private key in a form this app writes (another kind of key, several in one file, or a damaged "
-    "file), so it was not read; it is not written and stays in the backup"
+    "not one Ed25519 private key in a form this app writes (another kind of key, several in one file, a password "
+    "protection this app never used, or a damaged file), so it was not read; it is not written and stays in the backup"
 )
 _KEY_PAIR_LONE = "only one half of this key pair was in the backup; it is not written and stays in the backup"
 #: R811 (a security read of row 386): a manifest may list one name twice; no copy of it is placed, nor the rest of its pair
@@ -9673,6 +9673,8 @@ def _reseal_key(
             else:
                 pk, sk, form = signing.parse_mldsa_key(local, raw, cand)
                 public = None
+        except signing.NotEd25519KeyError:  # row 1293: opened, and of another algorithm (never "no passphrase opened it")
+            return _KEY_NOT_A_FORM_WRITTEN
         except Exception:  # noqa: BLE001 - SigningError, and what the library raises for a file it cannot read: not this passphrase
             continue
         if kind == "ml_dsa" and not _mldsa_halves_match(pk, sk):

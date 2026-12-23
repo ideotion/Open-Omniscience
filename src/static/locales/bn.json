@@ -8114,7 +8114,7 @@
   "not measured: the source audit of {at} recorded no healthy count, so no share exists": "পরিমাপিত নয়: {at}-এর উৎস অডিট কোনো সুস্থ গণনা নথিভুক্ত করেনি, তাই কোনো অংশ নেই",
   "not met": "পূর্ণ নয়",
   "not observed yet": "এখনও পর্যবেক্ষিত হয়নি",
-  "not one Ed25519 private key in a form this app writes (another kind of key, several in one file, or a damaged file), so it was not read; it is not written and stays in the backup": "এই অ্যাপ যে রূপে লেখে সেই রূপে একটি Ed25519 প্রাইভেট কী নয় (অন্য ধরনের কী, এক ফাইলে একাধিক, বা ক্ষতিগ্রস্ত ফাইল), তাই এটি পড়া হয়নি; এটি লেখা হয় না এবং ব্যাকআপে থেকে যায়",
+  "not one Ed25519 private key in a form this app writes (another kind of key, several in one file, a password protection this app never used, or a damaged file), so it was not read; it is not written and stays in the backup": "এই অ্যাপ যে রূপে লেখে সেই রূপে একটিমাত্র Ed25519 প্রাইভেট কী নয় (অন্য ধরনের কী, এক ফাইলে একাধিক, এমন পাসওয়ার্ড সুরক্ষা যা এই অ্যাপ কখনো ব্যবহার করেনি, বা ক্ষতিগ্রস্ত ফাইল), তাই এটি পড়া হয়নি; এটি লেখা হয় না এবং ব্যাকআপে থেকে যায়",
   "not read": "পড়া হয়নি",
   "not recorded": "রেকর্ড করা হয়নি",
   "not recorded for the corpus": "কর্পাসের জন্য রেকর্ড করা হয়নি",

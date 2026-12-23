@@ -8114,7 +8114,7 @@
   "not measured: the source audit of {at} recorded no healthy count, so no share exists": "not measured: the source audit of {at} recorded no healthy count, so no share exists",
   "not met": "not met",
   "not observed yet": "not observed yet",
-  "not one Ed25519 private key in a form this app writes (another kind of key, several in one file, or a damaged file), so it was not read; it is not written and stays in the backup": "not one Ed25519 private key in a form this app writes (another kind of key, several in one file, or a damaged file), so it was not read; it is not written and stays in the backup",
+  "not one Ed25519 private key in a form this app writes (another kind of key, several in one file, a password protection this app never used, or a damaged file), so it was not read; it is not written and stays in the backup": "not one Ed25519 private key in a form this app writes (another kind of key, several in one file, a password protection this app never used, or a damaged file), so it was not read; it is not written and stays in the backup",
   "not read": "not read",
   "not recorded": "not recorded",
   "not recorded for the corpus": "not recorded for the corpus",
