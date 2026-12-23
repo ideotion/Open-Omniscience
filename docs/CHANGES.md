@@ -175,6 +175,26 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   so instead of "disk I/O error".
 - **Model files on Windows** (row 1004): before the originals are deleted, every copy is read again byte for byte;
   a mismatch deletes nothing. On macOS, and on Linux drives without a real change time, the same check runs.
+- **Model files on Windows, held while checked** (row 1016): each copy is held open from just before its check until
+  the originals are deleted, so other programs can read it but not change, rename, replace or delete it; where the
+  hold cannot be taken or the drive does not enforce it, no original is deleted and the app says why. Stated limit:
+  kernel drivers that skip Windows' sharing checks, programs on a file server that holds the folder (Samba, NFS,
+  WSL's disk through `\\wsl$`) and other computers reaching it over NFS are not stopped.
+- **Encrypt at the next start** (row 1021): when encrypting needs room for three copies of a store and only two fit,
+  Settings offers to encrypt at the next start instead (a 130 GB library: about 260 GB free instead of 390 GB). No
+  passphrase is written down; at that start the app says the library is not encrypted yet, asks for the passphrase
+  twice and offers to start without encrypting; while it encrypts the app is unavailable. If another program has the
+  library open or writes to it, if changes an earlier stop left in its write-ahead log cannot be saved first, if the
+  library cannot be opened for the check, if its quick check finds a problem, or if a rollback journal lies beside
+  it, nothing is encrypted, the library opens as usual, the request is removed (if it cannot be, the app says the
+  next start asks again) and the app says why. Any other failure before the swap leaves the library as it was and
+  the page asks again; the encrypted copy is still checked before the original is replaced, and a failed or
+  interrupted run may leave a snapshot and an unfinished copy beside it (Settings lists them). A library with parts
+  is encrypted only from Settings; other stores are encrypted the same way at that start where it can be proven that
+  nothing has them open, otherwise at a later unlock with room for three copies. Stated limits: a write by another
+  program in the moment before the encryption takes its lock makes it refuse, and nothing is lost; on a drive that
+  keeps file times only to the second or coarser (FAT), a change another program saves, with its write-ahead log
+  emptied, within one tick between the end of the encryption and the swap is lost (row 1224 closes this).
 - **One unencrypted file, one engine at a time** (row 1019): while the app holds an unencrypted database file through
   its encryption library (merging a backup, sealing an import's staged copy), its own standard opens of that file
   are refused, and on Linux and macOS it first checks that nothing else of its own has the file open. A refused

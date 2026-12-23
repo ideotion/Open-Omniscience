@@ -2654,6 +2654,120 @@ def reencrypt_plain_to(src_plain: Path | str, dest: Path | str, key: str) -> Pat
     return dest_p
 
 
+#: Row 1021 (R1062): said when the direct export could not prove that no standard-library connection has the store open. No path.
+NOT_PROVEN_QUIET = (
+    "{name} was not encrypted at this start: the app could not prove that nothing else in it had the file open, so it stays "
+    "as it is"
+)
+
+
+def said_not_proven_quiet(name: str) -> str:
+    """:data:`NOT_PROVEN_QUIET` said for the store ``name`` (for callers in other modules: a template stays where it is defined)."""
+    return sentence.said(NOT_PROVEN_QUIET, name=name)
+
+
+class NotProvenQuiet(RuntimeError):
+    """Row 1021: the direct export was refused: the quiet point was not proven. Raised before the encrypted copy is made, except
+    by the descriptor look after the export (the caller removes that copy, as it removes any copy of a refused run)."""
+
+
+class WalNotEmpty(NotProvenQuiet):
+    """Row 1021 (R1062 as amended 2026-12-19): the store's ``-wal`` holds frames at the export (a connection wrote to it since the
+    caller's fold, or crashed). Refused; sqlcipher3 never recovers a log into the live plaintext file."""
+
+
+class NotExclusive(NotProvenQuiet):
+    """Row 1021 (R1062 as amended 2026-12-19): the export could not take the store's exclusive SQLite lock: a connection of
+    ANOTHER process (a second copy of the app, a database browser) has it open. Refused before any file is made."""
+
+
+def _wal_has_frames(p: Path) -> bool:
+    """Whether ``p``'s ``-wal`` exists with any byte in it."""
+    try:
+        return os.stat(str(p) + "-wal").st_size != 0
+    except FileNotFoundError:
+        return False
+
+
+def reencrypt_direct(src_plain: Path | str, dest: Path | str, key: str) -> Path:
+    """Row 1021 (R1062): :func:`reencrypt_plain_to` without the private copy, for the encryption at the next start. sqlcipher3 reads
+    the live plaintext store itself, which row 1020 forbids while a standard-library connection may have it open (the two libraries
+    do not see each other's POSIX locks). So this runs only while :mod:`src.sqlite_opens` proves that no standard-library connection
+    in this process has the store open, and holds every standard-library open of it refused until sqlcipher3 has closed it: the
+    proof and the hold are taken at one instant (the hold refuses ``sqlite3.connect`` only: an ATTACH from another standard-library
+    connection is seen by the descriptor look taken again after the export). Not proven: :class:`NotProvenQuiet`. Another process
+    is shut out by the store's exclusive SQLite lock, held for the whole export (:class:`NotExclusive` when it cannot be taken).
+    The store is opened ``mode=rw`` (a vanished store is an error, never a new file; the exclusive lock needs it) and no row is
+    written. A ``-wal`` holding frames is refused (R1062 as amended 2026-12-19: the caller folds a leftover log first, with the
+    standard library), so sqlcipher3 never recovers or folds a log into the live plaintext file."""
+    if not have_driver():  # pragma: no cover - core dependency
+        raise DatabaseLockedError("sqlcipher3 driver unavailable")
+    from sqlcipher3 import dbapi2 as sqc
+
+    from src import sqlite_opens
+    from src.monitoring.secret_scrub import passphrase_bytes
+
+    _guard_the_key()
+    passphrase_bytes(key)
+    src_p, dest_p = Path(src_plain), Path(dest)
+    with sqlite_opens.refusing(src_p) as proven:
+        if not proven:
+            raise NotProvenQuiet(sentence.said(NOT_PROVEN_QUIET, name=src_p.name))
+        from src.paths import refuse_if_erased
+
+        refuse_if_erased(src_p)  # R802: never opened in a folder an erase has started on
+        dest_p.parent.mkdir(parents=True, exist_ok=True)
+        dest_p.unlink(missing_ok=True)
+        # ``mode=rw`` (a vanished store is an error, never a new file), written as the ``mode=ro`` URI is for every form a Windows
+        # data folder takes (a UNC path's server is no URI authority SQLite accepts)
+        # R1062 as amended 2026-12-19: no -wal content outstanding at the proof point. The caller folds a leftover log first, with
+        # the standard library (never sqlcipher3 on the live plaintext file, R1012); one still holding frames here is refused.
+        if _wal_has_frames(src_p):
+            raise WalNotEmpty(sentence.said(NOT_PROVEN_QUIET, name=src_p.name))
+        uri = _read_only_uri(src_p.resolve())[: -len("?mode=ro")] + "?mode=rw"
+        # Row 1019 (R1061): through the hosting, so every standard-library connect() of the store, and every ATTACH of it
+        # through connect.attach, is refused while this connection is open; a descriptor of this process already on it refuses
+        try:
+            with sqlite_opening():  # R789: sqlcipher3 opens are not audited
+                conn = open_hosted(src_p, lambda factory: sqc.connect(uri, uri=True, timeout=2.0, factory=factory))  # no key
+        except SharedOpenRefused:
+            raise NotProvenQuiet(sentence.said(NOT_PROVEN_QUIET, name=src_p.name)) from None
+        try:
+            # Security read S1 of #2744 (R1062 as amended, condition 5): the proof above sees this process only. The store's
+            # EXCLUSIVE SQLite lock, taken before the first read and kept until the close (locking_mode EXCLUSIVE keeps it past the
+            # COMMIT), shows that no connection of another process has it open (an open WAL connection holds a shared lock) and
+            # keeps one from opening it during the export. In this mode SQLite also never maps the -shm, so the standard library's
+            # side files are left alone. Not obtained: refused before any file is made.
+            conn.execute("PRAGMA locking_mode = EXCLUSIVE")
+            try:
+                conn.execute("BEGIN EXCLUSIVE")
+                conn.execute("COMMIT")
+            except sqc.OperationalError:
+                raise NotExclusive(sentence.said(NOT_PROVEN_QUIET, name=src_p.name)) from None
+            # Security read S2b of #2744: looked at again under the lock (a writer that died between the look above and the lock
+            # leaves frames). Stated limit: SQLite has read such a log into memory at the lock, and the close below checkpoints it
+            # into the file (SQLite's own recovery, content kept); the export is refused all the same. Accepted by the coordinator
+            # 2026-12-19 13:14Z (R1062 as amended, condition (2) reworded: the planned fold is the standard-library connection's;
+            # sqlcipher3 never opens the live plaintext file while any other connection can hold it). Here sqlcipher3 reads or
+            # recovers nothing of the file until it holds the exclusive lock, with no standard-library connect() of it open in this
+            # process (an ATTACH by one is seen only after the export, as stated below). Pinned by test_a_log_left_in_the_gap_is_kept_and_the_export_refused.
+            if _wal_has_frames(src_p):
+                raise WalNotEmpty(sentence.said(NOT_PROVEN_QUIET, name=src_p.name))
+            conn.execute("PRAGMA temp_store = MEMORY")  # a sorter or temp table spilled to disk would be plaintext
+            conn.execute(f"ATTACH DATABASE ? AS enc KEY '{_sql_literal_escape(key)}'", (str(dest_p),))
+            _match_source_pragmas(conn, "enc")
+            _export(conn, "enc")
+            conn.execute("DETACH DATABASE enc")
+        finally:
+            conn.close()
+        # Security read S1 of #2744: the hold above refuses ``sqlite3.connect`` only; an ATTACH of the store from another
+        # standard-library connection raises no audit event. The descriptor look is taken again once sqlcipher3 has closed it:
+        # a descriptor on the store now refuses (the caller removes the encrypted copy). No live path ATTACHes the library.
+        if sqlite_opens._held_by_a_descriptor(sqlite_opens._store_ids(src_p)):
+            raise NotProvenQuiet(sentence.said(NOT_PROVEN_QUIET, name=src_p.name))
+    return dest_p
+
+
 def _overwrite_private(work: Path, ident: tuple[int, int] | None, held: int | None, *, in_data: bool = False) -> None:
     """Row 1020 (R1015): overwrite every regular file in a private plaintext folder before it is removed (the plaintext-removal
     rule: defence in depth only, as for the replaced store; SSDs and copy-on-write file systems may keep old blocks). Through the
