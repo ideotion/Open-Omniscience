@@ -133,6 +133,16 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
 - **Stated warnings** (rows 1062, 1068): the newsletter import says "known tracker parameters are stripped;
   per-recipient tokens can remain", and the manual and startup log warn that `OO_HOST` set off loopback gives
   every device that can reach it full control.
+- **PDFs read in a separate, limited process** (rows 1275, 1276): pypdf is now 7.4.2, which fixes the case of the
+  pypdf advisory (CVE-2026-150312), and the text layer of every PDF (files you import, PDF pages of laws you track,
+  the IPCC summaries) is read in a separate process that holds no key, settings or network, is stopped after about two
+  minutes, and is capped at 1 GB of memory on Linux and Windows (on macOS the time limit is the only bound); at most
+  two are read at once. A PDF that earlier versions imported with some pages silently missing is now refused as a
+  whole, and the import report says why; for a law you track, the last good copy stays current and the law's status
+  says its latest fetch was not fully read. Costs: about 0.2 s more per PDF in one test on one machine; a scanned PDF
+  with such a page is not sent to OCR either. Stated limits: copies stored by earlier versions may be missing pages
+  and are not re-checked; with the optional OCR extra, an imported PDF with no text layer is still rendered in the
+  app's own process. Affected: see the 0.6.0 Known line (0.2.0 and 0.3.0 with the [pdf] extra, 0.4.0 to 0.6.0).
 
 ### Medical papers and patents (row A)
 
@@ -236,6 +246,11 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   read, or some parts of a split library were not.
 - **Per-source counts after collection** (row 1117): found through the date index instead of reading every article
   (it took 37 to 52 minutes on a large encrypted library); the counts are the same. Affected: 0.6.0.
+- **Top lists inside library parts** (row 1105 A): searching a library split into parts (the faster import, still
+  hidden) can use top lists in each part, and a page over every part stays exact, or the search ranks as before. On 1M
+  synthetic articles (4 cores, warm), one-word searches took 86 to 199 ms against 380 to 1,690 ms, with the same
+  results. Sealing a part of 333,000 articles takes about 30 seconds longer and the part grows by about 13 MB; a part
+  sealed by this version cannot be opened by an older 0.7 build.
 
 ### Memory on large libraries
 
@@ -274,6 +289,10 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   one whose passphrase does not open it is left out and named with the reason, nothing of it is read past its first
   volume, and the import ends "Import finished, some backups left out". Affected: every version with the import
   queue, up to 0.6.0.
+- **Backups an import left out stay named** (rows 1246, 1232, 1250): while an import runs, the task manager counts the
+  backups it left out because the passphrase does not open them or could not be checked; afterwards Settings, Import
+  history lists them as their own entry, with the reason, anything left out with them and a short report, which the
+  backup export carries; the Diagnostics and Field data files count them and never name them.
 
 ### Interface, accessibility and languages
 
@@ -286,6 +305,8 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
 - **Contrast and colour** (rows 1043, 1044). **Languages** (rows 1039, 1040, 1045, 1069, 1070, 1127): labels, Lead
   titles, country names, counts, times of day and refusals that showed in English now follow your language.
 - **Documents** (rows 1056, 1058 to 1061, 1075): the manual, README and quick start match the app.
+- **Refusals in your language** (row 1217): the refusal of an action sent without the app's own token, and the answers
+  of the page shown while the app waits for its data drive, now show in your language.
 
 ### Also in this build: early 0.8 work
 
@@ -348,21 +369,21 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
 
 ### Known in this release
 
-- **A pypdf advisory: hostile PDFs can use a very large amount of memory** (row 1275; the advisory's case is fixed in 0.7.0): every pypdf
-  before 7.2.0 has an advisory (CVE-2026-150312, GHSA-vxwm-8m4v-3m2w), and a related flaw remained until pypdf 7.3.1.
-  A deliberately malformed PDF can make the app use a very large amount of memory, for a long time, while it reads
-  the PDF's text. In one test on one machine, a 24 KB file used about 290 MB and took 13 seconds, and a 70 KB file
-  used about 870 MB. The advisory reports memory exhaustion only. It reaches the app through PDFs you
-  import, through PDF pages of the laws you track, which are fetched from third-party servers without a click for
-  each page, and, in 0.6.0, through the four IPCC summary PDFs fetched when you click. This is in 0.2.0 and 0.3.0
-  when the optional [pdf] extra is installed, and in 0.4.0, 0.5.0 and 0.6.0. 0.7.0 requires pypdf 7.4.2, which fixes
-  the case the advisory describes, and reads every PDF's text layer in a separate process held to a time limit, and
-  to a memory limit on Linux and Windows (row 1276), so a crafted PDF is refused instead of exhausting the computer
-  (the optional OCR fallback for imported scans still runs in the app's own process). A PDF that earlier versions
-  imported with some pages silently missing is now refused as a whole, and the import report says why; copies
-  already stored by earlier versions may be missing pages and are not re-checked. Until you
-  update, import PDFs only from sources you trust, and pause tracking of law sources you do not trust; stop the job
-  or the app if it slows sharply.
+- **A pypdf advisory: hostile PDFs can use a very large amount of memory** (row 1275; added after the release commit;
+  the advisory's case is fixed in 0.7.0): every pypdf before 7.2.0 has an advisory (CVE-2026-150312,
+  GHSA-vxwm-8m4v-3m2w), and a related flaw remained until pypdf 7.3.1. A deliberately malformed PDF can make the app
+  use a very large amount of memory, for a long time, while it reads the PDF's text. In one test on one machine, a 24
+  KB file used about 290 MB and took 13 seconds, and a 70 KB file used about 870 MB. The advisory reports memory
+  exhaustion only. It reaches the app through PDFs you import, through PDF pages of the laws you track, which are
+  fetched from third-party servers without a click for each page, and, in 0.6.0, through the four IPCC summary PDFs
+  fetched when you click. This is in 0.2.0 and 0.3.0 when the optional [pdf] extra is installed, and in 0.4.0, 0.5.0
+  and 0.6.0. 0.7.0 requires pypdf 7.4.2, which fixes the case the advisory describes, and reads every PDF's text layer
+  in a separate process held to a time limit, and to a memory limit on Linux and Windows (row 1276), so a crafted PDF
+  is refused instead of exhausting the computer (the optional OCR fallback for imported scans still runs in the app's
+  own process). A PDF that earlier versions imported with some pages silently missing is now refused as a whole, and
+  the import report says why; copies already stored by earlier versions may be missing pages and are not re-checked.
+  Until you update, import PDFs only from sources you trust, and pause tracking of law sources you do not trust; stop
+  the job or the app if it slows sharply.
 - **Watches on very broad searches** (row 1138): a watch whose search matches more than 20,000 articles can count
   too few new matches, or never fire, when its recent matches rank outside the best 20,000. This is in 0.2.0 to
   0.6.0, and a fix is planned for a later release. Until then, narrow a broad watch so that it matches fewer than 20,000 articles.
