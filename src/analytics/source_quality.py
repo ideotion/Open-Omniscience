@@ -585,6 +585,34 @@ class _StatColumns:
         return {m: robust_stats(values[m]) for m in _METRICS}
 
 
+def collect_article_columns(
+    session: Session, *, should_pause: Callable[[], bool] | None = None,
+) -> _StatColumns:
+    """The unscoped :func:`collect_article_stats` held as :class:`_StatColumns` (row 1115).
+
+    WHY. The qualification cohort (``source_audit.frozen_cohort``) read the whole corpus as a list of
+    ``ArticleStat``, about 640 bytes an article with its metrics dict, URL and row: some 1.2 GB at the
+    1.88 M articles of the 2026-12-16 field diagnostics, on a machine of 1 to 4.8 GB that was killed
+    out of memory. Here the articles are streamed (:func:`iter_article_stats`) and kept as 52 bytes
+    an article, and the keyword counts are read a page at a time rather than as one dict for the
+    whole corpus. Read back, every stat is the one the list held, in the same order, except
+    ``url`` (``None``), which no cohort statistic reads.
+
+    WHOLE HISTORY ONLY. A ``since`` window is not offered: the list form's windowed statement is
+    answered through ``idx_article_created_at``, so its rows come in ``created_at`` order, and a
+    stream in id order could break a per-source language tie the other way (read B on #2717,
+    reproduced on a store whose ``created_at`` does not rise with id, as a merged backup leaves it).
+
+    ``should_pause`` keeps the list form's contract: consulted every ``_PAUSE_CHECK_EVERY``
+    articles, and :class:`ScanPaused` is raised here, never a partial result returned."""
+    out = _StatColumns()
+    for seen, st in enumerate(iter_article_stats(session), start=1):
+        if should_pause is not None and seen % _PAUSE_CHECK_EVERY == 0 and should_pause():
+            raise ScanPaused(f"paused after {seen} rows")
+        out.append(st)
+    return out
+
+
 def robust_stats(values: Sequence[float | None]) -> dict:
     """Median + MAD + p10/p50/p90/p99 + n over the non-None values. Robust (heavy-tailed
     distributions) — never mean/σ. Empty -> honest zeros with n=0."""
