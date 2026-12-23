@@ -343,7 +343,24 @@ def boundary(path, st_, dev):   # why the entry at path is kept, or None; st_ is
         if MOUNTS and (os.path.abspath(path) in MOUNTS or os.path.realpath(path) in MOUNTS): return "mount_point"
         return None
     except Exception: return "unreadable"   # noqa: BLE001 - fail safe: kept
-def cross_keep(where, path, why): crossed.append((where, path, why))
+def cross_keep(where, path, why):
+    if not any(c[1] == path for c in crossed): crossed.append((where, path, why))   # each named once, whichever walk met it
+def crossing(p, base):   # (the first entry from base, excluded, down to p, included, that crosses a boundary, why), or None
+    try: bdev = os.lstat(base).st_dev
+    except OSError: return (p, "unreadable")
+    a, b = os.path.abspath(p), os.path.abspath(base)
+    rel = os.path.relpath(a, b)
+    if rel == "." or rel == ".." or rel.startswith(".." + os.sep): return None
+    cur = b
+    for part in rel.split(os.sep):
+        cur = os.path.join(cur, part)
+        try: st_ = os.lstat(cur)
+        except FileNotFoundError: return None
+        except OSError: return (cur, "unreadable")
+        why = boundary(cur, st_, bdev)
+        if why: return (cur, why)
+        if stat.S_ISLNK(st_.st_mode): return None   # a link on the way: never gone through (the walks refuse it)
+    return None
 _RM_HANDLES = (hasattr(os, "O_DIRECTORY") and os.open in os.supports_dir_fd and os.stat in os.supports_dir_fd
                and os.unlink in os.supports_dir_fd and os.rmdir in os.supports_dir_fd and os.listdir in os.supports_fd)
 _RM_DIRF = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
@@ -406,10 +423,16 @@ def _rm_path(p, dev, where):   # the same by path, where the system has no folde
                 try: os.rmdir(q)   # a folder link on Windows goes with rmdir, never followed
                 except OSError: left.add(d)
     return p not in left and not os.path.lexists(p)
-def rmtree_bounded(p, where):   # removes the folder p (by handle where it can), never across a device boundary; True when it went
+def rmtree_bounded(p, where, own_top=False):   # removes the folder p (by handle where it can), never across a device boundary
+    # True when it went. own_top: p is the folder the uninstall removes or wipes (the app folder, the data folder), whatever it sits
+    # on; otherwise p itself is kept when it crosses from the folder holding it (a venv mounted in the app folder, say)
     try: top_ = os.lstat(p)
     except FileNotFoundError: return True
     except OSError: cross_keep(where, p, "unreadable"); return False
+    if not own_top:
+        try: why = boundary(p, top_, os.lstat(os.path.dirname(os.path.abspath(p))).st_dev)
+        except OSError: why = "unreadable"
+        if why: cross_keep(where, p, why); return False
     if not stat.S_ISDIR(top_.st_mode): return False   # only a real folder is removed here (a link to one is never followed)
     if getattr(top_, "st_reparse_tag", 0) or getattr(top_, "st_file_attributes", 0) & 0x400:
         cross_keep(where, p, "reparse_point"); return False
@@ -496,7 +519,7 @@ def remove_base(d):   # row 521 (g): the data folder itself, removed only while 
     a = os.path.abspath(d)
     if held_back(d): return
     if planned_elsewhere(d): say_changed(d); return   # looked at again right before: never another folder
-    if not BY_HANDLE: rmtree_bounded(d, "data"); return   # the path walk, as its log line says (never across a device boundary)
+    if not BY_HANDLE: rmtree_bounded(d, "data", own_top=True); return   # the path walk, as its log line says (never across a device boundary)
     ab, bfd = base_of(os.path.join(a, "_"))   # opens the held handle if nothing under it was reached yet
     if bfd is None: return
     real = os.path.realpath(a)
@@ -619,10 +642,15 @@ def rm_tree_fd(dfd, here):   # row 521: empties the folder held by dfd of what t
             except OSError: rm_failed["n"] += 1; clean = False
     return clean
 def rmtree_at(p):
+    c_ = crossing(p, wd) if wd else None   # row 1289: never across a device boundary, wherever below the data folder it is
+    if c_:
+        if c_[1] == "unreadable": unreached(c_[0])
+        else: cross_keep("data", c_[0], c_[1])
+        return
     try:
         h = at(p)
         if h is None:
-            rmtree_bounded(p, "data")   # row 1289: never across a device boundary (what is kept is named, not counted as failed)
+            rmtree_bounded(p, "data", own_top=True)   # row 1289 (p itself checked above, from the data folder down): never across a device boundary (what is kept is named, not counted as failed)
             if os.path.lexists(p) and not any(c[1] == p or c[1].startswith(os.path.join(p, "")) for c in crossed): rm_failed["n"] += 1
             return
         try:
@@ -873,7 +901,8 @@ for f in plan.get("files", []):
 v = plan.get("venv")
 if v:
     rmtree_bounded(v, "venv")   # row 1289: never across a device boundary
-    rec(("removed venv " if not os.path.exists(v) else
+    rec(("removed venv " if not os.path.lexists(v) else
+         "venv KEPT untouched (named below) " if any(c[1] == v for c in crossed) else
          "removed the venv except what is kept untouched in it (named below) " if any(c[0] == "venv" for c in crossed) else
          "venv KEPT (in use?) ") + tok(v))
 wd = plan.get("wipe_data_dir")
@@ -1053,11 +1082,11 @@ elif wd and os.path.isdir(wd):
             kk = lkind(top)
             if kk in ("file", "dir", "other") and shape_of(rel[0], rel[1], kk) is None: continue   # no longer what it was judged
         if len(rel) == 3 and rel[0] in sh and lkind(top) != "file": continue   # a token file no longer a file (or a link on the way): left
-        if top != wd:   # row 1289: an entry on another device than its folder, a mount point or a reparse point: kept untouched
-            try: why_ = boundary(top, os.lstat(top), os.lstat(os.path.dirname(top)).st_dev)
-            except FileNotFoundError: why_ = None
-            except OSError: unreached(top); continue   # could not be looked at: never written or removed, and named (R798)
-            if why_: cross_keep("data", top, why_); continue
+        if top != wd:   # row 1289: anything from the data folder down to it on another device, a mount point or a reparse point
+            in_wd = os.path.relpath(os.path.abspath(top), os.path.abspath(wd)).split(os.sep)[0] != ".."
+            c_ = crossing(top, wd if in_wd else os.path.dirname(os.path.abspath(top)))
+            if c_ and c_[1] == "unreadable": unreached(c_[0]); continue   # could not be looked at: never written or removed, named (R798)
+            if c_: cross_keep("data", c_[0], c_[1]); continue
         if top != wd and (linkish(top) or not os.path.isdir(top)):
             k = sqlite_kind(os.path.basename(top))
             if k and linkish(top): held_stat["seen"] += 1; held_stat["missed"] += 1   # a linked store file is never followed
@@ -1075,8 +1104,8 @@ elif wd and os.path.isdir(wd):
         s2 = shape_of(rel[0], rel[1], "dir") if len(rel) == 2 and rel[0] in sh else None
         if s2 is not None and second_ok(top, s2) is not True: continue   # row 378 (R837): no longer only what its rule allows: left
         if top != wd and linkish(top): continue   # swapped for a link after the look: never walked through
-        try: top_dev = os.lstat(top).st_dev
-        except OSError: top_dev = None
+        try: top_dev = os.lstat(wd if os.path.relpath(os.path.abspath(top), os.path.abspath(wd)).split(os.sep)[0] != ".." else top).st_dev
+        except OSError: top_dev = None   # the data folder's device: everything walked below it is compared with it
         def over(q):   # row 1289: why q is kept untouched (another device, a mount point, a reparse point), or None
             try: return boundary(q, os.lstat(q), top_dev) if top_dev is not None else "unreadable"
             except FileNotFoundError: return None
@@ -1238,6 +1267,7 @@ elif wd and os.path.isdir(wd):
             for nm in tops_:
                 if nm in keep_names: continue
                 q = os.path.join(wd, nm)
+                if any(c[1] == q for c in crossed): continue   # row 1289: kept untouched, and named so
                 k_ = lkind(q)
                 if k_ == "dir": rmtree_at(q); continue
                 if k_ == "link" or os.path.abspath(q) in opened: rm(q)   # a link is removed, never followed; a file only when the
@@ -1286,6 +1316,8 @@ elif wd and os.path.isdir(wd):
     if back:
         rec("THE ERASE MAY BE INCOMPLETE: the data folder %s existed again after the wipe had removed it, so something recreated "
             "it afterwards. Restart the computer, then remove that folder." % tok(wd))
+    elif kept and any(c[0] == "data" for c in crossed):
+        rec("the data folder %s itself stays: it holds what was kept untouched (named below)" % tok(wd))
     elif kept:
         rec("the data folder %s itself could not be removed, so something may be left in it: check it and remove it by hand" % tok(wd))
     if partials:
@@ -1433,6 +1465,7 @@ def remove_around(af_real, af_id, keep_ids, cnt):   # empties the app folder by 
         for nm in names:
             try:
                 s_ = os.stat(nm, dir_fd=dfd, follow_symlinks=False)
+                if stat.S_ISDIR(s_.st_mode) and ident_of(s_) in keep_ids: cnt["seen"].add(ident_of(s_)); clean = False; continue
                 why = boundary(os.path.join(here, nm), s_, dev)   # row 1289: never across a device boundary
                 if why: cross_keep("app", os.path.join(here, nm), why); clean = False; continue
                 if not stat.S_ISDIR(s_.st_mode):
@@ -1532,7 +1565,7 @@ if af and os.path.isdir(af):
             rec("removed app folder %s%s (%d item(s) removed)" % (
                 tok(af), " around the folder(s) kept inside it" if keeps or cnt["seen"] or any(c[0] == "app" for c in crossed) else "", cnt["gone"]))
     elif not keeps:
-        rmtree_bounded(af, "app")   # row 1289: never across a device boundary
+        rmtree_bounded(af, "app", own_top=True)   # row 1289: never across a device boundary
         rec(("removed app folder " if not os.path.exists(af) else
              "removed the app folder except what is kept untouched in it (named below) " if any(c[0] == "app" for c in crossed) else
              "app folder KEPT ") + tok(af))
@@ -1689,11 +1722,16 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
     scan = []
     if folder_goes:
         scan.append(str(root))
-    elif venv_ok:
+    if venv_ok:
         scan.append(str(venv))
-    if wipe_data_dir and not (data_scope or {}).get("broad"):
+    broad_wipe = bool(wipe_data_dir and (data_scope or {}).get("broad"))
+    if wipe_data_dir and not broad_wipe:
         scan.append(wipe_data_dir)
-    boundary_kept, boundary_checked = _boundary_points(scan, skip=[k["path"] for k in kept_inside])
+    store_files = [os.path.join(wipe_store_dir, n) for n in ("analytics.duckdb", "analytics.duckdb.kdf", "analytics.duckdb.wal",
+                                                              ".oo_columnar_probe.duckdb")] if wipe_store_dir else []
+    boundary_kept, boundary_checked = _boundary_points(scan, skip=[k["path"] for k in kept_inside],
+                                                       tops=[str(venv)] if venv_ok else [], files=store_files)
+    boundary_checked = boundary_checked and not broad_wipe  # a broad folder is not looked through now: said, never "nothing"
     return {
         "mode": _mode_label(remove_folder=remove_folder, wipe_data=wipe_data),
         "src_dir": str(root),
@@ -1770,10 +1808,13 @@ def _boundary_why(path: str, st: os.stat_result | None, dev: int, mounts: set[st
     return None
 
 
-def _boundary_points(roots: list[str], skip: list[str] | None = None) -> tuple[list[dict], bool]:
+def _boundary_points(roots: list[str], skip: list[str] | None = None, tops: list[str] | None = None,
+                     files: list[str] | None = None) -> tuple[list[dict], bool]:
     """Row 1289: the items under ``roots`` that a removal keeps because it never crosses a device boundary, and whether every
     folder could be looked at within the bounds (``_BOUNDARY_MAX_DIRS``, ``_BOUNDARY_MAX_SECONDS``). Folders in ``skip`` (kept
-    anyway, row 524) are not entered. Deletes nothing."""
+    anyway, row 524) are neither entered nor named. Each of ``tops`` is itself compared with the folder holding it (a venv mounted
+    in the app folder is kept whole), and each of ``files`` with its own folder (the columnar store's files). A root inside another
+    root is looked at once. Deletes nothing. ``os.lstat`` throughout: a directory entry's own stat has no device on Windows."""
     mounts = _mount_points()
     found: list[dict] = []
     complete = True
@@ -1782,12 +1823,30 @@ def _boundary_points(roots: list[str], skip: list[str] | None = None) -> tuple[l
         with contextlib.suppress(OSError):
             ks = os.stat(k)
             skip_ids.add((ks.st_dev, ks.st_ino))
+
+    def lst(p: str) -> os.stat_result | None:
+        try:
+            return os.lstat(p)
+        except FileNotFoundError:
+            return None
+        except OSError:
+            return None
+
+    for p in [*(tops or ()), *(files or ())]:
+        st, up = lst(p), lst(os.path.dirname(os.path.abspath(p)))
+        if st is not None and up is not None:
+            why = _boundary_why(p, st, up.st_dev, mounts)
+            if why:
+                found.append({"path": p, "why": why})
+                roots = [r for r in roots if os.path.abspath(r) != os.path.abspath(p)]
+    real_roots = [os.path.realpath(r) for r in roots]
+    roots = [r for r, rr in zip(roots, real_roots, strict=True)
+             if not any(o != rr and rr.startswith(os.path.join(o, "")) for o in real_roots)]
     deadline = time.monotonic() + _BOUNDARY_MAX_SECONDS
     dirs_seen = 0
     for root in roots:
-        try:
-            top = os.lstat(root)
-        except OSError:
+        top = lst(root)
+        if top is None:
             continue
         stack = [root]
         while stack:
@@ -1796,21 +1855,31 @@ def _boundary_points(roots: list[str], skip: list[str] | None = None) -> tuple[l
             d = stack.pop()
             dirs_seen += 1
             try:
-                entries = list(os.scandir(d))
+                names = os.listdir(d)
             except OSError:
                 complete = False
                 continue
-            for e in entries:
+            for i, nm in enumerate(names):
+                if i % 2000 == 1999 and time.monotonic() > deadline:
+                    return found, False
+                path = os.path.join(d, nm)
                 try:
-                    st: os.stat_result | None = e.stat(follow_symlinks=False)
+                    st = os.lstat(path)
+                except FileNotFoundError:
+                    continue
                 except OSError:
                     st = None
-                why = _boundary_why(e.path, st, top.st_dev, mounts)
+                if st is not None and stat.S_ISDIR(st.st_mode) and (st.st_dev, st.st_ino) in skip_ids:
+                    continue  # kept anyway (row 524): said as kept there, never here
+                why = _boundary_why(path, st, top.st_dev, mounts)
                 if why:
-                    found.append({"path": e.path, "why": why})
-                elif st is not None and stat.S_ISDIR(st.st_mode) and (st.st_dev, st.st_ino) not in skip_ids:
-                    stack.append(e.path)
-    return found, complete
+                    found.append({"path": path, "why": why})
+                elif st is not None and stat.S_ISDIR(st.st_mode):
+                    stack.append(path)
+    unique: dict[str, dict] = {}
+    for f in found:
+        unique.setdefault(f["path"], f)   # named once, at its first place
+    return list(unique.values()), complete
 
 
 #: Row 1288: why an app folder asked for in Full or Secure mode is kept. Each is said x12 (``NOTE_APP_FOLDER_REFUSED``).
@@ -2437,7 +2506,7 @@ NOTE_BOUNDARY_KEPT = {
                       "another disk)."),
     "unreadable": "{path} could not be looked at: it is kept, untouched.",
 }
-NOTE_BOUNDARY_MORE = "{n} more such items are kept, untouched; the uninstall log names them."
+NOTE_BOUNDARY_MORE = "Other such items kept untouched: {n}. The uninstall log names them."
 NOTE_BOUNDARY_UNCHECKED = ("Not every folder could be checked now: anything on another disk, a mount point or a junction found when "
                            "the uninstall runs is kept untouched, and the uninstall log names it.")
 

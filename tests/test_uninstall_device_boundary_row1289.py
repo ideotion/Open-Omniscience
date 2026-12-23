@@ -26,9 +26,10 @@ posix_only = pytest.mark.skipif(os.name != "posix", reason="folder handles (POSI
 # does), wherever the watcher asks (by handle or by path). The open handle still reports the real one, as it would not matter.
 _OTHER_DEV = r'''
 import os as _os
+_NAMES = {"OTHERDEV"}
 _real_stat, _real_lstat = _os.stat, _os.lstat
 def _shift(r, p):
-    if _os.path.basename(_os.fspath(p)) == "OTHERDEV":
+    if _os.path.basename(_os.fspath(p)) in _NAMES:
         t = list(r)[:10]; t[2] = t[2] + 1
         return _os.stat_result(t)
     return r
@@ -237,3 +238,96 @@ def test_a_junction_inside_the_app_folder_is_kept_untouched_on_windows(tmp_path)
     assert (app / "jn").exists(), text   # the junction itself is kept untouched too (R1135)
     assert "junction or another reparse point" in text, text
     assert not (app / "src").exists(), text
+
+
+def _other_dev(*names: str) -> str:
+    """The prelude, with these folder names on another device too."""
+    return _OTHER_DEV + f"_NAMES.update({set(names)!r})\n"
+
+
+def _secure_payload(data: Path) -> dict:
+    return {"wipe_data_dir": str(data), "keys_spec": U._keys_spec(), "shaped_spec": U._shaped_spec(None),
+            "hf_token_files": list(U._hf_token_files())}
+
+
+def _data_with_mountable_models_and_keys(tmp_path: Path) -> tuple[Path, Path, Path]:
+    from src.safety.data_scope import APP_KEY_NAMES
+
+    data = tmp_path / "data"
+    token_name = sorted(U._hf_token_files())[0]
+    token = data / "models" / "huggingface" / token_name
+    token.parent.mkdir(parents=True)
+    token.write_bytes(b"hf_secret")
+    key = data / "keys" / sorted(APP_KEY_NAMES)[0]
+    key.parent.mkdir(parents=True)
+    key.write_bytes(b"key-bytes")
+    (data / "keys" / "not-the-apps.txt").write_bytes(b"theirs")   # keys then holds what the app did not write: its key files are roots
+    (data / "open_omniscience.db").write_bytes(b"SQLite format 3\x00" + os.urandom(8176))
+    return data, token, key
+
+
+@posix_only
+def test_a_secure_wipe_never_reaches_through_a_mounted_folder_between_the_data_folder_and_what_it_wipes(tmp_path):
+    """A models or keys folder of the data folder on another disk: the token and key files in it are its, never written or removed
+    (the check runs from the data folder down to every file it wipes, not only from each file's own folder)."""
+    data, token, key = _data_with_mountable_models_and_keys(tmp_path)
+    text = _watch(tmp_path, _secure_payload(data), _other_dev("models", "keys"))
+    assert token.read_bytes() == b"hf_secret" and key.read_bytes() == b"key-bytes", text
+    assert "kept untouched <data>/.../models in the data folder" in text, text
+    assert "kept untouched <data>/.../keys in the data folder" in text, text
+    assert not (data / "open_omniscience.db").exists() and "THE ERASE MAY BE INCOMPLETE" in text, text
+    assert text.count("kept untouched <data>/.../models") == 1, text   # named once, whichever walk met it
+
+
+@posix_only
+@pytest.mark.parametrize("by_handle", [True, False])
+def test_a_venv_on_another_device_is_kept_whole(tmp_path, by_handle):
+    app = _app(tmp_path)
+    venv = app / ".venv"
+    (venv / "lib").mkdir(parents=True)
+    (venv / "lib" / "f").write_bytes(b"theirs")
+    prelude = _other_dev(".venv") + ("" if by_handle else "import os as _o2\n_o2.supports_dir_fd = set()\n")
+    text = _watch(tmp_path, {"app_folder": str(app), "venv": str(venv)}, prelude)
+    assert (venv / "lib" / "f").read_bytes() == b"theirs", text
+    assert not (app / "src").exists(), text
+    assert "venv KEPT untouched (named below)" in text and "kept untouched .../.venv in the venv" in text, text
+    assert text.count("kept untouched .../.venv") == 1, text
+
+
+@pytest.mark.skipif(not _can_mount(), reason="needs mount (root on Linux)")
+def test_real_mounts_at_models_keys_and_the_venv_are_kept(tmp_path, monkeypatch):
+    monkeypatch.setattr(U, "_interpreter_folders", lambda: [])
+    data, token, key = _data_with_mountable_models_and_keys(tmp_path)
+    app = _app(tmp_path)
+    venv = app / ".venv"
+    venv.mkdir()
+    mounts = []
+    try:
+        for m in (data / "models", data / "keys", venv):
+            keep = {p.name: p.read_bytes() for p in m.rglob("*") if p.is_file()} if m.exists() else {}
+            saved = tmp_path / ("saved-" + m.name)
+            shutil.copytree(m, saved)
+            if not _mount("-t", "tmpfs", "none", str(m)):
+                pytest.skip("this system refuses the mount")
+            mounts.append(m)
+            shutil.copytree(saved, m, dirs_exist_ok=True)
+            assert {p.name: p.read_bytes() for p in m.rglob("*") if p.is_file()} == keep
+        (venv / "theirs").write_bytes(b"theirs")
+        plan = U.plan_uninstall(app, remove_folder=True)   # before the watcher: it is what the preview says
+        assert {"path": str(venv), "why": "other_device"} in plan["boundary_kept"], plan
+        text = _watch(tmp_path, {**_secure_payload(data), "app_folder": str(app), "venv": str(venv)})
+        assert token.read_bytes() == b"hf_secret" and key.read_bytes() == b"key-bytes", text
+        assert (venv / "theirs").read_bytes() == b"theirs" and not (app / "src").exists(), text
+    finally:
+        for m in reversed(mounts):
+            _umount(m)
+
+
+def test_the_planner_never_names_a_folder_kept_anyway_and_names_a_mounted_venv(tmp_path, monkeypatch):
+    monkeypatch.setattr(U, "_interpreter_folders", lambda: [])
+    app = _app(tmp_path)
+    (app / ".venv" / "bin").mkdir(parents=True)
+    (app / "data").mkdir()
+    monkeypatch.setattr(U, "_mount_points", lambda: {str(app / ".venv"), str(app / "data")})
+    found, complete = U._boundary_points([str(app)], skip=[str(app / "data")], tops=[str(app / ".venv")])
+    assert complete and found == [{"path": str(app / ".venv"), "why": "mount_point"}], found

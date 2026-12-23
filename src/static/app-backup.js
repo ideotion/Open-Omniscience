@@ -5929,7 +5929,7 @@
       for (const b of (Array.isArray(p.boundary_kept) ? p.boundary_kept : [])) {
         if (_BOUNDARY_KEPT[b.why]) lines.push(`<strong>${withPath(_BOUNDARY_KEPT[b.why], b.path)}</strong>`);
       }
-      if (p.boundary_more) lines.push(esc(tfp("{n} more such items are kept, untouched; the uninstall log names them.", { n: fmtNum(p.boundary_more, 0) })));
+      if (p.boundary_more) lines.push(esc(tfp("Other such items kept untouched: {n}. The uninstall log names them.", { n: fmtNum(p.boundary_more, 0) })));
       if (p.boundary_checked === false) lines.push(esc(t("Not every folder could be checked now: anything on another disk, a mount point or a junction found when the uninstall runs is kept untouched, and the uninstall log names it.")));
       let html = lines.join(" ");
       if (p.wipe_data_dir && Array.isArray(p.overwrite_limit_parts)) {
