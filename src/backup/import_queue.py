@@ -502,6 +502,10 @@ def _left_out_owners(path: str, by_dir: dict[str, list[dict[str, Any]]], left_ou
     return owners
 
 
+#: Row 1246: the import report kind (and its outcome word) that names the backups a run left out.
+LEFT_OUT_REPORT_KIND = "leftout"
+
+
 def _left_out_for_status(raw: object, *, capped: bool = True) -> list[dict[str, Any]]:
     """Row 1231: the persisted ``left_out`` list, keeping only the four fields it is made of (row 1250 added "with"). Anything else reads as none,
     and a reason is kept only when it is one of the fixed R795 reasons (the file is read back as untrusted input).
@@ -979,6 +983,7 @@ class ImportQueueManager:
                 self._save()
                 self._give_back_claim()
                 raise
+            self._persist_left_out_report(len(queued))
             return self.status()
 
     @staticmethod
@@ -1938,6 +1943,34 @@ class ImportQueueManager:
             "position": position,
             "items_total": len(self._items),
         }
+
+    def _persist_left_out_report(self, items_total: int) -> None:
+        """Row 1246: the backups this run left out (row 1231, R1114), as an import report of their own kind, so Settings >
+        Import history, the "Last import" line and the backup export keep naming them after the run, a restart or a clear.
+
+        Written once, as the run starts (they never run, so no later step has news of them), stamped with the run like
+        every report of it. Only the four sanitised fields of each entry go in (label, why, a fixed reason, what went with
+        it); the run's keys are scrubbed from it as from every report. Best-effort: a record never costs the import."""
+        left_out = list(self._left_out)
+        if not left_out:
+            return
+        try:
+            from src.backup.import_reports import persist_import_report
+
+            persist_import_report(
+                LEFT_OUT_REPORT_KIND,
+                {
+                    "kind": LEFT_OUT_REPORT_KIND,
+                    "outcome": LEFT_OUT_REPORT_KIND,
+                    "left_out": left_out,
+                    "left_out_total": len(left_out),
+                    "import_run": {"id": self._run_id, "items_total": items_total + len(left_out)},
+                },
+                run_id=str(self._run_id or ""),
+                secrets=self._secrets(),
+            )
+        except Exception as exc:  # noqa: BLE001 - a record must never cost the import it records
+            _LOG.warning("could not persist the left-out report of run %s (%s)", self._run_id, type(exc).__name__)
 
     def _persist_held_report(self, item: dict, committed_by: dict | None) -> None:
         """A HELD backup's own import report, written once its checkpoint has landed.

@@ -189,13 +189,17 @@ dependencies = [
     # doing its job over a gap nobody chose. pypdf is pure Python, BSD, no native build
     # and no network, so it costs a core install nothing but its own bytes (Q1015's bar).
     # The floor is 6.21.4 since Audit 17 row 373: it parses untrusted PDFs from the web, and
-    # 6.21.4 fixes all 18 advisories published against 6.19.0.
+    # 6.21.4 fixes all 18 advisories published against 6.19.0. It is 7.4.2 since row 1275
+    # (R1123): CVE-2026-150312 / GHSA-vxwm-8m4v-3m2w (a crafted PDF's /ToUnicode cmap exhausts
+    # memory during extract_text) affects every release before 7.2.0, and 7.2.0 still
+    # split the whole cmap before any size check (a 24 KB PDF took 290 MB); 7.3.1 bounds
+    # that work early (pypdf #4613). tests/test_pdf_cmap_memory_row1275.py pins it.
     #
     # WHAT DID NOT MOVE, DELIBERATELY: the [ocr] extra. OCR needs the `tesseract` SYSTEM
     # binary, which pip cannot install, and its output is a LOWER-TRUST class this
     # project tags as such -- a scanned PDF is still honestly "no usable text" on a core
     # install, and that is a different and smaller gap than the one L6 closes.
-    "pypdf>=6.21.4",
+    "pypdf>=7.4.2",
     # The launcher's terminal panel (R600, src/tui/panel.py) runs on the standard library's curses, which CPython does not ship on
     # Windows; windows-curses supplies it there (R602). The marker is narrower than "Windows" on purpose, because the project
     # publishes WHEELS ONLY (no sdist), so a platform with no wheel would fail the whole install, where a missing curses only means
@@ -261,7 +265,7 @@ nlp = [
 # mis-decoded PDF is NEVER stored as a garbage body even when pypdf IS present, and
 # `src/ingest/pdf.py` still degrades loudly rather than fabricating a body.
 pdf = [
-    "pypdf>=6.21.4",
+    "pypdf>=7.4.2",
 ]
 
 # Optional OCR fallback for SCANNED / image-only PDFs (no text layer). The
