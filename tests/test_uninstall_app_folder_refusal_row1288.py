@@ -1,4 +1,4 @@
-"""Row 1286: the uninstall removes an app folder only when it is positively the app's own install folder.
+"""Row 1288: the uninstall removes an app folder only when it is positively the app's own install folder.
 
 On a wheel or pip install ``repo_root()`` is the Python packages folder the app was installed into, and Full or Secure
 uninstall used to remove that folder whole: every other package in it went too. Now the plan refuses any folder that is, sits

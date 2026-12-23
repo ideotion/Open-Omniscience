@@ -1,4 +1,4 @@
-"""Row 1286: a throwaway folder the uninstall takes for the app's own install folder.
+"""Row 1288: a throwaway folder the uninstall takes for the app's own install folder.
 
 The uninstall removes an app folder whole only when it holds the app's ``install.sh`` and ``src/safety/uninstall.py``
 and a ``pyproject.toml`` naming ``open-omniscience`` (``src.safety.uninstall.app_folder_refusal`` and the watcher's own

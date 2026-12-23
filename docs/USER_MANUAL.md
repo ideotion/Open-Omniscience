@@ -2109,7 +2109,7 @@ Official **figures** are not here at all — they are data, so they live under
     locked there is no preview: the result says it). A `.venv` that is a link is removed as a link: the
     virtualenv it points to goes only when it is inside the app folder being deleted. If you
     installed the app with pip from a wheel or source archive on the Releases page, remove it with
-    `pip uninstall open-omniscience` (0.7, row 1286; earlier releases deleted the whole packages
+    `pip uninstall open-omniscience` (0.7, row 1288; earlier releases deleted the whole packages
     folder there).
     If you choose a mode that also wipes your data, that erase runs after the app has stopped and records what it did in `.open-omniscience-uninstall.log` in your home folder. It too is complete only when no other program has the database open: the log says when another program still had it open, or when the erase could not check (it never can on Windows). A program that has the database open but holds no lock on it at that moment cannot be seen, so the check can miss it.
 

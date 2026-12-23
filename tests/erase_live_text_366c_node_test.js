@@ -69,7 +69,7 @@ class El {
 const esc = (x) => String(x).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const ESCAPED = (s) => esc(s);
 
-// Row 1286: the page's own map of why an app folder is kept, as the page declares it.
+// Row 1288: the page's own map of why an app folder is kept, as the page declares it.
 function refusedMap(src) {
   const at = src.indexOf("const _APP_FOLDER_REFUSED = {");
   assert.ok(at >= 0, "_APP_FOLDER_REFUSED not found -- was it renamed?");
@@ -176,7 +176,7 @@ async function main() {
     h.switchTo("fr");
     assert.strictEqual(box.textContent, h.fr["Nothing to remove."]);
   }
-  // Row 1286: a plan with nothing to remove asks no confirm and says why, in the operator's language, following a switch.
+  // Row 1288: a plan with nothing to remove asks no confirm and says why, in the operator's language, following a switch.
   {
     const box = new El("DIV");
     const h = harness({ "uninstall-result": box, "uninstall-mode": { value: "minimal" } });

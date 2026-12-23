@@ -5875,7 +5875,7 @@
       } catch (e) { ooLiveHtml(box, null); box.textContent = ""; }
     }
 
-    // Row 1286: why the app folder asked for is kept (src/safety/uninstall.py NOTE_APP_FOLDER_REFUSED, the same keys).
+    // Row 1288: why the app folder asked for is kept (src/safety/uninstall.py NOTE_APP_FOLDER_REFUSED, the same keys).
     const _APP_FOLDER_REFUSED = {
       python_packages: "The app folder {path} is kept: it is, or holds, a Python packages folder that other programs use too (the app was installed with pip). To remove the app there, run: pip uninstall open-omniscience",
       installed_packages: "The app folder {path} is kept: Python packages were installed straight into it (it holds their .dist-info folders), so other programs may use what is in it.",
@@ -5893,7 +5893,7 @@
         () => `<bdi translate="no" dir="ltr"><code>${esc(String(path || ""))}</code></bdi>`);  // a function: "$&" in a folder name stays text
       const nL = (p.launchers || []).length;
       const lines = [
-        // row 1286: a .venv that is there but kept is said, with why, never "No virtualenv found."
+        // row 1288: a .venv that is there but kept is said, with why, never "No virtualenv found."
         (p.venv || p.venv_in_folder) ? esc(t("Will remove the virtualenv.")) : p.venv_kept ? withPath("The virtualenv {path} is kept: the folder it is in is not the app's own install folder.", p.venv_kept)
           : p.venv_link ? withPath("{path} is a link: the virtualenv it points to is not removed.", p.venv_link) : esc(t("No virtualenv found.")),
         esc(nL === 0 ? t("No desktop launchers found.")
@@ -5903,7 +5903,7 @@
       if (p.app_folder && p.app_folder_kept) {   // row 524 (R867 c): no folder handle can remove the rest around the data
         lines.push(`<strong>${withPath("The app folder {path} is kept: your data is inside it, and this system cannot delete the rest of it safely.", p.app_folder)}</strong>`);
       } else if (p.app_folder) lines.push(withPath("Will delete the app folder {path}.", p.app_folder));
-      // Row 1286: the folder asked for is kept when it is not positively the app's own install (a pip install's packages folder)
+      // Row 1288: the folder asked for is kept when it is not positively the app's own install (a pip install's packages folder)
       const refused = p.app_folder_refused && _APP_FOLDER_REFUSED[p.app_folder_refused.why];
       if (refused) lines.push(`<strong>${withPath(refused, p.app_folder_refused.path)}</strong>`);
       if (p.wipe_data_dir) lines.push(`<strong>${withPath("Will overwrite and delete your data and keys at {path}.", p.wipe_data_dir)}</strong>`);
@@ -5941,14 +5941,14 @@
           t("Cancel = continue WITHOUT a backup"));
         if (backFirst) { openUnifiedExport(); return; }
       }
-      // Row 1286: the confirm never says a folder or the virtualenv goes when the plan keeps it: the plan is read again here (the
+      // Row 1288: the confirm never says a folder or the virtualenv goes when the plan keeps it: the plan is read again here (the
       // preview may be stale) and its reasons said in it; when it cannot be read the confirm says only what the server does in
       // every case.
       let plan = null;
       try { plan = await api(`/api/safety/uninstall/plan?mode=${encodeURIComponent(sel.mode)}&remove_folder=${sel.remove_folder}&wipe_data=${sel.wipe_data}`); }
       catch (_e) { plan = null; }
       if (plan && plan.removable === false) {
-        // Row 1286: nothing would go: said with its reasons, as the server says it, and no confirm asks to go ahead with it.
+        // Row 1288: nothing would go: said with its reasons, as the server says it, and no confirm asks to go ahead with it.
         const tfr = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((tpl, v) => tpl.replace(/\{(\w+)\}/g, (_m, k) => v[k]));
         const say = () => {   // computed at each render, so a language switch says it again in the new language (ooLive)
           const kept = plan.app_folder_refused || plan.install_refused;

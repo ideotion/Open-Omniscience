@@ -450,9 +450,9 @@
           t("Cancel = continue WITHOUT a backup"));
         if (backFirst) { $("lw-msg").textContent = t("A backup needs the passphrase: unlock first, then use Uninstall in Settings."); return; }
       }
-      // Row 1286: no plan here: the virtualenv goes only from the app's own install folder
+      // Row 1288: no plan here: the virtualenv goes only from the app's own install folder
       let msg = t("UNINSTALL: remove the desktop launchers and the virtualenv if it is the app's own, then stop the server.");
-      // Row 1286: no preview here, and the server keeps a folder that is not the app's own install: say only what it will do
+      // Row 1288: no preview here, and the server keeps a folder that is not the app's own install: say only what it will do
       if (removeFolder) msg += "\n" + t("The app folder is deleted only if it is the app's own install folder.");
       if (wipeData) msg += "\n" + t("Also WIPE your data and keys — IRREVERSIBLE.") + "\n\n" + t(_BROWSER_LINE);
       else msg += "\n" + t("Your data is KEPT.");

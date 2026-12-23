@@ -127,7 +127,7 @@ def _run(tmp_path: Path, action: str, wrong_first: bool) -> tuple[dict, Path]:
     app = tmp_path / "app"
     (app / ".venv").mkdir(parents=True)
     (app / "keepme.txt").write_text("x", encoding="utf-8")
-    mark_app_install(app)  # row 1286: the venv goes only from the app's own install folder
+    mark_app_install(app)  # row 1288: the venv goes only from the app's own install folder
     script = tmp_path / "child.py"
     script.write_text(_CHILD, encoding="utf-8")
     run = subprocess.run([sys.executable, str(script), action, "1" if wrong_first else "0"], env=_env(tmp_path, data, app),
