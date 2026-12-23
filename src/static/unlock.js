@@ -127,7 +127,7 @@
         $("lg-download").textContent = ui.download_btn || "Download the documents";
         $("lg-decline-warn").textContent = ui.decline_warn || "";
         $("lg-decline-type").textContent = ui.decline_type || "To confirm, type UNINSTALL:";
-        $("lg-decline-confirm").textContent = ui.decline_confirm_btn || "Uninstall and delete everything";
+        $("lg-decline-confirm").textContent = ui.decline_confirm_btn || "Uninstall and erase the app's data";
         $("lg-decline-cancel").textContent = ui.decline_cancel_btn || "Cancel";
         const docs = (data.documents || []).map((d, i) =>
           (i ? '<div class="doc-sep"></div>' : "") + renderLegalMarkdown(d.markdown || "")).join("");
