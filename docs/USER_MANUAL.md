@@ -2100,8 +2100,11 @@ Official **figures** are not here at all — they are data, so they live under
     `./install.sh --uninstall` or the **“Uninstall Open Omniscience”** desktop icon the
     installer creates next to the two app launchers.
     The modes that delete the app folder delete it only when it is the app's own install folder
-    (it holds the app's `install.sh` and its code, and is not, nor holds, a Python packages folder,
-    your home folder or a drive's root). Otherwise the folder is kept and the preview says why. If you
+    (it holds the app's `install.sh`, its code and a `pyproject.toml` naming `open-omniscience`, and is
+    not, nor holds, a Python packages folder or another Python environment, nor sits inside a Python
+    installation's folder, nor is or holds your home folder or a drive's root). Otherwise the folder,
+    and the virtualenv in it, are kept, and the preview and the result say why (while the app is
+    locked there is no preview: the result says it). If you
     installed the app with pip from a wheel or source archive on the Releases page, remove it with
     `pip uninstall open-omniscience` (0.7, row 1286; earlier releases deleted the whole packages
     folder there).

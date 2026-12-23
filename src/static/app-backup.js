@@ -5878,6 +5878,7 @@
     // Row 1286: why the app folder asked for is kept (src/safety/uninstall.py NOTE_APP_FOLDER_REFUSED, the same keys).
     const _APP_FOLDER_REFUSED = {
       python_packages: "The app folder {path} is kept: it is, or holds, a Python packages folder that other programs use too (the app was installed with pip). To remove the app there, run: pip uninstall open-omniscience",
+      interpreter_folder: "The app folder {path} is kept: it sits inside a Python installation's folder, or holds a Python environment other than its own .venv, so nothing in it is deleted.",
       home: "The app folder {path} is kept: it is, or holds, your home folder.",
       root: "The app folder {path} is kept: it is the root of a drive or of the file system.",
       not_identified: "The app folder {path} is kept: it could not be identified as this app's own install folder, so nothing in it is deleted.",
@@ -5938,15 +5939,17 @@
         if (backFirst) { openUnifiedExport(); return; }
       }
       let msg = t("UNINSTALL: remove the virtualenv and desktop launchers, then stop the server.");
-      // Row 1286: the confirm never says the folder goes when the plan keeps it (read again here: the preview may be stale)
-      let folderKept = false;
+      // Row 1286: the confirm never says the folder goes when the plan keeps it: the reason is read again here and said in it
+      // (the preview may be stale); when it cannot be read the confirm says only what the server will do in every case.
+      let folderLine = t("Also delete the app folder.");
       if (sel.remove_folder) {
         try {
           const plan = await api(`/api/safety/uninstall/plan?mode=${encodeURIComponent(sel.mode)}&remove_folder=true&wipe_data=${sel.wipe_data}`);
-          folderKept = !!plan.app_folder_refused;
-        } catch (_e) { folderKept = false; }
+          const why = plan.app_folder_refused && _APP_FOLDER_REFUSED[plan.app_folder_refused.why];
+          if (why) folderLine = t(why).replace("{path}", plan.app_folder_refused.path);
+        } catch (_e) { folderLine = t("The app folder is deleted only if it is the app's own install folder."); }
+        msg += "\n" + folderLine;
       }
-      if (sel.remove_folder) msg += "\n" + (folderKept ? t("The app folder is kept: the preview above says why.") : t("Also delete the app folder."));
       if (sel.wipe_data) msg += "\n" + t("Also WIPE your data and keys — IRREVERSIBLE.") + "\n\n" + t("Your browser's own history and cache are outside the app's reach: its history keeps the addresses of the pages you opened here, searches included, and versions up to 0.6.0 also let its cache keep the articles you read. Clear them in your browser (Clear browsing data: browsing history and cached files).");
       else msg += "\n" + t("Your data is KEPT.");
       if (!confirm(msg + "\n\n" + t("Continue?"))) return;
