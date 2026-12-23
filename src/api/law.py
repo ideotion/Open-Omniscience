@@ -27,6 +27,7 @@ from src.catalog.countries import config_country, country_query_forms
 from src.database.country_form import order_key
 from src.database.models import LawDocument, LawRevision, LawRevisionSummary
 from src.database.session import get_db
+from src.ingest.pdf import is_not_fully_read
 from src.monitoring.secret_scrub import http_detail, log_failure
 
 router = APIRouter(prefix="/api/law", tags=["law"])
@@ -77,6 +78,10 @@ def _verdict_of(last_status: str | None) -> str:
         return "robots_blocked"
     if s.startswith("fetch error") or s.startswith("error:"):
         return "error"
+    if is_not_fully_read(s):
+        # Row 1276 (R1126): the latest fetch could not be FULLY read. No revision and no diff
+        # were made from it; the last good revision stays current, and the badge says so.
+        return "not_fully_read"
     if "no usable text" in s or "too short" in s or s.startswith("empty") or "scanned" in s:
         return "empty"
     if s.startswith("re-read with") or s.startswith("re-read from"):
