@@ -10,6 +10,7 @@ check switched off, which fails with the driver's error the row is about, so the
 
 from __future__ import annotations
 
+import inspect
 import re
 import sqlite3
 from datetime import UTC, datetime
@@ -264,7 +265,7 @@ def test_the_page_translates_the_other_refusals_and_the_queue_prefix():
     assert out[0].startswith("T[The backup's table ") and "frequency" in out[0], out
     assert out[1].startswith("T[The backup's table ") and "has no index on" in out[1] and "conflict_events" in out[1], out
     keys = ("The backup holds a table whose columns could not be read, so it was not imported. Nothing was changed.",
-            "The backup holds a database definition whose name or text is not text, so it was not imported. Nothing was changed.")
+            "The backup holds a database definition (such as a table or index) that is not stored as text, so it was not imported. Nothing was changed.")
     assert out[2] == f"T[{keys[0]}]" and out[3] == f"T[{keys[1]}]", out
     assert out[4].startswith("T[The backup's table ") and "articles" in out[4], out
     assert out[5] == f"T[{_KEYS[2]}]", out
@@ -394,7 +395,10 @@ def test_the_key_reads_seek_and_never_scan(tmp_path):
 
     from src.backup import merge as merge_mod
 
-    assert not re.search(r"MIN\([^)]*\)[^\n]*MAX\(", inspect.getsource(merge_mod._refuse_unwindowable_keys))
+    for fn in (merge_mod._refuse_unwindowable_keys, merge_mod._insert_tracked, merge_mod._adopt_article_metadata):
+        src = inspect.getsource(fn)
+        assert "MIN(" in src or "MAX(" in src, fn.__name__
+        assert not re.search(r"MIN\([^)]*\)[^\n]*MAX\(", src), fn.__name__
     inc = tmp_path / "inc.db"
     _build(inc, 3)
     con = sqlite3.connect(inc)
@@ -807,3 +811,86 @@ def test_an_index_name_the_backup_chose_is_quoted_when_its_columns_are_read(tmp_
         assert merge_mod._inc_has_leading_index(con, "t", "kw") is True
     finally:
         con.close()
+
+
+def test_the_remaining_staged_refusals_are_translated_whatever_path_they_take():
+    """Row 1209: the unknown-definition refusal has a page sentence, and a legacy single-file queue item's refusal (kept as
+    the HTTP error's own "400: <sentence>", or "500: could not restore this backup: <sentence>") is read like the others."""
+    import json
+
+    from tests.test_clickthrough_b13_leftovers import _run_server_text
+
+    unk = "The backup holds a database definition of a kind this app does not make, so it was not imported. Nothing was changed."
+    msgs = [
+        staged_key._DEFINITION_UNKNOWN_KIND,
+        "400: " + _COLL_TABLE,
+        "500: could not restore this backup: " + staged_key._DEFINITION_UNKNOWN_KIND,
+        "400: something else entirely",
+        "401: " + _COLL_BARE,
+    ]
+    out = _run_server_text(msgs, translate=True)
+    assert out[0] == f"T[{unk}]" and out[2] == f"T[{unk}]", out
+    assert out[1].startswith("T[The backup's table ") and "articles" in out[1], out
+    assert not out[3].startswith("T[") and not out[4].startswith("T["), out  # nothing else is rewritten
+    for p in sorted((Path(__file__).resolve().parents[1] / "src" / "static" / "locales").glob("*.json")):
+        assert json.loads(p.read_text(encoding="utf-8")).get(unk), p.name
+
+
+def test_the_older_staged_refusals_are_translated_too():
+    """Row 1209 (reads): the staged-schema refusals older than row 1184 (a trigger, view, generated column or virtual table
+    the app does not make, a trigger or view that could not be removed) reach the page translated, on every path, and
+    the sentences compared are the server's own texts (the {typ} one through the same sentence object it raises)."""
+    import json
+
+    from src.monitoring import sentence
+    from tests.test_clickthrough_b13_leftovers import _run_server_text
+
+    src = inspect.getsource(staged_key)
+    server = [
+        str(staged_key.StagedSchemaRefused(sentence.said(
+            "the backup's corpus holds a {typ} this app does not make; it was not read", typ="trigger"))),
+        str(staged_key.StagedSchemaRefused(sentence.said(
+            "the backup's corpus holds a {typ} this app does not make; it was not read", typ="view"))),
+        "the backup's corpus holds a generated column this app does not make; it was not read",
+        "the backup's corpus holds a virtual table this app does not make; it was not read",
+        "the backup's corpus holds a trigger or view that could not be removed; it was not read",
+    ]
+    assert '"the backup\'s corpus holds a {typ} this app does not make; it was not read"' in src
+    for text in server[2:]:
+        assert f'"{text}"' in src, text
+    keys = [
+        "The backup holds a trigger this app does not make, so it was not imported. Nothing was changed.",
+        "The backup holds a view this app does not make, so it was not imported. Nothing was changed.",
+        "The backup holds a generated column this app does not make, so it was not imported. Nothing was changed.",
+        "The backup holds a virtual table this app does not make, so it was not imported. Nothing was changed.",
+        "The backup holds a trigger or view that could not be removed, so it was not imported. Nothing was changed.",
+    ]
+    msgs = server + ["could not restore this backup: " + m for m in server] + ["400: " + m for m in server]
+    out = _run_server_text(msgs, translate=True)
+    assert out == [f"T[{k}]" for k in keys] * 3, out
+    for p in sorted((Path(__file__).resolve().parents[1] / "src" / "static" / "locales").glob("*.json")):
+        d = json.loads(p.read_text(encoding="utf-8"))
+        for k in keys:
+            assert d.get(k), (p.name, k)
+
+
+def test_the_staged_copy_refusals_are_translated():
+    """Row 1209: the staged copy's own refusals (NOT_PREPARED, IN_USE_HERE, IN_USE) reach the page translated on every
+    path, and the sentences compared are the server's own constants."""
+    import json
+
+    from tests.test_clickthrough_b13_leftovers import _run_server_text
+
+    server = [staged_key.NOT_PREPARED, staged_key.IN_USE_HERE, staged_key.IN_USE]
+    keys = [
+        "The backup's copy could not be prepared for the import, so nothing was read from it.",
+        "The staged copy of the backup was open elsewhere in this app, so nothing was read from it.",
+        "Another program is using the staged copy of the backup.",
+    ]
+    msgs = server + ["could not restore this backup: " + m for m in server] + ["409: " + m for m in server]
+    out = _run_server_text(msgs, translate=True)
+    assert out == [f"T[{k}]" for k in keys] * 3, out
+    for p in sorted((Path(__file__).resolve().parents[1] / "src" / "static" / "locales").glob("*.json")):
+        d = json.loads(p.read_text(encoding="utf-8"))
+        for k in keys:
+            assert d.get(k), (p.name, k)

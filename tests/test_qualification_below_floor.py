@@ -115,6 +115,14 @@ def test_the_whole_corpus_scan_is_still_never_run_below_the_floor(machine, monke
         return real(session, **kw)
 
     monkeypatch.setattr(sq, "collect_article_stats", spy)
+    # Since row 1115 the whole-corpus scan is the streamed one: it must not run either.
+    real_columns = sq.collect_article_columns
+
+    def columns_spy(session, **kw):
+        calls.append(None)
+        return real_columns(session, **kw)
+
+    monkeypatch.setattr(sq, "collect_article_columns", columns_spy)
     q.run_qualification_pass(s, fetcher=None, per_pass=10)
     assert calls == [q.QUALIFICATION_SAMPLE_ARTICLES], calls
 
