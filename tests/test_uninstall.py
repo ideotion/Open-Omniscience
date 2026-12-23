@@ -12,6 +12,7 @@ import sys
 import pytest
 
 import src.safety.uninstall as U
+from tests._app_install import mark_app_install, with_app_ident
 from tests._watcher_script import watcher_file
 
 
@@ -27,7 +28,7 @@ def _fake_install(tmp_path, monkeypatch):
     app = tmp_path / "app"
     (app / ".venv").mkdir(parents=True)
     (app / "install.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
-    return app
+    return mark_app_install(app)
 
 
 @pytest.mark.skipif(
@@ -186,7 +187,7 @@ def test_watcher_wipes_columnar_store_override(tmp_path):
         "wipe_data_dir": str(data), "wipe_store_dir": str(store), "audit_log": str(audit),
     }
     dead = subprocess.Popen([sys.executable, "-c", "pass"]); dead.wait()
-    subprocess.run([sys.executable, watcher_file(U._WATCHER_SRC), str(dead.pid)], input=(json.dumps(payload) + "\n").encode("ascii"),
+    subprocess.run([sys.executable, watcher_file(U._WATCHER_SRC), str(dead.pid)], input=(json.dumps(with_app_ident(payload)) + "\n").encode("ascii"),
                    timeout=30, check=True)
     assert not data.exists()
     assert store.exists(), "an externally-configured store dir must not be rmtree'd wholesale"
@@ -220,6 +221,7 @@ def test_watcher_removes_exactly_the_planned_paths(tmp_path):
     import subprocess
 
     app = tmp_path / "app"; (app / ".venv").mkdir(parents=True)
+    mark_app_install(app)
     (app / "keepme.txt").write_text("x", encoding="utf-8")
     data = tmp_path / "data"; data.mkdir(); (data / "corpus.db").write_bytes(b"secret-bytes")
     launcher = tmp_path / "x.desktop"; launcher.write_text("x", encoding="utf-8")
@@ -230,7 +232,7 @@ def test_watcher_removes_exactly_the_planned_paths(tmp_path):
     }
     # a guaranteed-dead PID so the watcher's "wait for server exit" returns at once
     dead = subprocess.Popen([sys.executable, "-c", "pass"]); dead.wait()
-    subprocess.run([sys.executable, watcher_file(U._WATCHER_SRC), str(dead.pid)], input=(json.dumps(payload) + "\n").encode("ascii"),
+    subprocess.run([sys.executable, watcher_file(U._WATCHER_SRC), str(dead.pid)], input=(json.dumps(with_app_ident(payload)) + "\n").encode("ascii"),
                    timeout=30, check=True)
     assert not launcher.exists()
     assert not (app / ".venv").exists()

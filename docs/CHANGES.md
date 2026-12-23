@@ -105,6 +105,15 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   A signed evidence bundle or methods appendix made from a search no longer signs an article that was set aside, or
   whose source's delete opened, while it was being made: it is left out and counted, or the save is refused (row
   1197; for a source being deleted, builds after 0.5.0 only).
+- **Uninstall on a pip install** (row 1288): in 0.2.0 to 0.5.0, if you installed the app with pip from a wheel or
+  source archive on the Releases page, rather than with git and install.sh, the Full and Secure uninstall modes
+  deleted the whole Python packages folder the app was installed into, with every other package in it. Now the app
+  folder is deleted only when it holds the app's own install files and is not, nor holds, a Python packages folder or
+  another Python environment, nor sits inside a Python installation's folder, nor is or holds your home folder or a
+  drive's root; otherwise it is kept, and the preview, the confirmation and the result say so and why. On a pip
+  install they show the command that removes the app: `pip uninstall open-omniscience`. Installs made with git and
+  install.sh, or with the offline installer, were not affected. With 0.2.0 to 0.5.0, remove a pip install with `pip
+  uninstall open-omniscience` only, never with the app's Full or Secure mode.
 - **Turning on encryption while the app was saving** (#2682): in 0.2.0 to 0.5.0 on Linux and macOS, turning on
   encryption while the app had a store open could lose what the app saved to that store in the moments right after,
   and could stop the app at that moment. If you turned encryption on while the app was idle, there is nothing to do.
