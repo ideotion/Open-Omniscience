@@ -102,6 +102,10 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   wipe with one of them, the logs are still in the `audit/` folder of the install folder (site-packages for a pip
   install): delete it, knowing a plain delete does not overwrite, or run the 0.7.0 panic wipe, which overwrites it
   but also erases your current data, corpus and keys included.
+- **The log clean-up runs only when the server starts** (row 1255): the one-time clean-up of old search text in
+  `audit/api.log` could also be run by background re-analysis workers and command-line commands, and when one ran it
+  beside a running app it could replace the live log file, so the app's later log lines were lost until a restart. It
+  now runs only when the app's server starts. Affected: builds after row 1237, none released.
 - **Changes need the app's own token** (rows 1078, 1034, 1120): every request that changes something must carry a
   token the app makes at each start; the panic wipe, the uninstall and declining the legal documents, which a plain
   request could trigger before, are accepted only from the app's own page, and the panic wipe and uninstall also work
@@ -247,6 +251,11 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
 - **Watches on broad searches** (rows 1138, 1146): a watch counts every matching article in its window, not only
   the first 20,000 matches, and "New since the watch last fired" counts only articles added since then; a watch over 5,000
   articles opens the 5,000 most recently added and says so. Affected: every release up to 0.6.0.
+- **Counts drawn from a broad search** (rows 1139, 1142, 1144): the daily article counts drawn against a commodity's
+  price (and the correlation computed from them), the framing comparison's total of matching articles and the Home
+  card click check in Diagnostics now count every article the search matched, not only the best 20,000; before, they
+  used the first 20,000 alone, with nothing saying so (the check's MISMATCH verdict for a broad search may change).
+  Affected: 0.2.0 to 0.6.0, only for searches with more than 20,000 matches.
 - **Exclusions and nested brackets** (rows 1121, 1122, 1124, 1198): exclusions inside brackets now apply ("(NOT a)
   climate", or "(-a) climate"), and a query whose OR alternative holds only exclusions ("climate OR NOT a") is refused
   with a reason in your language (a watch saved earlier with one stops firing until edited, and Watches says so); a
