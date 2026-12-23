@@ -382,6 +382,15 @@ def test_a_linked_venv_in_the_apps_own_folder_is_said_as_a_link(tmp_path, monkey
     assert res["app_folder"] == str(app) and res["venv"] is None and res["venv_link"] == str(app / ".venv"), res
     keys = [p["i18n"] for p in res["note_parts"]]
     assert keys[0] == U.NOTE_STOP_LAUNCHERS_AND_FOLDER and U.NOTE_VENV_LINK in keys and U.NOTE_VENV_KEPT not in keys, keys
+    (app / ".venv").unlink()
+    inner = app / ".venv-3.13"
+    inner.mkdir()
+    (app / ".venv").symlink_to(inner, target_is_directory=True)  # its target goes with the folder: nothing said to stay
+    res = U.request_uninstall(confirm=True, remove_folder=True, src_dir=app, _spawn=lambda *a: None, _arm_shutdown=lambda: None)
+    assert res["venv_link"] is None and U.NOTE_VENV_LINK not in [p["i18n"] for p in res["note_parts"]], res
+    (app / ".venv").unlink()
+    (app / ".venv").write_text("not a folder", encoding="utf-8")  # a plain file is no link and no virtualenv
+    assert U.plan_uninstall(app, remove_folder=True)["venv_link"] is None
 
 
 def test_a_kept_venv_is_said_not_hidden(tmp_path, monkeypatch):

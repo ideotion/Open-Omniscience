@@ -1536,7 +1536,7 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
         # row 1286: a .venv that is there but kept, because the folder it is in is not the app's own install folder
         "venv_kept": str(venv) if _is_real_venv(str(venv)) and not venv_ok else None,
         # row 1286: a .venv that is a link (or a junction): only the link can go (with the folder); what it points to is never removed
-        "venv_link": str(venv) if (venv.is_symlink() or venv.exists()) and not _is_real_venv(str(venv)) else None,
+        "venv_link": _venv_link(venv, root, bool(app_folder)),
         "launchers": [str(p) for p in launchers],
         "data_dir": data,                       # reported for honesty, always
         "install_script": str(install_script) if install_script.exists() else None,
@@ -1622,6 +1622,22 @@ def _is_real_venv(path: str) -> bool:
     return (os.path.isdir(path) and not os.path.islink(path)
             and os.path.normcase(os.path.realpath(path))
             == os.path.normcase(os.path.join(os.path.realpath(os.path.dirname(os.path.abspath(path))), os.path.basename(path))))
+
+
+def _venv_link(venv: Path, root: Path, folder_goes: bool) -> str | None:
+    """Row 1286: ``venv`` when it is a link (or a junction) to a folder that stays: never removed through the link. None for a real
+    .venv, a plain file, a dangling link, or a link into the app folder when that folder goes (its target goes with it)."""
+    try:
+        if _is_real_venv(str(venv)) or not (venv.is_symlink() or venv.is_dir()):
+            return None
+        target = os.path.realpath(venv)
+        if not os.path.isdir(target):
+            return None
+        if folder_goes and _exactly_under(target, os.path.realpath(root)):
+            return None
+        return str(venv)
+    except OSError:
+        return None
 
 
 def _venv_base(real: str) -> str | None:
