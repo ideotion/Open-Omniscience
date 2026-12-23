@@ -8,7 +8,7 @@
   "accept_btn": "Akzeptieren und fortfahren",
   "decline_btn": "Ablehnen",
   "download_btn": "Dokumente herunterladen",
-  "decline_warn": "Bei Ablehnung wird die App DEINSTALLIERT: Sie entfernt ihre eigenen Dateien auf diesem Gerät (ihre virtuelle Umgebung, ihre Desktop-Starter und ihren Installationsordner) und überschreibt und löscht ihre Daten und Schlüssel. Was sie behält (einen Ordner, der nicht der App gehört, oder alles auf einem anderen Datenträger), wird beim Start der Deinstallation genannt und im Deinstallationsprotokoll in Ihrem Benutzerordner aufgeführt. Wenn Sie die App mit pip installiert haben, entfernen Sie das Programm selbst mit pip uninstall open-omniscience. Dies kann nicht rückgängig gemacht werden. (Sie können sie später jederzeit neu installieren.)",
+  "decline_warn": "Bei Ablehnung wird die App DEINSTALLIERT: Die App entfernt ihre eigenen Dateien auf diesem Gerät (ihre virtuelle Umgebung, ihre Desktop-Starter und ihren Installationsordner) und überschreibt und löscht ihre Daten und Schlüssel, wo auch immer sie liegen. Was sie behält (einen Ordner, der nicht der App gehört, oder einen anderen Datenträger oder Einhängepunkt, der in einem Ordner gefunden wird, den sie entfernt), wird beim Start der Deinstallation genannt, und das Deinstallationsprotokoll in Ihrem Benutzerordner hält fest, was sie entfernt hat. Wenn Sie die App mit pip installiert haben, entfernen Sie das Programm selbst mit pip uninstall open-omniscience. Dies kann nicht rückgängig gemacht werden. (Sie können sie später jederzeit neu installieren.)",
   "decline_type": "Geben Sie zur Bestätigung UNINSTALL ein:",
   "decline_confirm_btn": "Deinstallieren und die Daten der App löschen",
   "decline_cancel_btn": "Abbrechen",

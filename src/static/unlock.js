@@ -868,7 +868,10 @@
         const b = ev.target; b.disabled = true; $("lg-msg").textContent = "";
         post("/api/legal/decline", { confirm: true, word: $("lg-decline-input").value.trim() },
           { "X-OO-Action-Token": _legalDeclineToken })
-          .then((r) => showUninstalling((r && r.note) || "Uninstalling — you can close this window."))
+          // row 1290: what the uninstall removes and keeps, said in the page's language (the keyed sentences, as the lock-screen
+          // uninstall says them), the English note only when there are none
+          .then((r) => showUninstalling((r && Array.isArray(r.note_parts) && r.note_parts.length
+            ? r.note_parts.map((p) => tfl(p.i18n, p.vars || {})).join(" ") : (r && r.note)) || "Uninstalling — you can close this window."))
           .catch((e) => { $("lg-msg").textContent = (e.status === 403 && _legalRefused) || e.message; b.disabled = false; });
       }
     });

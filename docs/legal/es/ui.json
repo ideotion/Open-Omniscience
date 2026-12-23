@@ -8,7 +8,7 @@
   "accept_btn": "Aceptar y continuar",
   "decline_btn": "Rechazar",
   "download_btn": "Descargar los documentos",
-  "decline_warn": "Rechazar DESINSTALARÁ la aplicación: elimina sus propios archivos en este equipo (su entorno virtual, sus lanzadores de escritorio y su carpeta de instalación) y sobrescribe y borra sus datos y sus claves. Lo que conserva (una carpeta que no es de la aplicación, o cualquier cosa en otro disco) se indica al iniciar la desinstalación y se enumera en el registro de desinstalación de su carpeta personal. Si instaló la aplicación con pip, elimine el programa en sí con pip uninstall open-omniscience. Esta acción es irreversible. (Siempre podrá reinstalarla más tarde.)",
+  "decline_warn": "Rechazar DESINSTALARÁ la aplicación: elimina sus propios archivos en este equipo (su entorno virtual, sus lanzadores de escritorio y su carpeta de instalación) y sobrescribe y borra sus datos y sus claves, estén donde estén. Lo que conserva (una carpeta que no es de la aplicación, u otro disco o punto de montaje encontrado dentro de una carpeta que elimina) se indica al iniciar la desinstalación, y el registro de desinstalación de su carpeta personal anota lo que eliminó. Si instaló la aplicación con pip, elimine el programa en sí con pip uninstall open-omniscience. Esta acción es irreversible. (Siempre podrá reinstalarla más tarde.)",
   "decline_type": "Para confirmar, escriba UNINSTALL:",
   "decline_confirm_btn": "Desinstalar y borrar los datos de la aplicación",
   "decline_cancel_btn": "Cancelar",

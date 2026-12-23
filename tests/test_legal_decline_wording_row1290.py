@@ -41,7 +41,7 @@ def test_the_english_and_french_say_what_is_kept_never_everything():
 
 def test_no_other_language_still_says_everything():
     old = {"es": "borrar todo", "de": "alles löschen", "pt": "apagar tudo", "ru": "стереть всё", "zh": "删除全部", "ja": "すべて削除",
-           "id": "hapus semuanya"}
+           "id": "hapus semuanya", "ar": "حذف كل شيء", "hi": "सब कुछ हटाएँ", "bn": "সব মুছে দিন"}
     for lang, phrase in old.items():
         assert phrase not in load_ui_strings(lang)["decline_confirm_btn"], lang
 
@@ -54,3 +54,18 @@ def test_the_page_fallback_matches_the_english_button():
     js = (ROOT / "src" / "static" / "unlock.js").read_text(encoding="utf-8")
     assert f'ui.decline_confirm_btn || "{LEGAL_UI_EN["decline_confirm_btn"]}"' in js
     assert "Uninstall and delete everything" not in js
+
+
+def test_the_warning_never_says_the_data_on_another_disk_is_kept():
+    """The data folder and store are wiped wherever they are (row 1289): only a disk found INSIDE a folder removed is kept, and the
+    log records what was removed (a folder refused before the watcher starts is said on the page, not in the log)."""
+    text = LEGAL_UI_EN["decline_warn"]
+    assert "wherever they are" in text and "found inside a folder it removes" in text and "records what it removed" in text
+    assert "or anything on another disk" not in text
+
+
+def test_the_decline_page_says_what_is_kept_in_its_own_language():
+    js = (ROOT / "src" / "static" / "unlock.js").read_text(encoding="utf-8")
+    i = js.index('post("/api/legal/decline"')
+    assert "r.note_parts.map((p) => tfl(p.i18n, p.vars || {}))" in js[i:i + 900]
+
