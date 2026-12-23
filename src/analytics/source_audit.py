@@ -518,12 +518,21 @@ def _furniture_share_by_source(
     top-12 is its own metric; the DF is the cohort's."""
     import random
 
-    source_to_articles = sq_source_to_articles(
-        session, source_ids=set(source_ids), per_source_recent=per_source_recent,
+    # Row 1112: with no ``per_source_recent`` this was one IN(...) read of EVERY article id of every listed source
+    # (the whole corpus from ``audit_sources``: the diagnostics audit and the bundle export), held at once and in no
+    # fixed order. It is now read one source at a time, ascending by id -- the order the cohort cut uses (#2715), so
+    # the report's furniture share and qualification's cannot draw different samples. The candidates' bounded read
+    # (``per_source_recent``, a batch of about 20 sources, already ascending) keeps its one call.
+    source_to_articles = (
+        sq_source_to_articles(session, source_ids=set(source_ids), per_source_recent=per_source_recent)
+        if per_source_recent is not None else None
     )
     per_top: dict[int, list[str]] = {}
     for sid in source_ids:
-        ids = source_to_articles.get(sid, [])
+        if source_to_articles is not None:
+            ids = source_to_articles.get(sid, [])
+        else:
+            ids = _source_article_ids(session, sid)
         if not ids:
             per_top[sid] = []
             continue
