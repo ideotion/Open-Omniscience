@@ -4056,7 +4056,7 @@ _MERGE_COLUMN_INTENTIONALLY_OMITTED: dict[str, str] = {
     # would defer a crawl that is genuinely due.
     "sources.last_crawled_at": "per-machine crawl clock; the other instance's value is not a fact about this one",
     # Row 1248 (R1117): the content hashes of the INCOMING corpus's articles a watch kept, keyed by that corpus's ids.
-    "watches.last_seen_hashes": "keyed by the incoming corpus's article ids, which mean nothing here (like last_seen_ids, written NULL); NULL compares nothing, so a merged watch only records on its next pass and a merge never fires it",
+    "watches.last_seen_hashes": "keyed by the incoming corpus's article ids, which mean nothing here (like last_seen_ids, written NULL); NULL compares nothing, so no revision is counted for a merged watch: with no mark it counts every match as new on its next pass (row 1146), and that firing records its hashes",
     # articles.keyword_indexed_at is the same shape, and adopting it would do active harm
     # rather than merely be meaningless: it records when THIS instance last ran the keyword
     # pass, and the backfill queue orders by it NULLS FIRST. A merged-in article that this
@@ -8296,7 +8296,7 @@ def _merge_watches(con, batch_id, results) -> None:
         # last_seen_ids holds the INCOMING corpus's article ids and its highest is the watch's "new since" mark (row
         # 1146): meaningless against this corpus's ids, so a merged watch starts with none and counts all it matches
         # (last_seen_hashes, row 1248, is not named, so it is NULL: the incoming ids' hashes mean nothing here either, and NULL
-        # compares nothing, so a merge never fires a watch by itself)
+        # compares nothing; with no mark the merged watch counts every match as new, and its first firing records them)
         " i.last_evaluated_at, i.last_matched_at, NULL, i.filters"
         " FROM inc.watches i"
         " WHERE NOT EXISTS (SELECT 1 FROM watches m WHERE m.name = i.name)",
