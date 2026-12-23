@@ -15,7 +15,9 @@ held (the caller refuses that by name before it reaches this module).
 THE COMPARISON IS BOUNDED, AND THE BOUND IS THE LANE'S. ``SequenceMatcher`` is quadratic
 in the worst case, so past ``src.versioned.revisions``' published limits nothing is
 computed and ``method`` says ``too-large``. The same two constants, imported rather than
-restated: two limits for one hazard is how one reader draws a diff the other refuses.
+restated: two limits for one hazard is how one reader draws a diff the other refuses. The
+same goes for the shared TIME bound (row 1280, ``src/versioned/diff_bound.py``); ``cause``
+says which of the two refused, ``size`` or ``time``.
 
 NOTHING HERE IS A SCORE. The counts are lines, the statuses are a closed vocabulary, and
 nothing is ranked. A one-character change to a date can matter more than a rewritten
@@ -24,10 +26,10 @@ paragraph; this module reports which lines differ and leaves the weighing to the
 
 from __future__ import annotations
 
-import difflib
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from src.versioned.diff_bound import refined_opcodes
 from src.versioned.revisions import _MAX_DIFF_CHARS, _MAX_DIFF_LINES
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -79,11 +81,27 @@ def side_by_side(before: str | None, after: str | None, *, context: int = CONTEX
             "truncated": False,
             "omitted_rows": 0,
             "limits": {"lines": _MAX_DIFF_LINES, "chars": _MAX_DIFF_CHARS},
+            "cause": "size",
         }
     rows: list[dict] = []
     added = removed = changed = 0
-    matcher = difflib.SequenceMatcher(None, a, b, autojunk=False)
-    opcodes = matcher.get_opcodes()
+    # Row 1280: aligned within a measured time bound (src/versioned/diff_bound.py); on crafted
+    # text the unbounded matcher took 166 s here. Aligned as the stored diffs are, then each
+    # replaced block again matching every line; past the bound, the same honest "too-large".
+    bounded = refined_opcodes(a, b)
+    if bounded is None:
+        return {
+            "method": "too-large",
+            "rows": [],
+            "added": None,
+            "removed": None,
+            "changed": None,
+            "truncated": False,
+            "omitted_rows": 0,
+            "limits": {"lines": _MAX_DIFF_LINES, "chars": _MAX_DIFF_CHARS},
+            "cause": "time",
+        }
+    opcodes = bounded
     for idx, (tag, i1, i2, j1, j2) in enumerate(opcodes):
         if tag == "equal":
             n = i2 - i1
@@ -109,8 +127,12 @@ def side_by_side(before: str | None, after: str | None, *, context: int = CONTEX
         elif tag == "replace":
             pairs = min(i2 - i1, j2 - j1)
             for k in range(pairs):
-                rows.append({"op": "chg", "l": a[i1 + k], "r": b[j1 + k], "ln": i1 + k + 1, "rn": j1 + k + 1})
-            changed += pairs
+                # A replaced block can pair two equal lines by position: shown as equal, never
+                # as a change.
+                same = a[i1 + k] == b[j1 + k]
+                rows.append({"op": "eq" if same else "chg", "l": a[i1 + k], "r": b[j1 + k],
+                             "ln": i1 + k + 1, "rn": j1 + k + 1})
+                changed += not same
             for k in range(i1 + pairs, i2):
                 rows.append({"op": "del", "l": a[k], "ln": k + 1})
                 removed += 1

@@ -719,14 +719,27 @@ down is a RECORD of that date and carries its own disposition table.)*
   warning, so such a page can still be stored short. **The OCR fallback is the exception:** with the optional `[ocr]` extra, an imported PDF
   with no usable text layer is rendered by pypdfium2 in the app's own process, outside these
   budgets (law tracking and the IPCC fetch never use OCR).
-- **Law diffs** (row 1278). Comparing two versions of a tracked law, whose pages are fetched
-  without a click, is bounded in time: shared leading and trailing lines are set aside, the rest
-  is cut at lines that occur once in each version, and the parts are aligned only when they are
-  small enough to align quickly, summed over the parts (old times new lines at most 1,000,000,
-  and, for parts whose new side has under 200 lines, old times new times new at most
-  10,000,000; the slowest shape four reads found within them took 0.44 s of CPU). Anything larger is
-  compared by counting (linear) under notes in the diff that say so and that moved passages are
-  not shown. The bounds are measured, not proven: a shape slower than those found is possible.
+- **Law diffs** (row 1278) **and version diffs** (row 1280). Comparing two versions of a
+  tracked law or a watched Wikipedia page (both fetched without a click; anyone can edit a
+  Wikipedia page), and the law and wiki compare view, are bounded in time: shared leading and
+  trailing lines are set aside, the rest is cut at lines that occur once in each version, and
+  the changed parts are aligned directly when an upper estimate of the matcher's work, summed
+  over them, is at most 10,000,000 line steps, and otherwise by a matcher charged before each
+  of its searches with an upper bound of that search's steps and stopped at 3,000,000
+  (`src/versioned/diff_bound.py`). Lines that fill more than 1% of a long text are judged once
+  for the whole text, as difflib does. The slowest shapes found took about 0.45 s of CPU, about
+  0.65 s for a law of about 10 MB in very long lines (comparing two lines costs more the longer
+  they are), and up to about twice that in the compare view, which aligns as the stored diffs
+  do and then aligns each replaced block again from a second budget, showing a block it could
+  not refine line by line when it was rewritten in place and otherwise as removed then added
+  (`refined_opcodes`); the work around the matcher is linear but not free, so a
+  text of a million lines still takes seconds (a law of about 10 MB edited on most of its lines
+  took about 1.1 to 1.5 s, almost all of it outside the matcher); a law diff with more than 100,000
+  changed parts between anchors, more than 20,000 of them needing the matcher, or more than 700,000 lines between its first and last change,
+  is counted without aligning. Past the bound a law diff is counted (linear)
+  under notes that say so and that moved passages are not shown, and a page change or a
+  comparison is recorded or shown as too large to compare, never approximated. The bound is
+  measured, not proven: a shape slower than those found is possible.
 - **The local API.** A state-changing request whose `Origin` (or `Referer`, when no `Origin` is
   sent) does not name this server is refused (403): it must carry the same hostname and the same
   port as the `Host` header, so another web app on a different loopback port is cross-origin
