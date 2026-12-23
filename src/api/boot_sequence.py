@@ -247,8 +247,9 @@ def note_detail(name: str, detail: dict) -> None:
             _STEPS[name]["detail"] = dict(detail)
 
 
-#: Row 1285: set by the shutdown. A step not yet started is skipped, and a step the shutdown cut (refused the database) ends without a
-#: warning and a traceback, so the sequence's daemon thread is not still writing its log while the interpreter finalises.
+#: Row 1285: set by the shutdown. A step not yet started is skipped, the slow-step watch says nothing more, and no step's timing is
+#: logged, so the sequence's daemon thread is not still writing its log while the interpreter finalises (a step the shutdown refused
+#: the database is one INFO line, by ``log_failure``).
 _STOP = threading.Event()
 
 
@@ -283,8 +284,9 @@ def _timed(name: str, step: Callable[[], None], *, holds: str) -> None:
     except _Skipped as skipped:
         state = skipped.state
     except Exception as exc:  # noqa: BLE001 - a start-up step must never take the others down
-        if not _STOP.is_set():  # row 1285: a step the shutdown cut is recorded below, not logged
-            log_failure(_LOG, f"boot step {name} failed; the next step still runs", exc, level=logging.WARNING)
+        # Row 1285: a refusal of the database by the shutdown is one INFO line there (and nothing once the interpreter finalises);
+        # any other failure is logged as always, during a quit too.
+        log_failure(_LOG, f"boot step {name} failed; the next step still runs", exc, level=logging.WARNING)
         with _LOCK:
             detail = _STEPS[name].get("detail") if name in _STEPS else None
         kept = dict(detail) if isinstance(detail, dict) else {}

@@ -44,10 +44,11 @@ def _records(caplog, text: str) -> list[logging.LogRecord]:
 def test_the_upkeep_runs_no_step_once_the_shutdown_began(main_mod, monkeypatch, caplog):
     ran: list[str] = []
     monkeypatch.setattr(main_mod, "_arm_database_check", lambda: ran.append("arm"))
+    monkeypatch.setattr(main_mod, "_refresh_segment_run_token", lambda when: ran.append(f"token-{when}"))
     main_mod._boot_open_stop.set()
     with caplog.at_level(logging.INFO):
         main_mod._run_startup_upkeep()
-    assert ran == []
+    assert ran == ["arm"], "only the boot check's arming (bookkeeping, so an owed check is kept) runs before the first stop check"
     assert not _records(caplog, " started")
     assert len(_records(caplog, "the startup upkeep stopped at the shutdown")) == 1
 
@@ -112,7 +113,7 @@ def test_the_shutdown_waits_for_the_upkeep_threads_against_one_deadline(main_mod
         t0 = time.monotonic()
         left = main_mod._join_upkeep_threads(1.0)
         took = time.monotonic() - t0
-        assert left == ["oo-boot-sequence"]
+        assert "oo-boot-sequence" in left  # another test's straggler of the same name may be listed too
         assert not quick.is_alive()
         assert 0.9 <= took < 3.0, took  # one deadline for both, and the unrelated thread is not waited for
     finally:
@@ -121,7 +122,7 @@ def test_the_shutdown_waits_for_the_upkeep_threads_against_one_deadline(main_mod
             t.join(5)
 
 
-def test_the_boot_sequence_runs_no_step_once_stopped_and_logs_no_cut_step(main_mod, caplog):
+def test_the_boot_sequence_runs_no_step_once_stopped_and_logs_only_what_is_not_a_refusal(main_mod, caplog):
     from src.api import boot_sequence
 
     ran: list[str] = []
@@ -135,13 +136,27 @@ def test_the_boot_sequence_runs_no_step_once_stopped_and_logs_no_cut_step(main_m
     boot_sequence.allow()
     stop_now = boot_sequence.stop
 
+    from src.database.after_shutdown import WriteAfterShutdownRefused
+
     def cut():
         stop_now()  # the shutdown begins while the step runs, and the database refuses it
-        raise RuntimeError("refused")
+        raise WriteAfterShutdownRefused("the app is shutting down; the background job oo-boot-sequence may no longer use the database")
 
     with caplog.at_level(logging.INFO):
         boot_sequence._timed("rollup", cut, holds="nothing")
-    assert not [r for r in caplog.records if r.name == boot_sequence._LOG.name], "a step the shutdown cut was logged"
+    mine = [r for r in caplog.records if r.name == boot_sequence._LOG.name]
+    assert len(mine) == 1 and mine[0].levelno == logging.INFO and "stopped, the database is closed to this job" in mine[0].getMessage()
+
+    caplog.clear()
+    boot_sequence.allow()
+
+    def broken():
+        stop_now()
+        raise RuntimeError("a real failure")  # not a refusal: still logged, during a quit too
+
+    with caplog.at_level(logging.INFO):
+        boot_sequence._timed("rollup", broken, holds="nothing")
+    assert [r for r in caplog.records if r.name == boot_sequence._LOG.name and r.levelno == logging.WARNING]
 
 
 _QUIT_DURING_UPKEEP = textwrap.dedent(

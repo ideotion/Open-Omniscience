@@ -216,7 +216,7 @@ _boot_open_stop = threading.Event()
 _boot_open_thread: threading.Thread | None = None
 
 #: Row 1285: held while the shutdown sets ``_boot_open_stop`` and while the upkeep says "started", so that line never follows the
-#: shutdown's.
+#: shutdown's. Nothing else goes under it: the shutdown takes it on the event loop's thread.
 _upkeep_say_lock = threading.Lock()
 
 
@@ -267,9 +267,10 @@ def _stop_background_open(timeout: float) -> threading.Thread | None:
         return None
 
 
-#: Row 1285: the startup upkeep's own daemon threads: the unlock's upkeep (``api/unlock._finish_unlock``) and the boot sequence the
-#: upkeep starts (``api/boot_sequence``). The background open (``oo-boot-open``) has its own wait.
-_UPKEEP_THREADS = ("oo-startup-upkeep", "oo-boot-sequence")
+#: Row 1285: the startup upkeep's daemon threads: the unlock's upkeep (``api/unlock._finish_unlock``), the background open that runs
+#: it after a plain or headless start (``oo-boot-open``, also waited for first, by ``_stop_background_open``) and the boot sequence
+#: the upkeep starts (``api/boot_sequence``).
+_UPKEEP_THREADS = ("oo-startup-upkeep", "oo-boot-open", "oo-boot-sequence")
 
 
 def _join_upkeep_threads(timeout: float) -> list[str]:
@@ -555,8 +556,8 @@ def _run_startup_upkeep() -> None:
     "shut down cleanly"), and a thread writing to stderr while the interpreter finalised could abort the process at exit."""
     from src.api.startup_status import mark_phase
 
+    _arm_database_check()  # first, before any stop check: a check owed after an unclean end is written down even on a quit now
     _upkeep_gate()
-    _arm_database_check()
     # R742: stores left plaintext beside an encrypted library (an encryption whose later steps failed, before or after this fix)
     # are finished here, under the key just proven, in the background like the rest of the upkeep. A store that fails stays pending,
     # is logged by class, and the app stays usable; Settings and the doctor say which.
@@ -857,8 +858,7 @@ def _run_startup_upkeep() -> None:
                 with session_scope() as session:  # own session: created inside the thread
                     warm_cache(session)
             except Exception as exc:  # noqa: BLE001 - a cache warm must never affect the app
-                if not _boot_open_stop.is_set():  # row 1285: cut by the shutdown, it is not a failure to log
-                    log_failure(logger, "boot-time insights cache warm failed", exc, level=logging.WARNING)
+                log_failure(logger, "boot-time insights cache warm failed", exc, level=logging.WARNING)
 
         # The warm-up, the rollup's first build and the re-index resume run one after the other
         # in this one thread (diagnostics cause C: all three at once got the process killed).
@@ -1287,11 +1287,12 @@ async def lifespan(app: FastAPI):
         stop_forkserver()
     except Exception as exc:  # noqa: BLE001 - best-effort shutdown
         log_failure(logger, "Error ending the re-index worker processes on shutdown", exc, level=logging.WARNING)
-    # Row 1285: the startup upkeep an unlock started, and the boot sequence, were told to stop with the background open (their next
-    # step does not start) and their long steps by the stops above (the check, the index build, the top lists, the repair, the jobs);
-    # they are waited for here, bounded, while the database is still open to them, so neither is still logging when the interpreter
-    # finalises. Here rather than first, so this deadline overlaps the ones above instead of adding to them. One still running is
-    # closed to the database just below.
+    # Row 1285: the startup upkeep (an unlock's, or the background open's) and the boot sequence were told to stop with the background
+    # open (their next step does not start) and their long steps by the stops above (the check, the index build, the top lists, the
+    # repair, the jobs); they are waited for here, up to 10 s more, while the database is still open to them, so none is still logging
+    # when the interpreter finalises. Here rather than first, so those stops have already reached their steps: the wait costs nothing
+    # when no upkeep runs, and the full 10 s only when a step with no stop of its own (the cache warm-up, the rollup's first build,
+    # the first catalogue seed) is still running. One still running is closed to the database just below.
     _upkeep_left = _join_upkeep_threads(10.0)
     if _upkeep_left:
         logger.warning("startup upkeep still running at the shutdown disposal: %s", ", ".join(_upkeep_left))
