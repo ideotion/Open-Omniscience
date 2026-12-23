@@ -2685,6 +2685,17 @@
       if (_rs === "the backup's corpus holds a trigger or view that could not be removed; it was not read") {
         return t("The backup holds a trigger or view that could not be removed, so it was not imported. Nothing was changed.");
       }
+      // Row 1209: the staged copy's own refusals (src/backup/staged_key.py NOT_PREPARED, IN_USE_HERE and IN_USE) reach
+      // the page translated on the same paths.
+      if (_rs === "the backup's copy could not be prepared for the import, so nothing was read from it") {
+        return t("The backup's copy could not be prepared for the import, so nothing was read from it.");
+      }
+      if (_rs === "the staged copy of the backup was open elsewhere in this app, so nothing was read from it") {
+        return t("The staged copy of the backup was open elsewhere in this app, so nothing was read from it.");
+      }
+      if (_rs === "another program is using the staged copy of the backup") {
+        return t("Another program is using the staged copy of the backup.");
+      }
       // R795 (row 330) and row 337: the early passphrase check's refusals (src/backup/stream_backup.py, and the import
       // queue's in src/backup/import_queue.py) and the two crypto refusals of rows 312 and 329 (src/safety/crypto.py).
       // Each is one whole sentence; a reason is one of four fixed texts, translated too, and anything else leaves the

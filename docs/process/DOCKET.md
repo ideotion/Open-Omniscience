@@ -1347,7 +1347,7 @@ Found while building and reading draft PRs #2564 (row 409 claims), #2565 (row 40
 | 1200 | restore, low (Plan 12-19, folded into 1195): a window table missing a non-key column the merge reads failed with an opaque driver error. Fix: every model column checked, refused by name x12. | lane P, #2738 | small |
 | 1207 | restore, medium (security read of #2738; older than it): the merge's row-size sample put the backup's own column names into its SQL without quoting them. Fix: quoted as identifiers. | lane P, #2738 | small |
 | 1208 | restore, low (security delta read of #2738; older than it): the check for an incoming index led by article_id put the backup's own index names into a PRAGMA without quoting them, so a crafted name could answer for another index. Fix: quoted as identifiers. | lane P, #2738 | small |
-| 1209 | restore wording, low (reads of #2738; older than it): the refusal of an unknown definition kind, and a legacy single-file queue item's refusal after "400: ", still show in English. | lane P, after 1199 | small |
+| 1209 | restore wording, low (reads of #2738; older than it): the refusal of an unknown definition kind, and a legacy single-file queue item's refusal after "400: ", still show in English. Also (Plan 12-23, F5 row 1282): the staged copy's refusals NOT_PREPARED, IN_USE_HERE and IN_USE were not locale keys. Fix: all mapped in ooServerText on every path (bare, "could not restore this backup: ", "400:/409:/500: ") and translated x12; restore metadata adoption reads MIN and MAX in two seeks. | lane P, PR open | small |
 
 ## 2026-12-17 (web lane S3, audit round 2): rows 1049, 1050, 1051, 1054, 1055, 1065, 1066, 1067, 1076 (#2695)
 
@@ -1498,18 +1498,18 @@ Rows 1198, 1201-1204, 1214, 1227, 1228 and 1237 were already in this docket and 
 | Row | What | Owner and status | Size |
 |---|---|---|---|
 | 1192 | Performance point on the 0.6.0 release head (lane L2, for 0.6.1 or main). | lane L2; closed by the faster-filter delta on fa5ed5fd0 (12-19 04:33Z) | |
-| 1193 | Restore: a sparse key range loops the window endlessly; use a keyset (first of P's restore rows). | lane P, #2738 open | |
-| 1194 | Restore: `_without_comments` ignores string literals. | lane P, #2738 open | |
-| 1195 | Restore: a missing window table fails opaquely. | lane P, #2738 open | |
-| 1196 | Restore: custody refusals say "corpus". | lane P, #2738 open | |
+| 1193 | Restore: a sparse key range loops the window endlessly; use a keyset (first of P's restore rows). | lane P, #2738 merged ba212f011 | |
+| 1194 | Restore: `_without_comments` ignores string literals. | lane P, #2738 merged ba212f011 | |
+| 1195 | Restore: a missing window table fails opaquely. | lane P, #2738 merged ba212f011 | |
+| 1196 | Restore: custody refusals say "corpus". | lane P, #2738 merged ba212f011 | |
 | 1197 | 0.6.0 release: the evidence QUERY path signed articles from a source whose delete is open (search-to-read gap). | lane L2; re-gated in the combined release patch 50ba78cbd..46123855c, handed to lane R (12-19 06:21Z) | |
 | 1199 | `/methods` with `include_bundle` and an unusable key answered a bare 500 (coordinator class). | open, lane P (built 12-19 07:23Z; P's queue after 1209) | |
-| 1200 | Restore: a missing non-key column fails opaquely. | folded into 1195; lane P, #2738 open | |
+| 1200 | Restore: a missing non-key column fails opaquely. | folded into 1195; lane P, #2738 merged ba212f011 | |
 | 1205 | Three test gaps in C8's conflict rows (follow-up to #2736). | open, lane C8 (built locally 12-19 08:53Z) | test |
 | 1206 | `_merge_conflict_events` looks up the table by exact case and silently skips. | open, lane C8, with 1205 (built locally) | |
-| 1207 | Restore: `avg_row_bytes` column quoting. | lane P, #2738 open | |
-| 1208 | Restore: index-name PRAGMA quoting. | lane P, #2738 open | |
-| 1209 | Two English-only restore refusals. | open, lane P (built 12-19 12:09Z; next in P's queue) | |
+| 1207 | Restore: `avg_row_bytes` column quoting. | lane P, #2738 merged ba212f011 | |
+| 1208 | Restore: index-name PRAGMA quoting. | lane P, #2738 merged ba212f011 | |
+| 1209 | Two English-only restore refusals, plus the staged copy's own three (NOT_PREPARED, IN_USE_HERE, IN_USE, 12-23). | lane P, PR open | |
 | 1210 | Carry the gates-check read lows (/mnt/project-files/lane-h8/carry-nits-2734.md), plus the DOCKET duplicate ids and the RULINGS_INDEX gaps named there. | open, lane H8, after 1191 (12-19 10:15Z); lane H8's order then 1213, 1220 (12-19 14:01Z) | |
 | 1211 | The hang-watchdog probe's time budget made a macOS shard flaky (`test_hang_watchdog` probe timeout, seen on #2729's run; one rerun allowed). | lane M2, then lane F4; #2746 merged c671c2f94 (with 1187) | test |
 | 1212 | `test_sample_check_row1085` never reached the carry guard it was written to test. | import thread; #2753 merged 7c662c5c4 (with 1143) | test |

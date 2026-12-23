@@ -872,3 +872,25 @@ def test_the_older_staged_refusals_are_translated_too():
         d = json.loads(p.read_text(encoding="utf-8"))
         for k in keys:
             assert d.get(k), (p.name, k)
+
+
+def test_the_staged_copy_refusals_are_translated():
+    """Row 1209: the staged copy's own refusals (NOT_PREPARED, IN_USE_HERE, IN_USE) reach the page translated on every
+    path, and the sentences compared are the server's own constants."""
+    import json
+
+    from tests.test_clickthrough_b13_leftovers import _run_server_text
+
+    server = [staged_key.NOT_PREPARED, staged_key.IN_USE_HERE, staged_key.IN_USE]
+    keys = [
+        "The backup's copy could not be prepared for the import, so nothing was read from it.",
+        "The staged copy of the backup was open elsewhere in this app, so nothing was read from it.",
+        "Another program is using the staged copy of the backup.",
+    ]
+    msgs = server + ["could not restore this backup: " + m for m in server] + ["409: " + m for m in server]
+    out = _run_server_text(msgs, translate=True)
+    assert out == [f"T[{k}]" for k in keys] * 3, out
+    for p in sorted((Path(__file__).resolve().parents[1] / "src" / "static" / "locales").glob("*.json")):
+        d = json.loads(p.read_text(encoding="utf-8"))
+        for k in keys:
+            assert d.get(k), (p.name, k)

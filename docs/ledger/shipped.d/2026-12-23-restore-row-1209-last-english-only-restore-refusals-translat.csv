@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-23,restore,row 1209 last English-only restore refusals translated,shipped,PR pending,src/static/app-core.js;src/static/locales;src/backup/merge.py;tests/test_restore_refusals_rows_1184_1185.py,"The unknown-definition-kind refusal, the legacy queue's 400/500 text, the older staged-schema refusals and the staged copy's own NOT_PREPARED, IN_USE_HERE and IN_USE refusals now reach the page translated x12 on every path; restore metadata adoption reads MIN and MAX as two seeks."
