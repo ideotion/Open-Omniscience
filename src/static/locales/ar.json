@@ -9786,5 +9786,9 @@
   "＋ zoom": "＋ تكبير",
   "－ zoom": "－ تصغير",
   "📍 places": "📍 أماكن",
-  "🛒 Draft (": "🛒 المسودة ("
+  "🛒 Draft (": "🛒 المسودة (",
+  "reordered; order not compared": "أُعيد ترتيبه؛ لم يُقارَن الترتيب",
+  "{k} reordered; order not compared": "أُعيد ترتيبها: {k} (لم يُقارَن الترتيب)",
+  "A tracked legal document was only reordered: no line was added or removed, and the order was not compared.": "وثيقة قانونية متتبَّعة أُعيد ترتيبها فقط: لم يُضَف أي سطر ولم يُحذف، ولم يُقارَن الترتيب.",
+  "A legal document you track changed compared with the version stored before: its lines were only reordered, so no line was added or removed, and the order was not compared. The flag only means a human should read it — it is never a judgement about the law.": "تغيّرت وثيقة قانونية تتتبّعها مقارنة بالإصدار المخزَّن من قبل: أُعيد ترتيب أسطرها فقط، فلم يُضَف أي سطر ولم يُحذف، ولم يُقارَن الترتيب. لا تعني العلامة إلا أن على إنسان قراءتها — وليست أبدًا حكمًا على القانون."
 }

@@ -9786,5 +9786,9 @@
   "＋ zoom": "＋ zoom",
   "－ zoom": "－ zoom",
   "📍 places": "📍 lugares",
-  "🛒 Draft (": "🛒 Borrador ("
+  "🛒 Draft (": "🛒 Borrador (",
+  "reordered; order not compared": "reordenado; orden no comparado",
+  "{k} reordered; order not compared": "reordenadas: {k} (orden no comparado)",
+  "A tracked legal document was only reordered: no line was added or removed, and the order was not compared.": "Un documento jurídico seguido solo se reordenó: no se añadió ni se eliminó ninguna línea, y el orden no se comparó.",
+  "A legal document you track changed compared with the version stored before: its lines were only reordered, so no line was added or removed, and the order was not compared. The flag only means a human should read it — it is never a judgement about the law.": "Un documento jurídico que usted sigue cambió respecto a la versión almacenada antes: sus líneas solo se reordenaron, así que no se añadió ni se eliminó ninguna línea, y el orden no se comparó. La marca solo indica que una persona debería leerlo — nunca es un juicio sobre la ley."
 }

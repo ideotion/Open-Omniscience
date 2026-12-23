@@ -99,6 +99,8 @@
 
   "{n} bytes changed": "تغيّر {n} بايت",
   "flagged as large": "موسوم بأنه كبير",
+  "reordered; order not compared": "أُعيد ترتيبه؛ لم يُقارَن الترتيب",
+  "{n} ({flagged} flagged as large, {reordered} reordered; order not compared)": "{n} (موسومة بأنها كبيرة: {flagged}؛ أُعيد ترتيبها: {reordered}، لم يُقارَن الترتيب)",
   "Which documents changed": "أي الوثائق تغيّرت",
   "Law revisions": "مراجعات قانونية",
   "Wikipedia revisions": "مراجعات ويكيبيديا",

@@ -9786,5 +9786,9 @@
   "＋ zoom": "＋ জুম",
   "－ zoom": "－ জুম",
   "📍 places": "📍 স্থান",
-  "🛒 Draft (": "🛒 খসড়া ("
+  "🛒 Draft (": "🛒 খসড়া (",
+  "reordered; order not compared": "শুধু ক্রম বদলেছে; ক্রম তুলনা করা হয়নি",
+  "{k} reordered; order not compared": "ক্রম বদলেছে: {k} (ক্রম তুলনা করা হয়নি)",
+  "A tracked legal document was only reordered: no line was added or removed, and the order was not compared.": "একটি ট্র্যাক করা আইনি নথির শুধু ক্রম বদলেছে: কোনো লাইন যোগ বা অপসারণ করা হয়নি, এবং ক্রম তুলনা করা হয়নি।",
+  "A legal document you track changed compared with the version stored before: its lines were only reordered, so no line was added or removed, and the order was not compared. The flag only means a human should read it — it is never a judgement about the law.": "আপনার ট্র্যাক করা একটি আইনি নথি আগে সংরক্ষিত সংস্করণের তুলনায় বদলেছে: এর লাইনগুলোর শুধু ক্রম বদলেছে, তাই কোনো লাইন যোগ বা অপসারণ করা হয়নি, এবং ক্রম তুলনা করা হয়নি। চিহ্নটি শুধু বোঝায় যে একজন মানুষের এটি পড়া উচিত — এটি কখনোই আইন সম্পর্কে কোনো রায় নয়।"
 }

@@ -9786,5 +9786,9 @@
   "＋ zoom": "＋ увеличить",
   "－ zoom": "－ уменьшить",
   "📍 places": "📍 места",
-  "🛒 Draft (": "🛒 Черновик ("
+  "🛒 Draft (": "🛒 Черновик (",
+  "reordered; order not compared": "переупорядочено; порядок не сравнивался",
+  "{k} reordered; order not compared": "переупорядочено: {k} (порядок не сравнивался)",
+  "A tracked legal document was only reordered: no line was added or removed, and the order was not compared.": "Отслеживаемый правовой документ был только переупорядочен: ни одна строка не добавлена и не удалена, а порядок не сравнивался.",
+  "A legal document you track changed compared with the version stored before: its lines were only reordered, so no line was added or removed, and the order was not compared. The flag only means a human should read it — it is never a judgement about the law.": "Отслеживаемый вами правовой документ изменился по сравнению с ранее сохранённой версией: его строки были только переупорядочены, поэтому ни одна строка не добавлена и не удалена, а порядок не сравнивался. Отметка означает лишь, что человеку стоит это прочитать, — это никогда не оценка закона."
 }

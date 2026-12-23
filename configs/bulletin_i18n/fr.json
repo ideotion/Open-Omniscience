@@ -101,6 +101,8 @@
   "observed {when}": "observé le {when}",
   "{n} bytes changed": "{n} octets modifiés",
   "flagged as large": "signalé comme important",
+  "reordered; order not compared": "réordonné ; ordre non comparé",
+  "{n} ({flagged} flagged as large, {reordered} reordered; order not compared)": "{n} ({flagged} signalées comme importantes, {reordered} réordonnées ; ordre non comparé)",
   "Which documents changed": "Quels documents ont changé",
   "Law revisions": "Révisions législatives",
   "Wikipedia revisions": "Révisions Wikipédia",

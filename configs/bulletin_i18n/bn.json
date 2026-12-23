@@ -99,6 +99,8 @@
 
   "{n} bytes changed": "{n} বাইট পরিবর্তিত",
   "flagged as large": "বড় বলে চিহ্নিত",
+  "reordered; order not compared": "শুধু ক্রম বদলেছে; ক্রম তুলনা করা হয়নি",
+  "{n} ({flagged} flagged as large, {reordered} reordered; order not compared)": "{n} ({flagged} টি বড় বলে চিহ্নিত, {reordered} টির শুধু ক্রম বদলেছে; ক্রম তুলনা করা হয়নি)",
   "Which documents changed": "কোন নথিগুলি বদলেছে",
   "Law revisions": "আইনের সংশোধন",
   "Wikipedia revisions": "উইকিপিডিয়ার সংস্করণ",

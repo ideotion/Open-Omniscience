@@ -1864,11 +1864,12 @@ def law_change(session) -> list[Card]:
     """Recently flagged changes to tracked legal documents (a watch signal, never a verdict)."""
     from src.catalog.countries import country_display_code
     from src.database.models import LawDocument, LawRevision
+    from src.law.track import is_reorder_only, law_flag_reasons, law_flagged_clause
 
     rows = (
         session.query(LawRevision, LawDocument)
         .join(LawDocument, LawDocument.id == LawRevision.document_id)
-        .filter(LawRevision.flagged.is_(True))
+        .filter(law_flagged_clause())  # R1136: a reorder-only revision is flagged too
         .filter(LawRevision.observed_at >= datetime.now(UTC) - timedelta(days=_LAW_DAYS))
         .order_by(LawRevision.observed_at.desc(), LawRevision.id.desc())
         .limit(_MAX_LAW)
@@ -1876,8 +1877,10 @@ def law_change(session) -> list[Card]:
     )
     cards: list[Card] = []
     for rev, doc in rows:
-        reasons = (rev.flag_reasons or "").replace(",", ", ")
-        reason_count = len([r for r in (rev.flag_reasons or "").split(",") if r])
+        reason_codes = law_flag_reasons(rev.flag_reasons, rev.diff)
+        reordered = is_reorder_only(rev.diff)
+        reasons = ", ".join(reason_codes)
+        reason_count = len(reason_codes)
         # The jurisdiction as every surface shows it (Q301 step 1): `FRA`, `GBR` for the
         # law `uk`, `EUU` -- the card printed the stored `fr`, on Home and, through the
         # signal, in the bulletin (L6). The title is a keyed frame so it translates, the
@@ -1894,6 +1897,14 @@ def law_change(session) -> list[Card]:
                 type="law_change",
                 trigger=_trigger(
                     "A legal document you track changed compared with the version stored "
+                    "before: its lines were only reordered, so no line was added or removed, "
+                    "and the order was not compared. The flag only means a human should read "
+                    "it — it is never a judgement about the law.",
+                    math_rows,
+                )
+                if reordered
+                else _trigger(
+                    "A legal document you track changed compared with the version stored "
                     "before, and the size of the change tripped a flag. The flag only means "
                     "a human should read the diff — it is never a judgement about the law.",
                     math_rows,
@@ -1903,7 +1914,14 @@ def law_change(session) -> list[Card]:
                 title_vars={"jurisdiction": jur, "title": doc_title},
                 **_fx(
                     summary=[
+                        # R1136: a text that was only reordered has a 0 byte delta; the card
+                        # says what happened instead of "changed by +0 bytes".
                         frame(
+                            "A tracked legal document was only reordered: no line was added or "
+                            "removed, and the order was not compared."
+                        )
+                        if reordered
+                        else frame(
                             "A tracked legal document changed by {delta} bytes vs its baseline "
                             "— {reasons}.",
                             delta=f"{rev.delta_bytes:+}", reasons=reasons,
@@ -1921,7 +1939,7 @@ def law_change(session) -> list[Card]:
                     "value": rev.delta_bytes,
                     "jurisdiction": jur,
                     "category": doc.category,
-                    "flag_reasons": (rev.flag_reasons or "").split(",") if rev.flag_reasons else [],
+                    "flag_reasons": reason_codes,
                 },
                 method="Baseline → normalised-text diff on re-fetch; large-change flag (reused wiki thresholds).",
                 caveat=(

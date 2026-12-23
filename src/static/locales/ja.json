@@ -9786,5 +9786,9 @@
   "＋ zoom": "＋ 拡大",
   "－ zoom": "－ 縮小",
   "📍 places": "📍 場所",
-  "🛒 Draft (": "🛒 草稿 ("
+  "🛒 Draft (": "🛒 草稿 (",
+  "reordered; order not compared": "並べ替えのみ（順序は比較せず）",
+  "{k} reordered; order not compared": "並べ替えのみ：{k} 件（順序は比較せず）",
+  "A tracked legal document was only reordered: no line was added or removed, and the order was not compared.": "追跡中の法的文書は並べ替えられただけです。追加・削除された行はなく、順序は比較していません。",
+  "A legal document you track changed compared with the version stored before: its lines were only reordered, so no line was added or removed, and the order was not compared. The flag only means a human should read it — it is never a judgement about the law.": "追跡中の法的文書が、以前に保存した版から変わりました。行が並べ替えられただけなので、追加・削除された行はなく、順序は比較していません。この印は人が読むべきだという意味にすぎず、法律についての判断ではありません。"
 }

@@ -9786,5 +9786,9 @@
   "＋ zoom": "＋ perbesar",
   "－ zoom": "－ perkecil",
   "📍 places": "📍 tempat",
-  "🛒 Draft (": "🛒 Draf ("
+  "🛒 Draft (": "🛒 Draf (",
+  "reordered; order not compared": "hanya diurutkan ulang; urutan tidak dibandingkan",
+  "{k} reordered; order not compared": "diurutkan ulang: {k} (urutan tidak dibandingkan)",
+  "A tracked legal document was only reordered: no line was added or removed, and the order was not compared.": "Dokumen hukum yang dilacak hanya diurutkan ulang: tidak ada baris yang ditambahkan atau dihapus, dan urutannya tidak dibandingkan.",
+  "A legal document you track changed compared with the version stored before: its lines were only reordered, so no line was added or removed, and the order was not compared. The flag only means a human should read it — it is never a judgement about the law.": "Dokumen hukum yang Anda lacak berubah dibanding versi yang disimpan sebelumnya: baris-barisnya hanya diurutkan ulang, sehingga tidak ada baris yang ditambahkan atau dihapus, dan urutannya tidak dibandingkan. Tanda ini hanya berarti seseorang perlu membacanya — tidak pernah merupakan penilaian atas hukum."
 }

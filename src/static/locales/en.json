@@ -9786,5 +9786,9 @@
   "＋ zoom": "＋ zoom",
   "－ zoom": "－ zoom",
   "📍 places": "📍 places",
-  "🛒 Draft (": "🛒 Draft ("
+  "🛒 Draft (": "🛒 Draft (",
+  "reordered; order not compared": "reordered; order not compared",
+  "{k} reordered; order not compared": "{k} reordered; order not compared",
+  "A tracked legal document was only reordered: no line was added or removed, and the order was not compared.": "A tracked legal document was only reordered: no line was added or removed, and the order was not compared.",
+  "A legal document you track changed compared with the version stored before: its lines were only reordered, so no line was added or removed, and the order was not compared. The flag only means a human should read it — it is never a judgement about the law.": "A legal document you track changed compared with the version stored before: its lines were only reordered, so no line was added or removed, and the order was not compared. The flag only means a human should read it — it is never a judgement about the law."
 }

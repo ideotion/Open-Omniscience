@@ -354,7 +354,10 @@ def changes_of_record(session, period: Period) -> dict:
     identity, where the CHANGE is the news rather than the document. Counts are
     exact; the example lists are bounded and say so.
     """
+    from sqlalchemy import or_
+
     from src.database.models import LawDocument, LawRevision, WikiPage, WikiRevision
+    from src.law.track import REORDER_ONLY_DIFF
 
     lo, hi = _bounds(period)
     out: dict[str, Any] = {"section": "changes_of_record", "window": _window_of(period)}
@@ -364,12 +367,19 @@ def changes_of_record(session, period: Period) -> dict:
             LawRevision.observed_at >= lo, LawRevision.observed_at < hi
         )
         out["law_revisions"] = int(law_q.count())
-        out["law_revisions_flagged"] = int(law_q.filter(LawRevision.flagged.is_(True)).count())
+        # R1136: a text that was only reordered is flagged but not "large"; it is counted
+        # and named on its own, never folded into the large ones or shown as no change.
+        reorder = LawRevision.diff == REORDER_ONLY_DIFF
+        out["law_revisions_flagged"] = int(
+            law_q.filter(LawRevision.flagged.is_(True), or_(LawRevision.diff.is_(None), ~reorder)).count()
+        )
+        out["law_revisions_reordered"] = int(law_q.filter(reorder).count())
         rows = (
             session.query(
                 LawRevision.observed_at,
                 LawRevision.delta_bytes,
                 LawRevision.flagged,
+                reorder,
                 LawDocument.title,
                 LawDocument.jurisdiction,
             )
@@ -383,9 +393,10 @@ def changes_of_record(session, period: Period) -> dict:
             {
                 "observed_at": str(r[0]) if r[0] else None,
                 "delta_bytes": int(r[1]) if r[1] is not None else None,
-                "flagged": bool(r[2]),
-                "title": r[3],
-                "jurisdiction": r[4],
+                "flagged": bool(r[2]) and not r[3],
+                "reordered": bool(r[3]),
+                "title": r[4],
+                "jurisdiction": r[5],
             }
             for r in rows
         ]

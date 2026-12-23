@@ -99,6 +99,8 @@
 
   "{n} bytes changed": "{n} bytes modificados",
   "flagged as large": "marcado como extenso",
+  "reordered; order not compared": "reordenado; orden no comparado",
+  "{n} ({flagged} flagged as large, {reordered} reordered; order not compared)": "{n} ({flagged} marcados como extensos, {reordered} reordenados; orden no comparado)",
   "Which documents changed": "Qué documentos cambiaron",
   "Law revisions": "Revisiones normativas",
   "Wikipedia revisions": "Revisiones de Wikipedia",

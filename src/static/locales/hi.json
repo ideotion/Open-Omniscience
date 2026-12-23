@@ -9786,5 +9786,9 @@
   "＋ zoom": "＋ ज़ूम",
   "－ zoom": "－ ज़ूम",
   "📍 places": "📍 स्थान",
-  "🛒 Draft (": "🛒 ड्राफ़्ट ("
+  "🛒 Draft (": "🛒 ड्राफ़्ट (",
+  "reordered; order not compared": "केवल क्रम बदला; क्रम की तुलना नहीं की गई",
+  "{k} reordered; order not compared": "क्रम बदला: {k} (क्रम की तुलना नहीं की गई)",
+  "A tracked legal document was only reordered: no line was added or removed, and the order was not compared.": "एक ट्रैक किए गए क़ानूनी दस्तावेज़ का केवल क्रम बदला: कोई पंक्ति जोड़ी या हटाई नहीं गई, और क्रम की तुलना नहीं की गई।",
+  "A legal document you track changed compared with the version stored before: its lines were only reordered, so no line was added or removed, and the order was not compared. The flag only means a human should read it — it is never a judgement about the law.": "आपके द्वारा ट्रैक किया गया एक क़ानूनी दस्तावेज़ पहले संग्रहीत संस्करण की तुलना में बदला: उसकी पंक्तियों का केवल क्रम बदला, इसलिए कोई पंक्ति जोड़ी या हटाई नहीं गई, और क्रम की तुलना नहीं की गई। यह चिह्न केवल यह बताता है कि किसी व्यक्ति को इसे पढ़ना चाहिए — यह क़ानून के बारे में कभी कोई निर्णय नहीं है।"
 }

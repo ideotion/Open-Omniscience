@@ -24,6 +24,7 @@ from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
 from sqlalchemy import inspect as sa_inspect
+from sqlalchemy import or_
 
 from src.database.models import LawDocument, LawRevision
 from src.database.write import is_integrity_error
@@ -116,6 +117,39 @@ _COUNTED_REORDER_ONLY = "# No line was added or removed: the text was only reord
 COUNTED_NOTES = (COUNTED_DIFF_NOTE, COUNTED_ORDER_NOTE, COUNTED_CUT_NOTE, _COUNTED_REORDER_ONLY)
 #: The whole stored diff of a text that was only reordered: notes, and no changed line.
 REORDER_ONLY_DIFF = "\n".join([COUNTED_DIFF_NOTE, _COUNTED_REORDER_ONLY])
+
+#: R1136: a revision that only reordered the text is FLAGGED with this reason, shown as
+#: "reordered; order not compared" on every surface that lists or counts law changes, and
+#: never as "no change": its byte delta is 0, yet a moved clause can change what a law says.
+#: A row stored before the flag existed (0.7) is recognised by its diff, so every reader
+#: goes through the helpers below rather than the stored columns alone.
+REORDERED_REASON = "reordered"
+
+
+def is_reorder_only(diff: str | None) -> bool:
+    return diff == REORDER_ONLY_DIFF
+
+
+def law_flag_reasons(flag_reasons: str | None, diff: str | None) -> list[str]:
+    """The revision's flag reason codes, with REORDERED_REASON for a reorder-only diff."""
+    reasons = [r for r in (flag_reasons or "").split(",") if r]
+    if is_reorder_only(diff) and REORDERED_REASON not in reasons:
+        reasons.append(REORDERED_REASON)
+    return reasons
+
+
+def law_is_flagged(flagged: object, diff: str | None) -> bool:
+    return bool(flagged) or is_reorder_only(diff)
+
+
+def law_change_clause():
+    """SQL: a revision that is a change -- a byte delta, or a text that was only reordered."""
+    return or_(LawRevision.delta_bytes != 0, LawRevision.diff == REORDER_ONLY_DIFF)
+
+
+def law_flagged_clause():
+    """SQL: a flagged revision, counting a reorder-only one recorded before R1136."""
+    return or_(LawRevision.flagged.is_(True), LawRevision.diff == REORDER_ONLY_DIFF)
 
 
 def _counted_changes(old: list[str], new: list[str], c_old: Counter[str], c_new: Counter[str]) -> list[str]:
@@ -773,13 +807,17 @@ def track_document(session, fetcher, doc: LawDocument, *, extractor=None, move_t
     prev_rev, base_text, basis = _diff_anchor(session, doc)
     delta = len(text) - len(base_text)
     flag = flag_revision(delta_bytes=delta)
+    diff = _diff(base_text, text)
+    if is_reorder_only(diff):
+        flag.flagged = True
+        flag.reasons.append(REORDERED_REASON)
     rev = LawRevision(
         document_id=doc.id,
         observed_at=now,
         content_hash=h,
         size=len(text),
         delta_bytes=delta,
-        diff=_diff(base_text, text),
+        diff=diff,
         full_text=text,  # the exact new version, locally reconstructable
         flagged=flag.flagged,
         flag_reasons=flag.reasons_csv() if flag.flagged else None,
@@ -796,7 +834,10 @@ def track_document(session, fetcher, doc: LawDocument, *, extractor=None, move_t
     # each one and a status that said "vs baseline" while measuring the previous revision
     # would be the more convincing kind of wrong.
     anchor = "baseline" if basis == "baseline" else "the previous version"
-    doc.last_status = f"changed ({delta:+d} bytes vs {anchor})"
+    doc.last_status = (
+        f"changed (reordered; order not compared, vs {anchor})" if is_reorder_only(diff)
+        else f"changed ({delta:+d} bytes vs {anchor})"
+    )
     doc.latest_text = text
     try:
         session.flush()  # materialise rev.id so latest_text_revid can anchor it
