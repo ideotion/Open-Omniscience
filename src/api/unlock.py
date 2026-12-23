@@ -575,6 +575,9 @@ AT_START_ENCRYPTED_NOT_OPENED = (
 )
 #: Row 1021: "Start without encrypting" removed the request but the app could not open the (still unencrypted) library.
 AT_START_NOT_OPENED = "The app could not open the library. Restart the app."
+#: Row 1226: said instead of AT_START_NOT_OPENED after a refusal whose own words end "opens as usual", so the page is never told
+#: that the library opens and then that it did not, as if the two were the same moment.
+AT_START_NOT_OPENED_AFTER_ALL = "But the app could not open the library after all. Restart the app."
 
 
 def _close_until_restart(encrypted: bool, words: str) -> None:
@@ -633,11 +636,13 @@ def _open_after_the_answer(*, encrypted: bool, said_first: str = "") -> None:
             "a country-form migration of this store started and did not finish, so it cannot be opened yet. Close "
             "everything that has the store open and run `open-omniscience migrate-countries` in a terminal: it "
             "resumes where it stopped, and it names the verified safety copy taken before the run began."
-        ) if waits_for_migration else (AT_START_ENCRYPTED_NOT_OPENED if encrypted else AT_START_NOT_OPENED)
-        _close_until_restart(encrypted, words)
-        raise HTTPException(
-            status_code=409 if waits_for_migration else 500, detail=f"{said_first} {words}" if said_first else words
-        ) from None
+        ) if waits_for_migration else (
+            AT_START_ENCRYPTED_NOT_OPENED if encrypted else AT_START_NOT_OPENED_AFTER_ALL if said_first else AT_START_NOT_OPENED
+        )
+        said = f"{said_first} {words}" if said_first else words
+        # row 1226: a reload or a second tab is told the whole of it too, the refusal first, as the answering page is
+        _close_until_restart(encrypted, said)
+        raise HTTPException(status_code=409 if waits_for_migration else 500, detail=said) from None
     app_main._boot_open_state = "open"
 
 

@@ -194,7 +194,10 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   nothing has them open, otherwise at a later unlock with room for three copies. Stated limits: a write by another
   program in the moment before the encryption takes its lock makes it refuse, and nothing is lost; on a drive that
   keeps file times only to the second or coarser (FAT), a change another program saves, with its write-ahead log
-  emptied, within one tick between the end of the encryption and the swap is lost (row 1224 closes this).
+  emptied, within one tick in the very last moment before the swap is lost; this can happen only on Windows, which
+  cannot replace a file held open: on Linux and macOS the library stays locked until the swap (row 1224). When there
+  is not enough room, the message also says how much of the drive copies left by an earlier unfinished encryption
+  take, and that they can be deleted under Import, Safety copies (row 1225).
 - **One unencrypted file, one engine at a time** (row 1019): while the app holds an unencrypted database file through
   its encryption library (merging a backup, sealing an import's staged copy), its own standard opens of that file
   are refused, and on Linux and macOS it first checks that nothing else of its own has the file open. A refused

@@ -478,8 +478,10 @@
       const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf
         : ((x, v) => x.replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null) ? String(v[k]) : m));
       const store = (lab) => (lab === "Corpus" || lab === "Custody log") ? t(lab) : lab;
-      const room = /^Not enough free space to encrypt the store "(.+?)" at this start: it needs about (\S+ \S+) \(two copies of the store and its write-ahead log\), only (\S+ \S+) free on its drive\. Nothing was changed for this store\.$/.exec(s);
-      if (room) return tf("Not enough free space to encrypt the store “{store}” at this start: it needs about {needed} (two copies of the store and its write-ahead log), only {free} free on its drive. Nothing was changed for this store.", { store: store(room[1]), needed: room[2], free: room[3] });
+      const room = /^Not enough free space to encrypt the store "(.+?)" at this start: it needs about (\S+ \S+) \(two copies of the store and its write-ahead log\), only (\S+ \S+) free on its drive\. Nothing was changed for this store\.(?: Copies left beside it by an earlier encryption that did not finish take (\S+ \S+) of that drive; you can delete them under Import, Safety copies\.)?$/.exec(s);
+      // Row 1225 (src/database/encrypt_tool.py ROOM_LEFTOVERS): the room an earlier run's copies take is said after it, its own key
+      if (room) return tf("Not enough free space to encrypt the store “{store}” at this start: it needs about {needed} (two copies of the store and its write-ahead log), only {free} free on its drive. Nothing was changed for this store.", { store: store(room[1]), needed: room[2], free: room[3] })
+        + (room[4] ? " " + tf("Copies left beside it by an earlier encryption that did not finish take {size} of that drive; you can delete them under Import, Safety copies.", { size: room[4] }) : "");
       const quiet = /^(.+?) was not encrypted at this start: the app could not prove that nothing else in it had the file open, so it stays as it is$/.exec(s);
       if (quiet) return tf("{name} was not encrypted at this start: the app could not prove that nothing else in it had the file open, so it stays as it is", { name: "\u2068" + quiet[1] + "\u2069" });
       const notRead = /^The store "(.+?)" was not encrypted at this start: whether its drive has the free space it needs could not be checked \((.+?)\)\. Nothing was changed for this store\.$/.exec(s);
@@ -507,7 +509,7 @@
     async function _sayStartError() {
       try {
         const st = await (await fetch("/api/system/startup-status")).json();
-        if (st && st.state === "error" && st.error) $("msg").textContent = t(String(st.error));
+        if (st && st.state === "error" && st.error) $("msg").textContent = atStartText(String(st.error));  // row 1226: its parts too
       } catch (_e) { /* nothing to add */ }
     }
 
@@ -758,7 +760,7 @@
       $("view-at-start").classList.add("hidden");
       let st = null;
       try { st = await (await fetch("/api/system/startup-status")).json(); } catch (_e) { st = null; }
-      const said = words || (st && st.state === "error" && st.error ? t(String(st.error)) : "");
+      const said = words || (st && st.state === "error" && st.error ? atStartText(String(st.error)) : "");
       if (s.state === "locked") {
         $("msg").textContent = said;
         $("view-unlock").classList.remove("hidden");

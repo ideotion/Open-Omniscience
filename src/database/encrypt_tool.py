@@ -17,7 +17,9 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import shutil
+import stat
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, ExitStack, contextmanager, nullcontext
@@ -222,6 +224,41 @@ def _disk_free(where: Path) -> int:
     return int(shutil.disk_usage(where).free)
 
 
+#: Row 1225: said after a room refusal when copies an earlier encryption left beside the store take room on its drive.
+ROOM_LEFTOVERS = (
+    "Copies left beside it by an earlier encryption that did not finish take {size} of that drive; you can delete them under "
+    "Import, Safety copies."
+)
+_LEFTOVER_STAMP = r"\d{8}T\d{6}Z"
+
+
+def leftover_copies_beside(p: Path) -> tuple[int, int]:
+    """Row 1225: how many copies an earlier encryption of ``p`` left beside it, and their bytes: its plaintext snapshot
+    (``pre-encrypt-<time>-<name>``), an unfinished encrypted copy (``<name>.enc-<time>``) and a replaced file's second name
+    (``<name>.replaced-<time>``). By one folder listing and ``lstat`` only, never by opening a file (R789); a link or anything that is
+    not a regular file is not counted, and an entry that cannot be read is left out. Never raises: ``(0, 0)`` when nothing is known.
+    Nothing is removed here: these copies go only through the erase path the person chooses (R1035, R1039)."""
+    name = re.escape(p.name)
+    pattern = re.compile(rf"^(?:pre-encrypt-{_LEFTOVER_STAMP}-{name}|{name}\.enc-{_LEFTOVER_STAMP}|{name}{re.escape(RETIRED_INFIX)}{_LEFTOVER_STAMP})$")
+    count = total = 0
+    try:
+        with os.scandir(p.parent) as entries:
+            for entry in entries:
+                if not pattern.match(entry.name):
+                    continue
+                try:
+                    st = entry.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                if not stat.S_ISREG(st.st_mode):
+                    continue
+                count += 1
+                total += st.st_size
+    except OSError:
+        return 0, 0
+    return count, total
+
+
 def room_refusal(name: str, path: Path | str, *, copies: int = 3) -> str | None:
     """The ONE room check before a store is encrypted (row 323, R793), shared by the operator's encrypt and the finish at unlock.
 
@@ -254,7 +291,11 @@ def room_refusal(name: str, path: Path | str, *, copies: int = 3) -> str | None:
     if free >= needed:
         return None
     words = NO_ROOM if copies == 3 else NO_ROOM_AT_START
-    return words.format(store=label, needed=human_bytes(needed), free=human_bytes(free))
+    said = words.format(store=label, needed=human_bytes(needed), free=human_bytes(free))
+    left, left_bytes = leftover_copies_beside(p)  # row 1225: room an earlier run's copies take is named, never removed here
+    if left:
+        said += " " + ROOM_LEFTOVERS.format(size=human_bytes(left_bytes))
+    return said
 
 
 def _table_counts(conn) -> dict[str, int]:
