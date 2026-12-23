@@ -62,7 +62,7 @@ _lock = threading.Lock()
 
 
 def outside(address: object) -> str | None:  # an AF_INET or AF_INET6 address
-    """The target as text when ``address`` (a ``socket.connect`` argument) is outside this machine, else None."""
+    """The target as text when ``address`` (a ``socket.connect``, ``sendto`` or ``sendmsg`` address) is outside this machine, else None."""
     if not isinstance(address, tuple) or len(address) < 2:
         return None  # AF_UNIX (a path) and the like: never a network
     host, port = str(address[0]), address[1]

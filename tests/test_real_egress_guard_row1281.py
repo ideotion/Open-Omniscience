@@ -60,10 +60,20 @@ def test_a_connect_outside_from_a_thread_is_refused_before_the_network_and_names
     assert "192.0.2.1:9" in guard.describe(hits) and request.node.nodeid in guard.describe(hits)
 
 
+class _Inet:
+    family = socket.AF_INET
+
+
 @pytest.mark.allow_real_egress(reason="row 1281: proves the opt-in exempts a test; no connection is made")
-def test_a_test_that_opts_in_with_a_reason_is_not_refused():
-    guard._audit("socket.connect", (None, ("192.0.2.1", 9)))  # the hook's own check, without a socket
+def test_a_test_that_opts_in_with_a_reason_is_not_refused(request):
+    guard._audit("socket.connect", (_Inet(), ("192.0.2.1", 9)))  # the hook's own check, without a socket
     assert guard.end() == []
+    # The same call without the opt-in is refused, so the line above cannot pass for another reason.
+    guard.begin(request.node.nodeid, allowed=False)
+    with pytest.raises(guard.RealEgressInTestError):
+        guard._audit("socket.connect", (_Inet(), ("192.0.2.1", 9)))
+    assert len(guard.end()) == 1
+    guard.begin(request.node.nodeid, allowed=True)
 
 
 def test_a_datagram_sent_outside_without_a_connect_is_refused_and_named(request):
