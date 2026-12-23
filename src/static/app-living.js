@@ -609,7 +609,7 @@
       return changes.map((c) => {
         // R1136: a reorder-only revision says so in words, never as a bare code or "no change".
         const reasons = (c.flag_reasons || []).filter(Boolean)
-          .map((x) => `<span class="pill warn">${esc(x === "reordered" ? t("reordered; order not compared") : x)}</span>`).join(" ");
+          .map((x) => `<span class="pill warn">${esc(x === "reordered" ? t("reordered; order not compared") : x === "moved" ? t("lines moved; none added or removed") : x)}</span>`).join(" ");
         const diff = (c.diff || "").trim()
           // The change's id travels on the fold, so a repaint (a language switch) can
           // re-open exactly the diffs the reader had open (2026-09-27 re-walk O-3).
@@ -942,7 +942,7 @@
         + ` <span class="muted">${ooCountryCell(i.jurisdiction)}${i.language ? " · " + ooLangCell(i.language) : ""}</span>`
         + ` · ${esc(tf("{n} new versions captured", { n: fmtNum(i.changes, 0) }))}`
         // R1136: versions that only reordered the text are named beside the count.
-        + (i.reordered ? ` <span class="pill warn">${esc(tf("{k} reordered; order not compared", { k: fmtNum(i.reordered, 0) }))}</span>` : "")
+        + (i.reordered ? ` <span class="pill warn">${esc(tf("{k} with lines only moved or reordered", { k: fmtNum(i.reordered, 0) }))}</span>` : "")
         + ` · <span class="muted">${esc(livingWhen(i.newest, t))}</span></div>`).join("");
       box.innerHTML = (rows || `<div class="muted">${esc(tf("Nothing you follow changed in the last {n} days.", { n: d.window_days }))}</div>`)
         + `<p class="hint">${esc(tf("{n} documents followed · {from} to {to}", { n: fmtNum(d.followed_documents, 0), from: d.window_from, to: d.window_to }))}</p>`

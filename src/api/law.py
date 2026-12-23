@@ -29,6 +29,7 @@ from src.database.models import LawDocument, LawRevision, LawRevisionSummary
 from src.database.session import get_db
 from src.ingest.pdf import is_not_fully_read
 from src.law.track import (
+    MOVED_REASON,
     REORDERED_REASON,
     law_change_clause,
     law_flag_reasons,
@@ -252,7 +253,7 @@ def law_documents(
     flag_counts: dict[int, int] = {
         doc_id: n
         for doc_id, n in db.query(LawRevision.document_id, func.count(LawRevision.id))
-        .filter_by(flagged=True)
+        .filter(law_flagged_clause())  # R1136: 0.7 reorder-only rows too
         .group_by(LawRevision.document_id)
         .all()
     }
@@ -547,6 +548,7 @@ _BASIS_WORDS = {
 #: for a reorder, which has a 0 byte delta and must not read as "no change").
 _FLAG_WORDS = {
     REORDERED_REASON: "reordered; order not compared",
+    MOVED_REASON: "lines moved; none added or removed",
     "large_removal": "large removal",
     "large_addition": "large addition",
 }

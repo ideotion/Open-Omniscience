@@ -9788,7 +9788,11 @@
   "📍 places": "📍 locais",
   "🛒 Draft (": "🛒 Rascunho (",
   "reordered; order not compared": "reordenado; ordem não comparada",
-  "{k} reordered; order not compared": "reordenadas: {k} (ordem não comparada)",
+  "{k} with lines only moved or reordered": "com linhas apenas movidas ou reordenadas: {k}",
+  "lines moved; none added or removed": "linhas movidas; nenhuma adicionada ou removida",
+  "A tracked legal document's lines were only moved: no line was added or removed.": "As linhas de um documento jurídico acompanhado foram apenas movidas: nenhuma linha foi adicionada ou removida.",
+  "A legal document you track changed compared with the version stored before: its lines were only moved, so no line was added or removed; the stored diff shows each moved line as removed and added. The flag only means a human should read it — it is never a judgement about the law.": "Um documento jurídico que você acompanha mudou em relação à versão armazenada antes: as suas linhas foram apenas movidas, portanto nenhuma linha foi adicionada ou removida; a diferença armazenada mostra cada linha movida como removida e adicionada. A marca indica apenas que uma pessoa deveria lê-lo — nunca é um julgamento sobre a lei.",
+  "{n} changed lines were not aligned line by line (the time bound was reached): they are paired by position, or shown removed and then added, so these counts are not exact.": "{n} linhas alteradas não foram alinhadas linha a linha (o limite de tempo foi atingido): estão emparelhadas por posição, ou mostradas removidas e depois adicionadas, por isso estes números não são exatos.",
   "A tracked legal document was only reordered: no line was added or removed, and the order was not compared.": "Um documento jurídico acompanhado foi apenas reordenado: nenhuma linha foi adicionada ou removida, e a ordem não foi comparada.",
   "A legal document you track changed compared with the version stored before: its lines were only reordered, so no line was added or removed, and the order was not compared. The flag only means a human should read it — it is never a judgement about the law.": "Um documento jurídico que você acompanha mudou em relação à versão armazenada antes: as suas linhas foram apenas reordenadas, portanto nenhuma linha foi adicionada ou removida, e a ordem não foi comparada. A marca indica apenas que uma pessoa deveria lê-lo — nunca é um julgamento sobre a lei."
 }

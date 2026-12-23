@@ -258,7 +258,7 @@ def _opcodes(a: list[str], b: list[str], *, autojunk: bool, popular: frozenset[s
     return list(matcher.get_opcodes())
 
 
-def refined_opcodes(old: list[str], new: list[str]) -> list[Opcode] | None:
+def refined_opcodes(old: list[str], new: list[str], unaligned: list[int] | None = None) -> list[Opcode] | None:
     """Opcodes for a view that shows lines side by side, or ``None`` past the bound.
 
     Aligned first as the stored diffs are (:func:`bounded_opcodes` with autojunk), which a page
@@ -268,6 +268,9 @@ def refined_opcodes(old: list[str], new: list[str]) -> list[Opcode] | None:
     same length and blank lines in the same places (a rewrite in place); otherwise it is shown
     removed and then added, since pairing by position would set a blank line against a
     paragraph once one side shifts. Equal pairs inside a paired block are shown as equal.
+    Such a block was NOT aligned line by line: when ``unaligned`` is given, the number of its
+    lines (old plus new) is appended to it, so the view can say so rather than present the
+    pairing as an alignment.
     """
     ops = bounded_opcodes(old, new, autojunk=True)
     if ops is None:
@@ -282,6 +285,8 @@ def refined_opcodes(old: list[str], new: list[str]) -> list[Opcode] | None:
         try:
             sub = _opcodes(a, b, autojunk=False, popular=frozenset(), budget=budget)
         except _OutOfSteps:
+            if unaligned is not None:
+                unaligned.append(len(a) + len(b))
             same_shape = len(a) == len(b) and all(
                 bool(x.strip()) == bool(y.strip()) for x, y in zip(a, b, strict=True))
             if same_shape:

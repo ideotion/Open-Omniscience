@@ -9788,7 +9788,11 @@
   "📍 places": "📍 স্থান",
   "🛒 Draft (": "🛒 খসড়া (",
   "reordered; order not compared": "শুধু ক্রম বদলেছে; ক্রম তুলনা করা হয়নি",
-  "{k} reordered; order not compared": "ক্রম বদলেছে: {k} (ক্রম তুলনা করা হয়নি)",
+  "{k} with lines only moved or reordered": "শুধু লাইন সরানো বা ক্রম বদলানো: {k}",
+  "lines moved; none added or removed": "লাইন সরানো হয়েছে; কোনোটি যোগ বা অপসারণ করা হয়নি",
+  "A tracked legal document's lines were only moved: no line was added or removed.": "একটি ট্র্যাক করা আইনি নথির লাইনগুলো শুধু সরানো হয়েছে: কোনো লাইন যোগ বা অপসারণ করা হয়নি।",
+  "A legal document you track changed compared with the version stored before: its lines were only moved, so no line was added or removed; the stored diff shows each moved line as removed and added. The flag only means a human should read it — it is never a judgement about the law.": "আপনার ট্র্যাক করা একটি আইনি নথি আগে সংরক্ষিত সংস্করণের তুলনায় বদলেছে: এর লাইনগুলো শুধু সরানো হয়েছে, তাই কোনো লাইন যোগ বা অপসারণ করা হয়নি; সংরক্ষিত পার্থক্যে প্রতিটি সরানো লাইন অপসারিত ও যোগ করা হিসেবে দেখায়। চিহ্নটি শুধু বোঝায় যে একজন মানুষের এটি পড়া উচিত — এটি কখনোই আইন সম্পর্কে কোনো রায় নয়।",
+  "{n} changed lines were not aligned line by line (the time bound was reached): they are paired by position, or shown removed and then added, so these counts are not exact.": "{n}টি পরিবর্তিত লাইন লাইন-ধরে মেলানো হয়নি (সময়ের সীমায় পৌঁছানো হয়েছে): সেগুলো অবস্থান অনুযায়ী জোড়া, অথবা আগে অপসারিত ও পরে যোগ করা হিসেবে দেখানো, তাই এই গণনাগুলো সঠিক নয়।",
   "A tracked legal document was only reordered: no line was added or removed, and the order was not compared.": "একটি ট্র্যাক করা আইনি নথির শুধু ক্রম বদলেছে: কোনো লাইন যোগ বা অপসারণ করা হয়নি, এবং ক্রম তুলনা করা হয়নি।",
   "A legal document you track changed compared with the version stored before: its lines were only reordered, so no line was added or removed, and the order was not compared. The flag only means a human should read it — it is never a judgement about the law.": "আপনার ট্র্যাক করা একটি আইনি নথি আগে সংরক্ষিত সংস্করণের তুলনায় বদলেছে: এর লাইনগুলোর শুধু ক্রম বদলেছে, তাই কোনো লাইন যোগ বা অপসারণ করা হয়নি, এবং ক্রম তুলনা করা হয়নি। চিহ্নটি শুধু বোঝায় যে একজন মানুষের এটি পড়া উচিত — এটি কখনোই আইন সম্পর্কে কোনো রায় নয়।"
 }

@@ -88,7 +88,8 @@ def side_by_side(before: str | None, after: str | None, *, context: int = CONTEX
     # Row 1280: aligned within a measured time bound (src/versioned/diff_bound.py); on crafted
     # text the unbounded matcher took 166 s here. Aligned as the stored diffs are, then each
     # replaced block again matching every line; past the bound, the same honest "too-large".
-    bounded = refined_opcodes(a, b)
+    unaligned: list[int] = []
+    bounded = refined_opcodes(a, b, unaligned)
     if bounded is None:
         return {
             "method": "too-large",
@@ -158,6 +159,9 @@ def side_by_side(before: str | None, after: str | None, *, context: int = CONTEX
         "truncated": omitted > 0,
         "omitted_rows": omitted,
         "limits": {"lines": _MAX_DIFF_LINES, "chars": _MAX_DIFF_CHARS},
+        # Lines of replaced blocks left when the time bound was spent: paired by position or
+        # shown removed then added, NOT aligned line by line; the view says so (row 1280).
+        "unaligned_lines": sum(unaligned),
     }
 
 

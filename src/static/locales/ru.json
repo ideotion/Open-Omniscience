@@ -9788,7 +9788,11 @@
   "📍 places": "📍 места",
   "🛒 Draft (": "🛒 Черновик (",
   "reordered; order not compared": "переупорядочено; порядок не сравнивался",
-  "{k} reordered; order not compared": "переупорядочено: {k} (порядок не сравнивался)",
+  "{k} with lines only moved or reordered": "со строками, только перемещёнными или переупорядоченными: {k}",
+  "lines moved; none added or removed": "строки перемещены; ни одна не добавлена и не удалена",
+  "A tracked legal document's lines were only moved: no line was added or removed.": "Строки отслеживаемого правового документа были только перемещены: ни одна строка не добавлена и не удалена.",
+  "A legal document you track changed compared with the version stored before: its lines were only moved, so no line was added or removed; the stored diff shows each moved line as removed and added. The flag only means a human should read it — it is never a judgement about the law.": "Отслеживаемый вами правовой документ изменился по сравнению с ранее сохранённой версией: его строки были только перемещены, поэтому ни одна строка не добавлена и не удалена; сохранённое сравнение показывает каждую перемещённую строку как удалённую и добавленную. Отметка означает лишь, что человеку стоит это прочитать, — это никогда не оценка закона.",
+  "{n} changed lines were not aligned line by line (the time bound was reached): they are paired by position, or shown removed and then added, so these counts are not exact.": "Изменённые строки ({n}) не были сопоставлены построчно (достигнут предел времени): они сопоставлены по позиции или показаны как удалённые, а затем добавленные, поэтому эти числа неточны.",
   "A tracked legal document was only reordered: no line was added or removed, and the order was not compared.": "Отслеживаемый правовой документ был только переупорядочен: ни одна строка не добавлена и не удалена, а порядок не сравнивался.",
   "A legal document you track changed compared with the version stored before: its lines were only reordered, so no line was added or removed, and the order was not compared. The flag only means a human should read it — it is never a judgement about the law.": "Отслеживаемый вами правовой документ изменился по сравнению с ранее сохранённой версией: его строки были только переупорядочены, поэтому ни одна строка не добавлена и не удалена, а порядок не сравнивался. Отметка означает лишь, что человеку стоит это прочитать, — это никогда не оценка закона."
 }

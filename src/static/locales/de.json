@@ -9788,7 +9788,11 @@
   "📍 places": "📍 Orte",
   "🛒 Draft (": "🛒 Entwurf (",
   "reordered; order not compared": "umgeordnet; Reihenfolge nicht verglichen",
-  "{k} reordered; order not compared": "umgeordnet: {k} (Reihenfolge nicht verglichen)",
+  "{k} with lines only moved or reordered": "nur verschobene oder umgeordnete Zeilen: {k}",
+  "lines moved; none added or removed": "Zeilen verschoben; keine hinzugefügt oder entfernt",
+  "A tracked legal document's lines were only moved: no line was added or removed.": "Die Zeilen eines verfolgten Rechtsdokuments wurden nur verschoben: Keine Zeile wurde hinzugefügt oder entfernt.",
+  "A legal document you track changed compared with the version stored before: its lines were only moved, so no line was added or removed; the stored diff shows each moved line as removed and added. The flag only means a human should read it — it is never a judgement about the law.": "Ein Rechtsdokument, das Sie verfolgen, hat sich gegenüber der zuvor gespeicherten Version geändert: Seine Zeilen wurden nur verschoben, es wurde also keine Zeile hinzugefügt oder entfernt; der gespeicherte Unterschied zeigt jede verschobene Zeile als entfernt und hinzugefügt. Die Markierung bedeutet nur, dass ein Mensch es lesen sollte — sie ist nie ein Urteil über das Gesetz.",
+  "{n} changed lines were not aligned line by line (the time bound was reached): they are paired by position, or shown removed and then added, so these counts are not exact.": "{n} geänderte Zeilen wurden nicht Zeile für Zeile abgeglichen (die Zeitgrenze war erreicht): Sie sind nach Position gepaart oder als entfernt und dann hinzugefügt gezeigt, daher sind diese Zahlen nicht genau.",
   "A tracked legal document was only reordered: no line was added or removed, and the order was not compared.": "Ein verfolgtes Rechtsdokument wurde nur umgeordnet: Keine Zeile wurde hinzugefügt oder entfernt, und die Reihenfolge wurde nicht verglichen.",
   "A legal document you track changed compared with the version stored before: its lines were only reordered, so no line was added or removed, and the order was not compared. The flag only means a human should read it — it is never a judgement about the law.": "Ein Rechtsdokument, das Sie verfolgen, hat sich gegenüber der zuvor gespeicherten Version geändert: Seine Zeilen wurden nur umgeordnet, es wurde also keine Zeile hinzugefügt oder entfernt, und die Reihenfolge wurde nicht verglichen. Die Markierung bedeutet nur, dass ein Mensch es lesen sollte — sie ist nie ein Urteil über das Gesetz."
 }

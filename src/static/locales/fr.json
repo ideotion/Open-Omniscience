@@ -9788,7 +9788,11 @@
   "📍 places": "📍 lieux",
   "🛒 Draft (": "🛒 Brouillon (",
   "reordered; order not compared": "réordonné ; ordre non comparé",
-  "{k} reordered; order not compared": "réordonnées : {k} (ordre non comparé)",
+  "{k} with lines only moved or reordered": "lignes seulement déplacées ou réordonnées : {k}",
+  "lines moved; none added or removed": "lignes déplacées ; aucune ajoutée ni supprimée",
+  "A tracked legal document's lines were only moved: no line was added or removed.": "Les lignes d’un document juridique suivi ont seulement été déplacées : aucune ligne n’a été ajoutée ni supprimée.",
+  "A legal document you track changed compared with the version stored before: its lines were only moved, so no line was added or removed; the stored diff shows each moved line as removed and added. The flag only means a human should read it — it is never a judgement about the law.": "Un document juridique que vous suivez a changé par rapport à la version stockée auparavant : ses lignes ont seulement été déplacées, aucune ligne n’a donc été ajoutée ni supprimée ; la différence stockée montre chaque ligne déplacée comme supprimée et ajoutée. Le signalement indique seulement qu’une personne devrait le lire — ce n’est jamais un jugement sur la loi.",
+  "{n} changed lines were not aligned line by line (the time bound was reached): they are paired by position, or shown removed and then added, so these counts are not exact.": "{n} lignes modifiées n’ont pas été alignées ligne par ligne (la limite de temps a été atteinte) : elles sont appariées par position, ou montrées supprimées puis ajoutées, ces chiffres ne sont donc pas exacts.",
   "A tracked legal document was only reordered: no line was added or removed, and the order was not compared.": "Un document juridique suivi a seulement été réordonné : aucune ligne n’a été ajoutée ni supprimée, et l’ordre n’a pas été comparé.",
   "A legal document you track changed compared with the version stored before: its lines were only reordered, so no line was added or removed, and the order was not compared. The flag only means a human should read it — it is never a judgement about the law.": "Un document juridique que vous suivez a changé par rapport à la version stockée auparavant : ses lignes ont seulement été réordonnées, aucune ligne n’a donc été ajoutée ni supprimée, et l’ordre n’a pas été comparé. Le signalement indique seulement qu’une personne devrait le lire — ce n’est jamais un jugement sur la loi."
 }

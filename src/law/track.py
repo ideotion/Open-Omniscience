@@ -24,7 +24,7 @@ from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
 from sqlalchemy import inspect as sa_inspect
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 
 from src.database.models import LawDocument, LawRevision
 from src.database.write import is_integrity_error
@@ -124,6 +124,10 @@ REORDER_ONLY_DIFF = "\n".join([COUNTED_DIFF_NOTE, _COUNTED_REORDER_ONLY])
 #: A row stored before the flag existed (0.7) is recognised by its diff, so every reader
 #: goes through the helpers below rather than the stored columns alone.
 REORDERED_REASON = "reordered"
+#: The same for a revision whose diff was ALIGNED: its moved lines show as removed and added,
+#: but its byte delta is 0 too, and it would otherwise be left out of every change list.
+#: Shown as "lines moved; none added or removed".
+MOVED_REASON = "moved"
 
 
 def is_reorder_only(diff: str | None) -> bool:
@@ -138,18 +142,42 @@ def law_flag_reasons(flag_reasons: str | None, diff: str | None) -> list[str]:
     return reasons
 
 
+def law_reorder_kind(flag_reasons: str | None, diff: str | None) -> str | None:
+    """REORDERED_REASON, MOVED_REASON, or None: whether the revision only moved lines."""
+    reasons = law_flag_reasons(flag_reasons, diff)
+    if REORDERED_REASON in reasons:
+        return REORDERED_REASON
+    return MOVED_REASON if MOVED_REASON in reasons else None
+
+
 def law_is_flagged(flagged: object, diff: str | None) -> bool:
     return bool(flagged) or is_reorder_only(diff)
 
 
+def law_reorder_clause():
+    """SQL: a revision that only moved or reordered lines (0.7 rows by their diff)."""
+    codes = func.coalesce(LawRevision.flag_reasons, "")
+    return or_(
+        func.coalesce(LawRevision.diff, "") == REORDER_ONLY_DIFF,  # never NULL, so ~ is safe
+        ("," + codes + ",").contains("," + REORDERED_REASON + ","),
+        ("," + codes + ",").contains("," + MOVED_REASON + ","),
+    )
+
+
 def law_change_clause():
-    """SQL: a revision that is a change -- a byte delta, or a text that was only reordered."""
-    return or_(LawRevision.delta_bytes != 0, LawRevision.diff == REORDER_ONLY_DIFF)
+    """SQL: a revision that is a change -- a byte delta, or lines only moved or reordered."""
+    return or_(LawRevision.delta_bytes != 0, law_reorder_clause())
 
 
 def law_flagged_clause():
     """SQL: a flagged revision, counting a reorder-only one recorded before R1136."""
     return or_(LawRevision.flagged.is_(True), LawRevision.diff == REORDER_ONLY_DIFF)
+
+
+def _only_moved(old: str, new: str) -> bool:
+    """The same lines, each the same number of times, in another order."""
+    a, b = old.splitlines(), new.splitlines()
+    return len(a) == len(b) and a != b and Counter(a) == Counter(b)
 
 
 def _counted_changes(old: list[str], new: list[str], c_old: Counter[str], c_new: Counter[str]) -> list[str]:
@@ -811,6 +839,11 @@ def track_document(session, fetcher, doc: LawDocument, *, extractor=None, move_t
     if is_reorder_only(diff):
         flag.flagged = True
         flag.reasons.append(REORDERED_REASON)
+    elif delta == 0 and _only_moved(base_text, text):
+        # Aligned, the moved lines show as removed and added; flagged so no list that skips a
+        # 0 byte delta leaves it out (R1136).
+        flag.flagged = True
+        flag.reasons.append(MOVED_REASON)
     rev = LawRevision(
         document_id=doc.id,
         observed_at=now,
@@ -836,6 +869,7 @@ def track_document(session, fetcher, doc: LawDocument, *, extractor=None, move_t
     anchor = "baseline" if basis == "baseline" else "the previous version"
     doc.last_status = (
         f"changed (reordered; order not compared, vs {anchor})" if is_reorder_only(diff)
+        else f"changed (lines moved; none added or removed, vs {anchor})" if MOVED_REASON in flag.reasons
         else f"changed ({delta:+d} bytes vs {anchor})"
     )
     doc.latest_text = text

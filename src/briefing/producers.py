@@ -1864,7 +1864,7 @@ def law_change(session) -> list[Card]:
     """Recently flagged changes to tracked legal documents (a watch signal, never a verdict)."""
     from src.catalog.countries import country_display_code
     from src.database.models import LawDocument, LawRevision
-    from src.law.track import is_reorder_only, law_flag_reasons, law_flagged_clause
+    from src.law.track import MOVED_REASON, REORDERED_REASON, law_flag_reasons, law_flagged_clause, law_reorder_kind
 
     rows = (
         session.query(LawRevision, LawDocument)
@@ -1878,7 +1878,7 @@ def law_change(session) -> list[Card]:
     cards: list[Card] = []
     for rev, doc in rows:
         reason_codes = law_flag_reasons(rev.flag_reasons, rev.diff)
-        reordered = is_reorder_only(rev.diff)
+        kind = law_reorder_kind(rev.flag_reasons, rev.diff)
         reasons = ", ".join(reason_codes)
         reason_count = len(reason_codes)
         # The jurisdiction as every surface shows it (Q301 step 1): `FRA`, `GBR` for the
@@ -1902,7 +1902,15 @@ def law_change(session) -> list[Card]:
                     "it — it is never a judgement about the law.",
                     math_rows,
                 )
-                if reordered
+                if kind == REORDERED_REASON
+                else _trigger(
+                    "A legal document you track changed compared with the version stored "
+                    "before: its lines were only moved, so no line was added or removed; the "
+                    "stored diff shows each moved line as removed and added. The flag only "
+                    "means a human should read it — it is never a judgement about the law.",
+                    math_rows,
+                )
+                if kind == MOVED_REASON
                 else _trigger(
                     "A legal document you track changed compared with the version stored "
                     "before, and the size of the change tripped a flag. The flag only means "
@@ -1920,7 +1928,12 @@ def law_change(session) -> list[Card]:
                             "A tracked legal document was only reordered: no line was added or "
                             "removed, and the order was not compared."
                         )
-                        if reordered
+                        if kind == REORDERED_REASON
+                        else frame(
+                            "A tracked legal document's lines were only moved: no line was added "
+                            "or removed."
+                        )
+                        if kind == MOVED_REASON
                         else frame(
                             "A tracked legal document changed by {delta} bytes vs its baseline "
                             "— {reasons}.",

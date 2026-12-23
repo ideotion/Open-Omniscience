@@ -9788,7 +9788,11 @@
   "📍 places": "📍 tempat",
   "🛒 Draft (": "🛒 Draf (",
   "reordered; order not compared": "hanya diurutkan ulang; urutan tidak dibandingkan",
-  "{k} reordered; order not compared": "diurutkan ulang: {k} (urutan tidak dibandingkan)",
+  "{k} with lines only moved or reordered": "dengan baris yang hanya dipindah atau diurutkan ulang: {k}",
+  "lines moved; none added or removed": "baris dipindah; tidak ada yang ditambahkan atau dihapus",
+  "A tracked legal document's lines were only moved: no line was added or removed.": "Baris-baris dokumen hukum yang dilacak hanya dipindah: tidak ada baris yang ditambahkan atau dihapus.",
+  "A legal document you track changed compared with the version stored before: its lines were only moved, so no line was added or removed; the stored diff shows each moved line as removed and added. The flag only means a human should read it — it is never a judgement about the law.": "Dokumen hukum yang Anda lacak berubah dibanding versi yang disimpan sebelumnya: baris-barisnya hanya dipindah, sehingga tidak ada baris yang ditambahkan atau dihapus; perbedaan yang disimpan menampilkan setiap baris yang dipindah sebagai dihapus dan ditambahkan. Tanda ini hanya berarti seseorang perlu membacanya — tidak pernah merupakan penilaian atas hukum.",
+  "{n} changed lines were not aligned line by line (the time bound was reached): they are paired by position, or shown removed and then added, so these counts are not exact.": "{n} baris yang berubah tidak diselaraskan baris demi baris (batas waktu tercapai): baris itu dipasangkan menurut posisi, atau ditampilkan dihapus lalu ditambahkan, jadi angka-angka ini tidak tepat.",
   "A tracked legal document was only reordered: no line was added or removed, and the order was not compared.": "Dokumen hukum yang dilacak hanya diurutkan ulang: tidak ada baris yang ditambahkan atau dihapus, dan urutannya tidak dibandingkan.",
   "A legal document you track changed compared with the version stored before: its lines were only reordered, so no line was added or removed, and the order was not compared. The flag only means a human should read it — it is never a judgement about the law.": "Dokumen hukum yang Anda lacak berubah dibanding versi yang disimpan sebelumnya: baris-barisnya hanya diurutkan ulang, sehingga tidak ada baris yang ditambahkan atau dihapus, dan urutannya tidak dibandingkan. Tanda ini hanya berarti seseorang perlu membacanya — tidak pernah merupakan penilaian atas hukum."
 }

@@ -244,7 +244,7 @@ def reader_payload(db: Session, page: WikiPage) -> dict:
                 "delta_bytes": r["delta"],
                 # One payload shape with the law reader (R1136): a wiki revision is never
                 # recorded as a reorder-only version.
-                "reordered": False,
+                "reorder": None,
                 "local_url": None,
                 "external_url": revision_url(page.wiki, r["revid"])
                 if str(r["revid"]).isdigit()

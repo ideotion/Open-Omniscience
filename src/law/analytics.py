@@ -37,7 +37,7 @@ from sqlalchemy.orm import Session
 
 from src.database.models import LawDocument, LawRevision
 from src.law.lane_models import LawProvision
-from src.law.track import is_reorder_only
+from src.law.track import law_reorder_kind
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from collections.abc import Sequence
@@ -400,7 +400,7 @@ def changed_this_week(session: Session, *, days: int = 7, now: datetime | None =
             },
         )
         item["changes"] += 1
-        if is_reorder_only(rev.diff):  # R1136: said beside the count, never hidden in it
+        if law_reorder_kind(rev.flag_reasons, rev.diff):  # R1136: said beside the count, never hidden
             item["reordered"] += 1
         if item["newest"] is None or stamp.isoformat() > item["newest"]:
             item["newest"] = stamp.isoformat()

@@ -9788,7 +9788,11 @@
   "📍 places": "📍 場所",
   "🛒 Draft (": "🛒 草稿 (",
   "reordered; order not compared": "並べ替えのみ（順序は比較せず）",
-  "{k} reordered; order not compared": "並べ替えのみ：{k} 件（順序は比較せず）",
+  "{k} with lines only moved or reordered": "行の移動・並べ替えのみ：{k} 件",
+  "lines moved; none added or removed": "行の移動のみ（追加・削除なし）",
+  "A tracked legal document's lines were only moved: no line was added or removed.": "追跡中の法的文書は行が移動しただけです。追加・削除された行はありません。",
+  "A legal document you track changed compared with the version stored before: its lines were only moved, so no line was added or removed; the stored diff shows each moved line as removed and added. The flag only means a human should read it — it is never a judgement about the law.": "追跡中の法的文書が、以前に保存した版から変わりました。行が移動しただけなので、追加・削除された行はありません。保存された差分では、移動した各行が削除と追加として表示されます。この印は人が読むべきだという意味にすぎず、法律についての判断ではありません。",
+  "{n} changed lines were not aligned line by line (the time bound was reached): they are paired by position, or shown removed and then added, so these counts are not exact.": "変更された {n} 行は行単位で対応付けられていません（時間の上限に達しました）。位置で組み合わせるか、削除してから追加したものとして表示しているため、これらの件数は正確ではありません。",
   "A tracked legal document was only reordered: no line was added or removed, and the order was not compared.": "追跡中の法的文書は並べ替えられただけです。追加・削除された行はなく、順序は比較していません。",
   "A legal document you track changed compared with the version stored before: its lines were only reordered, so no line was added or removed, and the order was not compared. The flag only means a human should read it — it is never a judgement about the law.": "追跡中の法的文書が、以前に保存した版から変わりました。行が並べ替えられただけなので、追加・削除された行はなく、順序は比較していません。この印は人が読むべきだという意味にすぎず、法律についての判断ではありません。"
 }

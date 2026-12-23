@@ -9788,7 +9788,11 @@
   "📍 places": "📍 أماكن",
   "🛒 Draft (": "🛒 المسودة (",
   "reordered; order not compared": "أُعيد ترتيبه؛ لم يُقارَن الترتيب",
-  "{k} reordered; order not compared": "أُعيد ترتيبها: {k} (لم يُقارَن الترتيب)",
+  "{k} with lines only moved or reordered": "بأسطر نُقلت أو أُعيد ترتيبها فقط: {k}",
+  "lines moved; none added or removed": "نُقلت أسطر؛ لم يُضَف أي سطر ولم يُحذف",
+  "A tracked legal document's lines were only moved: no line was added or removed.": "نُقلت أسطر وثيقة قانونية متتبَّعة فقط: لم يُضَف أي سطر ولم يُحذف.",
+  "A legal document you track changed compared with the version stored before: its lines were only moved, so no line was added or removed; the stored diff shows each moved line as removed and added. The flag only means a human should read it — it is never a judgement about the law.": "تغيّرت وثيقة قانونية تتتبّعها مقارنة بالإصدار المخزَّن من قبل: نُقلت أسطرها فقط، فلم يُضَف أي سطر ولم يُحذف؛ ويُظهر الفرق المخزَّن كل سطر منقول على أنه محذوف ومضاف. لا تعني العلامة إلا أن على إنسان قراءتها — وليست أبدًا حكمًا على القانون.",
+  "{n} changed lines were not aligned line by line (the time bound was reached): they are paired by position, or shown removed and then added, so these counts are not exact.": "لم تُطابَق الأسطر المتغيّرة ({n}) سطرًا بسطر (بُلغ حدّ الوقت): فهي مقترنة بحسب موضعها، أو معروضة محذوفةً ثم مضافة، لذا هذه الأعداد ليست دقيقة.",
   "A tracked legal document was only reordered: no line was added or removed, and the order was not compared.": "وثيقة قانونية متتبَّعة أُعيد ترتيبها فقط: لم يُضَف أي سطر ولم يُحذف، ولم يُقارَن الترتيب.",
   "A legal document you track changed compared with the version stored before: its lines were only reordered, so no line was added or removed, and the order was not compared. The flag only means a human should read it — it is never a judgement about the law.": "تغيّرت وثيقة قانونية تتتبّعها مقارنة بالإصدار المخزَّن من قبل: أُعيد ترتيب أسطرها فقط، فلم يُضَف أي سطر ولم يُحذف، ولم يُقارَن الترتيب. لا تعني العلامة إلا أن على إنسان قراءتها — وليست أبدًا حكمًا على القانون."
 }

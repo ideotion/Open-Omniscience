@@ -1016,7 +1016,7 @@
     // node equal to a key, and a bare "legislation" key would also translate a corpus
     // keyword spelled that way on a surface that does not opt out (LESSONS 2026-09-16).
     // R1136: a revision that only reordered the text is flagged; its 0-byte delta never reads as "no change".
-    const _LAW_FLAG_LABEL = { large_removal: "large removal", large_addition: "large addition", reordered: "reordered; order not compared" };
+    const _LAW_FLAG_LABEL = { large_removal: "large removal", large_addition: "large addition", reordered: "reordered; order not compared", moved: "lines moved; none added or removed" };
     const _LAW_CATEGORY_LABEL = { legislation: "Legislation", ip: "Intellectual property" };
     function _lawCodeLabel(map, code) {
       const tr = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);

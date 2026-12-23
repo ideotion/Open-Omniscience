@@ -132,6 +132,10 @@ def test_the_law_api_lists_counts_and_flags_it(db, monkeypatch, stored):
         assert rows[0]["flag_reasons"] == [track.REORDERED_REASON]
     st = law_status(db=db)
     assert st["changes"] == 1 and st["flagged"] == 1
+    from src.api.law import law_documents
+
+    listed = [d for d in law_documents(db=db)["documents"] if d["id"] == doc.id]
+    assert listed and listed[0]["flagged"] == 1, listed
     revs = law_document(doc.id, db=db)["revisions"]
     mine = [r for r in revs if r["diff"] == track.REORDER_ONLY_DIFF]
     assert mine and mine[0]["flagged"] is True and mine[0]["flag_reasons"] == [track.REORDERED_REASON]
@@ -184,14 +188,24 @@ def test_this_week_names_the_reordered_versions(db):
     assert len(items) == 1 and items[0]["changes"] == 2 and items[0]["reordered"] == 1
 
 
-def test_the_bulletin_counts_and_names_it_apart_from_the_large_ones(db):
+@pytest.mark.parametrize("stored", ["legacy", "tracked"])
+def test_the_bulletin_counts_and_names_it_apart_from_the_large_ones(db, stored):
     from src.bulletin import sections
     from src.bulletin.i18n import Translator
     from src.bulletin.period import resolve_period
     from src.bulletin.render import _section_groups
 
     doc = _doc(db)
-    _legacy_row(db, doc)
+    if stored == "legacy":
+        _legacy_row(db, doc)
+    else:  # as track_document stores it now: flagged, with its reason
+        db.add(LawRevision(document_id=doc.id, observed_at=datetime.now(UTC), content_hash="h-t", size=100,
+                           delta_bytes=0, diff=track.REORDER_ONLY_DIFF, flagged=True,
+                           flag_reasons=track.REORDERED_REASON, diff_basis="previous"))
+    # A flagged large change whose diff was never stored (NULL) still counts as large.
+    db.add(LawRevision(document_id=doc.id, observed_at=datetime.now(UTC), content_hash="h-null", size=8000,
+                       delta_bytes=4000, diff=None, flagged=True, flag_reasons="large_addition",
+                       diff_basis="previous"))
     big = LawRevision(document_id=doc.id, observed_at=datetime.now(UTC), content_hash="h3", size=9000,
                       delta_bytes=5000, diff="+x", flagged=True, flag_reasons="large_addition",
                       diff_basis="previous")
@@ -199,15 +213,16 @@ def test_the_bulletin_counts_and_names_it_apart_from_the_large_ones(db):
     db.commit()
     period = resolve_period("weekly", end=(datetime.now(UTC) + timedelta(days=1)).date())
     out = sections.changes_of_record(db, period)
-    assert out["law_revisions"] == 2
-    assert out["law_revisions_flagged"] == 1  # the large one only
+    assert out["law_revisions"] == 3
+    assert out["law_revisions_flagged"] == 2  # the two large ones, never the reorder
     assert out["law_revisions_reordered"] == 1
     ex = {e["delta_bytes"]: e for e in out["law_examples"]}
-    assert ex[0]["reordered"] is True and ex[0]["flagged"] is False
-    assert ex[5000]["reordered"] is False and ex[5000]["flagged"] is True
+    assert ex[0]["reorder"] == "reordered" and ex[0]["flagged"] is False
+    assert ex[5000]["reorder"] is None and ex[5000]["flagged"] is True
+    assert ex[4000]["reorder"] is None and ex[4000]["flagged"] is True
     rows = [d for _label, items in _section_groups(out, Translator("en")) for _s, d in items]
     assert any("reordered; order not compared" in d for d in rows), rows
-    assert any("1 flagged as large, 1 reordered; order not compared" in d for d in rows), rows
+    assert any("2 flagged as large, 1 with lines only moved or reordered" in d for d in rows), rows
 
 
 def test_the_living_tab_colours_law_lines_by_sign_and_names_the_reason():
@@ -216,19 +231,25 @@ def test_the_living_tab_colours_law_lines_by_sign_and_names_the_reason():
     assert 'const head = !law && (l.startsWith("+++")' in js
     assert "livingDiffHtml(c.diff, true)" in js
     assert 'x === "reordered" ? t("reordered; order not compared") : x' in js
-    assert '"{k} reordered; order not compared"' in js
+    assert '"{k} with lines only moved or reordered"' in js
+    assert 'x === "moved" ? t("lines moved; none added or removed")' in js
     gov = (ROOT / "src" / "static" / "app-gov-law.js").read_text(encoding="utf-8")
-    assert 'reordered: "reordered; order not compared"' in gov
+    assert 'reordered: "reordered; order not compared", moved: "lines moved; none added or removed"' in gov
 
 
 _APP_KEYS = (
     "reordered; order not compared",
-    "{k} reordered; order not compared",
+    "{k} with lines only moved or reordered",
     "A tracked legal document was only reordered: no line was added or removed, and the order was not compared.",
+    "lines moved; none added or removed",
+    "A tracked legal document's lines were only moved: no line was added or removed.",
+    "{n} changed lines were not aligned line by line (the time bound was reached): they are paired by "
+    "position, or shown removed and then added, so these counts are not exact.",
 )
 _BULLETIN_KEYS = (
     "reordered; order not compared",
-    "{n} ({flagged} flagged as large, {reordered} reordered; order not compared)",
+    "lines moved; none added or removed",
+    "{n} ({flagged} flagged as large, {reordered} with lines only moved or reordered)",
 )
 
 
@@ -237,7 +258,8 @@ def test_every_string_ships_in_twelve_languages_with_its_placeholders(lang):
     app = json.loads((LOCALES / f"{lang}.json").read_text(encoding="utf-8"))
     for k in _APP_KEYS:
         assert app.get(k), (lang, k)
-        assert ("{k}" in k) == ("{k}" in app[k]), (lang, k)
+        for hole in ("{k}", "{n}"):
+            assert (hole in k) == (hole in app[k]), (lang, k, hole)
     if lang == "en":
         return
     bul = json.loads((BULLETIN / f"{lang}.json").read_text(encoding="utf-8"))
@@ -257,10 +279,11 @@ def test_the_version_picker_names_a_reordered_version(db):
     db.commit()
     _legacy_row(db, doc, full_text="b\na")
     versions = reader_payload(db, doc)["versions"]
-    flags = sorted(bool(v["reordered"]) for v in versions)
-    assert flags == [False, True], versions
+    kinds = sorted(str(v["reorder"]) for v in versions)
+    assert kinds == ["None", "reordered"], versions
     js = (ROOT / "src" / "static" / "ooversions.js").read_text(encoding="utf-8")
-    assert 'if (v.reordered) s += " · " + t("reordered; order not compared");' in js
+    assert 'if (v.reorder === "reordered") s += " · " + t("reordered; order not compared");' in js
+    assert 'else if (v.reorder === "moved") s += " · " + t("lines moved; none added or removed");' in js
 
 
 def test_the_exported_card_text_says_reordered(db):
@@ -273,3 +296,61 @@ def test_the_exported_card_text_says_reordered(db):
     card = law_change(db)[0].to_dict()
     assert "was only reordered" in card["summary"]
     assert "+0 bytes" not in card["summary"]
+
+
+def test_a_move_that_aligns_is_flagged_moved_and_listed(db):
+    """The read of the first R1136 build: aligned (the default for a law that fits the bound), a
+    move is stored as removed and added lines with a 0 byte delta, and was left out of every list."""
+    from src.api.law import law_changes, law_status
+    from src.briefing.producers import law_change
+
+    doc = _doc(db)
+    f = _Fetcher()
+    f.page = _html(_LINES)
+    track.track_document(db, f, doc)
+    f.page = _html(_LINES[15:] + _LINES[:15])
+    res = track.track_document(db, f, doc)
+    assert res["delta_bytes"] == 0 and res["flagged"] is True
+    assert res["flag_reasons"] == [track.MOVED_REASON]
+    assert "lines moved; none added or removed" in doc.last_status and doc.last_status.startswith("changed (")
+    rows = law_changes(limit=50, db=db)["changes"]
+    assert len(rows) == 1 and rows[0]["flag_reasons"] == [track.MOVED_REASON]
+    assert law_status(db=db)["changes"] == 1
+    card = law_change(db)[0].to_dict()
+    assert "lines were only moved: no line was added or removed." in card["summary"]
+
+
+def test_a_same_length_edit_is_not_called_a_move(db):
+    doc = _doc(db)
+    f = _Fetcher()
+    f.page = _html(_LINES)
+    track.track_document(db, f, doc)
+    f.page = _html(_LINES[:-1] + [_LINES[-1].replace("29", "92")])
+    res = track.track_document(db, f, doc)
+    assert res["delta_bytes"] == 0 and track.MOVED_REASON not in res["flag_reasons"]
+
+
+def test_the_ingest_report_names_the_reorder(db):
+    from src.law.ingest_report import law_ingest_report
+
+    doc = _doc(db)
+    _legacy_row(db, doc)
+    rows = law_ingest_report(db)["per_document"]
+    assert len(rows) == 1, rows
+    assert rows[0]["latest_small_revision"]["reorder"] == "reordered"
+
+
+def test_the_compare_view_says_when_blocks_were_not_aligned(monkeypatch):
+    import src.versioned.diff_bound as bound
+    from src.versioned.compare import side_by_side
+
+    a = [f"| {'abc'[i % 3]}" for i in range(300)]
+    b = ["| x"] + a[:-1]
+    monkeypatch.setattr(bound, "COUNTED_MAX_STEPS", 0)
+    out = side_by_side("\n".join(a), "\n".join(b))
+    assert out["method"] == "line" and out["unaligned_lines"] == 600, out["unaligned_lines"]
+    monkeypatch.setattr(bound, "COUNTED_MAX_STEPS", 10**9)
+    full = side_by_side("\n".join(a), "\n".join(b))
+    assert full["method"] == "line" and full["unaligned_lines"] == 0
+    js = (ROOT / "src" / "static" / "ooversions.js").read_text(encoding="utf-8")
+    assert "c.unaligned_lines ?" in js

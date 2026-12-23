@@ -679,8 +679,10 @@ def _section_groups(section: dict, T: Translator) -> list[tuple[str, list[tuple[
         delta = r.get("delta_bytes")
         if delta is not None:
             bits.append(T.f("{n} bytes changed", n=_fmt(delta)))
-        if r.get("reordered"):
+        if r.get("reorder") == "reordered":
             bits.append(T.t("reordered; order not compared"))  # R1136, never "no change"
+        elif r.get("reorder") == "moved":
+            bits.append(T.t("lines moved; none added or removed"))
         elif r.get("flagged"):
             bits.append(T.t("flagged as large"))
         changes.append((str(r.get("title") or "—"), " · ".join(bits)))
@@ -710,7 +712,7 @@ def _section_groups(section: dict, T: Translator) -> list[tuple[str, list[tuple[
             (
                 T.t("Law revisions"),
                 T.f(
-                    "{n} ({flagged} flagged as large, {reordered} reordered; order not compared)",
+                    "{n} ({flagged} flagged as large, {reordered} with lines only moved or reordered)",
                     n=_fmt(section["law_revisions"]),
                     flagged=_fmt(section.get("law_revisions_flagged")),
                     reordered=_fmt(section.get("law_revisions_reordered")),

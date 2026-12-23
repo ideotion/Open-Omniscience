@@ -9788,7 +9788,11 @@
   "📍 places": "📍 地点",
   "🛒 Draft (": "🛒 草稿 (",
   "reordered; order not compared": "仅重新排序；未比较顺序",
-  "{k} reordered; order not compared": "重新排序：{k}（未比较顺序）",
+  "{k} with lines only moved or reordered": "仅移动或重新排序了行：{k}",
+  "lines moved; none added or removed": "行被移动；没有增加或删除任何一行",
+  "A tracked legal document's lines were only moved: no line was added or removed.": "一份被跟踪的法律文件的各行仅被移动：没有增加或删除任何一行。",
+  "A legal document you track changed compared with the version stored before: its lines were only moved, so no line was added or removed; the stored diff shows each moved line as removed and added. The flag only means a human should read it — it is never a judgement about the law.": "您跟踪的一份法律文件与此前存储的版本相比发生了变化：它的各行仅被移动，因此没有增加或删除任何一行；存储的差异把每一行被移动的内容显示为删除和增加。该标记仅表示应由人来阅读——它从不是对法律的评判。",
+  "{n} changed lines were not aligned line by line (the time bound was reached): they are paired by position, or shown removed and then added, so these counts are not exact.": "有 {n} 行变更未逐行对齐（已达到时间上限）：它们按位置配对，或显示为先删除后增加，因此这些计数并不精确。",
   "A tracked legal document was only reordered: no line was added or removed, and the order was not compared.": "一份被跟踪的法律文件仅被重新排序：没有增加或删除任何一行，也未比较顺序。",
   "A legal document you track changed compared with the version stored before: its lines were only reordered, so no line was added or removed, and the order was not compared. The flag only means a human should read it — it is never a judgement about the law.": "您跟踪的一份法律文件与此前存储的版本相比发生了变化：它的各行仅被重新排序，因此没有增加或删除任何一行，也未比较顺序。该标记仅表示应由人来阅读——它从不是对法律的评判。"
 }
