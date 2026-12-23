@@ -434,7 +434,10 @@ Alembic は**リポジトリのルート**（`alembic.ini`、`migrations/`）で
   同じエンベロープは HTTP ヘッダー（`X-OO-Export-Schema`、`X-OO-App-Version`、
   `X-OO-Generated-At`、`X-OO-Query`）として伝わります。列は順序を保ち、新しい列は常に末尾にのみ
   追加されます：`Fetched From Host`（キュー項目 61）は、リダイレクトを経た後にページを取得したホストで、
-  記録されていない場合は空です。JSON エクスポートではこれを `fetched_host` として持ちます。
+  記録されていない場合は空です（JSON エクスポートではこれを `fetched_host` として持ちます）。続いて
+  `Feed Entry Date (no date of its own)`（行 457）、さらに `Cap Applied` と `Matches Total`
+  （行 1137、R1080：検索の上限または ID セットの上限が適用されたかどうか、および数えられた場合の
+  正確な一致件数。上限が適用されたファイルの名前は `articles-capped.csv` です）が続きます。
 - **引用グラフ**（`/api/links/export.graphml`、`.json`）：誰が誰を引用しているかのグラフ
   （保存された記事 → 外部の登録可能ドメイン）。**件数のみ — 推定された信用度もスコアもありません**。
   注意書きはファイル自体に埋め込まれています。GraphML は

@@ -2085,7 +2085,7 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
   As duas ações **irreversíveis** ficam uma seção mais abaixo, em **Avançado →
   Desinstalar e apagar**, deliberadamente longe de tudo o que está acima:
 
-  - **Apagamento de emergência** — exclui de forma irreversível o corpus e as chaves desta máquina, e o que esta página guardava no armazenamento do navegador (suas abas de pesquisa, entre outros)
+  - **Apagamento de emergência** — exclui de forma irreversível o corpus e as chaves desta máquina, os arquivos de log do aplicativo (em um checkout git, todos os arquivos no nível superior da sua própria pasta `audit/`; em outros lugares, como uma pasta definida com `OO_AUDIT_DIR` ou uma instalação empacotada, apenas os arquivos com os nomes de log do aplicativo; uma subpasta é deixada e nomeada), e o que esta página guardava no armazenamento do navegador (suas abas de pesquisa, entre outros)
     (com dupla confirmação). **O histórico e o cache do próprio navegador estão fora do alcance do aplicativo:** o histórico guarda os endereços das páginas que você abriu, pesquisas incluídas, e as versões até a 0.6.0 também deixavam o cache guardar os artigos que você leu. Limpe-os no próprio navegador (*Limpar dados de navegação*: histórico de navegação e arquivos em cache). **Limite:** sobrescrever no próprio lugar *não* garante
     que os dados sejam irrecuperáveis em SSD/flash — para isso, use criptografia de disco inteiro (LUKS/Qubes/Tails)
     e destrua a chave. Há também uma CLI `panic` e um modo de execução `--ephemeral`
@@ -3822,9 +3822,17 @@ sem ele, você recebe uma mensagem honesta de "não acessível".
 
 - As exportações legíveis por máquina agora seguem um contrato estável (`oo-export-1`): as exportações JSON são
   envelopes autodescritivos (esquema, versão do aplicativo, data de geração, a consulta exata, contagem);
-  as colunas CSV mantêm sua ordem, com a mesma proveniência dos cabeçalhos HTTP `X-OO-*`. A última
-  coluna, **Fetched From Host** (`fetched_host` no JSON), é o host de onde a página foi efetivamente
+  as colunas CSV mantêm sua ordem, com a mesma proveniência dos cabeçalhos HTTP `X-OO-*`. Novas colunas
+  são apenas acrescentadas ao final. **Fetched From Host** (`fetched_host` no JSON) é o host de onde a página foi efetivamente
   buscada após seus redirecionamentos; fica vazia para um artigo armazenado antes de esse dado ser registrado.
+  **Feed Entry Date** vem logo depois. As duas últimas, **Cap Applied** e **Matches Total**,
+  dizem em cada linha se a pesquisa atingiu seu limite (o arquivo contém apenas os candidatos mais relevantes;
+  os filtros ainda podem ter deixado todas as correspondências entre eles), ou se um conjunto escolhido de mais de
+  1,000 ids foi cortado para os seus primeiros 1,000 (um id além deles que repete um já incluído não conta),
+  e quantos artigos corresponderam no total
+  (um id repetido conta uma vez; vazio quando essa contagem não pôde ser feita, quando um conjunto escolhido foi cortado,
+  ou quando partes da biblioteca não foram lidas: "false" com um total vazio significa que o arquivo ainda pode deixar de fora
+  artigos guardados em uma parte). Em qualquer dos dois casos limitados, o arquivo se chama `articles-capped.csv`.
 - O **grafo de citações** — quais domínios externos os seus artigos armazenados citam, apenas contagens,
   sem credibilidade inferida — é exportado como GraphML (`/api/links/export.graphml`) para
   Gephi/yEd/NetworkX, ou JSON.

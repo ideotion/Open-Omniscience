@@ -435,7 +435,10 @@ Ekspor yang dapat dibaca mesin membawa kontrak yang stabil dan menjelaskan dirin
   amplop yang sama dibawa sebagai header HTTP (`X-OO-Export-Schema`, `X-OO-App-Version`,
   `X-OO-Generated-At`, `X-OO-Query`). Kolom-kolom mempertahankan urutannya, dan kolom baru hanya
   pernah ditambahkan di akhir: `Fetched From Host` (butir antrean 61), host tempat halaman diambil setelah
-  pengalihannya, kosong bila tidak tercatat; ekspor JSON membawanya sebagai `fetched_host`.
+  pengalihannya, kosong bila tidak tercatat (ekspor JSON membawanya sebagai `fetched_host`); lalu
+  `Feed Entry Date (no date of its own)` (baris 457); lalu `Cap Applied` dan `Matches Total`
+  (baris 1137, R1080: apakah batas pencarian atau batas set id berlaku, dan jumlah persis
+  kecocokan bila jumlah itu dapat dihitung; file yang terbatasi bernama `articles-capped.csv`).
 - **Graf sitasi** (`/api/links/export.graphml`, `.json`): graf siapa-mengutip-siapa
   (artikel tersimpan → domain eksternal yang dapat didaftarkan). **Hanya jumlah — tanpa kredibilitas
   yang disimpulkan, tanpa skor**; catatan peringatannya tertanam dalam berkas itu sendiri. GraphML dapat dibuka di

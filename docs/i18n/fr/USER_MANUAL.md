@@ -2193,7 +2193,7 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
   Les deux actions **irréversibles** se trouvent une section plus bas, sous **Avancé →
   Désinstaller et effacer**, délibérément à l'écart de tout ce qui précède :
 
-  - **Effacement d’urgence** — supprime de façon irréversible le corpus et les clés sur cette machine, ainsi que ce que cette page gardait dans le stockage du navigateur (vos onglets de recherche, entre autres)
+  - **Effacement d’urgence** — supprime de façon irréversible le corpus et les clés sur cette machine, les fichiers journaux de l’application (dans un checkout git, chaque fichier au premier niveau de son propre dossier `audit/` ; ailleurs, comme un dossier défini avec `OO_AUDIT_DIR` ou une installation empaquetée, seulement les fichiers portant les noms des journaux de l’application ; un sous-dossier est laissé en place et nommé), ainsi que ce que cette page gardait dans le stockage du navigateur (vos onglets de recherche, entre autres)
     (double confirmation). **L’historique et le cache propres à votre navigateur sont hors de portée de l’application :** son historique garde les adresses des pages ouvertes, recherches comprises, et les versions jusqu’à 0.6.0 laissaient aussi son cache garder les articles lus. Effacez-les dans le navigateur lui-même (*Effacer les données de navigation* : historique de navigation et fichiers en cache). **Limite :** l'écrasement sur place ne garantit *pas* l'impossibilité
     de récupération sur SSD/mémoire flash — pour cela, utilisez le chiffrement intégral du disque (LUKS/Qubes/Tails)
     et détruisez la clé. Il existe aussi une commande CLI `panic` et un mode d'exécution `--ephemeral`
@@ -3930,9 +3930,17 @@ sans lui, vous obtenez un message honnête « injoignable ».
 
 - Les exports lisibles par machine suivent désormais un contrat stable (`oo-export-1`) : les exports JSON sont
   des enveloppes auto-descriptives (schéma, version de l'application, date de génération, requête exacte, nombre) ;
-  les colonnes CSV gardent leur ordre, avec la même provenance que les en-têtes HTTP `X-OO-*`. La dernière
-  colonne, **Fetched From Host** (`fetched_host` en JSON), est l'hôte depuis lequel la page a réellement été
+  les colonnes CSV gardent leur ordre, avec la même provenance que les en-têtes HTTP `X-OO-*`. Les nouvelles
+  colonnes ne sont jamais qu'ajoutées à la fin. **Fetched From Host** (`fetched_host` en JSON) est l'hôte depuis lequel la page a réellement été
   récupérée après ses redirections ; elle est vide pour un article enregistré avant que cette information ne soit consignée.
+  **Feed Entry Date** la suit. Les deux dernières, **Cap Applied** et **Matches Total**, disent sur chaque ligne si la
+  recherche a atteint son plafond (le fichier ne contient que ses candidats les plus pertinents ; les filtres peuvent
+  quand même avoir laissé toutes les correspondances parmi eux), ou si un ensemble choisi de plus de 1 000 identifiants
+  a été coupé à ses 1 000 premiers (un identifiant au-delà qui répète un identifiant déjà inclus ne compte pas), et
+  combien d'articles correspondaient en tout (un identifiant répété compte une fois ; vide lorsque ce décompte n'a pas
+  pu être fait, lorsqu'un ensemble choisi a été coupé, ou lorsque des parties de la bibliothèque n'ont pas été lues :
+  « false » avec un total vide signifie qu'il peut encore manquer au fichier des articles conservés dans une partie).
+  Dans les deux cas plafonnés, le fichier s'appelle `articles-capped.csv`.
 - Le **graphe des citations** — quels domaines externes vos articles enregistrés citent, uniquement des décomptes,
   aucune crédibilité déduite — s'exporte en GraphML (`/api/links/export.graphml`) pour
   Gephi/yEd/NetworkX, ou en JSON.

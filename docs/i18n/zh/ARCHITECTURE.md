@@ -434,7 +434,10 @@ Alembic 配置在**仓库根目录**（`alembic.ini`、`migrations/`）。Alembi
   同样的封套以 HTTP 头的形式传递（`X-OO-Export-Schema`、`X-OO-App-Version`、
   `X-OO-Generated-At`、`X-OO-Query`）。各列保持原有顺序，新列只会
   追加在末尾：`Fetched From Host`（队列事项 61），即页面在经过重定向后
-  实际抓取所用的主机，未记录时为空；JSON 导出中对应的字段为 `fetched_host`。
+  实际抓取所用的主机，未记录时为空（JSON 导出中对应的字段为 `fetched_host`）；然后是
+  `Feed Entry Date (no date of its own)`（第 457 行）；然后是 `Cap Applied` 和 `Matches Total`
+  （第 1137 行，R1080：是否触及了搜索上限或 id 集合的上限，以及在能够计数时的确切
+  匹配数；受上限限制的文件名为 `articles-capped.csv`）。
 - **引用图**（`/api/links/export.graphml`、`.json`）：谁引用谁的关系图
   （已存储的文章 → 外部可注册域名）。**只有计数——没有推断出的
   可信度，没有评分**；注意事项就嵌入在文件本身中。GraphML 可在

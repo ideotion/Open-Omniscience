@@ -2081,7 +2081,7 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
   Dua tindakan yang **tidak dapat dibatalkan** berada satu bagian lebih ke bawah, di **Lanjutan →
   Copot pemasangan dan hapus**, sengaja dijauhkan dari semua yang ada di atas:
 
-  - **Hapus darurat** — menghapus korpus dan kunci di mesin ini secara permanen, beserta apa yang disimpan halaman ini di penyimpanan peramban (antara lain tab pencarian Anda)
+  - **Hapus darurat** — menghapus korpus dan kunci di mesin ini secara permanen, file log aplikasi (dalam checkout git, setiap file di tingkat teratas folder `audit/` miliknya sendiri; di tempat lain, seperti folder yang ditetapkan dengan `OO_AUDIT_DIR` atau instalasi terpaket, hanya file yang bernama log aplikasi; subfolder dibiarkan dan disebutkan namanya), beserta apa yang disimpan halaman ini di penyimpanan peramban (antara lain tab pencarian Anda)
     (dikonfirmasi dua kali). **Riwayat dan cache milik peramban Anda sendiri berada di luar jangkauan aplikasi:** riwayatnya menyimpan alamat halaman yang Anda buka, termasuk pencarian, dan versi hingga 0.6.0 juga membiarkan cache-nya menyimpan artikel yang Anda baca. Hapus keduanya di peramban itu sendiri (*Hapus data penjelajahan*: riwayat penjelajahan dan file dalam cache). **Batasan:** menimpa di tempat *tidak* menjamin data
     tidak dapat dipulihkan pada SSD/flash — untuk itu, gunakan enkripsi disk penuh (LUKS/Qubes/Tails)
     dan musnahkan kuncinya. Tersedia juga CLI `panic` dan mode jalan `--ephemeral`
@@ -3815,9 +3815,17 @@ tanpanya Anda mendapat pesan jujur "tidak dapat dijangkau".
 
 - Ekspor yang dapat dibaca mesin kini membawa kontrak yang stabil (`oo-export-1`): ekspor JSON adalah
   amplop yang menjelaskan dirinya sendiri (skema, versi aplikasi, waktu pembuatan, kueri persisnya, jumlah);
-  kolom CSV mempertahankan urutannya, dengan provenans yang sama seperti header HTTP `X-OO-*`. Kolom
-  terakhir, **Fetched From Host** (`fetched_host` di JSON), adalah host tempat halaman itu sebenarnya
+  kolom CSV mempertahankan urutannya, dengan provenans yang sama seperti header HTTP `X-OO-*`. Kolom baru
+  hanya ditambahkan di akhir. **Fetched From Host** (`fetched_host` di JSON) adalah host tempat halaman itu sebenarnya
   diambil setelah pengalihan-pengalihannya; kolom ini kosong untuk artikel yang disimpan sebelum informasi itu dicatat.
+  **Feed Entry Date** menyusul sesudahnya. Dua kolom terakhir, **Cap Applied** dan **Matches Total**,
+  menyatakan di setiap baris apakah pencarian mencapai batasnya (file hanya memuat kandidat yang paling relevan;
+  filter mungkin tetap menyisakan semua kecocokan di antaranya), atau sebuah set pilihan berisi lebih dari
+  1,000 id dipangkas menjadi 1,000 id pertamanya (id di luar itu yang mengulang id yang sudah masuk tidak dihitung),
+  dan berapa banyak artikel yang cocok secara keseluruhan
+  (id yang berulang dihitung sekali; kosong bila hitungan itu tidak dapat dibuat, bila set pilihan dipangkas,
+  atau bila bagian-bagian pustaka tidak dibaca: "false" dengan total kosong berarti file itu mungkin masih melewatkan
+  artikel yang disimpan di suatu bagian). Dalam kedua kasus terbatas itu, file bernama `articles-capped.csv`.
 - **Graf sitasi** — domain eksternal mana yang dikutip artikel-artikel tersimpan Anda, hanya hitungan,
   tanpa kredibilitas yang disimpulkan — diekspor sebagai GraphML (`/api/links/export.graphml`) untuk
   Gephi/yEd/NetworkX, atau JSON.

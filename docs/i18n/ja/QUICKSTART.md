@@ -127,7 +127,8 @@ open-omniscience                   # serve at http://127.0.0.1:8000
 ```
 
 便利な環境変数：`OO_DATA_DIR`（SQLite データベースとデータの保存場所）、`OO_HOST`/`OO_PORT`、
-`OO_FETCH_MIN_INTERVAL`（ホストごとの配慮のための待ち時間、秒）。
+`OO_FETCH_MIN_INTERVAL`（ホストごとの配慮のための待ち時間、秒）、`OO_AUDIT_DIR`（アプリのログフォルダー。既定ではアプリのフォルダー内の
+`audit/`。緊急消去は、そこにあるアプリのログファイルを消去し、アプリのフォルダー自身の `audit/` にあるものも消去します）。
 
 ### Tails の場合
 

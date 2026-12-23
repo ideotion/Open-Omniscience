@@ -2094,7 +2094,7 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
   Die beiden **unumkehrbaren** Aktionen liegen einen Abschnitt weiter unten, unter **Erweitert →
   Deinstallieren und löschen**, bewusst entfernt von allem oben Genannten:
 
-  - **Notfall-Löschung** — löscht unumkehrbar den Korpus und die Schlüssel auf diesem Rechner sowie das, was diese Seite im Speicher des Browsers abgelegt hat (unter anderem Ihre Such-Tabs)
+  - **Notfall-Löschung** — löscht unumkehrbar den Korpus und die Schlüssel auf diesem Rechner, die Protokolldateien der App (in einem Git-Checkout jede Datei auf der obersten Ebene seines eigenen `audit/`-Ordners; anderswo, etwa in einem mit `OO_AUDIT_DIR` gesetzten Ordner oder einer paketierten Installation, nur die Dateien mit den Protokollnamen der App; ein Unterordner bleibt stehen und wird benannt) sowie das, was diese Seite im Speicher des Browsers abgelegt hat (unter anderem Ihre Such-Tabs)
     (doppelt bestätigt). **Verlauf und Cache Ihres Browsers liegen außerhalb der Reichweite der App:** Sein Verlauf behält die Adressen der hier geöffneten Seiten, Suchen eingeschlossen, und Versionen bis 0.6.0 ließen auch seinen Cache die gelesenen Artikel behalten. Löschen Sie sie im Browser selbst (*Browserdaten löschen*: Browserverlauf und Dateien im Cache). **Grenze:** Überschreiben an Ort und Stelle garantiert auf SSD/Flash *keine*
     Unwiederherstellbarkeit — dafür verwenden Sie eine Vollverschlüsselung der Festplatte (LUKS/Qubes/Tails)
     und vernichten den Schlüssel. Es gibt außerdem ein `panic`-Kommandozeilenwerkzeug und einen Betriebsmodus `--ephemeral`
@@ -3856,9 +3856,16 @@ Meldung „nicht erreichbar“.
 - Maschinenlesbare Exporte tragen jetzt einen stabilen Vertrag (`oo-export-1`): JSON-Exporte sind
   selbstbeschreibende Umschläge (Schema, App-Version, Erstellungszeitpunkt, die exakte Abfrage,
   Anzahl); CSV-Spalten behalten ihre Reihenfolge, mit derselben Herkunft wie die HTTP-Header
-  `X-OO-*`. Die letzte Spalte, **Fetched From Host** (`fetched_host` in JSON), ist der Host, von
+  `X-OO-*`. Neue Spalten werden immer nur angehängt. **Fetched From Host** (`fetched_host` in JSON) ist der Host, von
   dem die Seite nach ihren Weiterleitungen tatsächlich abgerufen wurde; sie ist leer für einen
-  Artikel, der gespeichert wurde, bevor dies erfasst wurde.
+  Artikel, der gespeichert wurde, bevor dies erfasst wurde. **Feed Entry Date** folgt ihr. Die letzten
+  beiden, **Cap Applied** und **Matches Total**, sagen in jeder Zeile, ob die Suche ihre Obergrenze erreicht hat
+  (die Datei enthält nur ihre relevantesten Kandidaten; die Filter können dennoch jeden Treffer unter ihnen gelassen
+  haben) oder eine gewählte Menge von mehr als 1.000 IDs auf ihre ersten 1.000 gekürzt wurde (eine ID danach, die
+  eine bereits enthaltene wiederholt, zählt nicht), und wie viele Artikel insgesamt passten (eine wiederholte ID zählt
+  einmal; leer, wenn diese Zählung nicht möglich war, wenn eine gewählte Menge gekürzt wurde oder wenn
+  Bibliotheksteile nicht gelesen wurden: "false" mit leerer Gesamtzahl heißt, dass der Datei noch Artikel fehlen
+  können, die in einem Teil liegen). In beiden gekappten Fällen heißt die Datei `articles-capped.csv`.
 - Der **Zitationsgraph** — welche externen Domains Ihre gespeicherten Artikel zitieren, nur Zählungen,
   keine abgeleitete Glaubwürdigkeit — lässt sich als GraphML (`/api/links/export.graphml`) für
   Gephi/yEd/NetworkX oder als JSON exportieren.

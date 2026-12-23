@@ -2114,7 +2114,7 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
   Las dos acciones **irreversibles** están una sección más abajo, en **Avanzado →
   Desinstalar y borrar**, deliberadamente lejos de todo lo anterior:
 
-  - **Borrado de emergencia**: borra de forma irreversible el corpus y las claves de este equipo, y lo que esta página guardaba en el almacenamiento del navegador (sus pestañas de búsqueda, entre otras cosas)
+  - **Borrado de emergencia**: borra de forma irreversible el corpus y las claves de este equipo, los archivos de registro de la aplicación (en un checkout de git, cada archivo del nivel superior de su propia carpeta `audit/`; en otros casos, como una carpeta fijada con `OO_AUDIT_DIR` o una instalación empaquetada, solo los archivos con los nombres de registro de la aplicación; una subcarpeta se deja y se nombra), y lo que esta página guardaba en el almacenamiento del navegador (sus pestañas de búsqueda, entre otras cosas)
     (con doble confirmación). **El historial y la caché propios de su navegador están fuera del alcance de la aplicación:** su historial guarda las direcciones de las páginas que abrió, búsquedas incluidas, y las versiones hasta la 0.6.0 también dejaban que su caché guardara los artículos que leyó. Bórrelos en el propio navegador (*Borrar datos de navegación*: historial de navegación y archivos en caché). **Límite:** sobrescribir in situ *no* garantiza
     que los datos sean irrecuperables en SSD/flash; para eso, use cifrado de disco completo (LUKS/Qubes/Tails)
     y destruya la clave. También hay una CLI `panic` y un modo de ejecución `--ephemeral`
@@ -3874,9 +3874,17 @@ sin él recibe un mensaje honesto de "no accesible".
 
 - Las exportaciones legibles por máquina llevan ahora un contrato estable (`oo-export-1`): las exportaciones JSON son
   envoltorios autodescriptivos (esquema, versión de la aplicación, fecha de generación, la consulta exacta, recuento);
-  las columnas CSV mantienen su orden, con la misma procedencia que las cabeceras HTTP `X-OO-*`. La última
-  columna, **Fetched From Host** (Host de descarga) (`fetched_host` en JSON), es el host desde el que realmente se
+  las columnas CSV mantienen su orden, con la misma procedencia que las cabeceras HTTP `X-OO-*`. Las columnas nuevas
+  solo se añaden al final. **Fetched From Host** (Host de descarga) (`fetched_host` en JSON) es el host desde el que realmente se
   descargó la página tras sus redirecciones; está vacía para un artículo almacenado antes de que se registrara.
+  **Feed Entry Date** (Fecha de la entrada del feed) la sigue. Las dos últimas, **Cap Applied** (Tope aplicado) y
+  **Matches Total** (Total de coincidencias), dicen en cada fila si la búsqueda alcanzó su tope (el archivo contiene solo
+  sus candidatos más pertinentes; los filtros aún pueden haber dejado todas las coincidencias entre ellos), o si un
+  conjunto elegido de más de 1.000 ids se recortó a sus primeros 1.000 (un id posterior que repite uno ya incluido no
+  cuenta), y cuántos artículos coincidieron en total (un id repetido cuenta una vez; vacía cuando ese recuento no pudo
+  hacerse, cuando se recortó un conjunto elegido o cuando no se leyeron partes de la biblioteca: "false" con un total
+  vacío significa que al archivo aún pueden faltarle artículos guardados en una parte). En cualquiera de los dos casos
+  con tope, el archivo se llama `articles-capped.csv`.
 - El **grafo de citas** (qué dominios externos citan sus artículos almacenados, solo recuentos,
   sin credibilidad inferida) se exporta como GraphML (`/api/links/export.graphml`) para
   Gephi/yEd/NetworkX, o como JSON.

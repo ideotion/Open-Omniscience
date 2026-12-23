@@ -127,7 +127,8 @@ open-omniscience                   # serve at http://127.0.0.1:8000
 ```
 
 কাজের env var: `OO_DATA_DIR` (যেখানে SQLite DB + ডেটা থাকে), `OO_HOST`/`OO_PORT`,
-`OO_FETCH_MIN_INTERVAL` (প্রতি-host ভদ্রতা-বিরতি, সেকেন্ডে)।
+`OO_FETCH_MIN_INTERVAL` (প্রতি-host ভদ্রতা-বিরতি, সেকেন্ডে), `OO_AUDIT_DIR` (অ্যাপের লগ ফোল্ডার, ডিফল্টভাবে অ্যাপের
+ফোল্ডারে `audit/`; জরুরি মুছন সেখানে অ্যাপের লগ ফাইলগুলো মুছে ফেলে, এবং অ্যাপের ফোল্ডারের নিজস্ব `audit/`-এও)।
 
 ### Tails-এ
 
