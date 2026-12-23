@@ -640,3 +640,40 @@ def test_the_planner_names_an_unreadable_venv_and_never_twice(tmp_path, monkeypa
     monkeypatch.setattr(U, "_BOUNDARY_MAX_DIRS", 1)
     found, complete = U._boundary_points([str(tmp_path / "app")], tops=[str(venv)])
     assert [f["path"] for f in found].count(str(venv)) == 1, found
+
+
+def test_the_planner_names_another_device_and_a_folder_holding_the_wiped_data_as_a_normal_user(tmp_path):
+    """The planner's own device comparison runs on every runner, not only where a root run can mount: ``os.lstat`` and ``os.stat``
+    report another device for two folders as this module sees them (R351), one of them holding the data folder wiped on purpose."""
+    import types
+
+    from tests.os_scope import scope_os
+
+    app = _app(tmp_path)
+    other = app / "elsewhere"
+    holds = app / "holder"
+    data = holds / "data"
+    for d in (other, data):
+        d.mkdir(parents=True)
+    (other / "f.txt").write_text("x", encoding="utf-8")
+    moved = {str(other), str(holds)}
+    real_lstat, real_stat = os.lstat, os.stat
+
+    def shifted(real):
+        def call(p, *a, **k):
+            st = real(p, *a, **k)
+            if os.fspath(p) in moved:
+                fields = {n: getattr(st, n) for n in dir(st) if n.startswith("st_")}
+                fields["st_dev"] = st.st_dev + 1
+                return types.SimpleNamespace(**fields)
+            return st
+        return call
+
+    with pytest.MonkeyPatch.context() as mp:
+        scope_os(mp, U, lstat=shifted(real_lstat), stat=shifted(real_stat))
+        mp.setattr(U, "_mount_points", lambda: set())
+        found, complete = U._boundary_points([str(app)], held=[str(data), ""])
+    assert complete
+    assert {"path": str(other), "why": "other_device"} in found, found
+    assert {"path": str(holds), "why": "holds_wiped"} in found, found
+    assert len(found) == 2, found
