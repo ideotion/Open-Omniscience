@@ -245,7 +245,26 @@ def note_detail(name: str, detail: dict) -> None:
             _STEPS[name]["detail"] = dict(detail)
 
 
+#: Row 1285: set by the shutdown. A step not yet started is skipped, and a step the shutdown cut (refused the database) ends without a
+#: warning and a traceback, so the sequence's daemon thread is not still writing its log while the interpreter finalises.
+_STOP = threading.Event()
+
+
+def stop() -> None:
+    """The shutdown: run no further step (row 1285)."""
+    _STOP.set()
+
+
+def allow() -> None:
+    """The app's start: a stop an earlier shutdown of this process set never reaches this start's sequence (row 1285)."""
+    _STOP.clear()
+
+
 def _timed(name: str, step: Callable[[], None], *, holds: str) -> None:
+    if _STOP.is_set():
+        with _LOCK:
+            _STEPS[name].update(state="skipped", detail={"stopped_by": "shutdown"})
+        return
     mono = time.monotonic()
     with _LOCK:
         _STEPS[name].update(state="running", started_at=time.time(), detail=None)
@@ -262,7 +281,8 @@ def _timed(name: str, step: Callable[[], None], *, holds: str) -> None:
     except _Skipped as skipped:
         state = skipped.state
     except Exception as exc:  # noqa: BLE001 - a start-up step must never take the others down
-        log_failure(_LOG, f"boot step {name} failed; the next step still runs", exc, level=logging.WARNING)
+        if not _STOP.is_set():  # row 1285: a step the shutdown cut is recorded below, not logged
+            log_failure(_LOG, f"boot step {name} failed; the next step still runs", exc, level=logging.WARNING)
         with _LOCK:
             detail = _STEPS[name].get("detail") if name in _STEPS else None
         kept = dict(detail) if isinstance(detail, dict) else {}
@@ -272,6 +292,8 @@ def _timed(name: str, step: Callable[[], None], *, holds: str) -> None:
         took = time.monotonic() - mono
         with _LOCK:
             _STEPS[name].update(state=state, seconds=round(took, 1))
+    if _STOP.is_set():
+        return  # row 1285: nothing more said once the shutdown began
     if took >= SLOW_STEP_S:
         _LOG.warning("boot step %s took %.0f s; %s waited behind it", name, took, holds)
     else:
@@ -487,5 +509,6 @@ def run(warm: Callable[[], None]) -> None:
         with _LOCK:
             _STATE["warm"] = "done"
     _timed("rollup", _rollup_first_build, holds="the re-index")
-    _start_idle_warmup()  # its own thread: it waits for quiet moments, and nothing later waits for it
+    if not _STOP.is_set():  # row 1285: no thread started after the shutdown began
+        _start_idle_warmup()  # its own thread: it waits for quiet moments, and nothing later waits for it
     _timed("reindex-resume", _start_reindex, holds="nothing")
