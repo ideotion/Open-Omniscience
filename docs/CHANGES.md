@@ -46,6 +46,12 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
 - **An AI model install after a forced stop** (row 1126): on Linux and macOS, stopping the app with its own Stop
   button, closing its terminal or logging out, and on any system a forced quit, can leave an install download
   running until a later fix. Ctrl-C ends it.
+- **Typed text in the other local logs** (row 1241): the app's other logs write what you type or choose: source
+  searches, discovery topics, group and source names, tag patterns, tags and metadata
+  (`audit/source_management_api.log`, `audit/source_manager.log`), the discovery topic and the addresses it found
+  (`audit/duckduckgo.log`), the words of errors over text sent to the keyword tools (`audit/api.keyword.log`,
+  `audit/api.log`), and a tracked Wikipedia page's title and the data folder's path (`audit/api.log`). They stay in the
+  old logs until 0.8, which rewrites past lines without them. Affected: 0.2.0 to 0.7.0.
 
 ### Updating from 0.6.0
 
@@ -221,6 +227,13 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   program in the moment before the encryption takes its lock makes it refuse, and nothing is lost; on a drive that
   keeps file times only to the second or coarser (FAT), a change another program saves, with its write-ahead log
   emptied, within one tick between the end of the encryption and the swap is lost (row 1224 closes this).
+- **Backups whose tables cannot be read** (rows 1184, 1185, 1193 to 1196, 1200, 1207, 1208): a backup the app did not
+  make, or a damaged one, whose tables cannot be read the way the app writes them is refused before anything is
+  written, in words that name the table and, where it applies, the column; before, such a backup could stop the
+  restore part-way with a database message, or make it run far longer than its size. A backup whose custody log is
+  refused says so in the import summary, naming the custody log, while the rest is imported. Names a backup chooses
+  for its own columns and indexes are always read as names, never as part of the restore's own queries. Affected:
+  0.6.0 and the earlier releases that had these restore steps.
 - **One unencrypted file, one engine at a time** (row 1019): while the app holds an unencrypted database file through
   its encryption library (merging a backup, sealing an import's staged copy), its own standard opens of that file
   are refused, and on Linux and macOS it first checks that nothing else of its own has the file open. A refused
