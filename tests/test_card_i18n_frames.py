@@ -451,7 +451,8 @@ def test_home_back_face_translates_the_trigger():
     walker; the analysis window's provenance block already went through t()."""
     js = (_ROOT / "src" / "static" / "app-home.js").read_text("utf-8")
     assert "esc(t(c.trigger.plain))" in js
-    assert "<td>${esc(t(r.label))}</td>" in js
+    # Row 1248: the label cell may carry the row's hint as its title, so the label is matched after the cell opens.
+    assert ">${esc(t(r.label))}</td>" in js
     assert "esc(c.trigger.plain)" not in js and "<td>${esc(r.label)}</td>" not in js
 
 

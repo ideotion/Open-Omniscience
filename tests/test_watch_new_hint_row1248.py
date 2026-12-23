@@ -43,6 +43,16 @@ def test_a_trigger_row_without_a_hint_keeps_its_shape():
     assert trig["math"] == [{"label": "a", "value": "1"}, {"label": "b", "value": "2", "hint": "the hint"}]
 
 
+def test_a_math_row_of_another_length_is_refused():
+    import pytest
+
+    from src.briefing import producers
+
+    for bad in (("a",), ("a", "1", "h", "extra")):
+        with pytest.raises(ValueError):
+            producers._trigger("plain", [bad])
+
+
 def test_the_hint_is_translated_in_every_language():
     from src.briefing import producers
 
@@ -54,12 +64,14 @@ def test_the_hint_is_translated_in_every_language():
             assert d[producers.WATCH_NEW_HINT] != producers.WATCH_NEW_HINT, f.name
 
 
-def test_both_interfaces_show_the_hint_as_the_label_hover():
+def test_every_math_table_shows_the_hint_as_the_label_hover():
     home = (ROOT / "src" / "static" / "app-home.js").read_text(encoding="utf-8")
     assert 'r.hint ? ` title="${esc(t(r.hint))}"` : ""' in home
     simple = (ROOT / "src" / "static" / "simple" / "simple.js").read_text(encoding="utf-8")
     assert "hint=${m.hint ? tf(m.hint) : null}" in simple
     assert 'class="s-dk" title=${props.hint || null}' in simple
+    analysis = (ROOT / "src" / "static" / "app-analysis.js").read_text(encoding="utf-8")
+    assert 'r.hint ? ` title="${esc(t(r.hint))}"` : ""' in analysis  # the card's provenance in the analysis window
 
 
 def test_the_manual_states_the_limit():

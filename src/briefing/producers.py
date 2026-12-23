@@ -230,6 +230,8 @@ def _trigger(plain: str, math_rows: Sequence[tuple[str, ...]]) -> dict:
     constant sentence (translated like the label) shown as the label's hover: what the figure counts and what it leaves out."""
     rows = []
     for row in math_rows:
+        if len(row) not in (2, 3):
+            raise ValueError(f"a math row is (label, value) or (label, value, hint), got {len(row)} items")
         lb, v, *rest = row
         rows.append({"label": lb, "value": v, **({"hint": rest[0]} if rest else {})})
     return {"plain": plain, "math": rows}
