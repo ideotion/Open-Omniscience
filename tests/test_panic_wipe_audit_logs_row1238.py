@@ -370,11 +370,17 @@ def test_a_log_left_keeps_the_closing_guarantee_off_the_limit(tmp_path: Path, mo
     held = connect(main, key=_PW)
     if os.name != "nt":
         held.close()
-    else:
-        # Row 1283 (CI run 51330501015): Windows cannot ask whether another process holds the store (no F_GETLK), so the erase
-        # answers "unknown" there and never gives the closing guarantee, whatever the logs. That is the store's question, not the
-        # logs' this test is about: taken as "none", as tests/test_erase_holder_keeps_the_limit_row622.py does.
-        monkeypatch.setattr(crypto_erase, "settle_other_holders", lambda generation, **k: crypto_erase.HOLDER_NONE)
+    # Row 1283 (CI run 51330501015): the erase's own limit is read as it stands BEFORE the holder check. On Windows that check
+    # always answers "unknown" (no lock probe, no file kept: R805), so the final limit never carries the closing guarantee there,
+    # whatever the logs; the logs' part of the guarantee is what this test is about, and it is decided before that check.
+    before: dict = {}
+    real_finish = crypto_erase.finish_holder_check
+
+    def _finish(report, generation):
+        before["limit"] = report.get("limit", "")
+        return real_finish(report, generation)
+
+    monkeypatch.setattr(crypto_erase, "finish_holder_check", _finish)
     try:
         report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=data, audit_dir=audit)
     finally:
@@ -382,7 +388,11 @@ def test_a_log_left_keeps_the_closing_guarantee_off_the_limit(tmp_path: Path, mo
     assert report["encrypted_corpus"] is True
     assert report["audit_logs"]["left"] == (["api.log.1"] if leftover is True else []) and report["audit_logs"]["kept"] == ["mine.txt"]
     assert report["audit_logs"]["removed_not_overwritten"] == (["api.log.1"] if leftover == "unwritten" else [])
-    assert (GUARANTEE in report["limit"]) is (not leftover), (report["audit_logs"], report["limit"])
+    assert (GUARANTEE in before["limit"]) is (not leftover), (report["audit_logs"], before["limit"])
+    if os.name == "nt":
+        assert GUARANTEE not in report["limit"], report["limit"]  # R805: never given on Windows
+    else:
+        assert (GUARANTEE in report["limit"]) is (not leftover), (report["audit_logs"], report["limit"])
 
 
 def test_the_apps_own_folder_is_known_by_its_real_path_in_a_checkout(tmp_path: Path, monkeypatch):
