@@ -26,9 +26,10 @@ exact edit script but not always the one plain difflib gives for the whole texts
 
 The bound is measured, not proven: steps cost different times, and the figures are the slowest
 shapes the reads of row 1280 found, in process time on one core: under about 1 s for the
-matcher (0.45 s idle, up to 0.9 s on a loaded machine), about 2 s for a counted 10 MB law,
-and up to about twice the matcher's time for :func:`refined_opcodes`, which aligns twice. A slower shape is
-possible. The work around the matcher (trimming, anchors in O(n log n), the estimate) is not
+matcher (0.45 s idle, up to 0.9 s on a loaded machine; about 0.65 s for a 10 MB law in very
+long lines, since comparing two equal lines costs more the longer they are), about 2 s for a
+counted 10 MB law, and up to about twice the matcher's time for :func:`refined_opcodes`,
+which aligns twice. A slower shape is possible. The work around the matcher (trimming, anchors in O(n log n), the estimate) is not
 free, so a text of a million lines still takes seconds; the law tracker caps the parts
 (``max_parts``).
 """
