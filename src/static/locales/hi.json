@@ -9591,7 +9591,7 @@
   "{path} is a link: the virtualenv it points to is not removed.": "{path} एक लिंक है: जिस वर्चुअल एनवायरनमेंट की ओर यह इशारा करता है वह नहीं हटाया जाता।",
   "{path} is a mount point: it is kept, untouched (the uninstall never crosses into another disk).": "{path} एक माउंट पॉइंट है: इसे बिना छुए रखा जाता है (अनइंस्टॉल कभी दूसरी डिस्क में नहीं जाता)।",
   "{path} is on another disk or file system: it is kept, untouched (the uninstall never crosses into another disk).": "{path} किसी दूसरी डिस्क या फ़ाइल सिस्टम पर है: इसे बिना छुए रखा जाता है (अनइंस्टॉल कभी दूसरी डिस्क में नहीं जाता)।",
-  "{path} is on another disk or is a mount point, and holds your data folder or columnar store: those are wiped as planned, and everything else in it is kept, untouched.": "{path} किसी अन्य डिस्क पर है या एक माउंट पॉइंट है, और इसमें आपका डेटा फ़ोल्डर या कॉलमनर स्टोर है: इन्हें योजना के अनुसार मिटाया जाता है, और इसमें बाकी सब कुछ बिना छुए रखा जाता है।",
+  "{path} is on another disk or is a mount point, and holds your data folder or columnar store: those are wiped as planned, and everything else in it is kept, untouched.": "{path} किसी दूसरी डिस्क पर है या एक माउंट पॉइंट है, और इसमें आपका डेटा फ़ोल्डर या कॉलम स्टोर है: इन्हें योजना के अनुसार मिटाया जाता है, और इसमें बाकी सब कुछ बिना छुए रखा जाता है।",
   "{pct}%": "{pct}%",
   "{pct}% of sources carry a country": "{pct}% स्रोतों में देश दर्ज है",
   "{pct}% of the average": "औसत का {pct}%",

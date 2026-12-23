@@ -4063,7 +4063,7 @@
   "Not enough keywords indexed to draw a map yet.": "Noch nicht genug Schlagwörter indexiert, um eine Mindmap zu zeichnen.",
   "Not enough stored data to compare these yet.": "Noch nicht genug gespeicherte Daten, um diese zu vergleichen.",
   "Not enough windows to compare yet.": "Noch nicht genug Zeitfenster für einen Vergleich.",
-  "Not every folder could be checked now: anything on another disk, a mount point or a junction found when the uninstall runs is kept untouched, and the uninstall log names it.": "Nicht jeder Ordner konnte jetzt geprüft werden: Alles auf einem anderen Datenträger, ein Einhängepunkt oder eine Verbindung (Junction), das beim Deinstallieren gefunden wird, bleibt unberührt erhalten, und das Deinstallationsprotokoll nennt es.",
+  "Not every folder could be checked now: anything on another disk, a mount point or a junction found when the uninstall runs is kept untouched, and the uninstall log names it.": "Nicht jeder Ordner konnte jetzt geprüft werden: Alles, was beim Deinstallieren auf einem anderen Datenträger, als Einhängepunkt oder als Verbindung (Junction) gefunden wird, bleibt unberührt erhalten, und das Deinstallationsprotokoll nennt es.",
   "Not every store could be measured, so this total is a lower bound. Hover a line for the reason.": "Nicht jeder Speicher konnte gemessen werden, daher ist diese Summe eine Untergrenze. Fahren Sie über eine Zeile, um den Grund zu sehen.",
   "Not everything could be confirmed erased: some data or key material may remain on this computer.": "Nicht alles konnte als gelöscht bestätigt werden: Daten oder Schlüsselmaterial können auf diesem Computer verbleiben.",
   "Not fetched (airplane mode)": "Nicht abgerufen (Flugmodus)",
