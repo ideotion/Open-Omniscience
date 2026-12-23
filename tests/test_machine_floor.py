@@ -7,6 +7,7 @@ Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 import pytest
@@ -239,20 +240,43 @@ def _resource_limits_set(tree: ast.AST) -> list[str]:
     return found
 
 
+_CHILD_SCRIPT = "ingest/pdf_child.py"  # runs only as its own child process; see below
+
+
+def test_the_child_script_is_never_imported_by_the_app():
+    """The exception above holds only while the child script stays out of the app process: no module under src
+    may import it (the parent runs it by path)."""
+    importers = [
+        p.relative_to(_SRC).as_posix()
+        for p in _SRC.rglob("*.py")
+        if p.relative_to(_SRC).as_posix() != _CHILD_SCRIPT
+        and re.search(r"^\s*(from\s+src\.ingest\s+import\s+.*\bpdf_child\b|from\s+src\.ingest\.pdf_child\b|import\s+src\.ingest\.pdf_child\b)",
+                      p.read_text(encoding="utf-8", errors="ignore"), re.M)
+    ]
+    assert not importers, importers
+
+
 def test_no_code_path_imposes_an_address_space_rlimit():
     """A self-imposed RLIMIT_AS is a FALSE ceiling: DuckDB and numpy reserve
     virtual space far above RSS, so it raises MemoryError in unrelated code long
     before the process is actually large. The cgroup (S1.5) is the real one.
 
-    The ONE resource limit the app sets is RLIMIT_CORE, in ``src/monitoring/core_guard.py``: a core dump of an
-    unlocked process holds the passphrase, so a crash must not write one. Every other limit, set under any name,
-    is refused here, so a cap on memory cannot arrive as ``prlimit`` or through a constant that is not spelled
-    ``RLIMIT_AS``.
+    The ONE resource limit the app process sets is RLIMIT_CORE, in ``src/monitoring/core_guard.py``: a core dump
+    of an unlocked process holds the passphrase, so a crash must not write one. Every other limit, set under any
+    name, is refused here, so a cap on memory cannot arrive as ``prlimit`` or through a constant that is not
+    spelled ``RLIMIT_AS``.
+
+    The one exception is ``src/ingest/pdf_child.py`` (row 1276, R1125), which never runs in the app process: it is
+    the script of a separate ``python -I -S`` child that reads one untrusted PDF with pypdf and nothing else, and
+    caps its own memory, CPU and core dumps so a crafted file cannot exhaust the machine. There the cap is the
+    point, and it binds only that child.
     """
     offenders = []
     for path in _SRC.rglob("*.py"):
         text = path.read_text(encoding="utf-8", errors="ignore")
         rel = path.relative_to(_SRC).as_posix()
+        if rel == _CHILD_SCRIPT:
+            continue
         # comment-stripped: the explanation of why this is absent necessarily
         # names the thing it forbids.
         code = "\n".join(

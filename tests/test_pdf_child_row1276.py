@@ -31,6 +31,7 @@ from src.ingest.pdf import (  # noqa: E402
     _refusal_reason,
     extract_pdf_text,
 )
+from tests.js_source_helper import function_source  # noqa: E402
 
 _ROOT = Path(__file__).resolve().parents[1]
 _FIX = Path(__file__).parent / "fixtures" / "pdf"
@@ -287,7 +288,7 @@ def test_the_child_starts_no_program(tmp_path, monkeypatch):
     marker = tmp_path / "ran"
     fake = tmp_path / "bin" / "jbig2dec"
     fake.parent.mkdir()
-    fake.write_text(f"#!/bin/sh\ntouch {marker}\n")
+    fake.write_text(f"#!/bin/sh\ntouch {marker}\n", encoding="utf-8")
     fake.chmod(0o755)
     monkeypatch.setenv("PATH", f"{fake.parent}{os.pathsep}{os.environ.get('PATH', '')}")
     blob = b"DOCUMENT BYTES " * 100
@@ -328,13 +329,14 @@ def test_a_killed_child_leaves_no_temporary_directory(budgets, monkeypatch, tmp_
     sentinel = tmp_path / "wrote"
     stuck.write_text(
         "import os, time\nopen(os.path.join(os.getcwd(), 'copy.pdf'), 'wb').write(b'x')\n"
-        f"open({str(sentinel)!r}, 'w').write(os.getcwd())\ntime.sleep(600)\n"
+        f"open({str(sentinel)!r}, 'w').write(os.getcwd())\ntime.sleep(600)\n",
+        encoding="utf-8",
     )
     monkeypatch.setattr(pdfmod, "_CHILD_SCRIPT", str(stuck))
     started = time.monotonic()
     assert pdfmod._read_in_child(b"%PDF-1.4") == {"parent": "time"}
     assert time.monotonic() - started < 30
-    assert sentinel.read_text().startswith(str(roots)), "the child did not write in its own directory"
+    assert sentinel.read_text(encoding="utf-8").startswith(str(roots)), "the child did not write in its own directory"
     assert list(roots.iterdir()) == []
 
 
@@ -382,7 +384,7 @@ def test_every_reason_the_reader_stores_is_said_in_the_active_language():
     causes = {m.group(1) for r in produced if (m := re.fullmatch(r"refused by a safety limit \((.+)\)", r))}
     assert len(causes) >= 6, causes
     core = (_ROOT / "src" / "static" / "app-core.js").read_text(encoding="utf-8")
-    block = core[core.index("function ooPdfReasonText"):core.index("function ooSaidHtml")]
+    block = function_source(core, "ooPdfReasonText")
     mapped = dict(re.findall(r'"([^"]+)": "(Refused by a safety limit: [^"]+)"', block))
     assert causes <= set(mapped), causes - set(mapped)
     ended = re.search(r"const ended = /\^(.+?)\$/\.exec", block)

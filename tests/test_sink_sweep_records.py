@@ -181,6 +181,7 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
         "the traceback module is imported": 1,
         "the caught exception 'exc' is used outside a scrubbing call": 2,
     },
+    "src/ingest/pdf_child.py": {"getattr reaches name, a way round the scan of the log calls": 1},  # a resource limit's name (RLIMIT_AS, RLIMIT_DATA)
     "src/ingest/fetch_release.py": {
         "getattr reaches name, a way round the scan of the log calls": 2,
         "a ** mapping handed to a log call can carry exc_info": 1,

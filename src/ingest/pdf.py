@@ -152,6 +152,17 @@ def extract_pdf_text(
 REASON_SAFETY_LIMIT = "refused by a safety limit"
 REASON_PAGES_UNREADABLE = "pages unreadable"
 REASON_READER_ENDED = "pdf extraction failed: the reader process ended unexpectedly"
+# The three refusals above, matched whole (never a substring a remote error message could carry),
+# so the law status badge (src/api/law.py) can say "not fully read" (R1126).
+_NOT_FULLY_READ = re.compile(
+    r"refused by a safety limit \([a-z' ]+\)|\d+ of \d+ pages unreadable"
+    r"|pdf extraction failed: the reader process ended unexpectedly \(code (-?\d+|unknown)\)"
+)
+
+
+def is_not_fully_read(status: str) -> bool:
+    """Whether a lower-cased status line is one of this reader's refusals."""
+    return _NOT_FULLY_READ.fullmatch(status) is not None
 
 _CHILD_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pdf_child.py")
 
@@ -308,7 +319,8 @@ def _run_child(child, child_job, data: bytes, header: bytes, limits: dict, max_o
             child.stdin.close()
 
     timed_out = False
-    threads = [threading.Thread(target=_drain, daemon=True), threading.Thread(target=_feed, daemon=True)]
+    threads = [threading.Thread(target=_drain, daemon=True, name="oo-pdf-read"),
+               threading.Thread(target=_feed, daemon=True, name="oo-pdf-feed")]
     try:
         for thread in threads:
             thread.start()
