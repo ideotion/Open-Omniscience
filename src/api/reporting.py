@@ -356,7 +356,7 @@ KEY_UNUSABLE = "refused: the evidence signing key could not be used, so nothing 
 def _signing_key():
     """This install's evidence key, or a 409 naming why it cannot be used (never a bare 500).
 
-    Raised before anything is read or signed, and the loader never makes a key over a file that is there (row 1199)."""
+    Raised before anything is signed or written, and the loader never makes a key over a file that is there (row 1199)."""
     try:
         return load_or_create_signing_key()
     except (ValueError, OSError, UnsupportedAlgorithm) as exc:

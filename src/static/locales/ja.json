@@ -6313,7 +6313,7 @@
   "The events catalogue on this install could not be read, so its events are not shown.": "このインストールのイベントカタログを読み込めなかったため、そのイベントは表示されません。",
   "The events catalogue on this install was read and holds no events.": "このインストールのイベントカタログは読み込まれましたが、イベントを含んでいません。",
   "The everyday tasks: leads, reading, search, the world and the numbers. Notes on method and limits sit behind ⓘ.": "日常の作業：手がかり、閲読、検索、世界、数値。方法と限界についての注記は ⓘ の中にあります。",
-  "The evidence signing key could not be used, so nothing was signed and no new key was made. The reason: {reason}": "証拠の署名鍵を使用できなかったため、何も署名されず、新しい鍵も作成されませんでした。理由: {reason}",
+  "The evidence signing key could not be used, so nothing was signed and no new key was made. The reason: {reason}": "エビデンス署名鍵を使用できなかったため、何も署名されず、新しい鍵も作成されませんでした。理由: {reason}",
   "The exact day is not yet set — only the legal window is known. Confirm at the official source.": "正確な日はまだ決まっていません — 法定の期間のみが判明しています。公式の情報源で確認してください。",
   "The exact folders cannot be listed while the app is locked.": "アプリがロックされている間は、正確なフォルダーを一覧表示できません。",
   "The exact math": "正確な計算",

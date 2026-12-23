@@ -6313,7 +6313,7 @@
   "The events catalogue on this install could not be read, so its events are not shown.": "Der Ereigniskatalog dieser Installation konnte nicht gelesen werden, daher werden seine Ereignisse nicht angezeigt.",
   "The events catalogue on this install was read and holds no events.": "Der Ereigniskatalog dieser Installation wurde gelesen und enthält keine Ereignisse.",
   "The everyday tasks: leads, reading, search, the world and the numbers. Notes on method and limits sit behind ⓘ.": "Die alltäglichen Aufgaben: Hinweise, Lesen, Suche, die Welt und die Zahlen. Hinweise zu Methode und Grenzen stehen hinter ⓘ.",
-  "The evidence signing key could not be used, so nothing was signed and no new key was made. The reason: {reason}": "Der Signaturschlüssel für Beweismittel konnte nicht verwendet werden, daher wurde nichts signiert und kein neuer Schlüssel erstellt. Der Grund: {reason}",
+  "The evidence signing key could not be used, so nothing was signed and no new key was made. The reason: {reason}": "Der Belegschlüssel zum Signieren konnte nicht verwendet werden, daher wurde nichts signiert und kein neuer Schlüssel erstellt. Der Grund: {reason}",
   "The exact day is not yet set — only the legal window is known. Confirm at the official source.": "Der genaue Tag steht noch nicht fest — bekannt ist nur der gesetzliche Zeitraum. Bei der offiziellen Quelle prüfen.",
   "The exact folders cannot be listed while the app is locked.": "Die genauen Ordner können nicht aufgelistet werden, solange die App gesperrt ist.",
   "The exact math": "Die genaue Rechnung",

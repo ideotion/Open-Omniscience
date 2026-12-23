@@ -172,6 +172,7 @@ const keyLead = "refused: the evidence signing key could not be used, so nothing
 const unusable = refusal(409, keyLead + "the file is damaged.");
 assert.strictEqual(unusable, "The evidence signing key could not be used, so nothing was signed and no new key was made. The reason: the file is damaged.");
 assert.strictEqual(refusal(500, keyLead + "x"), null);
+assert.strictEqual(refusal(409, "x " + keyLead + "y"), null, "the lead counts only at the start");
 assert.strictEqual(R.evidenceScopeRefusal(null, tf), null);
 const completeLine = "Every article the search matched is in the file, with the query read as Search reads it; none is left out for relevance. Filters such as dates, sources or languages are not applied: the file follows the query alone.";
 assert.ok(visible(R.evidenceReviewHtml(Object.assign({}, PLAN, { scope_complete: true }), t, tf, null)).includes(completeLine));
