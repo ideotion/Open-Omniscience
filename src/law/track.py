@@ -23,8 +23,8 @@ from collections import Counter
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
-from sqlalchemy import inspect as sa_inspect
 from sqlalchemy import func, or_
+from sqlalchemy import inspect as sa_inspect
 
 from src.database.models import LawDocument, LawRevision
 from src.database.write import is_integrity_error

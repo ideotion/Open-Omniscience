@@ -1864,7 +1864,13 @@ def law_change(session) -> list[Card]:
     """Recently flagged changes to tracked legal documents (a watch signal, never a verdict)."""
     from src.catalog.countries import country_display_code
     from src.database.models import LawDocument, LawRevision
-    from src.law.track import MOVED_REASON, REORDERED_REASON, law_flag_reasons, law_flagged_clause, law_reorder_kind
+    from src.law.track import (
+        MOVED_REASON,
+        REORDERED_REASON,
+        law_flag_reasons,
+        law_flagged_clause,
+        law_reorder_kind,
+    )
 
     rows = (
         session.query(LawRevision, LawDocument)
