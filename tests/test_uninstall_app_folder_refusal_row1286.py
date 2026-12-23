@@ -1,4 +1,4 @@
-"""Row 1285: the uninstall removes an app folder only when it is positively the app's own install folder.
+"""Row 1286: the uninstall removes an app folder only when it is positively the app's own install folder.
 
 On a wheel or pip install ``repo_root()`` is the Python packages folder the app was installed into, and Full or Secure
 uninstall used to remove that folder whole: every other package in it went too. Now the plan refuses any folder that is, sits
@@ -232,3 +232,10 @@ def test_every_reason_is_said_in_every_language_and_the_page_uses_the_same_words
                 assert "{path}" in strings[text], (loc.name, text)
             if "pip uninstall" in text:
                 assert "pip uninstall open-omniscience" in strings[text], (loc.name, text)
+
+
+def test_the_pip_command_names_the_real_distribution():
+    import tomllib
+
+    name = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["name"]
+    assert U.NOTE_APP_FOLDER_REFUSED["python_packages"].endswith(f"pip uninstall {name}")

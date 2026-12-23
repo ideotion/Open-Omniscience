@@ -5875,7 +5875,7 @@
       } catch (e) { ooLiveHtml(box, null); box.textContent = ""; }
     }
 
-    // Row 1285: why the app folder asked for is kept (src/safety/uninstall.py NOTE_APP_FOLDER_REFUSED, the same keys).
+    // Row 1286: why the app folder asked for is kept (src/safety/uninstall.py NOTE_APP_FOLDER_REFUSED, the same keys).
     const _APP_FOLDER_REFUSED = {
       python_packages: "The app folder {path} is kept: it is, or holds, a Python packages folder that other programs use too (the app was installed with pip). To remove the app there, run: pip uninstall open-omniscience",
       home: "The app folder {path} is kept: it is, or holds, your home folder.",
@@ -5899,7 +5899,7 @@
       if (p.app_folder && p.app_folder_kept) {   // row 524 (R867 c): no folder handle can remove the rest around the data
         lines.push(`<strong>${withPath("The app folder {path} is kept: your data is inside it, and this system cannot delete the rest of it safely.", p.app_folder)}</strong>`);
       } else if (p.app_folder) lines.push(withPath("Will delete the app folder {path}.", p.app_folder));
-      // Row 1285: the folder asked for is kept when it is not positively the app's own install (a pip install's packages folder)
+      // Row 1286: the folder asked for is kept when it is not positively the app's own install (a pip install's packages folder)
       const refused = p.app_folder_refused && _APP_FOLDER_REFUSED[p.app_folder_refused.why];
       if (refused) lines.push(`<strong>${withPath(refused, p.app_folder_refused.path)}</strong>`);
       if (p.wipe_data_dir) lines.push(`<strong>${withPath("Will overwrite and delete your data and keys at {path}.", p.wipe_data_dir)}</strong>`);
@@ -5938,7 +5938,7 @@
         if (backFirst) { openUnifiedExport(); return; }
       }
       let msg = t("UNINSTALL: remove the virtualenv and desktop launchers, then stop the server.");
-      // Row 1285: the confirm never says the folder goes when the plan keeps it (read again here: the preview may be stale)
+      // Row 1286: the confirm never says the folder goes when the plan keeps it (read again here: the preview may be stale)
       let folderKept = false;
       if (sel.remove_folder) {
         try {

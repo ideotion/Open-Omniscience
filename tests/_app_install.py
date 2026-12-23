@@ -1,4 +1,4 @@
-"""Row 1285: a throwaway folder the uninstall takes for the app's own install folder.
+"""Row 1286: a throwaway folder the uninstall takes for the app's own install folder.
 
 The uninstall removes an app folder whole only when it holds the app's ``install.sh`` and ``src/safety/uninstall.py``
 (``src.safety.uninstall.app_folder_refusal`` and the watcher's own check); tests that build a fake app folder mark it here.
