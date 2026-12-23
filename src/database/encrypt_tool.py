@@ -32,6 +32,7 @@ from src.database.connect import (
     SnapshotLeftOnDisk,
     WalNotEmpty,
     connect,
+    held_direct_export,
     is_encrypted_file,
     reencrypt_direct,
     reencrypt_plain_to,
@@ -116,8 +117,9 @@ def _settle_library_at_start(p: Path) -> None:
     connection (never sqlcipher3 on the live plaintext file, R1012) takes the store's exclusive SQLite lock, folds a leftover
     ``-wal`` into it (SQLite's own recovery of committed rows, as any start does: the content is kept) and runs ``quick_check``
     under that lock; afterwards the ``-wal`` must be empty or absent. The lock is let go of when this connection closes, and taken
-    again by the export (:func:`~src.database.connect.reencrypt_direct`) for its whole run: a connection another process makes in
-    between makes that second lock fail, and a write it makes there is seen by the look just before the swap; either refuses.
+    again by the export (:func:`~src.database.connect.held_direct_export`), which keeps it until the swap (row 1224): a connection
+    another process makes in between makes that second lock fail, and a write it commits there is either folded into the file
+    before the export reads it or left in the ``-wal``, which the export refuses.
     (One lock cannot pass from the standard library's connection to sqlcipher3's: the two do not see each other's POSIX locks.)
     Runs inside the caller's ``own_opens`` scope. Raises :class:`AtStartRefused`."""
     import glob
@@ -461,9 +463,11 @@ def _store_seen(p: Path) -> tuple:
     Stated limit (round 2 reads of #2744): on a file system whose modification times are coarse (two seconds on FAT), a write by
     another program that commits into the ``-wal``, is checkpointed and has its ``-wal`` truncated back to empty, all within one
     tick and without changing the file's size, leaves this look unchanged (in WAL mode SQLite need not move the header counter).
-    For the start-time library export, another program is shut out during the export by its exclusive lock; the gap is between
-    the export's close and the swap, a short time in which such a write would also have to happen. Such a write is lost: it is
-    in the plaintext file the swap retires (a later docket row closes this, coordinator 2026-12-19 13:14Z)."""
+    For the start-time library export this look is no longer the guard (row 1224, closing R1105's stated limit): the export's
+    exclusive lock is held from before the export until the swap, so no other program can write in between. On Windows, where a file
+    SQLite holds open cannot be replaced, the lock is let go of just before the replace, inside the swap window, and this look
+    covers the short time from there to the replace (stated limit: on a coarse-time drive such as FAT, a write, checkpoint and
+    emptied log within that moment would not be seen)."""
     st = os.stat(p)
     # Row 1072 (audit D3-10): read through the R789 reader, whose close never drops a lock a connection of this process holds
     with store_file(p) as f:
@@ -621,6 +625,20 @@ def _export(p: Path, enc_tmp: Path, key: str, direct: bool) -> None:
         reencrypt_plain_to(p, enc_tmp, key)
 
 
+def _held_check(held: Any, enc_tmp: Path, key: str) -> bool:
+    """:func:`_plaintext_matches_export` through the export's held connection (row 1224): the library is read under the lock that
+    keeps every other program out, never through a second connection whose close would drop it."""
+    try:
+        now = _table_digests(held.conn)
+        enc = connect(enc_tmp, key=key, check_same_thread=False)
+        try:
+            return _table_digests(enc) == now
+        finally:
+            enc.close()
+    except Exception:  # noqa: BLE001  # a failed read counts as a difference
+        return False
+
+
 def _own_check(own, p: Path, enc_tmp: Path, key: str) -> bool:
     """:func:`_plaintext_matches_export` inside ``own`` (row 1021: at a start asked to encrypt, the app's own closed reads)."""
     with own():
@@ -660,9 +678,15 @@ def _export_and_swap(
             # just before the swap, so a write another process makes once the export's lock is let go of refuses (it would land in
             # the plaintext file the swap retires)
             direct_seen = _store_seen(p) if direct and library else None
+            held = None
             if seen is None:
                 try:
-                    _export(p, enc_tmp, key, direct)
+                    if direct and library:
+                        # Row 1224: the export's connection and its exclusive lock are kept until the swap (released just before it on
+                        # Windows), so no other program can write to the library between the export and the swap
+                        held = run_held.enter_context(held_direct_export(p, enc_tmp, key))
+                    else:
+                        _export(p, enc_tmp, key, direct)
                 except (NotExclusive, WalNotEmpty):  # another process has it open, or wrote to it since the fold
                     if library:
                         raise AtStartRefused(AT_START_OTHER_PROGRAM) from None
@@ -674,12 +698,15 @@ def _export_and_swap(
             else:
                 _export_drained(p, enc_tmp, key, seen, direct=direct)
 
-            with own():  # row 1021: the app's own check, closed again, never leaves the store unproven for a retry at this start
-                src = connect(p, check_same_thread=False)
-                try:
-                    want = _table_counts(src)
-                finally:
-                    src.close()
+            if held is not None:  # row 1224: read through the held connection (a standard-library close would drop its lock)
+                want = _table_counts(held.conn)
+            else:
+                with own():  # row 1021: the app's own check, closed again, never leaves the store unproven for a retry at this start
+                    src = connect(p, check_same_thread=False)
+                    try:
+                        want = _table_counts(src)
+                    finally:
+                        src.close()
             chk = connect(enc_tmp, key=key, check_same_thread=False)
             try:
                 ok = chk.execute("PRAGMA quick_check").fetchone()[0] == "ok"
@@ -702,6 +729,13 @@ def _export_and_swap(
                 # Row 149: no status probe holds a connection on the store while it is swapped (on Windows it would refuse the replace);
                 # held around the swap only, never the export, so a status read waits a moment at most.
                 with probes_held(), _library_window(enc_tmp) if library else nullcontext():
+                    if held is not None:
+                        if held.others_hold():  # row 1224: an ATTACH of the store by a connection of this process
+                            raise EncryptToolError(said_not_proven_quiet(p.name))
+                        if os.name == "nt":
+                            # a file SQLite holds open cannot be replaced on Windows: let go of it here, inside the window, and rely on the
+                            # look below for the short time to the replace (stated limit, row 1224)
+                            held.release()
                     if seen is not None and _store_seen(p) != seen:  # row 1005: another connection wrote since the drain
                         raise EncryptToolError(sentence.said(_CHANGED_WHILE_ENCRYPTING, name=p.name))
                     if direct_seen is not None and _store_seen(p) != direct_seen:  # written since the export began
@@ -717,13 +751,15 @@ def _export_and_swap(
                             vanished = True
                             continue
                         removed.append(suffix)
-                    if vanished and not _own_check(own, p, enc_tmp, key):
+                    if vanished and not (_held_check(held, enc_tmp, key) if held is not None and held.open else _own_check(own, p, enc_tmp, key)):
                         raise EncryptToolError(sentence.said(_CHANGED_WHILE_ENCRYPTING, name=p.name))
                     if not library and wal.exists():  # a connection opened and wrote after the side files went
                         raise EncryptToolError(sentence.said(_CHANGED_WHILE_ENCRYPTING, name=p.name))
                     retired = _link_retired(p, retired)
                     try:
                         os.replace(enc_tmp, p)  # atomic on the same filesystem
+                        if held is not None:
+                            held.swapped = True  # row 1224: the lock is let go of when this run's block closes, the swap made
                         note_replaced()  # row 148: a lane connection on the old file is refused at its next statement
                         if library:
                             # R856 (3): the library file was replaced, so no pending source delete the record names may match it again

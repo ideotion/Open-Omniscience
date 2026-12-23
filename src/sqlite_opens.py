@@ -189,16 +189,17 @@ def _store_ids(path: str | os.PathLike[str]) -> set[tuple[int, int]]:
     return out
 
 
-def _held_by_a_descriptor(ids: set[tuple[int, int]]) -> bool:
+def _held_by_a_descriptor(ids: set[tuple[int, int]], ignore: frozenset[str] = frozenset()) -> bool:
     """Whether a descriptor of this process is one of ``ids``, as the system lists them (see the module's words on Windows). A POSIX
-    system whose list cannot be read answers True: nothing is proven there."""
+    system whose list cannot be read answers True: nothing is proven there. ``ignore``: descriptor numbers left out (row 1224: the
+    ones the start-time export's own sqlcipher3 connection holds, see :func:`descriptors_on`)."""
     if os.name == "nt":
         return False
     where = next((d for d in ("/proc/self/fd", "/dev/fd") if os.path.isdir(d)), None)
     if where is None:
         return True
     try:
-        names = os.listdir(where)
+        names = [n for n in os.listdir(where) if n not in ignore]
     except OSError:
         return True
     # The read-only descriptors the app's header reads keep parked on a store (R789: closing them would drop the POSIX locks
@@ -220,6 +221,37 @@ def _held_by_a_descriptor(ids: set[tuple[int, int]]) -> bool:
         if (st.st_dev, st.st_ino) in ids:
             return True
     return False
+
+
+def descriptors_on(ids: set[tuple[int, int]]) -> frozenset[str] | None:
+    """Row 1224: the numbers of this process's descriptors that are one of ``ids`` right now (the parked header readers left out, as
+    in :func:`_held_by_a_descriptor`). None where the list cannot be read (Windows, or a POSIX system without one): nothing is known."""
+    if os.name == "nt":
+        return None
+    where = next((d for d in ("/proc/self/fd", "/dev/fd") if os.path.isdir(d)), None)
+    if where is None:
+        return None
+    try:
+        names = os.listdir(where)
+    except OSError:
+        return None
+    try:
+        from src.database.connect import _parked_reader_numbers
+
+        readers = _parked_reader_numbers()
+    except Exception:  # noqa: BLE001 - not known: none is left out
+        readers = set()
+    out = set()
+    for name in names:
+        if name in readers:
+            continue
+        try:
+            st = os.fstat(int(name))
+        except (OSError, ValueError):
+            continue
+        if (st.st_dev, st.st_ino) in ids:
+            out.add(name)
+    return frozenset(out)
 
 
 def _proof_locked(keys: set[tuple], ids: set[tuple[int, int]]) -> bool:

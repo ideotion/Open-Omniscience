@@ -2689,7 +2689,50 @@ def _wal_has_frames(p: Path) -> bool:
         return False
 
 
-def reencrypt_direct(src_plain: Path | str, dest: Path | str, key: str) -> Path:
+class HeldExport:
+    """Row 1224: the start-time export's sqlcipher3 connection on the library, kept open with the library's exclusive SQLite lock from
+    before the export until the swap (or :meth:`release`), so that no other program can read or change the library between the end of
+    the export and the swap (R1105's stated limit, closed). While it is open the hosting of row 1019 refuses every standard-library
+    connect() of the store, and a standard-library close of the file would drop this connection's POSIX locks, so the caller reads
+    the library only through :attr:`conn` meanwhile."""
+
+    def __init__(self, conn: Any, path: Path, ids: set[tuple[int, int]]) -> None:
+        self.conn = conn
+        self.path = path
+        self.ids = ids
+        self.own_fds: frozenset[str] | None = None
+        self.swapped = False
+        self.open = True
+
+    def others_hold(self) -> bool:
+        """Whether a descriptor of this process other than this connection's own is on the store (an ATTACH by a standard-library
+        connection, which the hosting does not refuse). True where that cannot be told on a POSIX system; False on Windows, where
+        the descriptor look is not available (the hosting is the guard there, as for :func:`reencrypt_direct`)."""
+        from src import sqlite_opens
+
+        if os.name == "nt":
+            return False
+        if self.own_fds is None:
+            return True
+        return sqlite_opens._held_by_a_descriptor(self.ids, ignore=self.own_fds)
+
+    def release(self) -> None:
+        """Close the connection, letting go of the lock (on Windows just before the swap: a file SQLite holds open cannot be replaced
+        there). After the swap a failed close changes nothing that was done, so it is logged, never raised."""
+        if not self.open:
+            return
+        self.open = False
+        if not self.swapped:
+            self.conn.close()
+            return
+        try:
+            self.conn.close()
+        except Exception:  # noqa: BLE001 - the swap is made; a close of the replaced file's connection undoes nothing
+            _LOG.warning("the export's connection on the replaced plaintext file did not close cleanly")
+
+
+@contextlib.contextmanager
+def held_direct_export(src_plain: Path | str, dest: Path | str, key: str) -> Iterator[HeldExport]:
     """Row 1021 (R1062): :func:`reencrypt_plain_to` without the private copy, for the encryption at the next start. sqlcipher3 reads
     the live plaintext store itself, which row 1020 forbids while a standard-library connection may have it open (the two libraries
     do not see each other's POSIX locks). So this runs only while :mod:`src.sqlite_opens` proves that no standard-library connection
@@ -2699,7 +2742,11 @@ def reencrypt_direct(src_plain: Path | str, dest: Path | str, key: str) -> Path:
     is shut out by the store's exclusive SQLite lock, held for the whole export (:class:`NotExclusive` when it cannot be taken).
     The store is opened ``mode=rw`` (a vanished store is an error, never a new file; the exclusive lock needs it) and no row is
     written. A ``-wal`` holding frames is refused (R1062 as amended 2026-12-19: the caller folds a leftover log first, with the
-    standard library), so sqlcipher3 never recovers or folds a log into the live plaintext file."""
+    standard library), so sqlcipher3 never recovers or folds a log into the live plaintext file.
+
+    Row 1224: the connection is kept open, with its exclusive lock, for the caller's block (yielded as a :class:`HeldExport`): the
+    caller verifies and swaps inside it. Leaving the block closes it; then, unless the caller marked the swap as made, the descriptor
+    look is taken again (an ATTACH refuses, :class:`NotProvenQuiet`)."""
     if not have_driver():  # pragma: no cover - core dependency
         raise DatabaseLockedError("sqlcipher3 driver unavailable")
     from sqlcipher3 import dbapi2 as sqc
@@ -2711,6 +2758,7 @@ def reencrypt_direct(src_plain: Path | str, dest: Path | str, key: str) -> Path:
     passphrase_bytes(key)
     src_p, dest_p = Path(src_plain), Path(dest)
     with sqlite_opens.refusing(src_p) as proven:
+        ids = sqlite_opens._store_ids(src_p)
         if not proven:
             raise NotProvenQuiet(sentence.said(NOT_PROVEN_QUIET, name=src_p.name))
         from src.paths import refuse_if_erased
@@ -2732,6 +2780,7 @@ def reencrypt_direct(src_plain: Path | str, dest: Path | str, key: str) -> Path:
                 conn = open_hosted(src_p, lambda factory: sqc.connect(uri, uri=True, timeout=2.0, factory=factory))  # no key
         except SharedOpenRefused:
             raise NotProvenQuiet(sentence.said(NOT_PROVEN_QUIET, name=src_p.name)) from None
+        held = HeldExport(conn, src_p, ids)
         try:
             # Security read S1 of #2744 (R1062 as amended, condition 5): the proof above sees this process only. The store's
             # EXCLUSIVE SQLite lock, taken before the first read and kept until the close (locking_mode EXCLUSIVE keeps it past the
@@ -2753,19 +2802,31 @@ def reencrypt_direct(src_plain: Path | str, dest: Path | str, key: str) -> Path:
             # process (an ATTACH by one is seen only after the export, as stated below). Pinned by test_a_log_left_in_the_gap_is_kept_and_the_export_refused.
             if _wal_has_frames(src_p):
                 raise WalNotEmpty(sentence.said(NOT_PROVEN_QUIET, name=src_p.name))
+            # Row 1224: this connection's own descriptors on the store, taken under its lock, before the first page is read; any other
+            # one :meth:`HeldExport.others_hold` finds later is a connection of this process the hosting did not refuse (an ATTACH)
+            held.own_fds = sqlite_opens.descriptors_on(ids)
             conn.execute("PRAGMA temp_store = MEMORY")  # a sorter or temp table spilled to disk would be plaintext
             conn.execute(f"ATTACH DATABASE ? AS enc KEY '{_sql_literal_escape(key)}'", (str(dest_p),))
             _match_source_pragmas(conn, "enc")
             _export(conn, "enc")
             conn.execute("DETACH DATABASE enc")
+            yield held
         finally:
-            conn.close()
+            held.release()
+        if held.swapped:  # the store's name is on the encrypted copy now: nothing below could undo that
+            return
         # Security read S1 of #2744: the hold above refuses ``sqlite3.connect`` only; an ATTACH of the store from another
         # standard-library connection raises no audit event. The descriptor look is taken again once sqlcipher3 has closed it:
         # a descriptor on the store now refuses (the caller removes the encrypted copy). No live path ATTACHes the library.
         if sqlite_opens._held_by_a_descriptor(sqlite_opens._store_ids(src_p)):
             raise NotProvenQuiet(sentence.said(NOT_PROVEN_QUIET, name=src_p.name))
-    return dest_p
+
+
+def reencrypt_direct(src_plain: Path | str, dest: Path | str, key: str) -> Path:
+    """Row 1021 (R1062): :func:`held_direct_export` with the lock let go of as soon as the export is written."""
+    with held_direct_export(src_plain, dest, key):
+        pass
+    return Path(dest)
 
 
 def _overwrite_private(work: Path, ident: tuple[int, int] | None, held: int | None, *, in_data: bool = False) -> None:
