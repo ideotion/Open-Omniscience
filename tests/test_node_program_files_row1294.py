@@ -18,9 +18,12 @@ _ALLOWED = {("test_topbar_layout_row1038.py", "require('playwright')")}
 
 
 def test_no_test_passes_a_program_to_node_on_the_command_line():
-    pattern = re.compile(r"""(?:["']node["']|\bnode\b|\bNODE\b)\s*,\s*["']-e["']\s*,\s*([^,\]]*)""")
+    # any expression naming node (a name, shutil.which("node"), str(node), node_bin) before an inline-program flag
+    pattern = re.compile(
+        r"""(?i)node["')\w]*\)?\s*,\s*["'](?:-e|--eval|-p|--print)["']\s*,\s*([^,\]]*)"""
+    )
     found = []
-    for p in sorted(_TESTS.glob("*.py")):
+    for p in sorted(_TESTS.rglob("*.py")):
         if p.name == Path(__file__).name:
             continue
         for m in pattern.finditer(p.read_text(encoding="utf-8")):
