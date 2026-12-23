@@ -1484,6 +1484,9 @@ def pytest_configure_node(node):
 
 
 def pytest_configure(config):
+    config.addinivalue_line(  # row 1281
+        "markers", "allow_real_egress(reason): exempt a test from the outside-connection guard; the reason is required"
+    )
     _repeat_for(config)  # row 1102: a bad OO_TEST_REPEAT stops the run before anything is collected
     config.pluginmanager.register(_SuiteDbGuard(), "oo-suite-db-guard")
     if os.environ.get("GITHUB_ACTIONS") == "true":
@@ -1674,3 +1677,31 @@ def watcher_popen(monkeypatch):
 
     monkeypatch.setattr(_u.subprocess, "Popen", _popen)
     return seen
+
+
+# Row 1281: no test may connect outside this machine (tests/real_egress_guard.py says what is allowed and why).
+from tests import real_egress_guard as _real_egress_guard  # noqa: E402
+
+_real_egress_guard.install()
+
+
+@pytest.fixture(autouse=True)
+def _no_real_connection_outside_this_machine(request):
+    marker = request.node.get_closest_marker(_real_egress_guard.MARKER)
+    if marker is not None and not str(marker.kwargs.get("reason", "")).strip():
+        pytest.fail(f"@pytest.mark.{_real_egress_guard.MARKER} needs reason=\"...\"", pytrace=False)
+    left = _real_egress_guard.begin(request.node.nodeid, allowed=marker is not None)
+    if left:
+        pytest.fail("a thread or fixture of an earlier test connected outside this machine before this test began: " + _real_egress_guard.describe(left), pytrace=False)
+    yield
+    hits = _real_egress_guard.end()
+    if hits:
+        pytest.fail("connected outside this machine: " + _real_egress_guard.describe(hits), pytrace=False)
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _no_real_connection_after_the_last_test():
+    yield
+    left = _real_egress_guard.leftover()
+    if left:
+        pytest.fail("connected outside this machine after the last test: " + _real_egress_guard.describe(left), pytrace=False)

@@ -280,7 +280,9 @@ class Card:
                       (enforced in ``__post_init__``).
       * ``trigger`` — optional "Why am I seeing this?" audit trail (evidence-
                       tiered cards, maintainer-ruled 2026-06-10):
-                      ``{"plain": str, "math": [{"label": str, "value": str}]}``.
+                      ``{"plain": str, "math": [{"label": str, "value": str}]}``;
+                      a row may add ``"hint"``, a constant sentence shown as
+                      the label's hover (row 1248).
                       ``plain`` is ONE constant plain-language sentence per card
                       type (no jargon, no embedded data — so the i18n engine can
                       translate it exactly); each ``math`` row is a constant
