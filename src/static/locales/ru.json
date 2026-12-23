@@ -8114,6 +8114,7 @@
   "not measured: the source audit of {at} recorded no healthy count, so no share exists": "не измерено: аудит источников от {at} не записал число здоровых, поэтому доли нет",
   "not met": "не достигнут",
   "not observed yet": "ещё не наблюдалось",
+  "not one Ed25519 private key in a form this app writes (another kind of key, several in one file, or a damaged file), so it was not read; it is not written and stays in the backup": "это не один закрытый ключ Ed25519 в форме, которую записывает это приложение (ключ другого типа, несколько ключей в одном файле или повреждённый файл), поэтому он не был прочитан; он не записывается и остаётся в резервной копии",
   "not read": "не прочитано",
   "not recorded": "не измерено",
   "not recorded for the corpus": "корпус: не измерено",

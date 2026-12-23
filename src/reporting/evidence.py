@@ -26,7 +26,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
-from cryptography.exceptions import InvalidSignature
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey,
@@ -98,11 +98,13 @@ def _parse_key(path: Path, raw: bytes, passphrase: bytes | None) -> tuple[Ed2551
             f"{path} is empty (a creation that was cut short). Nothing is replaced for you: delete "
             "it and a new key is made the next time one is needed."
         )
-    refused = pem_bounds.refusal_before_parse(raw, kdf=False)  # row 1293: before anything parses it
-    if refused:
+    try:
+        pem_bounds.check_size(raw)  # row 1293: before anything parses it, in any form
+    except pem_bounds.KeyTooLarge:
         raise EvidenceKeyError(
-            f"{path}: {pem_bounds.refusal_text(refused)}. Nothing was replaced; move it aside to have a new key made."
-        )
+            f"{path}: {pem_bounds.TOO_LARGE.format(cap=pem_bounds.ED25519_KEY_FILE_MAX)}. Nothing was replaced; move it "
+            "aside to have a new key made."
+        ) from None
     if _PEM_START in raw:
         # anywhere, not only first: OpenSSL writes a "Bag Attributes" preamble and an editor can
         # add a byte-order mark, and ``load_pem_private_key`` reads both. A wrapped blob is random
@@ -112,13 +114,19 @@ def _parse_key(path: Path, raw: bytes, passphrase: bytes | None) -> tuple[Ed2551
             # load_pem_private_key returns whatever the FILE holds. This app only ever
             # writes Ed25519 here, but a foreign key placed at this path used to be
             # returned as-is and fail later, somewhere else, as a signing error.
-            # row 1293: bounded, and RSA's prime checks skipped: every key that is not Ed25519 is refused just below
+            # row 1293: only the forms this app writes reach OpenSSL (src/custody/pem_bounds.py)
             pem_key = pem_bounds.load_pem_private_key_bounded(raw, password=None)
         except TypeError:
             pem_key = None  # a PEM that is itself password-protected
-        except ValueError:
+        except pem_bounds.NotEd25519:  # row 1293: refused before its parameters are read
+            raise EvidenceKeyError(
+                f"{path} does not hold an Ed25519 private key; evidence bundles are signed with Ed25519."
+            ) from None
+        except (ValueError, UnsupportedAlgorithm):
+            # row 1199: a PKCS8 PEM naming an algorithm the library has no code for raises UnsupportedAlgorithm, which is
+            # not a ValueError and used to escape every handler as a bare 500
             pem_key = None
-            unreadable = True  # truncated, or a PEM of another kind (a public key, a certificate)
+            unreadable = True  # truncated, or a PEM of another kind (a public key, a certificate, an unknown algorithm)
         if unreadable:
             raise EvidenceKeyError(
                 f"{path} is not a readable PEM private key (damaged, cut short, or another kind of "

@@ -8114,6 +8114,7 @@
   "not measured: the source audit of {at} recorded no healthy count, so no share exists": "não medido: a auditoria de fontes de {at} não registrou nenhuma contagem de saudáveis, então não existe proporção",
   "not met": "não cumprido",
   "not observed yet": "ainda não observado",
+  "not one Ed25519 private key in a form this app writes (another kind of key, several in one file, or a damaged file), so it was not read; it is not written and stays in the backup": "não é uma única chave privada Ed25519 num formato que este aplicativo grava (outro tipo de chave, várias num arquivo ou um arquivo danificado), então não foi lido; não é gravado e permanece no backup",
   "not read": "não lido",
   "not recorded": "não registado",
   "not recorded for the corpus": "não registado para o corpus",
