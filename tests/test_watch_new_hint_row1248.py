@@ -72,6 +72,7 @@ def test_every_math_table_shows_the_hint_as_the_label_hover():
     assert 'class="s-dk" title=${props.hint || null}' in simple
     analysis = (ROOT / "src" / "static" / "app-analysis.js").read_text(encoding="utf-8")
     assert 'r.hint ? ` title="${esc(t(r.hint))}"` : ""' in analysis  # the card's provenance in the analysis window
+    assert ">${esc(t(r.label))}</td>" in analysis and ">${esc(r.label)}</td>" not in analysis  # its label translated too
 
 
 def test_the_manual_states_the_limit():

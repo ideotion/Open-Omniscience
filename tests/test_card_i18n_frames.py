@@ -453,7 +453,7 @@ def test_home_back_face_translates_the_trigger():
     assert "esc(t(c.trigger.plain))" in js
     # Row 1248: the label cell may carry the row's hint as its title, so the label is matched after the cell opens.
     assert ">${esc(t(r.label))}</td>" in js
-    assert "esc(c.trigger.plain)" not in js and "<td>${esc(r.label)}</td>" not in js
+    assert "esc(c.trigger.plain)" not in js and ">${esc(r.label)}</td>" not in js
 
 
 # --------------------------------------------------------------------------- #
