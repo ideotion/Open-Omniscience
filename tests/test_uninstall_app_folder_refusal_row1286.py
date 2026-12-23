@@ -58,6 +58,16 @@ def test_a_wheel_install_never_plans_its_packages_folder_for_removal(tmp_path, m
         assert plan["app_folder"] is None, plan
         assert plan["app_folder_refused"] == {"path": str(site), "why": "python_packages"}, plan
     assert U.plan_uninstall(site)["app_folder_refused"] is None  # minimal mode asks for no folder, so none is refused
+    assert U.plan_uninstall(site)["install_refused"] == {"path": str(site), "why": "python_packages"}  # said when nothing goes
+
+
+def test_minimal_mode_on_a_packages_folder_never_says_delete_it_manually(tmp_path, monkeypatch):
+    _home(tmp_path, monkeypatch)
+    site, _other = _wheel_install(tmp_path)
+    res = U.request_uninstall(confirm=True, src_dir=site, _spawn=lambda *a: None, _arm_shutdown=lambda: None)
+    keys = [p["i18n"] for p in res["note_parts"]]
+    assert res["scheduled"] is False and keys[0] == U.NOTE_NOTHING_WILL_BE_REMOVED, keys
+    assert U.NOTE_NOTHING_TO_REMOVE not in keys and "pip uninstall open-omniscience" in res["note"], res["note"]
 
 
 def test_an_install_sh_inside_a_packages_folder_does_not_make_it_the_app_folder(tmp_path):
@@ -394,6 +404,7 @@ def test_a_linked_venv_in_the_apps_own_folder_is_said_as_a_link(tmp_path, monkey
     (app / ".venv").symlink_to(inner, target_is_directory=True)  # its target goes with the folder: nothing said to stay
     res = U.request_uninstall(confirm=True, remove_folder=True, src_dir=app, _spawn=lambda *a: None, _arm_shutdown=lambda: None)
     assert res["venv_link"] is None and U.NOTE_VENV_LINK not in [p["i18n"] for p in res["note_parts"]], res
+    assert res["venv_in_folder"] == str(app / ".venv"), res  # said as removed in the preview, never "No virtualenv found."
     data = app / "data"
     data.mkdir()
     monkeypatch.setenv("OO_DATA_DIR", str(data))
@@ -431,7 +442,8 @@ def test_a_kept_venv_is_said_not_hidden(tmp_path, monkeypatch):
     res = U.request_uninstall(confirm=True, src_dir=folder, _spawn=lambda *a: spawned.append(a), _arm_shutdown=lambda: None)
     assert res["scheduled"] is False and spawned == [], res  # a kept venv is nothing to remove: the app is not stopped for it
     keys = [p["i18n"] for p in res["note_parts"]]
-    assert keys == [U.NOTE_NOTHING_WILL_BE_REMOVED, U.NOTE_VENV_KEPT], keys  # never "no virtualenv found"
+    # never "no virtualenv found": the folder's own reason is said too (it is kept in every mode)
+    assert keys == [U.NOTE_NOTHING_WILL_BE_REMOVED, U.NOTE_APP_FOLDER_REFUSED["not_identified"], U.NOTE_VENV_KEPT], keys
     launcher = Path(os.environ["HOME"]) / ".local" / "share" / "applications" / f"{U.APP_NAME}.desktop"
     launcher.write_text("x", encoding="utf-8")  # something to remove, so the scheduled note is said
     res = U.request_uninstall(confirm=True, src_dir=folder, _spawn=lambda *a: None, _arm_shutdown=lambda: None)
@@ -478,3 +490,24 @@ def test_the_pip_command_names_the_real_distribution():
 
     name = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["name"]
     assert U.NOTE_APP_FOLDER_REFUSED["python_packages"].endswith(f"pip uninstall {name}")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="a junction is a Windows folder link")
+def test_a_venv_junction_is_a_link_and_exempts_nothing(tmp_path, monkeypatch):
+    import _winapi  # type: ignore[import-not-found]
+
+    _home(tmp_path, monkeypatch)
+    monkeypatch.setattr(U, "_interpreter_folders", lambda: [])
+    app = mark_app_install(tmp_path / "app")
+    shared = tmp_path / "shared-venv"
+    shared.mkdir()
+    _winapi.CreateJunction(str(shared), str(app / ".venv"))  # needs no privilege, unlike a symbolic link
+    assert not U._is_real_venv(str(app / ".venv"))
+    plan = U.plan_uninstall(app, remove_folder=True)
+    assert plan["venv"] is None and plan["venv_link"] == str(app / ".venv") and plan["app_folder"] == str(app), plan
+    (app / ".venv").rmdir()  # removes the junction only
+    conda = app / "conda"
+    conda.mkdir()
+    _winapi.CreateJunction(str(conda), str(app / ".venv"))
+    monkeypatch.setattr(U, "_interpreter_folders", lambda: [str(app / ".venv")])
+    assert U.app_folder_refusal(app) == "interpreter_folder"  # a junction to another Python in the folder is no exemption

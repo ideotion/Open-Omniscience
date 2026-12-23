@@ -2103,9 +2103,10 @@ Official **figures** are not here at all — they are data, so they live under
     (it holds the app's `install.sh`, its code and a `pyproject.toml` naming `open-omniscience`, and is
     not, nor holds, a Python packages folder or another Python environment, nor sits inside a Python
     installation's folder, nor is or holds your home folder or a drive's root). Otherwise the folder is
-    kept (and the virtualenv in it too, unless the folder holds the app's own files and is kept only
-    because it sits inside, or holds, another Python installation), and the preview and the result say why (while the app is
-    locked there is no preview: the result says it). If you
+    kept (and the virtualenv in it too, unless the folder holds the app's own files and is not a Python
+    packages folder, your home folder or a root), and the preview and the result say why (while the app is
+    locked there is no preview: the result says it). A `.venv` that is a link is removed as a link: the
+    virtualenv it points to goes only when it is inside the app folder being deleted. If you
     installed the app with pip from a wheel or source archive on the Releases page, remove it with
     `pip uninstall open-omniscience` (0.7, row 1286; earlier releases deleted the whole packages
     folder there).

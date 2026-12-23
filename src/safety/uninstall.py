@@ -1529,6 +1529,8 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
             if p and Path(p).is_dir() and (not wiped or stays) and _inside(p, app_folder):
                 kept_inside.append({"what": what, "path": p, "wiped": bool(wiped)})
     app_folder_kept = bool(kept_inside) and not _folder_handles()
+    folder_goes = bool(app_folder) and not app_folder_kept
+    venv_link = _venv_link(venv, root, folder_goes, [k["path"] for k in kept_inside])
     return {
         "mode": _mode_label(remove_folder=remove_folder, wipe_data=wipe_data),
         "src_dir": str(root),
@@ -1536,7 +1538,9 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
         # row 1286: a .venv that is there but kept, because the folder it is in is not the app's own install folder
         "venv_kept": str(venv) if _is_real_venv(str(venv)) and not venv_ok else None,
         # row 1286: a .venv that is a link (or a junction): only the link can go (with the folder); what it points to is never removed
-        "venv_link": _venv_link(venv, root, bool(app_folder) and not app_folder_kept, [k["path"] for k in kept_inside]),
+        "venv_link": venv_link,
+        # row 1286: a .venv that is a link into the app folder that goes: what it points to goes with the folder
+        "venv_in_folder": str(venv) if folder_goes and not venv_ok and venv_link is None and _links_to_folder(venv) else None,
         "launchers": [str(p) for p in launchers],
         "data_dir": data,                       # reported for honesty, always
         "install_script": str(install_script) if install_script.exists() else None,
@@ -1545,6 +1549,8 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
         "app_folder_ident": app_folder_ident,   # row 1286: [st_dev, st_ino] of the folder planned, checked by the watcher
         # row 1286: why the folder asked for is kept (``APP_FOLDER_REFUSALS``), with its path; None when it goes or was not asked for
         "app_folder_refused": {"path": str(root), "why": app_folder_refused} if app_folder_refused else None,
+        # row 1286: why the app's folder would be kept, in every mode (said when nothing goes, never "delete it manually")
+        "install_refused": {"path": str(root), "why": root_refused} if root_refused else None,
         "wipe_data": wipe_data,
         "wipe_data_dir": wipe_data_dir,         # the data dir wiped in secure
         # R802: the data was erased by a wipe earlier in this process and its folder is gone: never "kept", never made again.
@@ -1638,6 +1644,15 @@ def _under_by_identity(path: str, folder: str) -> bool:
             if up == cur:
                 return False
             cur = up
+    except OSError:
+        return False
+
+
+def _links_to_folder(venv: Path) -> bool:
+    """``venv`` is a link (or a junction) to a folder that is there: not a real .venv."""
+    try:
+        return (not _is_real_venv(str(venv)) and (venv.is_symlink() or venv.is_dir())
+                and os.path.isdir(os.path.realpath(venv)))
     except OSError:
         return False
 
@@ -2274,7 +2289,9 @@ def request_uninstall(*, confirm: bool, remove_folder: bool = False, wipe_data: 
     if passes is not None:
         plan["passes"] = passes  # honored by the watcher only when data is wiped
     if not plan["removable"]:
-        refused = plan.get("app_folder_refused")  # row 1286: a folder kept is said, with why, also when nothing else goes
+        # row 1286: a folder kept is said, with why, also when nothing else goes, and in every mode (a pip install's packages
+        # folder is never "deleted manually")
+        refused = plan.get("app_folder_refused") or plan.get("install_refused")
         return {**plan, "scheduled": False, "data_kept": not plan.get("data_erased_earlier"),  # nothing is wiped from here
                 **_note_fields([_part(NOTE_NOTHING_WILL_BE_REMOVED if refused or plan.get("venv_kept") or plan.get("venv_link")
                                       else NOTE_NOTHING_TO_REMOVE)]

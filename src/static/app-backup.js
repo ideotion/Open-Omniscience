@@ -5894,7 +5894,7 @@
       const nL = (p.launchers || []).length;
       const lines = [
         // row 1286: a .venv that is there but kept is said, with why, never "No virtualenv found."
-        p.venv ? esc(t("Will remove the virtualenv.")) : p.venv_kept ? withPath("The virtualenv {path} is kept: the folder it is in is not the app's own install folder.", p.venv_kept)
+        (p.venv || p.venv_in_folder) ? esc(t("Will remove the virtualenv.")) : p.venv_kept ? withPath("The virtualenv {path} is kept: the folder it is in is not the app's own install folder.", p.venv_kept)
           : p.venv_link ? withPath("{path} is a link: the virtualenv it points to is not removed.", p.venv_link) : esc(t("No virtualenv found.")),
         esc(nL === 0 ? t("No desktop launchers found.")
           : nL === 1 ? tfp("Will remove {n} desktop launcher.", { n: fmtNum(1, 0) })
@@ -5947,6 +5947,22 @@
       let plan = null;
       try { plan = await api(`/api/safety/uninstall/plan?mode=${encodeURIComponent(sel.mode)}&remove_folder=${sel.remove_folder}&wipe_data=${sel.wipe_data}`); }
       catch (_e) { plan = null; }
+      if (plan && plan.removable === false) {
+        // Row 1286: nothing would go: said with its reasons, as the server says it, and no confirm asks to go ahead with it.
+        const tfr = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((tpl, v) => tpl.replace(/\{(\w+)\}/g, (_m, k) => v[k]));
+        const say = () => {   // computed at each render, so a language switch says it again in the new language (ooLive)
+          const kept = plan.app_folder_refused || plan.install_refused;
+          const why = kept && _APP_FOLDER_REFUSED[kept.why];
+          const parts = (why || plan.venv_kept || plan.venv_link) ? [t("Nothing will be removed.")]
+            : [t("Nothing to remove (no virtualenv or launchers found). Delete the app folder manually if needed.")];
+          if (why) parts.push(tfr(why, { path: kept.path }));
+          if (plan.venv_kept) parts.push(tfr("The virtualenv {path} is kept: the folder it is in is not the app's own install folder.", { path: plan.venv_kept }));
+          if (plan.venv_link) parts.push(tfr("{path} is a link: the virtualenv it points to is not removed.", { path: plan.venv_link }));
+          return parts.join(" ");
+        };
+        ooLive($("uninstall-result"), say);
+        return;
+      }
       let msg = !plan ? t("UNINSTALL: remove the desktop launchers and the virtualenv if it is the app's own, then stop the server.")
         : (plan.venv_kept || plan.venv_link) ? t("UNINSTALL: remove the desktop launchers, then stop the server.")
         : t("UNINSTALL: remove the virtualenv and desktop launchers, then stop the server.");
