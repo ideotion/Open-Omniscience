@@ -63,7 +63,7 @@ def card_click_diagnostics(session) -> dict:
     # ``get_briefing(force=False)`` is NOT a substitute: it recomputes on an absent
     # or stale cache, and a recompute writes.
     from src.briefing import service
-    from src.database.fts import SearchQueryError, search_ids
+    from src.database.fts import SearchQueryError, search_total
 
     cached = service._read_cache() or {}  # noqa: SLF001 - read, never recompute
     cards = cached.get("cards", [])
@@ -106,14 +106,14 @@ def card_click_diagnostics(session) -> dict:
                 # Must match what clicking the card actually loads: the producers'
                 # own article selection excludes quarantined rows, so counting them
                 # here would report a MISMATCH the user never sees.
-                # `search_ids` returns None when the seed has no positive content to
-                # search (punctuation-only / purely negative) -- distinct from []
+                # `search_total` returns None when the seed has no positive content to
+                # search (punctuation-only / purely negative) -- distinct from 0
                 # "matched nothing", but both mean the click reproduces NO corpus, which
-                # is exactly the MISMATCH this diagnostic exists to report. `or []`
+                # is exactly the MISMATCH this diagnostic exists to report. `or 0`
                 # keeps that a reported 0 instead of a TypeError that would abort the run.
-                search_n = (
-                    len(search_ids(session, seed, exclude_quarantined=True) or []) if seed else 0
-                )
+                # Row 1144 (R1077 (1)): every match, counted in SQL (``search_total``, R864 (2)), never the ranked list's
+                # 20k cap; the click's analysis shows the same exact total once its count arrives.
+                search_n = (search_total(session, seed, exclude_quarantined=True) or 0) if seed else 0
             except SearchQueryError as exc:
                 err = record_text(exc)
             # MISMATCH = the fuzzy search loads a wildly different count than the card's n

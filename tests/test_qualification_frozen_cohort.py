@@ -188,12 +188,25 @@ def test_the_parity_fixture_really_disqualifies_one_and_qualifies_the_other():
     assert s.get(Source, good_id).status == STATUS_QUALIFIED
 
 
-def test_the_whole_corpus_group_by_runs_once_per_run_not_once_per_batch():
+def test_the_whole_corpus_group_by_runs_once_per_run_not_once_per_batch(monkeypatch):
     """The measured defect: the mention GROUP BY (the expensive half) ran per batch.
 
     Counted from the statements the REAL path emits, over a fixture needing three
     batches. The unscoped GROUP BY is the one with no ``article_id IN`` filter -- the
-    scoped per-batch one is a different, bounded statement and is expected to recur."""
+    scoped per-batch one is a different, bounded statement and is expected to recur.
+
+    Since row 1115 the whole-corpus cohort is read as a stream (``collect_article_columns``),
+    whose mention counts are read a page of articles at a time, so the unscoped GROUP BY is
+    never emitted at all: the once-per-run claim is now counted on the streamed pass, and the
+    unscoped statement must not come back (it held one dict entry per article of the corpus)."""
+    scans: list[int] = []
+    real_columns = sq.collect_article_columns
+
+    def _spy(session, **kw):
+        scans.append(1)
+        return real_columns(session, **kw)
+
+    monkeypatch.setattr(sq, "collect_article_columns", _spy)
     s, bad_id, good_id = _mixed_corpus()
     extra = [
         _add_candidate_with_articles(
@@ -230,9 +243,9 @@ def test_the_whole_corpus_group_by_runs_once_per_run_not_once_per_batch():
         event.remove(eng, "before_cursor_execute", _listen)
 
     assert len(all_ids) == 6
-    assert len(whole_corpus_group_bys) == 1, (
-        f"the whole-corpus mention GROUP BY ran {len(whole_corpus_group_bys)} times for one "
-        "run of three batches"
+    assert len(scans) == 1, f"the whole-corpus cohort was read {len(scans)} times for one run of three batches"
+    assert whole_corpus_group_bys == [], (
+        "the unscoped mention GROUP BY is back: it holds one entry per article of the corpus"
     )
 
 

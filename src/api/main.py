@@ -932,6 +932,16 @@ async def lifespan(app: FastAPI):
         guard_process()
     except Exception as exc:  # noqa: BLE001 - a guard that cannot be engaged never blocks startup; the boot record says so
         log_failure(logger, "could not engage the core-dump guard", exc, level=logging.DEBUG)
+    # Row 1255: the same for the api log's clean-up (row 1237), for a server that was not started by ``_serve``, before any request.
+    try:
+        from src.utils.log_query_scrub import STATE as _log_scrub_state
+
+        if _log_scrub_state.get("done") is None:
+            from src.utils.logging_config import scrub_api_log_for_server
+
+            scrub_api_log_for_server()
+    except Exception as exc:  # noqa: BLE001 - the clean-up never blocks startup; the next start tries again
+        log_failure(logger, "could not clean past search text out of the api log", exc)
     # The take of the passphrases out of the environment happens at the first import of ``connect``: it has to come before the boot
     # record reads its outcome and before any child (the kernel-log read below) inherits the environment. Importing this module opens
     # no store (a test pins it: an open here would delete the leftover ``-wal`` the boot record is about to read), so this line is the
@@ -5708,6 +5718,15 @@ def _serve() -> None:
     # boot answer nothing for its whole ``init_db`` (12 s at 10k articles, 55 s at 100k), and the lifespan did the same work again
     # (``run_deferred_startup``: ``init_db``, then the catalogue seeding under OO_AUTOSEED). The lifespan now runs it in a background
     # thread for a real launch, and the opening gate answers meanwhile.
+    # Row 1237 (R1111) via row 1255: past search text out of api.log here, in the server's own start path, never at import (the
+    # lifespan does it for a server started another way).
+    try:
+        from src.utils.logging_config import scrub_api_log_for_server
+
+        scrub_api_log_for_server()
+    except Exception as exc:  # noqa: BLE001 - the clean-up never blocks startup; the next start tries again
+        log_failure(logger, "could not clean past search text out of the api log", exc)
+
     global _BOOT_IN_BACKGROUND
     _BOOT_IN_BACKGROUND = True
 
