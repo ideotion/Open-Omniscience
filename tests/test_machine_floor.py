@@ -7,7 +7,6 @@ Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 from __future__ import annotations
 
 import ast
-import re
 from pathlib import Path
 
 import pytest
@@ -243,17 +242,64 @@ def _resource_limits_set(tree: ast.AST) -> list[str]:
 _CHILD_SCRIPT = "ingest/pdf_child.py"  # runs only as its own child process; see below
 
 
+def _brings_in_the_child(rel: str, tree: ast.AST) -> list[str]:
+    """Every way a module under src could load the child script into its own process: an import of it in any
+    form (relative ones resolved), or a string naming it handed to a loader (importlib, runpy, __import__)."""
+    package = rel.rsplit("/", 1)[0].replace("/", ".") if "/" in rel else ""
+    found: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            found += [f"line {node.lineno}" for a in node.names if a.name.split(".")[-1] == "pdf_child"]
+        elif isinstance(node, ast.ImportFrom):
+            base = node.module or ""
+            if node.level:
+                parts = package.split(".") if package else []
+                parts = parts[: len(parts) - (node.level - 1)] if node.level > 1 else parts
+                base = ".".join([*parts, *([node.module] if node.module else [])])
+            if base.split(".")[-1] == "pdf_child" or any(a.name == "pdf_child" for a in node.names):
+                found.append(f"line {node.lineno}")
+        elif isinstance(node, ast.Call):
+            fn = node.func
+            name = fn.attr if isinstance(fn, ast.Attribute) else getattr(fn, "id", "")
+            if name in {"import_module", "run_path", "run_module", "__import__", "spec_from_file_location"} and any(
+                "pdf_child" in ast.unparse(arg) or "_CHILD_SCRIPT" in ast.unparse(arg) for arg in node.args
+            ):
+                found.append(f"line {node.lineno}")
+    return found
+
+
 def test_the_child_script_is_never_imported_by_the_app():
     """The exception above holds only while the child script stays out of the app process: no module under src
-    may import it (the parent runs it by path)."""
-    importers = [
-        p.relative_to(_SRC).as_posix()
-        for p in _SRC.rglob("*.py")
-        if p.relative_to(_SRC).as_posix() != _CHILD_SCRIPT
-        and re.search(r"^\s*(from\s+src\.ingest\s+import\s+.*\bpdf_child\b|from\s+src\.ingest\.pdf_child\b|import\s+src\.ingest\.pdf_child\b)",
-                      p.read_text(encoding="utf-8", errors="ignore"), re.M)
-    ]
+    may import it or load it by name (the parent runs it by path, as its own process)."""
+    importers = {}
+    for p in _SRC.rglob("*.py"):
+        rel = p.relative_to(_SRC).as_posix()
+        if rel != _CHILD_SCRIPT:
+            hits = _brings_in_the_child(rel, ast.parse(p.read_text(encoding="utf-8")))
+            if hits:
+                importers[rel] = hits
     assert not importers, importers
+
+
+@pytest.mark.parametrize(
+    "rel, line",
+    [
+        ("ingest/x.py", "import src.ingest.pdf_child"),
+        ("ingest/x.py", "import os, src.ingest.pdf_child as c"),
+        ("ingest/x.py", "x = 1; import src.ingest.pdf_child"),
+        ("ingest/x.py", "from src.ingest import (\n    pdf,\n    pdf_child,\n)"),
+        ("ingest/x.py", "from src.ingest.pdf_child import main"),
+        ("ingest/x.py", "from . import pdf_child"),
+        ("ingest/x.py", "from .pdf_child import main"),
+        ("api/x.py", "from ..ingest import pdf_child"),
+        ("api/x.py", "from ..ingest.pdf_child import main"),
+        ("ingest/x.py", "importlib.import_module('src.ingest.pdf_child')"),
+        ("ingest/x.py", "runpy.run_path(_CHILD_SCRIPT, run_name='__main__')"),
+    ],
+)
+def test_the_child_import_check_sees_every_form(rel, line):
+    """The check above is only worth its exception if it sees an import however it is written."""
+    assert _brings_in_the_child(rel, ast.parse(line)), line
 
 
 def test_no_code_path_imposes_an_address_space_rlimit():
