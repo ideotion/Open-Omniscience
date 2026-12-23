@@ -2756,7 +2756,8 @@ def request_uninstall(*, confirm: bool, remove_folder: bool = False, wipe_data: 
     limit = overwrite_limit_fields(plan["wipe_data_dir"], bool((plan.get("data_scope") or {}).get("broad"))) if plan.get("wipe_data_dir") else {"overwrite_limit": None, "overwrite_limit_parts": []}
     # R861 (e), row 499: said when the erase is SCHEDULED, so it says what will be done, never the outcome (the erase can still end
     # partly overwritten or INCOMPLETE; the uninstall log says which). Sent as keyed sentences the page translates.
-    no_venv = bool(plan.get("venv_kept") or plan.get("venv_link") or plan.get("venv_boundary"))  # a .venv is there and does not go: never "the virtualenv ... removed"
+    # no virtualenv goes (one kept, a link, one on another disk, or none at all, as on a pip install): never "the virtualenv ... removed"
+    no_venv = not (plan.get("venv") or plan.get("venv_in_folder"))
     folder_goes = plan.get("app_folder") and not plan.get("app_folder_kept")
     parts = [_part((NOTE_STOP_LAUNCHERS_AND_FOLDER if no_venv else NOTE_STOP_AND_FOLDER) if folder_goes
                    else NOTE_STOP_LAUNCHERS if no_venv else NOTE_STOP)]

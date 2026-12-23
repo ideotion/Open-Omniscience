@@ -67,5 +67,21 @@ def test_the_warning_never_says_the_data_on_another_disk_is_kept():
 def test_the_decline_page_says_what_is_kept_in_its_own_language():
     js = (ROOT / "src" / "static" / "unlock.js").read_text(encoding="utf-8")
     i = js.index('post("/api/legal/decline"')
-    assert "r.note_parts.map((p) => tfl(p.i18n, p.vars || {}))" in js[i:i + 900]
+    assert "r.note_parts.concat(" in js[i:i + 1000] and "overwrite_limit_parts" in js[i:i + 1000]
+    assert ".map((p) => tfl(p.i18n, p.vars || {}))" in js[i:i + 1000]
 
+
+
+def test_the_note_never_says_a_virtualenv_goes_when_none_does(monkeypatch, tmp_path):
+    """A pip install (no virtualenv of the app's own, the packages folder refused, row 1288): the note the decline page shows
+    names the launchers only."""
+    import src.safety.uninstall as U
+
+    plan = {"mode": "secure", "venv": None, "venv_kept": None, "venv_link": None, "venv_boundary": None, "venv_in_folder": None,
+            "launchers": [str(tmp_path / "oo.desktop")], "app_folder": None, "app_folder_refused": {"path": str(tmp_path), "why":
+            "python_packages"}, "wipe_data_dir": None, "data_erased_earlier": False, "removable": True,
+            "audit_log": str(tmp_path / "log"), "kept_inside": [], "boundary_kept": [], "boundary_checked": True}
+    monkeypatch.setattr(U, "plan_uninstall", lambda *a, **k: dict(plan))
+    res = U.request_uninstall(confirm=True, remove_folder=True, wipe_data=True, _spawn=lambda p, pid: None,
+                              _arm_shutdown=lambda: None)
+    assert res["note_parts"][0]["i18n"] == U.NOTE_STOP_LAUNCHERS, res["note_parts"]
