@@ -201,18 +201,18 @@ def test_the_request_says_the_folder_is_kept_and_why(tmp_path, monkeypatch):
     assert (site / "requests" / "__init__.py").exists()
 
 
-def test_with_a_venv_to_remove_the_request_still_says_the_folder_is_kept(tmp_path, monkeypatch):
-    _home(tmp_path, monkeypatch)
+def test_with_something_else_to_remove_the_request_still_says_the_folder_is_kept(tmp_path, monkeypatch):
+    home = _home(tmp_path, monkeypatch)
     site, _other = _wheel_install(tmp_path)
-    (site / ".venv").mkdir()  # something else the plan removes, so a watcher is started
+    (site / ".venv").mkdir()  # inside a packages folder: kept too, never "the virtualenv will be removed"
+    (home / ".local" / "share" / "applications" / f"{U.APP_NAME}.desktop").write_text("x", encoding="utf-8")
     captured = {}
     res = U.request_uninstall(confirm=True, remove_folder=True, src_dir=site,
                               _spawn=lambda plan, pid: captured.update(plan=plan), _arm_shutdown=lambda: None)
-    assert res["scheduled"] is True and captured["plan"]["app_folder"] is None, res
+    assert res["scheduled"] is True and captured["plan"]["app_folder"] is None and captured["plan"]["venv"] is None, res
     keys = [p["i18n"] for p in res["note_parts"]]
-    assert keys[0] == U.NOTE_STOP, keys  # never "and delete the app folder"
-    assert U.NOTE_APP_FOLDER_REFUSED["python_packages"] in keys, keys
-
+    assert keys[0] == U.NOTE_STOP_LAUNCHERS, keys  # never "and delete the app folder"
+    assert U.NOTE_APP_FOLDER_REFUSED["python_packages"] in keys and U.NOTE_VENV_KEPT in keys, keys
 
 def _watch(tmp_path: Path, plan: dict) -> str:
     dead = subprocess.Popen([sys.executable, "-c", "pass"])
@@ -302,6 +302,24 @@ def test_the_offline_installers_bundled_python_goes_with_the_app_folder(tmp_path
     assert U.plan_uninstall(app)["venv"] == str(app / ".venv")  # the app's own venv still goes in every mode
 
 
+def test_another_python_put_in_the_app_folder_keeps_it(tmp_path, monkeypatch):
+    """Only the installers' own runtime folders go with the app: a conda the user put inside, with the .venv built on it, keeps
+    the folder (and a home spelled in another case never exempts the app folder itself)."""
+    _home(tmp_path, monkeypatch)
+    app = mark_app_install(tmp_path / "app")
+    conda = app / "miniconda3"
+    (conda / "bin").mkdir(parents=True)
+    (conda / "envs" / "work").mkdir(parents=True)
+    (app / ".venv").mkdir()
+    (app / ".venv" / "pyvenv.cfg").write_text(f"home = {conda / 'bin'}\n", encoding="utf-8")
+    monkeypatch.setattr(U, "_interpreter_folders", lambda: [str(conda), str(conda / "envs" / "work")])
+    assert U.app_folder_refusal(app) == "interpreter_folder"
+    (app / "bin").mkdir()
+    (app / ".venv" / "pyvenv.cfg").write_text(f"home = {str(app).upper() if os.name == 'nt' else app}/bin\n", encoding="utf-8")
+    monkeypatch.setattr(U, "_interpreter_folders", lambda: [str(app)])
+    assert U.app_folder_refusal(app) == "interpreter_folder"
+
+
 def test_a_kept_venv_is_said_not_hidden(tmp_path, monkeypatch):
     _home(tmp_path, monkeypatch)
     folder = tmp_path / "somebody-elses"
@@ -310,6 +328,11 @@ def test_a_kept_venv_is_said_not_hidden(tmp_path, monkeypatch):
     assert plan["venv"] is None and plan["venv_kept"] == str(folder / ".venv"), plan
     res = U.request_uninstall(confirm=True, src_dir=folder, _spawn=lambda *a: None, _arm_shutdown=lambda: None)
     assert U.NOTE_VENV_KEPT in [p["i18n"] for p in res["note_parts"]], res["note_parts"]
+    launcher = Path(os.environ["HOME"]) / ".local" / "share" / "applications" / f"{U.APP_NAME}.desktop"
+    launcher.write_text("x", encoding="utf-8")  # something to remove, so the scheduled note is said
+    res = U.request_uninstall(confirm=True, src_dir=folder, _spawn=lambda *a: None, _arm_shutdown=lambda: None)
+    keys = [p["i18n"] for p in res["note_parts"]]
+    assert keys[0] == U.NOTE_STOP_LAUNCHERS and U.NOTE_VENV_KEPT in keys, keys  # never "the virtualenv ... will be removed"
     js = (ROOT / "src" / "static" / "app-backup.js").read_text(encoding="utf-8")
     assert 'p.venv_kept ? withPath("The virtualenv {path} is kept' in js
     for loc in sorted(LOCALES.glob("*.json")):

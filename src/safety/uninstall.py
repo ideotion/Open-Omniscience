@@ -1560,6 +1560,8 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
 #: Row 1286: why an app folder asked for in Full or Secure mode is kept. Each is said x12 (``NOTE_APP_FOLDER_REFUSED``).
 APP_FOLDER_REFUSALS = ("python_packages", "installed_packages", "interpreter_folder", "home", "root", "not_identified")
 _PACKAGES_NAMES = ("site-packages", "dist-packages")
+#: The folders the app's own installers put a Python in, inside the app folder (install-offline.sh, the older install.ps1).
+_INSTALLER_RUNTIMES = (".python-runtime", ".python-x64")
 
 
 def _same_or_under(path: str, folder: str) -> bool:
@@ -1606,7 +1608,8 @@ def _has_app_files(root: Path) -> bool:
 def _venv_base(real: str) -> str | None:
     """The Python the folder's own ``.venv`` was built on, when it sits inside the folder (the offline installer's bundled
     runtime, ``.python-runtime``; an older Windows installer's ``.python-x64``): part of the app's own install, so it goes with
-    it. Read from ``.venv/pyvenv.cfg``'s ``home``; None when there is none or it is outside the folder."""
+    it. Read from ``.venv/pyvenv.cfg``'s ``home``, and only when it sits in one of those two installer folders: any other Python
+    in the folder (a conda the user put there) is someone else's and keeps the folder. None otherwise."""
     try:
         with open(os.path.join(real, ".venv", "pyvenv.cfg"), encoding="utf-8") as f:
             for line in f.read(1 << 16).splitlines():
@@ -1614,9 +1617,11 @@ def _venv_base(real: str) -> str | None:
                 if sep and key.strip().casefold() == "home":
                     home = os.path.realpath(value.strip())
                     base = os.path.dirname(home) if os.path.basename(home).casefold() in ("bin", "scripts") else home
-                    if base != real and _same_or_under(base, real):
+                    rel = os.path.relpath(base, real).replace("\\", "/").split("/")
+                    if (os.path.isdir(base) and not os.path.samefile(base, real) and _same_or_under(base, real)
+                            and rel[0].casefold() in _INSTALLER_RUNTIMES):
                         return base
-    except OSError:
+    except (OSError, ValueError):
         return None
     return None
 
@@ -2060,6 +2065,8 @@ def _default_arm_shutdown(delay: float = 2.0) -> None:
 NOTE_VENV_KEPT = "The virtualenv {path} is kept: the folder it is in is not the app's own install folder."
 NOTE_NOTHING_TO_REMOVE = "Nothing to remove (no virtualenv or launchers found). Delete the app folder manually if needed."
 NOTE_STOP = "The app will stop in a moment, then the virtualenv and desktop launchers will be removed."
+#: Row 1286: said when the .venv there is kept (``venv_kept``): only the launchers go.
+NOTE_STOP_LAUNCHERS = "The app will stop in a moment, then the desktop launchers will be removed."
 NOTE_STOP_AND_FOLDER = ("The app will stop in a moment, then the virtualenv and desktop launchers will be removed and the app "
                         "folder deleted.")
 NOTE_DATA_WILL_BE_OVERWRITTEN = ("Your data and keys will be overwritten (irreversible); the uninstall log records whether every "
@@ -2223,7 +2230,8 @@ def request_uninstall(*, confirm: bool, remove_folder: bool = False, wipe_data: 
     limit = overwrite_limit_fields(plan["wipe_data_dir"], bool((plan.get("data_scope") or {}).get("broad"))) if plan.get("wipe_data_dir") else {"overwrite_limit": None, "overwrite_limit_parts": []}
     # R861 (e), row 499: said when the erase is SCHEDULED, so it says what will be done, never the outcome (the erase can still end
     # partly overwritten or INCOMPLETE; the uninstall log says which). Sent as keyed sentences the page translates.
-    parts = [_part(NOTE_STOP_AND_FOLDER if plan.get("app_folder") and not plan.get("app_folder_kept") else NOTE_STOP)]
+    parts = [_part(NOTE_STOP_AND_FOLDER if plan.get("app_folder") and not plan.get("app_folder_kept")
+                   else NOTE_STOP_LAUNCHERS if plan.get("venv_kept") else NOTE_STOP)]
     if plan.get("wipe_data_dir"):
         parts.append(_part(NOTE_DATA_WILL_BE_OVERWRITTEN))
     elif plan.get("data_erased_earlier"):

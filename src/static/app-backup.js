@@ -5940,16 +5940,19 @@
           t("Cancel = continue WITHOUT a backup"));
         if (backFirst) { openUnifiedExport(); return; }
       }
-      let msg = t("UNINSTALL: remove the virtualenv and desktop launchers, then stop the server.");
-      // Row 1286: the confirm never says the folder goes when the plan keeps it: the reason is read again here and said in it
-      // (the preview may be stale); when it cannot be read the confirm says only what the server will do in every case.
-      let folderLine = t("Also delete the app folder.");
+      // Row 1286: the confirm never says a folder or the virtualenv goes when the plan keeps it: the plan is read again here (the
+      // preview may be stale) and its reasons said in it; when it cannot be read the confirm says only what the server does in
+      // every case.
+      let plan = null;
+      try { plan = await api(`/api/safety/uninstall/plan?mode=${encodeURIComponent(sel.mode)}&remove_folder=${sel.remove_folder}&wipe_data=${sel.wipe_data}`); }
+      catch (_e) { plan = null; }
+      let msg = (plan && plan.venv_kept) ? t("UNINSTALL: remove the desktop launchers, then stop the server.")
+        : t("UNINSTALL: remove the virtualenv and desktop launchers, then stop the server.");
       if (sel.remove_folder) {
-        try {
-          const plan = await api(`/api/safety/uninstall/plan?mode=${encodeURIComponent(sel.mode)}&remove_folder=true&wipe_data=${sel.wipe_data}`);
-          const why = plan.app_folder_refused && _APP_FOLDER_REFUSED[plan.app_folder_refused.why];
-          if (why) { const where = plan.app_folder_refused.path; folderLine = t(why).replace("{path}", () => where); }
-        } catch (_e) { folderLine = t("The app folder is deleted only if it is the app's own install folder."); }
+        let folderLine = t("Also delete the app folder.");
+        const why = plan && plan.app_folder_refused && _APP_FOLDER_REFUSED[plan.app_folder_refused.why];
+        if (!plan) folderLine = t("The app folder is deleted only if it is the app's own install folder.");
+        else if (why) { const where = plan.app_folder_refused.path; folderLine = t(why).replace("{path}", () => where); }
         msg += "\n" + folderLine;
       }
       if (sel.wipe_data) msg += "\n" + t("Also WIPE your data and keys — IRREVERSIBLE.") + "\n\n" + t("Your browser's own history and cache are outside the app's reach: its history keeps the addresses of the pages you opened here, searches included, and versions up to 0.6.0 also let its cache keep the articles you read. Clear them in your browser (Clear browsing data: browsing history and cached files).");
