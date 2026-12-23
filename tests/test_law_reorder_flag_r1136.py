@@ -245,3 +245,31 @@ def test_every_string_ships_in_twelve_languages_with_its_placeholders(lang):
         assert bul.get(k), (lang, k)
         for hole in ("{n}", "{flagged}", "{reordered}"):
             assert (hole in k) == (hole in bul[k]), (lang, k, hole)
+
+
+def test_the_version_picker_names_a_reordered_version(db):
+    from src.law.versions import reader_payload
+
+    doc = _doc(db)
+    first = LawRevision(document_id=doc.id, observed_at=datetime.now(UTC) - timedelta(days=1), content_hash="h0",
+                        size=100, delta_bytes=0, diff="", full_text="a\nb", diff_basis="first")
+    db.add(first)
+    db.commit()
+    _legacy_row(db, doc, full_text="b\na")
+    versions = reader_payload(db, doc)["versions"]
+    flags = sorted(bool(v["reordered"]) for v in versions)
+    assert flags == [False, True], versions
+    js = (ROOT / "src" / "static" / "ooversions.js").read_text(encoding="utf-8")
+    assert 'if (v.reordered) s += " · " + t("reordered; order not compared");' in js
+
+
+def test_the_exported_card_text_says_reordered(db):
+    """Home cards leave the app through the briefing draft's Markdown export, which
+    writes the card's plain summary: the reordered sentence, never "+0 bytes"."""
+    from src.briefing.producers import law_change
+
+    doc = _doc(db)
+    _legacy_row(db, doc)
+    card = law_change(db)[0].to_dict()
+    assert "was only reordered" in card["summary"]
+    assert "+0 bytes" not in card["summary"]
