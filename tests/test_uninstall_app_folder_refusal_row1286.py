@@ -400,6 +400,16 @@ def test_a_linked_venv_in_the_apps_own_folder_is_said_as_a_link(tmp_path, monkey
     (data / "venv").mkdir()
     (app / ".venv").symlink_to(data / "venv", target_is_directory=True)  # into a folder kept inside: it stays
     assert U.plan_uninstall(app, remove_folder=True)["venv_link"] == str(app / ".venv")
+    twin = app / "DATA"
+    try:
+        twin.mkdir()  # a different folder only on a disk that tells case apart: it goes with the app folder, so nothing said
+    except FileExistsError:
+        twin = None
+    if twin is not None and not os.path.samefile(twin, data):
+        (twin / "venv").mkdir()
+        (app / ".venv").unlink()
+        (app / ".venv").symlink_to(twin / "venv", target_is_directory=True)
+        assert U.plan_uninstall(app, remove_folder=True)["venv_link"] is None
     (app / ".venv").unlink()
     (app / ".venv").write_text("not a folder", encoding="utf-8")  # a plain file is no link and no virtualenv
     assert U.plan_uninstall(app, remove_folder=True)["venv_link"] is None

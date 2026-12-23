@@ -1624,6 +1624,24 @@ def _is_real_venv(path: str) -> bool:
             == os.path.normcase(os.path.join(os.path.realpath(os.path.dirname(os.path.abspath(path))), os.path.basename(path))))
 
 
+def _under_by_identity(path: str, folder: str) -> bool:
+    """``path`` is ``folder`` or under it, by the identity of each folder above it (as the watcher keeps folders), never by
+    spelling. False when it cannot be told: used to say a folder STAYS, so the unsure answer is "it may not"."""
+    try:
+        want = os.stat(folder)
+        cur = os.path.realpath(path)
+        while True:
+            st = os.stat(cur)
+            if (st.st_dev, st.st_ino) == (want.st_dev, want.st_ino):
+                return True
+            up = os.path.dirname(cur)
+            if up == cur:
+                return False
+            cur = up
+    except OSError:
+        return False
+
+
 def _venv_link(venv: Path, root: Path, folder_goes: bool, kept: list | None = None) -> str | None:
     """Row 1286: ``venv`` when it is a link (or a junction) to a folder that stays: never removed through the link. None for a real
     .venv, a plain file, a dangling link, or a link into the app folder when that folder goes (its target goes with it), unless
@@ -1635,7 +1653,7 @@ def _venv_link(venv: Path, root: Path, folder_goes: bool, kept: list | None = No
         if not os.path.isdir(target):
             return None
         if (folder_goes and _exactly_under(target, os.path.realpath(root))
-                and not any(_same_or_under(target, k) for k in kept or ())):
+                and not any(_under_by_identity(target, k) for k in kept or ())):
             return None
         return str(venv)
     except OSError:
