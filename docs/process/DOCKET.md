@@ -1509,9 +1509,9 @@ Rows 1198, 1201-1204, 1214, 1227, 1228 and 1237 were already in this docket and 
 | 1221 | Export carries the Search expansion (R1099 step 2). | folded into 1214 by R1101; closed unless the literal-scope fallback is used | |
 | 1222 | Did v0.6.0 and earlier export the literal query behind an expanded Search? Yes for v0.4.0, v0.5.0 and cd65cb990, with no completeness claim. R1103: Known line in main's CHANGES 0.6.0 list ("added after the release commit") and a 0.7.0 Fixed line, via #2741; the tag commit is unchanged. | lane L2, line in #2741 (merged aa6d32383) | |
 | 1223 | Analysis exports carry the full row 1180 filters. | lane F3, to build on top of 1214 (0.7.x) | |
-| 1224 | Coarse-timestamp gap between the export close and the swap (R1105 stated limit): hold the lock, or use a timestamp-free check. | lane F1 | |
-| 1225 | Leftover copies from a stopped at-start run fail the room checks silently. | lane F1 | |
-| 1226 | Row 1021 lows: refusal words after "opens as usual"; a node test splits a sentence. | lane F1 | low |
+| 1224 | Coarse-timestamp gap between the export close and the swap (R1105 stated limit): hold the lock, or use a timestamp-free check. | lane F1, #2775 | |
+| 1225 | Leftover copies from a stopped at-start run fail the room checks silently. | lane F1, #2775 | |
+| 1226 | Row 1021 lows: refusal words after "opens as usual"; a node test splits a sentence. | lane F1, #2775 | low |
 | 1229 | Two tests in tests/test_pr_gates.py fail on every Windows run (a tab in a file name; core.fileMode=false). Interim: a merge may go ahead if only those two fail, log-verified and named in the CI row. | lane H8, #2748 merged eeba1aaff (with row 1242); lane R also carried the same patch in #2741 | |
 | 1230 | Right-to-left terminals may reorder continuation lines; mitigation: the RESULT line last (candidate). | lane L2 | low |
 | 1231 | A batch import leaves out a backup whose passphrase is wrong, whose signature does not verify or that another installation signed, and runs the rest (coordinator class; R1108 conditions). | thread "Skip backups with wrong passwords", #2757 merged 56004790e | |

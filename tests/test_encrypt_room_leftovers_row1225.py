@@ -72,7 +72,8 @@ def test_what_is_not_such_a_copy_is_not_counted(tmp_path):
     (tmp_path / f"pre-encrypt-{TS}-custody.db").write_bytes(b"x" * 100)  # another store's copy
     (tmp_path / "corpus.db.enc-yesterday").write_bytes(b"x" * 100)  # not the stamp the app writes
     (tmp_path / f"corpus.db.enc-{TS}.part").write_bytes(b"x" * 100)  # a name that only starts like one
-    (tmp_path / f"corpus.db.enc-{TS}\n").write_bytes(b"x" * 100)  # a trailing line break: never one (as enc_leftover.NAME)
+    with contextlib.suppress(OSError):  # a trailing line break: never one (as enc_leftover.NAME); Windows refuses the name itself
+        (tmp_path / f"corpus.db.enc-{TS}\n").write_bytes(b"x" * 100)
     (tmp_path / "corpus.db-wal").write_bytes(b"x" * 100)
     (tmp_path / f"pre-encrypt-{TS}-corpus.db.d").mkdir()
     (tmp_path / "corpus.db.enc-20261102T000000Z").mkdir()  # a folder of that name is not a copy
