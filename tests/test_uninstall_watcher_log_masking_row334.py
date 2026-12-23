@@ -18,6 +18,7 @@ import os
 import subprocess
 import sys
 
+from tests._app_install import mark_app_install
 from tests._watcher_script import watcher_file
 from tests.js_source_helper import python_function_source
 
@@ -52,6 +53,7 @@ def test_the_audit_log_names_no_path_and_no_process_id(tmp_path):
     (store / "analytics.duckdb").write_bytes(b"D" * 8192)
     app = home / "oo" / "app"
     app.mkdir()
+    mark_app_install(app)
     plan = {
         "files": [str(launcher), str(stuck)], "venv": str(venv), "app_folder": str(app),
         "wipe_data_dir": str(data), "wipe_store_dir": str(store), "audit_log": str(tmp_path / "audit.log"),

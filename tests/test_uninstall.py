@@ -12,6 +12,7 @@ import sys
 import pytest
 
 import src.safety.uninstall as U
+from tests._app_install import mark_app_install
 from tests._watcher_script import watcher_file
 
 _HERE = "http://127.0.0.1:8000"
@@ -35,7 +36,7 @@ def _fake_install(tmp_path, monkeypatch):
     app = tmp_path / "app"
     (app / ".venv").mkdir(parents=True)
     (app / "install.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
-    return app
+    return mark_app_install(app)
 
 
 @pytest.mark.skipif(
@@ -228,6 +229,7 @@ def test_watcher_removes_exactly_the_planned_paths(tmp_path):
     import subprocess
 
     app = tmp_path / "app"; (app / ".venv").mkdir(parents=True)
+    mark_app_install(app)
     (app / "keepme.txt").write_text("x", encoding="utf-8")
     data = tmp_path / "data"; data.mkdir(); (data / "corpus.db").write_bytes(b"secret-bytes")
     launcher = tmp_path / "x.desktop"; launcher.write_text("x", encoding="utf-8")

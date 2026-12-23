@@ -1,0 +1,234 @@
+"""Row 1285: the uninstall removes an app folder only when it is positively the app's own install folder.
+
+On a wheel or pip install ``repo_root()`` is the Python packages folder the app was installed into, and Full or Secure
+uninstall used to remove that folder whole: every other package in it went too. Now the plan refuses any folder that is, sits
+in or holds a packages folder or an interpreter's folder (other than its own ``.venv``), the home folder or a root, or that
+does not hold the app's ``install.sh`` and ``src/safety/uninstall.py``; the watcher checks it again. All offline, in temp
+folders; nothing outside them is ever touched.
+
+Open Omniscience - Global Intelligence Platform for Investigative Journalism
+Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+import src.safety.uninstall as U
+from tests._app_install import mark_app_install
+from tests._watcher_script import watcher_file
+
+ROOT = Path(__file__).resolve().parents[1]
+LOCALES = ROOT / "src" / "static" / "locales"
+
+
+def _home(tmp_path: Path, monkeypatch) -> Path:
+    home = tmp_path / "home"
+    (home / ".local" / "share" / "applications").mkdir(parents=True)
+    (home / "Desktop").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setattr(U, "_desktop_dir", lambda: home / "Desktop")
+    return home
+
+
+def _wheel_install(tmp_path: Path) -> tuple[Path, Path]:
+    """A venv's packages folder after ``pip install open-omniscience``: the app's ``src`` beside other packages."""
+    site = tmp_path / "env" / "lib" / "python3.13" / "site-packages"
+    (site / "src" / "safety").mkdir(parents=True)
+    (site / "src" / "safety" / "uninstall.py").write_text("# the app\n", encoding="utf-8")
+    other = site / "requests"
+    other.mkdir()
+    (other / "__init__.py").write_text("# someone else's package\n", encoding="utf-8")
+    return site, other
+
+
+def test_a_wheel_install_never_plans_its_packages_folder_for_removal(tmp_path, monkeypatch):
+    _home(tmp_path, monkeypatch)
+    site, _other = _wheel_install(tmp_path)
+    for wipe in (False, True):
+        plan = U.plan_uninstall(site, remove_folder=True, wipe_data=wipe)
+        assert plan["app_folder"] is None, plan
+        assert plan["app_folder_refused"] == {"path": str(site), "why": "python_packages"}, plan
+    assert U.plan_uninstall(site)["app_folder_refused"] is None  # minimal mode asks for no folder, so none is refused
+
+
+def test_an_install_sh_inside_a_packages_folder_does_not_make_it_the_app_folder(tmp_path):
+    site, _other = _wheel_install(tmp_path)
+    (site / "install.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+    assert U.app_folder_refusal(site) == "python_packages"
+    assert U.app_folder_refusal(site / "src") == "python_packages"  # inside one, whatever it holds
+    dist = tmp_path / "usr" / "lib" / "python3" / "dist-packages"
+    mark_app_install(dist)
+    assert U.app_folder_refusal(dist) == "python_packages"
+
+
+@pytest.mark.skipif(not hasattr(os, "symlink"), reason="needs symbolic links")
+def test_a_link_to_a_packages_folder_is_judged_by_where_it_leads(tmp_path):
+    site, _other = _wheel_install(tmp_path)
+    mark_app_install(site)
+    link = tmp_path / "Open-Omniscience"
+    try:
+        link.symlink_to(site, target_is_directory=True)
+    except OSError:
+        pytest.skip("this system refuses symbolic links here")
+    assert U.app_folder_refusal(link) == "python_packages"
+
+
+@pytest.mark.skipif(not hasattr(os, "symlink"), reason="needs symbolic links")
+def test_a_link_to_a_real_install_folder_is_still_the_app_folder(tmp_path):
+    app = mark_app_install(tmp_path / "real-app")
+    link = tmp_path / "app-link"
+    try:
+        link.symlink_to(app, target_is_directory=True)
+    except OSError:
+        pytest.skip("this system refuses symbolic links here")
+    assert U.app_folder_refusal(link) is None
+
+
+def test_a_folder_holding_an_interpreter_other_than_its_own_venv_is_refused(tmp_path, monkeypatch):
+    app = mark_app_install(tmp_path / "app")
+    own = app / ".venv"
+    (own / "lib").mkdir(parents=True)
+    monkeypatch.setattr(U, "_interpreter_folders", lambda: [str(own), str(own / "lib")])
+    assert U.app_folder_refusal(app) is None  # its own .venv goes with it, as it always did
+    stranger = app / "tools" / "python"
+    stranger.mkdir(parents=True)
+    monkeypatch.setattr(U, "_interpreter_folders", lambda: [str(own), str(stranger)])
+    assert U.app_folder_refusal(app) == "python_packages"
+    monkeypatch.setattr(U, "_interpreter_folders", lambda: [str(app.parent)])  # the app folder sits in a prefix
+    assert U.app_folder_refusal(app) == "python_packages"
+
+
+def test_the_home_folder_and_a_folder_holding_it_are_refused(tmp_path, monkeypatch):
+    home = mark_app_install(tmp_path / "users" / "jane")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setattr(U, "_interpreter_folders", lambda: [])
+    assert U.app_folder_refusal(home) == "home"
+    assert U.app_folder_refusal(mark_app_install(tmp_path / "users")) == "home"
+
+
+def test_a_root_is_refused():
+    assert U.app_folder_refusal(Path(os.path.abspath(os.sep))) == "root"
+
+
+def test_a_folder_without_the_app_install_files_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(U, "_interpreter_folders", lambda: [])
+    app = tmp_path / "app"
+    (app / "src" / "safety").mkdir(parents=True)
+    assert U.app_folder_refusal(app) == "not_identified"
+    (app / "install.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+    assert U.app_folder_refusal(app) == "not_identified"  # install.sh alone is not enough
+    (app / "src" / "safety" / "uninstall.py").write_text("#\n", encoding="utf-8")
+    assert U.app_folder_refusal(app) is None
+
+
+def test_a_check_that_cannot_be_made_refuses(tmp_path, monkeypatch):
+    app = mark_app_install(tmp_path / "app")
+
+    def boom():
+        raise RuntimeError("cannot tell")
+
+    monkeypatch.setattr(U, "_interpreter_folders", boom)
+    assert U.app_folder_refusal(app) == "not_identified"
+
+
+def test_this_checkout_is_still_the_app_folder():
+    """The git + install.sh install, the primary one, keeps its Full uninstall."""
+    root = U.repo_root()
+    if not (root / "install.sh").is_file():
+        pytest.skip("not a source checkout")
+    prefix = os.path.realpath(sys.prefix)
+    if U._same_or_under(prefix, os.path.realpath(root)) and not U._same_or_under(prefix, os.path.realpath(root / ".venv")):
+        pytest.skip("this run's interpreter lives in the checkout outside .venv: refusing it is the right answer here")
+    assert U.app_folder_refusal(root) is None
+
+
+def test_the_request_says_the_folder_is_kept_and_why(tmp_path, monkeypatch):
+    _home(tmp_path, monkeypatch)
+    site, _other = _wheel_install(tmp_path)
+    spawned = []
+    res = U.request_uninstall(confirm=True, remove_folder=True, src_dir=site,
+                              _spawn=lambda *a: spawned.append(a), _arm_shutdown=lambda: spawned.append("arm"))
+    assert res["scheduled"] is False and spawned == [], res  # nothing else to remove: nothing is started
+    keys = [p["i18n"] for p in res["note_parts"]]
+    assert U.NOTE_APP_FOLDER_REFUSED["python_packages"] in keys, keys
+    assert "pip uninstall open-omniscience" in res["note"], res["note"]
+    assert (site / "requests" / "__init__.py").exists()
+
+
+def test_with_a_venv_to_remove_the_request_still_says_the_folder_is_kept(tmp_path, monkeypatch):
+    _home(tmp_path, monkeypatch)
+    site, _other = _wheel_install(tmp_path)
+    (site / ".venv").mkdir()  # something else the plan removes, so a watcher is started
+    captured = {}
+    res = U.request_uninstall(confirm=True, remove_folder=True, src_dir=site,
+                              _spawn=lambda plan, pid: captured.update(plan=plan), _arm_shutdown=lambda: None)
+    assert res["scheduled"] is True and captured["plan"]["app_folder"] is None, res
+    keys = [p["i18n"] for p in res["note_parts"]]
+    assert keys[0] == U.NOTE_STOP, keys  # never "and delete the app folder"
+    assert U.NOTE_APP_FOLDER_REFUSED["python_packages"] in keys, keys
+
+
+def _watch(tmp_path: Path, plan: dict) -> str:
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    home = tmp_path / "watch-home"
+    home.mkdir(exist_ok=True)
+    plan = {"files": [], "venv": None, "audit_log": str(tmp_path / "audit.log"), **plan}
+    subprocess.run([sys.executable, watcher_file(U._WATCHER_SRC), str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"),
+                   timeout=120, check=True, env={**os.environ, "HOME": str(home), "USERPROFILE": str(home)})
+    return (tmp_path / "audit.log").read_text(encoding="utf-8")
+
+
+def test_the_watcher_keeps_a_packages_folder_whatever_the_plan_says(tmp_path):
+    site, other = _wheel_install(tmp_path)
+    mark_app_install(site)  # even with both marker files
+    text = _watch(tmp_path, {"app_folder": str(site)})
+    assert (other / "__init__.py").exists() and (site / "src" / "safety" / "uninstall.py").exists(), text
+    assert "app folder KEPT" in text and "removed app folder" not in text, text
+
+
+def test_the_watcher_keeps_a_folder_without_the_app_install_files(tmp_path):
+    folder = tmp_path / "somewhere"
+    folder.mkdir()
+    (folder / "install.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+    (folder / "notes.txt").write_text("mine\n", encoding="utf-8")
+    text = _watch(tmp_path, {"app_folder": str(folder)})
+    assert (folder / "notes.txt").exists(), text
+    assert "app folder KEPT" in text, text
+
+
+def test_the_watcher_still_removes_the_app_install_folder(tmp_path):
+    app = mark_app_install(tmp_path / "app")
+    (app / "README.md").write_text("readme\n", encoding="utf-8")
+    text = _watch(tmp_path, {"app_folder": str(app)})
+    assert not app.exists(), text
+    assert "removed app folder" in text, text
+
+
+def test_every_reason_is_said_in_every_language_and_the_page_uses_the_same_words():
+    js = (ROOT / "src" / "static" / "app-backup.js").read_text(encoding="utf-8")
+    m = re.search(r"const _APP_FOLDER_REFUSED = \{(.*?)\n    \};", js, re.S)
+    assert m, "the preview's list of reasons is missing"
+    page = dict(re.findall(r'(\w+): "((?:[^"\\]|\\.)*)"', m.group(1)))
+    assert page == U.NOTE_APP_FOLDER_REFUSED, "the preview and the server name the same reasons in the same words"
+    assert set(U.NOTE_APP_FOLDER_REFUSED) == set(U.APP_FOLDER_REFUSALS)
+    confirm = "The app folder is kept: the preview above says why."
+    assert f't("{confirm}")' in js
+    for loc in sorted(LOCALES.glob("*.json")):
+        strings = json.loads(loc.read_text(encoding="utf-8"))
+        for text in (*U.NOTE_APP_FOLDER_REFUSED.values(), confirm):
+            assert strings.get(text), (loc.name, text)
+            if "{path}" in text:
+                assert "{path}" in strings[text], (loc.name, text)
+            if "pip uninstall" in text:
+                assert "pip uninstall open-omniscience" in strings[text], (loc.name, text)

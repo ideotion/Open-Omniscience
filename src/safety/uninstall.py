@@ -1313,6 +1313,17 @@ def remove_around(af_real, af_id, keep_ids, cnt):   # empties the app folder by 
     finally: os.close(fd)
     if clean: os.rmdir(af_real); cnt["gone"] += 1
     return clean
+# Row 1285: a second check here, as the plan's own (app_folder_refusal): a Python packages folder, a root, a folder holding the
+# home folder or one without the app's install.sh and src/safety/uninstall.py is never removed, whatever the plan says.
+if af:
+    _afr = os.path.normcase(os.path.realpath(af)); _home = os.path.normcase(os.path.realpath(os.path.expanduser("~")))
+    _parts = [x for x in _afr.replace("\\", "/").split("/") if x]
+    if ("site-packages" in _parts or "dist-packages" in _parts or os.path.dirname(_afr) == _afr or _home == _afr
+            or _home.startswith(_afr.rstrip(os.sep) + os.sep) or not os.path.isfile(os.path.join(_afr, "install.sh"))
+            or not os.path.isfile(os.path.join(_afr, "src", "safety", "uninstall.py"))):
+        rec("app folder KEPT %s: it is not positively the app's own install folder (a Python packages folder, a root, your home "
+            "folder, or not the app's install.sh and uninstall code), so it was not removed" % tok(af))
+        af = None
 if af and os.path.isdir(af):
     try:
         af_real = os.path.realpath(af); af_id = ident_of(os.lstat(af_real))
@@ -1452,7 +1463,10 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
     except Exception:  # pragma: no cover - columnar extra may be absent
         store = None
     install_script = root / "install.sh"
-    app_folder = str(root) if remove_folder else None
+    # Row 1285 (coordinator ruling 12-23): the folder goes only when it is positively the app's own install. On a wheel or pip
+    # install ``root`` is the Python packages folder (site-packages), shared with every other program installed there: never removed.
+    app_folder_refused = app_folder_refusal(root) if remove_folder else None
+    app_folder = str(root) if remove_folder and app_folder_refused is None else None
     wipe_data_dir = data if (wipe_data and data and data_exists) else None
     wipe_store_dir = store if (wipe_data and store and Path(store).is_dir()) else None
     # R711: the scope of the data folder, read now (the watcher only applies it). A broad one is wiped by the app's names only.
@@ -1465,7 +1479,7 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
         except Exception:  # noqa: BLE001 - unknown scope: reported as unknown, and the wipe below keeps to the app's names
             data_scope = {"broad": True, "reason": "unknown"}
     removable = bool(
-        venv.exists() or launchers or (remove_folder and root.exists()) or wipe_data_dir
+        venv.exists() or launchers or (app_folder and root.exists()) or wipe_data_dir
     )
     # Row 524 (R867): what is kept inside the app folder (a source checkout keeps its data in <repo>/data): named in the preview
     # before the user confirms, and never removed with the folder.
@@ -1490,6 +1504,8 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
         "install_script": str(install_script) if install_script.exists() else None,
         "remove_folder": remove_folder,
         "app_folder": app_folder,               # the folder removed in full/secure
+        # row 1285: why the folder asked for is kept (``APP_FOLDER_REFUSALS``), with its path; None when it goes or was not asked for
+        "app_folder_refused": {"path": str(root), "why": app_folder_refused} if app_folder_refused else None,
         "wipe_data": wipe_data,
         "wipe_data_dir": wipe_data_dir,         # the data dir wiped in secure
         # R802: the data was erased by a wipe earlier in this process and its folder is gone: never "kept", never made again.
@@ -1502,6 +1518,64 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
         "audit_log": str(AUDIT_LOG),
         "removable": removable,
     }
+
+
+#: Row 1285: why an app folder asked for in Full or Secure mode is kept. Each is said x12 (``NOTE_APP_FOLDER_REFUSED``).
+APP_FOLDER_REFUSALS = ("python_packages", "home", "root", "not_identified")
+_PACKAGES_NAMES = ("site-packages", "dist-packages")
+
+
+def _same_or_under(path: str, folder: str) -> bool:
+    """``path`` is ``folder`` or below it, spelled after both are resolved (a link, ``..``) and compared case-blind where the disk
+    is (Windows, macOS): a check that refuses, so the looser match is the safe one."""
+    a, b = os.path.normcase(os.path.realpath(path)), os.path.normcase(os.path.realpath(folder))
+    return a == b or a.startswith(b.rstrip(os.sep) + os.sep)
+
+
+def _interpreter_folders() -> list[str]:
+    """The folders the running Python and its installs live in: its prefixes and every packages folder it reads."""
+    import site
+    import sysconfig
+
+    out = {sys.prefix, sys.base_prefix, sys.exec_prefix, getattr(sys, "base_exec_prefix", sys.exec_prefix)}
+    with contextlib.suppress(Exception):
+        out.update(site.getsitepackages())
+    with contextlib.suppress(Exception):
+        out.add(site.getusersitepackages())
+    for key in ("purelib", "platlib", "stdlib", "platstdlib"):
+        with contextlib.suppress(Exception):
+            out.add(sysconfig.get_paths()[key])
+    return [p for p in out if p]
+
+
+def app_folder_refusal(root: Path) -> str | None:
+    """Row 1285: None when ``root`` is positively the app's own install folder and may be removed whole; otherwise why it may not
+    (one of :data:`APP_FOLDER_REFUSALS`). Positively the app's: it holds the app's ``install.sh`` and ``src/safety/uninstall.py``,
+    it is not a Python packages folder nor inside one, it holds no interpreter prefix or packages folder other than its own
+    ``.venv``'s, and it is not, nor holds, the home folder or a drive or file system root. Fails safe: a check that cannot be
+    made refuses."""
+    try:
+        real = os.path.realpath(root)
+        parts = {os.path.normcase(x) for x in Path(real).parts}
+        own_venv = os.path.join(real, ".venv")
+        if os.path.dirname(real) == real or os.path.splitdrive(real)[1] in ("", os.sep, "/"):
+            return "root"
+        home = os.path.expanduser("~")
+        if home and home != "~" and _same_or_under(home, real):
+            return "home"
+        if parts & {os.path.normcase(n) for n in _PACKAGES_NAMES}:
+            return "python_packages"
+        for p in _interpreter_folders():
+            if _same_or_under(real, p) and not _same_or_under(p, own_venv):
+                return "python_packages"  # the app folder IS an interpreter's folder, or sits inside one
+            if _same_or_under(p, real) and not _same_or_under(p, own_venv):
+                return "python_packages"  # it holds an interpreter's folder that is not its own .venv
+        if not (os.path.isfile(os.path.join(real, "install.sh"))
+                and os.path.isfile(os.path.join(real, "src", "safety", "uninstall.py"))):
+            return "not_identified"
+        return None
+    except Exception:  # noqa: BLE001 - fail safe: a folder that cannot be checked is kept
+        return "not_identified"
 
 
 def _inside(path: str, folder: str) -> bool:
@@ -1920,6 +1994,15 @@ NOTE_KEPT_INSIDE = {
 }
 NOTE_KEPT_AFTER_WIPE = ("The folder {path} inside the app folder is kept after the wipe, with anything in it the app did not "
                         "write: the rest of the app folder is deleted around it.")
+#: Row 1285: the app folder asked for is kept, and why.
+NOTE_APP_FOLDER_REFUSED = {
+    "python_packages": ("The app folder {path} is kept: it is, or holds, a Python packages folder that other programs use too "
+                        "(the app was installed with pip). To remove the app there, run: pip uninstall open-omniscience"),
+    "home": "The app folder {path} is kept: it is, or holds, your home folder.",
+    "root": "The app folder {path} is kept: it is the root of a drive or of the file system.",
+    "not_identified": ("The app folder {path} is kept: it could not be identified as this app's own install folder, so nothing "
+                       "in it is deleted."),
+}
 NOTE_APP_FOLDER_KEPT = ("The app folder {path} is kept: your data is inside it, and this system cannot delete the rest of it "
                         "safely.")
 
@@ -2037,8 +2120,10 @@ def request_uninstall(*, confirm: bool, remove_folder: bool = False, wipe_data: 
     if passes is not None:
         plan["passes"] = passes  # honored by the watcher only when data is wiped
     if not plan["removable"]:
+        refused = plan.get("app_folder_refused")  # row 1285: a folder kept is said, with why, also when nothing else goes
         return {**plan, "scheduled": False, "data_kept": not plan.get("data_erased_earlier"),  # nothing is wiped from here
-                **_note_fields([_part(NOTE_NOTHING_TO_REMOVE)])}
+                **_note_fields([_part(NOTE_NOTHING_TO_REMOVE)]
+                               + ([_part(NOTE_APP_FOLDER_REFUSED[refused["why"]], path=str(refused["path"]))] if refused else []))}
     _spawn(plan, os.getpid())
     if plan.get("wipe_data_dir"):
         # R802 (4): the erase is under way from here (the watcher wipes once this process has gone): for the rest of this process nothing
@@ -2060,6 +2145,9 @@ def request_uninstall(*, confirm: bool, remove_folder: bool = False, wipe_data: 
         parts.append(_part(NOTE_DATA_ERASED_EARLIER))
     else:
         parts.append(_part(NOTE_DATA_KEPT))
+    refused = plan.get("app_folder_refused")
+    if refused:
+        parts.append(_part(NOTE_APP_FOLDER_REFUSED[refused["why"]], path=str(refused["path"])))
     if plan.get("app_folder_kept"):
         parts.append(_part(NOTE_APP_FOLDER_KEPT, path=str(plan["app_folder"])))
     else:

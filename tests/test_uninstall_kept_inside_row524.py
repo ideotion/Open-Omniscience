@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from tests._app_install import mark_app_install
 from tests._watcher_script import watcher_file
 from tests.js_source_helper import function_source, read_static
 
@@ -28,6 +29,7 @@ def _checkout(tmp_path: Path) -> tuple[Path, Path, Path]:
     (app / "src" / "pkg").mkdir(parents=True)
     (app / "src" / "pkg" / "mod.py").write_text("x = 1\n", encoding="utf-8")
     (app / "README.md").write_text("readme\n", encoding="utf-8")
+    mark_app_install(app)
     data = app / "data"
     (data / "keys").mkdir(parents=True)
     (data / "open_omniscience.db").write_bytes(b"SQLite format 3\x00" + os.urandom(8176))

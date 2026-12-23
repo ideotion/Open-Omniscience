@@ -5875,6 +5875,13 @@
       } catch (e) { ooLiveHtml(box, null); box.textContent = ""; }
     }
 
+    // Row 1285: why the app folder asked for is kept (src/safety/uninstall.py NOTE_APP_FOLDER_REFUSED, the same keys).
+    const _APP_FOLDER_REFUSED = {
+      python_packages: "The app folder {path} is kept: it is, or holds, a Python packages folder that other programs use too (the app was installed with pip). To remove the app there, run: pip uninstall open-omniscience",
+      home: "The app folder {path} is kept: it is, or holds, your home folder.",
+      root: "The app folder {path} is kept: it is the root of a drive or of the file system.",
+      not_identified: "The app folder {path} is kept: it could not be identified as this app's own install folder, so nothing in it is deleted.",
+    };
     function _uninstallPreviewHtml(p) {
       // Rows 499/501 (R861 e): every sentence is keyed and says what WILL be done; a folder rides as a value, isolated so a
       // right-to-left line cannot reorder it (R835), and the caveat never says "encrypted" or "destroyed" in advance.
@@ -5892,6 +5899,9 @@
       if (p.app_folder && p.app_folder_kept) {   // row 524 (R867 c): no folder handle can remove the rest around the data
         lines.push(`<strong>${withPath("The app folder {path} is kept: your data is inside it, and this system cannot delete the rest of it safely.", p.app_folder)}</strong>`);
       } else if (p.app_folder) lines.push(withPath("Will delete the app folder {path}.", p.app_folder));
+      // Row 1285: the folder asked for is kept when it is not positively the app's own install (a pip install's packages folder)
+      const refused = p.app_folder_refused && _APP_FOLDER_REFUSED[p.app_folder_refused.why];
+      if (refused) lines.push(`<strong>${withPath(refused, p.app_folder_refused.path)}</strong>`);
       if (p.wipe_data_dir) lines.push(`<strong>${withPath("Will overwrite and delete your data and keys at {path}.", p.wipe_data_dir)}</strong>`);
       // Row 524 (R867): a data folder or columnar store inside the app folder is kept, and the line says where, before confirming.
       const inside = Array.isArray(p.kept_inside) && !p.app_folder_kept ? p.kept_inside : [];
@@ -5928,7 +5938,15 @@
         if (backFirst) { openUnifiedExport(); return; }
       }
       let msg = t("UNINSTALL: remove the virtualenv and desktop launchers, then stop the server.");
-      if (sel.remove_folder) msg += "\n" + t("Also delete the app folder.");
+      // Row 1285: the confirm never says the folder goes when the plan keeps it (read again here: the preview may be stale)
+      let folderKept = false;
+      if (sel.remove_folder) {
+        try {
+          const plan = await api(`/api/safety/uninstall/plan?mode=${encodeURIComponent(sel.mode)}&remove_folder=true&wipe_data=${sel.wipe_data}`);
+          folderKept = !!plan.app_folder_refused;
+        } catch (_e) { folderKept = false; }
+      }
+      if (sel.remove_folder) msg += "\n" + (folderKept ? t("The app folder is kept: the preview above says why.") : t("Also delete the app folder."));
       if (sel.wipe_data) msg += "\n" + t("Also WIPE your data and keys — IRREVERSIBLE.") + "\n\n" + t("Your browser's own history and cache are outside the app's reach: its history keeps the addresses of the pages you opened here, searches included, and versions up to 0.6.0 also let its cache keep the articles you read. Clear them in your browser (Clear browsing data: browsing history and cached files).");
       else msg += "\n" + t("Your data is KEPT.");
       if (!confirm(msg + "\n\n" + t("Continue?"))) return;
