@@ -340,6 +340,18 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
 
 ### Known in this release
 
+- **A pypdf advisory: hostile PDFs can use a very large amount of memory** (row 1275; the advisory's case is fixed in 0.7.0): every pypdf
+  before 7.2.0 has an advisory (CVE-2026-150312, GHSA-vxwm-8m4v-3m2w), and a related flaw remained until pypdf 7.3.1.
+  A deliberately malformed PDF can make the app use a very large amount of memory, for a long time, while it reads
+  the PDF's text. In one test on one machine, a 24 KB file used about 290 MB and took 13 seconds, and a 70 KB file
+  used about 870 MB. The advisory reports memory exhaustion only. It reaches the app through PDFs you
+  import, through PDF pages of the laws you track, which are fetched from third-party servers without a click for
+  each page, and, in 0.6.0, through the four IPCC summary PDFs fetched when you click. This is in 0.2.0 and 0.3.0
+  when the optional [pdf] extra is installed, and in 0.4.0, 0.5.0 and 0.6.0. 0.7.0 requires pypdf 7.4.2, which fixes
+  the case the advisory describes; a crafted PDF can still make the app use a lot of memory and time in other ways,
+  which a later release will bound (row 1276). Until you
+  update, import PDFs only from sources you trust, and pause tracking of law sources you do not trust; stop the job
+  or the app if it slows sharply.
 - **Watches on very broad searches** (row 1138): a watch whose search matches more than 20,000 articles can count
   too few new matches, or never fire, when its recent matches rank outside the best 20,000. This is in 0.2.0 to
   0.6.0, and a fix is planned for a later release. Until then, narrow a broad watch so that it matches fewer than 20,000 articles.

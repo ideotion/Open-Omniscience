@@ -120,6 +120,41 @@ def annotate_import_report(
         tmp.unlink(missing_ok=True)
 
 
+_LEFT_OUT_WHY = {
+    "wrong": "the passphrase given does not open it",
+    "unchecked": "its first volume does not open with the passphrase given, and its list of volumes could not be authenticated",
+}
+_LEFT_OUT_WITH_MD = {
+    "large_data": "the large data in its folder",
+    "hf_models": "the Hugging Face models it carries",
+}
+
+
+def _left_out_markdown(report: dict[str, Any]) -> str:
+    """Row 1246: the report of the backups an import left out (row 1231, R1114), in words. Only what the file holds, read
+    through the same sanitiser as the history listing."""
+    from src.backup.import_queue import _left_out_for_status
+
+    named = _left_out_for_status(report.get("left_out"), capped=False)
+    lines = ["# Import report (backups left out)", ""]
+    lines.append(
+        "These backups were left out of the import because the passphrase given does not open them or could not be checked. "
+        "Nothing from them was imported, and the other backups did not wait for them. Import them again with the right passphrase."
+    )
+    lines.append("")
+    if not named:
+        lines.append("This report names no backup it can read.")
+    for lo in named:
+        why = _LEFT_OUT_WHY.get(str(lo.get("why")), "")
+        if lo.get("reason"):
+            why += f" ({lo['reason']})"
+        lines.append(f"- {_md_code(scrubbed_value(lo.get('label') or ''))}: {why}.")
+        for w in lo.get("with") or ():
+            if w in _LEFT_OUT_WITH_MD:
+                lines.append(f"  - Left out with it: {_LEFT_OUT_WITH_MD[w]}.")
+    return "\n".join(lines) + "\n"
+
+
 def _fmt_gb(n: Any) -> str:
     """Bytes in the budget's own unit (``src.versioned.budget.BYTES_PER_GB``), one decimal."""
     from src.versioned.budget import BYTES_PER_GB
@@ -145,6 +180,8 @@ def render_import_report_markdown(report: dict[str, Any]) -> str:
     cross-table row-sum across every merged table -- the maintainer's own 2026-07-20
     complaint: "4,855,433 imported ... I'm sure it doesn't contain 5 million articles").
     """
+    if report.get("kind") == _LEFT_OUT_KIND:
+        return _left_out_markdown(report)
     lines: list[str] = []
     kind = report.get("kind") or report.get("artifact_kind") or "import"
     lines.append(f"# Import report ({kind})")
@@ -713,6 +750,8 @@ def _report_facts(p: Path, size_bytes: int) -> dict[str, Any]:
     stamp = data.get(_WRITTEN_AT_NS)
     if isinstance(stamp, int) and not isinstance(stamp, bool) and stamp > 0:
         out[_WRITTEN_AT_NS] = stamp
+    if p.stem.split("-", 1)[0] == _LEFT_OUT_KIND:
+        return {**out, **_left_out_facts(data)}
     # WHICH IMPORT RUN, and which backup of it (2026-09-26, I7): one run of several
     # backups leaves one report per backup, and the "Last import" line sums a run's
     # reports rather than quoting whichever backup happened to finish last.
@@ -762,6 +801,37 @@ def _report_facts(p: Path, size_bytes: int) -> dict[str, Any]:
             # count, and it is left ABSENT rather than coerced to a plausible zero.
             with contextlib.suppress(TypeError, ValueError):
                 out["duplicates"] = int(dup)
+    return out
+
+
+#: Row 1246: the kind of the report that names the backups an import left out (``import_queue.LEFT_OUT_REPORT_KIND``).
+_LEFT_OUT_KIND = "leftout"
+
+
+#: Row 1246: the most left-out names one listing entry carries (the import queue's reload bound).
+_LEFT_OUT_LISTED_MAX = 1000
+
+
+def _left_out_facts(data: dict[str, Any]) -> dict[str, Any]:
+    """Row 1246: what the history and the "Last import" line say of a left-out report: its run, and the backups it names,
+    read back through the import queue's own sanitiser (the file is untrusted input, as the queue's persisted state is), each
+    label checked again for a passphrase as a listed label always is. No article figure: a left-out backup added none, and a 0
+    would read as a count."""
+    from src.backup.import_queue import _left_out_for_status
+
+    out: dict[str, Any] = {}
+    run = data.get("import_run")
+    if isinstance(run, dict) and isinstance(run.get("id"), str) and run["id"]:
+        out["run_id"] = run["id"]
+    # The count is every entry the run named (R1108); the names the listing carries stop at the queue's own bound, so a
+    # planted report from someone else's backup cannot make one listing tens of megabytes (security read). The report itself,
+    # opened from the history, names them all.
+    every = _left_out_for_status(data.get("left_out"), capped=False)
+    named = every[:_LEFT_OUT_LISTED_MAX]
+    for lo in named:
+        lo["label"] = scrubbed_value(lo["label"])
+    out["left_out"] = named
+    out["left_out_total"] = len(every)
     return out
 
 
