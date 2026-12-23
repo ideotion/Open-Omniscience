@@ -303,6 +303,10 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   on a library of about 1.9 million articles. A source with more than 800 articles is now always sampled the same
   way, so its "site furniture" share can change once. Affected: 0.3.0 to 0.6.0 (not in the `v0.6.0` release
   commit; listed there as known).
+- **The whole-library source check** (row 1115): the check that decides which news sources are trustworthy enough to
+  collect from held over a kilobyte for every article at once (more than 1 GB at 1.9 million articles); it now holds
+  about 210 bytes per article, with the same results, and takes about one and a half times as long. Affected: 0.3.0 to
+  0.6.0.
 - **Re-analysis workers** (row 1067) end with the app.
 
 ### Imports
