@@ -1698,6 +1698,7 @@
             : `<div class="hint" style="margin-top:4px">${esc(tf("≥ {n} articles within {d} day(s) · last fired: {when}",
               {n: w.threshold, d: w.window_days, when: last}))}</div>`}
           ${_watchRingNote(w.cross_language)}
+          ${w.query_refused ? `<div class="note err" style="margin-top:4px">${esc(w.saved_search ? t("This saved search cannot run its query, so opening it is refused. Edit it:") : t("This watch cannot run its query, so it never fires. Edit it:"))} ${esc(t(w.query_refused))}</div>` : ""}
           ${hist ? `<ul class="hint" style="margin:6px 0 0 16px">${hist}</ul>` : ""}
           ${more}
         </div>`;
@@ -1720,6 +1721,10 @@
       return `<li>${esc(fmtDateTime(h.matched_at))}: ${esc(tf("{n} articles ({new} new)", {n: h.n_articles, new: h.new_articles}))}`
         + (h.article_ids && h.article_ids.length
             ? ` · <a href="#" data-on-click="openAnalysisForIds(${esc(JSON.stringify(h.article_ids))}, ${esc(JSON.stringify(tf("Watch: {name}", {name: w.name})))});return false">${esc(t("open set ↗"))}</a>`
+            : "")
+        // Row 1138: n counts every match in the window, the set keeps the latest-ingested 5,000; say so when it is fewer.
+        + (h.ids_capped && h.article_ids
+            ? ` <span class="muted">(${esc(tf("opens the latest {n} ingested", {n: fmtNum(h.article_ids.length, 0)}))})</span>`
             : "")
         + `</li>`;
     }

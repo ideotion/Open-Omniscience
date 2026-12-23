@@ -76,6 +76,7 @@ from src.api.search_filters import (
     published_until,
     result_ordering,
 )
+from src.api.search_refusal import refuse_query_limits, search_query_http_error
 from src.catalog.provenance import (
     NEWSLETTER_DOMAINS,
     PROVENANCE_CLASSES,
@@ -101,6 +102,7 @@ from src.safety.state_file import StateFileUnavailable
 
 # Configure logging using shared config
 from src.utils.access_log import install_access_line_filter
+from src.utils.log_query_scrub import query_shape
 from src.utils.logging_config import setup_logging, uvicorn_log_config
 from src.utils.url_utils import fetched_host_fields, off_the_source_site
 from src.versioned.store import SWAPPING_WORDS, LaneSwapping
@@ -466,6 +468,10 @@ def _refresh_segment_run_token(when: str) -> None:
         # write-back's own guards, src/database/shutdown_checkpoint.py).
         db = Path(DB_FILE) if DB_FILE and DB_FILE != ":memory:" else None
         if db is None or not db.exists() or on_frozen_drive(db) or locked_state(db) not in ("unlocked-plaintext", "unlocked-encrypted"):
+            return
+        from src.database import encrypt_at_start
+
+        if encrypt_at_start.waiting():  # row 1021: a start asked to encrypt opens nothing before the page's answer
             return
         with session_scope() as s:
             refresh_run_token(s)
@@ -934,7 +940,15 @@ async def lifespan(app: FastAPI):
         from src.database import connect  # noqa: F401 - the take
     except Exception as exc:  # noqa: BLE001 - a store that cannot be imported is reported where it is opened, never here
         log_failure(logger, "could not import the store at start", exc, level=logging.DEBUG)
-    from src.api.unlock import app_lock_state
+    from src.api.unlock import app_lock_state, main_db_path
+
+    # Row 1021: a request to encrypt at start left beside a library that is already encrypted is removed before the first look
+    try:
+        from src.database import encrypt_at_start
+
+        encrypt_at_start.drop_beside_an_encrypted_library(main_db_path())
+    except Exception as exc:  # noqa: BLE001 - bookkeeping must never block startup
+        log_failure(logger, "could not look at a request to encrypt at start", exc, level=logging.DEBUG)
 
     # Clean-shutdown sentinel (session forensics, 2026-07-09): stamp 'running' now,
     # 'clean' at shutdown — the next boot then reports an unclean end honestly (the
@@ -1593,6 +1607,14 @@ async def health_check():
         # not be read says so (total null), never 0; so does one still starting (row 1084). Absent for a corpus with no segment
         # file (every corpus today).
         out["segments"] = segments
+    try:
+        from src.utils.log_query_scrub import STATE as _log_scrub
+
+        if _log_scrub.get("left"):
+            # Row 1237 (R1111): past search text could not be removed from these api log files; said, never claimed done.
+            out["api_log_query_text_left"] = list(_log_scrub["left"])
+    except Exception:  # noqa: BLE001 - health never fails on this question
+        pass
     return out
 
 
@@ -2762,6 +2784,49 @@ def _query_segmented(
     return result, len(ordered_ids)
 
 
+def _parts_top_page(session, segs, query: str, offset: int, limit: int, *, expand, adv, ids_only: bool, coverage, capped,
+                    where_out, timer) -> tuple[list, int] | None:
+    """Row 1105 A: a capped relevance page over the main file and every part from the search top lists
+    (``fts_top_parts.top_page_over_parts``), with what the segment path reports beside it; None (the search runs as before)
+    when the lists cannot prove it or a part's rows cannot be read."""
+    from src.database import fts_top_parts
+    from src.database import segment_search as ss
+
+    got = fts_top_parts.top_page_over_parts(session, segs, query, offset + limit, cap=_MAX_FTS_CANDIDATES, expand=expand,
+                                           near_default=adv.near, exact=adv.exact)
+    if got is None:
+        return None
+    ids, where = got
+    page_ids = ids[offset : offset + limit]
+    if timer is not None:
+        timer.phase("fts")
+    rows: list = list(page_ids)
+    if not ids_only:
+        by_seg: dict[int, list[int]] = {}
+        for i in page_ids:
+            if i in where:
+                by_seg.setdefault(where[i], []).append(i)
+        seg_rows, missed = ss.load_rows(session, segs, by_seg) if by_seg else ({}, [])
+        if missed:
+            return None  # a part could not be read: the segment path says which
+        shared = {a.id: a for a in _load_articles_in_order(session, [i for i in page_ids if i not in where])}
+        rows = [r for r in (shared.get(i) or seg_rows.get(i) for i in page_ids) if r is not None]
+        if len(rows) != len(page_ids):
+            return None  # a row left between the page and its load: ranked again as before
+        if timer is not None:
+            timer.phase("load")
+    n = len(segs.segments)
+    if coverage is not None:
+        coverage.update(ss.Coverage(searched=n, total=n, capped=True, cap=_MAX_FTS_CANDIDATES).to_dict())
+        coverage["relevance_exact"] = True
+    if capped is not None:
+        capped["cap"] = _MAX_FTS_CANDIDATES
+    if where_out is not None:
+        where_out.update({i: where[i] for i in page_ids if i in where})
+    _record_search_timing(timer)
+    return rows, _MAX_FTS_CANDIDATES
+
+
 def _query_articles(
     session,
     *,
@@ -2838,7 +2903,10 @@ def _query_articles(
     call. The ids are the same by construction: every id on the page was read from the
     article table moments earlier in the same read transaction, and the row load only keeps
     the ids it finds. A segmented search still loads its page (a segment that fails while
-    its rows load leaves the set, which only a load can tell), then returns the ids.
+    its rows load leaves the set, which only a load can tell), then returns the ids; a page
+    from the search top lists over parts (row 1105 A) returns its ids without a load, since
+    every id on it was read from its file's index, and the page's end check (the index's totals
+    key) saw no write to that file's index since.
 
     ``capped`` (a dict the caller passes in) gets ``{"cap": N}`` when a text query matched MORE
     articles than the N candidates full-text search ranks (R864, row 508): the total is then the
@@ -2895,10 +2963,13 @@ def _query_articles(
     # BROWSE with one more condition, so it takes the uncapped browse path below rather
     # than search_ids' bounded candidate list (the displayed total must never be a cap).
     if query:
+        refuse_query_limits(query)  # row 1198: too long or nested too deep, refused (422) before any work
         try:
             _fo = field_only_where(query, near_default=adv.near, exact=adv.exact)
         except SearchQueryError as exc:
-            raise HTTPException(status_code=400, detail=http_detail(exc, "Invalid search query: ")) from exc
+            # Row 1121: an exclusion no search can run, and row 1198: a query too long or nested too deep, are named
+            # refusals whose sentences are translation keys; any other parse error keeps its old 400.
+            raise search_query_http_error(exc) from exc
         if _fo is not None:
             from sqlalchemy import text as _sql_text
 
@@ -2913,7 +2984,9 @@ def _query_articles(
             # Row 1030 (audit D4-1): exclusions alone name nothing to look for. Refused, in the list and the export
             # alike, with the omnibar's own words -- never answered with every article, the excluded ones included.
             raise HTTPException(
-                status_code=400, detail={"error": EXCLUSIONS_ONLY_NOTICE, "code": EXCLUSIONS_ONLY_CODE}
+                # Row 1122 (G-2): marked a translation key, so every surface (simple mode, the analysis subtabs) shows it in
+                # the reader's language, not only the main list that knows the code.
+                status_code=400, detail={"error": EXCLUSIONS_ONLY_NOTICE, "code": EXCLUSIONS_ONLY_CODE, "i18n": True}
             )
 
     fts_ids: list | None = None
@@ -2950,6 +3023,15 @@ def _query_articles(
                     raise CountOverSegments("a corpus segment could not be counted")
                 fts_ids = None if _hits is None else _hits.ids
             elif _segs is not None:
+                # Row 1105 A (R1069): the page from the lists in the main file and in every part, when they prove it is the
+                # one-file ranking's page (row 1089), for the same capped relevance list as the single-file path below.
+                if (sort_by in (None, "relevance") and not filters and not _dgate and not adv.include_quarantined
+                        and limit is not None and offset is not None):
+                    _over = _parts_top_page(session, _segs, query, int(offset), int(limit), expand=expand, adv=adv,
+                                            ids_only=ids_only, coverage=coverage, capped=capped, where_out=where_out,
+                                            timer=_timer)
+                    if _over is not None:
+                        return _over
                 _hits = _segsearch.search_everywhere(
                     session, _segs, query, expand=expand, near_default=adv.near, exact=adv.exact,
                     exclude_quarantined=not adv.include_quarantined,  # R875, row 541: as the single-file path below
@@ -2998,7 +3080,7 @@ def _query_articles(
                     if capped is not None:
                         capped["cap"] = _MAX_FTS_CANDIDATES
         except SearchQueryError as exc:
-            raise HTTPException(status_code=400, detail=http_detail(exc, "Invalid search query: ")) from exc
+            raise search_query_http_error(exc) from exc
         if _timer is not None:
             _timer.phase("fts")
 
@@ -3418,7 +3500,7 @@ def search_articles(  # plain def -> Starlette threadpool (S2.5): the synchronou
     NEAR settings. The response's ``ordering`` states what order the list is in, because
     a relevance-ranked list is not a sample of anything (LESSONS.md, 2026-09-05).
     """
-    logger.info(f"Search request: query={query}, source={source}, limit={limit}, offset={offset}")
+    logger.info(f"Search request: {query_shape(query)}, limit={limit}, offset={offset}")  # row 1237: never the query
 
     # Treat "all"/"" as no provenance filter; otherwise it must be a known class.
     provenance = (provenance or "").strip().lower() or None
@@ -3793,6 +3875,31 @@ def count_articles(  # plain def -> threadpool, as the search it completes
     return {"total": total, "total_exact": True}
 
 
+def _export_exact_total(db, **kw) -> int | None:
+    """Row 1137 (R1080): the exact number of matches of a capped export, counted as ``/api/articles/count`` counts it (every
+    match, unranked and uncapped, same gate and filters, under the same deadline); None when that count is not made (past
+    the deadline, the memory guard, a corpus file not counted), so the file never states a guess. Any other error is
+    raised, as count_articles raises it, so an erased data folder, a store switch or a damaged file reaches its own path
+    rather than turning into a file with an empty column. Deliberately outside the one-count-at-a-time register: it is
+    bounded by the same deadline and memory guard, runs only for a capped CSV export, and the export route is rate
+    limited."""
+    from src.analytics import corpus_files as _cf
+    from src.database.maintenance import MemoryShort, StatementTimeout, statement_deadline
+
+    seg_cov: dict = {}
+    try:
+        with statement_deadline(db, seconds=_search_count_deadline_s()):
+            before = _cf.snapshot()
+            _rows, total = _query_articles(db, limit=1, offset=0, count_all=True, coverage=seg_cov, **kw)
+    except (MemoryShort, StatementTimeout, CountOverSegments):
+        # No rollback, as count_articles: the count only read, and a rollback would expire the export's loaded rows (up to
+        # the cap), each then read again one by one while the file is written.
+        return None
+    if not seg_cov and _cf.read_missed_segments(before):
+        return None  # segment files exist and were not counted: not every file
+    return int(total)
+
+
 @app.get("/api/articles/export")
 @limiter.limit("50/hour")
 def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, so it
@@ -3841,7 +3948,7 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
       "the matched articles" of a 3-article corpus received every article they hold.
       Verified against the running app before the fix.
     """
-    logger.info(f"Export request: format={format}, query={query}, source={source}")
+    logger.info(f"Export request: format={format if format in ('csv', 'json') else '(other)'}, {query_shape(query)}")  # row 1237
 
     if format not in ("csv", "json"):
         raise HTTPException(status_code=400, detail="Unsupported format. Use 'csv' or 'json'.")
@@ -3880,13 +3987,20 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
     ordering_label = str(ordering["by"]) + (f" {ordering['direction']}" if ordering["direction"] else "")
     export_capped: dict = {}  # R864: filled when more articles match than the search ranks
     export_cov: dict = {}  # R1044: filled when segment files were searched
+    export_exact_total: int | None = None  # row 1137 (R1080): the "Matches Total" column, empty when not known
+    ids_cut = False  # row 1137: an explicit id set longer than the export's bound
 
     if ids:
         # An explicit id set bypasses the filter query entirely, exactly as
         # search_articles does, and excludes quarantined articles for the same reason: an
         # explicit set must not resurface one. Order follows the request so an export
         # matches the list the reader was looking at. Bounded at 1000, the same bound.
-        id_list = [int(x) for x in ids.split(",") if x.strip().lstrip("-").isdigit()][:1000]
+        from src.analytics import corpus_files as _cf_ids
+        from src.database import segment_search as _ss_ids
+
+        ids_seg_before = _cf_ids.snapshot()  # row 1137: before the read, so a set opened and closed during it is seen
+        asked = [int(x) for x in ids.split(",") if x.strip().lstrip("-").isdigit()]
+        id_list = asked[:1000]  # the same parse and cut as search_articles (repeats kept), so the two lists agree
         by_id = {
             a.id: a
             for a in (
@@ -3898,6 +4012,18 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             )
         }
         articles = [by_id[i] for i in id_list if i in by_id]
+        # Row 1137 (R1080): an id set past the bound is cut (the file holds its first 1000 entries: a cap applied, unless
+        # every entry past the bound repeats one already in); the file is the whole set only when nothing was cut and no
+        # segment file exists (this path reads the main file only, so a set's articles in a part would be missing from
+        # it). The total counts articles, so a repeated id counts once (the file keeps the repeat, as the list does).
+        ids_cut = bool(set(asked[1000:]) - set(id_list))
+        if (
+            not ids_cut
+            and _ss_ids.active() is None
+            and not _cf_ids.segments_closed_with_files()
+            and not _cf_ids.read_missed_segments(ids_seg_before)
+        ):
+            export_exact_total = len({a.id for a in articles})
     else:
         # limit=None -> export every matching row, faithful to the filter. The SAME call
         # /api/articles makes, with the same arguments, so the two cannot disagree.
@@ -3905,6 +4031,9 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             query, enabled=expand and not adv.exact, ui_lang=ui_lang, senses=sense,
             cap=-1 if literal_cap else None,
         )
+        from src.analytics import corpus_files as _cf_export
+
+        export_seg_before = _cf_export.snapshot()
         articles, _total = _query_articles(
             db,
             query=query,
@@ -3925,6 +4054,14 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             capped=export_capped,
             coverage=export_cov,
         )
+        if export_capped:
+            if format == "csv":  # only the CSV file carries the figure: a JSON export does not wait for it
+                export_exact_total = _export_exact_total(
+                    db, query=query, source=source, start_date=start_date, end_date=end_date, language=language,
+                    tags=tags, provenance=provenance, source_type=source_type, expand=expander, adv=adv,
+                )
+        elif _coverage_complete(export_cov) and not (not export_cov and _cf_export.read_missed_segments(export_seg_before)):
+            export_exact_total = len(articles)  # every match of every file is in the file
         if _across_parts(export_cov):  # _parts_capped implies it
             ordering = result_ordering(
                 query if has_ranked_part(query) else None, sort_by, sort_dir,
@@ -3945,6 +4082,11 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
         if export_capped else None
     )
 
+    # Row 1137: "Cap Applied" says the search reached its cap (R864, as the headers say) or a chosen set was cut. The
+    # search cap is reached before the structured filters run, so a filtered capped file can still hold every match;
+    # "Matches Total" tells. The file is never called whole from the count: the count is a later read than the rows, so
+    # an equal number need not be the same articles (a delete in between could make it so).
+    file_capped = bool(export_capped) or ids_cut
     if format == "csv":
         stream = io.StringIO()
         writer = csv.writer(stream)
@@ -3969,8 +4111,17 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
                 # Row 457 (R847), after it for the same reason: the date the feed gave the item, only for an article whose
                 # page gave none of its own ("Published At" stays the article's own date, empty when it has none).
                 "Feed Entry Date (no date of its own)",
+                # Row 1137 (R1080), last for the same reason: the file alone says whether it holds every match. "Cap
+                # Applied" is true when the search reached its cap (the file holds the most relevant candidates only,
+                # though filters may have left every match among them) or a chosen id set was cut at 1000 entries with
+                # a new id past the bound; "Matches Total" is the exact number of matching articles when it could be
+                # counted, empty otherwise.
+                "Cap Applied",
+                "Matches Total",
             ]
         )
+        cap_applied = "true" if file_capped else "false"
+        matches_total = "" if export_exact_total is None else str(export_exact_total)
         for a in articles:
             writer.writerow(
                 [
@@ -3985,6 +4136,8 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
                     _c(a.hash or ""),
                     _c(a.fetched_host or ""),
                     (feed_date_fields(a.published_at, a.feed_entry_published_at)["feed_entry_published_at"] or ""),
+                    cap_applied,
+                    matches_total,
                 ]
             )
         from src.utils.export_envelope import envelope_headers
@@ -3993,7 +4146,8 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             iter([stream.getvalue()]),
             media_type="text/csv",
             headers={
-                "Content-Disposition": "attachment; filename=articles.csv",
+                # R1080: a capped file says so in its name too.
+                "Content-Disposition": "attachment; filename=" + ("articles-capped.csv" if file_capped else "articles.csv"),
                 # Versioned export contract (WP2/RM-15): provenance travels as
                 # headers so the CSV body stays plain columns.
                 **envelope_headers(kind="articles", query=envelope_query),
@@ -5290,7 +5444,7 @@ def _panic_cli(*, force: bool) -> None:
         notice = crypto_erase.first_page_only_notice(main_db, check=True)  # row 610: before the question, never only after
         if notice:
             print(notice)
-        ans = input(f"Irreversibly wipe the app's data under {target}? Type 'wipe' to confirm: ")
+        ans = input(f"Irreversibly wipe the app's data under {target}, and the app's log files? Type 'wipe' to confirm: ")
         if ans.strip().lower() != "wipe":
             print("Aborted.")
             return
@@ -5302,6 +5456,8 @@ def _panic_cli(*, force: bool) -> None:
         # apart, and nothing reassures: the keys are on the drive, so nothing erased here makes it unreadable.
         print("ERASE FAILED: " + report["limit"])
         print(f"Files erased outside the data drive: {report['files_wiped']} of {report['files_seen']}.")
+        if (logs_line := crypto_erase.audit_logs_sentence(report)):
+            print(logs_line)  # row 1238: the log folder is outside the data drive
         if report.get("corpus_encryption") in CORPUS_ENCRYPTION:
             print(CORPUS_ENCRYPTION[report["corpus_encryption"]])  # R819 (4): only for a main database the erase reached
         for line in plaintext_store_sentences(report):  # R815 (2): the plaintext main database, never in the count above
@@ -5311,6 +5467,8 @@ def _panic_cli(*, force: bool) -> None:
         sys.exit(2)
     if not report.get("drive_lost"):  # R809: a drive that went away is never "wiped"; its sentence leads report["limit"] below
         print(f"Wiped {report['files_wiped']}/{report['files_seen']} files under {report['data_dir']}.")
+    if (logs_line := crypto_erase.audit_logs_sentence(report)):
+        print(logs_line)  # row 1238 (R1112): the log folder, and by name what is still there
     if report.get("corpus_encryption") in CORPUS_ENCRYPTION:
         print(CORPUS_ENCRYPTION[report["corpus_encryption"]])  # R819 (4): encrypted, not encrypted, or could not be determined
     for line in plaintext_store_sentences(report):  # R815 (2): the plaintext main database outside the folder, never in "Wiped"

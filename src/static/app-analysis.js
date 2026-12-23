@@ -1165,7 +1165,9 @@
           if (typeof toast === "function") toast(t("No articles mention this in the current corpus."));
           return;
         }
-        openAnalysisForIds(ids, it.label + " · " + ids.length);
+        // Row 1143 (R1077 (1)): the drill reads the articles the analysis read (the most relevant ones only when the corpus
+        // passed that bound), so a count from a part of the matches is said as a lower bound, as the list says its own.
+        openAnalysisForIds(ids, _anDrillLabel(it.label, ids.length, d));
       } catch (e) { if (typeof toast === "function") toast(e.message); }
     }
     // Branch every article that cites one shared outbound origin into a fresh corpus
@@ -1768,7 +1770,7 @@
       try {
         const d = await api("/api/insights/corpus-source-language-facets?" + p.toString());
         if (run != null && run !== _anRunSeq) return;   // superseded by a newer loadAnalysis
-        _anArtFacetData = { sources: d.sources || [], languages: d.languages || [] };
+        _anArtFacetData = _anFacetDataOf(d);
       } catch (e) {
         if (run != null && run !== _anRunSeq) return;   // row 394: a superseded run's failure never blanks the newer chips
         _anArtFacetData = { sources: [], languages: [] };
@@ -1779,6 +1781,23 @@
       _anArtFacetSel[kind] = (_anArtFacetSel[kind] === value) ? "" : value;
       _anRenderArtFacetChips();
     }
+    // Row 1143 (R1077 (1), R864's treatment): a facet endpoint counts within the articles it read (``corpus_n``); when those are
+    // fewer than the matches (``corpus_total``) or the match total is itself a lower bound, every count it gives is one too.
+    function _anCountPartial(d) {
+      if (!d) return false;
+      if (d.total_exact === false) return true;
+      const n = Number(d.corpus_n), total = Number(d.corpus_total);
+      return Number.isFinite(n) && Number.isFinite(total) && n < total;
+    }
+    // Row 1143: the chips' data from one facet response (the counts' bound travels with them).
+    function _anFacetDataOf(d) {
+      return { sources: d.sources || [], languages: d.languages || [], partial: _anCountPartial(d), corpusN: Number(d.corpus_n) || 0 };
+    }
+    // Row 1143: a facet drill's window title; its count is a lower bound when the facet response counted within part of the matches.
+    function _anDrillLabel(label, n, d) {
+      const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((s2, v) => String(s2).replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null ? String(v[k]) : m)));
+      return label + " · " + (_anCountPartial(d) ? tf("At least {n} articles", {n: n}) : n);
+    }
     function _anRenderArtFacetChips() {
       const host = $("an-art-facets"); if (!host) return;
       // Row 361: the chips' labels follow a language switch (ooLiveHtml), drawn from the facets this list holds.
@@ -1786,6 +1805,10 @@
     }
     function _anArtFacetChipsHtml() {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((s2, v) => String(s2).replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null ? String(v[k]) : m)));
+      const partial = !!_anArtFacetData.partial;
+      // A lower bound is marked on the number itself (never only in a hover), the reason beside the chips.
+      const cnt = (n) => partial ? `≥${n}` : String(n);
       const srcChips = (_anArtFacetData.sources || []).slice(0, 20).map(s => {
         // Selection/drill key is source_id (never name) -- Source.name carries no
         // uniqueness constraint, so two chips can legitimately share a display name;
@@ -1793,18 +1816,19 @@
         const on = _anArtFacetSel.source === String(s.source_id);
         return `<button type="button" class="an-facet" aria-pressed="${on}" `
           + `data-on-click="_anToggleArtFacetChip('source', ${esc(JSON.stringify(String(s.source_id)))})">${esc(s.name)} `
-          + `<span class="muted">${s.n}</span></button>`;
+          + `<span class="muted">${esc(cnt(s.n))}</span></button>`;
       }).join(" ");
       const langChips = (_anArtFacetData.languages || []).slice(0, 20).map(l => {
         const on = _anArtFacetSel.language === l.language;
         return `<button type="button" class="an-facet" aria-pressed="${on}" `
           + `data-on-click="_anToggleArtFacetChip('language', ${esc(JSON.stringify(l.language))})">${ooLangCell(l.language)} `
-          + `<span class="muted">${l.n}</span></button>`;
+          + `<span class="muted">${esc(cnt(l.n))}</span></button>`;
       }).join(" ");
       if (!srcChips && !langChips) return "";
       return `<div style="margin:4px 0 8px">`
         + (srcChips ? `<div style="margin-bottom:4px">${_anCtlLabel(t("source"), ".85em")} ${srcChips}</div>` : "")
         + (langChips ? `<div>${_anCtlLabel(t("language"), ".85em")} ${langChips}</div>` : "")
+        + (partial && _anArtFacetData.corpusN > 0 ? `<div class="hint muted" id="an-art-facets-partial">${esc(tf("Counted only among the {n} articles this analysis read, so each count is a lower bound.", {n: (typeof fmtNum === "function" ? fmtNum(_anArtFacetData.corpusN, 0) : _anArtFacetData.corpusN)}))}</div>` : "")
         + `<button class="tiny" style="margin-top:4px" data-on-click="anApplyArticlesFilter()">${esc(t("Apply filter"))}</button>`
         + `</div>`;
     }
@@ -3264,7 +3288,11 @@
     // once at render time -- never a live-ticking countdown, and never a guess when no
     // Retry-After is present (then the message says only "later").
     function _isExclusionsOnly(e) {
-      return !!(e && e.status === 400 && e.detail && typeof e.detail === "object" && e.detail.code === "exclusions_only");
+      // Row 1121: an exclusion no search can run (code exclusion_shape) is a refusal of the query too, never a failure.
+      // Row 1198: so is a query too long or nested too deep (a 422, code query_too_complex).
+      return !!(e && e.detail && typeof e.detail === "object"
+        && ((e.status === 400 && (e.detail.code === "exclusions_only" || e.detail.code === "exclusion_shape"))
+          || (e.status === 422 && e.detail.code === "query_too_complex")));
     }
     function _articleFailureMessage(e) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
@@ -3274,6 +3302,12 @@
       // reader's language, as a refusal of the query rather than a failure of the search.
       // Inline, not _isExclusionsOnly(e): node harnesses lift this function alone (tests/test_search_lockout_state.py).
       if (e && e.status === 400 && e.detail && typeof e.detail === "object" && e.detail.code === "exclusions_only") return t("Query not searchable as typed: it is made only of exclusions (NOT …), so it names nothing to look for. Add a word to find, or a filter such as source:.");
+      // Row 1121: the server names which exclusion cannot be run; its sentence is a translation key.
+      if (e && e.status === 400 && e.detail && typeof e.detail === "object" && e.detail.code === "exclusion_shape"
+        && typeof e.detail.error === "string") return t(e.detail.error);
+      // Row 1198: a query too long or nested too deep; the server's sentence is a translation key, read live.
+      if (e && e.status === 422 && e.detail && typeof e.detail === "object" && e.detail.code === "query_too_complex"
+        && typeof e.detail.error === "string") return t(e.detail.error);
       if (_isRateLimited(e)) {
         const secs = _searchRetryAfterSeconds(e);
         if (secs != null && secs > 0) {
@@ -4095,7 +4129,12 @@
         });
         if (!resp.ok || !resp.body) {
           let detail = "HTTP " + resp.status;
-          try { const j = await resp.json(); if (j.detail) detail = j.detail; } catch (e) { /* keep status */ }
+          try {
+            const j = await resp.json();
+            // Rows 1121/1198: an object detail ({error, code, i18n}: exclusion_shape, query_too_complex) is read by the
+            // shared reader, never shown as "[object Object]"; a plain-string detail goes on to ooServerText as before.
+            if (j.detail) detail = (typeof j.detail === "object") ? _apiErrorMessage(j, resp) : j.detail;
+          } catch (e) { /* keep status */ }
           // Rows 1140/1141: a fixed server refusal (a cut that left the run nothing) in the reader's language.
           _aiProgSet(ctx, () => `<span class="note err">${esc(typeof ooServerText === "function" ? ooServerText(detail) : detail)}</span>`);
           if (startBtn) startBtn.disabled = false; return;

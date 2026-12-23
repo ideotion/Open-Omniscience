@@ -88,6 +88,7 @@ const src = [
   extract("function _uxImFreshView("),
   extract("function _uxImRunSummary("),
   extract("function _uxImInterruptedHtml("),
+  extract("function _uxImLeftOutHtml("),
   extract("function _uxImRenderFresh("),
   extract("async function _uxImStartGuarded("),
   // 2026-09-26 leftovers (B13): the re-index figures are written by the app's one number
@@ -551,6 +552,20 @@ test("I3: an interrupted run keeps its one red line on the fresh page", () => {
   assert(html("ux-imp-queue-note").indexOf('class="note') === -1, "coloured text, not the toast box");
 });
 
+test("row 1231: a finished run that left backups out names them again on a reopen", () => {
+  const st = { state: "done", items: [{ kind: "corpus", state: "done" }],
+               left_out: [{ label: "B2", why: "wrong", reason: null }, { label: "B3", why: "unchecked", reason: "this backup has no signature" }] };
+  const v = mod._uxImFreshView(st, RX_CLEAN);
+  assert(v.leftOut && !v.full && !v.interrupted && !v.stage4, JSON.stringify(v));
+  resetDom();
+  mod._uxImRenderFresh(st, RX_CLEAN, t, tf);
+  assert(dom["ux-imp-queue"].style.display === "", "the box is shown for them");
+  const note = html("ux-imp-queue-note");
+  assert(note.indexOf("B2") !== -1 && note.indexOf("B3") !== -1 && note.indexOf("Left out of this import") !== -1, note);
+  assert(dom["ux-imp-queue-rows"].children.length === 0, "no per-backup rows");
+  assert(!mod._uxImFreshView(DONE_RUN, RX_CLEAN).leftOut, "none left out, nothing drawn");
+});
+
 test("I1/I3: a running run is the full view, and nothing at all is not a run", () => {
   assert(mod._uxImFreshView(RUN_START, RX_CLEAN).full === true);
   const none = mod._uxImFreshView({ state: "idle", items: [] }, RX_PENDING);
@@ -877,6 +892,54 @@ async function asyncTests() {
   await mod._uxImStartGuarded(refused, "/status");              // no mode: unchanged
   passed += 1; console.log("ok  - I8: a caller that names no mode keeps the old guard");
 }
+
+// ── Row 1246: the backups an import left out stay named in the history and counted on the line ──
+const lo = (over) => ({ filename: "leftout-x-r1.json", created_at: "2026-12-22T10:00:00Z", kind: "leftout",
+                        outcome: "leftout", run_id: "r1", left_out_total: 2,
+                        left_out: [{ label: "two<b>", why: "wrong", reason: null, with: ["large_data"] },
+                                   { label: "three", why: "unchecked", reason: "unsigned", with: [] }], ...over });
+
+test("1246: a run's left-out report is counted on the line, never in its articles or its outcome", () => {
+  const s = mod._uxImRunSummary([rep({ filename: "restore-2.json" }), rep({ filename: "restore-1.json" }), lo()]);
+  assert(s.articles === 2400 && s.articles_basis === "merged", "the two that ran are the whole total: " + JSON.stringify(s));
+  assert(s.outcome === "ok" && s.left_out_total === 2, JSON.stringify(s));
+  const line = mod._uxImLastLineHtml(s, t, tf);
+  assert(line.indexOf("Left out: 2") !== -1 && /2.400 articles/.test(line), line);
+  assert(line.indexOf("did not complete") === -1, "leaving backups out is not a failed run: " + line);
+  const none = mod._uxImLastLineHtml(mod._uxImRunSummary([rep({}), rep({})]), t, tf);
+  assert(none.indexOf("Left out") === -1, "nothing left out, nothing said: " + none);
+});
+
+test("1246: one backup ran beside the left-out ones: its own figure and outcome, as before", () => {
+  const s = mod._uxImRunSummary([rep({ articles: 700, articles_basis: "planned", outcome: "killed" }), lo()]);
+  assert(s.articles === 700 && s.articles_basis === "planned" && s.outcome === "killed" && s.left_out_total === 2, JSON.stringify(s));
+  const line = mod._uxImLastLineHtml(s, t, tf);
+  assert(line.indexOf("700 articles planned") !== -1 && line.indexOf("did not complete") !== -1 && line.indexOf("Left out: 2") !== -1, line);
+});
+
+test("1246: a left-out report listed first never takes over the line of a run that failed", () => {
+  const s = mod._uxImRunSummary([lo(), rep({ filename: "restore-2.json", outcome: "killed" }), rep({ filename: "restore-1.json" })]);
+  assert(s.filename === "restore-2.json" && s.kind !== "leftout" && s.outcome === "killed" && s.left_out_total === 2, JSON.stringify(s));
+  assert(mod._uxImLastLineHtml(s, t, tf).indexOf("did not complete") !== -1);
+});
+
+test("1246: a run where only the left-out report exists claims no articles and no failure", () => {
+  const s = mod._uxImRunSummary([lo()]);
+  const line = mod._uxImLastLineHtml(s, t, tf);
+  assert(line.indexOf("Left out: 2") !== -1, line);
+  assert(line.indexOf("articles") === -1 && line.indexOf("did not complete") === -1, line);
+});
+
+test("1246: the history names each left-out backup, why, and what went with it, escaped", () => {
+  const out = mod._uxImHistoryHtml([lo(), rep({ label: "one", kind: "restore" })], t, tf);
+  assert(out.indexOf("Left out: 2") !== -1, out);
+  assert(out.indexOf("passphrase is wrong") !== -1 && out.indexOf("two&lt;b&gt;") !== -1 && out.indexOf("two<b>") === -1, out);
+  assert(out.indexOf("could not be authenticated (unsigned)") !== -1 && out.indexOf(">three<") !== -1, out);
+  assert(out.indexOf("the large data in its folder") !== -1, out);
+  assert(out.indexOf("import-reports/leftout-x-r1.json") !== -1, out);
+  const row = out.slice(0, out.indexOf("one"));
+  assert(row.indexOf("articles") === -1 && row.indexOf("not recorded") === -1, "a left-out row has no article figure: " + row);
+});
 
 asyncTests().then(
   () => console.log("\n" + passed + " passed"),

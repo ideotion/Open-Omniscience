@@ -191,12 +191,35 @@ def _schema_of(con: Any) -> frozenset[tuple[str, str, str, str]]:
     return frozenset((str(t), str(n), str(tb), _normal_sql(s)) for t, n, tb, s in rows)
 
 
+def lists_schema(con: Any = None) -> frozenset[tuple[str, str, str, str]]:
+    """Row 1105 A: what the search top lists (``fts_top.list_ddl``) add to a segment made by :func:`segment_ddl`, read from
+    an in-memory database both just ran in (their tables, triggers, index and SQLite's ``sqlite_sequence``)."""
+    import importlib
+
+    from src.database import fts_top
+
+    driver = importlib.import_module(type(con).__module__) if con is not None else sqlite3
+    mem = driver.connect(":memory:")
+    try:
+        for ddl in segment_ddl():
+            mem.execute(ddl)
+        base = _schema_of(mem)
+        for ddl in fts_top.list_ddl():
+            mem.execute(ddl)
+        return _schema_of(mem) - base
+    finally:
+        mem.close()
+
+
 def check_schema(con: Any) -> bool:
-    """True when the open file's schema is exactly :func:`reference_schema`, plus at most SQLite's own statistics tables;
-    False only for a schema that was READ and differs. A read that fails raises (the opener names it: "in_use" when another
-    program holds a lock, "unreadable" otherwise), so a held or damaged file is never reported as a foreign schema. Reads
-    ``sqlite_master`` only."""
-    return _schema_of(con) - _sqlite_own(con) == reference_schema(con)
+    """True when the open file's schema is exactly :func:`reference_schema`, plus at most SQLite's own statistics tables, and
+    either none or ALL of the search top lists' objects (:func:`lists_schema`, row 1105 A: derived lists a part is sealed
+    with); False only for a schema that was READ and differs. A read that fails raises (the opener names it: "in_use" when
+    another program holds a lock, "unreadable" otherwise), so a held or damaged file is never reported as a foreign schema.
+    Reads ``sqlite_master`` only."""
+    got = _schema_of(con) - _sqlite_own(con)
+    ref = reference_schema(con)
+    return got == ref or got == ref | lists_schema(con)
 
 
 def harden(con: Any, *, closed: bool) -> bool:

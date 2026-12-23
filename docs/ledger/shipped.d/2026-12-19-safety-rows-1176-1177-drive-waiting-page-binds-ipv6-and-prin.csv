@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-19,safety,rows 1176/1177 drive-waiting page binds IPv6 and prints a bracketed URL,shipped,PR #2740,src/safety/data_volume.py;tests/test_waiting_page_ipv6_row1176.py;tests/test_network_consent.py,"ThreadingHTTPServer is IPv4-only, so OO_HOST=::1/:: showed no waiting page; now an IPv6 literal gets an IPv6-only (IPV6_V6ONLY) listening socket like the app's own server, and the log writes http://[::1]:8000/. socket allowlisted for the constant only. Affected v0.5.0-v0.6.0."

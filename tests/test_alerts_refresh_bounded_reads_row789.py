@@ -227,7 +227,7 @@ def test_the_stored_payload_equals_a_plain_compute(store):
     assert abs(stored.pop("hazards_age_hours") - live.pop("hazards_age_hours")) <= 0.01
     assert stored == live
     assert stored["tiers"]["info"]["hazards"][0]["article_id"] == 201, "the hazard's article link was read"
-    assert stored["tiers"]["watch"]["article_ids"] == [901, 902]
+    assert stored["tiers"]["watch"]["article_ids"] == [902, 901]  # newest first (row 1138)
     assert stored["tiers"]["info"]["convergences"][0]["n_articles"] == 3
 
 

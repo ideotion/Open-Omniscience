@@ -111,8 +111,8 @@ def test_a_start_with_only_readable_backups_goes_on_to_the_passphrase_check(tmp_
     good = _set(tmp_path / "good", ["v0001.ooenc"])
     mgr = ImportQueueManager(state_path=tmp_path / "q.json")
     with pytest.raises(ValueError, match="Wrong passphrase"):
-        mgr.start([{"kind": "corpus", "path": str(good)}, {"kind": "legacy", "path": str(tmp_path / "x.zip")}],
-                  passphrase="w")
+        # row 1231: the only backup is left out, so nothing would be left to import and the start is refused whole
+        mgr.start([{"kind": "corpus", "path": str(good)}], passphrase="w")
 
 
 def test_an_already_merged_backup_never_stops_the_start(tmp_path, monkeypatch):
@@ -131,7 +131,7 @@ def test_an_already_merged_backup_never_stops_the_start(tmp_path, monkeypatch):
     monkeypatch.setattr(LM, "lanes_pending", lambda d: False)
     assert ImportQueueManager._already_merged(str(merged)) is True
     started = []
-    monkeypatch.setattr(ImportQueueManager, "_refuse_wrong_backup_passphrases", staticmethod(lambda items, p: started.append(1) or (_ for _ in ()).throw(RuntimeError("past the manifest check"))))
+    monkeypatch.setattr(ImportQueueManager, "_leave_out_wrong_backup_passphrases", staticmethod(lambda items, p: started.append(1) or (_ for _ in ()).throw(RuntimeError("past the manifest check"))))
     mgr = ImportQueueManager(state_path=tmp_path / "q.json")
     with pytest.raises(RuntimeError, match="past the manifest check"):
         mgr.start([{"kind": "corpus", "path": str(merged)}], passphrase="w")

@@ -58,8 +58,10 @@ def from_this_page(request: Request) -> bool:
 
 
 #: Row 1078: the refusal of a state-changing request without the token (any route). The three wipe actions keep REFUSED.
-MISSING = ("refused: this request did not carry the app's action token (X-OO-Action-Token); in the app, reload the page; "
-           "a script reads it from GET /api/legal/action-token")
+#: Row 1217: one whole sentence pair that is a key in all 12 locales, so a page shows it in the reader's language
+#: (app-core.js ooServerText, pinned by tests/test_server_refusals_translated_row1127.py).
+MISSING = ("This request did not carry the app's action token (X-OO-Action-Token): reload the page and try again. "
+           "A script reads the token from GET /api/legal/action-token.")
 
 #: Row 1078: the answer header that tells a page its token is stale (the server restarted), so it reads the new one and sends
 #: the request again; the refusal comes before any route runs, so sending it again repeats nothing.

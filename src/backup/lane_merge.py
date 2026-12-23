@@ -205,6 +205,22 @@ def snapshot_lane_for_backup(kind: str, dest: Path) -> dict[str, Any]:
 # --------------------------------------------------------------------------- #
 #  Attaching the staged member
 # --------------------------------------------------------------------------- #
+def _refuse_beside_other_library(conn: Any, path: Path) -> None:
+    """Row 1019: refuse a keyless ATTACH of the plaintext member ``path`` while the other SQLite library of this process
+    holds it (:func:`src.database.connect.keyless_attach_refusal`, one of two fixed sentences, never a path or a driver's
+    text): this app's own connection is "in use, try again"; a system that cannot tell is an ordinary failed try, counted."""
+    from src.database.connect import SharedOpenRefused, keyless_attach_refusal
+
+    try:
+        refusal = keyless_attach_refusal(conn, path)
+    except Exception:  # noqa: BLE001 - row 1190: a check that could not run is "could not be checked", counted, never a key question
+        refusal = SharedOpenRefused(cannot_tell=True)
+    if refusal is not None:
+        if refusal.cannot_tell:  # retrying will not help: an ordinary failed try, counted
+            raise LaneMergeError(str(refusal))
+        raise LaneMemberInUse(str(refusal))  # this app's own connection: in use, try again
+
+
 def _attach(conn: Any, path: Path, keys: Iterable[str | None]) -> None:
     """ATTACH ``path`` as ``inc``, trying each key; refuse by name when none opens it."""
     from src.backup.volumes import member_in_use
@@ -220,29 +236,28 @@ def _attach(conn: Any, path: Path, keys: Iterable[str | None]) -> None:
     # carries (view bodies, defaults, generated columns, virtual-table modules) may run only
     # with functions SQLite marks innocuous. _refuse_unsafe_inc then refuses the rest by name.
     conn.execute("PRAGMA trusted_schema = OFF")
-    if not encrypted:
-        # Row 1019: a plaintext member attached keyless through sqlcipher3 (or through the standard library while sqlcipher3
-        # hosts it) is refused while the other library holds it, before the ATTACH opens anything.
-        from src.database.connect import keyless_attach_refusal
-
-        refusal = keyless_attach_refusal(conn, path)  # one of two fixed sentences, never a path or a driver's text
-        if refusal is not None:
-            if refusal.cannot_tell:  # retrying will not help: an ordinary failed try, counted
-                raise LaneMergeError(str(refusal))
-            raise LaneMemberInUse(str(refusal))  # this app's own connection: in use, try again
     for key in candidates:
         try:
             # Some driver builds refuse a wrong key at ATTACH, others at the first read.
             with sqlite_opening():  # R789: an ATTACH opens a file the audit hook does not see
+                if not encrypted:
+                    # Row 1019: a plaintext member attached keyless through sqlcipher3 (or through the standard library while
+                    # sqlcipher3 hosts it) is refused while the other library holds it, before the ATTACH opens anything.
+                    # Row 1190: checked inside the same ``sqlite_opening()`` as the ATTACH, as ``connect.attach`` does.
+                    _refuse_beside_other_library(conn, path)
                 conn.execute("ATTACH DATABASE ? AS inc KEY ?", (str(path), key))  # the key is bound, never SQL text
             conn.execute("SELECT count(*) FROM inc.sqlite_master").fetchone()
             return
+        except LaneMergeError:
+            raise  # row 1019's refusal: nothing was attached, and no other key changes it
         except Exception as exc:  # noqa: BLE001 - a wrong key reads as "not a database": try the next; a held member stops here
             with contextlib.suppress(Exception):  # nothing was attached
                 conn.execute("DETACH DATABASE inc")
             if held_by_another(exc):
                 # Row 156: another program holds the staged lane member: not a key question, and no other key opens it now.
                 raise LaneMemberInUse(member_in_use(path.name)) from None
+    if not encrypted:  # row 1190: never a key question for a member that is not encrypted
+        raise LaneMergeError("the lane member could not be attached, so nothing was merged from it")
     raise LaneMergeError(
         "the lane member is encrypted and none of the available passphrases open it; "
         "pass the source store's own passphrase to merge it"

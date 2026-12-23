@@ -177,6 +177,25 @@ def test_import_queue_puts_back_the_cursor_and_the_window_flag_of_the_run_it_had
     assert interrupted.status() == before
 
 
+def test_import_queue_puts_back_the_left_out_list_of_the_run_it_had(queue, monkeypatch, tmp_path):
+    """Row 1231: the backups the earlier run left out stay named, and the failed start's own left-out list is not shown."""
+    import src.backup.stream_backup as SB
+
+    monkeypatch.setattr(SB, "backup_passphrase_check", lambda p, k: ("wrong", None) if p == "/b/two" else ("none", None))
+    queue.start(_ITEMS)
+    assert wait_until(lambda: queue.status()["state"] == "done")
+    assert wait_until(lambda: queue._thread is None or not queue._thread.is_alive())
+    before = queue.status()
+    assert [lo["label"] for lo in before["left_out"]] == ["two"]
+    monkeypatch.setattr(SB, "backup_passphrase_check", lambda p, k: ("wrong", None) if p == "/b/one" else ("none", None))
+    _cannot_start(monkeypatch, import_queue)
+    with pytest.raises(RuntimeError, match=_CANNOT_START):
+        queue.start(_ITEMS, passphrase=_SECRET)
+    assert queue.status() == before
+    saved = json.loads((tmp_path / "q.json").read_text(encoding="utf-8"))
+    assert [lo["label"] for lo in saved["left_out"]] == ["two"]
+
+
 def test_import_queue_first_start_that_cannot_make_a_thread_leaves_nothing_to_restart_as_interrupted(queue, monkeypatch, tmp_path):
     _cannot_start(monkeypatch, import_queue)
     with pytest.raises(RuntimeError, match=_CANNOT_START):

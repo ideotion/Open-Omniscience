@@ -1,8 +1,8 @@
 # Quickstart — running the app
 
-This is the **trustworthy core** (the app is an honest **alpha** — `0.6.0`, the
-`0.6` elections-and-climate cycle, version set 2026-12-10; the latest tag is `v0.5.0`, 2026-11-02, until the
-maintainer tags `v0.6.0`; the running app reports its exact version): add a source → ethically scrape it → store with provenance →
+This is the **trustworthy core** (the app is an honest **alpha** — `0.7.0`, the
+`0.7` medical-papers and subnational-law cycle, version set 2026-12-19; the latest tag is `v0.5.0`, 2026-11-02, until the
+maintainer tags `v0.6.0` and `v0.7.0`; the running app reports its exact version): add a source → ethically scrape it → store with provenance →
 Boolean full-text search → export. Local-first, loopback only, no accounts.
 
 ---
@@ -125,7 +125,8 @@ open-omniscience                   # serve at http://127.0.0.1:8000
 ```
 
 Useful env vars: `OO_DATA_DIR` (where the SQLite DB + data live), `OO_HOST`/`OO_PORT`,
-`OO_FETCH_MIN_INTERVAL` (per-host politeness delay, seconds).
+`OO_FETCH_MIN_INTERVAL` (per-host politeness delay, seconds), `OO_AUDIT_DIR` (the app's log folder, `audit/` in the
+app's folder by default; the panic wipe erases the app's log files there, and in the app's folder's own `audit/` too).
 
 ### On Tails
 

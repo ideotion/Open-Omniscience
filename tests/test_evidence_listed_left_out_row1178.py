@@ -209,7 +209,10 @@ def test_the_left_out_counts_are_inside_the_signature_and_the_verifier_prints_th
     script = Path(__file__).resolve().parents[1] / "scripts" / "verify_evidence.py"
     res = subprocess.run([sys.executable, str(script), str(f)], capture_output=True, text=True)
     assert res.returncode == 0, res.stdout + res.stderr
-    assert "left_out       : 2 set aside (quarantined), 1 from a source being deleted (as stated by the signer)" in res.stdout
+    # row 1227: the line wraps at 79 columns with an indented rest (joined back, it reads as before)
+    joined = res.stdout.replace("\n" + " " * 17, "")
+    assert "left_out       : 2 set aside (quarantined), 1 from a source being deleted (as stated by the signer)" in joined
+    assert all(len(row) <= 79 for row in res.stdout.splitlines() if row.startswith(("left_out", " " * 17)))
     bundle["manifest"]["left_out"]["quarantined"] = 0
     assert ev.verify_bundle(bundle)[0] is False
 

@@ -143,6 +143,15 @@ test("a clean run keeps the plain success header and grows NO warning", () => {
   assert(html.includes("2 of 2 backups imported"), "the count line is still useful on a clean multi-run");
 });
 
+test("row 1231: a run that left backups out at its start is never called a success", () => {
+  const html = render([ok("backup-a", 1000, 10)], { state: "done", elapsed_s: 900, items_done: 1, items_total: 1, left_out: 2 });
+  assert(!html.includes("Import successful"), "no plain success: " + html.slice(0, 200));
+  assert(html.includes("Import finished, some backups left out"), "the header says backups were left out");
+  assert(html.includes("1 of 3 backups imported"), "the count includes the left-out backups");
+  const clean = render([ok("backup-a", 1000, 10)], { state: "done", elapsed_s: 30, items_done: 1, items_total: 1, left_out: 0 });
+  assert(clean.includes("Import successful") && !clean.includes("backups imported"), "none left out: unchanged");
+});
+
 test("a stopped run is stopped, not failed -- they are different words", () => {
   const html = render([
     ok("backup-a", 1000, 10),
