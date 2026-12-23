@@ -367,7 +367,7 @@ def test_the_compare_view_says_when_blocks_were_not_aligned(monkeypatch):
     out = side_by_side("\n".join(a), "\n".join(b))
     # In the units of the tally beside it: the rows shown as changed, added or removed.
     assert out["method"] == "line"
-    assert 0 < out["unaligned_lines"] <= out["changed"] + out["added"] + out["removed"], out
+    assert out["unaligned_lines"] == out["changed"] + out["added"] + out["removed"] == 300, out
     monkeypatch.setattr(bound, "COUNTED_MAX_STEPS", 10**9)
     full = side_by_side("\n".join(a), "\n".join(b))
     assert full["method"] == "line" and full["unaligned_lines"] == 0
@@ -375,8 +375,7 @@ def test_the_compare_view_says_when_blocks_were_not_aligned(monkeypatch):
     assert "c.unaligned_lines ?" in js
 
 
-@pytest.mark.parametrize("stored", ["moved"])
-def test_the_version_picker_names_a_moved_version(db, stored):
+def test_the_version_picker_names_a_moved_version(db):
     from src.law.versions import reader_payload
 
     doc = _doc(db)
@@ -412,4 +411,4 @@ def test_a_same_shape_unaligned_block_counts_only_its_changed_rows():
     finally:
         bound.COUNTED_MAX_STEPS = old
     assert ops is not None
-    assert sum(got) in (0, 2), got  # 0 when the first pass already isolated the two lines
+    assert sum(got) == 2, got

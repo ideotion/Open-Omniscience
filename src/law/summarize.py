@@ -87,8 +87,9 @@ def _build_prompt(doc: LawDocument, revision: LawRevision) -> str:
     if MOVED_REASON in law_flag_reasons(revision.flag_reasons, revision.diff):
         # R1136: an aligned move shows each moved line removed and added; said, so the model
         # does not read it as a repeal and re-enactment.
-        how += ("In this version no line was added or removed: the same lines only moved, so "
-                "each line below appears once removed and once added.\n")
+        how += ("In this version no line was added or removed: the same lines only moved. A moved "
+                "line is shown removed where it was and added where it now is; the list below may "
+                "be cut, so a line's other half may not appear.\n")
     return (
         f"Document: {title}\n"
         f"Jurisdiction: {(doc.jurisdiction or '').upper()}\n\n"
