@@ -63,6 +63,8 @@ APP_FILES: frozenset[str] = frozenset({
     "import-unverified-activation.json",
     # R833 (row 426): which safety copies an import made and whether it reached its swap (src/backup/own_net.py)
     "import-safety-copies.json",
+    # Row 1021 (R1062): a request to encrypt the library at the next start, {"v":1} only (src/database/encrypt_at_start.py)
+    "encrypt-at-next-start.json",
     # Row 619 (R907): the lock file one restore at a time holds open in src/backup (its existence means nothing)
     "restore.lock",
 })
@@ -275,7 +277,7 @@ _DB_NAMES = ("open_omniscience.db", "custody_log.db", "anchors.db")
 
 #: Name shapes the app gives its copies and staging: a retained pre-restore snapshot, a pre-encryption copy, a repair's
 #: salvage and damaged copies, a backup or restore staging folder, a reassembling archive part, a free-space scrub file.
-_PREFIXES = ("pre-restore-", "pre-encrypt-", ".bak-build-", ".restore-", ".oo-vllm-pip-build", ".oo-backup-", ".oo_scrub_", ".merge-probe-",
+_PREFIXES = ("pre-restore-", "pre-encrypt-", ".encrypt-at-next-start.", ".bak-build-", ".restore-", ".oo-vllm-pip-build", ".oo-backup-", ".oo_scrub_", ".merge-probe-",
              "oo-osm-reference-run-")
 _INFIXES = (".salvage-", ".damaged-", ".rebuild-", ".pre-rebuild-")
 _SUFFIXES = (".oopart", ".reassembling")

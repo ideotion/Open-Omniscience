@@ -205,7 +205,7 @@ def test_a_staged_member_is_not_sealed_while_a_standard_connection_holds_it(tmp_
     try:
         with pytest.raises(staged_key.StagedKeyError) as e:
             staged_key.seal_plaintext(p)
-        assert str(e.value) == staged_key.NOT_PREPARED
+        assert str(e.value) == staged_key.IN_USE_HERE  # row 1190: held elsewhere in this app
         assert p.read_bytes() == before and not staged_key.is_keyed(p)
         assert not p.with_name(p.name + ".sealing").exists()
     finally:
@@ -260,7 +260,8 @@ def test_every_keyless_sqlcipher3_open_of_a_plaintext_file_goes_through_the_host
     assert branch.count("open_hosted(") == 2, "the sqlcipher_host branch opens through open_hosted"
     assert "open_hosted(" in inspect.getsource(staged_key.seal_plaintext)
     assert "refuse_keyless_attach_beside_standard(" in inspect.getsource(connect_mod.attach)
-    assert "keyless_attach_refusal(" in inspect.getsource(lane_merge._attach)
+    assert "_refuse_beside_other_library(" in inspect.getsource(lane_merge._attach)  # row 1190: inside sqlite_opening()
+    assert "keyless_attach_refusal(" in inspect.getsource(lane_merge._refuse_beside_other_library)
     src = Path(connect_mod.__file__).resolve().parents[1]
     connects: dict[str, int] = {}
     attaches: dict[str, int] = {}

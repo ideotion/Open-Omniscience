@@ -688,6 +688,37 @@ down is a RECORD of that date and carries its own disposition table.)*
   and validated before the fetch, and — since 2026-09-07 — every address the request actually
   resolves or connects to is validated as it happens, closing the DNS-rebinding window
   between the two (`src/ingest/ssrf_guard.py`).
+- **Untrusted PDFs** (row 1276, R1125). Every PDF's text layer (imported files, tracked law
+  pages fetched without a click, the IPCC summaries) is read in a separate process
+  (`src/ingest/pdf_child.py`, run with `python -I -S`, so it sees the standard library and the
+  app's own pypdf, which it checks it loaded) that gets the document on stdin, an
+  environment holding only what an interpreter needs (no key, no setting, no proxy), its own
+  temporary directory (removed afterwards), and no database handle. Before pypdf is imported
+  the `socket` module's constructors, lookups and connects are replaced by refusals, and so
+  are `subprocess` and `os.system` (pypdf is also told it has no `jbig2dec`): a guard against
+  accidental egress or a decoder outliving the child, not a sandbox, since pypdf has no
+  network code. The parent kills the child and its process group at a wall-clock deadline on
+  every system (`OO_PDF_MAX_SECONDS`, default 120, plus 5 s), the child also has a CPU-time
+  limit on Linux and macOS, and the parent stops reading its output past a fixed size and checks the report's
+  shape; the child stops between pages at its page and character budgets
+  (`OO_PDF_MAX_PAGES` 5,000, `OO_PDF_MAX_CHARS` 4,000,000; raise the latter for a tracked
+  law longer than that). At most two readers run at once and others wait their turn: each hostile
+  file can hold one of the two slots for about two minutes, delaying law tracking and imports.
+  Memory is capped at `OO_PDF_MAX_MEMORY_MB` (default 1024) by `setrlimit` on Linux and by a
+  job object on Windows (`src/ingest/child_job.py`; in a virtual environment the base
+  interpreter is started directly, so the job holds the process that parses); **macOS does
+  not enforce the cap, so there the time limit is the only bound.** A document stopped by any
+  budget, or with a page pypdf refused under its own limits (including a form it could not
+  decode and only logged), is refused with a named reason, and one with pages pypdf reports
+  it could not read is refused with how many: neither is stored, and OCR is not tried on it.
+  A tracked law then keeps its last good revision if it has one, makes no new revision or
+  diff, and shows that its latest fetch was not fully read, and when (R1126). A reader that
+  ends without a report for any reason other than its own CPU-time limit is named as having
+  stopped unexpectedly, never as one of these limits. pypdf does not report every
+  loss: a content stream truncated inside its compression is decoded up to the cut without a
+  warning, so such a page can still be stored short. **The OCR fallback is the exception:** with the optional `[ocr]` extra, an imported PDF
+  with no usable text layer is rendered by pypdfium2 in the app's own process, outside these
+  budgets (law tracking and the IPCC fetch never use OCR).
 - **The local API.** A state-changing request whose `Origin` (or `Referer`, when no `Origin` is
   sent) does not name this server is refused (403): it must carry the same hostname and the same
   port as the `Host` header, so another web app on a different loopback port is cross-origin

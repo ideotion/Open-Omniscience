@@ -156,8 +156,10 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
     # stored, served or said (its log line goes through ``engine_text``)
     "src/database/fts_top_parts.py": {"the caught exception 'exc' is used outside a scrubbing call": 2},
     # row 1023: ``_held_by_another(exc)`` reads SQLite's own error name (else its fixed message) to choose between two of the tool's
-    # fixed sentences; nothing of the exception is stored, served or said (the log line goes through ``log_failure``)
-    "src/database/encrypt_tool.py": {"the caught exception 'exc' is used outside a scrubbing call": 3},
+    # fixed sentences; nothing of the exception is stored, served or said (the log line goes through ``log_failure``). Row 1021
+    # (R1104): _settle_library_at_start reads the same, and SQLite's error name and result code, to choose among the fixed
+    # at-start refusals; it keeps nothing of the exception
+    "src/database/encrypt_tool.py": {"the caught exception 'exc' is used outside a scrubbing call": 6},
     "src/analytics/rollup_serve.py": {"the caught exception 'exc' is used outside a scrubbing call": 1},  # ``_library_replaced(exc)`` walks the exception's ``__cause__``/``__context__`` chain for the generation guard's class; it reads no text, stores nothing and logs nothing
     # RobotsUnavailable's own ``cause`` word, not an exception; and ``_carries_airplane_refusal(exc)`` (R620), which walks the exception's
     # ``__cause__``/``__context__``/``args``/``MaxRetryError.reason`` links for the guard's class: it reads no text, stores nothing and logs
@@ -181,6 +183,7 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
         "the traceback module is imported": 1,
         "the caught exception 'exc' is used outside a scrubbing call": 2,
     },
+    "src/ingest/pdf_child.py": {"getattr reaches name, a way round the scan of the log calls": 1},  # a resource limit's name (RLIMIT_AS, RLIMIT_DATA)
     "src/ingest/fetch_release.py": {
         "getattr reaches name, a way round the scan of the log calls": 2,
         "a ** mapping handed to a log call can carry exc_info": 1,
@@ -200,7 +203,7 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
     "src/wiki/lane_search.py": {"getattr reaches how, a way round the scan of the log calls": 1},
     "src/backup/runlog.py": {"getattr reaches attr, a way round the scan of the log calls": 1},
     "src/backup/folder_backup.py": {"the caught exception 'exc' is used outside a scrubbing call": 5},  # row 776: the temp file's create reads its errno and Windows code once (Windows C runtime errno, raised as _TempCreateRefused with the errno and a fixed sentence, never the words); R787: reads the errno of the OSError from placing one restored member to tell a name this system cannot hold (refused, that member only) from any other failure (raised); row 591 adds its Windows code (``getattr(exc, "winerror", None)``); row 629 reads both once, in ``_restore_copy``, and hands ``_is_name_error`` the two numbers, never the exception; and ``_place_new`` reads the errno of a failed hard link to tell a drive without hard links from any other failure (raised); its words are not used
-    "src/backup/staged_key.py": {"the caught exception 'exc' is used outside a scrubbing call": 3},  # R829 A, row 432: ``_seal_refusal``, the lock probe of a failed seal (``_held_now``) and the first read of ``disarm_staged`` (a lock is IN_USE, not "no database") read only the SQLite result code, to pick one of the module's fixed sentences; the words are read, stored and logged nowhere
+    "src/backup/staged_key.py": {"the caught exception 'exc' is used outside a scrubbing call": 4},  # R829 A, row 432: ``_seal_refusal``, the lock probe of a failed seal (``_held_now``) and the first read of ``disarm_staged`` (a lock is IN_USE, not "no database") read only the SQLite result code, to pick one of the module's fixed sentences; row 1190: ``seal_plaintext`` reads only ``SharedOpenRefused.cannot_tell`` (a bool) to pick IN_USE_HERE or NOT_PREPARED; the words are read, stored and logged nowhere
     "src/database/encrypt_segments.py": {"the caught exception 'why' is used outside a scrubbing call": 1,  # row 1081: a part the encrypt skips reads ``_Skip.reason``, one of the module's own fixed reason codes (raised from SegmentUnavailable.reason, itself a fixed code); never words
                                          "the caught exception 'exc' is used outside a scrubbing call": 1,  # re-raised as _Skip(exc.reason): SegmentUnavailable's fixed reason code only
                                          "the caught exception 'nr' is used outside a scrubbing call": 1},  # ReplacedNotRecorded carries the retired copy's name (``nr.retired``), which the encrypt then erases; its words are not used
@@ -1611,6 +1614,7 @@ def test_the_fixed_unreadable_text_sentence_is_kept_at_exactly_the_sites_that_ha
             ("src/api/unlock.py", "_file_opens_with"): 1,
             ("src/api/unlock.py", "_unlock_locked"): 1,
             ("src/api/unlock.py", "encrypt_db"): 4,  # the 400, row 323 (R793): the 409 with a room refusal and the 507, row 324 (R794): the 500
+            ("src/api/unlock.py", "encrypt_at_start_now"): 5,  # row 1021: the partial run's words, the 507, an unclassed refusal, the 500, the 400
         }
     )
     lacking = Counter((rel, fn.split(":")[0]) for (rel, fn), has in calls.items() if not has)

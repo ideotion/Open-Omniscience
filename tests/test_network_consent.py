@@ -190,6 +190,9 @@ _ALLOWED_SOCKET_IMPORTERS: dict[str, str] = {
     "src/llm/loopback.py":
         "R767: THE loopback rule for the local AI; its one connect is a port probe whose every answer is "
         "checked loopback on the socket (loopback_only), and its httpx transport only adds that scope",
+    "src/ingest/pdf_child.py":
+        "row 1276 (R1125): imports socket only to REPLACE every socket, lookup and connect with a refusal "
+        "before pypdf is imported, in the child process that reads a PDF; it opens nothing",
     "src/ingest/airplane.py":
         "IS the socket guard -- it patches getaddrinfo/create_connection/connect, "
         "so importing socket and http.client is the mechanism, not a bypass",
