@@ -430,3 +430,75 @@ def test_a_data_folder_inside_the_app_folder_that_is_a_mount_is_wiped_not_said_k
     monkeypatch.setattr(U, "_mount_points", lambda: {str(data)})
     plan = U.plan_uninstall(app, remove_folder=True, wipe_data=True)
     assert plan["wipe_data_dir"] and all(b["path"] != str(data) for b in plan["boundary_kept"]), plan
+
+
+@pytest.mark.skipif(not _can_mount(), reason="needs mount (root on Linux)")
+def test_a_store_inside_the_data_folder_is_looked_into_and_on_its_own_disk_is_wiped(tmp_path):
+    data = tmp_path / "data"
+    store = data / "columnar"
+    inner = store / "mnt"
+    inner.mkdir(parents=True)
+    (data / "open_omniscience.db").write_bytes(b"SQLite format 3\x00" + os.urandom(8176))
+    held = [str(data), str(store)]
+    if not _tmpfs(inner):
+        pytest.skip("this system refuses the mount")
+    try:   # the store on the data folder's disk: the data walk goes through it, so a mount in it is named
+        found, complete = U._boundary_points([str(data)], skip=[str(data)], held=held)
+        assert found == [{"path": str(inner), "why": "other_device"}] and complete, found
+    finally:
+        _umount(inner)
+    if not _tmpfs(store):
+        pytest.skip("this system refuses the mount")
+    try:   # the store folder on its own disk: the operator's choice, wiped by its own pass and never called untouched
+        (store / "analytics.duckdb").write_bytes(os.urandom(4096))
+        found, complete = U._boundary_points([str(data)], skip=[str(data)], held=held)
+        assert found == [] and complete, found
+        text = _watch(tmp_path, {**_secure_payload(data), "wipe_store_dir": str(store)})
+        assert not (store / "analytics.duckdb").exists() and not (data / "open_omniscience.db").exists(), text
+        assert "kept untouched" not in text, text
+    finally:
+        _umount(store)
+
+
+@pytest.mark.skipif(not _can_mount(), reason="needs mount (root on Linux)")
+def test_a_mount_in_the_app_folder_holding_the_wiped_data_folder_is_not_called_untouched(tmp_path, monkeypatch):
+    monkeypatch.setattr(U, "_interpreter_folders", lambda: [])
+    app = _app(tmp_path)
+    x = app / "x"
+    if not _tmpfs(x):
+        pytest.skip("this system refuses the mount")
+    try:
+        data = x / "OOS data"
+        data.mkdir()
+        (data / "open_omniscience.db").write_bytes(b"SQLite format 3\x00" + os.urandom(8176))
+        (x / "other.txt").write_bytes(b"theirs")
+        monkeypatch.setenv("OO_DATA_DIR", str(data))
+        plan = U.plan_uninstall(app, remove_folder=True, wipe_data=True)
+        assert all(b["path"] != str(x) for b in plan["boundary_kept"]), plan
+        payload = {**_secure_payload(data), "app_folder": str(app), "keep_dirs": U._keep_dirs({"data_dir": str(data)})}
+        text = _watch(tmp_path, payload)
+        assert (x / "other.txt").read_bytes() == b"theirs" and not (data / "open_omniscience.db").exists(), text
+        assert "kept untouched .../x" not in text and "kept untouched <app>" not in text, text
+    finally:
+        _umount(x)
+
+
+@posix_only
+def test_a_deeper_mount_inside_the_keys_folder_is_named_in_the_log(tmp_path):
+    data, token, key = _data_with_mountable_models_and_keys(tmp_path)
+    (data / "keys" / "sub" / "OTHERDEV").mkdir(parents=True)
+    (data / "keys" / "sub" / "OTHERDEV" / "theirs").write_bytes(b"theirs")
+    text = _watch(tmp_path, _secure_payload(data), _OTHER_DEV)
+    assert (data / "keys" / "sub" / "OTHERDEV" / "theirs").read_bytes() == b"theirs", text
+    assert [ln for ln in text.splitlines() if "kept untouched" in ln and "OTHERDEV" in ln], text
+
+
+def test_a_venv_link_into_a_kept_mount_is_never_said_to_be_removed(tmp_path, monkeypatch):
+    monkeypatch.setattr(U, "_interpreter_folders", lambda: [])
+    app = _app(tmp_path)
+    (app / "venvs" / "py" / "bin").mkdir(parents=True)
+    (app / ".venv").symlink_to(app / "venvs" / "py", target_is_directory=True)
+    monkeypatch.setattr(U, "_mount_points", lambda: {str(app / "venvs")})
+    plan = U.plan_uninstall(app, remove_folder=True)
+    assert {"path": str(app / "venvs"), "why": "mount_point"} in plan["boundary_kept"], plan
+    assert not plan["venv"] and not plan["venv_in_folder"], plan
