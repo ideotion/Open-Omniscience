@@ -331,3 +331,102 @@ def test_the_planner_never_names_a_folder_kept_anyway_and_names_a_mounted_venv(t
     monkeypatch.setattr(U, "_mount_points", lambda: {str(app / ".venv"), str(app / "data")})
     found, complete = U._boundary_points([str(app)], skip=[str(app / "data")], tops=[str(app / ".venv")])
     assert complete and found == [{"path": str(app / ".venv"), "why": "mount_point"}], found
+
+
+def _tmpfs(where: Path) -> bool:
+    where.mkdir(parents=True, exist_ok=True)
+    return _mount("-t", "tmpfs", "none", str(where))
+
+
+@pytest.mark.skipif(not _can_mount(), reason="needs mount (root on Linux)")
+def test_a_data_folder_or_store_linked_to_another_disk_is_still_wiped(tmp_path):
+    """The operator's choice: a data folder (or columnar store) set up as a link to another drive is wiped where it leads, the
+    device compared with the folder the link leads to, never with the link itself."""
+    disk = tmp_path / "disk"
+    if not _tmpfs(disk):
+        pytest.skip("this system refuses the mount")
+    try:
+        real = disk / "data"
+        real.mkdir()
+        (real / "open_omniscience.db").write_bytes(b"SQLite format 3\x00" + os.urandom(8176))
+        (real / "annotations").mkdir()
+        (real / "annotations" / "a.json").write_bytes(b"{}")
+        store = disk / "store"
+        store.mkdir()
+        (store / "analytics.duckdb").write_bytes(os.urandom(4096))
+        (tmp_path / "data").symlink_to(real, target_is_directory=True)
+        (tmp_path / "store").symlink_to(store, target_is_directory=True)
+        text = _watch(tmp_path, {**_secure_payload(tmp_path / "data"), "wipe_store_dir": str(tmp_path / "store")})
+        assert not (real / "open_omniscience.db").exists() and not (real / "annotations" / "a.json").exists(), text
+        assert not (store / "analytics.duckdb").exists(), text
+        assert "kept untouched" not in text and "appeared after" not in text, text
+        found, complete = U._boundary_points([str(tmp_path / "data")], files=[str(tmp_path / "store" / "analytics.duckdb")])
+        assert found == [] and complete, found
+    finally:
+        _umount(disk)
+
+
+@posix_only
+def test_a_mount_inside_the_keys_folder_is_named_in_the_log(tmp_path):
+    data, token, key = _data_with_mountable_models_and_keys(tmp_path)
+    (data / "keys" / "OTHERDEV").mkdir()
+    (data / "keys" / "OTHERDEV" / "theirs").write_bytes(b"theirs")
+    text = _watch(tmp_path, _secure_payload(data), _OTHER_DEV)
+    assert (data / "keys" / "OTHERDEV" / "theirs").read_bytes() == b"theirs", text
+    assert [ln for ln in text.splitlines() if "kept untouched" in ln and "OTHERDEV" in ln], text
+
+
+@posix_only
+@pytest.mark.parametrize("around", [False, True])
+def test_the_app_folder_line_says_what_stays_when_only_the_venv_is_kept(tmp_path, around):
+    app = _app(tmp_path)
+    venv = app / ".venv"
+    (venv / "lib").mkdir(parents=True)
+    extra = {}
+    if around:   # a folder kept inside the app folder: the rest goes around it, by handle
+        (app / "data").mkdir()
+        extra = {"keep_dirs": U._keep_dirs({"data_dir": str(app / "data")})}
+    if around:   # by handle: the stat prelude would turn handles off here, so a real mount
+        if not _can_mount() or not _tmpfs(venv):
+            pytest.skip("needs mount (root on Linux)")
+        try:
+            (venv / "lib").mkdir()
+            text = _watch(tmp_path, {"app_folder": str(app), "venv": str(venv), **extra})
+            assert (venv / "lib").is_dir() and not (app / "src").exists(), text
+        finally:
+            _umount(venv)
+    else:
+        text = _watch(tmp_path, {"app_folder": str(app), "venv": str(venv)}, _other_dev(".venv"))
+    assert (app / ".venv").is_dir() and not (app / "src").exists(), text
+    assert "app folder KEPT" not in text, text
+    lines = [ln.split("  ", 1)[-1] for ln in text.splitlines()]
+    assert not [ln for ln in lines if ln.startswith("removed app folder") and "kept inside it" not in ln], text
+    assert [ln for ln in lines if "except what is kept untouched" in ln or "around the folder(s) kept inside it" in ln], text
+
+
+def test_a_venv_on_another_disk_is_never_said_to_be_removed(tmp_path, monkeypatch):
+    monkeypatch.setattr(U, "_interpreter_folders", lambda: [])
+    app = _app(tmp_path)
+    (app / ".venv" / "bin").mkdir(parents=True)
+    monkeypatch.setattr(U, "_mount_points", lambda: {str(app / ".venv")})
+    plan = U.plan_uninstall(app, remove_folder=True)
+    assert plan["venv"] is None and plan["venv_kept"] is None and plan["venv_boundary"] == str(app / ".venv"), plan
+    assert {"path": str(app / ".venv"), "why": "mount_point"} in plan["boundary_kept"], plan
+    res = U.request_uninstall(confirm=True, src_dir=app, remove_folder=True, _spawn=lambda p, pid: None, _arm_shutdown=lambda: None)
+    keys = [p["i18n"] for p in res["note_parts"]]
+    assert keys[0] == U.NOTE_STOP_LAUNCHERS_AND_FOLDER and U.NOTE_BOUNDARY_KEPT["mount_point"] in keys, keys
+    minimal = U.plan_uninstall(app, remove_folder=False)
+    if not minimal["launchers"]:
+        assert minimal["removable"] is False, minimal
+
+
+def test_a_data_folder_inside_the_app_folder_that_is_a_mount_is_wiped_not_said_kept(tmp_path, monkeypatch):
+    monkeypatch.setattr(U, "_interpreter_folders", lambda: [])
+    app = _app(tmp_path)
+    data = app / "OOS data"
+    data.mkdir()
+    (data / "corpus.db").write_text("x", encoding="utf-8")
+    monkeypatch.setenv("OO_DATA_DIR", str(data))
+    monkeypatch.setattr(U, "_mount_points", lambda: {str(data)})
+    plan = U.plan_uninstall(app, remove_folder=True, wipe_data=True)
+    assert plan["wipe_data_dir"] and all(b["path"] != str(data) for b in plan["boundary_kept"]), plan
