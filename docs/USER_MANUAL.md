@@ -1045,8 +1045,10 @@ opt-in via the spaCy `[nlp]` extra.)*
     article updated in place (a Wikipedia page, a law, a hazard or a statistics series that
     changed) keeps its place and is not counted as new, so a revision alone does not fire it
     again. Before its first firing, after its query or filters are edited, or when it came
-    from a merged backup (which keeps its earlier firings), every match counts as new. The
-    hover on that figure in the card's exact math says the same.
+    from a merged backup (which keeps its earlier firings), every match counts as new. A
+    watch that last fired before version 0.7.0 kept an older mark, so for it this holds from
+    its first firing in 0.7.0. The hover on that figure in the card's exact math says the
+    same.
 
 Every figure is a real aggregate with its sample size and a caveat. See
 [`docs/USER_MANUAL.md`](USER_MANUAL.md). To tune which keywords appear, use the
