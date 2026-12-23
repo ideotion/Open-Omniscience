@@ -380,6 +380,32 @@
     // Drawn in the page's language, like every t() line: a surface follows a language switch when it redraws. (A
     // keyed constant could go in as English for the i18n walker to re-translate on a switch, but the walker skips
     // every [data-i18n-dyn] container, where that English would then stand unlabelled.)
+    // Row 1276 (R1125): the PDF reader's refusals, in the active language. The server stores
+    // "refused by a safety limit (<cause>)", "<n> of <m> pages unreadable" or "... ended
+    // unexpectedly (code <c>)" (src/ingest/pdf.py's REASON_* sentences);
+    // anything else returns null and stays the server's own words.
+    function ooPdfReasonText(reason) {
+      if (typeof reason !== "string") return null;
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : (s) => s;
+      const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf
+        : ((s, v) => String(s).replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null) ? String(v[k]) : m));
+      const causes = {
+        "time": "Refused by a safety limit: time",
+        "text size": "Refused by a safety limit: text size",
+        "memory": "Refused by a safety limit: memory",
+        "page count": "Refused by a safety limit: page count",
+        "pdf structure": "Refused by a safety limit: PDF structure",
+        "a reader limit on a page": "Refused by a safety limit: a reader limit on a page",
+      };
+      const limit = /^refused by a safety limit \((.+)\)$/.exec(reason);
+      if (limit) return causes[limit[1]] ? t(causes[limit[1]]) : null;
+      const pages = /^(\d+) of (\d+) pages unreadable$/.exec(reason);
+      if (pages) return tf("{n} of {m} pages could not be read; not stored", {n: fmtNum(+pages[1], 0), m: fmtNum(+pages[2], 0)});
+      const ended = /^pdf extraction failed: the reader process ended unexpectedly \(code (-?\d+|unknown)\)$/.exec(reason);
+      if (ended) return tf("The PDF reader stopped unexpectedly (code {code}); not stored", {code: ended[1]});
+      return null;
+    }
+
     function ooSaidHtml(obj, field) {
       const r = _ooSaidFramed(obj, field);
       if (!r.english) return esc(r.text);

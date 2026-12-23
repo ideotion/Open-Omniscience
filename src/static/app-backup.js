@@ -5329,6 +5329,61 @@
         _atRestDoc = await api("/api/system/doctor");
         _renderAtRest();
       } catch (e) { box.textContent = e.message; }
+      _renderAtStartRequest();
+    }
+    // Row 1021 (R1062): a request to encrypt at the next start is said in the panel, with a button that withdraws it.
+    let _atStartSeq = 0;
+    async function _renderAtStartRequest() {
+      const panel = $("atrest-encrypt"); if (!panel) return;
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const mine = ++_atStartSeq;
+      let offer = null;
+      try { offer = await api("/api/system/encrypt-at-next-start"); } catch (_e) { offer = null; }
+      if (mine !== _atStartSeq) return;  // a newer read (after a request or a cancel) draws the line
+      let line = panel.querySelector("#atrest-at-start");
+      if (!offer || !offer.requested) { if (line) line.remove(); return; }
+      if (!line) {
+        line = document.createElement("div");
+        line.id = "atrest-at-start";
+        line.className = "caveat";
+        panel.insertBefore(line, panel.firstChild ? panel.firstChild.nextSibling : null);
+      }
+      line.replaceChildren();
+      const words = document.createElement("span");
+      ooLive(words, () => t("Encryption is asked for the next start: when the app starts again, it asks for the passphrase before it opens anything, and is unavailable while it encrypts. Until then the library stays NOT encrypted."));
+      const cancel = document.createElement("button");
+      cancel.type = "button";
+      cancel.className = "secondary";
+      ooLive(cancel, () => t("Cancel the encryption at the next start"));
+      cancel.addEventListener("click", async (ev) => {
+        if (ev.isTrusted !== true) return;
+        cancel.disabled = true;
+        try {
+          await api("/api/system/encrypt-at-next-start", { method: "POST", body: JSON.stringify({ cancel: true }) });
+          toast(t("The encryption at the next start is cancelled."), "ok");
+        } catch (e) { toast(String(e.message || e), "err"); }
+        _renderAtStartRequest();
+      });
+      line.append(words, " ", cancel);
+    }
+    // Row 1021 (R1062): after a refusal for room, offer the encryption at the next start where two copies fit and three do not.
+    // The passphrase typed here is not sent or kept: it is asked again at that start.
+    async function _offerAtNextStart(msg) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf
+        : ((str, vars) => str.replace(/\{(\w+)\}/g, (m, k) => (vars && vars[k] != null) ? String(vars[k]) : m));
+      let offer = null;
+      try { offer = await api("/api/system/encrypt-at-next-start"); } catch (_e) { return; }
+      if (!offer || !offer.offered) return;
+      const ask = tf("Encrypting now needs about {now} free for the store \"{store}\" (three copies of it), and {free} is free. At the next start, before anything in the app opens it, about {start} is enough (two copies).", { now: offer.needed_now, store: t(offer.store), free: offer.free, start: offer.needed_at_start })
+        + "\n\n" + t("Encrypt at the next start instead? When the app starts again it says the library is not encrypted yet, asks for the passphrase twice, and is unavailable while it encrypts. Your passphrase is not kept until then: you type it again at that start. You can also start without encrypting.");
+      if (!confirm(ask)) return;
+      try {
+        await api("/api/system/encrypt-at-next-start", { method: "POST", body: JSON.stringify({ consent: true }) });
+        ooLive(msg, () => t("Encryption is asked for the next start. Restart the app to encrypt."));
+        toast(t("Encryption is asked for the next start. Restart the app to encrypt."), "ok");
+      } catch (e) { ooLive(msg, () => (ooServerText(String(e.message || "")) !== String(e.message || "") ? ooServerText(String(e.message || "")) : t(String(e.message || "")))); }
+      _renderAtStartRequest();
     }
     function _renderAtRest() {
       const box = $("atrest-state"), d = _atRestDoc;
@@ -5430,6 +5485,8 @@
           ? t(partial) + " " + ooServerText(said.slice(partial.length).trim())
           : (ooServerText(said) !== said ? ooServerText(said) : t(said)));
         loadAtRestState();  // a partial run changed the state: the library is encrypted and open with its key
+        // Row 1021: a refusal for room before anything was encrypted may be met at the next start with two copies instead of three
+        if (said.startsWith("Not enough free space to encrypt the store")) _offerAtNextStart(msg);
       }
       finally { btn.disabled = false; }
     }
