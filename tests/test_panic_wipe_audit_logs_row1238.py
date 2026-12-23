@@ -346,10 +346,14 @@ def test_every_log_the_app_sets_up_is_on_the_erase_list():
 def test_a_log_left_keeps_the_closing_guarantee_off_the_limit(tmp_path: Path, monkeypatch, leftover):
     data = tmp_path / "data"
     data.mkdir()
-    main = data / crypto_erase._MAIN_DB
+    # Row 1284: the store sits OUTSIDE the data folder (as r819's twin), so the keyed handle Windows needs as evidence (below) never
+    # keeps the data folder from being removed, which would drop the guarantee for the store's sake, not the logs'.
+    main = tmp_path / "internal" / crypto_erase._MAIN_DB
     _encrypted_db(main)
     _forget_evidence()
-    _record(data, _ident(main))
+    _record(main.parent, _ident(main))
+    real_resolve = crypto_erase._resolve
+    monkeypatch.setattr(crypto_erase, "_resolve", lambda d: {**real_resolve(d), "main_db": main})
     audit = tmp_path / "audit"
     audit.mkdir()
     (audit / "api.log").write_bytes(MARK)
