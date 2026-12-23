@@ -457,7 +457,7 @@ def test_a_store_inside_the_data_folder_is_looked_into_and_on_its_own_disk_is_wi
         text = _watch(tmp_path, {**_secure_payload(data), "wipe_store_dir": str(store)})
         assert not (store / "analytics.duckdb").exists() and not (data / "open_omniscience.db").exists(), text
         assert (store / "theirs.txt").read_bytes() == b"theirs", text
-        assert "kept untouched <" not in text and "holds the data folder or the columnar store, which were wiped" in text, text
+        assert "kept untouched <" not in text and "holds the data folder or the columnar store (the lines above" in text, text
     finally:
         _umount(store)
 
@@ -574,3 +574,16 @@ def test_a_data_folder_that_is_a_junction_is_wiped_through_it_and_kept(tmp_path)
     assert not (target / "open_omniscience.db").exists() and not (target / "sub" / "f").exists(), text
     assert "kept untouched" not in text, text
 
+
+
+@posix_only
+def test_a_data_folder_that_is_a_link_is_said_kept_as_a_link_once_emptied(tmp_path):
+    real = tmp_path / "elsewhere" / "OOS data"
+    real.mkdir(parents=True)
+    (real / "open_omniscience.db").write_bytes(b"SQLite format 3\x00" + os.urandom(8176))
+    data = tmp_path / "data"
+    data.symlink_to(real, target_is_directory=True)
+    text = _watch(tmp_path, _secure_payload(data))
+    assert not os.listdir(real) and data.is_symlink(), text
+    assert "is a link or a junction: what it leads to was emptied, and the link itself is kept" in text, text
+    assert "remove it by hand" not in text, text

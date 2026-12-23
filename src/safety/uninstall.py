@@ -351,7 +351,7 @@ def _wiped_here(path):   # "is": path is the data folder wiped on purpose; "hold
 def cross_keep(where, path, why):
     # row 1289: the data folder wiped on purpose says itself what went (row 524); a folder across a boundary that is the store or
     # holds the data folder or the store is named as such: those are wiped (the operator's choice), the rest of it is untouched
-    w_ = _wiped_here(path) if why != "unreadable" else None
+    w_ = _wiped_here(path) if why not in ("unreadable", "reparse_point") else None   # a junction is never entered: named as one
     if w_ == "is": return
     if w_ == "holds": why = "holds_wiped"
     if not any(c[1] == path for c in crossed): crossed.append((where, path, why))   # each named once, whichever walk met it
@@ -1323,6 +1323,14 @@ elif wd and os.path.isdir(wd):
     try: rest = [nm for nm in os.listdir(wd) if nm not in keep_names] if (keep_names and there(wd)) else []
     except OSError: rest = [None]
     kept = not only and not removed_now and not (keep_names and there(wd) and not rest)
+    # row 1289: a data folder that is itself a link or a junction (the operator's choice) is kept as a link once what it leads to
+    # was emptied: said so, never "could not be removed"
+    link_kept = False
+    isj_ = getattr(os.path, "isjunction", None)
+    if kept and (os.path.islink(wd) or bool(isj_ and isj_(wd))):
+        try: link_kept = not os.listdir(wd)
+        except OSError: link_kept = False
+        if link_kept: kept = False
     # the app's own key files or private copies still there (an unlink that failed), and a .pending link never entered
     keys_left = [p for p in app_keys(os.path.join(wd, "keys")) if lkind(p) != "absent"]
     pending_link = lkind(os.path.join(wd, "keys", ks.get("pending", ".pending"))) == "link"
@@ -1342,6 +1350,8 @@ elif wd and os.path.isdir(wd):
     if back:
         rec("THE ERASE MAY BE INCOMPLETE: the data folder %s existed again after the wipe had removed it, so something recreated "
             "it afterwards. Restart the computer, then remove that folder." % tok(wd))
+    elif link_kept:
+        rec("the data folder %s is a link or a junction: what it leads to was emptied, and the link itself is kept" % tok(wd))
     elif kept and any(c[0] == "data" for c in crossed):
         rec("the data folder %s itself stays: it holds what was kept untouched (named below)" % tok(wd))
     elif kept:
@@ -1604,7 +1614,7 @@ CROSS_WHY = {"other_device": "it is on another disk or file system", "mount_poin
 for where_, p_, why_ in crossed[:50]:
     if why_ == "holds_wiped":
         rec("kept %s in the %s: it is on another disk or file system, or a mount point, and holds the data folder or the columnar "
-            "store, which were wiped as planned; nothing else in it was overwritten or removed%s" % (
+            "store (the lines above say what of those was wiped); nothing else in it was overwritten or removed%s" % (
                 tok(p_), {"app": "app folder", "data": "data folder"}.get(where_, where_),
                 ": THE ERASE MAY BE INCOMPLETE" if where_ == "data" else ""))
         continue
@@ -1920,7 +1930,7 @@ def _boundary_points(roots: list[str], skip: list[str] | None = None, tops: list
                 if st is not None and stat.S_ISDIR(st.st_mode) and (st.st_dev, st.st_ino) in skip_ids:
                     continue  # kept anyway (row 524): said as kept there, never here
                 why = _boundary_why(path, st, top.st_dev, mounts)
-                if why and why != "unreadable" and any(held_real):
+                if why and why not in ("unreadable", "reparse_point") and any(held_real):
                     rp = os.path.realpath(path)
                     if held_real[0] and rp == held_real[0]:
                         continue   # the data folder wiped on purpose: its own lines say what goes (row 524)
