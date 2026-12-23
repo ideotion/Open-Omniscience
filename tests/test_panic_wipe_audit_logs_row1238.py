@@ -370,6 +370,11 @@ def test_a_log_left_keeps_the_closing_guarantee_off_the_limit(tmp_path: Path, mo
     held = connect(main, key=_PW)
     if os.name != "nt":
         held.close()
+    else:
+        # Row 1283 (CI run 51330501015): Windows cannot ask whether another process holds the store (no F_GETLK), so the erase
+        # answers "unknown" there and never gives the closing guarantee, whatever the logs. That is the store's question, not the
+        # logs' this test is about: taken as "none", as tests/test_erase_holder_keeps_the_limit_row622.py does.
+        monkeypatch.setattr(crypto_erase, "settle_other_holders", lambda generation, **k: crypto_erase.HOLDER_NONE)
     try:
         report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=data, audit_dir=audit)
     finally:
