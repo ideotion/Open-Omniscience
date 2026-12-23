@@ -1,0 +1,68 @@
+"""Row 1248 (R1117 Part 1): the watch card's "New since the watch last fired" states its limit.
+
+Since row 1146 "new" means added to the library after the watch last fired, so an article revised in place (a Wikipedia
+page, a law, a hazard or a statistics series) is not counted as new. This states the limit where the figure is read: a hover
+on the math row, in both interfaces, in all 12 languages, and in the manual.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+LOCALES = ROOT / "src" / "static" / "locales"
+LABEL = "New since the watch last fired"
+
+
+def _fired(**over):
+    row = {"id": 7, "name": "floods", "query": "flood", "n_articles": 3, "new_articles": 1, "article_ids": [1, 2, 3]}
+    row.update(over)
+    return [row]
+
+
+def test_the_watch_card_carries_the_hint_on_its_new_row(monkeypatch):
+    from src.analytics import watches as W
+    from src.briefing import producers
+
+    monkeypatch.setattr(W, "recent_fired_watches", lambda session: _fired())
+    (card,) = producers.watch_matches(None)
+    rows = {r["label"]: r for r in card.trigger["math"]}
+    assert rows[LABEL]["value"] == "1"
+    assert rows[LABEL]["hint"] == producers.WATCH_NEW_HINT
+    assert "updated in place" in producers.WATCH_NEW_HINT and "not counted as new" in producers.WATCH_NEW_HINT
+    # Only that row carries a hint; the others keep their two keys, so nothing else a reader of the math sees changes.
+    assert all(set(r) == {"label", "value"} for lb, r in rows.items() if lb != LABEL)
+
+
+def test_a_trigger_row_without_a_hint_keeps_its_shape():
+    from src.briefing import producers
+
+    trig = producers._trigger("plain", [("a", "1"), ("b", "2", "the hint")])
+    assert trig["math"] == [{"label": "a", "value": "1"}, {"label": "b", "value": "2", "hint": "the hint"}]
+
+
+def test_the_hint_is_translated_in_every_language():
+    from src.briefing import producers
+
+    for f in sorted(LOCALES.glob("*.json")):
+        d = json.loads(f.read_text(encoding="utf-8"))
+        assert producers.WATCH_NEW_HINT in d, f.name
+        assert d[producers.WATCH_NEW_HINT].strip(), f.name
+        if f.stem != "en":
+            assert d[producers.WATCH_NEW_HINT] != producers.WATCH_NEW_HINT, f.name
+
+
+def test_both_interfaces_show_the_hint_as_the_label_hover():
+    home = (ROOT / "src" / "static" / "app-home.js").read_text(encoding="utf-8")
+    assert 'r.hint ? ` title="${esc(t(r.hint))}"` : ""' in home
+    simple = (ROOT / "src" / "static" / "simple" / "simple.js").read_text(encoding="utf-8")
+    assert "hint=${m.hint ? tf(m.hint) : null}" in simple
+    assert 'class="s-dk" title=${props.hint || null}' in simple
+
+
+def test_the_manual_states_the_limit():
+    manual = (ROOT / "docs" / "USER_MANUAL.md").read_text(encoding="utf-8")
+    i = manual.index("**Watches**")
+    section = " ".join(manual[i : i + 1200].split())
+    assert "An article updated in place" in section and "a revision alone does not fire a watch" in section
