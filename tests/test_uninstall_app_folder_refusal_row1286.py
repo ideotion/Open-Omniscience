@@ -321,6 +321,24 @@ def test_another_python_put_in_the_app_folder_keeps_it(tmp_path, monkeypatch):
     assert U.app_folder_refusal(app) == "interpreter_folder"
 
 
+@pytest.mark.skipif(not hasattr(os, "symlink"), reason="needs symbolic links")
+def test_a_venv_linked_to_the_folder_exempts_nothing(tmp_path, monkeypatch):
+    app = mark_app_install(tmp_path / "app")
+    conda = app / "conda"
+    conda.mkdir()
+    try:
+        (app / ".venv").symlink_to(app, target_is_directory=True)
+    except OSError:
+        pytest.skip("this system refuses symbolic links here")
+    monkeypatch.setattr(U, "_interpreter_folders", lambda: [str(conda)])
+    assert U.app_folder_refusal(app) == "interpreter_folder"
+
+
+def test_the_interpreter_reason_never_says_what_happens_to_the_venv():
+    """Whether the .venv goes is said by the stop sentence or NOTE_VENV_KEPT, from the plan; a fixed reason cannot know it."""
+    assert ".venv still" not in U.NOTE_APP_FOLDER_REFUSED["interpreter_folder"]
+
+
 def test_a_kept_venv_is_said_not_hidden(tmp_path, monkeypatch):
     _home(tmp_path, monkeypatch)
     folder = tmp_path / "somebody-elses"

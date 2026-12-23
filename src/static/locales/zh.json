@@ -6136,7 +6136,7 @@
   "The app folder {path} is kept: it is the root of a drive or of the file system.": "应用文件夹 {path} 予以保留：它是某个磁盘或文件系统的根目录。",
   "The app folder {path} is kept: it is, or holds, a Python packages folder that other programs use too (the app was installed with pip). To remove the app there, run: pip uninstall open-omniscience": "应用文件夹 {path} 予以保留：它本身是、或其中包含一个其他程序也在使用的 Python 包文件夹（该应用是用 pip 安装的）。要从那里移除应用，请运行：pip uninstall open-omniscience",
   "The app folder {path} is kept: it is, or holds, your home folder.": "应用文件夹 {path} 予以保留：它本身是、或其中包含您的主文件夹。",
-  "The app folder {path} is kept: it sits inside a Python installation's folder, or holds a Python environment other than its own .venv, so it is not deleted (its own .venv still is).": "应用文件夹 {path} 予以保留：它位于某个 Python 安装的文件夹内，或其中包含一个不是它自己的 .venv 的 Python 环境，因此不会被删除（它自己的 .venv 仍会被删除）。",
+  "The app folder {path} is kept: it sits inside a Python installation's folder, or holds a Python environment other than its own .venv, so it is not deleted.": "应用文件夹 {path} 予以保留：它位于某个 Python 安装的文件夹内，或其中包含一个不是它自己的 .venv 的 Python 环境，因此不会被删除。",
   "The app folder {path} is kept: your data is inside it, and this system cannot delete the rest of it safely.": "应用文件夹 {path} 将被保留：您的数据在其中，而此系统无法安全地删除其余内容。",
   "The app gathers and measures; you judge.": "应用负责收集与测量；判断由您来做。",
   "The app has not answered for a while, so the panel closed. If Open Omniscience is still running, open {url} in the browser.": "应用已有一段时间没有响应，所以面板已关闭。如果 Open Omniscience 仍在运行，请在浏览器中打开 {url}。",

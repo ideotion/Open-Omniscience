@@ -1627,7 +1627,7 @@ def _venv_base(real: str) -> str | None:
                     base = os.path.dirname(home) if os.path.basename(home).casefold() in ("bin", "scripts") else home
                     rel = os.path.relpath(base, real).replace("\\", "/").split("/")
                     if (os.path.isdir(base) and not os.path.samefile(base, real) and _exactly_under(base, real)
-                            and rel[0].casefold() in _INSTALLER_RUNTIMES):
+                            and rel[0] in _INSTALLER_RUNTIMES):
                         return base
     except (OSError, ValueError):
         return None
@@ -1655,6 +1655,9 @@ def app_folder_refusal(root: Path) -> str | None:
         if os.path.isdir(real) and any(e.casefold().endswith(".dist-info") for e in os.listdir(real)):
             return "installed_packages"  # packages installed straight into it (pip install --target, a prefix)
         own_runtime = _venv_base(real)
+        # its own .venv only when it is a real folder at that place (a .venv linked to the folder or above it exempts nothing)
+        if os.path.islink(own_venv) or os.path.normcase(os.path.realpath(own_venv)) != os.path.normcase(own_venv):
+            own_venv = os.path.join(real, ".venv-not-its-own")
         for p in _interpreter_folders():
             if _exactly_under(p, own_venv) or (own_runtime and _exactly_under(p, own_runtime)):
                 continue
@@ -2098,7 +2101,7 @@ NOTE_APP_FOLDER_REFUSED = {
     "installed_packages": ("The app folder {path} is kept: Python packages were installed straight into it (it holds their "
                            ".dist-info folders), so other programs may use what is in it."),
     "interpreter_folder": ("The app folder {path} is kept: it sits inside a Python installation's folder, or holds a Python "
-                           "environment other than its own .venv, so it is not deleted (its own .venv still is)."),
+                           "environment other than its own .venv, so it is not deleted."),
     "home": "The app folder {path} is kept: it is, or holds, your home folder.",
     "root": "The app folder {path} is kept: it is the root of a drive or of the file system.",
     "not_identified": ("The app folder {path} is kept: it could not be identified as this app's own install folder, so it is "

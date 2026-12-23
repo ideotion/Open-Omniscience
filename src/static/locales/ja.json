@@ -6136,7 +6136,7 @@
   "The app folder {path} is kept: it is the root of a drive or of the file system.": "アプリのフォルダー {path} は残されます。これはドライブまたはファイルシステムのルートです。",
   "The app folder {path} is kept: it is, or holds, a Python packages folder that other programs use too (the app was installed with pip). To remove the app there, run: pip uninstall open-omniscience": "アプリのフォルダー {path} は残されます。これは他のプログラムも使う Python パッケージのフォルダーであるか、それを含んでいます（アプリは pip でインストールされました）。そこからアプリを削除するには、次を実行してください: pip uninstall open-omniscience",
   "The app folder {path} is kept: it is, or holds, your home folder.": "アプリのフォルダー {path} は残されます。これはホームフォルダーであるか、それを含んでいます。",
-  "The app folder {path} is kept: it sits inside a Python installation's folder, or holds a Python environment other than its own .venv, so it is not deleted (its own .venv still is).": "アプリのフォルダー {path} は残されます。これは Python のインストール先フォルダーの中にあるか、自身の .venv 以外の Python 環境を含んでいるため、削除されません（自身の .venv は削除されます）。",
+  "The app folder {path} is kept: it sits inside a Python installation's folder, or holds a Python environment other than its own .venv, so it is not deleted.": "アプリのフォルダー {path} は残されます。これは Python のインストール先フォルダーの中にあるか、自身の .venv 以外の Python 環境を含んでいるため、削除されません。",
   "The app folder {path} is kept: your data is inside it, and this system cannot delete the rest of it safely.": "アプリのフォルダー {path} は保持されます。データがその中にあり、このシステムではそれ以外の内容を安全に削除できません。",
   "The app gathers and measures; you judge.": "アプリは収集し測定します。判断はあなたが行います。",
   "The app has not answered for a while, so the panel closed. If Open Omniscience is still running, open {url} in the browser.": "アプリがしばらく応答しなかったため、パネルを閉じました。Open Omniscience がまだ動いていれば、ブラウザで {url} を開いてください。",
