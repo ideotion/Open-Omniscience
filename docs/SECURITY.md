@@ -688,6 +688,37 @@ down is a RECORD of that date and carries its own disposition table.)*
   and validated before the fetch, and — since 2026-09-07 — every address the request actually
   resolves or connects to is validated as it happens, closing the DNS-rebinding window
   between the two (`src/ingest/ssrf_guard.py`).
+- **Untrusted PDFs** (row 1276, R1125). Every PDF's text layer (imported files, tracked law
+  pages fetched without a click, the IPCC summaries) is read in a separate process
+  (`src/ingest/pdf_child.py`, run with `python -I -S`, so it sees the standard library and the
+  app's own pypdf, which it checks it loaded) that gets the document on stdin, an
+  environment holding only what an interpreter needs (no key, no setting, no proxy), its own
+  temporary directory (removed afterwards), and no database handle. Before pypdf is imported
+  the `socket` module's constructors, lookups and connects are replaced by refusals, and so
+  are `subprocess` and `os.system` (pypdf is also told it has no `jbig2dec`): a guard against
+  accidental egress or a decoder outliving the child, not a sandbox, since pypdf has no
+  network code. The parent kills the child and its process group at a wall-clock deadline on
+  every system (`OO_PDF_MAX_SECONDS`, default 120, plus 5 s), the child also has a CPU-time
+  limit on Linux and macOS, and the parent stops reading its output past a fixed size and checks the report's
+  shape; the child stops between pages at its page and character budgets
+  (`OO_PDF_MAX_PAGES` 5,000, `OO_PDF_MAX_CHARS` 4,000,000; raise the latter for a tracked
+  law longer than that). At most two readers run at once and others wait their turn: each hostile
+  file can hold one of the two slots for about two minutes, delaying law tracking and imports.
+  Memory is capped at `OO_PDF_MAX_MEMORY_MB` (default 1024) by `setrlimit` on Linux and by a
+  job object on Windows (`src/ingest/child_job.py`; in a virtual environment the base
+  interpreter is started directly, so the job holds the process that parses); **macOS does
+  not enforce the cap, so there the time limit is the only bound.** A document stopped by any
+  budget, or with a page pypdf refused under its own limits (including a form it could not
+  decode and only logged), is refused with a named reason, and one with pages pypdf reports
+  it could not read is refused with how many: neither is stored, and OCR is not tried on it.
+  A tracked law then keeps its last good revision if it has one, makes no new revision or
+  diff, and shows that its latest fetch was not fully read, and when (R1126). A reader that
+  ends without a report for any reason other than its own CPU-time limit is named as having
+  stopped unexpectedly, never as one of these limits. pypdf does not report every
+  loss: a content stream truncated inside its compression is decoded up to the cut without a
+  warning, so such a page can still be stored short. **The OCR fallback is the exception:** with the optional `[ocr]` extra, an imported PDF
+  with no usable text layer is rendered by pypdfium2 in the app's own process, outside these
+  budgets (law tracking and the IPCC fetch never use OCR).
 - **The local API.** A state-changing request whose `Origin` (or `Referer`, when no `Origin` is
   sent) does not name this server is refused (403): it must carry the same hostname and the same
   port as the `Host` header, so another web app on a different loopback port is cross-origin
@@ -851,7 +882,45 @@ imply a protection we cannot deliver.
   page that sent the request, and by then that wipe has already run.
 - **Panic wipe** (`src/safety/panic.py`, under **Advanced → Uninstall & wipe** — kept in a
   section of its own, apart from the tools above, because it cannot be undone):
-  best-effort overwrite-then-delete of the whole data dir, requiring an explicit confirmation. The encrypted databases
+  best-effort overwrite-then-delete of the whole data dir, requiring an explicit confirmation. **The app's log folder too
+  (row 1238, R1112; 0.7):** `audit/`, in the install folder and so outside the data dir (`OO_AUDIT_DIR` moves it, for the logs and the
+  wipe alike, and the wipe then also erases the install folder's own `audit/`, where earlier versions wrote, in the same way and in
+  the same report, by full path, said even when the first folder was not erased; `OO_AUDIT_EARLIER_DIR`, a test-suite hook, names
+  another folder in its place, so setting it outside the tests leaves the install folder's `audit/` to be emptied by hand): every file in it, rotated ones included, is overwritten whole and removed by the same `_track`
+  as the stores and with the same limits (a link is removed and never written through; a file that also has another name is
+  removed but not written; a write that fails or would bring the drive under its free-space reserve is said, there and among
+  the data dir's own failure counts; all of these are named as "removed but not overwritten in full"; old blocks on
+  SSD/flash/copy-on-write media are not reached, and the optional free-space overwrite fills only the data folder's drive, so
+  not this folder's when they differ). In a git checkout's own `audit/` (`pyproject.toml`, `src/safety` and `.git` beside it; the
+  `audit` entry a real folder, never a link, junction or mount point, on a volume with inode numbers, and the very folder the
+  erase holds, judged by identity whatever `OO_AUDIT_DIR` says) every regular file is the app's and goes; any other folder (one `OO_AUDIT_DIR` names elsewhere, including
+  a folder the checkout's `audit` links to, a source copy without `.git`, or a wheel install's `audit/` in site-packages, which other
+  packages share) loses only the app's own names (a closed list, `logging_config.APP_LOG_FILES`, which every logger the app sets up must
+  be on, their rotations up to `logging_config.LOG_ROTATIONS` (5), the row-1237 marker, and their lock and temp files; letter
+  case is ignored on Windows and macOS, so there `API.LOG` counts as `api.log`), so another program's logs there stay unless
+  they carry one of those names. Anything not erased (a subfolder, another program's file) is left by this step and named
+  apart, and never counts against the erase; in a log folder inside a data dir that step 6 erases whole it is not named
+  there, since step 6 takes and counts it. A log folder reached as a link (an `audit` that links elsewhere, with no
+  `OO_AUDIT_DIR`) is never followed: the app's handlers writing through it are stopped and the folder is named as not erased,
+  to be emptied by hand. A log folder under the data drive's path is neither read nor erased when that drive is absent, another
+  one, or to be left whole, and is named as not erased. The pages, like the command line, name at most 20 entries per list, then
+  how many more (the report carries every name). A folder
+  that is a filesystem root or the home folder, or is or holds the data dir, is never emptied and is named as not erased
+  (judged by the identity of the folder the erase holds, so letter case and links do not matter); a log folder inside the data
+  dir is erased by this step like any other, since the data dir's own erase leaves it when that folder is not the app's own. It runs after the keys, the cache and the passphrase are gone and before the
+  slow overwrite of the rest of the data dir; on POSIX the folder is opened once without following a link, checked to be the
+  folder looked at, and walked through that handle (only the last path component is protected: a parent folder swapped for a
+  link is followed, which needs write access the operator's account already has); on Windows by path, with the folder's
+  identity checked before and after (a folder swapped in during the walk can lose the files this step would erase in the
+  folder it replaced, every regular file in a checkout's own `audit/`, and the swap is said). The app's own log
+  handlers on the folder are made inert and closed first. The report lists it, by its full path, apart from the data dir's counts: files
+  overwritten and removed of files seen, and by name whatever was removed without being written in full and whatever of the
+  app's is still in it when it is read again, never said to be gone (either makes the result "may be incomplete", and the closing guarantee
+  is not said). The folder itself stays and the app makes its logs again at its next start. Not reached: a log another
+  process (a second server, an older version still running) holds open, which keeps its handle to the removed file on POSIX
+  and is named as left on Windows; a log a module of the same process first uses after the wipe, or a handler the app did not
+  attach to a named logger, which starts or keeps a file; copies of the logs made before the wipe. Up to 0.6.0 the panic wipe did not reach it, and
+  those logs held search and export text (row 1237). The encrypted databases
   lose their salt page first (crypto-erase; the corpus body is never rewritten, so the erase stays fast at any size),
   then their write-ahead log and rollback journal are overwritten WHOLE, because each commit that touched page 1 left a
   copy of the salt in them past their first 4 KiB (R708), and the main heads are overwritten again after that, so a

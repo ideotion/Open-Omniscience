@@ -175,6 +175,26 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   so instead of "disk I/O error".
 - **Model files on Windows** (row 1004): before the originals are deleted, every copy is read again byte for byte;
   a mismatch deletes nothing. On macOS, and on Linux drives without a real change time, the same check runs.
+- **Model files on Windows, held while checked** (row 1016): each copy is held open from just before its check until
+  the originals are deleted, so other programs can read it but not change, rename, replace or delete it; where the
+  hold cannot be taken or the drive does not enforce it, no original is deleted and the app says why. Stated limit:
+  kernel drivers that skip Windows' sharing checks, programs on a file server that holds the folder (Samba, NFS,
+  WSL's disk through `\\wsl$`) and other computers reaching it over NFS are not stopped.
+- **Encrypt at the next start** (row 1021): when encrypting needs room for three copies of a store and only two fit,
+  Settings offers to encrypt at the next start instead (a 130 GB library: about 260 GB free instead of 390 GB). No
+  passphrase is written down; at that start the app says the library is not encrypted yet, asks for the passphrase
+  twice and offers to start without encrypting; while it encrypts the app is unavailable. If another program has the
+  library open or writes to it, if changes an earlier stop left in its write-ahead log cannot be saved first, if the
+  library cannot be opened for the check, if its quick check finds a problem, or if a rollback journal lies beside
+  it, nothing is encrypted, the library opens as usual, the request is removed (if it cannot be, the app says the
+  next start asks again) and the app says why. Any other failure before the swap leaves the library as it was and
+  the page asks again; the encrypted copy is still checked before the original is replaced, and a failed or
+  interrupted run may leave a snapshot and an unfinished copy beside it (Settings lists them). A library with parts
+  is encrypted only from Settings; other stores are encrypted the same way at that start where it can be proven that
+  nothing has them open, otherwise at a later unlock with room for three copies. Stated limits: a write by another
+  program in the moment before the encryption takes its lock makes it refuse, and nothing is lost; on a drive that
+  keeps file times only to the second or coarser (FAT), a change another program saves, with its write-ahead log
+  emptied, within one tick between the end of the encryption and the swap is lost (row 1224 closes this).
 - **One unencrypted file, one engine at a time** (row 1019): while the app holds an unencrypted database file through
   its encryption library (merging a backup, sealing an import's staged copy), its own standard opens of that file
   are refused, and on Linux and macOS it first checks that nothing else of its own has the file open. A refused
@@ -328,6 +348,21 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
 
 ### Known in this release
 
+- **A pypdf advisory: hostile PDFs can use a very large amount of memory** (row 1275; the advisory's case is fixed in 0.7.0): every pypdf
+  before 7.2.0 has an advisory (CVE-2026-150312, GHSA-vxwm-8m4v-3m2w), and a related flaw remained until pypdf 7.3.1.
+  A deliberately malformed PDF can make the app use a very large amount of memory, for a long time, while it reads
+  the PDF's text. In one test on one machine, a 24 KB file used about 290 MB and took 13 seconds, and a 70 KB file
+  used about 870 MB. The advisory reports memory exhaustion only. It reaches the app through PDFs you
+  import, through PDF pages of the laws you track, which are fetched from third-party servers without a click for
+  each page, and, in 0.6.0, through the four IPCC summary PDFs fetched when you click. This is in 0.2.0 and 0.3.0
+  when the optional [pdf] extra is installed, and in 0.4.0, 0.5.0 and 0.6.0. 0.7.0 requires pypdf 7.4.2, which fixes
+  the case the advisory describes, and reads every PDF's text layer in a separate process held to a time limit, and
+  to a memory limit on Linux and Windows (row 1276), so a crafted PDF is refused instead of exhausting the computer
+  (the optional OCR fallback for imported scans still runs in the app's own process). A PDF that earlier versions
+  imported with some pages silently missing is now refused as a whole, and the import report says why; copies
+  already stored by earlier versions may be missing pages and are not re-checked. Until you
+  update, import PDFs only from sources you trust, and pause tracking of law sources you do not trust; stop the job
+  or the app if it slows sharply.
 - **Watches on very broad searches** (row 1138): a watch whose search matches more than 20,000 articles can count
   too few new matches, or never fire, when its recent matches rank outside the best 20,000. This is in 0.2.0 to
   0.6.0, and a fix is planned for a later release. Until then, narrow a broad watch so that it matches fewer than 20,000 articles.

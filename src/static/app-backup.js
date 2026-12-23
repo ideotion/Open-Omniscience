@@ -1260,15 +1260,25 @@
       if (!head || !head.run_id) return head || null;
       const members = reports.filter((r) => r && r.run_id === head.run_id);
       if (members.length < 2) return head;
-      const whole = members.every((r) => r.articles != null && r.articles_basis === "merged");
-      const failed = members.find((r) => r.outcome && r.outcome !== "ok");
+      // Row 1246: the run's left-out report names backups that added nothing and did not run. It is counted on the
+      // line, never in the article total (it has no figure, and a 0 would be a count) or the outcome.
+      const ran = members.filter((r) => r.kind !== "leftout");
+      const leftOut = members.reduce((a, r) => a + (r.kind === "leftout" ? Number(r.left_out_total || 0) : 0), 0);
+      // One backup ran: its own report is the run's figure, exactly as before a left-out report sat beside it.
+      if (ran.length === 1) return { ...ran[0], left_out_total: leftOut };
+      const whole = ran.length > 0 && ran.every((r) => r.articles != null && r.articles_basis === "merged");
+      const failed = ran.find((r) => r.outcome && r.outcome !== "ok");
+      // The line stands on the newest report that RAN (its link, kind and outcome), never on the left-out one, whatever
+      // order the files' times put them in.
+      const top = ran[0] || head;
       return {
-        ...head,
-        articles: whole ? members.reduce((a, r) => a + Number(r.articles || 0), 0) : null,
-        articles_basis: whole ? "merged" : head.articles_basis,
-        outcome: failed ? failed.outcome : head.outcome,
+        ...top,
+        articles: whole ? ran.reduce((a, r) => a + Number(r.articles || 0), 0) : null,
+        articles_basis: whole ? "merged" : top.articles_basis,
+        outcome: failed ? failed.outcome : top.outcome,
         newly_followed: members.reduce((a, r) => a + Number(r.newly_followed || 0), 0),
         lanes_owed: members.reduce((a, r) => a + Number(r.lanes_owed || 0), 0),
+        left_out_total: leftOut,
       };
     }
 
@@ -1296,9 +1306,14 @@
       if (Number(rep.lanes_owed) > 0) {
         bits.push(`<span style="color:var(--caveat)" title="${esc(t("Import this backup again once the import queue has finished. Its living sources merge then; its articles are not imported twice."))}">${esc(t("Living sources not merged yet"))}</span>`);
       }
+      // Row 1246: backups the import left out (wrong or unchecked passphrase), counted; the history names them.
+      if (Number(rep.left_out_total) > 0) {
+        bits.push(`<span style="color:var(--caveat)">${esc(ooLabelText(t("Left out"), fmtNum(Number(rep.left_out_total), 0)))}</span>`);
+      }
       // Coloured text, never the toast `.note` box inside a sentence (Y2, as I9 did for
       // the run header): the box's padding and shadow broke the one quiet line apart.
-      if (rep.outcome && rep.outcome !== "ok") {
+      // A left-out report on its own is not a run that failed: its outcome word says what it records.
+      if (rep.outcome && rep.outcome !== "ok" && rep.kind !== "leftout") {
         bits.push(`<span style="color:var(--err)">${esc(t("did not complete"))}</span>`);
       }
       const href = `/api/backup/import-reports/${encodeURIComponent(rep.filename)}?format=md`;
@@ -3650,6 +3665,14 @@
       return reports.map((r) => {
         const bits = [];
         bits.push(`<b>${esc(fmtDateTime(r.created_at))}</b>`);
+        if (r && r.kind === "leftout") {
+          // Row 1246: the backups an import left out, named with why and what went with them, in the import window's own
+          // sentences. No article figure: they added none, and "not recorded" would say a count was lost.
+          bits.push(`<span style="color:var(--caveat)">${esc(ooLabelText(t("Left out"), fmtNum(Number(r.left_out_total || 0), 0)))}</span>`);
+          const href = `/api/backup/import-reports/${encodeURIComponent(r.filename)}?format=md`;
+          bits.push(`<a href="${href}" target="_blank" rel="noopener">${esc(t("open report"))}</a>`);
+          return `<div>${bits.join(" \u00b7 ")}${_uxImLeftOutHtml({ left_out: r.left_out }, t, tf)}</div>`;
+        }
         if (r.kind) bits.push(`<span class="muted">${esc(r.kind)}</span>`);
         // The backup it came from (I7), isolated for RTL like every folder name (I12).
         if (r.label) bits.push(`<bdi style="overflow-wrap:anywhere">${esc(r.label)}</bdi>`);
@@ -5301,6 +5324,61 @@
         _atRestDoc = await api("/api/system/doctor");
         _renderAtRest();
       } catch (e) { box.textContent = e.message; }
+      _renderAtStartRequest();
+    }
+    // Row 1021 (R1062): a request to encrypt at the next start is said in the panel, with a button that withdraws it.
+    let _atStartSeq = 0;
+    async function _renderAtStartRequest() {
+      const panel = $("atrest-encrypt"); if (!panel) return;
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const mine = ++_atStartSeq;
+      let offer = null;
+      try { offer = await api("/api/system/encrypt-at-next-start"); } catch (_e) { offer = null; }
+      if (mine !== _atStartSeq) return;  // a newer read (after a request or a cancel) draws the line
+      let line = panel.querySelector("#atrest-at-start");
+      if (!offer || !offer.requested) { if (line) line.remove(); return; }
+      if (!line) {
+        line = document.createElement("div");
+        line.id = "atrest-at-start";
+        line.className = "caveat";
+        panel.insertBefore(line, panel.firstChild ? panel.firstChild.nextSibling : null);
+      }
+      line.replaceChildren();
+      const words = document.createElement("span");
+      ooLive(words, () => t("Encryption is asked for the next start: when the app starts again, it asks for the passphrase before it opens anything, and is unavailable while it encrypts. Until then the library stays NOT encrypted."));
+      const cancel = document.createElement("button");
+      cancel.type = "button";
+      cancel.className = "secondary";
+      ooLive(cancel, () => t("Cancel the encryption at the next start"));
+      cancel.addEventListener("click", async (ev) => {
+        if (ev.isTrusted !== true) return;
+        cancel.disabled = true;
+        try {
+          await api("/api/system/encrypt-at-next-start", { method: "POST", body: JSON.stringify({ cancel: true }) });
+          toast(t("The encryption at the next start is cancelled."), "ok");
+        } catch (e) { toast(String(e.message || e), "err"); }
+        _renderAtStartRequest();
+      });
+      line.append(words, " ", cancel);
+    }
+    // Row 1021 (R1062): after a refusal for room, offer the encryption at the next start where two copies fit and three do not.
+    // The passphrase typed here is not sent or kept: it is asked again at that start.
+    async function _offerAtNextStart(msg) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf
+        : ((str, vars) => str.replace(/\{(\w+)\}/g, (m, k) => (vars && vars[k] != null) ? String(vars[k]) : m));
+      let offer = null;
+      try { offer = await api("/api/system/encrypt-at-next-start"); } catch (_e) { return; }
+      if (!offer || !offer.offered) return;
+      const ask = tf("Encrypting now needs about {now} free for the store \"{store}\" (three copies of it), and {free} is free. At the next start, before anything in the app opens it, about {start} is enough (two copies).", { now: offer.needed_now, store: t(offer.store), free: offer.free, start: offer.needed_at_start })
+        + "\n\n" + t("Encrypt at the next start instead? When the app starts again it says the library is not encrypted yet, asks for the passphrase twice, and is unavailable while it encrypts. Your passphrase is not kept until then: you type it again at that start. You can also start without encrypting.");
+      if (!confirm(ask)) return;
+      try {
+        await api("/api/system/encrypt-at-next-start", { method: "POST", body: JSON.stringify({ consent: true }) });
+        ooLive(msg, () => t("Encryption is asked for the next start. Restart the app to encrypt."));
+        toast(t("Encryption is asked for the next start. Restart the app to encrypt."), "ok");
+      } catch (e) { ooLive(msg, () => (ooServerText(String(e.message || "")) !== String(e.message || "") ? ooServerText(String(e.message || "")) : t(String(e.message || "")))); }
+      _renderAtStartRequest();
     }
     function _renderAtRest() {
       const box = $("atrest-state"), d = _atRestDoc;
@@ -5402,6 +5480,8 @@
           ? t(partial) + " " + ooServerText(said.slice(partial.length).trim())
           : (ooServerText(said) !== said ? ooServerText(said) : t(said)));
         loadAtRestState();  // a partial run changed the state: the library is encrypted and open with its key
+        // Row 1021: a refusal for room before anything was encrypted may be met at the next start with two copies instead of three
+        if (said.startsWith("Not enough free space to encrypt the store")) _offerAtNextStart(msg);
       }
       finally { btn.disabled = false; }
     }
@@ -5449,7 +5529,7 @@
         && !["encrypted", "n/a"].includes(corpusState));
       // Row 1025 (R1020) + row 1027 (R1021): the wipe reaches what this page stored in the browser, never the browser's own
       // cache and history, and says so in the same breath.
-      if (!confirm(t("PANIC WIPE: irreversibly delete the corpus and keys on this machine, and the searches this page kept in the browser?") + "\n\n" +
+      if (!confirm(t("PANIC WIPE: irreversibly delete the corpus, the keys and the app’s logs on this machine, and the searches this page kept in the browser?") + "\n\n" +
                    t("Your browser's own history and cache are outside the app's reach: its history keeps the addresses of the pages you opened here, searches included, and versions up to 0.6.0 also let its cache keep the articles you read. Clear them in your browser (Clear browsing data: browsing history and cached files).") + "\n\n" +
                    (firstPageOnly ? t("On this system, the erase overwrites only the first page of an unencrypted main database; the rest of that file is deleted but not overwritten, so it may be recoverable from the disk.") + "\n\n" : "") +
                    t("This cannot be undone. Type-confirm follows."))) return;
@@ -5502,6 +5582,16 @@
         const keysLeftNames = _list(r.keys_left_names), leftUntouched = _list(r.left_untouched), leftCommon = _list(r.left_common_names);
         const keysLeft = Number(r.keys_left) || 0;  // the app's own key files still in keys (their unlink failed): a count only
         const leftOver = (r.not_removed || []).length > 0 || keysLeft > 0;
+        // Row 1238 (R1112): the app's log folder (audit): what was removed, and by name what is still there (never said to be gone).
+        const audit = r.audit_logs && typeof r.audit_logs === "object" ? r.audit_logs : null;
+        const auditLeft = audit && Array.isArray(audit.left) ? audit.left.map(String) : [];
+        // removed without being written (a link, a file that also had another name): its content may still be on the disk
+        const auditUnwritten = audit && Array.isArray(audit.removed_not_overwritten) ? audit.removed_not_overwritten.map(String) : [];
+        // not the app's (an operator's file, a folder): named, never erased, never counted against the erase
+        const auditKept = audit && Array.isArray(audit.kept) ? audit.kept.map(String) : [];
+        // at most 20 names per list on the page, then how many more (as the command line says them)
+        const auditNames = (xs) => esc(xs.slice(0, 20).join(", ")) + (xs.length > 20 ? " " + esc(window.OOI18N && OOI18N.tf ? OOI18N.tf("+ {n} more (not shown)", { n: xs.length - 20 }) : `+ ${xs.length - 20} more (not shown)`) : "");
+        const auditSaid = !!audit && !!(audit.not_erased || Number(audit.seen) || auditUnwritten.length || auditLeft.length || auditKept.length);
         // R809: the marked data drive was not there (nothing on it touched: a FAILURE, never "removed", never clean), or it went away
         // during the erase (partially erased, the rest not checked).
         const driveAbsent = r.drive_absent === true;
@@ -5520,7 +5610,7 @@
         // Security reads (row 402): a corpus folder that could not be reached counts too (the server says "not_overwritten" with no file)
         const segShort = Math.max((Number(seg.partially_overwritten) || 0) + (Number(seg.not_overwritten) || 0) + (Number(seg.left) || 0),
           (seg.corpus === "not_overwritten" || seg.corpus === "partially_overwritten") ? 1 : 0);
-        const clean = holder === "none" && unlisted === 0 && partial === 0 && failed === 0 && !back && !notRemoved && !keysLink && !leftOver && !shapedN && !hfTokenLeft.length && !linkedLeft && !linkedRefused && !linkedKeys && !driveAbsent && !driveLost && !plaintext && !keyLeft && !recordLeft && !copiesShort && !segShort;
+        const clean = holder === "none" && unlisted === 0 && partial === 0 && failed === 0 && !back && !notRemoved && !keysLink && !leftOver && !shapedN && !hfTokenLeft.length && !linkedLeft && !linkedRefused && !linkedKeys && !driveAbsent && !driveLost && !plaintext && !keyLeft && !recordLeft && !copiesShort && !segShort && !auditLeft.length && !auditUnwritten.length;
         // R815 (2)/(4): the plaintext main database kept outside the data folder, said apart from the file count, never in it.
         const tfwNow = (window.OOI18N && OOI18N.tf)
           ? OOI18N.tf
@@ -5641,6 +5731,14 @@
           (segOver ? `<div class="hint">${esc(tfw("Corpus files that could not be shown to be encrypted were overwritten in full instead of being crypto-erased (count: {n}).", { n: fmtNum(segOver, 0) }))}</div>` : "") +
           (copiesShort ? `<div class="card-caveat">${esc(tfw("Database copies that could not be shown to be encrypted were only partially overwritten, or not at all, so the erase may be incomplete (count: {n}).", { n: fmtNum(copiesShort, 0) }))}</div>` : "") +
           (copiesOver ? `<div class="hint">${esc(tfw("Database copies that could not be shown to be encrypted were overwritten in full rather than crypto-erased (count: {n}).", { n: fmtNum(copiesOver, 0) }))}</div>` : "") +
+          // Row 1238 (R1112): the log folder, its own line: files removed of files seen, and what is still there by name.
+          (audit && audit.not_erased ? `<div class="card-caveat">${esc(tfw("The app’s log folder ({folder}) was not erased: remove the log files in it by hand.", { folder: "\u0001folder\u0002" })).replace("\u0001folder\u0002", () => `<bdi translate="no" dir="ltr">${esc(String(audit.path || audit.folder || "audit"))}</bdi>`)}</div>` : "") +
+          // the lists are said whether or not the folder itself was erased (what else the report names, such as the install
+          // folder's earlier audit/, comes by full path); "." is the folder not erased, said in the line above
+          (auditSaid && (!audit.not_erased || auditUnwritten.length || auditKept.length || auditLeft.some((x) => x !== ".")) ? `<div class="${auditLeft.length || auditUnwritten.length ? "card-caveat" : "hint"}">${audit.not_erased ? "" : esc(tfw("The app’s log folder ({folder}): {done} of {total} files overwritten and removed.", { folder: "\u0001folder\u0002", done: fmtNum(Number(audit.overwritten) || 0, 0), total: fmtNum(Number(audit.seen) || 0, 0) })).replace("\u0001folder\u0002", () => `<bdi translate="no" dir="ltr">${esc(String(audit.path || audit.folder || "audit"))}</bdi>`)}` +
+            (auditUnwritten.length ? ` ${esc(t("Removed but not overwritten in full (a link, a file that also had another name, or a write that failed), so their content may still be on the disk:"))} <bdi translate="no" dir="ltr">${auditNames(auditUnwritten)}</bdi>` : "") +
+            (auditLeft.some((x) => x !== ".") ? ` ${esc(t("These are still in it, so the erase of the logs is not complete: remove them by hand."))} <bdi translate="no" dir="ltr">${auditNames(auditLeft.filter((x) => x !== "."))}</bdi>` : "") +
+            (auditKept.length ? ` ${esc(t("Not the app’s, left untouched:"))} <bdi translate="no" dir="ltr">${auditNames(auditKept)}</bdi>` : "") + `</div>` : "") +
           (recordLeft ? `<div class="card-caveat">${esc(t("The app’s at-rest record could not be overwritten and removed, so key material may remain on the disk: the erase may be incomplete."))}</div>` : "") +
           (keysLeft ? `<div class="card-caveat">${esc(tfw("Some of the app’s own key files could not be removed from the {folder} folder, so the erase may be incomplete: remove them by hand.", { folder: "\u0001folder\u0002" })).replace("\u0001folder\u0002", `<bdi translate="no">keys</bdi>`)}` +
             // the app's own exact file names only (never another entry of the folder), so the operator knows which to remove

@@ -125,7 +125,8 @@ open-omniscience                   # serve at http://127.0.0.1:8000
 ```
 
 Useful env vars: `OO_DATA_DIR` (where the SQLite DB + data live), `OO_HOST`/`OO_PORT`,
-`OO_FETCH_MIN_INTERVAL` (per-host politeness delay, seconds).
+`OO_FETCH_MIN_INTERVAL` (per-host politeness delay, seconds), `OO_AUDIT_DIR` (the app's log folder, `audit/` in the
+app's folder by default; the panic wipe erases the app's log files there, and in the app's folder's own `audit/` too).
 
 ### On Tails
 

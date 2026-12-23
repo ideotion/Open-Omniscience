@@ -469,6 +469,10 @@ def _refresh_segment_run_token(when: str) -> None:
         db = Path(DB_FILE) if DB_FILE and DB_FILE != ":memory:" else None
         if db is None or not db.exists() or on_frozen_drive(db) or locked_state(db) not in ("unlocked-plaintext", "unlocked-encrypted"):
             return
+        from src.database import encrypt_at_start
+
+        if encrypt_at_start.waiting():  # row 1021: a start asked to encrypt opens nothing before the page's answer
+            return
         with session_scope() as s:
             refresh_run_token(s)
     except Exception as exc:  # noqa: BLE001 - never blocks a start or a close
@@ -936,7 +940,15 @@ async def lifespan(app: FastAPI):
         from src.database import connect  # noqa: F401 - the take
     except Exception as exc:  # noqa: BLE001 - a store that cannot be imported is reported where it is opened, never here
         log_failure(logger, "could not import the store at start", exc, level=logging.DEBUG)
-    from src.api.unlock import app_lock_state
+    from src.api.unlock import app_lock_state, main_db_path
+
+    # Row 1021: a request to encrypt at start left beside a library that is already encrypted is removed before the first look
+    try:
+        from src.database import encrypt_at_start
+
+        encrypt_at_start.drop_beside_an_encrypted_library(main_db_path())
+    except Exception as exc:  # noqa: BLE001 - bookkeeping must never block startup
+        log_failure(logger, "could not look at a request to encrypt at start", exc, level=logging.DEBUG)
 
     # Clean-shutdown sentinel (session forensics, 2026-07-09): stamp 'running' now,
     # 'clean' at shutdown — the next boot then reports an unclean end honestly (the
@@ -5436,7 +5448,7 @@ def _panic_cli(*, force: bool) -> None:
         notice = crypto_erase.first_page_only_notice(main_db, check=True)  # row 610: before the question, never only after
         if notice:
             print(notice)
-        ans = input(f"Irreversibly wipe the app's data under {target}? Type 'wipe' to confirm: ")
+        ans = input(f"Irreversibly wipe the app's data under {target}, and the app's log files? Type 'wipe' to confirm: ")
         if ans.strip().lower() != "wipe":
             print("Aborted.")
             return
@@ -5448,6 +5460,8 @@ def _panic_cli(*, force: bool) -> None:
         # apart, and nothing reassures: the keys are on the drive, so nothing erased here makes it unreadable.
         print("ERASE FAILED: " + report["limit"])
         print(f"Files erased outside the data drive: {report['files_wiped']} of {report['files_seen']}.")
+        if (logs_line := crypto_erase.audit_logs_sentence(report)):
+            print(logs_line)  # row 1238: the log folder is outside the data drive
         if report.get("corpus_encryption") in CORPUS_ENCRYPTION:
             print(CORPUS_ENCRYPTION[report["corpus_encryption"]])  # R819 (4): only for a main database the erase reached
         for line in plaintext_store_sentences(report):  # R815 (2): the plaintext main database, never in the count above
@@ -5457,6 +5471,8 @@ def _panic_cli(*, force: bool) -> None:
         sys.exit(2)
     if not report.get("drive_lost"):  # R809: a drive that went away is never "wiped"; its sentence leads report["limit"] below
         print(f"Wiped {report['files_wiped']}/{report['files_seen']} files under {report['data_dir']}.")
+    if (logs_line := crypto_erase.audit_logs_sentence(report)):
+        print(logs_line)  # row 1238 (R1112): the log folder, and by name what is still there
     if report.get("corpus_encryption") in CORPUS_ENCRYPTION:
         print(CORPUS_ENCRYPTION[report["corpus_encryption"]])  # R819 (4): encrypted, not encrypted, or could not be determined
     for line in plaintext_store_sentences(report):  # R815 (2): the plaintext main database outside the folder, never in "Wiped"

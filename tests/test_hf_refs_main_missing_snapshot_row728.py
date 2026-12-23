@@ -239,7 +239,7 @@ def test_the_page_says_the_existing_line_whatever_the_reason_code():
     # The line is chosen by the pin field; the file reads no reason code of an entry anywhere. The one ``.why`` the file
     # reads is the model MOVE's result (row 1004, R1009: its content check before removal), never a model entry's.
     assert ".why" not in function_source(js, "_modelCatalogRowsHtml")
-    assert re.findall(r"\w+\.why\b[^\n]*", js) == ['r.why === "content-differs-before-removal"']
+    assert re.findall(r"\w+\.why\b[^\n]*", js) == ['r.why === "content-differs-before-removal"', 'r.why === "copy-not-held"']  # row 1016: its own line
     assert ".why" in function_source(js, "migrateOllamaStore")
     assert "const gapText = m.pin_blocks_completion\n" in js
     assert ('_tf("{n} of its files are not on this computer ({files}): a restore left them out or they are missing. '
