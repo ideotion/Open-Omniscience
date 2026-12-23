@@ -34,7 +34,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 )
 
 from src.crypto.merkle_tree import compute_merkle_root
-from src.custody import keyfile
+from src.custody import keyfile, pem_bounds
 
 BUNDLE_VERSION = "oo-evidence-1"
 
@@ -98,6 +98,11 @@ def _parse_key(path: Path, raw: bytes, passphrase: bytes | None) -> tuple[Ed2551
             f"{path} is empty (a creation that was cut short). Nothing is replaced for you: delete "
             "it and a new key is made the next time one is needed."
         )
+    refused = pem_bounds.refusal_before_parse(raw, kdf=False)  # row 1293: before anything parses it
+    if refused:
+        raise EvidenceKeyError(
+            f"{path}: {pem_bounds.refusal_text(refused)}. Nothing was replaced; move it aside to have a new key made."
+        )
     if _PEM_START in raw:
         # anywhere, not only first: OpenSSL writes a "Bag Attributes" preamble and an editor can
         # add a byte-order mark, and ``load_pem_private_key`` reads both. A wrapped blob is random
@@ -107,7 +112,8 @@ def _parse_key(path: Path, raw: bytes, passphrase: bytes | None) -> tuple[Ed2551
             # load_pem_private_key returns whatever the FILE holds. This app only ever
             # writes Ed25519 here, but a foreign key placed at this path used to be
             # returned as-is and fail later, somewhere else, as a signing error.
-            pem_key = serialization.load_pem_private_key(raw, password=None)
+            # row 1293: bounded, and RSA's prime checks skipped: every key that is not Ed25519 is refused just below
+            pem_key = pem_bounds.load_pem_private_key_bounded(raw, password=None)
         except TypeError:
             pem_key = None  # a PEM that is itself password-protected
         except ValueError:

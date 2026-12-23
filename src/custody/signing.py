@@ -40,7 +40,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
-from cryptography.exceptions import InvalidSignature
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey,
@@ -49,7 +49,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
-from src.custody import keyfile
+from src.custody import keyfile, pem_bounds
 from src.monitoring.secret_scrub import env_secret, passphrase_bytes, record_text
 
 # --------------------------------------------------------------------------- #
@@ -271,6 +271,12 @@ def parse_ed25519_key(
             f"{path.name} is empty (a creation that was cut short). Nothing is replaced for you: "
             "delete it and a new key is made the next time one is needed."
         )
+    refused = pem_bounds.refusal_before_parse(raw, kdf=False)  # row 1293: before anything parses it
+    if refused:
+        raise SigningError(
+            f"{path.name}: {pem_bounds.refusal_text(refused)}. Nothing is replaced for you: move it aside to have a "
+            "new key made."
+        )
     form = "wrapped"
     pem: object = None
     if _PEM_START in raw:
@@ -280,10 +286,11 @@ def parse_ed25519_key(
         form = "plaintext"
         unreadable = False
         try:
-            pem = serialization.load_pem_private_key(raw, password=None)
+            # row 1293: bounded, and RSA's prime checks skipped: every key that is not Ed25519 is refused below
+            pem = pem_bounds.load_pem_private_key_bounded(raw, password=None)
         except TypeError:
             form = "pkcs8"  # a PEM that is itself password-protected
-        except ValueError:
+        except (ValueError, UnsupportedAlgorithm):  # row 1293: an algorithm the library has no code for, too
             unreadable = True  # truncated, or a PEM of another kind (a public key, a certificate)
         if unreadable:
             raise SigningError(
@@ -298,7 +305,12 @@ def parse_ed25519_key(
                     "(unlock the app first)"
                 )
             try:
-                pem = serialization.load_pem_private_key(raw, password=passphrase)
+                pem = pem_bounds.load_pem_private_key_bounded(raw, password=passphrase)
+            except pem_bounds.KeyFileRefused:  # row 1293: named, never read as a wrong passphrase
+                raise SigningError(
+                    f"{path.name}: {pem_bounds.refusal_text('kdf')}. Nothing is replaced for you: move it aside to "
+                    "have a new key made."
+                ) from None
             except Exception:  # noqa: BLE001 - a wrong passphrase and a damaged file end here alike
                 pem = None
             if pem is None:
