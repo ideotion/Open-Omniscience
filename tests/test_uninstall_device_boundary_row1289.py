@@ -18,6 +18,7 @@ import pytest
 import src.safety.uninstall as U
 from tests._app_install import mark_app_install, with_app_ident
 from tests._watcher_script import watcher_file
+from tests.js_source_helper import python_function_source
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCALES = ROOT / "src" / "static" / "locales"
@@ -223,9 +224,8 @@ def test_every_boundary_sentence_is_said_in_every_language_and_the_page_uses_the
 def test_the_watcher_checks_the_boundary_on_every_removal_path():
     src = U._WATCHER_SRC
     assert "shutil.rmtree(" not in src   # every removal goes through the bounded walks
-    for walk in ("def _rm_fd(", "def _rm_path(", "def rm_tree_fd(", "def remove_around("):
-        body = src.split(walk, 1)[1].split("\ndef ", 1)[0]
-        assert "boundary(" in body, walk
+    for walk in ("_rm_fd", "_rm_path", "rm_tree_fd", "remove_around"):
+        assert "boundary(" in python_function_source(src, walk), walk
 
 
 @pytest.mark.skipif(os.name != "nt", reason="a junction is a Windows folder link")
@@ -595,11 +595,8 @@ def test_a_data_folder_that_is_a_link_is_said_kept_as_a_link_once_emptied(tmp_pa
 
 def _watcher_reparse_boundary():
     """The watcher's own ``reparse_boundary``, taken out of its source, so the tag rule runs on every system (Windows CI too)."""
-    src = U._WATCHER_SRC
-    a = src.index("def reparse_boundary(")
-    b = src.index("def boundary(", a)
     ns: dict = {}
-    exec(src[a:b], ns)   # noqa: S102 - the app's own source, a pure function of a stat result
+    exec(python_function_source(U._WATCHER_SRC, "reparse_boundary"), ns)   # noqa: S102 - the app's own source, a pure function of a stat result
     return ns["reparse_boundary"]
 
 
@@ -643,4 +640,3 @@ def test_the_planner_names_an_unreadable_venv_and_never_twice(tmp_path, monkeypa
     monkeypatch.setattr(U, "_BOUNDARY_MAX_DIRS", 1)
     found, complete = U._boundary_points([str(tmp_path / "app")], tops=[str(venv)])
     assert [f["path"] for f in found].count(str(venv)) == 1, found
-
