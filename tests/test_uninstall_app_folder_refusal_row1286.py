@@ -334,6 +334,31 @@ def test_a_venv_linked_to_the_folder_exempts_nothing(tmp_path, monkeypatch):
     assert U.app_folder_refusal(app) == "interpreter_folder"
 
 
+
+@pytest.mark.skipif(not hasattr(os, "symlink"), reason="needs symbolic links")
+def test_a_linked_venv_exempts_no_runtime_and_is_said_kept(tmp_path, monkeypatch):
+    _home(tmp_path, monkeypatch)
+    app = mark_app_install(tmp_path / "app")
+    runtime = app / ".python-runtime"
+    (runtime / "bin").mkdir(parents=True)
+    outside = tmp_path / "outside-venv"
+    outside.mkdir()
+    (outside / "pyvenv.cfg").write_text(f"home = {runtime / 'bin'}\n", encoding="utf-8")
+    try:
+        (app / ".venv").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("this system refuses symbolic links here")
+    monkeypatch.setattr(U, "_interpreter_folders", lambda: [str(outside), str(runtime)])
+    assert U.app_folder_refusal(app) == "interpreter_folder"
+    plan = U.plan_uninstall(app)
+    assert plan["venv"] is None and plan["venv_kept"] == str(app / ".venv"), plan  # never "will be removed" for a link
+    via = tmp_path / "via-link"  # a link ABOVE a real .venv (macOS /tmp) changes nothing
+    real_app = mark_app_install(tmp_path / "real-app")
+    (real_app / ".venv").mkdir()
+    via.symlink_to(real_app, target_is_directory=True)
+    assert U.plan_uninstall(via)["venv"] == str(via / ".venv")
+
+
 def test_the_interpreter_reason_never_says_what_happens_to_the_venv():
     """Whether the .venv goes is said by the stop sentence or NOTE_VENV_KEPT, from the plan; a fixed reason cannot know it."""
     assert ".venv still" not in U.NOTE_APP_FOLDER_REFUSED["interpreter_folder"]

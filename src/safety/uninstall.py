@@ -1463,7 +1463,7 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
     root_refused = app_folder_refusal(root)
     venv = root / ".venv"
     # the venv goes when the folder holds the app's install files and is not a packages folder, the home folder or a root
-    venv_ok = venv.exists() and root_refused not in ("python_packages", "installed_packages", "home", "root") and _has_app_files(root)
+    venv_ok = _is_real_venv(str(venv)) and root_refused not in ("python_packages", "installed_packages", "home", "root") and _has_app_files(root)
     launchers = [p for p in _launcher_paths() if p.exists()]
     erased_earlier = False
     try:
@@ -1534,7 +1534,7 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
         "src_dir": str(root),
         "venv": str(venv) if venv_ok else None,
         # row 1286: a .venv that is there but kept, because the folder it is in is not the app's own install folder
-        "venv_kept": str(venv) if venv.exists() and not venv_ok else None,
+        "venv_kept": str(venv) if (venv.exists() or venv.is_symlink()) and not venv_ok else None,
         "launchers": [str(p) for p in launchers],
         "data_dir": data,                       # reported for honesty, always
         "install_script": str(install_script) if install_script.exists() else None,
@@ -1613,6 +1613,15 @@ def _has_app_files(root: Path) -> bool:
             and _is_app_pyproject(real))
 
 
+def _is_real_venv(path: str) -> bool:
+    """A ``.venv`` folder that is really there, at that place: not itself a link, nor a junction (its resolved place is its folder's
+    resolved place plus its name; a link ABOVE it, such as macOS /tmp, is fine). The watcher's rmtree never follows a link, so a
+    linked one would be said to go and stay."""
+    return (os.path.isdir(path) and not os.path.islink(path)
+            and os.path.normcase(os.path.realpath(path))
+            == os.path.normcase(os.path.join(os.path.realpath(os.path.dirname(os.path.abspath(path))), os.path.basename(path))))
+
+
 def _venv_base(real: str) -> str | None:
     """The Python the folder's own ``.venv`` was built on, when it sits inside the folder (the offline installer's bundled
     runtime, ``.python-runtime``; an older Windows installer's ``.python-x64``): part of the app's own install, so it goes with
@@ -1656,8 +1665,8 @@ def app_folder_refusal(root: Path) -> str | None:
             return "installed_packages"  # packages installed straight into it (pip install --target, a prefix)
         own_runtime = _venv_base(real)
         # its own .venv only when it is a real folder at that place (a .venv linked to the folder or above it exempts nothing)
-        if os.path.islink(own_venv) or os.path.normcase(os.path.realpath(own_venv)) != os.path.normcase(own_venv):
-            own_venv = os.path.join(real, ".venv-not-its-own")
+        if not _is_real_venv(own_venv):
+            own_venv, own_runtime = os.path.join(real, ".venv-not-its-own"), None  # nor the Python its config names
         for p in _interpreter_folders():
             if _exactly_under(p, own_venv) or (own_runtime and _exactly_under(p, own_runtime)):
                 continue
