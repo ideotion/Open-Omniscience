@@ -4055,6 +4055,8 @@ _MERGE_COLUMN_INTENTIONALLY_OMITTED: dict[str, str] = {
     # machine's crawl clock says nothing about when THIS one last crawled, and adopting it
     # would defer a crawl that is genuinely due.
     "sources.last_crawled_at": "per-machine crawl clock; the other instance's value is not a fact about this one",
+    # Row 1248 (R1117): the content hashes of the INCOMING corpus's articles a watch kept, keyed by that corpus's ids.
+    "watches.last_seen_hashes": "keyed by the incoming corpus's article ids, which mean nothing here (like last_seen_ids, written NULL); NULL compares nothing, so a merged watch only records on its next pass and a merge never fires it",
     # articles.keyword_indexed_at is the same shape, and adopting it would do active harm
     # rather than merely be meaningless: it records when THIS instance last ran the keyword
     # pass, and the backfill queue orders by it NULLS FIRST. A merged-in article that this
