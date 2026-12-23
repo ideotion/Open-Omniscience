@@ -271,12 +271,13 @@ def parse_ed25519_key(
             f"{path.name} is empty (a creation that was cut short). Nothing is replaced for you: "
             "delete it and a new key is made the next time one is needed."
         )
-    refused = pem_bounds.refusal_before_parse(raw, kdf=False)  # row 1293: before anything parses it
-    if refused:
+    try:
+        pem_bounds.check_size(raw)  # row 1293: before anything parses it, in any form
+    except pem_bounds.KeyTooLarge:
         raise SigningError(
-            f"{path.name}: {pem_bounds.refusal_text(refused)}. Nothing is replaced for you: move it aside to have a "
-            "new key made."
-        )
+            f"{path.name}: {pem_bounds.TOO_LARGE.format(cap=pem_bounds.ED25519_KEY_FILE_MAX)}. Nothing is replaced for "
+            "you: move it aside to have a new key made."
+        ) from None
     form = "wrapped"
     pem: object = None
     if _PEM_START in raw:
@@ -286,10 +287,12 @@ def parse_ed25519_key(
         form = "plaintext"
         unreadable = False
         try:
-            # row 1293: bounded, and RSA's prime checks skipped: every key that is not Ed25519 is refused below
+            # row 1293: only the forms this app writes reach OpenSSL (src/custody/pem_bounds.py)
             pem = pem_bounds.load_pem_private_key_bounded(raw, password=None)
         except TypeError:
             form = "pkcs8"  # a PEM that is itself password-protected
+        except pem_bounds.NotEd25519:  # row 1293: refused before its parameters are read
+            raise SigningError(f"{path.name} does not hold an Ed25519 private key; this signer only uses Ed25519.") from None
         except (ValueError, UnsupportedAlgorithm):  # row 1293: an algorithm the library has no code for, too
             unreadable = True  # truncated, or a PEM of another kind (a public key, a certificate)
         if unreadable:
@@ -306,10 +309,14 @@ def parse_ed25519_key(
                 )
             try:
                 pem = pem_bounds.load_pem_private_key_bounded(raw, password=passphrase)
-            except pem_bounds.KeyFileRefused:  # row 1293: named, never read as a wrong passphrase
+            except pem_bounds.KdfRefused:  # row 1293: named, never read as a wrong passphrase
                 raise SigningError(
-                    f"{path.name}: {pem_bounds.refusal_text('kdf')}. Nothing is replaced for you: move it aside to "
-                    "have a new key made."
+                    f"{path.name}: {pem_bounds.KDF_REFUSED}. Nothing is replaced for you: move it aside to have a new "
+                    "key made."
+                ) from None
+            except pem_bounds.NotEd25519:
+                raise SigningError(
+                    f"{path.name} does not hold an Ed25519 private key; this signer only uses Ed25519."
                 ) from None
             except Exception:  # noqa: BLE001 - a wrong passphrase and a damaged file end here alike
                 pem = None

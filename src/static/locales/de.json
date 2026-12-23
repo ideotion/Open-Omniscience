@@ -8471,6 +8471,7 @@
   "not met": "nicht erfüllt",
   "not observed yet": "noch nicht beobachtet",
   "not offered": "nicht angeboten",
+  "not one Ed25519 private key in a form this app writes (another kind of key, several in one file, or a damaged file), so it was not read; it is not written and stays in the backup": "kein einzelner privater Ed25519-Schlüssel in einer Form, die diese App schreibt (eine andere Schlüsselart, mehrere in einer Datei oder eine beschädigte Datei), daher nicht gelesen; sie wird nicht geschrieben und bleibt in der Sicherung",
   "not read": "nicht gelesen",
   "not recorded": "nicht aufgezeichnet",
   "not recorded for the corpus": "für das Korpus nicht aufgezeichnet",

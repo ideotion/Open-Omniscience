@@ -10468,6 +10468,10 @@ _KEY_KDF_REFUSED = (
     "a password-protected key that asks for more key-derivation work than this app ever writes, so it was not read; it "
     "is not written and stays in the backup"
 )
+_KEY_NOT_A_FORM_WRITTEN = (
+    "not one Ed25519 private key in a form this app writes (another kind of key, several in one file, or a damaged "
+    "file), so it was not read; it is not written and stays in the backup"
+)
 _KEY_PAIR_LONE = "only one half of this key pair was in the backup; it is not written and stays in the backup"
 #: R811 (a security read of row 386): a manifest may list one name twice; no copy of it is placed, nor the rest of its pair
 _KEY_LISTED_TWICE = "the backup lists this key file more than once; no copy is written, and it stays in the backup"
@@ -10536,9 +10540,14 @@ def _reseal_key(
 
         # row 1293: the refusals no passphrase changes are made once, before any parse; and a PEM that is not
         # password-protected reads the same under every candidate, so it is parsed once
-        refused = pem_bounds.refusal_before_parse(raw)
-        if refused:
-            return _KEY_TOO_LARGE_TO_PARSE if refused == "too_large" else _KEY_KDF_REFUSED
+        try:
+            pem_bounds.check_before_any_parse(raw)
+        except pem_bounds.KeyTooLarge:
+            return _KEY_TOO_LARGE_TO_PARSE
+        except pem_bounds.KdfRefused:
+            return _KEY_KDF_REFUSED
+        except pem_bounds.Refused:  # another algorithm, several blocks, a scheme this app never wrote, or damaged
+            return _KEY_NOT_A_FORM_WRITTEN
         if signing._PEM_START in raw and not pem_bounds.needs_a_passphrase(raw):
             candidates = candidates[:1]
     for i, cand in enumerate(candidates):

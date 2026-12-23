@@ -69,7 +69,8 @@ def _seed_one_article() -> int:
 
 def test_the_loader_names_a_key_of_an_unknown_algorithm_as_unusable(key_file):
     raw = key_file.read_bytes()
-    with pytest.raises(ev.EvidenceKeyError, match="not a readable PEM private key"):
+    # since row 1293 an algorithm other than Ed25519 is named before OpenSSL sees it; UnsupportedAlgorithm stays caught
+    with pytest.raises(ev.EvidenceKeyError, match="does not hold an Ed25519 private key"):
         ev.load_or_create_signing_key()
     assert key_file.read_bytes() == raw
     assert ev.existing_public_key_hex() is None
@@ -88,7 +89,7 @@ def test_the_export_refuses_by_name_signs_nothing_and_makes_no_key(key_file, rou
     assert r.status_code == 409, r.text
     detail = r.json()["detail"]
     assert detail.startswith(reporting_api.KEY_UNUSABLE), detail
-    assert "not a readable PEM private key" in detail
+    assert "does not hold an Ed25519 private key" in detail
     assert "bundle" not in r.json() and "signature" not in r.json()
     # no new key over the file, nothing else written beside it
     assert key_file.read_bytes() == raw

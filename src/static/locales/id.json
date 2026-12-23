@@ -8471,6 +8471,7 @@
   "not met": "belum terpenuhi",
   "not observed yet": "belum teramati",
   "not offered": "tidak ditawarkan",
+  "not one Ed25519 private key in a form this app writes (another kind of key, several in one file, or a damaged file), so it was not read; it is not written and stays in the backup": "bukan satu kunci privat Ed25519 dalam bentuk yang ditulis aplikasi ini (jenis kunci lain, beberapa dalam satu berkas, atau berkas yang rusak), jadi tidak dibaca; tidak ditulis dan tetap ada di cadangan",
   "not read": "tidak terbaca",
   "not recorded": "tidak tercatat",
   "not recorded for the corpus": "tidak tercatat untuk korpus",

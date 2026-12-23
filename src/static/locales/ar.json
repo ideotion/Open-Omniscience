@@ -8471,6 +8471,7 @@
   "not met": "غير مُستوفى",
   "not observed yet": "لم يُرصد بعد",
   "not offered": "غير معروض",
+  "not one Ed25519 private key in a form this app writes (another kind of key, several in one file, or a damaged file), so it was not read; it is not written and stays in the backup": "ليس مفتاح Ed25519 خاصًا واحدًا بصيغة يكتبها هذا التطبيق (نوع آخر من المفاتيح، أو عدة مفاتيح في ملف واحد، أو ملف تالف)، لذا لم تتم قراءته؛ لا تتم كتابته ويبقى في النسخة الاحتياطية",
   "not read": "لم تُقرأ",
   "not recorded": "غير مسجَّل",
   "not recorded for the corpus": "غير مسجَّل للمجموعة",
