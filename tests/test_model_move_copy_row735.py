@@ -419,8 +419,8 @@ def test_a_copy_changed_while_the_removal_runs_stops_it_there(app_dir, at_remova
     if model_store._HOLD_COPIES:
         # The change never happens: the held copy refuses the write, so it still holds the bytes that were compared, and the
         # removal goes on to its end.
-        assert refused == [B] and (dst / "blobs" / B).read_bytes() != b"weights-X"
-        assert removed[:2] == [A, B] and out["ok"] is True and not (src / "blobs" / B).exists()
+        assert refused == [B] and (dst / "blobs" / B).read_bytes() == b"weights-b"
+        assert removed == [A, B, MF] and out["removed"] == 3 and out["ok"] is True and not (src / "blobs" / B).exists()
         return
     assert not refused
     assert removed == [A] and out["removed"] == 1 and out["ok"] is False and out["not_verified"] == 1
