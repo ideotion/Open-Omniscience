@@ -289,6 +289,7 @@ def test_setup_logging_rewrites_the_old_lines(tmp_path: Path, monkeypatch):
     logging.getLogger(name).handlers.clear()
     try:
         lg = lc.setup_logging(name, "api.log")
+        lc.scrub_api_log_for_server(name, "api.log")  # row 1255: the server's start path, no longer setup_logging
         assert MARK not in (tmp_path / "api.log").read_text(encoding="utf-8")
         lg.info("after")
     finally:
@@ -329,6 +330,7 @@ def test_setup_logging_warns_when_a_file_is_left(tmp_path: Path, monkeypatch, ca
     try:
         with caplog.at_level(logging.WARNING, logger=name):
             lc.setup_logging(name, "api.log")
+            lc.scrub_api_log_for_server(name, "api.log")
         assert any("could not be removed from 1 api log item" in r.getMessage() for r in caplog.records)
     finally:
         for h in list(logging.getLogger(name).handlers):
