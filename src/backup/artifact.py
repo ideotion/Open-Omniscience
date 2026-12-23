@@ -1453,10 +1453,11 @@ def seal_staged_members(staged: StagedArtifact, stage_a_timings: dict[str, float
         try:
             _seal_staged(staged.custody_path)
             _disarm_staged(staged.custody_path)
-        except staged_key.StagedSchemaRefused as exc:
+        except staged_key.StagedSchemaRefused:
             # Row 432: the custody log is refused and left out, the import goes on, in the words the merge uses when it
-            # refuses one itself (merge_custody); a damaged or unsealable one still stops the import, as before.
-            staged.custody_refused = record_text(exc)
+            # refuses one itself (merge_custody, row 1196: words that name the custody log); a damaged or unsealable one
+            # still stops the import, as before.
+            staged.custody_refused = staged_key.CUSTODY_REFUSED
             staged.custody_path.unlink(missing_ok=True)
             staged_key.forget(staged.custody_path)
             staged.custody_path = None
