@@ -60,7 +60,8 @@ _EXEMPT = {
     ),
     "mount": (
         "tests/test_uninstall_device_boundary_row1289.py mounts a real tmpfs or bind mount only as root on Linux; CI runs the suite as a normal user, "
-        "so those tests skip there by design and the same cases run against a simulated other device on every runner"
+        "so those tests skip there by design. The other-device cases also run simulated (a stat prelude) on the POSIX legs; the watcher's mount-table, "
+        "holds-the-wiped-folder, link-to-another-disk and by-handle-around cases run only where a root run can mount"
     ),
     "flock": "tests/test_launcher_records_race.py asserts flock is ABSENT from a filtered PATH to test the launcher's no-flock path; it is not a skip gate",
     "ollama": (
