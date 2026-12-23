@@ -380,6 +380,21 @@
     // Drawn in the page's language, like every t() line: a surface follows a language switch when it redraws. (A
     // keyed constant could go in as English for the i18n walker to re-translate on a switch, but the walker skips
     // every [data-i18n-dyn] container, where that English would then stand unlabelled.)
+    // The notes a counted law diff carries (row 1278, src/law/track.py COUNTED_NOTES): fixed
+    // sentences stored as '# ' lines. ooLawDiffNote gives a note's translated text, or null for
+    // any other line (a '#' line that is not ours stays as stored). Both law diff views use it.
+    const OO_LAW_DIFF_NOTES = new Set([
+      "# Counted, not aligned (the changed part is too large to align quickly): a passage that only moved is not shown.",
+      "# Removed and added lines alternate in groups of 100, each in its text's order.",
+      "# More lines changed than are shown here.",
+      "# No line was added or removed: the text was only reordered.",
+    ]);
+    function ooLawDiffNote(line) {
+      if (!OO_LAW_DIFF_NOTES.has(line)) return null;
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : (s) => s;
+      return t(line.slice(2));
+    }
+
     // Row 1276 (R1125): the PDF reader's refusals, in the active language. The server stores
     // "refused by a safety limit (<cause>)", "<n> of <m> pages unreadable" or "... ended
     // unexpectedly (code <c>)" (src/ingest/pdf.py's REASON_* sentences);
