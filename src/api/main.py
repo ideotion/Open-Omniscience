@@ -1194,11 +1194,6 @@ async def lifespan(app: FastAPI):
     _boot_open_left = _stop_background_open(15.0)
     if _boot_open_left is not None:
         logger.warning("the background open of the database was still running at the shutdown disposal")
-    # Row 1285: the startup upkeep an unlock started, and the boot sequence, end at their next step (the stop above) and are waited
-    # for, bounded, so neither is still logging when the interpreter finalises. One still running is closed to the database below.
-    _upkeep_left = _join_upkeep_threads(10.0)
-    if _upkeep_left:
-        logger.warning("startup upkeep still running at the shutdown disposal: %s", ", ".join(_upkeep_left))
 
     # S0.2: stamp the teardown's own phases. The sentinel used to hold two states,
     # so a death DURING this window — stopping the scheduler thread, then disposing a
@@ -1292,6 +1287,14 @@ async def lifespan(app: FastAPI):
         stop_forkserver()
     except Exception as exc:  # noqa: BLE001 - best-effort shutdown
         log_failure(logger, "Error ending the re-index worker processes on shutdown", exc, level=logging.WARNING)
+    # Row 1285: the startup upkeep an unlock started, and the boot sequence, were told to stop with the background open (their next
+    # step does not start) and their long steps by the stops above (the check, the index build, the top lists, the repair, the jobs);
+    # they are waited for here, bounded, while the database is still open to them, so neither is still logging when the interpreter
+    # finalises. Here rather than first, so this deadline overlaps the ones above instead of adding to them. One still running is
+    # closed to the database just below.
+    _upkeep_left = _join_upkeep_threads(10.0)
+    if _upkeep_left:
+        logger.warning("startup upkeep still running at the shutdown disposal: %s", ", ".join(_upkeep_left))
     # A job past the deadline keeps its thread, and the disposal below would not stop it writing: the pool opens a fresh connection on
     # its next checkout. From here on the database is closed to jobs (those threads by name, any job thread, their helper threads and
     # the manual collection pass), whatever the wait found, even if the wait itself failed (R689).

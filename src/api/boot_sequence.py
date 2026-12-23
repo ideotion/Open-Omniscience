@@ -205,6 +205,8 @@ class _SlowWatch:
         timer.start()
 
     def _fire(self) -> None:
+        if _STOP.is_set():
+            return  # row 1285: nothing said, and no next look armed, once the shutdown began
         if self._first:
             self._first = False
             _warn_still_running(self.name, self.holds)
@@ -509,6 +511,10 @@ def run(warm: Callable[[], None]) -> None:
         with _LOCK:
             _STATE["warm"] = "done"
     _timed("rollup", _rollup_first_build, holds="the re-index")
-    if not _STOP.is_set():  # row 1285: no thread started after the shutdown began
+    if _STOP.is_set():  # row 1285: no thread started after the shutdown began
+        with _LOCK:
+            if "idle-warmup" in _STEPS:
+                _STEPS["idle-warmup"].update(state="skipped", detail={"stopped_by": "shutdown"})
+    else:
         _start_idle_warmup()  # its own thread: it waits for quiet moments, and nothing later waits for it
     _timed("reindex-resume", _start_reindex, holds="nothing")

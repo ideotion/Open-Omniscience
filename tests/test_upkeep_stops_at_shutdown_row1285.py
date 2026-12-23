@@ -72,7 +72,7 @@ def test_a_step_the_shutdown_refused_ends_the_upkeep_with_one_info_line(main_mod
     assert later == [], "a step after the refused one still ran"
     refusal = _records(caplog, "super-group seeding failed")
     assert len(refusal) == 1 and refusal[0].levelno == logging.INFO
-    assert refusal[0].getMessage().endswith("stopped by the shutdown (the database is closed to this job)")
+    assert refusal[0].getMessage().endswith("stopped, the database is closed to this job")
     assert not [r for r in caplog.records if r.name == main_mod.logger.name and r.levelno >= logging.WARNING and r.exc_text]
     assert not _records(caplog, " started")
     stopped = _records(caplog, "the startup upkeep stopped at the shutdown")
@@ -187,6 +187,9 @@ _QUIT_DURING_UPKEEP = textwrap.dedent(
 
 
 def test_quitting_during_the_upkeep_exits_zero_after_the_clean_shutdown_stamp(tmp_path):
+    """The guard is the upkeep thread outliving the shutdown (and "started" after "shut down cleanly"): the abort itself depends on a
+    stderr write landing at finalisation and does not reproduce on demand; on main this test fails on ``alive``. The boot sequence
+    is not started here (``OO_NO_SCHEDULER=1``): its stop is pinned in-process above."""
     env = dict(os.environ, OO_DATA_DIR=str(tmp_path), OO_DB_PLAINTEXT="1", OO_DB_PASSPHRASE="", OO_NO_SCHEDULER="1")
     proc = subprocess.run(
         [sys.executable, "-c", _QUIT_DURING_UPKEEP], capture_output=True, text=True, cwd=str(_REPO), env=env, timeout=240
