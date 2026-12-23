@@ -2644,8 +2644,10 @@
       // (src/backup/merge.py _refuse_unwindowable_keys, src/backup/staged_key.py _unknown_collation). The table and the column
       // are plain names; nothing else of the server's text is shown in another language.
       // The volume restore (and an import-queue volume item) puts "could not restore this backup: " before a refusal raised
-      // while the backup is staged (backup/merge.py classify_restore_error), so the staging refusals arrive with it there.
-      const _rs = s.trim().replace(/^could not restore this backup: /, "");
+      // while the backup is staged (backup/merge.py classify_restore_error), so the staging refusals arrive with it there. A
+      // legacy single-file queue item keeps the HTTP error's own text, "400: <sentence>" or "500: could not restore ..." (row
+      // 1209). Only whole sentences below are compared, so nothing else is rewritten by these strips.
+      const _rs = s.trim().replace(/^(?:400|409|500): /, "").replace(/^could not restore this backup: /, "");
       const _keyRow = /^the backup's corpus table ([A-Za-z_][A-Za-z0-9_]*) holds a row whose ([A-Za-z_][A-Za-z0-9_]*) is not a whole number; it was not read$/.exec(_rs);
       if (_keyRow) {
         return tf("The backup's table {table} holds a row whose {column} is not a whole number, so the backup was not imported. Nothing was changed.", { table: iso(_keyRow[1]), column: iso(_keyRow[2]) });
@@ -2674,8 +2676,40 @@
       if (_rs === "the backup's corpus holds a table whose columns could not be read; it was not read") {
         return t("The backup holds a table whose columns could not be read, so it was not imported. Nothing was changed.");
       }
+      // Row 1209: a definition of a kind SQLite has but the app never writes (src/backup/staged_key.py _DEFINITION_UNKNOWN_KIND).
+      if (_rs === "the backup's corpus holds a definition of an unknown kind; it was not read") {
+        return t("The backup holds a database definition of a kind this app does not make, so it was not imported. Nothing was changed.");
+      }
       if (_rs === "the backup's corpus holds a definition whose name or text is not text; it was not read") {
-        return t("The backup holds a database definition whose name or text is not text, so it was not imported. Nothing was changed.");
+        return t("The backup holds a database definition (such as a table or index) that is not stored as text, so it was not imported. Nothing was changed.");
+      }
+      // Row 1209 (reads): the older staged-schema refusals (src/backup/staged_key.py check_staged_schema and the drop of
+      // the backup's own triggers and views) reach the page translated on the same paths.
+      if (_rs === "the backup's corpus holds a trigger this app does not make; it was not read") {
+        return t("The backup holds a trigger this app does not make, so it was not imported. Nothing was changed.");
+      }
+      if (_rs === "the backup's corpus holds a view this app does not make; it was not read") {
+        return t("The backup holds a view this app does not make, so it was not imported. Nothing was changed.");
+      }
+      if (_rs === "the backup's corpus holds a generated column this app does not make; it was not read") {
+        return t("The backup holds a generated column this app does not make, so it was not imported. Nothing was changed.");
+      }
+      if (_rs === "the backup's corpus holds a virtual table this app does not make; it was not read") {
+        return t("The backup holds a virtual table this app does not make, so it was not imported. Nothing was changed.");
+      }
+      if (_rs === "the backup's corpus holds a trigger or view that could not be removed; it was not read") {
+        return t("The backup holds a trigger or view that could not be removed, so it was not imported. Nothing was changed.");
+      }
+      // Row 1209: the staged copy's own refusals (src/backup/staged_key.py NOT_PREPARED, IN_USE_HERE and IN_USE) reach
+      // the page translated on the same paths.
+      if (_rs === "the backup's copy could not be prepared for the import, so nothing was read from it") {
+        return t("The backup's copy could not be prepared for the import, so nothing was read from it.");
+      }
+      if (_rs === "the staged copy of the backup was open elsewhere in this app, so nothing was read from it") {
+        return t("The staged copy of the backup was open elsewhere in this app, so nothing was read from it.");
+      }
+      if (_rs === "another program is using the staged copy of the backup") {
+        return t("Another program is using the staged copy of the backup.");
       }
       // R795 (row 330) and row 337: the early passphrase check's refusals (src/backup/stream_backup.py, and the import
       // queue's in src/backup/import_queue.py) and the two crypto refusals of rows 312 and 329 (src/safety/crypto.py).
