@@ -41,6 +41,11 @@ def _read_version() -> str:
         return "0+unknown"
 
 
+# Row 1021 (R1062): the record of standard-library SQLite opens, installed before any module of the app can open a file.
+from . import sqlite_opens as _sqlite_opens
+
+_sqlite_opens.install()
+
 __version__ = _read_version()
 __author__ = "Open-Omniscience Team"
 __license__ = "GPLv3"
