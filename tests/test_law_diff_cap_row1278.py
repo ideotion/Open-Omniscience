@@ -249,11 +249,12 @@ def test_the_ai_prompt_gets_the_changes_without_the_notes():
     from src.law.summarize import _build_prompt
 
     doc = SimpleNamespace(title="Act", jurisdiction="gb")
-    rev = SimpleNamespace(diff="\n".join([track.COUNTED_DIFF_NOTE, track.COUNTED_ORDER_NOTE, "-a", "+b"]))
+    rev = SimpleNamespace(diff="\n".join([track.COUNTED_DIFF_NOTE, track.COUNTED_ORDER_NOTE, "-a", "+b"]),
+                          flag_reasons=None)
     prompt = _build_prompt(doc, rev)
     assert "#" not in prompt and "found by counting lines" in prompt
     assert prompt.endswith("-a\n+b")
-    plain = _build_prompt(doc, SimpleNamespace(diff="-a\n+b"))
+    plain = _build_prompt(doc, SimpleNamespace(diff="-a\n+b", flag_reasons=None))
     assert "counting" not in plain
 
 
