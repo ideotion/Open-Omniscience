@@ -250,14 +250,30 @@ def _brings_in_the_child(rel: str, tree: ast.AST) -> list[str]:
     syntax tree: no import of it in any form (absolute, relative, several on one line, bracketed); no string that
     names it outside a docstring, so no loader (importlib, runpy, exec, a file loader) can be handed its name
     or path, by position, keyword or variable; and its path ``_CHILD_SCRIPT`` is used only by the parent, and
-    there only as an item of the argument list a new process is started with."""
+    there only as an item of the argument list ``Popen`` starts the new process with (the file name only inside
+    that path's one assignment). A name built at run time, or a loop importing every module of a package, is
+    beyond a source check; the child also sets its limits only when run as a script, never when imported."""
     docstrings = {
         id(body[0].value)
         for node in ast.walk(tree)
         if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
         and (body := node.body) and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant)
     }
-    in_argv = {id(e) for node in ast.walk(tree) if isinstance(node, ast.List) for e in node.elts}
+    # The parent's two allowed uses: the literal file name inside the one assignment of ``_CHILD_SCRIPT``,
+    # and the path as an item of the argument list that is the first argument of ``Popen``.
+    in_definition = {
+        id(sub)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "_CHILD_SCRIPT" for t in node.targets)
+        for sub in ast.walk(node)
+    }
+    in_argv = {
+        id(e)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and (node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")) == "Popen"
+        and node.args and isinstance(node.args[0], ast.List)
+        for e in node.args[0].elts
+    }
     found: list[str] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -266,10 +282,10 @@ def _brings_in_the_child(rel: str, tree: ast.AST) -> list[str]:
             if (node.module or "").split(".")[-1] == "pdf_child" or any(a.name in {"pdf_child", "*", "_CHILD_SCRIPT"} for a in node.names):
                 found.append(f"line {node.lineno}")
         elif isinstance(node, ast.Constant) and isinstance(node.value, str) and "pdf_child" in node.value:
-            if id(node) not in docstrings and not (rel == _PARENT and node.value == "pdf_child.py"):
+            if id(node) not in docstrings and not (rel == _PARENT and id(node) in in_definition):
                 found.append(f"line {node.lineno}")
         elif isinstance(node, (ast.Name, ast.Attribute)) and (node.id if isinstance(node, ast.Name) else node.attr) == "_CHILD_SCRIPT":
-            defined = isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
+            defined = isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store) and id(node) in in_definition
             if rel != _PARENT or not (defined or id(node) in in_argv):
                 found.append(f"line {node.lineno}")
     return found
@@ -312,6 +328,11 @@ def test_the_child_script_is_never_imported_by_the_app():
         ("ingest/pdf.py", "SourceFileLoader('c', _CHILD_SCRIPT).load_module()"),
         ("ingest/pdf.py", "path = _CHILD_SCRIPT"),
         ("ingest/pdf.py", "x = 'src.ingest.pdf_child'"),
+        ("ingest/pdf.py", "exec(open(os.path.join(HERE, 'pdf_child.py')).read())"),
+        ("ingest/pdf.py", "P = os.path.join(HERE, 'pdf_child.py')"),
+        ("ingest/pdf.py", "runpy.run_path([_CHILD_SCRIPT][0])"),
+        ("ingest/pdf.py", "runpy.run_path(*[_CHILD_SCRIPT])"),
+        ("api/x.py", "from src.ingest import pdf\nrunpy.run_path(pdf._CHILD_SCRIPT)"),
         ("api/x.py", "subprocess.Popen([sys.executable, _CHILD_SCRIPT])"),
     ],
 )
