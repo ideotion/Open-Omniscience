@@ -1260,15 +1260,25 @@
       if (!head || !head.run_id) return head || null;
       const members = reports.filter((r) => r && r.run_id === head.run_id);
       if (members.length < 2) return head;
-      const whole = members.every((r) => r.articles != null && r.articles_basis === "merged");
-      const failed = members.find((r) => r.outcome && r.outcome !== "ok");
+      // Row 1246: the run's left-out report names backups that added nothing and did not run. It is counted on the
+      // line, never in the article total (it has no figure, and a 0 would be a count) or the outcome.
+      const ran = members.filter((r) => r.kind !== "leftout");
+      const leftOut = members.reduce((a, r) => a + (r.kind === "leftout" ? Number(r.left_out_total || 0) : 0), 0);
+      // One backup ran: its own report is the run's figure, exactly as before a left-out report sat beside it.
+      if (ran.length === 1) return { ...ran[0], left_out_total: leftOut };
+      const whole = ran.length > 0 && ran.every((r) => r.articles != null && r.articles_basis === "merged");
+      const failed = ran.find((r) => r.outcome && r.outcome !== "ok");
+      // The line stands on the newest report that RAN (its link, kind and outcome), never on the left-out one, whatever
+      // order the files' times put them in.
+      const top = ran[0] || head;
       return {
-        ...head,
-        articles: whole ? members.reduce((a, r) => a + Number(r.articles || 0), 0) : null,
-        articles_basis: whole ? "merged" : head.articles_basis,
-        outcome: failed ? failed.outcome : head.outcome,
+        ...top,
+        articles: whole ? ran.reduce((a, r) => a + Number(r.articles || 0), 0) : null,
+        articles_basis: whole ? "merged" : top.articles_basis,
+        outcome: failed ? failed.outcome : top.outcome,
         newly_followed: members.reduce((a, r) => a + Number(r.newly_followed || 0), 0),
         lanes_owed: members.reduce((a, r) => a + Number(r.lanes_owed || 0), 0),
+        left_out_total: leftOut,
       };
     }
 
@@ -1296,9 +1306,14 @@
       if (Number(rep.lanes_owed) > 0) {
         bits.push(`<span style="color:var(--caveat)" title="${esc(t("Import this backup again once the import queue has finished. Its living sources merge then; its articles are not imported twice."))}">${esc(t("Living sources not merged yet"))}</span>`);
       }
+      // Row 1246: backups the import left out (wrong or unchecked passphrase), counted; the history names them.
+      if (Number(rep.left_out_total) > 0) {
+        bits.push(`<span style="color:var(--caveat)">${esc(ooLabelText(t("Left out"), fmtNum(Number(rep.left_out_total), 0)))}</span>`);
+      }
       // Coloured text, never the toast `.note` box inside a sentence (Y2, as I9 did for
       // the run header): the box's padding and shadow broke the one quiet line apart.
-      if (rep.outcome && rep.outcome !== "ok") {
+      // A left-out report on its own is not a run that failed: its outcome word says what it records.
+      if (rep.outcome && rep.outcome !== "ok" && rep.kind !== "leftout") {
         bits.push(`<span style="color:var(--err)">${esc(t("did not complete"))}</span>`);
       }
       const href = `/api/backup/import-reports/${encodeURIComponent(rep.filename)}?format=md`;
@@ -3650,6 +3665,14 @@
       return reports.map((r) => {
         const bits = [];
         bits.push(`<b>${esc(fmtDateTime(r.created_at))}</b>`);
+        if (r && r.kind === "leftout") {
+          // Row 1246: the backups an import left out, named with why and what went with them, in the import window's own
+          // sentences. No article figure: they added none, and "not recorded" would say a count was lost.
+          bits.push(`<span style="color:var(--caveat)">${esc(ooLabelText(t("Left out"), fmtNum(Number(r.left_out_total || 0), 0)))}</span>`);
+          const href = `/api/backup/import-reports/${encodeURIComponent(r.filename)}?format=md`;
+          bits.push(`<a href="${href}" target="_blank" rel="noopener">${esc(t("open report"))}</a>`);
+          return `<div>${bits.join(" \u00b7 ")}${_uxImLeftOutHtml({ left_out: r.left_out }, t, tf)}</div>`;
+        }
         if (r.kind) bits.push(`<span class="muted">${esc(r.kind)}</span>`);
         // The backup it came from (I7), isolated for RTL like every folder name (I12).
         if (r.label) bits.push(`<bdi style="overflow-wrap:anywhere">${esc(r.label)}</bdi>`);
@@ -5301,6 +5324,61 @@
         _atRestDoc = await api("/api/system/doctor");
         _renderAtRest();
       } catch (e) { box.textContent = e.message; }
+      _renderAtStartRequest();
+    }
+    // Row 1021 (R1062): a request to encrypt at the next start is said in the panel, with a button that withdraws it.
+    let _atStartSeq = 0;
+    async function _renderAtStartRequest() {
+      const panel = $("atrest-encrypt"); if (!panel) return;
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const mine = ++_atStartSeq;
+      let offer = null;
+      try { offer = await api("/api/system/encrypt-at-next-start"); } catch (_e) { offer = null; }
+      if (mine !== _atStartSeq) return;  // a newer read (after a request or a cancel) draws the line
+      let line = panel.querySelector("#atrest-at-start");
+      if (!offer || !offer.requested) { if (line) line.remove(); return; }
+      if (!line) {
+        line = document.createElement("div");
+        line.id = "atrest-at-start";
+        line.className = "caveat";
+        panel.insertBefore(line, panel.firstChild ? panel.firstChild.nextSibling : null);
+      }
+      line.replaceChildren();
+      const words = document.createElement("span");
+      ooLive(words, () => t("Encryption is asked for the next start: when the app starts again, it asks for the passphrase before it opens anything, and is unavailable while it encrypts. Until then the library stays NOT encrypted."));
+      const cancel = document.createElement("button");
+      cancel.type = "button";
+      cancel.className = "secondary";
+      ooLive(cancel, () => t("Cancel the encryption at the next start"));
+      cancel.addEventListener("click", async (ev) => {
+        if (ev.isTrusted !== true) return;
+        cancel.disabled = true;
+        try {
+          await api("/api/system/encrypt-at-next-start", { method: "POST", body: JSON.stringify({ cancel: true }) });
+          toast(t("The encryption at the next start is cancelled."), "ok");
+        } catch (e) { toast(String(e.message || e), "err"); }
+        _renderAtStartRequest();
+      });
+      line.append(words, " ", cancel);
+    }
+    // Row 1021 (R1062): after a refusal for room, offer the encryption at the next start where two copies fit and three do not.
+    // The passphrase typed here is not sent or kept: it is asked again at that start.
+    async function _offerAtNextStart(msg) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf
+        : ((str, vars) => str.replace(/\{(\w+)\}/g, (m, k) => (vars && vars[k] != null) ? String(vars[k]) : m));
+      let offer = null;
+      try { offer = await api("/api/system/encrypt-at-next-start"); } catch (_e) { return; }
+      if (!offer || !offer.offered) return;
+      const ask = tf("Encrypting now needs about {now} free for the store \"{store}\" (three copies of it), and {free} is free. At the next start, before anything in the app opens it, about {start} is enough (two copies).", { now: offer.needed_now, store: t(offer.store), free: offer.free, start: offer.needed_at_start })
+        + "\n\n" + t("Encrypt at the next start instead? When the app starts again it says the library is not encrypted yet, asks for the passphrase twice, and is unavailable while it encrypts. Your passphrase is not kept until then: you type it again at that start. You can also start without encrypting.");
+      if (!confirm(ask)) return;
+      try {
+        await api("/api/system/encrypt-at-next-start", { method: "POST", body: JSON.stringify({ consent: true }) });
+        ooLive(msg, () => t("Encryption is asked for the next start. Restart the app to encrypt."));
+        toast(t("Encryption is asked for the next start. Restart the app to encrypt."), "ok");
+      } catch (e) { ooLive(msg, () => (ooServerText(String(e.message || "")) !== String(e.message || "") ? ooServerText(String(e.message || "")) : t(String(e.message || "")))); }
+      _renderAtStartRequest();
     }
     function _renderAtRest() {
       const box = $("atrest-state"), d = _atRestDoc;
@@ -5402,6 +5480,8 @@
           ? t(partial) + " " + ooServerText(said.slice(partial.length).trim())
           : (ooServerText(said) !== said ? ooServerText(said) : t(said)));
         loadAtRestState();  // a partial run changed the state: the library is encrypted and open with its key
+        // Row 1021: a refusal for room before anything was encrypted may be met at the next start with two copies instead of three
+        if (said.startsWith("Not enough free space to encrypt the store")) _offerAtNextStart(msg);
       }
       finally { btn.disabled = false; }
     }
