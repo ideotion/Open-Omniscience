@@ -242,6 +242,9 @@ def reader_payload(db: Session, page: WikiPage) -> dict:
                 "dating": "edit" if edited is not None else "observed",
                 "has_text": r["text"] is not None,
                 "delta_bytes": r["delta"],
+                # One payload shape with the law reader (R1136): a wiki revision is never
+                # recorded as a reorder-only version.
+                "reordered": False,
                 "local_url": None,
                 "external_url": revision_url(page.wiki, r["revid"])
                 if str(r["revid"]).isdigit()
