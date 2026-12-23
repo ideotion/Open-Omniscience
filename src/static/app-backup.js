@@ -5878,6 +5878,7 @@
     // Row 1286: why the app folder asked for is kept (src/safety/uninstall.py NOTE_APP_FOLDER_REFUSED, the same keys).
     const _APP_FOLDER_REFUSED = {
       python_packages: "The app folder {path} is kept: it is, or holds, a Python packages folder that other programs use too (the app was installed with pip). To remove the app there, run: pip uninstall open-omniscience",
+      installed_packages: "The app folder {path} is kept: Python packages were installed straight into it (it holds their .dist-info folders), so other programs may use what is in it.",
       interpreter_folder: "The app folder {path} is kept: it sits inside a Python installation's folder, or holds a Python environment other than its own .venv, so nothing in it is deleted.",
       home: "The app folder {path} is kept: it is, or holds, your home folder.",
       root: "The app folder {path} is kept: it is the root of a drive or of the file system.",
@@ -5892,7 +5893,8 @@
         () => `<bdi translate="no" dir="ltr"><code>${esc(String(path || ""))}</code></bdi>`);  // a function: "$&" in a folder name stays text
       const nL = (p.launchers || []).length;
       const lines = [
-        esc(p.venv ? t("Will remove the virtualenv.") : t("No virtualenv found.")),
+        // row 1286: a .venv that is there but kept is said, with why, never "No virtualenv found."
+        p.venv ? esc(t("Will remove the virtualenv.")) : (p.venv_kept ? withPath("The virtualenv {path} is kept: the folder it is in is not the app's own install folder.", p.venv_kept) : esc(t("No virtualenv found."))),
         esc(nL === 0 ? t("No desktop launchers found.")
           : nL === 1 ? tfp("Will remove {n} desktop launcher.", { n: fmtNum(1, 0) })
             : tfp("Will remove {n} desktop launchers.", { n: fmtNum(nL, 0) })),
@@ -5946,7 +5948,7 @@
         try {
           const plan = await api(`/api/safety/uninstall/plan?mode=${encodeURIComponent(sel.mode)}&remove_folder=true&wipe_data=${sel.wipe_data}`);
           const why = plan.app_folder_refused && _APP_FOLDER_REFUSED[plan.app_folder_refused.why];
-          if (why) folderLine = t(why).replace("{path}", plan.app_folder_refused.path);
+          if (why) { const where = plan.app_folder_refused.path; folderLine = t(why).replace("{path}", () => where); }
         } catch (_e) { folderLine = t("The app folder is deleted only if it is the app's own install folder."); }
         msg += "\n" + folderLine;
       }

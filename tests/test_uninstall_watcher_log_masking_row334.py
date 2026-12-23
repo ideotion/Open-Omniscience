@@ -18,7 +18,7 @@ import os
 import subprocess
 import sys
 
-from tests._app_install import mark_app_install
+from tests._app_install import mark_app_install, with_app_ident
 from tests._watcher_script import watcher_file
 from tests.js_source_helper import python_function_source
 
@@ -29,7 +29,7 @@ def _run(tmp_path, plan: dict, home) -> tuple[str, int]:
     dead = subprocess.Popen([sys.executable, "-c", "pass"])
     dead.wait()
     env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home)}
-    subprocess.run([sys.executable, watcher_file(_WATCHER_SRC), str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), timeout=60, check=True, env=env)
+    subprocess.run([sys.executable, watcher_file(_WATCHER_SRC), str(dead.pid)], input=(json.dumps(with_app_ident(plan)) + "\n").encode("ascii"), timeout=60, check=True, env=env)
     return (tmp_path / "audit.log").read_text(encoding="utf-8"), dead.pid
 
 

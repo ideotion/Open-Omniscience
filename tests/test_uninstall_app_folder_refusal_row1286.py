@@ -22,7 +22,7 @@ from pathlib import Path
 import pytest
 
 import src.safety.uninstall as U
-from tests._app_install import mark_app_install
+from tests._app_install import mark_app_install, with_app_ident
 from tests._watcher_script import watcher_file
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -144,7 +144,7 @@ def test_a_folder_packages_were_installed_into_is_refused(tmp_path, monkeypatch)
     monkeypatch.setattr(U, "_interpreter_folders", lambda: [])
     project = mark_app_install(tmp_path / "my-project")
     (project / "open_omniscience-0.6.0.dist-info").mkdir()
-    assert U.app_folder_refusal(project) == "python_packages"
+    assert U.app_folder_refusal(project) == "installed_packages"
 
 
 def test_a_packages_folder_name_is_refused_in_any_case(tmp_path, monkeypatch):
@@ -220,7 +220,7 @@ def _watch(tmp_path: Path, plan: dict) -> str:
     home = tmp_path / "watch-home"
     home.mkdir(exist_ok=True)
     plan = {"files": [], "venv": None, "audit_log": str(tmp_path / "audit.log"), **plan}
-    subprocess.run([sys.executable, watcher_file(U._WATCHER_SRC), str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"),
+    subprocess.run([sys.executable, watcher_file(U._WATCHER_SRC), str(dead.pid)], input=(json.dumps(with_app_ident(plan)) + "\n").encode("ascii"),
                    timeout=120, check=True, env={**os.environ, "HOME": str(home), "USERPROFILE": str(home)})
     return (tmp_path / "audit.log").read_text(encoding="utf-8")
 
@@ -258,11 +258,62 @@ def test_the_watcher_keeps_a_folder_holding_the_home_folder(tmp_path):
     dead = subprocess.Popen([sys.executable, "-c", "pass"])
     dead.wait()
     plan = {"files": [], "venv": None, "audit_log": str(tmp_path / "audit.log"), "app_folder": str(app)}
-    subprocess.run([sys.executable, watcher_file(U._WATCHER_SRC), str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"),
+    subprocess.run([sys.executable, watcher_file(U._WATCHER_SRC), str(dead.pid)], input=(json.dumps(with_app_ident(plan)) + "\n").encode("ascii"),
                    timeout=120, check=True, env={**os.environ, "HOME": str(home), "USERPROFILE": str(home)})
     text = (tmp_path / "audit.log").read_text(encoding="utf-8")
     assert (app / "install.sh").exists(), text
     assert "app folder KEPT" in text, text
+
+
+def test_the_spawned_watcher_is_handed_the_folder_identity(tmp_path, monkeypatch, fake_watcher_spawn, watcher_popen):
+    """The identity planned reaches the real watcher's stdin (the spawn builds its own payload from the plan's keys)."""
+    _home(tmp_path, monkeypatch)
+    monkeypatch.setattr(U, "_interpreter_folders", lambda: [])
+    app = mark_app_install(tmp_path / "app")
+    plan = U.plan_uninstall(app, remove_folder=True)
+    U._default_spawn(plan, 1)
+    st = os.stat(app)
+    assert watcher_popen["plan"]["app_folder_ident"] == [st.st_dev, st.st_ino]
+
+
+def test_the_watcher_keeps_a_planned_folder_without_its_identity(tmp_path):
+    app = mark_app_install(tmp_path / "app")
+    text = _watch(tmp_path, {"app_folder": str(app), "app_folder_ident": None})
+    assert (app / "install.sh").exists(), text
+    assert "app folder KEPT" in text, text
+
+
+def test_the_offline_installers_bundled_python_goes_with_the_app_folder(tmp_path, monkeypatch):
+    """install-offline.sh unpacks Python into <app>/.python-runtime and builds .venv on it: the app's own, not someone else's."""
+    _home(tmp_path, monkeypatch)
+    app = mark_app_install(tmp_path / "app")
+    runtime = app / ".python-runtime"
+    (runtime / "bin").mkdir(parents=True)
+    (runtime / "lib" / "python3.13").mkdir(parents=True)
+    (app / ".venv").mkdir()
+    (app / ".venv" / "pyvenv.cfg").write_text(f"home = {runtime / 'bin'}\nversion = 3.13.1\n", encoding="utf-8")
+    monkeypatch.setattr(U, "_interpreter_folders", lambda: [str(app / ".venv"), str(runtime), str(runtime / "lib" / "python3.13")])
+    assert U.app_folder_refusal(app) is None
+    plan = U.plan_uninstall(app)
+    assert plan["venv"] == str(app / ".venv") and plan["venv_kept"] is None, plan
+    elsewhere = tmp_path / "other-python"  # a venv home outside the folder never exempts anything inside it
+    (app / ".venv" / "pyvenv.cfg").write_text(f"home = {elsewhere / 'bin'}\n", encoding="utf-8")
+    assert U.app_folder_refusal(app) == "interpreter_folder"
+    assert U.plan_uninstall(app)["venv"] == str(app / ".venv")  # the app's own venv still goes in every mode
+
+
+def test_a_kept_venv_is_said_not_hidden(tmp_path, monkeypatch):
+    _home(tmp_path, monkeypatch)
+    folder = tmp_path / "somebody-elses"
+    (folder / ".venv").mkdir(parents=True)
+    plan = U.plan_uninstall(folder)
+    assert plan["venv"] is None and plan["venv_kept"] == str(folder / ".venv"), plan
+    res = U.request_uninstall(confirm=True, src_dir=folder, _spawn=lambda *a: None, _arm_shutdown=lambda: None)
+    assert U.NOTE_VENV_KEPT in [p["i18n"] for p in res["note_parts"]], res["note_parts"]
+    js = (ROOT / "src" / "static" / "app-backup.js").read_text(encoding="utf-8")
+    assert 'p.venv_kept ? withPath("The virtualenv {path} is kept' in js
+    for loc in sorted(LOCALES.glob("*.json")):
+        assert "{path}" in json.loads(loc.read_text(encoding="utf-8"))[U.NOTE_VENV_KEPT], loc.name
 
 
 def test_the_watcher_still_removes_the_app_install_folder(tmp_path):
