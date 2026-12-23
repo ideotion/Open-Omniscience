@@ -242,10 +242,10 @@ def _trigger(plain: str, math_rows: Sequence[tuple[str, ...]]) -> dict:
 #: no mark (never fired, its query or filters edited, or merged in from a backup, which keeps its firing history) counts every
 #: match as new (watches.py ``_evaluate_each``).
 WATCH_NEW_HINT = (
-    "Counts articles added to your library since the watch last fired. Once it has fired, an article updated in place (a "
-    "Wikipedia page, a law, a hazard or a statistics series that changed) keeps its place and is not counted as new, so a "
-    "revision alone does not fire it again. Before its first firing, after its query or filters are edited, or when it came "
-    "from a merged backup, every match counts as new."
+    "Counts articles added to your library since the watch last fired, and the articles it last fired on that were updated "
+    "in place since (a Wikipedia page, a law, a hazard or a statistics series that changed), each once. Only the 500 most "
+    "recently added articles of its last firing are compared, so a revision of an older one is not counted. Before its first "
+    "firing, after its query or filters are edited, or when it came from a merged backup, every match counts as new."
 )
 
 

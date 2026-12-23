@@ -16,7 +16,9 @@ By ruling, deliberately MINIMAL and honest:
   * fires on a real COUNT crossing a USER-SET threshold — never a fabricated urgency
     or score; the Lead card states the count + the query, nothing inflated.
   * fires only on genuinely NEW evidence — ``last_seen_ids`` records the previous
-    firing set so a watch never re-alarms on the same articles every pass.
+    firing set so a watch never re-alarms on the same articles every pass, and
+    ``last_seen_hashes`` the content hash of each article it kept, so an article revised in
+    place (a Wikipedia page, a law, a hazard, a statistics series) counts as new once (row 1248).
   * the matcher reuses the SAME search the user sees (FTS5 ``search_ids``), so a watch
     means exactly what searching for its query means -- which since `S04-07` (Q510 = a)
     includes the cross-language CONCEPT: a watch on "climate" watches the ring. That
@@ -52,6 +54,10 @@ Matcher = Callable[[Session, str], "list[int] | None"]
 # The stored ids of the last firing, bounded; its highest id is the watch's mark: an in-window match above it was
 # ingested since the watch last fired (row 1146).
 _MAX_SEEN = 500
+# Row 1248 (R1117 option C): the content hash (the stored ``Article.hash``) of each article a firing kept, the same at most
+# _MAX_SEEN, as JSON ``{"<article id>": "<hash>"}``. A kept article whose hash has changed since was revised in place and
+# counts as new once. NULL (every watch before this column, a merged one, an edited one) compares nothing: the first pass
+# that finds it NULL only records, so an upgrade or a merge never fires a watch by itself.
 # The ids a firing stores and carries (row 1138), newest first: the highest this many (latest ingested). It is the most
 # the analysis window opens from an id list (``openAnalysisForIds`` in app-analysis.js keeps 5,000), so the set a
 # surface names is the set it opens. Its COUNT is never capped ("a cap may bound which EXAMPLES are listed; it must
@@ -367,6 +373,54 @@ def _id_list(blob: str | None) -> list[int]:
     return [x for x in loaded if type(x) is int and 0 < x < 2**63]
 
 
+def _hash_map(blob: str | None) -> dict[int, str] | None:
+    """The kept articles' content hashes (row 1248), or None when none is recorded or the stored text is not a form a
+    writer of ours produces: None compares nothing, so unreadable text never fires a watch."""
+    if not blob:
+        return None
+    try:
+        loaded = json.loads(blob)
+    except (ValueError, TypeError, RecursionError):
+        return None
+    if not isinstance(loaded, dict):
+        return None
+    out: dict[int, str] = {}
+    for k, v in loaded.items():
+        if not (isinstance(k, str) and k.isascii() and k.isdigit() and isinstance(v, str) and v):
+            return None
+        aid = int(k)
+        if not 0 < aid < 2**63:
+            return None
+        out[aid] = v
+    return out
+
+
+def _hashes_of(session: Session, ids: Iterable[int]) -> dict[int, str]:
+    """The stored content hash of each of ``ids`` still in the store (at most :data:`_MAX_SEEN` + 1 ids: one IN list)."""
+    wanted = sorted(set(ids))
+    if not wanted:
+        return {}
+    rows = session.execute(select(Article.id, Article.hash).where(Article.id.in_(wanted))).all()
+    return {int(aid): h for aid, h in rows if isinstance(h, str) and h}
+
+
+def _hashes_blob(hashes: dict[int, str]) -> str | None:
+    return json.dumps({str(a): hashes[a] for a in sorted(hashes)}) if hashes else None
+
+
+def _revised(session: Session, recent: Iterable[int], mark: int | None, kept: dict[int, str] | None) -> set[int]:
+    """Row 1248: the in-window matches the watch kept at its last firing whose content hash has changed since: revised in
+    place, so new once. Only kept articles (at most :data:`_MAX_SEEN`) can be compared; a revised article the watch did not
+    keep is not counted (the stated limit)."""
+    if not kept or mark is None:
+        return set()
+    candidates = [a for a in recent if a <= mark and a in kept]
+    if not candidates:
+        return set()
+    now = _hashes_of(session, candidates)
+    return {a for a, h in now.items() if h != kept[a]}
+
+
 # --------------------------------------------------------------------------- #
 # CRUD (the Watches view: create / list / edit / enable-disable / delete)
 # --------------------------------------------------------------------------- #
@@ -629,12 +683,14 @@ def update_watch(session: Session, watch_id: int, **fields) -> Watch | None:
     if new_query and new_query != w.query:
         w.query = str(fields["query"]).strip()
         w.last_seen_ids = None  # a different question: everything it matches is new to it (row 1146)
+        w.last_seen_hashes = None  # and nothing kept to compare (row 1248)
     if "threshold" in fields and fields["threshold"] is not None:
         w.threshold = max(0, int(fields["threshold"]))
     if "filters" in fields and fields["filters"] is not None:
         blob = _filters_blob(fields["filters"])
         if blob != _stored_filters_blob(w.filters):
             w.last_seen_ids = None  # a different question: everything it matches is new to it (row 1146)
+            w.last_seen_hashes = None  # and nothing kept to compare (row 1248)
         w.filters = blob
     if "window_days" in fields and fields["window_days"] is not None:
         w.window_days = max(1, int(fields["window_days"]))
@@ -784,6 +840,10 @@ def _lower_mark(w: Watch, top: int) -> None:
     if seen and max(seen) > top:
         # An emptied store (top 0) keeps no mark: every article ingested later is new either way.
         w.last_seen_ids = json.dumps(sorted({a for a in seen if a <= top} | {top})) if top > 0 else None
+        # Row 1248: a hash kept for a deleted id would compare a different article that reuses it.
+        kept = _hash_map(w.last_seen_hashes)
+        if kept is not None:
+            w.last_seen_hashes = _hashes_blob({a: h for a, h in kept.items() if a <= top}) if top > 0 else None
 
 
 def _pass_cutoff(pass_now: datetime, window_days: object) -> datetime | None:
@@ -845,6 +905,15 @@ def _evaluate_each(session: Session, now_naive: datetime, matcher: Matcher, stop
             seen = _id_list(w.last_seen_ids)
             mark = max(seen) if seen else None
             n_new = len(recent) if mark is None else sum(1 for a in recent if a > mark)
+            # Row 1248 (R1117 option C): a kept article whose stored content hash changed since the firing was revised in
+            # place, and counts as new once (the firing below records its new hash). Only the kept articles are compared,
+            # by the stored hash, never by a time. A watch with no hashes recorded compares nothing: an upgrade or a merge
+            # never fires it by itself.
+            kept = _hash_map(w.last_seen_hashes) if mark is not None else None
+            if kept is not None:
+                in_mark = set(seen)
+                kept = {a: h for a, h in kept.items() if a in in_mark}
+            n_new += len(_revised(session, recent, mark, kept))
         except stop:
             raise  # the pass's deadline, not this watch's fault: this watch stays unstamped (R695)
         except Exception as exc:  # noqa: BLE001 - one bad watch query must never break the pass
@@ -854,6 +923,10 @@ def _evaluate_each(session: Session, now_naive: datetime, matcher: Matcher, stop
             w.last_evaluated_at = now_naive
             continue
         w.last_evaluated_at = now_naive
+        if mark is not None and kept is None and not (len(recent) >= w.threshold and n_new):
+            # Row 1248: the first pass that finds no hashes (after the upgrade that added them) only records them, for the
+            # articles of its mark, so a later revision of one can be told. It counts nothing.
+            w.last_seen_hashes = _hashes_blob(_hashes_of(session, seen))
         if len(recent) >= w.threshold and n_new:
             # Row 1138: the COUNT is every match in the window; the ids kept with a firing are the _MAX_FIRING_IDS highest
             # (the latest ingested), newest first, so any surface that opens fewer still opens the latest. Every surface
@@ -869,6 +942,8 @@ def _evaluate_each(session: Session, now_naive: datetime, matcher: Matcher, stop
             # Remember this firing set (bounded) so we only fire again on NEW evidence.
             # The 500 highest ids it fired on (the form older versions read) and the store's top: the largest is the mark.
             w.last_seen_ids = json.dumps(sorted(set(listed[:_MAX_SEEN]) | {pass_top}))
+            # Row 1248: and the content hash of each kept article, to tell a later revision in place.
+            w.last_seen_hashes = _hashes_blob(_hashes_of(session, listed[:_MAX_SEEN]))
             row = {"id": w.id, "name": w.name, "query": w.query,
                    "n_articles": len(recent), "new_articles": n_new,
                    "article_ids": listed, "ids_capped": _ids_capped(len(recent), listed)}
