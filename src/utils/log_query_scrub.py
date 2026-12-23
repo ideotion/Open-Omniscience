@@ -7,8 +7,8 @@ whatever the history setting. 0.2.0 to 0.4.0 also wrote a request's whole URL, q
 error's text and, for a database error, the bound values (``[parameters: (...)]``, a search's MATCH text among them). The
 request lines now name the query's length and kind only (``query_shape``).
 
-The lines older versions wrote stay on disk until something takes them out, so at start-up, before the logger opens its file,
-every ``api.log`` file (the rotated ones included) is rewritten without that text:
+The lines older versions wrote stay on disk until something takes them out, so when the server starts (``logging_config.scrub_api_log_for_server``,
+called from ``src.api.main._serve`` only, with the logger's file closed: row 1255) every ``api.log`` file (the rotated ones included) is rewritten without that text:
 
 - a request line in an old shape (anything after "Search request: " or "Export request: " that is not the new shape) keeps its
   time, logger and level and says the query was removed, and the lines a query with a line break spilled onto go with it (up
@@ -52,7 +52,7 @@ _REMOVED = b"query removed (row 1237)"
 #: A request line in any shape but the new one (length and kind; the export's format only as csv, json or "(other)").
 _REQUEST_LINE = re.compile(
     rb"^(" + _HEAD + rb"INFO - (?:Search|Export) request: )"
-    rb"(?!(?:length=\d+, kind=(?:none|words|advanced), limit=\d+, offset=\d+"
+    rb"(?!(?:length=\d+, kind=(?:none|words|advanced), limit=-?\d+, offset=-?\d+"
     rb"|format=(?:csv|json|\(other\)), length=\d+, kind=(?:none|words|advanced)|" + re.escape(_REMOVED) + rb")\r?\n?\Z)"
 )
 _RATE_LINE = re.compile(rb"^(" + _HEAD + rb"WARNING - Rate limit exceeded for [^\n?]*)\?(?!\(" + re.escape(_REMOVED) + rb"\))")
