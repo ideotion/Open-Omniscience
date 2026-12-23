@@ -193,7 +193,7 @@ def test_the_first_pass_records_only_articles_the_watch_matches(db):
     assert _pass(db) == []
 
 
-def test_stored_ids_of_any_length_cost_one_bounded_read_and_never_break_the_pass(db):
+def test_stored_ids_of_any_length_cost_one_bounded_read_and_never_break_the_pass(db, caplog):
     """A restored or hand-edited ``last_seen_ids`` can hold more ids than SQLite takes in one statement; the record-only
     pass and the comparison read at most the 501 highest, and another watch still fires."""
     ids = [_art(db) for _ in range(3)]
@@ -213,9 +213,45 @@ def test_stored_ids_of_any_length_cost_one_bounded_read_and_never_break_the_pass
     assert ids
     db.execute(text("UPDATE watches SET last_seen_hashes = :h WHERE id = :i"), {"h": hashes, "i": bad})
     db.commit()
-    _pass(db)  # compares at most the 501 highest stored ids: no error, nothing logged as a failed watch
-    w = db.get(Watch, bad)
-    assert w.last_evaluated_at is not None
+    import logging
+
+    with caplog.at_level(logging.WARNING):
+        _pass(db)  # compares at most the 501 highest stored ids: no error, nothing logged as a failed watch
+    assert "could not be evaluated" not in caplog.text
+
+
+def test_every_hash_read_is_bounded_to_the_kept_ids(db, monkeypatch, caplog):
+    """Stored ids and hashes longer than a writer of ours keeps are cut to the _MAX_SEEN + 1 highest before any read, in
+    the comparison and in the record-only pass (here with _MAX_SEEN = 2 and ten matching kept ids)."""
+    import logging
+
+    monkeypatch.setattr(W, "_MAX_SEEN", 2)
+    ids = [_art(db) for _ in range(10)]
+    wid = _watch(db, threshold=100)
+    real = W._hashes_of
+    sizes: list[int] = []
+
+    def spy(session, ids_):
+        ids_ = list(ids_)
+        sizes.append(len(ids_))
+        return real(session, ids_)
+
+    monkeypatch.setattr(W, "_hashes_of", spy)
+    db.execute(text("UPDATE watches SET last_seen_ids = :s WHERE id = :i"), {"s": json.dumps(ids), "i": wid})
+    db.commit()
+    with caplog.at_level(logging.WARNING):
+        assert _pass(db) == []  # record-only
+    assert sizes and max(sizes) <= 2, sizes
+    assert set(_hashes(db, wid)) == {str(ids[-1]), str(ids[-2])}
+    sizes.clear()
+    every = json.dumps({str(a): "old" for a in ids})  # every id "revised", longer than kept
+    db.execute(text("UPDATE watches SET last_seen_hashes = :h, threshold = 1 WHERE id = :i"), {"h": every, "i": wid})
+    db.commit()
+    with caplog.at_level(logging.WARNING):
+        fired = _pass(db)
+    assert sizes[0] <= 3, sizes  # the comparison: the 3 highest stored ids at most
+    assert fired and fired[0]["new_articles"] == 3, fired
+    assert "could not be evaluated" not in caplog.text
 
 
 def test_a_firing_reads_its_hashes_before_it_changes_the_watch(db, monkeypatch):
@@ -227,11 +263,18 @@ def test_a_firing_reads_its_hashes_before_it_changes_the_watch(db, monkeypatch):
     before = _hashes(db, wid)
     _revise(db, ids[0], "flood, revised")
 
+    real = W._hashes_of
+    calls: list[int] = []
+
     def boom(session, ids_):
-        raise RuntimeError("read failed")
+        calls.append(len(list(ids_)))
+        if len(calls) == 1:
+            return real(session, ids_)  # the comparison read succeeds: the revision is counted
+        raise RuntimeError("read failed")  # the firing's own read fails
 
     monkeypatch.setattr(W, "_hashes_of", boom)
-    assert _pass(db) == []  # this watch's own error: no firing recorded
+    assert _pass(db) == []  # this watch's own error, caught in its try: no firing recorded, nothing escapes the pass
+    assert len(calls) == 2
     assert _hashes(db, wid) == before
     assert db.execute(text("SELECT count(*) FROM watch_matches")).scalar() == 1
     monkeypatch.undo()
@@ -272,7 +315,8 @@ def test_a_deleted_id_loses_its_hash_when_the_mark_comes_down(db):
     assert _hashes(db, wid) is None  # an emptied store keeps no mark and nothing to compare
 
 
-@pytest.mark.parametrize("blob", ["not json", "[1, 2]", '{"x": "h"}', '{"1": 5}', '{"0": "h"}', '{"²": "h"}', "{}"])
+@pytest.mark.parametrize("blob", ["not json", "[1, 2]", '{"x": "h"}', '{"1": 5}', '{"0": "h"}', '{"²": "h"}', "{}",
+                                  '{"' + "9" * 5000 + '": "h"}', '{"' + "9" * 20 + '": "h"}'])
 def test_unreadable_stored_hashes_compare_nothing(db, blob):
     ids = [_art(db) for _ in range(2)]
     wid = _watch(db)
@@ -281,6 +325,25 @@ def test_unreadable_stored_hashes_compare_nothing(db, blob):
     db.commit()
     _revise(db, ids[0], "flood, revised")
     assert _pass(db) == []  # treated as nothing recorded: never fires
+    assert W._hash_map(blob) is None or W._hash_map(blob) == {}
+
+
+def test_an_unreadable_long_key_never_breaks_the_pass_when_the_mark_comes_down(db, caplog):
+    """``_lower_mark`` reads the stored hashes outside the per-watch try; a key int() refuses must read as nothing."""
+    import logging
+
+    a = _art(db)
+    bad = _watch(db, "flood", threshold=1)
+    _watch(db, "valley", threshold=1)
+    db.execute(text("UPDATE watches SET last_seen_ids = :s, last_seen_hashes = :h WHERE id = :i"),
+               {"s": json.dumps([a, 10**9]), "h": '{"' + "9" * 5000 + '": "x"}', "i": bad})
+    db.commit()
+    with caplog.at_level(logging.WARNING):
+        fired = _pass(db)
+    assert [r["query"] for r in fired] == ["valley"], fired
+    assert "could not be evaluated" not in caplog.text
+    _art(db)
+    assert "flood" in [r["query"] for r in _pass(db)]  # the watch still fires on a new article
 
 
 # --------------------------------------------------------------------------- #

@@ -386,7 +386,8 @@ def _hash_map(blob: str | None) -> dict[int, str] | None:
         return None
     out: dict[int, str] = {}
     for k, v in loaded.items():
-        if not (isinstance(k, str) and k.isascii() and k.isdigit() and isinstance(v, str) and v):
+        # at most 19 digits (2**63 has 19): a longer key is no id, and int() would refuse past 4,300 digits
+        if not (isinstance(k, str) and k.isascii() and k.isdigit() and len(k) <= 19 and isinstance(v, str) and v):
             return None
         aid = int(k)
         if not 0 < aid < 2**63:
