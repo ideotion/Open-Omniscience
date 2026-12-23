@@ -113,7 +113,7 @@ def test_the_shutdown_waits_for_the_upkeep_threads_against_one_deadline(main_mod
         t0 = time.monotonic()
         left = main_mod._join_upkeep_threads(1.0)
         took = time.monotonic() - t0
-        assert "oo-boot-sequence" in left  # another test's straggler of the same name may be listed too
+        assert "oo-boot-sequence" in left and set(left) <= set(main_mod._UPKEEP_THREADS)  # another test's straggler may be listed too
         assert not quick.is_alive()
         assert 0.9 <= took < 3.0, took  # one deadline for both, and the unrelated thread is not waited for
     finally:
@@ -122,7 +122,7 @@ def test_the_shutdown_waits_for_the_upkeep_threads_against_one_deadline(main_mod
             t.join(5)
 
 
-def test_the_boot_sequence_runs_no_step_once_stopped_and_logs_only_what_is_not_a_refusal(main_mod, caplog):
+def test_the_boot_sequence_runs_no_step_once_stopped_and_a_cut_step_is_one_class_only_line(main_mod, caplog):
     from src.api import boot_sequence
 
     ran: list[str] = []
@@ -145,14 +145,27 @@ def test_the_boot_sequence_runs_no_step_once_stopped_and_logs_only_what_is_not_a
     with caplog.at_level(logging.INFO):
         boot_sequence._timed("rollup", cut, holds="nothing")
     mine = [r for r in caplog.records if r.name == boot_sequence._LOG.name]
-    assert len(mine) == 1 and mine[0].levelno == logging.INFO and "stopped, the database is closed to this job" in mine[0].getMessage()
+    assert [(r.levelno, r.getMessage()) for r in mine] == [(logging.INFO, "boot step rollup ended during the shutdown (WriteAfterShutdownRefused)")]
+
+    caplog.clear()
+    boot_sequence.allow()
+
+    def rollup_failed():
+        # The real rollup step: its build caught the refusal itself and returned "failed", and the step raises its own RuntimeError.
+        stop_now()
+        raise RuntimeError("the rollup's first build failed (see the rollup_serve block)")
+
+    with caplog.at_level(logging.INFO):
+        boot_sequence._timed("rollup", rollup_failed, holds="nothing")
+    mine = [r for r in caplog.records if r.name == boot_sequence._LOG.name]
+    assert [(r.levelno, r.getMessage()) for r in mine] == [(logging.INFO, "boot step rollup ended during the shutdown (RuntimeError)")]
+    assert not any(getattr(r, "exc_text", None) or "Traceback" in r.getMessage() for r in mine)
 
     caplog.clear()
     boot_sequence.allow()
 
     def broken():
-        stop_now()
-        raise RuntimeError("a real failure")  # not a refusal: still logged, during a quit too
+        raise RuntimeError("a real failure")  # before any shutdown: the ordinary warning and traceback
 
     with caplog.at_level(logging.INFO):
         boot_sequence._timed("rollup", broken, holds="nothing")

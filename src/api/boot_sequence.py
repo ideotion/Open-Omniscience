@@ -43,6 +43,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -284,9 +285,14 @@ def _timed(name: str, step: Callable[[], None], *, holds: str) -> None:
     except _Skipped as skipped:
         state = skipped.state
     except Exception as exc:  # noqa: BLE001 - a start-up step must never take the others down
-        # Row 1285: a refusal of the database by the shutdown is one INFO line there (and nothing once the interpreter finalises);
-        # any other failure is logged as always, during a quit too.
-        log_failure(_LOG, f"boot step {name} failed; the next step still runs", exc, level=logging.WARNING)
+        if _STOP.is_set():
+            # Row 1285: a step that ends in a failure once the shutdown began (a refusal of the database, or a build that turned one
+            # into its own "failed", as the rollup's first build does) is one INFO line naming the class, no traceback, and nothing
+            # once the interpreter finalises: this thread may outlive the shutdown's wait.
+            if not sys.is_finalizing():
+                _LOG.info("boot step %s ended during the shutdown (%s)", name, type(exc).__name__)
+        else:
+            log_failure(_LOG, f"boot step {name} failed; the next step still runs", exc, level=logging.WARNING)
         with _LOCK:
             detail = _STEPS[name].get("detail") if name in _STEPS else None
         kept = dict(detail) if isinstance(detail, dict) else {}
