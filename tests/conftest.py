@@ -1677,8 +1677,16 @@ def _no_real_connection_outside_this_machine(request):
         pytest.fail(f"@pytest.mark.{_real_egress_guard.MARKER} needs reason=\"...\"", pytrace=False)
     left = _real_egress_guard.begin(request.node.nodeid, allowed=marker is not None)
     if left:
-        pytest.fail("a thread left by an earlier test connected outside this machine: " + _real_egress_guard.describe(left), pytrace=False)
+        pytest.fail("a thread or fixture of an earlier test connected outside this machine before this test began: " + _real_egress_guard.describe(left), pytrace=False)
     yield
     hits = _real_egress_guard.end()
     if hits:
         pytest.fail("connected outside this machine: " + _real_egress_guard.describe(hits), pytrace=False)
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _no_real_connection_after_the_last_test():
+    yield
+    left = _real_egress_guard.leftover()
+    if left:
+        pytest.fail("connected outside this machine after the last test: " + _real_egress_guard.describe(left), pytrace=False)

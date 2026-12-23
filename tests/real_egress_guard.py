@@ -2,7 +2,7 @@
 
 A test that went online for real once let the Wikipedia live lane connect to stream.wikimedia.org from a background
 thread, where the error was swallowed and nothing failed. This guard is an audit hook on CPython's ``socket.connect``
-event, so it replaces none of the socket functions the suite pins and patches; it sees the address the operating system
+event (and ``socket.sendto``/``socket.sendmsg``, a datagram sent without a connect), so it replaces none of the socket functions the suite pins and patches; it sees the address the operating system
 is asked to connect to, after any stand-in a test put in front of it.
 
 Allowed, and only these: an AF_UNIX path, and a loopback or unspecified address (127.0.0.0/8, ::1, 0.0.0.0, ::), unless
@@ -12,12 +12,18 @@ Every other connect is refused with :class:`RealEgressInTestError` (an ``OSError
 running fails at its teardown by name, with the target and the thread, even when the connect was made, and the error
 swallowed, in a thread of its own. A test that must reach a real outside address is exempt only with
 ``@pytest.mark.allow_real_egress(reason="...")``, the reason written out.
+
+Not covered, by design of a per-process hook on these events: a child process the suite starts; a socket opened inside a C
+library (DuckDB's httpfs, say); and a DNS query (``getaddrinfo``, and the lookup ``connect`` makes for a host NAME before
+the hook sees it), which leaks the name but carries no data. A connect made by another fixture between tests, or by a
+thread a test left behind, is reported at the next test that runs, or at the end of the session if none does.
 """
 
 from __future__ import annotations
 
 import ipaddress
 import os
+import socket
 import sys
 import threading
 import urllib.parse
@@ -55,7 +61,7 @@ _state = {"current": None, "allowed": False, "hits": []}
 _lock = threading.Lock()
 
 
-def outside(address: object) -> str | None:
+def outside(address: object) -> str | None:  # an AF_INET or AF_INET6 address
     """The target as text when ``address`` (a ``socket.connect`` argument) is outside this machine, else None."""
     if not isinstance(address, tuple) or len(address) < 2:
         return None  # AF_UNIX (a path) and the like: never a network
@@ -74,9 +80,15 @@ def outside(address: object) -> str | None:
     return f"{host}:{port}"
 
 
+_WATCHED = frozenset({"socket.connect", "socket.sendto", "socket.sendmsg"})
+_INET = frozenset({socket.AF_INET, socket.AF_INET6})
+
+
 def _audit(event: str, args: tuple) -> None:
-    if event != "socket.connect":
+    if event not in _WATCHED:
         return
+    if getattr(args[0], "family", None) not in _INET:
+        return  # AF_UNIX, netlink, packet, vsock: never a connection out of the machine
     target = outside(args[1])
     if target is None:
         return
@@ -111,3 +123,11 @@ def end() -> list[tuple[str, str, str]]:
 
 def describe(hits: list[tuple[str, str, str]]) -> str:
     return "; ".join(f"{test} connected to {target} from thread {thread!r}" for test, target, thread in hits)
+
+
+def leftover() -> list[tuple[str, str, str]]:
+    """Hits recorded after the last test ended (read at the end of the session)."""
+    with _lock:
+        hits = list(_state["hits"])
+        _state["hits"] = []
+    return hits

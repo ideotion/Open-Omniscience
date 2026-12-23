@@ -64,3 +64,20 @@ def test_a_connect_outside_from_a_thread_is_refused_before_the_network_and_names
 def test_a_test_that_opts_in_with_a_reason_is_not_refused():
     guard._audit("socket.connect", (None, ("192.0.2.1", 9)))  # the hook's own check, without a socket
     assert guard.end() == []
+
+
+def test_a_datagram_sent_outside_without_a_connect_is_refused_and_named(request):
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        with pytest.raises(guard.RealEgressInTestError):
+            s.sendto(b"x", ("192.0.2.1", 9))
+    hits = guard.end()
+    guard.begin(request.node.nodeid, allowed=False)
+    assert [target for _, target, _ in hits] == ["192.0.2.1:9"]
+
+
+def test_a_family_that_is_not_internet_is_left_alone():
+    class _Netlink:
+        family = getattr(socket, "AF_NETLINK", 16)
+
+    guard._audit("socket.connect", (_Netlink(), (0, 0)))  # a netlink (pid, groups) pair: no host, no network
+    assert guard.end() == []
