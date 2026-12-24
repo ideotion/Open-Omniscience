@@ -78,15 +78,17 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   name the wrong outlet: do not rely on them for articles of the same day. In 0.2.0 to 0.5.0 every publication time is
   00:00.
 - **Near-identical text is misjudged**: The app can say that articles carry near-identical text when they share only a
-  passage, and can miss real copies. In our test at the level the Latest list uses, it joined 3 % of pairs that shared
-  10 % of their text and 32 % of pairs that shared half, and missed 11 % of pairs that shared 90 %. This affects: how
-  the Latest list folds copies ("also reported by N more"); the Home cards Echo chamber, One story N outlets, Lonely
-  signal, Recycled claim, Disputed chronology, Copypasta and Model legislation; the source-integrity desk, story
-  prominence and the coordination line of a source profile; the near-identical groups in Explore; near-identical laws;
-  and, from 0.5.0, the number of independent paths in Claims, including in a signed trail bundle. The "sharing host X"
-  words on the Echo chamber card and the desk are also wrong: X is one member's own website, not a shared one. Until
-  you have the fix, open the articles before you rely on any of these. The "near-identical copies" note at the top of
-  an article you open is not affected: it compares the texts exactly. Present in 0.2.0 to 0.7.0.
+  passage, and can miss real copies. In our test at the level the Latest list uses, it joined 3 % of pairs with an
+  overlap of 10 % and 32 % of pairs with an overlap of 50 %, and missed 11 % of pairs with an overlap of 90 % (the
+  overlap counts shared runs of five words). This affects: how the Latest list folds copies ("also reported by N
+  more"); the Home cards Echo chamber, One story N outlets, Lonely signal, Recycled claim, Disputed chronology,
+  Copypasta and Model legislation, with any copy of them pinned to a draft or saved in a bulletin; the
+  source-integrity desk, story prominence and the coordination line of a source profile; the near-identical groups in
+  Explore; near-identical laws; and, from 0.5.0, the number of independent paths in Claims, including in a signed
+  trail bundle. The "sharing host X" words on the Echo chamber card and the desk are also wrong: X is one member's own
+  website, not a shared one. Until you have the fix, open the articles before you rely on any of these. The
+  "near-identical copies" note at the top of an article you open is affected in 0.2.0 to 0.5.0 and not since 0.6.0,
+  which compares the texts exactly. Present in 0.2.0 to 0.7.0.
 - **Two spellings of one country in posted custody metadata** (row 1348): Metadata that a program posts to the custody
   log keeps only one of two entries when a map called "jurisdictions" names one country in two spellings ("fr" and
   "FRA") with values that are not numbers. The app's own custody entries carry no such map. This is new in 0.7.0.
