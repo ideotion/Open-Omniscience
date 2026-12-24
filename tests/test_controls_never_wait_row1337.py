@@ -9,6 +9,7 @@ article export are driven the same way. The browser's own six-connection limit i
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import http.client
 import json
 import shutil
@@ -22,6 +23,7 @@ import anyio
 import anyio.to_thread
 import httpx
 import pytest
+from fastapi import HTTPException
 
 import src.ingest as ingest
 from src.api import action_token, control_lane, export_slots
@@ -337,14 +339,16 @@ def test_a_dropped_request_opens_nothing_and_a_request_to_close_is_never_refused
     """The two routes that both open and close look only when they are asked to open."""
     from src.ingest import egress_window
 
-    async def gone(_request) -> bool:
-        return True
+    @contextlib.asynccontextmanager
+    async def gone(_request):
+        raise HTTPException(status_code=499)
+        yield
 
     async def press(path: str, body: dict) -> int:
         async with _client() as c:
             return (await c.post(path, json=body)).status_code
 
-    monkeypatch.setattr(control_lane, "asker_has_gone", gone)
+    monkeypatch.setattr(control_lane, "while_asked", gone)
     ingest.activate_kill_switch()
     try:
         assert asyncio.run(press("/api/system/network", {"online": True})) == 499
@@ -805,13 +809,22 @@ def test_a_press_to_go_online_is_answered_although_a_cancel_was_swallowed(times)
     receive, _state = _receive_that_loses_a_cancel(times)
 
     async def run():
-        return await asyncio.wait_for(control_lane.asker_has_gone(_Request(receive)), 5)
+        return await asyncio.wait_for(_has_gone(_Request(receive)), 5)
 
     assert asyncio.run(run()) is False
 
 
+async def _has_gone(request) -> bool:
+    try:
+        async with control_lane.while_asked(request):
+            return False
+    except HTTPException as exc:
+        assert exc.status_code == 499
+        return True
+
+
 def _behind_middlewares(leaves_after: float | None, *, turn_s: float = 0.0, stall: tuple[float, float] | None = None) -> bool:
-    """What ``asker_has_gone`` says under six real http middlewares, for a page that closes its connection after ``leaves_after`` seconds. ``turn_s``: how long every turn
+    """Whether ``while_asked`` calls the page gone under six real http middlewares, for a page that closes its connection after ``leaves_after`` seconds. ``turn_s``: how long every turn
     of the event loop takes; ``stall``: one stall, as (when it begins, how long)."""
     from starlette.applications import Starlette
     from starlette.middleware.base import BaseHTTPMiddleware
@@ -821,7 +834,7 @@ def _behind_middlewares(leaves_after: float | None, *, turn_s: float = 0.0, stal
     said: list[bool] = []
 
     async def route(request):
-        said.append(await control_lane.asker_has_gone(request))
+        said.append(await _has_gone(request))
         return PlainTextResponse("")
 
     async def passes(request, call_next):
@@ -876,11 +889,70 @@ def test_a_dropped_press_is_recognised_after_a_stall_that_took_the_whole_wait():
     assert [_behind_middlewares(0.02, stall=(0.01, 0.08)) for _ in range(5)] == [True] * 5
 
 
+@pytest.mark.parametrize("path", ["/api/system/network", "/api/system/egress-window", "/api/scheduler/start"])
+def test_a_page_that_leaves_while_its_press_waits_for_its_turn_opens_nothing(monkeypatch, path):
+    """It was looked at once, before the wait for the lane or for a shared thread; a press dropped during that wait still went online."""
+    from src.ingest import egress_window
+    from src.scheduler import runner
+
+    class Scheduler:
+        def start(self, gate=None) -> bool:
+            return True
+
+    monkeypatch.setattr(runner, "get_scheduler", Scheduler)
+    monkeypatch.setattr("src.api.scheduler.get_scheduler", Scheduler)
+    busy = threading.Event()
+
+    async def press(leaves: bool) -> bool:
+        """Whether the app went online for it."""
+        busy.clear()
+        ingest.activate_kill_switch()
+        left, body = asyncio.Event(), [json.dumps({"online": True, "open": True}).encode()]
+
+        async def receive() -> dict:
+            if body:
+                return {"type": "http.request", "body": body.pop(), "more_body": False}
+            await left.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(_message) -> None:
+            pass
+
+        headers = [(b"host", b"127.0.0.1"), (b"content-type", b"application/json"), (action_token.ACTION_TOKEN_HEADER.lower().encode(), action_token.token().encode())]
+        scope = {
+            "type": "http", "method": "POST", "path": path, "raw_path": path.encode(), "query_string": b"", "headers": headers, "scheme": "http",
+            "server": ("127.0.0.1", 8000), "client": ("127.0.0.1", 1), "http_version": "1.1", "root_path": "", "asgi": {"version": "3.0"},
+        }  # fmt: skip
+        limiter = anyio.to_thread.current_default_thread_limiter()
+        limiter.total_tokens, held = 1, []
+        held.append(control_lane.in_order(lambda: busy.wait(_WAIT_S)))
+        held.append(asyncio.ensure_future(anyio.to_thread.run_sync(lambda: busy.wait(_WAIT_S))))
+        await asyncio.sleep(0.05)
+        exchange = asyncio.ensure_future(app(scope, receive, send))
+        await asyncio.sleep(0.5)  # well past the first look
+        assert not exchange.done(), "the press is not waiting for its turn: this proves nothing"
+        if leaves:
+            left.set()
+            await asyncio.sleep(0.1)
+        busy.set()
+        await asyncio.wait_for(asyncio.gather(exchange, *held, return_exceptions=True), _WAIT_S)
+        return not ingest.kill_switch_active() or bool(egress_window.status()["open"])
+
+    try:
+        assert asyncio.run(press(False)) is True
+        egress_window.close_window()
+        assert asyncio.run(press(True)) is False
+    finally:
+        busy.set()
+        egress_window.close_window()
+        ingest.activate_kill_switch()
+
+
 def test_a_connection_that_cannot_be_read_opens_nothing():
     async def receive() -> dict:
         raise RuntimeError("Unexpected message received")
 
-    assert asyncio.run(control_lane.asker_has_gone(_Request(receive))) is True
+    assert asyncio.run(_has_gone(_Request(receive))) is True
 
 
 def test_a_refused_export_is_answered_whatever_the_event_loop_is_doing():

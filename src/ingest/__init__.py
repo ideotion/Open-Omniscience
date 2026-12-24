@@ -1098,7 +1098,7 @@ def clear_kill_switch_unless_engaged_since(epoch: int) -> bool:
     the switch again) -- never between them.
     """
     with _KILL_EPOCH_LOCK:
-        if _KILL_EPOCH != epoch:
+        if epoch != _KILL_EPOCH or _asker_has_left():
             return False
         _note_opened()
         _KILL.clear()
@@ -1134,8 +1134,26 @@ def note_request_arrival() -> None:
     _ARRIVAL_EPOCH.set(_KILL_EPOCH)
 
 
+#: Set once the page that sent the request being served has closed its connection (row 1337); ``None`` where nobody watches it.
+_ASKER_LEFT: contextvars.ContextVar[threading.Event | None] = contextvars.ContextVar("oo_asker_left", default=None)
+
+
+def watch_the_asker(left: threading.Event) -> None:
+    """For the request being served: from now on nothing it does opens the network once ``left`` is set. The routes that open it wait for their turn or for a thread
+    first, and a page can drop its request meanwhile, as every page does when the app is sent offline."""
+    _ASKER_LEFT.set(left)
+
+
+def _asker_has_left() -> bool:
+    left = _ASKER_LEFT.get()
+    return left is not None and left.is_set()
+
+
 def arrival_epoch() -> int:
-    """The engagement count to test a request to go online against: as it was when the request arrived, or now where there is none."""
+    """The engagement count to test a request to go online against: as it was when the request arrived, or now where there is none. A request whose page has left is
+    older than anything: -1."""
+    if _asker_has_left():
+        return -1
     epoch = _ARRIVAL_EPOCH.get()
     return _KILL_EPOCH if epoch is None else epoch
 

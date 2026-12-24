@@ -25,6 +25,7 @@ import logging
 import os
 import threading
 import time
+from collections.abc import AsyncIterator
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
@@ -333,10 +334,10 @@ async def set_network_mode_route(payload: dict, request: Request) -> dict:
     """Flip the network mode without ever waiting behind another request (row 1337): going offline, the switch is set here, before this function waits for anything.
     What it ends is ended at once, on a thread; the collector's start and stop run one after the other, in the order they were asked for."""
     if payload.get("online"):
-        await control_lane.refuse_if_gone(request)
         from src.ingest import kill_switch_active
 
-        return await control_lane.in_turn(lambda: set_network_mode(payload), lambda: {"online": not kill_switch_active()})
+        async with control_lane.while_asked(request):
+            return await control_lane.in_turn(lambda: set_network_mode(payload), lambda: {"online": not kill_switch_active()})
     return await go_offline_route()
 
 
@@ -486,10 +487,13 @@ def _ai_install_blocked() -> str | None:
     return ai_install_block_reason()
 
 
-async def _opening_asker_is_here(body: EgressWindowBody, request: Request) -> None:
+async def _opening_asker_is_here(body: EgressWindowBody, request: Request) -> AsyncIterator[None]:
     """``control_lane.refuse_if_gone`` for an opening only: a page that is closing the window need not wait for the answer."""
-    if body.open:
-        await control_lane.refuse_if_gone(request)
+    if not body.open:
+        yield
+        return
+    async with control_lane.while_asked(request):
+        yield
 
 
 @router.post("/egress-window", dependencies=[Depends(_opening_asker_is_here)])

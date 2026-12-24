@@ -19,7 +19,7 @@ takes time runs here, on threads no other route can take:
 
 A job handed over always runs, also when the page that asked has gone: the wait is shielded, so a closed tab never takes an accepted wipe or Stop back.
 
-Going ONLINE is only ever as new as its request: see ``src.ingest.arrival_epoch``, and :func:`asker_has_gone` for a request whose page has dropped it.
+Going ONLINE is only ever as new as its request: see ``src.ingest.arrival_epoch``, and :func:`while_asked` for a request whose page has dropped it.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ import queue
 import sys
 import threading
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from concurrent.futures import Future
 
 import anyio
@@ -145,7 +145,11 @@ async def within[T](done: Awaitable[T], late: T) -> T:
 
 
 def _say_what_went_wrong(job: asyncio.Future) -> None:
-    if not job.cancelled() and (exc := job.exception()) is not None:
+    if job.cancelled():
+        return
+    try:
+        job.result()
+    except Exception as exc:  # noqa: BLE001 - said, whatever it is
         log_failure(_LOG, "a control's job failed after it had been answered", exc, level=logging.WARNING)
 
 
@@ -220,14 +224,18 @@ async def _look(watch: asyncio.Future) -> None:
         await asyncio.sleep(0)
 
 
-async def asker_has_gone(request: Request) -> bool:
-    """Whether the page that sent this request has closed the connection. The routes that open the network ask, and then open nothing.
+@contextlib.asynccontextmanager
+async def while_asked(request: Request) -> AsyncIterator[None]:
+    """Around what opens the network for ``request``: 499, to nobody, when the page that sent it has closed the connection already, and nothing is opened when it closes
+    it before the opening's turn has come (``src.ingest.watch_the_asker``).
 
     A press to go offline makes every open page drop its unanswered requests to go online (``src/static/oo-token.js``). While the event loop is stalled the server can
     read the offline press FIRST, on a connection already open, and the older request after it, on a new one; that one would then look like a new, deliberate act.
     Its connection is closed by then, and that is what is looked at here. Read with a wait, not ``is_disconnected``, which loses the message under the app's http
     middlewares. A connection that cannot be read counts as closed: the doubt opens nothing."""
-    gone = asyncio.Event()
+    from src.ingest import watch_the_asker
+
+    left = threading.Event()
 
     async def closed() -> None:
         try:
@@ -235,21 +243,24 @@ async def asker_has_gone(request: Request) -> bool:
                 pass  # what is left of a body the route does not read
         except Exception as exc:  # noqa: BLE001 - whatever it was, nobody is known to be there
             log_failure(_LOG, "the connection of a request to go online could not be read", exc, level=logging.WARNING)
-        gone.set()
+        left.set()
 
     watch = asyncio.ensure_future(closed())
     try:
         await _look(watch)
+        if left.is_set():
+            _LOG.warning("a request to go online was dropped: its page had closed the connection")
+            raise HTTPException(status_code=499, detail="The page that asked for this has closed the connection: nothing was opened to the network.")
+        watch_the_asker(left)
+        yield
     finally:
-        await end(watch)  # not ``wait_for``: its one cancel can be swallowed, and the press would then wait for ever
-    return gone.is_set()  # read last: the message can arrive while the watch is being ended
+        await end(watch)  # not one cancel: it can be swallowed, and the press would then wait for ever
 
 
-async def refuse_if_gone(request: Request) -> None:
-    """The FastAPI dependency of such a route: 499, to nobody, as for an export whose reader has left."""
-    if await asker_has_gone(request):
-        _LOG.warning("a request to go online was dropped: its page had closed the connection")
-        raise HTTPException(status_code=499, detail="The page that asked for this has closed the connection: nothing was opened to the network.")
+async def refuse_if_gone(request: Request) -> AsyncIterator[None]:
+    """:func:`while_asked` as the FastAPI dependency of such a route."""
+    async with while_asked(request):
+        yield
 
 
 def erase_first(fn: Callable[[], object]) -> None:
