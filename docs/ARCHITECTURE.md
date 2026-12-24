@@ -436,8 +436,7 @@ Machine-readable exports carry a stable, self-describing contract (schema `oo-ex
   its redirects, empty when not recorded (the JSON export carries it as `fetched_host`); then
   `Feed Entry Date (no date of its own)` (row 457); then `Cap Applied` and `Matches Total`
   (row 1137, R1080: whether the search cap or the id-set bound applied, and the exact number
-  of matches when it could be counted; a capped file is named `articles-capped.csv`; the two values also ride as the headers
-  `X-OO-Cap-Applied` and `X-OO-Matches-Total`, row 1259, so a file with no row still states them).
+  of matches when it could be counted; a capped file is named `articles-capped.csv`).
 - **Citation graph** (`/api/links/export.graphml`, `.json`): the who-cites-whom graph
   (stored articles → external registrable domains). **Counts only — no inferred
   credibility, no scores**; the caveat is embedded in the file itself. GraphML opens in
