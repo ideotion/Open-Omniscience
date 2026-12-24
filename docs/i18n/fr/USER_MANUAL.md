@@ -2079,9 +2079,10 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
     la politique d'API de Wikimedia demande à chaque outil de se nommer, donc en mode protégé ces
     requêtes portent toujours le User-Agent propre à l'outil, via le même proxy et uniquement en
     https. Tout autre contenu récupéré sur un site Wikimedia (un article collecté comme n'importe quelle autre
-    page) reçoit le User-Agent générique. Trois éléments se connectent directement même en mode protégé, comme
-    l'indique pour chacun l'info-bulle de la fenêtre de consentement réseau : la récupération depuis la boîte mail des infolettres,
-    l'ancrage OpenTimestamps et les téléchargements de l'IA locale.
+    page) reçoit le User-Agent générique. Deux éléments se connectent directement même en mode protégé, comme
+    l'indique pour chacun l'info-bulle de la fenêtre de consentement réseau : la récupération depuis la boîte mail des infolettres
+    et l'ancrage OpenTimestamps. Les téléchargements de l'IA locale ne passent pas non plus par le proxy :
+    l'application refuse donc de les lancer tant que le mode protégé est activé.
     Le mode protégé **ne peut pas garantir l'anonymat** — vous devez faire tourner le proxy et lui faire confiance
     vous-même ; il refuse de s'activer sans URL de proxy. Les proxies SOCKS comme Tor ne demandent
     rien d'autre à installer.
