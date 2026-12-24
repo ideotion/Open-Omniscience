@@ -186,7 +186,9 @@ def audit_fixity(session: Session, limit: int | None = None) -> dict:
             continue
 
         computed = HASH_KINDS[kind](url or "", text)
-        if body.whole and computed == stored_hash:
+        # The shared rule (row 1313) decides whether the hash is good; the expected writer only says where it is counted.
+        found = matching_kind(stored_hash, text, url) if body.whole else None
+        if found is not None and computed == stored_hash:
             ok += 1
             by_kind[kind] += 1
             continue
@@ -194,8 +196,7 @@ def audit_fixity(session: Session, limit: int | None = None) -> dict:
         # mismatch. A match there is a MISCLASSIFIED writer (a scraped page on a
         # Wikipedia domain, say), which is named and counted -- a preimage under a
         # second formula is not something altered content can produce.
-        # The shared rule (row 1313), which asks the hazards' formula only of a hazard row.
-        other = matching_kind(stored_hash, text, url) if body.whole else None
+        other = found
         if other is not None:
             ok += 1
             matched_other_kind += 1

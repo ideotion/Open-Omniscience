@@ -547,13 +547,16 @@ def build_manifest(
     of listed articles the gate kept, which must be the number written (else refused, as for a scope), and
     ``left_out`` is recorded as ``manifest.left_out`` when any listed article was left out (quarantined, or from a
     source being deleted), so the file itself says what it does not hold and why."""
-    from src.utils.article_hash import article_hash_note
+    from src.utils.article_hash import UNREADABLE_NOTE, article_hash_note, row_body
 
-    items, unmatched = [], []
+    items: list[dict] = []
+    unmatched: list[int] = []  # their recorded hash is not the hash of their text
+    unread: list[int] = []  # their text cannot be read here, so nothing was checked
     for a in articles:
         items.append(_article_item(a))
         if article_hash_note(a) is not None:
-            unmatched.append(a.id)
+            readable = row_body(a.content, getattr(a, "compressed_content", None)).readable
+            (unmatched if readable else unread).append(a.id)
     if listed is not None and not _same_count(listed.get("count"), len(items)):
         raise ScopeIncomplete("refused: an evidence bundle holds exactly the listed articles the review showed")
     if scope is not None:
@@ -583,6 +586,10 @@ def build_manifest(
     if unmatched:
         manifest["stored_hash_not_of_the_text"] = {
             "ids": unmatched, "note": "for these articles stored_hash is not a hash of the stored text; content_sha256 is",
+        }
+    if unread:
+        manifest["text_not_readable_here"] = {
+            "ids": unread, "note": f"{UNREADABLE_NOTE}; content_sha256 is then the hash of an empty text",
         }
     if dossier is not None:
         manifest["dossier"] = dossier

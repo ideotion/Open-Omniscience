@@ -888,6 +888,12 @@ class DatabaseCompressor:
         return decompressed.decode("utf-8")
 
 
+def stated_size(value: bytes) -> int:
+    """How many bytes a stored compressed value says it unpacks to, read from its header; nothing is unpacked. Raises
+    :class:`CompressionError` when the header is not one of this module's."""
+    return default_compressor._parse_header(value[:HEADER_SIZE])[2]
+
+
 # =============================================================================
 # Default Compressor Instance
 # =============================================================================

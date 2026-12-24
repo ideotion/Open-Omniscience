@@ -241,3 +241,25 @@ def test_the_count_gets_the_exports_own_filters(client, monkeypatch):
         assert kw[k] == params[k], k
     assert str(kw["start_date"])[:10] == "2000-01-01" and str(kw["end_date"])[:10] == "2100-01-01"
     assert seen[1]["language"] is None
+
+
+def test_every_way_an_article_is_shown_says_when_its_hash_is_not_its_texts(client):
+    """Row 1313: the CSV and JSON exports and the reader page, for one article whose recorded hash belongs to another text."""
+    from src.api.main import app, get_db
+    from src.database.models import Article
+    from src.utils.article_hash import MISMATCH_NOTE
+
+    gen = app.dependency_overrides[get_db]()
+    db = next(gen)
+    art = db.query(Article).filter_by(title="weather").one()
+    article_id = art.id
+    reader = "/api/articles/%d/view" % article_id
+    clean = client.get(reader).text
+    art.hash = generate_content_hash("another text")
+    db.commit()
+    rows = _rows(client.get("/api/articles/export?format=csv&query=rain"))
+    assert rows[0][-1] == "Hash Note" and rows[1][-1] == MISMATCH_NOTE
+    assert MISMATCH_NOTE in client.get("/api/articles/export?format=json&query=rain").text
+    shown = client.get(reader).text
+    assert "not a hash of" in shown.lower() and "not a hash of" not in clean.lower()
+    gen.close()

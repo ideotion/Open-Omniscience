@@ -11,7 +11,6 @@ is kept under a NEUTRAL KEY (:func:`neutral_key`): it blocks no real text, and i
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import re
 from collections.abc import Callable
@@ -44,9 +43,11 @@ CLAIMED_MAX = 64
 #: Said beside a neutral key in files this app writes (the interface has its own translated sentence).
 UNMATCHED_NOTE = (
     "this value is not a hash of the article's text: the row's recorded hash did not match its own text under any formula "
-    "this app has used, so it is kept under a neutral key"
+    "this app has used, or could not be checked against it, so it is kept under a neutral key"
 )
 MISMATCH_NOTE = "this value is not a hash of the article's text under any formula this app has used"
+TWO_TEXTS_NOTE = ("this value is not vouched for: the article holds two different texts, one that search and exports read and one that "
+                  "the app shows")
 UNREADABLE_NOTE = "this value could not be checked: the article's compressed text cannot be read on this computer"
 
 
@@ -56,7 +57,8 @@ def _bytes(value: Any) -> bytes:
     return bytes(value) if isinstance(value, (bytes, bytearray, memoryview)) else str(value).encode("utf-8", "surrogatepass")
 
 
-#: A longer text is never collapsed for the check: it is then judged by its raw digest only (no article is near this size).
+#: A longer text is never collapsed for the check: it is then judged by its raw digests only, and a compressed copy that says it
+#: is longer is not unpacked (no article is near this size, and a decoded text can take four times its bytes).
 _MAX_NORMALISED = 64 * 1024 * 1024
 _SLICE = 1 << 20
 _SPACE = re.compile(r"\s")
@@ -87,16 +89,24 @@ def matching_kind(stored: Any, content: Any, url: Any = None) -> str | None:
     raw = _bytes(content)
     if hashlib.sha256(raw).hexdigest() == stored:
         return "raw"
+    address = _bytes(url)
+    if address[:9].lower() == b"hazard://":
+        digest = hashlib.sha256(address + b"\n")  # in two steps: never a second copy of the text
+        digest.update(raw)
+        if digest.hexdigest() == stored:
+            return "url+content"
+    return "normalised" if normalised_hash(raw) == stored else None
+
+
+def normalised_hash(content: Any) -> str | None:
+    """The whitespace-normalised hash of a stored text; ``None`` when it is not UTF-8, is empty or is past the size checked."""
+    raw = _bytes(content)
+    if len(raw) > _MAX_NORMALISED:
+        return None
     try:
-        text = raw.decode("utf-8")
+        return _normalised_digest(raw.decode("utf-8")) or None
     except UnicodeDecodeError:
         return None
-    if len(raw) <= _MAX_NORMALISED and _normalised_digest(text) == stored:
-        return "normalised"
-    address = _bytes(url).decode("utf-8", "replace")
-    if address.lower().startswith("hazard://") and HASH_KINDS["url+content"](address, text) == stored:
-        return "url+content"
-    return None
 
 
 class Body(NamedTuple):
@@ -109,7 +119,7 @@ class Body(NamedTuple):
     identity: bytes
     #: False when ``content`` and the compressed copy are two different texts: then no hash can be the hash of the row's text.
     whole: bool = True
-    #: False when the compressed copy does not unpack here (damaged, past the cap, or a missing codec).
+    #: False when the only text is a compressed copy that does not unpack here (damaged, too large, or a missing codec).
     readable: bool = True
 
 
@@ -121,10 +131,14 @@ def row_body(content: Any, compressed: Any) -> Body:
         return Body(content, raw)
     packed = _bytes(compressed)
     try:
-        from src.utils.compression import database_compressor
+        from src.utils.compression import database_compressor, stated_size
 
+        if stated_size(packed) > _MAX_NORMALISED:
+            raise ValueError("past the size this check unpacks")
         shown = database_compressor.decompress_text_from_storage(packed)
     except Exception:  # noqa: BLE001 - an unreadable copy is a state of the row, never an error of the caller
+        if raw:  # the app then shows ``content`` too (Article.get_content), so that is the row's text
+            return Body(content, raw)
         return Body(content, raw + b"\0oo-unreadable-copy\n" + packed, whole=False, readable=False)
     body = shown.encode("utf-8")
     if not raw or raw == body:
@@ -172,11 +186,7 @@ def hashes_of(body: Body) -> list[str]:
     """The good hashes a row holding exactly this text may be stored under, hazards aside."""
     if not body.whole:
         return []
-    keys = [hashlib.sha256(body.identity).hexdigest()]
-    if len(body.identity) <= _MAX_NORMALISED:
-        with contextlib.suppress(UnicodeDecodeError):
-            keys.append(_normalised_digest(body.identity.decode("utf-8")))
-    return [k for k in dict.fromkeys(keys) if k]
+    return [k for k in dict.fromkeys((hashlib.sha256(body.identity).hexdigest(), normalised_hash(body.identity))) if k]
 
 
 def claimed_text(stored: Any, multihash: Any = None) -> str:
@@ -219,7 +229,10 @@ def hash_note(stored: Any, content: Any = None, compressed: Any = None, url: Any
     """What a surface that shows ``stored`` must say when it is not the hash of the row's text; ``None`` when it is."""
     if is_unmatched(stored):
         return UNMATCHED_NOTE
-    state = judge(stored, row_body(content, compressed), url, reason)
+    body = row_body(content, compressed)
+    if body.readable and not body.whole:
+        return TWO_TEXTS_NOTE
+    state = judge(stored, body, url, reason)
     return {"good": None, "unreadable": UNREADABLE_NOTE}.get(state, MISMATCH_NOTE)
 
 
@@ -231,7 +244,7 @@ def article_hash_note(article: Any) -> str | None:
 
 
 __all__ = [
-    "Body", "CLAIMED_MAX", "CLAIMED_PREFIX", "HASH_KINDS", "MISMATCH_NOTE", "UNMATCHED_NOTE", "UNMATCHED_PREFIX", "UNREADABLE_NOTE",
+    "Body", "CLAIMED_MAX", "CLAIMED_PREFIX", "HASH_KINDS", "MISMATCH_NOTE", "TWO_TEXTS_NOTE", "UNMATCHED_NOTE", "UNMATCHED_PREFIX", "UNREADABLE_NOTE",
     "article_hash_note", "claimed_text", "claimed_value", "hash_note", "hashes_of", "is_own_neutral_key", "is_stand_in", "is_unmatched",
-    "judge", "matching_kind", "neutral_key", "neutral_keys", "row_body", "text_hash",
+    "judge", "matching_kind", "neutral_key", "neutral_keys", "normalised_hash", "row_body", "text_hash",
 ]

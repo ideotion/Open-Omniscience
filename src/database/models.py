@@ -1221,9 +1221,14 @@ class Article(Base):
         return self.content or ""
 
     def get_content(self) -> str:
-        """Get the content, decompressing if necessary."""
+        """Get the content, decompressing if necessary. A compressed copy that cannot be read (damaged, or a missing codec) gives
+        way to ``content`` when there is one."""
         if self.compressed_content:
-            return self.decompress_content()
+            try:
+                return self.decompress_content()
+            except Exception:
+                if not self.content:
+                    raise
         return self.content or ""
 
     def set_content(self, content: str) -> None:

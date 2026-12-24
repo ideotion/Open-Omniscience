@@ -5801,10 +5801,16 @@ _REKEYED_LISTED = 50
 def _ensure_identity_tables(con) -> None:
     """``temp.article_twin``: incoming id -> the local article that holds the same text. ``temp.article_key``: the incoming
     articles whose hash is not their own text's, with the neutral key and the kept claim each is stored under.
-    ``temp.article_left``: the incoming articles that are left out (no text at all, or one more copy of another of them)."""
+    ``temp.article_left``: the incoming articles that are left out (no text at all, or one more copy of another of them).
+    Never clears one: the library-part step calls this between the plan and the insert. :func:`_clear_identity_tables` does."""
     con.execute("CREATE TEMP TABLE IF NOT EXISTS article_twin (old INTEGER PRIMARY KEY, new INTEGER NOT NULL)")
     con.execute("CREATE TEMP TABLE IF NOT EXISTS article_key (old INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, claimed TEXT NOT NULL)")
     con.execute("CREATE TEMP TABLE IF NOT EXISTS article_left (old INTEGER PRIMARY KEY)")
+
+
+def _clear_identity_tables(con) -> None:
+    """The identity tables, empty: before a plan is made on this connection."""
+    _ensure_identity_tables(con)
     con.execute("DROP INDEX IF EXISTS temp.article_twin_new")  # built only when needed, after the bulk of the pairs
     for table in ("article_twin", "article_key", "article_left"):
         con.execute(f"DELETE FROM temp.{table}")  # noqa: S608  # nosec B608 # three literal names
@@ -5857,7 +5863,7 @@ def _plan_article_identity(con, batch_id, results) -> None:
     A value of the wrong shape is one more hash that is not good: it is kept, counted and never refuses a backup."""
     from src.utils import article_hash as ah
 
-    _ensure_identity_tables(con)
+    _clear_identity_tables(con)
     con.execute("DROP TABLE IF EXISTS temp.article_bad")
     con.execute("CREATE TEMP TABLE article_bad (old INTEGER PRIMARY KEY)")
     con.execute("DROP TABLE IF EXISTS temp.article_rekeyed")
@@ -5871,31 +5877,33 @@ def _plan_article_identity(con, batch_id, results) -> None:
     results["_article_hashes"] = out
     if not _inc_has_table(con, "articles"):
         return
-    # The staged-schema check does not ask for the UNIQUE on ``hash``. Without it a backup can hold one good hash twice, and the
-    # second row would fail the whole merge on this corpus's own index: only then is each new hash remembered.
-    repeats = not any(
-        ix[2] and not ix[4] and [c[2] for c in _q(con, f"PRAGMA inc.index_info({_ident(ix[1])})")] == ["hash"]
-        for ix in _q(con, "PRAGMA inc.index_list(articles)")
-    )
+    # The staged-schema check does not ask for the UNIQUE on ``hash``, and a declared index can be a forged one. A backup that
+    # really holds one hash twice would fail the whole merge on this corpus's own index: only then is each good hash remembered.
+    repeats = bool(_q(con, "SELECT 1 FROM inc.articles GROUP BY hash HAVING COUNT(*) > 1 LIMIT 1"))
     twins: list[tuple[int, int]] = []
+    unread = 0
 
     def _flush() -> None:
         con.executemany("INSERT OR IGNORE INTO temp.article_twin (old, new) VALUES (?, ?)", twins)
         twins.clear()
 
-    def _add_new(old: int, claimed: str) -> None:
-        if repeats and con.execute("INSERT OR IGNORE INTO temp.article_first (hash) VALUES (?)", (claimed,)).rowcount == 0:
-            con.execute("INSERT INTO temp.article_left (old) VALUES (?)", (old,))
+    def _repeated(old: int, claimed: str) -> bool:
+        """Whether an earlier row of the backup held this hash too: then this one is left out."""
+        if not repeats or con.execute("INSERT OR IGNORE INTO temp.article_first (hash) VALUES (?)", (claimed,)).rowcount:
+            return False
+        con.execute("INSERT INTO temp.article_left (old) VALUES (?)", (old,))
+        return True
 
     # Values cross as BYTES: a value stored as a BLOB, or text that is not valid UTF-8, must be judged, never abort the merge on a
     # decode. The comparison is made ONCE per pair (``LIMIT -1 OFFSET 0`` keeps SQLite from flattening the subquery, which would
     # copy the CASE into every output column -- checked with EXPLAIN). "Same" is both text columns: a row can hold a second one.
+    # A row under a neutral key is never settled here: two rows with one text can hold it with different claims (_place_unmatched).
     cur = con.execute(
         "SELECT old, new, same, CAST(ahash AS BLOB), typeof(ahash), CASE WHEN same = 1 THEN NULL ELSE CAST(url AS BLOB) END,"
         "  CASE WHEN same = 1 THEN NULL ELSE CAST(body AS BLOB) END, CASE WHEN same = 1 THEN NULL ELSE CAST(packed AS BLOB) END,"
         "  CASE WHEN same = 1 THEN NULL ELSE CAST(reason AS BLOB) END"
         " FROM (SELECT i.id AS old, m.id AS new, CASE WHEN m.content = i.content AND m.compressed_content IS i.compressed_content"
-        "   THEN 1 ELSE 0 END AS same,"
+        "   AND substr(i.hash, 1, 10) <> 'unmatched:' THEN 1 ELSE 0 END AS same,"
         "   i.hash AS ahash, i.url AS url, i.content AS body, i.compressed_content AS packed, i.quarantine_reason AS reason"
         "  FROM inc.articles i LEFT JOIN main.articles m ON m.hash = i.hash ORDER BY i.id LIMIT -1 OFFSET 0)"
     )
@@ -5904,8 +5912,10 @@ def _plan_article_identity(con, batch_id, results) -> None:
             if len(twins) >= 1000:
                 _flush()
             if same == 1:
-                tally["duplicate"] += 1
-                twins.append((old, new))
+                # Remembered apart: whether this hash is good is not known here, and a good one after it is still judged.
+                if not _repeated(old, "same:" + _hash_as_bytes(raw_hash)):
+                    tally["duplicate"] += 1
+                    twins.append((old, new))
                 continue
             if content is None and not packed:  # NOT NULL in the app's own schema: no text to judge, compare or store
                 con.execute("INSERT INTO temp.article_left (old) VALUES (?)", (old,))
@@ -5915,9 +5925,8 @@ def _plan_article_identity(con, batch_id, results) -> None:
             if hash_type != "text" or ah.judge(claimed, body, url, None if reason is None else _hash_as_bytes(reason)) != "good":
                 con.execute("INSERT INTO temp.article_bad (old) VALUES (?)", (old,))
                 continue
-            if new is None:
-                _add_new(old, claimed)  # the article step inserts it under its own hash
-                continue
+            if _repeated(old, claimed) or new is None:
+                continue  # new: the article step inserts it under its own hash
             local = _local_article_row(con, "id", new)
             assert local is not None  # noqa: S101  # nosec B101 # the row this pass just joined
             if local[1].identity == body.identity:
@@ -5931,16 +5940,19 @@ def _plan_article_identity(con, batch_id, results) -> None:
                     # Only the key and the kept claim change, never the text.
                     con.execute("UPDATE main.articles SET hash = ?, content_multihash = ? WHERE id = ?", (key, claim, new))
                     con.execute("INSERT INTO temp.article_rekeyed (was, article_id, key) VALUES (?, ?, ?)", (claimed, new, key))
-                    _add_new(old, claimed)
                     continue
             tally["conflict"] += 1
-            twins.append((old, new))
+            if local[3] == "good":
+                twins.append((old, new))
+            else:  # its text cannot be read here, so nothing shows that the two are one article: no child row is attached to it
+                con.execute("INSERT INTO temp.article_left (old) VALUES (?)", (old,))
+                unread += 1
             try:
                 if len(tally["conflicts"]) < _SAMPLE_LIMIT:
                     title = _q(con, "SELECT CAST(title AS BLOB) FROM inc.articles WHERE id = ?", (old,))[0][0]
                     tally["conflicts"].append({"hash": claimed, "incoming_title": None if title is None else _hash_as_bytes(title),
                                                "kept": "local"})
-                layout = local[3] == "good" and _hash_as_bytes(local[1].text).split() == _hash_as_bytes(body.text).split()
+                layout = local[3] == "good" and ah.normalised_hash(local[1].text) == ah.normalised_hash(body.text) is not None
                 kinds["whitespace_only" if layout else "unclassified"] += 1
             except Exception:  # noqa: BLE001 - a diagnostic never aborts a merge; the conflict is still counted
                 kinds["unclassified"] += 1
@@ -5952,7 +5964,7 @@ def _plan_article_identity(con, batch_id, results) -> None:
     con.execute("DROP TABLE temp.article_bad")
     _report_rekeyed(con, out)
     con.execute("DROP TABLE temp.article_rekeyed")
-    out["left_out"] = _count(con, "SELECT COUNT(*) FROM temp.article_left")
+    out["left_out"] = _count(con, "SELECT COUNT(*) FROM temp.article_left") - unread  # those are counted as conflicts
 
 
 def _place_unmatched(con, tally: dict, out: dict) -> None:
@@ -6162,8 +6174,8 @@ def _merge_articles(con, batch_id, results) -> None:
         # What was planned, less what the insert could not place (an article whose source the backup does not hold).
         hashes["unmatched_added"] = _count(
             con,
-            "SELECT COUNT(*) FROM temp.article_key k JOIN main.articles m ON m.hash = k.key"
-            " JOIN merged_rows r ON r.batch_id = ? AND r.table_name = 'articles' AND r.row_id = m.id", (batch_id,))
+            "SELECT COUNT(*) FROM temp.article_key k CROSS JOIN main.articles m ON m.hash = k.key"
+            " CROSS JOIN main.merged_rows r ON r.batch_id = ? AND r.table_name = 'articles' AND r.row_id = m.id", (batch_id,))
     if hashes["left_out"]:
         r.deferred, r.note = hashes["left_out"], "left out: they hold no text, or repeat another article of the backup"
     # No article this merge INSERTED may start life with a stamp. A stamp outlives its
@@ -6562,13 +6574,17 @@ def _inc_has_leading_index(con: sqlite3.Connection, table: str, column: str) -> 
 
 
 def _stored_text(content, compressed) -> str:
-    """What `Article.get_content()` returns for a raw row: the decompressed body when one
+    """What `Article.get_content()` returns for a raw row (the same fallback, and "" for a text that cannot be read, whose digest
+    then matches no stamp: one damaged row never stops the merge): the decompressed body when one
     is stored compressed, else the content column. The SAME rule, so the digest agrees
     with the one index_article computed from the ORM object."""
     if compressed:
         from src.utils.compression import database_compressor
 
-        return database_compressor.decompress_text_from_storage(compressed)
+        try:
+            return database_compressor.decompress_text_from_storage(compressed)
+        except Exception:  # noqa: BLE001 - see above
+            return content or ""
     return content or ""
 
 
@@ -10015,8 +10031,8 @@ def verify_merge(
                 " JOIN articles m ON m.id = r.row_id"
                 " JOIN inc.articles i ON i.hash = m.hash"
                 " WHERE r.batch_id = ? AND r.table_name = 'articles'"
-                " AND i.content <> m.content AND substr(m.hash, 1, 10) <> 'unmatched:'"
-                " AND NOT EXISTS (SELECT 1 FROM inc.articles o WHERE o.hash = m.hash AND o.content = m.content)"
+                " AND COALESCE(i.content, '') <> m.content AND substr(m.hash, 1, 10) <> 'unmatched:'"
+                " AND NOT EXISTS (SELECT 1 FROM inc.articles o WHERE o.hash = m.hash AND COALESCE(o.content, '') = m.content)"
                 " LIMIT 32)",
                 (batch_id,),
             )

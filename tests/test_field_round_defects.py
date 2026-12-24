@@ -597,7 +597,7 @@ def custody(monkeypatch, tmp_path, db):
 
 def _stored(db, n: int) -> list[Article]:
     src = _src(db, "c.example")
-    arts = [_art(db, src, f"https://c.example/{i}", f"body {i}", f"hash-{i}") for i in range(n)]
+    arts = [_art(db, src, f"https://c.example/{i}", f"body {i}", hashlib.sha256(f"body {i}".encode()).hexdigest()) for i in range(n)]
     db.commit()
     return arts
 
@@ -638,7 +638,7 @@ def test_a_failed_custody_write_is_queued_and_written_late_at_the_pass_end(custo
     assert len(late) == 1
     meta = late[0].metadata
     assert meta["late"] is True and meta["stored_by"] and meta["recorded_late_at"] and "QueuePool" in meta["late_reason"]
-    assert late[0].item_hash == "hash-0", "the hash was read back from the stored row"
+    assert late[0].item_hash == hashlib.sha256(b"body 0").hexdigest(), "the hash was read back from the stored row"
     assert [e.metadata.get("late") for e in _entries(f"article:{b.id}")] == [None]
     assert pending.late_count() == 1
 

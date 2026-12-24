@@ -372,3 +372,26 @@ def test_an_article_fetched_between_the_swap_and_the_load_is_not_stored_twice(da
     part = sqlite3.connect(_part_files(data)[0])
     assert part.execute("SELECT COUNT(*) FROM articles WHERE hash = ?", (held,)).fetchone()[0] == 0
     part.close()
+
+
+def test_an_article_with_another_texts_hash_never_goes_to_a_part(data, backup, tmp_path):
+    """Row 1313: the plan of the part runs after the identity step and must not lose what it decided."""
+    from src.database.fts_norm import register
+
+    main = data / "open_omniscience.db"
+    _target(main)
+    forged = tmp_path / "forged.db"
+    shutil.copyfile(backup, forged)
+    con = sqlite3.connect(forged)
+    register(con)
+    con.execute("UPDATE articles SET hash = 'h-forged' WHERE id = 1")
+    con.commit()
+    con.close()
+    working = main.with_name("pw.db")
+    shutil.copyfile(main, working)
+    sink: dict = {}
+    counts, _ = merge_corpus(forged, working, _BATCH_META, library_part=sink)
+    assert sink["ids"] and 1 not in sink["ids"] and counts["_article_hashes"]["unmatched_added"] == 1
+    con = sqlite3.connect(working)
+    assert con.execute("SELECT content_multihash FROM articles WHERE hash LIKE 'unmatched:%'").fetchall() == [("claimed:h-forged",)]
+    con.close()

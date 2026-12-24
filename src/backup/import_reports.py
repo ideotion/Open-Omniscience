@@ -329,7 +329,7 @@ def render_import_report_markdown(report: dict[str, Any]) -> str:
             lines.append(
                 f"- {_fmt_count(held.get('unmatched_added'))} articles of the backup were added under a neutral key, and "
                 f"{_fmt_count(held.get('unmatched_already_held'))} were already here with the same text. Their recorded hash matched "
-                "their own text under no formula this app has used, so it is kept beside them as unchecked and is not used to "
+                "their own text under no formula this app has used, or could not be checked against it, so it is kept beside them as unchecked and is not used to "
                 "decide that another text is already stored."
             )
         if held.get("local_rekeyed"):
@@ -341,7 +341,7 @@ def render_import_report_markdown(report: dict[str, Any]) -> str:
                 lines.append(f"  - article {_fmt_count(r.get('article_id'))}: now `{r.get('key')}`")
         if held.get("left_out"):
             lines.append(f"- {_fmt_count(held.get('left_out'))} articles of the backup were left out: they hold no text, or repeat "
-                         "another article of the backup.")
+                         "another article of the backup. What was attached to them (links, analyses, notes) was not kept.")
         lines.append("")
 
     meta = plan.get("_article_metadata") if isinstance(plan, dict) else None

@@ -762,7 +762,7 @@ def _pair_with_main(con: Any, ids: Iterable[int]) -> None:
     it is not says nothing, here as in the merge."""
     from src.backup import merge as m
 
-    m._ensure_identity_tables(con)
+    m._clear_identity_tables(con)
     con.execute("DROP TABLE IF EXISTS temp.part_ids")
     con.execute("CREATE TEMP TABLE part_ids (old INTEGER PRIMARY KEY)")
     con.executemany("INSERT INTO temp.part_ids (old) VALUES (?)", ((int(i),) for i in ids))

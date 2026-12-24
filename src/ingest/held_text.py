@@ -18,6 +18,7 @@ from sqlalchemy import LargeBinary, cast, event, inspect, select, text, update
 from sqlalchemy.orm import Session
 
 from src.database.models import Article
+from src.database.writer import hold_write_window
 from src.monitoring.secret_scrub import log_failure
 from src.utils import article_hash as ah
 
@@ -53,6 +54,11 @@ def release_hash(session: Session, content_hash: str) -> bool:
     """Before a text is stored: if its hash is held by a row whose text it is not, give that row its neutral key. The text of
     the row is never touched, nor its date of change. Not committed: it lands or rolls back with the caller's own write."""
     with session.no_autoflush:
+        held = _held(session, content_hash)
+        if held is None or held[2] != "bad":
+            return False
+        # Read again with the write window held: another writer may have given the row its true text since.
+        hold_write_window(session)
         held = _held(session, content_hash)
         if held is None or held[2] != "bad":
             return False
@@ -101,7 +107,7 @@ def _log_when_ended(session: Session, transaction: Any) -> None:
             for i in range(0, len(ids), 500):
                 now.update({int(a): h for a, h in con.execute(
                     select(Article.id, Article.hash).where(Article.id.in_(ids[i:i + 500])))})
-        done = [r for r in rows if now.get(r[0]) == r[3]]
+        done = [r for r in dict.fromkeys(rows) if now.get(r[0]) == r[3]]
         if done:
             from src.custody.rekeys import record_articles
 

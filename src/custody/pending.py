@@ -341,7 +341,7 @@ def _columns_for(ids: list[int], session_factory: Any = None) -> dict[int, dict[
     """The stored rows' columns, read now: ONE query per :data:`_READ_CHUNK` ids. An id
     absent from the result no longer exists; raises when the database cannot be read
     (every entry that needed the read then stays pending)."""
-    from sqlalchemy import select
+    from sqlalchemy import LargeBinary, cast, select
 
     from src.database.models import Article
     from src.utils.article_hash import CLAIMED_PREFIX, claimed_text, hash_note, row_body, text_hash
@@ -353,18 +353,22 @@ def _columns_for(ids: list[int], session_factory: Any = None) -> dict[int, dict[
         for i in range(0, len(ids), _READ_CHUNK):
             chunk = ids[i:i + _READ_CHUNK]
             for row in db.execute(
-                select(Article.id, Article.hash, Article.url, Article.canonical_url, Article.source_id, Article.content,
-                       Article.compressed_content, Article.quarantine_reason)
+                # The texts as BYTES: one that is not valid UTF-8 (an old restore) must not stop every entry read with it.
+                select(Article.id, Article.hash, Article.url, Article.canonical_url, Article.source_id,
+                       *(cast(c, LargeBinary) for c in (Article.content, Article.compressed_content, Article.quarantine_reason)))
                 .where(Article.id.in_(chunk))
                 .execution_options(yield_per=50)  # the texts of a chunk are never all held at once
             ):
                 out[int(row[0])] = {"item_hash": row[1], "url": row[2], "canonical_url": row[3],
                                     "source_id": row[4]}
-                note = hash_note(row[1], row[5], row[6], row[2], row[7])
+                note = hash_note(row[1], row[5], row[6], row[2], None if row[7] is None else row[7].decode("utf-8", "replace"))
                 if note is not None:
-                    # Row 1313: what is signed is the hash of the stored text, never a recorded value that is not.
-                    out[int(row[0])].update(item_hash=text_hash(row_body(row[5], row[6]).text),
-                                            stored_hash=claimed_text(row[1])[len(CLAIMED_PREFIX):], stored_hash_note=note)
+                    # Row 1313: what is signed is the hash of the stored text, never a recorded value that is not. A text that
+                    # cannot be read here has no hash to sign: the recorded value is signed, and said to be unchecked.
+                    body, stored = row_body(row[5], row[6]), claimed_text(row[1])[len(CLAIMED_PREFIX):]
+                    out[int(row[0])].update(
+                        item_hash=text_hash(body.text) if body.readable else stored or "(none)", stored_hash=stored, stored_hash_note=note,
+                        item_hash_is="SHA-256 of the stored text, computed now" if body.readable else "the recorded value, not checked")
     return out
 
 
@@ -500,7 +504,7 @@ def drain(*, limit: int = 50, session_factory: Any = None, log_factory: Any = No
                             "late_reason": it.get("error") or it.get("found_by"),
                             "found_by": it.get("found_by"),
                             **({"earlier_ingest_other_hash": True} if other_hash_at_id else {}),
-                            **({"item_hash_is": "SHA-256 of the stored text, computed now", "stored_hash": cols["stored_hash"],
+                            **({"item_hash_is": cols["item_hash_is"], "stored_hash": cols["stored_hash"],
                                 "stored_hash_note": cols["stored_hash_note"]} if cols.get("stored_hash_note") else {}),
                         },
                     )
