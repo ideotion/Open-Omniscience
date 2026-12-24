@@ -184,14 +184,26 @@ def _place(name: str, value: str, folder: Path) -> str:
         head, rest = value[:10], value[10:]
         if head != "sqlite:///" or not rest or rest.startswith((":memory:", "file:")) or Path(rest).is_absolute():
             return value
-        return head + str(folder / rest)
-    if os.name == "nt" and value.startswith("~") and value[1:2] not in ("", "/", "\\"):
-        raise _NotPlain  # Python answers a folder beside this account's own for any name there, without knowing that account
+        return head + _full(folder / rest)
+    path = Path(value)
+    first = path.parts[0] if path.parts else ""
+    if first.startswith("~") and (not value.startswith("~") or os.name == "nt" and first != "~"):
+        # "./~x" is a folder called "~x" to the shell and an account's home once Python drops the "./"; and for any "~name" Python
+        # on Windows answers a folder beside this account's own, without knowing that account
+        raise _NotPlain
     try:
-        path = Path(value).expanduser()
+        path = path.expanduser()
     except RuntimeError:
         raise _NotPlain from None
-    return str(path if path.is_absolute() else folder / path)
+    return _full(path if path.is_absolute() else folder / path)
+
+
+def _full(path: Path) -> str:
+    """``path``, which must be a full one by now: a Windows drive without a root (``D:x``) is meant from wherever a process happens
+    to be on that drive."""
+    if not path.is_absolute():
+        raise _NotPlain
+    return str(path)
 
 
 def read(file: Path) -> dict[str, str]:

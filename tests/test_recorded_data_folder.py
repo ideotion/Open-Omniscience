@@ -61,7 +61,7 @@ def test_plain_lines_are_read_as_the_shell_reads_them(tmp_path, line, want):
     assert read(_file(tmp_path, line + "\n")).get(DATA_DIR) == want
 
 
-@pytest.mark.parametrize("value", ["~root/x", "~nosuchuser0", "~nosuchuser0\\x"])
+@pytest.mark.parametrize("value", ["~root/x", "~nosuchuser0", "~nosuchuser0\\x", "./~root/x", "././~root"])
 def test_windows_never_makes_up_the_home_of_a_named_account(tmp_path, monkeypatch, value):
     """There Python answers a folder beside this account's own for any ``~name``, so an erase could have followed it. Run on every
     system: the refusal comes before Python is asked."""
@@ -69,6 +69,23 @@ def test_windows_never_makes_up_the_home_of_a_named_account(tmp_path, monkeypatc
     with pytest.raises(ValueError):
         launch_env._place(DATA_DIR, value, tmp_path)
     assert launch_env._place(DATA_DIR, "~", tmp_path) == str(Path("~").expanduser())
+
+
+@pytest.mark.parametrize("name", [DATA_DIR, "OO_COLUMNAR_DIR", "XDG_DATA_HOME"])
+@pytest.mark.parametrize("value", ["./~root/x", "./~", ".//~nosuchuser0"])
+def test_a_folder_called_tilde_something_is_never_read_as_a_home(tmp_path, name, value):
+    """The shell keeps ``./~root/x`` as written; Python drops the ``./`` and then answers that account's home."""
+    with pytest.raises(ValueError):
+        read(_file(tmp_path, f"export {name}={shlex.quote(value)}\n"))
+    assert launch_env._place(name, "a/~root", tmp_path) == str(tmp_path / "a" / "~root")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows has drives")
+@pytest.mark.parametrize("name, value", [(DATA_DIR, "Q:x"), ("OO_COLUMNAR_DIR", "Q:~x"), ("DATABASE_URL", "sqlite:///Q:x.db"),
+                                          (DATA_DIR, ".\\~nosuchuser0")])
+def test_a_drive_without_a_root_is_refused_on_windows(tmp_path, name, value):
+    with pytest.raises(ValueError):
+        launch_env._place(name, value, tmp_path)
 
 
 @posix_only
