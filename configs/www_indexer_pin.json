@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "digest": "2e90cebe06df547802844767b390ffe407da49f1746111fda5991deb968307d2",
+  "digest": "f0772f8971fa7acc718573421e9509670a81677b91878a86ce6e07c57219d405",
   "log": [
     {
       "version": 1,
@@ -91,6 +91,12 @@
       "digest": "2e90cebe06df547802844767b390ffe407da49f1746111fda5991deb968307d2",
       "kind": "same",
       "note": "row 1067 (#2695): reindex_parallel gains stop_forkserver(), a shutdown helper that stops the forkserver; no function an indexing pass calls changed, so no row index_article writes changed"
+    },
+    {
+      "version": 1,
+      "digest": "f0772f8971fa7acc718573421e9509670a81677b91878a86ce6e07c57219d405",
+      "kind": "same",
+      "note": "entextract.py reads each run of joined words once instead of once per word start; the phrases, positions and snippets it returns are identical, pinned by tests/test_entity_runs.py and the golden output digest, so the rows index_article writes are identical"
     }
   ]
 }
