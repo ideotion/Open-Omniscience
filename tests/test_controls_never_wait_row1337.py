@@ -332,6 +332,39 @@ def test_every_way_online_the_page_drops_is_one_the_server_checks(way):
     assert {d.call for d in route.dependant.dependencies} & {control_lane.refuse_if_gone, system._opening_asker_is_here}
 
 
+def test_a_dropped_request_opens_nothing_and_a_request_to_close_is_never_refused_for_it(monkeypatch):
+    """The two routes that both open and close look only when they are asked to open."""
+    from src.ingest import egress_window
+
+    async def gone(_request) -> bool:
+        return True
+
+    async def press(path: str, body: dict) -> int:
+        async with _client() as c:
+            return (await c.post(path, json=body)).status_code
+
+    monkeypatch.setattr(control_lane, "asker_has_gone", gone)
+    ingest.activate_kill_switch()
+    try:
+        assert asyncio.run(press("/api/system/network", {"online": True})) == 499
+        assert asyncio.run(press("/api/system/egress-window", {"open": True})) == 499
+        assert ingest.kill_switch_active() and not egress_window.status()["open"]
+        assert asyncio.run(press("/api/system/network", {"online": False})) == 200
+        assert asyncio.run(press("/api/system/egress-window", {"open": False})) == 200
+    finally:
+        egress_window.close_window()
+
+
+def test_another_site_s_export_is_refused_before_anything_that_needs_a_thread():
+    import inspect
+
+    from src.api.cross_site import refuse_cross_site_get
+    from src.api.main import export_articles
+
+    waited_for = [p.default.dependency for p in inspect.signature(export_articles).parameters.values() if hasattr(p.default, "dependency")]
+    assert waited_for[0] is refuse_cross_site_get, "FastAPI asks them in this order"
+
+
 def test_an_airplane_press_while_the_unattended_run_starts_arms_nothing(monkeypatch):
     from fastapi import HTTPException
 
