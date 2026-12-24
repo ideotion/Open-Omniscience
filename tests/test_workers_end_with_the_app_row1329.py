@@ -11,11 +11,12 @@ Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 from __future__ import annotations
 
 import ast
+import collections
 import contextlib
+import itertools
 import json
 import multiprocessing
 import os
-import re
 import subprocess
 import sys
 import threading
@@ -35,9 +36,9 @@ _LINUX = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the ke
 
 # Run in the workers, so it is an importable name of this module.
 def hold_the_interpreter_lock() -> None:
-    """One regular expression that never comes back: the C call keeps the lock, so no thread of the worker runs again."""
+    """One C loop that never comes back and never looks at a signal: it keeps the lock, so nothing of the worker's Python runs again."""
     print("STUCK\n", end="", flush=True)  # one write: the server prints to the same pipe
-    re.match(r"(a+)+$", "a" * 64 + "b")
+    collections.deque(itertools.repeat(0), maxlen=0)
 
 
 _HEAD = """
