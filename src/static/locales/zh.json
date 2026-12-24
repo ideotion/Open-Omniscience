@@ -2898,7 +2898,7 @@
   "In context": "在上下文中",
   "In force on": "有效日期",
   "In progress": "进行中",
-  "In protected mode the proxy looks up the name of every site reached through it, never this computer: a socks5:// address is used as socks5h://, and a socks4:// address as socks4a://. The app refuses addresses and names that belong to this computer or its local network; a site name that points to one is for the proxy to refuse: Tor does so by default, another proxy may not. In transparent mode the proxy is not used, and this computer looks names up itself.": "在保护模式下，凡经代理访问的网站，其名称均由代理解析，绝不由本机解析：socks5:// 地址按 socks5h:// 使用，socks4:// 地址按 socks4a:// 使用。应用会拒绝属于本机或其本地网络的地址和名称；若某个网站名称指向这类地址，则应由代理拒绝：Tor 默认会拒绝，其他代理则未必。在透明模式下不使用代理，由本机自行解析名称。",
+  "In protected mode the proxy looks up the name of every site reached through it, never this computer: a socks5:// address is used as socks5h://, and a socks4:// address as socks4a://. The app refuses private addresses and common local names; a site name that points to a private address is for the proxy to refuse: Tor does so by default, another proxy may not. In transparent mode the proxy is not used, and this computer looks names up itself.": "在保护模式下，凡经代理访问的网站，其名称均由代理解析，绝不由本机解析：socks5:// 地址按 socks5h:// 使用，socks4:// 地址按 socks4a:// 使用。应用会拒绝私有地址和常见的本地名称；若某个网站名称指向私有地址，则应由代理拒绝：Tor 默认会拒绝，其他代理则未必。在透明模式下不使用代理，由本机自行解析名称。",
   "In the background — enriching your corpus": "在后台——丰富您的语料库",
   "In the newest held version": "在所存最新版本中",
   "In the order the article ids were given.": "按给定文章 ID 的顺序。",
