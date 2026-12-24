@@ -84,6 +84,15 @@ def test_diff_snapshots_counts_and_no_score_key():
             assert not any(b in k.lower() for b in ("score", "ranking", "rating", "grade"))
 
 
+def test_a_wrong_schema_error_carries_no_control_characters(tmp_path):
+    bad = tmp_path / "bad.json"
+    bad.write_text(json.dumps({"schema": "\x1b[2J\nok", "metrics": []}), encoding="utf-8")
+    with pytest.raises(kd.KpiDiffError) as err:
+        kd.load_snapshot(str(bad))
+    assert "schema=?[2J?ok" in str(err.value)
+    assert str(err.value).isprintable()
+
+
 def test_load_rejects_wrong_schema_loud(tmp_path):
     bad = tmp_path / "bad.json"
     bad.write_text(json.dumps({"schema": "something-else", "metrics": []}), encoding="utf-8")

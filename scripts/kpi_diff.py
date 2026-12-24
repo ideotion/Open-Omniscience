@@ -55,7 +55,7 @@ def load_snapshot(path: str) -> dict:
         raise KpiDiffError(f"{path}: cannot read a KPI snapshot ({exc})") from exc
     if not isinstance(data, dict) or data.get("schema") != _SCHEMA:
         raise KpiDiffError(
-            f"{path}: not an {_SCHEMA} snapshot (schema={data.get('schema') if isinstance(data, dict) else '?'})"
+            f"{path}: not an {_SCHEMA} snapshot (schema={_plain(str(data.get('schema'))) if isinstance(data, dict) else '?'})"
         )
     if not isinstance(data.get("metrics"), list):
         raise KpiDiffError(f"{path}: snapshot has no 'metrics' list")
