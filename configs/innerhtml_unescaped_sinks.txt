@@ -170,6 +170,7 @@ app-evidence.js custodyCheckFile 2
 app-gov-law.js _govPaintAggregateOptions 1
 app-gov-law.js _govPaintGroupOptions 1
 app-gov-law.js _govRepaintCountryPickers 1
+app-gov-law.js _renderLawCoverage 1
 app-gov-law.js lawSummarize 1
 app-gov-law.js loadGovAggregate 1
 app-gov-law.js loadGovAggregates 1
