@@ -184,3 +184,12 @@ def test_public_chain_anchor_without_consent_still_returns_503_not_400(client):
 def test_local_anchor_needs_no_consent(client):
     r = client.post("/api/custody/anchor", json={"merkle_root": "f" * 64, "provider": "local"})
     assert r.status_code == 200, r.text
+
+
+def test_a_country_code_in_the_metadata_still_verifies_once_exported_row1263(client):
+    # The entry is signed in the form the app's JSON sends it in ("FRA"), never "fr" signed and "FRA" sent.
+    client.post("/api/custody/log", json={"item_id": "article:8", "item_hash": "d" * 64, "action": "ingest",
+                                          "metadata": {"country": "fr", "countries": ["de"]}})
+    bundle = client.post("/api/custody/export").json()
+    assert bundle["entries"][0]["metadata"] == {"country": "FRA", "countries": ["DEU"]}
+    assert client.post("/api/custody/verify", json={"bundle": bundle}).json()["verified"] is True
