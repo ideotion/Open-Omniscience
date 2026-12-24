@@ -182,7 +182,11 @@ def test_a_pool_given_up_on_leaves_no_worker_behind():
 
     pool = ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context(_METHODS[0]))
     pool.submit(os.getpid).result(60)
-    pool.submit(time.sleep, 60)
+    wedged = pool.submit(time.sleep, 60)
+    deadline = time.monotonic() + 60
+    while not wedged.running() and time.monotonic() < deadline:  # handed to the worker, so no longer cancellable
+        time.sleep(0.01)
+    assert wedged.running()
     worker = next(iter(pool._processes.values()))
     R._abandon_pool(pool)
     worker.join(20)
