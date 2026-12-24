@@ -34,6 +34,7 @@
 # third-party software without showing the command and asking first.
 
 set -euo pipefail
+unset CDPATH   # with CDPATH set, cd prints the folder it chose: SRC_DIR below, and every path read with cd -P, would carry it
 
 APP_NAME="open-omniscience"
 PY="${OO_PYTHON:-python3.13}"
