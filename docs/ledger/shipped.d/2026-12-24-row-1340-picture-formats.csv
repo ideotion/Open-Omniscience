@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-24,verification,row 1340 picture formats,shipped,PR #2795,src/verification/metadata.py;tests/test_image_formats_row1340.py,"The image check reads JPEG, PNG, GIF, BMP, TIFF, WebP, JPEG 2000 and AVIF, told apart by content; any other kind is answered as not a readable image."

@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-24,ingest,row 1328 feed parsing: bytes only,shipped,PR #2795,src/ingest/pipeline.py;scripts/analysis/verify_candidate_feeds.py;scripts/stat_news_check.py;tests/test_feed_body_bytes_only_row1328.py,"Every feed reaches the feed parser as an in-memory stream, kept so by a guard test."
