@@ -340,7 +340,7 @@ def note_download_done(code: str) -> list[str]:
             request_read(cc)
             started.append(cc)
         except ReadNotStarted as exc:
-            _LOG.info("osm: %s was not read after its download: %s", cc.upper(), exc.kind)
+            log_failure(_LOG, f"osm: {cc.upper()} was not read after its download", exc, level=logging.INFO)
             _note_refusal(cc, exc.kind)
         except Exception as exc:  # noqa: BLE001 - one country must not keep the others from starting
             log_failure(_LOG, f"osm: {cc.upper()} could not be read after its download", exc, level=logging.WARNING)

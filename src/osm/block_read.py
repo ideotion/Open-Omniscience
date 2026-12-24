@@ -55,7 +55,7 @@ from src.osm.machine import machine_kind
 from src.utils.drive_flush import drive_flush
 
 _LOG = logging.getLogger("osm.block_read")
-_CHILD_SCRIPT = str(Path(__file__).with_name("block_child.py"))
+_READER_SCRIPT = str(Path(__file__).with_name("block_child.py"))
 
 READER_NAME = "blocks"
 SORTED = "Sort.Type_then_ID"
@@ -133,7 +133,7 @@ class Reader:
         if os.name == "nt":
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
         self._proc = subprocess.Popen(  # noqa: S603 - fixed argv: an interpreter and our own script
-            [interpreter, "-I", "-S", _CHILD_SCRIPT],
+            [interpreter, "-I", "-S", _READER_SCRIPT],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             env=_child_env(str(workdir)), cwd=str(workdir), close_fds=True, creationflags=flags, start_new_session=os.name != "nt",
         )

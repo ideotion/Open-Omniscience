@@ -260,6 +260,7 @@ def test_a_second_read_keeps_the_row_ids_and_gives_no_deleted_id_away(osm_lane_d
             during.append({o.id: (o.osm_type, o.osm_id) for o in s.query(OsmObject)})
 
     B.read_country(newer, "ZZ", readers=1, on_progress=look)
+    assert during, "the read reported no step to look at"
     for now in during:
         assert all(first[i] == k for i, k in now.items() if i in first), "a row id came to mean another object"
     with store.lane_session("osm") as s:

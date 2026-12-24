@@ -351,6 +351,54 @@ def test_the_child_import_check_lets_the_parent_start_it_and_name_it_in_prose():
     assert _brings_in_the_child("ingest/pdf.py", ast.parse(code)) == []
 
 
+_MAP_CHILD = "osm/block_child.py"
+#: The limits a module may set, by module. The map reader's bind only the child process it runs in.
+_LIMITS_ALLOWED = {
+    "monitoring/core_guard.py": {"resource.RLIMIT_CORE"},
+    _MAP_CHILD: {"resource.RLIMIT_CORE", "resource.RLIMIT_DATA"},
+}
+_MAP_CONSTANTS = {"ANSWER_LIMIT", "NODE", "RELATION", "STRUCTURAL", "WAY"}
+
+
+def _takes_more_than_constants(tree: ast.AST) -> list[str]:
+    """Where a module takes anything but the shared constants from the map reader's script, by any form of import."""
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import) and any(a.name.split(".")[-1] == "block_child" for a in node.names):
+            found.append(f"line {node.lineno}")
+        elif isinstance(node, ast.ImportFrom):
+            names = {a.name for a in node.names}
+            if "block_child" in names or ((node.module or "").split(".")[-1] == "block_child" and not names <= _MAP_CONSTANTS):
+                found.append(f"line {node.lineno}")
+    return found
+
+
+def test_the_map_readers_limits_can_only_bind_its_own_process():
+    """``guard`` sets the limits: it is called in ``main`` alone, ``main`` only when the file runs as a script, and no
+    module of the app takes either."""
+    tree = ast.parse((_SRC / _MAP_CHILD).read_text(encoding="utf-8"))
+    where: dict[str, list[str]] = {"guard": [], "main": []}
+    for top in tree.body:
+        for node in ast.walk(top):
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in where:
+                where[node.id].append(getattr(top, "name", ast.unparse(top.test) if isinstance(top, ast.If) else type(top).__name__))
+    assert where == {"guard": ["main"], "main": ["__name__ == '__main__'"]}
+    takers = {
+        rel: hits
+        for p in _SRC.rglob("*.py")
+        if (rel := p.relative_to(_SRC).as_posix()) != _MAP_CHILD and (hits := _takes_more_than_constants(ast.parse(p.read_text(encoding="utf-8"))))
+    }
+    assert not takers, takers
+
+
+@pytest.mark.parametrize("code, taken", [
+    ("from src.osm.block_child import guard", True), ("from src.osm import block_child", True), ("import src.osm.block_child as c", True),
+    ("from .block_child import *", True), ("from src.osm.block_child import NODE, WAY", False),
+])
+def test_the_check_on_the_map_reader_sees_every_form_of_import(code, taken):
+    assert bool(_takes_more_than_constants(ast.parse(code))) is taken
+
+
 def test_no_code_path_imposes_an_address_space_rlimit():
     """A self-imposed RLIMIT_AS is a FALSE ceiling: DuckDB and numpy reserve
     virtual space far above RSS, so it raises MemoryError in unrelated code long
@@ -365,6 +413,10 @@ def test_no_code_path_imposes_an_address_space_rlimit():
     the script of a separate ``python -I -S`` child that reads one untrusted PDF with pypdf and nothing else, and
     caps its own memory, CPU and core dumps so a crafted file cannot exhaust the machine. There the cap is the
     point, and it binds only that child.
+
+    ``src/osm/block_child.py`` (row 1365) is the same kind of child for one downloaded map file, and caps core dumps and
+    PRIVATE memory (``RLIMIT_DATA``, never the address space). Its parent does import a few constants from it, so the
+    test below holds that nothing but the script's own ``main`` can set those limits.
     """
     offenders = []
     for path in _SRC.rglob("*.py"):
@@ -382,7 +434,7 @@ def test_no_code_path_imposes_an_address_space_rlimit():
         if "setrlimit" not in code and "prlimit" not in code:
             continue
         for resource in _resource_limits_set(ast.parse(text)):
-            if not (rel == "monitoring/core_guard.py" and resource == "resource.RLIMIT_CORE"):
+            if resource not in _LIMITS_ALLOWED.get(rel, ()):
                 offenders.append(f"{rel}: sets {resource}")
     assert not offenders, f"an address-space cap is a false ceiling: {offenders}"
 
