@@ -694,8 +694,10 @@ def _run_startup_upkeep() -> None:
     _upkeep_gate()
     try:
         from src.monitoring.errorlog import install as _install_errorlog
+        from src.monitoring.errorlog import tidy_records as _tidy_error_log
 
         _install_errorlog()
+        _tidy_error_log()
     except Exception as exc:  # noqa: BLE001 - logging must never block startup
         log_failure(logger, "could not install the error-log handler", exc, level=logging.WARNING)
     # Slow-query listener (recursive-augmentation log #3) — records statements slower

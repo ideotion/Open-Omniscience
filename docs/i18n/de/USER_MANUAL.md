@@ -1979,12 +1979,17 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
     Die API-Richtlinie von Wikimedia verlangt, dass sich jedes Werkzeug zu erkennen gibt, daher tragen diese
     Anfragen im geschützten Modus weiterhin den eigenen User-Agent des Werkzeugs, über denselben Proxy und nur über
     https. Alles andere, was von einer Wikimedia-Seite abgerufen wird (ein Artikel, der wie jede andere
-    Seite gesammelt wird), erhält den generischen. Drei Dinge verbinden sich selbst im geschützten Modus direkt, wie
-    der Hover-Text im Netzwerk-Zustimmungsfenster für jedes davon sagt: der Abruf aus dem Newsletter-Postfach,
-    die OpenTimestamps-Verankerung und die Downloads für die lokale KI.
+    Seite gesammelt wird), erhält den generischen. Zwei Dinge verbinden sich selbst im geschützten Modus direkt, wie
+    der Hover-Text im Netzwerk-Zustimmungsfenster für jedes davon sagt: der Abruf aus dem Newsletter-Postfach
+    und die OpenTimestamps-Verankerung. Auch die Downloads für die lokale KI laufen nicht über den Proxy;
+    deshalb weigert sich die App, sie zu starten, solange der geschützte Modus eingeschaltet ist.
     Der geschützte Modus **kann keine Anonymität garantieren** — Sie müssen den Proxy selbst betreiben und ihm
     vertrauen; ohne Proxy-URL lässt er sich nicht aktivieren. SOCKS-Proxys wie Tor brauchen
     keine zusätzliche Installation.
+    Im geschützten Modus schlägt der Proxy den Namen jeder Website nach, die über ihn
+    erreicht wird, niemals die App selbst: Eine `socks5://`-Adresse wird als `socks5h://`
+    verwendet, eine `socks4://`-Adresse als `socks4a://`. Im transparenten Modus wird der
+    Proxy nicht verwendet, und dieser Computer schlägt die Namen selbst nach.
   Die beiden **unumkehrbaren** Aktionen liegen einen Abschnitt weiter unten, unter **Erweitert →
   Deinstallieren und löschen**, bewusst entfernt von allem oben Genannten:
 
@@ -2384,8 +2389,9 @@ Standardquellen in einem Durchlauf über Tor importiert):
   Anonymität garantieren — Sie betreiben den Proxy und vertrauen ihm; der Beitrag der App besteht darin, ihre Web-
   Abrufe mit einem generischen User-Agent darüber zu leiten, außer bei ihren API- und Dump-
   Anfragen an die Server von Wikimedia, die das Werkzeug weiterhin nennen (die API-
-  Richtlinie von Wikimedia verlangt das). Das Abholen aus dem Newsletter-Postfach, die Verankerung mit OpenTimestamps und
-  die Downloads für die lokale KI verbinden sich direkt.
+  Richtlinie von Wikimedia verlangt das). Das Abholen aus dem Newsletter-Postfach und die Verankerung mit OpenTimestamps
+  verbinden sich direkt; die Downloads für die lokale KI werden verweigert, solange der geschützte Modus
+  eingeschaltet ist.
 
 ---
 

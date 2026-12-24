@@ -99,6 +99,9 @@
 
   "{n} bytes changed": "{n} バイトが変更",
   "flagged as large": "大きな変更として記録",
+  "reordered; order not compared": "並べ替えのみ（順序は比較せず）",
+  "{n} ({flagged} flagged as large, {reordered} with lines only moved or reordered)": "{n}（うち {flagged} 件は大きな変更として記録、{reordered} 件は行の移動・並べ替えのみ）",
+  "lines moved; none added or removed": "行の移動のみ（追加・削除なし）",
   "Which documents changed": "どの文書が変わったか",
   "Law revisions": "法令の改訂",
   "Wikipedia revisions": "ウィキペディアの版",

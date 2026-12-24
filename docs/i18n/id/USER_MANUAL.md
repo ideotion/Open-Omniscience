@@ -1966,12 +1966,16 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
     kebijakan API Wikimedia meminta setiap alat menyebutkan namanya, jadi dalam mode terlindungi permintaan
     tersebut tetap membawa User-Agent milik alat itu sendiri, melalui proxy yang sama dan hanya lewat
     https. Apa pun lainnya yang diambil dari situs Wikimedia (artikel yang dikumpulkan seperti halaman
-    lainnya) mendapat User-Agent generik. Tiga hal tetap terhubung langsung bahkan dalam mode terlindungi, sebagaimana
-    disebutkan keterangan hover jendela persetujuan jaringan untuk masing-masing: penarikan kotak surat buletin,
-    penjangkaran OpenTimestamps, dan unduhan AI lokal.
+    lainnya) mendapat User-Agent generik. Dua hal tetap terhubung langsung bahkan dalam mode terlindungi, sebagaimana
+    disebutkan keterangan hover jendela persetujuan jaringan untuk masing-masing: penarikan kotak surat buletin
+    dan penjangkaran OpenTimestamps. Unduhan AI lokal juga tidak melewati proxy, sehingga aplikasi
+    menolak memulainya selama mode terlindungi aktif.
     Mode terlindungi **tidak dapat menjamin anonimitas** — Anda harus menjalankan dan memercayai proxy itu
     sendiri; mode ini menolak diaktifkan tanpa URL proxy. Proxy SOCKS seperti Tor tidak memerlukan
     pemasangan tambahan apa pun.
+    Dalam mode terlindungi, proxylah yang mencari nama setiap situs yang dicapai melaluinya; aplikasi ini sendiri tidak pernah melakukannya: alamat `socks5://` digunakan sebagai `socks5h://`, dan alamat
+    `socks4://` sebagai `socks4a://`. Dalam mode transparan, proxy tidak digunakan dan
+    komputer ini mencari nama sendiri.
   Dua tindakan yang **tidak dapat dibatalkan** berada satu bagian lebih ke bawah, di **Lanjutan →
   Copot pemasangan dan hapus**, sengaja dijauhkan dari semua yang ada di atas:
 
@@ -2369,8 +2373,8 @@ sumber bawaan berhasil diimpor melalui Tor dalam satu putaran):
   anonimitas — Anda yang menjalankan dan memercayai proksinya; bagian aplikasi adalah merutekan
   pengambilan web-nya melaluinya dengan User-Agent generik, kecuali dalam permintaan API dan dump
   ke server Wikimedia, yang tetap menyebutkan nama alat ini (kebijakan API Wikimedia
-  memintanya). Penarikan kotak surat buletin, penjangkaran OpenTimestamps, dan
-  unduhan AI lokal tersambung secara langsung.
+  memintanya). Penarikan kotak surat buletin dan penjangkaran OpenTimestamps
+  tersambung secara langsung; unduhan AI lokal ditolak selama mode terlindungi aktif.
 
 ---
 

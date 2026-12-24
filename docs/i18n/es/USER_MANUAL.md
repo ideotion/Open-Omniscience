@@ -2000,12 +2000,17 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
     la política de API de Wikimedia pide que cada herramienta se identifique, así que en modo protegido esas
     peticiones siguen llevando el User-Agent propio de la herramienta, a través del mismo proxy y solo por
     https. Cualquier otra cosa obtenida de un sitio de Wikimedia (un artículo recopilado como cualquier otra
-    página) recibe el genérico. Tres cosas se conectan directamente incluso en modo protegido, como
-    indica para cada una el texto emergente de la ventana de consentimiento de red: la extracción del buzón de boletines,
-    el anclaje con OpenTimestamps y las descargas de la IA local.
+    página) recibe el genérico. Dos cosas se conectan directamente incluso en modo protegido, como
+    indica para cada una el texto emergente de la ventana de consentimiento de red: la extracción del buzón de boletines
+    y el anclaje con OpenTimestamps. Las descargas de la IA local tampoco pasan por el proxy,
+    así que la aplicación se niega a iniciarlas mientras el modo protegido está activado.
     El modo protegido **no puede garantizar el anonimato**: usted mismo debe ejecutar el proxy y confiar
     en él; se niega a activarse sin una URL de proxy. Los proxies SOCKS como Tor no necesitan
     instalar nada más.
+    En el modo protegido, el proxy busca el nombre de cada sitio al que se llega a través de
+    él, nunca la propia aplicación: una dirección `socks5://` se usa como `socks5h://`, y una
+    dirección `socks4://` como `socks4a://`. En el modo transparente no se usa el proxy y
+    este ordenador busca los nombres por sí mismo.
   Las dos acciones **irreversibles** están una sección más abajo, en **Avanzado →
   Desinstalar y borrar**, deliberadamente lejos de todo lo anterior:
 
@@ -2405,8 +2410,8 @@ fuentes predeterminadas importadas a través de Tor en una pasada):
   el anonimato — usted ejecuta el proxy y confía en él; lo que hace la aplicación es encaminar sus obtenciones
   web a través de él con un User-Agent genérico, salvo en sus solicitudes de API y de volcados
   a los servidores de Wikimedia, que siguen nombrando la herramienta (la política de la API de Wikimedia
-  lo pide). La descarga del buzón de boletines, el anclaje con OpenTimestamps y
-  las descargas de la IA local se conectan directamente.
+  lo pide). La descarga del buzón de boletines y el anclaje con OpenTimestamps se conectan
+  directamente; las descargas de la IA local se rechazan mientras el modo protegido está activado.
 
 ---
 

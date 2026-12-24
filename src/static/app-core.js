@@ -1069,7 +1069,7 @@
         ? i18n.tf
         : ((s, v) => s.replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null ? String(v[k]) : m)));
       const detail = (err && err.message) ? err.message : String(err == null ? "" : err);
-      return F(template, { error: detail });
+      return F(template, { error: typeof ooFetchModeWords === "function" ? ooFetchModeWords(detail) : detail });
     }
 
     function toast(msg, kind="ok", onClick=null) {
@@ -3722,6 +3722,16 @@
       const cb = $("cov-tm-body");
       if (cb && cb.childNodes.length && !_covLoading) _renderCoverage();
     }
+    // What an answer marked `fetch_mode_changed` says (row 1349): a change of the fetch mode stopped the work, not airplane mode.
+    function ooFetchModeStopText() {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((x) => x);
+      return t("The fetch mode was changed, or the safety settings could not be read, so this stopped before its end. Start it again to fetch under the settings now in force.");
+    }
+    // The same, for an answer or an error that carries the fetcher's own refusal; anything else is returned as it came.
+    function ooFetchModeWords(text) {
+      return /the fetch mode was changed or the safety settings cannot be read/.test(String(text == null ? "" : text))
+        ? ooFetchModeStopText() : text;
+    }
     function _renderSchedule() {
       const el = $("sched-tm-body");
       if (!el) return;
@@ -3807,6 +3817,8 @@
         sect(t("Collection")) +
         `<div class="vr"><span>${esc(t("State"))}</span><b>${stateHtml}</b></div>` +
         _storageGuardHtml(a, t, tf) +
+        ((a.last_result && a.last_result.fetch_mode_changed && !a.active)
+          ? `<div class="vwarn">${esc(t("The last pass stopped before its end because the fetch mode was changed or the safety settings could not be read. The sources it had left go first in the next pass."))}</div>` : "") +
         pendingHtml +
         nowHtml +
         _concurrencyHtml(a.concurrency, pg, t, row, sect) +

@@ -541,12 +541,15 @@
     // A stored diff, line by line: added and removed lines coloured, everything else
     // (the unified headers and context) muted. Never a live re-diff -- the text drawn is
     // what was stored when the change arrived.
-    function livingDiffHtml(text) {
+    // `law`: a stored law diff, whose every line is a +added or -removed line of the law (or a
+    // note): it has no unified-diff headers, so a law line that starts "++" or "--" is stored
+    // as "+++ ..." or "--- ..." and must colour as the change it is, not as a header (row 1280).
+    function livingDiffHtml(text, law) {
       return String(text || "").split("\n").map((l) => {
         // A counted law diff's own notes (row 1278) show translated (ooLawDiffNote, app-core.js).
         const note = (typeof ooLawDiffNote === "function") ? ooLawDiffNote(l) : null;
         if (note !== null) return `<div class="living-diff-l" style="color:var(--muted);font-style:italic">${esc(note)}</div>`;
-        const head = l.startsWith("+++") || l.startsWith("---") || l.startsWith("@@");
+        const head = !law && (l.startsWith("+++") || l.startsWith("---") || l.startsWith("@@"));
         const cls = head ? "muted" : l.charAt(0) === "+" ? "ok" : l.charAt(0) === "-" ? "err" : "muted";
         return `<div class="living-diff-l" style="color:var(--${cls})">${esc(l)}</div>`;
       }).join("");
@@ -604,12 +607,13 @@
         return `<div class="muted">${esc(t("No changes recorded for the documents the law tracker follows yet."))}</div>`;
       }
       return changes.map((c) => {
+        // R1136: a reorder-only revision says so in words, never as a bare code or "no change".
         const reasons = (c.flag_reasons || []).filter(Boolean)
-          .map((x) => `<span class="pill warn">${esc(x)}</span>`).join(" ");
+          .map((x) => `<span class="pill warn">${esc(x === "reordered" ? t("reordered; order not compared") : x === "moved" ? t("lines moved; none added or removed") : x)}</span>`).join(" ");
         const diff = (c.diff || "").trim()
           // The change's id travels on the fold, so a repaint (a language switch) can
           // re-open exactly the diffs the reader had open (2026-09-27 re-walk O-3).
-          ? `<details data-change-id="${esc(String(c.id == null ? "" : c.id))}"><summary>${esc(t("Stored diff"))}</summary><div class="living-diff">${livingDiffHtml(c.diff)}</div></details>`
+          ? `<details data-change-id="${esc(String(c.id == null ? "" : c.id))}"><summary>${esc(t("Stored diff"))}</summary><div class="living-diff">${livingDiffHtml(c.diff, true)}</div></details>`
           : `<div class="muted small">${esc(t("No stored diff (no parent, or tracked without diffs)."))}</div>`;
         return `<div class="living-row"><div class="living-row-head">`
           + `<span class="muted">${esc(livingWhen(c.observed_at, t))}</span> · `
@@ -937,6 +941,8 @@
         + `<a href="${esc(i.reader_url)}" target="_blank" rel="noopener">${esc(i.title || "?")}</a>`
         + ` <span class="muted">${ooCountryCell(i.jurisdiction)}${i.language ? " · " + ooLangCell(i.language) : ""}</span>`
         + ` · ${esc(tf("{n} new versions captured", { n: fmtNum(i.changes, 0) }))}`
+        // R1136: versions that only reordered the text are named beside the count.
+        + (i.reordered ? ` <span class="pill warn">${esc(tf("{k} with lines only moved or reordered", { k: fmtNum(i.reordered, 0) }))}</span>` : "")
         + ` · <span class="muted">${esc(livingWhen(i.newest, t))}</span></div>`).join("");
       box.innerHTML = (rows || `<div class="muted">${esc(tf("Nothing you follow changed in the last {n} days.", { n: d.window_days }))}</div>`)
         + `<p class="hint">${esc(tf("{n} documents followed · {from} to {to}", { n: fmtNum(d.followed_documents, 0), from: d.window_from, to: d.window_to }))}</p>`

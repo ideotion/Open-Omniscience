@@ -1015,7 +1015,8 @@
     // The category labels are capitalised on purpose: the walker translates ANY text
     // node equal to a key, and a bare "legislation" key would also translate a corpus
     // keyword spelled that way on a surface that does not opt out (LESSONS 2026-09-16).
-    const _LAW_FLAG_LABEL = { large_removal: "large removal", large_addition: "large addition" };
+    // R1136: a revision that only reordered the text is flagged; its 0-byte delta never reads as "no change".
+    const _LAW_FLAG_LABEL = { large_removal: "large removal", large_addition: "large addition", reordered: "reordered; order not compared", moved: "lines moved; none added or removed" };
     const _LAW_CATEGORY_LABEL = { legislation: "Legislation", ip: "Intellectual property" };
     function _lawCodeLabel(map, code) {
       const tr = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
@@ -1191,6 +1192,7 @@
         const rtag = r.track_result && r.track_result.robots;
         // Held, and the robots words are put into words at each draw, so the whole line follows a switch.
         ooLive(msg, () => {
+          if (r.track_result && r.track_result.fetch_mode_changed) return `${t("Added.")} ${ooFetchModeStopText()}`;
           const robotsWords = rtag === "blocked" ? lawVerdictLabel("robots_blocked", r.robots_host)
             : rtag === "unread" ? lawVerdictLabel("robots_unread", r.robots_host) : "";
           return `${t("Added.")} ${t("Status:")} ${robotsWords || r.last_status || r.track_result.status}`;
@@ -1245,12 +1247,14 @@
         // clause a pass where every host deferred would read "Tracked 0 law(s) ... 0 errors" and say nothing about why.
         const dfr = r.deferred || 0;
         const dfrClause = dfr ? _govTf("{n} deferred (the host's own Crawl-delay)", {n: dfr}) : "";
-        if (off && off >= r.documents) toast(_govT("Airplane mode is on: nothing was fetched. Click the plane in the top bar to go online, then try again.") + (dfrClause ? " " + dfrClause : ""), "warn");
+        const modeChanged = !!r.fetch_mode_changed;
+        if (off && off >= r.documents && modeChanged) toast(ooFetchModeStopText() + (dfrClause ? " " + dfrClause : ""), "warn");
+        else if (off && off >= r.documents) toast(_govT("Airplane mode is on: nothing was fetched. Click the plane in the top bar to go online, then try again.") + (dfrClause ? " " + dfrClause : ""), "warn");
         else {
           // Row 283: a robots refusal still sits inside `errors` (like `skipped_offline`, the old field is unchanged); it is
           // taken out here and named, because nothing was requested and nothing failed.
           const rb = r.robots_blocked || 0, ru = r.robots_unread || 0;
-          const extra = [off ? _govTf("{n} not fetched (airplane mode)", {n: off}) : "",
+          const extra = [off ? (modeChanged ? _govTf("{n} not fetched (the fetch mode changed or could not be read)", {n: off}) : _govTf("{n} not fetched (airplane mode)", {n: off})) : "",
             rb ? _govTf("{n} blocked by the site's robots.txt", {n: rb}) : "",
             ru ? _govTf("{n} not fetched: the site's robots.txt could not be read", {n: ru}) : "",
             dfrClause].filter(Boolean).join(", ");

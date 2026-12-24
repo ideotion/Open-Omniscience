@@ -126,8 +126,12 @@ def transport_id(settings) -> str:
         return DIRECT
     # What the fetcher actually sends through: the pool when it has members (in its configured order, which decides the member
     # each host is sharded to), else the one proxy. A proxy left set beside a pool is not used, so it is not part of the identity.
-    pool = [str(p).strip() for p in (getattr(settings, "http_proxies", None) or []) if str(p).strip()]
-    material = json.dumps(["pool", pool] if pool else ["proxy", str(getattr(settings, "http_proxy", "") or "").strip()])
+    # Spelled as it is used (row 1327): socks5:// and socks5h:// to one proxy are one transport.
+    from src.ingest.ssrf_guard import names_at_proxy
+
+    pool = [names_at_proxy(str(p).strip()) for p in (getattr(settings, "http_proxies", None) or []) if str(p).strip()]
+    single = names_at_proxy(str(getattr(settings, "http_proxy", "") or "").strip())
+    material = json.dumps(["pool", pool] if pool else ["proxy", single])
     return "protected:" + hmac.new(_ID_KEY, material.encode("utf-8"), hashlib.sha256).hexdigest()[:16]
 
 
@@ -300,20 +304,26 @@ class TransportWatch:
         with self._lock:
             if self._reason is not None:
                 return self._reason
-            now = time.monotonic()
-            if generation() == self._gen and now - self._checked < RECHECK_S:
+            gen = generation()
+            if gen == self._gen and time.monotonic() - self._checked < RECHECK_S:
                 return None
-            self._gen = generation()
-            self._checked = now
+        # Read outside the lock, and recorded as checked only once the answer is known: another thread asking meanwhile reads for itself
+        # rather than going on under an answer nobody has yet.
         reason = change_reason(self.started_id, _id_now())
-        if reason is not None:
-            with self._lock:
+        with self._lock:
+            if reason is not None:
                 self._reason = self._reason or reason
-                return self._reason
-        return None
+            elif gen >= self._gen:
+                self._gen = gen
+                self._checked = time.monotonic()
+            return self._reason
 
     def check(self) -> None:
         """Raise :class:`TransportStopped` when the download must stop."""
         reason = self.stop_reason()
         if reason is not None:
+            # Row 1349: counted as the fetcher's own refusal is, so a recorder that catches this as "the request failed" stores nothing.
+            from src.ingest import note_transport_refusal
+
+            note_transport_refusal()
             raise TransportStopped(reason)

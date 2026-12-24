@@ -2267,7 +2267,12 @@ def run_qualification_pass(
     trial_errors = 0
     deferred = 0
     if fetcher is not None:
-        from src.ingest import kill_switch_active, kill_switch_engaged_since, kill_switch_epoch
+        from src.ingest import (
+            kill_switch_active,
+            kill_switch_engaged_since,
+            kill_switch_epoch,
+            transport_stopped,
+        )
 
         started = time.monotonic()
         # R728 C: judged from what is stored, so no request is made for them and no budget, pause or
@@ -2285,6 +2290,9 @@ def run_qualification_pass(
                 # selection queries, so a Stop landing in between would otherwise reach the first trial with a window opened after
                 # it; refused by name and cleared before the read below, it would be judged as the candidate's failure. Deferred.
                 stopped = True
+                break
+            if transport_stopped(fetcher):
+                stopped = True  # row 1349: this fetcher sends nothing more; deferred the same way
                 break
             # The first candidate is always tried; after that a pass gives up on the rest when
             # its wall-clock budget is spent or the memory guard says stop.
@@ -2323,7 +2331,8 @@ def run_qualification_pass(
             # Nothing to judge (R617): no cohort freeze, no stamp, no forced-list bookkeeping. Named as the ride-along names its
             # own airplane skip, so the bulk job pauses on it instead of reading ``evaluated: 0`` as an empty backlog.
             return {
-                "enabled": True, "evaluated": 0, "skipped": "airplane mode engaged",
+                "enabled": True, "evaluated": 0,
+                "skipped": "fetch mode changed" if transport_stopped(fetcher) else "airplane mode engaged",
                 "trial_fetch_errors": trial_errors, "deferred": deferred, **_once_note,
             }
 
@@ -2543,10 +2552,12 @@ def advance_qualification(
     # taking new candidates" silently also mean "stop re-verifying".
     if per_pass <= 0 and recheck_per_pass <= 0:
         return {"enabled": False}
-    from src.ingest import kill_switch_active
+    from src.ingest import kill_switch_active, transport_stopped
 
     if kill_switch_active():
         return {"enabled": True, "skipped": "airplane mode engaged"}
+    if transport_stopped(fetcher):
+        return {"enabled": True, "skipped": "fetch mode changed"}
     return run_qualification_pass(
         session, fetcher, per_pass=max(0, per_pass),
         recheck_per_pass=recheck_per_pass, now=now,

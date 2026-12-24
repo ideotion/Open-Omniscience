@@ -16,7 +16,6 @@ fabricated.
 
 from __future__ import annotations
 
-import difflib
 import hashlib
 import logging
 import re
@@ -24,6 +23,7 @@ from collections import Counter
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
+from sqlalchemy import func, or_
 from sqlalchemy import inspect as sa_inspect
 
 from src.database.models import LawDocument, LawRevision
@@ -31,6 +31,7 @@ from src.database.write import is_integrity_error
 from src.law.model import mint_lane_key
 from src.monitoring.secret_scrub import log_failure, record_text
 from src.services.boilerplate import BOILERPLATE_STRIP_VERSION
+from src.versioned.diff_bound import bounded_opcodes, trimmed_ends
 from src.wiki.flagging import flag_revision
 
 _LOG = logging.getLogger(__name__)
@@ -95,25 +96,14 @@ def _without_dated_furniture(text: str) -> str:
     return _BOM_DATE_LINE_RE.sub("\ufeff<date>", text)
 
 
-# Row 1278: difflib's matcher can cost time far beyond linear in the lines it compares: two
-# 10,000-line texts whose lines each repeat just under difflib's "popular" threshold took 26 s
-# of CPU, holding the GIL. Three steps keep it bounded. Lines both texts share at the start and
-# the end are set aside (exact). What is left is cut at ANCHORS, lines that occur exactly once in
-# each text, in the same order in both (the longest such run), so edits far apart in a long law
-# are aligned as separate small parts. Each part is aligned only when it is small enough to align
-# quickly; if any part is not, the whole changed middle is counted instead (linear time) under
-# notes that say so.
-#
-# "Small enough", summed over the parts: old lines times new lines at most _ALIGN_MAX_PRODUCT,
-# and, over the parts whose new side has fewer than 200 lines, old x new x new at most
-# _ALIGN_MAX_SHORT_NEW. Below 200 lines difflib prunes no "popular" line, so one repeated line
-# costs a pass over the whole old part each time it matches: 20,100 x 199 lines took 23 s under
-# a product bound alone. Within both bounds the slowest shape four reads found took 0.44 s of
-# process time; a slower shape is possible, which is why the bounds are stated as measured.
-_ALIGN_MAX_PRODUCT = 1_000_000
-_ALIGN_MAX_SHORT_NEW = 10_000_000
-_AUTOJUNK_MIN_LINES = 200  # difflib's own threshold: below it, autojunk prunes nothing
+# Row 1278: difflib's matcher can cost time far beyond linear in the lines it compares (two
+# crafted 10,000-line texts took 26 s of CPU, holding the GIL). The diff is aligned within the
+# measured work bound of src/versioned/diff_bound.py (shared with the version views since row 1280);
+# past it, the changed lines are counted instead (linear time) under notes that say so.
 _COUNTED_GROUP = 100
+_PREVIEW_LINES = 400  # what the Law tab and the AI summary's prompt read of a diff
+_ALIGN_MAX_PARTS = 100_000  # changed parts between anchors (or a fifth of it needing the matcher) past which a law diff is counted
+_ALIGN_MAX_LINES = 700_000  # lines between the first and last change, both texts, likewise
 
 # The notes a counted diff carries, as whole '#' lines. They are fixed sentences, so the Law
 # tab shows each one translated (app-gov-law.js renderDiff) and the reader marks them English.
@@ -128,52 +118,66 @@ COUNTED_NOTES = (COUNTED_DIFF_NOTE, COUNTED_ORDER_NOTE, COUNTED_CUT_NOTE, _COUNT
 #: The whole stored diff of a text that was only reordered: notes, and no changed line.
 REORDER_ONLY_DIFF = "\n".join([COUNTED_DIFF_NOTE, _COUNTED_REORDER_ONLY])
 
+#: R1136: a revision that only reordered the text is FLAGGED with this reason, shown as
+#: "reordered; order not compared" on every surface that lists or counts law changes, and
+#: never as "no change": its byte delta is 0, yet a moved clause can change what a law says.
+#: A row stored before the flag existed (0.7) is recognised by its diff, so every reader
+#: goes through the helpers below rather than the stored columns alone.
+REORDERED_REASON = "reordered"
+#: The same for a revision whose diff was ALIGNED: its moved lines show as removed and added,
+#: but its byte delta is 0 too, and it would otherwise be left out of every change list.
+#: Shown as "lines moved; none added or removed".
+MOVED_REASON = "moved"
 
-def _aligns_quickly(parts: list[tuple[int, int]]) -> bool:
-    """Whether difflib can align parts of these (old, new) line counts within the measured
-    bounds, which hold for the parts summed as well as for each one."""
-    product = sum(n_old * n_new for n_old, n_new in parts)
-    short_new = sum(n_old * n_new * n_new for n_old, n_new in parts if n_new < _AUTOJUNK_MIN_LINES)
-    return product <= _ALIGN_MAX_PRODUCT and short_new <= _ALIGN_MAX_SHORT_NEW
+
+def is_reorder_only(diff: str | None) -> bool:
+    return diff == REORDER_ONLY_DIFF
 
 
-def _anchored_parts(
-    old: list[str], new: list[str], c_old: Counter[str], c_new: Counter[str]
-) -> list[tuple[list[str], list[str]]]:
-    """The two texts cut at anchors: lines that occur once in each, kept in the order of the
-    longest run that is increasing in both (patience sorting, O(n log n)). The anchors pair
-    with each other, so only the parts between them need aligning; an anchor itself is
-    unchanged and is not part of any part."""
-    from bisect import bisect_left
+def law_flag_reasons(flag_reasons: str | None, diff: str | None) -> list[str]:
+    """The revision's flag reason codes, with REORDERED_REASON for a reorder-only diff."""
+    reasons = [r for r in (flag_reasons or "").split(",") if r]
+    if is_reorder_only(diff) and REORDERED_REASON not in reasons:
+        reasons.append(REORDERED_REASON)
+    return reasons
 
-    where_new = {line: j for j, line in enumerate(new) if c_new[line] == 1}
-    pairs = [(i, where_new[line]) for i, line in enumerate(old) if c_old[line] == 1 and line in where_new]
-    # Longest run of pairs whose new positions increase (they already increase in old).
-    tails: list[int] = []
-    tail_at: list[int] = []
-    back = [-1] * len(pairs)
-    for k, (_, j) in enumerate(pairs):
-        pos = bisect_left(tails, j)
-        if pos == len(tails):
-            tails.append(j)
-            tail_at.append(k)
-        else:
-            tails[pos] = j
-            tail_at[pos] = k
-        back[k] = tail_at[pos - 1] if pos else -1
-    anchors: list[tuple[int, int]] = []
-    k = tail_at[-1] if tail_at else -1
-    while k >= 0:
-        anchors.append(pairs[k])
-        k = back[k]
-    anchors.reverse()
-    parts = []
-    prev_i = prev_j = -1
-    for i, j in [*anchors, (len(old), len(new))]:
-        if i - prev_i > 1 or j - prev_j > 1:
-            parts.append((old[prev_i + 1:i], new[prev_j + 1:j]))
-        prev_i, prev_j = i, j
-    return parts
+
+def law_reorder_kind(flag_reasons: str | None, diff: str | None) -> str | None:
+    """REORDERED_REASON, MOVED_REASON, or None: whether the revision only moved lines."""
+    reasons = law_flag_reasons(flag_reasons, diff)
+    if REORDERED_REASON in reasons:
+        return REORDERED_REASON
+    return MOVED_REASON if MOVED_REASON in reasons else None
+
+
+def law_is_flagged(flagged: object, diff: str | None) -> bool:
+    return bool(flagged) or is_reorder_only(diff)
+
+
+def law_reorder_clause():
+    """SQL: a revision that only moved or reordered lines (0.7 rows by their diff)."""
+    codes = func.coalesce(LawRevision.flag_reasons, "")
+    return or_(
+        func.coalesce(LawRevision.diff, "") == REORDER_ONLY_DIFF,  # never NULL, so ~ is safe
+        ("," + codes + ",").contains("," + REORDERED_REASON + ","),
+        ("," + codes + ",").contains("," + MOVED_REASON + ","),
+    )
+
+
+def law_change_clause():
+    """SQL: a revision that is a change -- a byte delta, or lines only moved or reordered."""
+    return or_(LawRevision.delta_bytes != 0, law_reorder_clause())
+
+
+def law_flagged_clause():
+    """SQL: a flagged revision, counting a reorder-only one recorded before R1136."""
+    return or_(LawRevision.flagged.is_(True), LawRevision.diff == REORDER_ONLY_DIFF)
+
+
+def _only_moved(old: str, new: str) -> bool:
+    """The same lines, each the same number of times, in another order."""
+    a, b = old.splitlines(), new.splitlines()
+    return len(a) == len(b) and a != b and Counter(a) == Counter(b)
 
 
 def _counted_changes(old: list[str], new: list[str], c_old: Counter[str], c_new: Counter[str]) -> list[str]:
@@ -185,8 +189,9 @@ def _counted_changes(old: list[str], new: list[str], c_old: Counter[str], c_new:
     the first few hundred lines (the Law tab, the AI summary's prompt) still sees both kinds. When
     both kinds exceed half the room left, each gets half; a cut says so in a note.
     """
-    extra_old = c_old - c_new
-    extra_new = c_new - c_old
+    # Comprehensions, not Counter's own subtraction, which took 1.1 s on 350,000 distinct lines.
+    extra_old = Counter({line: c - c_new.get(line, 0) for line, c in c_old.items() if c > c_new.get(line, 0)})
+    extra_new = Counter({line: c - c_old.get(line, 0) for line, c in c_new.items() if c > c_old.get(line, 0)})
     n_old, n_new = sum(extra_old.values()), sum(extra_new.values())
     if not n_old and not n_new:
         return [COUNTED_DIFF_NOTE, _COUNTED_REORDER_ONLY]
@@ -220,34 +225,63 @@ def _counted_changes(old: list[str], new: list[str], c_old: Counter[str], c_new:
 
 def _diff(baseline: str, new: str) -> str:
     """A capped diff of baseline → new: added and removed lines only, or, when it was counted
-    rather than aligned, the same preceded by '#' note lines (COUNTED_NOTES)."""
+    rather than aligned, the same preceded by '#' note lines (COUNTED_NOTES). An aligned diff past
+    the cap is cut evenly between the two kinds under COUNTED_CUT_NOTE, and a replaced block
+    alternates its removed and added lines in groups of 100; when the first 400 lines would still
+    hold one kind only, the two kinds alternate across the whole diff. Past _ALIGN_MAX_PARTS
+    changed parts, or a fifth of that needing the matcher, or _ALIGN_MAX_LINES lines between the first and last change, it is counted."""
     old_lines, new_lines = baseline.splitlines(), new.splitlines()
-    start = 0
-    limit = min(len(old_lines), len(new_lines))
-    while start < limit and old_lines[start] == new_lines[start]:
-        start += 1
-    end = 0
-    while end < limit - start and old_lines[-1 - end] == new_lines[-1 - end]:
-        end += 1
-    old_mid = old_lines[start:len(old_lines) - end]
-    new_mid = new_lines[start:len(new_lines) - end]
-    parts = [(old_mid, new_mid)]
-    if not _aligns_quickly([(len(old_mid), len(new_mid))]):
-        # A stretch between anchors that did not change needs no aligning and costs nothing.
-        c_old, c_new = Counter(old_mid), Counter(new_mid)
-        parts = [(o, n) for o, n in _anchored_parts(old_mid, new_mid, c_old, c_new) if o != n]
-        if not _aligns_quickly([(len(o), len(n)) for o, n in parts]):
-            _LOG.info("law diff: %d x %d changed lines, counted rather than aligned", len(old_mid), len(new_mid))
-            return "\n".join(_counted_changes(old_mid, new_mid, c_old, c_new))
+    # Each changed part between anchors costs fixed work around the matcher (700,000 one-line
+    # changes took 12 s and 1 GB): past _ALIGN_MAX_PARTS of them the diff is counted instead,
+    # and so is a span between the first and last change past _ALIGN_MAX_LINES, before even
+    # the anchors are found (the largest codes, about 300,000 lines a side, stay under it).
+    start, end = trimmed_ends(old_lines, new_lines)
+    span = len(old_lines) + len(new_lines) - 2 * (start + end)
+    opcodes = (bounded_opcodes(old_lines, new_lines, autojunk=True, max_parts=_ALIGN_MAX_PARTS)
+               if span <= _ALIGN_MAX_LINES else None)
+    if opcodes is None:
+        old_mid = old_lines[start:len(old_lines) - end]
+        new_mid = new_lines[start:len(new_lines) - end]
+        _LOG.info("law diff: %d x %d changed lines, counted rather than aligned", len(old_mid), len(new_mid))
+        return "\n".join(_counted_changes(old_mid, new_mid, Counter(old_mid), Counter(new_mid)))
+    # Taken from the opcodes, never from printed unified lines: a removed "-- note" prints as
+    # "--- note" and would be mistaken for a file header.
+    n_old = sum(i2 - i1 for tag, i1, i2, _, _ in opcodes if tag in {"replace", "delete"})
+    n_new = sum(j2 - j1 for tag, _, _, j1, j2 in opcodes if tag in {"replace", "insert"})
+    notes: list[str] = []
+    take_old, take_new = n_old, n_new
+    if n_old + n_new > _MAX_DIFF_LINES:
+        # Cut evenly, as a counted diff is, and say so: cutting the tail would keep only the
+        # removals of a large rewrite.
+        notes.append(COUNTED_CUT_NOTE)
+        room = _MAX_DIFF_LINES - 1
+        take_old = min(n_old, max(room - n_new, room // 2))
+        take_new = min(n_new, room - take_old)
     changed: list[str] = []
-    for old_part, new_part in parts:
-        # unified_diff opens with two header lines ("--- ", "+++ "); skip exactly those, so a
-        # removed "-- note" line (stored as "--- note") is never mistaken for a header.
-        diff_lines = list(difflib.unified_diff(old_part, new_part, lineterm="", n=1))[2:]
-        changed += [ln for ln in diff_lines if ln[:1] in "+-"]
-        if len(changed) >= _MAX_DIFF_LINES:
+    all_removed: list[str] = []
+    all_added: list[str] = []
+    for tag, i1, i2, j1, j2 in opcodes:
+        removed = ["-" + line for line in old_lines[i1:i2]] if tag in {"replace", "delete"} else []
+        added = ["+" + line for line in new_lines[j1:j2]] if tag in {"replace", "insert"} else []
+        removed, added = removed[:take_old], added[:take_new]
+        take_old -= len(removed)
+        take_new -= len(added)
+        all_removed += removed
+        all_added += added
+        # A large replaced block alternates its removed and added lines in groups of 100, so a
+        # view of the first few hundred lines (the Law tab, the AI prompt) sees both kinds.
+        for k in range(0, max(len(removed), len(added)), _COUNTED_GROUP):
+            changed += removed[k:k + _COUNTED_GROUP] + added[k:k + _COUNTED_GROUP]
+        if not take_old and not take_new:
             break
-    return "\n".join(changed[:_MAX_DIFF_LINES])
+    head = changed[:_PREVIEW_LINES - len(notes)]  # the Law tab's 400 lines include the notes
+    if all_removed and all_added and not (any(x[0] == "-" for x in head) and any(x[0] == "+" for x in head)):
+        # Removals and additions far apart (a block deleted here, another added there): the
+        # first lines would hold one kind only, so the two kinds alternate across the whole diff.
+        changed = []
+        for k in range(0, max(len(all_removed), len(all_added)), _COUNTED_GROUP):
+            changed += all_removed[k:k + _COUNTED_GROUP] + all_added[k:k + _COUNTED_GROUP]
+    return "\n".join(notes + changed)
 
 
 def _document_text(result, *, retrieved_on: str | None = None) -> tuple[str | None, str, object | None]:
@@ -511,6 +545,7 @@ def track_document(session, fetcher, doc: LawDocument, *, extractor=None, move_t
         FetchError,
         RobotsDisallowed,
         RobotsUnavailable,
+        TransportChanged,
         kill_switch_engaged_since,
         kill_switch_epoch,
     )
@@ -558,13 +593,17 @@ def track_document(session, fetcher, doc: LawDocument, *, extractor=None, move_t
         # must not read as a refusal that made no request (R293 read 2). The words are the fetcher's own
         # (``KILL_SWITCH_REFUSAL``, raised by name at every site); a fetch error is "a refusal that made no
         # request" only when its text STARTS with the head of that sentence.
-        offline = record_text(exc).startswith(KILL_SWITCH_REFUSAL_HEAD)
+        mode_changed = isinstance(exc, TransportChanged)
+        offline = mode_changed or record_text(exc).startswith(KILL_SWITCH_REFUSAL_HEAD)
         if offline or kill_switch_engaged_since(epoch):
             doc.last_checked_at = prior_checked_at
-        doc.last_status = f"fetch error: {record_text(exc)}"
+        if not mode_changed:  # row 1349: a change of the fetch mode leaves the document exactly as it was
+            doc.last_status = f"fetch error: {record_text(exc)}"
         session.commit()
         out = {"document_id": doc.id, "status": "error", "detail": record_text(exc)}
         if offline:
+            if mode_changed:
+                out["fetch_mode_changed"] = True  # the form that added the law says why it was not read (row 1349)
             out["offline"] = True  # the kill switch refused it: not the document's failure (the tallies count it apart)
         elif isinstance(exc, RobotsDisallowed):
             # Row 283 (row 72): the site's own robots.txt forbids this address, so nothing was requested. A label over the
@@ -801,13 +840,22 @@ def track_document(session, fetcher, doc: LawDocument, *, extractor=None, move_t
     prev_rev, base_text, basis = _diff_anchor(session, doc)
     delta = len(text) - len(base_text)
     flag = flag_revision(delta_bytes=delta)
+    diff = _diff(base_text, text)
+    if is_reorder_only(diff):
+        flag.flagged = True
+        flag.reasons.append(REORDERED_REASON)
+    elif delta == 0 and _only_moved(base_text, text):
+        # Aligned, the moved lines show as removed and added; flagged so no list that skips a
+        # 0 byte delta leaves it out (R1136).
+        flag.flagged = True
+        flag.reasons.append(MOVED_REASON)
     rev = LawRevision(
         document_id=doc.id,
         observed_at=now,
         content_hash=h,
         size=len(text),
         delta_bytes=delta,
-        diff=_diff(base_text, text),
+        diff=diff,
         full_text=text,  # the exact new version, locally reconstructable
         flagged=flag.flagged,
         flag_reasons=flag.reasons_csv() if flag.flagged else None,
@@ -824,7 +872,11 @@ def track_document(session, fetcher, doc: LawDocument, *, extractor=None, move_t
     # each one and a status that said "vs baseline" while measuring the previous revision
     # would be the more convincing kind of wrong.
     anchor = "baseline" if basis == "baseline" else "the previous version"
-    doc.last_status = f"changed ({delta:+d} bytes vs {anchor})"
+    doc.last_status = (
+        f"changed (reordered; order not compared, vs {anchor})" if is_reorder_only(diff)
+        else f"changed (lines moved; none added or removed, vs {anchor})" if MOVED_REASON in flag.reasons
+        else f"changed ({delta:+d} bytes vs {anchor})"
+    )
     doc.latest_text = text
     try:
         session.flush()  # materialise rev.id so latest_text_revid can anchor it
@@ -907,7 +959,7 @@ def _move_format(session, fetcher, doc: LawDocument, *, move_to: str, html_text:
     (conditions 1 and 2). No :class:`LawRevision` is written: nothing was amended.
     """
     from src.database.models import LawFormatChange
-    from src.ingest import CrawlDelayDeferred, FetchError
+    from src.ingest import CrawlDelayDeferred, FetchError, TransportChanged
     from src.ingest.fetch_verdict import KILL_SWITCH_REFUSAL_HEAD
     from src.law.catalog import law_jurisdiction
 
@@ -933,6 +985,8 @@ def _move_format(session, fetcher, doc: LawDocument, *, move_to: str, html_text:
     except CrawlDelayDeferred as exc:
         stay(f"the XML read was deferred: {record_text(exc, limit=120)}")
         return None
+    except TransportChanged:
+        return None  # row 1349: the fetch mode changed: the document stays as the poll before this found it
     except FetchError as exc:
         if record_text(exc).startswith(KILL_SWITCH_REFUSAL_HEAD):
             stay("the XML read was refused by the kill switch (airplane mode); nothing was requested")

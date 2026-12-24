@@ -35,6 +35,7 @@ from src.ingest import (
     RobotsUnavailable,
     kill_switch_engaged_since,
     kill_switch_epoch,
+    transport_stopped,
 )
 from src.ingest.fetch_verdict import is_kill_switch_refusal
 from src.monitoring.secret_scrub import record_text
@@ -62,6 +63,13 @@ def _log_path() -> Path:
 
 def has_run_before() -> bool:
     return _log_path().exists()
+
+
+#: Row 1349: what a sweep that stopped because the fetch mode changed says, for both preflights.
+MODE_CHANGED_STOP = (
+    "the fetch mode was changed or the safety settings could not be read: the rest was not asked. Nothing was logged or changed, so "
+    "the preflight still runs on the next online pass"
+)
 
 
 def _skipped_offline(rec: dict, refusal: str) -> dict:
@@ -298,7 +306,7 @@ def preflight_sources(
             "checked": len(records),
             "complete": False,
             "skipped_offline": len(sources) - len(records),
-            "stopped": "the network kill switch (airplane mode) is engaged: the remaining sources were not asked. Nothing was logged "
+            "stopped": MODE_CHANGED_STOP if transport_stopped(fetcher) else "the network kill switch (airplane mode) is engaged: the remaining sources were not asked. Nothing was logged "
             "or changed, so no source is marked unreachable and the first-run preflight still runs on the next online pass",
         }
     if not complete:

@@ -99,6 +99,9 @@
 
   "{n} bytes changed": "{n} bita berubah",
   "flagged as large": "ditandai sebagai besar",
+  "reordered; order not compared": "hanya diurutkan ulang; urutan tidak dibandingkan",
+  "{n} ({flagged} flagged as large, {reordered} with lines only moved or reordered)": "{n} ({flagged} ditandai sebagai besar, {reordered} dengan baris yang hanya dipindah atau diurutkan ulang)",
+  "lines moved; none added or removed": "baris dipindah; tidak ada yang ditambahkan atau dihapus",
   "Which documents changed": "Dokumen mana yang berubah",
   "Law revisions": "Revisi peraturan",
   "Wikipedia revisions": "Revisi Wikipedia",

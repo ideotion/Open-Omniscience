@@ -2072,12 +2072,16 @@ Official **figures** are not here at all — they are data, so they live under
     Wikimedia's API policy asks each tool to name itself, so in protected mode those
     requests still carry the tool's own User-Agent, through the same proxy and only over
     https. Anything else fetched from a Wikimedia site (an article collected like any other
-    page) gets the generic one. Three things connect directly even in protected mode, as
-    the network consent window's hover says for each: the newsletter mailbox pull,
-    OpenTimestamps anchoring and the local-AI downloads.
+    page) gets the generic one. Two things connect directly even in protected mode, as
+    the network consent window's hover says for each: the newsletter mailbox pull and
+    OpenTimestamps anchoring. The local-AI downloads do not go through the proxy either,
+    so the app refuses to start them while protected mode is on.
     Protected mode **cannot guarantee anonymity** — you must run and trust the proxy
     yourself; it refuses to enable without a proxy URL. SOCKS proxies such as Tor need
-    nothing extra installed.
+    nothing extra installed. In protected mode the proxy looks up the name of every site
+    reached through it, never the app itself: `socks5://` is used as `socks5h://`, and
+    `socks4://` as `socks4a://`. In transparent mode the proxy is not used, and this computer
+    looks names up itself.
   The two **irreversible** actions live one section further down, under **Advanced →
   Uninstall & wipe**, deliberately away from everything above:
 
@@ -2527,8 +2531,9 @@ default sources imported over Tor in one pass):
   anonymity — you run and trust the proxy; the app's part is routing its web
   fetches through it with a generic User-Agent, except in its API and dump
   requests to Wikimedia's servers, which still name the tool (Wikimedia's API
-  policy asks for it). The newsletter mailbox pull, OpenTimestamps anchoring and
-  the local-AI downloads connect directly.
+  policy asks for it). The newsletter mailbox pull and OpenTimestamps
+  anchoring connect directly; the local-AI downloads are refused while protected
+  mode is on.
 
 ---
 

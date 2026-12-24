@@ -203,9 +203,11 @@ def test_every_law_code_the_app_can_store_has_a_keyed_label():
     gov = read_static("app-gov-law.js")
     flags = _js_object_values(gov, "_LAW_FLAG_LABEL")
     cats = _js_object_values(gov, "_LAW_CATEGORY_LABEL")
-    # The law tracker flags on size alone (src/law/track.py calls flag_revision with a
-    # byte delta and nothing else), so these are the two reasons it can write.
-    assert set(flags) == {"large_removal", "large_addition"}
+    # The law tracker flags on size (src/law/track.py calls flag_revision with a byte delta)
+    # and, since R1136, a version that only reordered or only moved its lines.
+    from src.law.track import MOVED_REASON, REORDERED_REASON
+
+    assert set(flags) == {"large_removal", "large_addition", REORDERED_REASON, MOVED_REASON}
     catalog = yaml.safe_load((_ROOT / "configs" / "legal_sources.yml").read_text(encoding="utf-8"))
     # The categories live on the catalogue's DOCUMENTS (src/law/catalog.py seeds a
     # LawDocument from each, defaulting to "legislation"); its "sources" rows carry none,
