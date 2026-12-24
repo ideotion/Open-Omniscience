@@ -1076,8 +1076,8 @@
       <!-- Law: the existing change-tracker, now a subtab. -->
       <div class="gov-view" id="gov-law" style="display:none">
       <section class="panel">
-        <h2>World law — change tracking</h2>
-        <p class="hint"><span>Aggregate the law — statutes, gazettes, IP records — from official sources worldwide and track how it changes over time (the data is the diff).</span>
+        <h2>Law — change tracking</h2>
+        <p class="hint"><span>Follows a chosen set of official legal documents and records how each one changes over time (the data is the diff).</span>
           <b>A research mirror, never the authoritative source and not legal advice:</b>
           <span>every record links back to its official gazette. Fetched only through the ethical, robots-respecting path.</span>
           <a href="#" data-on-click="showTab('help');openDoc('user-manual');return false">See the User Manual (law chapter).</a></p>
@@ -1087,6 +1087,9 @@
           <button class="secondary" data-on-click="loadLaw()" style="margin-top:0">Refresh</button>
         </div>
         <div id="law-status" class="stat-grid" style="margin-top:12px"><div class="muted">Loading…</div></div>
+        <!-- The real coverage, from the stored counts (loadLaw), never from fixed text. -->
+        <p id="law-coverage" class="hint" style="margin-top:8px"></p>
+        <p class="card-caveat">The app does not collect all the laws of a country yet: a law that is not in the list below is followed only if you add it by URL.</p>
       </section>
       <section class="panel">
         <div class="phead"><h2>Legal changes</h2><span class="sp"></span>
@@ -2352,7 +2355,8 @@
          below, behind the one online consent. Filled by loadOsmPicker() in app-map.js. -->
     <section class="panel" id="osm-lane-picker">
       <h2>Countries for the map data</h2>
-      <p class="muted" style="margin-top:0">Choose the countries whose places, roads and buildings this app reads from OpenStreetMap into its own local database. Extracts are published per continent, so a country is read from its continent's download: the size shown is that download's.</p>
+      <p class="muted" style="margin-top:0">Choose the countries whose places, roads and buildings you want from OpenStreetMap. Extracts are published per continent, so a country comes from its continent's download: the size shown is that download's.</p>
+      <p class="card-caveat">Downloading an extract does not add it to the app's map data: the app cannot read a country for the first time yet; this is planned for a later version. Until a first country is read, the download can only give a rough preview on the world map. Today the first read is a manual developer step, described in the User Manual.</p>
       <div id="osm-pick-state"><div class="muted">Loading…</div></div>
       <div id="osm-pick-suggest" style="margin-top:8px"></div>
       <div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin-top:8px">
@@ -2365,13 +2369,13 @@
     </section>
     <section class="panel" id="osm-history">
       <h2>Full history</h2>
-      <p class="muted" style="margin-top:0">The whole planet's past, every version of every object, in one file from the OpenStreetMap planet mirror. It is read for the countries already read above, so later trends can state what happened before this app started watching.</p>
+      <p class="muted" style="margin-top:0">The whole planet's past, every version of every object, in one file from the OpenStreetMap planet mirror. With it, trends can state what happened before this app started watching. Downloading it does not add it to the app: adding a country's history is a manual developer step today, and only for a country that has already been read.</p>
       <div id="osm-hist-body"><div class="muted">Loading…</div></div>
-      <div class="hint">A country's history is read with scripts/osm_history_ingest.py, with the app stopped, once its continent extract has been read.</div>
     </section>
     <section class="panel">
       <h2>OpenStreetMap regions</h2>
       <p class="muted" style="margin-top:0">Download OpenStreetMap region extracts for offline use — managed like the Wikipedia dumps (resumable, with pause/resume, and a download queue). Regions are listed largest first; the size shown is a dated estimate from a bundled catalogue (no network) — the exact size is read from the mirror when the download starts. Continents come from Geofabrik; the whole planet from the OpenStreetMap planet mirror. These can be very large (a continent is several GB; the planet is tens of GB).</p>
+      <p class="card-caveat">Downloading an extract does not add it to the app's map data: the app cannot read a country for the first time yet; this is planned for a later version. Until a first country is read, the download can only give a rough preview on the world map. Today the first read is a manual developer step, described in the User Manual.</p>
       <!-- Available maps as a LIST, not a dropdown (field test 2026-06-19 #15): every
            region visible at once with its size + a direct Download button. -->
       <div id="osm-region-list" class="osm-region-list"><div class="muted">Loading regions…</div></div>
@@ -4522,7 +4526,7 @@
              step, so the depth question still opens the guide (Q1121) and _GW_STEPS is
              unchanged. Each line is a fact the app enforces, never a promise it cannot keep. -->
         <ul class="gw-intro" tabindex="-1" aria-label="What this app does">
-          <li>It gathers public news, Wikipedia pages and laws, and keeps a copy on this computer.</li>
+          <li>It gathers public news, Wikipedia pages and a chosen set of laws, and keeps a copy on this computer.</li>
           <li>It goes online only when you say so, to read public websites. No account, no cloud, no tracking.</li>
           <li>Then you search and compare who reports what, where and when. The app shows counts and how it got them; you draw the conclusions.</li>
         </ul>
