@@ -52,6 +52,7 @@ from src.osm.geometry import Border, BorderError, decode_rings
 from src.osm.ingest import TAG_COLUMNS, IngestReport, country_codes
 from src.osm.lane_work import LaneStopped, lane_work
 from src.osm.machine import machine_kind
+from src.utils.drive_flush import drive_flush
 
 _LOG = logging.getLogger("osm.block_read")
 _CHILD_SCRIPT = str(Path(__file__).with_name("block_child.py"))
@@ -319,6 +320,7 @@ class _Work:
         for fh in self._open.values():
             fh.flush()
             os.fsync(fh.fileno())
+            drive_flush(fh.fileno())  # row 1074: on macOS, the drive's own cache too
 
     def close(self) -> None:
         for fh in self._open.values():
