@@ -950,6 +950,12 @@
       Promise.resolve(window.OOI18N && OOI18N.ready).then(floorClearedCheck, floorClearedCheck);
     })();
 
+    // Row 1487: the one-time notice of settings an earlier import may have brought in from a backup, once the strings are in.
+    (function _hydrateAdoptedSettings() {
+      if (typeof adoptedSettingsCheck !== "function") return;
+      Promise.resolve(window.OOI18N && OOI18N.ready).then(adoptedSettingsCheck, adoptedSettingsCheck);
+    })();
+
     // Q725's wizard, reached BOTH ways the ruling asks for. The Settings button is
     // the door an operator can go back through at any time; "/?wikiwizard=1" is the
     // hand-off unlock.html makes for a FRESH corpus only, so an operator who has

@@ -753,6 +753,28 @@ def floor_cleared_dismiss() -> dict:
     return {"present": True, "dismissed": True}
 
 
+@router.get("/adopted-settings")
+def adopted_settings() -> dict:
+    """Row 1487 (R1188): the areas of settings to check, because an import by an earlier version may have taken them from a backup.
+    Codes only, never a value. Changes no setting."""
+    from src.backup.adopted_settings import notice
+
+    return notice()
+
+
+class AdoptedSettingsSeen(BaseModel):
+    files: list[str]  # the settings files the notice was about, as GET /adopted-settings gave them
+
+
+@router.post("/adopted-settings/dismiss")
+def adopted_settings_dismiss(body: AdoptedSettingsSeen) -> dict:
+    """Mark the one-time notice read, for the files it was about. No setting is touched."""
+    from src.backup.adopted_settings import dismiss, notice
+
+    dismiss(body.files)
+    return notice()  # a refused write is the app's KvWriteRefused 503 (src/api/main.py), shown by the UI
+
+
 @router.get("/set-aside-files")
 def set_aside_files() -> dict:
     """Row 1028 (R1024): every copy of one of the user's small state files (annotations, collapses, dismissed cards, dismissal reasons) that

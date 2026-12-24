@@ -882,6 +882,39 @@
       } catch (e) { toast(_failMsg("Could not save: {error}", e), "err"); }
     }
 
+    // Row 1487: the one-time notice of settings an earlier version's import may have brought in from a backup. The server names
+    // areas only; nothing is changed here or there.
+    let _adoptedSettingsFiles = [];  // the settings files the notice on screen is about: "Got it" answers for those only
+    async function adoptedSettingsCheck() {
+      let d;
+      try { d = await api("/api/system/adopted-settings"); } catch (e) { return; }  // a locked or older server: nothing to say
+      const areas = (d && Array.isArray(d.areas)) ? d.areas : [];
+      const dlg = $("adopted-settings");
+      if (!areas.length || !dlg || typeof dlg.showModal !== "function") return;
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const say = {
+        network: () => t("Network fetch mode"),
+        discovery: () => t("External topic discovery"),
+        anchoring: () => t("OpenTimestamps anchoring"),
+        custody: () => t("Chain of custody"),
+        collection: () => t("Automatic collection"),
+        ai: () => t("AI"),
+        preferences: () => t("Preferences"),
+      };
+      _adoptedSettingsFiles = d.files;
+      ooLiveHtml($("adopted-settings-list"), () =>
+        areas.filter((a) => Object.hasOwn(say, a)).map((a) => `<li>${esc(say[a]())}</li>`).join(""));
+      dlg.showModal();
+    }
+
+    async function adoptedSettingsDismiss() {
+      try {
+        await api("/api/system/adopted-settings/dismiss", {method: "POST", body: JSON.stringify({files: _adoptedSettingsFiles})});
+        const dlg = $("adopted-settings");
+        if (dlg && dlg.close) dlg.close();
+      } catch (e) { toast(_failMsg("Could not save: {error}", e), "err"); }
+    }
+
     async function importSources() {
       // Its own tf: there is no global one, and a bare call threw after the rows were stored, so a good import read as failed.
       const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((s, v) =>
