@@ -2972,13 +2972,15 @@ longitud y se repiten, así que tome la tabla como orientación. Varios artícul
 con B, B con C) forman un solo grupo aunque A y C sean diferentes. Puede repetir la medición con
 `python scripts/near_dup_error_table.py`.
 
-**Las versiones 0.2.0 a 0.6.0 usaban un método anterior con errores mucho mayores.** En la misma
-prueba, con 0,7, unía el 3 % de los pares que solo compartían el 10 % de su texto y el 32 % de los
-que compartían la mitad, y pasaba por alto el 11 % de los pares que compartían el 90 %. Por eso los
-grupos que se encuentran ahora pueden diferir de los mostrados antes. Una agrupación que usted
-aplicó antes se conserva y se señala en el panel; nunca se deshace por usted. Un paquete con el
-rastro de una afirmación exportado por una versión anterior sigue superando la verificación, porque
-ese archivo es el que se firmó, pero la comprobación indica que se hizo con el método anterior.
+**Desde la versión 0.2.0 hasta esta corrección, la aplicación usaba un método anterior con errores
+mucho mayores.** En la misma prueba, con 0,7, unía el 3 % de los pares que solo compartían el 10 %
+de su texto y el 32 % de los que compartían la mitad, y pasaba por alto el 11 % de los pares que
+compartían el 90 %. Por eso los grupos que se encuentran ahora pueden diferir de los mostrados
+antes. Una agrupación que usted aplicó antes se conserva y se señala en el panel; nunca se deshace
+por usted. Una pista fijada en el borrador y un boletín guardado conservan su texto, con una señal
+al lado. Un paquete con el rastro de una afirmación exportado por una versión anterior sigue
+superando la verificación, porque ese archivo es el que se firmó, pero la comprobación indica que se
+hizo con el método anterior.
 
 ### La antiamplificación está **guiada por el usuario** (propone → usted dispone)
 

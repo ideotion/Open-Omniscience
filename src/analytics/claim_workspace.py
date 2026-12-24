@@ -64,8 +64,8 @@ MAX_TRAIL = 200
 #: The most words a derived query carries. More words OR-ed together widen the related set
 #: faster than they sharpen its order.
 MAX_TERMS = 8
-#: The near-identical threshold, the one ``queries.corpus_coordination`` uses (high
-#: precision, biased toward under-merging).
+#: The near-identical threshold, the one ``queries.corpus_coordination`` uses. The
+#: overlap is an estimate: USER_MANUAL.md has its measured error.
 NEAR_DUP_THRESHOLD = 0.7
 #: A said-what sentence is cut at this many characters (never mid-claim silently: the cut
 #: is marked with an ellipsis).

@@ -2574,6 +2574,7 @@
             <div class="di-body">
               <div class="di-title">${esc(cardTitle(c))}</div>
               <div class="hint" style="margin-top:2px">${esc(cardText(c, "summary"))}</div>
+              ${(it.notes || []).map(s => `<div class="card-caveat">${esc(s)}</div>`).join("")}
               <textarea placeholder="Your note (ships in the export)…" data-on-change="saveDraftItemNote(${esc(JSON.stringify(c.id))}, this.value)">${esc(it.note||"")}</textarea>
             </div>
             <button class="ghost tiny" data-on-click="removeDraftItem(${esc(JSON.stringify(c.id))})">Remove</button>
@@ -2628,14 +2629,12 @@
       box.innerHTML = '<div class="muted">Scanning recent corpus for coordination…</div>';
       try {
         const d = await api("/api/integrity/actors");
-        const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
         const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((s, v) => s.replace("{n}", v.n));
         // Collapses kept from the earlier near-identical method that no group found now matches.
-        const kept = d.applied_earlier_unmatched
-          ? `<p class="hint">${esc(tf("Collapses applied with the earlier method that match no group found now: {n}. They are kept, and change no count unless such a group is found again. “Reset all” removes them.", {n: d.applied_earlier_unmatched}))}</p>`
-          : "";
+        const old = d.applied_earlier_unmatched, kept = old ? '<p class="hint" id="actors-kept"></p>' : "";
+        const sayKept = () => old && ooLive($("actors-kept"), () => tf("Collapses applied with the earlier method that match no group found now: {n}. They are kept, and change no count unless such a group is found again. “Reset all” removes them, and every other collapse too.", {n: old}));
         if (!d.actors || !d.actors.length) {
-          box.innerHTML = '<div class="muted">No coordinated near-duplicate clusters found in the recent window.</div>' + kept; return;
+          box.innerHTML = '<div class="muted">No coordinated near-duplicate clusters found in the recent window.</div>' + kept; sayKept(); return;
         }
         box.innerHTML = `<p class="hint">${ooSaidHtml(d, "caveat")}</p>` + kept + d.actors.map(a => {
           const members = a.sources.map(esc).join(", ");
@@ -2647,9 +2646,10 @@
             ${flag}<b>${a.size} sources</b> · ${a.shared_stories} shared story(ies)
             ${a.median_span_hours!=null ? "· ~"+a.median_span_hours+"h span" : ""}
             <div class="hint" style="margin-top:4px">${members}</div>
-            ${a.applied_earlier_method ? `<div class="hint" style="margin-top:4px">${esc(t(d.earlier_method_note))}</div>` : ""}
+            ${a.applied_earlier_method ? `<div class="hint" style="margin-top:4px">${esc(d.earlier_method_note)}</div>` : ""}
             <div class="acts" style="margin-top:6px">${btn}</div></div>`;
         }).join("");
+        sayKept();
       } catch (e) { box.innerHTML = '<div class="muted">Could not scan: ' + esc(e.message) + '</div>'; }
     }
     async function collapseAction(sig, apply) {

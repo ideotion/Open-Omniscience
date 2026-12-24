@@ -24,7 +24,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
-from src.briefing.card import BUCKET_LABELS, BUCKETS
+from src.briefing.card import BUCKET_LABELS, BUCKETS, NEAR_IDENTICAL_CARD_TYPES
 from src.briefing.producers import register_default_producers
 from src.briefing.registry import PRODUCER_DEADLINE_S, run_all_bounded
 from src.monitoring.secret_scrub import log_failure
@@ -53,10 +53,6 @@ _LOG = logging.getLogger(__name__)
 # state something false about named sources.
 CACHE_VERSION = "oo-briefing-cache-4"
 _SERVABLE_PRIOR_VERSIONS: frozenset[str] = frozenset({"oo-briefing-cache-2", "oo-briefing-cache-3"})
-_NEAR_IDENTICAL_CARD_TYPES: frozenset[str] = frozenset({
-    "echo_chamber", "lonely_signal", "model_legislation", "story_lineage", "recycled_claim", "copypasta",
-    "disputed_chronology",
-})
 
 # Register the built-in producers once, at import.
 register_default_producers()
@@ -790,7 +786,7 @@ def _read_cache() -> dict | None:
         if data.get("version") != CACHE_VERSION and data.get("version") not in _SERVABLE_PRIOR_VERSIONS:
             return None
         if data.get("version") != CACHE_VERSION:
-            data["cards"] = [c for c in data.get("cards") or [] if c.get("type") not in _NEAR_IDENTICAL_CARD_TYPES]
+            data["cards"] = [c for c in data.get("cards") or [] if c.get("type") not in NEAR_IDENTICAL_CARD_TYPES]
         return data
     except Exception as exc:  # noqa: BLE001 - a corrupt cache just triggers a recompute
         log_failure(_LOG, "briefing_cache.json unreadable; will recompute", exc, level=logging.WARNING)

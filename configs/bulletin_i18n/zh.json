@@ -404,5 +404,8 @@
 
   "Among this country's places with metadata (objects kept as 'poi' by the OSM lane), the count carrying each tag. A tag counts when it, or its contact:* twin (contact:website, contact:email, contact:phone), has a non-empty value. The four keys are counted separately and never combined.": "在该国带有元数据的地点中（OSM 通道保留为“poi”的对象），带有各个标签的数量。标签本身或其 contact:* 对应标签（contact:website、contact:email、contact:phone）有非空值即计入。四个键分别统计，从不合并。",
 
-  "A missing tag means OpenStreetMap does not record it, not that the place lacks it. Completeness varies with how actively a region is mapped. The figures describe the extract at its vintage.": "标签缺失表示 OpenStreetMap 没有记录它，并不表示该地点没有它。完整度取决于一个地区被绘制得有多活跃。这些数字描述的是该版本时点的提取数据。"
+  "A missing tag means OpenStreetMap does not record it, not that the place lacks it. Completeness varies with how actively a region is mapped. The figures describe the extract at its vintage.": "标签缺失表示 OpenStreetMap 没有记录它，并不表示该地点没有它。完整度取决于一个地区被绘制得有多活跃。这些数字描述的是该版本时点的提取数据。",
+
+  "Built with the earlier near-identical text method, which could join articles that share only a passage and miss real copies. The text is kept as it was saved: check the sources.": "用早期的近乎相同文本检测方法生成，该方法可能把只共享一段文字的文章归并在一起，也可能漏掉真正的副本。文本按保存时的原样保留：请核对来源。",
+  "The host it names as shared was one source's own website.": "其中称为共享的主机其实是某个来源自己的网站。"
 }

@@ -2932,13 +2932,14 @@ use a tabela como orientação. Alguns artigos unidos em cadeia (A com B, B com 
 mesmo que A e C sejam diferentes. Você pode repetir a medição com `python
 scripts/near_dup_error_table.py`.
 
-**As versões 0.2.0 a 0.6.0 usavam um método anterior com erros muito maiores.** No mesmo teste, com
-0,7, ele unia 3 % dos pares que compartilhavam só 10 % do texto e 32 % dos que compartilhavam
-metade, e deixava passar 11 % dos pares que compartilhavam 90 %. Por isso, os grupos encontrados
-agora podem diferir dos mostrados antes. Um agrupamento que você aplicou antes é mantido e
-sinalizado no painel, nunca desfeito por você. Um pacote com a trilha de uma afirmação exportado por
-uma versão anterior continua passando na verificação, porque foi esse arquivo que foi assinado, mas
-a verificação informa que ele foi feito com o método anterior.
+**Da versão 0.2.0 até esta correção, o app usava um método anterior com erros muito maiores.** No
+mesmo teste, com 0,7, ele unia 3 % dos pares que compartilhavam só 10 % do texto e 32 % dos que
+compartilhavam metade, e deixava passar 11 % dos pares que compartilhavam 90 %. Por isso, os grupos
+encontrados agora podem diferir dos mostrados antes. Um agrupamento que você aplicou antes é mantido
+e sinalizado no painel, nunca desfeito por você. Uma pista fixada no rascunho e um boletim salvo
+mantêm seu texto, com um aviso ao lado. Um pacote com a trilha de uma afirmação exportado por uma
+versão anterior continua passando na verificação, porque foi esse arquivo que foi assinado, mas a
+verificação informa que ele foi feito com o método anterior.
 
 ### A antiamplificação é **guiada pelo usuário** (o app propõe → você decide)
 

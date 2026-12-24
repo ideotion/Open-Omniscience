@@ -2941,14 +2941,15 @@ unterschiedlich lang und wiederholen sich, nehmen Sie die Tabelle daher als Anha
 Kette verbundene Artikel (A mit B, B mit C) bilden eine Gruppe, auch wenn A und C sich
 unterscheiden. Sie können die Messung mit `python scripts/near_dup_error_table.py` wiederholen.
 
-**Die Versionen 0.2.0 bis 0.6.0 verwendeten eine frühere Methode mit viel größeren Fehlern.** Im
-selben Test verband sie bei 0,7 3 % der Paare, die nur 10 % ihres Textes teilten, und 32 % der
-Paare, die die Hälfte teilten, und übersah 11 % der Paare, die 90 % teilten. Die jetzt gefundenen
-Gruppen können daher von früher angezeigten abweichen. Eine Zusammenfassung, die Sie früher
-angewendet haben, bleibt erhalten und wird auf dem Desk gekennzeichnet; sie wird nie für Sie
-rückgängig gemacht. Ein Paket mit der Spur einer Behauptung aus einer früheren Version besteht die
-Prüfung weiterhin, denn genau diese Datei wurde signiert, aber die Prüfung sagt, dass es mit der
-früheren Methode erstellt wurde.
+**Von Version 0.2.0 bis zu dieser Korrektur verwendete die App eine frühere Methode mit viel
+größeren Fehlern.** Im selben Test verband sie bei 0,7 3 % der Paare, die nur 10 % ihres Textes
+teilten, und 32 % der Paare, die die Hälfte teilten, und übersah 11 % der Paare, die 90 % teilten.
+Die jetzt gefundenen Gruppen können daher von früher angezeigten abweichen. Eine Zusammenfassung,
+die Sie früher angewendet haben, bleibt erhalten und wird auf dem Desk gekennzeichnet; sie wird nie
+für Sie rückgängig gemacht. Eine an den Entwurf angeheftete Spur und ein gespeichertes Bulletin
+behalten ihren Text, mit einem Hinweis daneben. Ein Paket mit der Spur einer Behauptung aus einer
+früheren Version besteht die Prüfung weiterhin, denn genau diese Datei wurde signiert, aber die
+Prüfung sagt, dass es mit der früheren Methode erstellt wurde.
 
 ### Anti-Verstärkung ist **nutzergesteuert** (Vorschlag → Sie entscheiden)
 

@@ -404,5 +404,8 @@
 
   "Among this country's places with metadata (objects kept as 'poi' by the OSM lane), the count carrying each tag. A tag counts when it, or its contact:* twin (contact:website, contact:email, contact:phone), has a non-empty value. The four keys are counted separately and never combined.": "من بين أماكن هذا البلد التي لها بيانات وصفية (الكائنات المحفوظة بوصفها «poi» في مسار OSM)، عدد الأماكن التي تحمل كل وسم. يُحتسب الوسم حين تكون له قيمة غير فارغة، أو لتوأمه contact:‎* (contact:website وcontact:email وcontact:phone). تُحسب المفاتيح الأربعة كلٌّ على حدة ولا تُدمج أبدًا.",
 
-  "A missing tag means OpenStreetMap does not record it, not that the place lacks it. Completeness varies with how actively a region is mapped. The figures describe the extract at its vintage.": "غياب وسم يعني أن OpenStreetMap لا يسجّله، لا أن المكان يفتقر إليه. يختلف الاكتمال بحسب نشاط رسم الخرائط في المنطقة. تصف الأرقام المقتطف بتاريخ إصداره."
+  "A missing tag means OpenStreetMap does not record it, not that the place lacks it. Completeness varies with how actively a region is mapped. The figures describe the extract at its vintage.": "غياب وسم يعني أن OpenStreetMap لا يسجّله، لا أن المكان يفتقر إليه. يختلف الاكتمال بحسب نشاط رسم الخرائط في المنطقة. تصف الأرقام المقتطف بتاريخ إصداره.",
+
+  "Built with the earlier near-identical text method, which could join articles that share only a passage and miss real copies. The text is kept as it was saved: check the sources.": "أُعدّ بالطريقة السابقة لكشف النصوص شبه المتطابقة، التي كان يمكن أن تجمع مقالات لا تتشارك إلا فقرة وأن تفوّت نسخًا حقيقية. أُبقي النص كما حُفظ: تحقّق من المصادر.",
+  "The host it names as shared was one source's own website.": "المضيف الذي يذكره على أنه مشترك كان الموقع الخاص بأحد المصادر."
 }

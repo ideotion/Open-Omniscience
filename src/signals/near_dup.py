@@ -35,7 +35,7 @@ from random import Random
 # shuffle of its own; numpy wraps in uint64 and the pure-Python path masks, so both give the same numbers and clusters
 # never depend on which optional deps are installed.
 #
-# From 2026-06-12 to 2026-12-24 (0.2.0 to 0.6.0) the family was (a*x + b) mod (2^61 - 1) with a, b < 2^31 and x cut to 32
+# From 2026-06-12 to 2026-12-24 (0.2.0 on) the family was (a*x + b) mod (2^61 - 1) with a, b < 2^31 and x cut to 32
 # bits. That product hardly ever passes the modulus, so a slot was a straight line, not a shuffle: one shingle, the
 # smallest, decided about half of the 128 slots. The estimate was right on average and 6 to 7 times too spread out: at the
 # 0.7 threshold it joined 30 % of the pairs that shared half their text and missed 20 % of those that shared four fifths.

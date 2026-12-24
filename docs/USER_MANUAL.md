@@ -3080,12 +3080,13 @@ joined at 0.7 about half the time. Real articles vary in length and repeat thems
 table as a guide. A few articles joined in a chain (A with B, B with C) form one group even when A
 and C differ. You can repeat the measurement with `python scripts/near_dup_error_table.py`.
 
-**Versions 0.2.0 to 0.6.0 used an earlier method with much larger errors.** In the same test, at
-0.7, it joined 3 % of the pairs that shared only 10 % of their text and 32 % of those that shared
-half, and it missed 11 % of the pairs that shared 90 %. Groups found now can therefore differ from
-those shown before. A collapse you applied earlier is kept and marked on the desk, and never undone
-for you. A claim trail bundle exported by an earlier version still verifies, because the file is
-what was signed, but the check says that it was made with the earlier method.
+**From 0.2.0 until this correction, the app used a method with much larger errors.** In the same
+test, at 0.7, it joined 3 % of the pairs that shared only 10 % of their text and 32 % of those that
+shared half, and it missed 11 % of the pairs that shared 90 %. Groups found now can therefore differ
+from those shown before. A collapse you applied earlier is kept and marked on the desk, and never
+undone for you. A Lead pinned to the draft and a saved bulletin keep their text, with a mark beside
+it. A claim trail bundle exported by an earlier version still verifies, because the file is what was
+signed, but the check says that it was made with the earlier method.
 
 ### Anti-amplification is **user-guided** (propose → you dispose)
 

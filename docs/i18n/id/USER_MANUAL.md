@@ -2926,14 +2926,15 @@ sering berulang, jadi anggaplah tabel ini sebagai panduan. Beberapa artikel yang
 (A dengan B, B dengan C) membentuk satu kelompok walaupun A dan C berbeda. Anda dapat mengulang
 pengukuran dengan `python scripts/near_dup_error_table.py`.
 
-**Versi 0.2.0 sampai 0.6.0 memakai metode sebelumnya dengan galat yang jauh lebih besar.** Dalam
-pengujian yang sama, pada 0,7, metode itu menggabungkan 3 % pasangan yang hanya berbagi 10 % teksnya
-dan 32 % pasangan yang berbagi separuhnya, serta melewatkan 11 % pasangan yang berbagi 90 %. Karena
-itu kelompok yang ditemukan sekarang bisa berbeda dari yang ditampilkan sebelumnya. Penggabungan
-yang pernah Anda terapkan dipertahankan dan ditandai di meja ini, tidak pernah dibatalkan untuk
-Anda. Bundel jejak klaim yang diekspor versi sebelumnya tetap lolos verifikasi, karena berkas itulah
-yang ditandatangani, tetapi pemeriksaannya menyebutkan bahwa bundel itu dibuat dengan metode
-sebelumnya.
+**Sejak versi 0.2.0 hingga koreksi ini, aplikasi memakai metode sebelumnya dengan galat yang jauh
+lebih besar.** Dalam pengujian yang sama, pada 0,7, metode itu menggabungkan 3 % pasangan yang hanya
+berbagi 10 % teksnya dan 32 % pasangan yang berbagi separuhnya, serta melewatkan 11 % pasangan yang
+berbagi 90 %. Karena itu kelompok yang ditemukan sekarang bisa berbeda dari yang ditampilkan
+sebelumnya. Penggabungan yang pernah Anda terapkan dipertahankan dan ditandai di meja ini, tidak
+pernah dibatalkan untuk Anda. Petunjuk yang disematkan ke draf dan buletin yang disimpan
+mempertahankan teksnya, dengan tanda di sebelahnya. Bundel jejak klaim yang diekspor versi
+sebelumnya tetap lolos verifikasi, karena berkas itulah yang ditandatangani, tetapi pemeriksaannya
+menyebutkan bahwa bundel itu dibuat dengan metode sebelumnya.
 
 ### Anti-amplifikasi **dipandu pengguna** (usulkan → Anda yang memutuskan)
 

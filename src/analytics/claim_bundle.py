@@ -37,7 +37,7 @@ TWO REFUSALS, each load-bearing, and one line that used to be a third:
   ``scripts/verify_claim_trail.py`` runs without the app's database stack.
 
 HOW NEAR-IDENTICAL TEXT WAS FOUND is stated in the manifest (``near_identical_method``). A bundle without it was made with
-the earlier method (0.5.0 to 0.6.0), whose step 2 joins and path counts can be wrong: the check still verifies it, because
+the earlier method (0.5.0 on, until the correction), whose step 2 joins and path counts can be wrong: the check still verifies it, because
 the file is what was signed, and says so beside the result.
 
 THE KEY, stated where it travels: the signer is this install's CUSTODY key (the one that
@@ -52,6 +52,7 @@ import hashlib
 import io
 import json
 import lzma
+import re
 import struct
 import zipfile
 from collections.abc import Iterable
@@ -725,8 +726,10 @@ def _near_identical(manifest: dict) -> dict:
         return {"near_identical": "this_version", "notes": []}
     if name is None:
         return {"near_identical": "earlier", "notes": [EARLIER_NEAR_IDENTICAL]}
-    return {"near_identical": "other", "near_identical_name": str(name)[:80], "notes": [
-        f"Its near-identical text joins were made with a method this version does not know ({str(name)[:80]}), so its path "
+    # The name is the signer's own text, shown inside this app's sentence: a plain identifier, or not at all.
+    shown = name if isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,80}", name) else "unnamed"
+    return {"near_identical": "other", "near_identical_name": shown, "notes": [
+        f"Its near-identical text joins were made with a method this version does not know ({shown}), so its path "
         "counts may differ from what this version would find."]}
 
 

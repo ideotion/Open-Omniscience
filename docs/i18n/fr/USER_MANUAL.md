@@ -3041,14 +3041,15 @@ et se répètent ; prenez donc ce tableau comme un repère. Des articles réunis
 avec C) forment un seul groupe même si A et C diffèrent. Vous pouvez refaire la mesure avec `python
 scripts/near_dup_error_table.py`.
 
-**Les versions 0.2.0 à 0.6.0 utilisaient une ancienne méthode aux erreurs bien plus grandes.** Dans
-le même test, à 0,7, elle réunissait 3 % des paires ne partageant que 10 % de leur texte et 32 % de
-celles qui en partageaient la moitié, et elle manquait 11 % des paires qui en partageaient 90 %. Les
-groupes trouvés aujourd'hui peuvent donc différer de ceux affichés auparavant. Un regroupement que
-vous avez appliqué auparavant est conservé et signalé sur le bureau, jamais annulé à votre place.
-Une archive de piste d'affirmation exportée par une version antérieure se vérifie toujours, car
-c'est bien ce fichier qui a été signé, mais la vérification indique qu'elle a été faite avec
-l'ancienne méthode.
+**De la version 0.2.0 jusqu'à cette correction, l'application utilisait une ancienne méthode aux
+erreurs bien plus grandes.** Dans le même test, à 0,7, elle réunissait 3 % des paires ne partageant
+que 10 % de leur texte et 32 % de celles qui en partageaient la moitié, et elle manquait 11 % des
+paires qui en partageaient 90 %. Les groupes trouvés aujourd'hui peuvent donc différer de ceux
+affichés auparavant. Un regroupement que vous avez appliqué auparavant est conservé et signalé sur
+le bureau, jamais annulé à votre place. Une piste épinglée au brouillon et un bulletin enregistré
+gardent leur texte, avec une mention à côté. Une archive de piste d'affirmation exportée par une
+version antérieure se vérifie toujours, car c'est bien ce fichier qui a été signé, mais la
+vérification indique qu'elle a été faite avec l'ancienne méthode.
 
 ### L'anti-amplification est **guidée par l'utilisateur** (l'application propose → vous disposez)
 

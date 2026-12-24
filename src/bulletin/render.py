@@ -46,6 +46,7 @@ import re
 from datetime import UTC, datetime
 from typing import Any
 
+from src.briefing.card import earlier_method_notes
 from src.bulletin.i18n import Translator
 from src.catalog.countries import country_display_code
 from src.catalog.languages import language_display_code
@@ -951,6 +952,8 @@ def _cards_blocks(section: dict, T: Translator) -> list[tuple[str | None, str, l
                 # it stands and kept out of the coverage denominator rather than counted
                 # as a missing translation no catalog entry could ever supply.
                 lines += [T.data(str(card["summary"])), ""]
+            for said in earlier_method_notes(entry.get("type"), card):
+                lines += [f"> {T.t(said)}", ""]
             pairs = card.get("signal_pairs")
             if pairs:
                 # The LABEL translates, the VALUE does not. Translating the composed line

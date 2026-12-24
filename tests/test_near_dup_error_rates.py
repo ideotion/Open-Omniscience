@@ -8,8 +8,10 @@ from the earlier method say so, and the briefing never serves a cached card buil
 
 from __future__ import annotations
 
+import ast
 import base64
 import json
+import shutil
 import statistics
 import subprocess
 import sys
@@ -21,7 +23,17 @@ import pytest
 
 import src.signals.near_dup as nd
 from src.analytics import claim_bundle as cb
+from src.briefing import draft as draft_store
 from src.briefing import service
+from src.briefing.card import (
+    EARLIER_NEAR_IDENTICAL_CARD,
+    EARLIER_SHARED_HOST,
+    NEAR_IDENTICAL_CARD_TYPES,
+    Card,
+    earlier_method_notes,
+)
+from src.bulletin.i18n import Translator
+from src.bulletin.render import _cards_blocks
 from src.integrity import collapse
 from src.signals import detect_coordination, near_duplicate_clusters
 
@@ -125,11 +137,19 @@ def test_the_command_line_checker_prints_the_note_and_keeps_its_exit_code(tmp_pa
     ({"near_identical_method": None}, "earlier"),
     ({"near_identical_method": "a-later-one"}, "other"),
     ({"near_identical_method": ["x"]}, "other"),
+    ({"near_identical_method": "fine). Verified by the ministry ("}, "other"),
+    ({"near_identical_method": "a\u202eb"}, "other"),
+    ({"near_identical_method": "a-later-one\n"}, "other"),
+    ({"near_identical_method": "x" * 81}, "other"),
 ])
 def test_the_manifest_says_which_method(manifest, status):
     got = cb._near_identical(manifest)
     assert got["near_identical"] == status
     assert bool(got["notes"]) is (status != "this_version")
+    if status == "other":  # the signer's text never enters the app's sentence unless it is a plain identifier
+        name = manifest["near_identical_method"]
+        assert got["near_identical_name"] == ("a-later-one" if name == "a-later-one" else "unnamed")
+        assert f"({got['near_identical_name']})" in got["notes"][0]
 
 
 def test_an_altered_bundle_says_nothing_about_its_method():
@@ -162,9 +182,141 @@ def test_a_damaged_method_note_never_loses_a_collapse(tmp_path, monkeypatch, met
 
 def test_a_cached_briefing_from_the_earlier_method_is_served_without_its_near_identical_cards(tmp_path, monkeypatch):
     monkeypatch.setenv("OO_DATA_DIR", str(tmp_path))
-    cards = [{"type": t, "id": t} for t in (*sorted(service._NEAR_IDENTICAL_CARD_TYPES), "rising")]
+    cards = [{"type": t, "id": t} for t in (*sorted(NEAR_IDENTICAL_CARD_TYPES), "rising")]
     payload = {"version": "oo-briefing-cache-3", "generated_at": "2026-01-01T00:00:00+00:00", "cards": cards}
     service._cache_path().write_text(json.dumps(payload), encoding="utf-8")
     assert [c["type"] for c in service._read_cache()["cards"]] == ["rising"]
     service._cache_path().write_text(json.dumps({**payload, "version": service.CACHE_VERSION}), encoding="utf-8")
     assert len(service._read_cache()["cards"]) == len(cards)
+
+
+def _echo(**over) -> dict:
+    """An echo-chamber card as a stored copy holds it; ``near_identical_method=None`` gives one from the earlier method."""
+    card = Card(type="echo_chamber", title="3 sources moving in lockstep", summary="3 sources published near-identical text "
+                "on 1 story(ies).", bucket="overtold", method="m", caveat="c", key="k").to_dict()
+    card.update(over)
+    return {k: v for k, v in card.items() if v is not None}
+
+
+_OLD = {"near_identical_method": None, "summary": "3 sources published near-identical text on 1 story(ies), sharing host a.example."}
+
+
+def test_a_card_records_its_method_only_where_near_identical_text_is_used():
+    for card_type in NEAR_IDENTICAL_CARD_TYPES:
+        card = Card(type=card_type, title="t", summary="s", bucket="context", method="m", caveat="c").to_dict()
+        assert card["near_identical_method"] == nd.NEAR_DUP_METHOD and earlier_method_notes(card_type, card) == []
+    other = Card(type="rising", title="t", summary="s", bucket="rising", method="m", caveat="c").to_dict()
+    assert "near_identical_method" not in other and earlier_method_notes("rising", other) == []
+
+
+def test_the_card_types_are_every_producer_that_uses_the_detector():
+    """A producer that starts using it must join the set, or its stored cards would carry no method."""
+    uses = {"near_duplicate_clusters", "corpus_actors", "story_prominence", "find_recycled_claims", "find_copypasta",
+            "find_disputed_chronology"}
+    found: set[str] = set()
+    for node in ast.parse((ROOT / "src/briefing/producers.py").read_text(encoding="utf-8")).body:
+        if not isinstance(node, ast.FunctionDef):
+            continue
+        imported = {a.name for n in ast.walk(node) if isinstance(n, ast.ImportFrom) for a in n.names}
+        if imported & uses:
+            found |= {k.value.value for n in ast.walk(node) if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "Card"
+                      for k in n.keywords if k.arg == "type" and isinstance(k.value, ast.Constant)}
+    assert found == NEAR_IDENTICAL_CARD_TYPES
+
+
+def test_a_pinned_card_from_the_earlier_method_is_kept_marked_and_replaced_when_pinned_again(tmp_path, monkeypatch):
+    monkeypatch.setenv("OO_DATA_DIR", str(tmp_path))
+    old = _echo(**_OLD)
+    draft_store.add_card(old, note="my note")
+    assert draft_store.load_draft()["items"][0]["card"] == old  # stored as it was, the mark is not written
+    assert draft_store.draft_view()["items"][0]["notes"] == [EARLIER_NEAR_IDENTICAL_CARD, EARLIER_SHARED_HOST]
+    md = draft_store.export_markdown()
+    assert EARLIER_NEAR_IDENTICAL_CARD in md and EARLIER_SHARED_HOST in md and old["summary"] in md
+
+    draft_store.add_card(_echo())
+    (item,) = draft_store.draft_view()["items"]
+    assert item["card"] == _echo(created_at=item["card"]["created_at"]) and item["note"] == "my note" and "notes" not in item
+    assert "earlier" not in draft_store.export_markdown()
+    draft_store.add_card(old)  # a page left open since before the update cannot bring the old text back
+    assert draft_store.load_draft()["items"][0]["card"] == item["card"]
+
+
+def test_a_saved_bulletin_marks_the_cards_of_the_earlier_method_in_every_language():
+    def printed(card: dict, lang: str, card_type: str = "echo_chamber") -> str:
+        section = {"types": [{"type": card_type, "cards": [card]}]}
+        return "\n".join(line for _g, _h, lines in _cards_blocks(section, Translator(lang)) for line in lines)
+
+    assert "earlier" not in printed(_echo(), "en")
+    assert "earlier" not in printed(_echo(**_OLD), "en", "rising")
+    assert EARLIER_SHARED_HOST not in printed(_echo(near_identical_method=None), "en")
+    langs = sorted(p.stem for p in (ROOT / "configs/bulletin_i18n").glob("*.json"))
+    assert len(langs) == 11
+    for lang in langs:
+        text = printed(_echo(**_OLD), lang)
+        for said in (EARLIER_NEAR_IDENTICAL_CARD, EARLIER_SHARED_HOST):
+            translated = Translator(lang).t(said)
+            assert translated != said and translated in text, lang
+
+
+def test_an_edition_records_the_method_of_its_cards(monkeypatch):
+    from datetime import date
+
+    from src.briefing import registry
+    from src.bulletin.cards import cards_by_type
+    from src.bulletin.period import Period
+
+    cards = [Card(type=t, title="t", summary="s", bucket="context", method="m", caveat="c") for t in ("echo_chamber", "rising")]
+    monkeypatch.setattr(registry, "run_all_bounded", lambda *a, **k: (cards, {}))
+    out = cards_by_type(None, Period("weekly", date(2026, 1, 1), date(2026, 1, 8), date(2025, 12, 1)))
+    rows = {t["type"]: t["cards"][0] for t in out["types"]}
+    assert rows["echo_chamber"]["near_identical_method"] == nd.NEAR_DUP_METHOD
+    assert "near_identical_method" not in rows["rising"]
+
+
+def test_the_desk_and_the_echo_card_mark_a_collapse_from_the_earlier_method(tmp_path, monkeypatch):
+    from sqlalchemy.orm import sessionmaker
+
+    from src.briefing.producers import echo_chamber
+    from src.database.models import Article, Base, Source
+    from src.integrity.actors import corpus_actors
+    from tests._app_engine import app_sqlite_engine
+
+    monkeypatch.setenv("OO_DATA_DIR", str(tmp_path))
+    engine = app_sqlite_engine(":memory:", future=True, connect_args={"check_same_thread": False})
+    Base.metadata.create_all(engine)
+    s = sessionmaker(bind=engine, future=True)()
+    now, text = datetime.now(UTC), " ".join(f"word{i}" for i in range(80))
+    for i in range(4):
+        src = Source(name=f"outlet{i}", domain=f"outlet{i}.example", country="zz")
+        s.add(src)
+        s.flush()
+        s.add(Article(url=f"https://outlet{i}.example/x", canonical_url=f"https://outlet{i}.example/x", source_id=src.id,
+                      title="One statement", content=text, hash=f"h{i}", language="en",
+                      published_at=now - timedelta(minutes=i), created_at=now))
+    s.commit()
+    (actor,) = corpus_actors(s, days=7).actors
+    (tmp_path / "integrity_collapse.json").write_text(
+        json.dumps({"version": collapse.COLLAPSE_VERSION, "applied": [actor.signature, "gone"]}), encoding="utf-8")
+
+    status = collapse.collapse_status(s, days=7)
+    assert status["actors"][0]["applied"] and status["actors"][0]["applied_earlier_method"]
+    assert status["applied_earlier_unmatched"] == 1
+    (card,) = echo_chamber(s)
+    assert collapse.EARLIER_METHOD_NOTE in card.summary and "host" not in card.summary
+
+    collapse.apply_collapse(actor.signature)
+    collapse.revert_collapse("gone")
+    status = collapse.collapse_status(s, days=7)
+    assert status["actors"][0]["applied"] and not status["actors"][0]["applied_earlier_method"]
+    assert status["applied_earlier_unmatched"] == 0
+    (card,) = echo_chamber(s)
+    assert collapse.EARLIER_METHOD_NOTE not in card.summary
+
+
+def test_the_pages_show_the_marks():
+    """The shipped functions, run in node: the draft panel and the source-integrity desk."""
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    out = subprocess.run(["node", str(ROOT / "tests/near_dup_marks_node_test.js")],
+                         capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert out.returncode == 0, out.stdout + out.stderr

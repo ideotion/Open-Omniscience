@@ -17,6 +17,7 @@ import json
 import logging
 from datetime import UTC, datetime
 
+from src.briefing.card import earlier_method_notes
 from src.monitoring.secret_scrub import log_failure
 from src.safety.file_lock import atomic_replace, holding
 
@@ -46,6 +47,16 @@ def load_draft() -> dict:
         return {"version": DRAFT_VERSION, "title": _DEFAULT_TITLE, "items": []}
 
 
+def draft_view() -> dict:
+    """The draft for the page: a card made with the earlier near-identical method carries ``notes`` that say so. They are
+    worked out here and never stored."""
+    draft = load_draft()
+    for item in draft["items"]:
+        if notes := earlier_method_notes(item["card"].get("type"), item["card"]):
+            item["notes"] = notes
+    return draft
+
+
 def _save(draft: dict) -> dict:
     draft["version"] = DRAFT_VERSION
     atomic_replace(_draft_path(), json.dumps(draft, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -54,7 +65,8 @@ def _save(draft: dict) -> dict:
 
 @holding(lambda: _draft_path())
 def add_card(card: dict, *, note: str = "") -> dict:
-    """Pin a card into the draft (idempotent by card id). Updates the note if re-added."""
+    """Pin a card into the draft (idempotent by card id). Updates the note if re-added. A stored copy made with the
+    earlier near-identical method is replaced by a corrected one of the same id, and the person's note stays."""
     if not isinstance(card, dict) or not card.get("id"):
         raise ValueError("a card with an 'id' is required")
     draft = load_draft()
@@ -62,6 +74,9 @@ def add_card(card: dict, *, note: str = "") -> dict:
         if item["card"].get("id") == card["id"]:
             if note:
                 item["note"] = note
+            stored = item["card"]
+            if earlier_method_notes(stored.get("type"), stored) and not earlier_method_notes(card.get("type"), card):
+                item["card"] = card
             return _save(draft)
     draft["items"].append({"card": card, "note": note, "added_at": datetime.now(UTC).isoformat()})
     return _save(draft)
@@ -130,6 +145,9 @@ def export_markdown(draft: dict | None = None) -> str:
         lines.append("")
         if card.get("summary"):
             lines.append(card["summary"])
+            lines.append("")
+        for said in earlier_method_notes(card.get("type"), card):
+            lines.append(f"**{said}**")
             lines.append("")
         if item.get("note"):
             lines.append(f"> {item['note']}")

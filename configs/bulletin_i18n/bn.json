@@ -404,5 +404,8 @@
 
   "Among this country's places with metadata (objects kept as 'poi' by the OSM lane), the count carrying each tag. A tag counts when it, or its contact:* twin (contact:website, contact:email, contact:phone), has a non-empty value. The four keys are counted separately and never combined.": "এই দেশের মেটাডেটাসহ স্থানগুলোর মধ্যে (OSM লেনে ‘poi’ হিসেবে রাখা অবজেক্ট), প্রতিটি ট্যাগ কতগুলোতে আছে তার সংখ্যা। ট্যাগটির, বা তার contact:* জোড়ার (contact:website, contact:email, contact:phone), মান ফাঁকা না হলে তা গণ্য হয়। চারটি কী আলাদাভাবে গোনা হয়, কখনো মেশানো হয় না।",
 
-  "A missing tag means OpenStreetMap does not record it, not that the place lacks it. Completeness varies with how actively a region is mapped. The figures describe the extract at its vintage.": "কোনো ট্যাগ না থাকার অর্থ OpenStreetMap সেটি নথিভুক্ত করেনি, স্থানটির তা নেই এমন নয়। পূর্ণতা নির্ভর করে একটি অঞ্চল কতটা সক্রিয়ভাবে ম্যাপ করা হয়েছে তার ওপর। সংখ্যাগুলো এক্সট্র্যাক্টটিকে তার সংস্করণের সময়ে বর্ণনা করে।"
+  "A missing tag means OpenStreetMap does not record it, not that the place lacks it. Completeness varies with how actively a region is mapped. The figures describe the extract at its vintage.": "কোনো ট্যাগ না থাকার অর্থ OpenStreetMap সেটি নথিভুক্ত করেনি, স্থানটির তা নেই এমন নয়। পূর্ণতা নির্ভর করে একটি অঞ্চল কতটা সক্রিয়ভাবে ম্যাপ করা হয়েছে তার ওপর। সংখ্যাগুলো এক্সট্র্যাক্টটিকে তার সংস্করণের সময়ে বর্ণনা করে।",
+
+  "Built with the earlier near-identical text method, which could join articles that share only a passage and miss real copies. The text is kept as it was saved: check the sources.": "প্রায়-অভিন্ন লেখা খোঁজার আগের পদ্ধতিতে তৈরি, যা কেবল একটি অংশ ভাগ করা নিবন্ধ যুক্ত করতে পারত এবং আসল অনুলিপি বাদ দিতে পারত। লেখাটি যেমন সংরক্ষিত হয়েছিল তেমনই রাখা হয়েছে: উৎসগুলো যাচাই করুন।",
+  "The host it names as shared was one source's own website.": "এতে যে হোস্টকে ভাগ করা বলা হয়েছে, সেটি ছিল একটি উৎসের নিজের ওয়েবসাইট।"
 }
