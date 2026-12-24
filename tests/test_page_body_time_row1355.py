@@ -22,6 +22,12 @@ def _drip(length: bool):
         yield b"x"
 
 
+def _silent():
+    yield _http(Content_Type="text/html", Content_Length="100")
+    time.sleep(3)
+    yield b"x" * 100
+
+
 def _fetch(site, page, **limits):  # noqa: F811
     served, fetcher = site(lambda path: _http(status="404 Not Found") if path == "/robots.txt" else page())
     for name, value in limits.items():
@@ -61,6 +67,33 @@ def test_a_body_compressed_more_than_once_is_not_read(site, encoding):  # noqa: 
     served, fetcher = _fetch(site, lambda: _http(body, Content_Type="text/html", Content_Encoding=encoding))
     with pytest.raises(FetchFailed, match="compressed more than once"):
         fetcher.fetch(served.base + "/page")
+
+
+@pytest.mark.parametrize("encoding", ["identity, identity", "aws-chunked,", "none"])
+def test_a_label_that_names_no_compression_is_no_matter(site, encoding):  # noqa: F811
+    served, fetcher = _fetch(site, lambda: _http(b"<p>hello", Content_Type="text/html", Content_Encoding=encoding))
+    assert fetcher.fetch(served.base + "/page").content == "<p>hello"
+
+
+def test_a_changed_mode_ends_the_read_under_its_own_name(site, monkeypatch):  # noqa: F811
+    served, fetcher = _fetch(site, lambda: _silent())
+    changed = threading.Event()
+
+    class _Watch:
+        def stop_reason(self):
+            return "changed" if changed.is_set() else None
+
+    def refuse():
+        if changed.is_set():
+            raise ingest.TransportChanged("the fetch mode changed")
+
+    monkeypatch.setattr(fetcher, "_transport_watches", lambda: [_Watch()])
+    monkeypatch.setattr(fetcher, "refuse_changed_transport", refuse)
+    timer = threading.Timer(0.7, changed.set)
+    timer.start()
+    with pytest.raises(ingest.TransportChanged):
+        fetcher.fetch(served.base + "/page")
+    timer.join()
 
 
 def test_an_ordinary_page_is_read_as_before(site):  # noqa: F811

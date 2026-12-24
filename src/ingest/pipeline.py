@@ -347,14 +347,15 @@ def store_fetched(
         return IngestOutcome(
             fetched.requested_url, IngestResult.DUPLICATE, detail="content hash already staged"
         )
+    # Prefer the page's declared canonical link when it can name this page (row 808); else the final fetched URL.
+    canonical_final = canonicalize_url(canonical_naming_page(doc.canonical_url, fetched.final_url))
     if _exists(session, hash=content_hash):
-        note_answered(canonicalize_url(fetched.requested_url))
+        if _exists(session, canonical_url=canonical_final):  # equal text alone may be a notice many addresses show for an hour
+            note_answered(canonicalize_url(fetched.requested_url))
         return IngestOutcome(
             fetched.requested_url, IngestResult.DUPLICATE, detail="content hash already stored"
         )
 
-    # Prefer the page's declared canonical link when it can name this page (row 808); else the final fetched URL.
-    canonical_final = canonicalize_url(canonical_naming_page(doc.canonical_url, fetched.final_url))
     # The feed's date for this item, only for a page that gave none of its own (R847: a fallback, never a second opinion).
     feed_date = feed_entry_date if doc.published_at is None else None
     if batch is not None:

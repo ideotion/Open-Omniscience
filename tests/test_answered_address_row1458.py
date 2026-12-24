@@ -86,6 +86,28 @@ def test_the_next_day_the_link_is_followed_again_and_a_new_article_there_is_kept
     assert _pass(db, fetcher, [_LINK], False) == [IngestResult.STORED]
 
 
+@pytest.mark.parametrize("batched", [False, True])
+def test_a_notice_shown_at_many_addresses_hides_none_of_their_articles(db, batched):
+    links = [f"https://paper.example/news/{n}" for n in range(4)]
+    fetcher = _Fetcher({url: (url, _html("Back soon")) for url in links})
+    _pass(db, fetcher, links, batched)
+    _pass(db, fetcher, links, batched)
+    fetcher.pages = {url: (url, _html(f"Story {n}")) for n, url in enumerate(links)}
+    _pass(db, fetcher, links, batched)
+    assert {a.title for a in db[0].query(Article)} == {"Back soon", "Story 1", "Story 2", "Story 3"}
+
+
+def test_an_article_stored_one_at_a_time_after_a_failed_batch_is_remembered_too(db, monkeypatch):
+    def fail(self, entries):
+        raise RuntimeError("the batch could not be written")
+
+    monkeypatch.setattr(ArticleBatch, "_flush_batched", fail)
+    fetcher = _Fetcher({_LINK: (_PAGE, _html("Harbour"))})
+    for _ in range(2):
+        _pass(db, fetcher, [_LINK], True)
+    assert fetcher.asked == [_LINK]
+
+
 def test_a_page_that_was_not_stored_is_asked_for_again(db):
     fetcher = _Fetcher({_LINK: (_PAGE, "<html><body></body></html>")})
     for _ in range(2):

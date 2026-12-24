@@ -432,7 +432,7 @@ class _RobotsWalk:
         if len(to.netloc) > _MAX_HOST_CHARS:
             raise FetchFailed("robots.txt redirects to a host name longer than one can be, not followed")
         if to.scheme != "https" and urlsplit(current).scheme == "https":
-            raise FetchFailed(f"robots.txt redirects from https to http, not followed: {failure_url(nxt)!r}")
+            raise FetchFailed("robots.txt redirects from https to http, not followed")
         site = f"{to.scheme}://{_host_netloc(to.netloc, to.scheme)}/"
         if not _in_scope(self.scope, site):
             self.sites.append(site)  # what the refusal is about, so the site is not asked again for the next page
@@ -786,13 +786,15 @@ def _robots_sidecar(path: Path) -> dict:
     with contextlib.suppress(Exception), _robots_added(path).open(encoding="utf-8", errors="replace") as added:
         for line in added:
             with contextlib.suppress(Exception):  # the last line may have been cut short
-                raw.update(json.loads(line))
+                for host_key, entry in json.loads(line).items():
+                    if host_key not in raw or entry["fetched_at"] >= raw[host_key]["fetched_at"]:  # a line may be older than the whole file
+                        raw[host_key] = entry
     return raw
 
 
 def _write_robots_sidecar(path: Path, raw: dict) -> None:
     """Write ``raw`` whole (atomic temp+replace), bounded the SAME way the in-memory cache is (_ROBOTS_CACHE_MAX), oldest-fetched
-    out first. The added verdicts are in it, so their file goes AFTER: ended in between, they are only read twice."""
+    out first. The added verdicts are in it, so their file goes AFTER: ended in between, the newer answer for a host wins."""
     raw = _drop_unkeyed_robots(raw)  # an older build's credentialed or differently spelled key is never carried forward (R621)
     if len(raw) > _ROBOTS_CACHE_MAX:
         ordered = sorted(raw.items(), key=lambda kv: kv[1].get("fetched_at", 0))
@@ -2887,7 +2889,8 @@ class EthicalFetcher:
             chunks: list[bytes] = []
             started, epoch = self._now(), kill_switch_epoch()
             streamed = isinstance(getattr(response, "raw", None), urllib3.BaseHTTPResponse)
-            if "," in (response.headers.get("Content-Encoding") or ""):  # one compression inside another grows by its square: a small answer could keep a worker busy for hours
+            codings = (response.headers.get("Content-Encoding") or "").lower().split(",")
+            if sum(c.strip() in urllib3.HTTPResponse.CONTENT_DECODERS for c in codings) > 1:  # one compression inside another grows by its square: a small answer could keep a worker busy for hours
                 response.close()
                 raise FetchFailed(f"compressed more than once, not read: {failure_url(url)}")
             until = time.monotonic() + self.body_deadline_s
