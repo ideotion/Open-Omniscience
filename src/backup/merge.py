@@ -5889,7 +5889,10 @@ def _plan_article_identity(con, batch_id, results) -> None:
 
     def _repeated(old: int, claimed: str) -> bool:
         """Whether an earlier row of the backup held this hash too: then this one is left out."""
-        if not repeats or con.execute("INSERT OR IGNORE INTO temp.article_first (hash) VALUES (?)", (claimed,)).rowcount:
+        if not repeats:
+            return False
+        if con.execute("INSERT OR IGNORE INTO temp.article_first (hash) VALUES (?)", (claimed,)).rowcount and not (
+                claimed.startswith("same:") and _q(con, "SELECT 1 FROM temp.article_first WHERE hash = ?", (claimed[5:],))):
             return False
         con.execute("INSERT INTO temp.article_left (old) VALUES (?)", (old,))
         return True
@@ -5929,6 +5932,9 @@ def _plan_article_identity(con, batch_id, results) -> None:
                 continue  # new: the article step inserts it under its own hash
             local = _local_article_row(con, "id", new)
             assert local is not None  # noqa: S101  # nosec B101 # the row this pass just joined
+            if local[3] == "good" and repeats and _q(con, "SELECT 1 FROM temp.article_first WHERE hash = ?", ("same:" + claimed,)):
+                con.execute("INSERT INTO temp.article_left (old) VALUES (?)", (old,))  # the local article is an earlier row's twin already
+                continue
             if local[1].identity == body.identity:
                 tally["duplicate"] += 1  # one text, stored compressed on one side
                 twins.append((old, new))

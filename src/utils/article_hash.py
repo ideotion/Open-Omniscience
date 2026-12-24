@@ -48,7 +48,8 @@ UNMATCHED_NOTE = (
 MISMATCH_NOTE = "this value is not a hash of the article's text under any formula this app has used"
 TWO_TEXTS_NOTE = ("this value is not vouched for: the article holds two different texts, one that search and exports read and one that "
                   "the app shows")
-UNREADABLE_NOTE = "this value could not be checked: the article's compressed text cannot be read on this computer"
+UNREADABLE_NOTE = ("this value could not be checked: the article's compressed text cannot be read on this "
+                   "computer, or is too large to check")
 
 
 def _bytes(value: Any) -> bytes:
@@ -112,14 +113,15 @@ def normalised_hash(content: Any) -> str | None:
 class Body(NamedTuple):
     """The text of a row, read once (:func:`row_body`)."""
 
-    #: What the app shows for the row (``Article.get_content``): the compressed copy when there is one, else ``content``.
+    #: What the app shows for the row (``Article.get_content``): the compressed copy when there is one, else ``content``. Only
+    #: ``content`` when the copy is another text too large to be unpacked for this check (``whole`` is then False).
     text: Any
     #: The bytes that say WHICH text(s) the row holds: two rows are one article only when these are equal, and the neutral key
     #: is made from them. The text itself for every ordinary row.
     identity: bytes
     #: False when ``content`` and the compressed copy are two different texts: then no hash can be the hash of the row's text.
     whole: bool = True
-    #: False when the only text is a compressed copy that does not unpack here (damaged, too large, or a missing codec).
+    #: False when the only text is a compressed copy that is not unpacked here (damaged, too large, or a missing codec).
     readable: bool = True
 
 
@@ -131,9 +133,14 @@ def row_body(content: Any, compressed: Any) -> Body:
         return Body(content, raw)
     packed = _bytes(compressed)
     try:
-        from src.utils.compression import database_compressor, stated_size
+        from src.utils.compression import MAX_DECOMPRESSED_BYTES, database_compressor, stated_size
 
-        if stated_size(packed) > _MAX_NORMALISED:
+        size = stated_size(packed)
+        if raw and _MAX_NORMALISED < size <= MAX_DECOMPRESSED_BYTES:  # past this check's size, but the app would still show it
+            if size == len(raw) and database_compressor.compressor.decompress(packed) == raw:
+                return Body(content, raw)
+            return Body(content, raw + b"\0oo-second-text\n" + packed, whole=False)
+        if size > _MAX_NORMALISED:
             raise ValueError("past the size this check unpacks")
         shown = database_compressor.decompress_text_from_storage(packed)
     except Exception:  # noqa: BLE001 - an unreadable copy is a state of the row, never an error of the caller

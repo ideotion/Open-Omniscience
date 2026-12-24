@@ -432,6 +432,39 @@ def test_a_copy_that_says_it_is_huge_is_not_unpacked(monkeypatch):
     assert not ah.row_body("", packed).readable
 
 
+BIG = 65 * 1024 * 1024  # past what the check unpacks, within what the app shows
+
+
+def test_a_false_text_in_a_copy_too_large_to_check_takes_no_hash(tmp_path):
+    """The app unpacks a copy of up to 256 MB, so one the check does not unpack must never pass as the readable text."""
+    from src.utils.compression import MAX_DECOMPRESSED_BYTES, database_compressor
+
+    assert ah._MAX_NORMALISED < BIG < MAX_DECOMPRESSED_BYTES
+    working, staged = _stores(tmp_path, [], [_art(1, TRUE)])
+    _sql(staged, ("UPDATE articles SET compressed_content = ?", (database_compressor.compress_text_for_storage(FALSE + "\n" * BIG),)))
+    counts, batch = merge_corpus(staged, working, _BATCH_META)
+    _ok(working, staged, batch)
+    assert counts["_article_hashes"]["unmatched_added"] == 1
+    (tmp_path / "2").mkdir()
+    _, honest = _stores(tmp_path / "2", [], [_art(1, TRUE)])
+    counts, batch = merge_corpus(honest, working, _BATCH_META)
+    _ok(working, honest, batch)
+    assert counts["articles"]["new"] == 1
+
+
+def test_only_an_equal_large_copy_is_the_same_text(monkeypatch):
+    from src.utils.compression import database_compressor
+
+    monkeypatch.setattr(ah, "_MAX_NORMALISED", 99)
+    pack = database_compressor.compress_text_for_storage
+    text = "ab " * 100
+    assert ah.judge(ah.text_hash(text), ah.row_body(text, pack(text))) == "good"
+    for other in ("ba " * 100, "ab " * 90):  # the same length, and another one
+        body = ah.row_body(text, pack(other))
+        assert body.readable and not body.whole and ah.judge(ah.text_hash(text), body) == "bad"
+        assert ah.hash_note(ah.text_hash(text), text, pack(other)) == ah.TWO_TEXTS_NOTE
+
+
 def test_a_backup_that_repeats_a_hash_already_here_attaches_one_of_them(tmp_path):
     working, staged = _stores(tmp_path, [_art(0, TRUE)], [_art(1, TRUE), _art(2, "x")])
     _orm(staged, lambda s: s.add_all([ArticleLink(article_id=n, url="https://l.example/", normalized_url="https://l.example/") for n in (1, 2)]))
@@ -440,6 +473,20 @@ def test_a_backup_that_repeats_a_hash_already_here_attaches_one_of_them(tmp_path
     counts, batch = merge_corpus(staged, working, _BATCH_META)
     _ok(working, staged, batch)
     assert counts["articles"]["duplicate"] == 1 == counts["_article_hashes"]["left_out"] and len(_links(working)) == 1
+
+
+@pytest.mark.parametrize("order", [(0, 1), (1, 0)])
+def test_a_copy_and_a_layout_variant_of_one_article_here_do_not_both_attach(tmp_path, order):
+    texts = (TRUE, TRUE.replace(" ", "\n", 1))
+    assert generate_content_hash(texts[0]) == generate_content_hash(texts[1]) and texts[0] != texts[1]
+    h = generate_content_hash(TRUE)
+    working, staged = _stores(tmp_path, [_art(0, TRUE, h)], [_art(1, "x"), _art(2, "y")])
+    _orm(staged, lambda s: s.add_all([ArticleLink(article_id=n, url=f"https://l.example/{n}", normalized_url=f"https://l.example/{n}") for n in (1, 2)]))
+    _loose(staged)
+    _sql(staged, *(("UPDATE articles SET hash = ?, content = ? WHERE id = ?", (h, texts[k], n)) for n, k in enumerate(order, 1)))
+    counts, batch = merge_corpus(staged, working, _BATCH_META)
+    _ok(working, staged, batch)
+    assert counts["_article_hashes"]["left_out"] == 1 and len(_links(working)) == 1
 
 
 def test_a_repeated_good_hash_against_a_bad_local_row(tmp_path):
@@ -682,6 +729,20 @@ def test_a_row_healed_by_another_writer_meanwhile_keeps_its_hash(bad_store, logg
     assert not held_text.release_hash(bad_store, H)
     bad_store.commit()
     assert not logged and bad_store.get(Article, 1).hash == H
+
+
+def test_a_recheck_that_changes_nothing_keeps_no_other_writer_waiting(bad_store, monkeypatch):
+    from src.database import writer
+    from src.ingest import held_text
+
+    calls, had = [], []
+    monkeypatch.setattr(held_text, "holds_write_window", lambda s: had[-1])
+    monkeypatch.setattr(held_text, "release_if_held", lambda s: calls.append(1))
+    monkeypatch.setattr(held_text, "_held", lambda s, h, seen=[]: (seen.append(1), (1, None, "bad") if len(seen) % 2 else None)[1])
+    for already, expected in ((False, 1), (True, 1)):  # released only when this call took it
+        had.append(already)
+        assert not held_text.release_hash(bad_store, H) and len(calls) == expected
+    assert not writer.holds_write_window(bad_store)
 
 
 def test_a_row_healed_in_the_same_transaction_is_not_signed_as_rekeyed(bad_store, logged):

@@ -18,7 +18,7 @@ from sqlalchemy import LargeBinary, cast, event, inspect, select, text, update
 from sqlalchemy.orm import Session
 
 from src.database.models import Article
-from src.database.writer import hold_write_window
+from src.database.writer import hold_write_window, holds_write_window, release_if_held
 from src.monitoring.secret_scrub import log_failure
 from src.utils import article_hash as ah
 
@@ -58,9 +58,12 @@ def release_hash(session: Session, content_hash: str) -> bool:
         if held is None or held[2] != "bad":
             return False
         # Read again with the write window held: another writer may have given the row its true text since.
+        had_window = holds_write_window(session)
         hold_write_window(session)
         held = _held(session, content_hash)
         if held is None or held[2] != "bad":
+            if not had_window:  # nothing was written: the caller may go on without a commit, and must not keep others waiting
+                release_if_held(session)
             return False
         article_id, body, _ = held
         claim = ah.claimed_text(content_hash)

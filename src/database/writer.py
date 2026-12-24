@@ -1250,6 +1250,11 @@ def release_if_held(session) -> None:
         write_gate.release()
 
 
+def holds_write_window(session) -> bool:
+    """Whether this session's transaction holds the write window now."""
+    return bool(session.info.get(_SESSION_FLAG))
+
+
 def hold_write_window(session) -> bool:
     """Take the write window for this session's transaction NOW, before a read the write depends on.
 
