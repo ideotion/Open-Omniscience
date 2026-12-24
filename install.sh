@@ -875,9 +875,129 @@ do_check() {
 # Uninstall -- remove only what we created. Never deletes data without an
 # explicit, separate confirmation; never touches the cloned repo itself.
 # --------------------------------------------------------------------------- #
+# --------------------------------------------------------------------------- #
+# Bounded removal (row 1305, the row 1289 one-disk rule)
+# --------------------------------------------------------------------------- #
+# The uninstall removes a folder only on the disk it sits on: an entry on another
+# device, a mount point (Linux: /proc/self/mountinfo; elsewhere the device check
+# alone), or one whose identity cannot be read is KEPT, and so are the folders
+# holding it. A link is removed as a link, never followed. The walk holds each
+# folder as its working directory (by inode, in a subshell) and removes names
+# relative to it, so a folder swapped for a link after it was checked is never
+# entered: the device and inode of "." are compared with the ones read before.
+# Everything kept is named, with the reason, at the end.
+OO_KEPT_FILE=""
+if stat -c %d / >/dev/null 2>&1; then OO_STAT_FLAVOUR=gnu; else OO_STAT_FLAVOUR=bsd; fi
+_oo_devino() {   # "device:inode" of $1 itself (a link is never followed); fails when unreadable
+    local out
+    if [ "$OO_STAT_FLAVOUR" = gnu ]; then out="$(stat -c '%d:%i' -- "$1" 2>/dev/null)" || return 1
+    else out="$(stat -f '%d:%i' -- "$1" 2>/dev/null)" || return 1; fi
+    case "$out" in *[!0-9:]*|"") return 1 ;; *:*) printf '%s' "$out" ;; *) return 1 ;; esac
+}
+_oo_mounts() {   # the mount points this system lists, one per line ("/" left out); empty where none can be read
+    local mi="${OO_TEST_MOUNTINFO:-/proc/self/mountinfo}" _a _b _c _d f _rest
+    [ -r "$mi" ] || return 0
+    while read -r _a _b _c _d f _rest; do   # field 5 is the mount point, with space, tab, newline and \ as octal escapes
+        if [ -n "$f" ] && [ "$f" != "/" ]; then printf '%b\n' "$f"; fi
+    done < "$mi"
+}
+OO_MOUNTS="$(_oo_mounts 2>/dev/null || true)"
+_oo_is_mount() {   # $1 (an absolute, resolved path) is a mount point
+    local m
+    [ -n "$OO_MOUNTS" ] || return 1
+    while IFS= read -r m; do [ "$m" = "$1" ] && return 0; done <<<"$OO_MOUNTS"
+    return 1
+}
+_oo_keep() {   # names $1 as kept, with the reason $2
+    [ -n "$OO_KEPT_FILE" ] && printf '%s\t%s\n' "$2" "$1" >> "$OO_KEPT_FILE"
+    return 0
+}
+_oo_rm_walk() {   # empties the working directory ($1 is its resolved path, $2 the device of the folder removed); 1 if something stayed
+    local here="$1" dev="$2" nm q id rc clean=0
+    local -a files=()
+    if [ ! -r . ] || [ ! -x . ]; then _oo_keep "$here" unreadable; return 1; fi
+    for nm in ./* ./.[!.]* ./..?*; do
+        [ -e "$nm" ] || [ -L "$nm" ] || continue
+        if [ -L "$nm" ] || [ ! -d "$nm" ]; then files+=("$nm"); continue; fi   # a file, or a link (removed as a link)
+        q="$here/${nm#./}"
+        if ! id="$(_oo_devino "$nm")"; then _oo_keep "$q" unreadable; clean=1; continue; fi
+        if [ "${id%%:*}" != "$dev" ]; then _oo_keep "$q" other_device; clean=1; continue; fi
+        if _oo_is_mount "$q"; then _oo_keep "$q" mount_point; clean=1; continue; fi
+        rc=0
+        ( cd -P -- "$nm" 2>/dev/null || exit 3
+          [ "$(_oo_devino .)" = "$id" ] || exit 4   # another folder there now than the one checked: never entered
+          _oo_rm_walk "$q" "$dev" ) || rc=$?
+        case "$rc" in
+            0) rmdir -- "$nm" 2>/dev/null || { _oo_keep "$q" could_not_remove; clean=1; } ;;
+            3) _oo_keep "$q" unreadable; clean=1 ;;
+            4) _oo_keep "$q" changed_since_asked; clean=1 ;;
+            *) clean=1 ;;   # what stayed inside is named there
+        esac
+    done
+    if [ "${#files[@]}" -gt 0 ] && ! rm -f -- "${files[@]}" 2>/dev/null; then
+        for nm in "${files[@]}"; do
+            if [ -e "$nm" ] || [ -L "$nm" ]; then _oo_keep "$here/${nm#./}" could_not_remove; clean=1; fi
+        done
+    fi
+    return $clean
+}
+# oo_rm_bounded PATH OWN_TOP WANT_ID: removes PATH under the rule above; 0 when it went.
+# OWN_TOP=1: PATH is the folder the operator chose to delete (the data folder), whatever disk it is on;
+# OWN_TOP=0: PATH itself is kept when it crosses from the folder holding it (a .venv mounted in the app folder).
+# WANT_ID: the device:inode read when the removal was offered ("absent": nothing was there; "unreadable": it could not
+# be read); another folder under the name now is kept, and so is one whose identity could not be read when asked.
+oo_rm_bounded() {
+    local p="$1" own_top="${2:-0}" want="${3:-}" id abs parent pid
+    if [ -L "$p" ]; then rm -f -- "$p" 2>/dev/null && return 0; _oo_keep "$p" could_not_remove; return 1; fi
+    [ -e "$p" ] || return 0
+    if [ "$want" = unreadable ]; then _oo_keep "$p" unreadable; return 1; fi
+    if [ "$want" = absent ]; then _oo_keep "$p" changed_since_asked; return 1; fi   # not there when asked: put there since
+    if ! id="$(_oo_devino "$p")"; then _oo_keep "$p" unreadable; return 1; fi
+    if [ -n "$want" ] && [ "$id" != "$want" ]; then _oo_keep "$p" changed_since_asked; return 1; fi
+    if [ ! -d "$p" ]; then rm -f -- "$p" 2>/dev/null && return 0; _oo_keep "$p" could_not_remove; return 1; fi
+    if ! abs="$(cd -P -- "$p" 2>/dev/null && pwd -P)"; then _oo_keep "$p" unreadable; return 1; fi
+    if [ "$own_top" != 1 ]; then
+        parent="$(dirname -- "$abs")"
+        if ! pid="$(_oo_devino "$parent")"; then _oo_keep "$p" unreadable; return 1; fi
+        if [ "${pid%%:*}" != "${id%%:*}" ]; then _oo_keep "$p" other_device; return 1; fi
+        if _oo_is_mount "$abs"; then _oo_keep "$p" mount_point; return 1; fi
+    fi
+    local rc=0
+    ( cd -P -- "$p" 2>/dev/null || exit 3
+      [ "$(_oo_devino .)" = "$id" ] || exit 4
+      _oo_rm_walk "$abs" "${id%%:*}" ) || rc=$?
+    case "$rc" in
+        0) if ! rmdir -- "$p" 2>/dev/null; then
+               if _oo_is_mount "$abs"; then _oo_keep "$p" mount_point_emptied; else _oo_keep "$p" could_not_remove; fi
+           fi ;;
+        3) _oo_keep "$p" unreadable ;;
+        4) _oo_keep "$p" changed_since_asked ;;
+    esac
+    [ ! -e "$p" ] && [ ! -L "$p" ]
+}
+_oo_say_kept() {   # names what the removals kept, and why
+    local why path
+    [ -n "$OO_KEPT_FILE" ] && [ -s "$OO_KEPT_FILE" ] || return 0
+    say ""
+    say "  Kept, so that nothing outside this disk or behind a link is touched:"
+    while IFS="$(printf '\t')" read -r why path; do
+        case "$why" in
+            other_device)        say "    • $path  (on another disk)" ;;
+            mount_point)         say "    • $path  (a mount point)" ;;
+            unreadable)          say "    • $path  (its identity could not be read)" ;;
+            changed_since_asked) say "    • $path  (another folder is there now than when you were asked)" ;;
+            mount_point_emptied) say "    • $path  (a mount point: what it held on its own disk went, the folder stays)" ;;
+            *)                   say "    • $path  (could not be removed)" ;;
+        esac
+    done < "$OO_KEPT_FILE"
+    say "  The folders holding them were kept too. Delete them yourself if they are yours to delete."
+}
+
 do_uninstall() {
     banner
     step "Uninstalling Open Omniscience"
+
+    OO_KEPT_FILE="$(mktemp "${TMPDIR:-/tmp}/oo-uninstall-kept.XXXXXX" 2>/dev/null)" || OO_KEPT_FILE=""
 
     # Discover the data dir (best-effort) before we remove the venv.
     local data_dir=""
@@ -901,7 +1021,9 @@ do_uninstall() {
 
     say ""
     say "  The following will be ${BOLD}removed${RST}:"
-    [ -d "$SRC_DIR/.venv" ]      && say "    • virtualenv:  $SRC_DIR/.venv"
+    local venv_id="absent"
+    if [ -L "$SRC_DIR/.venv" ]; then say "    • virtualenv link (the link only, never what it points to):  $SRC_DIR/.venv"; venv_id=""
+    elif [ -d "$SRC_DIR/.venv" ]; then say "    • virtualenv:  $SRC_DIR/.venv"; venv_id="$(_oo_devino "$SRC_DIR/.venv" || echo unreadable)"; fi
     [ -f "$apps" ]               && say "    • launcher:    $apps"
     [ -f "$apps_desk" ]          && say "    • launcher:    $apps_desk"
     [ -f "$apps_uninstall" ]     && say "    • launcher:    $apps_uninstall"
@@ -914,6 +1036,7 @@ do_uninstall() {
     [ -f "$autostart_file" ]     && say "    • autostart:   $autostart_file"
     [ -f "$mac_autostart" ]      && say "    • autostart:   $mac_autostart"
     say "  Your repository ($SRC_DIR) and your data will be ${BOLD}kept${RST} unless you choose otherwise."
+    say "  Nothing on another disk, no mount point and nothing a link points to is removed: those are kept and named."
     say ""
 
     # OO_ASSUME_YES=1 confirms the venv/launcher removal non-interactively (for
@@ -930,18 +1053,33 @@ do_uninstall() {
           "$autostart_file" "$mac_autostart"
     command -v update-desktop-database >/dev/null 2>&1 && \
         update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
-    [ -d "$SRC_DIR/.venv" ] && rm -rf "$SRC_DIR/.venv"
-    ok "Removed virtualenv and launcher."
+    if oo_rm_bounded "$SRC_DIR/.venv" 0 "$venv_id"; then
+        ok "Removed virtualenv and launcher."
+    else
+        ok "Removed the launcher."
+        warn "The virtualenv was not removed whole: what was kept is listed below."
+    fi
 
     # Data is precious -- ask separately, defaulting to keep.
-    if [ -n "$data_dir" ] && [ -d "$data_dir" ]; then
+    if [ -n "$data_dir" ] && [ -L "$data_dir" ]; then
+        say ""
+        say "  Your data folder ${BOLD}$data_dir${RST} is a link. The uninstall never follows it:"
+        say "  the folder it points to is kept; delete it yourself if you mean to."
+    elif [ -n "$data_dir" ] && [ -d "$data_dir" ]; then
+        local data_id; data_id="$(_oo_devino "$data_dir" || true)"
         say ""
         say "  Your data (database, signing keys, exports) lives at:"
         say "    ${BOLD}$data_dir${RST}"
         if ask_yn "Also DELETE this data directory? This cannot be undone." n; then
             if ask_yn "Are you sure? Permanently delete $data_dir ?" n; then
-                rm -rf "$data_dir"
-                ok "Deleted data directory."
+                if [ -z "$data_id" ]; then
+                    _oo_keep "$data_dir" unreadable
+                    warn "Kept data directory: its identity could not be read."
+                elif oo_rm_bounded "$data_dir" 1 "$data_id"; then
+                    ok "Deleted data directory."
+                else
+                    warn "The data directory was not deleted whole: what was kept is listed below."
+                fi
             else
                 warn "Kept data directory."
             fi
@@ -950,9 +1088,13 @@ do_uninstall() {
         fi
     fi
 
+    _oo_say_kept
+    [ -n "$OO_KEPT_FILE" ] && rm -f -- "$OO_KEPT_FILE"
     say ""
     ok "${BOLD}Uninstall complete.${RST}"
-    say "  To remove the app entirely, delete the folder: ${DIM}rm -rf '$SRC_DIR'${RST}"
+    say "  The app folder itself was not looked into or removed: $SRC_DIR"
+    say "  To remove it, check first that nothing in it is yours or is a disk mounted there"
+    say "  (a plain ${DIM}rm -rf${RST} goes into those; on Linux ${DIM}rm -rf --one-file-system${RST} stops at them)."
 }
 
 main() {
