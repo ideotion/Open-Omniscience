@@ -50,8 +50,10 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   searches, discovery topics, group and source names, tag patterns, tags and metadata
   (`audit/source_management_api.log`, `audit/source_manager.log`), the discovery topic and the addresses it found
   (`audit/duckduckgo.log`), the words of errors over text sent to the keyword tools (`audit/api.keyword.log`,
-  `audit/api.log`), and a tracked Wikipedia page's title and the data folder's path (`audit/api.log`). They stay in the
-  old logs until 0.8, which rewrites past lines without them. Affected: 0.2.0 to 0.7.0.
+  `audit/api.log`), and a tracked Wikipedia page's title and the data folder's path (`audit/api.log`). These files are
+  not encrypted, and a panic wipe does not remove them; to remove them, close the app and delete the log files in its
+  `audit` folder. The words stay in the old logs until 0.8, which rewrites past lines without them. Affected: 0.2.0 to
+  0.7.0.
 - **Moved clauses in tracked laws** (R1136): Tracked laws: when a new version only moves text around, it is recorded
   as reordered and gets no summary or flag, so a clause that moves from one section to another (for example from
   'prohibited' to 'permitted') is not reported as a change. 0.8 will flag such versions.
@@ -128,10 +130,6 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   that folder but not overwritten first. The panic wipe (Settings) does delete it; a library that is not encrypted is
   overwritten in full only from 0.6.0, and not on Windows. The installer never sets this, so most people are not
   concerned. Affected: 0.2.0 to 0.7.0.
-- **Typed words in two other local logs** (row number to come): The sources list and topic discovery write the words
-  you type into log files in the `audit` folder of the app (`source_management_api.log`, `duckduckgo.log`), which are
-  not encrypted, with up to five older copies each. A panic wipe does not remove them. To remove them, close the app
-  and delete the log files in that folder. Affected: 0.2.0 to 0.7.0.
 - **Windows shortcuts after an uninstall** (row 1296): On Windows, the app's own uninstall (from Settings, or by
   declining the legal terms at first launch) leaves the two shortcuts the installer made, Open Omniscience on the
   Desktop and in the Start menu. They point at the removed folder and can be deleted by hand; running install.ps1
