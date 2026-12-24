@@ -68,6 +68,7 @@ import argparse
 import contextlib
 import csv
 import hashlib
+import io
 import json
 import os
 import re
@@ -249,7 +250,8 @@ def parse_feed(content: str | bytes) -> list[dict]:
     import feedparser
 
     try:
-        parsed = feedparser.parse(content)
+        data = content.encode("utf-8") if isinstance(content, str) else content
+        parsed = feedparser.parse(io.BytesIO(data))
     except Exception:  # noqa: BLE001 - a broken feed is a verdict, not a crash
         return []
     if getattr(parsed, "bozo", False) and not getattr(parsed, "entries", None):
