@@ -56,7 +56,13 @@ from itertools import groupby, islice
 from pathlib import Path, PurePosixPath
 from typing import Any, NoReturn
 
-from src.backup.artifact import _LOG_FILES, _STATE_FILES, StagedArtifact, member_segment_is_safe
+from src.backup.artifact import (
+    _LOG_FILES,
+    _SETTINGS_FILES,
+    _STATE_FILES,
+    StagedArtifact,
+    member_segment_is_safe,
+)
 from src.backup.fetch_history import resolve_trust_fetch_history
 from src.database import stmt_phases as _stmt_phases
 from src.database.fts import index_articles, rebuild_index
@@ -10172,6 +10178,8 @@ _STATE_NAMES = frozenset(_STATE_FILES)
 _LOG_NAMES = frozenset(f"logs/{n}" for n in _LOG_FILES)
 #: The fixed code a refused member is reported with (the import report says it in words: ``import_reports``).
 _SIDE_NOT_APP = "not_an_app_file"
+#: The fixed code of a settings file an import leaves in the backup because this computer has none (row 1487, R1188).
+_SIDE_SETTINGS_STAY = "settings_stay_local"
 
 
 def merge_side_files(staged: StagedArtifact) -> dict:
@@ -10199,10 +10207,12 @@ def merge_side_files(staged: StagedArtifact) -> dict:
             from src.events.feeds import merge_imported_store
 
             state[name] = merge_imported_store(name, incoming)
+        elif name not in _SETTINGS_FILES:
+            state[name] = {"action": "refused", "reason": _SIDE_NOT_APP}  # a name added to _STATE_FILES needs a branch of its own
         elif not local.exists():
-            local.parent.mkdir(parents=True, exist_ok=True)
-            _replace_file_bytes(local, path.read_bytes())
-            state[name] = {"action": "restored", "reason": "no local file existed"}
+            # Row 1487 (R1188): never placed, whoever signed the backup. The app reads such a file as saved settings, so placing it
+            # changed the connection, the proxy and the consent choices of a computer that had not saved its own.
+            state[name] = {"action": "not_restored", "reason": _SIDE_SETTINGS_STAY}
         else:
             try:
                 same = local.read_bytes() == path.read_bytes()
