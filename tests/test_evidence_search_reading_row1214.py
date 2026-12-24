@@ -161,7 +161,7 @@ def test_a_field_only_query_with_a_negation_holds_the_set_search_browses(key_pat
     assert plan["articles"] == 5 and methods["article_count"] == 5
     assert plan["reading"]["field_only"] is True and plan["reading"]["expand"] is False
     assert "field filters only: Search widens no word" in methods["markdown"]
-    assert "No term of the query, as typed, was found" not in methods["markdown"]
+    assert "forms in other languages added nothing" not in methods["markdown"]
 
 
 def test_a_field_only_query_past_the_cap_is_refused_with_its_count(key_path, monkeypatch):
@@ -317,9 +317,9 @@ def test_the_appendix_says_no_word_has_forms_beside_an_ignored_meaning():
 
     text = "\n".join(_reading_lines({"expand": True, "near": 5, "expanded_terms": [], "senses_not_applied": ["bank:Q1"]}))
     assert "The meaning chosen for `bank` is not one of its meanings, so it was ignored" in text
-    assert "No term of the query, as typed, was found" in text
+    assert "forms in other languages added nothing" in text
     text = "\n".join(_reading_lines({"expand": True, "near": 5, "expanded_terms": [], "not_expanded_single_letter": ["d"]}))
-    assert "No term of the query, as typed, was found" not in text and "a single letter of an alphabet" in text
+    assert "forms in other languages added nothing" not in text and "a single letter of an alphabet" in text
 
 
 @pytest.mark.parametrize("payload", ["中" * 10 + "xxx" + _FORGED, "é" * 15 + "x" * 2 + _FORGED])

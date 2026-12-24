@@ -118,12 +118,13 @@ def main(argv: list[str]) -> int:
                 _say(f"  near named   : {_value(reading.get('near_in_query'))}")
             if "not_widened" in reading:
                 parts = reading.get("not_widened")
-                for kind in ("phrases", "prefixes", "near_groups", "field_filters"):
+                for kind, label in (("phrases", "typed phrase"), ("prefixes", "typed prefix"),
+                                    ("near_groups", "typed NEAR  "), ("field_filters", "typed filter")):
                     if not isinstance(parts, dict):
                         _say("  as typed     : present but malformed (not an object)")
                         break
                     if parts.get(kind):
-                        _say(f"  as typed     : {_value(parts.get(kind))}")
+                        _say(f"  {label} : {_value(parts.get(kind))}")
             # a bundle is untrusted input: a malformed list is said so, never a traceback before the verdict, and a
             # long one is cut on screen with the number left out
             terms = reading.get("expanded_terms")
