@@ -4577,12 +4577,12 @@
            (#net-disclosure: the lanes and their hosts, the transport, the local addresses, both caveats), so this step's
            button is the informed click and no second dialog repeats the question (product feedback 2026-07-17). "Go online"
            goes through ensureOnline, which opens the popup if the disclosure is not on this screen. The buttons stay in
-           view while the disclosure scrolls, as the popup's do. -->
+           view while the disclosure scrolls, as the popup's do, except on a small screen, where they would cover it. -->
       <section class="gw-step" data-step="finish" hidden>
         <h3 style="margin:0 0 6px">Ready to begin</h3>
-        <p style="margin-top:0">The app starts offline. Nothing connects until you choose to go online here.</p>
+        <p style="margin-top:0">The app starts offline. Nothing connects until you choose to go online.</p>
         <div id="gw-disclosure"></div>
-        <div class="row" style="margin-top:12px;position:sticky;bottom:-16px;padding:10px 0;background:var(--panel)">
+        <div class="row gw-go-row">
           <button id="gw-go-online" disabled>Go online &amp; start collecting</button>
           <button class="secondary" id="gw-stay-offline">Stay offline</button>
         </div>

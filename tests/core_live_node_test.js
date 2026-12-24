@@ -119,7 +119,7 @@ function harness(answers) {
   const OOI18N = engine(map, () => lang);
   const nodes = {};
   REGISTRY = { fresh(id, el) { if (nodes[id]) nodes[id]._connected = false; nodes[id] = el; } };
-  for (const id of ["health", "net-consent-lanes", "net-consent-ifaces", "gw-go-online", "jobs-body", "queue-body", "sched-tm-body", "cov-tm-body"]) {
+  for (const id of ["health", "net-consent-lanes", "net-consent-ifaces", "gw-go-online", "guide-wizard", "jobs-body", "queue-body", "sched-tm-body", "cov-tm-body"]) {
     nodes[id] = new El("DIV");
   }
   const egress = new El("DIALOG");
@@ -148,7 +148,7 @@ function harness(answers) {
     "const _ooLiveNodes = new Set();", "let _ooLiveObs = null;",
     "let _serverDown = false, _lastReachableAt = Date.now();",
     "let _jobsData = null, _actData = null, _covData = null, _covLoading = false, _covEq = null;",
-    "const _NET_CONSENT_READ_MS = 2000; let _netConsentGen = 0, _netDisclosedIn = null;",
+    "const _NET_CONSENT_READ_MS = 2000, _GW_STEPS = ['finish'], _gwIdx = 0; let _netConsentGen = 0, _netDisclosedIn = null;",
     extractConst("_CRASH_WHAT"), extractConst("_CRASH_UNKNOWN"), extractConst("_CRASH_CORPUS"),
     ...CORE.map(extract), ...FNS.map(extract),
     "return { fns: {" + FNS.join(",") + ", ooLiveRepaint}," +
@@ -229,6 +229,7 @@ const has = (el, s) => el.innerHTML.includes(s) || el.textContent.includes(s);
     h.switchTo("fr");
     assert.ok(has(h.$("net-consent-lanes"), esc(FR["The host table could not be read."])), h.$("net-consent-lanes").innerHTML);
     h.switchTo("en");
+    h.$("guide-wizard").open = true;
     await h.fns._gwRenderFinish();
     h.switchTo("de");
     assert.strictEqual(h.$("net-consent-ifaces").textContent, DE["This machine's network interfaces could not be read just now."]);

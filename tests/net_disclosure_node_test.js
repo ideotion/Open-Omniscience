@@ -25,7 +25,7 @@ function extract(name) {
 }
 
 class El {
-  constructor(shown) { this.kids = []; this.parentNode = null; this.shown = shown !== false; this.textContent = ""; this.style = {}; this.disabled = false; this.open = false; }
+  constructor(shown) { this.kids = []; this.parentNode = null; this.shown = shown !== false; this.textContent = ""; this.style = {}; this.disabled = false; this.open = false; this.onclose = []; this.onclick = null; }
   appendChild(k) {
     if (k.parentNode) k.parentNode.kids = k.parentNode.kids.filter((x) => x !== k);
     k.parentNode = this; this.kids.push(k); return k;
@@ -34,7 +34,9 @@ class El {
   getClientRects() { for (let n = this; n; n = n.parentNode) if (!n.shown) return []; return [1]; }
   querySelector() { return this.reason; }
   showModal() { this.open = this.shown = true; }
-  close() { this.open = this.shown = false; }
+  close() { this.open = this.shown = false; const l = this.onclose; this.onclose = []; l.forEach(([fn, o]) => { if (!(o && o.once)) this.onclose.push([fn, o]); fn(); }); }
+  addEventListener(k, fn, o) { if (k === "close") this.onclose.push([fn, o]); }
+  setAttribute() {}
 }
 
 function harness(answers) {
@@ -50,20 +52,28 @@ function harness(answers) {
   nodes["net-disclosure"].appendChild(nodes["net-consent-ifaces"]);
   nodes["guide-wizard"].appendChild(nodes["gw-disclosure"]);
   nodes["guide-wizard"].open = true;
-  const posts = [], timers = [], held = [];
+  for (const id of ["gw-next", "gw-back", "gw-finish", "gw-close", "gw-stay-offline"]) nodes[id] = new El();
+  const posts = [], timers = [], held = [], painted = [];
   const api = (p) => {
     if (answers && answers[p] === "hold") return new Promise((r) => held.push(r));
+    if (answers && typeof answers[p] === "function") return Promise.resolve(answers[p]());
     return Promise.resolve(p === "/api/system/network" ? { online: false } : p === "/api/system/interfaces" ? { interfaces: [] } : {});
   };
   const document = { getElementById: (id) => nodes[id] || null };
+  // _wireGuide is an IIFE that runs once at load: its real body, called here on the fake page.
   const src = "const _NET_CONSENT_READ_MS = 2000;\nlet _netConsentGen = 0, _netDisclosedIn = null;\n"
-    + ["_netConsentConfig", "_netDisclosureShown", "_netDisclose", "_gwRenderFinish", "ensureOnline", "_ensureOnlineAsk"].map(extract).join("")
-    + "return { ensureOnline, _gwRenderFinish, _netDisclosureShown };";
-  const fns = new Function("api", "document", "window", "setTimeout", "$", "_renderNetLanes", "_paintNetwork", "_postGoOnline", "ooLive", "toast", src)(
-    api, document, {}, (fn) => { timers.push(fn); return timers.length; }, (id) => nodes[id] || null,
+    + "const _GW_STEPS = ['depth', 'sources', 'finish']; let _gwIdx = 2;\n"
+    + "let saved = () => Promise.resolve(); const _gwApplySourcePrefs = () => saved(), _gwApplyDepth = () => {}, _gwT = (x) => x;\n"
+    + "const _gwPaint = () => { painted.push(_gwIdx); if (_GW_STEPS[_gwIdx] === 'finish') _gwRenderFinish(); }, _gwRenderStart = () => {};\n"
+    + "const closeGuide = () => $('guide-wizard').close();\n"
+    + ["_netConsentConfig", "_netDisclosureShown", "_netDisclose", "_gwRenderFinish", "ensureOnline", "_ensureOnlineAsk", "openGuide"].map(extract).join("")
+    + extract("_wireGuide").replace("(function", "function")
+    + "_wireGuide();\nreturn { ensureOnline, _gwRenderFinish, _netDisclosureShown, openGuide, step: (i) => { _gwIdx = i; }, saving: (p) => { saved = () => p; } };";
+  const fns = new Function("api", "document", "window", "setTimeout", "$", "_renderNetLanes", "_paintNetwork", "_postGoOnline", "ooLive", "toast", "painted", src)(
+    api, Object.assign(document, { querySelector: () => null }), {}, (fn) => { timers.push(fn); return timers.length; }, (id) => nodes[id] || null,
     () => { nodes["net-consent-lanes"].textContent = "THE LANES"; }, () => {}, async () => { posts.push(1); return true; },
-    (el, render) => { el.textContent = render(); }, () => {});
-  return { fns, nodes, posts, timers, held };
+    (el, render) => { el.textContent = render(); }, () => {}, painted);
+  return { fns, nodes, posts, timers, held, painted };
 }
 const tick = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r)); };
 
@@ -118,6 +128,83 @@ const tick = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => 
     h.held.shift()({ interfaces: [] }); await tick();
     assert.strictEqual(h.fns._netDisclosureShown(n["gw-disclosure"]), false);
     assert.strictEqual(n["gw-go-online"].disabled, true, "a late answer gave the guide's button back while the popup held the list");
+  }
+  // THE POPUP KEEPS ITS LIST. Nothing the guide does later may take it out from under a live "Go online" (the first reads of
+  // this change found three ways it could), and the click counts only beside the complete list.
+  const popupKeepsIt = async (what, h, asked) => {
+    const n = h.nodes; await tick();
+    assert.strictEqual(n["net-consent"].open, true, what + ": the popup is not open");
+    assert.ok(n["net-consent"].contains(n["net-consent-lanes"]), what + ": the popup lost its list");
+    assert.strictEqual(n["net-consent-ok"].disabled, false, what);
+    await n["net-consent-ok"].onclick();
+    assert.strictEqual(await asked, true, what);
+    assert.strictEqual(h.posts.length, 1, what);
+  };
+  {
+    const h = harness(); let release;                       // Next is still saving when the guide is closed and the popup opened
+    h.fns.step(1); h.fns.saving(new Promise((r) => { release = r; }));
+    h.nodes["gw-next"].onclick(); await tick();
+    h.nodes["guide-wizard"].close();
+    const asked = h.fns.ensureOnline("Go", {}); await tick(); release();
+    await popupKeepsIt("a slow save after Next", h, asked);
+    assert.deepStrictEqual(h.painted, [], "a closed guide moved on to its last step");
+  }
+  {
+    const h = harness();                                    // the popup is up while the guide is on its last step
+    const asked = h.fns.ensureOnline("Go", {}); await tick();
+    h.fns._gwRenderFinish();
+    await popupKeepsIt("a redraw of the guide under the popup", h, asked);
+  }
+  {
+    const h = harness(); h.nodes["guide-wizard"].close();   // the first-load order: the popup opens, then the guide wants to
+    const asked = h.fns.ensureOnline("Go", {}); await tick();
+    h.fns.openGuide();
+    assert.strictEqual(h.nodes["guide-wizard"].open, false, "the guide opened on top of an open network question");
+    await popupKeepsIt("the guide opening late", h, asked);
+    assert.strictEqual(h.nodes["guide-wizard"].open, true, "the guide never opened once the question was answered");
+  }
+  {
+    const h = harness(), n = h.nodes;                       // whatever else takes the element: nothing is sent, the list comes back
+    const asked = h.fns.ensureOnline("Go", {}); await tick();
+    other.appendChild(n["net-disclosure"]);
+    await n["net-consent-ok"].onclick(); await tick();
+    assert.strictEqual(h.posts.length, 0, "the popup went online without its list");
+    await popupKeepsIt("a list taken away", h, asked);
+  }
+  // The guide's own button: closing the guide while its picks are being saved asks nothing and sends nothing; a refused
+  // request gives the list and the button back; a closed popup gives them back too.
+  {
+    const h = harness(), n = h.nodes; let release;
+    await h.fns._gwRenderFinish();
+    h.fns.saving(new Promise((r) => { release = r; }));
+    const clicked = n["gw-go-online"].onclick(); await tick();
+    n["gw-stay-offline"].onclick(); release(); await clicked; await tick();
+    assert.strictEqual(n["net-consent"].open, false, "Stay offline was answered with the network question");
+    assert.strictEqual(h.posts.length, 0);
+  }
+  {
+    const h = harness(), n = h.nodes;
+    await h.fns._gwRenderFinish();
+    n["guide-wizard"].shown = false;                        // forces the popup, which the reader then refuses
+    const clicked = n["gw-go-online"].onclick(); await tick();
+    assert.strictEqual(n["net-consent"].open, true);
+    n["guide-wizard"].shown = true; n["net-consent-cancel"].onclick(); await clicked; await tick();
+    assert.strictEqual(h.fns._netDisclosureShown(n["gw-disclosure"]), true, "the list did not come back to the guide");
+    assert.strictEqual(n["gw-go-online"].disabled, false, "the guide's button stayed off");
+  }
+  {
+    const h = harness(), n = h.nodes;                       // another caller's popup, over the guide's last step, is refused
+    await h.fns._gwRenderFinish();
+    const asked = h.fns.ensureOnline("Go", {}); await tick();
+    n["net-consent-cancel"].onclick(); await asked; await tick();
+    assert.strictEqual(h.fns._netDisclosureShown(n["gw-disclosure"]), true, "the popup closed and the guide stayed without its list");
+    assert.strictEqual(n["gw-go-online"].disabled, false);
+  }
+  // A second drawing starts from "not shown", so an earlier complete one never vouches for it.
+  {
+    let slow = false; const h = harness({ "/api/system/interfaces": () => (slow ? new Promise(() => {}) : { interfaces: [] }) }), n = h.nodes;
+    await h.fns._gwRenderFinish(); slow = true; h.fns._gwRenderFinish(); await tick();
+    assert.strictEqual(h.fns._netDisclosureShown(n["gw-disclosure"]), false, "the earlier list vouched for the one still being read");
   }
   console.log("net_disclosure_node_test.js: OK");
 })().catch((e) => { console.error(e); process.exit(1); });

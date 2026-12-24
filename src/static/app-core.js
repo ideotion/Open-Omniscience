@@ -1247,9 +1247,8 @@
     // A ONE-TIME, stepped GUI to a working app. SLICE 1: shell + Language step +
     // Finish/start-collecting step; Encryption + sources-by-theme are placeholder
     // steps for the next slices. INVITATION LAYER for the network: the wizard
-    // NEVER posts the network — "Go online & start collecting" closes the wizard
-    // and routes through the existing firstRun()/toggleNetwork() flow, so the ONE
-    // consent popup (ensureOnline) always fires. The one-time state is a
+    // NEVER posts the network — "Go online & start collecting" goes through
+    // ensureOnline, under THE consent popup's own disclosure on its last step. The one-time state is a
     // user-visible setting (Settings → General) + a localStorage flag, never hidden.
     // Zero-network on load by construction: it only reads localStorage and reuses
     // the in-memory LANGS_12 list (no fetch).
@@ -1325,9 +1324,12 @@
     // local addresses, both caveats), drawn into this step, and "Go online" waits for it as the popup's button does. It used
     // to draw a shorter one of its own, without the lanes, so the first consent a reader gave was the least informed.
     // Reads only (loopback), so it is safe before the reader has decided anything.
+    // The popup keeps the disclosure while it is open (a late read or a slow save must never take the list out from under its
+    // live "Go online"); _wireGuide draws it here again when the popup closes.
     function _gwRenderFinish() {
-      const dlg = $("guide-wizard");
-      return _netDisclose($("gw-disclosure"), $("gw-go-online"), { open: () => !!(dlg && dlg.open) });
+      const dlg = $("guide-wizard"), pop = $("net-consent");
+      if (!dlg || !dlg.open || _GW_STEPS[_gwIdx] !== "finish" || (pop && pop.open)) return Promise.resolve();
+      return _netDisclose($("gw-disclosure"), $("gw-go-online"), { open: () => dlg.open });
     }
     // S4.7 sources-by-theme step. Real catalog tag taxonomy from the app's OWN loopback
     // /api/scheduler/coverage; the config is applied via a loopback PUT /config on leaving
@@ -1466,6 +1468,9 @@
     }
     function openGuide() {
       const dlg = $("guide-wizard"); if (!dlg) return;
+      // Never on top of an open network question: the reader answers that first, then the guide opens.
+      const pop = $("net-consent");
+      if (pop && pop.open) { pop.addEventListener("close", () => openGuide(), { once: true }); return; }
       _gwIdx = 0; _gwRenderStart(); _gwPaint();   // the start choice is set once per opening, so Back keeps a pick
       if (typeof dlg.showModal === "function" && !dlg.open) dlg.showModal();
       else dlg.setAttribute("open", "");
@@ -1510,6 +1515,7 @@
       if (next) next.onclick = async () => {
         if (_GW_STEPS[_gwIdx] === "depth") _gwApplyDepth();                // apply on leaving the step
         if (_GW_STEPS[_gwIdx] === "sources") await _gwApplySourcePrefs();  // apply on leaving the step
+        if (!$("guide-wizard").open) return;   // closed while the picks were being saved
         if (_gwIdx < _GW_STEPS.length - 1) { _gwIdx++; _gwPaint(); }
       };
       if (back) back.onclick = () => { if (_gwIdx > 0) { _gwIdx--; _gwPaint(); } };
@@ -1524,9 +1530,10 @@
         const t = _gwT;
         go.disabled = true;
         await _gwApplySourcePrefs();   // persist theme/emphasis picks before collecting (loopback, no egress)
+        if (!$("guide-wizard").open) return;   // "Stay offline" or Esc while the picks were being saved: nothing is asked or sent
         const online = await ensureOnline(t("Go online & start collecting"), { shownIn: $("gw-disclosure") });
         if (!online) {
-          _gwRenderFinish();   // draws the disclosure again (a popup may have taken it) and gives the button back
+          _gwRenderFinish();   // draws the disclosure again and gives the button back
           return;   // let the user retry or choose "Stay offline" instead of closing on failure
         }
         if (typeof _flashNet === "function") _flashNet(true);
@@ -1543,6 +1550,8 @@
       };
       const dlg = $("guide-wizard");
       if (dlg) dlg.addEventListener("cancel", () => closeGuide(true));   // Esc completes it too
+      const pop = $("net-consent");
+      if (pop) pop.addEventListener("close", () => _gwRenderFinish());   // the popup had the disclosure: back to this step
     })();
 
     // Read the CONFIRMED backend network state and paint it. A named helper
@@ -2193,13 +2202,15 @@
       // the action it described.
       const shadowEl = document.getElementById("net-consent-shadow");
       if (shadowEl) { shadowEl.textContent = opts.shadow || ""; shadowEl.hidden = !opts.shadow; }
-      _netDisclose(document.getElementById("net-consent-disclosure"), document.getElementById("net-consent-ok"),
-        { open: () => dlg.open, enabling: opts.enabling });
+      const host = document.getElementById("net-consent-disclosure");
+      const disclose = () => _netDisclose(host, document.getElementById("net-consent-ok"), { open: () => dlg.open, enabling: opts.enabling });
+      disclose();
       return new Promise((resolve) => {
         const ok = document.getElementById("net-consent-ok");
         const cancel = document.getElementById("net-consent-cancel");
         const done = (val) => { dlg.close(); ok.onclick = cancel.onclick = dlg.oncancel = null; resolve(val); };
-        ok.onclick = async () => done(await _postGoOnline());
+        // The click counts only beside the complete list (#14g): with the list gone, it is drawn again and nothing is sent.
+        ok.onclick = async () => { if (_netDisclosureShown(host)) done(await _postGoOnline()); else disclose(); };
         cancel.onclick = () => done(false);
         dlg.oncancel = () => done(false); // Esc = stay offline
         dlg.showModal();

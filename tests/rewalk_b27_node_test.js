@@ -105,7 +105,7 @@ function consentHarness(delays, values) {
     if (d === Infinity) return;   // never answers
     clock.setTimeout(() => (d < 0 ? rej(new Error("read failed")) : res(values[p])), Math.abs(d));
   });
-  const body = "const _NET_CONSENT_READ_MS = " + BUDGET + ";\nlet _netConsentGen = 0, _netDisclosedIn = null;\n"
+  const body = "const _NET_CONSENT_READ_MS = " + BUDGET + ";\nlet _netConsentGen = 0, _netDisclosedIn = null;\nconst _netDisclosureShown = () => true;\n"
     + extract(APP, "_netConsentConfig") + extract(APP, "_netDisclose") + extract(APP, "ensureOnline") + extract(APP, "_ensureOnlineAsk")
     + "return ensureOnline;";
   const ensureOnline = new Function("api", "document", "window", "setTimeout", "_renderNetLanes",
@@ -195,9 +195,9 @@ async function m14() {
     const run = async (answer) => {
       const box = { textContent: "", style: {} };
       const f = new Function("$", "api", "document", "window", "setTimeout", "_netConsentConfig", "_renderNetLanes", "ooLive",
-        "const _NET_CONSENT_READ_MS = 2000; let _netConsentGen = 0, _netDisclosedIn = null;\n"
+        "const _NET_CONSENT_READ_MS = 2000, _GW_STEPS = ['finish'], _gwIdx = 0; let _netConsentGen = 0, _netDisclosedIn = null;\n"
         + extract(APP, "_netDisclose") + extract(APP, "_gwRenderFinish") + "return _gwRenderFinish;")(
-        () => null, answer, { getElementById: (id) => (id === "net-consent-ifaces" ? box : null) }, {}, () => 0,
+        (id) => (id === "guide-wizard" ? { open: true } : null), answer, { getElementById: (id) => (id === "net-consent-ifaces" ? box : null) }, {}, () => 0,
         async () => ({}), () => {}, (node, render) => { node.textContent = render(); });
       await f();
       return box.textContent;
