@@ -1833,9 +1833,12 @@ Official **figures** are not here at all — they are data, so they live under
   manual developer step, not a supported feature: with the app stopped, from the app's folder
   and with its Python environment active,
   `python scripts/osm_ingest.py --extract PATH --country FR`
-  (downloads are in the `osm_regions` folder of the app's data folder; an encrypted library
-  also needs the passphrase in `OO_DB_PASSPHRASE`). Once a country has been read, its places,
-  roads and buildings can be shown on the map.
+  (downloads are in the `osm_regions` folder of the app's data folder; an encrypted library also
+  needs the passphrase in `OO_DB_PASSPHRASE`). On a first read the script does not check the
+  passphrase: with a mistyped one it writes map data the app cannot open. In that case, delete
+  `osm.db` in the app's data folder and run the command again; your library is untouched. If you
+  chose another folder for your data, set `OO_DATA_DIR` to it for this command too. Once a
+  country has been read, its places, roads and buildings can be shown on the map.
 - **Newsletters:** import newsletters as articles — **anonymised at ingest** (the
   recipient is never stored, recipient echoes are redacted, known tracker parameters are
   stripped (per-recipient tokens can remain in a link) and server-side tracker wrappers are flagged; **nothing is ever fetched**, so importing
