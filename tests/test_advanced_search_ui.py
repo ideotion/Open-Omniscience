@@ -84,7 +84,7 @@ def test_one_filter_definition_feeds_view_and_export() -> None:
     reads the active tab's ONE filter dict."""
     params = function_source(_APP, "anParams")
     assert "_advToParams(_advActive(), p)" in params
-    assert "exportResults('csv', anParams())" in _HTML and "exportResults('json', anParams())" in _HTML
+    assert "exportResults('csv', anExportParams())" in _HTML and "exportResults('json', anExportParams())" in _HTML
 
 
 def test_did_you_mean_is_offered_never_run() -> None:

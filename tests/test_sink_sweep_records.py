@@ -937,7 +937,7 @@ _S5_CHAINED_RAISES: dict[str, int] = {
     "src/llm/ollama.py": 11,  # +1 R671: _require_local_model wraps an unreadable /api/tags exactly as list_installed does (record_text)
     "src/llm/vllm_client.py": 7,  # +2 R688: server_kind chains the connection error when the server does not answer its /api/tags or /v1/models read
     # src/llm/vllm_lifecycle.py: 0 -- its one site (pip's unpack directory) now raises a fixed phrase "from None" and logs the detail
-    "src/reporting/evidence_scope.py": 2,  # row 1135: the query refusal moved from src/api/reporting.py; row 1214: the field-only parse refusal (both through search_query_http_error, row 1198; detail via http_detail)
+    "src/reporting/evidence_scope.py": 3,  # row 1135: the query refusal moved from src/api/reporting.py; row 1214: the field-only parse refusal; row 1223: the filtered read's query refusal (all through search_query_http_error, row 1198; detail via http_detail)
     "src/safety/crypto.py": 4,
     "src/safety/settings.py": 1,
     "src/services/duckduckgo.py": 1,

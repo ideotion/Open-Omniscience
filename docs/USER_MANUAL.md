@@ -576,7 +576,8 @@ storage are removed. Simple view then keeps only the view, the sort order and th
 
 **A link to an outside site asks first.** A click on it, with the left or the middle
 button, first asks *Open this external link in your browser?* and shows the full address;
-the article and law readers ask the same way before any live request.
+the article and law readers, and a bulletin you open from the app, ask the same way before
+any live request.
 
 ### 3.1a Analysis — the corpora window
 
@@ -650,6 +651,8 @@ coexist as **named tabs** in a strip at the top; each is titled by its query and
 The action row carries **Methods appendix**, **Export signed evidence**, **Synthesize
 results** (the member-selection window), and queued **Summarize all / Translate all / Run
 extractor** local-model runs — the same set as the search above it.
+When you choose one kind of source under **Show** in the Articles tab, the files this row
+exports hold only that kind; the local-model runs still cover the whole set.
 
 ### 3.2 Collect *(in Settings → Advanced → Collection)*
 
@@ -664,12 +667,14 @@ timer. Controls:
 - **Start / Stop / Scrape now** — run continuously, halt, or run a single pass
   immediately. The status pill shows `running` / `running — scrape in progress` /
   `stopped` and the next run time; the line below shows the last run's tally.
-- **Interval (minutes)** and a **Collection speed** slider (a download-rate target). The
+- **Collection speed** slider (a download-rate target). The
   app measures its own real download rate and raises or lowers the number of concurrent
   hosts to track your target, backing off automatically when CPU, memory or the single
   encrypted writer becomes the limit; per-host politeness is never traded for speed.
   *(There is no "max sources per run" cap — over time every source is covered, so none is
   starved.)*
+- **Interval (minutes)** — the wait between two passes. Shown only while continuous collection is
+  turned off in the saved settings; by default passes follow one another and it does not apply.
 - **Mode:** *RSS feeds*, *Recursive crawl*, *Markets (price rules)*, or *Wikipedia
   (watched pages)*. Choosing **crawl** reveals **Crawl depth** and **Max pages /
   source** (the crawler stays inside each source's own domain, honours robots.txt
@@ -678,7 +683,8 @@ timer. Controls:
 - **Targeting:** **Languages**, **Source types**, and **Tags/keywords (match any)**
   narrow which sources a run touches. **Preview targets** shows exactly how many
   sources match (with a breakdown by language and type) *before* you run.
-- **Start automatically on launch** + **Save schedule** persist the configuration.
+- **Save schedule** keeps these settings. The app always starts in airplane mode, with collection
+  stopped: go online to start it.
 
 **B. Manual ingest.**
 
@@ -2186,9 +2192,9 @@ raw API schema is at `/openapi.json`.
 
 **Continuously monitor a beat in the background**
 1. **Settings → Advanced → Collection** → scheduler **Mode: RSS feeds**, set **Languages**/**Tags**,
-   **Preview targets**, set an **Interval**, tick **Start automatically on launch**,
-   **Save**.
-2. Optionally enable **Evidence & custody → Auto-log on ingest** so each capture is
+   **Preview targets**, **Save**.
+2. Go online: collection runs until you stop it or go offline. After a restart, go online again.
+3. Optionally enable **Evidence & custody → Auto-log on ingest** so each capture is
    signed as it lands.
 
 **Produce court-/editor-defensible proof of an article**

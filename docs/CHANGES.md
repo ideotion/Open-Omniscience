@@ -35,10 +35,6 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
 
 ### Known in this release
 
-- **Exports from filtered searches** (row 1180): an evidence bundle or methods appendix made from the analysis
-  window, or from a search narrowed with the Search tab's source, language or date filters, holds the whole query,
-  not those filters. The evidence bundle's review before saving says so (the methods appendix does not); carrying
-  the filters into the file is still to come.
 - **A Pillow advisory** (row 1242): Pillow 13.0.0, which this release and 0.6.0 ship, has an advisory
   (GHSA-rr9w-vmjp-9cg9) for a crash in its ImageMath divide and modulo, with no fixed Pillow yet. The app and the
   libraries it installs to run never use ImageMath, so the app is not affected; the dependency audit ignores this one
@@ -67,8 +63,13 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   refuses past 100,000.
 - **Bundles made from searches Search widened to other languages** (row 1214): bundles and appendices made by 0.4.0
   to 0.6.0 from a search read its words literally and could hold fewer articles than Search listed; make them again
-  with 0.7.0, which reads the query as Search reads it (not the Search tab's source, language or date filters: row
-  1180).
+  with 0.7.0, which reads the query as Search reads it.
+- **Bundles and appendices made from a filtered search or analysis window** (row 1223): those made by 0.2.0 to 0.6.0
+  ignored the source, language, date and other filters set beside the query; make them again with 0.7.0, which applies
+  the filters and names each one in the file.
+- **Hashes in a methods appendix** (row 1313): the Content SHA-256 column printed by 0.2.0 to 0.6.0 is the hash the app
+  keeps with the article, which for many web pages (and for hazard reports, from 0.3.0) is not the SHA-256 of the stored text; make
+  the appendix again with 0.7.0, which computes it from the stored text.
 - No analysis stage changed version in this release, so no re-analysis is asked for.
 
 ### Security and privacy
@@ -136,14 +137,27 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
 - **Signed evidence** (rows 1135, 1136, 1189, 1202, 1180 part): bundles and appendices made from a search hold every
   match and say so, or are refused past 100,000 matches; a save from a list or a dossier is checked against the very
   articles the review showed, not only their count; an article id too large for the database is refused as an invalid
-  request; the review says that date, source and language filters are not applied. (Leaving out set-aside articles,
+  request. (Leaving out set-aside articles,
   rows 1178 and 1188, shipped in 0.6.0.)
 - **Evidence from a search reads the query as Search does** (row 1214): a methods appendix or signed evidence bundle
   made from a search holds exactly the articles the query matches as Search reads it, including the forms in other
-  languages Search adds, the meanings you pinned and the NEAR distance (the Search tab's source, language and date
-  filters still do not reach the file: row 1180); the file records how the search was read, and saving a signed
+  languages Search adds, the meanings you pinned and the NEAR distance; the file records how the search was read, and saving a signed
   evidence bundle is refused if the search matches other articles since its review. In 0.4.0 to 0.6.0 these files read
   the query's words literally, so they could hold fewer articles than Search listed.
+- **Exports from a filtered view hold that view** (rows 1180, 1223): a signed evidence bundle or methods appendix made
+  from Search or the analysis window holds only the articles that pass the filters set beside the query, and the file,
+  its review and the appendix name each filter. A view that includes quarantined items is refused and says so.
+- **Exports hold what the "Show" choice shows** (row 1335): the choice above the analysis window's list (web articles,
+  Wikipedia, newsletters, statistics, cited sources) now narrows every file exported from that window (CSV, JSON,
+  methods appendix, signed evidence), and the choice is named beside the export buttons, in the signed file and in the
+  appendix. "Cited sources" now shows only cited sources for a search; before, it showed every article, and "Web
+  articles" also counted cited, law and (from 0.3.0) hazard sources. Affected: 0.2.0 to 0.6.0.
+- **Collection settings** (row 1312): "Start automatically on launch" is gone. It was saved and did nothing: the app
+  always starts in airplane mode with collection off. "Interval (minutes)" appears only when continuous collection is
+  turned off in the saved settings, the only case in which it is used.
+- **Methods appendix text and hashes** (rows 1181, 1313): notes, titles, source names, addresses and the case name are
+  shown as text and can no longer add lines, columns or links of their own; the Content SHA-256 is computed from the
+  stored text, and a new column says what the hash kept with the article is.
 - **Capped CSV exports say so** (row 1137): every row of a search's CSV export says whether the search reached its
   cap ("Cap Applied") and how many articles matched in total ("Matches Total", empty when that could not be
   counted), and such a file is named
@@ -400,13 +414,11 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   appendix's "Articles selected" counts only those. This is in 0.2.0 to 0.6.0, and a fix is planned for a later release. Until
   then, keep the search under 20,000 matches, and make any such bundle or appendix again once the fix is released.
 - **Exports from a filtered analysis window** (row 1180): an export or an appendix made from a filtered analysis
-  window holds the whole query, every source, language and date, not just the filtered view. A fix is planned for a
-  later release.
+  window holds the whole query, every source, language and date, not just the filtered view. Fixed in 0.7.0.
 - **Evidence bundles and methods appendices from a search, in other languages** (row 1222; added after the release
   commit): a methods appendix or evidence bundle made from a search reads the query's words literally, while Search
   also adds forms in other languages, so the file can hold fewer articles than Search listed. This is in 0.4.0 to
-  0.6.0. Fixed in 0.7.0 for how the query is read (the Search tab's source, language and date filters still do not
-  reach the file: row 1180).
+  0.6.0. Fixed in 0.7.0.
 - **Backups marked Verified** (row 1031; added after the release commit): in 0.4.0, 0.5.0 and 0.6.0 a backup marked
   Verified may have been re-read from this computer's own cache, so a drive that stored different bytes might not
   show; parity and the checksums a restore reads still check the drive. 0.7 says Written and re-read where it cannot

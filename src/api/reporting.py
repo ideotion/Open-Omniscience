@@ -7,6 +7,7 @@ Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 
 from __future__ import annotations
 
+import re
 from typing import Annotated
 
 from cryptography.exceptions import UnsupportedAlgorithm
@@ -73,6 +74,43 @@ class EvidenceExpected(BaseModel):
 SenseChoice = Annotated[str, Field(max_length=200)]
 
 
+#: Row 1223 (R1091): the refusal for a scope that would include items the app set aside as not articles. A bundle or an
+#: appendix never holds them (row 1178), so a file made under that filter would hold fewer articles than the view showed.
+QUARANTINED_NOT_EXPORTED = "quarantined_not_exported"
+
+_CSV = Annotated[str, Field(max_length=20_000)]
+_DAY = Annotated[str, Field(max_length=40)]
+
+
+class ScopeFilters(BaseModel):
+    """Row 1223 (R1091): the filters Search or the analysis window applied beside the query, in the form their requests
+    carry them (``/api/articles``' own parameters), so an export of a search holds the set the reader looked at and the
+    manifest says which filters made it. An unknown filter is refused (422), never dropped: a dropped filter would sign a
+    wider set than the one shown."""
+
+    model_config = {"extra": "forbid"}
+
+    source: Annotated[str, Field(max_length=500)] | None = None
+    language: Annotated[str, Field(max_length=40)] | None = None
+    start_date: _DAY | None = None
+    end_date: _DAY | None = None
+    langs: _CSV | None = None
+    lang_basis: Annotated[str, Field(max_length=20)] | None = None
+    sources: _CSV | None = None
+    countries: _CSV | None = None
+    regions: _CSV | None = None
+    collected_from: _DAY | None = None
+    collected_to: _DAY | None = None
+    words_min: Annotated[int, Field(ge=0, le=2**31)] | None = None
+    words_max: Annotated[int, Field(ge=0, le=2**31)] | None = None
+    sentiment: Annotated[str, Field(max_length=200)] | None = None
+    mentions_from: _DAY | None = None
+    mentions_to: _DAY | None = None
+    include_quarantined: bool = False
+    # row 1335: the "Show" choice above the analysis window's list (web, wikipedia, newsletter, ...)
+    provenance: Annotated[str, Field(max_length=20)] | None = None
+
+
 class SearchReading(BaseModel):
     """Row 1214 (R1101): how Search read the query, so a search scope is the article set Search showed. The defaults are
     Search's own: cross-language expansion on, the 40-form cap on, the reader's NEAR default, folded case."""
@@ -83,6 +121,8 @@ class SearchReading(BaseModel):
     sense: list[SenseChoice] | None = Field(default=None, max_length=64)
     exact: bool = False
     near: int | None = Field(default=None, ge=NEAR_MIN, le=NEAR_MAX)
+    # row 1223 (R1091): the filters applied beside the query (Search's, or the analysis window's)
+    filters: ScopeFilters | None = None
 
 
 class EvidenceRequest(SearchReading):
@@ -100,7 +140,7 @@ def _dossier(req, db):
     """The dossier selection for ``req.dossier_qid``, or None when the request names no dossier."""
     if not req.dossier_qid:
         return None
-    if req.article_ids or req.query:
+    if req.article_ids or req.query or req.filters is not None:
         raise HTTPException(status_code=400, detail="Provide a dossier_qid, or article_ids or a query, not both.")
     from src.reporting.dossier_evidence import dossier_selection
 
@@ -188,6 +228,9 @@ def plan_evidence(req: EvidenceRequest, db: Session = Depends(get_db)) -> dict:
         **({"ids_sha256": ids_sha256(ids)} if listed is not None or scope is not None else {}),
         # row 1214 (R1101): how the query was read (cross-language expansion and its added forms), as the manifest records it
         **({"reading": scope["reading"]} if scope is not None else {}),
+        # row 1223 (R1091): the filters that narrowed the search, as the manifest records them (absent when none did)
+        # row 1335: or that narrowed a listed set (the "Show" choice)
+        **({"filters": f} if (f := (scope or listed or {}).get("filters")) else {}),
         "sources": int(n_sources),
         "sources_note": FEEDS_NOT_OUTLETS,
         "item_fields": list(ITEM_FIELDS),
@@ -322,6 +365,100 @@ def _check_expected(req, ids, left_out, *, refused: str = LIST_CHANGED) -> None:
         raise HTTPException(status_code=409, detail=refused)
 
 
+def _shown_kind(req) -> str | None:
+    """Row 1335: the content class the view showed (``ScopeFilters.provenance``), None for all; an unknown one is a 400."""
+    f = getattr(req, "filters", None)
+    kind = ((f.provenance if f is not None else None) or "").strip().lower()
+    if not kind or kind == "all":
+        return None
+    from src.catalog.provenance import PROVENANCE_CLASSES
+
+    if kind not in PROVENANCE_CLASSES:
+        raise HTTPException(status_code=400, detail=f"provenance must be one of {sorted(PROVENANCE_CLASSES)}")
+    return kind
+
+
+def _keep_shown_kind(db, ids: list[int], kind: str) -> list[int]:
+    """The ids of ``ids`` that are stored articles whose source is of the class ``kind`` (Search's own classes).
+
+    Compared here rather than in SQL: with no planner statistics yet, SQLite looked every source up for every id
+    (100 s for 100,000 ids over 10,000 cited sources)."""
+    from src.api.main import _provenance_sources
+    from src.catalog.provenance import WEB
+
+    sources = set(_provenance_sources(db, kind))
+    out: list[int] = []
+    for start in range(0, len(ids), CHUNK):
+        part = ids[start : start + CHUNK]
+        rows = db.query(Article.id, Article.source_id).filter(Article.id.in_(part))
+        out.extend(aid for aid, sid in rows if (sid in sources) != (kind == WEB))
+    return sorted(out)
+
+
+def _scope_filters(req, db) -> tuple[list, dict | None]:
+    """Row 1223 (R1091): ``(conditions, record)`` for the filters a search scope carries: the SQLAlchemy conditions,
+    built by the very functions ``/api/articles`` builds them with (``_structured_filters`` for source, language and the
+    publication dates; the advanced set's own ``conditions``), and the record the manifest and the appendix state, in
+    the normalised form those functions read. ``([], None)`` when no filter narrows the search.
+
+    Include-quarantined is refused (400): the file never holds an item set aside as not an article, so it would hold
+    fewer than the view showed, which no file may do silently."""
+    f = getattr(req, "filters", None)
+    if f is None:
+        return [], None
+    if f.include_quarantined:
+        raise HTTPException(status_code=400, detail={
+            "reason": QUARANTINED_NOT_EXPORTED,
+            "error": "refused: an evidence bundle or a methods appendix never holds items set aside as not articles "
+                     "(quarantined), so this view cannot be exported as shown. Turn off \"Include quarantined items\" "
+                     "and try again. Nothing was written.",
+        })
+    from src.api.main import _structured_filters, _validate_date
+    from src.api.search_filters import advanced_search_params
+
+    def _s(v):
+        v = (v or "").strip()
+        return v or None
+
+    if any(not re.fullmatch(r"-?[0-9]+", v.strip()) for v in (_s(f.sources) or "").split(",") if v.strip()):
+        # Search skips a source id that is no number; a file would then hold more than its caller asked, unsaid
+        raise HTTPException(status_code=400, detail="sources must be article-source ids")
+    _validate_date(_s(f.start_date), "start_date")
+    _validate_date(_s(f.end_date), "end_date")
+    try:
+        conds = _structured_filters(db, source=_s(f.source), start_date=_s(f.start_date), end_date=_s(f.end_date),
+                                    language=_s(f.language), tags=None, provenance=_shown_kind(req))
+    except OverflowError as exc:   # "up to" 9999-12-31 has no next day to stop before
+        raise HTTPException(status_code=400, detail="a filter date is out of range") from exc
+    adv = advanced_search_params(
+        langs=_s(f.langs), lang_basis=_s(f.lang_basis) or "any", sources=_s(f.sources), countries=_s(f.countries),
+        regions=_s(f.regions), collected_from=_s(f.collected_from), collected_to=_s(f.collected_to),
+        words_min=f.words_min, words_max=f.words_max, sentiment=_s(f.sentiment), mentions_from=_s(f.mentions_from),
+        mentions_to=_s(f.mentions_to), include_quarantined=False, exact=bool(req.exact), near=req.near,
+    )
+    try:
+        conds = list(conds) + list(adv.conditions(db))
+    except OverflowError as exc:
+        raise HTTPException(status_code=400, detail="a filter date is out of range") from exc
+    record = {k: v for k, v in (("source", _s(f.source)), ("language", _s(f.language)),
+                                 ("start_date", _s(f.start_date)), ("end_date", _s(f.end_date)),
+                                 ("provenance", _shown_kind(req))) if v}
+    # the advanced set as it was applied (its own normalised form); exact and NEAR are the reading's, recorded there
+    record.update({k: v for k, v in adv.to_dict().items() if k not in ("exact", "near")})
+    if not record.get("langs"):
+        record.pop("lang_basis", None)  # a basis without languages restricts nothing, so it is no filter (read o1)
+    if record.get("countries"):
+        # the app's JSON boundary sends a country code as its alpha-3 (country_wire, Q304): recorded in that form
+        # before signing, so the signed manifest leaves byte-identical (a code rewritten after signing broke the
+        # signature) and the file, the review and the appendix name the countries alike
+        from src.api.country_wire import wire_code
+
+        record["countries"] = [wire_code(c) for c in record["countries"]]
+    if not conds and not record:
+        return [], None
+    return conds, record
+
+
 def _selection(req, db) -> tuple[list[int], dict | None, dict | None]:
     """The ids a request selects, ascending; the manifest ``scope`` for a search (row 1135, R1078); and for an explicit
     list, ``listed`` = ``{"count", "left_out"}`` (row 1178, R1097).
@@ -332,21 +469,35 @@ def _selection(req, db) -> tuple[list[int], dict | None, dict | None]:
     with nothing to hold for that reason is refused (422), so nothing is written. A save that sends back what the review
     showed (``expected``) is refused (409) when the list no longer gives exactly that."""
     if req.article_ids:
+        kind = _shown_kind(req)
+        if getattr(req, "filters", None) is not None and (kind is None or req.filters.model_fields_set - {"provenance"}):
+            # row 1223: a listed set is exported as listed; a filter beside it would be stated and not applied
+            raise HTTPException(status_code=400, detail="Filters narrow a search: provide a query with them, or article_ids alone.")
         given = explicit_ids(req.article_ids)
+        if kind is not None:
+            # row 1335: but the "Show" choice narrows a listed set too, as the list does; the file states it
+            given = _keep_shown_kind(db, given, kind)
         ids, left_out = gate_listed_ids(db, given)
         if not ids and any(left_out.values()):
             raise listed_all_left_out(left_out)
         _check_expected(req, ids, left_out)
-        return ids, None, {"count": len(ids), "left_out": left_out}
+        return ids, None, {"count": len(ids), "left_out": left_out,
+                           **({"filters": {"provenance": kind}, "shown": len(given)} if kind is not None else {})}
     if req.query:
         # row 1214 (R1101): the query read as Search read it (cross-language expansion, NEAR, exact), recorded in the scope
         expander, near = _search_reading(req)
-        ids = query_scope_ids(db, req.query, expand=expander, near_default=near, exact=req.exact)
+        # row 1223 (R1091): and the filters applied beside it, so the file holds the set the reader looked at
+        conds, filters = _scope_filters(req, db)
+        ids = query_scope_ids(db, req.query, expand=expander, near_default=near, exact=req.exact, conditions=conds)
         # row 1214: the save is checked against what the review showed, as a list's is (the search's set, not its count)
         _check_expected(req, ids, {"quarantined": 0, "source_being_deleted": 0}, refused=SEARCH_CHANGED_SINCE_REVIEW)
         scope = {"query": req.query, "complete": True, "match_count": len(ids),
                  "reading": _reading_record(req, expander, near, field_only=_is_field_only(req.query, near, req.exact))}
+        if filters:
+            scope["filters"] = filters  # row 1223: the signer's statement of the filters that made the set
         return ids, scope, None
+    if getattr(req, "filters", None) is not None:
+        raise HTTPException(status_code=400, detail="Filters narrow a search: provide a query with them.")
     raise HTTPException(status_code=400, detail="Provide article_ids or query.")
 
 
@@ -451,6 +602,8 @@ def export_methods(req: MethodsRequest, db: Session = Depends(get_db)) -> dict:
         ids_given=None if scope is not None else len(set(req.article_ids or [])),
         left_out=(listed or {}).get("left_out"),
         reading=(scope or {}).get("reading"),
+        filters=(scope or listed or {}).get("filters"),
+        shown=(listed or {}).get("shown"),
     )
     if counted.n != len(ids):
         raise HTTPException(status_code=409, detail=SCOPE_CHANGED if scope is not None else LIST_CHANGED)

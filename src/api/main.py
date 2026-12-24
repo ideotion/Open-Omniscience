@@ -79,7 +79,6 @@ from src.api.search_filters import (
 )
 from src.api.search_refusal import refuse_query_limits, search_query_http_error
 from src.catalog.provenance import (
-    NEWSLETTER_DOMAINS,
     PROVENANCE_CLASSES,
     provenance_of,
 )
@@ -2237,34 +2236,45 @@ def _validate_date(value: str | None, field_name: str) -> None:
             ) from None
 
 
-def _provenance_filter(session, provenance: str):
-    """A SQLAlchemy condition on Article for one content-provenance class, or None.
+def _provenance_sources(session, provenance: str) -> list[int]:
+    """The sources that decide the class ``provenance``: those of it, or for ``web`` those of every OTHER class.
 
-    Provenance is derived from the SOURCE (domain + type), so this is a source-level
-    filter -- it never reads the encrypted article rows (no codec-column-order decrypt
-    trap). ``wikipedia``/``newsletter``/``statistics`` select the sources in that class;
-    ``web`` is the catch-all (every source that is none of the above, plus source-less
-    articles, matching ``provenance_of(None) == "web"``).
+    ``provenance_of`` classifies, as it does for the label each listed article carries, so the filter and the label
+    cannot disagree (row 1335: "Cited sources", law and hazard matched no branch here, so the filter was dropped and
+    the list showed every article). The query only leaves out rows that are plainly web; it is wider than the classes
+    on purpose (any ``.local`` name, any type containing a class word, any character outside plain ASCII).
     """
-    from sqlalchemy import false, func, or_
+    from sqlalchemy import or_
 
-    from src.catalog.provenance import NEWSLETTER, STATISTICS, WEB, WIKIPEDIA
+    from src.catalog.provenance import WEB
 
-    wiki = or_(Source.domain == "wikipedia.org", Source.domain.ilike("%.wikipedia.org"))
-    news = func.lower(Source.domain).in_(sorted(NEWSLETTER_DOMAINS))
-    stats = func.lower(Source.source_type) == STATISTICS
+    maybe = or_(
+        Source.domain.ilike("%wikipedia.org%"), Source.domain.ilike("%.local%"),
+        *(Source.source_type.ilike(f"%{word}%") for word in ("statistics", "cited", "law", "legal", "ip", "hazard")),
+        Source.domain.op("GLOB")("*[^ -~]*"), Source.source_type.op("GLOB")("*[^ -~]*"),
+    )
+    classes = ((sid, provenance_of(domain, kind))
+               for sid, domain, kind in session.query(Source.id, Source.domain, Source.source_type).filter(maybe))
+    return [sid for sid, cls in classes if (cls != WEB if provenance == WEB else cls == provenance)]
 
+
+def _provenance_filter(session, provenance: str):
+    """A SQLAlchemy condition on Article for one content-provenance class.
+
+    A source-level filter: it never reads the encrypted article rows (no codec-column-order decrypt trap). ``web`` is
+    every source that is none of the other classes, plus source-less articles (``provenance_of(None) == "web"``).
+    """
+    import json
+
+    from sqlalchemy import func, or_, select
+
+    from src.catalog.provenance import WEB
+
+    # one bound JSON value, not one bind per source: the cited class alone can pass SQLite's bind limit
+    ids = select(func.json_each(json.dumps(_provenance_sources(session, provenance))).table_valued("value").c.value)
     if provenance == WEB:
-        special = [sid for (sid,) in session.query(Source.id).filter(or_(wiki, news, stats))]
-        if not special:
-            return None  # every source is web -> no narrowing
-        return or_(Article.source_id.is_(None), Article.source_id.notin_(special))
-
-    cond = {WIKIPEDIA: wiki, NEWSLETTER: news, STATISTICS: stats}.get(provenance)
-    if cond is None:
-        return None
-    ids = [sid for (sid,) in session.query(Source.id).filter(cond)]
-    return Article.source_id.in_(ids) if ids else false()
+        return or_(Article.source_id.is_(None), Article.source_id.notin_(ids))
+    return Article.source_id.in_(ids)
 
 
 def _structured_filters(
@@ -2288,9 +2298,7 @@ def _structured_filters(
     filters: list = []
 
     if provenance:
-        cond = _provenance_filter(session, provenance)
-        if cond is not None:
-            filters.append(cond)
+        filters.append(_provenance_filter(session, provenance))
 
     if source_type:
         # Slice by the raw content-provenance CHANNEL asserted on the source
@@ -4202,6 +4210,9 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             )
         }
         articles = [by_id[i] for i in id_list if i in by_id]
+        if provenance:  # row 1335: the list narrows a fixed set by the "Show" choice, so its file does too
+            articles = [a for a in articles if provenance_of(
+                a.source.domain if a.source else None, a.source.source_type if a.source else None) == provenance]
         # Row 1137 (R1080): an id set past the bound is cut (the file holds its first 1000 entries: a cap applied, unless
         # every entry past the bound repeats one already in); the file is the whole set only when nothing was cut and no
         # segment file exists (this path reads the main file only, so a set's articles in a part would be missing from
@@ -4511,7 +4522,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
             )
             if _oldid:
                 _bits.append(
-                    f"<a href='{_html.escape(_oldid)}' target='_blank' rel='noopener'>"
+                    f"<a class='ext' href='{_html.escape(_oldid)}' target='_blank' rel='noopener'>"
                     "view this revision ↗</a>"
                 )
         # THE WAY IN to the local history -- offered ONLY when this machine actually
@@ -5081,8 +5092,8 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
     # visible anyway. The HISTORY link is the attribution: a wiki article has no
     # byline, and its authors ARE its edit history.
     #
-    # Both links carry ``class="ext"``, which is what puts them through this page's
-    # own external-link confirm (invariant #7). Their SHAPE under invariant #6 (a
+    # Both links carry ``class="ext"``. This page's own external-link confirm (invariant
+    # #7) asks for every link to another host, with the class or without. Their SHAPE under invariant #6 (a
     # local preview page first) is explicitly NOT this slice's to decide -- the
     # brief's section 6 lists it among what this slice may not settle -- so they match
     # the "view this revision" link the reader already had.

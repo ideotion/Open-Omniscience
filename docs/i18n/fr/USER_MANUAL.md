@@ -761,6 +761,9 @@ La ligne d'actions comporte **Annexe méthodologique**, **Exporter des preuves s
 **Synthétiser les résultats** (la fenêtre de sélection des éléments), et les exécutions
 du modèle local mises en file d'attente **Tout résumer / Tout traduire / Lancer
 l'extracteur** — le même ensemble que pour la recherche au-dessus.
+Si vous choisissez un type de source sous **Afficher**, dans l'onglet Articles, les fichiers
+exportés par cette ligne ne contiennent que ce type ; les exécutions du modèle local portent
+toujours sur tout l'ensemble.
 
 ### 3.2 Collecter *(dans Paramètres → Avancé → Collecte)*
 
@@ -775,12 +778,14 @@ intervalles réguliers. Commandes :
 - **Démarrer / Arrêter / Collecter maintenant** : tourner en continu, s'arrêter, ou lancer une seule passe
   immédiatement. La pastille d'état affiche `running` / `running — scrape in progress` /
   `stopped` et l'heure de la prochaine exécution ; la ligne en dessous donne le bilan de la dernière exécution.
-- **Intervalle (minutes)** et un curseur **Vitesse de collecte** (un débit de téléchargement visé). L'application
+- Curseur **Vitesse de collecte** (un débit de téléchargement visé). L'application
   mesure son propre débit de téléchargement réel et augmente ou réduit le nombre d'hôtes interrogés
   simultanément pour suivre votre objectif, en ralentissant automatiquement lorsque le processeur, la mémoire ou
   l'unique processus d'écriture chiffrée devient le facteur limitant ; la politesse envers chaque hôte n'est jamais sacrifiée à la vitesse.
   *(Il n'y a pas de plafond « nombre maximal de sources par exécution » : avec le temps, chaque source est couverte, si bien qu'aucune n'est
   laissée de côté.)*
+- **Intervalle (minutes)** : l'attente entre deux passes. Il n'apparaît que lorsque la collecte continue est
+  désactivée dans les réglages enregistrés ; par défaut, les passes s'enchaînent et cette valeur ne s'applique pas.
 - **Mode :** *Flux RSS*, *Exploration récursive*, *Marchés (règles de prix)* ou *Wikipédia
   (pages suivies)*. Choisir **l'exploration** fait apparaître **Profondeur d'exploration** et **Pages max /
   source** (l'explorateur reste à l'intérieur du domaine propre à chaque source, respecte robots.txt
@@ -789,7 +794,8 @@ intervalles réguliers. Commandes :
 - **Ciblage :** **Langues**, **Types de source** et **Étiquettes / mots-clés (au moins un)**
   restreignent les sources concernées par une exécution. **Aperçu des cibles** indique exactement combien de
   sources correspondent (avec une répartition par langue et par type) *avant* que vous ne lanciez l'exécution.
-- **Démarrer automatiquement au lancement** + **Enregistrer la planification** conservent la configuration.
+- **Enregistrer la planification** conserve ces réglages. L'application démarre toujours en mode avion, collecte
+  arrêtée : passez en ligne pour la lancer.
 
 **B. Ingestion manuelle.**
 
@@ -2158,9 +2164,9 @@ schéma brut de l'API se trouve à `/openapi.json`.
 
 **Surveiller un sujet en continu, en arrière-plan**
 1. **Paramètres → Avancé → Collecte** → planificateur **Mode : Flux RSS**, réglez **Langues**/**Étiquettes**,
-   **Aperçu des cibles**, réglez un **Intervalle**, cochez **Démarrer automatiquement au lancement**,
-   **Enregistrer** (Save).
-2. Vous pouvez aussi activer **Preuves & possession → Journalisation automatique à l'ingestion** pour que chaque capture soit
+   **Aperçu des cibles**, **Enregistrer** (Save).
+2. Passez en ligne : la collecte tourne jusqu'à ce que vous l'arrêtiez ou passiez hors ligne. Après un redémarrage, repassez en ligne.
+3. Vous pouvez aussi activer **Preuves & possession → Journalisation automatique à l'ingestion** pour que chaque capture soit
    signée dès son arrivée.
 
 **Produire une preuve d'un article recevable devant un tribunal ou une rédaction**

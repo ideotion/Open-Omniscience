@@ -40,7 +40,7 @@ function extract(name) {
   return SRC.slice(at, j);
 }
 
-const FNS = ["_evNum", "evidenceLeftOutHtml", "evidenceSaveBody", "_evListChanged", "evidenceMembersHtml", "evidenceDossierHtml", "evidenceReadingHtml", "evidenceReviewHtml", "evidenceDoneHtml", "evidenceScopeRefusal"];
+const FNS = ["_evNum", "evidenceLeftOutHtml", "evidenceSaveBody", "_evListChanged", "evidenceMembersHtml", "evidenceDossierHtml", "evidenceReadingHtml", "evidenceFiltersHtml", "evidenceReviewHtml", "evidenceDoneHtml", "evidenceScopeRefusal"];
 const src =
   "function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;'); }\n" +
   FNS.map(extract).join("\n") + "\n" +
@@ -174,7 +174,7 @@ assert.strictEqual(unusable, "The evidence signing key could not be used, so not
 assert.strictEqual(refusal(500, keyLead + "x"), null);
 assert.strictEqual(refusal(409, "x " + keyLead + "y"), null, "the lead counts only at the start");
 assert.strictEqual(R.evidenceScopeRefusal(null, tf), null);
-const completeLine = "Every article the search matched is in the file, with the query read as Search reads it; none is left out for relevance. Filters such as dates, sources or languages are not applied: the file follows the query alone.";
+const completeLine = "Every article the search matched is in the file, with the query read as Search reads it; none is left out for relevance. No filter narrowed the search.";
 assert.ok(visible(R.evidenceReviewHtml(Object.assign({}, PLAN, { scope_complete: true }), t, tf, null)).includes(completeLine));
 assert.ok(!visible(R.evidenceReviewHtml(PLAN, t, tf, null)).includes(completeLine), "an id list makes no such claim");
 
@@ -317,3 +317,32 @@ assert.ok(rtl.includes("\u2068مناخ\u2069"), "a right-to-left form is isolate
 const esc1 = R.evidenceReadingHtml({ reading: { expand: true, expanded_terms: [{ term: "<b>", languages: {} }] } }, t, tf);
 assert.ok(!esc1.includes("<b>") && esc1.includes("&lt;b&gt;"), "a term is escaped, never markup");
 console.log("evidence_review_node_test row 1214: reading assertions passed");
+
+// Row 1223 (R1091): a search narrowed by filters says the file holds the matches that pass them, names each filter as
+// the server applied it, and never says "every article the search matched" alone; an unnamed filter is shown, not dropped.
+const FILTERED = Object.assign({}, PLAN, { scope_complete: true, filters: { source: "Le Monde", language: "fr",
+  start_date: "2024-01-01", langs: ["fr", "de"], lang_basis: "asserted", source_ids: [3, 7], countries: ["FR"],
+  collected_to: "2024-06-30", words_min: 100, sentiments: ["negative"], mentions_from: "2023-01-01", future_key: "x" } });
+const fr = visible(R.evidenceReviewHtml(FILTERED, t, tf, null));
+assert.ok(fr.includes("Every article the search matched that passes every filter below is in the file") && !fr.includes(completeLine), fr);
+for (const want of ["Source: \u2068Le Monde\u2069", "Language: \u2068fr\u2069", "Published between: \u20682024-01-01\u2069 – …",
+  "Languages: \u2068fr\u2069, \u2068de\u2069 (asserted by the source only)", "Sources (by id): \u20683\u2069, \u20687\u2069",
+  "Countries: \u2068FR\u2069", "Collected between: … – \u20682024-06-30\u2069", "Words: \u2068100\u2069 – …",
+  "Sentiment: \u2068negative\u2069", "Mentions a date between: \u20682023-01-01\u2069 – …", "\u2068future_key\u2069: \u2068x\u2069"])
+  assert.ok(fr.includes(want), "missing " + JSON.stringify(want) + " in " + fr);
+assert.ok(fr.indexOf("passes every filter below") < fr.indexOf("Filters applied:"), fr);
+assert.strictEqual(R.evidenceFiltersHtml(PLAN, t, tf), "", "no filters, no line");
+for (const [k, said] of [["cited", "Cited sources"], ["wikipedia", "Wikipedia"], ["law", "law"]])   // row 1335
+  assert.ok(visible(R.evidenceFiltersHtml({ filters: { provenance: k } }, t, tf)).includes("Show: \u2068" + said + "\u2069"), k);
+const escF = R.evidenceFiltersHtml({ filters: { source: "<img src=x>" } }, t, tf);
+assert.ok(!escF.includes("<img") && escF.includes("&lt;img"), "a filter value is escaped, never markup");
+const qr = refusal(400, { reason: "quarantined_not_exported", error: "x" });
+assert.ok(qr && qr.includes("Include quarantined items") && qr.includes("Nothing was written"), qr);
+const ALL_BIDI = "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069";
+const bidi = R.evidenceFiltersHtml({ filters: { source: "abc" + ALL_BIDI + "def", regions: ["x" + ALL_BIDI + "y"],
+  ["k" + ALL_BIDI]: "v" + ALL_BIDI } }, t, tf);
+const inner = bidi.split("\u2068").slice(1).map((p) => p.split("\u2069")[0]);
+assert.ok(inner.length >= 4 && inner.every((p) => !/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(p)),
+  "every directional control is removed from each value and name, so none can close its isolate or reorder the line");
+assert.ok(bidi.includes("\u2068abcdef\u2069") && bidi.includes("\u2068xy\u2069") && bidi.includes("\u2068k\u2069: \u2068v\u2069"), bidi);
+console.log("evidence_review_node_test row 1223: filter assertions passed");

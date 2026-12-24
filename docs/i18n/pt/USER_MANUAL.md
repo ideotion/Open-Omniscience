@@ -653,6 +653,8 @@ coexistem como **abas nomeadas** em uma faixa no topo; cada uma tem como título
 A linha de ações traz **Apêndice de métodos**, **Exportar evidência assinada**, **Sintetizar
 resultados** (a janela de seleção de membros) e as execuções do modelo local em fila **Resumir tudo / Traduzir tudo / Executar
 extrator** — o mesmo conjunto da pesquisa acima.
+Se você escolher um tipo de fonte em **Mostrar**, na aba Artigos, os arquivos que esta linha
+exporta contêm só esse tipo; as execuções do modelo local continuam abrangendo todo o conjunto.
 
 ### 3.2 Coletar *(em Configurações → Avançado → Coleta)*
 
@@ -667,12 +669,14 @@ em intervalos regulares. Controles:
 - **Iniciar / Parar / Coletar agora** — executar continuamente, interromper ou fazer uma única passagem
   imediatamente. A etiqueta de status mostra `running` / `running — scrape in progress` /
   `stopped` e o horário da próxima execução; a linha abaixo mostra o balanço da última execução.
-- **Intervalo (minutos)** e um controle deslizante **Velocidade de coleta** (uma meta de taxa de download). O
+- Controle deslizante **Velocidade de coleta** (uma meta de taxa de download). O
   aplicativo mede sua própria taxa real de download e aumenta ou diminui o número de hosts
   simultâneos para acompanhar a sua meta, recuando automaticamente quando a CPU, a memória ou o único
   gravador criptografado se torna o limite; a cortesia com cada host nunca é trocada por velocidade.
   *(Não existe um limite de "máximo de fontes por execução" — com o tempo todas as fontes são cobertas, então nenhuma
   fica sem vez.)*
+- **Intervalo (minutos)**: a espera entre duas passagens. Só aparece enquanto a coleta contínua está desativada
+  nas configurações salvas; por padrão as passagens se sucedem e este valor não se aplica.
 - **Modo:** *Feeds RSS*, *Rastreamento recursivo*, *Mercados (regras de preços)* ou *Wikipédia (páginas vigiadas)*.
   Escolher **rastreamento** exibe **Profundidade de rastreamento** e **Páginas máx. / fonte**
   (o rastreador fica dentro do próprio domínio de cada fonte, respeita o robots.txt
@@ -681,7 +685,8 @@ em intervalos regulares. Controles:
 - **Alvos:** **Idiomas**, **Tipos de fonte** e **Tags / palavras-chave (qualquer uma)**
   restringem quais fontes uma execução toca. **Pré-visualizar alvos** mostra exatamente quantas
   fontes correspondem (com detalhamento por idioma e tipo) *antes* de você executar.
-- **Iniciar automaticamente ao abrir** + **Guardar agendamento** salvam a configuração.
+- **Guardar agendamento** mantém estas configurações. O aplicativo sempre inicia em modo avião, com a coleta
+  parada: fique online para iniciá-la.
 
 **B. Ingestão manual.**
 
@@ -2047,9 +2052,9 @@ esquema bruto da API fica em `/openapi.json`.
 
 **Monitorar continuamente um assunto em segundo plano**
 1. **Configurações → Avançado → Coleta** → no agendador, **Modo: Feeds RSS**, defina **Idiomas**/**Tags**,
-   **Pré-visualizar alvos**, defina um **Intervalo**, marque **Iniciar automaticamente ao abrir**,
-   **Salvar (Save)**.
-2. Se quiser, ative **Provas e custódia → Registro automático na ingestão** para que cada captura seja
+   **Pré-visualizar alvos**, **Salvar (Save)**.
+2. Fique online: a coleta funciona até você pará-la ou ficar offline. Depois de reiniciar o aplicativo, fique online de novo.
+3. Se quiser, ative **Provas e custódia → Registro automático na ingestão** para que cada captura seja
    assinada assim que chega.
 
 **Produzir uma prova de um artigo defensável diante de um tribunal ou de um editor**

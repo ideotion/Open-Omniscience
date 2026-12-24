@@ -21,6 +21,7 @@ allocations, by tracemalloc, in scripts/evidence_scope_memory.py).
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from collections.abc import Iterator, Sequence
 
@@ -49,6 +50,9 @@ _NOT_LEAVING = f"(articles.source_id IS NULL OR articles.source_id NOT IN ({_DEL
 
 #: Rows loaded per read while a bundle or an appendix is built.
 CHUNK = 500
+
+#: Row 1223: matched ids kept per filter statement (ids only, bound as one JSON value, so no row is loaded).
+FILTER_CHUNK = 50_000
 
 
 def _max_articles() -> int:
@@ -108,6 +112,7 @@ def query_scope_ids(
     expand: ExpandTerms | None = None,
     near_default: int = NEAR_DEFAULT,
     exact: bool = False,
+    conditions: Sequence | None = None,
 ) -> list[int]:
     """Every article id the Boolean ``query`` matches, ascending, or a 413 refusal naming the exact count.
 
@@ -115,8 +120,14 @@ def query_scope_ids(
     query with no text constraint matches nothing here, as before (``search_ids`` answered ``None``). Row 1214 (R1101):
     ``expand``, ``near_default`` and ``exact`` are the reading Search used (its cross-language hook, its NEAR distance,
     its exact mode), so the scope is the article set Search showed for the query; the count, the read and the recount
-    all use the same reading, so they describe one set."""
+    all use the same reading, so they describe one set.
+
+    Row 1223 (R1091): ``conditions`` are the filters Search or the analysis window applied beside the query (source,
+    language, publication dates and the advanced set), as SQLAlchemy conditions over ``Article`` built exactly as the
+    search builds them. With them the scope is every article the query matches that every condition keeps: the matches
+    are read unranked and in full, then kept in chunks, and the count and the refusal are of the kept set."""
     cap = MAX_ARTICLES if limit is None else limit
+    conds = list(conditions or ())
     try:
         # row 1214 (read A): a query of field filters with no positive text part (``source:x NOT climate``) is a browse
         # with one more condition in Search (``field_only_where``), never ``search_total``'s None: the same set here
@@ -124,7 +135,9 @@ def query_scope_ids(
     except SearchQueryError as exc:  # row 1198: the same named refusal as the search below
         raise search_query_http_error(exc, "Invalid query: ") from exc
     if fo is not None:
-        return _field_only_scope_ids(db, fo, cap)
+        return _field_only_scope_ids(db, fo, cap, conds)
+    if conds:
+        return _filtered_scope_ids(db, query, cap, conds, expand=expand, near_default=near_default, exact=exact)
     try:
         total = search_total(db, query, exclude_quarantined=True, expand=expand, near_default=near_default, exact=exact)
         if total is None:
@@ -146,10 +159,46 @@ def query_scope_ids(
     return sorted(ids)
 
 
-def _field_only_scope_ids(db: Session, fo: tuple[str, dict], cap: int) -> list[int]:
+def _filtered_scope_ids(
+    db: Session,
+    query: str,
+    cap: int,
+    conds: list,
+    *,
+    expand: ExpandTerms | None,
+    near_default: int,
+    exact: bool,
+) -> list[int]:
+    """Row 1223 (R1091): every article ``query`` matches that every one of ``conds`` keeps, ascending, or the 413
+    refusal naming the exact number kept. Every match is read (unranked, no limit: ids only), then kept chunk by chunk
+    with the same conditions the search applies, so no relevance cut and no candidate cap decides the set."""
+    try:
+        matched = search_ids(db, query, limit=-1, ranked=False, exclude_quarantined=True, expand=expand,
+                             near_default=near_default, exact=exact)
+    except SearchQueryError as exc:  # row 1198: too long / too deep is the named 422, as on every search route
+        raise search_query_http_error(exc, "Invalid query: ") from exc
+    if not matched:
+        return []
+    # sorted in place, no copy: the matches are held once (ids only, about 36 MB per million) and kept chunk by chunk
+    matched.sort()
+    ordered = matched
+    kept: list[int] = []
+    # each chunk's ids are ONE bound JSON value read by json_each: an expanding IN of thousands of ids is compiled per
+    # statement, which cost seconds per million matches (row 1223 read o2), and a JSON value has no bind-count limit
+    for start in range(0, len(ordered), FILTER_CHUNK):
+        part = ordered[start : start + FILTER_CHUNK]
+        in_part = text("articles.id IN (SELECT value FROM json_each(:scope_ids))").bindparams(scope_ids=json.dumps(part))
+        kept.extend(r[0] for r in db.query(Article.id).filter(in_part, *conds))
+    if len(kept) > cap:
+        raise too_large(len(kept), cap)
+    return sorted(kept)
+
+
+def _field_only_scope_ids(db: Session, fo: tuple[str, dict], cap: int, conds: Sequence = ()) -> list[int]:
     """Every article a field-only query selects, as Search's browse selects it (its WHERE, the quarantine gate and the
-    open-delete gate), ascending; counted first and refused past ``cap`` with the exact count, as a text query is."""
-    flt = (text(fo[0]).bindparams(**fo[1]), Article.quarantined.isnot(True), text(_NOT_LEAVING))
+    open-delete gate), ascending; counted first and refused past ``cap`` with the exact count, as a text query is.
+    Row 1223: ``conds`` are the filters applied beside the query, ANDed in as the browse ANDs them."""
+    flt = (text(fo[0]).bindparams(**fo[1]), Article.quarantined.isnot(True), text(_NOT_LEAVING), *conds)
     total = db.query(func.count(Article.id)).filter(*flt).scalar() or 0
     if total > cap:
         raise too_large(total, cap)

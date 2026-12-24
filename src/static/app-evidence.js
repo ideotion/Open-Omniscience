@@ -132,6 +132,42 @@
       return out;
     }
 
+    // Row 1223 (R1091): the filters that narrowed the search, as the server applied and the manifest records them (its
+    // normalised form), each value isolated (FSI…PDI) so a right-to-left value cannot reorder its neighbours. A filter
+    // the server states that this list does not name is shown under its own name, never dropped. Text only.
+    function evidenceFiltersHtml(plan, t, tf) {
+      const SHOWN = ["source", "language", "start_date", "end_date", "langs", "lang_basis", "source_ids",
+        "countries", "regions", "collected_from", "collected_to", "words_min", "words_max", "sentiments",
+        "mentions_from", "mentions_to", "provenance"];
+      const f = plan && plan.filters;
+      if (!f || typeof f !== "object") return "";
+      // a value's own directional controls are removed first, so it cannot close its isolate early and reorder the
+      // rest of the line (security read s1)
+      const iso = (w) => "\u2068" + String(w).replace(/[\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c]/g, "") + "\u2069";
+      const list = (v) => (Array.isArray(v) ? v : [v]).map(iso).join(", ");
+      const has = (k) => f[k] != null && f[k] !== "";
+      const range = (a, b) => (has(a) ? iso(f[a]) : "…") + " – " + (has(b) ? iso(f[b]) : "…");
+      const basis = {asserted: t("asserted by the source only"), detected: t("detected by the app only")};
+      const parts = [];
+      if (has("source")) parts.push(t("Source") + ": " + iso(f.source));
+      if (has("language")) parts.push(t("Language") + ": " + iso(f.language));
+      if (has("start_date") || has("end_date")) parts.push(t("Published between") + ": " + range("start_date", "end_date"));
+      if (has("langs")) parts.push(t("Languages") + ": " + list(f.langs) + (basis[f.lang_basis] ? " (" + basis[f.lang_basis] + ")" : ""));
+      if (has("source_ids")) parts.push(t("Sources (by id)") + ": " + list(f.source_ids));
+      if (has("countries")) parts.push(t("Countries") + ": " + list(f.countries));
+      if (has("regions")) parts.push(t("Regions") + ": " + list(f.regions));
+      if (has("collected_from") || has("collected_to")) parts.push(t("Collected between") + ": " + range("collected_from", "collected_to"));
+      if (has("words_min") || has("words_max")) parts.push(t("Words") + ": " + range("words_min", "words_max"));
+      if (has("sentiments")) parts.push(t("Sentiment") + ": " + list(f.sentiments));
+      if (has("mentions_from") || has("mentions_to")) parts.push(t("Mentions a date between") + ": " + range("mentions_from", "mentions_to"));
+      // row 1335: the analysis window's "Show" choice, in that control's own words (a kind with no button keeps its name)
+      const kinds = {wikipedia: "Wikipedia", web: t("Web articles"), newsletter: t("Newsletters"), statistics: t("Statistics"), cited: t("Cited sources")};
+      if (has("provenance")) parts.push(t("Show") + ": " + iso(kinds[f.provenance] || f.provenance));
+      Object.keys(f).sort().forEach((k) => { if (!SHOWN.includes(k) && has(k)) parts.push(iso(k) + ": " + list(f[k])); });
+      if (!parts.length) return "";
+      return `<p class="muted">${esc(tf("Filters applied: {filters}", {filters: parts.join(" · ")}))}</p>`;
+    }
+
     // scope is the selection the file will be written for: the case name it carries is the
     // scope's own, shown as written (an analysis over article ids may carry none)
     function evidenceReviewHtml(plan, t, tf, scope) {
@@ -140,8 +176,12 @@
       const method = t("The file is one signed JSON document: the articles you selected as provenance entries (where each came from and the SHA-256 of its text), bound together by a Merkle root and signed with this install's evidence key, so anyone can check that nothing was changed.");
       return `<p class="claim-method">${esc(method)}</p>`
         + `<p><b>${esc(tf("Articles: {n}", {n: _evNum(plan.articles)}))}</b> · ${esc(tf("Sources: {n}", {n: _evNum(plan.sources)}))}</p>`
-        // row 1180 (R1096): a search scope is the query text alone; the analysis window's filters do not narrow the file
-        + (plan.scope_complete ? `<p class="muted">${esc(t("Every article the search matched is in the file, with the query read as Search reads it; none is left out for relevance. Filters such as dates, sources or languages are not applied: the file follows the query alone."))}</p>` : "")
+        // row 1223 (R1091): a search scope holds every article the query matched that passes the filters Search or the
+        // analysis window applied, and the review names them; "every article the search matched" alone only when none did
+        + (plan.scope_complete ? `<p class="muted">${esc(plan.filters
+          ? t("Every article the search matched that passes every filter below is in the file, with the query read as Search reads it; none is left out for relevance.")
+          : t("Every article the search matched is in the file, with the query read as Search reads it; none is left out for relevance. No filter narrowed the search."))}</p>` : "")
+        + evidenceFiltersHtml(plan, t, tf)
         + evidenceReadingHtml(plan, t, tf)
         + evidenceLeftOutHtml(plan, tf)
         + `<h4>${esc(t("What the file holds"))}</h4>` + evidenceMembersHtml(plan, t, tf)
@@ -250,6 +290,10 @@
         return (opts && opts.noReview)
           ? tf("The library changed while this was being made, so the file would not hold the articles you selected. Nothing was written; try again.", {})
           : tf("The library changed while this was being made, so the file would not hold what the review showed. Nothing was written; try again.", {});
+      }
+      // row 1223: a view that includes quarantined items cannot be exported as shown (a file never holds them)
+      if (err && err.status === 400 && d && d.reason === "quarantined_not_exported") {
+        return tf("An evidence bundle or a methods appendix never holds items set aside as not articles (quarantined), so this view cannot be exported as shown. Turn off \"Include quarantined items\" and try again. Nothing was written.", {});
       }
       if (err && err.status === 422 && d && d.reason === "listed_all_left_out") {
         return tf("Every listed article is set aside (quarantined) or from a source being deleted, so nothing is left to sign. Nothing was written.", {});

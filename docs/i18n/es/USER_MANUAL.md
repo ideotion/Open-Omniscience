@@ -681,6 +681,8 @@ y muestra el **número de artículos** sobre el que se calculó. Las subpestaña
 La fila de acciones contiene **Apéndice de métodos**, **Exportar evidencia firmada**, **Sintetizar
 resultados** (la ventana de selección de miembros) y las ejecuciones del modelo local en cola
 **Resumir todo / Traducir todo / Ejecutar extractor**: el mismo conjunto que la búsqueda de arriba.
+Si elige un tipo de fuente en **Mostrar**, en la pestaña Artículos, los archivos que exporta
+esta fila contienen solo ese tipo; las ejecuciones del modelo local siguen abarcando todo el conjunto.
 
 ### 3.2 Recopilar *(en Ajustes → Avanzado → Recopilación)*
 
@@ -695,12 +697,14 @@ temporizador. Controles:
 - **Iniciar / Detener / Recopilar ahora**: funcionar de forma continua, detenerse o ejecutar una sola pasada
   de inmediato. La etiqueta de estado muestra `running` / `running — scrape in progress` /
   `stopped` y la hora de la próxima ejecución; la línea de abajo muestra el recuento de la última ejecución.
-- **Intervalo (minutos)** y un control deslizante de **Velocidad de recopilación** (un objetivo de velocidad de descarga). La
+- Control deslizante de **Velocidad de recopilación** (un objetivo de velocidad de descarga). La
   aplicación mide su propia velocidad real de descarga y aumenta o reduce el número de servidores
   consultados a la vez para ajustarse a su objetivo, y se modera automáticamente cuando la CPU, la memoria o el único
   proceso de escritura cifrada pasan a ser el límite; la cortesía con cada servidor nunca se sacrifica a cambio de velocidad.
   *(No hay un límite de «máximo de fuentes por ejecución»: con el tiempo se cubren todas las fuentes, así que ninguna
   queda desatendida.)*
+- **Intervalo (minutos)**: la espera entre dos pasadas. Solo aparece mientras la recopilación continua está
+  desactivada en los ajustes guardados; por defecto las pasadas se suceden y este valor no se aplica.
 - **Modo:** *Canales RSS*, *Rastreo recursivo*, *Mercados (reglas de precios)* o *Wikipedia
   (páginas vigiladas)*. Al elegir **rastreo** aparecen **Profundidad de rastreo** y **Páginas máx. /
   fuente** (el rastreador se mantiene dentro del dominio propio de cada fuente, respeta robots.txt
@@ -709,7 +713,8 @@ temporizador. Controles:
 - **Selección:** **Idiomas**, **Tipos de fuente** y **Etiquetas/palabras clave (coincide cualquiera) (Tags/keywords (match any))**
   acotan qué fuentes toca una ejecución. **Previsualizar objetivos** muestra exactamente cuántas
   fuentes coinciden (con un desglose por idioma y tipo) *antes* de ejecutar.
-- **Iniciar automáticamente al arrancar** + **Guardar la programación** conservan la configuración.
+- **Guardar la programación** conserva estos ajustes. La aplicación siempre arranca en modo avión, con la
+  recopilación detenida: conéctese para iniciarla.
 
 **B. Ingesta manual.**
 
@@ -2078,9 +2083,9 @@ esquema de la API sin procesar está en `/openapi.json`.
 
 **Vigilar un tema de forma continua en segundo plano**
 1. **Ajustes → Avanzado → Recopilación** → programador en **Modo: Canales RSS**, defina **Idiomas**/**Etiquetas**,
-   **Previsualizar objetivos**, fije un **Intervalo**, marque **Iniciar automáticamente al arrancar** y pulse
-   **Guardar (Save)**.
-2. Si lo desea, active **Evidencia y custodia → Registro automático al ingerir** para que cada captura se
+   **Previsualizar objetivos** y pulse **Guardar (Save)**.
+2. Conéctese: la recopilación funciona hasta que la detenga o se desconecte. Tras un reinicio, conéctese de nuevo.
+3. Si lo desea, active **Evidencia y custodia → Registro automático al ingerir** para que cada captura se
    firme en cuanto llega.
 
 **Obtener una prueba de un artículo que resista ante un tribunal o un editor**

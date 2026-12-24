@@ -428,6 +428,7 @@
       border-bottom:1px solid var(--border);
       box-shadow:inset 3px 0 0 0 var(--caveat); font-size:12.5px; }
     .egress-bar[hidden] { display:none; }
+    #sch-interval-row[hidden] { display:none; }
     /* The numbered-files bar (Settings > Advanced > Diagnostics). `label { display:block }` and `.row`
        are author rules, and an author `display` beats the browser's `[hidden]`, so without these two
        lines the "Start at part number" box showed on a page that had built nothing (found in the

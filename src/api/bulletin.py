@@ -444,6 +444,7 @@ def render_edition(
     include_plan: bool = Query(False, description="append the phase-2 plan to the document"),
     target_lang: str = Query("", description="with include_plan: also plan translations"),
     lang: str = Query("en", description="the language to WRITE the document in"),
+    ask_links: bool = Query(False, description="html opened inside the app: ask before a link leaves for the web"),
 ):
     """Render a persisted edition as a self-contained page or as Markdown.
 
@@ -518,6 +519,8 @@ def render_edition(
         "X-OO-Language-Strings": str(rep["strings_seen"]),
     }
     if (fmt or "").strip().lower() == "html":
+        if ask_links:
+            text = _ask_before_links(text, lang)
         return HTMLResponse(
             text,
             headers={"Content-Disposition": f'inline; filename="{stem}.html"', **lang_headers},
@@ -527,6 +530,34 @@ def render_edition(
         media_type="text/markdown; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{stem}.md"', **lang_headers},
     )
+
+
+def _ask_before_links(page: str, lang: str) -> str:
+    """The rendered page with the readers' external-link confirm (row 1330, invariant #7), for the tab the app opens.
+
+    Never in what the app downloads: only this tab asks for it (``ask_links``). A copy kept with the browser's own Save
+    names the script, and its links open unasked when the script was not saved beside it, as they always did. The two sentences are
+    the interface's own (src/static/locales), written in the document's language: the app's i18n engine would
+    re-translate the document around them."""
+    import html
+    import json
+    import re
+    from pathlib import Path
+
+    code = re.split(r"[-_]", (lang or "en").strip().lower())[0]
+    cat: dict = {}
+    if re.fullmatch(r"[a-z]{2,3}", code):
+        try:
+            cat = json.loads((Path(__file__).resolve().parents[1] / "static" / "locales" / f"{code}.json")
+                             .read_text(encoding="utf-8"))
+        except (OSError, ValueError):   # no such interface language: English, never an unasked link
+            cat = {}
+    question = "Open an EXTERNAL site on the public web?"
+    note = ("This leaves your local copy and makes a live request from your machine — the site may see your visit. "
+            "Continue?")
+    said = [html.escape(cat.get(k) or k, quote=True) for k in (question, note)]
+    page = page.replace("</head>", '<script src="/static/ext-confirm.js" defer></script></head>', 1)
+    return page.replace("<body>", f'<body data-ext-question="{said[0]}" data-ext-note="{said[1]}">', 1)
 
 
 def _ordinal(edition: dict, filename: str) -> int:
