@@ -2108,12 +2108,17 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
     ela contém o `install.sh` do app, o código dele e um `pyproject.toml` que nomeia `open-omniscience`; não é,
     nem contém, uma pasta de pacotes Python ou outro ambiente Python; não fica dentro da pasta de uma instalação
     do Python; e não é, nem contém, a sua pasta pessoal ou a raiz de uma unidade. Caso contrário, a pasta é
-    mantida. O virtualenv dentro dela também é mantido, a menos que a pasta contenha os arquivos do próprio app,
-    não seja uma pasta de pacotes Python, não fique dentro de uma nem contenha uma, e não seja nem contenha a sua
-    pasta pessoal ou a raiz de uma unidade. A prévia e o resultado dizem o motivo (enquanto o app está bloqueado
-    não há prévia: é o resultado que o diz). Um `.venv` que é um link é removido como link: o virtualenv para o
-    qual ele aponta só é removido quando está dentro da pasta do app que está sendo excluída.
-    Se você instalou o app com pip a partir de um wheel ou de um arquivo de código-fonte da página Releases,
+    mantida. O virtualenv dentro dela também é mantido, a menos que a pasta cumpra todas estas condições: contém
+    os arquivos do próprio app; não contém, no seu nível superior, o `.dist-info` de nenhum pacote instalado;
+    não é uma pasta de pacotes Python nem fica dentro de uma; não contém a pasta de pacotes do Python que
+    executa o app; e não é, nem contém, a sua pasta pessoal ou a raiz de uma unidade. Ou seja, o virtualenv do
+    próprio app é removido quando a pasta é mantida apenas por haver outro ambiente dentro dela. Outro ambiente
+    que esteja dentro da sua pasta de dados ou do seu armazenamento colunar não conta, e é mantido ou apagado
+    com eles. A prévia e o resultado dizem o motivo (enquanto o app está bloqueado não há prévia: é o resultado
+    que o diz). Um `.venv` que é um link só é removido junto com a pasta do app, e como link: o virtualenv para
+    o qual ele aponta nunca é removido através dele e, quando está dentro da pasta do app, tanto a pasta do app
+    como o link são mantidos. Se você instalou o app com pip a partir de um wheel ou de um arquivo de
+    código-fonte da página Releases,
     remova-o com `pip uninstall open-omniscience` (0.7, linha 1288; as versões anteriores excluíam a pasta de
     pacotes inteira nesse caso).
     A desinstalação nunca passa para outro disco: tudo o que, dentro de uma pasta que ela remove, estiver em outro

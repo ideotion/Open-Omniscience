@@ -2123,14 +2123,19 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
     einer Python-Installation; und er ist weder Ihr Benutzerordner noch das Stammverzeichnis
     eines Laufwerks und enthält auch nichts davon. Andernfalls bleibt der Ordner erhalten. Auch
     die virtuelle Umgebung darin bleibt dann erhalten, es sei denn, der Ordner erfüllt alle
-    diese Bedingungen: Er enthält die eigenen Dateien der App; er ist kein Python-Paketordner,
-    liegt nicht in einem solchen und enthält keinen; und er ist weder Ihr Benutzerordner noch
-    das Stammverzeichnis eines Laufwerks und enthält auch nichts davon. Die Vorschau und das
-    Ergebnis nennen den Grund (während die App gesperrt ist, gibt es keine Vorschau: dann nennt
-    ihn das Ergebnis). Ein `.venv`, das ein Link ist, wird als Link entfernt: Die virtuelle
-    Umgebung, auf die er zeigt, wird nur gelöscht, wenn sie innerhalb des App-Ordners liegt, der
-    gelöscht wird. Wenn Sie die App mit pip aus einem Wheel oder Quellarchiv von der
-    Releases-Seite installiert haben, entfernen Sie sie mit `pip uninstall open-omniscience`
+    diese Bedingungen: Er enthält die eigenen Dateien der App; er enthält auf oberster Ebene
+    kein `.dist-info` eines installierten Pakets; er ist kein Python-Paketordner und liegt nicht
+    in einem solchen; er enthält nicht den Paketordner des Python, mit dem die App läuft; und er
+    ist weder Ihr Benutzerordner noch das Stammverzeichnis eines Laufwerks und enthält auch
+    nichts davon. Die eigene virtuelle Umgebung der App wird also gelöscht, wenn der Ordner nur
+    wegen einer anderen Umgebung darin erhalten bleibt. Eine andere Umgebung in Ihrem
+    Datenordner oder Spaltenspeicher zählt nicht und wird mit diesen erhalten oder gelöscht. Die
+    Vorschau und das Ergebnis nennen den Grund (während die App gesperrt ist, gibt es keine
+    Vorschau: dann nennt ihn das Ergebnis). Ein `.venv`, das ein Link ist, wird nur zusammen mit
+    dem App-Ordner entfernt, und zwar als Link: Die virtuelle Umgebung, auf die er zeigt, wird
+    nie über ihn entfernt, und wenn sie innerhalb des App-Ordners liegt, bleiben der App-Ordner
+    und der Link beide erhalten. Wenn Sie die App mit pip aus einem Wheel oder Quellarchiv von
+    der Releases-Seite installiert haben, entfernen Sie sie mit `pip uninstall open-omniscience`
     (0.7, Zeile 1288; frühere Versionen löschten dort den gesamten Paketordner).
     Die Deinstallation greift nie auf einen anderen Datenträger über: Alles in einem von ihr
     entfernten Ordner, was auf einem anderen Datenträger oder Dateisystem liegt, ein

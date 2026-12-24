@@ -2221,13 +2221,19 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
     ne se trouve pas dans le dossier d’une installation de Python ; et il n’est pas, et ne
     contient pas, votre dossier personnel ni la racine d’un disque. Sinon, le dossier est
     conservé. Le virtualenv qu’il contient est conservé aussi, sauf si le dossier remplit toutes
-    ces conditions : il contient les propres fichiers de l’application ; il n’est pas un dossier
-    de paquets Python, ne se trouve pas dans un tel dossier et n’en contient pas ; et il n’est
-    pas, et ne contient pas, votre dossier personnel ni la racine d’un disque. L’aperçu et le
-    résultat disent pourquoi (tant que l’application est verrouillée, il n’y a pas d’aperçu :
-    c’est le résultat qui le dit). Un `.venv` qui est un lien est supprimé en tant que lien : le
-    virtualenv vers lequel il pointe n’est supprimé que s’il se trouve dans le dossier de
-    l’application en cours de suppression. Si vous avez installé l’application avec pip à partir
+    ces conditions : il contient les propres fichiers de l’application ; il ne contient, à son
+    premier niveau, le `.dist-info` d’aucun paquet installé ; il n’est pas un dossier de paquets
+    Python et ne se trouve pas dans un tel dossier ; il ne contient pas le dossier de paquets du
+    Python qui exécute l’application ; et il n’est pas, et ne contient pas, votre dossier
+    personnel ni la racine d’un disque. Autrement dit, le propre virtualenv de l’application est
+    supprimé quand le dossier n’est conservé qu’à cause d’un autre environnement qu’il contient.
+    Un autre environnement situé dans votre dossier de données ou votre magasin en colonnes ne
+    compte pas, et il est conservé ou effacé avec eux. L’aperçu et le résultat disent pourquoi
+    (tant que l’application est verrouillée, il n’y a pas d’aperçu : c’est le résultat qui le
+    dit). Un `.venv` qui est un lien n’est supprimé qu’avec le dossier de l’application, et en
+    tant que lien : le virtualenv vers lequel il pointe n’est jamais supprimé à travers lui et,
+    s’il se trouve dans le dossier de l’application, ce dossier et le lien sont tous deux
+    conservés. Si vous avez installé l’application avec pip à partir
     d’une wheel ou d’une archive source de la page Releases, supprimez-la avec
     `pip uninstall open-omniscience` (0.7, ligne 1288 ; les versions précédentes y supprimaient
     tout le dossier de paquets).

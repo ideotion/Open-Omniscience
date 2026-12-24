@@ -2105,11 +2105,16 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
     yang menyebut `open-omniscience`; folder itu bukan, dan tidak berisi, folder paket Python atau lingkungan
     Python lain; tidak berada di dalam folder suatu instalasi Python; dan bukan, serta tidak berisi, folder
     rumah Anda atau akar sebuah drive. Jika tidak demikian, folder itu dipertahankan. Virtualenv di dalamnya
-    juga dipertahankan, kecuali bila folder itu berisi berkas milik aplikasi sendiri, bukan folder paket Python,
-    tidak berada di dalamnya dan tidak berisi folder semacam itu, serta bukan dan tidak berisi folder rumah
-    Anda atau akar sebuah drive. Pratinjau dan hasilnya menyatakan alasannya (saat aplikasi terkunci
-    tidak ada pratinjau: hasilnya yang menyatakannya). `.venv` yang berupa tautan dihapus sebagai tautan:
-    virtualenv yang ditunjuknya hanya ikut terhapus bila berada di dalam folder aplikasi yang sedang dihapus.
+    juga dipertahankan, kecuali bila folder itu memenuhi semua syarat ini: berisi berkas milik aplikasi sendiri;
+    tidak berisi `.dist-info` milik paket terpasang mana pun di tingkat teratasnya; bukan folder paket Python
+    dan tidak berada di dalam folder semacam itu; tidak berisi folder paket milik Python yang menjalankan
+    aplikasi; serta bukan dan tidak berisi folder rumah Anda atau akar sebuah drive. Dengan kata lain,
+    virtualenv milik aplikasi sendiri dihapus bila folder itu dipertahankan hanya karena ada lingkungan lain di
+    dalamnya. Lingkungan lain yang berada di dalam folder data atau penyimpanan kolom Anda tidak dihitung, dan
+    dipertahankan atau dihapus bersama keduanya. Pratinjau dan hasilnya menyatakan alasannya (saat aplikasi
+    terkunci tidak ada pratinjau: hasilnya yang menyatakannya). `.venv` yang berupa tautan hanya dihapus bersama
+    folder aplikasi, sebagai tautan: virtualenv yang ditunjuknya tidak pernah dihapus melalui tautan itu, dan
+    bila virtualenv itu berada di dalam folder aplikasi, folder aplikasi dan tautan itu sama-sama dipertahankan.
     Jika Anda memasang aplikasi dengan pip dari wheel atau arsip sumber di halaman Releases, hapus dengan
     `pip uninstall open-omniscience` (0.7, baris 1288; rilis sebelumnya menghapus seluruh folder paket
     di sana).

@@ -2143,12 +2143,18 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
     instalación de Python; y no es, ni contiene, su carpeta personal ni la raíz de una unidad.
     En caso contrario, la carpeta se conserva. También se conserva el entorno virtual que hay en
     ella, salvo que la carpeta cumpla todas estas condiciones: contiene los archivos propios de
-    la aplicación; no es una carpeta de paquetes de Python, ni está dentro de una, ni contiene
-    una; y no es, ni contiene, su carpeta personal ni la raíz de una unidad. La vista previa y
-    el resultado dicen por qué (mientras la aplicación está bloqueada no hay vista previa: lo
-    dice el resultado). Un `.venv` que es un enlace se elimina como enlace: el entorno virtual
-    al que apunta solo se borra cuando está dentro de la carpeta de la aplicación que se está
-    borrando. Si instaló la aplicación con pip desde un wheel o un archivo de código fuente de
+    la aplicación; no contiene en su nivel superior el `.dist-info` de ningún paquete instalado;
+    no es una carpeta de paquetes de Python ni está dentro de una; no contiene la carpeta de
+    paquetes del Python que ejecuta la aplicación; y no es, ni contiene, su carpeta personal ni
+    la raíz de una unidad. Es decir, el entorno virtual propio de la aplicación se borra cuando
+    la carpeta se conserva solo porque hay otro entorno en ella. Otro entorno que esté dentro de
+    su carpeta de datos o de su almacén columnar no cuenta, y se conserva o se borra con ellos.
+    La vista previa y el resultado dicen por qué (mientras la aplicación está bloqueada no hay
+    vista previa: lo dice el resultado). Un `.venv` que es un enlace solo se elimina junto con
+    la carpeta de la aplicación, y como enlace: el entorno virtual al que apunta nunca se
+    elimina a través de él y, cuando está dentro de la carpeta de la aplicación, se conservan
+    tanto la carpeta de la aplicación como el enlace. Si instaló la aplicación con pip desde un
+    wheel o un archivo de código fuente de
     la página Releases, elimínela con `pip uninstall open-omniscience` (0.7, fila 1288; las
     versiones anteriores borraban allí toda la carpeta de paquetes).
     La desinstalación nunca pasa a otro disco: todo lo que, dentro de una carpeta que elimina,
