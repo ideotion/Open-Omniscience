@@ -200,8 +200,9 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   earlier versions may be affected too.
 - **A press can be lost if the page closes at once** (row 1491): If you press airplane mode or confirm the emergency
   wipe and close the page or the browser at that very moment while the app is busy, the press can be lost: the app
-  stays online, or nothing is erased. Keep the page open until the airplane button shows as on, or until the result of
-  the wipe is shown. Stop collection is not affected. Affected: 0.2.0 to 0.6.0.
+  stays online, or nothing is erased. The airplane button changes at once, before the app has confirmed it. Keep the
+  page open until the message "Offline — every new network request is refused" appears, or until the result of the
+  wipe is shown. Stop collection is not affected. Affected: 0.2.0 to 0.6.0.
 - **Closing the app during an emergency wipe** (row 1358): An emergency wipe that takes longer than 30 seconds is cut
   short if the app is closed meanwhile with the power button, or by logging out. Files can then be left, and a library
   that is not encrypted can be left readable. Let the wipe finish before you close the app. Affected: 0.4.0 to 0.6.0.
@@ -211,17 +212,21 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   with Ctrl-C. Affected: 0.2.0 to 0.6.0.
 - **Unencrypted copies left after encrypting a library** (rows 1390, 1497): If you encrypted a library that already
   had content, look in its data folder for older unencrypted copies: files named `pre-encrypt-….db` and
-  `pre-restore-….db`. In this release the encryption panel's "Every store is encrypted" says too much: it covers the
-  app's own stores, not these copies, and it does not mention the `pre-restore` ones. Delete a `pre-encrypt` file only
-  when the panel shows the store it is a copy of as encrypted; its name ends with that store's file name,
-  `open_omniscience.db` for your library. Keep every `pre-restore` file made since the last import that completed and
-  whose check found no problem; you can delete the older ones. Do not delete `anchors.db` or the `keys` folder: the
+  `pre-restore-….db`, and, if you repaired or rebuilt the library before encrypting it,
+  `open_omniscience.damaged-….db` and `open_omniscience.pre-rebuild-….db`. In this release the encryption panel's
+  "Every store is encrypted" says too much: it covers the app's own stores, not these copies, and it does not mention
+  the `pre-restore` ones. Delete a `pre-encrypt` file only when the panel shows the store it is a copy of as
+  encrypted; its name ends with that store's file name, `open_omniscience.db` for your library. If an attempt to
+  encrypt reported a failure, keep the file that attempt made. Keep every `pre-restore` file made since the last
+  import that completed and whose check found no problem; you can delete the older ones. The app itself removes older
+  `pre-restore` files, so copy one elsewhere if you may need it. Do not delete `anchors.db` or the `keys` folder: the
   app uses them, and they can also be unencrypted. The files are left in 0.2.0 to 0.6.0.
 - **A library kept elsewhere by hand after a Secure uninstall** (row 1499): If you set `DATABASE_URL` by hand so that
   your library is outside the data folder, the Secure uninstall does not erase it, and neither the page nor the
   uninstall log mentions it. The library file stays on the disk; if it is inside the app folder, it is deleted with
-  that folder but not overwritten first. The panic wipe (Settings) does erase it. The installer never sets this, so
-  most people are not concerned. Affected: 0.2.0 to 0.6.0.
+  that folder but not overwritten first. The panic wipe (Settings) does delete it; a library that is not encrypted is
+  overwritten in full first only from 0.6.0, and not on Windows. The installer never sets this, so most people are not
+  concerned. Affected: 0.2.0 to 0.6.0.
 - **A data folder set without a full path after a Secure uninstall** (row 1391): If you set `OO_DATA_DIR` by hand
   without a full path, the Secure uninstall does not erase your data folder, and the uninstall log does not say so.
   Give it a full path, starting with `/` or a drive letter, before you uninstall. The installer always writes a full
@@ -229,11 +234,18 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
 - **What the files made to be sent can hold** (row 1234): The files made to be sent (the diagnostics archive, the
   Field data cards file, the Bulletin preview report) can hold the names and search text of your saved watches, the
   keyword themes you made, newsletter senders and subjects, and folder paths with your computer's user name. Check
-  these files before sharing them. Affected: 0.2.0 to 0.6.0.
+  these files before sharing them. Affected: 0.2.0 to 0.6.0 (the Bulletin preview from 0.3.0, the Field data cards
+  file in 0.6.0).
+- **An import can change settings you never saved** (row 1487): Importing a backup can change settings you never saved
+  yourself: network and proxy settings, topic discovery, custody anchoring, automatic collection, AI settings and
+  preferences. This can happen even when the import ends with an error. After importing a backup, above all one
+  someone else made, look at Settings, Safety and Custody before you go online. The app starts in airplane mode, and
+  nothing leaves while it is on. Affected: 0.2.0 to 0.6.0.
 - **Search text in a local log** (row 1237): searches and exports write the search text into the local log file
   `audit/api.log` in the app's own folder, which is not encrypted, with up to five older copies beside it (`api.log.1`
-  to `api.log.5`). A panic wipe does not remove them. To remove them, close the app and delete those files. A fix that
-  also removes past lines is planned for 0.7.0. This is in 0.2.0 to 0.6.0.
+  to `api.log.5`). Other logs in that `audit` folder can hold words you typed in the sources list or in topic
+  discovery. A panic wipe does not remove any of them. To remove them, close the app and delete the log files in the
+  `audit` folder. A fix that also removes past lines is planned for 0.7.0. This is in 0.2.0 to 0.6.0.
 - **Offline checkers misled on screen** (rows 1227, 1228): the offline checkers can be misled on screen by a crafted
   bundle. In 0.2.0 to 0.6.0 (`scripts/verify_custody.py`, `scripts/verify_evidence.py`) and in 0.5.0 and 0.6.0
   (`scripts/verify_claim_trail.py`), a crafted bundle can make the output show a line that reads "VERIFIED : True",
