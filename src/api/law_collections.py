@@ -108,7 +108,7 @@ def law_list_entries(
 @router.post("/{key}/pick")
 def pick_law(key: str, body: _PickBody) -> dict:
     """Pick one listed law, or take the pick back. Local: it is read by a later pass, once collecting is on (or already on: that consent named this publisher
-    and the laws picked)."""
+    and the choice made then)."""
     from src.law.collect import CollectError, pick
 
     _known(key)

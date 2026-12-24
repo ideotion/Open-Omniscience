@@ -443,10 +443,11 @@ def test_a_law_that_ends_the_app_is_not_the_first_one_asked_for_at_every_start(d
     collect.collect_due(db, site, now=T0 + timedelta(minutes=5))
     assert site.asked and first not in site.asked
     row = [e for e in collect.entries(db, KEY)["entries"] if collect.COLLECTIONS[KEY].law_url(e["key"]) == first]
-    assert row[0]["outcome"] == "failed" and "closed" in row[0]["detail"]
+    assert row[0]["outcome"] == "failed" and "has not ended" in row[0]["detail"]
 
 
-def test_an_archive_of_millions_of_empty_tags_is_refused_before_it_is_parsed():
+@pytest.mark.parametrize("inner", [b"<P/>" * 7_000_000, b"<P " + b" ".join(b'a%d=""' % i for i in range(1_200_000)) + b"/>"])
+def test_an_archive_of_millions_of_empty_tags_is_refused_before_it_is_parsed(inner):
     import io
     import time
     import zipfile
@@ -456,7 +457,7 @@ def test_an_archive_of_millions_of_empty_tags_is_refused_before_it_is_parsed():
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("a.xml", b"<dokumente>" + b"<P/>" * 7_000_000 + b"</dokumente>")
+        z.writestr("a.xml", b"<dokumente>" + inner + b"</dokumente>")
     began = time.monotonic()
     with pytest.raises(AdapterRefusal):
         parse_gii(buf.getvalue())
@@ -467,3 +468,44 @@ def test_a_title_that_shows_nothing_is_counted_as_unreadable():
     item = "<item><title>{}</title><link>" + HOST + "/{}/xml.zip</link></item>"
     parsed = parse_gii_toc(("<items>" + item.format("\u3164\u115f\u2800\ufe0f", "a") + item.format("Gesetz \u3164B", "b") + "</items>").encode())
     assert [(x.key, x.title) for x in parsed.laws] == [("b", "Gesetz B")] and parsed.unreadable == 1
+
+
+def test_new_words_whose_indexing_failed_are_indexed_at_the_next_reading(db, monkeypatch):  # noqa: F811
+    from src.database.models import Keyword, KeywordMention
+    from tests.test_law_page_screen_row1372 import ACT
+    from tests.test_law_page_screen_row1372 import _Site as _Page
+
+    doc = LawDocument(jurisdiction="fr", title="Act", url="https://gov.test/act", watched=True)
+    db.add(doc)
+    db.commit()
+    _daily(db, _Page(ACT), doc)
+    new = _Page(ACT + " The zebracourt decides. " * 5)
+
+    def words():
+        return {w for (w,) in db.query(Keyword.normalized_term).join(KeywordMention, KeywordMention.keyword_id == Keyword.id)}
+
+    with monkeypatch.context() as m:
+        m.setattr("src.analytics.store.index_article", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("database is locked")))
+        assert _daily(db, new, doc)["status"] == "changed"
+    assert "zebracourt" in db.query(Article).one().content and not any("zebracourt" in w for w in words())
+    _daily(db, new, doc)
+    assert any("zebracourt" in w for w in words())
+    with monkeypatch.context() as m:
+        m.setattr("src.analytics.store.index_article", lambda *a, **k: pytest.fail("indexed again with nothing changed"))
+        _daily(db, new, doc, 2)
+
+
+def test_airplane_mode_pressed_and_released_during_a_request_blames_no_law(db):  # noqa: F811
+    from src.ingest import activate_kill_switch, clear_kill_switch
+
+    site = _on(db, "all")
+
+    def fetch(url, **kw):
+        site.asked.append(url)
+        activate_kill_switch()
+        clear_kill_switch()
+        raise FetchFailed("connection reset")
+
+    site.fetch = fetch
+    collect.collect_due(db, site, now=T0)
+    assert len(site.asked) == 1 and collect.report(db)["collections"][0]["failures"] == {}

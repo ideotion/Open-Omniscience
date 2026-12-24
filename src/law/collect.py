@@ -339,7 +339,7 @@ def _open_attempt(key: str, entry_key: str, now: datetime) -> tuple:
     with lane_session("law") as lane:
         entry = lane.execute(select(LawListEntry).where(LawListEntry.collection_key == key, LawListEntry.entry_key == entry_key)).scalar_one()
         before = (entry.asked_at, entry.outcome, entry.detail, entry.failed_in_a_row or 0)
-        entry.asked_at, entry.outcome, entry.detail = now, "failed", "the app was closed while this law was being read"
+        entry.asked_at, entry.outcome, entry.detail = now, "failed", "this reading was started and has not ended"
         entry.failed_in_a_row = before[3] + 1
         return before
 
@@ -362,7 +362,7 @@ def _pause(key: str, wait: timedelta, reason: str, now: datetime) -> None:
 
 
 def _collect(session: Session, fetcher, coll: Collection, *, limit: int, seconds: float, extractor, now: datetime | None) -> dict:
-    from src.ingest import kill_switch_active
+    from src.ingest import kill_switch_active, kill_switch_engaged_since, kill_switch_epoch
 
     tally = {"asked": 0, "held": 0, "changed": 0, "failed": 0}
     stamp = now or _now()
@@ -387,6 +387,7 @@ def _collect(session: Session, fetcher, coll: Collection, *, limit: int, seconds
     for item in queue[: max(0, limit)]:
         if kill_switch_active() or time.monotonic() - began > seconds or not _still_on(coll.key):  # Stop collecting, pressed meanwhile
             break
+        epoch = kill_switch_epoch()
         before = _open_attempt(coll.key, item[0], now or _now())
         try:
             res = _collect_one(session, fetcher, coll, item, extractor)
@@ -394,7 +395,7 @@ def _collect(session: Session, fetcher, coll: Collection, *, limit: int, seconds
             log_failure(_LOG, f"law collection {coll.key}: {item[0]} failed", exc, level=logging.WARNING)
             session.rollback()
             res = {"status": "error", "detail": record_text(exc, typed=True)}
-        if res.get("offline") or res.get("status") == "deferred" or (res.get("status") == "error" and kill_switch_active()):
+        if res.get("offline") or res.get("status") == "deferred" or (res.get("status") == "error" and kill_switch_engaged_since(epoch)):
             _close_attempt(coll.key, item[0], before)
             break  # nothing was asked, or the host asked us to wait: neither is this law's failure
         outcome = _outcome_of(res)

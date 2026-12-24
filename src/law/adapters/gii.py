@@ -112,7 +112,7 @@ ZIP_MAGIC = b"PK\x03\x04"
 #: that inflates a small download into something that would exhaust memory.
 MAX_XML_BYTES = 32 * 1024 * 1024
 
-#: Tags in one act. The genuine excerpt of the BDSG has one in every 28 bytes, so this is about 28 MB of such an act; a small archive can
+#: Tags and attributes in one act. The genuine excerpt of the BDSG has one in every 17 bytes, so this is about 17 MB of such an act; a small archive can
 #: hold millions of empty ones, each a node in memory.
 MAX_TAGS = 1_000_000
 
@@ -398,7 +398,8 @@ def parse_gii(data: bytes | str, *, retrieved_on: str | None = None) -> ParsedLa
     """
     if isinstance(data, bytes | bytearray) and bytes(data[:4]) == ZIP_MAGIC:
         data = unpack_zip(bytes(data))
-    tags = data.count("<") if isinstance(data, str) else bytes(data).count(b"<")
+    raw = data.encode("utf-8", "replace") if isinstance(data, str) else bytes(data)
+    tags = raw.count(b"<") + raw.count(b"=")  # an attribute is a node in memory too
     if tags > MAX_TAGS:
         raise AdapterRefusal("too many tags for one act", detail=f"{tags} > {MAX_TAGS}")
 

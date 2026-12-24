@@ -81,7 +81,8 @@ def law_canonical_url(doc: LawDocument) -> str:
 def _own_hashes(session: Session, doc: LawDocument) -> set[str]:
     """The hashes of every text this law was ever read with: how an article is known to be this law's."""
     seen = {h for (h,) in session.query(LawRevision.content_hash).filter(LawRevision.document_id == doc.id)}
-    seen |= {h for (h,) in session.query(LawFormatChange.from_hash).filter(LawFormatChange.document_id == doc.id)}
+    for pair in session.query(LawFormatChange.from_hash, LawFormatChange.to_hash).filter(LawFormatChange.document_id == doc.id):
+        seen.update(pair)
     return {h for h in seen | {doc.baseline_hash, doc.last_hash} if h}
 
 
@@ -111,16 +112,16 @@ def law_article_key(session: Session, doc: LawDocument) -> str:
 
 def _earlier_keys(session: Session, doc: LawDocument) -> list[str]:
     """Where this law's copy may still lie when its key has moved: its official address, and the addresses it was read at before."""
-    moved = session.query(LawFormatChange.from_url).filter(LawFormatChange.document_id == doc.id)
-    return [u for u in ((doc.official_url or "").strip(), *(u for (u,) in moved)) if u]
+    moved = session.query(LawFormatChange.from_url, LawFormatChange.to_url).filter(LawFormatChange.document_id == doc.id)
+    return [u for u in ((doc.official_url or "").strip(), *(u for pair in moved for u in pair)) if u]
 
 
 def library_copy_is_behind(session: Session, doc: LawDocument) -> bool:
-    """Is the law's article missing, older than the text held, or filed under a web source? Reads no text. Not when the same text is
+    """Is the law's article missing, older than the text held, not indexed since its text changed, or filed under a web source? Reads no text. Not when the same text is
     another article's already: the library keeps one copy of a text (see :func:`upsert_law_corpus_article`)."""
     at_key = _article_at(session, law_article_key(session, doc))
     if at_key is not None and at_key[0].hash == doc.last_hash:
-        return not at_key[1]
+        return not at_key[1] or at_key[0].keyword_indexed_at is None
     same = session.query(Article.canonical_url).filter(Article.hash == doc.last_hash).first()
     return same is None or same[0] in _earlier_keys(session, doc)
 
@@ -263,6 +264,8 @@ def upsert_law_corpus_article(
             art.published_at = None  # clear a poll date previously stored as a pub date
             healed = True
         if not healed:
+            if art.keyword_indexed_at is None:  # its words are still the older text's: the indexing failed, or the app was closed
+                _index_corpus_article(session, art, extractor)
             return {"document_id": doc.id, "status": "unchanged", "article_id": art.id}
         # Both healed fields are STAMPED onto the article's mentions when it is indexed
         # (observed_on from `published_at or created_at`, the mention language from the
@@ -283,6 +286,7 @@ def upsert_law_corpus_article(
     else:
         art.content = text
         art.hash = content_hash
+        art.keyword_indexed_at = None  # until the re-index below has run, so one that fails is seen and done again
         art.title = doc.title
         # A page the collector had saved at this address holds the law's text from now on, so it is a law text everywhere a
         # law text is told apart by its source (R1179 (4)); the re-index below rewrites the source its words carry.
