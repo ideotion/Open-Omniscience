@@ -273,7 +273,7 @@ def answer(*, reads_env_file: bool | None = None) -> dict:
     if reads:
         os.environ.update(chosen)
     raw = os.getenv("OO_DATA_DIR")
-    folder = paths.data_dir_path()
+    folder = paths.data_dir_as_set()
     if not folder.is_absolute() or ".." in folder.parts:  # whatever set it (XDG_DATA_HOME can be relative too)
         # the app reads a relative one from the folder it is started in, which is not known here; ".." after a link leads to a
         # folder that this path, shortened, does not name

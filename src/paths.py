@@ -42,6 +42,22 @@ APP_DIRNAME = "open-omniscience"
 # src/paths.py -> parents[1] is the repo root (where pyproject.toml lives).
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 
+try:
+    #: The folder this process was started in: what a data folder written without a full path is read against (row 1391).
+    _START_DIR: str | None = os.getcwd()
+except OSError:  # that folder is gone
+    _START_DIR = None
+
+
+def from_start(path: Path) -> Path:
+    """``path`` as a full path, read against the folder the app was started in (row 1391).
+
+    A relative ``OO_DATA_DIR`` was handed on as written, and the uninstall's watcher, which works from the home folder, looked for
+    it there. Joined, never normalised: ``..`` after a link is another folder."""
+    if path.is_absolute() or _START_DIR is None:
+        return path
+    return Path(os.path.abspath(path)) if os.name == "nt" else Path(_START_DIR, path)  # Windows: "D:data" and "\\data" too
+
 
 class DataVolumeMissing(OSError):
     """The chosen data folder (on a drive the first-launch step marked) is not there.
@@ -284,9 +300,9 @@ def _reset_erased_for_tests() -> None:
         _memo = None
 
 
-def data_dir_path() -> Path:
-    """Where :func:`data_dir` would answer, WITHOUT making it or checking it (R802): for a reader, and for the error journal,
-    which never makes a missing data folder. Not for a writer."""
+def data_dir_as_set() -> Path:
+    """The data folder exactly as the settings name it, a relative one still relative (the uninstall scripts' question only: they
+    run in another folder than the app, src/safety/script_uninstall_data.py)."""
     override = os.getenv("OO_DATA_DIR")
     if override:
         return Path(override).expanduser()
@@ -295,6 +311,12 @@ def data_dir_path() -> Path:
     xdg = os.getenv("XDG_DATA_HOME")
     base = Path(xdg).expanduser() if xdg else Path.home() / ".local" / "share"
     return base / APP_DIRNAME
+
+
+def data_dir_path() -> Path:
+    """Where :func:`data_dir` would answer, WITHOUT making it or checking it (R802): for a reader, and for the error journal,
+    which never makes a missing data folder. Not for a writer. Always a full path (row 1391)."""
+    return from_start(data_dir_as_set())
 
 
 def data_dir() -> Path:
@@ -314,21 +336,14 @@ def data_dir() -> Path:
         # the check must run every time (the drive can be unplugged mid-session).
         from src.safety.data_volume import guard_data_dir
 
-        guard_data_dir(Path(override).expanduser())
+        guard_data_dir(from_start(Path(override).expanduser()))
 
     key = _memo_key()
     memo = _memo
     if memo is not None and memo[0] == key and memo[1].is_dir():
         return memo[1]
 
-    if override:
-        chosen = _ensure(Path(override).expanduser())
-    elif _is_source_checkout():
-        chosen = _ensure(_REPO_ROOT / "data")
-    else:
-        xdg = os.getenv("XDG_DATA_HOME")
-        base = Path(xdg).expanduser() if xdg else Path.home() / ".local" / "share"
-        chosen = _ensure(base / APP_DIRNAME)
+    chosen = _ensure(data_dir_path())
     _memo = (key, chosen)
     return chosen
 

@@ -2486,7 +2486,7 @@ def _resolve(data_dir: Path | None) -> dict:
     """Resolve every wipe target. For the default store (``data_dir is None``) the
     real resolvers are used so nothing is hardcoded; an explicit dir (tests/tools)
     derives the same layout from that base."""
-    from src.paths import data_dir_path
+    from src.paths import data_dir_path, from_start
 
     if data_dir is not None:
         base = Path(data_dir)
@@ -2508,7 +2508,7 @@ def _resolve(data_dir: Path | None) -> dict:
     # latched (R802), resolves the same way.
     base = data_dir_path()
     override = os.getenv("OO_COLUMNAR_DIR")
-    store_dir = Path(override) if override else base
+    store_dir = from_start(Path(override)) if override else base
     keys_dir = base / "keys"
     return {
         "base": base,
