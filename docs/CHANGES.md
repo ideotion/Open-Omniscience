@@ -93,6 +93,14 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   disk on most computers, not only in memory, and deletes it when you stop the app with Ctrl-C. Closing the terminal
   window, or ending the launcher another way, leaves the folder behind (its name starts with oo-ephemeral-). Stop it
   with Ctrl-C. Affected: 0.2.0 to 0.7.0.
+- **Temporary files of an export** (row 1542): While an encrypted backup is being written (0.2.0 to 0.7.0), the app
+  keeps a temporary folder on the backup drive, and some files in it are not encrypted: your annotations, the app's
+  record files and older settings files. The custody log, the signing key and, in some exports, the library are copied
+  there as they are stored: on an install without a passphrase they are not encrypted, and from 0.2.0 to 0.5.0 the
+  signing key was not encrypted on any install. The app removes the folder when the export ends. Until this is fixed,
+  export only to a drive that nobody else can read or write while the export runs, and let it finish. If an export was
+  cut off, close the app and delete any folder on that drive whose name starts with `.bak-build-`. The finished backup
+  files are encrypted.
 - **A signed file made while articles change** (row 1525): A signed evidence file, or a methods appendix, made from a
   search while the app was updating articles (an import, or the Wikipedia or law updates, for example) can hold an
   article whose text no longer matched the search when it was signed, because the matching list and the articles were
