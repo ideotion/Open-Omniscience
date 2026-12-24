@@ -2404,8 +2404,9 @@ sources par défaut importées via Tor en une passe) :
   l'anonymat — c'est vous qui faites tourner le proxy et lui faites confiance ; le rôle de l'application est de faire passer ses
   récupérations web par ce proxy avec un User-Agent générique, sauf pour ses requêtes d'API et de dumps
   vers les serveurs de Wikimedia, qui nomment toujours l'outil (la politique d'API de Wikimedia
-  le demande). La récupération de la boîte aux lettres des newsletters, l'ancrage OpenTimestamps et
-  les téléchargements de l'IA locale se connectent directement.
+  le demande). La récupération de la boîte aux lettres des newsletters et l'ancrage OpenTimestamps
+  se connectent directement ; les téléchargements de l'IA locale sont refusés tant que le mode protégé
+  est activé.
 
 ---
 

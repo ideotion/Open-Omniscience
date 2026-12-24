@@ -2329,8 +2329,8 @@ fuentes predeterminadas importadas a través de Tor en una pasada):
   el anonimato — usted ejecuta el proxy y confía en él; lo que hace la aplicación es encaminar sus obtenciones
   web a través de él con un User-Agent genérico, salvo en sus solicitudes de API y de volcados
   a los servidores de Wikimedia, que siguen nombrando la herramienta (la política de la API de Wikimedia
-  lo pide). La descarga del buzón de boletines, el anclaje con OpenTimestamps y
-  las descargas de la IA local se conectan directamente.
+  lo pide). La descarga del buzón de boletines y el anclaje con OpenTimestamps se conectan
+  directamente; las descargas de la IA local se rechazan mientras el modo protegido está activado.
 
 ---
 

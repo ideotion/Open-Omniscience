@@ -2299,8 +2299,8 @@ sumber bawaan berhasil diimpor melalui Tor dalam satu putaran):
   anonimitas — Anda yang menjalankan dan memercayai proksinya; bagian aplikasi adalah merutekan
   pengambilan web-nya melaluinya dengan User-Agent generik, kecuali dalam permintaan API dan dump
   ke server Wikimedia, yang tetap menyebutkan nama alat ini (kebijakan API Wikimedia
-  memintanya). Penarikan kotak surat buletin, penjangkaran OpenTimestamps, dan
-  unduhan AI lokal tersambung secara langsung.
+  memintanya). Penarikan kotak surat buletin dan penjangkaran OpenTimestamps
+  tersambung secara langsung; unduhan AI lokal ditolak selama mode terlindungi aktif.
 
 ---
 
