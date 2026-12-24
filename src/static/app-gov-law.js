@@ -1054,7 +1054,9 @@
         // re-walk, L-7): the pill read "+120 bytes" and the links "open reader" in every
         // locale. The byte count is data -- fmtNum, its sign isolated so an Arabic page
         // cannot move it after the number (W9) -- and only the unit word translates.
-        box.innerHTML = `<p class="hint">${esc(d.caveat ? t(d.caveat) : "")}</p>` + d.changes.map(ch =>
+        const cut = d.total > d.changes.length
+          ? `<p class="hint">${esc(tf("The newest {n} of {total} changes.", { n: fmtNum(d.changes.length, 0), total: fmtNum(d.total, 0) }))}</p>` : "";
+        box.innerHTML = `<p class="hint">${esc(d.caveat ? t(d.caveat) : "")}</p>` + cut + d.changes.map(ch =>
           `<div class="panel" style="background:var(--panel2); margin-top:8px">
             <b>${ooCountryCell(ch.jurisdiction)}</b> · ${esc(ch.title)}
             <span class="pill ${ch.flagged?'warn':''}">${esc(_lawBytes(ch.delta_bytes))}</span>
@@ -1176,6 +1178,11 @@
       const cs = $("law-add-country"), title = $("law-add-title");
       if (cs) cs.value = ooCountryCode(code);
       if (title) { title.scrollIntoView({ block: "center" }); title.focus(); }
+    }
+    // A law card on Home (row 1478): the list of changes, small ones included, whatever the box was left at.
+    function openLawChanges() {
+      const box = $("law-flagged-only"); if (box) box.checked = false;
+      showTab("law"); govShowLaw();
     }
     // The coverage list's "collect its laws": the same view, at the publishers' lists.
     function lawCollectShow() {

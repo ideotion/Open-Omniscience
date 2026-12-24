@@ -19,7 +19,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import case, func
+from sqlalchemy import func
 from sqlalchemy.orm import Session, defer
 
 from src.backup.country_codes import LAW_JURISDICTION_CODE, law_jurisdiction_key
@@ -265,13 +265,9 @@ def law_documents(
         .group_by(LawRevision.document_id)
         .all()
     }
-    # Row 1374: the first capture is a version, not a change. Its row says "first"; before that column it is the oldest one.
-    first_rows: dict[int, int] = {
-        doc_id: max(int(said or 0), 1)
-        for doc_id, said in db.query(LawRevision.document_id, func.sum(case((LawRevision.diff_basis == "first", 1), else_=0)))
-        .group_by(LawRevision.document_id)
-        .all()
-    }
+    # Row 1374: the first capture is a version, not a change.
+    counted = db.query(LawRevision.document_id, func.count(LawRevision.id)).filter(is_change()).group_by(LawRevision.document_id)
+    change_counts: dict[int, int] = {row[0]: row[1] for row in counted}
     flag_counts: dict[int, int] = {
         doc_id: n
         for doc_id, n in db.query(LawRevision.document_id, func.count(LawRevision.id))
@@ -290,7 +286,7 @@ def law_documents(
             {
                 **_doc_dict(d, revisions=rev_counts.get(d.id, 0), flagged=flag_counts.get(d.id, 0), held=d.id in with_text),
                 # Row 1366: may the reader say which country this law belongs to? Not where the shipped catalogue already does.
-                "changes": max(0, rev_counts.get(d.id, 0) - first_rows.get(d.id, 0)),
+                "changes": change_counts.get(d.id, 0),
                 "country_editable": (law_jurisdiction_key(d.jurisdiction), d.url) not in shipped,
             }
             for d in docs
@@ -320,8 +316,10 @@ def law_changes(
         q = q.filter(LawRevision.flagged.is_(True))
     rows = q.order_by(LawRevision.observed_at.desc(), LawRevision.id.desc()).limit(limit).all()
     by_rev = _latest_summaries_by_revision(db, [rev.id for rev, _doc in rows])
+    total = db.query(func.count(LawRevision.id)).filter(is_change())
     return {
         "caveat": _CAVEAT,
+        "total": (total.filter(LawRevision.flagged.is_(True)) if flagged_only else total).scalar() or 0,
         "changes": [
             {
                 "id": rev.id,

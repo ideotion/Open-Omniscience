@@ -1628,7 +1628,7 @@
     function cardOpensElsewhere(c, cls) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       if (c && (c.type === "law_change" || c.type === "law_new_text"))
-        return `<button class="${esc(cls)}" data-on-click="showTab('law');govShowLaw()" title="${esc(t("Opens Governments → Law, where each change is listed with the words added and removed."))}">${esc(t("See the law changes"))}</button>`;
+        return `<button class="${esc(cls)}" data-on-click="openLawChanges()" title="${esc(t("Opens Governments → Law, where each change is listed with the words added and removed."))}">${esc(t("See the law changes"))}</button>`;
       if (!c || c.type !== "recipe_source_candidates") return "";
       return `<button class="${esc(cls)}" data-on-click="showTab('sources')" title="${esc(t("Opens Settings → Advanced → Sources, where each candidate shows its evidence. Nothing is fetched or enabled until you decide."))}">${esc(t("Review the candidates"))}</button>`;
     }

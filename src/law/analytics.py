@@ -158,7 +158,7 @@ def amendment_velocity(
     """
     bucket = period if period in ("month", "year") else "month"
     query = (
-        session.query(LawDocument.jurisdiction, LawRevision.observed_at, LawRevision.diff_basis)
+        session.query(LawDocument.jurisdiction, LawRevision.observed_at, is_change())
         .join(LawRevision, LawRevision.document_id == LawDocument.id)
         .filter(LawRevision.observed_at.isnot(None))
     )
@@ -167,8 +167,8 @@ def amendment_velocity(
 
     counts: dict[str, Counter] = defaultdict(Counter)
     excluded_baselines = 0
-    for jurisdiction, observed_at, basis in query.all():
-        if basis == "first":
+    for jurisdiction, observed_at, change in query.all():
+        if not change:
             excluded_baselines += 1
             continue
         if observed_at is None:  # excluded by the filter above; narrows the Optional column
@@ -302,7 +302,7 @@ def amendment_map(session: Session, *, days: int = 365, now: datetime | None = N
     end = now or datetime.now(UTC)
     start = end - timedelta(days=max(1, int(days)))
     rows = (
-        session.query(LawDocument.jurisdiction, LawRevision.observed_at, LawRevision.diff_basis)
+        session.query(LawDocument.jurisdiction, LawRevision.observed_at, is_change())
         .join(LawRevision, LawRevision.document_id == LawDocument.id)
         .filter(LawRevision.observed_at.isnot(None))
         .all()
@@ -311,13 +311,13 @@ def amendment_map(session: Session, *, days: int = 365, now: datetime | None = N
     unplaced: Counter = Counter()
     newest: datetime | None = None
     excluded = 0
-    for jurisdiction, observed, basis in rows:
+    for jurisdiction, observed, change in rows:
         if observed is None:
             continue
         stamp = observed if observed.tzinfo else observed.replace(tzinfo=UTC)
         if not (start <= stamp <= end):
             continue
-        if basis == "first":
+        if not change:
             excluded += 1
             continue
         newest = stamp if newest is None or stamp > newest else newest

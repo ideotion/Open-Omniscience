@@ -521,7 +521,8 @@
     var c = props.card;
     var title = cardTitleText(c);
     var summary = cardText(c, "summary") || c.summary;
-    var thin = typeof c.n === "number" && c.n < 5;
+    var law = c.type === "law_change" || c.type === "law_new_text";   // an exact count of changes: 1 is not approximate
+    var thin = !law && typeof c.n === "number" && c.n < 5;
     var trig = c.trigger || {};
     return html`<article class="s-card s-lead">
       <div class="s-lead-top">
@@ -536,8 +537,8 @@
               go("search", { query: "", ids: c.article_ids.slice(0, MAX_IDS), countries: null, langs: null, label: title });
             }}>${t("Read the articles ({n})", { n: fmtInt(Math.min(c.article_ids.length, MAX_IDS)) })}</button>
             ${c.article_ids.length > MAX_IDS ? html`<${Mark} kind="partial"/>` : null}` : null}
-        ${c.type === "law_change" || c.type === "law_new_text"
-          ? html`<button type="button" class="s-btn" onClick=${function () { peekFull("law", window.govShowLaw); }}>${t("See the law changes")}</button>` : null}
+        ${law
+          ? html`<button type="button" class="s-btn" onClick=${function () { peekFull("law", window.openLawChanges); }}>${t("See the law changes")}</button>` : null}
         <${Details} what=${title}>
           ${trig.plain ? html`<p class="s-why"><b>${t("Why you see this")}</b> ${tf(trig.plain)}</p>` : null}
           ${c.caveat ? html`<p class="s-caveat"><b>${t("Caveat")}</b> ${cardText(c, "caveat") || c.caveat}</p>` : null}

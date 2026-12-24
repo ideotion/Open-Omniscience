@@ -355,13 +355,14 @@ def changes_of_record(session, period: Period) -> dict:
     exact; the example lists are bounded and say so.
     """
     from src.database.models import LawDocument, LawRevision, WikiPage, WikiRevision
+    from src.law.versions import is_change
 
     lo, hi = _bounds(period)
     out: dict[str, Any] = {"section": "changes_of_record", "window": _window_of(period)}
 
     try:
-        law_q = session.query(LawRevision).filter(
-            LawRevision.observed_at >= lo, LawRevision.observed_at < hi
+        law_q = session.query(LawRevision.id).filter(  # a law's first capture is not a change of record
+            is_change(), LawRevision.observed_at >= lo, LawRevision.observed_at < hi
         )
         out["law_revisions"] = int(law_q.count())
         out["law_revisions_flagged"] = int(law_q.filter(LawRevision.flagged.is_(True)).count())
@@ -374,7 +375,7 @@ def changes_of_record(session, period: Period) -> dict:
                 LawDocument.jurisdiction,
             )
             .outerjoin(LawDocument, LawDocument.id == LawRevision.document_id)
-            .filter(LawRevision.observed_at >= lo, LawRevision.observed_at < hi)
+            .filter(is_change(), LawRevision.observed_at >= lo, LawRevision.observed_at < hi)
             .order_by(LawRevision.observed_at.desc())
             .limit(_EXAMPLES)
             .all()

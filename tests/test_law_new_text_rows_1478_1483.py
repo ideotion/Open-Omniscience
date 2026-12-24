@@ -29,8 +29,9 @@ def s(monkeypatch, tmp_path):
     return sessionmaker(bind=engine, future=True)()
 
 
-def _law(s, n: int, *, delta: int = 0, basis: str | None = "previous", ago: float = 1, watched: bool = True, jur: str = "de") -> LawDocument:
-    """A law with its first capture and, a while later, one change."""
+def _law(s, n: int, *, delta: int = 0, basis: str | None = "previous", ago: float = 1, watched: bool = True, jur: str = "de",
+         diff: str | None = "-three\n+seven") -> LawDocument:
+    """A law with its first capture and, a while later, one change, stored the way the tracker stores them."""
     doc = LawDocument(jurisdiction=jur, title=f"Act {n}", url=f"https://law.test/{n}", watched=watched,
                       baseline_text=f"BODY {n} three years", latest_text=f"BODY {n} seven years")
     s.add(doc)
@@ -38,7 +39,7 @@ def _law(s, n: int, *, delta: int = 0, basis: str | None = "previous", ago: floa
     s.add(LawRevision(document_id=doc.id, observed_at=NOW - timedelta(days=400), content_hash=f"a{n}", size=20, delta_bytes=0,
                       diff_basis="first", full_text=doc.baseline_text))
     s.add(LawRevision(document_id=doc.id, observed_at=NOW - timedelta(days=ago), content_hash=f"b{n}", size=20, delta_bytes=delta,
-                      diff_basis=basis, diff="-three\n+seven", full_text=doc.latest_text))
+                      diff_basis=basis, diff=diff, full_text=doc.latest_text))
     s.commit()
     return doc
 
@@ -72,15 +73,32 @@ def test_a_change_that_moves_no_byte_still_reaches_home(s):
 
 
 def test_a_first_capture_and_an_old_change_are_not_news(s):
-    _law(s, 1, basis="first")
+    _law(s, 1, basis="first", diff=None)
     _law(s, 2, delta=40, ago=8)
     assert producers.law_new_text(s) == []
 
 
-def test_a_row_older_than_the_basis_column_counts_when_its_size_moved(s):
-    _law(s, 1, basis=None, delta=0)
-    assert producers.law_new_text(s) == []
-    _law(s, 2, basis=None, delta=12)
+def test_a_row_older_than_the_basis_column_is_a_change_when_it_has_a_difference(s):
+    _law(s, 1, basis=None, diff=None)
+    assert producers.law_new_text(s) == [], "a first capture from before the column"
+    _law(s, 2, basis=None, delta=0)
+    _law(s, 3, basis=None, delta=12)
+    assert producers.law_new_text(s)[0].n == 2, "an amendment from before it, whether its length moved or not"
+
+
+def test_the_count_of_changes_does_not_read_through_the_texts():
+    from sqlalchemy.dialects import sqlite
+
+    from src.law.versions import is_change
+
+    said = str(is_change().compile(dialect=sqlite.dialect()))
+    assert "diff IS NOT NULL" in said and "diff_basis" not in said, "a column stored after the texts makes SQLite read them"
+
+
+def test_an_address_that_cannot_be_read_costs_the_card_nothing(s):
+    doc = _law(s, 1)
+    doc.official_url = "https://[broken/x"
+    s.commit()
     assert producers.law_new_text(s)[0].n == 1
 
 
@@ -88,10 +106,10 @@ def test_a_law_changed_twice_is_one_law_and_a_new_change_brings_a_dismissed_card
     doc = _law(s, 1, delta=3)
     first = producers.law_new_text(s)[0]
     s.add(LawRevision(document_id=doc.id, observed_at=NOW - timedelta(hours=1), content_hash="c1", size=20, delta_bytes=0,
-                      diff_basis="previous"))
+                      diff_basis="previous", diff="-seven\n+eight"))
     s.commit()
     second = producers.law_new_text(s)[0]
-    assert (second.n, dict((m["label"], m["value"]) for m in second.trigger["math"])["New versions stored"]) == (1, "2")
+    assert (second.n, {m["label"]: m["value"] for m in second.trigger["math"]}["New versions stored"]) == (1, "2")
     assert first.id != second.id
 
 
@@ -124,6 +142,10 @@ def test_the_lists_and_counts_of_changes_agree_on_an_amendment_of_the_same_lengt
     assert len(law_changes(flagged_only=False, limit=50, db=s)["changes"]) == 1
     assert law_status(db=s)["changes"] == 1
     assert changed_this_week(s)["n"] == 1
+    _law(s, 2, delta=4)
+    cut = law_changes(flagged_only=False, limit=1, db=s)
+    assert (len(cut["changes"]), cut["total"]) == (1, 2), "a cut list says how many there are"
+    assert law_changes(flagged_only=True, limit=1, db=s)["total"] == 0
 
 
 def test_both_views_open_the_list_of_changes_and_not_a_text_search():
@@ -132,9 +154,12 @@ def test_both_views_open_the_list_of_changes_and_not_a_text_search():
     home = (ROOT / "src/static/app-home.js").read_text(encoding="utf-8")
     simple = (ROOT / "src/static/simple/simple.js").read_text(encoding="utf-8")
     allowed = (ROOT / "src/static/oo-on.js").read_text(encoding="utf-8")
-    assert "showTab('law');govShowLaw()" in home and '"govShowLaw"' in allowed
-    assert 'peekFull("law", window.govShowLaw)' in simple
+    assert 'data-on-click="openLawChanges()"' in home and allowed.count('"openLawChanges"') == 2
+    assert 'peekFull("law", window.openLawChanges)' in simple
     assert 'x.card.type === "law_new_text"' in simple, "Today shows it even when six other leads come first"
+    law = (ROOT / "src/static/app-gov-law.js").read_text(encoding="utf-8")
+    opens = law.split("function openLawChanges()")[1].split("\n    }")[0]
+    assert "box.checked = false" in opens, "a box left ticked would hide the small changes the card is about"
     for kind in ("law_change", "law_new_text"):
         assert f'c.type === "{kind}"' in home and f'c.type === "{kind}"' in simple and kind in _OPENS_ELSEWHERE
 
@@ -192,7 +217,7 @@ def test_the_near_identical_card_reads_one_text_a_law_and_stops_at_its_bound(s, 
     assert len(texts_read) == 4 and not [t for t in texts_read if "LATEST" in t]
     monkeypatch.setattr(producers, "_MODEL_LAW_CHARS", len(clause) * 2)
     (card,) = producers.model_legislation(s)
-    assert card.n == 2 and "2 other stored laws are not compared" in card.method
+    assert card.n == 2 and "2 laws tracked one by one are left out" in card.method
 
 
 def test_the_ingest_report_reads_one_text_a_law(s, texts_read):

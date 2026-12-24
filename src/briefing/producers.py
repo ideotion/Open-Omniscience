@@ -1951,6 +1951,14 @@ def law_change(session) -> list[Card]:
     return cards
 
 
+def _host_of(url: str) -> str | None:
+    """The host of a stored address; None where it cannot be read as one (a law's address is what somebody typed)."""
+    try:
+        return urlsplit(url).hostname
+    except ValueError:
+        return None
+
+
 #: Row 1478: the days a stored change stays on the plain card.
 _LAW_NEW_DAYS = 7
 
@@ -2006,8 +2014,8 @@ def law_new_text(session) -> list[Card]:
             signal={"metric": "laws_with_a_new_text", "value": len(newest), "followed": len(followed), "collected": len(others)},
             method="New versions stored in the window, counted once for each law. A law's first copy is not a change.",
             caveat=(
-                "A change is seen only when the app reads the law again. A date or a menu that changed on the page around the "
-                "law can count too, so read what changed. This is a copy for research, not the official text and not legal advice."
+                "A change is seen only when the app reads the law again. A law that went back to a text already stored "
+                "is not counted. A date or a menu that changed on the page around the law can count too, so read what changed. This is a copy for research, not the official text and not legal advice."
             ),
             evidence=[
                 {
@@ -2015,9 +2023,9 @@ def law_new_text(session) -> list[Card]:
                     "url": f"/api/law/documents/{r.doc_id}/view",
                     "source": country_display_code(r.jurisdiction) or "—",
                     # The publisher is the outlet: two laws of one site are one source in the feed's order, not two countries.
-                    "outlet": outlet_key(None, urlsplit(r.official_url or r.url).hostname),
+                    "outlet": outlet_key(None, _host_of(r.official_url or r.url)),
                 }
-                for r in (followed + others)[:_MAX_LAW]
+                for r in (followed + others)[:3]  # what a card shows
             ],
             n=len(newest),
             # A dismissed card comes back when a law the reader FOLLOWS changes again. A collection is read all day long, so a
@@ -2053,8 +2061,11 @@ def model_legislation(session) -> list[Card]:
             break
         if text:
             texts[str(doc_id)] = text
-    left = stored.count() - len(texts)
-    scope = f" Compares the laws tracked one by one; {left} other stored laws are not compared." if left else ""
+    scope = []
+    if other := stored.count() - len(ids):
+        scope.append(frame("Compares the laws tracked one by one; {n} other stored laws are not compared.", n=other))
+    if chars > _MODEL_LAW_CHARS and (cut := len(ids) - len(texts)):
+        scope.append(frame("{n} laws tracked one by one are left out: together the texts are too long to compare at once.", n=cut))
     by_id = {
         str(d.id): d
         for d in session.query(LawDocument.id, LawDocument.title, LawDocument.jurisdiction, LawDocument.official_url, LawDocument.url)
@@ -2093,6 +2104,7 @@ def model_legislation(session) -> list[Card]:
                             jurisdictions=", ".join(jurs), title=titles[0].title[:60],
                         )
                     ],
+                    method=[*numeric_frames(result.method), *scope],
                 ),
                 bucket="investigate",
                 signal={
@@ -2101,7 +2113,6 @@ def model_legislation(session) -> list[Card]:
                     "jurisdictions": jurs,
                     "avg_similarity": cluster.avg_similarity,
                 },
-                method=result.method + scope,
                 caveat=(
                     "Shared *text* across jurisdictions — a measurable diffusion pattern, not proof of "
                     "coordinated lobbying. Common templates and treaties also share text. Read the sources."
@@ -4000,8 +4011,8 @@ _DEFAULT_PRODUCERS = (
     ("emotion_profile", emotion_profile_card),
     ("ip_litigation_pulse", ip_litigation_pulse),
     ("ownership_change", ownership_change),
+    ("law_new_text", law_new_text),  # first of the two: at equal rank the card that counts every change leads
     ("law_change", law_change),
-    ("law_new_text", law_new_text),
     ("model_legislation", model_legislation),
     ("story_lineage", story_lineage),
     ("coverage_advisor", coverage_advisor),

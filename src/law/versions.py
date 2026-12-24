@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import and_, or_
+from sqlalchemy import or_
 
 from src.database.models import LawDocument, LawRevision, LawRevisionSummary
 from src.monitoring.secret_scrub import log_failure
@@ -164,13 +164,11 @@ def in_force_on(versions: list[VersionRow], day: str) -> VersionRow | None:
 def is_change():
     """The SQL test for "this stored version is a change", one definition for every list and count of changes.
 
-    A first capture is not one. Its row says so (``diff_basis = "first"``); a row older than that column says nothing, and there
-    a size that did not move means a first capture. Asking only whether the size moved missed every amendment that keeps the
-    length of the text, such as «three years» becoming «seven years» (row 1478)."""
-    return or_(
-        and_(LawRevision.diff_basis.isnot(None), LawRevision.diff_basis != "first"),
-        and_(LawRevision.diff_basis.is_(None), LawRevision.delta_bytes != 0),
-    )
+    A first capture is not one: the tracker writes it with a size change of 0 and no difference, and an amendment always with its
+    difference. Asking only whether the size moved missed every amendment that keeps the length of the text, such as «three
+    years» becoming «seven years» (row 1478). ``diff_basis`` says the same, but not on rows older than that column, and SQLite
+    reads through each version's whole text to reach it; whether ``diff`` is there is known from the row's head."""
+    return or_(LawRevision.delta_bytes != 0, LawRevision.diff.isnot(None))
 
 
 def _revision_rows(db: Session, document_id: int):
