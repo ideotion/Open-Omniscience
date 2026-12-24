@@ -201,7 +201,7 @@ def _catalogue_country(doc: LawDocument) -> str | None:
     ``register_documents`` matches: the jurisdiction in the catalogue's spelling, and the address or one it used to have."""
     from src.law.catalog import catalogue_document_countries
 
-    return catalogue_document_countries().get((law_jurisdiction_key(doc.jurisdiction), doc.url))
+    return catalogue_document_countries().get((law_jurisdiction_key(doc.jurisdiction) or "", doc.url))
 
 
 @router.get("/status")
