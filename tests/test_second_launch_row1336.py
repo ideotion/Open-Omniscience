@@ -213,7 +213,7 @@ def test_the_mark_names_no_machine(folder):
     assert process_owner.is_alive(None) is False
 
 
-def test_the_second_server_says_whose_the_records_are(folder, holder):
+def test_the_second_server_says_whose_the_records_are(folder, holder, monkeypatch):
     first = holder()
     forensics.record_session_start()
     report = forensics.previous_session_report()
@@ -223,6 +223,8 @@ def test_the_second_server_says_whose_the_records_are(folder, holder):
 
     from src.database import damage
 
+    ended = [{"kind": "end", "session_id": "an earlier one", "clean": False, "at": "2026-01-01T00:00:00+00:00", "basis": "sentinel"}]
+    monkeypatch.setattr(session_history, "read_records", lambda *a, **k: ended)
     assert damage._previous_end() is None
 
 
