@@ -79,7 +79,7 @@ def test_no_private_file_is_ever_on_the_drive_and_both_folders_go(home, tmp_path
             if os.name != "nt":
                 assert [p.stat().st_mode & 0o777 for p in (*home.glob(".bak-build-*"), *dest.glob(".bak-build-*"))] == [0o700, 0o700]
         if mf.role == "manifest":
-            assert not list(home.glob(".bak-build-*/keys/*"))  # each copy goes as soon as it is written
+            assert {p.stat().st_size for p in home.glob(".bak-build-*/keys/*")} == {0}  # each copy is emptied as soon as it is written
         return real(st, mf)
 
     monkeypatch.setattr(sb, "_emit_member", spy)
@@ -249,34 +249,58 @@ def test_the_window_says_so_when_only_a_part_of_the_library_is_plain(home, monke
     assert inventory._library_encrypted() is False
 
 
-def test_a_private_copy_that_cannot_be_removed_does_not_cost_the_export(home, tmp_path, monkeypatch):
-    from pathlib import Path
+def test_a_private_copy_that_cannot_be_emptied_does_not_cost_the_export(home, tmp_path, monkeypatch):
+    real = os.open
 
-    real = Path.unlink
-
-    def held(self, *a, **kw):
-        if ".bak-build-" in str(self) and home in self.parents:
+    def held(path, flags, *a, **kw):
+        if ".bak-build-" in str(path) and flags & os.O_RDWR and str(path).endswith((".pem", ".json")):
             raise PermissionError(13, "in use")
-        return real(self, *a, **kw)
+        return real(path, flags, *a, **kw)
 
-    monkeypatch.setattr(Path, "unlink", held)
+    monkeypatch.setattr(sb.os, "open", held)
     assert _export(tmp_path, tmp_path / "drive")["leftover_build_folders"] == []
     assert not list(home.glob(".bak-build-*"))
 
 
-def test_a_small_private_copy_is_overwritten_before_it_goes(tmp_path):
-    key, outside = tmp_path / "p" / "k.pem", tmp_path / "o.pem"
-    key.parent.mkdir()
+def _private(path):
+    path.mkdir()
+    st = os.lstat(path)
+    return sb._PrivateFolder(path, (st.st_dev, st.st_ino))
+
+
+def test_a_small_private_copy_is_overwritten_before_it_is_emptied(tmp_path, monkeypatch):
+    folder, outside, wrote = _private(tmp_path / "p"), tmp_path / "o.pem", []
+    key, big = folder.path / "k.pem", folder.path / "custody.db"
     key.write_bytes(KEY)
-    key.chmod(0o400)
+    big.write_bytes(b"x" * (1024 * 1024 + 1))
     outside.write_bytes(KEY)
-    with open(key, "rb") as f:
-        if os.name == "nt":
-            f.close()
-        sb._drop_private_copy(key, key.parent)
-        assert os.name == "nt" or f.read() == b"\0" * len(KEY)
-    sb._drop_private_copy(outside, key.parent)
-    assert not key.exists() and outside.read_bytes() == KEY
+    real = os.write
+    monkeypatch.setattr(sb.os, "write", lambda fd, data: wrote.append(data) or real(fd, data))
+    for p in (key, big, outside):
+        folder.drop(p)
+    assert wrote == [b"\0" * len(KEY)]
+    assert key.read_bytes() == big.read_bytes() == b"" and outside.read_bytes() == KEY
+    folder.remove()
+    assert not folder.path.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="links need a right")
+def test_the_clean_up_reaches_nothing_through_a_link_or_a_second_name(tmp_path):
+    mine = tmp_path / "home"
+    mine.mkdir()
+    (mine / "k.pem").write_bytes(KEY)
+    folder = _private(tmp_path / "p")
+    (folder.path / "link.pem").symlink_to(mine / "k.pem")
+    os.link(mine / "k.pem", folder.path / "second-name.pem")
+    for p in list(folder.path.iterdir()):
+        folder.drop(p)
+    assert (mine / "k.pem").read_bytes() == KEY
+    (folder.path / "second-name.pem").unlink()
+    folder.path.rename(tmp_path / "moved")  # the folder's own name swapped for a link to someone's files
+    folder.path.symlink_to(mine, target_is_directory=True)
+    folder.drop(folder.path / "k.pem")
+    folder.remove()
+    assert (mine / "k.pem").read_bytes() == KEY and folder.path.is_symlink()
 
 
 def test_the_disk_space_sentence_is_one_the_page_translates(tmp_path, monkeypatch):

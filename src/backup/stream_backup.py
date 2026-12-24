@@ -1555,49 +1555,67 @@ def collect_lane_members(tmp_dir: Path) -> list[tuple[MemberFile, dict[str, Any]
     return out
 
 
+@dataclass(frozen=True)
+class _PrivateFolder:
+    """A private staging folder and which folder it was when it was made, so that a clean-up never works in another one put in its place."""
+
+    path: Path
+    ident: tuple[int, int]
+
+    def drop(self, copy: Path) -> None:
+        """Empty one staged copy once it is written into the volumes, so that it need not take room for the hours the library may take. A
+        small one (a key among them) is overwritten first, because its freed blocks could be read from a switched-off computer; an SSD or
+        a copy-on-write file system can keep them anyway.
+
+        Only through a handle on the file, which is not a link and has no second name, and only while the folder is still the one that was
+        made: a name swapped for a link reaches nothing. Best effort: a copy that cannot be emptied never costs the export. The empty
+        file goes with the folder."""
+        if self.path not in copy.parents:
+            return
+        with suppress(OSError):
+            fd = os.open(copy, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
+            try:
+                st = os.fstat(fd)
+                if stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and self._is_still_there() and os.path.samestat(st, os.lstat(copy)):
+                    if st.st_size <= 1024 * 1024:
+                        os.write(fd, b"\0" * st.st_size)
+                        os.fsync(fd)
+                    os.ftruncate(fd, 0)
+            finally:
+                os.close(fd)
+
+    def remove(self) -> None:
+        """Remove the folder, emptying first what a stopped export still held. The owner marker goes last, with the folder."""
+        if not self._is_still_there():
+            _LOG.warning("backup: the private staging folder is not the one that was made; nothing was removed")
+            return
+        for p in self.path.rglob("*"):
+            if p.name != _OWNER_MARKER:
+                self.drop(p)
+        _remove_staging_tree(self.path)
+
+    def _is_still_there(self) -> bool:
+        st = _real_folder(self.path)
+        return st is not None and (st.st_dev, st.st_ino) == self.ident
+
+
 @contextmanager
-def _private_staging() -> Iterator[Path]:
+def _private_staging() -> Iterator[_PrivateFolder]:
     """The folder an export stages its small private members in: the signing keys, the annotations, the settings, the logs, the custody
     log and the inner manifest. In the DATA folder, which holds them in the same form already, never on the destination, where a killed
     export left them in clear and even a finished one had written them (row 1331). Removed when the export ends, whatever way; a kill's
     leftover goes at the next start (its marker names a dead process), and the panic wipe covers its name."""
-    folder: Path | None = None
+    folder: _PrivateFolder | None = None
     try:
-        folder = make_restore_staging(data_dir(), ".bak-build-")
-        with active_staging(folder):
-            write_owner_marker(folder)
+        path = make_restore_staging(data_dir(), ".bak-build-")
+        made = os.lstat(path)
+        folder = _PrivateFolder(path, (made.st_dev, made.st_ino))
+        with active_staging(path):
+            write_owner_marker(path)
             yield folder
     finally:
         if folder is not None:
-            _drop_private_copies(folder)
-
-
-def _drop_private_copies(folder: Path) -> None:
-    """Remove a private staging folder: the copies of the keys, annotations and settings a stopped export still held are overwritten first."""
-    for p in folder.rglob("*"):
-        _drop_private_copy(p, folder)
-    shutil.rmtree(folder, ignore_errors=True)
-
-
-def _drop_private_copy(path: Path, private_dir: Path) -> None:
-    """Remove one private copy once it is written into the volumes, so that it need not take room for the hours the library may take.
-    A small one (a key among them) is overwritten first, because its freed blocks could be read from a switched-off computer; an SSD or a
-    copy-on-write file system can keep them anyway. Best effort: a copy another program holds open never costs the export; the folder's
-    removal at the end tries again. A file outside ``private_dir`` is not touched."""
-    if private_dir not in path.parents:
-        return
-    with suppress(OSError):
-        st = path.lstat()
-        if not stat.S_ISREG(st.st_mode):
-            return
-        os.chmod(path, 0o600)  # a copy keeps the read-only mark of its source, and Windows deletes no such file
-        if st.st_nlink == 1 and st.st_size <= 1024 * 1024:
-            with open(path, "r+b") as f:
-                f.write(b"\0" * st.st_size)
-                f.flush()
-                os.fsync(f.fileno())
-    with suppress(OSError):
-        path.unlink(missing_ok=True)
+            folder.remove()
 
 
 @contextmanager
@@ -1665,7 +1683,8 @@ def _collect_side_members(tmp_dir: Path) -> list[MemberFile]:
             # a record file that LEAVES the install: copied line by line through the scrub (a log an older build wrote can hold a key)
             scrubbed_copy(src, dst)
         else:
-            shutil.copy2(src, dst)
+            shutil.copyfile(src, dst)  # not the source's read-only mark, which would keep the copy from being emptied and removed
+            os.chmod(dst, 0o600)
         members.append(MemberFile(rel, role, dst))
 
     for name in STATE_FILES:
@@ -2080,7 +2099,7 @@ def write_stream_backup(
 
     leftovers = sweep_neighbour_exports(dest, should_stop=should_stop)
     gate_held_s = 0.0
-    with _private_staging() as private_dir, _drive_staging(dest) as tmp_dir:
+    with _private_staging() as private, _drive_staging(dest) as tmp_dir:
         try:
             st = _EmitState(
                 dest=dest,
@@ -2117,7 +2136,7 @@ def write_stream_backup(
             from src.reporting.evidence import load_or_create_signing_key
 
             load_or_create_signing_key()
-            side = side_members if side_members is not None else _collect_side_members(private_dir)
+            side = side_members if side_members is not None else _collect_side_members(private.path)
             # Blobs ride the SAME emit path as any other member -- sliced, encrypted,
             # parity-covered, checksum-verified on reassembly -- so nothing about the
             # artifact's guarantees is special-cased for them. They are collected apart
@@ -2252,7 +2271,7 @@ def write_stream_backup(
             for mf in side:
                 e = _emit_member(st, mf)
                 members_out.append(e)
-                _drop_private_copy(mf.path, private_dir)
+                private.drop(mf.path)
 
             _ms("stage_end", "export:side_members")
 
@@ -2343,7 +2362,7 @@ def write_stream_backup(
             if seg_inv is not None:
                 notes.extend(seg_inv.notes())
             envelope = _build_envelope(members_out, src, stats, arev, notes, segments=seg_inv)
-            env_path = private_dir / "manifest.json"
+            env_path = private.path / "manifest.json"
             env_path.write_text(
                 json.dumps(envelope, ensure_ascii=False, indent=1), encoding="utf-8"
             )

@@ -186,7 +186,7 @@ def _library_encrypted() -> bool:
         return False
     parts = _corpus_path().parent / SEGMENT_DIR
     try:
-        return not any(SEGMENT_NAME_RE.match(p.name) and is_encrypted_file(p) is False for p in parts.iterdir())
+        return not any(SEGMENT_NAME_RE.match(p.name) and is_encrypted_file(p) is not True for p in parts.iterdir())
     except OSError:
         return True  # no parts
 
