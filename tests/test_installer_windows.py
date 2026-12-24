@@ -237,12 +237,14 @@ def test_extras_fallback_is_the_set_windows_ci_actually_installs(ps1: str):
 def test_uninstall_never_deletes_data_without_confirmation(ps1: str):
     """Data loss is irreversible here: there is no passphrase recovery."""
     block = ps1.split("if ($Uninstall)", 1)[1].split("if ($Check)", 1)[0]
-    removals = [line for line in block.splitlines() if "Remove-Item" in line and "dataPath" in line]
+    # Row 1305: the data folder goes through the bounded removal (never across a junction or a volume).
+    removals = [line for line in block.splitlines() if "Remove-OoBounded" in line and "dataPath" in line]
     assert removals, "expected the data folder removal to be present"
     confirm = block.split("Confirm-Action", 1)
     assert len(confirm) == 2, "the data deletion must sit behind Confirm-Action"
+    assert "-Path $dataPath" not in confirm[0], "the data folder is removed only after the confirmation"
     # The confirmation must default to NO.
-    assert "-DefaultYes $false" in confirm[1].split("Remove-Item", 1)[0]
+    assert "-DefaultYes $false" in confirm[1].split("Remove-OoBounded", 1)[0]
 
 
 def test_confirm_defaults_to_no_when_non_interactive(ps1: str):

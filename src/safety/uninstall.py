@@ -46,6 +46,7 @@ import time
 from pathlib import Path
 
 from src import pid_probe
+from src.safety import python_envs
 
 _LOG = logging.getLogger(__name__)
 
@@ -1537,7 +1538,8 @@ def remove_around(af_real, af_id, keep_ids, cnt):   # empties the app folder by 
 # Row 1288: a second check here, as the plan's own (app_folder_refusal): a Python packages folder, a folder holding installed
 # packages' .dist-info, a root, a folder holding the home folder, one without the app's install.sh, src/safety/uninstall.py and
 # pyproject.toml naming open-omniscience, or a folder that is not the one planned (by identity) is never removed, whatever the
-# plan says.
+# plan says. Row 1302 (R1145): nor is one holding a Python environment other than the app's own (the folders the plan names).
+__PYTHON_ENVS__
 def _app_folder_ok(path):
     try:
         real = os.path.realpath(path); home = os.path.realpath(os.path.expanduser("~")).casefold()
@@ -1557,14 +1559,16 @@ def _app_folder_ok(path):
         st = os.lstat(real)
         if not want or [st.st_dev, st.st_ino] != [int(want[0]), int(want[1])]:
             return False
-        return True
+        own = {(int(k[0]), int(k[1])) for k in plan.get("app_env_skip") or ()}
+        return python_environment_in(real, own, boundary) is None
     except Exception:
         return False
 if af and _app_folder_ok(af):
     af = os.path.realpath(af)  # from here the folder checked, by its resolved place, not the spelling handed over
 elif af:
     rec("app folder KEPT %s: it is not positively the folder planned as the app's own install folder (a Python packages "
-        "folder, a root, your home folder, another folder now at that place, or not the app's own install files), so it was "
+        "folder, a root, your home folder, another folder now at that place, or not the app's own install files), or it holds a "
+        "Python environment other than its own .venv, so it was "
         "not removed" % tok(af))
     af = None
 if af and os.path.isdir(af):
@@ -1640,8 +1644,10 @@ write_log()
 # process cannot import src. Its old inline os.kill(pid, 0) was TerminateProcess on Windows: it killed the server it waited for.
 try:
     _WATCHER_SRC = _WATCHER_SRC.replace("__PID_PROBE__\n", textwrap.dedent(inspect.getsource(pid_probe.pid_alive)), 1)
+    # row 1302: and looks for another Python environment in the app folder with the plan's own function
+    _WATCHER_SRC = _WATCHER_SRC.replace("__PYTHON_ENVS__\n", textwrap.dedent(inspect.getsource(python_envs.python_environment_in)), 1)
 except (OSError, TypeError) as _exc:  # an install without the .py sources: the module still imports, and _default_spawn refuses
-    _LOG.warning("uninstall: the liveness probe's source could not be read (%s); the uninstall watcher cannot be started", type(_exc).__name__)
+    _LOG.warning("uninstall: the watcher's shared sources could not be read (%s); the uninstall watcher cannot be started", type(_exc).__name__)
 
 
 
@@ -1696,11 +1702,6 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
     ``remove_folder``/``wipe_data`` widen the plan beyond the always-removed venv +
     launchers. The data dir is reported for honesty whether or not it is wiped."""
     root = Path(src_dir) if src_dir else repo_root()
-    # Row 1288: the venv inside it, and the folder itself, go only when ``root`` is positively the app's own install folder.
-    root_refused = app_folder_refusal(root)
-    venv = root / ".venv"
-    # the venv goes when the folder holds the app's install files and is not a packages folder, the home folder or a root
-    venv_ok = _is_real_venv(str(venv)) and root_refused not in ("python_packages", "installed_packages", "home", "root") and _has_app_files(root)
     launchers = [p for p in _launcher_paths() if p.exists()]
     erased_earlier = False
     try:
@@ -1726,6 +1727,14 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
             store = s
     except Exception:  # pragma: no cover - columnar extra may be absent
         store = None
+    # Row 1288: the venv inside it, and the folder itself, go only when ``root`` is positively the app's own install folder.
+    # Row 1302: the data folder and the store are not looked into for environments (the app's own vLLM one lives in the data
+    # folder): what happens to them is their own choice, whether or not the app folder goes.
+    app_env_skip = _app_env_skip(root, [data, store])
+    root_refused = app_folder_refusal(root, skip=app_env_skip, environments=remove_folder)
+    venv = root / ".venv"
+    # the venv goes when the folder holds the app's install files and is not a packages folder, the home folder or a root
+    venv_ok = _is_real_venv(str(venv)) and root_refused not in ("python_packages", "installed_packages", "home", "root") and _has_app_files(root)
     install_script = root / "install.sh"
     # Row 1288 (coordinator ruling 12-23): the folder goes only when it is positively the app's own install. On a wheel or pip
     # install ``root`` is the Python packages folder (site-packages), shared with every other program installed there: never removed.
@@ -1809,6 +1818,7 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
         "install_script": str(install_script) if install_script.exists() else None,
         "remove_folder": remove_folder,
         "app_folder": app_folder,               # the folder removed in full/secure
+        "app_env_skip": [list(k) for k in sorted(app_env_skip)] if app_folder else [],   # row 1302: the watcher's own look skips them
         "app_folder_ident": app_folder_ident,   # row 1288: [st_dev, st_ino] of the folder planned, checked by the watcher
         # row 1288: why the folder asked for is kept (``APP_FOLDER_REFUSALS``), with its path; None when it goes or was not asked for
         "app_folder_refused": {"path": str(root), "why": app_folder_refused} if app_folder_refused else None,
@@ -2107,13 +2117,30 @@ def _venv_base(real: str) -> str | None:
     return None
 
 
-def app_folder_refusal(root: Path) -> str | None:
+def _app_env_skip(root: Path, others: list[str | None] | None = None) -> set[tuple[int, int]]:
+    """Row 1302 (R1145): the ``(st_dev, st_ino)`` of the folders in the app folder that are not looked into for a Python
+    environment somebody else made: its own ``.venv`` (a real folder at that place) and the installer's Python that ``.venv`` was
+    built on, and ``others`` (the data folder and the columnar store)."""
+    real = os.path.realpath(root)
+    own = os.path.join(real, ".venv")
+    out = set()
+    for p in ([own, _venv_base(real)] if _is_real_venv(own) else []) + (others or []):
+        if p:
+            with contextlib.suppress(OSError):
+                st = os.stat(p)
+                out.add((st.st_dev, st.st_ino))
+    return out
+
+
+def app_folder_refusal(root: Path, *, skip: set[tuple[int, int]] | None = None, environments: bool = True) -> str | None:
     """Row 1288: None when ``root`` is positively the app's own install folder and may be removed whole; otherwise why it may not
     (one of :data:`APP_FOLDER_REFUSALS`). Positively the app's: it holds the app's ``install.sh``, ``src/safety/uninstall.py`` and
     a ``pyproject.toml`` naming ``open-omniscience``, and no installed package's ``*.dist-info`` (a ``pip install --target``
     folder); it is not a Python packages folder nor inside one, it is not inside an interpreter's folder and holds none other
-    than its own ``.venv``'s, and it is not, nor holds, the home folder or a drive or file system root. Fails safe: a check that
-    cannot be made refuses."""
+    than its own ``.venv``'s, and it is not, nor holds, the home folder or a drive or file system root. Row 1302 (R1145): nor does
+    it hold any other Python environment, running or not (:func:`src.safety.python_envs.python_environment_in`; ``skip`` as
+    :func:`_app_env_skip` gives it; ``environments=False`` where the folder is not to be removed, so nothing in it is looked for).
+    Fails safe: a check that cannot be made refuses."""
     try:
         real = os.path.realpath(root)
         own_venv = os.path.join(real, ".venv")
@@ -2144,6 +2171,11 @@ def app_folder_refusal(root: Path) -> str | None:
             return "python_packages" if "python_packages" in matched else "interpreter_folder"
         if not _has_app_files(Path(real)):
             return "not_identified"
+        if environments:
+            mounts = _mount_points()
+            if python_envs.python_environment_in(real, _app_env_skip(root) if skip is None else skip,
+                                                 lambda p, st, dev: _boundary_why(p, st, dev, mounts)):
+                return "interpreter_folder"
         return None
     except Exception:  # noqa: BLE001 - fail safe: a folder that cannot be checked is kept
         return "not_identified"
@@ -2450,6 +2482,7 @@ def _default_spawn(plan: dict, server_pid: int) -> None:
         "files": plan["launchers"],
         "venv": plan["venv"],
         "app_folder": plan.get("app_folder"),
+        "app_env_skip": plan.get("app_env_skip") or [],  # row 1302: the app's own environments, by identity
         "app_folder_ident": plan.get("app_folder_ident"),  # row 1288: the watcher removes the folder only if it is still this one
         "keep_dirs": _keep_dirs(plan) if plan.get("app_folder") else [],  # row 524: never removed with the app folder
         "wipe_data_dir": plan.get("wipe_data_dir"),
@@ -2468,7 +2501,7 @@ def _default_spawn(plan: dict, server_pid: int) -> None:
     payload.update(_db_evidence(plan["wipe_data_dir"]) if plan.get("wipe_data_dir") else {})
     payload["confirm_on_its_own"] = True   # row 595
     payload["base_idents"] = _base_idents(payload)
-    if "__PID_PROBE__" in _WATCHER_SRC:
+    if "__PID_PROBE__" in _WATCHER_SRC or "__PYTHON_ENVS__" in _WATCHER_SRC:
         # Without the probe the watcher cannot wait for the server, and erasing while the server still writes is the one outcome
         # this must never have: nothing is started, nothing is erased, and the caller reports the failure.
         raise RuntimeError("the uninstall watcher cannot be started: its liveness probe's source is missing from this install")
