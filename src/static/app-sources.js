@@ -936,6 +936,7 @@
         non_article: "not an article (menu, index or notice page)",
         errors: "could not be saved",
         off_site_entries: "entries on another site, skipped",
+        feed_not_read: "answered but not read by the app (unreadable, or past its own time, memory or size limit)",
       };
       const label = (k) => Object.prototype.hasOwnProperty.call(words, k) ? tr(words[k]) : k;
       const counts = Object.entries(t || {})

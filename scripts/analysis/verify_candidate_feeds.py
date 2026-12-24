@@ -68,7 +68,6 @@ import argparse
 import contextlib
 import csv
 import hashlib
-import io
 import json
 import os
 import re
@@ -244,25 +243,21 @@ def extract_site_meta(html: str) -> tuple[str, str]:
     return title, desc
 
 
-def parse_feed(content: str | bytes) -> list[dict]:
+def parse_feed(content: str) -> list[dict]:
     """Entries as ``{title, link, date}`` (date an aware UTC datetime or None). PURE.
-    Anything feedparser cannot read yields an empty list, never an exception."""
-    import feedparser
+    Anything the feed reader cannot read yields an empty list, never an exception."""
+    from src.ingest.feed_reader import read_feed
 
-    try:
-        data = content.encode("utf-8") if isinstance(content, str) else content
-        parsed = feedparser.parse(io.BytesIO(data))
-    except Exception:  # noqa: BLE001 - a broken feed is a verdict, not a crash
-        return []
-    if getattr(parsed, "bozo", False) and not getattr(parsed, "entries", None):
-        return []
+    parsed = read_feed(content, titles=True)
+    if parsed.not_read == "start":
+        raise RuntimeError("the feed reader could not be started on this computer")  # not the feed's doing
     out: list[dict] = []
-    for e in getattr(parsed, "entries", []) or []:
-        title = _WS_RE.sub(" ", str(getattr(e, "title", "") or "")).strip()
-        link = str(getattr(e, "link", "") or "").strip()
+    for e in parsed.entries:
+        title = _WS_RE.sub(" ", e["title"] or "").strip()
+        link = (e["link"] or "").strip()
         date = None
         for key in ("published_parsed", "updated_parsed", "created_parsed"):
-            t = getattr(e, key, None)
+            t = e[key]
             if t:
                 try:
                     date = datetime(*t[:6], tzinfo=UTC)

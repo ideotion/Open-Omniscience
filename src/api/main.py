@@ -1243,6 +1243,14 @@ async def lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001 - best-effort shutdown
         log_failure(logger, "Error stopping the download retries on shutdown", exc, level=logging.WARNING)
 
+    # Row 1341: a feed being read is let go now, so the scheduler's stop below does not wait for it.
+    try:
+        from src.ingest.feed_reader import stop_all as _stop_feed_readers
+
+        _stop_feed_readers()
+    except Exception as exc:  # noqa: BLE001 - best-effort shutdown
+        log_failure(logger, "Error ending the feed readers on shutdown", exc, level=logging.WARNING)
+
     # Stop the scheduler thread cleanly if it is running (no-op otherwise). A pending
     # resume is retired FIRST, so its watcher cannot start collection again on a
     # process that is going down (SCHED-1).
@@ -1253,6 +1261,10 @@ async def lifespan(app: FastAPI):
         get_scheduler().stop()
     except Exception as exc:  # noqa: BLE001 - best-effort shutdown
         log_failure(logger, "Error stopping scheduler on shutdown", exc, level=logging.WARNING)
+    try:  # again: a feed whose download was in flight above can have started a reader since
+        _stop_feed_readers()
+    except Exception as exc:  # noqa: BLE001 - best-effort shutdown
+        log_failure(logger, "Error ending the feed readers on shutdown", exc, level=logging.WARNING)
     _stop_database_check()
     try:
         from src.scheduler.offline_maintenance import stop as _stop_offline_maintenance

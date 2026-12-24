@@ -194,7 +194,8 @@ _VERDICT = re.compile(r"[a-z_]{1,20}")
 #: The whole-set tally lists at most this many classes (about 80 bytes each), so it can never crowd the first zip.
 _TALLY_MAX_CLASSES = 150
 _FEED_STATUS_NOTE = ("last_feed_status: null = the collector never checked this source's feed; 0 = it checked and got "
-                     "no HTTP status (a network error or a refusal); any other number is the HTTP status it saw")
+                     "no HTTP status (a network error or a refusal); -1 = the feed answered and the app could not read it, or "
+                     "stopped at its own time, memory or size limit; any other number is the HTTP status it saw")
 
 
 def _known_via() -> frozenset[str]:

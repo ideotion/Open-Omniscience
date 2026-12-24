@@ -1043,6 +1043,13 @@ def activate_kill_switch() -> None:
         stop_running_installs("offline")
     except Exception:  # noqa: BLE001, S110 - the kill switch must engage no matter what
         pass
+    # Row 1341: a feed being read is let go at once. Only when the reader was ever used, so going offline loads nothing.
+    try:
+        reader = sys.modules.get("src.ingest.feed_reader")
+        if reader is not None:
+            reader.stop_all()
+    except Exception:  # noqa: BLE001, S110 - the kill switch must engage no matter what
+        pass
     # No keep-alive connection is left idle to be reused after the Stop (R638). After the switch is set, so a request that takes a
     # connection from a pool between the two meets the putrequest guard instead.
     _close_fetcher_pools()

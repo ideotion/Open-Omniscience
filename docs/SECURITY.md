@@ -719,6 +719,21 @@ down is a RECORD of that date and carries its own disposition table.)*
   warning, so such a page can still be stored short. **The OCR fallback is the exception:** with the optional `[ocr]` extra, an imported PDF
   with no usable text layer is rendered by pypdfium2 in the app's own process, outside these
   budgets (law tracking and the IPCC fetch never use OCR).
+- **Feeds** (rows 1339 and 1341). The app's own process never parses an RSS or Atom feed. Its text goes over a
+  pipe to a separate process (`src/ingest/feed_child.py`, run with `python -I -S`), which sees the
+  standard library and the folder feedparser is installed in (the installed packages), an environment holding only what an interpreter needs (no key, no
+  setting, no proxy), and no database handle. Once its modules are loaded
+  it refuses connections, name lookups, programs and opening any file but a Python module: a
+  guard against accidents, not a sandbox. Only each entry's link and dates come back, for the first 20,000 entries at most; their size is bounded, every
+  field is checked, and a link over 8,192 characters is dropped. The app holds the limits from its side on every system: a wall clock
+  (15 s plus 4.5 s per million characters, so at most about a minute; `OO_FEED_MAX_SECONDS` lowers it) and the memory in
+  use, looked at twenty times a second (`OO_FEED_MAX_MEMORY_MB`, default 768). Linux (a resource limit)
+  and Windows (a job object) hold the memory limit as well; on macOS only the app's own look does, and
+  it does not see memory the system has compressed. At most two such processes run at once and others wait their turn. One
+  serves many feeds, is replaced after a limit, an error, 500 feeds or 50 million characters, and ends after a minute
+  without work, when the app closes or is killed, and at once on Stop, airplane mode or the panic wipe. A feed that
+  could not be read is a failed check: it is backed off like any other (unless the reader itself could not be started), Coverage says so in its own words, and
+  the source keeps its standing.
 - **Law diffs** (row 1278). Comparing two versions of a tracked law, whose pages are fetched
   without a click, is bounded in time: shared leading and trailing lines are set aside, the rest
   is cut at lines that occur once in each version, and the parts are aligned only when they are

@@ -239,13 +239,11 @@ def _resource_limits_set(tree: ast.AST) -> list[str]:
     return found
 
 
-_CHILD_SCRIPT = "ingest/pdf_child.py"  # runs only as its own child process; see below
+# Scripts that run only as their own child process, each with the one module that starts it, by its path; see below.
+_CHILD_SCRIPTS = {"ingest/pdf_child.py": "ingest/pdf.py", "ingest/feed_child.py": "ingest/feed_reader.py"}
 
 
-_PARENT = "ingest/pdf.py"  # the one module that starts the child, by its path
-
-
-def _brings_in_the_child(rel: str, tree: ast.AST) -> list[str]:
+def _brings_in_the_child(rel: str, tree: ast.AST, script: str = "ingest/pdf_child.py") -> list[str]:
     """Where a module under src could load the child script into its own process. Three rules, read from the
     syntax tree: no import of it in any form (absolute, relative, several on one line, bracketed); no string that
     names it outside a docstring, so no loader (importlib, runpy, exec, a file loader) can be handed its name
@@ -253,6 +251,7 @@ def _brings_in_the_child(rel: str, tree: ast.AST) -> list[str]:
     there only as an item of the argument list ``Popen`` starts the new process with (the file name only inside
     that path's one assignment). A name built at run time, or a loop importing every module of a package, is
     beyond a source check; the child also sets its limits only when run as a script, never when imported."""
+    name, parent = Path(script).stem, _CHILD_SCRIPTS[script]
     docstrings = {
         id(body[0].value)
         for node in ast.walk(tree)
@@ -277,16 +276,16 @@ def _brings_in_the_child(rel: str, tree: ast.AST) -> list[str]:
     found: list[str] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            found += [f"line {node.lineno}" for a in node.names if a.name.split(".")[-1] == "pdf_child"]
+            found += [f"line {node.lineno}" for a in node.names if a.name.split(".")[-1] == name]
         elif isinstance(node, ast.ImportFrom):
-            if (node.module or "").split(".")[-1] == "pdf_child" or any(a.name in {"pdf_child", "*", "_CHILD_SCRIPT"} for a in node.names):
+            if (node.module or "").split(".")[-1] == name or any(a.name in {name, "*", "_CHILD_SCRIPT"} for a in node.names):
                 found.append(f"line {node.lineno}")
-        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and "pdf_child" in node.value:
-            if id(node) not in docstrings and not (rel == _PARENT and id(node) in in_definition):
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and name in node.value:
+            if id(node) not in docstrings and not (rel == parent and id(node) in in_definition):
                 found.append(f"line {node.lineno}")
         elif isinstance(node, (ast.Name, ast.Attribute)) and (node.id if isinstance(node, ast.Name) else node.attr) == "_CHILD_SCRIPT":
             defined = isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store) and id(node) in in_definition
-            if rel != _PARENT or not (defined or id(node) in in_argv):
+            if rel not in _CHILD_SCRIPTS.values() or not (defined or id(node) in in_argv):
                 found.append(f"line {node.lineno}")
     return found
 
@@ -297,10 +296,10 @@ def test_the_child_script_is_never_imported_by_the_app():
     importers = {}
     for p in _SRC.rglob("*.py"):
         rel = p.relative_to(_SRC).as_posix()
-        if rel != _CHILD_SCRIPT:
-            hits = _brings_in_the_child(rel, ast.parse(p.read_text(encoding="utf-8")))
-            if hits:
-                importers[rel] = hits
+        tree = ast.parse(p.read_text(encoding="utf-8"))
+        for script in _CHILD_SCRIPTS:
+            if rel != script and (hits := _brings_in_the_child(rel, tree, script)):
+                importers[(rel, script)] = hits
     assert not importers, importers
 
 
@@ -361,16 +360,16 @@ def test_no_code_path_imposes_an_address_space_rlimit():
     name, is refused here, so a cap on memory cannot arrive as ``prlimit`` or through a constant that is not
     spelled ``RLIMIT_AS``.
 
-    The one exception is ``src/ingest/pdf_child.py`` (row 1276, R1125), which never runs in the app process: it is
-    the script of a separate ``python -I -S`` child that reads one untrusted PDF with pypdf and nothing else, and
-    caps its own memory, CPU and core dumps so a crafted file cannot exhaust the machine. There the cap is the
-    point, and it binds only that child.
+    The two exceptions never run in the app process: ``src/ingest/pdf_child.py`` (row 1276, R1125) and
+    ``src/ingest/feed_child.py`` (row 1341) are the scripts of separate ``python -I -S`` children that read
+    untrusted PDFs with pypdf, and feeds with feedparser, and nothing else. They cap their own memory (and the
+    first its CPU time) so one file cannot exhaust the machine. There the cap is the point, and it binds only them.
     """
     offenders = []
     for path in _SRC.rglob("*.py"):
         text = path.read_text(encoding="utf-8", errors="ignore")
         rel = path.relative_to(_SRC).as_posix()
-        if rel == _CHILD_SCRIPT:
+        if rel in _CHILD_SCRIPTS:
             continue
         # comment-stripped: the explanation of why this is absent necessarily
         # names the thing it forbids.

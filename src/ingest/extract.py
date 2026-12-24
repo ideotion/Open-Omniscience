@@ -99,9 +99,9 @@ def extensive_date_search_enabled() -> bool:
 #: tree, so a lock around it makes concurrent use of libxml2 by that extraction impossible, whatever
 #: the fault was. NOT covered: a library that reaches libxml2 on its own, which the walk in
 #: ``tests/test_extract_lock.py`` cannot see. feedparser asks for libxml2's SAX driver first
-#: (``PREFERRED_XML_PARSERS``) and uses it wherever the libxml2 Python bindings import, in every
-#: collector worker and outside this lock: a system or distro Python can have them, a pip venv has
-#: not (OPEN_QUEUE, "THE lxml SIGABRT"). The lock covers the whole call, not only the parse: the
+#: (``PREFERRED_XML_PARSERS``) and uses it wherever the libxml2 Python bindings import (a system or
+#: distro Python can have them, a pip venv has not), but only in the feed reader's own process since
+#: row 1341 (OPEN_QUEUE, "THE lxml SIGABRT"). The lock covers the whole call, not only the parse: the
 #: faulting frame may be where an earlier corruption surfaced. The trees die inside it on a return
 #: (the result holds only text, so they go with the call's last local) and on a raise (the
 #: traceback's frames are cleared and an AttributeError's object dropped before the lock is given
