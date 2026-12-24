@@ -2141,8 +2141,10 @@
       btn.setAttribute("data-collect-state", running ? "on" : "off");
     }
     async function collectToggle() {
-      let running = false;
-      try { running = !!(await api("/api/scheduler/status")).running; } catch (e) {}
+      // A button that says "ON, click to turn off" turns off, without asking first: the question could wait behind other requests (row 1337).
+      const btn = $("collect-toggle");
+      let running = !!btn && btn.getAttribute("data-collect-state") === "on";
+      if (!running) try { running = !!(await api("/api/scheduler/status")).running; } catch (e) {}
       if (running) { await schedulerStop(); } else { await schedulerStart(); }
       loadScheduler();
     }

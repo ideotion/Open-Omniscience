@@ -9,6 +9,7 @@ Metadata is answered 403 BEFORE the handler runs, and that a request with none o
 from __future__ import annotations
 
 import ast
+import asyncio
 import importlib
 from pathlib import Path
 
@@ -147,7 +148,7 @@ def test_a_request_with_no_origin_still_reaches_the_handler() -> None:
     [{}, {"Sec-Fetch-Site": "none"}, {"Sec-Fetch-Site": "same-origin", "Origin": "http://127.0.0.1:8000"}, {"Referer": "http://127.0.0.1:8000/x"}],
 )
 def test_the_app_own_page_and_non_browser_callers_pass(headers: dict[str, str]) -> None:
-    assert refuse_cross_site_get(_request(headers)) is None
+    assert asyncio.run(refuse_cross_site_get(_request(headers))) is None
 
 
 @pytest.mark.parametrize(
@@ -161,7 +162,7 @@ def test_the_app_own_page_and_non_browser_callers_pass(headers: dict[str, str]) 
 )
 def test_other_ports_other_sites_and_foreign_hosts_are_refused(headers: dict[str, str]) -> None:
     with pytest.raises(HTTPException) as exc:
-        refuse_cross_site_get(_request(headers))
+        asyncio.run(refuse_cross_site_get(_request(headers)))
     assert exc.value.status_code == 403
 
 
@@ -296,9 +297,9 @@ def test_a_proxy_that_names_the_default_port_in_host_is_the_same_server(monkeypa
     The raw string compare this replaced refused that pair on a GET while the POST middleware let it through.
     """
     monkeypatch.setenv("OO_ALLOWED_HOSTS", "oo.lan")
-    assert refuse_cross_site_get(_request_on("https", {"host": "oo.lan:443", "origin": "https://oo.lan"})) is None
-    assert refuse_cross_site_get(_request_on("https", {"host": "oo.lan", "origin": "https://oo.lan:443"})) is None
-    assert refuse_cross_site_get(_request_on("http", {"host": "oo.lan:80", "referer": "http://oo.lan/page"})) is None
+    assert asyncio.run(refuse_cross_site_get(_request_on("https", {"host": "oo.lan:443", "origin": "https://oo.lan"}))) is None
+    assert asyncio.run(refuse_cross_site_get(_request_on("https", {"host": "oo.lan", "origin": "https://oo.lan:443"}))) is None
+    assert asyncio.run(refuse_cross_site_get(_request_on("http", {"host": "oo.lan:80", "referer": "http://oo.lan/page"}))) is None
 
 
 @pytest.mark.parametrize(
@@ -315,7 +316,7 @@ def test_a_different_port_host_or_scheme_is_still_a_different_server(
 ) -> None:
     monkeypatch.setenv("OO_ALLOWED_HOSTS", "oo.lan")
     with pytest.raises(HTTPException) as exc:
-        refuse_cross_site_get(_request_on(scheme, headers))
+        asyncio.run(refuse_cross_site_get(_request_on(scheme, headers)))
     assert exc.value.status_code == 403
 
 

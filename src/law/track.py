@@ -549,7 +549,8 @@ def track_document(session, fetcher, doc: LawDocument, *, extractor=None, move_t
         kill_switch_engaged_since,
         kill_switch_epoch,
     )
-    from src.ingest.fetch_verdict import KILL_SWITCH_REFUSAL_HEAD
+    from src.ingest.fetch_verdict import KILL_SWITCH_REFUSAL, KILL_SWITCH_REFUSAL_HEAD
+    from src.ingest.pdf import reader_ended
 
     now = datetime.now(UTC)
     # A marker belongs to ONE attempt: cleared before anything that can fail, so no earlier fetch (a real failed request
@@ -625,6 +626,12 @@ def track_document(session, fetcher, doc: LawDocument, *, extractor=None, move_t
     # a crash that left this attempt's outcome committed from one that did not
     session.info[_FETCHED_KEY] = (doc.id, now)
     text, reason, parsed = _document_text(result, retrieved_on=now.date().isoformat())
+    if not text and reader_ended(reason) and kill_switch_engaged_since(epoch):
+        # Row 1337: going offline ends the reader of a fetched PDF. That is not the document's failure: as above, the check is not stamped as made.
+        doc.last_checked_at = prior_checked_at
+        doc.last_status = f"fetch error: {KILL_SWITCH_REFUSAL}"
+        session.commit()
+        return {"document_id": doc.id, "status": "error", "detail": KILL_SWITCH_REFUSAL, "offline": True}
     # Kept for the extractor-change check below. Only HTML has chrome to strip, so a
     # PDF body leaves this None and the check is simply skipped -- never a re-baseline
     # decided on a comparison we could not make.

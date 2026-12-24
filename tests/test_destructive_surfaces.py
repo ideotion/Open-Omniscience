@@ -162,8 +162,8 @@ _EXEMPT_GROUPS: dict[str, tuple[str, ...]] = {
         "diagnostics.keyword_triage.keyword_triage_cancel", "diagnostics.model_bench.model_bench_cancel",
         "diagnostics.p0.p0_validation_cancel", "diagnostics.perception.perception_extract_cancel",
         "diagnostics.release_run.release_run_cancel", "diagnostics.source_tags.source_tags_cancel",
-        "geo.osm_download_pause", "jobs.cancel_job", "llm.bulk_queue_cancel", "llm.llm_pull_cancel", "llm.ollama_stop", "llm.vllm_install_cancel",
-        "llm.vllm_stop", "quarantine.quarantine_action", "scheduler.scheduler_stop",
+        "geo.osm_download_pause", "jobs.cancel_job_route", "llm.bulk_queue_cancel", "llm.llm_pull_cancel", "llm.ollama_stop", "llm.vllm_install_cancel",
+        "llm.vllm_stop", "quarantine.quarantine_action", "scheduler.scheduler_stop_route",
         "source_management.qualify_sources_bulk_cancel", "system.unattended_stop", "wiki.dumps_index_cancel",
         "wiki.dumps_pause",
     ),
@@ -336,7 +336,8 @@ def test_every_route_that_can_start_a_restore_says_what_it_can_remove() -> None:
     naming = _routes_naming(_RESTORE_ENTRY_POINTS)
     by_verb = _destructive_routes()
     # the finder still finds: the routes the verb finder also sees, which are classified by the tables above
-    for known in ("backup_v2.folder_backup_restore", "backup_v2.import_queue_stop", "jobs.cancel_job"):
+    # (not jobs.cancel_job_route: since row 1337 it hands the import queue's stop to cancel_job, the finder's stated limit)
+    for known in ("backup_v2.folder_backup_restore", "backup_v2.import_queue_stop"):
         assert known in naming and known in by_verb, f"{known}: the restore-reach finder has stopped finding routes"
     assert by_verb["backup_v2.folder_backup_restore"][2] or _EXEMPT["backup_v2.folder_backup_restore"] == _ADDITIVE_OWN_TEMPS
     unseen_by_verb = {n: v for n, v in naming.items() if n not in by_verb}

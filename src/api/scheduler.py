@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from src.api import control_lane
 from src.config.machine_floor import machine_floor
 from src.database import damage
 from src.database.models import Source
@@ -474,14 +475,14 @@ def _start_opening_the_network(call: Callable[[StartGate], bool], refused: str) 
     """
     from src.ingest import (
         activate_kill_switch,
+        arrival_epoch,
         clear_kill_switch_unless_engaged_since,
         kill_switch_active,
-        kill_switch_epoch,
         note_operator_crossed_online,
     )
 
     gate = StartGate()
-    epoch = kill_switch_epoch()
+    epoch = arrival_epoch()  # when the request was sent, not when its turn came (row 1337)
     opened = False
     try:
         try:
@@ -512,7 +513,7 @@ def _start_opening_the_network(call: Callable[[StartGate], bool], refused: str) 
     return started
 
 
-@router.post("/start")
+@router.post("/start", dependencies=[Depends(control_lane.refuse_if_gone)])
 def scheduler_start() -> dict:
     """Start the background ingestion loop (the first run begins immediately)."""
     from src.scheduler import memguard
@@ -539,24 +540,37 @@ def scheduler_start() -> dict:
 
 
 @router.post("/stop")
-def scheduler_stop() -> dict:
+async def scheduler_stop_route() -> dict:
+    """Stop collection without ever waiting behind another request (row 1337): the switch is set here, before this function waits for anything."""
+    from src.ingest import end_what_the_switch_stops, engage_kill_switch
+
+    engage_kill_switch()
+    ended = control_lane.at_once(end_what_the_switch_stops)
+    done = control_lane.in_order(lambda: scheduler_stop(engaged=True))
+    await ended
+    return await control_lane.say_if_an_install_goes_on(await done)
+
+
+def scheduler_stop(*, engaged: bool = False) -> dict:
+    """Stop the background ingestion loop. ``engaged``: the route has set the switch already (set again here it would undo a later press to go online) and waits for a
+    stopping AI install itself."""
     # KILL SWITCH (§0.5): refuse every further fetch immediately, then stop the
     # loop. The one in-flight request finishes; nothing else leaves the machine.
     from src.ingest import activate_kill_switch
 
-    activate_kill_switch()
-    """Stop the background ingestion loop."""
+    if not engaged:
+        activate_kill_switch()
     stopped = get_scheduler().stop()
     out = {"stopped": stopped, **_status_payload()}
     # Row 1026 (R1023): the Stop button goes offline, so its answer waits for the AI install it stopped, as the airplane toggle does
     from src.llm.install_transport import offline_answer_wait
 
-    if offline_answer_wait():
+    if not engaged and offline_answer_wait():
         out["ai_install_still_running"] = True
     return out
 
 
-@router.post("/run-now")
+@router.post("/run-now", dependencies=[Depends(control_lane.refuse_if_gone)])
 def scheduler_run_now() -> dict:
     """Trigger one immediate run. Returns started=False if a run is already active."""
     from src.scheduler import memguard

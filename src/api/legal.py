@@ -98,7 +98,7 @@ def download_documents(lang: str = Query("fr")) -> Response:
 
 
 @router.get("/action-token", dependencies=[Depends(refuse_cross_site_get)])  # row 1078: never to another site's page
-def get_action_token() -> dict:
+async def get_action_token() -> dict:
     """Row 1034 (R1032): the per-start token the decline, the panic wipe and the uninstall require
     (:mod:`src.api.action_token`). Answers while locked (the /api/legal/ prefix), so the lock screen can offer them."""
     return {"token": token(), "header": ACTION_TOKEN_HEADER}

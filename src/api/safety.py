@@ -19,6 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+from src.api import control_lane
 from src.api.action_token import require_this_page
 from src.monitoring.secret_scrub import UNREADABLE_TEXT, http_detail, scrub_and_reraise
 from src.safety import settings as safety_settings
@@ -181,6 +182,34 @@ APP_CLOSING_SENTENCE = "The app is closing itself now, so that the key leaves it
 
 
 @router.post("/panic", dependencies=[Depends(require_this_page)])
+async def panic_route(body: PanicBody) -> dict:
+    """The emergency wipe, never behind another request (row 1337). Once the page, the token and the confirmation are checked, the app goes offline HERE, before the
+    erase starts, and it stays offline whatever the erase answers. Every child process is ended beside the erase, which waits for none of them."""
+    if not body.confirm:
+        raise HTTPException(status_code=400, detail=_PANIC_UNCONFIRMED)
+    from src.ingest import end_what_the_switch_stops, engage_kill_switch
+    from src.safety.children import end_every_child, start_no_more
+
+    engage_kill_switch()
+    start_no_more()
+    control_lane.at_once(end_what_the_switch_stops)
+    control_lane.at_once(end_every_child)
+    return await control_lane.wipe(lambda: _panic_and_end_once_more(body))
+
+
+def _panic_and_end_once_more(body: PanicBody) -> dict:
+    """The wipe, then the children once more: a re-index may have been starting its workers. With the wipe itself, not its request, which may be gone by then."""
+    from src.safety.children import end_every_child
+
+    try:
+        return panic(body)
+    finally:
+        control_lane.start(end_every_child)
+
+
+_PANIC_UNCONFIRMED = "set confirm=true to wipe (irreversible)"
+
+
 def panic(body: PanicBody) -> dict:
     """Irreversibly crypto-erase the local data dir (DB, keys, caches). Requires
     confirm=true, sent from the app's own page (row 1034, R1032: this server's Origin and the per-start token,
@@ -194,7 +223,7 @@ def panic(body: PanicBody) -> dict:
     response.
     """
     if not body.confirm:
-        raise HTTPException(status_code=400, detail="set confirm=true to wipe (irreversible)")
+        raise HTTPException(status_code=400, detail=_PANIC_UNCONFIRMED)
     from src.safety import panic_wipe
 
     _PANIC_RUNNING.set()
@@ -202,6 +231,9 @@ def panic(body: PanicBody) -> dict:
         report = panic_wipe(confirm=True)
     finally:
         _PANIC_RUNNING.clear()
+    from src.ingest import kill_switch_active
+
+    report["offline"] = kill_switch_active()
     _PANIC_DONE.set()
     if report.get("drive_key_in_memory") is True:
         # R813 row 389: the key to the drive's data stays in this process until it ends, so it ends now, once this answer is sent.

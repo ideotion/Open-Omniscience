@@ -1566,7 +1566,7 @@
     // toggleNetwork's body by searching for the one literal
     // `api("/api/system/network"` call there (test_airplane_toggle_gives_instant_feedback).
     async function _resolveNetState() {
-      const nm = await api("/api/system/network");
+      const nm = await api("/api/system/network", {ooNow: true});  // behind a click: oo-token.js keeps a connection free for it (row 1337)
       _paintNetwork(nm.online);   // also confirms _netStateKnown
       return nm.online;
     }

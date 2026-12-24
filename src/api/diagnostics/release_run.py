@@ -20,11 +20,13 @@ from __future__ import annotations
 import os
 from datetime import datetime
 
-from fastapi import HTTPException, Query
+from fastapi import Depends, HTTPException, Query
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
+from src.api.control_lane import refuse_if_gone
 from src.api.country_wire import CountryWireResponse as JSONResponse
+from src.ingest import arrival_epoch
 from src.jobs.background import BackgroundJob, register_job
 from src.monitoring.secret_scrub import UNREADABLE_TEXT, http_detail, passphrase_bytes
 
@@ -70,7 +72,7 @@ _RELEASE_RUN_JOB = register_job(
 )
 
 
-@router.post("/release-run")
+@router.post("/release-run", dependencies=[Depends(refuse_if_gone)])
 def release_run_start(body: ReleaseRunBody) -> JSONResponse:
     """Start the 0.4 release acceptance run as a BACKGROUND job. Returns immediately;
     poll ``/release-run/status`` (or the task manager). 409-free: an already-running
@@ -92,7 +94,7 @@ def release_run_start(body: ReleaseRunBody) -> JSONResponse:
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=http_detail(exc, "", body.passphrase, withheld=UNREADABLE_TEXT)) from None
     try:
-        job = _RELEASE_RUN_JOB.start(**body.model_dump())
+        job = _RELEASE_RUN_JOB.start(consent_epoch=arrival_epoch(), **body.model_dump())
         return JSONResponse({"started": True, "job": _p0_scrub(job)})
     except RuntimeError:
         return JSONResponse({"started": False, "job": _p0_scrub(_RELEASE_RUN_JOB.status())})
@@ -166,7 +168,7 @@ def release_run_collect_now() -> JSONResponse:
     return JSONResponse({"requested": True, **_status_payload()})
 
 
-@router.post("/release-run/resume")
+@router.post("/release-run/resume", dependencies=[Depends(refuse_if_gone)])
 def release_run_resume(body: ResumeBody | None = None) -> JSONResponse:
     """Resume an INTERRUPTED run (the app restarted mid-run): the same run id, every
     measured phase kept, the backup and the restore never redone once they finished (a
@@ -184,7 +186,7 @@ def release_run_resume(body: ResumeBody | None = None) -> JSONResponse:
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=http_detail(exc, "", passphrase, withheld=UNREADABLE_TEXT)) from None
     try:
-        job = _RELEASE_RUN_JOB.start(resume=True, passphrase=passphrase)
+        job = _RELEASE_RUN_JOB.start(resume=True, passphrase=passphrase, consent_epoch=arrival_epoch())
         return JSONResponse({"started": True, "resume": _p0_scrub(plan), "job": _p0_scrub(job)})
     except RuntimeError:
         return JSONResponse({"started": False, "job": _p0_scrub(_RELEASE_RUN_JOB.status())})

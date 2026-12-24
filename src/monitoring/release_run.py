@@ -134,6 +134,16 @@ _TICK_S = 5.0
 #: The restore child is waited for in turns of this length, and the wait READS its pipes (see
 #: ``_fresh_install_restore``): each turn is also where a cancel lands and the progress line is renewed.
 _RESTORE_POLL_S = 2.0
+#: The restore children running now: each holds the passphrase in its environment, so the emergency wipe ends them (row 1337).
+_RESTORE_CHILDREN: set[subprocess.Popen] = set()
+
+
+def end_children() -> None:
+    from src.safety.children import kill_tree
+
+    for proc in list(_RESTORE_CHILDREN):
+        kill_tree(proc)
+
 
 #: A suspend or a wall-clock change is recorded past this bound between two ticks: the
 #: session ledger's own threshold, so the run and the chronology agree on what one is.
@@ -301,6 +311,8 @@ class _Run:
     a job thread writing and a status route reading the file it persists."""
 
     def __init__(self, params: RunParams) -> None:
+        from src.ingest import kill_switch_epoch
+
         self.params = params
         self.started_at = _now_iso()
         self.run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
@@ -319,6 +331,8 @@ class _Run:
         self.sessions: list[dict[str, Any]] = [{"pid": os.getpid(), "started_at": self.started_at, "kind": "start"}]
         self.soak_stretches: list[dict[str, Any]] = []
         self.resumed = 0
+        #: How often the app had been sent offline when the person agreed to this run going online (row 1337).
+        self.consent_epoch = kill_switch_epoch()
         # RR-4: what the clocks did during the run -- a wall-clock change beside a phase,
         # a suspend inside the soak. Every duration is monotonic; these explain why a
         # wall stamp pair may disagree with it.
@@ -1247,6 +1261,11 @@ def _fresh_install_restore(
         # Raised outside the handler, so that the error has no context: the scrubbing writers withhold any exception that has a
         # ``UnicodeError`` in its chain, and would replace this reason with their fixed note.
         raise RuntimeError(spawn_refused)
+    _RESTORE_CHILDREN.add(proc)
+    from src.safety.children import kill_tree, may_start
+
+    if not may_start():
+        kill_tree(proc)  # a wipe since it was started (row 1337); registered first, so one from here on finds it
     try:
         said: tuple[bytes, bytes] | None = None
         while proc.poll() is None:
@@ -1309,6 +1328,7 @@ def _fresh_install_restore(
                 raise _PhaseError(failure, partial=result)
         return result
     finally:
+        _RESTORE_CHILDREN.discard(proc)
         if proc.poll() is None:
             # An exception got here with the child still running (the progress callback failed, a pipe
             # was held open): it must not go on writing into a directory that is about to be removed or
@@ -1335,14 +1355,36 @@ def _fresh_install_restore(
 # --------------------------------------------------------------------------- #
 
 
+_SENT_OFFLINE = "the app was sent offline after this run was started; start a run again to go online"
+
+
 def _arm_soak(run: _Run) -> dict[str, Any]:
     """The ONE seam in (the network toggle's own function: collector + wiki lane), then
     the unattended kit (the measured drain decision + the expedition log). Never a
     second way to go online."""
-    from src.api.system import set_network_mode, unattended_start
+    from fastapi import HTTPException
 
-    net = set_network_mode({"online": True})
-    armed = unattended_start({"note": run.params.note or f"0.4 release run ({run.params.profile})"})
+    from src.api.system import set_network_mode, unattended_start
+    from src.ingest import (
+        decided_at,
+        kill_switch_active,
+        kill_switch_epoch,
+        switch_engaged_after,
+    )
+
+    # The consent was given when the run was started, hours ago perhaps: an airplane press, a Stop or a wipe since then wins over it (row 1337),
+    # unless the person has gone online again themselves. The count is read BEFORE the switch, so a press between the two still wins below.
+    epoch = kill_switch_epoch()
+    if switch_engaged_after(run.consent_epoch) and kill_switch_active():
+        raise _PhaseError(_SENT_OFFLINE, partial={}, status="refused")
+    try:
+        with decided_at(epoch):
+            net = set_network_mode({"online": True})
+            armed = unattended_start({"note": run.params.note or f"0.4 release run ({run.params.profile})"})
+    except HTTPException:
+        if switch_engaged_after(epoch) or kill_switch_active():  # sent offline while this was going online
+            raise _PhaseError(_SENT_OFFLINE, partial={}, status="refused") from None
+        raise
     return {"network": net, "unattended": armed, "after": _network_state()}
 
 
@@ -2491,6 +2533,7 @@ def run_release_run(ctx: Any, **kwargs: Any) -> dict:  # noqa: C901 - the sequen
     """BackgroundJob worker. Returns ``{path, filename, report}``; the passphrase never
     lands in the returned dict."""
     resume = bool(kwargs.pop("resume", False))
+    consent_epoch = kwargs.pop("consent_epoch", None)
     _COLLECT_NOW.clear()
     if resume:
         plan = resume_preflight(str(kwargs.get("passphrase") or ""))  # ValueError -> the job records it
@@ -2502,6 +2545,8 @@ def run_release_run(ctx: Any, **kwargs: Any) -> dict:  # noqa: C901 - the sequen
         params.validate()
         run = _Run(params)
         _ledger_event("release-run", action="start", run_id=run.run_id, profile=params.profile)
+    if consent_epoch is not None:
+        run.consent_epoch = int(consent_epoch)
     params = run.params
     run.persist()
     total_phases = 8

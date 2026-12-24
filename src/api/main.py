@@ -55,7 +55,6 @@ from fastapi.responses import (
     HTMLResponse,
     PlainTextResponse,
     RedirectResponse,
-    StreamingResponse,
 )
 from fastapi.staticfiles import StaticFiles
 from prometheus_client import Counter, Gauge, Histogram, make_asgi_app
@@ -1457,7 +1456,16 @@ metrics_app = make_asgi_app()
 app.mount("/metrics", metrics_app)
 
 # Rate limiter setup
-from src.api.export_slots import ExportCutLayer  # row 798, registered with the middlewares below
+from src.api.cross_site import refuse_cross_site_get
+from src.api.export_slots import (
+    ARTICLES,
+    ExportCutLayer,
+    ExportSlot,
+    HeldFile,
+    Reader,
+    export_reader,
+    export_slot,
+)  # row 798, registered with the middlewares below
 from src.api.ratelimit import limiter
 
 app.state.limiter = limiter
@@ -1667,6 +1675,9 @@ async def csrf_and_security_headers(request: Request, call_next):
     # same port as the Host header), refuse. Requests with no Origin/Referer (CLI,
     # same-origin server-side) pass this first check, and then need the per-start token like every other (row 1078).
     if request.method in _STATE_CHANGING:
+        from src.ingest import note_request_arrival
+
+        note_request_arrival()  # row 1337: a request to go online that then waits loses to an airplane press made meanwhile
         # A header that is PRESENT but names no host is a browser telling us it will not say where the request came
         # from: ``Origin: null`` (a sandboxed iframe, a ``file://`` page, a redirect across origins) parses to no
         # hostname, and the old test (``host is not None``) read that as "no Origin sent" and let it through. Only an
@@ -4080,8 +4091,13 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
     ui_lang: str | None = None,
     sense: list[str] | None = Query(None),
     literal_cap: bool = True,
+    # Row 1337: with one slot, another site's page could keep the person's own export out. First, so that refusing it waits for no thread.
+    _here: None = Depends(refuse_cross_site_get),
     adv: AdvancedSearch = Depends(advanced_search_params),
+    # Row 1337: one at a time, claimed BEFORE the session (a refused request never takes a connection), and ended when its reader has gone.
+    slot: ExportSlot = Depends(export_slot(ARTICLES)),
     db: Session = Depends(get_db),
+    reader: Reader = Depends(export_reader),
 ):
     """
     Export articles in CSV or JSON format with advanced filters.
@@ -4146,6 +4162,7 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
     export_capped: dict = {}  # R864: filled when more articles match than the search ranks
     export_cov: dict = {}  # R1044: filled when segment files were searched
     export_exact_total: int | None = None  # row 1137 (R1080): the "Matches Total" column, empty when not known
+    reader.reads_from(db.connection().connection.driver_connection)
     ids_cut = False  # row 1137: an explicit id set longer than the export's bound
 
     if ids:
@@ -4280,7 +4297,7 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
         )
         cap_applied = "true" if file_capped else "false"
         matches_total = "" if export_exact_total is None else str(export_exact_total)
-        for a in articles:
+        for a in reader.each(articles):
             writer.writerow(
                 [
                     a.id,
@@ -4300,8 +4317,8 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             )
         from src.utils.export_envelope import envelope_headers
 
-        return StreamingResponse(
-            iter([stream.getvalue()]),
+        return HeldFile(
+            stream.getvalue().encode("utf-8"),
             media_type="text/csv",
             headers={
                 # R1080: a capped file says so in its name too.
@@ -4342,14 +4359,14 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             # Queue item 61: where the page was fetched from, after its redirects (null when not recorded).
             "fetched_host": a.fetched_host,
         }
-        for a in articles
+        for a in reader.each(articles)
     ]
     body = envelope(kind="articles", query=envelope_query, count=len(rows), payload=rows)
     body["ordering"] = ordering
     if cap_note:
         body["candidate_cap"] = export_capped["cap"]
         body["cap_note"] = cap_note
-    return JSONResponse(content=body)
+    return HeldFile(bytes(JSONResponse(content=body).body), media_type="application/json")
 
 
 @app.get("/api/articles/{article_id}/view", response_class=HTMLResponse)
@@ -5931,6 +5948,21 @@ def _serve() -> None:
     except Exception as exc:  # noqa: BLE001 - a guard that cannot be engaged never blocks startup; the boot record says so
         log_failure(logger, "could not engage the core-dump guard", exc, level=logging.DEBUG)
 
+    # Row 1336: whose session this folder's records belong to, before anything below writes to it. uvicorn runs the whole start before it tries the port, so a second
+    # launch used to close the running session's records, find the port taken and stamp them "clean", which hid a later crash. The same address again, and
+    # answering: say so and end, status 0 (the launcher opens the browser on the running one). Another address is a second server, which R176 allows.
+    host = os.getenv("OO_HOST", "127.0.0.1")
+    port = int(os.getenv("OO_PORT", "8000"))
+    from src.monitoring.forensics import claim_session
+
+    try:
+        running = claim_session(host, port, say=lambda text: print(text, flush=True))
+    except KeyboardInterrupt:  # Ctrl-C while it waits for the other one: nothing has been started
+        raise SystemExit(130) from None
+    if running is not None:
+        print(f"Open Omniscience is already running at http://{host}:{port} (process {running['pid']}). Nothing was started.")
+        return
+
     # The boot reading of the -wal, before anything opens the store (since row 1076 the lifespan's background open does, after the server
     # starts): that connection makes a new -wal or deletes the leftover one, so a later reading would describe this process and not the
     # previous end.
@@ -5996,8 +6028,6 @@ def _serve() -> None:
     global _BOOT_IN_BACKGROUND
     _BOOT_IN_BACKGROUND = True
 
-    host = os.getenv("OO_HOST", "127.0.0.1")
-    port = int(os.getenv("OO_PORT", "8000"))
     if host not in ("127.0.0.1", "localhost", "::1"):
         # Row 1068 (R1029): said plainly. The API never checks who is asking, so a bind beyond loopback hands the whole app to the network.
         logger.warning(
@@ -6041,6 +6071,10 @@ def _serve() -> None:
 
         note_fatal_exception(exc)
         raise
+    finally:
+        from src.api import control_lane
+
+        control_lane.finish_wipes(lambda text: print(text, flush=True))  # row 1337
 
 
 # Row 1119: memory snapshots name the route TEMPLATE a request thread is serving (never a value of the request). Here,

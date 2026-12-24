@@ -22,6 +22,7 @@ There is exactly one network path and no raw-requests bypass.
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import ipaddress
 import json
 import logging
@@ -32,7 +33,7 @@ import sys
 import threading
 import time
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -1038,11 +1039,24 @@ def note_transport_refusal() -> None:
 
 
 def activate_kill_switch() -> None:
+    """Go offline: the switch, then everything that ends what is already under way."""
+    engage_kill_switch()
+    end_what_the_switch_stops()
+
+
+def engage_kill_switch() -> None:
+    """The switch alone: a flag and a count, in memory, so it may be set on the event loop the moment a request to go offline arrives (row 1337). From here on every
+    new fetch is refused. The caller owes :func:`end_what_the_switch_stops`, on a thread: that half closes connections and ends children."""
     global _KILL_EPOCH, _LAST_ENGAGED
     with _KILL_EPOCH_LOCK:
         _KILL.set()
         _KILL_EPOCH += 1
         _LAST_ENGAGED = _KILL_EPOCH
+
+
+def end_what_the_switch_stops() -> None:
+    """The second half of going offline: the remembered answers, the egress window, the AI installs, the pooled connections and the mailbox pulls. Never raises, and
+    never engages the switch itself, so one that runs late cannot undo a later, deliberate press to go online."""
     # The resolver-blip memory (src/ingest/dns_stale.py) is emptied too: going offline is
     # where a network change usually passes, and an answer from the old network must not be
     # handed back on the new one.
@@ -1070,6 +1084,13 @@ def activate_kill_switch() -> None:
 
         stop_running_installs("offline")
     except Exception:  # noqa: BLE001, S110 - the kill switch must engage no matter what
+        pass
+    # The readers of fetched PDFs end too (row 1337); the re-index and import-analysis workers go on: they fetch nothing.
+    try:
+        pdf = sys.modules.get("src.ingest.pdf")
+        if pdf is not None:
+            pdf.end_children(fetched_only=True)
+    except Exception:  # noqa: BLE001, S110 - as above
         pass
     # No keep-alive connection is left idle to be reused after the Stop (R638). After the switch is set, so a request that takes a
     # connection from a pool between the two meets the putrequest guard instead.
@@ -1114,6 +1135,31 @@ def kill_switch_active() -> bool:
     return _KILL.is_set()
 
 
+#: The engagement count when the request being served ARRIVED (row 1337), set by the HTTP layer; ``None`` outside a request.
+_ARRIVAL_EPOCH: contextvars.ContextVar[int | None] = contextvars.ContextVar("oo_kill_switch_arrival_epoch", default=None)
+
+
+def note_request_arrival() -> None:
+    """Remember the engagement count for the request about to be served. A request can wait for its turn; what it decides about the network was decided when it was sent."""
+    _ARRIVAL_EPOCH.set(_KILL_EPOCH)
+
+
+def arrival_epoch() -> int:
+    """The engagement count to test a request to go online against: as it was when the request arrived, or now where there is none."""
+    epoch = _ARRIVAL_EPOCH.get()
+    return _KILL_EPOCH if epoch is None else epoch
+
+
+@contextlib.contextmanager
+def decided_at(epoch: int) -> Iterator[None]:
+    """For a job that goes online on a consent given earlier: inside, :func:`arrival_epoch` answers ``epoch``, the count when that consent reached the server."""
+    before = _ARRIVAL_EPOCH.set(epoch)
+    try:
+        yield
+    finally:
+        _ARRIVAL_EPOCH.reset(before)
+
+
 def kill_switch_epoch() -> int:
     """How many times the switch was engaged, or a request was refused because the fetch mode changed (row 1349), in this process:
     capture it before a request (R614)."""
@@ -1138,6 +1184,12 @@ def kill_switch_engaged_since(epoch: int) -> bool:
 def _switch_itself_engaged_since(epoch: int) -> bool:
     """:func:`kill_switch_engaged_since` for the switch alone, for a refusal that names it."""
     return kill_switch_active() or _LAST_ENGAGED > epoch
+
+
+def switch_engaged_after(epoch: int) -> bool:
+    """Whether the switch was engaged after ``epoch`` was captured, whatever it is now, and nothing else: not a refusal over a changed fetch mode (row 1349), which moves
+    the count too. For a caller that acts while the switch is engaged (the AI-install window, row 1337)."""
+    return _LAST_ENGAGED > epoch
 
 
 def fetch_mode_changed_since(epoch: int) -> bool:
