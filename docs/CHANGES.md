@@ -82,8 +82,9 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   hash without checking it (0.4.0 on). No verification passes falsely. Restore only backups you trust.
 - **A dossier's signed file can be newer than its review** (row 1319): when the signed evidence file of an item's
   dossier is saved, only its articles are compared with the review. If the dossier's own names, totals or places
-  change between the review and the save, the file holds the newer ones. Compare the file with the dossier page after
-  saving. Affected: 0.6.0 and 0.7.0.
+  change between the review and the save, the file holds the newer ones. Nor does the save notice a signing key that
+  was replaced since the review (row 1332): the message after saving shows the key that signed. Compare the file with
+  the dossier page, and the key with the review, after saving. Affected: 0.6.0 and 0.7.0.
 
 ### Updating from 0.6.0
 
@@ -507,16 +508,16 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   crafted PDF can still make the app use a lot of memory and time in other ways, which 0.7.0 bounds further (row
   1276). Until then, import PDFs only from sources you trust, and pause tracking of law sources you do not trust; stop
   the job or the app if it slows sharply.
-- **Watches on very broad searches** (row 1138): a watch whose search matches more than 20,000 articles can count
-  too few new matches, or never fire, when its recent matches rank outside the best 20,000. This is in 0.2.0 to
-  0.6.0, and a fix is planned for a later release. Until then, narrow a broad watch so that it matches fewer than 20,000 articles.
+- **Watches on very broad searches** (row 1138): a watch whose search matches more than 20,000 articles can count too
+  few new matches, or never fire, when its recent matches rank outside the best 20,000. This is in 0.2.0 to 0.6.0, and
+  is fixed in 0.7.0. Until you update, narrow a broad watch so that it matches fewer than 20,000 articles.
 - **Evidence bundles and methods appendices from large searches** (rows 1135, 1136): a signed evidence bundle or a
   methods appendix made from a search with more than 20,000 matches holds only the 20,000 best matches, and the
-  appendix's "Articles selected" counts only those. This is in 0.2.0 to 0.6.0, and a fix is planned for a later release. Until
-  then, keep the search under 20,000 matches, and make any such bundle or appendix again once the fix is released.
+  appendix's "Articles selected" counts only those. This is in 0.2.0 to 0.6.0, and is fixed in 0.7.0. Until you
+  update, keep the search under 20,000 matches, and make any such bundle or appendix again with 0.7.0.
 - **Exports from a filtered analysis window** (row 1180): an export or an appendix made from a filtered analysis
-  window holds the whole query, every source, language and date, not just the filtered view. A fix is planned for a
-  later release.
+  window holds the whole query, every source, language and date, not just the filtered view. This is in 0.2.0 to
+  0.6.0, and a fix is planned for a later release.
 - **Evidence bundles and methods appendices from a search, in other languages** (row 1222; added after the release
   commit): a methods appendix or evidence bundle made from a search reads the query's words literally, while Search
   also adds forms in other languages, so the file can hold fewer articles than Search listed. This is in 0.4.0 to
@@ -568,9 +569,9 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
 - **Other security faults found later** (added after the release commit): the 0.7.0 section's "Security and privacy"
   list names the security faults fixed in 0.7.0, with the versions they affect where known; this list repeats only
   some of them.
-- **Memory during the background source check** (row 1111 follow-up): on a very large library, the background check that
-  qualifies sources can still use a lot of memory, because it loads the list of every article of every source it
-  checks at once. This is in 0.3.0 to 0.6.0, and a fix is planned for a later release.
+- **Memory during the background source check** (row 1111 follow-up): on a very large library, the background check
+  that qualifies sources can still use a lot of memory, because it loads the list of every article of every source it
+  checks at once. This is in 0.3.0 to 0.6.0, and is fixed in 0.7.0.
 
 ### Updating from 0.5.0
 
