@@ -63,6 +63,12 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   outside the app's install folder: a folder set with OO_AUDIT_DIR, or, for a pip install, the audit folder next to
   the installed package. Delete the app's log files there by hand (api.log and the other .log files, rotated copies
   included), knowing a plain delete does not overwrite them. Affected: 0.7.0.
+- **Custody records after a restore without the optional post-quantum library** (row 1304): without that library, a
+  restore does not place the backup's custody signing key, so on the new machine the old custody records read as
+  signed by another installation. It is a false alarm, never a false pass: the records themselves are unchanged and
+  the key stays in the backup.
+- **Custody chain names in a backup** (row 1306): a backup can give its custody chains any name it likes; the name
+  proves nothing about who signed them.
 
 ### Updating from 0.6.0
 
@@ -171,19 +177,20 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   source archive on the Releases page. The app folder is now deleted only when it is the app's own install folder;
   otherwise it is kept, and the preview, the confirmation and the result say so and why, with `pip uninstall
   open-omniscience` on a pip install. Installs made with git and install.sh, or with the offline installer, were not
-  affected. Affected: 0.2.0 to 0.5.0 (wheels were published for each).
-- **Uninstall and other disks** (row 1289; also on the 0.6.0 release line): the uninstall no longer goes into another
-  disk or mount point found inside the folders it removes: anything there on another disk or file system, a mount
-  point, or on Windows a junction or volume mount point, is kept untouched, and the preview and the uninstall log name
-  it (in Secure mode your data folder and columnar store are still wiped wherever they are, as you chose them). On
-  Windows a OneDrive placeholder, a deduplicated or a compressed file counts as an ordinary file: a Secure overwrite
-  of a cloud-synced file may reach only the local copy. Affected: 0.2.0 to 0.5.0 (on Windows, Secure mode only, with a
-  junction or a mounted drive folder inside the data folder; this rests on reading the code).
+  affected. Affected: 0.2.0 to 0.5.0 (wheels were published for each); fixed in 0.6.0.
+- **Uninstall and other disks** (row 1289; also on the 0.6.0 release line): the in-app uninstall (Settings, or
+  declining the legal terms) no longer goes into another disk or mount point found inside the folders it removes:
+  anything there on another disk or file system, a mount point, or on Windows a junction or volume mount point, is
+  kept untouched, and the preview and the uninstall log name it (in Secure mode your data folder and columnar store
+  are still wiped wherever they are, as you chose them). On Windows a OneDrive placeholder, a deduplicated or a
+  compressed file counts as an ordinary file: a Secure overwrite of a cloud-synced file may reach only the local copy.
+  Affected: 0.2.0 to 0.5.0 (on Windows, Secure mode only, with a junction or a mounted drive folder inside the data
+  folder; this rests on reading the code).
 - **Key files read with a bound** (row 1293; also on the 0.6.0 release line): a key file placed in the app's data
   folder could make an evidence export, a methods appendix with its bundle, or a custody signature take minutes before
   the app refused it, and in builds after 0.5.0 a backup carrying such a key file could make its import take minutes.
   The app now reads a key file only in the forms it writes itself, refuses any other first, and an import names the
-  reason a carried key was left out. Affected: 0.2.0 to 0.5.0.
+  reason a carried key was left out. Affected: 0.2.0 to 0.5.0; fixed in 0.6.0.
 - **An unusable evidence key is named** (row 1199): a methods appendix asked to include its signed evidence bundle,
   and a signed evidence export, say in your language that the evidence signing key could not be used, so nothing was
   signed and no new key was made, when the key file is damaged, of another kind, or uses an algorithm the app cannot
@@ -463,20 +470,16 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
 
 ### Known in this release
 
-- **A pypdf advisory: hostile PDFs can use a very large amount of memory** (row 1275; added after the release commit;
-  the advisory's case is fixed in 0.7.0): every pypdf before 7.2.0 has an advisory (CVE-2026-150312,
-  GHSA-vxwm-8m4v-3m2w), and a related flaw remained until pypdf 7.3.1. A deliberately malformed PDF can make the app
-  use a very large amount of memory, for a long time, while it reads the PDF's text. In one test on one machine, a 24
-  KB file used about 290 MB and took 13 seconds, and a 70 KB file used about 870 MB. The advisory reports memory
-  exhaustion only. It reaches the app through PDFs you import, through PDF pages of the laws you track, which are
-  fetched from third-party servers without a click for each page, and, in 0.6.0, through the four IPCC summary PDFs
-  fetched when you click. This is in 0.2.0 and 0.3.0 when the optional [pdf] extra is installed, and in 0.4.0, 0.5.0
-  and 0.6.0. 0.7.0 requires pypdf 7.4.2, which fixes the case the advisory describes, and reads every PDF's text layer
-  in a separate process held to a time limit, and to a memory limit on Linux and Windows (row 1276), so a crafted PDF
-  is refused instead of exhausting the computer (the optional OCR fallback for imported scans still runs in the app's
-  own process). A PDF that earlier versions imported with some pages silently missing is now refused as a whole, and
-  the import report says why; copies already stored by earlier versions may be missing pages and are not re-checked.
-  Until you update, import PDFs only from sources you trust, and pause tracking of law sources you do not trust; stop
+- **Hostile PDFs can still use a lot of memory** (rows 1275, 1276; pypdf 7.4.2 ported onto the release line after
+  `cd65cb990`): every pypdf before 7.2.0 has an advisory (CVE-2026-150312, GHSA-vxwm-8m4v-3m2w), and a related flaw
+  remained until pypdf 7.3.1: a deliberately malformed PDF can make the app use a very large amount of memory, for a
+  long time, while it reads the PDF's text (in one test on one machine, a 24 KB file used about 290 MB and took 13
+  seconds, and a 70 KB file used about 870 MB). It reaches the app through PDFs you import, through PDF pages of the
+  laws you track, which are fetched from third-party servers without a click for each page, and, in this release,
+  through the four IPCC summary PDFs fetched when you click. It is in 0.2.0 and 0.3.0 when the optional [pdf] extra is
+  installed, and in 0.4.0 and 0.5.0. This release requires pypdf 7.4.2, which fixes the case the advisory describes; a
+  crafted PDF can still make the app use a lot of memory and time in other ways, which 0.7.0 bounds further (row
+  1276). Until then, import PDFs only from sources you trust, and pause tracking of law sources you do not trust; stop
   the job or the app if it slows sharply.
 - **Watches on very broad searches** (row 1138): a watch whose search matches more than 20,000 articles can count
   too few new matches, or never fire, when its recent matches rank outside the best 20,000. This is in 0.2.0 to
@@ -512,6 +515,17 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   upkeep was still running could end the app with an error after its clean shutdown (the app's error window; on macOS,
   'Python quit unexpectedly'). The error came after the app had saved and closed its data; no data loss from it is
   known. Fixed in 0.7.0.
+- **The command-line and icon uninstall can still cross into another disk** (row 1301): `./install.sh --uninstall`,
+  which the desktop uninstall icon runs on Linux and macOS, and `install.ps1 -Uninstall` on Windows remove the
+  virtualenv and the app folder without the app's checks, so a folder or a disk mounted or linked inside them is
+  deleted too. Before uninstalling that way, unmount or remove anything mounted or linked inside those folders, or use
+  the in-app uninstall in Settings.
+- **Custody records after a restore without the optional post-quantum library** (row 1304): without that library, a
+  restore does not place the backup's custody signing key, so on the new machine the old custody records read as
+  signed by another installation. It is a false alarm, never a false pass: the records themselves are unchanged and
+  the key stays in the backup.
+- **Custody chain names in a backup** (row 1306): a backup can give its custody chains any name it likes; the name
+  proves nothing about who signed them.
 - **Other security faults found later** (added after the release commit): the 0.7.0 section's "Security and privacy"
   list names the security faults fixed in 0.7.0, with the versions they affect where known; this list repeats only
   some of them.
@@ -582,21 +596,22 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   installed the app with pip from a wheel or source archive on the Releases page, rather than with git and install.sh,
   the Full and Secure uninstall modes deleted the whole Python packages folder the app was installed into, with every
   other package in it. Now the app folder is deleted only when it holds the app's own install files and is not, nor
-  holds, a Python packages folder or another Python environment, nor sits inside a Python installation's folder, nor
-  is or holds your home folder or a drive's root; otherwise it is kept, and the preview, the confirmation and the
-  result say so and why. On a pip install they show the command that removes the app: `pip uninstall
-  open-omniscience`. Installs made with git and install.sh, or with the offline installer, were not affected. With
-  0.2.0 to 0.5.0, remove a pip install with `pip uninstall open-omniscience` only, never with the app's Full or Secure
-  mode.
+  holds, a Python packages folder or the Python environment the app is running from, nor sits inside that Python's
+  installation folder, nor is or holds your home folder or a drive's root; otherwise it is kept, and the preview, the
+  confirmation and the result say so and why. On a pip install they show the command that removes the app: `pip
+  uninstall open-omniscience`. Installs made with git and install.sh, or with the offline installer, were not
+  affected. With 0.2.0 to 0.5.0, remove a pip install with `pip uninstall open-omniscience` only, never with the app's
+  Full or Secure mode.
 - **Uninstall and other disks** (row 1289; ported onto the release line after `cd65cb990`): in 0.2.0 to 0.5.0:
   Uninstalling can delete files on another disk. On Linux and macOS, if a folder or a disk is mounted inside the app
   folder, the app's virtualenv or (Secure mode) the data folder, the uninstall goes into it and deletes what is there;
   Secure mode also overwrites it. On Windows, Secure mode does the same with a junction or a mounted drive folder
   inside the data folder. Before uninstalling, unmount or remove anything mounted or linked inside those folders.
-  Fixed in 0.6.0: anything inside those folders that is on another disk or file system, a mount point, or on Windows a
-  junction or volume mount point, is kept untouched (on Windows, from reading the code and the Windows-only tests,
-  which do not run on every change), and the preview and the uninstall log name it (in Secure mode your data folder
-  and columnar store themselves are still wiped wherever they are, as you chose them).
+  Fixed in 0.6.0 for the in-app uninstall (Settings, or declining the legal terms): anything inside those folders that
+  is on another disk or file system, a mount point, or on Windows a junction or volume mount point, is kept untouched
+  (on Windows, from reading the code and the Windows-only tests, which do not run on every change), and the preview
+  and the uninstall log name it (in Secure mode your data folder and columnar store themselves are still wiped
+  wherever they are, as you chose them).
 - **Key files read with a bound** (row 1293; ported onto the release line after `cd65cb990`): in 0.2.0 to 0.5.0, a key
   file placed in the app's data folder could make an evidence export, a methods appendix with its bundle, or a custody
   signature take minutes before the app refused it (a large RSA key costs minutes of prime checks, and a

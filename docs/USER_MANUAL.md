@@ -2101,8 +2101,8 @@ Official **figures** are not here at all — they are data, so they live under
     installer creates next to the two app launchers.
     The modes that delete the app folder delete it only when it is the app's own install folder
     (it holds the app's `install.sh`, its code and a `pyproject.toml` naming `open-omniscience`, and is
-    not, nor holds, a Python packages folder or another Python environment, nor sits inside a Python
-    installation's folder, nor is or holds your home folder or a drive's root). Otherwise the folder is
+    not, nor holds, a Python packages folder or the Python environment the app is running from, nor sits
+    inside that Python's installation folder, nor is or holds your home folder or a drive's root). Otherwise the folder is
     kept (and the virtualenv in it too, unless the folder holds the app's own files, is not, does not sit
     in and does not hold a Python packages folder, and is not and does not hold your home folder or a
     drive's root), and the preview and the result say why (while the app is
@@ -2111,8 +2111,10 @@ Official **figures** are not here at all — they are data, so they live under
     installed the app with pip from a wheel or source archive on the Releases page, remove it with
     `pip uninstall open-omniscience` (0.7, row 1288; earlier releases deleted the whole packages
     folder there).
-    The uninstall never crosses into another disk: anything inside a folder it removes that is on another disk or file system,
+    The in-app uninstall never crosses into another disk: anything inside a folder it removes that is on another disk or file system,
     a mount point, or on Windows a junction or volume mount point, is kept untouched, and the preview and the uninstall log name it (0.7, row 1289).
+    `./install.sh --uninstall`, the desktop uninstall icon and `install.ps1 -Uninstall` do not have these checks yet: they
+    can delete what is mounted or linked inside those folders, so unmount or remove it first (row 1301).
     Your data folder and columnar store themselves are wiped in Secure mode wherever they are, even on another disk, as you chose them.
     On Windows a OneDrive placeholder, a deduplicated or a compressed file counts as an ordinary file: a Secure overwrite of a
     cloud-synced file may reach only the local copy, and copies already synced to the cloud are not touched.
