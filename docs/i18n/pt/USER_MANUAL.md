@@ -2910,10 +2910,11 @@ As quatro são **puras** (sem banco de dados, sem rede), testadas por propriedad
 #### Como o texto quase idêntico é encontrado e com que frequência isso falha
 
 Cada artigo é cortado em sequências de cinco palavras. A sobreposição de dois artigos é o número de
-sequências que eles compartilham, dividido pelo número de sequências diferentes existentes nos dois.
-O app estima essa sobreposição a partir de 128 valores de hash por artigo, então todo número tem um
-erro. Dois artigos são unidos quando a estimativa chega a 0,5, 0,6 ou 0,7, conforme a visualização.
-O erro foi medido em 3.000 pares de textos inventados de 600 palavras para cada linha:
+sequências que eles compartilham, dividido pelo número total de sequências diferentes dos dois
+artigos juntos. O app estima essa sobreposição a partir de 128 valores de hash por artigo, então
+todo número tem um erro. Dois artigos são unidos quando a estimativa chega a 0,5, 0,6 ou 0,7,
+conforme a visualização. O erro foi medido em 3.000 pares de textos inventados de 600 palavras para
+cada linha:
 
 | Sobreposição real | 19 de cada 20 estimativas a no máximo | Unidos com 0,5 (%) | Unidos com 0,6 (%) | Unidos com 0,7 (%) |
 |---|---|---|---|---|
@@ -2932,15 +2933,20 @@ use a tabela como orientação. Alguns artigos unidos em cadeia (A com B, B com 
 mesmo que A e C sejam diferentes. Você pode repetir a medição com `python
 scripts/near_dup_error_table.py`.
 
-**Da versão 0.2.0 até esta correção, o app usava um método anterior com erros muito maiores.** No
-mesmo teste, com 0,7, ele unia 3 % dos pares que compartilhavam só 10 % do texto e 32 % dos que
-compartilhavam metade, e deixava passar 11 % dos pares que compartilhavam 90 %. Por isso, os grupos
-encontrados agora podem diferir dos mostrados antes. Um agrupamento que você aplicou antes é mantido
-e sinalizado no painel, nunca desfeito por você. Uma pista fixada no rascunho e um boletim salvo
-mantêm seu texto, com um aviso ao lado. Um pacote com a trilha de uma afirmação exportado por uma
-versão anterior continua passando na verificação, porque foi esse arquivo que foi assinado, mas a
-verificação informa que ele foi feito com o método anterior.
+Pequenas edições espalhadas pelo texto reduzem depressa a sobreposição: com uma palavra em cada
+vinte alterada, restam cerca de 60 %, então uma cópia assim não é unida com 0,7. O chinês e o
+japonês são escritos sem espaços; neles, uma sequência são cinco trechos de texto entre sinais de
+pontuação, e uma cópia editada passa despercebida com mais frequência. Em hindi e bengali, as
+palavras também são cortadas nos sinais vocálicos, então as sequências são mais curtas.
 
+**Da versão 0.2.0 até esta correção, o app usava um método anterior com erros muito maiores.** No
+mesmo teste, com 0,7, ele unia 3 % dos pares com sobreposição de só 10 % e 32 % dos pares com 50 %,
+e deixava passar 11 % dos pares com 90 %. Por isso, os grupos encontrados agora podem diferir dos
+mostrados antes. Um agrupamento que você aplicou antes é mantido e sinalizado no painel, e nunca é
+desfeito automaticamente. Uma pista fixada no rascunho e um boletim salvo mantêm seu texto, com um
+aviso ao lado. Um pacote com o rastro de uma afirmação exportado por uma versão anterior continua
+passando na verificação, porque foi esse arquivo que foi assinado, mas a verificação informa que ele
+foi feito com o método anterior.
 ### A antiamplificação é **guiada pelo usuário** (o app propõe → você decide)
 
 A antiamplificação **nunca** é uma transformação silenciosa que o app executa e que você apenas

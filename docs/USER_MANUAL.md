@@ -3059,10 +3059,10 @@ All four are **pure** (no DB, no network), property-tested, and carry method + c
 #### How near-identical text is found, and how often it is wrong
 
 Each article is cut into runs of five words. The overlap of two articles is the number of runs they
-share, divided by the number of different runs in both. The app estimates this overlap from 128 hash
-values per article, so every figure has an error. Two articles are joined when the estimate reaches
-0.5, 0.6 or 0.7, depending on the view. The error was measured on 3,000 pairs of invented 600-word
-texts for each line:
+share, divided by the number of different runs in the two articles taken together. The app estimates
+this overlap from 128 hash values per article, so every figure has an error. Two articles are joined
+when the estimate reaches 0.5, 0.6 or 0.7, depending on the view. The error was measured on 3,000
+pairs of invented 600-word texts for each line:
 
 | True overlap | 19 estimates in 20 were within | Joined at 0.5 (%) | Joined at 0.6 (%) | Joined at 0.7 (%) |
 |---|---|---|---|---|
@@ -3080,13 +3080,18 @@ joined at 0.7 about half the time. Real articles vary in length and repeat thems
 table as a guide. A few articles joined in a chain (A with B, B with C) form one group even when A
 and C differ. You can repeat the measurement with `python scripts/near_dup_error_table.py`.
 
+Small edits spread through a text lower the overlap quickly: with one word in twenty changed, about
+60 % is left, so such a copy is not joined at 0.7. Chinese and Japanese are written without spaces,
+so there a run is five stretches of text between punctuation marks, and an edited copy is missed
+more often. In Hindi and Bengali words are also cut at vowel signs, so the runs are shorter.
+
 **From 0.2.0 until this correction, the app used a method with much larger errors.** In the same
-test, at 0.7, it joined 3 % of the pairs that shared only 10 % of their text and 32 % of those that
-shared half, and it missed 11 % of the pairs that shared 90 %. Groups found now can therefore differ
-from those shown before. A collapse you applied earlier is kept and marked on the desk, and never
-undone for you. A Lead pinned to the draft and a saved bulletin keep their text, with a mark beside
-it. A claim trail bundle exported by an earlier version still verifies, because the file is what was
-signed, but the check says that it was made with the earlier method.
+test, at 0.7, it joined 3 % of the pairs with an overlap of only 10 % and 32 % of those with 50 %,
+and it missed 11 % of the pairs with 90 %. Groups found now can therefore differ from those shown
+before. A collapse you applied earlier is kept and marked on the desk, and never undone for you. A
+Lead pinned to the draft and a saved bulletin keep their text, with a mark beside it. A claim trail
+bundle exported by an earlier version still verifies, because the file is what was signed, but the
+check says that it was made with the earlier method.
 
 ### Anti-amplification is **user-guided** (propose → you dispose)
 

@@ -115,9 +115,10 @@ def _change(fn) -> set[str]:
     return set(sigs)
 
 
-def apply_collapse(signature: str) -> set[str]:
-    """Apply a proposed collapse (the user's explicit action)."""
-    return _change(lambda sigs: sigs.update({signature: NEAR_DUP_METHOD}))
+def apply_collapse(signature: str, *, method: str | None = None) -> set[str]:
+    """Apply a proposed collapse (the user's explicit action). ``method`` is the near-identical method the proposal named:
+    a page left open since before the update names none, and its group is then marked as found with the earlier one."""
+    return _change(lambda sigs: sigs.update({signature: method if method == NEAR_DUP_METHOD else None}))
 
 
 def revert_collapse(signature: str) -> set[str]:
@@ -156,6 +157,7 @@ def collapse_status(session, **kwargs) -> dict:
         # Kept from the earlier method and matching no group found now: they change nothing until one matches again.
         "applied_earlier_unmatched": len(earlier - {a["signature"] for a in actors}),
         "earlier_method_note": EARLIER_METHOD_NOTE,
+        "near_identical_method": NEAR_DUP_METHOD,  # sent back with an apply
         "actors": actors,
     }
 

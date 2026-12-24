@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 from src.briefing.card import earlier_method_notes
 from src.monitoring.secret_scrub import log_failure
 from src.safety.file_lock import atomic_replace, holding
+from src.signals.near_dup import NEAR_DUP_METHOD
 
 _LOG = logging.getLogger(__name__)
 
@@ -51,8 +52,9 @@ def draft_view() -> dict:
     """The draft for the page: a card made with the earlier near-identical method carries ``notes`` that say so. They are
     worked out here and never stored."""
     draft = load_draft()
-    for item in draft["items"]:
-        if notes := earlier_method_notes(item["card"].get("type"), item["card"]):
+    for item in draft["items"] if isinstance(draft["items"], list) else []:
+        card = item.get("card") if isinstance(item, dict) else None
+        if isinstance(card, dict) and (notes := earlier_method_notes(card.get("type"), card)):
             item["notes"] = notes
     return draft
 
@@ -75,7 +77,8 @@ def add_card(card: dict, *, note: str = "") -> dict:
             if note:
                 item["note"] = note
             stored = item["card"]
-            if earlier_method_notes(stored.get("type"), stored) and not earlier_method_notes(card.get("type"), card):
+            corrected = card.get("type") == stored.get("type") and card.get("near_identical_method") == NEAR_DUP_METHOD
+            if corrected and earlier_method_notes(stored.get("type"), stored):
                 item["card"] = card
             return _save(draft)
     draft["items"].append({"card": card, "note": note, "added_at": datetime.now(UTC).isoformat()})

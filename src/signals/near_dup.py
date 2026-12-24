@@ -38,7 +38,7 @@ from random import Random
 # From 2026-06-12 to 2026-12-24 (0.2.0 on) the family was (a*x + b) mod (2^61 - 1) with a, b < 2^31 and x cut to 32
 # bits. That product hardly ever passes the modulus, so a slot was a straight line, not a shuffle: one shingle, the
 # smallest, decided about half of the 128 slots. The estimate was right on average and 6 to 7 times too spread out: at the
-# 0.7 threshold it joined 30 % of the pairs that shared half their text and missed 20 % of those that shared four fifths.
+# 0.7 threshold it joined 32 % of the pairs with a true overlap of 0.5 and missed 20 % of those with 0.8.
 # scripts/near_dup_error_table.py measures both kinds of error; tests/test_near_dup_error_rates.py pins them.
 _MASK64 = (1 << 64) - 1
 _MIX_1 = 0xBF58476D1CE4E5B9

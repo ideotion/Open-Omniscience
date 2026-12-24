@@ -2904,10 +2904,10 @@ Keempatnya **murni** (tanpa DB, tanpa jaringan), diuji berbasis properti, dan me
 #### Cara teks nyaris identik ditemukan, dan seberapa sering hasilnya salah
 
 Setiap artikel dipotong menjadi rangkaian lima kata. Tumpang tindih dua artikel adalah jumlah
-rangkaian yang sama-sama dimiliki, dibagi jumlah rangkaian berbeda pada keduanya. Aplikasi
-memperkirakan tumpang tindih ini dari 128 nilai hash per artikel, jadi setiap angka punya galat. Dua
-artikel digabung bila perkiraannya mencapai 0,5, 0,6, atau 0,7, tergantung tampilannya. Galat diukur
-pada 3.000 pasang teks rekaan 600 kata untuk setiap baris:
+rangkaian yang sama-sama dimiliki, dibagi jumlah rangkaian berbeda pada kedua artikel jika
+digabungkan. Aplikasi memperkirakan tumpang tindih ini dari 128 nilai hash per artikel, jadi setiap
+angka punya galat. Dua artikel digabung bila perkiraannya mencapai 0,5, 0,6, atau 0,7, tergantung
+tampilannya. Galat diukur pada 3.000 pasang teks rekaan 600 kata untuk setiap baris:
 
 | Tumpang tindih sebenarnya | 19 dari 20 perkiraan berselisih paling banyak | Digabung pada 0,5 (%) | Digabung pada 0,6 (%) | Digabung pada 0,7 (%) |
 |---|---|---|---|---|
@@ -2922,19 +2922,25 @@ pada 3.000 pasang teks rekaan 600 kata untuk setiap baris:
 
 Di dekat ambangnya sendiri, hasilnya hampir seperti lempar koin: pasangan dengan tumpang tindih
 sebenarnya 70 % digabung pada 0,7 kira-kira separuh dari waktu. Artikel nyata berbeda panjangnya dan
-sering berulang, jadi anggaplah tabel ini sebagai panduan. Beberapa artikel yang terhubung berantai
-(A dengan B, B dengan C) membentuk satu kelompok walaupun A dan C berbeda. Anda dapat mengulang
-pengukuran dengan `python scripts/near_dup_error_table.py`.
+mengulang kata-katanya sendiri, jadi anggaplah tabel ini sebagai panduan. Beberapa artikel yang
+terhubung berantai (A dengan B, B dengan C) membentuk satu kelompok walaupun A dan C berbeda. Anda
+dapat mengulang pengukuran dengan `python scripts/near_dup_error_table.py`.
+
+Suntingan kecil yang tersebar di seluruh teks cepat menurunkan tumpang tindih: bila satu dari dua
+puluh kata diubah, tersisa sekitar 60 %, sehingga salinan seperti itu tidak digabung pada 0,7.
+Bahasa Tionghoa dan Jepang ditulis tanpa spasi, sehingga di sana satu rangkaian adalah lima potongan
+teks di antara tanda baca, dan salinan yang disunting lebih sering terlewat. Dalam bahasa Hindi dan
+Bengali kata juga terpotong pada tanda vokal, sehingga rangkaiannya lebih pendek.
 
 **Sejak versi 0.2.0 hingga koreksi ini, aplikasi memakai metode sebelumnya dengan galat yang jauh
-lebih besar.** Dalam pengujian yang sama, pada 0,7, metode itu menggabungkan 3 % pasangan yang hanya
-berbagi 10 % teksnya dan 32 % pasangan yang berbagi separuhnya, serta melewatkan 11 % pasangan yang
-berbagi 90 %. Karena itu kelompok yang ditemukan sekarang bisa berbeda dari yang ditampilkan
-sebelumnya. Penggabungan yang pernah Anda terapkan dipertahankan dan ditandai di meja ini, tidak
-pernah dibatalkan untuk Anda. Petunjuk yang disematkan ke draf dan buletin yang disimpan
-mempertahankan teksnya, dengan tanda di sebelahnya. Bundel jejak klaim yang diekspor versi
-sebelumnya tetap lolos verifikasi, karena berkas itulah yang ditandatangani, tetapi pemeriksaannya
-menyebutkan bahwa bundel itu dibuat dengan metode sebelumnya.
+lebih besar.** Dalam pengujian yang sama, pada 0,7, metode itu menggabungkan 3 % pasangan dengan
+tumpang tindih hanya 10 % dan 32 % pasangan dengan 50 %, serta melewatkan 11 % pasangan dengan 90 %.
+Karena itu kelompok yang ditemukan sekarang bisa berbeda dari yang ditampilkan sebelumnya.
+Penggabungan yang pernah Anda terapkan dipertahankan dan ditandai di meja ini, tidak pernah
+dibatalkan untuk Anda. Petunjuk yang disematkan ke draf dan buletin yang disimpan mempertahankan
+teksnya, dengan tanda di sebelahnya. Bundel jejak klaim yang diekspor versi sebelumnya tetap lolos
+verifikasi, karena berkas itulah yang ditandatangani, tetapi pemeriksaannya menyebutkan bahwa bundel
+itu dibuat dengan metode sebelumnya.
 
 ### Anti-amplifikasi **dipandu pengguna** (usulkan → Anda yang memutuskan)
 

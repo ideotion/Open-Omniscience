@@ -2146,7 +2146,7 @@
       if (c.type === "echo_chamber" && sig.signature) {
         collapseBtn = sig.collapse_applied
           ? `<button class="secondary tiny" data-on-click="cardCollapse(${esc(JSON.stringify(sig.signature))}, false)">Expand (revert)</button>`
-          : `<button class="secondary tiny" data-on-click="cardCollapse(${esc(JSON.stringify(sig.signature))}, true)" title="Count this coordinated network as one voice (reversible, stays flagged)">Collapse to one actor</button>`;
+          : `<button class="secondary tiny" data-on-click="cardCollapse(${esc(JSON.stringify(sig.signature))}, true, ${esc(JSON.stringify(c.near_identical_method || ""))})" title="Count this coordinated network as one voice (reversible, stays flagged)">Collapse to one actor</button>`;
       }
       // Weather-corroboration cards (if-this-then-SUGGEST, 2026-06-12): the
       // bounded Open-Meteo fetch happens ONLY from this button, behind the one
@@ -2613,10 +2613,10 @@
     // ===================================================================== //
     //  SOURCE INTEGRITY & ANTI-AMPLIFICATION (§6) — propose → you dispose     //
     // ===================================================================== //
-    async function cardCollapse(signature, apply) {
+    async function cardCollapse(signature, apply, method) {
       try {
         await api("/api/integrity/collapse/" + (apply ? "apply" : "revert"),
-          {method:"POST", body: JSON.stringify({signature})});
+          {method:"POST", body: JSON.stringify({signature, near_identical_method: method})});
         toast(apply ? "Collapsed to one actor (reversible)." : "Expanded — raw equal view restored.");
         await refreshBriefing();            // counts that measure consensus now reflect the choice
       } catch (e) { toast(_failMsg("Could not update collapse: {error}", e), "err"); }
@@ -2640,7 +2640,7 @@
           const members = a.sources.map(esc).join(", ");
           const btn = a.applied
             ? `<button class="secondary tiny" data-on-click="collapseAction(${esc(JSON.stringify(a.signature))}, false)">Expand (revert)</button>`
-            : `<button class="secondary tiny" data-on-click="collapseAction(${esc(JSON.stringify(a.signature))}, true)">Apply collapse</button>`;
+            : `<button class="secondary tiny" data-on-click="collapseAction(${esc(JSON.stringify(a.signature))}, true, ${esc(JSON.stringify(d.near_identical_method))})">Apply collapse</button>`;
           const flag = a.applied ? '<span class="pill ok">collapsed</span> ' : '<span class="pill warn">annotated only</span> ';
           return `<div class="panel" style="background:var(--panel2); margin-top:8px">
             ${flag}<b>${a.size} sources</b> · ${a.shared_stories} shared story(ies)
@@ -2652,8 +2652,8 @@
         sayKept();
       } catch (e) { box.innerHTML = '<div class="muted">Could not scan: ' + esc(e.message) + '</div>'; }
     }
-    async function collapseAction(sig, apply) {
-      try { await api("/api/integrity/collapse/" + (apply?"apply":"revert"), {method:"POST", body: JSON.stringify({signature: sig})});
+    async function collapseAction(sig, apply, method) {
+      try { await api("/api/integrity/collapse/" + (apply?"apply":"revert"), {method:"POST", body: JSON.stringify({signature: sig, near_identical_method: method})});
         loadActors(); } catch (e) { toast(e.message, "err"); }
     }
     async function revertAllCollapse() {

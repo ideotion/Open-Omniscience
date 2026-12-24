@@ -2919,10 +2919,10 @@ Alle vier sind **rein** (keine Datenbank, kein Netzwerk), eigenschaftsbasiert ge
 #### Wie nahezu identischer Text gefunden wird und wie oft das falsch ist
 
 Jeder Artikel wird in Folgen von fünf Wörtern zerlegt. Die Überlappung zweier Artikel ist die Zahl
-der gemeinsamen Folgen, geteilt durch die Zahl der verschiedenen Folgen in beiden. Die App schätzt
-diese Überlappung aus 128 Hashwerten je Artikel, deshalb hat jede Zahl einen Fehler. Zwei Artikel
-werden verbunden, wenn die Schätzung je nach Ansicht 0,5, 0,6 oder 0,7 erreicht. Der Fehler wurde
-für jede Zeile an 3.000 Paaren erfundener Texte mit 600 Wörtern gemessen:
+der gemeinsamen Folgen, geteilt durch die Zahl der verschiedenen Folgen in beiden Artikeln zusammen.
+Die App schätzt diese Überlappung aus 128 Hashwerten je Artikel, deshalb hat jede Zahl einen Fehler.
+Zwei Artikel werden verbunden, wenn die Schätzung je nach Ansicht 0,5, 0,6 oder 0,7 erreicht. Der
+Fehler wurde für jede Zeile an 3.000 Paaren erfundener Texte mit 600 Wörtern gemessen:
 
 | Wahre Überlappung | 19 von 20 Schätzungen höchstens daneben um | Verbunden bei 0,5 (%) | Verbunden bei 0,6 (%) | Verbunden bei 0,7 (%) |
 |---|---|---|---|---|
@@ -2941,16 +2941,21 @@ unterschiedlich lang und wiederholen sich, nehmen Sie die Tabelle daher als Anha
 Kette verbundene Artikel (A mit B, B mit C) bilden eine Gruppe, auch wenn A und C sich
 unterscheiden. Sie können die Messung mit `python scripts/near_dup_error_table.py` wiederholen.
 
-**Von Version 0.2.0 bis zu dieser Korrektur verwendete die App eine frühere Methode mit viel
-größeren Fehlern.** Im selben Test verband sie bei 0,7 3 % der Paare, die nur 10 % ihres Textes
-teilten, und 32 % der Paare, die die Hälfte teilten, und übersah 11 % der Paare, die 90 % teilten.
-Die jetzt gefundenen Gruppen können daher von früher angezeigten abweichen. Eine Zusammenfassung,
-die Sie früher angewendet haben, bleibt erhalten und wird auf dem Desk gekennzeichnet; sie wird nie
-für Sie rückgängig gemacht. Eine an den Entwurf angeheftete Spur und ein gespeichertes Bulletin
-behalten ihren Text, mit einem Hinweis daneben. Ein Paket mit der Spur einer Behauptung aus einer
-früheren Version besteht die Prüfung weiterhin, denn genau diese Datei wurde signiert, aber die
-Prüfung sagt, dass es mit der früheren Methode erstellt wurde.
+Kleine, über den Text verteilte Änderungen senken die Überlappung schnell: Ist jedes zwanzigste Wort
+geändert, bleiben etwa 60 %, eine solche Kopie wird bei 0,7 also nicht verbunden. Chinesisch und
+Japanisch werden ohne Leerzeichen geschrieben; dort besteht eine Folge aus fünf Textstücken zwischen
+Satzzeichen, und eine bearbeitete Kopie wird öfter übersehen. In Hindi und Bengalisch werden Wörter
+auch an Vokalzeichen getrennt, die Folgen sind also kürzer.
 
+**Von Version 0.2.0 bis zu dieser Korrektur verwendete die App eine frühere Methode mit viel
+größeren Fehlern.** Im selben Test bei 0,7 verband sie 3 % der Paare mit nur 10 % Überlappung und 32
+% der Paare mit 50 %, und übersah 11 % der Paare mit 90 %. Die jetzt gefundenen Gruppen können daher
+von früher angezeigten abweichen. Eine Zusammenfassung, die Sie früher angewendet haben, bleibt
+erhalten und wird auf dem Desk gekennzeichnet; sie wird nie für Sie rückgängig gemacht. Eine an den
+Entwurf angeheftete Spur und ein gespeichertes Bulletin behalten ihren Text, mit einem Hinweis
+daneben. Ein Paket mit der Belegkette einer Behauptung aus einer früheren Version besteht die
+Prüfung weiterhin, denn genau diese Datei wurde signiert, aber die Prüfung sagt, dass es mit der
+früheren Methode erstellt wurde.
 ### Anti-Verstärkung ist **nutzergesteuert** (Vorschlag → Sie entscheiden)
 
 Anti-Verstärkung ist **niemals** eine stille Umwandlung, die die App vornimmt und die Sie lediglich

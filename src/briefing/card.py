@@ -100,8 +100,11 @@ def earlier_method_notes(card_type: object, card: dict) -> list[str]:
     """What to say beside a stored card that the earlier near-identical method made; empty for every other card.
 
     A card records its method since the correction (``Card.near_identical_method``), so one of these types without it is
-    older. Both notes are whole fixed sentences, translated by exact key."""
-    if card_type not in NEAR_IDENTICAL_CARD_TYPES or card.get("near_identical_method"):
+    older. Both notes are whole fixed sentences, translated by exact key. A stored file can hold any JSON: whatever is
+    not such a card gets no note, and never an error."""
+    if not isinstance(card, dict) or not isinstance(card_type, str) or card_type not in NEAR_IDENTICAL_CARD_TYPES:
+        return []
+    if card.get("near_identical_method"):
         return []
     named_host = card_type == "echo_chamber" and "sharing host" in str(card.get("summary") or "")
     return [EARLIER_NEAR_IDENTICAL_CARD, *([EARLIER_SHARED_HOST] if named_host else [])]

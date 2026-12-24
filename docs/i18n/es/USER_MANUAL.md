@@ -2950,12 +2950,13 @@ método + advertencia.
 #### Cómo se encuentra el texto casi idéntico y con qué frecuencia falla
 
 Cada artículo se corta en secuencias de cinco palabras. El solapamiento de dos artículos es el
-número de secuencias que comparten, dividido por el número de secuencias distintas que hay en ambos.
-La aplicación estima ese solapamiento a partir de 128 valores hash por artículo, así que cada cifra
-tiene un error. Dos artículos se unen cuando la estimación llega a 0,5, 0,6 o 0,7, según la vista.
-El error se midió con 3000 pares de textos inventados de 600 palabras en cada fila:
+número de secuencias que comparten, dividido por el número total de secuencias distintas de los dos
+artículos juntos. La aplicación estima ese solapamiento a partir de 128 valores hash por artículo,
+así que cada cifra tiene un error. Dos artículos se unen cuando la estimación llega a 0,5, 0,6 o
+0,7, según la vista. El error se midió con 3000 pares de textos inventados de 600 palabras en cada
+fila:
 
-| Solapamiento real | 19 de cada 20 estimaciones a menos de | Unidos con 0,5 (%) | Unidos con 0,6 (%) | Unidos con 0,7 (%) |
+| Solapamiento real | 19 de cada 20 estimaciones se apartaron como máximo | Unidos con 0,5 (%) | Unidos con 0,6 (%) | Unidos con 0,7 (%) |
 |---|---|---|---|---|
 | 0 % | 0,00 | 0 | 0 | 0 |
 | 10 % | 0,05 | 0 | 0 | 0 |
@@ -2972,16 +2973,21 @@ longitud y se repiten, así que tome la tabla como orientación. Varios artícul
 con B, B con C) forman un solo grupo aunque A y C sean diferentes. Puede repetir la medición con
 `python scripts/near_dup_error_table.py`.
 
-**Desde la versión 0.2.0 hasta esta corrección, la aplicación usaba un método anterior con errores
-mucho mayores.** En la misma prueba, con 0,7, unía el 3 % de los pares que solo compartían el 10 %
-de su texto y el 32 % de los que compartían la mitad, y pasaba por alto el 11 % de los pares que
-compartían el 90 %. Por eso los grupos que se encuentran ahora pueden diferir de los mostrados
-antes. Una agrupación que usted aplicó antes se conserva y se señala en el panel; nunca se deshace
-por usted. Una pista fijada en el borrador y un boletín guardado conservan su texto, con una señal
-al lado. Un paquete con el rastro de una afirmación exportado por una versión anterior sigue
-superando la verificación, porque ese archivo es el que se firmó, pero la comprobación indica que se
-hizo con el método anterior.
+Los cambios pequeños repartidos por un texto reducen deprisa el solapamiento: si cambia una palabra
+de cada veinte, queda alrededor del 60 %, así que esa copia no se une con 0,7. El chino y el japonés
+se escriben sin espacios, de modo que ahí una secuencia son cinco tramos de texto entre signos de
+puntuación, y una copia editada se pasa por alto más a menudo. En hindi y bengalí las palabras
+también se cortan en los signos vocálicos, así que las secuencias son más cortas.
 
+**Desde la versión 0.2.0 hasta esta corrección, la aplicación usaba un método anterior con errores
+mucho mayores.** En la misma prueba, con 0,7, unía el 3 % de los pares con un solapamiento de solo
+el 10 % y el 32 % de los pares con el 50 %, y pasaba por alto el 11 % de los pares con el 90 %. Por
+eso los grupos que se encuentran ahora pueden diferir de los mostrados antes. Una agrupación que
+usted aplicó antes se conserva y se señala en el panel; nunca se deshace automáticamente. Una pista
+fijada en el borrador y un boletín guardado conservan su texto, con una señal al lado. Un paquete
+con el rastro de una afirmación exportado por una versión anterior sigue superando la verificación,
+porque ese archivo es el que se firmó, pero la comprobación indica que se hizo con el método
+anterior.
 ### La antiamplificación está **guiada por el usuario** (propone → usted dispone)
 
 La antiamplificación **nunca** es una transformación silenciosa que la aplicación realiza y que

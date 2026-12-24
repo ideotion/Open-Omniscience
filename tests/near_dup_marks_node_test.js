@@ -29,14 +29,20 @@ new Function("module", `
   OOI18N.tf = (s, v) => "[" + s.replace("{n}", v.n) + "]";
   function ooLive(el, render) { el.textContent = render(); }
   let answer;
-  async function api() { return answer; }
+  const posted = [];
+  async function api(url, opts) { if (opts) posted.push([url, JSON.parse(opts.body)]); return answer; }
+  function toast() {}
+  function _failMsg(s) { return s; }
+  async function loadBriefing() {}
   function updateDraftCount() {}
   function cardTitle(c) { return c.title; }
   function cardText(c, f) { return c[f]; }
   function ooSaidHtml(d, f) { return esc(d[f]); }
   ${extract("renderDraft")}
   ${extract("loadActors")}
-  module.exports = {EL, set(a) { answer = a; }, renderDraft, loadActors};
+  ${extract("collapseAction")}
+  ${extract("cardCollapse")}
+  module.exports = {EL, set(a) { answer = a; }, renderDraft, loadActors, collapseAction, cardCollapse, posted};
 `)(m);
 const H = m.exports;
 
@@ -63,5 +69,14 @@ const H = m.exports;
   H.set({actors: [], applied_earlier_unmatched: 0});
   await H.loadActors();
   assert.ok(!H.EL["actors-list"].innerHTML.includes("actors-kept"));
+
+  // Both "apply" buttons hand back the method their proposal named.
+  H.set({actors: [{...actor, applied: false}], near_identical_method: "m-1", applied_earlier_unmatched: 0});
+  await H.loadActors();
+  assert.ok(H.EL["actors-list"].innerHTML.includes("collapseAction(&quot;s&quot;, true, &quot;m-1&quot;)"));
+  await H.collapseAction("s", true, "m-1");
+  await H.cardCollapse("s", true, "m-1");
+  const sent = {signature: "s", near_identical_method: "m-1"};
+  assert.deepStrictEqual(H.posted, [["/api/integrity/collapse/apply", sent], ["/api/integrity/collapse/apply", sent]]);
   console.log("near_dup_marks: ok");
 })().catch((e) => { console.error(e); process.exit(1); });

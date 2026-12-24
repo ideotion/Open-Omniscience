@@ -3019,12 +3019,13 @@ Les quatre sont **pures** (ni base de données, ni réseau), testées par propri
 #### Comment les textes quasi identiques sont trouvés, et à quelle fréquence c'est faux
 
 Chaque article est découpé en suites de cinq mots. Le recouvrement de deux articles est le nombre de
-suites communes, divisé par le nombre de suites différentes présentes dans les deux. L'application
-estime ce recouvrement à partir de 128 valeurs de hachage par article : chaque chiffre comporte donc
-une erreur. Deux articles sont réunis quand l'estimation atteint 0,5, 0,6 ou 0,7, selon la vue.
-L'erreur a été mesurée sur 3 000 paires de textes inventés de 600 mots pour chaque ligne :
+suites communes, divisé par le nombre de suites différentes dans les deux articles réunis.
+L'application estime ce recouvrement à partir de 128 valeurs de hachage par article : chaque chiffre
+comporte donc une erreur. Deux articles sont réunis quand l'estimation atteint 0,5, 0,6 ou 0,7,
+selon la vue. L'erreur a été mesurée sur 3 000 paires de textes inventés de 600 mots pour chaque
+ligne :
 
-| Recouvrement réel | 19 estimations sur 20 à moins de | Réunis à 0,5 (%) | Réunis à 0,6 (%) | Réunis à 0,7 (%) |
+| Recouvrement réel | 19 estimations sur 20 s'écartaient d'au plus | Réunis à 0,5 (%) | Réunis à 0,6 (%) | Réunis à 0,7 (%) |
 |---|---|---|---|---|
 | 0 % | 0,00 | 0 | 0 | 0 |
 | 10 % | 0,05 | 0 | 0 | 0 |
@@ -3041,16 +3042,21 @@ et se répètent ; prenez donc ce tableau comme un repère. Des articles réunis
 avec C) forment un seul groupe même si A et C diffèrent. Vous pouvez refaire la mesure avec `python
 scripts/near_dup_error_table.py`.
 
-**De la version 0.2.0 jusqu'à cette correction, l'application utilisait une ancienne méthode aux
-erreurs bien plus grandes.** Dans le même test, à 0,7, elle réunissait 3 % des paires ne partageant
-que 10 % de leur texte et 32 % de celles qui en partageaient la moitié, et elle manquait 11 % des
-paires qui en partageaient 90 %. Les groupes trouvés aujourd'hui peuvent donc différer de ceux
-affichés auparavant. Un regroupement que vous avez appliqué auparavant est conservé et signalé sur
-le bureau, jamais annulé à votre place. Une piste épinglée au brouillon et un bulletin enregistré
-gardent leur texte, avec une mention à côté. Une archive de piste d'affirmation exportée par une
-version antérieure se vérifie toujours, car c'est bien ce fichier qui a été signé, mais la
-vérification indique qu'elle a été faite avec l'ancienne méthode.
+De petites modifications réparties dans un texte font vite baisser le recouvrement : si un mot sur
+vingt change, il en reste environ 60 %, et une telle copie n'est donc pas réunie à 0,7. Le chinois
+et le japonais s'écrivent sans espaces ; une suite y est faite de cinq portions de texte entre
+signes de ponctuation, et une copie modifiée est plus souvent manquée. En hindi et en bengali, les
+mots sont aussi coupés aux signes de voyelle, et les suites sont donc plus courtes.
 
+**De la version 0.2.0 jusqu'à cette correction, l'application utilisait une ancienne méthode aux
+erreurs bien plus grandes.** Dans le même test, à 0,7, elle réunissait 3 % des paires au
+recouvrement de seulement 10 % et 32 % de celles à 50 %, et elle manquait 11 % des paires à 90 %.
+Les groupes trouvés aujourd'hui peuvent donc différer de ceux affichés auparavant. Un regroupement
+que vous avez appliqué auparavant est conservé et signalé sur le bureau, jamais annulé à votre
+place. Une piste épinglée au brouillon et un bulletin enregistré gardent leur texte, avec une
+mention à côté. Une archive du fil d'une affirmation exportée par une version antérieure se vérifie
+toujours, car c'est bien ce fichier qui a été signé, mais la vérification indique qu'elle a été
+faite avec l'ancienne méthode.
 ### L'anti-amplification est **guidée par l'utilisateur** (l'application propose → vous disposez)
 
 L'anti-amplification n'est **jamais** une transformation silencieuse que l'application effectue et que vous vous contentez

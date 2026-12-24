@@ -20,6 +20,7 @@ from pathlib import Path
 from random import Random
 
 import pytest
+from fastapi.testclient import TestClient
 
 import src.signals.near_dup as nd
 from src.analytics import claim_bundle as cb
@@ -162,9 +163,9 @@ def test_a_collapse_from_the_earlier_method_is_kept_flagged_and_confirmed_by_app
     f = tmp_path / "integrity_collapse.json"
     f.write_text(json.dumps({"version": collapse.COLLAPSE_VERSION, "applied": ["old1", "old2"]}), encoding="utf-8")
     assert collapse.applied_signatures() == {"old1", "old2"} == collapse.applied_with_earlier_method()
-    collapse.apply_collapse("new")
+    collapse.apply_collapse("new", method=nd.NEAR_DUP_METHOD)
     assert collapse.applied_with_earlier_method() == {"old1", "old2"}  # another save forgets nothing
-    collapse.apply_collapse("old1")
+    collapse.apply_collapse("old1", method=nd.NEAR_DUP_METHOD)
     assert collapse.applied_with_earlier_method() == {"old2"}
     collapse.revert_collapse("old2")
     assert collapse.applied_signatures() == {"new", "old1"}
@@ -241,6 +242,51 @@ def test_a_pinned_card_from_the_earlier_method_is_kept_marked_and_replaced_when_
     assert draft_store.load_draft()["items"][0]["card"] == item["card"]
 
 
+def test_a_pinned_card_is_replaced_only_by_the_same_kind_of_card_from_the_method_in_use(tmp_path, monkeypatch):
+    monkeypatch.setenv("OO_DATA_DIR", str(tmp_path))
+    old = _echo(**_OLD)
+    draft_store.add_card(old)
+    for posted in ({"type": "rising"}, {"type": "copypasta"}, {"type": ["echo_chamber"]}, {"near_identical_method": "made-up"},
+                   {"near_identical_method": 1}):
+        draft_store.add_card(_echo(id=old["id"], **posted))
+        assert draft_store.load_draft()["items"][0]["card"] == old, posted
+
+
+@pytest.mark.parametrize("item", [None, "x", {}, {"card": None}, {"card": []}, {"card": {"type": ["echo_chamber"]}},
+                                  {"card": {"type": {"a": 1}}}, {"card": {"id": "a"}}])
+def test_a_malformed_draft_item_never_breaks_the_draft_page(tmp_path, monkeypatch, item):
+    monkeypatch.setenv("OO_DATA_DIR", str(tmp_path))
+    good = {"card": _echo(**_OLD), "note": ""}
+    (tmp_path / "briefing_draft.json").write_text(json.dumps({"items": [item, good]}), encoding="utf-8")
+    items = draft_store.draft_view()["items"]
+    assert items[0] == item and items[1]["notes"] == [EARLIER_NEAR_IDENTICAL_CARD, EARLIER_SHARED_HOST]
+    (tmp_path / "briefing_draft.json").write_text(json.dumps({"items": item}), encoding="utf-8")
+    assert draft_store.draft_view()["items"] == item
+
+
+def test_the_evidence_archive_of_a_saved_edition_says_which_cards_used_the_earlier_method():
+    from datetime import date
+
+    from src.bulletin.evidence import _readme
+    from src.bulletin.period import Period
+
+    period = Period("weekly", date(2026, 1, 1), date(2026, 1, 8), date(2025, 12, 1))
+
+    def readme(*types) -> str:
+        return _readme({"sections": [{"types": list(types)}, {"key": "no-cards"}]}, period, 3)
+
+    new, rising = {"type": "echo_chamber", "cards": [_echo()]}, {"type": "rising", "cards": [_echo(**_OLD)]}
+    assert "earlier" not in readme(new, rising)
+    text = readme(new, rising, {"type": "echo_chamber", "cards": [_echo(**_OLD)] * 2})
+    assert text.count(EARLIER_NEAR_IDENTICAL_CARD) == 1 == text.count(EARLIER_SHARED_HOST)
+    assert "cannot be recomputed as they stand: echo chamber." in text
+
+
+def test_a_saved_bulletin_with_a_type_that_is_not_text_still_prints():
+    section = {"types": [{"type": ["echo_chamber"], "cards": [_echo(**_OLD)]}]}
+    assert _cards_blocks(section, Translator("fr"))
+
+
 def test_a_saved_bulletin_marks_the_cards_of_the_earlier_method_in_every_language():
     def printed(card: dict, lang: str, card_type: str = "echo_chamber") -> str:
         section = {"types": [{"type": card_type, "cards": [card]}]}
@@ -276,6 +322,7 @@ def test_an_edition_records_the_method_of_its_cards(monkeypatch):
 def test_the_desk_and_the_echo_card_mark_a_collapse_from_the_earlier_method(tmp_path, monkeypatch):
     from sqlalchemy.orm import sessionmaker
 
+    from src.api.main import app
     from src.briefing.producers import echo_chamber
     from src.database.models import Article, Base, Source
     from src.integrity.actors import corpus_actors
@@ -304,7 +351,14 @@ def test_the_desk_and_the_echo_card_mark_a_collapse_from_the_earlier_method(tmp_
     (card,) = echo_chamber(s)
     assert collapse.EARLIER_METHOD_NOTE in card.summary and "host" not in card.summary
 
-    collapse.apply_collapse(actor.signature)
+    # The page sends back the method the proposal named. One left open since before the update names none, a name the app
+    # does not know is no better, and neither passes for a group found now.
+    client = TestClient(app)
+    for sent in ({}, {"near_identical_method": None}, {"near_identical_method": "made-up"}):
+        assert client.post("/api/integrity/collapse/apply", json={"signature": actor.signature, **sent}).status_code == 200
+        assert actor.signature in collapse.applied_with_earlier_method()
+    client.post("/api/integrity/collapse/apply",
+                json={"signature": actor.signature, "near_identical_method": status["near_identical_method"]})
     collapse.revert_collapse("gone")
     status = collapse.collapse_status(s, days=7)
     assert status["actors"][0]["applied"] and not status["actors"][0]["applied_earlier_method"]
