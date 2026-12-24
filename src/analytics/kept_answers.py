@@ -160,6 +160,11 @@ def _answer(
 ) -> dict[str, Any] | None:
     if should_stop is not None and should_stop():
         raise Stopped("the refresh was stopped")
+    if name == "map":
+        from src.analytics.queries import map_needs_the_live_read
+
+        if map_needs_the_live_read(tallies):
+            return None
     more = {} if name == "map" else {"max_items": MOST_ITEMS}
     if asked.get("recent_days", tallies.windows.recent_days) != tallies.windows.recent_days:
         return None  # the operator's own window for this card: it reads for itself

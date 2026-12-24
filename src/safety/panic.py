@@ -69,9 +69,10 @@ def panic_wipe(data_dir: Path | None = None, *, confirm: bool = False, off_drive
     # that one is the window left for this close.
     others: dict | None = None
     cut_before = wipe_marker.says_deleted(base)  # an earlier wipe was cut while it overwrote the deleted library: nothing can reach that file any more
-    if data_dir is None and _drive_state(base) in ("absent", "unidentified"):
-        _pin_drive(base)
-    elif not off_drive_only:
+
+    def take_the_folder() -> None:
+        """Before the erase's first step in the folder: at once, or from the erase itself when it finds a drive back that was away at the look below."""
+        nonlocal others
         with erase_owned():  # the latch refuses every other write from here on
             # Row 1358: a wipe cut before its end is asked about at the next start; the erase removes the file last.
             if not wipe_marker.write(base, deleted=bool(cut_before), unknown=cut_before == "unknown") and base.is_dir():
@@ -79,6 +80,12 @@ def panic_wipe(data_dir: Path | None = None, *, confirm: bool = False, off_drive
         # Row 1493: the other servers on this folder end here, before any key is destroyed: what refuses every write from now on is in this process only, and
         # theirs would write the database's first page, key material included, back. A server that starts from here on finds the file above and opens nothing.
         others = other_servers.end_others(base)
+
+    away = data_dir is None and _drive_state(base) in ("absent", "unidentified")
+    if away:
+        _pin_drive(base)
+    elif not off_drive_only:
+        take_the_folder()
     _close_database_now()
     generation = new_hold_generation()  # this wipe's own kept descriptors, closed by its own late pass (row 36)
     failed: list[str] = []
@@ -100,7 +107,8 @@ def panic_wipe(data_dir: Path | None = None, *, confirm: bool = False, off_drive
         overwriting: bool | None = None  # not None: an unencrypted library is deleted and its overwrite goes on
         try:
             report = quick_crypto_erase(confirm=True, data_dir=data_dir, hold_for_rescrub=True, hold_generation=generation,
-                                        settle=False, off_drive_only=off_drive_only)
+                                        settle=False, off_drive_only=off_drive_only,
+                                        drive_is_back=take_the_folder if away and not off_drive_only else None)
             # Never into a drive's folder this erase left alone (absent, another drive's, gone meanwhile, or off_drive_only): the store overwritten is then
             # outside it. What the ERASE found decides, not the look before the first close: a drive can come or go between the two.
             left_alone = off_drive_only or report.get("drive_absent") or report.get("drive_lost")

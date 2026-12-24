@@ -3897,6 +3897,7 @@ def _left_entries(base: Path, dfd: int | None = None, *, shaped: set[str] | None
 def quick_crypto_erase(
     confirm: bool = False, *, data_dir: Path | None = None, hold_for_rescrub: bool = False, hold_generation: int = 0,
     settle: bool = True, off_drive_only: bool = False, audit_dir: Path | None = None,
+    drive_is_back: Callable[[], None] | None = None,
 ) -> dict:
     """Instant crypto-erase then remove the data dir. Requires ``confirm=True``.
 
@@ -3911,6 +3912,9 @@ def quick_crypto_erase(
     its key is gone). ``data_dir`` overrides the target (tests/tools). (5c) The app's log folder (row 1238), after the
     passphrase and before step 6: every file in it overwritten whole and removed, the real one for the default store, ``audit_dir``
     when given (tests/tools); none for an explicit ``data_dir`` without it. Reported apart (``audit_logs``), never in the counts.
+
+    ``drive_is_back`` (the panic wipe that found its data drive away): called once, before anything in the data folder is
+    touched, when the erase finds the drive there after all; what the wipe does first in a folder it takes was not done yet.
 
     ``hold_for_rescrub`` (the panic wipe, POSIX only) keeps a descriptor on every main file, -wal and -journal before
     it is unlinked, so :func:`rescrub_held` can destroy what a transaction already under way writes into the unlinked
@@ -3939,7 +3943,7 @@ def quick_crypto_erase(
         # R802: the erase latches its folder before it touches a byte; its own overwrites, on this thread, are the writes let through.
         with erase_owned():
             report = _quick_crypto_erase(data_dir=data_dir, generation=generation, missed=missed, close_own_pool=own,
-                                         drive_fds=drive_fds, off_drive_only=off_drive_only, audit_dir=audit_dir)
+                                         drive_fds=drive_fds, off_drive_only=off_drive_only, audit_dir=audit_dir, drive_is_back=drive_is_back)
             report["files_not_kept"] = len(missed)  # a count: the names are never reported
             if own:
                 # R818 (b): the pool was closed before the erase (close_own_pool); its count says whether it really was.
@@ -4662,7 +4666,8 @@ def audit_logs_sentence(report: dict) -> str | None:
 
 
 def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[str], close_own_pool: bool = False,
-                        drive_fds: list[int] | None = None, off_drive_only: bool = False, audit_dir: Path | None = None) -> dict:
+                        drive_fds: list[int] | None = None, off_drive_only: bool = False, audit_dir: Path | None = None,
+                        drive_is_back: Callable[[], None] | None = None) -> dict:
     """The erase itself (see :func:`quick_crypto_erase`); keeps its descriptors under ``generation`` and names in ``missed``
     each file of a store that existed but could not be kept."""
 
@@ -4826,6 +4831,8 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
         paths = _off_drive_paths(paths, base)
         scope, app_only, keys_state, keys_foreign = {"broad": False, "reason": "drive_absent"}, False, "absent", False
         _LOG.error("CRYPTO-ERASE: the data drive changed before the erase wrote on it; nothing on it was erased")
+    elif drive_is_back is not None and not drive_absent:
+        drive_is_back()
     # The columnar serves are the same kind of thing: a PERSISTED one keeps the cache's derived key inside DuckDB for the life of
     # the process and goes on answering from a file step 3 is about to overwrite. Closed here, before a byte is touched and
     # without waiting (an erase is not held up behind a refresh): a serve in use is named and closed as soon as it is free.

@@ -4145,6 +4145,14 @@ def context(
     }
 
 
+def map_needs_the_live_read(tallies: Tallies) -> bool:
+    """Whether the file holds one country under two spellings (``fr`` and ``FRA``: a state no migration leaves, only a hand can make it). Counted apart,
+    their top lists cannot be joined into one afterwards."""
+    code = CountryCode().process_result_value
+    cities = {(city, code(country, None)) for city, country in tallies.cities}
+    return len({code(c, None) for c in tallies.countries}) < len(tallies.countries) or len(cities) < len(tallies.cities)
+
+
 def _map_from_tallies(
     session, tallies: Tallies, days: int | None, kind: str | None, top_per_area: int, min_mentions: int, kind_cols: Any
 ) -> dict:

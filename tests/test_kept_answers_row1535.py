@@ -63,6 +63,18 @@ def test_the_kept_answer_is_the_live_one_with_its_date(big, name):
         assert kept_answers.answer(big, name, items=kept_answers.MOST_ITEMS + 1) is None
 
 
+def test_a_library_with_one_country_under_two_spellings_keeps_no_map(db, monkeypatch):  # noqa: F811
+    """No migration leaves such a file; what is counted per spelling cannot be joined into one top list afterwards."""
+    _library(db, 4)
+    monkeypatch.setattr(kept_answers, "WORTH_KEEPING_S", 0.0)
+    db.execute(sa.text("UPDATE keyword_mentions SET country='FRA' WHERE country='fr' AND article_id % 2 = 0"))
+    db.commit()
+    assert dict(db.execute(sa.text("SELECT country, 1 FROM keyword_mentions WHERE country IN ('fr', 'FRA') GROUP BY country")).all()) == {"fr": 1, "FRA": 1}
+    assert kept_answers.refresh(db)["kept"]
+    assert kept_answers.answer(db, "map") is None
+    assert all(kept_answers.answer(db, name) is not None for name in LIVE if name != "map")
+
+
 def test_another_question_is_read_live(big):
     for name, asked in (("bury", {"window_days": 31}), ("flood", {"z_min": 2.6}), ("emergence", {"min_sources": 4}),
                         ("propagation", {"lookback_days": 20}), ("map", {"days": 31}), ("map", {"kind": "term"}), ("map", {"days": None})):

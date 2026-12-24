@@ -251,15 +251,23 @@ def test_main_db_path_keeps_its_error_for_every_other_caller(monkeypatch, tmp_pa
 @pytest.mark.parametrize(("first", "then"), [("ok", "absent"), ("absent", "ok")])
 def test_the_wipe_s_file_goes_only_into_a_folder_the_erase_took(tmp_path, first, then):
     """Row 1358: the drive comes or goes between the wipe's first look and the erase's own. While the unencrypted library beside it is overwritten, the file that
-    says a wipe is under way is in the data folder when the erase took that folder, and never in one it left alone."""
+    says a wipe is under way is in the data folder when the erase took that folder, and never in one it left alone. In a folder it takes, that file and the end of
+    the other servers come before the first overwritten byte, also when the drive was away at the first look."""
     env, data, _on_drive, _outside = _layout(tmp_path, "mismatch")
     env["OO_NO_SCHEDULER"] = "1"
     child = textwrap.dedent(f"""
         import json, pathlib
         import src.ingest; src.ingest.activate_kill_switch()
-        from src.safety import crypto_erase, data_volume, panic, wipe_marker
+        from src.safety import crypto_erase, data_volume, other_servers, panic, wipe_marker
         data_volume.forget_volume_id = lambda *a, **k: None
         base = pathlib.Path({str(data)!r})
+        steps, shred, end = [], crypto_erase._shred, other_servers.end_others
+        def first_byte(p, **k):
+            if base in pathlib.Path(p).parents or pathlib.Path(p).parent == base:
+                steps.append("byte" if wipe_marker.on_disk(base) else "byte, no file")
+            return shred(p, **k)
+        crypto_erase._shred = first_byte
+        other_servers.end_others = lambda b: (steps.append("servers"), end(b))[1]
         if {then!r} == "ok":
             (base / data_volume.MARKER_NAME).write_text(json.dumps({{"id": "a1b2c3d4e5f60718"}}), encoding="utf-8")
         states, real, rewrite, seen = [{first!r}], crypto_erase._drive_state, crypto_erase._rewrite_plain, []
@@ -276,8 +284,10 @@ def test_the_wipe_s_file_goes_only_into_a_folder_the_erase_took(tmp_path, first,
             return rewrite(rec, **k)
         crypto_erase._rewrite_plain = look
         panic.panic_wipe(confirm=True)
-        print(json.dumps([seen, wipe_marker.on_disk(base)]))
+        print(json.dumps([seen, wipe_marker.on_disk(base), steps]))
     """)
     done = subprocess.run([sys.executable, "-c", child], env=env, capture_output=True, text=True, timeout=120, check=True)
-    seen, left = json.loads(done.stdout.strip().splitlines()[-1])
+    seen, left, steps = json.loads(done.stdout.strip().splitlines()[-1])
     assert seen and set(seen) == {None if then == "absent" else "plain"} and left is False
+    if then == "ok":
+        assert steps[0] == "servers" and steps.count("servers") == 1 and steps[1] == "byte", steps
