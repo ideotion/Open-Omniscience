@@ -1226,6 +1226,10 @@ if (-not (Test-Path -LiteralPath $venvPython)) {
 # 5. Dependencies
 # --------------------------------------------------------------------------- #
 Push-Location -LiteralPath $target
+# pip sends each host it contacts a login saved for it in .netrc or _netrc. This installer sends none: a package mirror that needs a
+# login takes it from its address in your own pip settings. Put back below, since `irm | iex` runs in your own window.
+$savedNetrc = $env:NETRC
+$env:NETRC = 'nul'
 try {
     Write-Step 'Upgrading pip'
     Invoke-Native -File $venvPython -Arguments @(
@@ -1257,6 +1261,7 @@ try {
     } else {
         $installedExtras = $requested
     }
+    $env:NETRC = $savedNetrc
     Write-Ok "Installed (extras: $installedExtras)"
 
     # ----------------------------------------------------------------------- #
@@ -1276,6 +1281,7 @@ try {
     if ($null -eq $routeLine) { $routeLine = '?' }
     Write-Ok "App imports cleanly ($($routeLine.ToString().Trim()) routes)"
 } finally {
+    $env:NETRC = $savedNetrc
     Pop-Location
 }
 

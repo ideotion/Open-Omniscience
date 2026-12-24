@@ -1174,6 +1174,31 @@ _TRANSPORT_REFUSALS = _TransportRefusals()
 # Re-entrant, so a future signal handler that engages the switch cannot deadlock a thread holding it.
 _KILL_EPOCH_LOCK = threading.RLock()
 
+def _login_in_the_address_only(request: requests.PreparedRequest) -> requests.PreparedRequest:
+    """The login a request may carry when its caller gave none: the one written in its own address, and never another."""
+    login = requests.utils.get_auth_from_url(request.url or "")
+    return requests.auth.HTTPBasicAuth(*login)(request) if any(login) else request
+
+
+class NoSavedLoginSession(requests.Session):
+    """A ``requests.Session`` that never sends a login the person saved for other programs (row 1534).
+
+    ``requests`` looks for the host in ``~/.netrc`` (``_netrc``, or the file ``NETRC`` names) for each request whose caller gives no
+    login, even when the address carries one, and again at each redirect, and sends what it finds there. The app's requests are its own and
+    never the person's: no such file is read here. ``trust_env`` stays on, since it is also what makes the system's proxy and certificate settings count. A login given
+    by the caller or written in the address is sent. Every session of the app is one of these."""
+
+    def prepare_request(self, request: requests.Request) -> requests.PreparedRequest:
+        if not request.auth and not self.auth:
+            request.auth = _login_in_the_address_only
+        return super().prepare_request(request)
+
+    def rebuild_auth(self, prepared_request: requests.PreparedRequest, response: requests.Response) -> None:
+        """The library's, called for each redirect it follows, less its second look in the file: the login goes when the host changes."""
+        if "Authorization" in prepared_request.headers and self.should_strip_auth(response.request.url or "", prepared_request.url or ""):
+            del prepared_request.headers["Authorization"]
+
+
 #: Every ``requests.Session`` an :class:`EthicalFetcher` fetches through, and every ``GuardedSession`` (R638). Weak, so a fetcher that is gone takes its session with
 #: it. :func:`activate_kill_switch` closes their pooled keep-alive connections: the socket guard refuses a request written to one after
 #: the Stop (``airplane._guarded_putrequest``), and closing them leaves none idle to be written to at all. A closed ``Session`` stays
@@ -1635,7 +1660,7 @@ class EthicalFetcher:
 
             validate_socks_pool(list(proxy_pool))
             self._proxy_pool = [names_at_proxy(p) for p in proxy_pool]
-        self.session = session or requests.Session()
+        self.session = session or NoSavedLoginSession()
         self.session.headers.update({"User-Agent": user_agent})
         if isinstance(self.session, requests.Session):
             _register_fetcher_session(self.session)  # its pool is closed on a Stop (R638)

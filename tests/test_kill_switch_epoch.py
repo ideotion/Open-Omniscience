@@ -90,7 +90,7 @@ def _fetcher(tmp_path, *, robots, page):
     from src.safety.fetcher import make_fetcher
 
     f = make_fetcher(retry_backoff_s=0, robots_cache_path=tmp_path / "robots.json")
-    assert type(f.session).__name__ == "Session", type(f.session)  # a plain requests.Session: the real request path
+    assert type(f.session).__name__ == "NoSavedLoginSession", type(f.session)  # a requests.Session: the real request path
 
     def guard(host, *_a, **_k):  # the real one starts with this check, then resolves the name (no lookups here)
         if kill_switch_active():
