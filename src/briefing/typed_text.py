@@ -27,7 +27,8 @@ SUMMARY_LEFT_OUT = "The watch's name and search text are left out of this file."
 #: What the files made to be sent still name, said beside their buttons (a locale key, the same words) and in their manifests.
 FILES_STILL_NAME = (
     "These files name the sources, Wikipedia pages and laws you follow. They can also hold newsletter senders and subjects, "
-    "names you gave to merged keywords, and folder paths with your computer's user name. Check them before you share them."
+    "names you gave to merged keywords, other names, tags and notes you typed, and folder paths with your computer's user name. "
+    "Check them before you share them."
 )
 #: The rising-theme card. A theme the app ships keeps its name; the person's own, and a member they added, are left out.
 THEME_CARD = "supergroup_rising"

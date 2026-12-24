@@ -244,7 +244,7 @@ def _elsewhere(main: Path | None, given: list[str | None]) -> list[str]:
         if not _exists_with_content(p):
             if p in led:  # its drive may be unplugged: the library is still on it, and the link that said where goes
                 seen.append(real)
-                out.append(f"{p} (not there now: its disk may not be connected)")
+                out.append(f"{p} (nothing there now: its disk may not be connected)")
             continue
         if top is not None and top.is_relative_to(real) and _only_holds(real, top.relative_to(real).parts[0]):
             continue  # the folder the data folder is in, which holds nothing else

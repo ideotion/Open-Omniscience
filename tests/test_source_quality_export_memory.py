@@ -229,7 +229,7 @@ def _jsonl(rows) -> bytes:
 #: sentence) changes these; then take them again from the code as it was BEFORE that change plus the change alone.
 _MAIN_MEMBERS = {
     # that code's manifest plus the one ``still_names`` line of row 1234 (without it: 5303, ecda3824e758...)
-    "manifest.json": (5560, "45e904fede6d7f226d4ce620f256b791e3b07a25e1bcb0b1913f931ecdc18e6d"),
+    "manifest.json": (5599, "a6baf4716bcffa310aae50d63f3c3bdede79e741080c432ad3d918fb9a9260d8"),
     "per_language_health.json": (5843, "5a835e396d4bd7f82dc4bcaaf5d527fdb45261eb463db91b1e05e4753a3dea74"),
     "per_source_keywords.jsonl": (45914, "11dd6eacfe57292c61f9da72c3c2523a2656b968a50a4e936afcb8fe798745a8"),
     "per_source_summary.jsonl": (30942, "b7db7a6789e8567bb8df0472fba41f599f531c45bdabfb36db09e85581e75f70"),
