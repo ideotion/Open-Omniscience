@@ -92,6 +92,10 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
 - **Two spellings of one country in posted custody metadata** (row 1348): Metadata that a program posts to the custody
   log keeps only one of two entries when a map called "jurisdictions" names one country in two spellings ("fr" and
   "FRA") with values that are not numbers. The app's own custody entries carry no such map. This is new in 0.7.0.
+- **Reading a map extract with a mistyped passphrase** (row 1382): The developer script that reads a map extract
+  (`scripts/osm_ingest.py`) does not check the passphrase the first time. With a mistyped one it makes a map file the
+  app cannot open: delete `osm.db` in the data folder and run the script again; your library is untouched. If you
+  chose another folder for your data, set `OO_DATA_DIR` to it when you run the script.
 - **Windows shortcuts after an uninstall** (row 1296): On Windows, the app's own uninstall (from Settings, or by
   declining the legal terms at first launch) leaves the two shortcuts the installer made, Open Omniscience on the
   Desktop and in the Start menu. They point at the removed folder and can be deleted by hand; running install.ps1
