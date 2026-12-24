@@ -569,7 +569,8 @@ def _write_claim() -> None:
     path.parent.mkdir(mode=0o700, exist_ok=True)
     record = {**owner, "process": _CLAIM_PROCESS, "seg_nos": sorted(_BULK_LOADING | _STARTING),
               "reserving": _RESERVING[0]}
-    _retrying(atomic_replace, path, json.dumps(record), fsync=True)
+    # row 1063: this loop is the bound under _REGISTRY_LOCK, so atomic_replace's own Windows wait is off here
+    _retrying(atomic_replace, path, json.dumps(record), fsync=True, replace_retry_s=0.0)
 
 
 def _retrying(fn: Any, *args: Any, **kwargs: Any) -> Any:
