@@ -114,6 +114,14 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   install they show the command that removes the app: `pip uninstall open-omniscience`. Installs made with git and
   install.sh, or with the offline installer, were not affected. With 0.2.0 to 0.5.0, remove a pip install with `pip
   uninstall open-omniscience` only, never with the app's Full or Secure mode.
+- **Uninstall and other disks** (row 1289): in 0.2.0 to 0.5.0: Uninstalling can delete files on another disk. On Linux
+  and macOS, if a folder or a disk is mounted inside the app folder, the app's virtualenv or (Secure mode) the data
+  folder, the uninstall goes into it and deletes what is there; Secure mode also overwrites it. On Windows, Secure
+  mode does the same with a junction or a mounted drive folder inside the data folder. Before uninstalling, unmount or
+  remove anything mounted or linked inside those folders. Fixed in 0.6.0: anything inside those folders that is on
+  another disk or file system, a mount point, or on Windows a junction or volume mount point, is kept untouched, and
+  the preview and the uninstall log name it (in Secure mode your data folder and columnar store themselves are still
+  wiped wherever they are, as you chose them).
 - **Turning on encryption while the app was saving** (#2682): in 0.2.0 to 0.5.0 on Linux and macOS, turning on
   encryption while the app had a store open could lose what the app saved to that store in the moments right after,
   and could stop the app at that moment. If you turned encryption on while the app was idle, there is nothing to do.
