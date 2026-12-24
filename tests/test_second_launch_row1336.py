@@ -44,7 +44,7 @@ for line in sys.stdin:
 def folder(tmp_path, monkeypatch):
     monkeypatch.setenv("OO_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("OO_SESSION_LIVENESS", "0")
-    for name, value in (("_PENDING", None), ("_OTHER", None), ("_CLOSING", None), ("_MINE", False), ("_ADDRESS", (None, None)), ("PATIENCE_S", 0.0)):
+    for name, value in (("_PENDING", None), ("_OTHER", None), ("_CLOSING", None), ("_MINE", None), ("_ADDRESS", (None, None)), ("PATIENCE_S", 0.0)):
         monkeypatch.setattr(session_claim, name, value)
     for name in ("_PREV_AT_BOOT", "_PREV_LOADED", "_WAL_AT_BOOT", "_SESSION_STARTED_AT", "_SESSION_STARTED_MONO", "_SHUTDOWN_BEGUN", "_OOM_AT_BOOT", "_BOOT_ID_AT_BOOT"):
         monkeypatch.setattr(forensics, name, getattr(forensics, name))
@@ -484,7 +484,7 @@ def test_the_real_server_started_twice_and_then_killed(tmp_path):
         first = subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=log, stderr=log, start_new_session=True)
     try:
         for _ in range(480):
-            assert first.poll() is None, (tmp_path / "a.log").read_text(errors="replace")[-2000:]
+            assert first.poll() is None, (tmp_path / "a.log").read_text(encoding="utf-8", errors="replace")[-2000:]
             try:
                 urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=5).read()
                 break
@@ -504,3 +504,28 @@ def test_the_real_server_started_twice_and_then_killed(tmp_path):
     finally:
         os.killpg(first.pid, signal.SIGKILL)
         first.wait(30)
+
+
+def test_the_session_still_finds_its_own_record_after_the_clock_was_corrected(folder, monkeypatch):
+    """Where the system keeps no start count (macOS), a process reads a moved start time for itself once the clock is corrected."""
+    first = {"pid": os.getpid(), "started": 1000.0}
+    monkeypatch.setattr(session_claim, "own_mark", lambda: dict(first))
+    path = folder / "session_state.json"
+    assert session_claim.claim(path, host="127.0.0.1", port=1) is None
+    monkeypatch.setattr(session_claim, "own_mark", lambda: {**first, "started": 1003.7})
+    assert session_claim.may_write(json.loads(path.read_text(encoding="utf-8")))
+    _, mine = session_claim.take(path)
+    assert mine["owner"] == first
+
+
+def test_ctrl_c_while_the_second_start_waits_ends_it_quietly(monkeypatch):
+    from src.api import main
+
+    def pressed(*_a, **_k):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(forensics, "claim_session", pressed)
+    monkeypatch.setattr("src.monitoring.secret_scrub.guard_process", lambda: None)
+    with pytest.raises(SystemExit) as ended:
+        main._serve()
+    assert ended.value.code == 130

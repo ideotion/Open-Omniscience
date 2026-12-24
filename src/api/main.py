@@ -4085,9 +4085,9 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
     ui_lang: str | None = None,
     sense: list[str] | None = Query(None),
     literal_cap: bool = True,
-    adv: AdvancedSearch = Depends(advanced_search_params),
-    # Row 1337: with one slot, another site's page could keep the person's own export out.
+    # Row 1337: with one slot, another site's page could keep the person's own export out. First, so that refusing it waits for no thread.
     _here: None = Depends(refuse_cross_site_get),
+    adv: AdvancedSearch = Depends(advanced_search_params),
     # Row 1337: one at a time, claimed BEFORE the session (a refused request never takes a connection), and ended when its reader has gone.
     slot: ExportSlot = Depends(export_slot(ARTICLES)),
     db: Session = Depends(get_db),
@@ -5839,7 +5839,10 @@ def _serve() -> None:
     port = int(os.getenv("OO_PORT", "8000"))
     from src.monitoring.forensics import claim_session
 
-    running = claim_session(host, port, say=lambda text: print(text, flush=True))
+    try:
+        running = claim_session(host, port, say=lambda text: print(text, flush=True))
+    except KeyboardInterrupt:  # Ctrl-C while it waits for the other one: nothing has been started
+        raise SystemExit(130) from None
     if running is not None:
         print(f"Open Omniscience is already running at http://{host}:{port} (process {running['pid']}). Nothing was started.")
         return

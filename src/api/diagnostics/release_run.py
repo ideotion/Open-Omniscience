@@ -19,11 +19,13 @@ from __future__ import annotations
 
 import os
 from datetime import datetime
+from typing import Annotated
 
-from fastapi import HTTPException, Query
+from fastapi import Depends, HTTPException, Query
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
+from src.api.control_lane import asker_has_gone, refuse_if_gone
 from src.api.country_wire import CountryWireResponse as JSONResponse
 from src.ingest import arrival_epoch
 from src.jobs.background import BackgroundJob, register_job
@@ -72,7 +74,7 @@ _RELEASE_RUN_JOB = register_job(
 
 
 @router.post("/release-run")
-def release_run_start(body: ReleaseRunBody) -> JSONResponse:
+def release_run_start(body: ReleaseRunBody, gone: Annotated[bool, Depends(asker_has_gone)] = False) -> JSONResponse:
     """Start the 0.4 release acceptance run as a BACKGROUND job. Returns immediately;
     poll ``/release-run/status`` (or the task manager). 409-free: an already-running
     run is returned with ``started:false``. The destination is validated up front (400):
@@ -80,6 +82,7 @@ def release_run_start(body: ReleaseRunBody) -> JSONResponse:
     from src.monitoring.p0_validation import validate_dest_dir
     from src.monitoring.release_run import PROFILES
 
+    refuse_if_gone(gone)
     if not body.passphrase:
         raise HTTPException(status_code=400, detail="a backup passphrase is required")
     try:
@@ -168,7 +171,7 @@ def release_run_collect_now() -> JSONResponse:
 
 
 @router.post("/release-run/resume")
-def release_run_resume(body: ResumeBody | None = None) -> JSONResponse:
+def release_run_resume(body: ResumeBody | None = None, gone: Annotated[bool, Depends(asker_has_gone)] = False) -> JSONResponse:
     """Resume an INTERRUPTED run (the app restarted mid-run): the same run id, every
     measured phase kept, the backup and the restore never redone once they finished (a
     restore that failed or was not committed is retaken, and needs the passphrase), the
@@ -176,6 +179,7 @@ def release_run_resume(body: ResumeBody | None = None) -> JSONResponse:
     to resume or the passphrase is still needed (the detail says which); 409-free like start."""
     from src.monitoring.release_run import resume_preflight
 
+    refuse_if_gone(gone)
     st = _RELEASE_RUN_JOB.status()
     if st.get("state") == "running":
         return JSONResponse({"started": False, "reason": "a run is in progress", "job": _p0_scrub(st)})

@@ -9,8 +9,11 @@ article export are driven the same way. The browser's own six-connection limit i
 from __future__ import annotations
 
 import asyncio
+import http.client
+import json
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -23,6 +26,8 @@ import pytest
 import src.ingest as ingest
 from src.api import action_token, control_lane, export_slots
 from src.api.main import app
+from tests.js_source_helper import function_source, object_literal
+from tests.node_program import node_file
 
 _ROOT = Path(__file__).resolve().parent.parent
 _BASE = "http://127.0.0.1:8000"
@@ -83,11 +88,12 @@ def test_the_harness_really_takes_every_thread():
     """Control: a plain route does wait, so an answer below means the control needed none of the shared threads."""
 
     async def run() -> None:
-        async with _EveryThreadTaken(), _client() as c:
-            call = asyncio.ensure_future(c.get("/api/jobs"))
-            await asyncio.sleep(0.5)
-            assert not call.done()
-            call.cancel()
+        async with _client() as c:
+            async with _EveryThreadTaken():
+                call = asyncio.ensure_future(c.get("/api/jobs"))
+                await asyncio.sleep(0.5)
+                assert not call.done()
+            assert (await call).status_code == 200  # let finish: a cancelled one would stay listed as in flight for the tests after this one
 
     asyncio.run(run())
 
@@ -254,6 +260,102 @@ def test_every_other_way_online_loses_to_an_airplane_press_made_while_it_waited(
         assert not egress_window.status()["open"]
     finally:
         egress_window.close_window()
+
+
+def test_a_press_to_go_online_whose_page_has_dropped_it_opens_nothing(monkeypatch):
+    """With the server's event loop stalled, a press on a connection already open can be read before an older one that came on a new connection, which then looks
+    like a new, deliberate act. The page that pressed offline has closed that older one (``overtake`` in oo-token.js), so it opens nothing. Here the offline press is
+    long done when the older request is read. A real server and real connections."""
+    import uvicorn
+
+    from src.api import scheduler
+
+    started: list[bool] = []
+
+    class _Scheduler:
+        def start(self, *, gate) -> bool:
+            started.append(True)
+            return True
+
+    monkeypatch.setattr(scheduler, "get_scheduler", _Scheduler)
+    monkeypatch.setattr(scheduler, "_resume_wiki_lane", lambda: None)
+    monkeypatch.setattr(scheduler, "_status_payload", dict)
+    ingest.activate_kill_switch()
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, loop="asyncio", lifespan="off", log_level="critical"))
+    loops: list[asyncio.AbstractEventLoop] = []
+
+    async def serve() -> None:
+        loops.append(asyncio.get_running_loop())
+        await server.serve()
+
+    thread = threading.Thread(target=asyncio.run, args=(serve(),), daemon=True)
+    thread.start()
+    try:
+        deadline = time.monotonic() + _WAIT_S
+        while not server.started and time.monotonic() < deadline:
+            time.sleep(0.02)
+        port = server.servers[0].sockets[0].getsockname()[1]
+
+        def press_start() -> http.client.HTTPConnection:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=_WAIT_S)
+            conn.request("POST", "/api/scheduler/start", headers={"Origin": f"http://127.0.0.1:{port}", action_token.ACTION_TOKEN_HEADER: action_token.token()})
+            return conn
+
+        conn = press_start()  # an ordinary press goes online
+        assert json.loads(conn.getresponse().read())["started"] is True
+        conn.close()
+        assert started and not ingest.kill_switch_active()
+
+        started.clear()
+        ingest.activate_kill_switch()
+        loops[0].call_soon_threadsafe(time.sleep, 0.6)  # the stall: nothing of what follows is read before it ends
+        time.sleep(0.2)
+        press_start().close()
+        time.sleep(2)
+        assert ingest.kill_switch_active() and not started
+    finally:
+        server.should_exit = True
+        thread.join(_WAIT_S)
+    assert not thread.is_alive()
+
+
+@pytest.mark.parametrize("way", ["/api/scheduler/start", "/api/scheduler/run-now", "/api/system/unattended/start", "/api/system/egress-window", "/api/diagnostics/release-run", "/api/diagnostics/release-run/resume"])
+def test_every_way_online_the_page_drops_is_one_the_server_checks(way):
+    """Each path of oo-token.js's OPENS looks at whether its page is still there."""
+    page = (_ROOT / "src" / "static" / "oo-token.js").read_text(encoding="utf-8")
+    assert f'"{way}": 1' in object_literal(page, "OPENS")
+    from src.api import scheduler, system
+    from src.api.diagnostics._base import router
+
+    routes = [*scheduler.router.routes, *system.router.routes, *router.routes]
+    route = next(r for r in routes if way.endswith(r.path) and r.path.count("/") > 1 and "POST" in r.methods)
+    assert any(d.call is control_lane.asker_has_gone for d in route.dependant.dependencies)
+
+
+def test_an_airplane_press_while_the_unattended_run_starts_arms_nothing(monkeypatch):
+    from fastapi import HTTPException
+
+    from src.api import system
+    from src.monitoring import expedition
+
+    ingest.activate_kill_switch()
+    monkeypatch.setattr(ingest, "note_operator_crossed_online", ingest.activate_kill_switch)
+    monkeypatch.setattr(expedition, "arm", lambda **_k: pytest.fail("armed although the app was sent offline"))
+    with pytest.raises(HTTPException) as refused:
+        system.unattended_start({})
+    assert refused.value.status_code == 409 and ingest.kill_switch_active()
+
+
+def test_a_wipe_finishes_also_when_the_server_was_started_another_way(tmp_path):
+    """``python -m uvicorn`` never reaches ``serve``'s own wait: the lanes' threads are daemons, so Python itself has to be told to wait."""
+    done = tmp_path / "erased"
+    program = (
+        "import sys, time; from pathlib import Path; from src.api import control_lane\n"
+        "control_lane._WIPE.submit(lambda: (time.sleep(1.5), Path(sys.argv[1]).write_text('x', encoding='utf-8')))\n"
+    )
+    out = subprocess.run([sys.executable, "-c", program, str(done)], cwd=_ROOT, capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert out.returncode == 0 and done.exists(), out.stderr
+    assert "still erasing" in out.stdout
 
 
 def test_a_consent_given_hours_ago_loses_to_an_airplane_press_made_since(monkeypatch, tmp_path):
@@ -662,9 +764,7 @@ def test_another_sites_page_cannot_hold_the_one_export_slot():
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node")
 def test_a_collection_button_that_says_on_turns_off_without_asking_first():
-    source = (_ROOT / "src" / "static" / "app-sources.js").read_text(encoding="utf-8")
-    body = source[source.index("async function collectToggle()") :]
-    body = body[: body.index("\n    }\n") + 7]
+    body = "async " + function_source((_ROOT / "src" / "static" / "app-sources.js").read_text(encoding="utf-8"), "collectToggle").removeprefix("async ")
     script = """
 const did = [];
 let state = "on";
@@ -674,5 +774,5 @@ const schedulerStop = async () => did.push("stop"), schedulerStart = async () =>
 """ + body + """
 (async () => { await collectToggle(); state = "off"; await collectToggle(); console.log(did.join(" ")); })();
 """
-    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
+    out = subprocess.run(["node", node_file(script)], capture_output=True, text=True, encoding="utf-8", timeout=30)
     assert out.stdout.strip() == "stop /api/scheduler/status start", out.stderr

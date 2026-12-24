@@ -24,8 +24,9 @@ from __future__ import annotations
 import logging
 import os
 import time
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from src.api import control_lane
@@ -315,12 +316,13 @@ def local_interfaces() -> dict:
 
 
 @router.post("/network")
-async def set_network_mode_route(payload: dict) -> dict:
+async def set_network_mode_route(payload: dict, request: Request) -> dict:
     """Flip the network mode without ever waiting behind another request (row 1337): going offline, the switch is set here, before this function waits for anything.
     What it ends is ended at once, on a thread; the collector's start and stop run one after the other, in the order they were asked for."""
     from src.ingest import end_what_the_switch_stops, engage_kill_switch
 
     if payload.get("online"):
+        control_lane.refuse_if_gone(await control_lane.asker_has_gone(request))
         return await control_lane.in_order(lambda: set_network_mode(payload))
     engage_kill_switch()
     ended = control_lane.at_once(end_what_the_switch_stops)
@@ -463,7 +465,7 @@ def _ai_install_blocked() -> str | None:
 
 
 @router.post("/egress-window")
-def set_egress_window(body: EgressWindowBody) -> dict:
+def set_egress_window(body: EgressWindowBody, gone: Annotated[bool, Depends(control_lane.asker_has_gone)] = False) -> dict:
     """Open (the consented act) or close the AI-install egress window.
 
     NEVER touches the scheduler -- that is the whole point, and the reason this
@@ -474,6 +476,7 @@ def set_egress_window(body: EgressWindowBody) -> dict:
     from src.ingest import egress_window as ew
 
     if body.open:
+        control_lane.refuse_if_gone(gone)
         try:
             opened = ew.open_window(ew.PURPOSE_AI_INSTALL, ttl_s=body.ttl_s)
         except ew.EgressWindowError as exc:
@@ -512,8 +515,15 @@ def set_egress_window(body: EgressWindowBody) -> dict:
 # record the operator can copy back.                                          #
 # --------------------------------------------------------------------------- #
 
+def _went_offline_meanwhile() -> HTTPException:
+    """The app was sent offline after the unattended run was asked for: nothing is armed and nothing collects (row 1337)."""
+    from src.api.scheduler import _STOP_KEPT, _STOPPED_DURING_START, _refusal
+
+    return _refusal(_STOPPED_DURING_START, True, _STOP_KEPT)
+
+
 @router.post("/unattended/start")
-def unattended_start(payload: dict | None = None) -> dict:
+def unattended_start(payload: dict | None = None, gone: Annotated[bool, Depends(control_lane.asker_has_gone)] = False) -> dict:
     """Arm an unattended run: go online (which starts continuous collection, per the
     ruled online-implies-collecting semantics), optionally start the bulk qualification
     drain, and arm the expedition log.
@@ -526,6 +536,7 @@ def unattended_start(payload: dict | None = None) -> dict:
     off explicitly. The decision and its basis are always recorded in the log, so a run
     that declined to qualify says so rather than looking like one that simply found
     nothing to do."""
+    control_lane.refuse_if_gone(gone)
     payload = payload or {}
     force = payload.get("qualify")
     note = str(payload.get("note") or "")[:200]
@@ -543,9 +554,7 @@ def unattended_start(payload: dict | None = None) -> dict:
     #    consent semantics and the crossed-online record are identical -- this button
     #    is a composition of the ruled path, never a second way in.
     if not clear_kill_switch_unless_engaged_since(arrival_epoch()):
-        from src.api.scheduler import _STOP_KEPT, _STOPPED_DURING_START, _refusal
-
-        raise _refusal(_STOPPED_DURING_START, True, _STOP_KEPT)  # sent offline after this was pressed: nothing is armed (row 1337)
+        raise _went_offline_meanwhile()
     note_operator_crossed_online()
 
     # 2. Collection. Idempotent; gated exactly like the network toggle.
@@ -559,10 +568,13 @@ def unattended_start(payload: dict | None = None) -> dict:
             get_scheduler().start()
             if kill_switch_active():
                 get_scheduler().stop()  # sent offline while this was starting: the Stop is kept (row 1337)
-            collecting = get_scheduler().is_running()
+            else:
+                collecting = get_scheduler().is_running()
         except Exception as exc:  # noqa: BLE001 - a scheduler hiccup must not lose the arming
             log_failure(_LOG, "unattended start: scheduler start failed", exc, level=logging.WARNING)
             collecting = False
+    if kill_switch_active():
+        raise _went_offline_meanwhile()
 
     # 3. The measured safety decision, then the backlog drain.
     with session_scope() as db:

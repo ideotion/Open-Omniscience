@@ -48,8 +48,9 @@ _PENDING: tuple[str, dict[str, Any] | None, str | None, int | None] | None = Non
 _OTHER: dict[str, Any] | None = None
 #: This server's address, kept for a claim made later (:func:`take`), when the session that held the records has ended meanwhile.
 _ADDRESS: tuple[str | None, int | None] = (None, None)
-#: Whether this process's own mark was written into the sentinel.
-_MINE = False
+#: This process's own mark, as :func:`claim` wrote it into the sentinel; ``None`` before that. Kept, not read again: the start time a process reads for itself moves with
+#: a corrected clock where the system keeps no start count (macOS), and the end of the session must still find its own record.
+_MINE: dict[str, Any] | None = None
 #: The mark of the session this one took the records over from while it was still closing.
 _CLOSING: Any = None
 
@@ -65,7 +66,7 @@ def may_write(state: dict[str, Any] | None) -> bool:
     if _OTHER is not None:
         return False
     owner = (state or {}).get("owner")
-    return not is_alive(owner) and (not _MINE or owner is None or _same(owner, own_mark()))
+    return not is_alive(owner) and (_MINE is None or owner is None or _same(owner, _MINE))
 
 
 def _read(path: Path) -> dict[str, Any] | None:
@@ -171,8 +172,9 @@ def claim(path: Path, *, host: str | None = None, port: int | None = None) -> di
         owner = (state or {}).get("owner")
         _CLOSING = owner if is_alive(owner) else None
         _PENDING, _OTHER = (str(path), state if state and state.get("state") else None, host, port), None
-        atomic_replace(path, json.dumps({**(state or {}), "owner": own_mark(), "claimed": True, "host": host, "port": port}, indent=1), fsync=False)
-        _MINE = True
+        mark = own_mark()
+        atomic_replace(path, json.dumps({**(state or {}), "owner": mark, "claimed": True, "host": host, "port": port}, indent=1), fsync=False)
+        _MINE = mark
     return None
 
 
@@ -184,4 +186,4 @@ def take(path: Path) -> tuple[dict[str, Any] | None, dict[str, Any]]:
         claim(path, host=_ADDRESS[0], port=_ADDRESS[1])
     _, prev, host, port = _PENDING if _PENDING is not None else ("", None, None, None)
     _PENDING = None
-    return prev, {"owner": own_mark(), "host": host, "port": port}
+    return prev, {"owner": own_mark() if _MINE is None else _MINE, "host": host, "port": port}

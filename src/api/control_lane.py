@@ -18,12 +18,13 @@ takes time runs here, on threads no other route can take:
 
 A job handed over always runs, also when the page that asked has gone: the wait is shielded, so a closed tab never takes an accepted wipe or Stop back.
 
-Going ONLINE is only ever as new as its request: see ``src.ingest.arrival_epoch``.
+Going ONLINE is only ever as new as its request: see ``src.ingest.arrival_epoch``, and :func:`asker_has_gone` for a request whose page has dropped it.
 """
 
 from __future__ import annotations
 
 import asyncio
+import atexit
 import contextlib
 import contextvars
 import logging
@@ -34,6 +35,7 @@ from collections.abc import Awaitable, Callable
 from concurrent.futures import Future
 
 import anyio
+from fastapi import HTTPException, Request
 
 _LOG = logging.getLogger(__name__)
 
@@ -53,7 +55,7 @@ class _Lane:
         """Hand ``fn`` over. RuntimeError when not even one thread can be started."""
         with self._lock:
             if len(self._threads) < self._want:  # one more with each of the first jobs, so each of those has a thread of its own
-                thread = threading.Thread(target=self._work, name=f"{self._name}-{len(self._threads)}", daemon=True)
+                thread = threading.Thread(target=self._work, name=f"oo-control-{self._name}-{len(self._threads)}", daemon=True)
                 try:
                     thread.start()
                     self._threads.append(thread)
@@ -85,13 +87,13 @@ class _Lane:
             del done, fn  # an idle thread keeps no answer alive
 
 
-_IN_ORDER = _Lane("oo-control-order", 1)
+_IN_ORDER = _Lane("order", 1)
 #: Six: the end of what was under way for an airplane press, a Stop and a wipe (three: what the switch stops, the children, the children once more), and one to spare.
-_AT_ONCE = _Lane("oo-control-now", 6)
-_POWER = _Lane("oo-control-power", 1)
-_ANSWER = _Lane("oo-control-answer", 4)
+_AT_ONCE = _Lane("now", 6)
+_POWER = _Lane("power", 1)
+_ANSWER = _Lane("answer", 4)
 #: Two: a second press of the wipe, while one is stuck on a dead drive, always could run.
-_WIPE = _Lane("oo-control-wipe", 2)
+_WIPE = _Lane("wipe", 2)
 
 
 def _hand_over[T](lane: _Lane, fn: Callable[[], T]) -> Awaitable[T]:
@@ -149,12 +151,54 @@ async def say_if_an_install_goes_on(out: dict, **also: object) -> dict:
     return out
 
 
+#: How long a request to go online waits, in seconds, to be told that its page has dropped it. A closed connection is noticed on the next turn of the event loop.
+_GONE_WAIT_S = 0.05
+
+
+async def asker_has_gone(request: Request) -> bool:
+    """Whether the page that sent this request has closed the connection: a FastAPI dependency for the routes that open the network, which then open nothing.
+
+    A press to go offline makes every open page drop its unanswered requests to go online (``src/static/oo-token.js``). While the event loop is stalled the server can
+    read the offline press FIRST, on a connection already open, and the older request after it, on a new one; that one would then look like a new, deliberate act.
+    Its connection is closed by then, and that is what is looked at here. Read with a wait, not ``is_disconnected``, which loses the message under the app's http
+    middlewares."""
+
+    async def closed() -> None:
+        while (await request.receive()).get("type") != "http.disconnect":
+            pass  # what is left of a body the route does not read
+
+    try:
+        await asyncio.wait_for(closed(), _GONE_WAIT_S)
+    except TimeoutError:
+        return False
+    return True
+
+
+def refuse_if_gone(gone: bool) -> None:
+    """The answer of such a route, to nobody: 499, as for an export whose reader has left."""
+    if gone:
+        _LOG.warning("a request to go online was dropped: its page had closed the connection")
+        raise HTTPException(status_code=499, detail="The page that asked for this has closed the connection: nothing was opened to the network.")
+
+
 def finish_wipes(say: Callable[[str], None]) -> None:
     """Called once the server has ended: let an emergency wipe that is still erasing finish, however long it takes, as it did when it ran on a shared thread. Another
     Ctrl-C ends the wait."""
     if not _WIPE.busy():
         return
+    _WAITED.set()
     with contextlib.suppress(Exception):  # a closed terminal must not cost the wait
         say("The emergency wipe is still erasing. The app closes when it has finished; press Ctrl-C again to stop it now.")
     while _WIPE.busy():
         time.sleep(0.2)  # a sleep, so Ctrl-C is heard on Windows too
+
+
+#: Set once :func:`finish_wipes` has waited, so a Ctrl-C that ended its wait is not answered with another one.
+_WAITED = threading.Event()
+
+
+@atexit.register
+def _finish_wipes_at_exit() -> None:
+    """For a server started another way than ``src.api.main``'s own ``serve`` (``python -m uvicorn``): Python ends the lanes' daemon threads right after this."""
+    if not _WAITED.is_set():
+        finish_wipes(lambda text: print(text, flush=True))

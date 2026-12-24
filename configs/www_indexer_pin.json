@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "digest": "99caa0193b31e9498b467b340ca443f9a99159f5f93c55d4be687a7a4f98b52c",
+  "digest": "d57b5a267960d5e185f7a208d3967ee8fd160ba4344364e9495291f31ef07ce1",
   "log": [
     {
       "version": 1,
@@ -115,6 +115,12 @@
       "digest": "99caa0193b31e9498b467b340ca443f9a99159f5f93c55d4be687a7a4f98b52c",
       "kind": "same",
       "note": "row 1329: the order in which a given-up pool's processes are ended and its result pipe is closed; what a worker computes for an article is untouched"
+    },
+    {
+      "version": 1,
+      "digest": "d57b5a267960d5e185f7a208d3967ee8fd160ba4344364e9495291f31ef07ce1",
+      "kind": "same",
+      "note": "row 1337: after an emergency wipe a pool's worker is not started or is ended (reindex_parallel); what a worker computes for an article is untouched"
     }
   ]
 }
