@@ -147,7 +147,7 @@ def test_the_same_address_is_told_and_another_is_let_in(folder, holder, monkeypa
     monkeypatch.setenv("OO_CRASH_TRACE", "0")
     monkeypatch.setenv("OO_HOST", "127.0.0.1")
     monkeypatch.setenv("OO_PORT", "8000")
-    monkeypatch.setattr(session_claim, "_listens", lambda pid, port: True)
+    monkeypatch.setattr(session_claim, "_listens", lambda pid, host, port: True)
     main._serve()
     said = capsys.readouterr().out
     assert "already running at http://127.0.0.1:8000" in said
@@ -238,14 +238,21 @@ def test_an_open_port_is_seen_without_a_connection(folder, monkeypatch, how, bou
         [sys.executable, "-c", LISTENER, how, bound], cwd=ROOT, env={**os.environ, "PYTHONPATH": str(ROOT)}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
     ) as proc:
         port = int(proc.stdout.readline())
-        assert session_claim._listens(proc.pid, port)
-        assert not session_claim._listens(proc.pid, _free_port())
+        assert session_claim._listens(proc.pid, "127.0.0.1", port)
+        assert not session_claim._listens(proc.pid, "127.0.0.1", _free_port())
+        assert session_claim._listens(proc.pid, "localhost", port), "a name is not looked up"
         proc.stdin.write("\n")
         proc.stdin.flush()
         assert proc.stdout.readline().strip() == "closed"
-        assert not session_claim._listens(proc.pid, port), "the state of a server that finishes its last requests"
+        assert not session_claim._listens(proc.pid, "127.0.0.1", port), "the state of a server that finishes its last requests"
+        if sys.platform == "linux":  # only Linux gives every address of 127/8 to a program
+            with socket.socket() as elsewhere:
+                elsewhere.bind(("127.0.0.2", port))
+                elsewhere.listen()
+                assert not session_claim._listens(proc.pid, "127.0.0.1", port), "another program's port, at another address"
+        monkeypatch.setitem(sys.modules, "psutil", None)
+        assert not session_claim._listens(proc.pid, "127.0.0.1", port), "a psutil that cannot be loaded never stops the app"
         proc.stdin.close()
-    assert not session_claim._listens(proc.pid, port), "no such process"
 
 
 def test_a_session_killed_while_closing_never_lends_it_an_older_clean_end(folder, holder, monkeypatch):

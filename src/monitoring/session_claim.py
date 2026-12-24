@@ -25,13 +25,12 @@ own mark there. Where it is alive and running, this process keeps its hands off 
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
-
-import psutil
 
 from src.safety.file_lock import atomic_replace, file_lock
 from src.safety.process_owner import is_alive, own_mark
@@ -83,18 +82,32 @@ def _described(state: dict[str, Any]) -> dict[str, Any]:
     return {"pid": state["owner"]["pid"], "host": state.get("host"), "port": state.get("port"), "started_at": state.get("started_at")}
 
 
-def _listens(pid: int, port: int) -> bool:
+def _is_address(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
+
+
+def _listens(pid: int, host: str, port: int) -> bool:
     """Whether process ``pid`` has a listening TCP port ``port``, read from the system's own tables: no connection is made and no name is looked up.
 
     Linux hides the open files of a process that forbids core dumps (:mod:`src.monitoring.core_guard`) from every other process, its own user's included; there the
-    computer-wide list is read, which names the port without its process. ``False`` when neither can be read: the start then waits, and goes on."""
+    computer-wide list is read, which names the port without its process, so there the address must be ``host`` too (any, where ``host`` is a name). ``False`` when neither
+    can be read, or psutil cannot be loaded: the start then waits, and goes on."""
+    try:
+        import psutil
+    except ImportError:
+        return False
     try:
         try:
             process = psutil.Process(pid)
             found = getattr(process, "net_connections", None) or process.connections  # the name before psutil 6
             open_ports = found(kind="tcp")
         except psutil.AccessDenied:
-            open_ports = [c for c in psutil.net_connections(kind="tcp") if c.pid in (None, pid)]
+            here = {host, "0.0.0.0", "::"} if _is_address(host) else None  # noqa: S104 - compared, never bound  # nosec B104
+            open_ports = [c for c in psutil.net_connections(kind="tcp") if c.pid in (None, pid) and c.laddr and (here is None or c.laddr.ip in here)]
         return any(c.status == psutil.CONN_LISTEN and c.laddr and c.laddr.port == port for c in open_ports)
     except (psutil.Error, OSError, RuntimeError):  # RuntimeError: a system table psutil cannot parse
         return False
@@ -113,7 +126,7 @@ def arrive(path: Path, host: str, port: int, *, until: float, say: Callable[[str
         if _held(state):
             if (state.get("host"), state.get("port")) != (host, port):
                 return None  # a second server on this folder (R176)
-            if _listens(state["owner"]["pid"], port):
+            if _listens(state["owner"]["pid"], host, port):
                 return _described(state)
         if time.monotonic() >= until:
             return None
