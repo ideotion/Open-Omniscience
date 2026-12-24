@@ -44,7 +44,7 @@ def test_the_appendix_publishes_no_control_from_the_query_or_the_reading():
     md = build_methods_markdown([], query="vote\u202e AND x", case_name="case\u2067 name", notes=None, corpus_total=0,
                                 corpus_range=(None, None))
     assert not _hidden(md), [hex(ord(c)) for c in _hidden(md)]
-    assert "vote<U+202E> AND x" in md and "case<U+2067> name" in md
+    assert "vote<U+202E> AND x" in md and "case&lt;U+2067&gt; name" in md
 
 
 def test_invisible_letters_and_fetched_provenance_cells_are_shown_too():
@@ -78,3 +78,29 @@ def test_a_cell_writes_pipes_backslashes_and_markup_as_entities():
     assert _cell("x&#124;y &amp;") == "x&amp;#124;y &amp;amp;", "an entity in a title prints as typed"
     assert _cell("![](https://t.example/p.png) [x](https://e.example)") == (
         "!&#91;&#93;(https://t.example/p.png) &#91;x&#93;(https://e.example)"), "no image or link from a title"
+
+
+def test_hidden_fillers_and_misplaced_selectors_are_shown_and_real_ones_kept():
+    """Second early security read: hidden data in variation selectors, reserved ignorables, blank glyphs, a joiner in a
+    Latin word."""
+    for ch in "\u2065\u2800\ufff0\U00016fe4\U0001d159\U000e0002\U000e01f0\U000e0041":
+        assert _one_line(f"a{ch}b") == f"a<U+{ord(ch):04X}>b", hex(ord(ch))
+    assert _one_line("a\U000e0100\U000e0101b") == "a<U+E0100><U+E0101>b", "selectors after a letter carry hidden data"
+    assert _one_line("a\ufe0fb") == "a<U+FE0F>b" and _one_line("cli\u200dmate") == "cli<U+200D>mate"
+    assert _one_line("\u200cx") == "<U+200C>x"
+    for kept in ("\u845b\U000e0100\u57ce", "1\ufe0f\u20e3", "\u2764\ufe0f", "\U0001f468\u200d\U0001f469\u200d\U0001f467",
+                 "\U0001f3f3\ufe0f\u200d\U0001f308", "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"):
+        assert _one_line(kept) == kept, ascii(kept)
+    assert _one_line("\u845b\U000e0100\U000e0101") == "\u845b\U000e0100<U+E0101>", "one selector, not a run of them"
+
+
+def test_the_case_name_cannot_add_markup_to_the_heading_and_no_mark_vanishes():
+    from src.reporting.methods import _cell
+
+    md = build_methods_markdown([], query="q", case_name="A &#x202E;evil <!-- hid --> ![p](https://t.example/p.png)",
+                                notes=None, corpus_total=0, corpus_range=(None, None))
+    head = md.splitlines()[0]
+    assert "&amp;#x202E;evil &lt;!-- hid --&gt; !&#91;p&#93;(https://t.example/p.png)" in head, head
+    assert _cell("__init__ 2*3*4 `x`") == "&#95;&#95;init&#95;&#95; 2&#42;3&#42;4 &#96;x&#96;"
+    assert _cell("~~gone~~") == "&#126;&#126;gone&#126;&#126;"
+    assert _cell("https://e.example/~user/a_b_c?x=1&y=2") == "https://e.example/~user/a_b_c?x=1&y=2", "stays copyable"

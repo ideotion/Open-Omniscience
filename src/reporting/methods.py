@@ -29,47 +29,68 @@ def _app_version() -> str:
         return "unknown"
 
 
-#: Row 1261: kept as they are although invisible: the zero-width non-joiner and joiner shape letters in Persian, Indic
-#: scripts and emoji, and reorder nothing.
+#: Row 1261: the zero-width non-joiner and joiner shape letters in Persian, Indic scripts and emoji, so they are kept there;
+#: straight after an ASCII character (or first) they shape nothing and could split a word unseen, so they are shown.
 _JOINERS = frozenset("\u200c\u200d")
 
 #: Row 1261: invisible although not a control: the combining grapheme joiner, the Hangul fillers, the Khmer inherent
-#: vowels and the Mongolian free variation selectors (the emoji variation selectors U+FE00-FE0F stay: they choose
-#: how a visible character is drawn and hide nothing). The review's ``evVisible`` lists the same characters.
-_INVISIBLE_LETTERS = frozenset("\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u3164\uffa0")
+#: vowels, the Mongolian free variation selectors, the blank braille cell, two blank fillers, and code points Unicode
+#: reserves as ignorable. The review's ``evVisible`` lists the same characters.
+_INVISIBLE_LETTERS = frozenset("\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u2065\u2800\u3164\uffa0"
+                               "\ufff0\ufff1\ufff2\ufff3\ufff4\ufff5\ufff6\ufff7\ufff8\U00016fe4\U0001d159")
+
+#: Row 1261: the characters a variation selector really changes the look of besides symbols: CJK ideographs.
+_IDEOGRAPH = re.compile("[\u3005-\u3007\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003ffff]")
 
 
-def _visible(ch: str) -> str:
-    """Row 1261: an invisible control (a bidi override or isolate, a zero-width or format character, a control
-    character, a lone surrogate) as a visible escape such as ``<U+202E>``, so text a reader typed or a ring holds can
-    never reorder or hide what the published appendix shows; a tab reads as the space FTS reads it as."""
-    if ch == "\t":
-        return " "
-    if ch in _JOINERS or (ch not in _INVISIBLE_LETTERS
-                           and unicodedata.category(ch) not in ("Cc", "Cf", "Cs", "Zl", "Zp")):
-        return ch
-    return f"<U+{ord(ch):04X}>"
+def _shown(ch: str, before: str) -> bool:
+    """Whether ``ch`` is printed as it is, given the character before it (``""`` at the start)."""
+    code = ord(ch)
+    if ch in _JOINERS:
+        return before > "\x7f"
+    if 0xFE00 <= code <= 0xFE0F or 0xE0100 <= code <= 0xE01EF:
+        # a variation selector: kept once, after a symbol, a digit or an ideograph (an emoji, a name's exact glyph)
+        return bool(before) and (before in "0123456789" or unicodedata.category(before)[0] in "SP"
+                                 or _IDEOGRAPH.match(before) is not None)
+    if ch in _INVISIBLE_LETTERS or 0xE0000 <= code <= 0xE0FFF:
+        return False
+    return unicodedata.category(ch) not in ("Cc", "Cf", "Cs", "Zl", "Zp")
 
 
-_CELL_ENTITIES = {"\\": "&#92;", "|": "\\|", "<": "&lt;", ">": "&gt;", "[": "&#91;", "]": "&#93;"}
+def _visible(text: str) -> str:
+    """Row 1261: ``text`` with each invisible character (a bidi override or isolate, a zero-width or format character, a
+    control character, a lone surrogate, a filler) as a visible escape such as ``<U+202E>``, so text a reader typed or a
+    ring holds can never reorder or hide what the published appendix shows; a tab reads as the space FTS reads it as."""
+    out, before = [], ""
+    for ch in text:
+        out.append(" " if ch == "\t" else ch if _shown(ch, before) else f"<U+{ord(ch):04X}>")
+        before = ch
+    return "".join(out)
+
+
+_CELL_ENTITIES = {"\\": "&#92;", "|": "\\|", "<": "&lt;", ">": "&gt;", "[": "&#91;", "]": "&#93;", "*": "&#42;", "`": "&#96;"}
 _ENTITY_START = re.compile(r"&(?=#?\w+;)")
+_EDGE_UNDERSCORE = re.compile(r"(?<![^\W_])_|_(?![^\W_])")
 
 
 def _cell(text: str) -> str:
-    """Row 1261: a fetched title, source name or URL as one provenance-table cell: one line with its invisible controls
-    shown (:func:`_one_line`), with a pipe escaped as ``\\|`` as before and, as entities, a backslash (which could
-    otherwise un-escape that pipe), raw HTML, square brackets (so a title cannot become a link or an image that a
-    viewer fetches) and an ``&`` that would begin an entity (an ordinary ``&`` in a URL stays copyable). The table
-    keeps its columns; emphasis such as ``**b**`` may still render, which changes no text."""
+    """Row 1261: a fetched title, source name or URL as one provenance-table cell, and the case name in the heading: one
+    line with its invisible controls shown (:func:`_one_line`), with a pipe escaped as ``\\|`` as before and, as entities, a
+    backslash (which could otherwise un-escape that pipe), raw HTML, square brackets (so a title cannot become a link or an
+    image that a viewer fetches), an ``&`` that would begin an entity, and the marks that would be read as emphasis, code or
+    strike-through and vanish (``*``, a backtick, a ``_`` at a word's edge, a ``~`` that has another). An ordinary ``&``, a
+    ``_`` inside a word and a single ``~`` stay as they are, so an ordinary URL stays copyable."""
     out = _ENTITY_START.sub("&amp;", _one_line(text))
-    return "".join(_CELL_ENTITIES.get(ch, ch) for ch in out)
+    if out.count("~") > 1:
+        out = out.replace("~", "&#126;")
+    return "".join(_CELL_ENTITIES.get(ch, ch) for ch in _EDGE_UNDERSCORE.sub("&#95;", out))
 
 
 def _one_line(text: str) -> str:
     """A value printed into one Markdown line: every line break becomes a space, so a query or case name cannot add
     lines of its own (a fake count line, a heading) to the appendix; FTS reads any whitespace the same way. Row 1261:
-    every other invisible control is shown as a visible escape (:func:`_visible`)."""
-    return "".join(_visible(ch) for ch in " ".join(str(text).splitlines()))
+    every other invisible character is shown as a visible escape (:func:`_visible`)."""
+    return _visible(" ".join(str(text).splitlines()))
 
 
 def _code_span(text: str) -> str:
@@ -197,7 +218,7 @@ def build_methods_markdown(
         rows.append(f"| {i} | {title} | {src} | {pub} | {url} | `{a.hash}` |")
     n = len(rows)
     lines: list[str] = []
-    lines.append(f"# Methods appendix — {_one_line(case_name) if case_name else 'untitled analysis'}")
+    lines.append(f"# Methods appendix — {_cell(case_name) if case_name else 'untitled analysis'}")
     lines.append("")
     lines.append(f"*Generated by Open Omniscience v{_app_version()} on {now} "
                  f"(schema `{METHODS_SCHEMA}`).*")

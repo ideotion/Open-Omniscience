@@ -104,23 +104,29 @@
       return Object.assign({}, scope, {expected});
     }
 
-    // Row 1214 (R1101): how the search was read, as Search read it: the forms in other languages each word added (and
-    // their languages), a word left as typed because it has several meanings, or expansion off. Text only.
-    // row 1261: an invisible control a reader typed or a ring holds (a bidi override or isolate, a zero-width or
-    // format character, a control character) is shown as a visible escape such as <U+202E>, so it can never reorder
-    // or hide what the review shows, nor close the isolate around a word early; the zero-width joiner and non-joiner
-    // shape letters in Persian, Indic scripts and emoji, and are kept
+    // row 1261: an invisible character a reader typed or a ring holds (a bidi override or isolate, a zero-width or format
+    // character, a control character, a filler) is shown as a visible escape such as <U+202E>, so it can never reorder or
+    // hide what the review shows, nor close the isolate around a word early. The rules are methods.py's _shown: a joiner is
+    // kept where it shapes letters or an emoji (never straight after ASCII), a variation selector once after a symbol, a
+    // digit or an ideograph.
     function evVisible(s) {
-      // a line break or tab reads as a space, as the appendix prints it; the second class is methods.py's
-      // _INVISIBLE_LETTERS (invisible, though not controls)
-      // (one final break is dropped, as Python's splitlines drops it)
-      return String(s == null ? "" : s).replace(/(?:\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029])$/, "")
-        .replace(/\r\n|[\t\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/g, " ")
-        .replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180f\u3164\uffa0]/gu, (ch) =>
-        (ch === "\u200c" || ch === "\u200d") ? ch
-          : "<U+" + ch.codePointAt(0).toString(16).toUpperCase().padStart(4, "0") + ">");
+      // a line break or tab reads as a space, as the appendix prints it (one final break is dropped, as Python's splitlines does)
+      const line = String(s == null ? "" : s).replace(/(?:\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029])$/, "")
+        .replace(/\r\n|[\t\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/g, " ");
+      const hidden = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180f\u2065\u2800\u3164\uffa0\ufff0-\ufff8\u{16fe4}\u{1d159}\u{e0000}-\u{e0fff}]/u;
+      const takesSelector = /[0-9\p{S}\p{P}\u3005-\u3007\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u{20000}-\u{3ffff}]/u;
+      let out = "", before = "";
+      for (const ch of line) {
+        const shown = (ch === "\u200c" || ch === "\u200d") ? before > "\x7f"
+          : /[\ufe00-\ufe0f\u{e0100}-\u{e01ef}]/u.test(ch) ? takesSelector.test(before) : !hidden.test(ch);
+        out += shown ? ch : "<U+" + ch.codePointAt(0).toString(16).toUpperCase().padStart(4, "0") + ">";
+        before = ch;
+      }
+      return out;
     }
 
+    // Row 1214 (R1101): how the search was read, as Search read it: the forms in other languages each word added (and
+    // their languages), a word left as typed because it has several meanings, or expansion off. Text only.
     function evidenceReadingHtml(plan, t, tf) {
       const r = plan && plan.reading;
       if (!r) return "";

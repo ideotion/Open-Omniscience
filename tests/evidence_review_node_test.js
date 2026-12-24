@@ -362,9 +362,10 @@ console.log("evidence_review_node_test row 1214: reading assertions passed");
 // it cannot reorder or hide what the review shows nor close the isolate around a word early; joiners are kept
 {
   const ctl = rd({ expand: true, expanded_terms: [{ term: "a\u202eb", languages: { fr: ["c\u2069d"] } }],
-    not_expanded_several_senses: ["e\u200bf"], not_widened: { phrases: ["g\u200dh"], prefixes: [], near_groups: [] } });
+    not_expanded_several_senses: ["e\u200bf"], not_widened: { phrases: ["g\u200dh", "\u0915\u094d\u200d\u0937"], prefixes: [], near_groups: [] } });
   assert.ok(ctl.includes("a<U+202E>b") && ctl.includes("c<U+2069>d") && ctl.includes("e<U+200B>f"), ctl);
-  assert.ok(ctl.includes("g\u200dh"), "a zero-width joiner shapes letters and is kept");
+  assert.ok(ctl.includes("\u0915\u094d\u200d\u0937"), "a zero-width joiner shapes letters and is kept");
+  assert.ok(ctl.includes("g<U+200D>h"), "straight after ASCII it shapes nothing and is shown");
   assert.ok(!/[\u202a-\u202e\u2066\u2067\u200b]/.test(ctl), "no bidi or zero-width control reaches the review");
   assert.strictEqual(R.evVisible("x\ty\u0007"), "x y<U+0007>");
   assert.strictEqual(R.evVisible(null), "");
@@ -373,4 +374,8 @@ console.log("evidence_review_node_test row 1214: reading assertions passed");
 assert.strictEqual(R.evVisible("a\r\nb\u2028c\u0085d"), "a b c d");
 assert.strictEqual(R.evVisible("x\u034fy\u3164z\u2764\ufe0f"), "x<U+034F>y<U+3164>z\u2764\ufe0f");
 assert.strictEqual(R.evVisible("a\n"), "a");
+// the same rules as methods.py's _shown: hidden data in selectors, reserved and blank code points shown; real uses kept
+assert.strictEqual(R.evVisible("a\u{e0100}b\ufe0f\u2800\u2065\u{e0fff}"), "a<U+E0100>b<U+FE0F><U+2800><U+2065><U+E0FFF>");
+for (const kept of ["\u845b\u{e0100}\u57ce", "1\ufe0f\u20e3", "\u{1f3f3}\ufe0f\u200d\u{1f308}", "\u0645\u06cc\u200c\u062e"]) assert.strictEqual(R.evVisible(kept), kept);
+assert.strictEqual(R.evVisible("\u845b\u{e0100}\u{e0101}"), "\u845b\u{e0100}<U+E0101>");
 assert.strictEqual(R.evVisible("a\n\n"), "a ");
