@@ -178,6 +178,43 @@ def test_a_part_holds_exactly_the_rows_the_normal_path_writes(data, backup):
 
 
 @posix_only
+def test_every_read_of_a_chunk_starts_at_the_chunk_and_scans_no_table_of_the_backup(data, backup, monkeypatch):
+    """Row 1501: read whole for every 2,000 articles, a big backup's tables cost as many full reads as it has chunks."""
+    main = data / "open_omniscience.db"
+    _target(main)
+    plans: dict[str, list[str]] = {}
+    real = part_import._reader
+
+    class Watched:
+        def __init__(self, con) -> None:
+            self._con = con
+
+        def __getattr__(self, name):
+            return getattr(self._con, name)
+
+        def execute(self, sql, *a):
+            if "part_chunk pc" in sql:
+                plans[sql] = [r[3] for r in self._con.execute("EXPLAIN QUERY PLAN " + sql, *a)]
+            return self._con.execute(sql, *a)
+
+    def watched(*a, **kw):
+        reader = real(*a, **kw)
+        reader.con = Watched(reader.con)
+        reader.present_in_main([1])
+        return reader
+
+    monkeypatch.setattr(part_import, "_reader", watched)
+    _counts, _sink, report = _into_part(backup, main)
+    assert report["loaded"] > 0 and "error" not in report
+    asked = " ".join(plans)
+    for table in ("articles", "keyword_mentions", "article_mentioned_places", "article_entities", "article_mentioned_dates", "article_links"):
+        assert f"inc.{table} " in asked, table
+    for sql, plan in plans.items():
+        scans = [step for step in plan if step.startswith("SCAN")]
+        assert scans[0].startswith("SCAN pc") and set(scans[1:]) <= {"SCAN q"}, (sql, plan)
+
+
+@posix_only
 def test_an_article_with_a_row_in_a_shared_table_goes_into_the_main_file(data, backup, tmp_path):
     marked = tmp_path / "marked.db"
     shutil.copyfile(backup, marked)

@@ -518,7 +518,7 @@ def _present_in_parts(reader: _Reader, ids: Sequence[int]) -> set[int] | None:
         return None
     reader._ids_table(ids)
     by_hash = _ids_by_hash(reader.con.execute(
-        "SELECT i.id, i.hash FROM temp.part_chunk pc JOIN inc.articles i ON i.id = pc.old"))
+        "SELECT i.id, i.hash FROM temp.part_chunk pc CROSS JOIN inc.articles i ON i.id = pc.old"))
     hashes = list(by_hash)
     found: set[int] = set()
     for seg in seg_set.segments:
@@ -596,7 +596,11 @@ def _write_chunk(t: Any, reader: _Reader, chunk: Sequence[int], criteria: str) -
 
 
 class _Reader:
-    """The staged backup read for phase 2, with the carry plan computed again on the live main file."""
+    """The staged backup read for phase 2, with the carry plan computed again on the live main file.
+
+    Every read starts at the chunk's own ids (``temp.part_chunk``, ``CROSS JOIN``: SQLite keeps that order) and looks each one up (row
+    1501). Left to choose, SQLite read the backup's whole table for every chunk, and the ``+`` keeps it from starting at the list of
+    first rows instead."""
 
     def __init__(self, con: Any, plan: dict, www: bool) -> None:
         self.con = con
@@ -616,14 +620,14 @@ class _Reader:
             return []
         self._ids_table(ids)
         return [int(r[0]) for r in self.con.execute(
-            "SELECT cp.old FROM temp.part_chunk pc JOIN temp.carry_plan cp ON cp.old = pc.old"
+            "SELECT cp.old FROM temp.part_chunk pc CROSS JOIN temp.carry_plan cp ON cp.old = pc.old"
             " WHERE cp.kw = 1 AND cp.www = 1 ORDER BY cp.old")]
 
     def present_in_main(self, ids: Sequence[int]) -> int:
         """How many of ``ids`` (backup ids) have a hash the live main file holds."""
         self._ids_table(ids)
         return int(self.con.execute(
-            "SELECT count(*) FROM temp.part_chunk pc JOIN inc.articles i ON i.id = pc.old"
+            "SELECT count(*) FROM temp.part_chunk pc CROSS JOIN inc.articles i ON i.id = pc.old"
             " WHERE EXISTS (SELECT 1 FROM main.articles a WHERE a.hash = i.hash)").fetchone()[0])
 
     def _load_carry(self) -> None:
@@ -631,7 +635,7 @@ class _Reader:
         self._carry = {int(r[0]): tuple(r) for r in self.con.execute(
             "SELECT cp.old, cp.source_id, cp.inputs, cp.observed_on, cp.country, cp.language, cp.top_keyword_id,"
             " cp.top_keyword_count, cp.top_keyword_tied_n, cp.www_inputs, cp.key_lang, cp.city"
-            " FROM temp.part_chunk pc JOIN temp.carry_plan cp ON cp.old = pc.old")}
+            " FROM temp.part_chunk pc CROSS JOIN temp.carry_plan cp ON cp.old = pc.old")}
 
     def _ids_table(self, ids: Sequence[int]) -> None:
         self.con.execute("DROP TABLE IF EXISTS temp.part_chunk")
@@ -647,7 +651,7 @@ class _Reader:
         country = m._cc(self.con, "articles", "country") if "country" in cols else None
         select = ", ".join(country if (c == "country" and country) else f"i.{c}" for c in cols)
         cur = self.con.execute(
-            f"SELECT i.id, i.source_id, {select} FROM temp.part_chunk pc JOIN inc.articles i ON i.id = pc.old"  # noqa: S608  # nosec B608 # columns from this module's list, checked against the backup
+            f"SELECT i.id, i.source_id, {select} FROM temp.part_chunk pc CROSS JOIN inc.articles i ON i.id = pc.old"  # noqa: S608  # nosec B608 # columns from this module's list, checked against the backup
             " ORDER BY i.id"
         )
         out = []
@@ -680,10 +684,10 @@ class _Reader:
             return []
         select = ", ".join(expr.get(c, f"x.{c}") for c in cols)
         group = _DEDUPE.get(table)
-        where = f" AND x.id IN (SELECT MIN(y.id) FROM inc.{table} y JOIN temp.part_chunk q ON q.old = y.article_id GROUP BY {group})" if group else ""  # noqa: S608  # nosec B608 # fixed table and column names
+        where = f" AND +x.id IN (SELECT MIN(y.id) FROM temp.part_chunk q CROSS JOIN inc.{table} y ON y.article_id = q.old GROUP BY {group})" if group else ""  # noqa: S608  # nosec B608 # fixed table and column names
         out = []
         for r in self.con.execute(
-            f"SELECT x.article_id, {select} FROM temp.part_chunk pc JOIN inc.{table} x ON x.article_id = pc.old"  # noqa: S608  # nosec B608 # table from this module's list, columns checked against the backup
+            f"SELECT x.article_id, {select} FROM temp.part_chunk pc CROSS JOIN inc.{table} x ON x.article_id = pc.old"  # noqa: S608  # nosec B608 # table from this module's list, columns checked against the backup
             + where + " ORDER BY x.article_id, x.id"
         ):
             row = dict(zip(cols, r[1:], strict=True))
