@@ -843,7 +843,8 @@
           api(kwP("/api/insights/trend?bucket=week&term=" + encodeURIComponent(rt) + relSet)).catch((e) => { if (e && e.notRead) throw e; return null; })));
         if (_anTrend.key !== key) return;
         relTrends.forEach((rd, i) => {
-          if (rd && rd.resolved && (rd.points || []).length)
+          // A line counted over something else than the term's own (its set could not be listed this time) is not drawn.
+          if (rd && rd.resolved && (rd.points || []).length && main && rd.scope === (main.scope === "library" ? undefined : main.scope))
             series.push({ label: rel[i], labelIsData: true, unitKey: "mentions", color: palette[i % palette.length], undated: rd.undated, part: rd.part_counted, points: ooTrendPoints(rd) });
         });
         _anTrend.counts = series;

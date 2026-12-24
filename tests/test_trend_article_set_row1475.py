@@ -41,7 +41,8 @@ def store(tmp_path):
             s.add(a)
             s.flush()
             ids.append(a.id)
-            s.add(KeywordMention(keyword_id=kw.id, article_id=a.id, count=i + 1, observed_on=day, source_id=src.id))
+            s.add(KeywordMention(keyword_id=kw.id, article_id=a.id, count=i + 1, observed_on=day, source_id=src.id,
+                                 country="fr"))
             if i == 1:
                 s.add(KeywordMention(keyword_id=port.id, article_id=a.id, count=5, observed_on=day, source_id=src.id))
         s.commit()
@@ -153,6 +154,9 @@ def test_every_article_named_gives_the_library_figures(store):
     c, ids = store
     whole, named = _trend(c), _trend(c, article_ids=",".join(map(str, ids)))
     assert {k: named[k] for k in whole} == whole
+    for country in ("fr", "de"):
+        a, b = _trend(c, country=country), _trend(c, country=country, article_ids=",".join(map(str, ids)))
+        assert a["points"] == b["points"] and bool(a["points"]) == (country == "fr")
 
 
 def test_set_aside_articles_are_not_in_the_number(store):

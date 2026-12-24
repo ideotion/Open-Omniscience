@@ -287,6 +287,7 @@ GROUPS.trendset = async () => {
     ? { resolved: true, points: [{ date: "2026-W51", count: 9 }], articles: 7, scope: "library" } : { nodes: [{ id: "ice" }] });
   M.state()._anTrend.key = null; H.api = [];
   await M.renderAnTrend(new URLSearchParams("query=climate&langs=fr&expand=false"));
+  assert.strictEqual(H.charts.pop().list.length, 1, "a related line counted over another set was drawn");
   const last = new URLSearchParams(H.api.filter((u) => u.startsWith("/api/insights/trend")).pop().split("?")[1]);
   assert.deepStrictEqual([last.get("term"), last.get("query"), last.get("langs"), last.get("expand")], ["ice", null, null, "false"]);
 };

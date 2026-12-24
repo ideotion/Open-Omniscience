@@ -1036,9 +1036,11 @@ class _SetMentions:
         self._country = country.lower() if country else None
         self._rows: list = []
         m = KeywordMentionRead
+        # The country only when it is asked for: without it the covering index answers, and no mention row is read.
+        cols = [m.keyword_id, m.article_id, m.observed_on, m.count, *([m.country] if country else [])]
         for i in range(0, len(ids), _IN_CHUNK):
             self._rows.extend(
-                session.query(m.keyword_id, m.article_id, m.observed_on, m.count, m.country)
+                session.query(*cols)
                 .filter(m.keyword_id.in_(ids[i : i + _IN_CHUNK]), not_a_stand_in_article_id(m.article_id),
                         not_counted(m.article_id), *only)
                 .all()
@@ -1046,8 +1048,8 @@ class _SetMentions:
 
     def series(self, ids, bucket: str) -> list[dict]:
         wanted, days = set(ids), Counter[date]()
-        for kid, _aid, day, n, country in self._rows:
-            if kid in wanted and day is not None and (self._country is None or country == self._country):
+        for kid, _aid, day, n, *where in self._rows:
+            if kid in wanted and day is not None and (self._country is None or where[0] == self._country):
                 days[day] += int(n or 0)
         buckets: dict[str, int] = {}
         for day, n in days.items():
