@@ -2344,8 +2344,8 @@ index-आधारित federation)।
   सकता — proxy आप चलाते हैं और उस पर भरोसा आप करते हैं; ऐप का हिस्सा बस अपने web
   fetches को एक सामान्य User-Agent के साथ उससे होकर भेजना है, सिवाय Wikimedia के servers को भेजे गए उसके API और dump
   requests के, जिनमें अब भी टूल का नाम होता है (Wikimedia की API
-  नीति यही माँगती है)। newsletter mailbox pull, OpenTimestamps anchoring और
-  स्थानीय-AI downloads सीधे कनेक्ट होते हैं।
+  नीति यही माँगती है)। newsletter mailbox pull और OpenTimestamps anchoring
+  सीधे कनेक्ट होते हैं; संरक्षित मोड चालू रहने पर स्थानीय-AI downloads शुरू नहीं किए जाते।
 
 ---
 

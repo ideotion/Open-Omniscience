@@ -2379,8 +2379,8 @@ fontes padrão importadas pelo Tor numa passagem):
   anonimato — você executa o proxy e confia nele; a parte do aplicativo é encaminhar as suas buscas
   na web por ele com um User-Agent genérico, exceto nas requisições de API e de dumps
   aos servidores da Wikimedia, que continuam identificando a ferramenta (a política de API da Wikimedia
-  pede isso). A coleta da caixa de correio de newsletters, a ancoragem OpenTimestamps e
-  os downloads da IA local conectam-se diretamente.
+  pede isso). A coleta da caixa de correio de newsletters e a ancoragem OpenTimestamps
+  conectam-se diretamente; os downloads da IA local são recusados enquanto o modo protegido está ativado.
 
 ---
 

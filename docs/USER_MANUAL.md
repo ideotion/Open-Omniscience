@@ -2528,8 +2528,9 @@ default sources imported over Tor in one pass):
   anonymity — you run and trust the proxy; the app's part is routing its web
   fetches through it with a generic User-Agent, except in its API and dump
   requests to Wikimedia's servers, which still name the tool (Wikimedia's API
-  policy asks for it). The newsletter mailbox pull, OpenTimestamps anchoring and
-  the local-AI downloads connect directly.
+  policy asks for it). The newsletter mailbox pull and OpenTimestamps
+  anchoring connect directly; the local-AI downloads are refused while protected
+  mode is on.
 
 ---
 
