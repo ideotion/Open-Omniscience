@@ -571,7 +571,7 @@ def _walk(value: Any, forms: tuple[str, ...]) -> Any:
 _ADDRESS_USERINFO = re.compile(r"(://)[^\s/?#:@\"'\\]{0,256}:[^\s/?#@\"'\\]{0,2048}@")
 #: The sentences that name an address and nothing else, so what follows one is read as an address whatever shape it has.
 _ADDRESS_SENTENCES = ("Unable to determine SOCKS version from", "Failed to parse:", "not a SOCKS proxy (refused, no downgrade):", "netloc '")
-_ADDRESS_AFTER = re.compile(r"( ?'?(?:[A-Za-z][A-Za-z0-9+.-]{0,31}://)?)([^\n\"\\]{0,2048})")
+_ADDRESS_AFTER = re.compile(r"( ?'?(?:[A-Za-z][A-Za-z0-9+.-]{0,31}://)?)((?:[^\n\"\\]|\\(?![n\"])){0,2048})")
 _PORT_ONLY = re.compile(r"[0-9]{0,8}")
 
 
