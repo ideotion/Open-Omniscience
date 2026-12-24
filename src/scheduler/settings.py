@@ -1192,7 +1192,8 @@ def save_settings(updates: dict, *, replace_damaged: bool = False) -> SchedulerS
             atomic_replace,  # inside the function: this module has no src imports at module level (tests/test_wiki_tiers.py)
         )
 
-        atomic_replace(path, json.dumps(payload, indent=2, sort_keys=True), fsync=False)
+        # row 1063: one try; saves here take no file lock, so a retried older save could land after a newer one
+        atomic_replace(path, json.dumps(payload, indent=2, sort_keys=True), fsync=False, replace_retry_s=0.0)
         return current
     from src.config.kv_store import kv_set_json
 

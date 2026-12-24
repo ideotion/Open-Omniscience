@@ -63,6 +63,11 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   outside the app's install folder: a folder set with OO_AUDIT_DIR, or, for a pip install, the audit folder next to
   the installed package. Delete the app's log files there by hand (api.log and the other .log files, rotated copies
   included), knowing a plain delete does not overwrite them. Affected: 0.7.0.
+- **PDF pages left out without a notice** (row 1311): a page that is only an image, inside a PDF that also has text,
+  is skipped without a notice, wherever the app reads PDFs (files you import, laws you track, the IPCC summaries).
+  When a scanned PDF you import is read with the optional OCR extra, only its first 50 pages are read by default
+  (`OO_PDF_OCR_MAX_PAGES`), and a page that fails is skipped; neither is reported. Notices are planned for 0.8. Until
+  then, compare a long or mixed PDF with its original. Affected: 0.2.0 to 0.7.0 (the IPCC summaries since 0.6.0).
 - **Custody records and annotations after a restore without the optional post-quantum library** (rows 1304, 1307):
   without that library, a restore places neither the backup's custody signing key nor its annotation signing key, so
   on a new machine old custody records and old annotations read as signed by another installation. For custody records
@@ -284,6 +289,11 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   refused says so in the import summary, naming the custody log, while the rest is imported. Names a backup chooses
   for its own columns and indexes are always read as names, never as part of the restore's own queries. Affected:
   0.6.0 and the earlier releases that had these restore steps.
+- **Saving while another program holds the file on Windows** (row 1063): saving most of the app's state files no
+  longer fails at once when another program (a search indexer, an antivirus scan, a backup tool) briefly holds the
+  file open: the app tries the final step again for up to two seconds, then reports the error as before, with the old
+  file whole. The error log and the corpus lease keep a single try on purpose, and a few files are still saved by
+  older code (job progress, the custody queue, bulletins, calendar feeds, KPI records). Affected: 0.2.0 to 0.6.0.
 - **One unencrypted file, one engine at a time** (row 1019): while the app holds an unencrypted database file through
   its encryption library (merging a backup, sealing an import's staged copy), its own standard opens of that file
   are refused, and on Linux and macOS it first checks that nothing else of its own has the file open. A refused
@@ -520,6 +530,13 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   virtualenv and the app folder without the app's checks, so a folder or a disk mounted or linked inside them is
   deleted too. Before uninstalling that way, unmount or remove anything mounted or linked inside those folders, or use
   the in-app uninstall in Settings.
+- **PDF pages left out without a notice** (row 1311): a page that is only an image, inside a PDF that also has text,
+  is skipped without a notice, wherever the app reads PDFs (files you import, laws you track, the IPCC summaries).
+  When a scanned PDF you import is read with the optional OCR extra, only its first 50 pages are read by default
+  (`OO_PDF_OCR_MAX_PAGES`), and a page that fails is skipped; neither is reported. In this release a page whose text
+  cannot be read is also skipped without a notice in an ordinary PDF; 0.7.0 refuses such a PDF as a whole and says why
+  (row 1276). Notices are planned for 0.8. Until then, compare a long or mixed PDF with its original. Affected: 0.2.0
+  to 0.7.0 (the IPCC summaries since 0.6.0).
 - **Custody records and annotations after a restore without the optional post-quantum library** (rows 1304, 1307):
   without that library, a restore places neither the backup's custody signing key nor its annotation signing key, so
   on a new machine old custody records and old annotations read as signed by another installation. For custody records
