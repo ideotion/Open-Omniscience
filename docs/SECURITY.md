@@ -6,7 +6,7 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
 
 - Binds to **127.0.0.1 only** (loopback). It must never be exposed on a network
   interface; there is intentionally no authentication/RBAC for this deployment.
-- **No telemetry. No data leaves the machine.** LLM inference is local (Ollama, HTTP).
+- **No telemetry, and your library is never uploaded.** What the app does send once you agree to go online is listed, lane by lane, in the table of endpoints below. LLM inference is local (Ollama, HTTP).
 - **Article collection** goes through the single ethical fetcher and nothing else:
   robots.txt is honoured and **fail-closed** (if it can't be confirmed, the URL is not
   fetched), per-host rate-limited, identifying User-Agent. As of the v0.0.7 audit

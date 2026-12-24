@@ -17,10 +17,16 @@ données, variables d'environnement, l'API HTTP complète) et d'une section de d
 
 **Les engagements de conception qui façonnent tout ce qui suit :**
 
-- **Local d'abord et privé.** Tout fonctionne sur `127.0.0.1` (boucle locale uniquement).
-  Aucun compte, aucune télémétrie, rien ne quitte votre machine — le seul trafic sortant
-  est celui du collecteur éthique qui récupère les sources que vous lui indiquez (et, si
-  vous l'acceptez, Wikipedia/OpenTimestamps/Ollama).
+- **Local d'abord et privé.** Tout fonctionne sur `127.0.0.1` (boucle locale
+  uniquement). Aucun compte, aucune télémétrie, et votre bibliothèque n'est jamais
+  envoyée ailleurs. Rien ne se connecte avant que vous n'acceptiez de passer en ligne.
+  L'application récupère alors les sources que vous avez activées et, par défaut, des
+  services de données publiques (Wikidata, Wikipedia, statistiques, marchés,
+  calendriers, alertes de catastrophes, textes de loi). Quelques fonctions que vous
+  lancez ou activez envoient aussi quelque chose, comme un sujet que vous saisissez
+  (DuckDuckGo) ou les DOI des articles médicaux que vous conservez (Crossref). La
+  fenêtre de consentement réseau énumère chaque type de site, et `docs/SECURITY.md`
+  donne la liste complète.
 - **Uniquement des chiffres honnêtes.** Chaque chiffre est un vrai `COUNT(*)`, une vraie
   taille en octets sur le disque, ou un vrai agrégat statistique accompagné de la taille
   de son échantillon et de sa mise en garde. L'application préfère afficher une erreur

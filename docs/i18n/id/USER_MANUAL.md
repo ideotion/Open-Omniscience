@@ -16,10 +16,15 @@ lengkap) dan pemecahan masalah.
 
 **Janji desain yang membentuk semua hal di bawah ini:**
 
-- **Mengutamakan lokal & privat.** Semuanya berjalan di `127.0.0.1` (hanya loopback). Tanpa
-  akun, tanpa telemetri, tidak ada yang keluar dari mesin Anda — satu-satunya lalu lintas keluar
-  adalah pengikis (scraper) etis yang mengambil sumber yang Anda tunjuk (dan, jika Anda memilih ikut,
-  Wikipedia/OpenTimestamps/Ollama).
+- **Mengutamakan lokal & privat.** Semuanya berjalan di `127.0.0.1` (hanya loopback).
+  Tanpa akun, tanpa telemetri, dan pustaka Anda tidak pernah diunggah. Tidak ada yang
+  tersambung sebelum Anda setuju untuk online. Setelah itu aplikasi mengambil sumber
+  yang telah Anda aktifkan dan, secara bawaan, layanan data publik (Wikidata, Wikipedia,
+  statistik, pasar, kalender, peringatan bencana, teks hukum). Beberapa fungsi yang Anda
+  jalankan atau aktifkan juga mengirim sesuatu, misalnya topik yang Anda ketik
+  (DuckDuckGo) atau DOI makalah medis yang Anda simpan (Crossref). Jendela persetujuan
+  jaringan mencantumkan setiap jenis situs, dan `docs/SECURITY.md` memuat daftar
+  lengkapnya.
 - **Hanya angka yang jujur.** Setiap angka adalah `COUNT(*)` nyata, ukuran byte nyata di disk,
   atau agregat statistik nyata beserta ukuran sampel dan catatan kehati-hatiannya. Aplikasi
   lebih memilih menampilkan galat daripada mengarang nilai. (Beberapa fitur "deteksi AI" lama

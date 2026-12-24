@@ -16,10 +16,15 @@ HTTP-API) und Hilfe bei der Fehlersuche.
 
 **Gestaltungsversprechen, die alles Folgende prägen:**
 
-- **Lokal & privat.** Alles läuft auf `127.0.0.1` (nur Loopback). Keine
-  Konten, keine Telemetrie, nichts verlässt Ihren Rechner — der einzige ausgehende Verkehr
-  ist der ethische Scraper, der die Quellen abruft, auf die Sie ihn ansetzen (und, wenn Sie zustimmen,
-  Wikipedia/OpenTimestamps/Ollama).
+- **Lokal & privat.** Alles läuft auf `127.0.0.1` (nur Loopback). Keine Konten, keine
+  Telemetrie, und Ihre Bibliothek wird nie hochgeladen. Nichts stellt eine Verbindung
+  her, bevor Sie zustimmen, online zu gehen. Danach ruft die App die von Ihnen
+  aktivierten Quellen ab und standardmäßig auch öffentliche Datendienste (Wikidata,
+  Wikipedia, Statistiken, Märkte, Kalender, Katastrophenmeldungen, Gesetzestexte).
+  Einige Funktionen, die Sie starten oder einschalten, senden auch etwas, zum Beispiel
+  ein von Ihnen eingegebenes Thema (DuckDuckGo) oder die DOIs der medizinischen Artikel,
+  die Sie aufbewahren (Crossref). Das Fenster zur Netzwerkzustimmung führt jede Art von
+  Website auf, und `docs/SECURITY.md` enthält die vollständige Liste.
 - **Nur ehrliche Zahlen.** Jede Zahl ist ein echtes `COUNT(*)`, eine echte Bytegröße auf der Festplatte
   oder ein echtes statistisches Aggregat mit Stichprobengröße und Einschränkung. Die App
   zeigt lieber einen Fehler an, als einen Wert zu erfinden. (Mehrere frühere „KI-Erkennungs“-Funktionen,

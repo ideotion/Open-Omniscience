@@ -16,10 +16,14 @@ completa) e da solução de problemas.
 
 **Promessas de projeto que moldam tudo o que vem a seguir:**
 
-- **Local-first e privado.** Tudo roda em `127.0.0.1` (somente loopback). Sem
-  contas, sem telemetria, nada sai da sua máquina — o único tráfego de saída
-  é o coletor ético buscando as fontes que você indica (e, se você aceitar,
-  Wikipedia/OpenTimestamps/Ollama).
+- **Local-first e privado.** Tudo roda em `127.0.0.1` (somente loopback). Sem contas,
+  sem telemetria, e a sua biblioteca nunca é enviada para lugar nenhum. Nada se conecta
+  até você aceitar ficar online. O aplicativo então busca as fontes que você ativou e,
+  por padrão, serviços de dados públicos (Wikidata, Wikipedia, estatísticas, mercados,
+  calendários, alertas de desastres, textos legais). Algumas funções que você inicia ou
+  ativa também enviam algo, como um tema que você digita (DuckDuckGo) ou os DOIs dos
+  artigos médicos que você guarda (Crossref). A janela de consentimento de rede lista
+  cada tipo de site, e `docs/SECURITY.md` traz a lista completa.
 - **Somente números honestos.** Cada valor é um `COUNT(*)` real, um tamanho real em bytes
   no disco ou um agregado estatístico real, com o tamanho da amostra e a ressalva. O aplicativo
   prefere mostrar um erro a inventar um valor. (Vários recursos anteriores de "detecção por IA"
@@ -1837,7 +1841,7 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
   que você configurou e é recusada no modo avião.
 - **OpenStreetMap:** escolha uma região do mapa (com uma estimativa datada em `~GB`) e baixe-a
   como uma tarefa retomável e pausável do gerenciador de tarefas (sujeita ao único popup de consentimento de rede).
-  **Baixar um extrato não o adiciona aos dados do mapa do aplicativo.** O aplicativo ainda não consegue ler um país pela primeira vez; isso está previsto para uma versão posterior. Enquanto nenhum país tiver sido lido, o download só pode oferecer uma prévia aproximada no mapa-múndi. Hoje, a primeira leitura é uma etapa manual de desenvolvedor, não um recurso com suporte: com o aplicativo parado, a partir da pasta do aplicativo e com o seu ambiente Python ativado, `python scripts/osm_ingest.py --extract PATH --country FR` (os downloads ficam na pasta `osm_regions` da pasta de dados do aplicativo; uma biblioteca criptografada também precisa da frase secreta em `OO_DB_PASSPHRASE`). Na primeira leitura, o script não verifica a frase secreta: com uma digitada errada, ele grava dados de mapa que o aplicativo não consegue abrir. Nesse caso, exclua `osm.db` na pasta de dados do aplicativo e execute o comando de novo; a sua biblioteca não é afetada. Se você escolheu outra pasta para os seus dados, defina `OO_DATA_DIR` com ela também para este comando. Depois que um país é lido, seus lugares, estradas e edifícios podem ser mostrados no mapa.
+  **Baixar um extrato não o adiciona aos dados do mapa do aplicativo.** O aplicativo ainda não consegue ler um país pela primeira vez; isso está previsto para uma versão posterior. Enquanto nenhum país tiver sido lido, o download só pode oferecer uma prévia aproximada no mapa-múndi. Hoje, a primeira leitura é uma etapa manual de desenvolvedor, não um recurso com suporte: com o aplicativo parado, a partir da pasta do aplicativo e com o seu ambiente Python ativado, `python scripts/osm_ingest.py --extract PATH --country FR` (os downloads ficam na pasta `osm_regions` da pasta de dados do aplicativo; uma biblioteca criptografada também precisa da frase-senha em `OO_DB_PASSPHRASE`). Na primeira leitura, o script não verifica a frase-senha: com uma digitada errada, ele grava dados de mapa que o aplicativo não consegue abrir. Nesse caso, exclua `osm.db` na pasta de dados do aplicativo e execute o comando de novo; a sua biblioteca não é afetada. Se você escolheu outra pasta para os seus dados, defina `OO_DATA_DIR` com ela também para este comando. Depois que um país é lido, seus lugares, estradas e edifícios podem ser mostrados no mapa.
 - **Boletins:** importe boletins como artigos — **anonimizados na ingestão** (o
   destinatário nunca é armazenado, ecos do destinatário são ocultados, parâmetros de rastreamento conhecidos são removidos (tokens próprios de cada destinatário podem permanecer num link)
   e invólucros de rastreamento do lado do servidor são sinalizados; **nada é baixado nunca**, então importar

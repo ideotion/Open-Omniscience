@@ -17,10 +17,15 @@ HTTP completa) y de la resolución de problemas.
 
 **Compromisos de diseño que determinan todo lo que sigue:**
 
-- **Local y privado.** Todo se ejecuta en `127.0.0.1` (solo loopback). Sin
-  cuentas, sin telemetría, nada sale de su equipo: el único tráfico saliente
-  es el del rastreador ético que obtiene las fuentes que usted le indica (y, si lo
-  acepta expresamente, Wikipedia/OpenTimestamps/Ollama).
+- **Local y privado.** Todo se ejecuta en `127.0.0.1` (solo loopback). Sin cuentas, sin
+  telemetría, y su biblioteca nunca se sube a ningún sitio. Nada se conecta hasta que
+  usted acepta conectarse. Entonces la aplicación obtiene las fuentes que usted ha
+  activado y, de forma predeterminada, servicios de datos públicos (Wikidata, Wikipedia,
+  estadísticas, mercados, calendarios, alertas de catástrofes, textos legales). Algunas
+  funciones que usted inicia o activa también envían algo, como un tema que escribe
+  (DuckDuckGo) o los DOI de los artículos médicos que conserva (Crossref). La ventana de
+  consentimiento de red enumera cada tipo de sitio, y `docs/SECURITY.md` ofrece la lista
+  completa.
 - **Solo cifras honestas.** Cada cifra es un `COUNT(*)` real, un tamaño real en bytes
   en disco o un agregado estadístico real con su tamaño de muestra y su advertencia. La
   aplicación prefiere mostrar un error antes que inventar un valor. (Se eliminaron varias
