@@ -157,6 +157,9 @@ def test_a_wipe_that_fails_leaves_the_app_offline(_wipe):
 
     assert asyncio.run(run()).status_code == 500  # what the locked page reads as "accepted, then failed"
     assert ingest.kill_switch_active()
+    from src.safety import children
+
+    assert not children.may_start(), "no child that holds the library's text starts any more, until the app is opened again"
 
 
 @pytest.mark.parametrize(
@@ -170,6 +173,9 @@ def test_a_refused_wipe_does_not_touch_the_network(_wipe, headers, body):
 
     assert asyncio.run(run()).status_code in (400, 403)
     assert not ingest.kill_switch_active() and "offline_at_start" not in _wipe
+    from src.safety import children
+
+    assert children.may_start()
 
 
 # -- offline wins over an online asked for before it ------------------------------------------------------------------
@@ -332,6 +338,7 @@ def test_a_slow_install_holds_only_the_answer_of_the_press_that_stopped_it(monke
                 gone.set()
                 for answer in await asyncio.gather(*off):
                     assert answer.json()["ai_install_still_running"] is True
+                    assert answer.json().get("online", True) is True, "the state when it answers, not when it was asked"
 
     asyncio.run(run())
 
@@ -359,7 +366,11 @@ def test_a_wipe_still_erasing_when_the_server_ends_is_finished_first():
 
     asyncio.run(the_request_is_cancelled())
     assert not erased
-    control_lane.finish_wipes(said.append)
+    def closed_terminal(text: str) -> None:
+        said.append(text)
+        raise BrokenPipeError
+
+    control_lane.finish_wipes(closed_terminal)
     assert erased and len(said) == 1
 
     source = (_ROOT / "src/api/main.py").read_text(encoding="utf-8")
@@ -416,6 +427,70 @@ def test_a_reader_that_waited_its_turn_while_the_app_went_offline_does_not_run()
     assert pdf._refusal_reason(pdf._read_in_child(data, fetched=True)).startswith(pdf.REASON_READER_ENDED)
     own = pdf._refusal_reason(pdf._read_in_child(data, fetched=False)) or ""
     assert not own.startswith(pdf.REASON_READER_ENDED), "a file of the person's own is read offline as ever"
+
+
+def test_an_import_under_way_starts_no_new_reader_after_a_wipe(monkeypatch, tmp_path):
+    """The wipe ended the reader that ran, and the import went on to the next file with a new one: 28 of them in the 40 s after a real wipe's answer."""
+    from src.ingest import pdf, pdf_import
+    from src.safety import children
+
+    paths = []
+    for n in range(4):
+        paths.append(tmp_path / f"{n}.pdf")
+        paths[-1].write_bytes(b"%PDF-1.4\n" + b"x" * 2000)
+    read: list[str] = []
+
+    def wiped_during_the_second(session, *, filename, data, extractor, source):
+        read.append(filename)
+        if len(read) == 2:
+            children.start_no_more()
+            children.end_every_child()
+        return {"status": "skipped", "filename": filename, "reason": "x"}
+
+    monkeypatch.setattr(pdf_import, "ingest_pdf_bytes", wiped_during_the_second)
+    pdf_import.ingest_pdf_files(None, paths, extractor=object(), source=object())
+    assert read == ["0.pdf", "1.pdf"]
+    pdf_import.ingest_pdf_blobs(None, [("a.pdf", b"")], extractor=object(), source=object())
+    assert len(read) == 2
+
+    # a reader or a pool already on its way when the wipe came
+    ended = pdf._refusal_reason(pdf._read_in_child(paths[0].read_bytes(), fetched=False))
+    assert ended.startswith(pdf.REASON_READER_ENDED)
+    import src.analytics.reindex_parallel as rp
+
+    keeper = rp.DrainPool()
+    with pytest.raises(rp.PoolUnavailable):
+        keeper.acquire(n_workers=1, extractor_name="baseline", gazetteer=None)
+    assert not rp._LIVE_POOLS
+
+
+def test_no_page_goes_to_the_ocr_engine_after_a_wipe(monkeypatch):
+    import sys
+    import types
+
+    from src.ingest import pdf
+    from src.safety import children
+
+    pages: list[int] = []
+
+    def engine(*_a, **_k):
+        pages.append(1)
+        children.start_no_more()  # the wipe comes while the first page is read
+        raise RuntimeError("the engine was ended")
+
+    class Document:
+        def __init__(self, _data) -> None: ...
+        def __len__(self) -> int:
+            return 10
+        def __getitem__(self, _n):
+            return types.SimpleNamespace(render=lambda scale: types.SimpleNamespace(to_pil=lambda: None))
+        def close(self) -> None: ...
+
+    monkeypatch.setattr(pdf, "ocr_available", lambda: True)
+    monkeypatch.setitem(sys.modules, "pypdfium2", types.SimpleNamespace(PdfDocument=Document))
+    monkeypatch.setitem(sys.modules, "pytesseract", types.SimpleNamespace(image_to_data=engine, Output=types.SimpleNamespace(DICT="dict")))
+    assert pdf.ocr_pdf(b"%PDF-1.4\n" + b"x" * 2000) == (None, pdf.REASON_READER_ENDED)
+    assert pages == [1]
 
 
 def test_a_child_that_just_ended_or_may_not_be_read_does_not_save_the_ones_after_it(monkeypatch):

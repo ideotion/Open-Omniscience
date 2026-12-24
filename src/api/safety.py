@@ -178,22 +178,24 @@ async def panic_route(body: PanicBody) -> dict:
     erase starts, and it stays offline whatever the erase answers. Every child process is ended beside the erase, which waits for none of them."""
     if not body.confirm:
         raise HTTPException(status_code=400, detail=_PANIC_UNCONFIRMED)
-    from src.ingest import engage_kill_switch
+    from src.ingest import end_what_the_switch_stops, engage_kill_switch
+    from src.safety.children import end_every_child, start_no_more
 
     engage_kill_switch()
-    control_lane.at_once(_end_everything_running)
-    try:
-        return await control_lane.wipe(lambda: panic(body))
-    finally:
-        control_lane.at_once(_end_everything_running)  # once more: a re-index can have started new workers before the wipe stopped it
+    start_no_more()
+    control_lane.at_once(end_what_the_switch_stops)
+    control_lane.at_once(end_every_child)
+    return await control_lane.wipe(lambda: _panic_and_end_once_more(body))
 
 
-def _end_everything_running() -> None:
-    from src.ingest import end_what_the_switch_stops
+def _panic_and_end_once_more(body: PanicBody) -> dict:
+    """The wipe, then the children once more: a re-index may have been starting its workers. With the wipe itself, not its request, which may be gone by then."""
     from src.safety.children import end_every_child
 
-    end_every_child()
-    end_what_the_switch_stops()
+    try:
+        return panic(body)
+    finally:
+        control_lane.start(end_every_child)
 
 
 _PANIC_UNCONFIRMED = "set confirm=true to wipe (irreversible)"

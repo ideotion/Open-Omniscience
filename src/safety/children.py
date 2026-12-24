@@ -9,12 +9,17 @@ the app started, beside the erase, which waits for none of them. Two things the 
 browser, and an uninstall's watcher, which is itself the deletion.
 
 Each kind is ended by the module that starts it, named here, and only when that module was ever loaded: nothing is imported to find out that nothing runs.
+
+Ending what runs is half of it: an import of many files would start a reader for the next one. So from the moment a wipe is accepted no such child starts again
+(:func:`start_no_more`), whether or not the erase then succeeds, until the app is opened again. A starter asks :func:`may_start` AFTER it has registered its child, so a wipe
+that comes in between finds the child and one that came before is seen here.
 """
 
 from __future__ import annotations
 
 import logging
 import sys
+import threading
 from collections.abc import Callable
 from typing import Any
 
@@ -33,6 +38,18 @@ _ENDERS: tuple[tuple[str, Callable[[Any], object]], ...] = (
     ("src.llm.ollama_lifecycle", lambda module: module.end_children()),
     ("src.analytics.reindex_parallel", lambda module: module.stop_forkserver()),  # the workers' parent: last, as it is asked to stop and waited for up to 5 s
 )
+_NO_MORE = threading.Event()
+
+
+def start_no_more() -> None:
+    """A wipe was accepted: no child that would hold the library's text or a key starts in this process any more."""
+    _NO_MORE.set()
+
+
+def may_start() -> bool:
+    return not _NO_MORE.is_set()
+
+
 #: Programs a library starts for us, known by name only: the OCR engine.
 _BY_NAME = ("tesseract",)
 

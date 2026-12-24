@@ -2581,6 +2581,10 @@ def start(
         # disagree about where the weights are.
         proc = run(argv, stdout=out, stderr=subprocess.STDOUT, env=_server_env())  # noqa: S603
         _proc = proc
+        from src.safety.children import may_start
+
+        if not may_start():
+            end_children()  # the library was wiped: no job may hand it text any more (row 1337)
     _record_start_attempt({
         "at": time.time(),
         "event": "spawned",

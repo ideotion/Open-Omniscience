@@ -295,9 +295,10 @@ def _read_in_child(data: bytes, *, fetched: bool = True) -> dict:
                 _LIVE[child] = fetched
             try:
                 from src.ingest import kill_switch_active
+                from src.safety.children import may_start
 
-                if fetched and kill_switch_active():
-                    child.kill()  # it waited for its turn while the app went offline; registered first, so a press from here on finds it (row 1337)
+                if (fetched and kill_switch_active()) or not may_start():
+                    child.kill()  # it waited for its turn while the app went offline or was wiped; registered first, so a press from here on finds it (row 1337)
                 return _run_child(child, child_job, data, header, limits, max_output)
             finally:
                 with _LIVE_LOCK:
@@ -584,6 +585,8 @@ def ocr_pdf(
     except Exception as exc:  # noqa: BLE001 - optional seam, never a crash
         return None, f"ocr import failed: {type(exc).__name__}"
 
+    from src.safety.children import may_start
+
     page_texts: list[str] = []
     page_confs: list[float] = []
     try:
@@ -594,6 +597,8 @@ def ocr_pdf(
     try:
         pages = min(len(pdf), max(1, max_pages))
         for pno in range(pages):
+            if not may_start():
+                return None, REASON_READER_ENDED  # an emergency wipe (row 1337): the engine is a child too, one for every page
             try:
                 bitmap = pdf[pno].render(scale=_OCR_SCALE)
                 image = bitmap.to_pil()

@@ -1260,6 +1260,10 @@ def _fresh_install_restore(
         # ``UnicodeError`` in its chain, and would replace this reason with their fixed note.
         raise RuntimeError(spawn_refused)
     _RESTORE_CHILDREN.add(proc)
+    from src.safety.children import kill_tree, may_start
+
+    if not may_start():
+        kill_tree(proc)  # a wipe since it was started (row 1337); registered first, so one from here on finds it
     try:
         said: tuple[bytes, bytes] | None = None
         while proc.poll() is None:

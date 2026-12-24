@@ -24,6 +24,7 @@ Going ONLINE is only ever as new as its request: see ``src.ingest.arrival_epoch`
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import contextvars
 import logging
 import queue
@@ -85,8 +86,8 @@ class _Lane:
 
 
 _IN_ORDER = _Lane("oo-control-order", 1)
-#: Four: the end of what was under way for an airplane press, a Stop and a wipe (before and after), all at the same moment.
-_AT_ONCE = _Lane("oo-control-now", 4)
+#: Six: the end of what was under way for an airplane press, a Stop and a wipe (three: what the switch stops, the children, the children once more), and one to spare.
+_AT_ONCE = _Lane("oo-control-now", 6)
 _POWER = _Lane("oo-control-power", 1)
 _ANSWER = _Lane("oo-control-answer", 4)
 #: Two: a second press of the wipe, while one is stuck on a dead drive, always could run.
@@ -117,6 +118,14 @@ def at_once[T](fn: Callable[[], T]) -> Awaitable[T]:
     return _hand_over(_AT_ONCE, fn)
 
 
+def start(fn: Callable[[], object]) -> None:
+    """:func:`at_once` from a thread, with nobody waiting for the answer. Never raises."""
+    try:
+        _AT_ONCE.submit(fn)
+    except RuntimeError:
+        fn()  # no thread could be started: here, then
+
+
 def wipe[T](fn: Callable[[], T]) -> Awaitable[T]:
     """Run the emergency wipe."""
     return _hand_over(_WIPE, fn)
@@ -129,11 +138,14 @@ def power_off[T](fn: Callable[[], T]) -> Awaitable[T]:
 
 async def say_if_an_install_goes_on(out: dict, **also: object) -> dict:
     """Row 1026 (R1023): the answer that says "offline" waits, within a bound (20 s), until no AI install the app started is still downloading, and says so when one is
-    (with ``also``). Its own lane: the wait never holds a later press."""
+    (with ``also``). Its own lane: the wait never holds a later press. One can have been made meanwhile, so ``online`` is read again."""
+    from src.ingest import kill_switch_active
     from src.llm.install_transport import offline_answer_wait
 
     if await _hand_over(_ANSWER, offline_answer_wait):
         out.update(also, ai_install_still_running=True)
+    if "online" in out:
+        out["online"] = not kill_switch_active()
     return out
 
 
@@ -142,6 +154,7 @@ def finish_wipes(say: Callable[[str], None]) -> None:
     Ctrl-C ends the wait."""
     if not _WIPE.busy():
         return
-    say("The emergency wipe is still erasing. The app closes when it has finished; press Ctrl-C again to stop it now.")
+    with contextlib.suppress(Exception):  # a closed terminal must not cost the wait
+        say("The emergency wipe is still erasing. The app closes when it has finished; press Ctrl-C again to stop it now.")
     while _WIPE.busy():
         time.sleep(0.2)  # a sleep, so Ctrl-C is heard on Windows too

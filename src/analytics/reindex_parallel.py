@@ -343,8 +343,13 @@ def _pool_context() -> Any:
 
 
 def _register_pool(pool: ProcessPoolExecutor) -> None:
+    from src.safety.children import may_start
+
     with _LIVE_POOLS_LOCK:
         _LIVE_POOLS.add(pool)
+    if not may_start():  # after the registering, so a wipe that comes in between finds it (row 1337); a pool starts its workers with its first task
+        _unregister_pool(pool)
+        raise PoolUnavailable("the library was wiped")
 
 
 def _unregister_pool(pool: ProcessPoolExecutor) -> None:

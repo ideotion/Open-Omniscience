@@ -307,6 +307,16 @@ def _clear_network_kill_switch():
     clear_kill_switch()
     _reset_crossed_online_for_tests()
     yield
+    # Row 1337: a wipe ends the child processes on a thread of its own, once more after its answer, and lets no new one start in this process:
+    # let the first finish here rather than in the next test, and take the second back.
+    lanes = sys.modules.get("src.api.control_lane")
+    if lanes is not None:
+        deadline = time.monotonic() + 15
+        while lanes._AT_ONCE.busy() and time.monotonic() < deadline:
+            time.sleep(0.01)
+    children = sys.modules.get("src.safety.children")
+    if children is not None:
+        children._NO_MORE.clear()
     clear_kill_switch()
     _reset_crossed_online_for_tests()
 

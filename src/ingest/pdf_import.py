@@ -185,8 +185,12 @@ def ingest_pdf_blobs(session: Session, blobs, *, extractor=None, source=None) ->
         from src.analytics.extract import BaselineExtractor
 
         extractor = BaselineExtractor()
+    from src.safety.children import may_start
+
     tally = _empty_tally()
     for filename, data in blobs:
+        if not may_start():
+            break  # an emergency wipe (row 1337): there is no library left to import into
         tally["received"] += 1
         try:
             res = ingest_pdf_bytes(
@@ -208,8 +212,12 @@ def ingest_pdf_files(session: Session, paths, *, extractor=None, source=None) ->
         from src.analytics.extract import BaselineExtractor
 
         extractor = BaselineExtractor()
+    from src.safety.children import may_start
+
     tally = _empty_tally()
     for path in paths:
+        if not may_start():
+            break  # an emergency wipe (row 1337): there is no library left to import into
         filename = os.path.basename(str(path))
         tally["received"] += 1
         try:
