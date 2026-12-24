@@ -50,6 +50,10 @@ _ELSEWHERE = {
 }
 #: Probed by tests, deliberately not required of a runner, each with why.
 _EXEMPT = {
+    "open-omniscience": (
+        "tests/test_recorded_data_folder.py starts the app through its own console script on Windows, as the launcher does; it fails, never skips, "
+        "when the installed app has no such command"
+    ),
     "original-awk": (
         "the ``test`` job installs it with its own apt step, whose ``command -v original-awk`` makes a failed install a red job; ``core-only`` does not "
         "install it and the test that names it skips there by design"

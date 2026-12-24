@@ -1041,6 +1041,10 @@ do_uninstall() {
         { IFS= read -r data_state; IFS= read -r data_dir; IFS= read -r data_why; } <<< "$probe" || true
     fi
 
+    # The folder judged above is the only one that may be deleted below: its identity is taken now.
+    local data_id=""
+    [ "$data_state" = "own" ] && data_id="$(_oo_devino "$data_dir" || true)"
+
     # Collect launcher files that exist (Console + Desk, apps menu + Desktop + macOS).
     local desk; desk="$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")"
     local apps="$HOME/.local/share/applications/$APP_NAME.desktop"
@@ -1115,7 +1119,6 @@ do_uninstall() {
         warn "Where your data is could not be worked out, so no data was removed. ${data_why}"
         if [ -f "$SRC_DIR/oo.env" ]; then warn "A data folder may be recorded in: $SRC_DIR/oo.env"; fi
     elif [ -n "$data_dir" ] && [ -d "$data_dir" ]; then
-        local data_id; data_id="$(_oo_devino "$data_dir" || true)"
         say ""
         say "  Your data (database, signing keys, exports) lives at:"
         say "    ${BOLD}$data_dir${RST}"

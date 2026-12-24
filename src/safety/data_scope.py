@@ -25,6 +25,7 @@ The name list is kept complete by ``tests/test_data_scope.py``, which reads ever
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 from pathlib import Path
@@ -344,6 +345,13 @@ def _same(a: Path, b: Path) -> bool:
         return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
 
 
+def _is_link(path: Path) -> bool:
+    try:
+        return path.is_symlink() or os.path.isjunction(path)
+    except OSError:
+        return True
+
+
 def chosen_by_app(base: Path) -> bool:
     """Whether the app chose this folder itself: the first-launch step's ``OOS data`` folder, or the default location (no
     ``OO_DATA_DIR``), which is a folder of the app's own name."""
@@ -357,8 +365,8 @@ def chosen_by_app(base: Path) -> bool:
         return True
     from src.paths import LAUNCH
 
-    if LAUNCH.default is not None and _same(base, LAUNCH.default):
-        return True  # this install's own default folder, also when it is named in OO_DATA_DIR
+    if LAUNCH.default is not None and _same(base, LAUNCH.default) and not _is_link(LAUNCH.default):
+        return True  # this install's own default folder, also when it is named in OO_DATA_DIR; a link there proves nothing
     if os.getenv("OO_DATA_DIR"):
         return False
     try:
@@ -461,16 +469,46 @@ def _folder_scope(base: Path) -> dict:
     return {"broad": reason is not None, "reason": reason}
 
 
+def owned_names(folder: Path) -> list[str] | None:
+    """The entries of ``folder`` that are the app's by name; None when it cannot be listed."""
+    spec = owned_spec()
+    try:
+        return [n for n in os.listdir(folder) if is_app_owned(n, spec=spec)]
+    except FileNotFoundError:
+        return []
+    except OSError:
+        return None
+
+
+def stores_in(folder: Path) -> list[str] | None:
+    """The app's databases, keys and kept copies in ``folder``, by name; empty when there is none or no such folder, None when it
+    cannot be looked into. What an erase that did not reach this folder has left."""
+    names = owned_names(folder)
+    if names is None:
+        return None
+    found = [n for n in names if (".db" in n or ".duckdb" in n or n.startswith(("pre-restore-", "pre-encrypt-", ".restore-", ".oo-backup-")))]
+    for holder in ("keys", "corpus"):
+        with contextlib.suppress(OSError):
+            if os.listdir(folder / holder):
+                found.append(holder)
+    return found
+
+
 def uninstall_probe() -> str:
     """For the installers' uninstall, which removes the app before it asks about the data: three lines, ``state``, the data folder,
     and a word. ``own`` (the folder is the app's alone and may be removed whole), ``shared`` (with the reason code), ``missing``
     (not there now: an unplugged drive), or ``unknown`` (with the sentence to show). Makes nothing."""
-    from src.launch_env import refusal
+    from src.launch_env import inside, refusal
     from src.paths import LAUNCH, data_dir_path
 
     if (why := refusal(LAUNCH)):
         return f"unknown\n\n{why}"
     base = data_dir_path()
+    if not base.is_absolute() or any(ord(c) < 32 or ord(c) == 127 for c in str(base)):
+        return "unknown\n\nThe data folder is not named by a full path a script can use."
+    others = [f for f in (LAUNCH.recorded, LAUNCH.default) if f is not None and not _same(f, base) and f.is_dir()]
+    if any(inside(f, base) and stores_in(f) != [] for f in others):
+        return f"unknown\n\nAnother data folder of this install is inside {base}."
     if not base.is_dir():
         return f"missing\n{base}\n"
     scope = folder_scope(base)

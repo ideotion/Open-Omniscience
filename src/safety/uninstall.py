@@ -1688,6 +1688,16 @@ def _launcher_paths() -> list[Path]:
     return out
 
 
+def _other_data_folders(data: str | None) -> list[str]:
+    """The recorded and the default data folder that are not ``data`` and hold a library, keys or another store of the app."""
+    from src.launch_env import same_folder
+    from src.paths import LAUNCH
+    from src.safety.data_scope import stores_in
+
+    return [str(f) for f in (LAUNCH.recorded, LAUNCH.default)
+            if f is not None and f.is_dir() and not (data and same_folder(f, data)) and stores_in(f) != []]
+
+
 def _mode_label(*, remove_folder: bool, wipe_data: bool) -> str:
     if wipe_data and remove_folder:
         return "secure"
@@ -1780,6 +1790,10 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
                                       ("store", store, wipe_store_dir, not store_goes)):
             if p and Path(p).is_dir() and (not wiped or stays) and _inside(p, app_folder):
                 kept_inside.append({"what": what, "path": p, "wiped": bool(wiped)})
+        # this install's other data folder (src/launch_env.py): not the one in use, and as precious; kept, and named, in every mode
+        for other in _other_data_folders(data):
+            if _inside(other, app_folder) and not (wipe_data_dir and not broad and _inside(other, wipe_data_dir)):
+                kept_inside.append({"what": "data", "path": other, "wiped": False})
     app_folder_kept = bool(kept_inside) and not _folder_handles()
     folder_goes = bool(app_folder) and not app_folder_kept
     venv_link = _venv_link(venv, root, folder_goes, [k["path"] for k in kept_inside])
@@ -2217,7 +2231,9 @@ def _keep_dirs(plan: dict) -> list:
     """Row 524 (R867): the data folder and the columnar store with their identity now, for the watcher, which keeps either one
     that is inside the app folder and still there after the wipe (kept on purpose, or left by the erase)."""
     out = []
-    for what, p in (("data", plan.get("data_dir")), ("store", plan.get("store_dir"))):
+    named = [("data", plan.get("data_dir")), ("store", plan.get("store_dir"))]
+    named += [(k["what"], k["path"]) for k in plan.get("kept_inside") or () if k["path"] not in (named[0][1], named[1][1])]
+    for what, p in named:  # with this install's other data folder, when the plan says it is kept
         if not p:
             continue
         try:

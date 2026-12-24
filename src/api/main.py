@@ -5557,7 +5557,7 @@ def main() -> None:
             "  serve        (default) run the local web app at http://127.0.0.1:8000\n"
             "  doctor       print a health-check report (Python, data, db, LLM, launcher)\n"
             "  panic        irreversibly wipe the app's data folder, the one the app itself uses (asks to confirm)\n"
-            "               --yes  no question;  --both  also when this install has two data folders: erase both\n"
+            "               --yes  no question;  --both  erase both data folders when there are two\n"
             "  migrate-countries  move the store's country codes to alpha-3 (app CLOSED; --estimate reads only)\n"
             "  terms        show the legal documents to accept (docs/legal/) and the consent status\n"
             "  accept-terms record explicit acceptance of the legal documents (asks to confirm)\n"
@@ -5571,7 +5571,7 @@ def main() -> None:
         _accept_terms_cli(force=("--yes" in argv or "-y" in argv))
         return
     if argv and argv[0] == "panic":
-        _panic_cli(force=("--yes" in argv or "-y" in argv or "--both" in argv), one_of_both="--one-of-both" in argv)
+        _panic_cli(force=("--yes" in argv or "-y" in argv), one_of_both="--one-of-both" in argv)
         return
     if argv and argv[0] == "migrate-countries":
         from src.backup.country_migration import main as _migrate_countries
@@ -5585,8 +5585,8 @@ def main() -> None:
 
 def _panic_cli(*, force: bool, one_of_both: bool = False) -> None:
     """Wipe the data dir from the CLI (confirmed unless --yes). R809: a marked data drive that is not there is a failure, said
-    as one, with exit status 2 (1 when it went away during the erase); never a traceback and never "wiped". An erase that found
-    nothing to erase, or that left this install's library somewhere else, says so and ends with exit status 3."""
+    as one, with exit status 2 (1 when it went away during the erase); never a traceback and never "wiped". An erase that was not
+    agreed to ends with 2; one that found nothing to erase, may be incomplete, or left a library of this install, says so and ends with 3."""
     import sys
 
     from src.paths import data_dir_path
@@ -5598,10 +5598,13 @@ def _panic_cli(*, force: bool, one_of_both: bool = False) -> None:
     )
 
     target = data_dir_path()  # named, never made or checked: data_dir() raises when the marked drive is not there (R809)
-    elsewhere = [] if one_of_both else _library_elsewhere(target)
+    from src.api import _panic_precheck
+
+    there = _panic_precheck.target_was_there  # an unmarked drive that is not connected: what is erased elsewhere is never "wiped" for it
+    left, notes = ([], []) if one_of_both else _library_elsewhere(target)
+    for line in [*notes, *([] if force else left)]:  # before anything is erased: what goes with it, and what it will not reach
+        print(line)
     if not force:
-        for line in elsewhere:  # before the question: what this erase will not reach
-            print(line)
         try:
             main_db = crypto_erase._resolve(None).get("main_db")
         except Exception:  # noqa: BLE001 - the notice below is then said, never skipped on a doubt
@@ -5609,10 +5612,15 @@ def _panic_cli(*, force: bool, one_of_both: bool = False) -> None:
         notice = crypto_erase.first_page_only_notice(main_db, check=True)  # row 610: before the question, never only after
         if notice:
             print(notice)
-        ans = input(f"Irreversibly wipe the app's data under {target}, and the app's log files? Type 'wipe' to confirm: ")
+        try:
+            ans = input(f"Irreversibly wipe the app's data under {target}, and the app's log files? Type 'wipe' to confirm: ")
+        except (EOFError, KeyboardInterrupt, UnicodeDecodeError):
+            print("\nERASE FAILED: nothing was erased, because nobody confirmed it. Run this in a terminal, or add --yes.")
+            sys.exit(2)
         if ans.strip().lower() != "wipe":
-            print("Aborted.")
-            return
+            print("Aborted. Nothing was erased.")
+            sys.exit(2)
+    main_db = _main_db_file()
     # R818 (a): said as the body rewrite of an unencrypted main database starts; information only, nothing to answer.
     crypto_erase.plain_rewrite_notice = lambda: print(crypto_erase.plain_notice_now, flush=True)
     report = panic_wipe(confirm=True)
@@ -5631,7 +5639,15 @@ def _panic_cli(*, force: bool, one_of_both: bool = False) -> None:
             print(_plain_sentence(report.get("encrypted_corpus")))  # R815 (3) / R819: plaintext, or could not be determined
         sys.exit(2)
     nothing = not report.get("files_wiped") and not report.get("plaintext_store") and not report.get("drive_lost")
-    if nothing:
+    kept_db = main_db is not None and not report.get("drive_lost") and os.path.lexists(main_db)
+    if kept_db:
+        print(f"ERASE FAILED: the library's file is still there: {main_db}. Close every program that uses it and run this again.")
+        print(f"Other files erased: {report['files_wiped']} of {report['files_seen']} under {report['data_dir']}.")
+    elif not there and not report.get("drive_lost"):
+        print(f"ERASE FAILED: {target} is not there now, so nothing in it was erased. If you erased it before, nothing is left in it. "
+              "If it is on a drive that is not connected, your data is still on that drive.")
+        print(f"Files erased outside it: {report['files_wiped']}.")
+    elif nothing:
         seen = report.get("files_seen") or 0
         print("ERASE FAILED: " + (f"none of the {seen} files under {report['data_dir']} was erased." if seen else
                                   f"nothing of this app's data was found under {report['data_dir']}, so nothing there was erased."))
@@ -5682,30 +5698,61 @@ def _panic_cli(*, force: bool, one_of_both: bool = False) -> None:
     print(report["limit"])
     if report.get("drive_lost"):
         sys.exit(1)  # R809: the data drive went away during the erase (its sentence leads report["limit"] above)
-    for line in elsewhere:
+    if not one_of_both:
+        left, _notes = _library_elsewhere(target, after=True)
+    for line in left:
         print("THE ERASE IS NOT COMPLETE: " + line)
-    if nothing or elsewhere:
+    doubt = holder == "held" or any(report.get(k) for k in (
+        "partially_overwritten", "not_overwritten", "unlisted_folders", "folder_back"))
+    if nothing or kept_db or left or doubt or not there:
         sys.exit(3)
 
 
-def _library_elsewhere(target: Path) -> list[str]:
-    """What an erase of ``target`` leaves on this install: the folder it records, or the default one with a library in it. Named
-    only, never erased."""
-    from src.launch_env import DATA_DIR, holds_library, may_hold_library, same_folder
-    from src.paths import LAUNCH
+def _main_db_file() -> Path | None:
+    """The main database's file, when there is one before the erase; None when that cannot be told."""
+    from src.safety import crypto_erase
 
-    lines: list[str] = []
+    try:
+        found = crypto_erase._resolve(None).get("main_db")
+        return Path(found) if found is not None and os.path.lexists(found) else None
+    except Exception:  # noqa: BLE001 - the erase's own report is then all there is to go by
+        return None
+
+
+def _library_elsewhere(target: Path, *, after: bool = False) -> tuple[list[str], list[str]]:
+    """What an erase of ``target`` leaves on this install, in the folder it records or in the default one: ``(left, notes)``.
+    ``left``: a library, keys or another store, which makes the erase not complete. ``notes``: what is only good to know. ``after``:
+    asked again once the erase ran, when a folder inside ``target`` has gone with it. Named only, never erased."""
+    from src.launch_env import DATA_DIR, holds_library, inside, may_hold_library, same_folder
+    from src.paths import LAUNCH
+    from src.safety.data_scope import owned_names, stores_in
+
+    left: list[str] = []
+    notes: list[str] = []
     if LAUNCH.file_unreadable:
-        lines.append(f"{LAUNCH.file} records where this install keeps its data and could not be read, so it is not known whether "
-                     f"{target} is that folder.")
-    if LAUNCH.recorded is not None and not same_folder(LAUNCH.recorded, target) and (
-            LAUNCH.state == "explicit" or may_hold_library(LAUNCH.recorded)):
-        lines.append(f"This install records {LAUNCH.recorded} as its data folder, and this erase does not touch it.")
-    if LAUNCH.default is not None and holds_library(LAUNCH.default) and not same_folder(LAUNCH.default, target):
-        lines.append(f"There is also a library in the default folder, {LAUNCH.default}, and this erase does not touch it.")
-    if (others := [n for n in LAUNCH.left_aside if n != DATA_DIR and n != "OO_DATA_VOLUME_ID"]):
-        lines.append(f"{LAUNCH.file} also sets {', '.join(others)}, which can put data in another place, and this erase does not touch it.")
-    return lines
+        left.append(f"{LAUNCH.file} records where this install keeps its data and could not be read, so it is not known whether "
+                    f"{target} is that folder.")
+    for folder, called in ((LAUNCH.recorded, f"the data folder recorded in {LAUNCH.file}"), (LAUNCH.default, "the default data folder")):
+        if folder is None or same_folder(folder, target):
+            continue
+        within = inside(folder, target)
+        stores = stores_in(folder)
+        if within and not after:
+            if folder.is_dir():
+                notes.append(f"{folder}, {called}, is inside {target} and is erased with it.")
+        elif stores:
+            what = "is also a library" if holds_library(folder) else "are also databases, copies or keys of the app"
+            left.append(f"there {what} in {folder}, {called}, and this erase does not touch it.")
+        elif stores is None or (folder == LAUNCH.recorded and not within and may_hold_library(folder, LAUNCH.drive_id)):
+            left.append(f"{folder}, {called}, could not be looked into (its drive may not be connected), so a library there may be left.")
+        elif not after and owned_names(folder):
+            notes.append(f"{folder}, {called}, holds no library. The app's small files there, such as its error list, are not erased: "
+                         "add --both to erase them too.")
+    if (others := [n for n in LAUNCH.left_aside if n in ("OO_COLUMNAR_DIR", "DATABASE_URL")]) and DATA_DIR in os.environ:
+        left.append(f"{LAUNCH.file} also sets {', '.join(others)}, which can put data in another place, and this erase does not touch it.")
+    elif others:
+        left.append(f"{LAUNCH.file} sets {', '.join(others)}, which was not used, and data there is not touched by this erase.")
+    return left, notes
 
 
 def _terms_cli() -> None:

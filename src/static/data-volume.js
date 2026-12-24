@@ -192,28 +192,28 @@
   }
 
   // This install records another data folder than the one opened, because the default folder already held a library (src/launch_env.py).
-  // Said on both pages at every start. The two paths are answered only once the app is unlocked, so the lock page says it without them.
+  // Said on both pages at every start, in the page itself (never over a control): in the lock page's card, and above the app's content.
+  // The two paths are answered only once the app is unlocked, so the lock page says it without them.
   var FOLDERS = "/api/system/data-folders";
   function renderOther(paths) {
     if (document.getElementById("data-other-notice")) return;
     var n = el("div", "card-caveat data-other-notice");
     n.id = "data-other-notice";
     n.setAttribute("role", "status");
-    n.style.cssText =
-      "position:fixed;left:16px;right:16px;top:64px;z-index:50;max-width:44rem;margin:0 auto;padding:12px 14px;" +
-      "background:var(--panel,#1b1f24);color:var(--fg,#e8e6e3);border:1px solid var(--caveat,#eab44e);border-radius:8px;" +
-      "line-height:1.45;box-shadow:0 4px 16px rgba(0,0,0,.3)";
-    var lines = [["The app opened your library in the default folder, not in the other data folder recorded for this install.", 1]];
+    n.style.cssText = "max-width:44rem;margin:12px 0;padding:12px 14px;color:inherit;border:1px solid var(--caveat,currentColor);" +
+      "border-radius:8px;line-height:1.45;text-align:start";
+    var app = document.getElementById("main"), card = document.querySelector("body > .card");
+    var lines = [["This app uses the library in the default folder, not the other data folder recorded for this install.", 1]];
     if (paths) lines.push(["Opened: {folder}", 0, paths.opened], ["Recorded, not opened: {folder}", 0, paths.recorded_not_opened]);
-    else lines.push(["Both folders are named here once the library is unlocked.", 0]);
-    lines.push(["Nothing was moved, merged or deleted.", 0],
+    else if (!app) lines.push(["Both folders are named here once the library is unlocked.", 0]);
+    lines.push(["Nothing was moved, merged or deleted.", 0], ["An emergency wipe inside the app reaches only the folder in use. To erase both, run “open-omniscience panic --both” in a terminal.", 0],
       ["To use the other folder, quit the app, set OO_DATA_DIR to it and start the app again. To keep this one and stop this message, remove the OO_DATA_DIR and OO_DATA_VOLUME_ID lines from oo.env in the app’s folder.", 0]);
     function paint() {
       n.replaceChildren();
       lines.forEach(function (l) {
         var p = el("p", "");
         p.setAttribute("data-i18n-dyn", "");
-        p.style.cssText = l[1] ? "margin:0 0 4px;font-weight:600;color:var(--caveat,#eab44e)" : "margin:0 0 4px;overflow-wrap:anywhere";
+        p.style.cssText = l[1] ? "margin:0 0 4px;font-weight:600;color:var(--caveat,inherit)" : "margin:0 0 4px;overflow-wrap:anywhere;color:inherit";
         var parts = tr(l[0], { folder: "\u0001" }).split("\u0001");
         p.appendChild(document.createTextNode(parts[0]));
         if (parts.length > 1) {
@@ -233,7 +233,8 @@
     }
     paint();
     document.addEventListener("oo:langchange", paint);
-    document.body.appendChild(n);
+    if (app) app.insertBefore(n, app.firstChild);
+    else (card || document.body).appendChild(n);
   }
 
   function askOther() {

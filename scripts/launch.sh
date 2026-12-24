@@ -27,6 +27,9 @@ cd "$DIR"
 if [ -f "$DIR/oo.env" ]; then
     # shellcheck disable=SC1091
     . "$DIR/oo.env" || true
+    export OO_LAUNCH_ENV_READ=shell  # the app takes what this shell read and does not read the file again (src/launch_env.py)
+else
+    unset OO_LAUNCH_ENV_READ
 fi
 
 PORT="${OO_PORT:-8000}"

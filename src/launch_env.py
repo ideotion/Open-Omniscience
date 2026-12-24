@@ -15,11 +15,13 @@ THE RULES. The file is read, never run: a line this module cannot read exactly a
   (the drive's id); when it names another folder, nothing is taken from the file.
 * Otherwise the file's folder is used. ONE exception (``two-libraries``): the default folder already holds a library. A start that
   never read the file made it there, so following the file now would open another library in its place. The app goes on with the
-  default folder and says so on screen; nothing is moved, merged or deleted. A command that changes a library refuses until it is
-  told which one, and the terminal erase asks (or erases both when told to).
+  default folder and says so on screen; nothing is moved, merged or deleted. ``migrate-countries`` and ``scripts/encrypt_db.py``
+  refuse until they are told which one, and the terminal erase asks (or erases both when told to).
 * The file's other places (:data:`NAMES`) are taken by the same rule: never when the default folder already holds a library, so no
   start opens another library than the one it opened before.
 * A file that names a folder and cannot be read is ``unreadable``: the default folder is never used in its place.
+* A path that is not absolute is meant from the file's own folder, as it is for ``scripts/launch.sh``, which goes there first.
+* ``scripts/launch.sh`` runs the file in a shell and says so (:data:`BY_SHELL`): what it exported is what counts, not a second reading.
 
 A process started by the app does not read the file again (:data:`READ_MARK`): a folder chosen while the app runs counts from the
 next start, for the whole app at once.
@@ -42,8 +44,12 @@ DATA_DIR = "OO_DATA_DIR"
 NAMES = (DATA_DIR, "OO_DATA_VOLUME_ID", "OO_COLUMNAR_DIR", "DATABASE_URL", "XDG_DATA_HOME")
 #: Set once a process has settled its folder, so the processes it starts keep it.
 READ_MARK = "OO_LAUNCH_ENV_READ"
+#: Its value when ``scripts/launch.sh`` has already run the file.
+BY_SHELL = "shell"
+#: ``src/safety/data_volume.py`` MARKER_NAME: the file that says a drive's folder is the one recorded.
+DRIVE_MARKER = ".oos-volume"
 
-_EXPORT = re.compile(rf"[ \t]*export[ \t]+({'|'.join(NAMES)})=(.*)", re.DOTALL)
+_SET = re.compile(r"[ \t]*(?:(export)[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)", re.DOTALL)
 _MENTION = re.compile(rf"(?<![A-Za-z0-9_])(?:{'|'.join(NAMES)})(?![A-Za-z0-9_])")
 _ANSI = {"a": 7, "b": 8, "e": 27, "E": 27, "f": 12, "n": 10, "r": 13, "t": 9, "v": 11, "\\": 92, "'": 39, '"': 34, "?": 63}
 
@@ -69,6 +75,8 @@ class Settled:
     taken: tuple[str, ...] = field(default=())
     #: Names the file sets that were left aside because the default folder holds a library.
     left_aside: tuple[str, ...] = field(default=())
+    #: The recorded folder's drive id, when the file has one.
+    drive_id: str | None = None
 
 
 def _ansi_c(text: str, i: int) -> tuple[str, int]:
@@ -100,6 +108,9 @@ def _word(text: str) -> str:
     """The one shell word ``text`` starts with, and nothing after it but a comment."""
     out: list[str] = []
     i = 0
+    if text == "~" or text.startswith(("~/", "~ ", "~\t")):  # the shell puts the home folder here; every other bare ~ is refused
+        out.append(os.fsencode(os.path.expanduser("~")).decode("latin-1"))
+        i = 1
     while i < len(text):
         c = text[i]
         if c in " \t":
@@ -133,7 +144,7 @@ def _word(text: str) -> str:
         elif text.startswith("$'", i):
             part, i = _ansi_c(text, i + 2)
             out.append(part)
-        elif c in "$`;&|()<>\r":
+        elif c in "$`;&|()<>{\r" or (c == "~" and (i == 0 or text[i - 1] == ":")):
             raise _NotPlain
         else:
             out.append(c)
@@ -144,6 +155,38 @@ def _word(text: str) -> str:
     return word
 
 
+def _one_line(line: str) -> bool:
+    """A line that sets one value and ends there. Anything else (``if``, ``return``, a text over several lines, a line that goes on
+    in the next) can decide whether the lines around it run, which only a shell can say."""
+    m = _SET.fullmatch(line)
+    if m is None or line.endswith("\\") or "<<" in line:
+        return False
+    try:
+        _word(m[3])
+        return True
+    except _NotPlain:
+        return line.count("'") % 2 == 0 and line.count('"') % 2 == 0
+
+
+def _place(name: str, value: str, folder: Path) -> str:
+    """``value`` as an absolute place: what is not absolute is meant from ``folder``. Control characters and an unknown ``~name``
+    are refused: no folder of the app's is called that, and a message or a script could not say it back."""
+    if name == "OO_DATA_VOLUME_ID":
+        return value
+    if any(ord(c) < 32 or ord(c) == 127 for c in value):
+        raise _NotPlain
+    if name == "DATABASE_URL":
+        head, rest = value[:10], value[10:]
+        if head != "sqlite:///" or not rest or rest.startswith((":memory:", "file:")) or Path(rest).is_absolute():
+            return value
+        return head + str(folder / rest)
+    try:
+        path = Path(value).expanduser()
+    except RuntimeError as exc:
+        raise _NotPlain from exc
+    return str(path if path.is_absolute() else folder / path)
+
+
 def read(file: Path) -> dict[str, str]:
     """The names in :data:`NAMES` that ``file`` exports; ``{}`` when there is no file. Raises ``OSError`` or ``ValueError`` when
     it is there and cannot be read exactly. An empty value counts as not set, as it does for the app."""
@@ -151,18 +194,28 @@ def read(file: Path) -> dict[str, str]:
         raw = file.read_bytes()
     except FileNotFoundError:
         return {}
+    text = raw.decode("latin-1")  # byte for byte: a folder's name need not be UTF-8
+    if not _MENTION.search(text):
+        return {}
     found: dict[str, str] = {}
-    for line in raw.decode("latin-1").split("\n"):  # byte for byte: a folder's name need not be UTF-8
+    lines = [line for line in text.split("\n") if line.strip(" \t\r") and not line.lstrip(" \t").startswith("#")]
+    if not any(_MENTION.search(line) for line in lines):
+        return {}
+    for line in lines:
         if os.name == "nt":
             line = line.removesuffix("\r")
-        if line.lstrip(" \t").startswith("#") or not _MENTION.search(line):
-            continue
-        m = _EXPORT.fullmatch(line)
-        if m is None:
+        m = _SET.fullmatch(line)
+        if m is None or not _one_line(line):
             raise _NotPlain
-        value = _word(m[2]).encode("latin-1")
-        found[m[1]] = value.decode("utf-8") if os.name == "nt" else os.fsdecode(value)
-    return {name: value for name, value in found.items() if value}
+        if m[2] not in NAMES:
+            if _MENTION.search(line):
+                _word(m[3])  # one of the names in a comment is nothing; in a second assignment on the line it is refused here
+            continue
+        if not m[1]:
+            raise _NotPlain
+        value = _word(m[3]).encode("latin-1")
+        found[m[2]] = value.decode("utf-8") if os.name == "nt" else os.fsdecode(value)
+    return {name: _place(name, value, file.parent) for name, value in found.items() if value}
 
 
 def same_folder(a: str | Path, b: str | Path) -> bool:
@@ -181,15 +234,26 @@ def holds_library(folder: Path | None) -> bool:
         return False
 
 
-def may_hold_library(folder: Path | None) -> bool:
-    """:func:`holds_library`, or a folder that is not there or cannot be looked into: a drive that is not connected may hold one."""
+def may_hold_library(folder: Path | None, drive_id: str | None = None) -> bool:
+    """:func:`holds_library`, or a folder that is not there or cannot be looked into: a drive that is not connected may hold one.
+    With ``drive_id``, a folder without the drive's marker is that too: the empty place where the drive is mounted."""
     if folder is None:
         return False
     try:
         os.listdir(folder)
     except OSError:
         return True
-    return holds_library(folder)
+    if holds_library(folder):
+        return True
+    return drive_id is not None and not (folder / DRIVE_MARKER).exists()
+
+
+def inside(inner: Path | None, outer: Path | None) -> bool:
+    """``inner`` is a folder somewhere under ``outer``, by where both really are: what erases ``outer`` whole erases it too."""
+    if inner is None or outer is None or same_folder(inner, outer):
+        return False
+    a, b = (Path(os.path.normcase(os.path.realpath(p))) for p in (inner, outer))
+    return b in a.parents
 
 
 def settle(file: Path, default: Callable[[str | None], Path], env: MutableMapping[str, str] | None = None) -> Settled:
@@ -197,26 +261,33 @@ def settle(file: Path, default: Callable[[str | None], Path], env: MutableMappin
     ``XDG_DATA_HOME``."""
     env = os.environ if env is None else env
     explicit = env.get(DATA_DIR)
-    if env.get(READ_MARK) and not explicit:
-        return Settled("inherited", file, default=default(env.get("XDG_DATA_HOME")))
+    mark = env.get(READ_MARK)
+    usual = default(env.get("XDG_DATA_HOME"))  # what a start that knows nothing of the file uses
+    if mark == BY_SHELL:
+        env[READ_MARK] = "1"
+        recorded = Path(explicit).expanduser() if explicit else None
+        return Settled("recorded" if recorded else "none", file, recorded, usual, drive_id=env.get("OO_DATA_VOLUME_ID") or None)
+    if mark and not explicit:
+        return Settled("inherited", file, default=usual)
     try:
         values = read(file)
     except (OSError, ValueError):
-        return Settled("explicit" if explicit else "unreadable", file, default=default(env.get("XDG_DATA_HOME")), file_unreadable=True)
+        return Settled("explicit" if explicit else "unreadable", file, default=usual, file_unreadable=True)
     env[READ_MARK] = "1"
-    named = values.get(DATA_DIR)
-    recorded = Path(named).expanduser() if named else None
-    base = default(env.get("XDG_DATA_HOME") or values.get("XDG_DATA_HOME"))
+    named, drive_id = values.get(DATA_DIR), values.get("OO_DATA_VOLUME_ID")
+    recorded = Path(named) if named else None
+    base = usual if holds_library(usual) else default(env.get("XDG_DATA_HOME") or values.get("XDG_DATA_HOME"))
+    others = tuple(name for name, value in values.items() if env.get(name) != value)
     if explicit and (recorded is None or not same_folder(explicit, recorded)):
-        return Settled("explicit", file, recorded, base)
+        return Settled("explicit", file, recorded, base, left_aside=others, drive_id=drive_id)
     if not explicit and recorded is not None and holds_library(base) and not same_folder(base, recorded):
-        return Settled("two-libraries", file, recorded, base, left_aside=tuple(values))
+        return Settled("two-libraries", file, recorded, base, left_aside=others, drive_id=drive_id)
     if not explicit and recorded is None and values and holds_library(base):
-        return Settled("none", file, None, base, left_aside=tuple(name for name in values if not env.get(name)))
+        return Settled("none", file, None, base, left_aside=others)
     taken = tuple(name for name in values if not env.get(name))
     for name in taken:
         env[name] = values[name]
-    return Settled("recorded" if recorded is not None else "none", file, recorded, base, taken=taken)
+    return Settled("recorded" if recorded is not None else "none", file, recorded, base, taken=taken, drive_id=drive_id)
 
 
 def without_data_location(env: MutableMapping[str, str]) -> dict[str, str]:
@@ -229,9 +300,10 @@ def refusal(settled: Settled) -> str | None:
     if settled.state == "unreadable":
         return (f"This install records where its data is in {settled.file}, and that file could not be read exactly, so the data "
                 "folder is not known. Correct the file, or name the folder yourself: set OO_DATA_DIR to it and run this again.")
-    if settled.state == "two-libraries" and may_hold_library(settled.recorded):
-        return (f"This install records {settled.recorded} as its data folder (in {settled.file}), but the library in the "
-                f"default folder, {settled.default}, is the one the app opens. Name the one you mean: set OO_DATA_DIR to its folder "
+    if settled.state == "two-libraries" and may_hold_library(settled.recorded, settled.drive_id):
+        return (f"This install records {settled.recorded} as its data folder (in {settled.file}), and there is also a library in "
+                f"the default folder, {settled.default}. A start from a terminal, and every start on Windows, opens the default one; "
+                "the desktop icon on Linux and macOS opens the recorded one. Name the one you mean: set OO_DATA_DIR to its folder "
                 "and run this again.")
     return None
 

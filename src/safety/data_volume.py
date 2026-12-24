@@ -219,6 +219,18 @@ def report() -> dict[str, Any]:
     }
 
 
+def recorded_elsewhere(folder: Path) -> bool:
+    """``oo.env`` records another folder than ``folder``: its drive id is that folder's, so an erase of ``folder`` keeps it."""
+    from src.launch_env import DATA_DIR, read, same_folder
+    from src.safety.data_location import env_file_path
+
+    try:
+        named = read(env_file_path()).get(DATA_DIR)
+    except (OSError, ValueError):
+        return False
+    return bool(named) and not same_folder(str(named), folder)
+
+
 def forget_volume_id() -> None:
     """Drop the id from ``oo.env`` and the environment (after a deliberate wipe, so the
     next start makes a fresh folder instead of waiting for a drive that was erased)."""
@@ -252,7 +264,7 @@ def _is_server_launch() -> bool:
     prog = Path(sys.argv[0]).name if sys.argv else ""
     rest = sys.argv[1:]
     serving = not rest or rest[0] == "serve"
-    return serving and (prog == "open-omniscience" or "src.api.main" in argv)
+    return serving and (prog.removesuffix(".exe") == "open-omniscience" or "src.api.main" in argv)
 
 
 def mark_booted() -> None:
@@ -285,8 +297,10 @@ def guard_data_dir(folder: Path) -> None:
         raise DataVolumeMissing(f"data drive not available at {folder}")
 
 
-def _restart_process() -> None:
-    """Re-execute this same command line (same pid, so the launcher keeps holding it)."""
+def _restart_process(*, wait: bool = False) -> None:
+    """Re-execute this same command line (same pid, so the launcher keeps holding it). Windows cannot replace a process: there the
+    waiting page (``wait``), which holds nothing, runs the app as its child and ends with it, and a running app raises, so its
+    caller shuts it down (the person starts it again)."""
     argv = list(getattr(sys, "orig_argv", [sys.executable, *sys.argv]))
     sys.stdout.flush()
     sys.stderr.flush()
@@ -298,6 +312,12 @@ def _restart_process() -> None:
 
     env = {**os.environ, **taken_environment()}
     env.pop(READ_MARK, None)  # a fresh start of the app reads the recorded folder again
+    if os.name == "nt":
+        if not wait:
+            raise OSError("Windows cannot replace a running process")
+        import subprocess  # nosec B404
+
+        os._exit(subprocess.call([sys.executable, *argv[1:]], env=env))  # noqa: S603  # nosec B603 - this same command line
     os.execve(sys.executable, [sys.executable, *argv[1:]], env)
 
 
@@ -606,7 +626,7 @@ def wait_for_volume(state: dict[str, Any]) -> None:
             if server is not None:
                 server.shutdown()
                 server.server_close()
-            _restart_process()
+            _restart_process(wait=True)
 
 
 # --------------------------------------------------------------------------- #

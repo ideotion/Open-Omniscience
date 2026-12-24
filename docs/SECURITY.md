@@ -890,9 +890,14 @@ imply a protection we cannot deliver.
   page that sent the request, and by then that wipe has already run.
 - **The terminal erase uses the folder the app uses (0.7).** `open-omniscience panic` reads the data folder recorded for the install
   (`src/launch_env.py`), as every start does. Up to 0.6.0 it used the default folder unless `OO_DATA_DIR` was set in the terminal, so on an
-  install with a recorded folder it left the library. With two data folders it asks which, or erases both with `--both`. Exit status:
-  0 erased; 1 the drive went away; 2 the library was not erased (its folder is not known, not there, or was not chosen); 3 nothing was found, or
-  a library of this install is left, which it names. It erases no other folder than those two, or the one `OO_DATA_DIR` names.
+  install with a recorded folder it left the library. With a library in each of two folders it asks which, or erases both with `--both`; when
+  one folder is inside the other it says that erasing the outer one erases both. It erases no other folder than those two, or the one
+  `OO_DATA_DIR` names. Exit status: 0 erased, and no library, key or other store of this install was found left; 1 the data drive went away
+  during the erase; 2 nothing or not everything was erased, because the folder is not known, its drive is not there, no folder was chosen,
+  nobody confirmed, or it was stopped; 3 nothing was found, something of this install was left (which it names), or the erase may be
+  incomplete (it says why). The erase and the uninstall inside the app reach only the folder in use; the notice about a second folder says
+  so, and the uninstall names and keeps that folder when it is inside the app folder. A start from `scripts/launch.sh` opens the recorded
+  folder and does not mention a library left in the default one.
 - **Panic wipe** (`src/safety/panic.py`, under **Advanced → Uninstall & wipe** — kept in a
   section of its own, apart from the tools above, because it cannot be undone):
   best-effort overwrite-then-delete of the whole data dir, requiring an explicit confirmation. **The app's log folder too

@@ -5918,7 +5918,7 @@
       if (p.wipe_data_dir) lines.push(`<strong>${withPath("Will overwrite and delete your data and keys at {path}.", p.wipe_data_dir)}</strong>`);
       // Row 524 (R867): a data folder or columnar store inside the app folder is kept, and the line says where, before confirming.
       const inside = Array.isArray(p.kept_inside) && !p.app_folder_kept ? p.kept_inside : [];
-      const dataInside = inside.some((k) => k.what === "data");
+      const dataInside = inside.some((k) => k.what === "data" && k.path === p.data_dir);
       if (!p.wipe_data_dir && p.data_dir && !dataInside) lines.push(withPath("Your data at {path} is kept.", p.data_dir));
       for (const k of inside) {
         lines.push(`<strong>${withPath(k.wiped

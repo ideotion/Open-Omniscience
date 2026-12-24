@@ -5366,10 +5366,10 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
     # next start would wait for a drive that was erased on purpose, and the watchdog would
     # read the folder vanishing below as a disconnection.
     with contextlib.suppress(Exception):
-        from src.safety.data_volume import configured_folder, forget_volume_id
+        from src.safety.data_volume import configured_folder, forget_volume_id, recorded_elsewhere
 
         chosen = configured_folder()
-        if not _off_drive() and chosen is not None and chosen.resolve() == base.resolve():
+        if not _off_drive() and chosen is not None and chosen.resolve() == base.resolve() and not recorded_elsewhere(base):
             forget_volume_id()  # R809: a drive that was not there keeps its id: its data still exists
             drive_forgotten = drive == "ok"  # R812 (b): never restored; said if the drive is then lost
     roots = [] if _off_drive() else _erase_roots(base, app_only=app_only, unlisted=_unlisted, unreached=_unreached, dfd=walk_fd)  # listed again: a file the app wrote since 5b is the app's too
