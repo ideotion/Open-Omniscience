@@ -107,6 +107,14 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   disk on most computers, not only in memory, and deletes it when you stop the app with Ctrl-C. Closing the terminal
   window, or ending the launcher another way, leaves the folder behind (its name starts with oo-ephemeral-). Stop it
   with Ctrl-C. Affected: 0.2.0 to 0.7.0.
+- **Unencrypted copies left after encrypting a library** (rows 1390, 1497): If you encrypted a library that already
+  had content, look in its data folder for older unencrypted copies: files named `pre-encrypt-….db` and
+  `pre-restore-….db`. In 0.6.0 and 0.7.0 the encryption panel's "Every store is encrypted" says too much: it covers
+  the app's own stores, not these copies, and it does not mention the `pre-restore` ones. Delete them once your
+  library opens with its passphrase. Do not delete `anchors.db` or the `keys` folder: the app uses them, and they can
+  also be unencrypted. The files are left in 0.2.0 to 0.7.0.
+- **Installed between 22 December and this release** (row 1384): If you installed the app from the project page
+  between 22 December 2026 and this release, it says it is up to date when it is not. Run the installer again.
 - **Windows shortcuts after an uninstall** (row 1296): On Windows, the app's own uninstall (from Settings, or by
   declining the legal terms at first launch) leaves the two shortcuts the installer made, Open Omniscience on the
   Desktop and in the Start menu. They point at the removed folder and can be deleted by hand; running install.ps1
