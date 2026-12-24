@@ -21,6 +21,7 @@ from src.monitoring import errorlog, secret_scrub
 from src.safety import fetcher as safe_fetcher
 from src.safety import proxy_address
 from src.safety import settings as safety_settings
+from tests.js_source_helper import function_source
 
 PASSWORD = "Pw7qXkZt2"
 #: One shape for each way an address can be unusable.
@@ -288,10 +289,10 @@ def test_the_page_shows_the_reason_and_translates_the_refused_save():
     script = Path("src/static/app-backup.js").read_text(encoding="utf-8")
     assert page.index('id="http-proxy"') < page.index('id="proxy-problem"') < page.index('id="proxy-in-use"')
     assert '_proxyProblem = s.proxy_problem || "";' in script
-    paint = script[script.index("function _paintProxyInUse()") :][:900]
+    paint = function_source(script, "_paintProxyInUse")
     assert "bad.hidden = !_proxyProblem" in paint
     assert "t(_proxyProblem)" in paint
-    save = script[script.index("async function saveFetchMode(") :][:2600]
+    save = function_source(script, "saveFetchMode")
     assert '_proxyProblem = (r && r.proxy_problem) || "";' in save
     assert "t(e && e.message ? e.message : String(e))" in save
 
