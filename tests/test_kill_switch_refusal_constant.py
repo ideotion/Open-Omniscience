@@ -325,7 +325,8 @@ def test_the_law_tracker_reads_the_head_and_not_the_wider_predicate():
 # reason, and api/medical.py's 409 for POST /api/medical/crossref).
 # 44 with the UCDP conflict fetch (row 1149: conflict/fetch.py's two download pre-checks and its failure token, and api/conflict.py's 409
 # for POST /api/conflict/fetch).
-_PRE_CHECK_SITES = 44
+# 45 with the reading of a publisher's list of laws (row 1367: api/law_collections.py's 409 for POST /api/law/collections/{key}/list).
+_PRE_CHECK_SITES = 45
 _CONSTANT = "NETWORK_REFUSED"
 _DEFINING_MODULE = "src.ingest.fetch_verdict"
 

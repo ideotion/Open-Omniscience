@@ -12,18 +12,18 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from src.database.models import Base, LawDocument
 from src.law import catalog as law_catalog
 from src.law.coverage import _tracked_countries
+from tests._app_engine import app_sqlite_engine
 
 
 @pytest.fixture()
 def store():
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    engine = app_sqlite_engine(connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(engine)
     return sessionmaker(bind=engine)
 

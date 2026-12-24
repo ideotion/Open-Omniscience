@@ -545,7 +545,7 @@ def debug_bundle(
         rows = db.query(
             LawDocument.title, LawDocument.jurisdiction, LawDocument.url, LawDocument.last_status, LawDocument.last_checked_at,
         ).filter(LawDocument.watched.is_(True))
-        others = db.query(LawDocument.id).filter(LawDocument.watched.isnot(True)).count()  # a country's collected laws can be thousands
+        others = db.query(LawDocument.id).filter(LawDocument.watched.isnot(True)).count()  # collected from a publisher's list (they can be thousands) or no longer tracked: counted, not listed
         return [
             {
                 "title": d.title,
@@ -555,7 +555,7 @@ def debug_bundle(
                 "last_checked_at": d.last_checked_at.isoformat() if d.last_checked_at else None,
             }
             for d in sorted(rows, key=lambda d: order_key(d.jurisdiction, d.title))
-        ] + ([{"not_watched": others, "reason": "collected from a publisher's list, or no longer tracked; counted, not listed"}] if others else [])
+        ] + ([{"not_watched": others}] if others else [])
 
     def _wiki_pages() -> list:
         return [

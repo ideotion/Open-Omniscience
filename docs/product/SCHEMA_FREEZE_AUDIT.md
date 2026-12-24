@@ -100,6 +100,7 @@ and a raw-DDL table are held to F2 exactly like a revision. Two consequences:
 | Q416 keyword re-normalisation (lemmatisation), R96 segmented index | `OPEN_QUEUE.md`; held | **Never rewrites a user-made row** (watches, saved terms, family overrides, supergroups, tags: anything the user typed or chose). Derived rows may be rebuilt under F3. If a user-made row would need to change, it is mapped at read time and the case comes back for its own ruling. |
 | UCDP conflict store and the dossier tables (S08-01) | `S08-01` brief | Additive (new tables). |
 | `law_identifiers` (conditional) | `OPEN_QUEUE.md` | Additive (new lane table). |
+| `law_collections`, `law_list_entries` (row 1367) | R1179 (3) | Additive (two new lane tables, made the first time a publisher's list is read; nothing runs on update). |
 | Functional index on `lower(sources.domain)` | `OPEN_QUEUE.md` | Additive (index), with the expression-index drift note it carries. |
 | R702 rebuild at new settings | `src/database/rebuild.py` | Not a schema change (a physical copy of an identical schema). |
 
@@ -297,8 +298,10 @@ main wiki_pages: id, wiki, title, pageid, watched, category, baseline_revid, bas
 main wiki_revisions: id, page_id, revid, parent_revid, timestamp, editor, editor_anon, comment, size, delta_bytes, tags, minor, bot, diff, full_text, ores_damaging, ores_goodfaith, ores_provenance, flagged, flag_reasons, created_at
 main wikidata_items: qid, status, resolved_qid, labels_json, descriptions_json, claims_json, lastrevid, fetched_at
 lane lane_meta: id, kind, schema_version, created_at
+lane law_collections: id, key, collecting, scope, consent_at, list_read_at, list_count, list_tried_at, list_error, short_list_hash, paused_until, pause_reason
 lane law_document_meta: id, lane_key, identity_id, language, title, translation_kind, translated_by, licence_id, source_authority, source_url, granularity, first_seen_at, updated_at
 lane law_identities: id, identity_scheme, document_identity, jurisdiction_alpha3, jurisdiction_level, doc_type, legal_system, status, issuing_body, enacted_on, published_on, commenced_on, repealed_on, created_at
+lane law_list_entries: id, collection_key, entry_key, title, kind, first_listed_at, unlisted_at, picked, asked_at, outcome, detail, failed_in_a_row
 lane law_provisions: id, revision_lane_key, document_lane_key, address, ordinal, num, heading, text, content_hash, created_at
 lane medical_cited: id, id_kind, value, seen_at
 lane medical_class_changes: id, pmid, version, from_class, to_class, source_file, recorded_at

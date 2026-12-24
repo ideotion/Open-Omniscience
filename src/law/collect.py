@@ -442,12 +442,6 @@ def collect_due(
 # --------------------------------------------------------------------------- #
 #  5. What the screen says
 # --------------------------------------------------------------------------- #
-METHOD = (
-    "listed: the laws the publisher's own list named on the day it was read. held: those whose text is in this library, whether "
-    "collected here or added one by one. waiting: laws in the chosen scope not held yet. The list states no kind of text, so act, "
-    "regulation and treaty are read from the first such word of the title, and a title with none of them is other. The two counts are "
-    "never divided."
-)
 
 
 def _licence(coll: Collection) -> str | None:
@@ -517,7 +511,7 @@ def report(session: Session) -> dict:
             listed=listed, held=listed_held, waiting=waiting, picked=picked_n, kinds=kinds, failures=failures,
             no_longer_listed_held=unlisted_held, average_text_bytes=round(sum(sizes) / len(sizes)) if sizes else None, per_pass=PER_PASS,
         )
-    return {"collections": out, "method": METHOD}
+    return {"collections": out}
 
 
 def entries(session: Session, key: str, *, q: str = "", state: str = "all", limit: int = 50, offset: int = 0) -> dict:

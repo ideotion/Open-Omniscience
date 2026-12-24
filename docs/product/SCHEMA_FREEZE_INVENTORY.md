@@ -1168,7 +1168,7 @@ Head: `f1150a7c2b9e` (96 migrations, base first).
 | `lastrevid` | INTEGER | yes |  |
 | `fetched_at` | DATETIME | yes |  |
 
-## 3. Lane stores: tables (47, each under the module that declares it)
+## 3. Lane stores: tables (49, each under the module that declares it)
 
 One file per lane kind; each lane file holds the shared versioned tables and its own.
 
@@ -1180,6 +1180,23 @@ One file per lane kind; each lane file holds the shared versioned tables and its
 | `kind` | VARCHAR(16) | no |  |
 | `schema_version` | INTEGER | no |  |
 | `created_at` | DATETIME | no |  |
+
+### `law_collections` (`src.law.lane_models`)
+
+| column | type | null | key |
+|---|---|---|---|
+| `id` | INTEGER | no | primary |
+| `key` | VARCHAR(32) | no |  |
+| `collecting` | BOOLEAN | no |  |
+| `scope` | VARCHAR(16) | no |  |
+| `consent_at` | DATETIME | yes |  |
+| `list_read_at` | DATETIME | yes |  |
+| `list_count` | INTEGER | yes |  |
+| `list_tried_at` | DATETIME | yes |  |
+| `list_error` | VARCHAR(255) | yes |  |
+| `short_list_hash` | VARCHAR(64) | yes |  |
+| `paused_until` | DATETIME | yes |  |
+| `pause_reason` | VARCHAR(255) | yes |  |
 
 ### `law_document_meta` (`src.law.lane_models`)
 
@@ -1217,6 +1234,23 @@ One file per lane kind; each lane file holds the shared versioned tables and its
 | `commenced_on` | VARCHAR(32) | yes |  |
 | `repealed_on` | VARCHAR(32) | yes |  |
 | `created_at` | DATETIME | no |  |
+
+### `law_list_entries` (`src.law.lane_models`)
+
+| column | type | null | key |
+|---|---|---|---|
+| `id` | INTEGER | no | primary |
+| `collection_key` | VARCHAR(32) | no |  |
+| `entry_key` | VARCHAR(200) | no |  |
+| `title` | VARCHAR(512) | no |  |
+| `kind` | VARCHAR(16) | no |  |
+| `first_listed_at` | DATETIME | no |  |
+| `unlisted_at` | DATETIME | yes |  |
+| `picked` | BOOLEAN | no |  |
+| `asked_at` | DATETIME | yes |  |
+| `outcome` | VARCHAR(24) | yes |  |
+| `detail` | VARCHAR(255) | yes |  |
+| `failed_in_a_row` | INTEGER | no |  |
 
 ### `law_provisions` (`src.law.lane_models`)
 
