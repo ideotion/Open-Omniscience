@@ -1919,8 +1919,7 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
     O modo protegido **não pode garantir anonimato** — você precisa executar o proxy e confiar nele
     por conta própria; ele se recusa a ser ativado sem uma URL de proxy. Proxies SOCKS como o Tor não precisam
     de nada extra instalado.
-    No modo protegido, o proxy procura o nome de cada site acessado por ele, nunca este
-    computador: um endereço `socks5://` é usado como `socks5h://`, e um endereço `socks4://`
+    No modo protegido, o proxy procura o nome de cada site acessado por ele, nunca o próprio aplicativo: um endereço `socks5://` é usado como `socks5h://`, e um endereço `socks4://`
     como `socks4a://`. No modo transparente, o proxy não é usado e este computador procura
     os nomes ele mesmo.
   As duas ações **irreversíveis** ficam uma seção mais abaixo, em **Avançado →

@@ -2023,7 +2023,7 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
     vous-même ; il refuse de s'activer sans URL de proxy. Les proxies SOCKS comme Tor ne demandent
     rien d'autre à installer.
     En mode protégé, c'est le proxy qui recherche le nom de chaque site atteint par son
-    intermédiaire, jamais cet ordinateur : une adresse `socks5://` est utilisée comme
+    intermédiaire, jamais l'application elle-même : une adresse `socks5://` est utilisée comme
     `socks5h://`, et une adresse `socks4://` comme `socks4a://`. En mode transparent, le
     proxy n'est pas utilisé et cet ordinateur recherche lui-même les noms.
   Les deux actions **irréversibles** se trouvent une section plus bas, sous **Avancé →
