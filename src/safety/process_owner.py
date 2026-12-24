@@ -64,10 +64,12 @@ def _pidns() -> int | None:
 
 def _start_ticks(pid: int) -> float | None:
     """Seconds since boot at which ``pid`` started, from ``/proc/<pid>/stat`` field 22 over ``SC_CLK_TCK``. Unaffected by the wall clock. ``None`` when unreadable;
-    raises ``FileNotFoundError`` when the process does not exist."""
+    raises ``FileNotFoundError`` when the process does not exist, ``ProcessLookupError`` when it has ended and only waits to be reaped (it holds nothing any more)."""
     raw = Path(_PROC, str(pid), "stat").read_text(encoding="ascii", errors="replace")
+    fields = raw[raw.rfind(")") + 2 :].split()  # the comm field may hold spaces and parentheses
+    if fields[:1] in (["Z"], ["X"]):
+        raise ProcessLookupError(pid)
     try:
-        fields = raw[raw.rindex(")") + 2 :].split()  # the comm field may hold spaces and parentheses
         ticks = int(fields[19])  # field 22 overall; the list starts at field 3
         hz = os.sysconf("SC_CLK_TCK")
     except (ValueError, IndexError, OSError):
@@ -118,7 +120,7 @@ def record_state(data: Any, *, machine: str | None = None) -> str:
         pid, started = int(data["pid"]), float(data["started"])
         host = data.get("host")
         theirs = data.get("machine")
-    except (KeyError, TypeError, ValueError, AttributeError):
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
         return "unknown"
     if host is not None and str(host) != platform.node():
         return "unknown"  # another machine's job on a shared drive (a matching machine tag does not override this: machine ids are copied with cloned images)
@@ -135,7 +137,10 @@ def record_state(data: Any, *, machine: str | None = None) -> str:
             return "dead"  # the same pid with another start time: this process's dead predecessor (a container is given the same pid at every start)
         if not psutil.pid_exists(pid):
             return "dead"
-        return "alive" if abs(psutil.Process(pid).create_time() - started) < 1.0 else "dead"
+        proc = psutil.Process(pid)
+        if proc.status() == psutil.STATUS_ZOMBIE:
+            return "dead"
+        return "alive" if abs(proc.create_time() - started) < 1.0 else "dead"
     except Exception as exc:  # noqa: BLE001 - psutil.NoSuchProcess is "dead", the rest "unknown"
         return "dead" if type(exc).__name__ == "NoSuchProcess" else "unknown"
 
@@ -169,6 +174,8 @@ def _boot_state(data: Any, pid: int) -> str:
         except (OSError, OverflowError):
             return "unknown"
         return "unknown"
+    except ProcessLookupError:
+        return "dead"
     except OSError:
         return "unknown"
     if ticks is None:

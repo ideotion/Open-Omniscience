@@ -110,6 +110,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from src.monitoring import session_claim
 from src.monitoring.secret_scrub import (
     exception_text,
     log_failure,
@@ -118,7 +119,7 @@ from src.monitoring.secret_scrub import (
     scrubbed_value,
 )
 from src.monitoring.sentence import spans_of, within
-from src.safety.process_owner import is_alive, own_mark
+from src.safety.process_owner import own_mark
 
 _LOG = logging.getLogger(__name__)
 
@@ -1496,7 +1497,7 @@ def promote_incomplete_runs(*, max_runs: int = 50) -> list[dict]:
         if first is None:
             continue
         # Row 1336: another server on this folder can be in the middle of this run. Its journal is still being written.
-        if is_alive(first.get("owner")):
+        if session_claim.runs_elsewhere(first.get("owner")):
             continue
         run_id = p.stem
         try:

@@ -450,8 +450,13 @@ def _previous_end() -> dict[str, Any] | None:
 
         current = session_history.current_session().get("session_id")
         for rec in reversed(session_history.read_records()):
-            if rec.get("kind") == "end" and rec.get("session_id") != current:
+            if rec.get("session_id") == current:
+                continue
+            if rec.get("kind") == "end":
                 return {"clean": rec.get("clean"), "at": rec.get("at"), "basis": rec.get("basis")}
+            if rec.get("kind") == "boot" and current is not None:
+                # Row 1336: it was still closing when this session started, and has not said how it ended. Never an older session's end in its place.
+                return {"clean": False, "at": None, "basis": "no end is recorded for the session before this one"}
     except Exception:  # noqa: BLE001
         pass
     return None

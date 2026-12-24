@@ -47,10 +47,10 @@ from pathlib import Path
 from typing import Any
 
 from src.backup import collector_exit, restore_marker, swap_wait, writer_wait
-from src.monitoring import sentence
+from src.monitoring import sentence, session_claim
 from src.monitoring.secret_scrub import holding, log_failure, record_text, scrubbed, scrubbed_value
 from src.paths import data_dir
-from src.safety.process_owner import is_alive, own_mark
+from src.safety.process_owner import own_mark
 
 _LOG = logging.getLogger(__name__)
 
@@ -719,7 +719,7 @@ class ImportQueueManager:
         items = raw.get("items")
         if not isinstance(items, list):
             return
-        if raw.get("state") == "running" and is_alive(raw.get("owner")):
+        if raw.get("state") == "running" and session_claim.runs_elsewhere(raw.get("owner")):
             # Row 1336: another server on this folder is running that import now. It did not "die mid-run", and its journals are not to be marked.
             _LOG.warning("another running server is importing on this data folder; its queue is left alone")
             return

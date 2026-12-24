@@ -45,7 +45,7 @@ from typing import Any
 from src.monitoring import session_claim
 from src.monitoring.secret_scrub import log_failure
 from src.paths import data_dir
-from src.safety.file_lock import atomic_replace
+from src.safety.file_lock import atomic_replace, file_lock
 from src.shared_text import said
 
 _LOG = logging.getLogger(__name__)
@@ -351,18 +351,33 @@ _SESSION_STARTED_MONO: float | None = None
 def _read_state() -> dict[str, Any] | None:
     try:
         return json.loads(_state_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
 
 
 def claim_session(host: str, port: int) -> dict[str, Any] | None:
-    """Claim this data folder's session records for the server about to start on ``host``:``port`` (row 1336). Returns the running session that already holds them,
-    or ``None``. Called first in ``serve``, before anything else is written. Never raises."""
+    """Claim this data folder's session records for the server about to start on ``host``:``port`` (row 1336). Returns the running session that already SERVES that
+    address, and claims nothing then, or ``None``: start. Called first in ``serve``, before anything else is written. Never raises."""
+    said: list[str] = []
+
+    def say_once(text: str) -> None:
+        if not said:
+            said.append(text)
+            print(text, flush=True)
+
     try:
-        return session_claim.claim(_state_path(), host=host, port=port)
+        path = _state_path()
+        until = time.monotonic() + session_claim.PATIENCE_S  # one limit for all the rounds
+        for _ in range(3):  # two starts at the same moment: the one that finds the other's claim goes back to wait for it
+            serving = session_claim.arrive(path, host, port, until=until, say=say_once)
+            if serving is not None:
+                return serving
+            other = session_claim.claim(path, host=host, port=port)
+            if other is None or (other["host"], other["port"]) != (host, port):
+                break
     except Exception as exc:  # noqa: BLE001 - forensics never blocks a start
         log_failure(_LOG, "could not claim the session sentinel", exc, level=logging.WARNING)
-        return None
+    return None
 
 
 def _write_state(state: dict[str, Any]) -> None:
@@ -377,10 +392,11 @@ def _write_state(state: dict[str, Any]) -> None:
 
     Written only while the sentinel is this session's (row 1336, :mod:`src.monitoring.session_claim`): never over another running server's, and never by a closing
     session over the one that started after it."""
-    if not session_claim.may_write(_read_state()):
-        return
+    path = _state_path()
     try:
-        atomic_replace(_state_path(), json.dumps(state, indent=1), fsync=False)
+        with file_lock(path):  # the look and the swap in one hold, as a claim takes it: a closing session never puts its own end over a claim made in between
+            if session_claim.may_write(_read_state()):
+                atomic_replace(path, json.dumps(state, indent=1), fsync=False)
     except OSError as exc:
         log_failure(_LOG, "could not persist session_state.json", exc, level=logging.WARNING)
 
@@ -431,7 +447,7 @@ def record_session_start() -> dict[str, Any] | None:
     if other is not None:
         # Row 1336: a second server on this folder. The records on disk are the running one's: nothing is read from them as "the previous session", nothing written.
         _PREV_AT_BOOT, _PREV_LOADED = None, True
-        _WAL_AT_BOOT = {"bytes": None, "state": "unreadable", "reason": "another running server is using the library, so its log says nothing about how a session ended"}
+        _WAL_AT_BOOT = {"bytes": None, "state": "unreadable", "reason": "other-session"}
         _SESSION_STARTED_AT, _SESSION_STARTED_MONO = _now(), time.monotonic()
         _LOG.warning(
             "another Open Omniscience (process %s) is already running on this data folder. Its session records are left alone, so this one keeps none: "

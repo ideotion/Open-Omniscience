@@ -793,9 +793,11 @@ SERVER_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 trap 'STOP_REQUESTED=1; record_stop INT' INT
 trap 'kill "$SERVER" 2>/dev/null || true; [ -z "$PANEL" ] || kill "$PANEL" 2>/dev/null || true' EXIT
 
-# Wait up to ~20s for the health endpoint.
-for _ in $(seq 1 40); do
+# Wait up to ~80 s for the health endpoint: a start right after a stop first waits for the old server, for up to 50 s (row 1336). It ends early when the
+# server has ended (it said "already running", or it failed).
+for _ in $(seq 1 160); do
     if curl -fsS "${BASE}/api/health" >/dev/null 2>&1; then break; fi
+    kill -0 "$SERVER" 2>/dev/null || break
     sleep 0.5
 done
 
