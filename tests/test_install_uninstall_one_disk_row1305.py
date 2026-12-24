@@ -129,6 +129,23 @@ def test_a_same_disk_mount_point_listed_by_the_system_is_kept(tmp_path: Path, na
     assert "(a mount point)" in r.stdout, r.stdout
 
 
+def test_a_folder_whose_name_ends_in_a_newline_keeps_its_mount_points(tmp_path: Path) -> None:
+    d = tmp_path / "v2\n"
+    inner = d / "inner"
+    inner.mkdir(parents=True)
+    (inner / "theirs").write_text("keep", encoding="utf-8")
+    (d / "f").write_text("x", encoding="utf-8")
+    mi = tmp_path / "mountinfo"
+    esc = os.path.realpath(inner).replace("\n", "\\012")
+    mi.write_text(f"36 35 98:0 / / rw - ext4 /dev/root rw\n37 36 98:0 /x {esc} rw - ext4 /dev/root rw\n", encoding="utf-8")
+    r = _run(tmp_path, f"OO_MOUNTINFO='{mi}'\np=\"$(printf '%s\\n.' '{tmp_path}/v2')\"; p=\"${{p%.}}\"\n"
+                       "oo_rm_bounded \"$p\" 1 \"$(_oo_devino \"$p\")\" || echo KEPT")
+    assert "KEPT" in r.stdout, r.stdout + r.stderr
+    assert (inner / "theirs").read_text(encoding="utf-8") == "keep"
+    assert not (d / "f").exists()
+    assert "v2\\n/inner  (a mount point)" in r.stdout, r.stdout
+
+
 def test_a_venv_that_is_itself_on_another_disk_is_not_entered(tmp_path: Path) -> None:
     v = tmp_path / "app" / "MOUNTED_venv"
     v.mkdir(parents=True)

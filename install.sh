@@ -912,8 +912,9 @@ _oo_is_mount() {   # $1 (an absolute, resolved path) is a mount point: compared 
     while IFS= read -r m; do [ "$m" = "$e" ] && return 0; done <<<"$OO_MOUNTS"
     return 1
 }
-_oo_keep() {   # names $1 as kept, with the reason $2 (a tab or newline in the name is written as \t or \n)
-    local n="${1//$'\t'/\\t}"
+_oo_keep() {   # names $1 as kept, with the reason $2 (a backslash, tab or newline in the name is written as \\, \t or \n)
+    local n="${1//\\/\\\\}"
+    n="${n//$'\t'/\\t}"
     n="${n//$'\n'/\\n}"
     [ -n "$OO_KEPT_FILE" ] && printf '%s\t%s\n' "$2" "$n" >> "$OO_KEPT_FILE"
     return 0
@@ -962,9 +963,11 @@ oo_rm_bounded() {
     if ! id="$(_oo_devino "$p")"; then _oo_keep "$p" unreadable; return 1; fi
     if [ -n "$want" ] && [ "$id" != "$want" ]; then _oo_keep "$p" changed_since_asked; return 1; fi
     if [ ! -d "$p" ]; then rm -f -- "$p" 2>/dev/null && return 0; _oo_keep "$p" could_not_remove; return 1; fi
-    if ! abs="$(cd -P -- "$p" 2>/dev/null && pwd -P)"; then _oo_keep "$p" unreadable; return 1; fi
+    # a "." after the path, removed again, keeps a name ending in a newline (a command substitution strips trailing newlines)
+    if ! abs="$(cd -P -- "$p" 2>/dev/null && pwd -P && printf .)"; then _oo_keep "$p" unreadable; return 1; fi
+    abs="${abs%$'\n.'}"
     if [ "$own_top" != 1 ]; then
-        parent="$(dirname -- "$abs")"
+        parent="${abs%/*}"; [ -n "$parent" ] || parent=/
         if ! pid="$(_oo_devino "$parent")"; then _oo_keep "$p" unreadable; return 1; fi
         if [ "${pid%%:*}" != "${id%%:*}" ]; then _oo_keep "$p" other_device; return 1; fi
         if _oo_is_mount "$abs"; then _oo_keep "$p" mount_point; return 1; fi

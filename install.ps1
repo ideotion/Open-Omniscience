@@ -704,7 +704,7 @@ function Remove-OoTree {
     param([string] $Dir, [string] $Volume)
     $clean = $true
     try { $entries = @(([IO.DirectoryInfo]::new($Dir)).EnumerateFileSystemInfos()) }
-    catch { Add-OoKept $Dir 'unreadable'; return $false }
+    catch { Add-OoKept $Dir 'unenterable'; return $false }
     foreach ($e in $entries) {
         $kind = Get-OoKind $e
         if ($kind -eq 'gone') { continue }
@@ -778,6 +778,7 @@ function Write-OoKept {
             'other_device'        { 'on another volume' }
             'reparse_point'       { 'a junction, mount point or other link: never entered' }
             'unreadable'          { 'its identity could not be read' }
+            'unenterable'         { 'it could not be opened' }
             'changed_since_asked' { 'another entry is there now than when you were asked' }
             default               { 'could not be removed' }
         }
