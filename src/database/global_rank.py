@@ -1094,9 +1094,9 @@ def _scratch_counts(
     # An article past the bound is not fetched, nor folded: its stored size is looked at first. ``octet_length`` (SQLite 3.43)
     # reads no content; an older library reads the text to count its bytes (length() of a text stops at a NUL).
     new = _sqlite_version(con) >= (3, 43)
-    at, ac, st, sc_ = (f"coalesce({f'octet_length({c})' if new else f'length(CAST({c} AS BLOB))'}, 0)"
-                       for c in ("a.title", "a.content", "s.title", "s.content"))
-    size = f"({at} + {ac} + coalesce((SELECT {st} + {sc_} FROM article_fts_norm s WHERE s.article_id = a.id), 0))"  # nosec B608 # the column names above
+    a_title, a_content, s_title, s_content = (f"coalesce({f'octet_length({c})' if new else f'length(CAST({c} AS BLOB))'}, 0)"
+                                              for c in ("a.title", "a.content", "s.title", "s.content"))
+    size = f"({a_title} + {a_content} + coalesce((SELECT {s_title} + {s_content} FROM article_fts_norm s WHERE s.article_id = a.id), 0))"  # nosec B608 # the column names above
     sc = _Scratch(_tokenizer_of(con))
     try:
         taken = 0

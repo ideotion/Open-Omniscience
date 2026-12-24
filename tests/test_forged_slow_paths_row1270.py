@@ -26,10 +26,15 @@ from tests.test_fts_top_row1093 import _full, _library, _same_page
 from tests.test_search_relevance_one_order_row1089 import _build, _open_set, _run
 
 
+def _forget_kept_rows() -> None:
+    gr._CAND.clear()
+    gr._cand_held = 0
+
+
 @pytest.fixture(autouse=True)
 def _closed():
     fts_top.STATS.clear()
-    gr._CAND.clear()  # keyed by the open set's id(), which a later set may be given again
+    _forget_kept_rows()  # keyed by the open set's id(), which a later set may be given again
     yield
     segment_open.close_all()
 
@@ -222,7 +227,7 @@ def test_a_refused_read_leaves_the_order_over_parts_as_it_was_and_says_so(tmp_pa
     def refuse(*_a, **_k):
         raise gr.UnusableValue("a forged size")
 
-    gr._CAND.clear()  # the second run must read: its set may get the first one's id()
+    _forget_kept_rows()  # the second run must read: its set may get the first one's id()
     monkeypatch.setattr(gr, "_read_candidates", refuse)
     (ids, total2, exact, _across), = _run(split, monkeypatch, cases, with_segments=True)
     assert len(ids) == 5 and total2 == total and not exact
