@@ -290,17 +290,36 @@ def test_the_clean_up_reaches_nothing_through_a_link_or_a_second_name(tmp_path):
     mine.mkdir()
     (mine / "k.pem").write_bytes(KEY)
     folder = _private(tmp_path / "p")
-    (folder.path / "link.pem").symlink_to(mine / "k.pem")
+    (mine / "one-name.pem").write_bytes(KEY)
+    (folder.path / "link.pem").symlink_to(mine / "one-name.pem")
     os.link(mine / "k.pem", folder.path / "second-name.pem")
     for p in list(folder.path.iterdir()):
         folder.drop(p)
-    assert (mine / "k.pem").read_bytes() == KEY
+    assert (mine / "k.pem").read_bytes() == KEY == (mine / "one-name.pem").read_bytes()
     (folder.path / "second-name.pem").unlink()
     folder.path.rename(tmp_path / "moved")  # the folder's own name swapped for a link to someone's files
     folder.path.symlink_to(mine, target_is_directory=True)
     folder.drop(folder.path / "k.pem")
     folder.remove()
     assert (mine / "k.pem").read_bytes() == KEY and folder.path.is_symlink()
+
+
+def test_the_clean_up_leaves_another_folder_of_the_same_name_alone(tmp_path):
+    folder = _private(tmp_path / "p")
+    folder.path.rename(tmp_path / "moved")
+    folder.path.mkdir()
+    (folder.path / "k.pem").write_bytes(KEY)
+    folder.drop(folder.path / "k.pem")
+    folder.remove()
+    assert (folder.path / "k.pem").read_bytes() == KEY
+
+
+def test_what_a_stopped_export_still_held_is_emptied_before_the_folder_goes(tmp_path, monkeypatch):
+    folder, dropped = _private(tmp_path / "p"), []
+    (folder.path / "k.pem").write_bytes(KEY)
+    monkeypatch.setattr(sb, "_remove_staging_tree", lambda p: dropped.append((p / "k.pem").read_bytes()))
+    folder.remove()
+    assert dropped == [b""]
 
 
 def test_the_disk_space_sentence_is_one_the_page_translates(tmp_path, monkeypatch):
