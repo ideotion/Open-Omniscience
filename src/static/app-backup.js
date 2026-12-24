@@ -5442,7 +5442,7 @@
         overall += `<div class="caveat">${esc(tfw("These stores do not open with this passphrase (another passphrase, or a damaged file) and are left as they are: {names}.", { names: names(foreign) }))}</div>`;
       }
       if (snaps.length) {
-        overall += `<div class="caveat">${esc(tfw("Plaintext pre-encrypt copies still on the disk: {names}. Delete them once you have unlocked and are satisfied.", { names: snaps.join(", ") }))}</div>`;
+        overall += `<div class="caveat">${esc(tfw("Plaintext pre-encrypt copies still on the disk: {names}. Delete one only when the store it is a copy of is shown below as encrypted.", { names: snaps.join(", ") }))}</div>`;
       }
       // Row 1048 (R1036): what an interrupted encryption left; the stores' own state is read from their files on the lines below
       const leftovers = Array.isArray(ar.export_leftovers) ? ar.export_leftovers : [];

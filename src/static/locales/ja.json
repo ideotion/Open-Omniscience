@@ -4690,7 +4690,7 @@
   "Plain text: your corpus is encrypted, this archive is not. It holds the full text of every article in the period. Keep it where you keep the corpus; it is not meant to be shared.": "平文: コーパスは暗号化されていますが、このアーカイブは暗号化されていません。期間内のすべての記事の全文を含みます。コーパスと同じ場所に保管し、共有しないでください。",
   "Plaintext archive — no passphrase needed.": "平文アーカイブ — パスフレーズは不要です。",
   "Plaintext left on the disk from before the corpus was encrypted in place is not covered by this: overwriting free space may reach it, but not reliably on SSDs or copy-on-write file systems, and only full-disk encryption that was on when it was written protects it.": "コーパスをその場で暗号化する前からディスクに残っている平文は、これでは消えません。空き領域の上書きで届く場合はありますが、SSD やコピーオンライトのファイルシステムでは確実ではなく、守れるのは書き込まれた時点ですでに有効だったディスク全体の暗号化だけです。",
-  "Plaintext pre-encrypt copies still on the disk: {names}. Delete them once you have unlocked and are satisfied.": "暗号化前の平文コピーがまだディスクに残っています: {names}。ロックを解除して問題がないことを確認したら削除してください。",
+  "Plaintext pre-encrypt copies still on the disk: {names}. Delete one only when the store it is a copy of is shown below as encrypted.": "暗号化前の平文コピーがまだディスクに残っています: {names}。各コピーは、コピー元のストアが下で暗号化済みと表示されているときにのみ削除してください。",
   "Plaintext: the bundle is not encrypted. Anyone who has the file can read the claim, the trail and the articles' text.": "平文：このパッケージは暗号化されていません。ファイルを持つ人は誰でも、主張、跡、記事の本文を読めます。",
   "Plaintext: the file is not encrypted. It lists each article's address, title and date, and anyone who has the file can read them. The articles' text is not in it, only its SHA-256.": "平文：このファイルは暗号化されていません。各記事のアドレス、タイトル、日付が載っており、ファイルを持つ人なら誰でも読めます。記事の本文は含まれず、そのSHA-256だけが入ります。",
   "Play speed": "再生速度",

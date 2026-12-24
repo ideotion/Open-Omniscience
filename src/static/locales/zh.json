@@ -4690,7 +4690,7 @@
   "Plain text: your corpus is encrypted, this archive is not. It holds the full text of every article in the period. Keep it where you keep the corpus; it is not meant to be shared.": "明文：你的语料库已加密，此归档未加密。它包含该时段每篇文章的全文。请将其存放在存放语料库的地方；它不用于分享。",
   "Plaintext archive — no passphrase needed.": "明文归档 — 无需密码短语。",
   "Plaintext left on the disk from before the corpus was encrypted in place is not covered by this: overwriting free space may reach it, but not reliably on SSDs or copy-on-write file systems, and only full-disk encryption that was on when it was written protects it.": "语料库就地加密之前留在磁盘上的明文不在此范围内：覆写空闲空间可能触及它，但在 SSD 和写时复制文件系统上并不可靠；只有在它写入时已开启的全盘加密才能保护它。",
-  "Plaintext pre-encrypt copies still on the disk: {names}. Delete them once you have unlocked and are satisfied.": "加密前的明文副本仍在磁盘上：{names}。在你解锁并确认无误后请删除它们。",
+  "Plaintext pre-encrypt copies still on the disk: {names}. Delete one only when the store it is a copy of is shown below as encrypted.": "加密前的明文副本仍在磁盘上：{names}。只有当某个副本所复制的存储在下方显示为已加密时，才删除该副本。",
   "Plaintext: the bundle is not encrypted. Anyone who has the file can read the claim, the trail and the articles' text.": "明文：该包未加密。任何拿到文件的人都能读到这条说法、轨迹和文章正文。",
   "Plaintext: the file is not encrypted. It lists each article's address, title and date, and anyone who has the file can read them. The articles' text is not in it, only its SHA-256.": "明文：该文件未加密。其中列出每篇文章的地址、标题和日期，任何拿到文件的人都能读到。文件中没有文章正文，只有其 SHA-256。",
   "Play speed": "播放速度",

@@ -380,7 +380,8 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   on purpose, a restore's safety copy (`pre-restore-*.db`: the three newest are kept, and from 0.3.0 one older than a week is
   normally removed), and copies a repair or a rebuild left. A backup or restore cut short can leave one too, there or in the
   backup's folder; a restore works in a folder `.restore-*`, where the backup's content was written unencrypted up to 0.5.0, and still is
-  for a moment, until it is sealed, when the backup was made from an unencrypted library; so a crash there could leave one beside a
+  for a moment, until it is sealed, when the backup was made from an unencrypted library or is
+  a single file or in an older format; so a crash there could leave one beside a
   library that was always encrypted (a later start normally removes it). A pre-encrypt file may be the only readable copy of a store that does not open with the passphrase, and
   a pre-restore file made since the last import that completed and was checked the state to return to, so the panel
   says when each may be deleted. The local anchor book (`anchors.db`) and a signing key in `keys/` made before the encryption are in use and can be unencrypted too: neither is to be

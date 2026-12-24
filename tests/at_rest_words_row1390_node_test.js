@@ -33,6 +33,8 @@ const has = (html) => [HEAD, COPIES, KEEP, FILES].map((s) => html.includes(s));
 assert.deepStrictEqual(has(draw("encrypted", { complete: true })), [true, true, true, true]);
 { // the condition for deleting points at the lines above it, so it must come after them
   const html = draw("encrypted", { not_this_key: ["custody"], plaintext_snapshots: ["pre-encrypt-x-custody_log.db"] });
+  const named = html.indexOf("pre-encrypt-x-custody_log.db. Delete one only when the store it is a copy of is shown below as encrypted.");
+  assert.ok(named >= 0 && named < html.indexOf("Custody log: "), "the line naming a copy gives the same rule, above the store lines");
   assert.ok(html.indexOf(WHEN) > html.indexOf("Custody log: "), "the store lines come first");
   assert.ok(html.includes("keep every one made since the last import that completed and whose check found no problem"));
 }
