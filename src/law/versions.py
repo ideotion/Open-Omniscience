@@ -31,6 +31,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING
 
+from sqlalchemy import and_, or_
+
 from src.database.models import LawDocument, LawRevision, LawRevisionSummary
 from src.monitoring.secret_scrub import log_failure
 from src.versioned.compare import Part, compare_parts, part_text, side_by_side
@@ -159,6 +161,18 @@ def in_force_on(versions: list[VersionRow], day: str) -> VersionRow | None:
     return current
 
 
+def is_change():
+    """The SQL test for "this stored version is a change", one definition for every list and count of changes.
+
+    A first capture is not one. Its row says so (``diff_basis = "first"``); a row older than that column says nothing, and there
+    a size that did not move means a first capture. Asking only whether the size moved missed every amendment that keeps the
+    length of the text, such as «three years» becoming «seven years» (row 1478)."""
+    return or_(
+        and_(LawRevision.diff_basis.isnot(None), LawRevision.diff_basis != "first"),
+        and_(LawRevision.diff_basis.is_(None), LawRevision.delta_bytes != 0),
+    )
+
+
 def _revision_rows(db: Session, document_id: int):
     """The version facts without the texts: the texts are loaded only when compared."""
     return (
@@ -237,7 +251,7 @@ def _lane_facts(db: Session, doc: LawDocument) -> dict:
         # instance tracks it, and a sibling with no corpus row is listed as not held.
         docs = {
             d.lane_key: d
-            for d in db.query(LawDocument).filter(LawDocument.lane_key.in_(list(keys))).all()
+            for d in db.query(LawDocument.lane_key, LawDocument.id, LawDocument.title).filter(LawDocument.lane_key.in_(list(keys)))
         }
         out["languages"] = [
             {

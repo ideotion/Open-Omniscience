@@ -536,6 +536,8 @@
               go("search", { query: "", ids: c.article_ids.slice(0, MAX_IDS), countries: null, langs: null, label: title });
             }}>${t("Read the articles ({n})", { n: fmtInt(Math.min(c.article_ids.length, MAX_IDS)) })}</button>
             ${c.article_ids.length > MAX_IDS ? html`<${Mark} kind="partial"/>` : null}` : null}
+        ${c.type === "law_change" || c.type === "law_new_text"
+          ? html`<button type="button" class="s-btn" onClick=${function () { peekFull("law", window.govShowLaw); }}>${t("See the law changes")}</button>` : null}
         <${Details} what=${title}>
           ${trig.plain ? html`<p class="s-why"><b>${t("Why you see this")}</b> ${tf(trig.plain)}</p>` : null}
           ${c.caveat ? html`<p class="s-caveat"><b>${t("Caveat")}</b> ${cardText(c, "caveat") || c.caveat}</p>` : null}
@@ -571,6 +573,8 @@
       return html`<${Empty}>${t("Nothing stands out yet. Leads appear here as your corpus grows.")}<//>`;
     }
     var shown = cards.slice(0, 6);
+    // Row 1478: a reader follows a law to be told when it changes, so that card is here even when six others come first.
+    shown = shown.concat(cards.slice(6).filter(function (x) { return x.card.type === "law_new_text"; }));
     return html`<div class="s-grid">${shown.map(function (x) { return html`<${LeadCard} key=${x.card.id} card=${x.card} bucket=${x.bucket}/>`; })}</div>
       ${cards.length > shown.length ? html`<button type="button" class="s-link" onClick=${function () { peekFull("home"); }}>
         ${t("All {n} leads in the full view", { n: cards.length })}</button>` : null}`;

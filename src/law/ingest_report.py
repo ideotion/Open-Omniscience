@@ -68,7 +68,7 @@ from the database or computed from a bundled fixture.
 
 from __future__ import annotations
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from src.database.models import Article, LawDocument, LawRevision
 from src.law.track import COUNTED_DIFF_NOTE, COUNTED_NOTES
@@ -121,7 +121,8 @@ def law_ingest_report(session: Session) -> dict:
 
     # The documents the tracker watches. A country's collected laws (row 1367) are counted beside them, not read here: thousands of
     # full texts would not fit in the memory of a small machine, nor in this report.
-    docs = sorted(session.query(LawDocument).filter(LawDocument.watched.is_(True)), key=lambda d: order_key(d.jurisdiction, d.id))
+    listed = session.query(LawDocument).options(defer(LawDocument.baseline_text), defer(LawDocument.latest_text))
+    docs = sorted(listed.filter(LawDocument.watched.is_(True)), key=lambda d: order_key(d.jurisdiction, d.id))
     not_watched = session.query(LawDocument.id).filter(LawDocument.watched.isnot(True)).count()
 
     # One query for the law corpus articles, keyed by canonical URL, rather than one per
@@ -181,7 +182,11 @@ def law_ingest_report(session: Session) -> dict:
             re_extracted += 1
         if d.last_checked_at is None:
             never_checked += 1
-        stored_text = d.latest_text or d.baseline_text
+        # One law's text at a time, asked as a column so the rows above never hold it (row 1483).
+        stored_text = (
+            session.query(LawDocument.latest_text).filter(LawDocument.id == d.id).scalar()
+            or session.query(LawDocument.baseline_text).filter(LawDocument.id == d.id).scalar()
+        )
         markers = _residue_in(stored_text)
         if markers:
             with_residue += 1

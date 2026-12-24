@@ -28,6 +28,7 @@ from src.database.country_form import order_key
 from src.database.models import LawDocument, LawRevision, LawRevisionSummary
 from src.database.session import get_db
 from src.ingest.pdf import is_not_fully_read
+from src.law.versions import is_change
 from src.monitoring.secret_scrub import http_detail, log_failure
 
 router = APIRouter(prefix="/api/law", tags=["law"])
@@ -222,7 +223,7 @@ def law_status(db: Session = Depends(get_db)) -> dict:
         .scalar()
         or 0,
         "changes": db.query(func.count(LawRevision.id))
-        .filter(LawRevision.delta_bytes != 0)
+        .filter(is_change())
         .scalar()
         or 0,
         "flagged": db.query(func.count(LawRevision.id)).filter_by(flagged=True).scalar() or 0,
@@ -313,8 +314,8 @@ def law_changes(
     """
     q = db.query(LawRevision, LawDocument).join(
         LawDocument, LawDocument.id == LawRevision.document_id
-    )
-    q = q.filter(LawRevision.delta_bytes != 0)
+    ).options(defer(LawRevision.full_text), defer(LawDocument.baseline_text), defer(LawDocument.latest_text))
+    q = q.filter(is_change())
     if flagged_only:
         q = q.filter(LawRevision.flagged.is_(True))
     rows = q.order_by(LawRevision.observed_at.desc(), LawRevision.id.desc()).limit(limit).all()
@@ -531,6 +532,7 @@ def law_document(document_id: int, db: Session = Depends(get_db)) -> dict:
         raise HTTPException(status_code=404, detail="Document not found.")
     revs = (
         db.query(LawRevision)
+        .options(defer(LawRevision.full_text))  # the history shows what changed, not each version whole
         .filter_by(document_id=doc.id)
         .order_by(LawRevision.observed_at.desc())
         .all()

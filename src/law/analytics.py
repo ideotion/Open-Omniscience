@@ -37,6 +37,7 @@ from sqlalchemy.orm import Session
 
 from src.database.models import LawDocument, LawRevision
 from src.law.lane_models import LawProvision
+from src.law.versions import is_change
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from collections.abc import Sequence
@@ -370,20 +371,18 @@ def changed_this_week(session: Session, *, days: int = 7, now: datetime | None =
     """
     end = now or datetime.now(UTC)
     start = end - timedelta(days=max(1, int(days)))
+    # Row 1483: the window is asked of the store, and no text is read. Every revision of every followed law used to be loaded
+    # with its full text and its difference to be thrown away here.
     rows = (
-        session.query(LawDocument, LawRevision)
+        session.query(LawDocument.id, LawDocument.title, LawDocument.jurisdiction, LawDocument.language,
+                      LawRevision.id.label("rev_id"), LawRevision.observed_at)
         .join(LawRevision, LawRevision.document_id == LawDocument.id)
-        .filter(LawDocument.watched.is_(True), LawRevision.observed_at.isnot(None))
+        .filter(LawDocument.watched.is_(True), is_change(), LawRevision.observed_at >= start, LawRevision.observed_at <= end)
         .all()
     )
     per: dict[int, dict] = {}
-    for doc, rev in rows:
-        observed = rev.observed_at
-        if observed is None:  # filtered out by the query; this narrows the type
-            continue
-        stamp = observed if observed.tzinfo else observed.replace(tzinfo=UTC)
-        if not (start <= stamp <= end) or rev.diff_basis == "first":
-            continue
+    for doc in rows:
+        stamp = doc.observed_at if doc.observed_at.tzinfo else doc.observed_at.replace(tzinfo=UTC)
         item = per.setdefault(
             doc.id,
             {
@@ -400,7 +399,7 @@ def changed_this_week(session: Session, *, days: int = 7, now: datetime | None =
         item["changes"] += 1
         if item["newest"] is None or stamp.isoformat() > item["newest"]:
             item["newest"] = stamp.isoformat()
-            item["newest_version"] = rev.id
+            item["newest_version"] = doc.rev_id
     followed = session.query(LawDocument.id).filter(LawDocument.watched.is_(True)).count()
     items = sorted(per.values(), key=lambda x: x["newest"] or "", reverse=True)
     return {

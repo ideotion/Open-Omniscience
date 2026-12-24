@@ -1624,9 +1624,12 @@
     // A card that counts something other than articles opens THAT, in every renderer (the flip card and the Leads
     // carousel alike): the source-candidates card counts CANDIDATES, and a text search of its key loaded 0 articles
     // behind a card saying 300 (field test 2026-11-14, row 64). "" when the card is an article set.
+    // The two law cards count changes of laws, so they open the list of changes (row 1478).
     function cardOpensElsewhere(c, cls) {
-      if (!c || c.type !== "recipe_source_candidates") return "";
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      if (c && (c.type === "law_change" || c.type === "law_new_text"))
+        return `<button class="${esc(cls)}" data-on-click="showTab('law');govShowLaw()" title="${esc(t("Opens Governments → Law, where each change is listed with the words added and removed."))}">${esc(t("See the law changes"))}</button>`;
+      if (!c || c.type !== "recipe_source_candidates") return "";
       return `<button class="${esc(cls)}" data-on-click="showTab('sources')" title="${esc(t("Opens Settings → Advanced → Sources, where each candidate shows its evidence. Nothing is fetched or enabled until you decide."))}">${esc(t("Review the candidates"))}</button>`;
     }
 
@@ -1939,7 +1942,7 @@
       echo_chamber: "Echo chamber", lonely_signal: "Lonely signal",
       capacity_implausible: "Implausible capacity", emotion_profile: "Emotion profile",
       ip_litigation_pulse: "Litigation pulse", ownership_change: "Ownership change",
-      law_change: "Law change", model_legislation: "Model legislation", story_lineage: "Story lineage",
+      law_change: "Law change", law_new_text: "Law change", model_legislation: "Model legislation", story_lineage: "Story lineage",
       coverage_advisor: "Coverage advisor", weather_corroboration: "Weather check",
       space_time_convergence: "Space-time convergence", watch_match: "Watch matched",
       source_laundering: "Source laundering", recycled_claim: "Recycled claim",

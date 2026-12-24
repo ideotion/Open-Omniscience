@@ -21,6 +21,8 @@ import logging
 import re
 from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
+from typing import Any
+from urllib.parse import urlsplit
 
 from sqlalchemy import func, true
 
@@ -1867,8 +1869,13 @@ def law_change(session) -> list[Card]:
     from src.catalog.countries import country_display_code
     from src.database.models import LawDocument, LawRevision
 
+    # The columns the card shows, never the rows whole (row 1483): a law holds two full texts and a revision a third.
     rows = (
-        session.query(LawRevision, LawDocument)
+        session.query(
+            LawRevision.delta_bytes, LawRevision.flag_reasons, LawRevision.content_hash,
+            LawDocument.id, LawDocument.title, LawDocument.jurisdiction, LawDocument.category,
+            LawDocument.official_url, LawDocument.url,
+        )
         .join(LawDocument, LawDocument.id == LawRevision.document_id)
         .filter(LawRevision.flagged.is_(True))
         .filter(LawRevision.observed_at >= datetime.now(UTC) - timedelta(days=_LAW_DAYS))
@@ -1877,9 +1884,9 @@ def law_change(session) -> list[Card]:
         .all()
     )
     cards: list[Card] = []
-    for rev, doc in rows:
-        reasons = (rev.flag_reasons or "").replace(",", ", ")
-        reason_count = len([r for r in (rev.flag_reasons or "").split(",") if r])
+    for doc in rows:
+        reasons = (doc.flag_reasons or "").replace(",", ", ")
+        reason_count = len([r for r in (doc.flag_reasons or "").split(",") if r])
         # The jurisdiction as every surface shows it (Q301 step 1): `FRA`, `GBR` for the
         # law `uk`, `EUU` -- the card printed the stored `fr`, on Home and, through the
         # signal, in the bulletin (L6). The title is a keyed frame so it translates, the
@@ -1887,7 +1894,7 @@ def law_change(session) -> list[Card]:
         jur = country_display_code(doc.jurisdiction) or "—"
         doc_title = doc.title[:70]
         math_rows = [
-            ("Size change of this revision (bytes)", f"{rev.delta_bytes:+}"),
+            ("Size change of this revision (bytes)", f"{doc.delta_bytes:+}"),
             ("Flag reasons raised on it", str(reason_count)),
             ("Compared against", "the stored baseline text"),
         ]
@@ -1908,22 +1915,22 @@ def law_change(session) -> list[Card]:
                         frame(
                             "A tracked legal document changed by {delta} bytes vs its baseline "
                             "— {reasons}.",
-                            delta=f"{rev.delta_bytes:+}", reasons=reasons,
+                            delta=f"{doc.delta_bytes:+}", reasons=reasons,
                         )
                         if reasons
                         else frame(
                             "A tracked legal document changed by {delta} bytes vs its baseline.",
-                            delta=f"{rev.delta_bytes:+}",
+                            delta=f"{doc.delta_bytes:+}",
                         )
                     ],
                 ),
                 bucket="watch",
                 signal={
                     "metric": "delta_bytes",
-                    "value": rev.delta_bytes,
+                    "value": doc.delta_bytes,
                     "jurisdiction": jur,
                     "category": doc.category,
-                    "flag_reasons": (rev.flag_reasons or "").split(",") if rev.flag_reasons else [],
+                    "flag_reasons": (doc.flag_reasons or "").split(",") if doc.flag_reasons else [],
                 },
                 method="Baseline → normalised-text diff on re-fetch; large-change flag (reused wiki thresholds).",
                 caveat=(
@@ -1938,10 +1945,92 @@ def law_change(session) -> list[Card]:
                     }
                 ],
                 n=1,
-                key=f"law:{doc.id}:{rev.content_hash[:12]}",
+                key=f"law:{doc.id}:{doc.content_hash[:12]}",
             )
         )
     return cards
+
+
+#: Row 1478: the days a stored change stays on the plain card.
+_LAW_NEW_DAYS = 7
+
+
+def law_new_text(session) -> list[Card]:
+    """Row 1478: how many laws have a new text, whatever its size, in one card with links to them.
+
+    :func:`law_change` shows only changes of 1,000 bytes and more, so a term cut from ten years to three never reached Home.
+    This one counts and links, and judges nothing: a small change is not called important, and it is not left out either."""
+    from src.catalog.countries import country_display_code
+    from src.database.models import LawDocument, LawRevision
+    from src.law.collect import collected_ids
+    from src.law.versions import is_change
+
+    now = datetime.now(UTC)
+    rows = (
+        session.query(LawRevision.id, LawRevision.observed_at, LawDocument.id.label("doc_id"), LawDocument.title,
+                      LawDocument.jurisdiction, LawDocument.watched, LawDocument.official_url, LawDocument.url)
+        .join(LawDocument, LawDocument.id == LawRevision.document_id)
+        .filter(is_change(), LawRevision.observed_at >= now - timedelta(days=_LAW_NEW_DAYS), LawRevision.observed_at <= now)
+        .order_by(LawRevision.observed_at.desc(), LawRevision.id.desc())
+        .all()
+    )
+    collected = collected_ids(session) if any(not r.watched for r in rows) else set()
+    rows = [r for r in rows if r.watched or r.doc_id in collected]  # a law neither followed nor collected any more is not news
+    if not rows:
+        return []
+    newest: dict[int, Any] = {}
+    for r in rows:
+        newest.setdefault(r.doc_id, r)  # newest first, so the first row of a law is its latest change
+    followed = [r for r in newest.values() if r.watched]
+    others = [r for r in newest.values() if not r.watched]
+    summary = []
+    if followed:
+        summary.append(frame("Laws you follow with a new text in the last {days} days: {n}.", days=_LAW_NEW_DAYS, n=len(followed)))
+    if others:
+        summary.append(frame("Collected laws with a new text in the last {days} days: {n}.", days=_LAW_NEW_DAYS, n=len(others)))
+    return [
+        Card(
+            type="law_new_text",
+            trigger=_trigger(
+                "The app read a law again and its text was not the same as before. Every change counts here, however "
+                "small, because one word can matter in a law. It does not say that the change is important.",
+                [
+                    ("Laws you follow with a new text", str(len(followed))),
+                    ("Collected laws with a new text", str(len(others))),
+                    ("New versions stored", str(len(rows))),
+                    ("Days looked at", str(_LAW_NEW_DAYS)),
+                ],
+            ),
+            **_fx(title=[frame("Laws with a new text: {n}", n=len(newest))], summary=summary),
+            bucket="watch",
+            signal={"metric": "laws_with_a_new_text", "value": len(newest), "followed": len(followed), "collected": len(others)},
+            method="New versions stored in the window, counted once for each law. A law's first copy is not a change.",
+            caveat=(
+                "A change is seen only when the app reads the law again. A date or a menu that changed on the page around the "
+                "law can count too, so read what changed. This is a copy for research, not the official text and not legal advice."
+            ),
+            evidence=[
+                {
+                    "title": r.title,
+                    "url": f"/api/law/documents/{r.doc_id}/view",
+                    "source": country_display_code(r.jurisdiction) or "—",
+                    # The publisher is the outlet: two laws of one site are one source in the feed's order, not two countries.
+                    "outlet": outlet_key(None, urlsplit(r.official_url or r.url).hostname),
+                }
+                for r in (followed + others)[:_MAX_LAW]
+            ],
+            n=len(newest),
+            # A dismissed card comes back when a law the reader FOLLOWS changes again. A collection is read all day long, so a
+            # card that is only about collected laws comes back once a day at most.
+            key=f"law-new:{followed[0].id}" if followed else f"law-new:collected:{others[0].observed_at:%Y-%m-%d}",
+        )
+    ]
+
+
+#: The texts :func:`model_legislation` compares at once, in characters (row 1483): it holds them all, so a library that follows
+#: thousands of laws would otherwise need more memory than a small computer has, and minutes of work (about 50 s for this many the
+#: first time, from 0.8 s measured for 300,000 characters). What is left out is counted in the method.
+_MODEL_LAW_CHARS = 20_000_000
 
 
 def model_legislation(session) -> list[Card]:
@@ -1950,13 +2039,27 @@ def model_legislation(session) -> list[Card]:
     from src.signals.near_dup import near_duplicate_clusters
 
     # The laws tracked one by one: a country's collected laws are thousands of full texts, too many to hold and compare here.
-    docs = session.query(LawDocument).filter(LawDocument.baseline_text.isnot(None), LawDocument.watched.is_(True)).all()
-    if len(docs) < 2:
+    # Only the first text is read (each law stores two), a few laws at a time, up to the bound above.
+    stored = session.query(LawDocument.id).filter(LawDocument.baseline_text.isnot(None))
+    ids = [i for (i,) in stored.filter(LawDocument.watched.is_(True)).order_by(LawDocument.id)]
+    if len(ids) < 2:
         return []
-    left = session.query(LawDocument.id).filter(LawDocument.baseline_text.isnot(None), LawDocument.watched.isnot(True)).count()
+    texts: dict[str, str] = {}
+    chars = 0
+    for doc_id in ids:
+        text = session.query(LawDocument.baseline_text).filter(LawDocument.id == doc_id).scalar() or ""
+        chars += len(text)
+        if chars > _MODEL_LAW_CHARS and len(texts) >= 2:
+            break
+        if text:
+            texts[str(doc_id)] = text
+    left = stored.count() - len(texts)
     scope = f" Compares the laws tracked one by one; {left} other stored laws are not compared." if left else ""
-    texts = {str(d.id): (d.baseline_text or "") for d in docs if d.baseline_text}
-    by_id = {str(d.id): d for d in docs}
+    by_id = {
+        str(d.id): d
+        for d in session.query(LawDocument.id, LawDocument.title, LawDocument.jurisdiction, LawDocument.official_url, LawDocument.url)
+        .filter(LawDocument.watched.is_(True), LawDocument.baseline_text.isnot(None))
+    }
     result = near_duplicate_clusters(texts, threshold=0.5)
     cards: list[Card] = []
     for cluster in result.clusters:
@@ -3898,6 +4001,7 @@ _DEFAULT_PRODUCERS = (
     ("ip_litigation_pulse", ip_litigation_pulse),
     ("ownership_change", ownership_change),
     ("law_change", law_change),
+    ("law_new_text", law_new_text),
     ("model_legislation", model_legislation),
     ("story_lineage", story_lineage),
     ("coverage_advisor", coverage_advisor),

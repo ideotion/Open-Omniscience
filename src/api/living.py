@@ -318,6 +318,7 @@ def _wiki_tracked(db: Session, since: datetime) -> dict[str, Any]:
 def _law(db: Session, since: datetime) -> dict[str, Any]:
     """The legal documents the law tracker follows, in the main database."""
     from src.database.models import LawDocument, LawRevision
+    from src.law.versions import is_change
 
     try:
         documents = db.query(func.count(LawDocument.id)).scalar() or 0
@@ -331,9 +332,8 @@ def _law(db: Session, since: datetime) -> dict[str, Any]:
         newest, oldest = db.query(
             func.max(LawDocument.last_checked_at), func.min(LawDocument.last_checked_at)
         ).one()
-        # The same rule /api/law/changes lists by: a revision with no byte change is a
-        # re-check, not a change, so the count and the list below it agree.
-        real = LawRevision.delta_bytes != 0
+        # The same rule /api/law/changes lists by, so the count and the list below it agree.
+        real = is_change()
         changes = (
             db.query(func.count(LawRevision.id))
             .filter(real, LawRevision.observed_at >= since)
