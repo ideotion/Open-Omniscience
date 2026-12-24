@@ -63,14 +63,65 @@ PLAINTEXT = ("If a store outside the data drive was not encrypted, no key was de
              "after the overwrite and delete. Full-disk encryption is the remedy.")
 
 
+BOTH = "--both"
+
+
+def _erase_of_two(argv: list[str], settled) -> int:
+    """This install has a library in its default folder and records another folder: ask which to erase, or erase both when
+    ``--both`` says so. Only these two folders are ever offered. Returns the exit status: 0 only when both were erased."""
+    import os
+    import subprocess
+
+    recorded, default = settled.recorded, settled.default
+    print("This install has two data folders:")
+    print(f"  1  {recorded}  (recorded in {settled.file})")
+    print(f"  2  {default}  (the default folder)")
+    chosen = [recorded, default]
+    if BOTH not in argv:
+        answer = ""
+        if sys.stdin is not None and sys.stdin.isatty():
+            try:
+                answer = input("Which one should be erased, with the app's log files? It cannot be undone. Type 1, 2 or 'both': ")
+            except (EOFError, KeyboardInterrupt, UnicodeDecodeError):
+                answer = ""
+        picked = {"1": [recorded], "2": [default], "both": [recorded, default]}.get(answer.strip().lower())
+        if picked is None:
+            print("ERASE FAILED: nothing was erased, because no folder was chosen. Run this in a terminal and choose, or add "
+                  f"{BOTH} to erase both without a question.")
+            return 2
+        chosen = picked
+    # One process for each folder: an erase closes its folder to the process that ran it.
+    worst = 0
+    for folder in chosen:
+        print(f"Erasing {folder}", flush=True)
+        env = {**os.environ, "OO_DATA_DIR": str(folder)}
+        env.pop("OO_DATA_VOLUME_ID", None)  # the drive's own id is read again with its folder
+        args = [sys.executable, "-m", "src.api.main", "panic", "--yes", *([ONE_OF_BOTH] if len(chosen) == 2 else [])]
+        try:
+            code = subprocess.run(args, env=env, cwd=Path(__file__).resolve().parents[2]).returncode
+        except (OSError, KeyboardInterrupt) as exc:
+            print(f"ERASE FAILED: the erase of {folder} did not finish ({type(exc).__name__}).")
+            code = 2
+        if code:
+            print(f"THE ERASE IS NOT COMPLETE: {folder} was not fully erased (see above).")
+        worst = max(worst, abs(code))
+    return worst
+
+
+#: Handed to each of the two erases of ``--both``: the other folder is the other one's work.
+ONE_OF_BOTH = "--one-of-both"
+
+
 def _refuse_unknown_folder(argv: list[str]) -> None:
     """The terminal's erase, or a start of the app, on an install whose data folder is not known: said and stopped here, before
-    anything opens a folder. An erase never picks one of two (exit status 2, nothing touched)."""
+    anything opens a folder. An erase never picks one of two by itself: it asks, or is told with ``--both``."""
     from src import launch_env, paths
 
     why = launch_env.refusal(paths.LAUNCH)
     if why is None:
         return
+    if argv[:1] == ["panic"] and paths.LAUNCH.state == "two-libraries":
+        sys.exit(_erase_of_two(argv, paths.LAUNCH))
     if argv[:1] == ["panic"]:
         print("ERASE FAILED: nothing was erased. " + why)
         sys.exit(2)

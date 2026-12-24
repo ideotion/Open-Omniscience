@@ -15,7 +15,10 @@ THE RULES. The file is read, never run: a line this module cannot read exactly a
   (the drive's id); when it names another folder, nothing is taken from the file.
 * Otherwise the file's folder is used. ONE exception (``two-libraries``): the default folder already holds a library. A start that
   never read the file made it there, so following the file now would open another library in its place. The app goes on with the
-  default folder and says so; a command that erases or changes a library refuses until it is told which one.
+  default folder and says so on screen; nothing is moved, merged or deleted. A command that changes a library refuses until it is
+  told which one, and the terminal erase asks (or erases both when told to).
+* The file's other places (:data:`NAMES`) are taken by the same rule: never when the default folder already holds a library, so no
+  start opens another library than the one it opened before.
 * A file that names a folder and cannot be read is ``unreadable``: the default folder is never used in its place.
 
 A process started by the app does not read the file again (:data:`READ_MARK`): a folder chosen while the app runs counts from the
@@ -64,6 +67,8 @@ class Settled:
     default: Path | None = None
     file_unreadable: bool = False
     taken: tuple[str, ...] = field(default=())
+    #: Names the file sets that were left aside because the default folder holds a library.
+    left_aside: tuple[str, ...] = field(default=())
 
 
 def _ansi_c(text: str, i: int) -> tuple[str, int]:
@@ -176,6 +181,17 @@ def holds_library(folder: Path | None) -> bool:
         return False
 
 
+def may_hold_library(folder: Path | None) -> bool:
+    """:func:`holds_library`, or a folder that is not there or cannot be looked into: a drive that is not connected may hold one."""
+    if folder is None:
+        return False
+    try:
+        os.listdir(folder)
+    except OSError:
+        return True
+    return holds_library(folder)
+
+
 def settle(file: Path, default: Callable[[str | None], Path], env: MutableMapping[str, str] | None = None) -> Settled:
     """Read ``file`` and put what it records into ``env`` by the module's rules. ``default`` answers the default folder for an
     ``XDG_DATA_HOME``."""
@@ -194,7 +210,9 @@ def settle(file: Path, default: Callable[[str | None], Path], env: MutableMappin
     if explicit and (recorded is None or not same_folder(explicit, recorded)):
         return Settled("explicit", file, recorded, base)
     if not explicit and recorded is not None and holds_library(base) and not same_folder(base, recorded):
-        return Settled("two-libraries", file, recorded, base)
+        return Settled("two-libraries", file, recorded, base, left_aside=tuple(values))
+    if not explicit and recorded is None and values and holds_library(base):
+        return Settled("none", file, None, base, left_aside=tuple(name for name in values if not env.get(name)))
     taken = tuple(name for name in values if not env.get(name))
     for name in taken:
         env[name] = values[name]
@@ -211,9 +229,10 @@ def refusal(settled: Settled) -> str | None:
     if settled.state == "unreadable":
         return (f"This install records where its data is in {settled.file}, and that file could not be read exactly, so the data "
                 "folder is not known. Correct the file, or name the folder yourself: set OO_DATA_DIR to it and run this again.")
-    if settled.state == "two-libraries":
-        return (f"This install records {settled.recorded} as its data folder (in {settled.file}), but there is also a library in the "
-                f"default folder, {settled.default}. Name the one you mean: set OO_DATA_DIR to its folder and run this again.")
+    if settled.state == "two-libraries" and may_hold_library(settled.recorded):
+        return (f"This install records {settled.recorded} as its data folder (in {settled.file}), but the library in the "
+                f"default folder, {settled.default}, is the one the app opens. Name the one you mean: set OO_DATA_DIR to its folder "
+                "and run this again.")
     return None
 
 

@@ -879,12 +879,23 @@ def data_location_set(body: DataLocationBody) -> dict:
 def data_volume_state() -> dict:
     """The data-drive watchdog's phase (R86): ``ok`` · ``reconnect`` · ``shutdown`` ·
     ``restarting`` · ``closing``, with the seconds left in a countdown. Needs no database."""
-    from src.paths import data_dir
+    from src.paths import LAUNCH, data_dir
     from src.safety.data_volume import MONITOR
 
     # R711: whether the data folder is shared with other files, for the notice both pages show at start (data-volume.js). Read
     # once per folder and process: it is a fact about where the operator put the data, and this endpoint is polled.
-    return {**MONITOR.snapshot(), "data_folder_scope": _data_folder_scope(str(data_dir()))}
+    # ``other_data_folder``: another folder is recorded and was not opened. Its name, like every path, is not said here: /data-folders.
+    return {**MONITOR.snapshot(), "data_folder_scope": _data_folder_scope(str(data_dir())), "other_data_folder": LAUNCH.state == "two-libraries"}
+
+
+@router.get("/data-folders")
+def data_folders() -> dict:
+    """The folder whose library is open, and the recorded one that was not opened, or None. Not served while locked: a path carries
+    the account's name. Reads what the start settled; opens and changes nothing."""
+    from src.paths import LAUNCH, data_dir_path
+
+    other = LAUNCH.recorded if LAUNCH.state == "two-libraries" else None
+    return {"opened": str(data_dir_path()), "recorded_not_opened": str(other) if other else None}
 
 
 @functools.lru_cache(maxsize=4)

@@ -355,6 +355,10 @@ def chosen_by_app(base: Path) -> bool:
         return False
     if name == DATA_SUBDIR:
         return True
+    from src.paths import LAUNCH
+
+    if LAUNCH.default is not None and _same(base, LAUNCH.default):
+        return True  # this install's own default folder, also when it is named in OO_DATA_DIR
     if os.getenv("OO_DATA_DIR"):
         return False
     try:

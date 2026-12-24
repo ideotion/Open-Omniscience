@@ -888,6 +888,11 @@ imply a protection we cannot deliver.
   install" only when every check the app counts is clean, and otherwise says that not everything could be confirmed erased.
   The answers of a wipe run while locked name folder paths (the data and app folders it removed or left); they go only to the
   page that sent the request, and by then that wipe has already run.
+- **The terminal erase uses the folder the app uses (0.7).** `open-omniscience panic` reads the data folder recorded for the install
+  (`src/launch_env.py`), as every start does. Up to 0.6.0 it used the default folder unless `OO_DATA_DIR` was set in the terminal, so on an
+  install with a recorded folder it left the library. With two data folders it asks which, or erases both with `--both`. Exit status:
+  0 erased; 1 the drive went away; 2 the library was not erased (its folder is not known, not there, or was not chosen); 3 nothing was found, or
+  a library of this install is left, which it names. It erases no other folder than those two, or the one `OO_DATA_DIR` names.
 - **Panic wipe** (`src/safety/panic.py`, under **Advanced → Uninstall & wipe** — kept in a
   section of its own, apart from the tools above, because it cannot be undone):
   best-effort overwrite-then-delete of the whole data dir, requiring an explicit confirmation. **The app's log folder too

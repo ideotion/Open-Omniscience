@@ -191,11 +191,64 @@
     document.body.appendChild(n);
   }
 
+  // This install records another data folder than the one opened, because the default folder already held a library (src/launch_env.py).
+  // Said on both pages at every start. The two paths are answered only once the app is unlocked, so the lock page says it without them.
+  var FOLDERS = "/api/system/data-folders";
+  function renderOther(paths) {
+    if (document.getElementById("data-other-notice")) return;
+    var n = el("div", "card-caveat data-other-notice");
+    n.id = "data-other-notice";
+    n.setAttribute("role", "status");
+    n.style.cssText =
+      "position:fixed;left:16px;right:16px;top:64px;z-index:50;max-width:44rem;margin:0 auto;padding:12px 14px;" +
+      "background:var(--panel,#1b1f24);color:var(--fg,#e8e6e3);border:1px solid var(--caveat,#eab44e);border-radius:8px;" +
+      "line-height:1.45;box-shadow:0 4px 16px rgba(0,0,0,.3)";
+    var lines = [["The app opened your library in the default folder, not in the other data folder recorded for this install.", 1]];
+    if (paths) lines.push(["Opened: {folder}", 0, paths.opened], ["Recorded, not opened: {folder}", 0, paths.recorded_not_opened]);
+    else lines.push(["Both folders are named here once the library is unlocked.", 0]);
+    lines.push(["Nothing was moved, merged or deleted.", 0],
+      ["To use the other folder, quit the app, set OO_DATA_DIR to it and start the app again. To keep this one and stop this message, remove the OO_DATA_DIR and OO_DATA_VOLUME_ID lines from oo.env in the app’s folder.", 0]);
+    function paint() {
+      n.replaceChildren();
+      lines.forEach(function (l) {
+        var p = el("p", "");
+        p.setAttribute("data-i18n-dyn", "");
+        p.style.cssText = l[1] ? "margin:0 0 4px;font-weight:600;color:var(--caveat,#eab44e)" : "margin:0 0 4px;overflow-wrap:anywhere";
+        var parts = tr(l[0], { folder: "\u0001" }).split("\u0001");
+        p.appendChild(document.createTextNode(parts[0]));
+        if (parts.length > 1) {
+          var name = document.createElement("bdi");
+          name.setAttribute("translate", "no");
+          name.setAttribute("dir", "ltr");
+          name.textContent = l[2];
+          p.appendChild(name);
+          p.appendChild(document.createTextNode(parts.slice(1).join("")));
+        }
+        n.appendChild(p);
+      });
+      var hide = el("button", "tiny secondary", tr("Hide"));
+      hide.type = "button";
+      hide.addEventListener("click", function () { n.remove(); });
+      n.appendChild(hide);
+    }
+    paint();
+    document.addEventListener("oo:langchange", paint);
+    document.body.appendChild(n);
+  }
+
+  function askOther() {
+    fetch(FOLDERS, { cache: "no-store" })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .catch(function () { return null; })
+      .then(function (p) { renderOther(p && p.recorded_not_opened ? p : null); });
+  }
+
   function start() {
     fetch(URL, { cache: "no-store" })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (s) {
         if (s) renderScope(s.data_folder_scope);
+        if (s && s.other_data_folder) askOther();
         if (!s || !s.watched) return;   // an install without a marked drive: nothing to watch
         render(s);
         timer = setInterval(poll, 2000);

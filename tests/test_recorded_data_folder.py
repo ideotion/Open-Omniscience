@@ -10,11 +10,17 @@ Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 
 from __future__ import annotations
 
+import contextlib
+import json
 import os
 import shlex
 import shutil
+import socket
+import sqlite3
 import subprocess
 import sys
+import time
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -183,15 +189,59 @@ def test_the_terminal_erase_reaches_the_recorded_folder(install):
     assert again.returncode == 3 and "ERASE FAILED: nothing of this app's data was found" in again.stdout and "Wiped" not in again.stdout
 
 
-def test_the_terminal_erase_refuses_to_choose_between_two_libraries(install):
+def test_with_two_libraries_and_nobody_to_ask_nothing_is_erased(install):
     a, b = install.library(install.chosen), install.library(install.default)
     install.record(install.chosen)
     r = install.panic()
-    assert r.returncode == 2 and r.stdout.startswith("ERASE FAILED: nothing was erased."), r.stdout + r.stderr
-    assert a.exists() and b.exists() and str(install.chosen) in r.stdout and str(install.default) in r.stdout
+    assert r.returncode == 2 and "ERASE FAILED: nothing was erased, because no folder was chosen." in r.stdout, r.stdout + r.stderr
+    assert a.exists() and b.exists() and f"1  {install.chosen}" in r.stdout and f"2  {install.default}" in r.stdout and "Wiped" not in r.stdout
     named = install.panic(OO_DATA_DIR=str(install.chosen))
     assert named.returncode == 3 and not a.exists() and b.exists(), named.stdout + named.stderr
     assert f"library in the default folder, {install.default}" in named.stdout
+
+
+def test_both_libraries_are_erased_when_told_to(install):
+    a, b = install.library(install.chosen), install.library(install.default)
+    other = install.library(install.tmp / "other")
+    install.record(install.chosen)
+    r = install.panic("--both")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not a.exists() and not b.exists() and other.exists() and r.stdout.count("Wiped") == 2
+    assert not (install.default / "keys").exists(), "the default folder is the app's own, also when it is named"
+
+
+def test_an_erase_of_both_is_not_complete_when_one_of_them_was_not_reached(install):
+    db = install.library(install.default)
+    install.record(install.tmp / "unplugged")
+    r = install.panic("--both")
+    assert r.returncode == 3 and not db.exists(), r.stdout + r.stderr
+    assert f"THE ERASE IS NOT COMPLETE: {install.tmp / 'unplugged'} was not fully erased" in r.stdout
+
+
+def test_an_empty_recorded_folder_is_not_a_second_library(install):
+    db = install.library(install.default)
+    install.chosen.mkdir(parents=True)
+    install.record(install.chosen)
+    r = install.panic()
+    assert r.returncode == 0 and not db.exists(), r.stdout + r.stderr
+
+
+@posix_only
+@pytest.mark.parametrize("answer, gone, status", [("1", (True, False), 3), ("2", (False, True), 3), ("both", (True, True), 0), ("yes", (False, False), 2)])
+def test_at_a_terminal_the_erase_asks_which(install, answer, gone, status):
+    import pty
+
+    libraries = (install.library(install.chosen), install.library(install.default))
+    install.record(install.chosen)
+    ours, theirs = pty.openpty()
+    try:
+        os.write(ours, (answer + "\n").encode())
+        r = subprocess.run([sys.executable, "-m", "src.api.main", "panic"], cwd=install.app, env=install.env(), stdin=theirs,
+                           capture_output=True, text=True, timeout=240)
+    finally:
+        os.close(ours)
+        os.close(theirs)
+    assert (tuple(not db.exists() for db in libraries), r.returncode) == (gone, status), r.stdout + r.stderr
 
 
 def test_erasing_a_folder_that_is_not_the_recorded_one_is_never_a_success(install):
@@ -207,6 +257,7 @@ def test_nothing_is_erased_or_opened_when_the_record_cannot_be_read(install):
     (install.app / "oo.env").write_text('export OO_DATA_DIR="$HOME/x"\n', encoding="utf-8")
     r = install.panic()
     assert r.returncode == 2 and db.exists() and "ERASE FAILED: nothing was erased." in r.stdout, r.stdout + r.stderr
+    assert install.panic("--both").returncode == 2 and db.exists()
     doctor = install.py("-m", "src.api.main", "doctor")
     assert doctor.returncode == 2 and "could not be read" in doctor.stderr and "Traceback" not in doctor.stderr
 
@@ -254,6 +305,85 @@ def test_the_uninstall_deletes_only_a_folder_of_the_apps_own(install, shared):
     assert db.exists() is shared and str(folder) in r.stdout + r.stderr
     if shared:
         assert (folder / "holiday.jpg").exists() and "kept whole" in r.stdout + r.stderr
+
+
+# --- which library a start opens, on every platform: the table in the pull request ------------------------------------------------
+
+
+def _opened(install: _Install, **env: str) -> dict:
+    """What a start of the app itself opens; on Windows through the launcher's own server script, as the desktop icon does."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    args = [sys.executable, "-m", "src.api.main"]
+    if os.name == "nt":
+        exe = shutil.which("open-omniscience")
+        assert exe, "the console script the Windows launcher starts is not installed"
+        args = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(REPO / "scripts" / "launch_server.ps1"), "-App", exe]
+    log = install.tmp / "server.log"
+    with log.open("wb") as out:
+        proc = subprocess.Popen(args, cwd=install.app, stdin=subprocess.DEVNULL, stdout=out, stderr=out,
+                                env=install.env(OO_PORT=str(port), OO_DB_PLAINTEXT="1", OO_AUTOSEED="0", OO_PANEL="0", **env))
+    try:
+        end = time.monotonic() + 150
+        while time.monotonic() < end and proc.poll() is None:
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/system/data-folders", timeout=5) as r:
+                    return json.load(r)
+            except (OSError, ValueError):
+                time.sleep(0.5)
+        raise AssertionError(log.read_text(encoding="utf-8", errors="replace")[-3000:])
+    finally:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
+        else:
+            proc.kill()
+        proc.wait(30)
+
+
+def _real_library(folder: Path) -> None:
+    folder.mkdir(parents=True)
+    with contextlib.closing(sqlite3.connect(folder / launch_env.MAIN_DB)) as con:
+        con.execute("CREATE TABLE probe (x)")
+        con.commit()
+
+
+@pytest.mark.parametrize("case, opens, other", [
+    ("recorded", "chosen", None), ("default", "default", None), ("both", "default", "chosen"), ("neither", "chosen", None),
+])
+def test_which_library_a_start_opens(install, case, opens, other):
+    if case in ("recorded", "both"):
+        _real_library(install.chosen)
+    if case in ("default", "both"):
+        _real_library(install.default)
+    if case != "default":
+        install.record(install.chosen)
+    places = {"chosen": str(install.chosen), "default": str(install.default), None: None}
+    assert _opened(install) == {"opened": places[opens], "recorded_not_opened": places[other]}
+    if case == "both":  # nothing moved, merged or deleted
+        assert (install.chosen / launch_env.MAIN_DB).exists() and [p.name for p in install.chosen.iterdir()] == [launch_env.MAIN_DB]
+
+
+def test_other_places_in_the_file_never_move_a_library_that_opens_today(tmp_path):
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / launch_env.MAIN_DB).write_bytes(b"x")
+    env: dict[str, str] = {}
+    got = _settle(tmp_path, env, None, "export DATABASE_URL=sqlite:////elsewhere.db\n")
+    assert set(env) == {READ_MARK} and got.left_aside == ("DATABASE_URL",)
+
+
+def test_the_paths_are_not_answered_while_the_app_is_locked():
+    from src.api.unlock import allowed_while_locked
+
+    assert not any(allowed_while_locked("/api/system/data-folders", s) for s in ("locked", "fresh", "encrypt-at-start"))
+
+
+def test_the_page_names_both_folders_and_the_locked_page_names_neither():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("no node")
+    r = subprocess.run([node, str(REPO / "tests" / "data_other_notice_node_test.js")], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stdout + r.stderr
 
 
 def test_a_process_on_a_folder_of_its_own_is_given_none_of_this_installs_places():

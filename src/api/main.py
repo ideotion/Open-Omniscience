@@ -5557,6 +5557,7 @@ def main() -> None:
             "  serve        (default) run the local web app at http://127.0.0.1:8000\n"
             "  doctor       print a health-check report (Python, data, db, LLM, launcher)\n"
             "  panic        irreversibly wipe the app's data folder, the one the app itself uses (asks to confirm)\n"
+            "               --yes  no question;  --both  also when this install has two data folders: erase both\n"
             "  migrate-countries  move the store's country codes to alpha-3 (app CLOSED; --estimate reads only)\n"
             "  terms        show the legal documents to accept (docs/legal/) and the consent status\n"
             "  accept-terms record explicit acceptance of the legal documents (asks to confirm)\n"
@@ -5570,7 +5571,7 @@ def main() -> None:
         _accept_terms_cli(force=("--yes" in argv or "-y" in argv))
         return
     if argv and argv[0] == "panic":
-        _panic_cli(force=("--yes" in argv or "-y" in argv))
+        _panic_cli(force=("--yes" in argv or "-y" in argv or "--both" in argv), one_of_both="--one-of-both" in argv)
         return
     if argv and argv[0] == "migrate-countries":
         from src.backup.country_migration import main as _migrate_countries
@@ -5582,7 +5583,7 @@ def main() -> None:
     _serve()
 
 
-def _panic_cli(*, force: bool) -> None:
+def _panic_cli(*, force: bool, one_of_both: bool = False) -> None:
     """Wipe the data dir from the CLI (confirmed unless --yes). R809: a marked data drive that is not there is a failure, said
     as one, with exit status 2 (1 when it went away during the erase); never a traceback and never "wiped". An erase that found
     nothing to erase, or that left this install's library somewhere else, says so and ends with exit status 3."""
@@ -5597,7 +5598,7 @@ def _panic_cli(*, force: bool) -> None:
     )
 
     target = data_dir_path()  # named, never made or checked: data_dir() raises when the marked drive is not there (R809)
-    elsewhere = _library_elsewhere(target)
+    elsewhere = [] if one_of_both else _library_elsewhere(target)
     if not force:
         for line in elsewhere:  # before the question: what this erase will not reach
             print(line)
@@ -5690,17 +5691,20 @@ def _panic_cli(*, force: bool) -> None:
 def _library_elsewhere(target: Path) -> list[str]:
     """What an erase of ``target`` leaves on this install: the folder it records, or the default one with a library in it. Named
     only, never erased."""
-    from src.launch_env import holds_library, same_folder
+    from src.launch_env import DATA_DIR, holds_library, may_hold_library, same_folder
     from src.paths import LAUNCH
 
     lines: list[str] = []
     if LAUNCH.file_unreadable:
         lines.append(f"{LAUNCH.file} records where this install keeps its data and could not be read, so it is not known whether "
                      f"{target} is that folder.")
-    if LAUNCH.recorded is not None and not same_folder(LAUNCH.recorded, target):
+    if LAUNCH.recorded is not None and not same_folder(LAUNCH.recorded, target) and (
+            LAUNCH.state == "explicit" or may_hold_library(LAUNCH.recorded)):
         lines.append(f"This install records {LAUNCH.recorded} as its data folder, and this erase does not touch it.")
     if LAUNCH.default is not None and holds_library(LAUNCH.default) and not same_folder(LAUNCH.default, target):
         lines.append(f"There is also a library in the default folder, {LAUNCH.default}, and this erase does not touch it.")
+    if (others := [n for n in LAUNCH.left_aside if n != DATA_DIR and n != "OO_DATA_VOLUME_ID"]):
+        lines.append(f"{LAUNCH.file} also sets {', '.join(others)}, which can put data in another place, and this erase does not touch it.")
     return lines
 
 
