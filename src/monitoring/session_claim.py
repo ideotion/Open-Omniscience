@@ -19,7 +19,8 @@ own mark there. Where it is alive and running, this process keeps its hands off 
   starts all the same. The port is looked up in the computer's own list of open ports, never asked: a connect goes through the native-call record
   (:mod:`src.monitoring.native_inflight`), which is the running server's until the claim, and a server on a network address may not be asked at all.
 * Only a process that is provably alive holds the claim. No mark (an older version wrote the file), another machine or container, an unreadable one: taken over, as before.
-* STATED LIMITS: a second server on another port keeps no session record of its own, even after the first one ends; and two servers in two containers, which cannot see
+* STATED LIMITS: a server that starts beside a running one keeps no session record of its own, even after the first one ends (on another address, or on the same one when
+  the first has neither answered nor ended after :data:`PATIENCE_S`); and two servers in two containers, which cannot see
   each other's processes, still share the records as they did.
 """
 
@@ -45,6 +46,10 @@ _LOOK_EVERY_S = 0.25
 #: What :func:`claim` found, until ``record_session_start`` picks it up: ``(folder's sentinel path, the previous sentinel, this server's host, its port)``.
 _PENDING: tuple[str, dict[str, Any] | None, str | None, int | None] | None = None
 _OTHER: dict[str, Any] | None = None
+#: This server's address, kept for a claim made later (:func:`take`), when the session that held the records has ended meanwhile.
+_ADDRESS: tuple[str | None, int | None] = (None, None)
+#: Whether this process's own mark was written into the sentinel.
+_MINE = False
 #: The mark of the session this one took the records over from while it was still closing.
 _CLOSING: Any = None
 
@@ -56,8 +61,11 @@ def other_session() -> dict[str, Any] | None:
 
 def may_write(state: dict[str, Any] | None) -> bool:
     """Whether this process may rewrite the sentinel it just read as ``state``: not when another session holds the records, and not once a later session has claimed them
-    while this one was closing."""
-    return _OTHER is None and not is_alive((state or {}).get("owner"))
+    while this one was closing, also when that later one has been killed since: its record is how the next start learns of it."""
+    if _OTHER is not None:
+        return False
+    owner = (state or {}).get("owner")
+    return not is_alive(owner) and (not _MINE or owner is None or _same(owner, own_mark()))
 
 
 def _read(path: Path) -> dict[str, Any] | None:
@@ -68,9 +76,17 @@ def _read(path: Path) -> dict[str, Any] | None:
     return got if isinstance(got, dict) else None
 
 
+def _same(one: Any, other: Any) -> bool:
+    """Whether two marks name the same process: the pid and, where both carry it, the kernel's start count, which a corrected clock does not move as it does the time."""
+    if not (isinstance(one, dict) and isinstance(other, dict)) or one.get("pid") != other.get("pid"):
+        return False
+    key = "ticks" if one.get("ticks") is not None and other.get("ticks") is not None else "started"
+    return bool(one.get(key) == other.get(key))
+
+
 def runs_elsewhere(owner: Any) -> bool:
     """Whether the run marked ``owner`` belongs to another server that is going on with it: alive, and not the closing session this one followed."""
-    return owner != _CLOSING and is_alive(owner)
+    return is_alive(owner) and not _same(owner, _CLOSING)
 
 
 def _held(state: dict[str, Any] | None) -> bool:
@@ -127,7 +143,7 @@ def arrive(path: Path, host: str, port: int, *, until: float, say: Callable[[str
         if state is None or not is_alive(state.get("owner")):
             return None
         if _held(state):
-            if (state.get("host"), state.get("port")) != (host, port):
+            if (state.get("host"), state.get("port")) != (host, port) or port == 0:  # 0: the system gives each server a port of its own
                 return None  # a second server on this folder (R176)
             if _listens(state["owner"]["pid"], host, port):
                 return _described(state)
@@ -144,7 +160,8 @@ def claim(path: Path, *, host: str | None = None, port: int | None = None) -> di
 
     ``claimed`` marks a sentinel whose other fields still describe the PREVIOUS session (this one has not stamped its own yet), so a second start in between is
     turned away too, and a crash in between loses nothing the next start needs. Raises ``OSError`` when the mark cannot be written."""
-    global _PENDING, _OTHER, _CLOSING
+    global _PENDING, _OTHER, _CLOSING, _ADDRESS, _MINE
+    _ADDRESS = (host, port)
     with file_lock(path):
         state = _read(path)
         if state is not None and _held(state):
@@ -155,6 +172,7 @@ def claim(path: Path, *, host: str | None = None, port: int | None = None) -> di
         _CLOSING = owner if is_alive(owner) else None
         _PENDING, _OTHER = (str(path), state if state and state.get("state") else None, host, port), None
         atomic_replace(path, json.dumps({**(state or {}), "owner": own_mark(), "claimed": True, "host": host, "port": port}, indent=1), fsync=False)
+        _MINE = True
     return None
 
 
@@ -163,7 +181,7 @@ def take(path: Path) -> tuple[dict[str, Any] | None, dict[str, Any]]:
     another way, or whose folder another server held a moment ago). Check :func:`other_session` right after: when it answers, neither is to be used."""
     global _PENDING
     if _PENDING is None or _PENDING[0] != str(path):
-        claim(path)
+        claim(path, host=_ADDRESS[0], port=_ADDRESS[1])
     _, prev, host, port = _PENDING if _PENDING is not None else ("", None, None, None)
     _PENDING = None
     return prev, {"owner": own_mark(), "host": host, "port": port}

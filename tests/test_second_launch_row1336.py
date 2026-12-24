@@ -44,7 +44,7 @@ for line in sys.stdin:
 def folder(tmp_path, monkeypatch):
     monkeypatch.setenv("OO_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("OO_SESSION_LIVENESS", "0")
-    for name, value in (("_PENDING", None), ("_OTHER", None), ("_CLOSING", None), ("PATIENCE_S", 0.0)):
+    for name, value in (("_PENDING", None), ("_OTHER", None), ("_CLOSING", None), ("_MINE", False), ("_ADDRESS", (None, None)), ("PATIENCE_S", 0.0)):
         monkeypatch.setattr(session_claim, name, value)
     for name in ("_PREV_AT_BOOT", "_PREV_LOADED", "_WAL_AT_BOOT", "_SESSION_STARTED_AT", "_SESSION_STARTED_MONO", "_SHUTDOWN_BEGUN", "_OOM_AT_BOOT", "_BOOT_ID_AT_BOOT"):
         monkeypatch.setattr(forensics, name, getattr(forensics, name))
@@ -278,6 +278,59 @@ def test_a_closing_session_cannot_put_its_end_over_a_claim_made_meanwhile(folder
         atomic_replace(path, json.dumps({"state": "running", "pid": os.getpid(), "owner": process_owner.own_mark()}), fsync=False)
     assert first.stdout.readline().strip() == "finished"
     assert (_sentinel(folder)["pid"], _sentinel(folder)["state"]) == (os.getpid(), "running")
+
+
+def test_a_closing_session_cannot_stamp_a_later_one_that_was_killed_meanwhile(folder, holder):
+    """A closes for longer than the next start waits; B takes over, runs and is killed; A ends. B's crash must still read as one."""
+    first, second = holder("closing"), holder()
+    assert _sentinel(folder)["pid"] == second.pid
+    _kill(second)
+    first.stdin.write("finish\n")
+    first.stdin.flush()
+    assert first.stdout.readline().strip() == "finished"
+    assert (_sentinel(folder)["pid"], _sentinel(folder)["state"]) == (second.pid, "running")
+    assert forensics.record_session_start()["state"] == "running"
+    ends = {r["session_id"].rsplit("-", 1)[-1]: r["clean"] for r in _records("end")}
+    assert ends == {str(first.pid): True, str(second.pid): False}
+
+
+def test_a_server_that_claims_late_still_records_its_address(folder, holder):
+    first = holder()
+    assert forensics.claim_session("127.0.0.1", 8001) is None
+    assert session_claim.other_session()["pid"] == first.pid
+    _kill(first)  # it ends before this server's lifespan runs
+    forensics.record_session_start()
+    assert (_sentinel(folder)["pid"], _sentinel(folder)["host"], _sentinel(folder)["port"]) == (os.getpid(), "127.0.0.1", 8001)
+
+
+def test_a_second_server_makes_no_lock_file_in_a_wiped_folder(folder, holder):
+    holder()
+    forensics.record_session_start()
+    for path in folder.glob("session_state.json*"):
+        path.unlink()
+    forensics.record_shutdown_phase("shutting-down")
+    forensics.record_clean_shutdown()
+    assert list(folder.glob("session_state.json*")) == []
+
+
+def test_port_zero_is_never_the_same_address(folder, holder, monkeypatch):
+    holder()
+    path = folder / "session_state.json"
+    path.write_text(json.dumps({**_sentinel(folder), "port": 0}), encoding="utf-8")
+    monkeypatch.setattr(session_claim, "PATIENCE_S", 30.0)
+    started = time.monotonic()
+    assert forensics.claim_session("127.0.0.1", 0) is None
+    assert time.monotonic() - started < 5
+
+
+def test_a_run_of_the_closing_session_is_read_as_ended(monkeypatch):
+    mine = {"pid": 77, "started": 5.0, "ticks": 9.0, "boot_id": "b", "pidns": 1}
+    monkeypatch.setattr(session_claim, "is_alive", lambda owner: True)
+    monkeypatch.setattr(session_claim, "_CLOSING", None)
+    assert session_claim.runs_elsewhere(mine)
+    monkeypatch.setattr(session_claim, "_CLOSING", {**mine, "started": 8.0})  # the clock was corrected between the two marks
+    assert not session_claim.runs_elsewhere(mine)
+    assert session_claim.runs_elsewhere({**mine, "ticks": 10.0}), "another process that got the same pid"
 
 
 @pytest.mark.parametrize("bad", ['{"pid": Infinity, "started": 1}', '{"pid": 5, "started": 1' + "0" * 400 + "}", '{"pid": "x"}', "[1]", '"x"', '{"pid": 1e400, "started": 1, "ticks": 1, "boot_id": "b", "pidns": 1}'])
