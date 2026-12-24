@@ -37,11 +37,11 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   can make the app use a very large amount of memory, for a long time, while it reads the PDF's text (in one test on
   one machine, a 24 KB file used about 290 MB and took 13 seconds, and a 70 KB file used about 870 MB). It reaches the
   app through PDFs you import, through PDF pages of the laws you track, which are fetched from third-party servers
-  without a click for each page, and through the four IPCC summary PDFs fetched when you click. It is in 0.2.0 and
-  0.3.0 when the optional [pdf] extra is installed, and in 0.4.0 and 0.5.0. This release requires pypdf 7.4.2, which
-  fixes the case the advisory describes; a crafted PDF can still make the app use a lot of memory and time in other
-  ways, which 0.7.0 bounds (row 1276). Until then, import PDFs only from sources you trust, and pause tracking of law
-  sources you do not trust; stop the job or the app if it slows sharply.
+  without a click for each page, and, in this release, through the four IPCC summary PDFs fetched when you click. It
+  is in 0.2.0 and 0.3.0 when the optional [pdf] extra is installed, and in 0.4.0 and 0.5.0. This release requires
+  pypdf 7.4.2, which fixes the case the advisory describes; a crafted PDF can still make the app use a lot of memory
+  and time in other ways, which 0.7.0 bounds further (row 1276). Until then, import PDFs only from sources you trust,
+  and pause tracking of law sources you do not trust; stop the job or the app if it slows sharply.
 - **A Pillow advisory** (row 1242): Pillow 13.0.0, which this release ships, has an advisory (GHSA-rr9w-vmjp-9cg9) for
   a crash in its ImageMath divide and modulo, with no fixed Pillow yet. The app and the libraries it installs to run
   never use ImageMath, so the app is not affected; the dependency audit ignores this one advisory until 2027-01-21,
