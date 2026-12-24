@@ -292,7 +292,8 @@ def save_settings(updates: dict) -> SafetySettings:
         _hold_secrets(typed)
         why = proxy_address.problem_text(typed)
         # The page sends the field with every save: a stored address that cannot be used must not keep the mode from being left.
-        if why and (current.is_protected or typed != current.http_proxy):
+        # Nor does it matter while a pool is set, which is used in its place.
+        if why and (typed != current.http_proxy or (current.is_protected and not current.http_proxies)):
             raise ProxyAddressError(why)
         current.http_proxy = typed
     if "http_proxies" in updates and updates["http_proxies"] is not None:

@@ -927,11 +927,7 @@ def _run_startup_upkeep() -> None:
     # manage the kill switch themselves, are untouched.
     if os.getenv("OO_NO_SCHEDULER", "0") != "1":
         try:
-            from src.ingest import (
-                activate_kill_switch,
-                crossed_online_since_boot,
-                kill_switch_active,
-            )
+            from src.ingest import activate_kill_switch, crossed_online_since_boot, kill_switch_active
 
             if kill_switch_active():
                 # Row 1026 (R1050): already engaged (the unlock path engages it synchronously before this upkeep). Engaging it

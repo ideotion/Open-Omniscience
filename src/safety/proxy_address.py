@@ -15,6 +15,7 @@ answer quotes any part of the address.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Iterable
 from urllib.parse import unquote, urlsplit
 
@@ -33,7 +34,9 @@ PROBLEMS = {
 #: A user name this long is taken for a key: some proxies are used with one and no password, or any password.
 _KEY_CHARS = 12
 #: Where a piece of an address that cannot be used ends.
-_PIECES = re.compile(r"[/?#@:\x00-\x20\x7f]")
+_PIECES = re.compile(r"[/?#@:\\\x00-\x20\x7f]")
+#: Pieces that are never a password when the address holds no ``@``: a mistyped address must not take these out of every record.
+_PLAIN_WORDS = frozenset({*SCHEMES, "localhost", "proxy", "port"})
 _PORT = re.compile(r":([^:\]]*)\Z")
 #: A host as an address may write it: letters of any script, digits, dots, hyphens and underscores, or an IPv6 address in brackets.
 _HOST = re.compile(r"[\w.-]+|\[[0-9A-Fa-f:.]+(?:%[\w.%-]+)?\]")
@@ -41,6 +44,10 @@ _HOST = re.compile(r"[\w.-]+|\[[0-9A-Fa-f:.]+(?:%[\w.%-]+)?\]")
 
 def _is_port(text: str) -> bool:
     return re.fullmatch(r"[0-9]{1,5}", text) is not None and 1 <= int(text) <= 65535
+
+
+def _is_plain(piece: str) -> bool:
+    return piece.lower() in _PLAIN_WORDS or re.fullmatch(r"[0-9.]*", piece) is not None and piece.count(".") == 3
 
 
 def problem(address: str | None) -> str | None:
@@ -64,14 +71,14 @@ def problem(address: str | None) -> str | None:
         if port and port[1] and not _is_port(port[1]):
             return "bad_port"
         host = host_port[: port.start()] if port else host_port
-        if not _HOST.fullmatch(host):
+        if not _HOST.fullmatch("".join(c for c in host if not unicodedata.category(c).startswith("M"))):  # vowel signs and the like
             return "unreadable"
         if not host.startswith("["):
             host.rstrip(".").encode("idna")  # raises for a name no resolver takes
         # What the libraries do with it later, done here first: each raises when it could not.
         if not urlsplit(address).hostname:
             return "unreadable"
-        unquote(userinfo).encode("latin-1" if scheme.lower() in ("http", "https") else "utf-8")
+        unquote(userinfo).encode("latin-1")
         return None
     except Exception:  # noqa: BLE001 - only that it cannot be read leaves here
         return "unreadable"
@@ -95,7 +102,7 @@ def secrets_of(address: str | None) -> tuple[str, ...]:
     try:
         text = address or ""
         rest = text.partition("://")[2] or text
-        userinfo, at, _host = rest.rpartition("@")
+        userinfo, at, host = rest.rpartition("@")
         found: list[str] = []
         if at:
             user, colon, password = userinfo.partition(":")
@@ -107,6 +114,10 @@ def secrets_of(address: str | None) -> tuple[str, ...]:
             first, *others = _PIECES.split(carried)
             if not carried.startswith(f"{first}:"):  # else it is the user name, or the host when there is no "@"
                 others.append(first)
+            if at:  # host:port@name:password
+                others += [p for p in _PIECES.split(host)[1:] if not _is_plain(p)]
+            else:
+                others = [p for p in others if not _is_plain(p)]
             found += [p for piece in others for p in (piece, unquote(piece), piece.lower()) if not _is_port(p)]
         return tuple(dict.fromkeys(p for p in found if p))
     except Exception:  # noqa: BLE001

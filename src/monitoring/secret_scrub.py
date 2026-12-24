@@ -240,7 +240,7 @@ _JOB_HELD: tuple[tuple[int, str], ...] = ()
 #: The passwords of the proxy addresses the safety settings hold or held since the app started (:func:`hold_proxy_secrets`), newest
 #: last. Read without a lock, as :data:`_JOB_HELD` is.
 _PROXY_HELD: tuple[str, ...] = ()
-_PROXY_HELD_MAX = 256
+_PROXY_HELD_MAX = 1024
 _JOB_LOCK = threading.Lock()
 _JOB_TOKENS = iter(range(1, 1 << 62))
 
@@ -568,7 +568,7 @@ def _walk(value: Any, forms: tuple[str, ...]) -> Any:
 
 
 #: The name and password part of an address in a text. Every repeat is bounded, so a long text costs a time that grows with its length.
-_ADDRESS_USERINFO = re.compile(r"(://)[^\s/?#:@\"'\\]{0,256}:[^\s/?#@\"'\\]{0,256}@")
+_ADDRESS_USERINFO = re.compile(r"(://)[^\s/?#:@\"'\\]{0,256}:[^\s/?#@\"'\\]{0,2048}@")
 #: The sentences that name an address and nothing else, so what follows one is read as an address whatever shape it has.
 _ADDRESS_SENTENCES = ("Unable to determine SOCKS version from", "Failed to parse:", "not a SOCKS proxy (refused, no downgrade):", "netloc '")
 _ADDRESS_AFTER = re.compile(r"( ?'?(?:[A-Za-z][A-Za-z0-9+.-]{0,31}://)?)([^\n\"\\]{0,2048})")
@@ -578,8 +578,8 @@ _PORT_ONLY = re.compile(r"[0-9]{0,8}")
 def _without_userinfo(address: str) -> str:
     """``address`` (no scheme, and maybe more text after it) with its name and password taken out."""
     head, at, tail = address.rpartition("@")
-    if at and ":" in head:
-        return f"{REDACTED}@{tail}"
+    if at and (":" in head or not re.search(r"[\s/?#]", head)):
+        return f"{REDACTED}@{_without_userinfo(tail)}"
     authority = re.split(r"[\s'/?#]", address, maxsplit=1)[0]
     host, colon, after = (authority[authority.rfind("]") + 1 :] if authority.startswith("[") else authority).partition(":")
     if not colon or _PORT_ONLY.fullmatch(after):

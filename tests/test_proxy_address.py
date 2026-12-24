@@ -39,6 +39,8 @@ MALFORMED = {
     "http://bob:%s\n@192.0.2.1:8118": "unreadable",
     "http://proxy.example:8080:bob:%s": "bad_port",
     "http://bob:%s": "bad_port",
+    "http://proxy.example:8080@bob:%s": "bad_port",
+    "socks5h://bob:12\\%s\\@192.0.2.1:9050": "unreadable",
     "http://x:y@%s/z@192.0.2.1:8118": "unreadable",
     "socks5h://bob:%s[q@192.0.2.1:9050": "unreadable",
     "socks5h://bob:%s\u2100q@192.0.2.1:9050": "unreadable",
@@ -144,7 +146,7 @@ def test_each_malformed_address_has_its_reason(shape, code):
 
 @pytest.mark.parametrize(
     "address",
-    ["", "socks5h://127.0.0.1:9050", "SOCKS5://proxy.example", "socks4a://h:1", "http://u:p%40ss@h:8118/", "https://[2001:db8::1]:443", "socks5h://u:a b@h:1", "http://b\u00fccher.example:8118", "socks5h://news_1.example.:9050", "http://[fe80::1%eth0]:8118/"],
+    ["", "socks5h://127.0.0.1:9050", "SOCKS5://proxy.example", "socks4a://h:1", "http://u:p%40ss@h:8118/", "https://[2001:db8::1]:443", "socks5h://u:a b@h:1", "http://b\u00fccher.example:8118", "socks5h://news_1.example.:9050", "http://[fe80::1%eth0]:8118/", "http://\u0909\u0926\u093e\u0939\u0930\u0923.\u092a\u0930\u0940\u0915\u094d\u0937\u093e:3128"],
 )
 def test_a_usable_address_passes(address):
     assert proxy_address.problem(address) is None
@@ -167,6 +169,9 @@ def test_a_stored_address_that_cannot_be_used_can_be_left_as_the_page_posts_it(t
     with pytest.raises(safety_settings.ProxyAddressError):
         safety_settings.save_settings({"fetch_mode": "transparent", "http_proxy": ADDRESSES[1]})
     assert safety_settings.save_settings({"fetch_mode": "transparent", "http_proxy": ""}).http_proxy == ""
+    _stored(tmp_path, fetch_mode="transparent", http_proxy=bad, http_proxies=["socks5h://192.0.2.9:9050"])
+    assert safety_settings.save_settings({"fetch_mode": "protected", "http_proxy": bad}).is_protected
+    _stored(tmp_path)
     good = "socks5h://127.0.0.1:9050"
     assert safety_settings.save_settings({"fetch_mode": "protected", "http_proxy": good}).http_proxy == good
 
@@ -229,7 +234,18 @@ def test_every_password_in_use_is_kept_out_of_records_and_the_system_variables_c
         assert "Secret" not in out
     with pytest.raises(safety_settings.ProxyAddressError):
         safety_settings.save_settings({"http_proxy": "http://bob:TypedSecret@192.0.2.1:0"})
-    assert "TypedSecret" not in secret_scrub.scrubbed("x TypedSecret y")
+    with pytest.raises(safety_settings.SafetySettingsError):
+        safety_settings.save_settings({"http_proxies": ["socks5h://bob:TypedPool@192.0.2.1:0"]})
+    assert secret_scrub.scrubbed("x TypedSecret TypedPool y") == f"x {secret_scrub.REDACTED} {secret_scrub.REDACTED} y"
+
+
+@pytest.mark.parametrize("address", ["socks5h:127.0.0.1:9050", "socks5h//127.0.0.1:9050", "http:localhost:8118", "socks5h://tor proxy:9050", "http://http://127.0.0.1:80"])
+def test_a_typing_error_in_an_address_with_no_password_takes_no_word_out_of_the_records(address):
+    assert proxy_address.problem(address)
+    with pytest.raises(safety_settings.ProxyAddressError):
+        safety_settings.save_settings({"http_proxy": address})
+    text = "socks5h http proxy at 127.0.0.1 and localhost"
+    assert secret_scrub.scrubbed(text) == text
 
 
 def test_the_page_shows_the_reason_and_translates_the_refused_save():
@@ -241,6 +257,7 @@ def test_the_page_shows_the_reason_and_translates_the_refused_save():
     assert "bad.hidden = !_proxyProblem" in paint
     assert "t(_proxyProblem)" in paint
     save = script[script.index("async function saveFetchMode(") :][:2600]
+    assert '_proxyProblem = (r && r.proxy_problem) || "";' in save
     assert "t(e && e.message ? e.message : String(e))" in save
 
 
