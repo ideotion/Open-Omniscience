@@ -123,6 +123,7 @@ from .evals import (
     search_timing_selftest,
 )
 from .corpus import (
+    KEYWORD_GROWTH_DEADLINE_S,
     CardAuditRunBody,
     _CARD_AUDIT_JOB,
     _card_audit_worker,

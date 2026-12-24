@@ -224,6 +224,8 @@ def test_the_ephemeral_child_is_handed_what_was_taken(taken, monkeypatch):
     from src.api import main
     from src.safety import ephemeral
 
+    for name in ("OO_DATA_DIR", "OO_AUDIT_DIR", "OO_AUDIT_EARLIER_DIR"):  # the launcher's part sets these for its own process: the next tests get them back
+        monkeypatch.setenv(name, os.environ[name])
     seen: dict = {}
     monkeypatch.setattr(ephemeral._Child, "run", lambda self, argv, env: seen.update(env=env))
     main._run_ephemeral(["serve"])
