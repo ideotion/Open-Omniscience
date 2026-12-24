@@ -752,7 +752,8 @@ down is a RECORD of that date and carries its own disposition table.)*
   not used in part: nothing on that host is fetched until it is asked again, with the ordinary back-off. An address of more
   than 8,192 characters, written out in full, is not checked against the rules, and not fetched. The time a host
   takes over its response headers is bounded per read by the request timeout, not as a whole; so is the whole answer through a
-  proxy that is itself reached over TLS. SSRF is checked twice: the target is resolved
+  proxy that is itself reached over TLS. On Windows a host that goes silent during its answer can add one such timeout (30
+  seconds by default) to the 60 seconds, and to a Stop. SSRF is checked twice: the target is resolved
   and validated before the fetch, and — since 2026-09-07 — every address the request actually
   resolves or connects to is validated as it happens, closing the DNS-rebinding window
   between the two (`src/ingest/ssrf_guard.py`). In protected mode the proxy resolves the name,

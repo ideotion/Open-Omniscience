@@ -348,10 +348,12 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   what is stored, can be stopped and continued, and never starts by itself. It took about 3 seconds per million
   keyword mentions on a fast disk (synthetic encrypted library); hard disks were not measured. Affected: 0.2.0 to
   0.6.0.
-- **Collection follows the fetch mode at once** (row 1349; #2787): when you change the fetch mode or the proxy while
-  something is being fetched, that request is cut off, collection, downloads and checks stop and say why, no source is
-  marked as failed, and the new setting is used from then on. A job made of separate requests, such as Wikidata
-  lookups, may go on with its next request under the new setting.
+- **Collection follows a change of the fetch mode** (row 1349; #2787): when you change the fetch mode or the proxy
+  while something is being fetched, collection, downloads and checks stop and say why, no further request goes out
+  under the old setting, and what that request brings back is discarded. A request already waiting for a site can take
+  up to about 30 seconds to end, or longer if the site sends very slowly. No source is marked as failed, and the new
+  setting is used from then on. A job made of separate requests, such as Wikidata lookups, may go on with its next
+  request under the new setting.
 - **Proxy settings** (rows 1327, 1400; #2787): in protected mode every SOCKS address leaves the looking up of site
   names to the proxy, whether you typed `socks5://` or `socks5h://`; Settings keeps what you typed and shows the
   address in use. An address the app cannot use is refused when you save it, with the reason in plain words, and one
