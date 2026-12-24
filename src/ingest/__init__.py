@@ -471,20 +471,20 @@ def _held_to_time(fetcher, resp, until: float) -> Iterator[None]:
     proxy that is itself spoken to over TLS, whose connection cannot be shut from outside. On Windows a read that waits for a silent
     host is not woken by the shut-down either: it ends at that timeout too, and is then refused like the others."""
     done = threading.Event()
-    watches = fetcher._transport_watches()  # taken here: the run is this thread's
-
-    def _watch() -> None:
-        while not done.wait(0.25):
-            if _KILL.is_set() or time.monotonic() > until or any(watch.stop_reason() is not None for watch in watches):
-                with contextlib.suppress(Exception):  # it may have ended just now
-                    resp.raw.shutdown()
-                return
-
     try:
-        threading.Thread(target=_watch, name="oo-read-limit", daemon=True).start()
-    except RuntimeError:
-        raise FetchFailed("the app could not start the thread that limits a read") from None
-    try:
+        watches = fetcher._transport_watches()  # taken here: the run is this thread's
+
+        def _watch() -> None:
+            while not done.wait(0.25):
+                if _KILL.is_set() or time.monotonic() > until or any(watch.stop_reason() is not None for watch in watches):
+                    with contextlib.suppress(Exception):  # it may have ended just now
+                        resp.raw.shutdown()
+                    return
+
+        try:
+            threading.Thread(target=_watch, name="oo-read-limit", daemon=True).start()
+        except RuntimeError:
+            raise FetchFailed("the app could not start the thread that limits a read") from None
         yield
     finally:
         done.set()

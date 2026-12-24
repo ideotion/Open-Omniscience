@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gzip
+import os
 import threading
 import time
 
@@ -94,7 +95,7 @@ def test_a_changed_mode_ends_the_read_under_its_own_name(site, monkeypatch):  # 
     started = time.monotonic()
     with pytest.raises(ingest.TransportChanged):
         fetcher.fetch(served.base + "/page")
-    assert time.monotonic() - started < 2.5
+    assert time.monotonic() - started < (2.5 if os.name != "nt" else 8)  # Windows: shutting a connection wakes no read of a silent host
     timer.join()
 
 

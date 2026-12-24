@@ -560,7 +560,8 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   session, say `src/monitoring/preflight.py`'s) stays open, and the `putrequest` refusal is the
   barrier that keeps it from sending. A request
   whose first line was already accepted when the Stop landed is not taken back, but the ethical fetcher stops reading its answer:
-  the body of a page, feed or robots.txt is cut off within about a quarter of a second (a proxy reached over TLS excepted, below).
+  the body of a page, feed or robots.txt is cut off within about a quarter of a second (a proxy reached over TLS excepted,
+  below; on Windows a host that has gone silent, whose read ends at the request's timeout).
   Other clients' answers finish, as the Stop has always meant.
   **Residual, checked against the 16 socket-capable libraries the socket-importer ratchet
   (`tests/test_network_consent.py`) tracks:** this point sees only what is written through
