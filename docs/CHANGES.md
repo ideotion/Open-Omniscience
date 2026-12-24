@@ -19,16 +19,17 @@ the street view's frame budget on the reference machine, and the live robots, te
 subnational law source with one regional law ingested end to end. No subnational jurisdiction is tracked or
 verified yet. Speed figures below come from synthetic libraries on build machines and say so beside each one.
 The translated text is written by AI and says so.
-**The two per-release checks ran on main's code `af8162445` (2026-12-19), in a sandbox:** the no-telemetry claim was
-re-checked (the socket-importer ratchet and the airplane socket guard pass, 84 tests, and pass again on main's code
-`be39ea94e` (2026-12-22), and are run again on the release commit; since 0.6.0 one module joined the ratchet's
-allowlist, `src/safety/data_volume.py`, for the IPv6 listening socket of the drive-waiting page, which never connects
-anywhere (row 1176); the two new hosts, `api.crossref.org` and `ucdp.uu.se`, are each reached only on a consented
-click), and the encrypted click-through walked two seeded encrypted states in through the real unlock screen, each
-measured encrypted at rest before and after; 173 of 176 coverage rows verified and 3 blocked, as at 0.6.0, none of
-them a failure: the AI pill's "starting" and "serving" states need a local AI backend the sandbox does not have, and
-the post-import content drill needs a prepared import artifact the run was not given. Nothing it found was caused by
-encryption.
+**The two per-release checks ran on this release's code (`d34ad38d2`, 2026-12-24), in a sandbox:** the no-telemetry
+claim was re-checked: the socket-importer ratchet and the airplane socket guard pass (84 tests). Since 0.6.0 three
+entries joined the ratchet's allowlist, and none lets the app reach a new place: `src/safety/data_volume.py`, for the
+IPv6 listening socket of the drive-waiting page, which never connects anywhere (row 1176); `src/ingest/pdf_child.py`,
+which imports the socket module only to refuse every connection (row 1276); and the app's own session class for its
+web requests (row 1534). The two new hosts, `api.crossref.org` and `ucdp.uu.se`, are each reached only on a consented
+click. The encrypted click-through walked two seeded encrypted states in through the real unlock screen, each measured
+encrypted at rest before and after; 173 of 176 coverage rows verified and 3 blocked, as at 0.6.0, none of them a
+failure: the AI pill's "starting" and "serving" states need a local AI backend the sandbox does not have, and the
+post-import content drill needs a prepared import artifact the run was not given. Nothing it found was a fault of the
+app.
 The per-item lines this section is drawn
 from are in `docs/process/release-notes-0.7.0-lines.md` (and `release-notes-0.8.0-lines.md` for most of the
 early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv` carry the PR numbers.
