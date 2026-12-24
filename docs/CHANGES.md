@@ -292,13 +292,6 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   what is stored, can be stopped and continued, and never starts by itself. It took about 3 seconds per million
   keyword mentions on a fast disk (synthetic encrypted library); hard disks were not measured. Affected: 0.2.0 to
   0.6.0.
-- **The first-run guide shows the sites it will contact** (rows 1404, 1405; #2798): the guide's last step, "Go online
-  & start collecting", now shows the same list as the airplane button's question (each part of the app that connects,
-  its sites, and whether they see your address) and goes online only beside the complete list. Before, it listed only
-  this computer's local addresses. The airplane button no longer shows "online" for the first seconds of an offline
-  app, and airplane mode switched on while "Run now" is still asking about other jobs is no longer undone. Affected:
-  the guide in 0.4.0 to 0.6.0, where the button had the list and the guide did not; the other two in 0.6.0 and
-  earlier.
 - **Collection follows the fetch mode at once** (row 1349; #2787): when you change the fetch mode or the proxy while
   something is being fetched, that request is cut off, collection, downloads and checks stop and say why, no source is
   marked as failed, and the new setting is used from then on. A job made of separate requests, such as Wikidata
@@ -359,16 +352,6 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   reason, and the review is shown again when the way the search is read, the dossier's own names, totals or places, or
   the signing key changed since the review. In 0.6.0 a dossier that changed, and in 0.5.0 and 0.6.0 a replaced key,
   signed unseen.
-- **Filters reach the exported file** (rows 1223, 1335; #2767, #2794): a signed evidence bundle or a methods appendix
-  holds only the articles that pass the filters set beside the query (source, language, dates and the advanced ones),
-  and the file, its review and the appendix name each filter. The analysis window's "Show" choice narrows its CSV,
-  JSON, appendix and signed files too, and "Cited sources" shows only cited sources. Before, in 0.2.0 to 0.6.0, the
-  files ignored both. A view that includes quarantined items cannot be exported as shown and says so.
-- **The methods appendix shows notes and titles as they are** (rows 1181, 1313; #2766, #2767): notes are printed in a
-  block of their own, and a title, source name or address stays on its table row, so none can pass for a part of the
-  appendix, a link or an image. The Content SHA-256 is computed from the stored text, and a new column says what the
-  hash kept with the article is. Before, in 0.2.0 to 0.6.0, the kept hash was printed as the text's own, which it
-  often is not.
 - **Uninstall on a pip install** (row 1288; also on the 0.6.0 release line): the Full and Secure uninstall modes
   deleted the whole Python packages folder the app was installed into when it was installed with pip from a wheel or
   source archive on the Releases page. The app folder is now deleted only when it is the app's own install folder;
@@ -588,8 +571,6 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   says which article of that day came first. Affected: 0.2.0 to 0.6.0.
 - **Comparing versions on a law's reader page** (row 1376; #2794): the comparison stayed on "Loading…" for any law
   with a recorded change (0.5.0 and 0.6.0); it now works.
-- **A setting that did nothing** (row 1312; #2794): "Start automatically on launch" is gone: it was saved but never
-  used. The app always starts in airplane mode with collection off.
 - **Memory handed back** (rows 1114, 1119): after a briefing or alert refresh, a bulk qualification run or a
   diagnostics archive, freed memory goes back to the system on Linux with glibc; memory snapshots name the route a
   request served, by its template only.
