@@ -771,7 +771,7 @@ def _kept(s, keep, lo=LO, hi=HI):
 def test_the_kept_read_is_the_full_read_filtered_in_the_same_order(tmp_path, monkeypatch, stale_day):
     """Same values, same order, only the kept keys; ``groups`` counts EVERY keyword of the window, including ones only
     a stale (live-read) day mentions. A tiny fetch chunk makes the stream cross many chunk boundaries."""
-    monkeypatch.setattr(day_counts, "_STREAM_CHUNK", 2)
+    monkeypatch.setattr(day_counts, "_KEYS_AT_ONCE", 2)
     eng, s, ex = _corpus(tmp_path, n=12)
     _build(eng)
     before = set(_served(s) or {})
@@ -865,7 +865,8 @@ def test_the_window_read_is_the_group_by_it_replaced(tmp_path):
 
 def test_no_statement_of_the_window_read_sorts_the_window(tmp_path):
     """The memory the 2026-12-16 kill spent outside Python: a ``GROUP BY`` over the window built a temporary B-tree of
-    every row in it, in RAM (``temp_store=MEMORY``). Every statement the serve runs on the table must walk its key."""
+    every row in it, in RAM (``temp_store=MEMORY``). Every statement the serve runs on the table must walk its key, or
+    group one range of keyword ids only (row 1535)."""
     eng, s, _ex = _corpus(tmp_path)
     _build(eng)
     seen: list[str] = []
@@ -880,8 +881,12 @@ def test_no_statement_of_the_window_read_sorts_the_window(tmp_path):
     assert seen
     with eng.connect() as conn:
         for st in seen:
-            plan = " ".join(str(r[-1]) for r in conn.exec_driver_sql("EXPLAIN QUERY PLAN " + st, ("2026-03-02",) * st.count("?")))
-            assert "TEMP B-TREE" not in plan, (st, plan)
+            plan = " ".join(str(r[-1]) for r in conn.exec_driver_sql("EXPLAIN QUERY PLAN " + st, ('["2026-03-02"]',) * st.count("?")))
+            if "t.keyword_id >= ? AND t.keyword_id < ?" in st:
+                assert "observed_on=? AND keyword_id>? AND keyword_id<?" in plan, (st, plan)
+            else:
+                assert "TEMP B-TREE" not in plan, (st, plan)
+    assert sum("t.keyword_id < ?" in st for st in seen) == 1, "one range holds this small library"
 
 
 def test_trending_holds_only_the_keywords_it_ranks(tmp_path, monkeypatch):
@@ -923,24 +928,24 @@ def test_trending_holds_only_the_keywords_it_ranks(tmp_path, monkeypatch):
     assert res["keywords_with_recent_mentions"] == len(every)
 
 
-def test_a_merge_stopped_partway_closes_every_day_cursor_it_opened(tmp_path, monkeypatch, caplog):
-    """Row 1187: the per-day cursors the streamed merge holds open are closed when the merge stops PARTWAY (here
-    ``keep`` raises on its third keyword, with every day's cursor mid-stream), and the serve then reads live
-    (``None``) as for any other doubt. An open cursor left behind would hold a read on the table past the request."""
+def test_a_read_stopped_partway_closes_every_cursor_it_opened(tmp_path, monkeypatch, caplog):
+    """Row 1187: the cursors the read holds open (the one that keeps every range in one moment of the library, and the
+    range's own) are closed when it stops PARTWAY (here ``keep`` raises on its third keyword), and the serve then reads
+    live (``None``) as for any other doubt. An open cursor left behind would hold a read on the table past the request."""
     import logging
 
     from sqlalchemy.engine import Connection
 
-    monkeypatch.setattr(day_counts, "_STREAM_CHUNK", 1)  # every day's cursor is still mid-stream when keep raises
+    monkeypatch.setattr(day_counts, "_KEYS_AT_ONCE", 5)  # the third keyword is in the middle of a range
     eng, s, _ex = _corpus(tmp_path, n=12)
     _build(eng)
-    day_reads: list = []
+    held: list = []
     real = Connection.exec_driver_sql
 
     def _spy(self, statement, *a, **k):
         res = real(self, statement, *a, **k)
-        if statement.startswith(f"SELECT keyword_id, mentions FROM {day_counts.TABLE} WHERE observed_on = ?"):
-            day_reads.append(res)
+        if statement == f"SELECT observed_on FROM {day_counts.TABLE}" or "t.keyword_id < ?" in statement:
+            held.append(res)
         return res
 
     monkeypatch.setattr(Connection, "exec_driver_sql", _spy)
@@ -949,12 +954,36 @@ def test_a_merge_stopped_partway_closes_every_day_cursor_it_opened(tmp_path, mon
     def _keep(_k, _v):
         calls.append(1)
         if len(calls) == 3:
+            assert not any(r.closed for r in (held[0], held[-1])), "the scenario needs both open"
             raise RuntimeError("stopped partway")
         return True
 
     with caplog.at_level(logging.WARNING, logger=day_counts._LOG.name):
         assert _kept(s, _keep) is None
-    assert len(calls) == 3, "the merge must have stopped partway, not before its first keyword"
-    assert len(day_reads) >= 2, "the scenario needs several days streaming at once"
-    assert all(r.closed for r in day_reads), "a day cursor was left open after the merge stopped"
+    assert len(calls) == 3, "the read must have stopped partway, not before its first keyword"
+    assert len(held) >= 2 and all(r.closed for r in held), "a cursor was left open after the read stopped"
     assert "serve failed; reading live" in caplog.text
+
+
+def test_every_range_of_one_read_sees_the_library_of_one_moment(tmp_path, monkeypatch):
+    """Row 1535: a fold that rebuilds a day between two ranges of a read is not seen by the second."""
+    monkeypatch.setattr(day_counts, "_KEYS_AT_ONCE", 5)
+    eng, s, _ex = _corpus(tmp_path, n=12)
+    _build(eng)
+    with eng.connect() as c:
+        c.exec_driver_sql("PRAGMA journal_mode=WAL")
+    before = _served(s)
+    s.rollback()
+    s.info.pop("keyword_day_counts", None)
+    done = []
+
+    def _keep(_k, _v):
+        if not done:
+            with eng.connect() as other:
+                other.exec_driver_sql(f"UPDATE {day_counts.TABLE} SET mentions = mentions + 1000")
+                other.commit()
+            done.append(1)
+        return True
+
+    got = _kept(s, _keep)
+    assert done and got is not None and got[0] == before

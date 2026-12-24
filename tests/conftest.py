@@ -310,6 +310,8 @@ def _clear_network_kill_switch():
     # Row 1337: a wipe ends the child processes on a thread of its own, once more after its answer, and lets no new one start in this process:
     # let the first finish here rather than in the next test, and take the second back.
     lanes = sys.modules.get("src.api.control_lane")
+    if not hasattr(lanes, "_AT_ONCE"):
+        lanes = None  # another thread is importing it this very moment: nothing can have been handed to it
     try:
         if lanes is not None:
             deadline = time.monotonic() + 15

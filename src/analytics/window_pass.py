@@ -4,7 +4,7 @@ Open Omniscience - Global Intelligence Platform for Investigative Journalism
 Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 
 WHY. The buried topics, the flooded topics, the manufactured emergence, the story propagation and the map's top words each
-group the same few weeks of ``keyword_mentions`` in their own way, each in statements that stay open for the whole window and
+group the same few weeks of the mention rows in their own way, each in statements that stay open for the whole window and
 sort it in memory. This module reads those weeks ONCE and answers all five.
 
 SAME FIGURES, NOT NEW ONES. A page's own function still decides everything (its floors, its test, its order): it is handed the

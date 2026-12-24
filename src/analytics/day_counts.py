@@ -55,7 +55,7 @@ Counts only. Not a score, no verdict, nothing leaves the machine.
 
 from __future__ import annotations
 
-import heapq
+import json
 import logging
 import threading
 import time
@@ -97,7 +97,7 @@ MAX_LIVE_DAYS = 8
 #: The serve answers ``None`` when the tail (mention ids above the table's watermark) is longer than this: the
 #: scan for its days would cost more than it saves. The fold (no cap) catches up between passes.
 MAX_TAIL_ROWS = 250_000
-_STREAM_CHUNK = 2_000  # rows per fetch of each day of the window read: the read is never held whole
+_KEYS_AT_ONCE = 400_000  # keyword ids per statement of the window read: each is grouped by itself, so neither it nor its sorter is ever whole
 
 JOB_KIND = "keyword-day-counts"
 LABEL = "Building the daily keyword counts"
@@ -619,10 +619,12 @@ def _windowed(
         # EVERY keyword with a mention in it. On an 18 M-keyword corpus the 30-day preset's 90-day baseline is millions
         # of rows: the fetched list and the dict in Python, and before them the GROUP BY's temporary B-tree over every
         # row of the window, in RAM (the app's connections run ``temp_store=MEMORY``, so a sorter never spills plaintext):
-        # 24 M Python blocks in 20 s, and the process was killed on a 4.8 GB machine. Now each stored day is read in its
-        # primary-key order (``observed_on, keyword_id``: no sorter at all), the days are merged by keyword id as they
-        # stream, and only what ``keep`` accepts is held. The answer is the same sums in the same (ascending keyword id)
-        # order the GROUP BY gave; ``groups`` still counts every keyword. The stored values are walked with the very
+        # 24 M Python blocks in 20 s, and the process was killed on a 4.8 GB machine. Now the window is read in ranges of
+        # :data:`_KEYS_AT_ONCE` keyword ids, each day's rows of a range found by the primary key (``observed_on, keyword_id``), so
+        # the temporary B-tree holds one range only, and of what comes back only what ``keep`` accepts is held. Row 1535: it was
+        # first cured by merging the days' rows in Python, 20 million of them for the three presets of 1 M articles, 39 s;
+        # the ranges are added up by SQLite in about a fifth of that. The answer is the same sums in the same (ascending
+        # keyword id) order; ``groups`` still counts every keyword. The stored values are walked with the very
         # predicates the GROUP BY used (``>= lo``, ``<= hi``, not one of the stale days), so a value that ever carried a
         # time part is taken or left exactly as before.
         stale_set = set(stale)
@@ -639,19 +641,6 @@ def _windowed(
         out: dict[int, int] = {}
         groups = 0
         seen_live: set[int] = set()
-        opened: list[Any] = []
-
-        def _day_rows(day: Any):
-            res = conn.exec_driver_sql(
-                f"SELECT keyword_id, mentions FROM {TABLE} WHERE observed_on = ? ORDER BY keyword_id", (day,)  # nosec B608 # a constant
-            )
-            opened.append(res)
-            while True:
-                rows = res.fetchmany(_STREAM_CHUNK)
-                if not rows:
-                    return
-                yield from rows
-
         def _emit(kid: int, total: int) -> None:
             nonlocal groups
             if kid in live_total:
@@ -661,29 +650,34 @@ def _windowed(
             if keep is None or keep(kid, total):
                 out[kid] = total
 
+        # ``deadline`` is NOT checked inside this read, as it was not inside the GROUP BY it replaces: trending's
+        # budget is shared by every preset of a request, and a long window would come back "over budget" on a slow
+        # machine every time, with a complete table (read B on #2712). Row 1187: what bounds it is the caller's
+        # ``statement_deadline``, where one is armed: the Insights routes and their warm-up (``api.insights``) and
+        # the Home briefing producers (``briefing.registry``, when given a budget) arm one, and it interrupts this
+        # read within that mechanism's own limits; a caller that arms none runs it with no deadline at all.
+        # The ranges are statements of their own, so a reader is held open around them: they all see the library of one moment.
+        moment = conn.exec_driver_sql(f"SELECT observed_on FROM {TABLE}")  # nosec B608 # a constant
+        summed = moment
         try:
-            cur_kid: int | None = None
-            cur_total = 0
-            # ``deadline`` is NOT checked inside this read, as it was not inside the GROUP BY it replaces: trending's
-            # budget is shared by every preset of a request, and a long window would come back "over budget" on a slow
-            # machine every time, with a complete table (read B on #2712). Row 1187: what bounds it is the caller's
-            # ``statement_deadline``, where one is armed: the Insights routes and their warm-up (``api.insights``) and
-            # the Home briefing producers (``briefing.registry``, when given a budget) arm one, and it interrupts this
-            # read within that mechanism's own limits (it checks once per 20,000 VM steps of ONE statement, so a window
-            # of many small days, and the Python merging between steps, run on unchecked); a caller that arms none runs
-            # it with no deadline at all.
-            for k, v in heapq.merge(*(_day_rows(d) for d in days), key=lambda r: r[0]):
-                kid = int(k)
-                if kid != cur_kid:
-                    if cur_kid is not None:
-                        _emit(cur_kid, cur_total)
-                    cur_kid, cur_total = kid, 0
-                cur_total += int(v)
-            if cur_kid is not None:
-                _emit(cur_kid, cur_total)
+            moment.fetchone()
+            asked = json.dumps(days)
+            first, last = conn.exec_driver_sql(
+                f"SELECT min((SELECT min(keyword_id) FROM {TABLE} WHERE observed_on = d.value)), "  # nosec B608 # constants
+                f"max((SELECT max(keyword_id) FROM {TABLE} WHERE observed_on = d.value)) FROM json_each(?) d", (asked,)
+            ).fetchone() or (None, None)
+            while first is not None and first <= last:
+                summed = conn.exec_driver_sql(
+                    f"SELECT t.keyword_id, SUM(t.mentions) FROM json_each(?) d CROSS JOIN {TABLE} t "  # nosec B608 # constants
+                    "ON t.observed_on = d.value AND t.keyword_id >= ? AND t.keyword_id < ? GROUP BY t.keyword_id ORDER BY t.keyword_id",
+                    (asked, first, first + _KEYS_AT_ONCE),
+                )
+                for kid, total in summed:
+                    _emit(kid, total)
+                first += _KEYS_AT_ONCE
         finally:
-            for res in opened:
-                res.close()
+            summed.close()
+            moment.close()
         for kid, v in live_total.items():  # keywords only the stale days mention, in the order they first appear
             if kid in seen_live:
                 continue
