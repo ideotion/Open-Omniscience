@@ -356,26 +356,9 @@ def _unregister_pool(pool: ProcessPoolExecutor) -> None:
 _END_WORKERS_S = 2.0
 
 
-def _end_workers(pool: ProcessPoolExecutor) -> int:
-    """Shut ``pool`` down without joining it and end its worker processes. Returns how many were running. Never raises.
-
-    Both private attributes are read BEFORE ``shutdown``, which sets them to None: a worker list looked up after it is always empty
-    and a wedged worker keeps its memory for as long as the app runs (row 1329). The processes are LISTED after it, so one that
-    another thread's ``submit`` was starting at that moment is in the list too.
-
-    THE RESULT PIPE. A worker ended while it writes a result leaves half of one in the pipe, and the pool's manager thread, already
-    reading it, waits for the rest: this process holds a write end too, so no end-of-file comes, and ``concurrent.futures`` joins that
-    thread at the interpreter's exit. So once the workers are gone our own write end, which nothing here writes to, is closed."""
-    processes = getattr(pool, "_processes", None) or {}
-    results = getattr(pool, "_result_queue", None)
-    try:
-        pool.shutdown(wait=False, cancel_futures=True)
-    except Exception as exc:  # noqa: BLE001 - teardown must never mask the original failure
-        log_failure(_LOG, "pool shutdown raised while ending its workers", exc, level=logging.DEBUG)
-    # Private attributes by necessity: there is no public API for "stop waiting and kill", and leaving a deadlocked worker alive would
-    # keep its share of the memory that most likely caused the deadlock in the first place.
+def _stop_processes(workers: list) -> int:
+    """Terminate these processes, wait :data:`_END_WORKERS_S` at most for all of them, then kill what is left. Returns how many ran."""
     ended = 0
-    workers = list(processes.values())
     for worker in workers:
         try:
             if worker.is_alive():
@@ -390,8 +373,35 @@ def _end_workers(pool: ProcessPoolExecutor) -> int:
         with contextlib.suppress(Exception):
             if not _wait_ready([worker.sentinel], timeout=max(0.0, deadline - time.monotonic())):
                 worker.kill()
+    return ended
+
+
+def _end_workers(pool: ProcessPoolExecutor) -> int:
+    """End ``pool``'s worker processes and shut it down without joining it. Returns how many were running. Never raises.
+
+    Private attributes by necessity: there is no public API for "stop waiting and kill", and leaving a deadlocked worker alive would
+    keep its share of the memory that most likely caused the deadlock in the first place.
+
+    THE ORDER. Both attributes are read BEFORE ``shutdown``, which sets them to None: a worker list looked up after it is always empty
+    and a wedged worker keeps its memory for as long as the app runs (row 1329). The workers are ended before it too: once one of them
+    has died, the pool's manager thread holds the lock ``shutdown`` needs while it joins the others, so with a worker that outlives
+    SIGTERM the call would never return. Then once more, for a worker another thread's ``submit`` was starting at that moment.
+
+    THE RESULT PIPE. A worker ended while it writes a result leaves half of one in the pipe, and the manager thread, already reading
+    it, waits for the rest: this process holds a write end too, so no end-of-file comes, and ``concurrent.futures`` joins that thread
+    at the interpreter's exit. So once the workers are gone our own write end, which nothing here writes to, is closed."""
+    processes = getattr(pool, "_processes", None) or {}
+    results = getattr(pool, "_result_queue", None)
+    first = list(processes.values())
+    ended = _stop_processes(first)
+    try:
+        pool.shutdown(wait=False, cancel_futures=True)
+    except Exception as exc:  # noqa: BLE001 - teardown must never mask the original failure
+        log_failure(_LOG, "pool shutdown raised while ending its workers", exc, level=logging.DEBUG)
+    ended += _stop_processes([w for w in list(processes.values()) if w not in first])
     if results is not None:
-        with contextlib.suppress(Exception):
+        # Under a lock: two threads ending one pool (a Stop and the power button) must not close one descriptor number twice.
+        with contextlib.suppress(Exception), _LIVE_POOLS_LOCK:
             results._writer.close()
     return ended
 

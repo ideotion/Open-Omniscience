@@ -78,6 +78,23 @@ stuck = pool.submit(T.hold_the_interpreter_lock)
 report(pool)
 time.sleep(120)
 """
+# One worker dead and one that outlives SIGTERM (forked from the server, it would inherit the server's own handler).
+_STUBBORN = _HEAD + """
+import os, signal
+pool = ProcessPoolExecutor(max_workers=2, mp_context=rp._POOL_CTX, initializer=signal.signal, initargs=(signal.SIGTERM, signal.SIG_IGN))
+for _ in range(2):
+    pool.submit(time.sleep, 60)
+time.sleep(1)
+workers = list(pool._processes.values())
+rp._register_pool(pool)
+workers[0].kill()
+time.sleep(1)  # the pool's manager thread has seen it and is joining the other
+rp.terminate_live_pools()
+for w in workers:
+    w.join(10)
+print("LEFT " + json.dumps([w.is_alive() for w in workers]) + "\\n", end="", flush=True)
+os._exit(0)
+"""
 
 
 def _start(script: str, method: str) -> subprocess.Popen:
@@ -85,12 +102,12 @@ def _start(script: str, method: str) -> subprocess.Popen:
     return subprocess.Popen([sys.executable, "-c", script, method], cwd=ROOT, env=env, stdout=subprocess.PIPE, text=True)
 
 
-def _lines(proc: subprocess.Popen, starts: tuple[str, ...]) -> dict[str, str]:
+def _lines(proc: subprocess.Popen, starts: tuple[str, ...], *, wait_s: float = 120) -> dict[str, str]:
     """The first output line for each of ``starts``, in whichever order they come (a worker and its server write to one pipe).
     A child that hangs is killed, which ends the read."""
     assert proc.stdout is not None
     got: dict[str, str] = {}
-    guard = threading.Timer(120, proc.kill)
+    guard = threading.Timer(wait_s, proc.kill)
     guard.start()
     try:
         for ln in proc.stdout:
@@ -191,6 +208,21 @@ def test_a_pool_given_up_on_leaves_no_worker_behind():
     R._abandon_pool(pool)
     worker.join(20)
     assert not worker.is_alive()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no SIGTERM to outlive: terminate() ends the process there")
+@pytest.mark.parametrize("method", [*_METHODS, *(["fork"] if sys.platform.startswith("linux") else [])])
+def test_a_worker_that_outlives_sigterm_cannot_hold_up_the_shutdown(method):
+    """The executor's own ``shutdown`` waits for a lock its manager thread holds while it joins that worker, so the workers are ended
+    first. MUTATION TARGET: ``pool.shutdown`` called before them."""
+    proc = _start(_STUBBORN, method)
+    try:
+        assert _lines(proc, ("LEFT ",), wait_s=40) == {"LEFT ": "LEFT [false, false]\n"}
+    finally:
+        for p in psutil.Process(proc.pid).children(recursive=True) if proc.poll() is None else []:
+            p.kill()
+        proc.kill()
+        proc.communicate()
 
 
 def large_result() -> bytes:

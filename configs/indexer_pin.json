@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "digest": "f21976690b630dd7b09436f2fb2418a0d7ac92fb5a4f61c2bd97f4623f4466f6",
+  "digest": "14d3f7abfc5cda246a2ba5a5d3a498110f2e6b2fbf03de3a17e41e70f0ffc678",
   "log": [
     {
       "version": 1,
@@ -253,6 +253,12 @@
       "digest": "f21976690b630dd7b09436f2fb2418a0d7ac92fb5a4f61c2bd97f4623f4466f6",
       "kind": "same",
       "note": "row 1329: the list of a given-up pool's processes is taken after its shutdown, from the dict read before it; what a worker computes for an article is untouched"
+    },
+    {
+      "version": 3,
+      "digest": "14d3f7abfc5cda246a2ba5a5d3a498110f2e6b2fbf03de3a17e41e70f0ffc678",
+      "kind": "same",
+      "note": "row 1329: the order in which a given-up pool's processes are ended and its result pipe is closed; what a worker computes for an article is untouched"
     }
   ]
 }
