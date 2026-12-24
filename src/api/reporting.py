@@ -280,7 +280,22 @@ def _reading_record(req, expander, near: int, *, field_only: bool = False) -> di
         "expanded_terms": expanded,
         "not_expanded_several_senses": declined,
         "not_expanded_single_letter": too_short,
+        # rows 1256/1257: what expansion never widens (a phrase's words, a prefix, a NEAR group's items), so neither
+        # the review nor the appendix says no word has forms in other languages, and each NEAR distance the query names
+        **_query_shapes(req.query, {t["term"] for t in expanded} | set(declined)),
     }
+
+
+def _query_shapes(query: str | None, looked_up: set) -> dict:
+    """Rows 1256/1257: ``not_widened`` (phrases, prefixes, NEAR groups and field filters as typed; a phrase expansion did look up and
+    widen or decline is left out, as it is named above) and ``near_in_query`` (each ``NEAR(..., n)`` distance)."""
+    from src.database.fts import unwidened_parts
+
+    parts = unwidened_parts(query)
+    return {"not_widened": {"phrases": [p for p in parts["phrases"] if p not in looked_up],
+                            "prefixes": parts["prefixes"], "near_groups": parts["near_groups"],
+                            "field_filters": parts["field_filters"]},
+            "near_in_query": parts["near_distances"]}
 
 
 def _is_field_only(query: str, near: int, exact: bool) -> bool:

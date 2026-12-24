@@ -1033,10 +1033,17 @@ do_uninstall() {
     OO_KEPT_FILE="$(mktemp "${TMPDIR:-/tmp}/oo-uninstall-kept.XXXXXX" 2>/dev/null)" || OO_KEPT_FILE=""
 
     # Discover the data dir (best-effort) before we remove the venv.
-    local data_dir=""
+    # The app answers, so the folder is the one it uses (the one recorded in oo.env included),
+    # and says whether the folder is its own or holds other files too.
+    local data_dir="" data_state="" data_why="" probe=""
     if [ -d "$SRC_DIR/.venv" ]; then
-        data_dir="$("$SRC_DIR/.venv/bin/python" -c 'from src.paths import data_dir; print(data_dir())' 2>/dev/null || true)"
+        probe="$(cd "$SRC_DIR" && "$SRC_DIR/.venv/bin/python" -c 'from src.safety.data_scope import uninstall_probe; print(uninstall_probe())' 2>/dev/null || true)"
+        { IFS= read -r data_state; IFS= read -r data_dir; IFS= read -r data_why; } <<< "$probe" || true
     fi
+
+    # The folder judged above is the only one that may be deleted below: its identity is taken now.
+    local data_id=""
+    [ "$data_state" = "own" ] && data_id="$(_oo_devino "$data_dir" || true)"
 
     # Collect launcher files that exist (Console + Desk, apps menu + Desktop + macOS).
     local desk; desk="$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")"
@@ -1099,8 +1106,19 @@ do_uninstall() {
         say ""
         say "  Your data folder ${BOLD}$data_dir${RST} is a link. The uninstall never follows it:"
         say "  the folder it points to is kept; delete it yourself if you mean to."
+    elif [ "$data_state" = "shared" ]; then
+        say ""
+        warn "Your data is in a folder that is not the app's alone: $data_dir"
+        warn "It was kept whole. The app's own files there (open_omniscience.db, keys and others) are yours to remove."
+    elif [ "$data_state" = "missing" ]; then
+        say ""
+        warn "The data folder is not there now, so nothing in it was removed: $data_dir"
+        warn "If it is on a drive that is not connected, your data is still on that drive."
+    elif [ "$data_state" != "own" ]; then
+        say ""
+        warn "Where your data is could not be worked out, so no data was removed. ${data_why}"
+        if [ -f "$SRC_DIR/oo.env" ]; then warn "A data folder may be recorded in: $SRC_DIR/oo.env"; fi
     elif [ -n "$data_dir" ] && [ -d "$data_dir" ]; then
-        local data_id; data_id="$(_oo_devino "$data_dir" || true)"
         say ""
         say "  Your data (database, signing keys, exports) lives at:"
         say "    ${BOLD}$data_dir${RST}"

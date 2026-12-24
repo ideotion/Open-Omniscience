@@ -1688,6 +1688,33 @@ def _launcher_paths() -> list[Path]:
     return out
 
 
+def _other_data_folders(data: str | None) -> list[str]:
+    """The recorded and the default data folder that are not ``data`` and hold a library, keys or another store of the app, and the
+    folders of a database or columnar store that ``oo.env`` names and this start did not use. Each once, and never ``data``."""
+    from src.launch_env import same_folder
+    from src.paths import LAUNCH
+    from src.safety.data_scope import stores_in
+
+    found = [f for f in (LAUNCH.recorded, LAUNCH.default) if f is not None and f.is_dir() and stores_in(f) != []]
+    found += [p if p.is_dir() else p.parent for _name, p in LAUNCH.elsewhere if p.exists()]
+    out: list[str] = []
+    for f in found:
+        if not any(same_folder(f, seen) for seen in [*out, *([data] if data else [])]):
+            out.append(str(f))
+    return out
+
+
+def _open_database_folder() -> str | None:
+    """The folder of the library in use (``DATABASE_URL`` can put it outside the data folder); None when that cannot be told."""
+    try:
+        from src.api.unlock import main_db_path
+
+        db = main_db_path()
+        return str(db.resolve().parent) if db is not None and db.exists() else None
+    except Exception:  # noqa: BLE001 - as for the data folder above: the plan is still made
+        return None
+
+
 def _mode_label(*, remove_folder: bool, wipe_data: bool) -> str:
     if wipe_data and remove_folder:
         return "secure"
@@ -1772,6 +1799,9 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
     # A wiped folder is named too when the wipe leaves the folder itself: the store's (only its four files are wiped) and a broad
     # data folder's (only the app's own names go, R711). With no folder handles here the app folder is kept whole (R867 (c)).
     kept_inside: list[dict] = []
+    # Another data folder of this install inside the one that is wiped whole goes with it: named before anyone confirms.
+    also_wiped = [o for o in _other_data_folders(data) if wipe_data_dir and not (data_scope and data_scope.get("broad"))
+                  and _inside(o, wipe_data_dir)]
     if app_folder:
         broad = bool(data_scope and data_scope.get("broad"))
         # the store's folder stays after its wipe, unless it is inside a data folder that is wiped whole with everything in it
@@ -1780,7 +1810,16 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
                                       ("store", store, wipe_store_dir, not store_goes)):
             if p and Path(p).is_dir() and (not wiped or stays) and _inside(p, app_folder):
                 kept_inside.append({"what": what, "path": p, "wiped": bool(wiped)})
-    app_folder_kept = bool(kept_inside) and not _folder_handles()
+        # this install's other data folder (src/launch_env.py): not the one in use, and as precious; kept, and named, in every mode
+        for other in _other_data_folders(data):
+            if other not in also_wiped and _inside(other, app_folder) and other not in [k["path"] for k in kept_inside]:
+                kept_inside.append({"what": "data", "path": other, "wiped": False})
+        # the library in use, when it is neither in the data folder nor wiped: "your data is kept" is said of it too
+        used = None if wipe_data else _open_database_folder()
+        if used and _inside(used, app_folder) and not any(_inside(used, k["path"]) for k in kept_inside):
+            kept_inside.append({"what": "data", "path": used, "wiped": False})
+    # kept whole too when what is kept is the app folder itself: nothing can then be deleted around it
+    app_folder_kept = bool(kept_inside) and (not _folder_handles() or any(_inside(str(app_folder), k["path"]) for k in kept_inside))
     folder_goes = bool(app_folder) and not app_folder_kept
     venv_link = _venv_link(venv, root, folder_goes, [k["path"] for k in kept_inside])
     # Row 1289 (R1135): what the removal will keep because it never crosses a device boundary, looked for now so the preview names
@@ -1831,6 +1870,7 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
         # row 1288: why the app's folder would be kept, in every mode (said when nothing goes, never "delete it manually")
         "install_refused": {"path": str(root), "why": root_refused} if root_refused else None,
         "wipe_data": wipe_data,
+        "also_wiped": also_wiped,               # this install's other data folder, when it is inside the one wiped whole
         "wipe_data_dir": wipe_data_dir,         # the data dir wiped in secure
         # R802: the data was erased by a wipe earlier in this process and its folder is gone: never "kept", never made again.
         "data_erased_earlier": bool(erased_earlier and not data_exists),
@@ -2217,7 +2257,9 @@ def _keep_dirs(plan: dict) -> list:
     """Row 524 (R867): the data folder and the columnar store with their identity now, for the watcher, which keeps either one
     that is inside the app folder and still there after the wipe (kept on purpose, or left by the erase)."""
     out = []
-    for what, p in (("data", plan.get("data_dir")), ("store", plan.get("store_dir"))):
+    named = [("data", plan.get("data_dir")), ("store", plan.get("store_dir"))]
+    named += [(k["what"], k["path"]) for k in plan.get("kept_inside") or () if k["path"] not in (named[0][1], named[1][1])]
+    for what, p in named:  # with this install's other data folder, when the plan says it is kept
         if not p:
             continue
         try:

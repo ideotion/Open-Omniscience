@@ -191,11 +191,67 @@
     document.body.appendChild(n);
   }
 
+  // This install records another data folder than the one opened, because the default folder already held a library (src/launch_env.py).
+  // Said on both pages at every start, in the page itself (never over a control): in the lock page's card, and above the app's content.
+  // The two paths are answered only once the app is unlocked, so the lock page says it without them.
+  var FOLDERS = "/api/system/data-folders";
+  var COMMAND = /Win/.test(navigator.platform || "") ? ".venv\\Scripts\\open-omniscience panic --both" : ".venv/bin/open-omniscience panic --both";
+  function renderOther(paths) {
+    if (document.getElementById("data-other-notice")) return;
+    var n = el("div", "card-caveat data-other-notice");
+    n.id = "data-other-notice";
+    n.setAttribute("role", "status");
+    n.style.cssText = "max-width:44rem;margin:12px 0;padding:12px 14px;color:inherit;border:1px solid var(--caveat,currentColor);" +
+      "border-radius:8px;line-height:1.45;text-align:start";
+    var app = document.getElementById("main"), card = document.querySelector("body > .card");
+    var lines = [["This app uses the library in the default folder, not the other data folder recorded for this install.", 1]];
+    if (paths) lines.push(["Opened: {folder}", 0, paths.opened], ["Recorded, not opened: {folder}", 0, paths.recorded_not_opened]);
+    else if (!app) lines.push(["Both folders are named here once the library is unlocked.", 0]);
+    lines.push(["Nothing was moved, merged or deleted.", 0], ["An emergency wipe inside the app erases the folder in use, with everything of the app inside it, and no other folder. To erase both, open a terminal in the app’s folder and run {command}.", 0, COMMAND, "command"],
+      ["To use the other folder, quit the app, set OO_DATA_DIR to it and start the app again. To keep this one and stop this message, remove the OO_DATA_DIR and OO_DATA_VOLUME_ID lines from oo.env in the app’s folder.", 0]);
+    function paint() {
+      n.replaceChildren();
+      lines.forEach(function (l) {
+        var p = el("p", "");
+        p.setAttribute("data-i18n-dyn", "");
+        p.style.cssText = l[1] ? "margin:0 0 4px;font-weight:600;color:var(--caveat,inherit)" : "margin:0 0 4px;overflow-wrap:anywhere;color:inherit";
+        var parts = tr(l[0], { folder: "\u0001", command: "\u0001" }).split("\u0001");
+        p.appendChild(document.createTextNode(parts[0]));
+        if (parts.length > 1) {
+          var name = document.createElement("bdi"), typed = l[3] ? document.createElement("code") : null;
+          name.setAttribute("translate", "no");
+          name.setAttribute("dir", "ltr");
+          (typed || name).textContent = l[2];
+          if (typed) { typed.style.whiteSpace = "nowrap"; name.appendChild(typed); }
+          p.appendChild(name);
+          p.appendChild(document.createTextNode(parts.slice(1).join("")));
+        }
+        n.appendChild(p);
+      });
+      var hide = el("button", "tiny secondary", tr("Hide"));
+      hide.type = "button";
+      hide.addEventListener("click", function () { n.remove(); });
+      n.appendChild(hide);
+    }
+    paint();
+    document.addEventListener("oo:langchange", paint);
+    if (app) app.insertBefore(n, app.firstChild);
+    else (card || document.body).appendChild(n);
+  }
+
+  function askOther() {
+    fetch(FOLDERS, { cache: "no-store" })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .catch(function () { return null; })
+      .then(function (p) { renderOther(p && p.recorded_not_opened ? p : null); });
+  }
+
   function start() {
     fetch(URL, { cache: "no-store" })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (s) {
         if (s) renderScope(s.data_folder_scope);
+        if (s && s.other_data_folder) askOther();
         if (!s || !s.watched) return;   // an install without a marked drive: nothing to watch
         render(s);
         timer = setInterval(poll, 2000);

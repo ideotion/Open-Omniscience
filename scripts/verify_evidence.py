@@ -111,7 +111,20 @@ def main(argv: list[str]) -> int:
             _say(f"reading        : cross-language expansion {'on' if reading.get('expand') is True else 'off'} "
                  "(as stated by the signer)")
             _say(f"  exact        : {_value(reading.get('exact'))}")
-            _say(f"  near         : {_value(reading.get('near'))}")
+            # row 1257: the default distance, then each distance a NEAR group in the query names for itself; row 1256: the
+            # parts expansion never widens. Bundle text like the rest: one value a line, cut
+            _say(f"  near default : {_value(reading.get('near'))}")
+            if "near_in_query" in reading:
+                _say(f"  near named   : {_value(reading.get('near_in_query'))}")
+            if "not_widened" in reading:
+                parts = reading.get("not_widened")
+                for kind, label in (("phrases", "typed phrase"), ("prefixes", "typed prefix"),
+                                    ("near_groups", "typed NEAR  "), ("field_filters", "typed filter")):
+                    if not isinstance(parts, dict):
+                        _say("  as typed     : present but malformed (not an object)")
+                        break
+                    if parts.get(kind):
+                        _say(f"  {label} : {_value(parts.get(kind))}")
             # a bundle is untrusted input: a malformed list is said so, never a traceback before the verdict, and a
             # long one is cut on screen with the number left out
             terms = reading.get("expanded_terms")

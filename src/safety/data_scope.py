@@ -344,6 +344,13 @@ def _same(a: Path, b: Path) -> bool:
         return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
 
 
+def _is_link(path: Path) -> bool:
+    try:
+        return path.is_symlink() or os.path.isjunction(path)
+    except OSError:
+        return True
+
+
 def chosen_by_app(base: Path) -> bool:
     """Whether the app chose this folder itself: the first-launch step's ``OOS data`` folder, or the default location (no
     ``OO_DATA_DIR``), which is a folder of the app's own name."""
@@ -355,6 +362,10 @@ def chosen_by_app(base: Path) -> bool:
         return False
     if name == DATA_SUBDIR:
         return True
+    from src.paths import LAUNCH
+
+    if LAUNCH.default is not None and _same(base, LAUNCH.default) and not _is_link(LAUNCH.default):
+        return True  # this install's own default folder, also when it is named in OO_DATA_DIR; a link there proves nothing
     if os.getenv("OO_DATA_DIR"):
         return False
     try:
@@ -455,6 +466,114 @@ def _folder_scope(base: Path) -> dict:
         elif other:
             reason = "shared_folder"
     return {"broad": reason is not None, "reason": reason}
+
+
+def owned_names(folder: Path) -> list[str] | None:
+    """The entries of ``folder`` that are the app's by name; None when it cannot be listed."""
+    spec = owned_spec()
+    try:
+        return [n for n in os.listdir(folder) if is_app_owned(n, spec=spec)]
+    except FileNotFoundError:
+        return []
+    except OSError:
+        return None
+
+
+def stores_in(folder: Path) -> list[str] | None:
+    """The app's databases, keys and kept copies in ``folder``, by name; empty when there is none or no such folder, None when it
+    cannot be looked into. What an erase that did not reach this folder has left."""
+    names = owned_names(folder)
+    if names is None:
+        return None
+    found = [n for n in names if (".db" in n or ".duckdb" in n or n.startswith(("pre-restore-", "pre-encrypt-", ".restore-", ".oo-backup-")))]
+    found += [n for n in names if n in ("at_rest_encryption.json", "custody_pending.jsonl")]
+    # the notes, AI runs and bulletins too: they hold what an erase exists to destroy (see COMMON_NAMES)
+    for holder in ("keys", "corpus", "annotations", "triage", "bulletin"):
+        try:
+            if os.listdir(folder / holder):
+                found.append(holder)
+        except (FileNotFoundError, NotADirectoryError):
+            pass
+        except OSError:
+            return None
+    return found
+
+
+def named_places() -> list[tuple[str, Path | None, bool]]:
+    """What ``oo.env`` names (``DATABASE_URL``, ``OO_COLUMNAR_DIR``) that this start did not use: the name, its place (None when that
+    is not a file or a folder), and whether something is there now. Asked before an erase, for :func:`named_places_left`."""
+    from src.paths import LAUNCH
+
+    out: list[tuple[str, Path | None, bool]] = []
+    for name in ("DATABASE_URL", "OO_COLUMNAR_DIR"):
+        if name in LAUNCH.left_aside:
+            places: list[Path | None] = [p for n, p in LAUNCH.elsewhere if n == name]
+            out += [(name, p, p is not None and os.path.lexists(p)) for p in places or [None]]
+    return out
+
+
+def named_places_left(named: list[tuple[str, Path | None, bool]], erased: list[Path], *, before: bool = False) -> list[str]:
+    """Which of ``named`` may still hold data once the folders in ``erased`` are gone, in words. What was there and has gone was
+    erased; what was not there to begin with, or went with the folder it was in, may be on a drive that is not connected. ``before``: asked before the erase, when a place
+    inside ``erased`` is still there and will go with it."""
+    from src.launch_env import inside
+
+    out: list[str] = []
+    for name, place, was_there in named:
+        if place is None:
+            out.append(name)  # nothing more is known of it
+            continue
+        within = any(_same(place, e) or inside(place, e) for e in erased)
+        if before and within:
+            continue
+        if place.is_dir():
+            if stores_in(place) != []:
+                out.append(f"{name} ({place})")
+        elif os.path.lexists(place):
+            out.append(f"{name} ({place})")
+        elif not within and not (was_there and place.parent.is_dir()):
+            out.append(f"{name} ({place}, which is not there now: its drive may not be connected)")
+    return out
+
+
+def in_use_not_there(targets: list[Path]) -> list[str]:
+    """The library and the columnar store the environment names for this start (``DATABASE_URL``, ``OO_COLUMNAR_DIR``), outside
+    ``targets``, when they are not there: one sentence each. Asked before an erase, which reaches both when they are there."""
+    from src.launch_env import inside
+
+    out: list[str] = []
+    # the name as written, a "?" included, as src/database/session.py opens it
+    url = os.environ.get("DATABASE_URL") or ""
+    file = url[10:] if url.startswith("sqlite:///") else ""
+    for called, place in (("the library's file", file if not file.startswith((":memory:", "file:")) else ""),
+                          ("the folder of the analysis store", os.environ.get("OO_COLUMNAR_DIR") or "")):
+        if not place or os.path.lexists(place) or any(_same(Path(place), t) or inside(Path(place), t) for t in targets):
+            continue
+        out.append(f"{called}, {place}, was not there when this erase started. If it was never made, or you erased it before, nothing is "
+                   "left of it. If it is on a drive that is not connected, it is still on that drive.")
+    return out
+
+
+def uninstall_probe() -> str:
+    """For the installers' uninstall, which removes the app before it asks about the data: four lines, ``state``, the data folder,
+    a word, and ``inside-default`` when the folder is somewhere under the default one, which must then not be deleted. ``own`` (the folder is the app's alone and may be removed whole), ``shared`` (with the reason code), ``missing``
+    (not there now: an unplugged drive), or ``unknown`` (with the sentence to show). Makes nothing."""
+    from src.launch_env import inside, refusal
+    from src.paths import LAUNCH, data_dir_path
+
+    if (why := refusal(LAUNCH)):
+        return f"unknown\n\n{why}"
+    base = data_dir_path()
+    if not base.is_absolute() or any(ord(c) < 32 or ord(c) == 127 for c in str(base)):
+        return "unknown\n\nThe data folder is not named by a full path a script can use."
+    others = [f for f in (LAUNCH.recorded, LAUNCH.default) if f is not None and not _same(f, base) and f.is_dir()]
+    if any(inside(f, base) and stores_in(f) != [] for f in others):
+        return f"unknown\n\nAnother data folder of this install is inside {base}."
+    if not base.is_dir():
+        return f"missing\n{base}\n"
+    scope = folder_scope(base)
+    nested = "inside-default" if inside(base, LAUNCH.default) else ""
+    return f"{'shared' if scope['broad'] else 'own'}\n{base}\n{scope['reason'] or ''}\n{nested}"
 
 
 #: The startup warning, in English for the log and the terminal; the UI writes it from ``reason`` in its own language.

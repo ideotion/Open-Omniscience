@@ -828,6 +828,27 @@ if ($Uninstall) {
     Write-Step "Uninstalling from $target"
     Initialize-OoFs
     $venvPath = Join-Path $target '.venv'
+    # Asked before the app is removed: a data folder recorded elsewhere is named below, never deleted here.
+    $probe = @()
+    $probeId = ''
+    $probePython = Join-Path $venvPath 'Scripts\python.exe'
+    if (Test-Path -LiteralPath $probePython) {
+        Push-Location -LiteralPath $target
+        $oldEncoding = [Console]::OutputEncoding
+        try {
+            # UTF-8 both ways, or a folder with an accent in its name comes back as another name
+            [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+            $probe = @(& $probePython -X utf8 -c 'from src.safety.data_scope import uninstall_probe; print(uninstall_probe())' 2>$null)
+        } catch { $probe = @() } finally {
+            try { [Console]::OutputEncoding = $oldEncoding } catch { }
+            Pop-Location
+        }
+        if ($probe.Count -ge 2 -and $probe[1]) { $probeId = Get-OoAskId $probe[1] }
+    }
+    # The app keeps its data in one folder only when it says so: with a second one, or a folder it could not name, nothing is deleted.
+    $probeUnknown = ($probe.Count -ge 3 -and $probe[0] -eq 'unknown')
+    # The data folder in use is inside target\data: deleting that one would delete it.
+    $probeInside = ($probe.Count -ge 4 -and $probe[3] -eq 'inside-default')
     $venvWant = Get-OoAskId $venvPath
     if ($venvWant -eq 'absent') {
         Write-Note 'No .venv to remove.'
@@ -859,6 +880,12 @@ if ($Uninstall) {
         Write-Host ''
         Write-Caution "Your data folder $dataPath is a link or junction. The uninstall never follows it:"
         Write-Caution 'the folder it points to is kept; delete it yourself if you mean to.'
+    } elseif ($dataWant -ne 'absent' -and $probeUnknown) {
+        Write-Host ''
+        Write-Caution "Nothing in $dataPath was deleted: $($probe[2])"
+    } elseif ($dataWant -ne 'absent' -and $probeInside) {
+        Write-Host ''
+        Write-Caution "Nothing in $dataPath was deleted: your data folder is inside it."
     } elseif ($dataWant -ne 'absent') {
         Write-Host ''
         Write-Caution "Your corpus, signing keys and settings are in: $dataPath"
@@ -872,6 +899,14 @@ if ($Uninstall) {
         } else {
             Write-Ok "Data kept at $dataPath"
         }
+    }
+    if ($probeUnknown) {
+        if ($dataWant -eq 'absent') { Write-Caution $probe[2] }
+    } elseif ($probe.Count -ge 2 -and $probe[1] -and ($probe[1] -ne $dataPath) -and ($probeId -ne $dataWant -or $probeId -in @('absent', 'link', 'reparse', 'unreadable'))) {
+        Write-Caution "Your data is kept in: $($probe[1])"
+        Write-Caution 'This script does not delete it. Remove that folder yourself if you no longer want it.'
+    } elseif ($probe.Count -eq 0 -and (Test-Path -LiteralPath (Join-Path $target 'oo.env'))) {
+        Write-Caution "Another data folder may be recorded in $(Join-Path $target 'oo.env'). Nothing there was removed."
     }
     Write-OoKept
     Write-Host ''

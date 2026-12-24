@@ -13,6 +13,8 @@ polluting the package. This module centralises the decision with a clear,
 documented precedence:
 
     1. ``OO_DATA_DIR``         -- explicit override, always wins.
+       When it is not set, the folder recorded in ``oo.env`` at the install root (the first-launch choice, or the one
+       given to the installer) is read here, once, and set as if the launcher had (``src/launch_env.py``).
     2. source checkout         -- if we are importing from a writable tree that
                                   contains ``pyproject.toml`` (dev / editable
                                   install / Qubes ``$HOME`` install), keep data
@@ -36,6 +38,8 @@ import sys
 import threading
 from collections.abc import Iterator
 from pathlib import Path
+
+from src import launch_env
 
 APP_DIRNAME = "open-omniscience"
 
@@ -66,6 +70,27 @@ def _ensure(path: Path) -> Path:
 def _is_source_checkout() -> bool:
     """True when we are running from a writable tree that looks like the repo."""
     return (_REPO_ROOT / "pyproject.toml").is_file() and os.access(_REPO_ROOT, os.W_OK)
+
+
+def _default_dir(xdg: str | None) -> Path:
+    """Where the data goes when nothing names a folder."""
+    if _is_source_checkout():
+        return _REPO_ROOT / "data"
+    base = Path(xdg).expanduser() if xdg else Path.home() / ".local" / "share"
+    return base / APP_DIRNAME
+
+
+#: What the recorded folder came to, settled before anything asks for the data folder.
+if "panic" in getattr(sys, "orig_argv", [])[1:]:
+    os.environ.pop(launch_env.READ_MARK, None)  # an erase takes nobody's word for which folder: it reads the file
+LAUNCH = launch_env.settle(_REPO_ROOT / launch_env.ENV_FILE, _default_dir,
+                           command=launch_env.own_command(list(getattr(sys, "orig_argv", []))))
+
+
+def _refuse_unreadable() -> None:
+    """``oo.env`` names a folder nobody could read, and nothing else names one: never answer the default in its place."""
+    if LAUNCH.state == "unreadable" and not os.getenv("OO_DATA_DIR"):
+        raise launch_env.DataFolderUnreadable(launch_env.refusal(LAUNCH))
 
 
 def repo_root() -> Path:
@@ -290,11 +315,8 @@ def data_dir_path() -> Path:
     override = os.getenv("OO_DATA_DIR")
     if override:
         return Path(override).expanduser()
-    if _is_source_checkout():
-        return _REPO_ROOT / "data"
-    xdg = os.getenv("XDG_DATA_HOME")
-    base = Path(xdg).expanduser() if xdg else Path.home() / ".local" / "share"
-    return base / APP_DIRNAME
+    _refuse_unreadable()
+    return _default_dir(os.getenv("XDG_DATA_HOME"))
 
 
 def data_dir() -> Path:
@@ -321,14 +343,7 @@ def data_dir() -> Path:
     if memo is not None and memo[0] == key and memo[1].is_dir():
         return memo[1]
 
-    if override:
-        chosen = _ensure(Path(override).expanduser())
-    elif _is_source_checkout():
-        chosen = _ensure(_REPO_ROOT / "data")
-    else:
-        xdg = os.getenv("XDG_DATA_HOME")
-        base = Path(xdg).expanduser() if xdg else Path.home() / ".local" / "share"
-        chosen = _ensure(base / APP_DIRNAME)
+    chosen = _ensure(data_dir_path())
     _memo = (key, chosen)
     return chosen
 

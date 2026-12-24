@@ -53,6 +53,34 @@ def _lang_code(lang: str) -> str:
     return re.sub(r"[^A-Za-z0-9-]", "", str(lang))[:16] or "?"
 
 
+def _near_text(reading: dict) -> str:
+    """Row 1257: the default NEAR distance, and each distance a ``NEAR(..., n)`` in the query names (which wins for
+    that group). A reading made before row 1257 has no ``near_in_query`` and prints the default as before."""
+    text = f"NEAR distance {int(reading.get('near', 0))}"
+    given = reading.get("near_in_query")
+    named = [int(n) for n in (given if isinstance(given, list) else []) if isinstance(n, int) and not isinstance(n, bool)]
+    if "near_in_query" in reading:
+        text = f"NEAR distance {int(reading.get('near', 0))} by default"
+        if named:
+            text += " (each NEAR group that names its own distance used it: " + ", ".join(str(n) for n in named) + ")"
+    return text
+
+
+def _unwidened(reading: dict) -> list[str]:
+    """Row 1256: the phrases, prefixes, NEAR groups and field filters the reading records as never widened, as typed."""
+    nw = reading.get("not_widened")
+    if not isinstance(nw, dict):
+        return []
+    out: list[str] = []
+    for key in ("phrases", "prefixes", "near_groups", "field_filters"):
+        items = nw.get(key)
+        for x in (items if isinstance(items, list) else []):
+            text = f'"{x}"' if key == "phrases" else f"NEAR({x})" if key == "near_groups" else str(x)
+            if text not in out:
+                out.append(text)
+    return out
+
+
 def _reading_lines(reading: dict | None) -> list[str]:
     """Row 1214 (R1101): how the query was read, as Search read it: cross-language expansion on or off, the forms each
     expanded term added and their languages, the NEAR distance and the case/accent mode. ``None`` (an appendix made
@@ -65,8 +93,7 @@ def _reading_lines(reading: dict | None) -> list[str]:
         per = reading.get("forms_per_term")
         cap = (f"at most {int(per)} forms per term" if isinstance(per, int) and not isinstance(per, bool)
                else "at most 40 forms per term" if reading.get("literal_cap", True) else "every form of the concept")
-        out.append(f"- **Read as Search reads it:** cross-language expansion on ({cap}); NEAR distance "
-                   f"{int(reading.get('near', 0))}; {mode}.")
+        out.append(f"- **Read as Search reads it:** cross-language expansion on ({cap}); {_near_text(reading)}; {mode}.")
         for t in reading.get("expanded_terms") or []:
             langs = t.get("languages") or {}
             forms = "; ".join(f"{_lang_code(lang)}: " + ", ".join(_code_span(f) for f in fs)
@@ -79,15 +106,24 @@ def _reading_lines(reading: dict | None) -> list[str]:
                        "meanings, so it was ignored (as Search says).")
         for term in reading.get("not_expanded_single_letter") or []:
             out.append(f"  - {_code_span(term)} not expanded: a single letter of an alphabet is never widened (as in Search).")
-        if not any(reading.get(k) for k in ("expanded_terms", "not_expanded_several_senses",
-                                            "not_expanded_single_letter")):
-            out.append("  - No term of the query has forms in other languages, so only the words as typed were searched.")
+        unwidened = _unwidened(reading)
+        if unwidened:
+            # row 1256: Search widens a word or a quoted phrase as one unit, never the words inside a phrase, a prefix,
+            # a NEAR group or a field filter, so these were searched as typed whatever forms their words have
+            out.append("  - Searched as typed: " + ", ".join(_code_span(x) for x in unwidened) + ". Search widens a whole "
+                       "word or a whole quoted phrase, never the words inside a phrase, a prefix, a NEAR group or a filter "
+                       "such as `author:name`.")
+        # row 1256: what the list did, never that a word has no forms or is not in the list: "climate," is not found though
+        # its word has forms, and "genome" is found but spelled alike in every language
+        if not unwidened and not any(reading.get(k) for k in ("expanded_terms", "not_expanded_several_senses",
+                                                              "not_expanded_single_letter")):
+            out.append("  - The app's list of forms in other languages added nothing to the query.")
     else:
         why = ("exact mode" if reading.get("exact")
                else "field filters only: Search widens no word of such a query, not even an excluded one"
                if reading.get("field_only") else "turned off")
         out.append(f"- **Read as Search reads it:** cross-language expansion off ({why}): only the words as typed; "
-                   f"NEAR distance {int(reading.get('near', 0))}; {mode}.")
+                   f"{_near_text(reading)}; {mode}.")
     return out
 
 
