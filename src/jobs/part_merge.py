@@ -73,6 +73,9 @@ _skip: set[tuple[int, int]] = set()
 #: Pairs whose join ended in an error, and how often: after the second one the pair is skipped as above.
 _failed: dict[tuple[int, int], int] = {}
 _FAILURES = 2
+#: How often a pair whose files changed while they were joined is tried in one run of the app: each try copies both.
+_CHANGES = 5
+_changed: dict[tuple[int, int], int] = {}
 _settles = [0]
 _SETTLES = 3
 _counts: dict[tuple[int, Any, int | None], int | None] = {}
@@ -301,6 +304,7 @@ def _work(ctx: JobContext) -> dict[str, Any]:
             pace.between()
             pair = _due(frozenset(later))
         except (MergeStopped, _Reading):
+            _waiting[0] = None  # nothing is known to be due: the next look says whether something is, and what it waits for
             ended = "gave_way"
             break
         except Exception as exc:  # noqa: BLE001 - the shared file is busy, or the parts were closed meanwhile: another look
@@ -334,7 +338,10 @@ def _work(ctx: JobContext) -> dict[str, Any]:
             if exc.code in _WHOLE:
                 ended = exc.code
                 break
-            (_skip if exc.code in _LASTING else later).add(both)  # a delete landed, an old copy is still there: another look
+            if exc.code == "changed":
+                _changed[both] = _changed.get(both, 0) + 1
+            lasting = exc.code in _LASTING or _changed.get(both, 0) >= _CHANGES
+            (_skip if lasting else later).add(both)  # a delete landed, an old copy is still there: another look
             _wait_until_open(str(a.file_name), pace.stopping, copies=False)
             continue
         except MergeUnfinished as exc:

@@ -29,13 +29,14 @@ HOW, for two neighbouring closed parts ``a`` and ``b`` (``a`` below ``b``, :func
    2       ``a`` renamed to ``seg-<a>.db.old-<hex>``                   rolled back (``a`` gets its name again)
    3       the new file renamed to ``seg-<a>.db``                      rolled back (both names, as above)
    4       ONE shared transaction: ``a``'s range covers both, ``b``    finished (steps 5 and 6)
-           is ``merged`` with an empty range, the intent says so
+           is ``merged`` with an empty range
    5       ``b`` renamed to ``seg-<a>.db.old-<hex>``                   finished
    6       both old copies recorded as retired, the intent removed     the ordinary state
    ======  ==========================================================  =====================================
 
    :func:`settle` does the rolling back and the finishing. It runs inside the same hold when a step fails, and at start
-   before the registry is read. Undoing recognises every file by its content's SHA-256; finishing opens the joined part and
+   before the registry is read. Undoing recognises the files by their content's SHA-256, and ``a``'s copy also when it opens
+   whole as part ``a`` (a delete may have reached it just before it was set aside); finishing opens the joined part and
    ``b`` with every reader check instead (a delete may have changed them since), and ``a``'s copy by its SHA-256.
 4. RETIRE. Both old copies now carry the name of a copy that part ``a``'s file replaced, which is what they are, so the one
    rule for retired copies (R1042: the swap's own record, and the replacement open and checked) overwrites and removes them:
@@ -627,6 +628,13 @@ def _registry_joined(con: Any, rec: dict[str, Any]) -> bool | None:
     return None
 
 
+def _same_content(path: Path, was: Seen) -> bool:
+    """:func:`look_at` for a file this join renamed a moment ago: on a FAT or exFAT drive under Windows a file's identity is its
+    place in the folder, which a longer name can change."""
+    now = look_at(path)
+    return now is not None and (now.size, now.head) == (was.size, was.head)
+
+
 def _join_in_registry(con: Any, rec: dict[str, Any], generation: int, same: Callable[[], bool] = lambda: True) -> None:
     """Step 4, one shared-file transaction. ``b`` keeps its row (its number is never given out again), with an empty range.
     ``same``: whether both old files still hold what was joined. A delete by another server commits in the parts before it drops
@@ -682,6 +690,9 @@ def halt(wait_s: float = 2.0) -> None:
         _RENAMES.release()
 
 
+#: One search asks the parts one after another: this long after a read it may still be between two of them.
+_READ_GAP_S = 1.0
+
 #: Windows refuses to rename a file another program (an antivirus scan, a search indexer) has open: tried again this long.
 _RENAME_AGAIN_S = 2.0
 
@@ -724,6 +735,7 @@ def _swap_hold() -> Iterator[None]:
         files_in_use,
         reading,
         run_announced_start,
+        seconds_since_read,
         write_section,
     )
     from src.database.writer import WriteGateBusy, write_lock
@@ -735,7 +747,7 @@ def _swap_hold() -> Iterator[None]:
         with write_lock(timeout=SWAP_GATE_WAIT_S), write_section():
             if files_in_use():
                 raise MergeRefused("busy")
-            if reading():
+            if reading() or seconds_since_read() < _READ_GAP_S:
                 raise MergeRefused("reading")
             with exclusive_files(reopen=False):
                 inside = True
@@ -815,7 +827,7 @@ def _swap(con: Any, built: _Built, key: str | None, stopping: Callable[[], bool]
                 # Opened under its own name with every reader check while the join can still be undone.
                 open_segment(Segment(a.seg_no, mine, "closed", a.id_lo, b.id_hi, generation=built.identity["generation"]), key=key).close()
                 _join_in_registry(con, rec, built.identity["generation"], lambda: (
-                    look_at(folder / rec["old_a"]) == built.seen_a and look_at(folder / str(b.file_name)) == built.seen_b))
+                    _same_content(folder / rec["old_a"], built.seen_a) and look_at(folder / str(b.file_name)) == built.seen_b))
             except BaseException as exc:
                 # A commit that raised yet landed is finished here, not reported as a join that did not happen.
                 how = _settled(con, rec, key)

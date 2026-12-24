@@ -2924,7 +2924,20 @@ def _announce_removed(name: str, part: int, size: int) -> None:
         _REMOVED_COPIES.append({"part": part, "bytes": size, "verdict": "overwritten and removed"})
 
 
+def erase_copies_replaced_by(part: str, ident: tuple[int, int]) -> int:
+    """Inside :func:`exclusive_files`, before the file ``ident`` at ``part``'s name is itself replaced, and after it was opened with
+    every reader check: the recorded retired copies it replaced (two, after a join) are overwritten and removed now, since
+    afterwards nothing would tell which file replaced them. Returns how many went."""
+    _require_exclusive()
+    return _sweep_retired_beside({part: ident})
+
+
 def _sweep_retired_locked(seg_set: SegmentSet) -> int:
+    return _sweep_retired_beside(_attached_from(seg_set))
+
+
+def _sweep_retired_beside(attached: dict[str, tuple[int, int]]) -> int:
+    """``attached``: each part's name -> the file open and checked there."""
     from src.database.at_rest_state import drop_retired, retired_entry_names, retired_names
 
     main = _main_path()
@@ -2933,7 +2946,6 @@ def _sweep_retired_locked(seg_set: SegmentSet) -> int:
     recorded = retired_entry_names(main)
     if not recorded:
         return 0
-    attached = _attached_from(seg_set)
     folder = corpus_folder()
     try:
         dfd = _folder_fd(folder)

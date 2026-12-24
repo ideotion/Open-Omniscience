@@ -32,6 +32,7 @@ def _clean(monkeypatch):
     monkeypatch.setattr(pm, "MIN_FREE_MB", 0.0)
     pm._skip.clear()
     pm._failed.clear()
+    pm._changed.clear()
     pm._settles[0] = 0
     pm._counts.clear()
     pm._waiting[0] = None
@@ -484,3 +485,34 @@ def test_a_locked_library_is_not_the_pairs_own_trouble(tmp_path, monkeypatch):
         pm._JOB.start()
         assert pm._JOB.join(30)
     assert not pm._failed and not pm._skip and pm._JOB.status()["state"] == "done"
+
+
+def test_nothing_is_said_to_wait_when_no_pair_is_known_to_be_due(tmp_path, monkeypatch):
+    con = _library(tmp_path, monkeypatch)
+    real = pm._wait_until_open
+
+    def then_unplugged(*a, **k):
+        got = real(*a, **k)
+        monkeypatch.setattr(pm, "_on_battery", lambda: True)
+        return got
+
+    monkeypatch.setattr(pm, "_wait_until_open", then_unplugged)
+    pm._JOB.start()
+    assert pm._JOB.join(60) and _numbers(con) == [1] and pm.waiting_line() is None
+
+
+def test_a_pair_that_changes_every_time_is_not_copied_for_ever(tmp_path, monkeypatch):
+    from src.database import segment_merge
+
+    con = _library(tmp_path, monkeypatch)
+    tried = []
+
+    def changed(*_a, **_k):
+        tried.append(1)
+        raise segment_merge.MergeRefused("changed")
+
+    monkeypatch.setattr(segment_merge, "merge_pair", changed)
+    for _ in range(pm._CHANGES + 3):
+        pm.look()
+        pm._JOB.join(30)
+    assert len(tried) == pm._CHANGES and _numbers(con) == [1, 2]

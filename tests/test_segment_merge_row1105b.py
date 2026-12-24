@@ -51,6 +51,7 @@ def _clean():
 
 def _library(tmp_path: Path, monkeypatch, *, parts: int = 2, key: str | None = None, screened=("nav-soup-v2",)) -> sqlite3.Connection:
     con = g._store(tmp_path / "lib", monkeypatch)
+    monkeypatch.setattr(sm, "_READ_GAP_S", 0.0)  # the tests read a part and join it at once
     if key is not None:
         monkeypatch.setattr(segment_open, "_shared_is_encrypted", lambda: True)
     monkeypatch.setattr(segment_open, "start_background_open", lambda *_a, **_k: None)
@@ -1094,3 +1095,53 @@ def test_descriptors_that_are_only_kept_are_let_go_after_every_file_is_written(t
     monkeypatch.setattr(crypto_erase.os, "close", lambda fd: (order.append(fd), real(fd))[1])
     crypto_erase._rewrite_held([(fds[n], n, 4096) for n in ("park", "keep", "whole")], close=True)
     assert [f for f in order if f in fds.values()][0] == fds["whole"]
+
+
+# --- fourth round of reads --------------------------------------------------------------------------------------------
+
+
+def test_a_drive_that_gives_a_renamed_file_a_new_number_still_joins(tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    con = _library(tmp_path, monkeypatch)
+    before, real = _rows(con, None), sm.look_at
+
+    def look_at(path):
+        got = real(path)
+        return replace(got, ident=(got.ident[0], got.ident[1] + 1)) if got is not None and ".old-" in str(path) else got
+
+    monkeypatch.setattr(sm, "look_at", look_at)
+    _merge(con)
+    _open_all(con, None).close()
+    assert [s.seg_no for s in _parts(con)] == [1] and _rows(con, None) == before
+
+
+def test_the_gap_between_two_parts_of_one_search_is_not_used(tmp_path, monkeypatch):
+    con = _library(tmp_path, monkeypatch)
+    monkeypatch.setattr(sm, "_READ_GAP_S", 30.0)
+    segment_open._reading(1)
+    segment_open._reading(-1)  # one part was read; the search goes on to the next
+    with pytest.raises(sm.MergeRefused, match="busy"):
+        _merge(con)
+    assert _folder(tmp_path) == ["seg-1.db", "seg-2.db"]
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_an_encrypt_right_after_a_join_leaves_no_plaintext_copy_unsaid(tmp_path, monkeypatch, known):
+    from src.database import at_rest_state, encrypt_segments
+
+    con = _library(tmp_path, monkeypatch)
+    _merge(con)  # its two plaintext copies are not swept: the parts were not opened again
+    olds = [n for n in _folder(tmp_path) if ".old-" in n]
+    main = tmp_path / "lib" / "open_omniscience.db"
+    if not known:
+        at_rest_state.drop_retired(main, olds)
+    seg = _parts(con)[0]
+    with segment_open.exclusive_files(reopen=False):
+        part = encrypt_segments._check_one(seg, _KEY, {}, False)
+        got = encrypt_segments._one(part, _KEY, main)
+    assert len(olds) == 2 and got["status"] == "encrypted"
+    if known:
+        assert _folder(tmp_path) == ["seg-1.db"] and not got.get("pending")
+    else:
+        assert got["pending"] and got["earlier_copy"] and sorted(olds) == [n for n in _folder(tmp_path) if ".old-" in n]
