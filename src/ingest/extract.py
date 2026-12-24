@@ -19,7 +19,7 @@ import os
 import threading
 import traceback
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import trafilatura
 from dateutil import parser as date_parser
@@ -178,8 +178,8 @@ def _with_stated_time(doc: ExtractedDoc, html: str, url: str | None) -> Extracte
     except Exception as exc:  # noqa: BLE001 - the date is metadata; the body is already extracted
         log_failure(_LOG, "reading the page's stated publication time failed", exc, level=logging.WARNING)
         return doc
-    # A stated day never replaces a time already read for that same day.
-    if stated is not None and (stated.has_time or known is None or is_day_only(known) or known.date() != stated.day):
+    # A stated day never replaces a time already read for it (in UTC, so up to a day either way).
+    if stated is not None and (stated.has_time or known is None or is_day_only(known) or abs(known.date() - stated.day) > timedelta(days=1)):
         doc.published_at, doc.published_without_offset = stated.moment, stated.without_offset
     return doc
 

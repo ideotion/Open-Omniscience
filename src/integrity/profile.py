@@ -125,7 +125,10 @@ def source_profile(session, source_name: str, *, days: int = _PROFILE_DAYS) -> d
         "articles": n_arts,
         "per_day": per_day,
         "corpus_median_per_day": None if median_rate is None else round(median_rate, 2),
-        "method": f"this source's articles/day over {days}d vs the corpus median",
+        "method": (
+            f"this source's articles/day over {days}d vs the corpus median; quarantined articles and those not yet "
+            "screened are left out"
+        ),
         "caveat": (
             "High output can be entirely legitimate (a wire agency, a large newsroom). "
             "This is context for a human question, never a verdict of automation."
@@ -162,7 +165,7 @@ def source_profile(session, source_name: str, *, days: int = _PROFILE_DAYS) -> d
         "total_articles": int(total or 0),
         "first_seen": first_seen.isoformat() if first_seen else None,
         "last_seen": last_seen.isoformat() if last_seen else None,
-        "method": "counts over everything this source has contributed to your corpus",  # quarantined articles included
+        "method": "counts over everything this source has contributed to your corpus, quarantined articles included",
         "caveat": "Reflects your collection, not the source's full output.",
     }
 

@@ -68,9 +68,11 @@ _FUTURE_SLACK = timedelta(days=1)
 _MAX_TAGS, _MAX_TAG_ATTRS, _MAX_ATTRS, _MAX_VALUE, _MAX_ADDRESS = 300_000, 40, 50_000, 256, 4_096
 _MAX_SCRIPTS, _MAX_SCRIPT_CHARS, _MAX_NODES = 40, 2_000_000, 5_000
 _ONE_DAY = timedelta(days=1)
+#: Parts of an address's query that say how a reader came, not which page it is.
+_CAMPAIGN = ("utm_", "fbclid=", "gclid=", "ref=", "amp=", "outputType=")
 
-#: What can begin at a ``<``: a comment, a CDATA section, a declaration, a closing tag, an opening tag.
-_OPENING = re.compile(r"<(?:(!--)|(!\[CDATA\[)|([!?])|(/)?([a-zA-Z][a-zA-Z0-9:-]*+))")
+#: What can begin at a ``<``: a comment, a CDATA section, a declaration (or ``</`` before no letter), a closing tag, an opening tag.
+_OPENING = re.compile(r"<(?:(!--)|(!\[CDATA\[)|([!?]|/[^a-zA-Z>])|(/)?([a-zA-Z][a-zA-Z0-9:-]*+))")
 #: To the ``>`` that ends a tag; one inside a quoted value does not. No match: the tag never ends, and neither does the page's
 #: last tag for a browser, so the scan stops there.
 _TAG_END = re.compile(r"""(?:[^>=]++|=\s*+(?:"[^"]*+"|'[^']*+')?+)*+>""")
@@ -176,7 +178,7 @@ def _tags(page: str) -> Iterator[tuple[str, int, int, str]]:
             continue
         if name == "plaintext":
             return
-        drawn = name in ("title", "style") and page[at - 2] == "/"  # <title/> inside a drawing holds no text
+        drawn = name in ("title", "style") and page[start : at - 1].strip() == "/"  # <title/> inside a drawing holds no text
         if (closing := _TEXT_CLOSE.get(name)) is not None and not drawn:
             close = closing.search(page, at)
             stop = close.start() if close is not None else len(page)
@@ -224,15 +226,16 @@ def _type_rank(node: dict) -> int | None:
 
 
 def _page_key(url: object) -> str | None:
-    """A page address reduced to host and path, to tell whether a JSON-LD node is about THIS page."""
+    """A page address reduced to host, path and query (without the campaign parts), to tell whether a JSON-LD node is about THIS page."""
     if not isinstance(url, str) or len(url) > _MAX_ADDRESS:
         return None
     try:
         parts = urlsplit(url.strip())
-        host, path = (parts.hostname or "").removeprefix("www."), unquote(parts.path).rstrip("/")
+        host, path = (parts.hostname or "").removeprefix("www."), unquote(parts.path, errors="surrogateescape").rstrip("/")
     except ValueError:
         return None
-    return f"{host}{path}" if host and path else None  # a bare site address names no page
+    query = "&".join(sorted(p for p in parts.query.split("&") if p and not p.startswith(_CAMPAIGN)))
+    return f"{host}{path}?{query}" if host and (path or query) else None  # a bare site address names no page
 
 
 def _with_time(values: list[Stated]) -> Stated | None:
@@ -297,13 +300,19 @@ def _json_ld(page: _Page) -> Stated | None:
     def settled(own: bool, article: bool) -> Stated | None:
         return _settled([v for v in found.get((own, article), []) if v is not None])
 
+    web_page = settled(True, False)
     if (True, True) in found:
-        return settled(True, True)
-    web_page, article = settled(True, False), settled(False, True)
-    # An article that names no page is this page's, unless the page's own node says another day.
-    if article is not None and (web_page is None or abs(article.day - web_page.day) <= _ONE_DAY):
-        return article
-    return web_page or (settled(False, False) if (False, True) not in found else None)
+        article = settled(True, True)
+        if article is None:
+            return None
+    else:
+        article = settled(False, True)
+        if article is None:
+            return web_page or (settled(False, False) if (False, True) not in found else None)
+        if web_page is not None and abs(article.day - web_page.day) > _ONE_DAY:
+            return None  # an article that names no page, and the page's own node, on different days: not settled
+    completes = web_page is not None and web_page.has_time and not article.has_time and web_page.day == article.day
+    return web_page if completes else article
 
 
 def stated_publication(text: str, *, url: str | None = None) -> Stated | None:

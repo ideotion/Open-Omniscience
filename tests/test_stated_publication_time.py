@@ -166,12 +166,28 @@ def test_the_web_pages_day_is_completed_by_the_article_and_not_overruled():
         return _ld([{"@type": "WebPage", "url": DATED, "datePublished": "2026-12-20"}, {"@type": "NewsArticle", "datePublished": day}])
 
     assert _moment(graph("2026-12-20T09:00:00Z"), url=DATED) == datetime(2026, 12, 20, 9)
-    assert _moment(graph("2026-11-02T09:00:00Z"), url=DATED) == datetime(2026, 12, 20)
+    assert _moment(graph("2026-11-02T09:00:00Z"), url=DATED) is None  # they contradict each other
+    timed_page = [{"@type": "WebPage", "url": DATED, "datePublished": "2026-12-20T09:00:00Z"}, {"@type": "NewsArticle", "datePublished": "2026-12-20"}]
+    assert _moment(_ld(timed_page), url=DATED) == datetime(2026, 12, 20, 9)
 
 
 def test_an_address_is_the_same_page_however_it_is_escaped():
     ld = _ld({"@type": "NewsArticle", "url": "https://news.example/\u0438\u0442\u043e\u0433", "datePublished": "2026-12-20T09:00:00Z"})
     assert _moment(ld, url="https://news.example/%d0%b8%D1%82%D0%BE%D0%B3") == datetime(2026, 12, 20, 9)
+
+
+@pytest.mark.parametrize("here,there,same", [
+    ("https://n.example/s.php?id=5", "https://n.example/s.php?id=6", False), ("https://n.example/s.php?id=5&utm_source=x", "https://n.example/s.php?id=5", True),
+    ("https://n.example/%F1%F2", "https://n.example/%E0%E1", False), ("https://n.example/%F1%F2", "https://n.example/%f1%f2", True),
+])
+def test_which_addresses_are_the_same_page(here, there, same):
+    ld = _ld({"@type": "NewsArticle", "url": there, "datePublished": "2026-12-20T09:00:00Z"})
+    assert (_moment(ld, url=here) is not None) is same
+
+
+def test_a_stated_day_keeps_a_time_that_falls_on_the_next_utc_day():
+    page = _page('<meta name="sailthru.date" content="2026-12-20T03:00:00+05:30">' + _ld({"@type": "Article", "datePublished": "2026-12-20"}))
+    assert _stored(page, PLAIN) == "2026-12-19 21:30"
 
 
 def test_the_canonical_page_and_a_web_page_node_without_a_date():
@@ -189,7 +205,7 @@ _FAKE = "<meta property='article:published_time' content='2019-01-02T03:04:05Z'>
     f"<template>{_FAKE}</template>", f"<noscript>{_FAKE}</noscript>", f"<!-- {_FAKE} -->", f"<title>{_FAKE}</title>",
     _ld({"@type": "NewsArticle", "articleBody": _FAKE, "datePublished": "2026-12-20T10:00:00Z"}),
     f"<script>var s = '</\u017fcript>{_FAKE}</scr\u0131pt></script\u00a0>{_FAKE.replace(chr(39), chr(34))}';</script>",
-    f'<!x "{_FAKE[1:-1]}">', f'</p title="{_FAKE}">', f"<svg><![CDATA[{_FAKE}]]></svg>",
+    f'<!x "{_FAKE[1:-1]}">', f"</3 {_FAKE}", f"<style href=/a/>{_FAKE}</style>", f'</p title="{_FAKE}">', f"<svg><![CDATA[{_FAKE}]]></svg>",
     "<textarea>" + _ld({"@type": "NewsArticle", "datePublished": "2019-01-02T03:04:05Z"}) + "</textarea>",
 ])
 def test_text_that_only_looks_like_a_tag_states_nothing(carrier):
