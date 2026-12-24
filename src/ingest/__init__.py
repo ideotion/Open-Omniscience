@@ -58,6 +58,8 @@ from src.ingest.ssrf_guard import (
     BlockedConnectTarget,
     connect_scope,
     is_blocked_ip,
+    names_at_proxy,
+    refuse_local_through_proxy,
 )
 from src.monitoring.activity import activity_monitor
 from src.monitoring.secret_scrub import log_failure, record_text
@@ -824,29 +826,11 @@ def _carries_airplane_refusal(exc: BaseException) -> bool:
 # resolves + a short-TTL cache for the path that still resolves locally (A6).
 # --------------------------------------------------------------------------- #
 #
-# _guard_target() calls socket.getaddrinfo(host) on EVERY fetch + EVERY redirect
-# hop -- even when proxied, where the resolved IP is never actually used to
-# connect (the proxy/exit does that). Two distinct fixes:
-#
-# (1) When the configured proxy scheme is REMOTE-RESOLVING (socks5h/socks4a --
-#     the trailing "h"/"a" is the curl/PySocks convention meaning "the PROXY
-#     resolves", as opposed to plain socks5/socks4 where WE resolve locally and
-#     hand the proxy an IP), the local getaddrinfo call is skipped entirely:
-#     we never learn an IP to check, so there is nothing for _guard_target to
-#     validate -- egress goes straight to the proxy with the hostname, saving
-#     one DNS round-trip AND closing a DNS-metadata leak to the local/ISP
-#     resolver (the exit performs the lookup instead). VERIFIED AT BUILD: the
-#     app's own documented example (src/safety/settings.py) was
-#     "socks5://127.0.0.1:9050" -- the LOCAL-resolving scheme -- so this
-#     optimisation is INERT unless the operator (or our own default/guidance)
-#     actually uses the "h" variant; the settings docstring/messages are
-#     updated to recommend socks5h as the more private default. A plain
-#     socks5/socks4 proxy is UNCHANGED (still resolved + guarded locally,
-#     byte-identical) -- skipping the guard there would be a real SSRF hole,
-#     since PySocks would still hand the proxy a LOCALLY-resolved IP with no
-#     guard between resolution and connection.
-# (2) For every path that STILL resolves locally (no proxy, or a non-remote-
-#     resolving one), a short-TTL cache avoids re-resolving the SAME host on
+# (1) A request through the configured proxy never looks the site's name up here (row 1327): the proxy is given the name, whatever
+#     spelling of its address was typed (``names_at_proxy``), so the lookup does not reach this computer's resolver. There is then
+#     no address to check, and ``refuse_local_through_proxy`` judges the host's text instead: a private address, a legacy numeric
+#     spelling and a local-only name are still refused. What a public name answers at the proxy is the proxy's to see.
+# (2) For the path that resolves locally (no configured proxy), a short-TTL cache avoids re-resolving the SAME host on
 #     every fetch/redirect hop within one pass. The TTL is intentionally SHORT
 #     (default 60s) -- long enough to save real repeat-lookup latency across a
 #     burst of fetches to one host, short enough that a DNS-rebinding attack
@@ -856,8 +840,6 @@ def _carries_airplane_refusal(exc: BaseException) -> bool:
 #     staleness surface.
 _DNS_CACHE_TTL_S = float(os.getenv("OO_DNS_CACHE_TTL", "60") or "60")
 _DNS_CACHE_MAX = _env_cap("OO_DNS_CACHE_MAX", 2048, floor=64)
-# The curl/PySocks "remote resolve" scheme suffix: socks5h / socks4a.
-_REMOTE_RESOLVE_SOCKS_SCHEMES = frozenset({"socks5h", "socks4a"})
 
 
 #: The proxy-mapping keys ``requests.utils.select_proxy`` can ever consult, minus
@@ -899,15 +881,6 @@ def _unsafe_url_text(text: str) -> bool:
     """A backslash, any whitespace or a control character: what may not stand in a URL's authority or in a host (R622)."""
     return any(ch == "\\" or ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in text)
 
-
-def _is_remote_resolving_proxy(proxy_url: str | None) -> bool:
-    """True when ``proxy_url``'s scheme resolves DNS AT THE PROXY/EXIT
-    (``socks5h``/``socks4a``) rather than locally (``socks5``/``socks4``, any
-    plain http(s) proxy, or no proxy at all). PURE string check, no I/O."""
-    if not proxy_url or "://" not in proxy_url:
-        return False
-    scheme = proxy_url.split("://", 1)[0].lower()
-    return scheme in _REMOTE_RESOLVE_SOCKS_SCHEMES
 
 # --- Global network kill switch (a §0.5 invariant; maintainer: "Stop must be a
 # kill switch"). Once set, EVERY new fetch attempt -- scheduler, manual ingest,
@@ -1251,7 +1224,7 @@ class EthicalFetcher:
         # Bounded retry/backoff for transient fetch failures (finding BUG-02).
         self.max_retries = max(0, int(max_retries))
         self.retry_backoff_s = max(0.0, float(retry_backoff_s))
-        self.proxy = proxy or None
+        self.proxy = names_at_proxy(proxy) if proxy else None  # names are looked up by the proxy (row 1327)
         # C10 (2026-07-24 throughput brief, §6b): an operator-run SOCKS pool.
         # TAKES PRECEDENCE over ``proxy`` when non-empty (see _isolated_proxies,
         # which does the actual per-host sharding). Re-validated here (not just
@@ -1264,7 +1237,7 @@ class EthicalFetcher:
             from src.safety.fetcher import validate_socks_pool
 
             validate_socks_pool(list(proxy_pool))
-            self._proxy_pool = list(proxy_pool)
+            self._proxy_pool = [names_at_proxy(p) for p in proxy_pool]
         self.session = session or requests.Session()
         self.session.headers.update({"User-Agent": user_agent})
         if isinstance(self.session, requests.Session):
@@ -1290,7 +1263,7 @@ class EthicalFetcher:
             except Exception:  # noqa: BLE001 - pool sizing is an optimisation, never required
                 pass
         # Protected fetch (Theme 2): route through the user's proxy (e.g. Tor at
-        # socks5://127.0.0.1:9050). We *use* the proxy and verify it is set; we do NOT
+        # socks5h://127.0.0.1:9050). We *use* the proxy and verify it is set; we do NOT
         # guarantee anonymity — the user must run and trust the proxy. SOCKS proxies
         # use PySocks, a core dependency since R656 (it was a separate install before);
         # HTTP/HTTPS proxies need nothing more.
@@ -1326,9 +1299,8 @@ class EthicalFetcher:
         #: __init__ below, so a fresh per-pass fetcher inherits what the previous
         #: pass promised instead of re-asking a long-delay host immediately.
         self._host_schedule: dict[str, tuple[float, float]] = {}
-        # C8: short-TTL DNS cache for the path that still resolves locally (a
-        # remote-resolving SOCKS proxy skips this entirely -- see
-        # _is_remote_resolving_proxy). host -> (getaddrinfo results, expiry).
+        # C8: short-TTL DNS cache for the path that resolves locally (a fetch
+        # through the configured proxy never does). host -> (getaddrinfo results, expiry).
         self._dns_cache: dict[str, tuple[list, float]] = {}
         # Per-host locks: one source/host is fetched by at most ONE thread at a
         # time, so parallel collection (a bounded worker pool) is polite by
@@ -1835,15 +1807,9 @@ class EthicalFetcher:
         are resolved + checked (rejecting a name that resolves to a private/loopback/
         link-local address — defeating DNS-rebinding-to-internal).
 
-        C8: when the configured proxy is REMOTE-RESOLVING (socks5h/socks4a), the
-        hostname branch is skipped entirely — we never learn an IP to validate,
-        egress goes straight to the proxy, and the exit resolves it (see the
-        module-level note by ``_is_remote_resolving_proxy``). A literal IP is
-        STILL checked either way (cheap, no resolution needed). Every other
-        configuration (no proxy, a plain http(s) proxy, or a LOCAL-resolving
-        socks5/socks4 proxy) keeps the FULL guard, byte-identical to before —
-        this is the one branch that changes behaviour, and only under a
-        verified remote-resolving scheme.
+        Through the configured proxy (any scheme) the hostname is never looked up here: the
+        proxy is given the name (row 1327), and the host's text is judged instead
+        (``refuse_local_through_proxy``). Without one the full lookup-and-check applies.
         """
         if not self._real_session:
             return
@@ -1861,8 +1827,12 @@ class EthicalFetcher:
             return  # a public IP literal
         except ValueError:
             pass  # not an IP literal -> a hostname
-        if _is_remote_resolving_proxy(self._effective_base_proxy(host)):
-            return  # the exit resolves; nothing for us to check
+        if self._effective_base_proxy(host):
+            try:
+                refuse_local_through_proxy(host)
+            except BlockedConnectTarget as exc:
+                raise BlockedTarget(record_text(exc, typed=False)) from None
+            return  # the proxy looks the name up, never this computer
         infos = self._resolve_cached(host)
         for info in infos:
             ip = ipaddress.ip_address(info[4][0])

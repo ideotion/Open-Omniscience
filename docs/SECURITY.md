@@ -620,10 +620,15 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   and the one `requests` performs at connect time. One patch layer, two gates, so a call site
   cannot meet one and miss the other; each has its own opt-out
   (`OO_SSRF_CONNECT_GUARD=0` here), and neither flag disables the other. **Stated limit:** it
-  cannot see a PROXIED destination. Through an HTTP proxy or a remote-resolving SOCKS proxy
-  (`socks5h`), the proxy resolves the target, so the only address this process resolves or
-  connects to is the proxy's own; what the proxy reaches is checked by the pre-fetch guard
-  alone.
+  cannot see a PROXIED destination. In protected mode the proxy resolves every target,
+  whatever proxy address was typed, so the only address this process resolves or connects to
+  is the proxy's own. What is judged here is the host's text, before anything is sent: a
+  non-public address, an address in a legacy numeric spelling (`127.1`, `2130706433`) and a
+  local-only name (`localhost`, `*.local`, `*.localdomain`, `*.internal`, `*.home.arpa`, a
+  name with no dot) are refused. A public-looking name that ANSWERS with a private address is
+  not caught here, because learning that would take the lookup protected mode must not make:
+  the proxy decides. Tor refuses such an address by default; another proxy, above all one on
+  your own machine or network, may connect to it.
 - **A resolver blip on a Wikimedia name gets the last good answer, behind both gates**
   (`src/ingest/dns_stale.py`, 2026-11-16, field test row 72). Only inside the same patched
   `getaddrinfo`, only for `wikipedia.org`, `wikimedia.org` and `wikidata.org` names, only when
@@ -1316,6 +1321,14 @@ imply a protection we cannot deliver.
   yourself. Refuses to enable without a proxy URL. HTTP/HTTPS proxies work out of the box;
   **SOCKS** proxies (e.g. `socks5h://127.0.0.1:9050` for Tor) use **PySocks**, which the app
   installs as a core dependency (R656; it was a separate `pip install pysocks` before).
+  Names are looked up by the proxy, never by this computer: `socks5://` is used as `socks5h://`
+  and `socks4://` as `socks4a://`, and an HTTP proxy is handed the name (row 1327). A SOCKS4
+  proxy that cannot look names up fails, and the app does not look them up in its place. The
+  proxy's own address is the exception: give it as an IP address, or this computer looks up
+  that one name. What does not use the proxy at all: the newsletter mailbox pull and
+  OpenTimestamps anchoring, which connect directly and look their servers up here, as the
+  Settings page and the network consent window say; and the local-AI installs, which refuse to
+  start in protected mode.
 
 These are local and loopback-only; the destructive/state-changing routes are protected by the
 same cross-origin refusal middleware as the rest of the API.

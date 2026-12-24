@@ -13,11 +13,12 @@ Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
     journalist from their real IP. The one exception is the Wikimedia hosts the app's Wikipedia,
     Wikidata and dump clients call, which still receive the tool's own User-Agent through the proxy
     because their API policy asks for it (R657; ``DESCRIPTIVE_AGENT_HOSTS`` in ``src.safety.fetcher``). Source protection is itself a journalistic duty; it is
-    opt-in and never the silent default. The recommended scheme is ``socks5h`` (not
-    ``socks5``) — the trailing "h" means the PROXY resolves the hostname (the curl/PySocks
-    convention), so DNS queries never reach the local/ISP resolver either; a plain
-    ``socks5``/``socks4`` proxy still works but resolves locally (see
-    ``src.ingest._is_remote_resolving_proxy``, 2026-07-24 throughput brief C8).
+    opt-in and never the silent default. Site names are looked up by the PROXY, never on
+    this computer, whatever proxy address was typed (row 1327): ``socks5`` is used as
+    ``socks5h`` and ``socks4`` as ``socks4a`` (the curl/PySocks spelling of "the proxy
+    resolves"), and an http(s) proxy is handed names already. The stored address stays as it
+    was typed; the page shows the one in use beside it (``proxies_in_use`` in
+    ``src.safety.fetcher``). In transparent mode the proxy is not used.
 
 Environment overrides (for ephemeral/headless use): ``OO_FETCH_MODE``, ``OO_HTTP_PROXY``,
 ``OO_HTTP_PROXIES`` (comma-separated pool, see ``http_proxies`` below).
@@ -58,8 +59,7 @@ class SafetySettings:
     # bridges), so raising collect_parallelism (C9) doesn't hit a single Tor
     # client's own circuit ceiling. TAKES PRECEDENCE over http_proxy when
     # non-empty (see make_fetcher). ALL-TOR OR REFUSED: every entry must be a
-    # SOCKS proxy (socks5h/socks4a recommended, same DNS-leak reasoning as
-    # http_proxy above) -- save_settings refuses the WHOLE update if even one
+    # SOCKS proxy -- save_settings refuses the WHOLE update if even one
     # entry is not SOCKS (never a silent per-host downgrade). The app never
     # spawns these processes; the operator runs and trusts them.
     http_proxies: list[str] = field(default_factory=list)

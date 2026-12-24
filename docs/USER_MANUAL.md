@@ -2077,7 +2077,10 @@ Official **figures** are not here at all — they are data, so they live under
     OpenTimestamps anchoring and the local-AI downloads.
     Protected mode **cannot guarantee anonymity** — you must run and trust the proxy
     yourself; it refuses to enable without a proxy URL. SOCKS proxies such as Tor need
-    nothing extra installed.
+    nothing extra installed. In protected mode the proxy looks up the name of every site
+    reached through it, never this computer: `socks5://` is used as `socks5h://`, and
+    `socks4://` as `socks4a://`. In transparent mode the proxy is not used, and this computer
+    looks names up itself.
   The two **irreversible** actions live one section further down, under **Advanced →
   Uninstall & wipe**, deliberately away from everything above:
 
