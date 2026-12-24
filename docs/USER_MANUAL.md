@@ -1040,7 +1040,15 @@ opt-in via the spaCy `[nlp]` extra.)*
   - **Watches** — your saved "if-this-then-watch" conditions: a local FTS query + a
     threshold + a window. When the corpus gains enough new matching articles a **watch
     Lead** appears on Home. Local-only, no notifications, no network, no telemetry;
-    create / enable / edit / delete, with a match history.
+    create / enable / edit / delete, with a match history. **"New since the watch last
+    fired" counts articles added to your library since then.** Once a watch has fired, an
+    article updated in place (a Wikipedia page, a law, a hazard or a statistics series that
+    changed) keeps its place and is not counted as new, so a revision alone does not fire it
+    again. Before its first firing, after its query or filters are edited, or when it came
+    from a merged backup (which keeps its earlier firings), every match counts as new. The
+    hover on that figure in the card's exact math says the same. A watch that last fired
+    before version 0.7.0 kept an older mark, so for it this holds from its first firing in
+    0.7.0.
 
 Every figure is a real aggregate with its sample size and a caveat. See
 [`docs/USER_MANUAL.md`](USER_MANUAL.md). To tune which keywords appear, use the
@@ -2091,6 +2099,23 @@ Official **figures** are not here at all — they are data, so they live under
     destroy it); the app folder is left in place to delete manually. Equivalent to
     `./install.sh --uninstall` or the **“Uninstall Open Omniscience”** desktop icon the
     installer creates next to the two app launchers.
+    The modes that delete the app folder delete it only when it is the app's own install folder
+    (it holds the app's `install.sh`, its code and a `pyproject.toml` naming `open-omniscience`, and is
+    not, nor holds, a Python packages folder or another Python environment, nor sits inside a Python
+    installation's folder, nor is or holds your home folder or a drive's root). Otherwise the folder is
+    kept (and the virtualenv in it too, unless the folder holds the app's own files, is not, does not sit
+    in and does not hold a Python packages folder, and is not and does not hold your home folder or a
+    drive's root), and the preview and the result say why (while the app is
+    locked there is no preview: the result says it). A `.venv` that is a link is removed as a link: the
+    virtualenv it points to goes only when it is inside the app folder being deleted. If you
+    installed the app with pip from a wheel or source archive on the Releases page, remove it with
+    `pip uninstall open-omniscience` (0.7, row 1288; earlier releases deleted the whole packages
+    folder there).
+    The uninstall never crosses into another disk: anything inside a folder it removes that is on another disk or file system,
+    a mount point, or on Windows a junction or volume mount point, is kept untouched, and the preview and the uninstall log name it (0.7, row 1289).
+    Your data folder and columnar store themselves are wiped in Secure mode wherever they are, even on another disk, as you chose them.
+    On Windows a OneDrive placeholder, a deduplicated or a compressed file counts as an ordinary file: a Secure overwrite of a
+    cloud-synced file may reach only the local copy, and copies already synced to the cloud are not touched.
     If you choose a mode that also wipes your data, that erase runs after the app has stopped and records what it did in `.open-omniscience-uninstall.log` in your home folder. It too is complete only when no other program has the database open: the log says when another program still had it open, or when the erase could not check (it never can on Windows). A program that has the database open but holds no lock on it at that moment cannot be seen, so the check can miss it.
 
   **Both also work while the app is locked, without the passphrase** (0.7, R1032): the

@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 from src.api.article_dates import _count_for_date
 from src.timemap import datestore
 from tests.js_source_helper import function_source, read_static
+from tests.node_program import node_file
 from tests.test_agenda_mentions import _session
 
 
@@ -122,7 +123,7 @@ def test_the_dialog_prints_the_total_and_says_when_it_lists_fewer():
         "const AG_MENTIONS_LIMIT = 200;\n"
         "const _agMentions = { date: '2025-03-14', rows: [], total: 0, prev: {}, changed: false, gen: 1, busy: new Set() };\n"
     )
-    out = subprocess.run(["node", "-e", _NODE.replace("SRC", consts + src)], capture_output=True, text=True, encoding="utf-8", timeout=60, check=True)
+    out = subprocess.run(["node", node_file(_NODE.replace("SRC", consts + src))], capture_output=True, text=True, encoding="utf-8", timeout=60, check=True)
     got = json.loads(out.stdout.strip().splitlines()[-1])
     first = "Showing the first 200 mentions."
     assert "1\u202f234 mentions" in got["capped"], "the total is digit-grouped by fmtNum like every other count"

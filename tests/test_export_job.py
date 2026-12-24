@@ -39,6 +39,7 @@ from src.backup.folder_backup import MANIFEST_NAME as FOLDER_MANIFEST
 from src.backup.folder_backup import BackupItem
 from src.backup.volumes import VolumeStopped
 from tests.js_source_helper import app_js, function_body, python_function_source, strip_comments
+from tests.node_program import node_file
 from tests.test_export_folder import _job_fn
 
 #: Distinctive enough that any appearance anywhere is this passphrase and nothing else.
@@ -412,7 +413,7 @@ def test_the_page_reads_the_export_refusal_back_in_the_operator_language():
         function_source(js, "ooServerText"),
         "process.stdout.write(JSON.stringify(ooServerText(" + json.dumps(message) + ")));",
     ])
-    proc = subprocess.run(["node", "-e", prog], stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
+    proc = subprocess.run(["node", node_file(prog)], stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
                           timeout=120, check=False)
     assert proc.returncode == 0, proc.stderr
     out = json.loads(proc.stdout)
