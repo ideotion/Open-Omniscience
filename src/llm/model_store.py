@@ -85,7 +85,7 @@ def child_env(base: dict | None = None) -> dict:
 
     ``NETRC`` names an empty file (row 1534): pip, uv and the weights' downloader look in ``~/.netrc`` for a login for each host they
     contact and send it. None of the three reads that file here. A package mirror that needs a login
-    takes it from the address in the person's own pip settings."""
+    takes it from the address in the person's own pip settings, or uv's for uv."""
     env = dict(base if base is not None else os.environ)
     for name in HELD_ENV_VARS:
         env.pop(name, None)

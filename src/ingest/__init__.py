@@ -937,10 +937,10 @@ def _login_in_the_address_only(request: requests.PreparedRequest) -> requests.Pr
 class NoSavedLoginSession(requests.Session):
     """A ``requests.Session`` that never sends a login the person saved for other programs (row 1534).
 
-    ``requests`` looks for the host in ``~/.netrc`` (``_netrc``, or the file ``NETRC`` names) for each request that has no login of its
-    own, and again at each redirect, and sends what it finds there. The app's requests are its own and never the person's: no such file
-    is read here. ``trust_env`` stays on, since it is also what makes the system's proxy and certificate settings count. A login given
-    by the caller or written in the address is sent as before. Every session of the app is one of these."""
+    ``requests`` looks for the host in ``~/.netrc`` (``_netrc``, or the file ``NETRC`` names) for each request whose caller gives no
+    login, even when the address carries one, and again at each redirect, and sends what it finds there. The app's requests are its own and
+    never the person's: no such file is read here. ``trust_env`` stays on, since it is also what makes the system's proxy and certificate settings count. A login given
+    by the caller or written in the address is sent. Every session of the app is one of these."""
 
     def prepare_request(self, request: requests.Request) -> requests.PreparedRequest:
         if not request.auth and not self.auth:

@@ -4,7 +4,7 @@ The app's requests carry no login the person saved for other programs (row 1534)
 Open Omniscience - Global Intelligence Platform for Investigative Journalism
 Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 
-``requests`` looks in ``~/.netrc`` for the host of each request that has no login of its own, and again at each redirect, and sends
+``requests`` looks in ``~/.netrc`` for the host of each request whose caller gives no login, and again at each redirect, and sends
 what it finds; a ``default`` entry there matches every host. The two session kinds the app fetches through (``EthicalFetcher``'s and
 ``GuardedSession``) are driven here for real, first request and redirect, connecting directly and in protected mode, over an adapter
 that answers in memory: what the adapter is handed is what would be sent. ``test_the_control...`` shows a plain session failing the
