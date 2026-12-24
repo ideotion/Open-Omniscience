@@ -33,8 +33,10 @@ import logging
 import mimetypes
 import os
 import re
+import sys
 import threading
 import time
+from collections.abc import Callable
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError
@@ -214,12 +216,72 @@ OPENING_FAILED_WORDS = "the database could not be opened: restart the app; the d
 _boot_open_stop = threading.Event()
 _boot_open_thread: threading.Thread | None = None
 
+#: Row 1285: held while the shutdown sets ``_boot_open_stop`` and while the upkeep says "started", so that line never follows the
+#: shutdown's. Nothing else goes under it: the shutdown takes it on the event loop's thread.
+_upkeep_say_lock = threading.Lock()
+
+
+class _UpkeepStopped(BaseException):  # noqa: N818 - a signal, not an error
+    """Row 1285: the shutdown began, so the startup upkeep ends at its next step instead of running (and logging) the rest while the
+    interpreter finalises. A ``BaseException``, so a step's own ``except Exception`` lets it through."""
+
+
+def _upkeep_gate() -> None:
+    """Row 1285: between two upkeep steps, end the upkeep once the shutdown began."""
+    if _boot_open_stop.is_set():
+        raise _UpkeepStopped
+
+
+def _stops_at_shutdown(upkeep: Callable[[], None]) -> Callable[[], None]:
+    """Row 1285: the upkeep ended by :func:`_upkeep_gate` says so in one line and returns, on whichever thread it runs."""
+
+    @functools.wraps(upkeep)
+    def run() -> None:
+        try:
+            upkeep()
+        except _UpkeepStopped:
+            _airplane_steps_of_a_stopped_upkeep()
+            if not sys.is_finalizing():
+                logger.info("the startup upkeep stopped at the shutdown; its remaining steps run at the next start")
+
+    return run
+
+
+def _airplane_steps_of_a_stopped_upkeep() -> None:
+    """Row 1285: the upkeep's two airplane steps, for an upkeep the shutdown stopped before it reached them, so a stop never skips an
+    airplane step: the socket guard is installed (idempotent) and, unless ``OO_NO_SCHEDULER=1`` (the processes that manage the kill
+    switch themselves), the kill switch is engaged, under the upkeep's own rule: never over an operator's crossing online since this
+    boot, never again when already engaged. Local only, no network. Never raises."""
+    try:
+        from src.ingest.airplane import install_airplane_socket_guard
+
+        install_airplane_socket_guard()
+    except Exception as exc:  # noqa: BLE001 - a shutdown-time step never raises
+        log_failure(logger, "could not install the airplane socket guard at a stopped upkeep", exc, level=logging.ERROR)
+    if os.getenv("OO_NO_SCHEDULER", "0") == "1":
+        return
+    try:
+        from src.ingest import activate_kill_switch, crossed_online_since_boot, kill_switch_active
+
+        if not kill_switch_active() and not crossed_online_since_boot():
+            activate_kill_switch()
+    except Exception as exc:  # noqa: BLE001 - a shutdown-time step never raises
+        log_failure(logger, "could not engage airplane mode at a stopped upkeep", exc, level=logging.WARNING)
+
+
 
 def _stop_background_open(timeout: float) -> threading.Thread | None:
     """For the shutdown (Opus read of #2695): ask the background open to stop at its next step and wait for it up to ``timeout``.
     Returns its thread when it is still running (the shutdown then closes the database to it), else None. Never raises."""
     try:
-        _boot_open_stop.set()
+        with _upkeep_say_lock:  # row 1285: an upkeep's "started" line is either said before this or not at all
+            _boot_open_stop.set()
+        try:
+            from src.api import boot_sequence
+
+            boot_sequence.stop()  # row 1285: the boot sequence runs no further step
+        except Exception:  # noqa: BLE001 - a shutdown step never raises  # nosec B110
+            pass
         t = _boot_open_thread
         if t is None or not t.is_alive():
             return None
@@ -227,6 +289,31 @@ def _stop_background_open(timeout: float) -> threading.Thread | None:
         return t if t.is_alive() else None
     except Exception:  # noqa: BLE001 - a shutdown step never raises
         return None
+
+
+#: Row 1285: the startup upkeep's daemon threads: the unlock's upkeep (``api/unlock._finish_unlock``), the background open that runs
+#: it after a plain or headless start (``oo-boot-open``, also waited for first, by ``_stop_background_open``) and the boot sequence
+#: the upkeep starts (``api/boot_sequence``).
+_UPKEEP_THREADS = ("oo-startup-upkeep", "oo-boot-open", "oo-boot-sequence")
+
+
+def _join_upkeep_threads(timeout: float) -> list[str]:
+    """For the shutdown (row 1285), after the stop is set: wait for the upkeep's threads to end at their next step, against ONE
+    deadline. A daemon thread still writing its log while the interpreter finalised could abort the process at exit (CPython's
+    "could not acquire lock for <stderr> at interpreter shutdown"). Returns the names still running. Never raises."""
+    left: list[str] = []
+    try:
+        deadline = time.monotonic() + max(0.0, timeout)
+        me = threading.current_thread()
+        for t in threading.enumerate():
+            if t is me or t.name not in _UPKEEP_THREADS:
+                continue
+            t.join(max(0.0, deadline - time.monotonic()))
+            if t.is_alive():
+                left.append(t.name)
+    except Exception:  # noqa: BLE001 - a shutdown step never raises  # nosec B110
+        pass
+    return left
 
 
 def _opening_gate_closed() -> bool:
@@ -481,18 +568,25 @@ def _refresh_segment_run_token(when: str) -> None:
 
 
 @_ends_the_check_wait
+@_stops_at_shutdown
 def _run_startup_upkeep() -> None:
     """The post-``init_db`` startup work (planner stats, error log, janitor, seeds,
     metrics, cache warm, airplane). Split out so the unlock path can run it in a
     background thread while the DB is already queryable. Every step is best-effort
-    and idempotent; phases are published for the unlock progress view."""
+    and idempotent; phases are published for the unlock progress view.
+
+    Row 1285: once the shutdown began, the upkeep ends at its next step (``_upkeep_gate``) and says so once. On its daemon thread it
+    used to run its remaining steps after the shutdown, each refused the database and logged with a traceback (and "started" after
+    "shut down cleanly"), and a thread writing to stderr while the interpreter finalised could abort the process at exit."""
     from src.api.startup_status import mark_phase
 
-    _arm_database_check()
+    _arm_database_check()  # first, before any stop check: once the upkeep has started, a check owed after an unclean end is written down
+    _upkeep_gate()
     # R742: stores left plaintext beside an encrypted library (an encryption whose later steps failed, before or after this fix)
     # are finished here, under the key just proven, in the background like the rest of the upkeep. A store that fails stays pending,
     # is logged by class, and the app stays usable; Settings and the doctor say which.
     _key = None
+    _upkeep_gate()
     try:
         from src.database.connect import get_passphrase
 
@@ -504,11 +598,14 @@ def _run_startup_upkeep() -> None:
             at_rest_state.finish_pending(_key)
     except Exception as exc:  # noqa: BLE001 - upkeep must never block startup
         log_failure(logger, "finishing the at-rest encryption of the other stores failed", exc, _key, level=logging.WARNING)
+    _upkeep_gate()
     _refresh_segment_run_token("start")
+    _upkeep_gate()
     mark_phase("refreshing search statistics")
     # Query-planner statistics (performance batch 2026-06-12): bounded ANALYZE
     # on first boot at a schema, PRAGMA optimize after — best-effort, never
     # blocks startup, and repeat boots are near-free.
+    _upkeep_gate()
     try:
         from src.database.maintenance import optimize_at_boot
         from src.database.session import engine as _engine
@@ -520,6 +617,7 @@ def _run_startup_upkeep() -> None:
     # init_db already bumped the epoch and marked the counters estimated (src/analytics/quarantine_transition.py),
     # so this runs here, after the store is queryable on the unlock path, rather than holding the store closed:
     # tens of seconds on a large store. Best-effort and idempotent; a failure keeps the counters marked estimated.
+    _upkeep_gate()
     try:
         from src.analytics.quarantine_transition import heal_r101_transition
         from src.database.session import engine as _r101_engine
@@ -527,6 +625,7 @@ def _run_startup_upkeep() -> None:
         heal_r101_transition(_r101_engine)
     except Exception as exc:  # noqa: BLE001 - upkeep must never block startup
         log_failure(logger, "R101 keyword counter recompute failed", exc, level=logging.WARNING)
+    _upkeep_gate()
     _say_leftover_copies()
     # The re-index BACKLOG, stated at boot (the mandatory guard on the 2026-07-29
     # option-(a) ruling). Since the merge no longer copies the incoming corpus's
@@ -534,6 +633,7 @@ def _run_startup_upkeep() -> None:
     # everywhere, but it trades a bounded staleness for an UNBOUNDED invisibility if
     # the backlog is ever lost. So it is said out loud once per boot, and a read
     # FAILURE is said too rather than passing for "nothing pending".
+    _upkeep_gate()
     try:
         from src.backup.merge import reindex_backlog
 
@@ -555,14 +655,17 @@ def _run_startup_upkeep() -> None:
         log_failure(logger, "re-index backlog check failed", exc, level=logging.WARNING)
     # R830 (row 408 PR 3): imported articles still queued for the junk screening (the app stopped before the background worker
     # reached them) are screened now, off the startup path; the worker yields to an import. OO_SCREENING_AUTOSTART=0 declines it.
+    _upkeep_gate()
     from src.analytics.screening_drain import kick_if_pending
 
     kick_if_pending()
     # Row 1085 (R1055): a confirmation of sample-checked articles the person started and did not stop resumes, off the startup path.
+    _upkeep_gate()
     from src.analytics.sample_confirm import resume_if_requested
 
     resume_if_requested()
     # Row 1093 (R1057): the search top lists are built in the background, idle only, from two minutes after this on.
+    _upkeep_gate()
     try:
         from src.database.fts_top import BUILDER as _top_lists
 
@@ -573,6 +676,7 @@ def _run_startup_upkeep() -> None:
     # R827 R7(a) / R830 stop rule (3): an import activation checked only on the tables it wrote, whose whole-file
     # check never ran (the process stopped first), is checked once here, read-only, in the background. A failure
     # names the run's safety copy as the state to return to, in the import dialog's last-run status.
+    _upkeep_gate()
     try:
         from src.backup.merge import unverified_activation
 
@@ -588,6 +692,7 @@ def _run_startup_upkeep() -> None:
         log_failure(logger, "could not start the owed whole-file check of the corpus", exc, level=logging.WARNING)
 
     # Rolling WARNING+ error log (the debug bundle's heart) — best-effort.
+    _upkeep_gate()
     try:
         from src.monitoring.errorlog import install as _install_errorlog
 
@@ -596,6 +701,7 @@ def _run_startup_upkeep() -> None:
         log_failure(logger, "could not install the error-log handler", exc, level=logging.WARNING)
     # Slow-query listener (recursive-augmentation log #3) — records statements slower
     # than OO_SLOW_QUERY_MS into a bounded ring buffer; SQL shape only, best-effort.
+    _upkeep_gate()
     try:
         from src.database.session import engine as _sq_engine
         from src.monitoring.slowquery import install as _install_slowquery
@@ -604,6 +710,7 @@ def _run_startup_upkeep() -> None:
     except Exception as exc:  # noqa: BLE001 - instrumentation must never block startup
         log_failure(logger, "could not install the slow-query listener", exc, level=logging.WARNING)
     # Reclaim staging dirs orphaned by a crashed restore (DB-reliability batch).
+    _upkeep_gate()
     try:
         from src.backup.artifact import cleanup_stale_staging
 
@@ -615,6 +722,7 @@ def _run_startup_upkeep() -> None:
     # R799 (row 338): a plaintext snapshot's private folder a crash left in the data folder (and beside the library when that sits
     # inside it) is removed, only under the conditions the sweep lists; anything else with its name start is logged, masked, and
     # left. One changed in the last minutes is left for the off-peak sweep (src/scheduler/maintenance.py), which runs it again.
+    _upkeep_gate()
     try:
         from src.api.unlock import main_db_path as _snap_db_path
         from src.database.connect import sweep_snapshot_leftovers
@@ -630,6 +738,7 @@ def _run_startup_upkeep() -> None:
     # for aged pre-restore-*.db safety-net snapshots, but an instance that
     # restarts occasionally may not accumulate much scheduler idle time before
     # the next restart -- sweep once at boot too, beside the janitor above.
+    _upkeep_gate()
     try:
         from src.backup.merge import prune_pre_restore_snapshots_by_age
 
@@ -640,6 +749,7 @@ def _run_startup_upkeep() -> None:
         log_failure(logger, "pre-restore snapshot age sweep failed", exc, level=logging.WARNING)
     # Bundled initial super-groups (maintainer-ruled 2026-06-11): created only
     # where missing; the user's own curation always wins. Offline, best-effort.
+    _upkeep_gate()
     try:
         from src.analytics.supergroup_seed import seed_supergroups
 
@@ -655,6 +765,7 @@ def _run_startup_upkeep() -> None:
     # EVERY unlock, and the seed is idempotent (dedup by domain), so it fills the
     # ~3,200-source catalog once and is near-free on later boots. Data collection is
     # the heart of the project — it must have sources. Gated by OO_AUTOSEED.
+    _upkeep_gate()
     if os.getenv("OO_AUTOSEED", "1") != "0":
         from src.api.startup_status import mark_phase as _mp
 
@@ -717,6 +828,7 @@ def _run_startup_upkeep() -> None:
     # by an imported history on its own (rule 12 = b). Every change is kept in a revert
     # record. Not gated by OO_AUTOSEED: it is a reconciliation of history, not a seed;
     # OO_QUALIFICATION_AUTO_REPAIR=0 (set only by the test conftest) switches it off.
+    _upkeep_gate()
     try:
         from src.catalog.qualification_integrity import auto_repair_inversions
 
@@ -731,6 +843,7 @@ def _run_startup_upkeep() -> None:
     # The inversions that repair leaves (a verdict measured here that an imported history disagrees
     # with) are listed for an EARLY LOCAL RE-CHECK: the qualification pass takes them ahead of its
     # ordinary queue, within its own budget. Changes no verdict; local database only.
+    _upkeep_gate()
     try:
         from src.catalog.qualification_integrity import flag_inversions_for_recheck
 
@@ -739,6 +852,7 @@ def _run_startup_upkeep() -> None:
             logger.info("%d source(s) flagged for an early local re-check.", flagged["flagged"])
     except Exception as exc:  # noqa: BLE001 - an ordering hint that could not be written never blocks startup
         log_failure(logger, "could not flag qualification inversions for re-check at startup", exc, level=logging.WARNING)
+    _upkeep_gate()
     try:
         from src.api.startup_status import mark_phase as _mp
 
@@ -757,6 +871,7 @@ def _run_startup_upkeep() -> None:
     # background thread — the SAME local DB read, just moved off the user's first click.
     # Non-blocking, best-effort, zero network. Gated by OO_NO_SCHEDULER so tests/headless
     # setups (which run synchronously and manage their own state) skip the bg thread.
+    _upkeep_gate()
     if os.getenv("OO_NO_SCHEDULER", "0") != "1":
         import threading
 
@@ -767,7 +882,10 @@ def _run_startup_upkeep() -> None:
                 with session_scope() as session:  # own session: created inside the thread
                     warm_cache(session)
             except Exception as exc:  # noqa: BLE001 - a cache warm must never affect the app
-                log_failure(logger, "boot-time insights cache warm failed", exc, level=logging.WARNING)
+                if not _boot_open_stop.is_set():
+                    log_failure(logger, "boot-time insights cache warm failed", exc, level=logging.WARNING)
+                elif not sys.is_finalizing():  # row 1285: ended by the shutdown: the class only, no traceback
+                    logger.info("boot-time insights cache warm ended during the shutdown (%s)", type(exc).__name__)
 
         # The warm-up, the rollup's first build and the re-index resume run one after the other
         # in this one thread (diagnostics cause C: all three at once got the process killed).
@@ -796,6 +914,8 @@ def _run_startup_upkeep() -> None:
     # costs nothing during collection. It is installed whatever OO_NO_SCHEDULER says
     # (R646): a headless instance an operator later takes offline needs it as much as a
     # desktop one, and OO_AIRPLANE_SOCKET_GUARD=0 is the only switch that leaves it out.
+    # Row 1285: no stop check before these two steps (an upkeep stopped earlier runs them in ``_stops_at_shutdown``): a stop never
+    # skips an airplane step.
     try:
         from src.ingest.airplane import install_airplane_socket_guard
 
@@ -858,10 +978,13 @@ def _run_startup_upkeep() -> None:
 
     # The seeding above parsed each catalogue once and kept the parse for the second seed of a plaintext launch; it is not
     # kept for the life of the server (later reads parse as they always did).
+    _upkeep_gate()
     from src.ingest.seed_sources import forget_parsed_catalogues
 
     forget_parsed_catalogues()
-    logger.info(f"Open Omniscience API {APP_VERSION} started")
+    with _upkeep_say_lock:  # row 1285: never after the shutdown's "shut down cleanly"
+        _upkeep_gate()
+        logger.info(f"Open Omniscience API {APP_VERSION} started")
 
 
 @asynccontextmanager
@@ -902,6 +1025,12 @@ async def lifespan(app: FastAPI):
         log_failure(logger, "could not reset the shutdown's job refusal", exc, level=logging.WARNING)
     # Row 1076: a stop an earlier lifespan of this process set (its shutdown) never reaches this start's upkeep.
     _boot_open_stop.clear()
+    try:
+        from src.api import boot_sequence as _boot_sequence
+
+        _boot_sequence.allow()  # row 1285: likewise for the boot sequence's stop
+    except Exception as exc:  # noqa: BLE001 - never blocks a start
+        log_failure(logger, "could not reset the boot sequence's stop", exc, level=logging.WARNING)
     # Row 840: the same for the download retries' timers, which a process on its way out no longer starts.
     try:
         from src.ingest.download_retry import allow_retry_timers
@@ -1185,6 +1314,15 @@ async def lifespan(app: FastAPI):
         stop_forkserver()
     except Exception as exc:  # noqa: BLE001 - best-effort shutdown
         log_failure(logger, "Error ending the re-index worker processes on shutdown", exc, level=logging.WARNING)
+    # Row 1285: the startup upkeep (an unlock's, or the background open's) and the boot sequence were told to stop with the background
+    # open (their next step does not start) and their long steps by the stops above (the check, the index build, the top lists, the
+    # repair, the jobs); they are waited for here, up to 10 s more, while the database is still open to them, so none is still logging
+    # when the interpreter finalises. Here rather than first, so those stops have already reached their steps: the wait costs nothing
+    # when no upkeep runs, and the full 10 s only when a step with no stop of its own (the cache warm-up, the rollup's first build,
+    # the first catalogue seed, the background open's init_db) is still running. One still running is closed to the database below.
+    _upkeep_left = _join_upkeep_threads(10.0)
+    if _upkeep_left:
+        logger.warning("startup upkeep still running at the shutdown disposal: %s", ", ".join(_upkeep_left))
     # A job past the deadline keeps its thread, and the disposal below would not stop it writing: the pool opens a fresh connection on
     # its next checkout. From here on the database is closed to jobs (those threads by name, any job thread, their helper threads and
     # the manual collection pass), whatever the wait found, even if the wait itself failed (R689).
