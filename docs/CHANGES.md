@@ -65,10 +65,10 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   to 0.6.0 from a search read its words literally and could hold fewer articles than Search listed; make them again
   with 0.7.0, which reads the query as Search reads it.
 - **Bundles and appendices made from a filtered search or analysis window** (row 1223): those made by 0.2.0 to 0.6.0
-  hold every article the query matched, whatever source, language or date filters were set; make them again with 0.7.0,
-  which applies the filters and names each one in the file.
+  ignored the source, language, date and other filters set beside the query; make them again with 0.7.0, which applies
+  the filters and names each one in the file.
 - **Hashes in a methods appendix** (row 1313): the Content SHA-256 column printed by 0.2.0 to 0.6.0 is the hash the app
-  keeps with the article, which for many web pages and for hazard reports is not the SHA-256 of the stored text; make
+  keeps with the article, which for many web pages (and for hazard reports, from 0.3.0) is not the SHA-256 of the stored text; make
   the appendix again with 0.7.0, which computes it from the stored text.
 - No analysis stage changed version in this release, so no re-analysis is asked for.
 
@@ -137,7 +137,9 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   the query's words literally, so they could hold fewer articles than Search listed.
 - **Exports from a filtered view hold that view** (rows 1180, 1223): a signed evidence bundle or methods appendix made
   from Search or the analysis window holds only the articles that pass the filters set beside the query, and the file,
-  its review and the appendix name each filter. A view that includes quarantined items is refused and says so.
+  its review and the appendix name each filter. A view that includes quarantined items is refused and says so. The
+  "Show" choice above the analysis window's list of articles only changes that list: it is no filter of the analysis, and
+  the file holds the whole analysis.
 - **Methods appendix text and hashes** (rows 1181, 1313): notes, titles, source names, addresses and the case name are
   shown as text and can no longer add lines, columns or links of their own; the Content SHA-256 is computed from the
   stored text, and a new column says what the hash kept with the article is.
@@ -394,8 +396,7 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
 - **Evidence bundles and methods appendices from a search, in other languages** (row 1222; added after the release
   commit): a methods appendix or evidence bundle made from a search reads the query's words literally, while Search
   also adds forms in other languages, so the file can hold fewer articles than Search listed. This is in 0.4.0 to
-  0.6.0. Fixed in 0.7.0 for how the query is read (the Search tab's source, language and date filters still do not
-  reach the file: row 1180).
+  0.6.0. Fixed in 0.7.0.
 - **Backups marked Verified** (row 1031; added after the release commit): in 0.4.0, 0.5.0 and 0.6.0 a backup marked
   Verified may have been re-read from this computer's own cache, so a drive that stored different bytes might not
   show; parity and the checksums a restore reads still check the drive. 0.7 says Written and re-read where it cannot

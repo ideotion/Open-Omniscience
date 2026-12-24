@@ -19,14 +19,14 @@ import json
 import subprocess
 import sys
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
 from src.api.main import app
-from src.database.models import Article, Source
+from src.database.models import Article, ArticleMentionedDate, Source
 from src.database.session import init_db, session_scope
 from src.reporting import evidence as ev
 from src.reporting import evidence_scope
@@ -49,7 +49,8 @@ def _seed(marker: str) -> dict:
         names = []
         for n in range(2):
             domain = f"filters-{n}-{uuid.uuid4().hex[:8]}.example"
-            src = Source(name=f"Filters {n} {domain}", domain=domain, language="en", country="FR" if n else "DE")
+            src = Source(name=f"Filters {n} {domain}", domain=domain, language="en", country="FR" if n else "DE",
+                         region="europe" if n else "asia")
             s.add(src)
             s.flush()
             names.append((src.id, src.name))
@@ -59,9 +60,12 @@ def _seed(marker: str) -> dict:
                 a = Article(url=f"https://{domain}/a/{i}", canonical_url=f"https://{domain}/a/{i}", source_id=src.id,
                             title=f"harbour {marker} {i}", content=f"harbour {marker} body {i} " * (4 + 40 * (i % 3 == 0)),
                             language=lang, published_at=datetime(year, 3, 1 + i), word_count=20 if i % 3 else 400,
+                            created_at=datetime(2025, 5, 1 + i, 14), sentiment_label=("positive", "negative")[i % 2],
                             hash=uuid.uuid4().hex + uuid.uuid4().hex)
                 s.add(a)
                 s.flush()
+                if i < 6:
+                    s.add(ArticleMentionedDate(article_id=a.id, mentioned_on=date(1945 + i, 8, 6)))
                 out["ids"].append(a.id)
         out["sources"] = names
     return out
@@ -91,6 +95,13 @@ def _items(bundle: dict) -> set[int]:
     # the record is the form the filter was applied in (a country code as the search normalises it)
     ({"countries": "FR"}, {"countries": ["FRA"]}),
     ({"countries": "fr"}, {"countries": ["FRA"]}),
+    # every other filter of the window: one lost on the way would sign a wider file unseen
+    ({"regions": "europe"}, {"regions": ["europe"]}),
+    ({"collected_from": "2025-05-04"}, {"collected_from": "2025-05-04"}),
+    ({"collected_to": "2025-05-04"}, {"collected_to": "2025-05-04"}),
+    ({"sentiment": "negative"}, {"sentiments": ["negative"]}),
+    ({"mentions_from": "1947-01-01"}, {"mentions_from": "1947-01-01"}),
+    ({"mentions_to": "1947-01-01"}, {"mentions_to": "1947-01-01"}),
 ])
 def test_the_file_holds_the_set_the_filtered_search_lists(key_path, filters, record):
     marker = "flt" + uuid.uuid4().hex[:10]
