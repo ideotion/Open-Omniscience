@@ -260,7 +260,7 @@ def _list_of(con: Any, term: str, totals: Any, weights: tuple[float, float],
         for rid, sz in con.execute(
             "SELECT id, sz FROM article_fts_docsize WHERE id IN (SELECT value FROM json_each(?))", (gr._ids_json(ids[at : at + gr._CHUNK]),)
         ):
-            lengths[int(rid)] = sum(gr._varints(bytes(sz or b"")))
+            lengths[int(rid)] = gr._row_length(sz)
     got = fts_top._entries(rows, lengths, totals, hits, weights, depth)
     if got is None:
         return None
@@ -710,7 +710,8 @@ def parts_page(session: Any, seg_set: Any, plan: Any, k: int, *, weights: tuple[
             if got is not None and any(lo <= i <= hi for i in got.lengths for lo, hi in ranges):
                 raise _No("overlap")  # a part's number in the main file: the part's row is the one listed (segment_search)
             files = ([got] if got is not None else []) + _prepare_parts(stack, seg_set, part_gate, leaving, plan, k, (wt, wb), tok, watch)
-            return _rank(files, plan, k, (wt, wb), check_bound, no, outcome)
+            with gr.scoring_budget():
+                return _rank(files, plan, k, (wt, wb), check_bound, no, outcome, watch)
         except _No as exc:
             return no(exc.reason)
         except gr.TextMoved:
@@ -767,7 +768,7 @@ def lifted_bound(b: float, idf_then: float, avgdl_then: float, idf_now: float, a
 
 
 def _rank(files: list[_File], plan: Any, k: int, weights: tuple[float, float], check_bound: bool,
-          no: Callable[[str], Any], outcome: list | None) -> tuple[list[int], dict[int, int]] | None:
+          no: Callable[[str], Any], outcome: list | None, watch: Any = None) -> tuple[list[int], dict[int, int]] | None:
     from src.database import fts_top
     from src.database import global_rank as gr
 
@@ -842,7 +843,8 @@ def _rank(files: list[_File], plan: Any, k: int, weights: tuple[float, float], c
             return no("too_many_reads")
         for f in {id(owner[i]): owner[i] for i in batch}.values():
             mine = [i for i in batch if owner[i] is f]
-            lens, got = gr._read_candidates(f.reads, plan.phrases, mine, f.totals, {p.match: f.hits.get(p.index, 0) for p in plan.phrases})
+            lens, got = gr._read_candidates(f.reads, plan.phrases, mine, f.totals, {p.match: f.hits.get(p.index, 0) for p in plan.phrases},
+                                            go_on=None if watch is None else (lambda: gr._watched(watch)))
             for i in mine:  # the score loop runs once per counted word: a size or count no article has is never scored
                 d = lens.get(i, f.lengths.get(i, 0))
                 if d > MAX_ROW_TOKENS or any(sum(got.get(p.match, {}).get(i, (0, 0))) > d for p in plan.phrases):

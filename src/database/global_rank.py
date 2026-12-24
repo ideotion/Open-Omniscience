@@ -44,6 +44,7 @@ store in memory too, dropped when the read ends. A file whose statistics cannot 
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import math
 import re
@@ -51,7 +52,7 @@ import threading
 from array import array
 from bisect import bisect_left
 from collections import OrderedDict
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -64,6 +65,25 @@ B = 0.75
 MIN_DEPTH = 200
 #: Rows per ``rowid IN`` statement (json_each, one bound parameter).
 _CHUNK = 5_000
+
+# Row 1270: work a damaged or forged library file could make long, in Python or inside one SQL step, where no statement
+# deadline can stop it. Every bound is far above what an honest library needs; past one, the read is refused (UnusableValue)
+# or made the other way, and the search ranks as it did before these reads existed.
+
+#: The longest blob an honest index stores for a row's sizes (a varint of 9 bytes at most per column, two columns), and for its
+#: averages record (the row count, then a total per column).
+_SIZE_BLOB_MAX = 2 * 9
+_AVERAGES_BLOB_MAX = 3 * 9
+#: The most scoring steps one :func:`_freq` may take when the weights are not whole numbers (one step a counted word, about
+#: 25 ns): about half a second. No article holds a phrase this often.
+_FREQ_STEPS_MAX = 1 << 24
+#: The same over one page's scoring (:func:`scoring_budget`): about a second.
+_PAGE_STEPS_MAX = 1 << 25
+#: The most text (characters) and phrase instances :func:`_read_candidates` puts through its in-memory index in one call.
+_SCRATCH_TEXT_MAX = 64_000_000
+_SCRATCH_INSTANCES_MAX = 2_000_000
+#: Python steps between two looks at the request's deadline and memory stop.
+_LOOK_EVERY = 20_000
 
 # --------------------------------------------------------------------------- #
 # The compiled MATCH as a tree (the grammar ``fts._render`` writes, nothing more)
@@ -293,6 +313,19 @@ def _varint(buf: bytes, i: int) -> tuple[int, int]:
     return (v << 8) | buf[i], i + 1
 
 
+class UnusableValue(ArithmeticError):
+    """A stored value no index build writes, or one that would take unbounded work to use (row 1270). The caller ranks another
+    way; it is never a failed search."""
+
+
+def _row_length(sz: Any) -> int:
+    """A row's token count from its ``article_fts_docsize`` blob."""
+    blob = bytes(sz or b"") if isinstance(sz, bytes | bytearray | memoryview | None) else None
+    if blob is None or len(blob) > _SIZE_BLOB_MAX:
+        raise UnusableValue("a row size no index build writes")
+    return sum(_varints(blob))
+
+
 def _varints(buf: bytes) -> list[int]:
     out, i = [], 0
     while i < len(buf):
@@ -316,7 +349,9 @@ def file_totals(con: Any) -> FileTotals | None:
     avg = got.get(1)
     if not avg:
         return None
-    vals = _varints(bytes(avg))
+    if not isinstance(avg, bytes) or len(avg) > _AVERAGES_BLOB_MAX:
+        raise UnusableValue("an averages record no index build writes")
+    vals = _varints(avg)
     rows, tokens = vals[0], sum(vals[1:])
     if rows <= 0:
         return None
@@ -442,7 +477,7 @@ def file_counts_scan(con: Any, label: Any, phrases: Sequence[Phrase], ids: Seque
         for rid, sz in con.execute(
             "SELECT id, sz FROM article_fts_docsize WHERE id IN (SELECT value FROM json_each(:ids))", {"ids": part}
         ):
-            lengths[int(rid)] = sum(_varints(bytes(sz or b"")))
+            lengths[int(rid)] = _row_length(sz)
     for p in phrases:
         pr = rows[p.index]
         local_idf = idf(totals.rows, hits[p.index])
@@ -482,8 +517,34 @@ def shared_stats(files: Iterable[FileCounts], phrases: Sequence[Phrase]) -> Shar
     )
 
 
+_STEPS = threading.local()
+
+
+@contextlib.contextmanager
+def scoring_budget() -> Iterator[None]:
+    """Hold every :func:`_freq` loop in the block, on this thread, to :data:`_PAGE_STEPS_MAX` steps together."""
+    before = getattr(_STEPS, "left", None)
+    _STEPS.left = _PAGE_STEPS_MAX
+    try:
+        yield
+    finally:
+        _STEPS.left = before
+
+
 def _freq(title: int, body: int, weights: tuple[float, float]) -> float:
-    """``aFreq``: one weight added per instance, title instances first (column 0), as ``fts5Bm25Function`` adds them."""
+    """``aFreq``: one weight added per instance, title instances first (column 0), as ``fts5Bm25Function`` adds them. With
+    whole-number weights (the default 4 and 1) every partial sum is exact below 2^53, so the additions are one product: the
+    same number, without a step per instance (row 1270). Other weights are added one by one, within the bounds above."""
+    if weights[0].is_integer() and weights[1].is_integer():
+        exact = title * int(weights[0]) + body * int(weights[1])
+        if exact < 1 << 53:
+            return float(exact)
+    steps = title + body
+    left = getattr(_STEPS, "left", None)
+    if steps > _FREQ_STEPS_MAX or (left is not None and steps > left):
+        raise UnusableValue("more counted words than a page may score")
+    if left is not None:
+        _STEPS.left = left - steps
     a = 0.0
     for _ in range(title):
         a += weights[0]
@@ -582,6 +643,14 @@ def _reproduces(
     return True
 
 
+def _watched(watch: Any) -> None:
+    """Raise the request's typed error when its deadline or memory stop has come (asked between Python steps)."""
+    if not watch.check():
+        return
+    watch.raise_if_stopped()
+    raise UnusableValue("the read was cancelled")
+
+
 def reorder(
     session: Any, seg_set: Any, hits: Any, ordered: list[int], *, page_end: int, watch: Any = None,
 ) -> tuple[list[int], bool]:
@@ -591,6 +660,13 @@ def reorder(
     True with the new order when it is exact.
 
     The rows past ``page_end`` follow, in their merged order: a later page asks again with its own ``page_end``."""
+    with scoring_budget():
+        return _reorder(session, seg_set, hits, ordered, page_end=page_end, watch=watch)
+
+
+def _reorder(
+    session: Any, seg_set: Any, hits: Any, ordered: list[int], *, page_end: int, watch: Any,
+) -> tuple[list[int], bool]:
     from src.database import fts
     from src.database import segment_search as ss
 
@@ -612,13 +688,14 @@ def reorder(
     depth = max(MIN_DEPTH, int(page_end))
     files = [SHARED, *sorted((s.seg_no for s in seg_set.segments), reverse=True)]
     reads = _SessionReads(session)
+    go_on = None if watch is None else (lambda: _watched(watch))
 
     def read(wanted: dict[int, list[int]]) -> dict[int, FileCounts | None] | None:
         out: dict[int, FileCounts | None] = {}
 
         def one(seg_no: int, con: Any) -> FileCounts | None:
             ss._go_on(seg_set, con)
-            return file_counts(con, (id(seg_set), seg_no), phrases, wanted.get(seg_no, []))
+            return file_counts(con, (id(seg_set), seg_no), phrases, wanted.get(seg_no, []), go_on=go_on)
 
         segs = [f for f in wanted if f != SHARED]
         # One thread: the reads build a Python array per row, and two threads would take turns at the interpreter lock row
@@ -628,7 +705,7 @@ def reorder(
             return None
         out.update(got)
         if SHARED in wanted:
-            out[SHARED] = file_counts(reads, (id(seg_set), SHARED), phrases, wanted[SHARED])
+            out[SHARED] = file_counts(reads, (id(seg_set), SHARED), phrases, wanted[SHARED], go_on=go_on)
         return out
 
     try:
@@ -730,6 +807,7 @@ class _Scratch:
     def __init__(self, tokenize: str) -> None:
         import sqlite3
 
+        self.instances = 0  # read so far, over every phrase
         self.con = sqlite3.connect(":memory:")
         self.con.execute("PRAGMA temp_store = MEMORY")  # a sort or index build of article text never spills to a temp file
         self.con.execute(f"CREATE VIRTUAL TABLE scratch_rows USING fts5(title, content, {tokenize})")  # nosec B608 # the file's own option
@@ -760,8 +838,15 @@ def prefix_successor(prefix: str) -> str | None:
     return None
 
 
-def _instances(sc: _Scratch, col: str | None, first: bool, toks: list[str], prefix: bool) -> dict[int, list[int]]:
-    """Per candidate, ``[title, body]`` instance counts of the phrase ``toks`` (the last token a prefix when ``prefix``)."""
+class _TooMuch(Exception):
+    """The candidates hold more text, or more instances of the phrases, than the in-memory index may take (row 1270)."""
+
+
+def _instances(
+    sc: _Scratch, col: str | None, first: bool, toks: list[str], prefix: bool, go_on: Callable[[], None] | None = None,
+) -> dict[int, list[int]]:
+    """Per candidate, ``[title, body]`` instance counts of the phrase ``toks`` (the last token a prefix when ``prefix``).
+    :class:`_TooMuch` past :data:`_SCRATCH_INSTANCES_MAX` instances of the call's words together (``sc.instances``)."""
     if not toks:
         return {}
     last = len(toks) - 1
@@ -776,6 +861,12 @@ def _instances(sc: _Scratch, col: str | None, first: bool, toks: list[str], pref
         else:
             rows = sc.con.execute("SELECT doc, col, offset FROM scratch_rows_i WHERE term = ?", (tok,))
         for doc, c, off in rows:
+            sc.instances += 1
+            if sc.instances % _LOOK_EVERY == 0:
+                if sc.instances > _SCRATCH_INSTANCES_MAX:
+                    raise _TooMuch
+                if go_on is not None:
+                    go_on()
             pos.setdefault((int(doc), str(c), i), set()).add(int(off))
     out: dict[int, list[int]] = {}
     for (doc, c, i), offs in pos.items():
@@ -792,16 +883,23 @@ def _instances(sc: _Scratch, col: str | None, first: bool, toks: list[str], pref
     return out
 
 
-def file_counts(con: Any, label: Any, phrases: Sequence[Phrase], ids: Sequence[int]) -> FileCounts | None:
+def file_counts(
+    con: Any, label: Any, phrases: Sequence[Phrase], ids: Sequence[int], *, go_on: Callable[[], None] | None = None,
+) -> FileCounts | None:
     """What the shared-weights score needs for ``ids`` in one file (None: the file's index is empty). As
     :func:`file_counts_scan`, without keeping or scoring every matching row (row 1092): each phrase's ``nHit`` counted
     inside the index, the candidates' instance counts read from a small in-memory index of their own indexed values.
     What one search learnt of a row (its length, its instance counts) is kept per file state, so the next search with
-    the same rows reads only the rows it has not seen; bounded by entries kept (:data:`_CAND_MAX`)."""
+    the same rows reads only the rows it has not seen; bounded by entries kept (:data:`_CAND_MAX`).
+    ``go_on`` is asked between Python steps and raises to stop (the request's deadline)."""
     totals = file_totals(con)
     if totals is None:
         return None
-    hits = {p.index: _phrase_docs(con, label, totals, p) for p in phrases}
+    hits: dict[int, int] = {}
+    for p in phrases:
+        if go_on is not None:
+            go_on()  # many short counts in a row never reach one statement's own look at the deadline
+        hits[p.index] = _phrase_docs(con, label, totals, p)
     after = file_totals(con)
     if after is None or after.key != totals.key:  # written while the phrases were counted: no count under the old key
         _forget(label, totals.key)
@@ -819,7 +917,7 @@ def file_counts(con: Any, label: Any, phrases: Sequence[Phrase], ids: Sequence[i
     if known is not None:
         return FileCounts(totals, hits, lengths, counts)
     todo = todo or sorted(set(ids))
-    fresh = _read_candidates(con, phrases, todo, totals, {p.match: hits[p.index] for p in phrases})
+    fresh = _read_candidates(con, phrases, todo, totals, {p.match: hits[p.index] for p in phrases}, go_on=go_on)
     after = file_totals(con)
     if after is None or after.key != totals.key:
         _forget(label, totals.key)
@@ -909,7 +1007,7 @@ class TextMoved(Exception):
 
 def _read_candidates(
     con: Any, phrases: Sequence[Phrase], rows: list[int], totals: FileTotals, n_hits: dict[str, int], *,
-    from_text: bool = False,
+    from_text: bool = False, go_on: Callable[[], None] | None = None,
 ) -> tuple[dict[int, int], dict[str, dict[int, tuple[int, int]]]]:
     """The lengths of ``rows`` and every phrase's instance counts in them, by the cheaper of two exact reads (measured
     at 1M articles, 2 CPUs: a scored pass costs about 1 us per row holding the phrase, an in-memory index of the
@@ -919,9 +1017,11 @@ def _read_candidates(
     path relies on (``fts._indexed``: the kept segmenter output or the fold re-run from ``article_fts_norm``), and each row's
     per-column token counts in the small index must equal the index's own record, else :class:`TextMoved`. That catches a
     row the index holds other values for, unless they have the same token count in each column (an index out of step with
-    its triggers, which the caller refuses separately by requiring them)."""
-    from src.database.fts import _indexed
+    its triggers, which the caller refuses separately by requiring them).
 
+    Row 1270: a phrase the query repeats is read once; candidates holding more text or instances than the in-memory index may
+    take (:data:`_SCRATCH_TEXT_MAX`, :data:`_SCRATCH_INSTANCES_MAX`: no page of honest articles does) are read by the scored
+    pass instead, or refused as :class:`UnusableValue` under ``from_text``. ``go_on`` as in :func:`file_counts`."""
     lengths: dict[int, int] = {}
     counts: dict[str, dict[int, tuple[int, int]]] = {}
     for at in range(0, len(rows), _CHUNK):
@@ -929,20 +1029,49 @@ def _read_candidates(
         for rid, sz in con.execute(
             "SELECT id, sz FROM article_fts_docsize WHERE id IN (SELECT value FROM json_each(:ids))", {"ids": part}
         ):
-            lengths[int(rid)] = sum(_varints(bytes(sz or b"")))
-    if not from_text and sum(n_hits[p.match] for p in phrases) <= _SCRATCH_COST * len(rows):
-        for p in phrases:
-            counts[p.match] = _stream_counts(con, totals, p, n_hits[p.match], lengths)
-        return lengths, counts
+            lengths[int(rid)] = _row_length(sz)
+    once = list({p.match: p for p in phrases}.values())
+    if from_text or sum(n_hits[p.match] for p in once) > _SCRATCH_COST * len(rows):
+        try:
+            return lengths, _scratch_counts(con, once, rows, from_text=from_text, go_on=go_on)
+        except _TooMuch:
+            if from_text:
+                raise UnusableValue("the candidates hold too much text to read again") from None
+    for p in once:
+        if go_on is not None:
+            go_on()
+        counts[p.match] = _stream_counts(con, totals, p, n_hits[p.match], lengths)
+    return lengths, counts
+
+
+def _fill_scratch(sc: _Scratch, got: Iterable[Any], taken: int, go_on: Callable[[], None] | None) -> int:
+    for rid, title, content in got:
+        taken += len(title or "") + len(content or "")
+        if taken > _SCRATCH_TEXT_MAX:
+            raise _TooMuch
+        if go_on is not None:
+            go_on()
+        sc.con.execute("INSERT INTO scratch_rows(rowid, title, content) VALUES (?, ?, ?)", (rid, title, content))
+    return taken
+
+
+def _scratch_counts(
+    con: Any, phrases: Sequence[Phrase], rows: list[int], *, from_text: bool, go_on: Callable[[], None] | None,
+) -> dict[str, dict[int, tuple[int, int]]]:
+    """:func:`_read_candidates` by the in-memory index of the candidates' values, one article's text held at a time."""
+    from src.database.fts import _indexed
+
+    counts: dict[str, dict[int, tuple[int, int]]] = {}
     sc = _Scratch(_tokenizer_of(con))
     try:
+        taken = 0
         for at in range(0, len(rows), _CHUNK):
             part = _ids_json(rows[at : at + _CHUNK])
-            got = con.execute(
+            with contextlib.closing(con.execute(
                 f"SELECT a.id, {_indexed('a', 'title')}, {_indexed('a', 'content')} FROM articles a"  # nosec B608 # module SQL
                 " WHERE a.id IN (SELECT value FROM json_each(:ids))", {"ids": part},
-            ).fetchall()
-            sc.con.executemany("INSERT INTO scratch_rows(rowid, title, content) VALUES (?, ?, ?)", [tuple(r) for r in got])
+            )) as got:  # closed when the read stops early: no statement is left open on the library's connection
+                taken = _fill_scratch(sc, got, taken, go_on)
         if from_text:
             # Each column's token count, as the index's own record holds it (the same blob layout: both tables have the
             # columns title, content and the default columnsize).
@@ -958,11 +1087,11 @@ def _read_candidates(
                 raise TextMoved("indexed text moved")
         for p in phrases:
             col, first, text, prefix = _phrase_parts(p.match)
-            found = _instances(sc, col, first, sc.tokens(text), prefix)
+            found = _instances(sc, col, first, sc.tokens(text), prefix, go_on)
             counts[p.match] = {rid: (v[0], v[1]) for rid, v in found.items()}
     finally:
         sc.close()
-    return lengths, counts
+    return counts
 
 
 def _remember(

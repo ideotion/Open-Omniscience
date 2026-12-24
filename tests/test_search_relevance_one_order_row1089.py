@@ -220,9 +220,9 @@ def test_a_small_depth_sends_files_to_the_full_rescore_and_stays_exact(tmp_path,
     fallbacks: list[int] = []
     real = gr.file_counts
 
-    def spy(con, label, phrases, ids):
+    def spy(con, label, phrases, ids, **kw):
         fallbacks.append(len(ids))
-        return real(con, label, phrases, ids)
+        return real(con, label, phrases, ids, **kw)
 
     monkeypatch.setattr(gr, "file_counts", spy)
     cases = [{"query": q, "offset": 0, "limit": 5} for q in ("harbour", "harbour OR rail", "har*", "price index")]

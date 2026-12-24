@@ -545,7 +545,7 @@ def build_term(session: Any, term: str, *, depth: int | None = None, weights: tu
                 text("SELECT id, sz FROM article_fts_docsize WHERE id IN (SELECT value FROM json_each(:ids))"),
                 {"ids": gr._ids_json(ids[at : at + gr._CHUNK])},
             ):
-                lengths[int(rid)] = sum(gr._varints(bytes(sz or b"")))
+                lengths[int(rid)] = gr._row_length(sz)
         after = gr.file_totals(reads)
     finally:
         if reading is not None:
@@ -618,9 +618,9 @@ def _entries(rows: Sequence[Any], lengths: dict[int, int], totals: Any, hits: in
         try:
             t_n = gr._count_from(float(s_title), local_idf, float(d), avgdl)
             b_n = gr._count_from(float(s_body), local_idf, float(d), avgdl)
+            a = gr._freq(t_n, b_n, weights)
         except ArithmeticError:
             return None
-        a = gr._freq(t_n, b_n, weights)
         mine = -1.0 * (local_idf * ((a * (gr.K1 + 1.0)) / (a + gr.K1 * (1 - gr.B + gr.B * d / avgdl))))
         if abs(mine - float(s)) > 1e-12 * max(1e-12, abs(float(s))):
             return None  # the counts do not give back FTS5's score: never listed
@@ -695,6 +695,10 @@ def page(session: Any, plan: Plan, k: int, *, gate: str, weights: tuple[float, f
         return no("empty")
     if not _has_tables(session):
         return no("no_lists")
+    from src.database.maintenance import other_connection_watch
+
+    watch = other_connection_watch(session)  # the request's deadline, asked between Python steps too (row 1270)
+    go_on = None if watch is None else (lambda: gr._watched(watch))
     wt, wb = weights if weights is not None else fts._bm25_weights()
     reads = gr._SessionReads(session)
     totals = gr.file_totals(reads)
@@ -728,6 +732,8 @@ def page(session: Any, plan: Plan, k: int, *, gate: str, weights: tuple[float, f
         return no("weights", terms)
     if any(int(meta[t][9]) < k for t in terms):
         return no("deeper_than_list")
+    if any(not 0 <= int(meta[t][10]) <= int(meta[t][9]) + 1 or int(meta[t][9]) > DEPTH for t in terms):
+        return no("bad_list", terms)  # row 1270: deeper, or holding more rows, than a build writes
     avgdl = totals.tokens / totals.rows
     watermark = min(int(meta[t][6]) for t in terms)
     # ONE PREFIX ALONE (row 1104 B): no FTS5 read of the prefix at all, since each one merges every word's posting list (the
@@ -782,10 +788,12 @@ def page(session: Any, plan: Plan, k: int, *, gate: str, weights: tuple[float, f
     listed_len: dict[int, int] = {}
     by_term = {t: [p.index for p in plan.phrases if plan.terms[p.index] == t] for t in terms}
     for term, aid, tn, bn, d in session.execute(
-        text(f"SELECT term, article_id, title_n, body_n, len FROM {TOP} WHERE term IN (SELECT value FROM json_each(:t))"),  # noqa: S608  # nosec B608 # a module constant
-        {"t": _json(terms)},
+        text(f"SELECT term, article_id, title_n, body_n, len FROM {TOP} WHERE term IN (SELECT value FROM json_each(:t)) LIMIT :n"),  # noqa: S608  # nosec B608 # a module constant
+        {"t": _json(terms), "n": sum(int(meta[t][10]) for t in terms) + 1},  # more rows than the lists say are refused below
     ):
         aid = int(aid)
+        if int(tn) < 0 or int(bn) < 0:
+            return no("bad_list", terms)
         if aid in changed or aid > watermark:
             continue
         for pi in by_term[str(term)]:
@@ -814,7 +822,7 @@ def page(session: Any, plan: Plan, k: int, *, gate: str, weights: tuple[float, f
             text("SELECT id, sz FROM article_fts_docsize WHERE id IN (SELECT value FROM json_each(:ids))"),
             {"ids": gr._ids_json(keep[at : at + gr._CHUNK])},
         ):
-            lengths[int(rid)] = sum(gr._varints(bytes(sz or b"")))
+            lengths[int(rid)] = gr._row_length(sz)
     for aid in keep:
         if aid in listed_len and aid not in changed and lengths.get(aid) != listed_len[aid]:
             return no("length_moved", terms)  # a rewrite no trigger saw: never trusted
@@ -878,7 +886,7 @@ def page(session: Any, plan: Plan, k: int, *, gate: str, weights: tuple[float, f
             return no("too_many_reads", stale)
         try:
             fresh = gr._read_candidates(reads, plan.phrases, batch, totals, {p.match: hits[p.index] for p in plan.phrases},
-                                        from_text=alone)
+                                        from_text=alone, go_on=go_on)
         except gr.TextMoved:
             return no("length_moved", terms)
         for p in plan.phrases:
@@ -1326,6 +1334,8 @@ def top_page(session: Any, query: str, k: int, *, cap: int, expand: Any = None, 
 
     from sqlalchemy.exc import DBAPIError
 
+    from src.database.fts import SearchQueryError
+
     try:
         return _top_page(session, query, k, cap=cap, expand=expand, near_default=near_default, exact=exact)
     except (sqlite3.Error, DBAPIError) as exc:
@@ -1334,6 +1344,14 @@ def top_page(session: Any, query: str, k: int, *, cap: int, expand: Any = None, 
         _count("error")
         _LOG.warning("search top lists not read: %s", engine_text(exc))
         session.rollback()
+        return None
+    except SearchQueryError:
+        raise  # the query cannot be read (a ValueError): the caller's refusal, never a fallback
+    except (TypeError, ValueError, IndexError, ArithmeticError) as exc:
+        # Row 1270: a stored value no build writes (the tables are not STRICT), or one that would take unbounded work to use:
+        # ranked as before, as over parts (fts_top_parts). A bug of these classes would fall back too, so its class is logged.
+        _count("bad_value")
+        _LOG.warning("search top lists: a stored value could not be used (%s)", type(exc).__name__)
         return None
 
 
@@ -1410,11 +1428,18 @@ def _top_page(session: Any, query: str, k: int, *, cap: int, expand: Any = None,
         if int(n or 0) <= cap:
             return None  # the list's total is a real count here: the full ranking answers it (it is not slow at this size)
     outcome: list[Outcome] = []
-    ids = page(session, plan, k, gate=gate, outcome=outcome)
+    ids = _budgeted_page(session, plan, k, gate, outcome)
     for _ in range(2):  # the index moved during the read (a collector write): read again rather than rank every match
         if ids is not None or not outcome or outcome[-1].reason != "moved":
             break
         session.rollback()
-        ids = page(session, plan, k, gate=gate, outcome=outcome)
+        ids = _budgeted_page(session, plan, k, gate, outcome)
     return ids
+
+
+def _budgeted_page(session: Any, plan: Plan, k: int, gate: str, outcome: list[Outcome]) -> list[int] | None:
+    from src.database import global_rank as gr
+
+    with gr.scoring_budget():
+        return page(session, plan, k, gate=gate, outcome=outcome)
 
