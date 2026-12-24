@@ -123,8 +123,10 @@ def update_settings(body: SettingsUpdate) -> dict:
     except safety_settings.SafetySettingsError as exc:
         raise HTTPException(status_code=400, detail=http_detail(exc)) from exc
     # A damaged stored value was replaced by this save: the fields it did not supply are back at their defaults, and say so.
+    # The settings shown are read again: ``s`` is what was stored, and an ``OO_FETCH_MODE`` or ``OO_HTTP_PROXY`` override decides
+    # what is used (as ``GET`` answers).
     return {
-        **_settings_payload(s),
+        **_settings_payload(safety_settings.load_settings()),
         "reset": list(getattr(s, "reset_fields", []) or []),
         # R765: the AI-install steps this switch to protected mode stopped (kinds only), so the page can say so.
         "stopped_ai_installs": list(getattr(s, "stopped_ai_installs", []) or []),

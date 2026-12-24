@@ -266,7 +266,7 @@ def test_a_proxied_fetch_through_a_loopback_proxy_still_works(
 
 
 def test_a_redirect_hop_to_an_internal_host_refuses_as_a_blocked_target(
-    loopback_server: int, rebinding_dns: list
+    loopback_server: int, rebinding_dns: list, monkeypatch: pytest.MonkeyPatch
 ):
     """A redirect hop re-runs ``_guard_target``, and that runs INSIDE the scope --
     so the resolution check fires from within it and the refusal has to be
@@ -274,6 +274,9 @@ def test_a_redirect_hop_to_an_internal_host_refuses_as_a_blocked_target(
     escape as a ``BlockedConnectTarget``, a type no caller catches, on a path
     that is refused for exactly the same reason. Found by the negative-space
     pass, not by any test written for the happy path."""
+    for var in ("HTTP_PROXY", "ALL_PROXY"):  # the machine's own proxy would take the place of the one under test
+        monkeypatch.delenv(var, raising=False)
+        monkeypatch.delenv(var.lower(), raising=False)
     fetcher = _fetcher(proxy=f"http://127.0.0.1:{loopback_server}")
     # The first hop is served through the proxy (``session.proxies``); ``_guard_target`` runs as it does with no proxy, the case
     # where it looks the hop's name up inside the scope (through a proxy it never does, row 1327).

@@ -47,7 +47,7 @@ WHAT IS AND IS NOT COVERED — stated rather than implied:
   * A proxied fetch whose proxy endpoint is an IP LITERAL (``socks5://127.0.0.1:9050``
     — the documented shape) is covered the same way, with that exact
     ``(address, port)`` pair allowlisted: our socket goes to the proxy and
-    nowhere else. (No configured proxy is spelled that way any more, row 1327:
+    nowhere else. (No configured proxy is used under that spelling, row 1327:
     :func:`names_at_proxy`.) Under a LOCAL-resolving ``socks5``/``socks4`` scheme PySocks'
     own destination lookup meets the resolution check too — read out of the
     installed library rather than assumed: ``socksocket._write_SOCKS5_address``
@@ -61,8 +61,8 @@ WHAT IS AND IS NOT COVERED — stated rather than implied:
   * A proxied fetch whose proxy endpoint is a HOSTNAME stands the check DOWN for
     that request. Allowlisting it would mean resolving it here, inside a socket
     hook, on every fetch; refusing to guess is better than a guard that can
-    break a working configuration. ``_guard_target``'s own policy is unchanged
-    there, so such a deployment is exactly as protected as it was before.
+    break a working configuration. What is judged there is the text of the
+    host alone (:func:`refuse_local_through_proxy`), as for every proxied fetch.
   * A REMOTE-resolving proxy (``socks5h``/``socks4a``) never resolves the
     destination in this process at all — the exit does — so there is no local
     answer to validate and nothing here to cover. What is judged instead is the
@@ -280,8 +280,10 @@ def names_at_proxy(proxy_url: str) -> str:
 
 
 #: Names that never belong to a public site: RFC 6761 (``localhost``), RFC 6762 (``local``), RFC 8375 (``home.arpa``), ICANN's
-#: reserved ``internal``, and the ``localdomain`` of a machine's own hosts file.
-_LOCAL_SUFFIXES = ("localhost", "local", "localdomain", "internal", "home.arpa")
+#: reserved ``internal``, the ``localdomain`` names of a machine's own hosts file, the endings home and office networks use that are
+#: not public top-level domains (RFC 6762 appendix G), and the one name a common home router answers to (``box`` itself is public).
+_LOCAL_SUFFIXES = ("localhost", "local", "localdomain", "localdomain4", "localdomain6", "internal", "home.arpa", "lan", "home", "corp",
+                   "intranet", "private", "fritz.box")
 _HOST_NAME_RE = re.compile(r"[a-z0-9_-]{1,63}(?:\.[a-z0-9_-]{1,63})+")
 
 

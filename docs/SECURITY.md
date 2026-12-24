@@ -602,8 +602,9 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   whatever proxy address was typed, so the only address this process resolves or connects to
   is the proxy's own. What is judged here is the host's text, before anything is sent: a
   non-public address, an address in a legacy numeric spelling (`127.1`, `2130706433`) and a
-  local-only name (`localhost`, `*.local`, `*.localdomain`, `*.internal`, `*.home.arpa`, a
-  name with no dot) are refused. A public-looking name that ANSWERS with a private address is
+  local-only name (`localhost`, `*.local`, `*.localdomain`, `*.internal`, `*.home.arpa`,
+  `*.lan`, `*.home`, `*.corp`, `*.intranet`, `*.private`, `fritz.box`, a name with no dot) are
+  refused. That list holds common local names, not every name a network can use. A public-looking name that ANSWERS with a private address is
   not caught here, because learning that would take the lookup protected mode must not make:
   the proxy decides. Tor refuses such an address by default; another proxy, above all one on
   your own machine or network, may connect to it.
@@ -670,7 +671,8 @@ down is a RECORD of that date and carries its own disposition table.)*
   the cap (so a gzip bomb never materialises). SSRF is checked twice: the target is resolved
   and validated before the fetch, and — since 2026-09-07 — every address the request actually
   resolves or connects to is validated as it happens, closing the DNS-rebinding window
-  between the two (`src/ingest/ssrf_guard.py`).
+  between the two (`src/ingest/ssrf_guard.py`). In protected mode the proxy resolves the name,
+  so the host's text is judged instead, as stated above.
 - **The local API.** A state-changing request whose `Origin` (or `Referer`, when no `Origin` is
   sent) does not name this server is refused (403): it must carry the same hostname and the same
   port as the `Host` header, so another web app on a different loopback port is cross-origin
@@ -1192,7 +1194,7 @@ ethical-fetch path and the evidence-verification guarantees above.
 >
 > | # | 2026-06 finding | State on 2026-09-07 | Anchor |
 > |---|---|---|---|
-> | S-001 | SSRF (CWE-918) | **Closed, including the residual.** Resolve-then-validate on the target, manual bounded redirects re-validated per hop on the page *and* robots paths. The `OO-D2-003` DNS-rebinding TOCTOU the report left open — the one thing "pin to the validated IP" was for — was live-reproduced and closed on 2026-09-07 by validating the address the connection *actually reaches*, not by pinning. | `src/ingest/__init__.py::_guard_target`, `::_guarded_redirect_get`, `src/ingest/ssrf_guard.py`, `tests/test_ssrf_connect_guard.py` |
+> | S-001 | SSRF (CWE-918) | **Closed, including the residual.** Resolve-then-validate on the target, manual bounded redirects re-validated per hop on the page *and* robots paths. The `OO-D2-003` DNS-rebinding TOCTOU the report left open — the one thing "pin to the validated IP" was for — was live-reproduced and closed on 2026-09-07 by validating the address the connection *actually reaches*, not by pinning. In protected mode the proxy resolves the name, so the host's text is judged instead (the stated limit above). | `src/ingest/__init__.py::_guard_target`, `::_guarded_redirect_get`, `src/ingest/ssrf_guard.py`, `tests/test_ssrf_connect_guard.py` |
 > | S-002 | Decompression-bomb / size DoS | **Closed.** `Content-Length` refused up front; the real (streamed) body is read in chunks against a running ceiling, so a gzip bomb is aborted mid-read rather than after materialising. | `src/ingest/__init__.py::_read_body` |
 > | S-003 | CSRF on no-body POSTs | **Closed.** A middleware refuses any state-changing method whose `Origin`/`Referer` does not name this server, host and port (403). A separate `Host`-header guard refuses a DNS-rebinding host with 421. | `src/api/main.py::csrf_and_security_headers` |
 > | S-004 | CSV formula injection | **Closed.** Exported cells beginning `= + - @` or a control char are prefixed with `'`. | `src/utils/security.py::csv_safe_cell`, `tests/test_security_hardening.py` |

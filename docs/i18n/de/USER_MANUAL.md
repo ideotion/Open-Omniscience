@@ -1927,6 +1927,10 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
     Der geschützte Modus **kann keine Anonymität garantieren** — Sie müssen den Proxy selbst betreiben und ihm
     vertrauen; ohne Proxy-URL lässt er sich nicht aktivieren. SOCKS-Proxys wie Tor brauchen
     keine zusätzliche Installation.
+    Im geschützten Modus schlägt der Proxy den Namen jeder Website nach, die über ihn
+    erreicht wird, niemals dieser Computer: Eine `socks5://`-Adresse wird als `socks5h://`
+    verwendet, eine `socks4://`-Adresse als `socks4a://`. Im transparenten Modus wird der
+    Proxy nicht verwendet, und dieser Computer schlägt die Namen selbst nach.
   Die beiden **unumkehrbaren** Aktionen liegen einen Abschnitt weiter unten, unter **Erweitert →
   Deinstallieren und löschen**, bewusst entfernt von allem oben Genannten:
 

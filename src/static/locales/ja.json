@@ -2775,7 +2775,7 @@
   "In context": "文脈内",
   "In force on": "効力を有していた日",
   "In progress": "処理中",
-  "In protected mode the proxy looks up the name of every site reached through it, never this computer: a socks5:// address is used as socks5h://, and a socks4:// address as socks4a://. The app refuses addresses and names that belong to this computer or its local network; a site name that points to one is for the proxy to refuse: Tor does so by default, another proxy may not. In transparent mode the proxy is not used, and this computer looks names up itself.": "保護モードでは、プロキシ経由でアクセスするすべてのサイトの名前解決はプロキシが行い、このコンピューターが行うことはありません。socks5:// のアドレスは socks5h:// として、socks4:// のアドレスは socks4a:// として使用されます。このコンピューターやそのローカルネットワークに属するアドレスと名前は、アプリが拒否します。サイト名がそうしたアドレスを指している場合に拒否するのはプロキシの役割です。Tor は既定で拒否しますが、ほかのプロキシは拒否しないことがあります。透明モードではプロキシは使用されず、このコンピューターが自ら名前を解決します。",
+  "In protected mode the proxy looks up the name of every site reached through it, never this computer: a socks5:// address is used as socks5h://, and a socks4:// address as socks4a://. The app refuses private addresses and common local names; a site name that points to a private address is for the proxy to refuse: Tor does so by default, another proxy may not. In transparent mode the proxy is not used, and this computer looks names up itself.": "保護モードでは、プロキシ経由でアクセスするすべてのサイトの名前解決はプロキシが行い、このコンピューターが行うことはありません。socks5:// のアドレスは socks5h:// として、socks4:// のアドレスは socks4a:// として使用されます。プライベートアドレスと一般的なローカル名は、アプリが拒否します。サイト名がプライベートアドレスを指している場合に拒否するのはプロキシの役割です。Tor は既定で拒否しますが、ほかのプロキシは拒否しないことがあります。透明モードではプロキシは使用されず、このコンピューターが自ら名前を解決します。",
   "In the background — enriching your corpus": "バックグラウンド — コーパスを豊かにする",
   "In the newest held version": "保持している最新の版",
   "In the order the article ids were given.": "記事 ID が指定された順。",

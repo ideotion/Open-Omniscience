@@ -1,6 +1,6 @@
 """
 No local name lookup through a configured proxy, whatever its spelling (C8, 2026-07-24
-throughput brief, widened by row 1327), plus a short-TTL DNS cache for the path that
+throughput brief; row 1327), plus a short-TTL DNS cache for the path that
 resolves locally.
 
 The SSRF guard (and therefore this whole feature) only runs on a REAL
@@ -166,6 +166,21 @@ def test_a_proxied_session_judges_the_host_before_it_sends(monkeypatch, tmp_path
     with pytest.raises(sf.ConnectTargetRefused):
         sf.guarded_session().get("https://public.example/x", timeout=5)
     assert judged == ["public.example"]
+
+
+def test_a_proxied_fetcher_judges_the_host_before_it_sends(monkeypatch):
+    """``_guard_target``'s half of the same check, for the host asked for and for every redirect hop."""
+    judged = []
+    monkeypatch.setattr(ingest_mod, "refuse_local_through_proxy", judged.append)
+    f = EthicalFetcher(min_interval_s=0.0, proxy="socks5://127.0.0.1:9050")
+    assert f.proxy == "socks5h://127.0.0.1:9050"
+    monkeypatch.setattr(f.session, "get", _fake_get({
+        "https://public.example/robots.txt": _Resp(status_code=404),
+        "https://public.example/x": _Resp(status_code=301, location="https://hop.example/y"),
+        "https://hop.example/y": _Resp(text="<html><body>hi</body></html>"),
+    }))
+    f.fetch("https://public.example/x")
+    assert judged[0] == "public.example" and "hop.example" in judged
 
 
 def test_a_remote_resolving_proxy_never_blocks_even_a_would_be_internal_target(monkeypatch):
