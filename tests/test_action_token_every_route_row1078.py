@@ -214,7 +214,10 @@ def test_every_page_loads_the_token_wrapper_before_any_script_that_runs_at_once(
 def test_the_token_never_goes_in_a_url_storage_or_the_console_from_the_wrapper():
     text = (_ROOT / "src/static/oo-token.js").read_text(encoding="utf-8")
     assert "X-OO-Action-Token" in text
-    assert not re.search(r"[?&]token=|localStorage|sessionStorage|console\.\w+\(|document\.cookie", text)
+    # row 1491: one function keeps the time of an unanswered airplane press, and only that (oo_token_node_test.js, group 7)
+    text, kept = re.subn(r"  function unconfirmed\(at\) \{\n.*\n  \}\n", "", text)
+    assert kept == 1
+    assert not re.search(r"[?&]token=|localStorage\.|sessionStorage|console\.\w+\(|document\.cookie", text)
 
 
 def test_wrapper_node_suite():

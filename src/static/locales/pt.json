@@ -4228,6 +4228,7 @@
   "Offline maps · Wikipedia dumps": "Mapas offline · dumps da Wikipédia",
   "Offline source discovery: {created} candidate source(s) staged": "Descoberta de fontes offline: {created} fonte(s) candidata(s) em espera",
   "Offline — every new network request is refused. One in-flight request may finish.": "Offline — todo novo pedido de rede é recusado. Um pedido já em curso pode terminar.",
+  "Your last airplane press was not confirmed, so the app is now offline.": "A sua última ativação do modo avião não foi confirmada, por isso o aplicativo está agora offline.",
   "Offline-verifiable bundle": "Pacote verificável offline",
   "Older and specialist instruments (one-time or exploratory; kept for reference)": "Instrumentos antigos e especializados (pontuais ou exploratórios; mantidos como referência)",
   "Older backup tool: download a raw .db snapshot…": "Ferramenta de backup antiga: baixar um instantâneo .db bruto…",

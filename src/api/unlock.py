@@ -169,6 +169,7 @@ ALLOWED_WHILE_LOCKED = (
 #: still be wiped without the passphrase, by whoever sits at it, which is the point of a panic wipe.
 ALLOWED_EXACT_WHILE_LOCKED = (
     "/api/safety/panic",
+    "/api/safety/panic/confirmed",
     "/api/safety/uninstall",
 )
 

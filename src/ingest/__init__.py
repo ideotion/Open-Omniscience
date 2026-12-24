@@ -1085,6 +1085,7 @@ def clear_kill_switch() -> None:
     non-negotiable the flag was written to leave untouched.
     """
     with _KILL_EPOCH_LOCK:  # never between an engagement's set and its count (R614)
+        _note_opened()
         _KILL.clear()
 
 
@@ -1099,8 +1100,25 @@ def clear_kill_switch_unless_engaged_since(epoch: int) -> bool:
     with _KILL_EPOCH_LOCK:
         if _KILL_EPOCH != epoch:
             return False
+        _note_opened()
         _KILL.clear()
         return True
+
+
+#: When the switch was last turned off in this process (seconds since 1970), or ``None``.
+_OPENED_AT: float | None = None
+
+
+def _note_opened() -> None:
+    global _OPENED_AT
+    if _KILL.is_set():
+        _OPENED_AT = time.time()
+
+
+def online_since() -> float | None:
+    """When the app last went from offline to online in this process, or ``None`` when it did not or is offline. A page that finds an airplane press of its own
+    without an answer asks it: a later, deliberate press to go online has replaced that press (row 1491)."""
+    return None if _KILL.is_set() else _OPENED_AT
 
 
 def kill_switch_active() -> bool:

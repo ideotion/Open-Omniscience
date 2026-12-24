@@ -4228,6 +4228,7 @@
   "Offline maps · Wikipedia dumps": "Mapas sin conexión · volcados de Wikipedia",
   "Offline source discovery: {created} candidate source(s) staged": "Descubrimiento de fuentes sin conexión: {created} fuente(s) candidata(s) en espera",
   "Offline — every new network request is refused. One in-flight request may finish.": "Sin conexión — toda nueva solicitud de red se rechaza. Una solicitud ya en curso puede terminar.",
+  "Your last airplane press was not confirmed, so the app is now offline.": "Su última activación del modo avión no se confirmó, por lo que la aplicación está ahora sin conexión.",
   "Offline-verifiable bundle": "Paquete verificable sin conexión",
   "Older and specialist instruments (one-time or exploratory; kept for reference)": "Instrumentos antiguos y especializados (puntuales o exploratorios; conservados como referencia)",
   "Older backup tool: download a raw .db snapshot…": "Herramienta de copia antigua: descargar una instantánea .db sin procesar…",

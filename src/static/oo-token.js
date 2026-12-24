@@ -24,6 +24,11 @@
  * the browser, where the server cannot tell that it is the older one, so every tab drops the ones it is waiting for and answers their
  * callers with a refusal (OVERTAKEN).
  *
+ * A press to go offline and a confirmed wipe also count when their page is closed at once (row 1491). Each goes to an address of its own, without a body: the web
+ * server gives up a request that has one when its connection closes before it was read. keepalive lets the browser finish it, and the token is read when the page
+ * loads, so a first press is one request. A press to go offline with no answer yet leaves its time in localStorage (UNCONFIRMED), and app-core.js looks for it at the
+ * next load; an answer removes it, as does a later press to go online. A wipe leaves nothing: that would be a trace that one was asked for.
+ *
  * The token is kept in this closure only: never in a URL, storage, the console or the DOM.
  */
 (function () {
@@ -43,6 +48,8 @@
   var OPENS = { "/api/system/network": 1, "/api/scheduler/start": 1, "/api/scheduler/run-now": 1, "/api/system/unattended/start": 1, "/api/system/egress-window": 1, "/api/diagnostics/release-run": 1, "/api/diagnostics/release-run/resume": 1 };
   // two sentences the pages translate; they say what was pressed, not that the server has accepted it, which is not known yet
   var OVERTAKEN = { detail: { error: "Cancelled.", network: "Going offline — cutting new network requests…" } };
+  var OFFLINE_URL = "/api/system/network/offline", WIPE_URL = "/api/safety/panic/confirmed";
+  var UNCONFIRMED = "oo.net.offline-unconfirmed";
   var HOLD_MS = 1500;
   var waiting = new Set();   // the reads whose answer has not begun
   var opening = new Set();   // the requests that open the network and have no answer yet
@@ -88,6 +95,23 @@
       if (!overtaken) throw e;
       return new Response(JSON.stringify(OVERTAKEN), { status: 409, headers: { "Content-Type": "application/json" } });
     });
+  }
+
+  function unconfirmed(at) {
+    try { if (at) window.localStorage.setItem(UNCONFIRMED, String(at)); else window.localStorage.removeItem(UNCONFIRMED); } catch (_e) { /* no storage: the press goes out all the same */ }
+  }
+
+  // the same request without its body, at the address that says it; null when it is not one of the two, or not said in so many words
+  function bare(path, init) {
+    var body = init && init.body, url = null;
+    if (typeof body !== "string") return null;
+    if (path === "/api/system/network" && /^\s*\{\s*"online"\s*:\s*false\s*\}\s*$/.test(body)) url = OFFLINE_URL;
+    if (path === "/api/safety/panic" && /^\s*\{\s*"confirm"\s*:\s*true\s*\}\s*$/.test(body)) url = WIPE_URL;
+    if (!url) return null;
+    var next = {};
+    for (var k in init) if (k !== "body") next[k] = init[k];
+    next.keepalive = true;
+    return { url: url, init: next };
   }
 
   function press(send) {
@@ -181,8 +205,14 @@
     // the one address that goes both ways: only a body that says online is a request to open
     var online = path === "/api/system/network" && /"online"\s*:\s*true/.test(String((init && init.body) || ""));
     var opens = path === "/api/system/network" ? online : OPENS[path] && method === "POST";
-    var send = opens ? function () { return open(function (next) { return write(input, next, isRequest); }, init); }
-      : function () { return write(input, init, isRequest); };
+    var now = isRequest || method !== "POST" ? null : bare(path, init);
+    var send = opens ? function () {
+      return open(function (next) { return write(input, next, isRequest); }, init).then(function (res) { if (res.ok) unconfirmed(0); return res; });
+    } : now ? function () { return write(now.url, now.init, false); } : function () { return write(input, init, isRequest); };
+    if (now && now.url === OFFLINE_URL) {
+      var sent = send;
+      send = function () { unconfirmed(Date.now()); return sent().then(function (res) { unconfirmed(0); return res; }); };  // a refusal is an answer too: the page says it
+    }
     if (!PRESS[path]) return send();
     if (!opens && path !== "/api/system/shutdown") { overtake(); tell("offline"); }
     return press(send);
@@ -210,4 +240,5 @@
   }
   wrapped.__ooToken = true;
   window.fetch = wrapped;
+  if (window.addEventListener) window.addEventListener("load", function () { readToken(false); }, { once: true });
 })();

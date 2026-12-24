@@ -5498,7 +5498,7 @@
     // provenance, a folder path, the simple view's open search). Preferences (theme, language) stay.
     function _wipePageStorage() {
       const keys = ["oo.climate.place", "oo.an.tabs.v1", "oo.search.history.firstrun", "oo.export.lastDir",
-        "oo.feed.mark.shuffled", "oo.feed.mark.recent"];
+        "oo.feed.mark.shuffled", "oo.feed.mark.recent", "oo.net.offline-unconfirmed"];
       try {
         for (let i = localStorage.length - 1; i >= 0; i--) {
           const k = localStorage.key(i);
@@ -5532,6 +5532,8 @@
       const corpusState = atRest && atRest.corpus ? atRest.corpus.state : null;
       const firstPageOnly = !atRest || (atRest.erase_rewrites_plaintext_body !== true
         && !["encrypted", "n/a"].includes(corpusState));
+      const headers = _wipeHeaders();  // row 1491: asked before the questions, so the wipe is one request once they are answered
+      headers.catch(() => {});         // a failure is met where it is awaited
       // Row 1025 (R1020) + row 1027 (R1021): the wipe reaches what this page stored in the browser, never the browser's own
       // cache and history, and says so in the same breath.
       if (!confirm(t("PANIC WIPE: irreversibly delete the corpus, the keys and the app’s logs on this machine, and the searches this page kept in the browser?") + "\n\n" +
@@ -5551,7 +5553,7 @@
         // rest of _wipePageStorage's list), so a failed or refused server wipe still removes it.
         _wipePageStorage();
         // Phase 1 — instant crypto-erase (destroys the SQLCipher salt; fast at any size).
-        const r = await api("/api/safety/panic", {method: "POST", headers: await _wipeHeaders(), body: JSON.stringify({confirm: true})});
+        const r = await api("/api/safety/panic", {method: "POST", headers: await headers, body: JSON.stringify({confirm: true})});
         _wipePageStorage();   // once more: another open window of the app may have written in between
         // R815 (3): the crypto-erase guarantee only for a main database KNOWN to be encrypted; plaintext or unknown fails closed.
         const plaintext = r.encrypted_corpus !== true;

@@ -98,7 +98,7 @@ def test_the_harness_really_takes_every_thread():
     asyncio.run(run())
 
 
-@pytest.mark.parametrize(("path", "body"), [("/api/system/network", {"online": False}), ("/api/scheduler/stop", {}), ("/api/jobs/collect%3Acurrent/cancel", {})])
+@pytest.mark.parametrize(("path", "body"), [("/api/system/network", {"online": False}), ("/api/system/network/offline", {}), ("/api/scheduler/stop", {}), ("/api/jobs/collect%3Acurrent/cancel", {})])
 def test_going_offline_answers_with_every_thread_taken(path, body):
     r = asyncio.run(_with_every_thread_taken(path, body))
     assert r.status_code == 200, r.text
@@ -144,8 +144,9 @@ def _wipe(monkeypatch):
     api._PANIC_DONE.clear()
 
 
-def test_the_wipe_answers_with_every_thread_taken_and_is_offline_before_the_erase(_wipe):
-    r = asyncio.run(_with_every_thread_taken("/api/safety/panic", {"confirm": True}))
+@pytest.mark.parametrize(("path", "body"), [("/api/safety/panic", {"confirm": True}), ("/api/safety/panic/confirmed", {})])
+def test_the_wipe_answers_with_every_thread_taken_and_is_offline_before_the_erase(_wipe, path, body):
+    r = asyncio.run(_with_every_thread_taken(path, body))
     assert r.status_code == 200 and r.json()["offline"] is True
     assert _wipe["offline_at_start"] is True
     assert _wipe["ended"].wait(_WAIT_S), "the wipe ends every child"
@@ -776,7 +777,7 @@ def test_an_error_of_the_route_itself_is_not_hidden_while_the_reader_is_there():
 def test_the_page_keeps_a_connection_free_for_a_control():
     out = subprocess.run(["node", str(_ROOT / "tests" / "oo_make_room_node_test.js")], capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert out.returncode == 0, out.stdout + out.stderr
-    assert "13 groups passed" in out.stdout
+    assert "15 groups passed" in out.stdout
 
 
 def test_both_pages_say_the_app_stayed_offline_after_a_wipe_that_did_not_end_clean():

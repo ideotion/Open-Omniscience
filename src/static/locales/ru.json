@@ -4228,6 +4228,7 @@
   "Offline maps · Wikipedia dumps": "Офлайн-карты · дампы Википедии",
   "Offline source discovery: {created} candidate source(s) staged": "Офлайн-поиск источников: отложено источников-кандидатов — {created}",
   "Offline — every new network request is refused. One in-flight request may finish.": "Офлайн — каждый новый сетевой запрос отклоняется. Один уже выполняющийся запрос может завершиться.",
+  "Your last airplane press was not confirmed, so the app is now offline.": "Последнее включение режима полёта не было подтверждено, поэтому приложение теперь офлайн.",
   "Offline-verifiable bundle": "Пакет, проверяемый офлайн",
   "Older and specialist instruments (one-time or exploratory; kept for reference)": "Старые и специализированные инструменты (разовые или исследовательские; сохранены для справки)",
   "Older backup tool: download a raw .db snapshot…": "Старый инструмент резервного копирования: скачать необработанный снимок .db…",

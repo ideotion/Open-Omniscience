@@ -269,9 +269,9 @@ def system_vitals() -> dict:
 @router.get("/network")
 async def network_mode() -> dict:
     """The app-wide network mode (the kill switch, surfaced as online/offline)."""
-    from src.ingest import kill_switch_active
+    from src.ingest import kill_switch_active, online_since
 
-    return {"online": not kill_switch_active()}
+    return {"online": not kill_switch_active(), "online_since": online_since()}
 
 
 @router.get("/interfaces")
@@ -318,14 +318,21 @@ def local_interfaces() -> dict:
 async def set_network_mode_route(payload: dict, request: Request) -> dict:
     """Flip the network mode without ever waiting behind another request (row 1337): going offline, the switch is set here, before this function waits for anything.
     What it ends is ended at once, on a thread; the collector's start and stop run one after the other, in the order they were asked for."""
-    from src.ingest import end_what_the_switch_stops, engage_kill_switch
-
     if payload.get("online"):
         await control_lane.refuse_if_gone(request)
         return await control_lane.in_order(lambda: set_network_mode(payload))
+    return await go_offline_route()
+
+
+@router.post("/network/offline")
+async def go_offline_route() -> dict:
+    """Airplane mode, asked for without a body (row 1491): the web server gives up a request that has one when its page closes before it was read, and the press was
+    lost. This one counts once its first bytes have arrived, as Stop's does. The app's pages send this one."""
+    from src.ingest import end_what_the_switch_stops, engage_kill_switch
+
     engage_kill_switch()
     ended = control_lane.at_once(end_what_the_switch_stops)
-    done = control_lane.in_order(lambda: set_network_mode(payload, engaged=True))
+    done = control_lane.in_order(lambda: set_network_mode({"online": False}, engaged=True))
     await ended
     return await control_lane.say_if_an_install_goes_on(await done)
 

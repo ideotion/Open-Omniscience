@@ -4228,6 +4228,7 @@
   "Offline maps · Wikipedia dumps": "オフライン地図 · Wikipedia ダンプ",
   "Offline source discovery: {created} candidate source(s) staged": "オフラインのソース探索: 候補ソース {created} 件を保留",
   "Offline — every new network request is refused. One in-flight request may finish.": "オフライン — 新規のネットワーク要求はすべて拒否されます。実行中の1件は完了する場合があります。",
+  "Your last airplane press was not confirmed, so the app is now offline.": "前回の機内モードの操作が確認できなかったため、アプリは現在オフラインです。",
   "Offline-verifiable bundle": "オフラインで検証可能なバンドル",
   "Older and specialist instruments (one-time or exploratory; kept for reference)": "旧式・専門の計測ツール（一回限り・探索用。参照用に保持）",
   "Older backup tool: download a raw .db snapshot…": "旧バックアップツール：生の .db スナップショットをダウンロード…",

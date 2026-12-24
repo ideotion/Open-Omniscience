@@ -4228,6 +4228,7 @@
   "Offline maps · Wikipedia dumps": "خرائط دون اتصال · تفريغات ويكيبيديا",
   "Offline source discovery: {created} candidate source(s) staged": "[zero]اكتشاف المصادر دون اتصال: وُضع {created} مصدر مرشّح في الانتظار[one]اكتشاف المصادر دون اتصال: وُضع {created} مصدر مرشّح في الانتظار[two]اكتشاف المصادر دون اتصال: وُضع {created} مصدران مرشّحان في الانتظار[few]اكتشاف المصادر دون اتصال: وُضع {created} مصادر مرشّحة في الانتظار[many]اكتشاف المصادر دون اتصال: وُضع {created} مصدرًا مرشّحًا في الانتظار[other]اكتشاف المصادر دون اتصال: وُضع {created} مصدر مرشّح في الانتظار",
   "Offline — every new network request is refused. One in-flight request may finish.": "غير متصل — كل طلب شبكة جديد مرفوض. قد يكتمل طلب واحد جارٍ بالفعل.",
+  "Your last airplane press was not confirmed, so the app is now offline.": "لم يتم تأكيد تشغيلك الأخير لوضع الطيران، لذا أصبح التطبيق الآن غير متصل.",
   "Offline-verifiable bundle": "حزمة قابلة للتحقق دون اتصال",
   "Older and specialist instruments (one-time or exploratory; kept for reference)": "أدوات قديمة ومتخصصة (لمرة واحدة أو استكشافية؛ محفوظة للمرجعية)",
   "Older backup tool: download a raw .db snapshot…": "أداة نسخ احتياطي قديمة: تنزيل لقطة .db خام…",

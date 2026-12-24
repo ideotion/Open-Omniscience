@@ -94,6 +94,8 @@ function makeWorld(serverToken) {
     assert.strictEqual(w.window.fetch, first);
   }
   // 7. the token is never written anywhere but the request header
-  assert.ok(!/localStorage|sessionStorage|console\.|[?&]token=|document\.cookie/.test(SRC), "the token stays in the closure");
+  const KEPT = /  function unconfirmed\(at\) \{\n.*\n  \}\n/;   // row 1491: the one place that keeps anything, and it is given only a time
+  assert.ok(KEPT.test(SRC) && !/token|pending/i.test(SRC.match(KEPT)[0]) && (SRC.match(/unconfirmed\((?!at\)|0\)|Date\.now\(\)\))/g) || []).length === 0);
+  assert.ok(!/localStorage\.|sessionStorage|console\.|[?&]token=|document\.cookie/.test(SRC.replace(KEPT, "")), "the token stays in the closure");
   console.log("oo-token node suite: 7 groups passed");
 })().catch((e) => { console.error(e); process.exit(1); });

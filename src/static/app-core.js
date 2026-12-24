@@ -1633,6 +1633,28 @@
         toast(t("Back online — network requests allowed again."), "ok");
       } catch (e) { toast(e.message, "err"); }
     }
+    // Row 1491: an airplane press of this browser that never got an answer (the page or the browser closed at that moment). Offline is the side that loses
+    // nothing, so it is pressed again here, and said; not when the app went online well after it (a minute: nothing that was already under way), a deliberate press.
+    async function repeatUnconfirmedOffline() {
+      let at = 0;
+      try { at = Number(localStorage.getItem("oo.net.offline-unconfirmed")) || 0; } catch (_e) { /* no storage: nothing was kept */ }
+      if (!at) return;
+      const wait = at + 5000 - Date.now();
+      if (wait > 0 && wait <= 5000) { setTimeout(repeatUnconfirmedOffline, wait); return; }  // another tab may be waiting for that very answer
+      try {
+        const now = await api("/api/system/network");
+        if (!now.online || (now.online_since && now.online_since * 1000 > at + 60000)) {
+          localStorage.removeItem("oo.net.offline-unconfirmed");
+          return;
+        }
+        const r = await api("/api/system/network", {method:"POST", body: JSON.stringify({online:false})});
+        _paintNetwork(r.online);
+        if (r.online) return;
+        _flashNet(false);
+        const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+        toast(t("Your last airplane press was not confirmed, so the app is now offline."), "err");
+      } catch (_e) { /* no answer again: the time stays, for the next load */ }
+    }
     // AI-install egress-window state. Declared HERE, above _paintNetwork, because
     // that function reads _egressState for its third-state title; the rest of the
     // window's functions live further down beside ensureOnline.

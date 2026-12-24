@@ -290,7 +290,7 @@
       : t(s).replace(/\{(\w+)\}/g, (m, k) => (vars && vars[k] != null) ? String(vars[k]) : m));
     // The same entries the app's own wipe removes from the browser (app-backup.js _wipePageStorage; a test keeps the two equal).
     const _PAGE_KEYS = ["oo.climate.place", "oo.an.tabs.v1", "oo.search.history.firstrun", "oo.export.lastDir",
-      "oo.feed.mark.shuffled", "oo.feed.mark.recent"];
+      "oo.feed.mark.shuffled", "oo.feed.mark.recent", "oo.net.offline-unconfirmed"];
     function _lockWipePageStorage() {
       const keys = _PAGE_KEYS.slice();
       try {
@@ -425,6 +425,8 @@
       return lines;
     }
     async function lockPanic(btn) {
+      const headers = _actionHeaders();  // row 1491: asked before the questions, so the wipe is one request once they are answered
+      headers.catch(() => {});           // a failure is met where it is awaited
       // Row 610: the at-rest state cannot be read while locked, so the first-page line is said (said when in doubt).
       if (!confirm(t("PANIC WIPE: irreversibly delete the corpus, the keys and the app’s logs on this machine, and the searches this page kept in the browser?") + "\n\n" +
                    t(_BROWSER_LINE) + "\n\n" +
@@ -434,7 +436,7 @@
       btn.disabled = true; $("lw-msg").textContent = "";
       _lockWipePageStorage();
       try {
-        const r = await post("/api/safety/panic", { confirm: true }, await _actionHeaders());
+        const r = await post("/api/safety/panic", { confirm: true }, await headers);
         _lockWipePageStorage();
         const lines = _lockPanicLines(r);
         const box = $("lw-result"); box.textContent = "";

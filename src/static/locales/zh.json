@@ -4228,6 +4228,7 @@
   "Offline maps · Wikipedia dumps": "离线地图 · 维基百科转储",
   "Offline source discovery: {created} candidate source(s) staged": "离线来源发现：暂存了 {created} 个候选来源",
   "Offline — every new network request is refused. One in-flight request may finish.": "离线 — 拒绝所有新的网络请求。已在途的一个请求可能会完成。",
+  "Your last airplane press was not confirmed, so the app is now offline.": "您上次开启飞行模式未得到确认，因此应用现在已离线。",
   "Offline-verifiable bundle": "可离线验证的捆绑包",
   "Older and specialist instruments (one-time or exploratory; kept for reference)": "旧版与专用工具（一次性或探索性；仅供参考保留）",
   "Older backup tool: download a raw .db snapshot…": "旧版备份工具：下载原始 .db 快照…",

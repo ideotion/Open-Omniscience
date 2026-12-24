@@ -4228,6 +4228,7 @@
   "Offline maps · Wikipedia dumps": "Cartes hors ligne · dumps Wikipédia",
   "Offline source discovery: {created} candidate source(s) staged": "Découverte de sources hors ligne : {created} source(s) candidate(s) mise(s) en attente",
   "Offline — every new network request is refused. One in-flight request may finish.": "Hors ligne — toute nouvelle requête réseau est refusée. Une requête déjà en cours peut se terminer.",
+  "Your last airplane press was not confirmed, so the app is now offline.": "Votre dernière activation du mode avion n’a pas été confirmée : l’application est donc maintenant hors ligne.",
   "Offline-verifiable bundle": "Lot vérifiable hors ligne",
   "Older and specialist instruments (one-time or exploratory; kept for reference)": "Instruments anciens et spécialisés (ponctuels ou exploratoires ; conservés pour référence)",
   "Older backup tool: download a raw .db snapshot…": "Ancien outil de sauvegarde : télécharger un instantané .db brut…",
