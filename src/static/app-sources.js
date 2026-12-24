@@ -884,7 +884,7 @@
 
     // Row 1487: the one-time notice of settings an earlier version's import may have brought in from a backup. The server names
     // areas only; nothing is changed here or there.
-    let _adoptedSettingsBatch = 0;  // the import the notice on screen is about: "Got it" answers for that one only
+    let _adoptedSettingsFiles = [];  // the settings files the notice on screen is about: "Got it" answers for those only
     async function adoptedSettingsCheck() {
       let d;
       try { d = await api("/api/system/adopted-settings"); } catch (e) { return; }  // a locked or older server: nothing to say
@@ -901,7 +901,7 @@
         ai: () => t("AI"),
         preferences: () => t("Preferences"),
       };
-      _adoptedSettingsBatch = d.batch;
+      _adoptedSettingsFiles = d.files;
       ooLiveHtml($("adopted-settings-list"), () =>
         areas.filter((a) => Object.hasOwn(say, a)).map((a) => `<li>${esc(say[a]())}</li>`).join(""));
       dlg.showModal();
@@ -909,7 +909,7 @@
 
     async function adoptedSettingsDismiss() {
       try {
-        await api("/api/system/adopted-settings/dismiss", {method: "POST", body: JSON.stringify({batch: _adoptedSettingsBatch})});
+        await api("/api/system/adopted-settings/dismiss", {method: "POST", body: JSON.stringify({files: _adoptedSettingsFiles})});
         const dlg = $("adopted-settings");
         if (dlg && dlg.close) dlg.close();
       } catch (e) { toast(_failMsg("Could not save: {error}", e), "err"); }

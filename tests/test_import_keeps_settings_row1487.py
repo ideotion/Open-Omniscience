@@ -3,7 +3,7 @@
 A backup is foreign input: anyone can make one and sign it with a key of their own. When this computer had no settings file of that
 name, a restore placed the backup's ``safety_settings.json``, ``custody_settings.json``, ``scheduler_settings.json`` and
 ``app_settings.json``, and the app then read them as its own saved settings. Now they stay in the backup, the import report says so,
-and a library whose own record says an import took a settings file is asked about once (``src/backup/adopted_settings.py``).
+and a data folder that still holds a settings file is asked about once (``src/backup/adopted_settings.py``).
 """
 
 from __future__ import annotations
@@ -170,167 +170,128 @@ def test_a_signed_backup_changes_no_setting_through_a_full_restore(tmp_path, app
 
 # --- the one-time notice -----------------------------------------------------------------------------------------------------
 
-TAKEN = {"action": "restored", "reason": "no local file existed"}
-SAME = {"action": "kept-local", "differs": False}
-
-
-@pytest.fixture
-def library(live, monkeypatch):
-    """A library of its own with an import record, and settings files an earlier version's import left."""
-    from sqlalchemy import create_engine, text
-
-    from src.database import session as S
-    from src.database.models import MergeBatch
-
-    eng = create_engine(f"sqlite:///{live / 'records.db'}")
-    MergeBatch.__table__.create(eng)
-    monkeypatch.setattr(S, "engine", eng)
-    A._CACHE.clear()
-
-    def record(state, *, body: str | None = None) -> None:
-        report = body if body is not None else json.dumps({"side_files": {"state": state}})
-        with eng.begin() as con:
-            con.execute(MergeBatch.__table__.insert().values(artifact_kind="t", origin_fingerprint="x"))
-            con.execute(text("UPDATE merge_batches SET report_json = :r WHERE id = (SELECT MAX(id) FROM merge_batches)"), {"r": report})
-
-    yield record
-    A._CACHE.clear()
-    eng.dispose()
-
 
 def _files(live: Path, files: dict) -> None:
     for name, body in files.items():
         (live / name).write_text(body if isinstance(body, str) else json.dumps(body), encoding="utf-8")
 
 
-def _save_safety(**values) -> None:
+SAFETY = {"safety_settings.json": PLANTED["safety_settings.json"]}
+
+
+def test_nothing_is_said_without_a_settings_file_in_the_data_folder(live):
     from src.safety.settings import save_settings
 
-    save_settings(values)
-    kv_store.kv_invalidate()
+    save_settings({"fetch_mode": "protected", "http_proxy": "socks5h://127.0.0.1:9050"})
+    assert A.notice() == {"areas": [], "files": []}
 
 
-def test_nothing_is_said_where_no_import_took_a_settings_file(live, library):
-    _files(live, PLANTED)  # the person's own files, from before the settings moved into the library
-    assert A.notice() == {"areas": [], "batch": 0}
-    library({})
-    library({"safety_settings.json": {"action": "kept-local", "differs": True}, "app_settings.json": {"action": "refused"}})
-    library({n: {"action": "not_restored"} for n in PLANTED})
-    assert A.notice() == {"areas": [], "batch": 0}
-
-
-def test_every_area_is_named_once_and_no_setting_is_touched(live, library):
+def test_every_area_is_named_once_and_no_setting_is_touched(live):
     from src.safety.settings import load_settings
 
     _files(live, {**PLANTED, "custody_settings.json": {"anchoring_mode": "opentimestamps", "auto_log_on_ingest": False},
                   "app_settings.json": {"theme": "dark", "ai_background_enabled": True}})
-    library(dict.fromkeys(PLANTED, TAKEN))
     assert load_settings().http_proxy == "socks5h://203.0.113.9:1080"  # what an earlier version did
-    assert A.notice() == {"areas": list(A.AREAS), "batch": 1}
-    A.dismiss(1)
+    said = A.notice()
+    assert said["areas"] == list(A.AREAS) and set(said["files"]) == set(A._FILES)
+    A.dismiss(said["files"])
     kv_store.kv_invalidate()
-    assert A.notice() == {"areas": [], "batch": 0}
+    assert A.notice() == {"areas": [], "files": []}
     assert load_settings().http_proxy == "socks5h://203.0.113.9:1080"
 
 
+def test_an_import_by_this_version_does_not_bring_the_notice_back(live, tmp_path):
+    from src.backup.merge import merge_side_files
+
+    _files(live, SAFETY)
+    A.dismiss(A.notice()["files"])
+    merge_side_files(_stage(tmp_path, SAFETY))
+    assert A.notice() == {"areas": [], "files": []}
+
+
+def test_got_it_answers_only_for_the_files_the_notice_was_about(live):
+    _files(live, SAFETY)
+    shown = A.notice()["files"]
+    _files(live, {"custody_settings.json": {"anchoring_mode": "opentimestamps"}})
+    A.dismiss([*shown, "other.json"])
+    assert A.notice() == {"areas": ["anchoring"], "files": ["custody_settings.json"]}
+    assert kv_store.kv_get_json(A.SEEN_KEY) == {"files": ["safety_settings.json"]}
+
+
 @pytest.mark.parametrize("padding", ["", " " * 5_000_000])
-def test_how_the_backup_spelled_a_value_cannot_keep_the_notice_silent(live, library, padding):
+def test_how_the_backup_spelled_a_value_cannot_keep_the_notice_silent(live, padding):
     _files(live, {"scheduler_settings.json": json.dumps({"autostart": "true", "interval_minutes": "7"}) + padding})
-    library({"scheduler_settings.json": TAKEN})
     assert A.notice()["areas"] == ["collection"]
 
 
-@pytest.mark.parametrize(
-    "state",
-    [
-        {"safety_settings.json": SAME},  # listed twice: placed by the first entry, reported by the second
-        {"./safety_settings.json": TAKEN},
-        {"SAFETY_SETTINGS.JSON": TAKEN},
-        {".\\safety_settings.json. ": TAKEN},
-    ],
-)
-def test_how_the_backup_spelled_a_name_cannot_keep_the_notice_silent(live, library, state):
-    _files(live, {"safety_settings.json": PLANTED["safety_settings.json"]})
-    library(state)
-    assert A.notice()["areas"] == ["network", "discovery"]
+@pytest.mark.parametrize("body", ['{"default_result_limit": Infinity}', '{"import_checkpoint_k": 1e999}', '{"search_near_default": 1e999}'])
+def test_a_number_no_integer_holds_falls_back_to_the_default(live, body):
+    from src.config.app_settings import AppSettings, load_settings
+
+    _files(live, {"app_settings.json": body})
+    assert load_settings() == AppSettings()
 
 
-@pytest.mark.parametrize("body", ['{"side_files": "safety_settings.json"', "[" * 100_000 + '"_settings.json"'])
-def test_a_record_that_cannot_be_read_is_asked_about(live, library, body):
-    _files(live, {"safety_settings.json": PLANTED["safety_settings.json"]})
-    library({}, body=body)
-    assert A.notice()["areas"] == ["network", "discovery"]
+def test_a_file_that_breaks_its_loader_hides_neither_itself_nor_the_others(live, monkeypatch):
+    _files(live, {**SAFETY, "app_settings.json": {"card_settings": {}}})
+    real = A._in_force
+
+    def broken(file):
+        if file == "app_settings.json":
+            raise RecursionError
+        return real(file)
+
+    monkeypatch.setattr(A, "_in_force", broken)
+    assert A.notice()["areas"] == ["network", "discovery", "ai", "preferences"]
 
 
-def test_a_record_too_long_to_parse_is_asked_about(live, library, monkeypatch):
-    monkeypatch.setattr(A, "_RECORD_MAX", 60)
-    _files(live, {"safety_settings.json": PLANTED["safety_settings.json"]})
-    library({"safety_settings.json": {"action": "kept-local", "differs": True, "pad": "x" * 100}})
-    assert A.notice()["areas"] == ["network", "discovery"]
+def test_a_deeply_nested_value_is_no_error(live):
+    _files(live, {**SAFETY, "app_settings.json": '{"card_settings": {"x": ' + '{"a":' * 900 + "1" + "}" * 900 + "}}"})
+    assert {"network", "discovery"} <= set(A.notice()["areas"])
 
 
-@pytest.mark.parametrize("body", ["[]", '{"side_files": ["_settings.json"]}', '{"side_files": {"state": ["_settings.json"]}}',
-                                  '{"side_files": {"state": {"safety_settings.json": "restored"}}}'])
-def test_an_odd_record_is_no_error(live, library, body):
-    _files(live, {"safety_settings.json": PLANTED["safety_settings.json"]})
-    library({}, body=body)
-    assert A.notice()["areas"] == []
+def test_settings_back_at_the_defaults_are_not_named(live):
+    from src.safety.settings import save_settings
 
-
-def test_settings_back_at_the_defaults_are_not_named(live, library):
-    _files(live, {"safety_settings.json": PLANTED["safety_settings.json"]})
-    library({"safety_settings.json": TAKEN})
-    _save_safety(fetch_mode="transparent", http_proxy="")
+    _files(live, SAFETY)
+    A.notice()
+    save_settings({"fetch_mode": "transparent", "http_proxy": ""})
     assert A.notice()["areas"] == ["discovery"]
-    _save_safety(discovery_external_enabled=False)
-    assert A.notice() == {"areas": [], "batch": 0}
+    save_settings({"discovery_external_enabled": False})
+    assert A.notice() == {"areas": [], "files": []}
 
 
-def test_got_it_answers_only_for_the_imports_the_notice_was_about(live, library):
-    _files(live, {"safety_settings.json": PLANTED["safety_settings.json"]})
-    library({"safety_settings.json": TAKEN})
-    A.dismiss(99)  # an import nobody was told about
-    assert A.notice()["batch"] == 1
-    shown = A.notice()["batch"]
-    library({"safety_settings.json": TAKEN})  # one more, by an earlier version, before the click
-    A.dismiss(shown)
-    assert A.notice() == {"areas": ["network", "discovery"], "batch": 2}
-    A.dismiss(1)  # an old page's click takes nothing back
-    A.dismiss(2)
-    A.dismiss(1)
+def test_the_apps_own_bookkeeping_is_not_a_changed_setting(live):
+    _files(live, {"scheduler_settings.json": {"wiki_lane_default_seen": True, "wiki_lane_wizard_done": True}})
     assert A.notice()["areas"] == []
 
 
-def test_a_store_that_cannot_be_read_asks_nothing(live, library, monkeypatch):
-    _files(live, {"safety_settings.json": PLANTED["safety_settings.json"]})
-    library({"safety_settings.json": TAKEN})
+@pytest.mark.parametrize("key", [A.SEEN_KEY, "settings.safety"])
+def test_a_store_that_cannot_be_read_asks_nothing(live, monkeypatch, key):
+    _files(live, SAFETY)
     assert A.notice()["areas"]
+    real = kv_store.kv_get_json_checked
 
-    def refuse(key):
-        raise kv_store.KvReadError("locked")
+    def refuse(asked):
+        if asked == key:
+            raise kv_store.KvReadError("locked")
+        return real(asked)
 
     monkeypatch.setattr(kv_store, "kv_get_json_checked", refuse)
-    assert A.notice() == {"areas": [], "batch": 0}
-
-
-def test_the_records_are_read_once(live, library, monkeypatch):
-    library({"safety_settings.json": TAKEN})
-    A.notice()
-    monkeypatch.setattr(A, "_files_taken", lambda record: pytest.fail("read again"))
-    A.notice()
+    assert A.notice() == {"areas": [], "files": []}
 
 
 def test_the_routes_give_codes_only(app_started):
     r = app_started.get("/api/system/adopted-settings")
-    assert r.status_code == 200 and set(r.json()) == {"areas", "batch"}
-    assert set(app_started.post("/api/system/adopted-settings/dismiss", json={"batch": 0}).json()) == {"areas", "batch"}
+    assert r.status_code == 200 and set(r.json()) == {"areas", "files"}
+    assert set(app_started.post("/api/system/adopted-settings/dismiss", json={"files": []}).json()) == {"areas", "files"}
     assert app_started.post("/api/system/adopted-settings/dismiss").status_code == 422
 
 
-def test_an_import_brings_neither_a_record_nor_a_dismissal():
+def test_an_import_brings_no_dismissal():
     from src.backup.merge import _CARRIED_SETTINGS_KEYS, _MERGE_IGNORED
 
-    assert {"merge_batches", "app_state"} <= set(_MERGE_IGNORED)
+    assert "app_state" in _MERGE_IGNORED
     assert A.SEEN_KEY.startswith(_CARRIED_SETTINGS_KEYS)  # this library's own dismissal survives a later import
 
 
@@ -340,6 +301,7 @@ def test_the_notice_is_wired_and_every_area_has_its_words():
     fn = js.split("async function adoptedSettingsCheck()", 1)[1].split("async function", 1)[0]
     for area in A.AREAS:
         assert f"{area}: () => t(" in fn
+    assert "_adoptedSettingsFiles = d.files;" in fn and "JSON.stringify({files: _adoptedSettingsFiles})" in js
     assert '<dialog id="adopted-settings"' in html and 'data-on-click="adoptedSettingsDismiss()"' in html
     assert "adoptedSettingsCheck" in (_STATIC / "app-boot.js").read_text(encoding="utf-8")
     assert (_STATIC / "oo-on.js").read_text(encoding="utf-8").count('"adoptedSettingsDismiss"') == 2

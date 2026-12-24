@@ -704,15 +704,15 @@ def adopted_settings() -> dict:
 
 
 class AdoptedSettingsSeen(BaseModel):
-    batch: int  # the import the notice was about, as GET /adopted-settings gave it
+    files: list[str]  # the settings files the notice was about, as GET /adopted-settings gave them
 
 
 @router.post("/adopted-settings/dismiss")
 def adopted_settings_dismiss(body: AdoptedSettingsSeen) -> dict:
-    """Mark the one-time notice read, up to the import it was about. No setting is touched."""
+    """Mark the one-time notice read, for the files it was about. No setting is touched."""
     from src.backup.adopted_settings import dismiss, notice
 
-    dismiss(body.batch)
+    dismiss(body.files)
     return notice()  # a refused write is the app's KvWriteRefused 503 (src/api/main.py), shown by the UI
 
 
