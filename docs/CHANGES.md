@@ -75,8 +75,8 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   14 hours late to 36 hours early, and where the date in the address is not the publication day, the article is filed
   under the wrong day. A page that gives its time only in JSON-LD or a `<time>` element also loses the time and keeps
   the day. "Who was first" statements (the echoed-story card, a source's novelty, a claim's timeline) can therefore
-  name the wrong outlet: do not rely on them for articles of the same day. In 0.2.0 to 0.5.0 every publication time is
-  00:00.
+  name the wrong outlet: do not rely on them for articles of the same day. In 0.2.0 to 0.5.0 the publication time of
+  every web article is 00:00.
 - **Near-identical text is misjudged**: The app can say that articles carry near-identical text when they share only a
   passage, and can miss real copies. In our test at the level the Latest list uses, it joined 3 % of pairs with an
   overlap of 10 % and 32 % of pairs with an overlap of 50 %, and missed 11 % of pairs with an overlap of 90 % (the
@@ -243,6 +243,10 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
 - **Stated warnings** (rows 1062, 1068): the newsletter import says "known tracker parameters are stripped;
   per-recipient tokens can remain", and the manual and startup log warn that `OO_HOST` set off loopback gives
   every device that can reach it full control.
+- **Reading feeds and checking pictures** (rows 1328, 1340): the feed fix that 0.6.0 ships for hostile or tampered
+  feeds (see its Security list) is in this release too. The image check now reads JPEG, PNG, GIF, BMP, TIFF, WebP,
+  JPEG 2000 and AVIF pictures, told apart by their content, and answers any other kind as not a readable image.
+  Before, in 0.2.0 to 0.6.0, checking an untrusted image could start another program on your computer.
 - **Uninstall on a pip install** (row 1288; also on the 0.6.0 release line): the Full and Secure uninstall modes
   deleted the whole Python packages folder the app was installed into when it was installed with pip from a wheel or
   source archive on the Releases page. The app folder is now deleted only when it is the app's own install folder;
