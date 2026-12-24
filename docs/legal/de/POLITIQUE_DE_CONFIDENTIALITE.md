@@ -14,8 +14,8 @@
 > freigegeben** — dies ist eine bewusste Entscheidung und keine lediglich
 > aufgeschobene Etappe.
 
-**Version:** 1.0
-**Datum des Inkrafttretens:** 2026-07-16
+**Version:** 1.1
+**Datum des Inkrafttretens:** 2026-12-24
 **Kontakt:** open-omniscience@ideotion.com
 
 ---
@@ -46,11 +46,35 @@ Die Konzeption der Software garantiert **konstruktionsbedingt**:
 - **keine Telemetrie**, keinen Tracker, keine Nutzungskennung;
 - einen **Start ohne jeden Netzwerkaufruf**; ein **Netzwerkschalter („Flugmodus")** in der
   Oberfläche unterbricht jeglichen ausgehenden Verkehr;
-- die **einzigen** Netzwerkverbindungen sind diejenigen, die die **Nutzerin bzw. der Nutzer
-  auslöst**, um Quellen zu erheben (über die „ethische" Abrufkomponente), sowie
-  gegebenenfalls die **lokale** Nutzung eines KI-Modells (Ollama), das **den Rechner nicht
-  verlässt**;
+- **keine Verbindung, bevor die Nutzerin bzw. der Nutzer zustimmt, online zu gehen**
+  (oder, um ein lokales KI-Modell zu installieren, im dafür vorgesehenen Fenster
+  zustimmt);
+- die Nutzung eines KI-Modells (Ollama) erfolgt **lokal** und **verlässt den Rechner
+  nicht**;
+- **nichts wird an den Herausgeber gesendet**;
 - da der Code **frei (GPL v3)** ist, ist dieses Verhalten **von jedermann überprüfbar**.
+
+**Was die Software kontaktiert, sobald die Nutzerin bzw. der Nutzer zugestimmt hat,
+online zu gehen:**
+
+- die **von der Nutzerin bzw. dem Nutzer aktivierten Quellen**, Websites, die sie als
+  mögliche neue Quellen prüft, und standardmäßig **öffentliche Dienste**: Wikidata,
+  Wikipedia, Anbieter von Statistiken und Marktdaten, Kalender, Erdbeben- und
+  Katastrophenmeldungen sowie amtliche Herausgeber von Gesetzestexten. Diese Anfragen
+  rufen öffentliche Daten ab; wie jede Verbindung zeigen sie dem jeweiligen Dienst, was
+  angefragt wird, und die IP-Adresse der Nutzerin bzw. des Nutzers (oder die des Proxys
+  oder von Tor, falls verwendet);
+- **einige Funktionen, die die Nutzerin bzw. der Nutzer startet oder einschaltet, senden
+  mehr**: die Kennungen (DOIs) aufbewahrter medizinischer Artikel an Crossref; ein
+  eingegebenes Thema an DuckDuckGo; einen auf 0,1 Grad gerundeten Ort und Datumsangaben
+  an Open-Meteo; Schlüsselwörter und Objektkennungen an Wikidata; einen kryptografischen
+  Fingerabdruck an OpenTimestamps; die Zugangsdaten der Nutzerin bzw. des Nutzers an den
+  eigenen Mailserver. Die übrigen Downloads (Karten, Klima, medizinische Artikel,
+  Konfliktdaten, KI-Modelle, Aktualisierungen) rufen öffentliche Dateien ab.
+
+Das Fenster zur Netzwerkzustimmung führt diese Websites auf, bevor die Nutzerin bzw. der
+Nutzer zustimmt; [`SECURITY.md`](../../SECURITY.md) enthält die vollständige Liste mit
+dem Auslöser jeder Verbindung.
 
 > *Hinweis zur Kohärenz:* Diese Aussagen geben den dokumentierten Stand der Software wieder
 > (siehe die `README`, [`../../SECURITY.md`](../../SECURITY.md) und

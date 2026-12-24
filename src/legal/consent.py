@@ -41,7 +41,12 @@ CONSENT_SCHEMA = "oo-legal-consent-1"
 # Omniscience is a free, non-commercial, unfunded hobby project, so these documents
 # are NOT reviewed by a lawyer, permanently (see the banner in each doc) — bump this
 # string whenever the documents change substantially so users are re-prompted.
-CONSENT_DOC_VERSION = "1.0"
+# When you bump it, also rewrite the ``update_what`` sentence (src/legal/documents.py
+# and docs/legal/<lang>/ui.json) and ``UPDATE_NOTICE`` below: they say what changed.
+#
+# 1.0: the first set. 1.1 (row 1470): the privacy policy and the legal notice name the
+# sites the app contacts once online; 1.0 named only the sources the user collects.
+CONSENT_DOC_VERSION = "1.1"
 
 # The documents the user accepts, for display by the CLI / web GUI. Paths are
 # relative to the repository root; the canonical online copies live in the repo.
@@ -51,6 +56,14 @@ LEGAL_DOCUMENTS: list[dict[str, str]] = [
     {"id": "confidentialite", "title": "Politique de confidentialité (RGPD)", "path": "docs/legal/POLITIQUE_DE_CONFIDENTIALITE.md"},
     {"id": "charte_usage", "title": "Charte d'usage", "path": "docs/legal/CHARTE_USAGE.md"},
 ]
+
+# What changed since the version accepted before, for the console notice (FR / EN).
+UPDATE_NOTICE = (
+    "Ce qui a changé : la politique de confidentialité et les mentions légales disent désormais quels sites l'application "
+    "contacte une fois que vous avez accepté de passer en ligne, et ce qu'elle leur envoie ; la version 1.0 ne citait que vos sources.",
+    "What changed: the privacy policy and the legal notice now say which sites the app contacts once you have agreed to go "
+    "online, and what it sends them; version 1.0 named only your own sources.",
+)
 
 _DOCS_BASE_URL = "https://github.com/ideotion/Open-Omniscience/blob/HEAD"
 
@@ -91,6 +104,25 @@ def needs_acceptance(version: str = CONSENT_DOC_VERSION) -> bool:
     return not is_accepted(version)
 
 
+# "Not now" on the re-acceptance page: this process stops asking, nothing is recorded, the next start asks again.
+_put_off_version: str | None = None
+
+
+def update_pending(version: str = CONSENT_DOC_VERSION) -> bool:
+    """True iff the documents changed since this installation's acceptance (row 1470).
+
+    Only an installation that HAS an acceptance record is asked here (one that no longer
+    reads counts as a record): a fresh one meets the documents in the first-launch flow.
+    """
+    return _put_off_version != version and consent_path().exists() and needs_acceptance(version)
+
+
+def put_off_update(version: str = CONSENT_DOC_VERSION) -> None:
+    """Stop asking until the app restarts. Records nothing: the acceptance on disk is left as it is."""
+    global _put_off_version
+    _put_off_version = version
+
+
 def record_consent(version: str = CONSENT_DOC_VERSION, *, actor: str = "local") -> dict:
     """Record explicit acceptance of ``version`` locally and return the record.
 
@@ -118,6 +150,7 @@ def consent_status(version: str = CONSENT_DOC_VERSION) -> dict:
     record = load_consent()
     return {
         "required": needs_acceptance(version),
+        "update": update_pending(version),
         "current_version": version,
         "accepted_version": (record or {}).get("version"),
         "accepted_at": (record or {}).get("accepted_at"),
@@ -142,6 +175,8 @@ def notice_text(version: str = CONSENT_DOC_VERSION) -> str:
     ]
     for d in LEGAL_DOCUMENTS:
         lines.append(f"  • {d['title']} — {d['path']}")
+    if update_pending(version):
+        lines += ["", *UPDATE_NOTICE]
     lines += [
         "",
         f"Version : {version}",

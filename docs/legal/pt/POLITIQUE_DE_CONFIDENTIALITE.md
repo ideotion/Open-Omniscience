@@ -12,8 +12,8 @@
 > profissional do direito** — trata-se de uma escolha assumida, e não de uma etapa
 > simplesmente adiada.
 
-**Versão:** 1.0
-**Data de entrada em vigor:** 2026-07-16
+**Versão:** 1.1
+**Data de entrada em vigor:** 2026-12-24
 **Contacto:** open-omniscience@ideotion.com
 
 ---
@@ -41,11 +41,32 @@ A conceção do Software garante, **por construção**:
 - **nenhuma telemetria**, nenhum rastreador, nenhum identificador de utilização;
 - um **arranque sem qualquer chamada de rede**; um **interruptor de rede («modo avião»)**
   na interface corta todo o tráfego de saída;
-- as **únicas** ligações de rede são as que **o Utilizador desencadeia** para recolher
-  fontes (através do componente de obtenção «ética») e, se for o caso, a utilização
-  **local** de um modelo de IA (Ollama) que **não sai da máquina**;
+- **nenhuma ligação antes de o Utilizador aceitar ficar online** (ou, para instalar um
+  modelo de IA local, o aceitar na janela prevista para isso);
+- a utilização de um modelo de IA (Ollama) é **local** e **não sai da máquina**;
+- **nada é enviado ao Editor**;
 - sendo o código **livre (GPL v3)**, este comportamento é **auditável por qualquer
   pessoa**.
+
+**O que o Software contacta depois de o Utilizador aceitar ficar online:**
+
+- as **fontes que o Utilizador ativou**, sítios que examina como possíveis novas fontes
+  e, por predefinição, **serviços públicos de informação**: Wikidata, Wikipédia,
+  editores de estatísticas e de dados de mercado, calendários, alertas de sismos e
+  catástrofes, e editores oficiais de textos legais. Estes pedidos solicitam dados
+  públicos; como qualquer ligação, mostram a cada serviço o que é pedido e o endereço IP
+  do Utilizador (ou o do proxy ou do Tor, se for utilizado);
+- **algumas funções que o Utilizador inicia ou ativa enviam algo mais**: os
+  identificadores (DOI) dos artigos médicos conservados à Crossref; um tema escrito pelo
+  Utilizador ao DuckDuckGo; um lugar, arredondado a 0,1 grau, e datas ao Open-Meteo;
+  palavras-chave e identificadores de itens ao Wikidata; uma impressão criptográfica ao
+  OpenTimestamps; as credenciais do Utilizador ao seu próprio servidor de correio. As
+  restantes transferências (mapas, clima, artigos médicos, dados de conflitos, modelos
+  de IA, atualizações) pedem ficheiros públicos.
+
+A janela de consentimento de rede enumera estes sítios antes de o Utilizador aceitar; o
+[`SECURITY.md`](../../SECURITY.md) apresenta a lista completa, com o que desencadeia
+cada ligação.
 
 > *Nota de coerência:* estas afirmações refletem o estado documentado do Software (ver o
 > `README`, [`../../SECURITY.md`](../../SECURITY.md) e [`../../ETHICS.md`](../../ETHICS.md)).

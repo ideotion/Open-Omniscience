@@ -5427,7 +5427,18 @@ async def get_doc(slug: str, lang: str | None = None) -> PlainTextResponse:
 
 # Root endpoint to serve index.html
 @app.get("/", response_class=HTMLResponse)
-async def read_root():
+async def read_root(request: Request):
+    # Row 1470: the legal documents changed since this installation accepted them. The page that shows them (/unlock) says what
+    # changed first, then comes back here with the query kept; "Not now" there ends the asking until the next start.
+    from src.legal.consent import update_pending
+
+    if update_pending():
+        query = request.url.query
+        return RedirectResponse(url="/unlock" + (f"?{query}" if query else ""), status_code=307, headers=_NO_STORE)
+    return _index_page()
+
+
+def _index_page() -> HTMLResponse:
     index_path = Path(__file__).parent.parent / "static" / "index.html"
     if index_path.exists():
         with open(index_path, encoding="utf-8") as f:
@@ -5455,7 +5466,7 @@ async def read_investigate():
     page = Path(__file__).parent.parent / "static" / "investigate.html"
     if page.exists():
         return HTMLResponse(content=page.read_text(encoding="utf-8"), status_code=200)
-    return await read_root()
+    return _index_page()
 
 
 # The Task Manager opens in its OWN browser tab (top-bar #tm-open), so it can stay
@@ -5467,7 +5478,7 @@ async def read_tasks():
     page = Path(__file__).parent.parent / "static" / "taskmanager.html"
     if page.exists():
         return HTMLResponse(content=page.read_text(encoding="utf-8"), status_code=200)
-    return await read_root()
+    return _index_page()
 
 
 def install_signal_handlers() -> list[str]:

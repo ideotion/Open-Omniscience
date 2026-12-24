@@ -14,5 +14,9 @@
   "decline_cancel_btn": "Cancelar",
   "uninstalling": "A desinstalar — a aplicação está a encerrar e os seus ficheiros estão a ser removidos. Pode fechar esta janela.",
   "error": "Não foi possível carregar os documentos jurídicos.",
-  "decline_refused": "O aplicativo recusou desinstalar a partir desta solicitação: ele só aceita isso a partir da sua própria página de primeira execução. Recarregue esta página e tente de novo."
+  "decline_refused": "O aplicativo recusou desinstalar a partir desta solicitação: ele só aceita isso a partir da sua própria página de primeira execução. Recarregue esta página e tente de novo.",
+  "update_heading": "Os documentos legais mudaram",
+  "update_what": "O que mudou: a política de privacidade e as menções legais agora dizem quais sites o aplicativo contata depois que você aceita ficar online, e o que ele envia a eles; a versão 1.0 citava apenas as suas próprias fontes.",
+  "update_same": "A forma como o aplicativo se conecta não mudou, e as suas escolhas de rede são mantidas. Escolha “Agora não” para abrir o aplicativo sem aceitar; ele perguntará de novo na próxima vez que iniciar.",
+  "update_later_btn": "Agora não"
 }

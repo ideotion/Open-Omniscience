@@ -12,8 +12,8 @@
 > professional** — this is a deliberate choice, not a step that has merely been
 > postponed.
 
-**Version:** 1.0
-**Effective date:** 2026-07-16
+**Version:** 1.1
+**Effective date:** 2026-12-24
 **Contact:** open-omniscience@ideotion.com
 
 ---
@@ -41,10 +41,30 @@ The design of the Software guarantees, **by construction**:
 - **no telemetry**, no tracker, no usage identifier;
 - **start-up with no network call whatsoever**; a **network switch ("airplane mode")**
   in the interface cuts off all outbound traffic;
-- the **only** network connections are those **the User triggers** to collect sources
-  (via the "ethical" fetch component), and, where applicable, the **local** use of an
-  AI model (Ollama) that **does not leave the machine**;
+- **no connection before the User agrees to go online** (or, to install a local AI
+  model, agrees in that window);
+- the use of an AI model (Ollama) is **local** and **does not leave the machine**;
+- **nothing is sent to the Publisher**;
 - as the code is **free (GPL v3)**, this behaviour is **auditable by anyone**.
+
+**What the Software contacts once the User has agreed to go online:**
+
+- the **sources the User has enabled**, sites it checks as possible new sources and, by
+  default, **public services**: Wikidata, Wikipedia, publishers of statistics and market
+  data, calendars, earthquake and disaster alerts, and official publishers of legal
+  texts. These requests ask for public data; like any connection, they show each service
+  what is requested and the User's IP address (or that of the proxy or Tor, if one is
+  used);
+- **some functions the User starts or switches on send something more**: the identifiers
+  (DOIs) of kept medical papers to Crossref; a topic the User types to DuckDuckGo; a
+  place, rounded to 0.1 degree, and dates to Open-Meteo; keywords and item identifiers
+  to Wikidata; a cryptographic fingerprint to OpenTimestamps; the User's login details
+  to their own mail server. The other downloads (maps, climate, medical papers, conflict
+  data, AI models, updates) ask for public files.
+
+The network consent window lists these sites before the User agrees;
+[`SECURITY.md`](../../SECURITY.md) gives the complete list, with what starts each
+connection.
 
 > *Consistency note:* these statements reflect the documented state of the Software
 > (see the `README`, [`../../SECURITY.md`](../../SECURITY.md) and

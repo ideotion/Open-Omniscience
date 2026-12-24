@@ -12,8 +12,8 @@
 > professional** — this is a deliberate choice, not a step that has merely been
 > postponed.
 
-**Version:** 1.0
-**Effective date:** 2026-07-16
+**Version:** 1.1
+**Effective date:** 2026-12-24
 
 ---
 
@@ -91,8 +91,10 @@ In keeping with the **"local-first"** design of the Software:
 - no **account**, no **registration**, no **central server**;
 - **no telemetry** and no **tracking**; no usage data is transmitted to the
   Publisher;
-- the only network connections are those **the User triggers themselves** (source
-  collection), through the Software's "ethical" fetch component.
+- no connection is made before **the User agrees to go online**; the Software then
+  contacts the sources the User has enabled and the public services described in section
+  2 of the [Privacy Policy](POLITIQUE_DE_CONFIDENTIALITE.md), which also says what some
+  functions send them.
 
 ## 7. Contact
 

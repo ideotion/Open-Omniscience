@@ -7,8 +7,8 @@
 > réalisé sans budget** : ce document **ne sera pas relu ni validé par un professionnel
 > du droit** — il s'agit d'un choix assumé, et non d'une étape simplement différée.
 
-**Version :** 1.0
-**Date d'entrée en vigueur :** 2026-07-16
+**Version :** 1.1
+**Date d'entrée en vigueur :** 2026-12-24
 
 ---
 
@@ -87,8 +87,11 @@ Conformément à la conception **« local d'abord »** du Logiciel :
 - aucun **compte**, aucune **inscription**, aucun **serveur central** ;
 - **aucune télémétrie** ni **traçage** ; aucune donnée d'utilisation n'est transmise à
   l'Éditeur ;
-- les seules connexions réseau sont celles que **l'Utilisateur déclenche lui-même**
-  (collecte de sources), au moyen du composant de récupération « éthique » du Logiciel.
+- aucune connexion n'est établie avant que **l'Utilisateur n'accepte de passer en
+  ligne** ; le Logiciel contacte alors les sources que l'Utilisateur a activées et les
+  services publics d'information décrits à la section 2 de la
+  [Politique de confidentialité](POLITIQUE_DE_CONFIDENTIALITE.md), qui dit aussi ce que
+  certaines fonctions leur envoient.
 
 ## 7. Contact
 
