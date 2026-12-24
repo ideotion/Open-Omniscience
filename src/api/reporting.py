@@ -7,6 +7,7 @@ Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 
 from __future__ import annotations
 
+import re
 from typing import Annotated
 
 from cryptography.exceptions import UnsupportedAlgorithm
@@ -371,17 +372,26 @@ def _scope_filters(req, db) -> tuple[list, dict | None]:
         v = (v or "").strip()
         return v or None
 
+    if any(not re.fullmatch(r"-?[0-9]+", v.strip()) for v in (_s(f.sources) or "").split(",") if v.strip()):
+        # Search skips a source id that is no number; a file would then hold more than its caller asked, unsaid
+        raise HTTPException(status_code=400, detail="sources must be article-source ids")
     _validate_date(_s(f.start_date), "start_date")
     _validate_date(_s(f.end_date), "end_date")
-    conds = _structured_filters(db, source=_s(f.source), start_date=_s(f.start_date), end_date=_s(f.end_date),
-                                language=_s(f.language), tags=None)
+    try:
+        conds = _structured_filters(db, source=_s(f.source), start_date=_s(f.start_date), end_date=_s(f.end_date),
+                                    language=_s(f.language), tags=None)
+    except OverflowError as exc:   # "up to" 9999-12-31 has no next day to stop before
+        raise HTTPException(status_code=400, detail="a filter date is out of range") from exc
     adv = advanced_search_params(
         langs=_s(f.langs), lang_basis=_s(f.lang_basis) or "any", sources=_s(f.sources), countries=_s(f.countries),
         regions=_s(f.regions), collected_from=_s(f.collected_from), collected_to=_s(f.collected_to),
         words_min=f.words_min, words_max=f.words_max, sentiment=_s(f.sentiment), mentions_from=_s(f.mentions_from),
         mentions_to=_s(f.mentions_to), include_quarantined=False, exact=bool(req.exact), near=req.near,
     )
-    conds = list(conds) + list(adv.conditions(db))
+    try:
+        conds = list(conds) + list(adv.conditions(db))
+    except OverflowError as exc:
+        raise HTTPException(status_code=400, detail="a filter date is out of range") from exc
     record = {k: v for k, v in (("source", _s(f.source)), ("language", _s(f.language)),
                                  ("start_date", _s(f.start_date)), ("end_date", _s(f.end_date))) if v}
     # the advanced set as it was applied (its own normalised form); exact and NEAR are the reading's, recorded there

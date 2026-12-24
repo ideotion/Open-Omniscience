@@ -303,3 +303,12 @@ def test_a_source_id_sqlite_cannot_hold_is_refused_not_a_500(key_path):
         g = client.get("/api/articles", params={"query": "harbour", "sources": "-9223372036854775809"})
     assert r.status_code == 400 and g.status_code == 400, (r.text, g.text)
 
+
+def test_a_filter_that_cannot_be_applied_is_refused_never_dropped_or_a_500():
+    marker = "flt" + uuid.uuid4().hex[:10]
+    _seed(marker)
+    with TestClient(app) as client:
+        for filters in ({"sources": "abc"}, {"sources": "1,x"}, {"end_date": "9999-12-31"}, {"collected_to": "9999-12-31"}):
+            for route in ("evidence/plan", "methods"):
+                r = client.post(f"/api/reports/{route}", json={"query": f"harbour AND {marker}", "filters": filters})
+                assert r.status_code == 400, (route, filters, r.status_code, r.text)

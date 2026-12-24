@@ -83,7 +83,7 @@ def test_every_active_character_in_a_cell_is_escaped_without_a_markdown_parser()
 
     out = _cell("".join(sorted(_CELL_ESCAPED)))
     assert out == "".join("\\" + ch for ch in sorted(_CELL_ESCAPED)), out
-    assert set("\\`*_[]()!<>#|~&$^@") <= _CELL_ESCAPED
+    assert set("\\`*_[]()!<>#|~&$^@:") <= _CELL_ESCAPED
 
 
 def test_a_cell_leaves_out_bidirectional_controls():
@@ -184,4 +184,26 @@ def test_control_characters_are_shown_and_the_appendix_says_what_the_table_chang
     row = next(x for x in md.splitlines() if x.startswith("| 1 |"))
     assert "a\ufffd\\[2Kb\ufffd c" in row and "`https://e.example/\ufffdx`" in row
     assert not any(ord(c) < 32 for c in row)
-    assert "invisible text-direction marks are left out" in md
+    assert ("In this table, line breaks and tabs are shown as spaces, invisible text-direction marks are left out, and "
+            "any other control character is shown as \ufffd. A signed evidence bundle of the same selection holds the title, "
+            "address and hash as stored, and each source by its id.") in md
+
+
+def test_an_address_a_renderer_would_send_elsewhere_is_never_a_link():
+    from src.reporting.methods import _url_cell
+
+    # markdown-it drops a host over 255 characters (or an empty one) and links https:///evil.example, another site
+    long_host = "https://www.reuters.example." + ("a" * 60 + ".") * 4 + "com/evil.example/x"
+    for url in (long_host, "https://@/evil.example/x", "https:///evil.example", "https://good.example@evil.example/",
+                "https://b\u00fccher.example/", "https://a.example/100%", "https://a.example/%zz", "https://-a.example/",
+                "https://a.example:99999999/"):
+        assert _url_cell(url).startswith("`"), url
+    for url in ("https://a.example", "https://a.example:8443/x?y=%C3%A9#z", "http://1.2.3.4/", "https://a.example?x=1"):
+        assert _url_cell(url) == f"<{url}>", url
+
+
+def test_a_case_name_is_text_in_the_heading():
+    md = build_methods_markdown([], query="w", case_name="![x](https://t.example/p.png) :100:\n## Forged", notes=None,
+                                corpus_total=0, corpus_range=(None, None))
+    head = md.splitlines()[0]
+    assert head == "# Methods appendix \u2014 \\!\\[x\\]\\(https\\://t.example/p.png\\) \\:100\\: \\#\\# Forged", head
