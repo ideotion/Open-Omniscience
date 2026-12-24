@@ -127,7 +127,7 @@
         $("lg-download").textContent = ui.download_btn || "Download the documents";
         $("lg-decline-warn").textContent = ui.decline_warn || "";
         $("lg-decline-type").textContent = ui.decline_type || "To confirm, type UNINSTALL:";
-        $("lg-decline-confirm").textContent = ui.decline_confirm_btn || "Uninstall and delete everything";
+        $("lg-decline-confirm").textContent = ui.decline_confirm_btn || "Uninstall and erase the app's data";
         $("lg-decline-cancel").textContent = ui.decline_cancel_btn || "Cancel";
         const docs = (data.documents || []).map((d, i) =>
           (i ? '<div class="doc-sep"></div>' : "") + renderLegalMarkdown(d.markdown || "")).join("");
@@ -868,7 +868,11 @@
         const b = ev.target; b.disabled = true; $("lg-msg").textContent = "";
         post("/api/legal/decline", { confirm: true, word: $("lg-decline-input").value.trim() },
           { "X-OO-Action-Token": _legalDeclineToken })
-          .then((r) => showUninstalling((r && r.note) || "Uninstalling — you can close this window."))
+          // row 1290: what the uninstall removes and keeps, said in the page's language (the keyed sentences, as the lock-screen
+          // uninstall says them), the English note only when there are none
+          .then((r) => showUninstalling((r && Array.isArray(r.note_parts) && r.note_parts.length
+            ? r.note_parts.concat(Array.isArray(r.overwrite_limit_parts) ? r.overwrite_limit_parts : [])
+              .map((p) => tfl(p.i18n, p.vars || {})).join(" ") : (r && r.note)) || "Uninstalling — you can close this window."))
           .catch((e) => { $("lg-msg").textContent = (e.status === 403 && _legalRefused) || e.message; b.disabled = false; });
       }
     });

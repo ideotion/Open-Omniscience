@@ -253,6 +253,21 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   compressed file counts as an ordinary file: a Secure overwrite of a cloud-synced file may reach only the local copy.
   Affected: 0.2.0 to 0.5.0 (on Windows, Secure mode only, with a junction or a mounted drive folder inside the data
   folder; this rests on reading the code).
+- **The command-line uninstall and other disks** (row 1305; the 0.6.0 list names it as row 1301): `./install.sh
+  --uninstall`, also run by the uninstall icons on Linux and macOS, and `install.ps1 -Uninstall` no longer go into
+  another disk, a mount point or, on Windows, a junction found inside what they remove, which could delete what was
+  there. Anything like that, and anything whose identity cannot be read, is kept with the folders holding it; a link
+  is removed as a link and never followed; what you were asked about is checked again just before it is removed; and
+  the script lists what it kept and why. Affected: `install.sh` in 0.2.0 to 0.6.0, `install.ps1` in 0.3.0 to 0.6.0.
+- **Other Python environments in the app folder** (row 1302): the Full and Secure uninstall modes now keep the app
+  folder when it holds any Python environment other than the app's own `.venv`, and the preview and the result say
+  why. Before, only the environment the app was running from was recognised, so another one inside the app folder
+  would have been deleted with it. An environment inside your data folder or columnar store follows what you chose for
+  those.
+- **The Decline warning** (row 1290): the warning on the first-launch legal step no longer says that declining deletes
+  "all of its files and data on this machine". It now says, in all 12 languages, what the uninstall removes and what
+  it keeps, and tells a pip install to remove the program with pip. The legal documents did not change, so nobody is
+  asked to accept them again.
 - **Key files read with a bound** (row 1293; also on the 0.6.0 release line): a key file placed in the app's data
   folder could make an evidence export, a methods appendix with its bundle, or a custody signature take minutes before
   the app refused it, and in builds after 0.5.0 a backup carrying such a key file could make its import take minutes.
