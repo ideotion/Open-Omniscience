@@ -59,6 +59,17 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
 - **Memory during the background source check** (row 1111 follow-up): on a very large library, the background check that
   qualifies sources can still use a lot of memory, because it loads the list of every article of every source it
   checks at once. This is in 0.3.0 to 0.6.0, and a fix is planned for a later release.
+- **The command-line and icon uninstall can still cross into another disk** (row 1301): `./install.sh --uninstall`,
+  which the desktop uninstall icon runs on Linux and macOS, and `install.ps1 -Uninstall` on Windows remove the
+  virtualenv and the app folder without the app's checks, so a folder or a disk mounted or linked inside them is
+  deleted too. Before uninstalling that way, unmount or remove anything mounted or linked inside those folders, or use
+  the in-app uninstall in Settings.
+- **Custody records after a restore without the optional post-quantum library** (row 1304): without that library, a
+  restore does not place the backup's custody signing key, so on the new machine the old custody records read as
+  signed by another installation. It is a false alarm, never a false pass: the records themselves are unchanged and
+  the key stays in the backup.
+- **Custody chain names in a backup** (row 1306): a backup can give its custody chains any name it likes; the name
+  proves nothing about who signed them.
 
 ### Updating from 0.5.0
 
@@ -123,20 +134,20 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   source archive on the Releases page, rather than with git and install.sh, the Full and Secure uninstall modes
   deleted the whole Python packages folder the app was installed into, with every other package in it. Now the app
   folder is deleted only when it holds the app's own install files and is not, nor holds, a Python packages folder or
-  another Python environment, nor sits inside a Python installation's folder, nor is or holds your home folder or a
-  drive's root; otherwise it is kept, and the preview, the confirmation and the result say so and why. On a pip
-  install they show the command that removes the app: `pip uninstall open-omniscience`. Installs made with git and
-  install.sh, or with the offline installer, were not affected. With 0.2.0 to 0.5.0, remove a pip install with `pip
-  uninstall open-omniscience` only, never with the app's Full or Secure mode.
+  the Python environment the app is running from, nor sits inside that Python's installation folder, nor is or holds
+  your home folder or a drive's root; otherwise it is kept, and the preview, the confirmation and the result say so
+  and why. On a pip install they show the command that removes the app: `pip uninstall open-omniscience`. Installs
+  made with git and install.sh, or with the offline installer, were not affected. With 0.2.0 to 0.5.0, remove a pip
+  install with `pip uninstall open-omniscience` only, never with the app's Full or Secure mode.
 - **Uninstall and other disks** (row 1289): in 0.2.0 to 0.5.0: Uninstalling can delete files on another disk. On Linux
   and macOS, if a folder or a disk is mounted inside the app folder, the app's virtualenv or (Secure mode) the data
   folder, the uninstall goes into it and deletes what is there; Secure mode also overwrites it. On Windows, Secure
   mode does the same with a junction or a mounted drive folder inside the data folder. Before uninstalling, unmount or
-  remove anything mounted or linked inside those folders. Fixed in 0.6.0: anything inside those folders that is on
-  another disk or file system, a mount point, or on Windows a junction or volume mount point, is kept untouched (on
-  Windows, from reading the code and the Windows-only tests, which do not run on every change), and the preview and
-  the uninstall log name it (in Secure mode your data folder and columnar store themselves are still wiped wherever
-  they are, as you chose them).
+  remove anything mounted or linked inside those folders. Fixed in 0.6.0 for the in-app uninstall (Settings, or
+  declining the legal terms): anything inside those folders that is on another disk or file system, a mount point, or
+  on Windows a junction or volume mount point, is kept untouched (on Windows, from reading the code and the
+  Windows-only tests, which do not run on every change), and the preview and the uninstall log name it (in Secure mode
+  your data folder and columnar store themselves are still wiped wherever they are, as you chose them).
 - **Key files read with a bound** (row 1293): in 0.2.0 to 0.5.0, a key file placed in the app's data folder could make
   an evidence export, a methods appendix with its bundle, or a custody signature take minutes before the app refused
   it (a large RSA key costs minutes of prime checks, and a password-protected key can name billions of derivation
