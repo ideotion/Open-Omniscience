@@ -287,15 +287,6 @@ def save_settings(updates: dict) -> SafetySettings:
         if mode not in VALID_MODES:
             raise SafetySettingsError(f"fetch_mode must be one of {VALID_MODES}")
         current.fetch_mode = mode
-    if "http_proxy" in updates and updates["http_proxy"] is not None:
-        typed = str(updates["http_proxy"]).strip()
-        _hold_secrets(typed)
-        why = proxy_address.problem_text(typed)
-        # The page sends the field with every save: a stored address that cannot be used must not keep the mode from being left.
-        # Nor does it matter while a pool is set, which is used in its place.
-        if why and (typed != current.http_proxy or (current.is_protected and not current.http_proxies)):
-            raise ProxyAddressError(why)
-        current.http_proxy = typed
     if "http_proxies" in updates and updates["http_proxies"] is not None:
         pool_raw = updates["http_proxies"]
         if not isinstance(pool_raw, list) or not all(isinstance(p, str) for p in pool_raw):
@@ -311,6 +302,15 @@ def save_settings(updates: dict) -> SafetySettings:
                 # a silent per-host downgrade to clearnet.
                 raise SafetySettingsError(record_text(exc)) from exc
         current.http_proxies = pool
+    if "http_proxy" in updates and updates["http_proxy"] is not None:
+        typed = str(updates["http_proxy"]).strip()
+        _hold_secrets(typed)
+        why = proxy_address.problem_text(typed)
+        # The page sends the field with every save: a stored address that cannot be used must not keep the mode from being left.
+        # Nor does it matter while a pool is set, which is used in its place.
+        if why and (typed != current.http_proxy or (current.is_protected and not current.http_proxies)):
+            raise ProxyAddressError(why)
+        current.http_proxy = typed
     if "discovery_external_enabled" in updates and updates["discovery_external_enabled"] is not None:
         current.discovery_external_enabled = bool(updates["discovery_external_enabled"])
     if current.is_protected and not current.http_proxy and not current.http_proxies:

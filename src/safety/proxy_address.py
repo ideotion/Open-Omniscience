@@ -75,6 +75,8 @@ def problem(address: str | None) -> str | None:
             return "unreadable"
         if not host.startswith("["):
             host.rstrip(".").encode("idna")  # raises for a name no resolver takes
+            if not unicodedata.is_normalized("NFC", host):
+                return "unreadable"
         # What the libraries do with it later, done here first: each raises when it could not.
         if not urlsplit(address).hostname:
             return "unreadable"

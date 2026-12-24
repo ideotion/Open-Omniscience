@@ -6,6 +6,7 @@ Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 
 from __future__ import annotations
 
+import io
 import json
 import re
 import socket
@@ -13,6 +14,7 @@ import time
 from pathlib import Path
 
 import pytest
+import requests
 
 from src.ingest.airplane import install_airplane_socket_guard
 from src.monitoring import errorlog, secret_scrub
@@ -39,6 +41,7 @@ MALFORMED = {
     "http://bob:%s\n@192.0.2.1:8118": "unreadable",
     "http://proxy.example:8080:bob:%s": "bad_port",
     "http://bob:%s": "bad_port",
+    "http://bob:%s@e\u0301.example:80": "unreadable",
     "http://proxy.example:8080@bob:%s": "bad_port",
     "socks5h://bob:12\\%s\\@192.0.2.1:9050": "unreadable",
     "http://x:y@%s/z@192.0.2.1:8118": "unreadable",
@@ -87,6 +90,36 @@ def test_a_stored_address_that_cannot_be_used_is_refused_in_the_apps_own_words(t
     for secret in proxy_address.secrets_of(address):
         if len(secret.strip()) >= secret_scrub.MIN_SECRET_CHARS:
             assert secret not in secret_scrub.scrubbed(f"x {secret} y")
+
+
+@pytest.mark.parametrize(
+    ("proxy", "kept"),
+    [("socks5h://bob:%s@192.0.2.1:9050", False), ("socks4a://bob:%s@192.0.2.1:9050", False), ("http://bob:%s@192.0.2.1:8118", True)],
+)
+@pytest.mark.parametrize("target", ["http://www.example.org/b", "https://www.example.org/b"])
+def test_a_redirect_hop_carries_the_proxys_header_only_for_an_http_proxy(tmp_path, monkeypatch, proxy, kept, target):
+    _stored(tmp_path, http_proxy=proxy % PASSWORD)
+    sent = []
+
+    class _Stub(requests.adapters.BaseAdapter):
+        def send(self, request, **_kwargs):
+            sent.append(request)
+            answer = requests.Response()
+            answer.status_code, answer.url, answer.request, answer.raw = 200, request.url, request, io.BytesIO(b"")
+            if len(sent) == 1:
+                answer.status_code, answer.headers["Location"] = 302, target
+            return answer
+
+        def close(self):
+            pass
+
+    session = safe_fetcher.guarded_session(user_agent="test-agent", isolation_token="t")
+    session.mount("http://", _Stub())
+    session.mount("https://", _Stub())
+    assert session.get("http://example.org/a", timeout=2).status_code == 200
+    assert [r.url for r in sent] == ["http://example.org/a", target]
+    assert "Proxy-Authorization" not in sent[0].headers
+    assert ("Proxy-Authorization" in sent[1].headers) is (kept and target.startswith("http:"))
 
 
 def test_a_pool_entry_that_cannot_be_used_is_named_by_its_place(tmp_path):
@@ -171,6 +204,8 @@ def test_a_stored_address_that_cannot_be_used_can_be_left_as_the_page_posts_it(t
     assert safety_settings.save_settings({"fetch_mode": "transparent", "http_proxy": ""}).http_proxy == ""
     _stored(tmp_path, fetch_mode="transparent", http_proxy=bad, http_proxies=["socks5h://192.0.2.9:9050"])
     assert safety_settings.save_settings({"fetch_mode": "protected", "http_proxy": bad}).is_protected
+    with pytest.raises(safety_settings.ProxyAddressError):
+        safety_settings.save_settings({"http_proxy": bad, "http_proxies": []})
     _stored(tmp_path)
     good = "socks5h://127.0.0.1:9050"
     assert safety_settings.save_settings({"fetch_mode": "protected", "http_proxy": good}).http_proxy == good
