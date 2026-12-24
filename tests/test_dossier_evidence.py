@@ -461,3 +461,14 @@ def test_a_dossier_whose_own_content_changed_since_the_review_is_refused_row1319
     assert ok.status_code == 200 and es.dossier_sha256(ok.json()["manifest"]["dossier"]) == fresh["dossier_sha256"]
     bad = client.post("/api/reports/evidence", json={**body, "expected": {**expected(fresh), "dossier_sha256": "x"}})
     assert bad.status_code == 422
+
+
+def test_a_reviewed_dossier_naming_real_countries_is_saved_by_the_app_row1319(app_client, db, seeded, lanes):  # noqa: F811
+    """The review's digest is taken before the app rewrites country codes for sending, and so is the save's: the two agree."""
+    _a_country_item(db)
+    body = {"dossier_qid": ZED, "lang": "en"}
+    plan = app_client.post("/api/reports/evidence/plan", json=body).json()
+    expected = {k: plan[k] for k in ("articles", "left_out", "ids_sha256", "dossier_sha256")}
+    r = app_client.post("/api/reports/evidence", json={**body, "expected": expected})
+    assert r.status_code == 200, r.text
+    assert ev.verify_bundle(r.json())[0] is True

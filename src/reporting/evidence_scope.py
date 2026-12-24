@@ -213,7 +213,8 @@ def reading_sha256(query: str, reading: dict) -> str:
 
 
 def dossier_sha256(block: dict) -> str:
-    """Row 1319: the digest of a dossier's block as the manifest carries it, so the save signs the dossier reviewed."""
+    """Row 1319: the digest of a dossier's block as it is selected (before the manifest writes its country codes in their wire form),
+    taken the same way for the review and for the save, so the save signs the dossier reviewed."""
     text = json.dumps(block, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(text.encode("ascii")).hexdigest()
 
