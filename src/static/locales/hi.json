@@ -9851,5 +9851,6 @@
   "Preparing the search and the map of {country}": "{country} की खोज और मानचित्र तैयार हो रहे हैं",
   "Read from the start": "शुरू से पढ़ें",
   "Stopped before everything was removed. Press \"Remove what was read\" again to finish.": "सब कुछ हटने से पहले रोका गया। पूरा करने के लिए फिर से \"जो पढ़ा गया उसे हटाएँ\" दबाएँ।",
-  "This country holds recorded changes, so it is not removed here. Read it again to finish it.": "इस देश के दर्ज किए गए बदलाव मौजूद हैं, इसलिए इसे यहाँ नहीं हटाया जाता। पूरा करने के लिए इसे फिर से पढ़ें।"
+  "This country holds recorded changes, so it is not removed here. Read it again to finish it.": "इस देश के दर्ज किए गए बदलाव मौजूद हैं, इसलिए इसे यहाँ नहीं हटाया जाता। पूरा करने के लिए इसे फिर से पढ़ें।",
+  "Reading takes about {time} (estimate).": "पढ़ने में लगभग {time} लगते हैं (अनुमान)।"
 }

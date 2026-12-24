@@ -9851,5 +9851,6 @@
   "Preparing the search and the map of {country}": "{country}: অনুসন্ধান ও মানচিত্র প্রস্তুত হচ্ছে",
   "Read from the start": "শুরু থেকে পড়ুন",
   "Stopped before everything was removed. Press \"Remove what was read\" again to finish.": "সবকিছু মুছে ফেলার আগেই থামানো হয়েছে। শেষ করতে আবার \"যা পড়া হয়েছে তা মুছুন\" চাপুন।",
-  "This country holds recorded changes, so it is not removed here. Read it again to finish it.": "এই দেশের নথিভুক্ত পরিবর্তন আছে, তাই এটি এখান থেকে মুছে ফেলা হয় না। শেষ করতে এটি আবার পড়ুন।"
+  "This country holds recorded changes, so it is not removed here. Read it again to finish it.": "এই দেশের নথিভুক্ত পরিবর্তন আছে, তাই এটি এখান থেকে মুছে ফেলা হয় না। শেষ করতে এটি আবার পড়ুন।",
+  "Reading takes about {time} (estimate).": "পড়তে প্রায় {time} লাগে (আনুমানিক)।"
 }

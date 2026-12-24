@@ -9851,5 +9851,6 @@
   "Preparing the search and the map of {country}": "يجري تجهيز البحث والخريطة: {country}",
   "Read from the start": "القراءة من البداية",
   "Stopped before everything was removed. Press \"Remove what was read\" again to finish.": "توقفت الإزالة قبل اكتمالها. اضغط «إزالة ما تمت قراءته» مرة أخرى لإنهائها.",
-  "This country holds recorded changes, so it is not removed here. Read it again to finish it.": "يحتوي هذا البلد على تغييرات مسجلة، لذلك لا يُزال من هنا. اقرأه مرة أخرى لإكماله."
+  "This country holds recorded changes, so it is not removed here. Read it again to finish it.": "يحتوي هذا البلد على تغييرات مسجلة، لذلك لا يُزال من هنا. اقرأه مرة أخرى لإكماله.",
+  "Reading takes about {time} (estimate).": "تستغرق القراءة نحو {time} (تقدير)."
 }

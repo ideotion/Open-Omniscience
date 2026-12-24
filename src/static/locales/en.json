@@ -9851,5 +9851,6 @@
   "Preparing the search and the map of {country}": "Preparing the search and the map of {country}",
   "Read from the start": "Read from the start",
   "Stopped before everything was removed. Press \"Remove what was read\" again to finish.": "Stopped before everything was removed. Press \"Remove what was read\" again to finish.",
-  "This country holds recorded changes, so it is not removed here. Read it again to finish it.": "This country holds recorded changes, so it is not removed here. Read it again to finish it."
+  "This country holds recorded changes, so it is not removed here. Read it again to finish it.": "This country holds recorded changes, so it is not removed here. Read it again to finish it.",
+  "Reading takes about {time} (estimate).": "Reading takes about {time} (estimate)."
 }

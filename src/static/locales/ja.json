@@ -9851,5 +9851,6 @@
   "Preparing the search and the map of {country}": "{country} の検索と地図を準備中",
   "Read from the start": "最初から読み込む",
   "Stopped before everything was removed. Press \"Remove what was read\" again to finish.": "すべて削除する前に停止しました。完了するには、もう一度「読み込んだ分を削除」を押してください。",
-  "This country holds recorded changes, so it is not removed here. Read it again to finish it.": "この国には記録された変更があるため、ここでは削除されません。完了するには、もう一度読み込んでください。"
+  "This country holds recorded changes, so it is not removed here. Read it again to finish it.": "この国には記録された変更があるため、ここでは削除されません。完了するには、もう一度読み込んでください。",
+  "Reading takes about {time} (estimate).": "読み込みには約 {time} かかります（推定）。"
 }

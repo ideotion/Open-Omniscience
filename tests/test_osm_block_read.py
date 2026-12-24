@@ -510,6 +510,57 @@ def test_what_was_lost_while_a_country_was_being_read_is_on_its_row_when_it_ends
         assert B.missing(s.query(OsmCountry).one()) == 4
 
 
+def test_a_loss_told_while_the_country_is_being_read_survives_the_next_piece(osm_lane_dir, small_pieces):
+    """The running read holds its counts in memory: what another country's work writes into its row must not be written over."""
+    store.create_lane("osm")
+    with store.lane_session("osm") as s:
+        s.add(OsmCountry(alpha2="YY", alpha3="YYY", status="ingesting"))
+        s.add(OsmObject(osm_type="n", osm_id=6, country_alpha3="YYY", kind="poi", primary_key="shop", primary_value="yes", lat=0.05, lon=0.05))
+    done = [False]
+
+    def progress(phase, *_a):
+        with store.lane_session("osm") as s:
+            state = B.unfinished(s.query(OsmCountry).filter_by(alpha3="ZZZ").one()) if phase == "read" else None
+        if state and state["shared"].get("YYY", {}).get("n") and not done[0]:
+            done[0] = True
+            B.clear("YYY")
+
+    B.read_country(_file(osm_lane_dir, size=2), "ZZ", readers=1, on_progress=progress)
+    counts = json.loads(_country()["counts_json"])
+    assert done[0] and counts["missing"] == 1 and "YYY" not in counts.get("shared", {}), counts
+
+
+def test_a_second_read_holds_a_page_of_the_stored_country_not_all_of_it(osm_lane_dir, small_pieces, monkeypatch):
+    B.read_country(_file(osm_lane_dir), "ZZ")
+    want = None
+    for page in (20_000, 2, 1):
+        monkeypatch.setattr(B, "HELD_PAGE", page)
+        got = B.read_country(_file(osm_lane_dir, f"n{page}.osm.pbf", **_newer()), "ZZ")
+        now = (_rows(), got.blob["changes"], got.counts)
+        want = want or now
+        assert now == want
+        with store.lane_session("osm") as s:
+            pages = [len(x) for x in B._held_between(B.runner(s), "n", None, None, "ZZZ")]
+            assert max(pages) <= page and sum(pages) == sum(1 for t, _i in now[0] if t == "n")
+        B.read_country(_file(osm_lane_dir), "ZZ")  # back to the first file
+
+
+def test_an_answer_about_something_else_is_refused(osm_lane_dir, small_pieces, monkeypatch):
+    real, swap = B._rows_of, {}
+
+    def other(frames):
+        return [r._replace(values=[swap.get(v, v) if isinstance(v, str) else v for v in r.values]) for r in real(frames)]
+
+    monkeypatch.setattr(B, "_rows_of", other)
+    for swap in ({"n": "r"}, {"ZZZ": "FRA"}):  # noqa: B007 - ``other`` reads it
+        with pytest.raises(B.ReaderFailed):
+            B.read_country(_file(osm_lane_dir), "ZZ", readers=1)
+        assert not _rows("FRA") and not _rows()
+    monkeypatch.setattr(B, "_rows_of", lambda frames: [r._replace(osm_id=r.osm_id + 10**9) for r in real(frames)])
+    with pytest.raises(B.ReaderFailed):
+        B.read_country(_file(osm_lane_dir), "ZZ", readers=1)
+
+
 def test_the_objects_are_published_before_the_indexes_so_a_stop_there_loses_nothing(osm_lane_dir, small_pieces, monkeypatch):
     told, ended = [], [False]
 
@@ -566,6 +617,7 @@ WAY_9000 = G._primitive_block(all_ways=[(9000, [1, 2], {"highway": "service"})])
         pytest.param(_zipped(WAY_9000 + G._len(2, G._len(3, G._uint(1, 9001) + G._packed(2, [9999], signed=False) + G._packed(3, [1], signed=False) + G._packed(8, G._deltas([1, 2]), signed=True)))), id="a word that is not in the table"),
         pytest.param(G._uint(1, 1 << 40), id="a number where the block belongs"),
         pytest.param(_zipped(WAY_9000 + G._len(2, G._uint(3, 1 << 40))), id="a number where a way belongs"),
+        pytest.param(_zipped(G._primitive_block(all_ways=[(1 << 63, [1, 2], {"highway": "service"})])), id="an id no map file has"),
     ],
 )
 def test_a_damaged_block_is_a_damaged_file_and_nothing_else(osm_lane_dir, small_pieces, blob):
@@ -614,6 +666,51 @@ def test_a_small_block_that_stands_for_far_too_much_is_refused(osm_lane_dir, sma
     assert set() == B._LIVE, "the reader that answered too much was left running"
 
 
+def test_one_object_with_a_long_text_thousands_of_times_is_refused_before_it_is_written_out():
+    """A block names a text once and points at it from every tag or member: kilobytes in, gigabytes out."""
+    import tracemalloc
+
+    from src.osm import block_child
+
+    piece = object.__new__(block_child.Piece)
+    piece.where = {c: i for i, c in enumerate(B.COLUMNS)}
+    piece.alpha3 = "ZZZ"
+    piece.begin()
+    word = "x" * 1_000_000
+    tracemalloc.start()
+    with pytest.raises(pbf.PbfError):
+        piece._row("n", 1, 1, None, {f"k{i}": word for i in range(2000)}, ("poi", "shop", "yes", False))
+    with pytest.raises(pbf.PbfError):
+        piece._fits(2000 * len(word))
+    assert tracemalloc.get_traced_memory()[1] < 20_000_000
+    tracemalloc.stop()
+
+
+def test_a_version_the_store_cannot_hold_is_kept_as_not_known():
+    from src.osm import block_child
+
+    piece = object.__new__(block_child.Piece)
+    piece.where = {c: i for i, c in enumerate(B.COLUMNS)}
+    piece.alpha3 = "ZZZ"
+    piece.begin()
+    piece._row("n", 1, 2**64 - 1, None, {"shop": "yes"}, ("poi", "shop", "yes", False))
+    ((filled, _values),) = piece.rows
+    assert B.COLUMNS.index("version") not in filled
+
+
+def test_a_work_folder_that_is_a_link_is_refused_and_what_it_leads_to_is_left_alone(osm_lane_dir, tmp_path_factory):
+    outside = tmp_path_factory.mktemp("outside")
+    (outside / "ZZZ-nodes.ids").write_text("keep")
+    try:
+        (osm_lane_dir / "osm_work").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("this system does not let the test make a link")
+    with pytest.raises(B.ReadRefused, match="is a link"):
+        B.read_country(_file(osm_lane_dir), "ZZ")
+    B.forget("ZZZ")
+    assert [p.name for p in outside.iterdir()] == ["ZZZ-nodes.ids"] and (outside / "ZZZ-nodes.ids").read_text() == "keep"
+
+
 def test_a_link_in_the_work_folder_is_replaced_and_never_written_through(osm_lane_dir, small_pieces):
     mine = osm_lane_dir / "mine.txt"
     mine.write_text("keep")
@@ -657,6 +754,27 @@ def test_a_whole_cut_from_a_file_without_the_country_leaves_a_finished_one_as_it
     with pytest.raises(BorderError):
         ingest.ingest_country(bad, "ZZ", reader="python")
     assert _country() == before and _rows() == rows
+
+
+def test_a_whole_cut_that_is_killed_leaves_no_place_to_go_on_from(osm_lane_dir, small_pieces, monkeypatch):
+    path = _file(osm_lane_dir, size=2)
+    stopping, progress = _stop_after(6)
+    with pytest.raises(B.ReadStopped):
+        B.read_country(path, "ZZ", readers=1, stopping=stopping, on_progress=progress)
+    seen = []
+
+    class Killed(BaseException):
+        pass
+
+    def scan(self, *_a, **_k):
+        with store.lane_session("osm") as s:  # what a process killed here leaves behind
+            seen.append((B.unfinished(s.query(OsmCountry).one()), s.query(OsmObject).count()))
+        raise Killed
+
+    monkeypatch.setattr(type(ingest.open_extract(path, reader="python")), "scan", scan)
+    with pytest.raises(Killed):
+        ingest.ingest_country(path, "ZZ", reader="python")
+    assert seen == [(None, 0)]
 
 
 def test_a_panic_wipe_ends_the_readers():

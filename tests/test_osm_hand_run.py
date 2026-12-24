@@ -33,7 +33,25 @@ def env_file(tmp_path, monkeypatch):
     monkeypatch.setenv("OO_DATA_VOLUME_ID", "x")
     monkeypatch.delenv("OO_DATA_DIR")
     monkeypatch.delenv("OO_DATA_VOLUME_ID")
+    monkeypatch.setenv("DATABASE_URL", "x")
+    monkeypatch.delenv("DATABASE_URL")
     return path
+
+
+def test_a_library_placed_by_oo_env_is_found_from_the_install_folder(env_file, tmp_path, monkeypatch):
+    chosen = tmp_path / "chosen"
+    chosen.mkdir()
+    monkeypatch.chdir(tmp_path)
+    env_file.write_text(f"# DATABASE_URL and OO_DATA_DIR, once chosen\nexport OO_LOGS=$OO_DATA_DIR/x\nexport OO_DATA_DIR={chosen}\nexport DATABASE_URL=sqlite:///data/lib.db\n", encoding="utf-8")
+    H.use_the_apps_folder()
+    assert os.environ["DATABASE_URL"] == f"sqlite:///{env_file.parent / 'data' / 'lib.db'}"
+
+
+@pytest.mark.parametrize("line", ["export OO_PORT=1 OO_DATA_DIR=/x", "[ -n x ] && export OO_DATA_DIR=/x", "export OO_PORT=1 DATABASE_URL=sqlite:////x.db"])
+def test_a_line_that_sets_them_another_way_is_refused_not_passed_over(env_file, line):
+    env_file.write_text(line + "\n", encoding="utf-8")
+    with pytest.raises(H.HandRunRefused, match="does not read"):
+        H.use_the_apps_folder()
 
 
 def test_the_folder_recorded_at_setup_is_used(env_file, tmp_path):
@@ -141,6 +159,34 @@ def test_a_library_placed_elsewhere_is_the_one_the_passphrase_is_checked_against
     got = _run("osm_ingest.py", folder, WRONG, DATABASE_URL=url)
     assert got.returncode == 2 and "does not open the library" in got.stdout, got.stdout + got.stderr
     assert not (folder / "osm.db").exists()
+
+
+@pytest.mark.parametrize("passphrase", [None, WRONG])
+def test_no_unencrypted_map_data_is_written_beside_an_encrypted_library(library, tmp_path, passphrase):
+    folder = tmp_path / "other"
+    folder.mkdir()
+    url = f"sqlite:///{library / 'open_omniscience.db'}"
+    got = _run("osm_ingest.py", folder, passphrase, DATABASE_URL=url, OO_DB_PLAINTEXT="1")
+    assert got.returncode == 2 and "is encrypted and OO_DB_PLAINTEXT is set" in got.stdout, got.stdout + got.stderr
+    assert not (folder / "osm.db").exists()
+
+
+def test_the_store_itself_refuses_it_too(library, tmp_path, monkeypatch):
+    from src.versioned import store
+
+    folder = tmp_path / "other"
+    folder.mkdir()
+    monkeypatch.setenv("OO_DATA_DIR", str(folder))
+    monkeypatch.setenv("OO_DB_PLAINTEXT", "1")
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{library / 'open_omniscience.db'}")
+    with pytest.raises(store.PlaintextLaneRefused):
+        store.create_lane("osm")
+
+
+def test_a_library_that_is_not_where_the_run_says_is_refused(tmp_path):
+    got = _run("osm_ingest.py", tmp_path, RIGHT, DATABASE_URL=f"sqlite:///{tmp_path / 'gone.db'}")
+    assert got.returncode == 2 and "is not there" in got.stdout, got.stdout + got.stderr
+    assert not (tmp_path / "osm.db").exists()
 
 
 def test_a_library_that_cannot_be_read_is_refused(library, monkeypatch):

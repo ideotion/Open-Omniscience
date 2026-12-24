@@ -9851,5 +9851,6 @@
   "Preparing the search and the map of {country}": "Подготовка поиска и карты: {country}",
   "Read from the start": "Прочитать с начала",
   "Stopped before everything was removed. Press \"Remove what was read\" again to finish.": "Остановлено до того, как всё было удалено. Нажмите «Удалить прочитанное» ещё раз, чтобы закончить.",
-  "This country holds recorded changes, so it is not removed here. Read it again to finish it.": "Для этой страны есть записанные изменения, поэтому здесь она не удаляется. Прочитайте её ещё раз, чтобы закончить."
+  "This country holds recorded changes, so it is not removed here. Read it again to finish it.": "Для этой страны есть записанные изменения, поэтому здесь она не удаляется. Прочитайте её ещё раз, чтобы закончить.",
+  "Reading takes about {time} (estimate).": "Чтение займёт около {time} (оценка)."
 }

@@ -9851,5 +9851,6 @@
   "Preparing the search and the map of {country}": "Menyiapkan pencarian dan peta {country}",
   "Read from the start": "Baca dari awal",
   "Stopped before everything was removed. Press \"Remove what was read\" again to finish.": "Dihentikan sebelum semuanya dihapus. Tekan \"Hapus yang sudah dibaca\" lagi untuk menyelesaikan.",
-  "This country holds recorded changes, so it is not removed here. Read it again to finish it.": "Negara ini memiliki perubahan yang tercatat, jadi tidak dihapus di sini. Baca lagi untuk menyelesaikannya."
+  "This country holds recorded changes, so it is not removed here. Read it again to finish it.": "Negara ini memiliki perubahan yang tercatat, jadi tidak dihapus di sini. Baca lagi untuk menyelesaikannya.",
+  "Reading takes about {time} (estimate).": "Pembacaan butuh sekitar {time} (perkiraan)."
 }

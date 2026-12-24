@@ -73,7 +73,7 @@ ANSWER_BYTES = 2 * ANSWER_LIMIT
 #: Free disk below this stops the read, named, before the disk is full.
 KEEP_FREE = 1024 * 1024 * 1024
 COLUMNS: tuple[str, ...] = (*STRUCTURAL, *TAG_COLUMNS)
-_ID, _KIND, _GEOM, _LAT, _LON = (STRUCTURAL.index(c) for c in ("osm_id", "kind", "geom", "lat", "lon"))
+_TYPE, _ID, _COUNTRY, _KIND, _GEOM = (STRUCTURAL.index(c) for c in ("osm_type", "osm_id", "country_alpha3", "kind", "geom"))
 _TYPES = "nwr"
 #: Kinds a person may leave out of a country (the coordinator's ruling E of 2026-12-24); everything is kept unless they say so.
 OPTIONAL_KINDS = ("building",)
@@ -281,14 +281,21 @@ class _Work:
     NAMES = {"ids": "nodes.ids", "positions": "nodes.pos", "kept_nodes": "kept-n.ids", "kept_ways": "kept-w.ids"}
 
     def __init__(self, folder: Path, alpha3: str) -> None:
-        folder.mkdir(parents=True, exist_ok=True)
+        self.folder = folder
         self.paths = {k: folder / f"{alpha3}-{n}" for k, n in self.NAMES.items()}
         self._open: dict[str, Any] = {}
         self.counts = dict.fromkeys(self.NAMES, 0)
 
+    def _elsewhere(self) -> bool:
+        """The folder is a link, so what is in it is not the app's own: a wipe or an uninstall takes the link and leaves what it leads to."""
+        return self.folder.is_symlink() or self.folder.is_junction()
+
     def start_at(self, counts: dict[str, int]) -> bool:
         """Cut each file back to the entries the last commit counted. False when one is shorter: it cannot be gone on from."""
         self.close()
+        if self._elsewhere():
+            raise ReadRefused("the osm_work folder in the data folder is a link to another place; remove the link, then read again")
+        self.folder.mkdir(parents=True, exist_ok=True)
         for k, p in self.paths.items():
             if p.is_symlink():  # never written through: what it points at is not ours
                 p.unlink()
@@ -321,6 +328,8 @@ class _Work:
 
     def remove(self) -> None:
         self.close()
+        if self._elsewhere():
+            return
         for p in self.paths.values():
             with suppress(OSError):
                 p.unlink(missing_ok=True)
@@ -339,6 +348,8 @@ class _Work:
 _COLS = ", ".join(COLUMNS)
 _UPDATE = f"UPDATE osm_objects SET {', '.join(f'{c} = ?' for c in COLUMNS)} WHERE id = ?"  # noqa: S608  # nosec B608 # likewise
 _IN = 500
+#: Stored objects looked at together by a second read.
+HELD_PAGE = 20_000
 
 
 class Row(NamedTuple):
@@ -367,7 +378,7 @@ def _rows_of(frames: list[tuple[bytes, bytes]]) -> list[Row]:
             alike = []
             for shape in shapes:
                 filled = tuple(shape)
-                if list(filled) != sorted(set(filled)) or not {_ID, _KIND} <= set(filled) or not 0 <= filled[0] <= filled[-1] < len(COLUMNS):
+                if list(filled) != sorted(set(filled)) or not {_TYPE, _ID, _COUNTRY, _KIND} <= set(filled) or not 0 <= filled[0] <= filled[-1] < len(COLUMNS):
                     raise ReaderFailed("the map reader's answer does not have this table's columns")
                 alike.append((filled, filled.index(_ID) + 1, filled.index(_KIND) + 1, len(filled) + 1))
             fresh = []
@@ -389,6 +400,21 @@ def _rows_of(frames: list[tuple[bytes, bytes]]) -> list[Row]:
             rows.extend(fresh)
             fresh = []
     return rows
+
+
+def _check_whose(rows: list[Row], kind: int, alpha3: str, first: int | None, last: int | None) -> None:
+    """Every row is of the kind, the country and the stretch of ids that was asked for. A reader has read a file nobody vouches for, so its
+    answer is not taken at its word."""
+    at: dict[tuple[int, ...], tuple[int, int]] = {}
+    for r in rows:
+        if r.filled not in at:
+            at[r.filled] = r.filled.index(_TYPE), r.filled.index(_COUNTRY)
+        t, c = at[r.filled]
+        if (
+            type(r.osm_id) is not int or first is None or last is None or not first <= r.osm_id <= last
+            or r.values[t] != _TYPES[kind] or r.values[c] != alpha3 or r.kind not in T.KINDS
+        ):
+            raise ReaderFailed("the map reader's answer is not about what it was asked")
 
 
 def _shared_with_others(sql, osm_type: str, ids: list[int], alpha3: str) -> dict[int, str]:
@@ -495,61 +521,84 @@ def _drop(sql, ids: list[int]) -> None:
     sql("DELETE FROM osm_objects WHERE id = ?", values)
 
 
+def _stored(sql, osm_type: str, ids: list[int], alpha3: str) -> dict[int, tuple[Any, ...]]:
+    """This country's stored rows among ``ids``, whole and with their row ids, by OpenStreetMap id."""
+    out: dict[int, tuple[Any, ...]] = {}
+    for i in range(0, len(ids), _IN):
+        part = ids[i : i + _IN]
+        for r in sql(
+            f"SELECT id, {_COLS} FROM osm_objects WHERE osm_type = ? AND osm_id IN ({','.join('?' * len(part))}) AND country_alpha3 = ?",  # noqa: S608  # nosec B608 # marks and column names
+            (osm_type, *part, alpha3),
+        ):
+            out[r[1 + _ID]] = tuple(r)
+    return out
+
+
+def _held_between(sql, osm_type: str, after: int | None, last: int | None, alpha3: str):
+    """This country's stored objects above ``after`` and up to ``last`` (None = no bound), a page at a time: ``(id, osm_id, kind, lat, lon)``.
+
+    A page and not the whole stretch: a file with few objects read over a large country would otherwise bring all of it into memory."""
+    low, high = -(2**63) if after is None else after, 2**63 - 1 if last is None else last
+    while True:
+        page = sql(  # the plus keeps SQLite on the (osm_type, osm_id) index, where the page is one short run
+            "SELECT id, osm_id, kind, lat, lon FROM osm_objects WHERE osm_type = ? AND osm_id > ? AND osm_id <= ? "
+            "AND +country_alpha3 = ? ORDER BY osm_id LIMIT ?",
+            (osm_type, low, high, alpha3, HELD_PAGE),
+        ).fetchall()
+        if page:
+            yield page
+        if len(page) < HELD_PAGE:
+            return
+        low = page[-1][1]
+
+
 def _renew(state: dict[str, Any], s, kind: int, rows: list[Row], alpha3: str, last: int | None) -> None:
     """Bring the stored objects of one stretch of ids (above the last piece's, up to ``last``; None = to the end) to this file's rows."""
     sql = runner(s)
     osm_type = _TYPES[kind]
-    after = state["compared"][osm_type]
-    if last is None:
-        where, args = "osm_id > ?", (after,)
-    else:
-        where, args = "osm_id > ? AND osm_id <= ?", (after, last)  # type: ignore[assignment]
-    if after is None:
-        where, args = ("1 = 1", ()) if last is None else ("osm_id <= ?", (last,))  # type: ignore[assignment]
-    stored = {
-        r[1 + _ID]: r
-        for r in sql(
-            f"SELECT id, {_COLS} FROM osm_objects WHERE osm_type = ? AND {where} AND country_alpha3 = ?",  # noqa: S608  # nosec B608 # literals and column names
-            (osm_type, *args, alpha3),
-        )
-    }
     changes = state["changes"]
     held = state["held"]  # what each kind gains or loses here, so the country's own counts stay true while the read runs (a backup compares them)
     new: list[Row] = []
-    changed: list[tuple[Any, ...]] = []
-    for row in rows:
-        old = stored.pop(row.osm_id, None)
-        if old is None:
-            new.append(row)
+    for i in range(0, len(rows), HELD_PAGE):
+        some = rows[i : i + HELD_PAGE]
+        stored = _stored(sql, osm_type, [r.osm_id for r in some], alpha3)
+        changed: list[tuple[Any, ...]] = []
+        for row in some:
+            old = stored.get(row.osm_id)
+            if old is None:
+                new.append(row)
+                continue
+            state["counts"][row.kind] = state["counts"].get(row.kind, 0) + 1
+            now = row.whole()
+            if old[1:] != now:
+                changed.append((*now, old[0]))
+                held[old[1 + _KIND]] = held.get(old[1 + _KIND], 0) - 1
+                held[row.kind] = held.get(row.kind, 0) + 1
+        if changed:
+            sql(_UPDATE, changed)
+        changes["changed"] += len(changed)
+    here = {r.osm_id for r in rows}
+    # The indexes still answer from the old rows while this read runs, and SQLite gives the highest row's id to the next insert once that row
+    # is deleted. So the highest one is kept until ``_finish``, and no index row ever points at another object.
+    top = sql("SELECT max(id) FROM osm_objects").scalar()
+    for page in _held_between(sql, osm_type, state["compared"][osm_type], last, alpha3):
+        gone = [r for r in page if r[1] not in here]
+        if not gone:
             continue
-        state["counts"][row.kind] = state["counts"].get(row.kind, 0) + 1
-        now = row.whole()
-        if tuple(old[1:]) != now:
-            changed.append((*now, old[0]))
-            held[old[1 + _KIND]] = held.get(old[1 + _KIND], 0) - 1
-            held[row.kind] = held.get(row.kind, 0) + 1
-    if changed:
-        sql(_UPDATE, changed)
-    gone = [r[0] for r in stored.values()]
-    if gone:
-        # The indexes still answer from the old rows while this read runs, and SQLite gives the highest row's id to the next insert
-        # once that row is deleted. So the highest one is kept until ``_finish``, and no index row ever points at another object.
-        top = sql("SELECT max(id) FROM osm_objects").scalar()
-        if top in gone:
-            state["delete_last"].append(top)
-        _tell_the_others(s, alpha3, [(osm_type, r[1 + _ID], r[1 + _LAT], r[1 + _LON]) for r in stored.values()])
-        for r in stored.values():
-            if r[0] != top:
-                held[r[1 + _KIND]] = held.get(r[1 + _KIND], 0) - 1
-        _drop(sql, [i for i in gone if i != top])
+        _tell_the_others(s, alpha3, [(osm_type, oid, lat, lon) for _id, oid, _kind, lat, lon in gone])
+        for r in gone:
+            if r[0] == top:
+                state["delete_last"].append(top)
+            else:
+                held[r[2]] = held.get(r[2], 0) - 1
+        _drop(sql, [r[0] for r in gone if r[0] != top])
+        changes["gone"] += len(gone)
     before = {k: state["counts"].get(k, 0) for k in T.KINDS}
     _put(state, sql, kind, new, alpha3)
     for k, n in before.items():
         added = state["counts"].get(k, 0) - n
         changes["appeared"] += added
         held[k] = held.get(k, 0) + added
-    changes["changed"] += len(changed)
-    changes["gone"] += len(gone)
     if last is not None:
         state["compared"][osm_type] = last
 
@@ -557,6 +606,15 @@ def _renew(state: dict[str, Any], s, kind: int, rows: list[Row], alpha3: str, la
 # --------------------------------------------------------------------------- #
 #  the state of an unfinished read
 # --------------------------------------------------------------------------- #
+def _take_corrections(state: dict[str, Any], row) -> None:
+    """What another country's work wrote into this read's saved state since the last piece (:func:`_tell_the_others`, :func:`clear`) is
+    taken over before the state is written again. Called inside ``lane_work`` and the transaction that then saves."""
+    stored = _loads(row.blob_json).get(STATE_KEY)
+    if isinstance(stored, dict) and stored.get("started_at") == state["started_at"]:
+        state["shared"] = stored["shared"]
+        state["lost"] = stored.get("lost", 0)
+
+
 def _file_facts(path: Path, sequence: int | None) -> dict[str, Any]:
     st = path.stat()
     return {"name": path.name, "bytes": st.st_size, "mtime_ns": st.st_mtime_ns, "sequence": sequence}
@@ -817,6 +875,7 @@ def read_country(
                 row.extract_name, row.extract_bytes = path.name, file["bytes"]
                 row.extract_vintage, row.extract_sequence = hdr.replication_timestamp, hdr.replication_sequence
                 row.reader = READER_NAME
+            _take_corrections(state, row)
             save(row)
             s.add(row)
 
@@ -847,10 +906,12 @@ def read_country(
                     tell("read", req["end"], file["bytes"], sum(state["counts"].get(k, 0) for k in T.KINDS))
             # The kind is finished: in a second read, what is stored past the last id of this file is gone.
             with lane_work(stopping), store.lane_session("osm") as s:
+                row = s.query(OsmCountry).filter_by(alpha3=alpha3).one()
+                _take_corrections(state, row)
                 if state["renewal"]:
                     _renew(state, s, kind, [], alpha3, None)
                 state["kind"], state["last_id"] = kind + 1, None
-                save(s.query(OsmCountry).filter_by(alpha3=alpha3).one())
+                save(row)
         if _file_facts(path, hdr.replication_sequence) != file:
             raise FileChanged("the file changed while it was being read; read it again")
         _finish(state, alpha3, path, hdr, rings, report, spent(), stopping)
@@ -924,6 +985,7 @@ def _commit_piece(state: dict[str, Any], kind: int, end: int, frames, alpha3: st
     first, last = said["first"], said["last"]
     if first is not None and state["last_id"] is not None and first <= state["last_id"]:
         raise NotInOrder("this file does not list its objects by ascending id")
+    _check_whose(rows, kind, alpha3, first, last)
     kept = array("q", (r.osm_id for r in rows))
     for tag, payload in frames:
         if tag == b"I":
@@ -936,6 +998,8 @@ def _commit_piece(state: dict[str, Any], kind: int, end: int, frames, alpha3: st
         work.add("kept_nodes" if kind == NODE else "kept_ways", array("q", sorted(kept)).tobytes())
     work.flush()
     with lane_work(stopping), store.lane_session("osm") as s:
+        row = s.query(OsmCountry).filter_by(alpha3=alpha3).one()
+        _take_corrections(state, row)
         if state["renewal"]:
             if last is not None:
                 _renew(state, s, kind, rows, alpha3, last)
@@ -947,7 +1011,7 @@ def _commit_piece(state: dict[str, Any], kind: int, end: int, frames, alpha3: st
         state["at"], state["kind"], state["work"] = end, kind, dict(work.counts)
         if last is not None:
             state["last_id"] = last
-        save(s.query(OsmCountry).filter_by(alpha3=alpha3).one())
+        save(row)
 
 
 def _finish(state: dict[str, Any], alpha3: str, path: Path, hdr, rings: bytes, report: IngestReport, seconds: float, stopping: Callable[[], bool]) -> None:
@@ -955,22 +1019,23 @@ def _finish(state: dict[str, Any], alpha3: str, path: Path, hdr, rings: bytes, r
     from src.osm.lane_models import OsmCountry
     from src.versioned import store
 
-    counts: dict[str, Any] = {k: v for k, v in state["counts"].items() if k != "extended_bytes"}
-    if state["shared"]:
-        counts["shared"] = state["shared"]
-    if state["leave_out"]:
-        counts["left_out_kinds"] = state["leave_out"]
-    if state.get("lost"):  # the country holding them gave them up while this one was being read
-        counts["missing"] = state["lost"]
-    facts = {k: v for k, v in state["border"].items() if k != "rings_hex"}
-    report.counts, report.border, report.status, report.seconds = counts, facts, "complete", seconds
-    report.blob = {"objects": sum(counts.get(k, 0) for k in T.KINDS), "extended_bytes": state["counts"].get("extended_bytes", 0)}
-    if state["renewal"]:
-        report.blob["changes"] = state["changes"]
-    report.name = _country_name(facts["relation_id"])
+    report.name = _country_name(state["border"]["relation_id"])
     with lane_work(stopping), store.lane_session("osm") as s:
-        _drop(runner(s), state["delete_last"])
         row = s.query(OsmCountry).filter_by(alpha3=alpha3).one()
+        _take_corrections(state, row)
+        _drop(runner(s), state["delete_last"])
+        counts: dict[str, Any] = {k: v for k, v in state["counts"].items() if k != "extended_bytes"}
+        if state["shared"]:
+            counts["shared"] = state["shared"]
+        if state["leave_out"]:
+            counts["left_out_kinds"] = state["leave_out"]
+        if state.get("lost"):  # the country holding them gave them up while this one was being read
+            counts["missing"] = state["lost"]
+        facts = {k: v for k, v in state["border"].items() if k != "rings_hex"}
+        report.counts, report.border, report.status, report.seconds = counts, facts, "complete", seconds
+        report.blob = {"objects": sum(counts.get(k, 0) for k in T.KINDS), "extended_bytes": state["counts"].get("extended_bytes", 0)}
+        if state["renewal"]:
+            report.blob["changes"] = state["changes"]
         row.status, row.error = "complete", None
         row.extract_name, row.extract_bytes = path.name, state["file"]["bytes"]
         row.extract_vintage, row.extract_sequence = hdr.replication_timestamp, hdr.replication_sequence

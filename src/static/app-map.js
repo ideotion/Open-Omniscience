@@ -3311,7 +3311,10 @@
         const note = $("osm-size-note"), asof = $("osm-size-asof");
         if (note && asof && rg.size_estimate_as_of) { asof.textContent = rg.size_estimate_as_of; note.hidden = false; }
         _renderOsmList();
-        if (ended) loadOsmPicker(); else _renderOsmPicker();
+        const live = _osmDlLive(), waits = _osmReadWaits();
+        // A country still waiting for a download that no longer runs: its read is starting, or was refused, and the picker knows which.
+        if (ended || (waits && !live)) loadOsmPicker(); else _renderOsmPicker();
+        if (live || waits) _osmPollStart();   // also after a reload of the page, where no press started it
         _renderOsmHistory();
       } catch (e) {
         _osmListDrawn = false;   // the listener's repaint must not draw the last list over this line
@@ -3383,13 +3386,19 @@
     // which calls _osmPoll) stacked one independent 3s poller per click -- a
     // polling-storm repeat of the 2026-06-27/07-01 item-F5 family.
     let _osmPollTimer = null;
+    function _osmDlLive() { return _osmDownloads.some((d) => d.status === "downloading" || d.status === "queued"); }
+    function _osmReadWaits() { return ((_osmPicker || {}).selected || []).some((r) => r.read_after_download); }
     function _osmPoll() {
-      if (_osmPollTimer) clearInterval(_osmPollTimer);
+      if (_osmPollTimer) { clearInterval(_osmPollTimer); _osmPollTimer = null; }
+      _osmPollStart();
       loadOsmMap();
+    }
+    function _osmPollStart() {
+      if (_osmPollTimer) return;
       let n = 0;
       _osmPollTimer = setInterval(() => {
         // Two minutes at every three seconds, then slower for as long as a download runs: a continent takes hours, and its end is news.
-        const live = _osmDownloads.some((d) => d.status === "downloading" || d.status === "queued");
+        const live = _osmDlLive() || _osmReadWaits();
         if (++n > 40 && !live) { clearInterval(_osmPollTimer); _osmPollTimer = null; return; }
         const list = $("osm-region-list");
         if (n > 40 && (n % 5 || !list || list.offsetParent === null)) return;
@@ -3487,12 +3496,13 @@
       const host = $("osm-pick-state"); if (!host) return;
       const lang = (window.OOI18N && OOI18N.current) ? OOI18N.current() : "en";
       try {
+        // The jobs first: one that ends between the two answers then still counts as running, and the next tick asks for the rows again.
+        await _osmLoadReads().catch(() => {});   // the buttons still draw; the next tick or press asks again
         const [p, lane] = await Promise.all([
           api("/api/osm/picker?lang=" + encodeURIComponent(lang)),
           api("/api/osm/lane").catch(() => null),
         ]);
         _osmPicker = p; _osmLane = lane;
-        await _osmLoadReads().catch(() => {});   // the buttons still draw; the next tick or press asks again
         _renderOsmPicker();
         loadOsmHistory();
       } catch (e) { host.innerHTML = `<div class="muted">${esc(t("Could not load the country choice."))}</div>`; }
@@ -3612,8 +3622,13 @@
     function _osmReadEstimate(r, c, t, osmTf) {
       const e = r.read_estimate;
       if (!e) return `<span class="hint">${esc(t("How long it takes and how much disk it uses cannot be estimated for this country."))}</span>`;
-      const left = _osmGoesOn(r, c) ? 1 - (c.percent_read || 0) / 100 : 1;   // what is left of it, when it goes on
-      return `<span class="hint" title="${esc(t(e.method))}">${esc(osmTf("Reading takes about {time} and {size} of disk (estimate).", { time: _osmDuration(e.seconds * left, osmTf), size: humanBytes(e.disk_bytes * left) }))}</span>`;
+      // What is left of it, when it goes on; the search and the map are prepared at the end, whatever was read before the stop.
+      const left = _osmGoesOn(r, c) ? 1 - (c.percent_read || 0) / 100 : 1, last = e.index_seconds || 0;
+      const time = _osmDuration((e.seconds - last) * left + last, osmTf);
+      // A country already read holds its disk: a second read writes only what differs, and how much that is cannot be said before.
+      const text = c && c.status === "complete" ? osmTf("Reading takes about {time} (estimate).", { time })
+        : osmTf("Reading takes about {time} and {size} of disk (estimate).", { time, size: humanBytes(e.disk_bytes * left) });
+      return `<span class="hint" title="${esc(t(e.method))}">${esc(text)}</span>`;
     }
     // An unfinished read goes on only in the file it began with; with another one, reading starts again.
     function _osmGoesOn(r, c) { return !!(c && c.unfinished && c.unfinished_bytes === r.file_bytes); }
@@ -3702,15 +3717,20 @@
       catch (e) { toast(_failMsg("Save failed: {error}", e), "err"); }
       loadOsmPicker();
     }
+    async function _osmFileIsHere(cc) {
+      try { return ((await api("/api/osm/picker")).selected || []).some((x) => x.cc === cc && x.on_disk); }
+      catch (e) { return false; }   // not known: the download is asked about, and the server does not fetch a file it has
+    }
     // The consent comes first and covers the download; the wish to read is noted only once that download was taken.
     async function osmDownloadAndRead(cc, btn) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const r = ((_osmPicker || {}).selected || []).find((x) => x.cc === cc);
       if (!r || !r.extract) return;
       const d = _osmDlByCode()[r.extract.code];
-      // Already here (it ended since the page was drawn): nothing to download, so nothing to ask.
-      if (!d || !["queued", "downloading", "done"].includes(d.status)) {
-        if (btn) btn.disabled = true;
+      if (btn) btn.disabled = true;
+      // It ended since the page was drawn: nothing to download, so nothing to ask. Unless the file was deleted since, which the picker sees.
+      const here = !!d && d.status === "done" && await _osmFileIsHere(cc);
+      if (!here && (!d || !["queued", "downloading"].includes(d.status))) {
         if (!await ensureOnline(t("Download an offline map region"))) { loadOsmPicker(); return; }
         try { await api("/api/geo/downloads/start", { method: "POST", body: JSON.stringify({ code: r.extract.code }) }); }
         catch (e) { toast(_failMsg("Start failed: {error}", e), "err"); loadOsmPicker(); return; }

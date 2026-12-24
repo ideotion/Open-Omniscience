@@ -9851,5 +9851,6 @@
   "Preparing the search and the map of {country}": "正在准备{country}的搜索和地图",
   "Read from the start": "从头读取",
   "Stopped before everything was removed. Press \"Remove what was read\" again to finish.": "在全部删除之前已停止。请再次点击“删除已读取的部分”以完成。",
-  "This country holds recorded changes, so it is not removed here. Read it again to finish it.": "该国家/地区包含已记录的变更，因此不会在此处删除。请重新读取以完成。"
+  "This country holds recorded changes, so it is not removed here. Read it again to finish it.": "该国家/地区包含已记录的变更，因此不会在此处删除。请重新读取以完成。",
+  "Reading takes about {time} (estimate).": "读取约需 {time}（估计值）。"
 }

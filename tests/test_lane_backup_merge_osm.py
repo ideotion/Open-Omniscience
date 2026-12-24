@@ -598,7 +598,11 @@ def test_a_backup_taken_while_a_second_read_was_unfinished_is_copied(machines, t
         (ring,) = decode_rings(row.border_rings)
         wider = encode_rings([[(lat * 1.5, lon * 1.5) if lat > 0.19 and lon > 0.19 else (lat, lon) for lat, lon in ring]])
         assert wider != row.border_rings
-        row.blob_json = json.dumps({B.STATE_KEY: {"v": 1, "renewal": True, "border": {"rings_hex": wider.hex()}}})
+        state = {
+            "v": 1, "renewal": True, "border": {"rings_hex": wider.hex()}, "leave_out": [], "at": 90, "file": {"bytes": 100}, "delete_last": [20],
+            "started_at": "2026-12-24T00:00:00+00:00", "shared": {},
+        }
+        row.blob_json = json.dumps({"objects": 1, B.STATE_KEY: state})
     store.dispose_lane("osm")
 
     def beyond(con):
@@ -608,6 +612,13 @@ def test_a_backup_taken_while_a_second_read_was_unfinished_is_copied(machines, t
     use(a)
     out = lane_merge.merge_lane_file("osm", snap, [None])
     assert out["tables"]["osm_countries"]["copied"] == 1, out["tables"]
+    # It comes as half done, never as a place to go on from: that names rows of the other store.
+    with store.lane_session("osm") as s:
+        came = json.loads(s.query(OsmCountry).one().blob_json)
+    assert came == {"objects": 1, B.STATE_KEY: {"v": 1, "renewal": True, "border": state["border"], "leave_out": [], "at": 90, "file": {}}}
+    from src.osm.completeness import countries
+
+    assert [(c["unfinished"], c["percent_read"], c["unfinished_bytes"]) for c in countries()] == [(True, None, None)]
     # Without that state the same row is refused, as before.
     assert "refused_outside_border" not in out["tables"]["osm_countries"]
 
@@ -635,6 +646,29 @@ def test_objects_stored_with_a_country_that_did_not_come_are_named_missing(machi
         assert B.missing(s.query(OsmCountry).one()) == 4
     (c,) = countries()
     assert c["missing"] == 4 and c["counts"]["shared"] == {}
+    # An import that ended before that step is finished by the next one, though it copies nothing.
+    with store.lane_session("osm") as s:
+        row = s.query(OsmCountry).one()
+        row.counts_json = json.dumps({**counts, "shared": {"YYY": {"n": 1, "w": 2, "r": [900]}}})
+    lane_merge.merge_lane_file("osm", snap, [None])
+    with store.lane_session("osm") as s:
+        assert B.missing(s.query(OsmCountry).one()) == 4
+
+
+def test_when_that_step_fails_the_backup_is_owed(machines, tmp_path, monkeypatch):
+    import sqlite3
+
+    a, b, use = machines
+    use(b)
+    _cut_here(b)
+    snap = _snap(b, use, tmp_path)
+    use(a)
+
+    def busy(*_a):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(lane_merge, "_osm_name_what_did_not_come", busy)
+    assert lane_merge.merge_lane_file("osm", snap, [None])["owed"] is True
 
 
 def test_a_country_with_no_stored_border_is_not_copied(machines, tmp_path):

@@ -75,6 +75,8 @@ FRAME_ROWS = 2000
 #: about 100 MB; a few crafted kilobytes can stand for gigabytes of either, and the app holds an answer in its own memory.
 UNPACKED_LIMIT = 512 * 1024 * 1024
 ANSWER_LIMIT = 128 * 1024 * 1024
+#: The largest number the map store holds.
+_LARGEST = 2**63 - 1
 #: The parts a border may have: joining them takes longer with the square of their number.
 BORDER_WAYS = 100_000
 #: What the kept-id and location files are searched through: one id in this many is held in memory.
@@ -429,10 +431,16 @@ class Piece:
         self.last: int | None = None
         self.left = array("q")  # ids inside the border whose kind a person left out: no row, and still a member a relation is placed by
 
+    def _fits(self, more: int) -> None:
+        if self.weight + more > ANSWER_LIMIT:
+            raise pbf.PbfError("the objects of a stretch of this file are far larger than a map file's are")
+
     def _count(self, key: str) -> None:
         self.counts[key] = self.counts.get(key, 0) + 1
 
     def _seen(self, i: int) -> None:
+        if not 0 < i <= _LARGEST:
+            raise pbf.PbfError("an object whose id no map file has")
         if self.last is not None and i <= self.last:
             raise NotInOrder("this file does not list its objects by ascending id")
         if self.first is None:
@@ -449,6 +457,10 @@ class Piece:
 
     def _row(self, osm_type, osm_id, version, when, tags, cls, *, lat=None, lon=None, geom=None, n=None, members=None) -> None:
         kind, pkey, pval, notable = cls
+        # Added up before a column is made of them: a block names a long text once and can point at it from thousands of tags.
+        self._fits(sum(len(k) + len(v) for k, v in tags.items()))
+        if version is not None and version > _LARGEST:  # -1, which is how some files write "not known", reads as this
+            version = None
         row: dict[int, Any] = {
             k: v for k, v in enumerate((
                 osm_type, osm_id, version, _stamp(when), self.alpha3, kind, 1 if notable else 0, pkey, pval, lat, lon,
@@ -466,8 +478,7 @@ class Piece:
         filled = tuple(sorted(row))
         self.rows.append((filled, [row[k] for k in filled]))
         self.weight += 200 + len(members or "")
-        if self.weight > ANSWER_LIMIT:
-            raise pbf.PbfError("the objects of a stretch of this file are far larger than a map file's are")
+        self._fits(0)
         self._count(kind)
         extended = row.get(where["other_tags"])
         if extended:
@@ -647,6 +658,7 @@ class Piece:
                 cls = T.classify(rel.tags, is_way=False)
                 if cls[0] is None or self._leaves(rid, cls[0]):
                     continue
+                self._fits(sum(len(m.role) + 24 for m in rel.members))
                 self._row(
                     "r", rid, rel.version, rel.timestamp, rel.tags, cls,
                     members=json.dumps([[m.type, m.ref, m.role] for m in rel.members], separators=(",", ":")),

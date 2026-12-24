@@ -271,6 +271,7 @@ def ingest_country(
         row.ingest_seconds = None
         row.machine_json = json.dumps(machine_kind(), sort_keys=True)
         row.error = None
+        row.blob_json = None  # the place an in-app read reached (row 1365) goes with the objects it stood for
         s.add(row)
 
     store.create_lane("osm")

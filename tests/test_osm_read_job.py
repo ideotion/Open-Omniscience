@@ -527,6 +527,31 @@ def test_a_read_refused_after_its_download_says_why_and_the_wish_ends(lane, monk
     assert (rec["state"], rec["outcome"], rec["sentence"]) == ("done", "no-room", J.REFUSALS["no-room"])
 
 
+def test_a_wish_is_met_by_the_read_that_runs_and_waits_for_any_other_job(lane, held, monkeypatch):
+    there, go = held
+    J.request_read("ZZ")
+    assert there.wait(30)
+    J.request_after_download("ZZ")  # pressed on a page drawn before the read began
+    assert not J.waits_for_download("zz"), "the next download would start a read nobody asked for"
+    go.set()
+    assert _wait()["outcome"] == "read"
+    with store.lane_session("osm") as s:
+        s.execute(sa.text("DELETE FROM osm_search_indexes"))
+    building, let_go, real = threading.Event(), threading.Event(), J._build_missing_indexes
+    monkeypatch.setattr(J, "_build_missing_indexes", lambda *a: (building.set(), let_go.wait(30), real(*a)))
+    J.request_indexes("ZZ")
+    assert building.wait(30)
+    read: list = []
+    monkeypatch.setattr(J, "_read", lambda job, *a: read.append(job["alpha3"]))
+    J.request_after_download("ZZ")
+    assert J.waits_for_download("zz") and not read
+    let_go.set()
+    end = time.monotonic() + 30
+    while not read and time.monotonic() < end:
+        time.sleep(0.02)
+    assert read == ["ZZZ"] and not J.waits_for_download("zz")
+
+
 def test_a_country_read_whose_indexes_are_missing_gets_them_without_its_file(lane, monkeypatch):
     from src.osm.completeness import countries
     from src.osm.places import search_names

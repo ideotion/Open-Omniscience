@@ -33,9 +33,9 @@ function extract(name) {
 }
 
 const NAMES = ["_osmReadLive", "_osmDuration", "_osmGoesOn", "_osmReadEstimate", "_osmReadPill", "_osmReadButtons", "_osmReadNotes", "_osmPickLaneCell",
-  "_osmReadAct", "osmReadStart", "osmReadStop", "osmReadClear", "osmReadIndexes", "osmDownloadAndRead"];
+  "_osmReadAct", "osmReadStart", "osmReadStop", "osmReadClear", "osmReadIndexes", "_osmFileIsHere", "osmDownloadAndRead"];
 
-function build(lang, { lane = {}, reads = {}, updating = [], downloads = {}, online = true, confirmed = true } = {}) {
+function build(lang, { lane = {}, reads = {}, updating = [], downloads = {}, online = true, confirmed = true, here = false } = {}) {
   const loc = LOCALE(lang);
   const t = (s) => (loc[s] || s);
   const tf = (s, v) => t(s).replace(/\{(\w+)\}/g, (m, k) => (v[k] == null ? m : String(v[k])));
@@ -47,14 +47,14 @@ function build(lang, { lane = {}, reads = {}, updating = [], downloads = {}, onl
     ooOsmUpdated: () => false, ooOsmUpdatesHtml: () => "", _osmPickLabel: (a3) => "<" + a3 + ">", _osmLaneByA3: () => lane, _osmReads: reads, _osmUpdating: updating,
     _osmDlByCode: () => downloads, _osmPicker: { selected: [{ cc: "at", extract: { code: "europe" } }] },
     ensureOnline: async (what) => { asked.push(what); return online; },
-    api: async (url, opt) => { calls.push([opt.method, url, JSON.parse(opt.body)]); return {}; },
+    api: async (url, opt) => { if (!opt) return { selected: [{ cc: "at", on_disk: here }] }; calls.push([opt.method, url, JSON.parse(opt.body)]); return {}; },
     toast: () => {}, _failMsg: (m) => m, loadOsmPicker: () => {}, _osmPoll: () => {}, confirm: () => confirmed,
   };
   const out = new Function(...Object.keys(env), NAMES.map(extract).join("\n") + "\nreturn { " + NAMES.join(", ") + " };")(...Object.values(env));
   return { ...out, calls, asked };
 }
 
-const EST = { seconds: 5400, disk_bytes: 6200, method: "How." };
+const EST = { seconds: 5400, index_seconds: 1800, disk_bytes: 6200, method: "How." };
 const ROW = { cc: "at", alpha3: "AUT", extract: { code: "europe" }, on_disk: false, file_bytes: 100, buildings: true, read_after_download: false, read_estimate: EST };
 const buttons = (html) => [...html.matchAll(/data-on-click="(\w+)\(/g)].map((m) => m[1]);
 
@@ -85,7 +85,7 @@ const buttons = (html) => [...html.matchAll(/data-on-click="(\w+)\(/g)].map((m) 
     const lane = { AUT: { alpha3: "AUT", status: "ingesting", unfinished: true, unfinished_bytes: 100, removable: true, percent_read: 50 } };
     const html = build("en", { lane })._osmPickLaneCell({ ...ROW, on_disk: true });
     assert(buttons(html).join() === "osmReadStart,osmReadClear" && html.includes("Continue reading") && html.includes("Stopped at 50%"), html);
-    assert(html.includes("about 45 min and 3100 B of disk") && html.includes("disabled"), html);   // what is left; the choice stays
+    assert(html.includes("about 60 min and 3100 B of disk") && html.includes("disabled"), html);   // what is left; the choice stays
     assert(!buttons(build("en", { lane: { AUT: { ...lane.AUT, removable: false } } })._osmPickLaneCell({ ...ROW, on_disk: true })).includes("osmReadClear"), "tracked");
     const other = build("en", { lane })._osmPickLaneCell({ ...ROW, on_disk: true, file_bytes: 101 });
     assert(other.includes("Read from the start") && other.includes("about 1.5 h"), other);
@@ -138,9 +138,47 @@ const buttons = (html) => [...html.matchAll(/data-on-click="(\w+)\(/g)].map((m) 
   });
 
   await test("a file that arrived since the page was drawn is not downloaded, nor asked about, again", async () => {
-    const b = build("en", { downloads: { europe: { status: "done" } } });
+    const b = build("en", { downloads: { europe: { status: "done" } }, here: true });
     await b.osmDownloadAndRead("at", {});
     assert(b.asked.length === 0 && b.calls.length === 1 && b.calls[0][1].endsWith("/read"), JSON.stringify(b.calls));
+    // The file was deleted by hand since: it is asked about and downloaded again.
+    const gone = build("en", { downloads: { europe: { status: "done" } } });
+    await gone.osmDownloadAndRead("at", {});
+    assert(gone.asked.length === 1 && gone.calls[0][1] === "/api/geo/downloads/start", JSON.stringify(gone.calls));
+  });
+
+  await test("a read stopped near its end still says the time its search and map take, and a second read claims no disk", () => {
+    const at = (c) => build("en", { lane: { AUT: { alpha3: "AUT", unfinished: true, unfinished_bytes: 100, percent_read: 99.6, counts: {}, ...c } } })._osmPickLaneCell({ ...ROW, on_disk: true });
+    assert(at({ status: "ingesting" }).includes("about 30 min and"), at({ status: "ingesting" }));
+    const again = at({ status: "complete", unfinished: false, extract_bytes: 7 });
+    assert(again.includes("Reading takes about 1.5 h (estimate).") && !again.includes("of disk"), again);
+  });
+
+  await test("the jobs are asked for before the rows, so one that ends between the two is not missed", async () => {
+    const order = [];
+    const load = new Function("window", "$", "api", "_osmLoadReads", "_renderOsmPicker", "loadOsmHistory", "let _osmPicker, _osmLane;\n" + extract("loadOsmPicker") + "\nreturn loadOsmPicker;")(
+      {}, () => ({}), async (url) => { order.push(url.split("?")[0]); return {}; }, async () => { order.push("reads"); }, () => order.push("drawn"), () => {});
+    await load();
+    assert(order.join() === "reads,/api/osm/picker,/api/osm/lane,drawn", order.join());
+  });
+
+  await test("a page opened while a download runs, or while a read waits for one, keeps asking", async () => {
+    const run = async (downloads, selected) => {
+      const seen = { timers: 0, picker: 0 };
+      const load = new Function("window", "$", "api", "setInterval", "loadOsmPicker", "_renderOsmList", "_renderOsmPicker", "_renderOsmHistory", "selected",
+        "let _osmRegions = [], _osmDownloads = [], _osmListDrawn = false, _osmPollTimer = null; const _osmPicker = { selected };\n"
+        + ["_osmDlLive", "_osmReadWaits", "_osmPollStart", "loadOsmMap"].map(extract).join("\n") + "\nreturn loadOsmMap;")(
+        {}, (id) => (id === "osm-region-list" ? {} : null), async (url) => (url.endsWith("regions") ? { regions: [] } : { downloads }), () => { seen.timers += 1; return 1; },
+        () => { seen.picker += 1; }, () => {}, () => {}, () => {}, selected);
+      return { load, seen };
+    };
+    for (const [downloads, selected, timers, picker] of [
+      [[{ code: "europe", status: "downloading" }], [], 1, 0], [[{ code: "europe", status: "done" }], [{ read_after_download: true }], 1, 1],
+      [[{ code: "europe", status: "done" }], [{}], 0, 0]]) {
+      const { load, seen } = await run(downloads, selected);
+      await load();
+      assert(seen.timers === timers && seen.picker === picker, JSON.stringify([downloads, selected, seen]));
+    }
   });
 
   await test("the rows are asked for again when one country ends, though another is still read", async () => {

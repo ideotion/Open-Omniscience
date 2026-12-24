@@ -1430,6 +1430,7 @@ def _osm_copy_country(conn: Any, alpha3: str, with_history: bool, tables: dict[s
         overrides={"started_at": "MIN(i.started_at, :horizon)", "finished_at": "MIN(i.finished_at, :horizon)", "alpha3": ":a"},
         where="i.alpha3 = :a", source_alias="i", params=params,
     )
+    _osm_cut_the_place(conn, alpha3)
     add("osm_objects", "inserted", _insert_select(
         conn, "osm_objects", source_from="inc.osm_objects o", overrides={"country_alpha3": ":a"}, where="o.country_alpha3 = :a",
         source_alias="o", params=params,
@@ -1606,16 +1607,35 @@ def _merge_osm(conn: Any, out: dict[str, Any]) -> None:
     except (sqlite3.Error, ValueError, TypeError, KeyError, AttributeError) as exc:
         _osm_rollback(conn)
         _LOG.warning("what the copied countries share with others could not be checked (%s)", type(exc).__name__)
+        out["owed"] = True
+
+
+def _osm_cut_the_place(conn: Any, alpha3: str) -> None:
+    """Row 1365: a second read stopped part way comes as the mark that the country is half done, with the border its new rows stand by. The
+    place it reached stays behind: it names rows by the ids they had in the other store, and the work files are not in a backup."""
+    from src.osm.block_read import STATE_KEY
+
+    (text,) = conn.execute("SELECT blob_json FROM main.osm_countries WHERE alpha3 = ?", (alpha3,)).fetchone()
+    blob = json.loads(text) if text else {}
+    state = blob.get(STATE_KEY)
+    if isinstance(state, dict):
+        blob[STATE_KEY] = {k: state[k] for k in ("v", "renewal", "border", "leave_out", "at") if k in state} | {"file": {}}
+        conn.execute("UPDATE main.osm_countries SET blob_json = ? WHERE alpha3 = ?", (json.dumps(blob, sort_keys=True), alpha3))
 
 
 def _osm_name_what_did_not_come(conn: Any, copied: list[str]) -> None:
     """Row 1365: a copied country's row says which objects it shares are stored with which other country. Where that one is not here, whole,
-    those objects did not come, and the row says they are missing, so that the page offers to read the country again."""
+    those objects did not come, and the row says they are missing, so that the page offers to read the country again. A country copied by an
+    earlier import that ended before this step is settled now: nothing here removes a country without telling the others, so one that names
+    a country with no row at all is such a one."""
     from src.osm.block_read import all_lost
 
-    here = {a for (a,) in conn.execute("SELECT alpha3 FROM main.osm_countries WHERE status = 'complete'")}
-    for alpha3 in copied:
-        (text,) = conn.execute("SELECT counts_json FROM main.osm_countries WHERE alpha3 = ?", (alpha3,)).fetchone()
+    rows = conn.execute("SELECT alpha3, status, counts_json FROM main.osm_countries").fetchall()
+    whole, known = {a for a, status, _c in rows if status == "complete"}, {a for a, _s, _c in rows}
+    for alpha3, status, text in rows:
+        if status != "complete":
+            continue
+        here = whole if alpha3 in copied else known
         counts = json.loads(text) if text else {}
         gone = [h for h in counts.get("shared") or {} if h not in here]
         if gone:

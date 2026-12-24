@@ -99,6 +99,7 @@ def estimate(cc: str, file_bytes: int | None, *, readers: int, speed: float | No
     own = min(own, file_bytes)
     return {
         "seconds": round((_seconds(file_bytes, own, readers) + own * INDEX_SECONDS_PER_BYTE) * (speed or 1.0)),
+        "index_seconds": round(own * INDEX_SECONDS_PER_BYTE * (speed or 1.0)),  # the last part of "seconds", whatever was read before a stop
         "disk_bytes": round(own * STORED_PER_BYTE),
         "method": METHOD,
     }

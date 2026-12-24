@@ -9851,5 +9851,6 @@
   "Preparing the search and the map of {country}": "Preparando la búsqueda y el mapa de {country}",
   "Read from the start": "Leer desde el principio",
   "Stopped before everything was removed. Press \"Remove what was read\" again to finish.": "Detenido antes de eliminarlo todo. Pulse de nuevo «Eliminar lo leído» para terminar.",
-  "This country holds recorded changes, so it is not removed here. Read it again to finish it.": "Este país contiene cambios registrados, por lo que no se elimina aquí. Vuelva a leerlo para terminar."
+  "This country holds recorded changes, so it is not removed here. Read it again to finish it.": "Este país contiene cambios registrados, por lo que no se elimina aquí. Vuelva a leerlo para terminar.",
+  "Reading takes about {time} (estimate).": "La lectura tarda unos {time} (estimación)."
 }

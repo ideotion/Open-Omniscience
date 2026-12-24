@@ -55,6 +55,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import os
 import sys
 import threading
 import time
@@ -375,10 +376,15 @@ class PlaintextLaneRefused(RuntimeError):
     """
 
 
-def _corpus_path() -> Path:
+def _corpus_paths() -> list[Path]:
+    """Where the corpus can be: in the data folder, and where ``DATABASE_URL`` places it."""
     from src.paths import data_dir
 
-    return data_dir() / "open_omniscience.db"
+    paths = [data_dir() / "open_omniscience.db"]
+    url = os.environ.get("DATABASE_URL", "")
+    if url.startswith("sqlite:///") and not url.startswith("sqlite:///:"):
+        paths.append(Path(url.removeprefix("sqlite:///")))
+    return paths
 
 
 def _corpus_is_encrypted() -> bool:
@@ -389,7 +395,7 @@ def _corpus_is_encrypted() -> bool:
     """
     from src.database.connect import is_encrypted_file
 
-    return is_encrypted_file(_corpus_path()) is True
+    return any(is_encrypted_file(p) is True for p in _corpus_paths())
 
 
 class LaneAbsentError(FileNotFoundError):
@@ -676,7 +682,7 @@ def create_lane(kind: str) -> Path:
         # corpus never reaches that branch, so nothing else in the app would notice.
         raise PlaintextLaneRefused(
             f"refusing to create the {spec.kind} lane in the clear: the corpus at "
-            f"{_corpus_path().name} is encrypted, and OO_DB_PLAINTEXT is set. A lane "
+            f"{_corpus_paths()[-1].name} is encrypted, and OO_DB_PLAINTEXT is set. A lane "
             "holds which sources you track, which is as revealing as the corpus. "
             "Unset OO_DB_PLAINTEXT for this process, or decrypt the corpus deliberately."
         )

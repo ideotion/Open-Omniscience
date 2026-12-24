@@ -213,6 +213,10 @@ def request_after_download(country: str, *, buildings: bool | None = None) -> di
 
 def _already(alpha3: str) -> dict[str, Any]:
     """A press on a country already waiting or running: nothing new, but a worker that could not start is tried again."""
+    with _LOCK:
+        cc = _JOBS[alpha3]["alpha2"].lower() if _JOBS[alpha3]["what"] == "read" else None
+    if cc is not None and waits_for_download(cc) and extract_on_disk(cc) is not None:
+        _set_in_list("osm_read_after_download", cc, False)  # this read is what was asked for: no later download starts another
     start_if_needed()
     return {**_public(alpha3), "started": False}
 
@@ -307,6 +311,17 @@ def stop(country: str) -> bool:
             _STOP.add(alpha3)
             job["stopping"] = True
         return True
+
+
+def _read_if_it_waited(cc: str) -> None:
+    """Another job of this country ran while its download ended, so the read asked for with it starts now. Never raises."""
+    try:
+        if waits_for_download(cc) and extract_on_disk(cc) is not None:
+            request_read(cc)
+    except ReadNotStarted as exc:
+        _note_refusal(cc, exc.kind)
+    except Exception as exc:  # noqa: BLE001 - the job that has just ended is not this one's to fail
+        log_failure(_LOG, f"osm: {cc.upper()} could not be read after its download", exc, level=logging.WARNING)
 
 
 def note_download_done(code: str) -> list[str]:
@@ -435,6 +450,8 @@ def _worker(ctx: JobContext) -> dict[str, int]:
                     else:
                         job.update(state="done", outcome=outcome, phase=None, finished_at=_now())
                         ended += 1
+            if job["what"] != "read" and outcome in ("read", "removed"):
+                _read_if_it_waited(job["alpha2"].lower())
     finally:
         with _LOCK:
             _ACTIVE = False
