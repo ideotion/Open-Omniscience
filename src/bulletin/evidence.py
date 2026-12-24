@@ -53,6 +53,7 @@ from src.bulletin.period import Period
 from src.catalog.countries import country_payload
 from src.database.models import Article, Source
 from src.monitoring.secret_scrub import log_failure, record_text
+from src.utils.publish_day import shown_moment
 
 _LOG = logging.getLogger(__name__)
 
@@ -405,7 +406,7 @@ def build_evidence_archive(
                                 "canonical_url": art.canonical_url,
                                 "source_id": int(art.source_id),
                                 "source": srcs.get(int(art.source_id), {}).get("domain"),
-                                "published_at": str(art.published_at) if art.published_at else None,
+                                "published_at": shown_moment(art.published_at),
                                 "created_at": str(art.created_at) if art.created_at else None,
                                 "language": art.language,
                                 "detected_language": art.detected_language,

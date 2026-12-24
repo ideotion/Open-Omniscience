@@ -49,6 +49,7 @@ from typing import Any
 from src.bulletin.i18n import Translator
 from src.catalog.countries import country_display_code
 from src.catalog.languages import language_display_code
+from src.utils.publish_day import shown_text
 
 _AI_LABEL = "AI-derived — unreliable"
 
@@ -886,7 +887,7 @@ def _article_lines(row: dict, T: Translator) -> list[str]:
 
     stated = [str(src.get("name") or src.get("domain") or T.t("unknown source"))]
     if asserted.get("published_at"):
-        stated.append(str(asserted["published_at"])[:16])
+        stated.append(shown_text(asserted["published_at"])[:16])
     if asserted.get("author"):
         stated.append(T.f("by {author}", author=asserted["author"]))
     # Q306's display step: the language CODE a reader sees is 639-2/T here as on every

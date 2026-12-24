@@ -100,11 +100,12 @@ from src.monitoring.secret_scrub import (
 from src.paths import ERASED_WORDS, DataFolderErased
 from src.safety.state_file import BUSY_DETAIL as STATE_BUSY_WORDS
 from src.safety.state_file import StateFileUnavailable
-
-# Configure logging using shared config
 from src.utils.access_log import install_access_line_filter
 from src.utils.log_query_scrub import query_shape
 from src.utils.logging_config import setup_logging, uvicorn_log_config
+
+# Configure logging using shared config
+from src.utils.publish_day import shown_moment
 from src.utils.url_utils import fetched_host_fields, off_the_source_site
 from src.versioned.store import SWAPPING_WORDS, LaneSwapping
 
@@ -1587,7 +1588,9 @@ async def _host_header_guard(request: Request, call_next):
 # CSP backstop, anti-clickjacking, nosniff) to every response. The swagger docs (/docs, /redoc), when OO_API_DOCS=1 brings them
 # back, load assets from a CDN, so then (and only then) they are exempt from the strict CSP (they render no ingested content).
 _STATE_CHANGING = {"POST", "PUT", "PATCH", "DELETE"}
-from src.api import action_token as _action_token  # noqa: E402  row 1078 (R1037): the token every state-changing request carries
+from src.api import (
+    action_token as _action_token,  # noqa: E402  row 1078 (R1037): the token every state-changing request carries
+)
 
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 _CSP = (
@@ -4317,7 +4320,7 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
                     _c(a.url or ""),
                     _c(a.canonical_url or ""),
                     _c(a.source.name if a.source else ""),
-                    a.published_at.isoformat() if a.published_at else "",
+                    shown_moment(a.published_at) or "",
                     _c(a.language or ""),
                     _c(a.content or ""),
                     _c(a.hash or ""),
@@ -4363,7 +4366,7 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             "url": a.url,
             "canonical_url": a.canonical_url,
             "source": _source_label(a.source.name, a.source.domain) if a.source else "Unknown",
-            "published_at": a.published_at.isoformat() if a.published_at else None,
+            "published_at": shown_moment(a.published_at),
             **feed_date_fields(a.published_at, a.feed_entry_published_at),
             "language": a.language,
             "content": a.content,

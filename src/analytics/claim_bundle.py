@@ -320,6 +320,8 @@ def _readme(ws: dict, *, generated_at: str, full_text: bool, n_articles: int,
 
 
 def _article_record(art, source_domain: str | None, *, full_text: bool) -> dict:
+    from src.utils.publish_day import shown_moment  # not at load time: see the module docstring
+
     content = art.get_content() or ""
     rec = {
         "id": int(art.id),
@@ -328,7 +330,7 @@ def _article_record(art, source_domain: str | None, *, full_text: bool) -> dict:
         "canonical_url": art.canonical_url,
         "source_id": int(art.source_id) if art.source_id is not None else None,
         "source": source_domain,
-        "published_at": art.published_at.isoformat() if art.published_at else None,
+        "published_at": shown_moment(art.published_at),
         "created_at": art.created_at.isoformat() if art.created_at else None,
         "language": art.language,
         "detected_language": art.detected_language,

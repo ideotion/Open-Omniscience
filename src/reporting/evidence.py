@@ -35,6 +35,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 
 from src.crypto.merkle_tree import compute_merkle_root
 from src.custody import keyfile, pem_bounds
+from src.utils.publish_day import shown_moment
 
 BUNDLE_VERSION = "oo-evidence-1"
 
@@ -516,7 +517,7 @@ def _article_item(article) -> dict:
         "canonical_url": article.canonical_url,
         "source_id": article.source_id,
         "title": article.title,
-        "published_at": article.published_at.isoformat() if article.published_at else None,
+        "published_at": shown_moment(article.published_at),
         "stored_hash": article.hash,
         "content_sha256": content_sha256,
     }
