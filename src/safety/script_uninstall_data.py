@@ -240,7 +240,7 @@ def answer() -> dict:
     if (unknown := _unknown(settled)) is not None:
         return {"state": "unresolved", "path": "", "why": unknown, "also": _elsewhere(None, settled)}
     unread = [f"the folder named in {settled.file}, which could not be read with certainty"] if settled.file_unreadable else []
-    folder = paths.data_dir_path()
+    folder = paths.data_dir_as_set()
     if not folder.is_absolute() or ".." in folder.parts or any(ord(c) < 32 or ord(c) == 127 for c in str(folder)):
         # whatever set it (XDG_DATA_HOME can be relative too): the app reads a relative one from the folder it is started in, which is
         # not known here; ".." after a link leads to a folder that this path, shortened, does not name
