@@ -24,8 +24,9 @@ def python_environment_in(top, skip, boundary):
 
     Told by what every kind leaves in it, whatever the folder is called: ``pyvenv.cfg`` (venv, virtualenv, uv, tox), a
     ``conda-meta`` folder (conda, mamba), a ``site-packages``, ``dist-packages`` or ``__pypackages__`` folder (an older
-    virtualenv, an unpacked Python), the standard library's own ``os.py`` beside ``site.py``, or a ``python*._pth`` file (the
-    embeddable Python for Windows). ``skip`` holds the ``(st_dev, st_ino)`` of the folders not looked into. ``boundary(path,
+    virtualenv, an unpacked Python), an installed package's ``*.dist-info`` (``pip install --target``), the standard
+    library's own ``os.py`` beside ``site.py``, or a ``*._pth`` file or ``python3*.dll``/``.zip`` (the embeddable Python for
+    Windows). ``skip`` holds the ``(st_dev, st_ino)`` of the folders not looked into. ``boundary(path,
     lstat, device)`` says why a removal of ``top`` would not enter a folder (row 1289): those stay whatever is in them, and a
     link is removed as a link, so neither is entered. A folder this account may not list is passed over, since the removal cannot
     empty it either. Raises OSError when a folder cannot be looked at for another reason: the caller keeps the folder."""
@@ -41,7 +42,7 @@ def python_environment_in(top, skip, boundary):
             continue
         low = {n.casefold() for n in names}
         if (low & {"pyvenv.cfg", "conda-meta", "site-packages", "dist-packages", "__pypackages__"} or {"os.py", "site.py"} <= low
-                or any(re.match(r"python\d*\._pth$", n) for n in low)):
+                or any(n.endswith((".dist-info", "._pth")) or re.match(r"python3\d*t?(_d)?\.(dll|zip)$", n) for n in low)):
             return folder
         for name in names:
             path = os.path.join(folder, name)

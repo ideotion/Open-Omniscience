@@ -1559,7 +1559,10 @@ def _app_folder_ok(path):
         st = os.lstat(real)
         if not want or [st.st_dev, st.st_ino] != [int(want[0]), int(want[1])]:
             return False
-        own = {(int(k[0]), int(k[1])) for k in plan.get("app_env_skip") or ()}
+        own = set()
+        for p, d, i in plan.get("app_env_skip") or ():  # one gone since (its number may be another folder's by now) skips nothing
+            if os.path.isdir(p) and (os.stat(p).st_dev, os.stat(p).st_ino) == (int(d), int(i)):
+                own.add((int(d), int(i)))
         return python_environment_in(real, own, boundary) is None
     except Exception:
         return False
@@ -1731,7 +1734,8 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
     # Row 1302: the data folder and the store are not looked into for environments (the app's own vLLM one lives in the data
     # folder): what happens to them is their own choice, whether or not the app folder goes.
     app_env_skip = _app_env_skip(root, [data, store])
-    root_refused = app_folder_refusal(root, skip=app_env_skip, environments=remove_folder)
+    skip_idents = {(d, i) for _p, d, i in app_env_skip}
+    root_refused = app_folder_refusal(root, skip=skip_idents, environments=remove_folder)
     venv = root / ".venv"
     # the venv goes when the folder holds the app's install files and is not a packages folder, the home folder or a root
     venv_ok = _is_real_venv(str(venv)) and root_refused not in ("python_packages", "installed_packages", "home", "root") and _has_app_files(root)
@@ -1761,6 +1765,8 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
     removable = bool(
         venv_ok or launchers or (app_folder and root.exists()) or wipe_data_dir
     )
+    if not removable and root_refused is None:  # nothing goes in any mode: never "delete it manually" of a folder holding one
+        root_refused = app_folder_refusal(root, skip=skip_idents)
     # Row 524 (R867): what is kept inside the app folder (a source checkout keeps its data in <repo>/data): named in the preview
     # before the user confirms, and never removed with the folder.
     # A wiped folder is named too when the wipe leaves the folder itself: the store's (only its four files are wiped) and a broad
@@ -1818,7 +1824,7 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
         "install_script": str(install_script) if install_script.exists() else None,
         "remove_folder": remove_folder,
         "app_folder": app_folder,               # the folder removed in full/secure
-        "app_env_skip": [list(k) for k in sorted(app_env_skip)] if app_folder else [],   # row 1302: the watcher's own look skips them
+        "app_env_skip": app_env_skip if app_folder else [],   # row 1302: the watcher's own look skips them
         "app_folder_ident": app_folder_ident,   # row 1288: [st_dev, st_ino] of the folder planned, checked by the watcher
         # row 1288: why the folder asked for is kept (``APP_FOLDER_REFUSALS``), with its path; None when it goes or was not asked for
         "app_folder_refused": {"path": str(root), "why": app_folder_refused} if app_folder_refused else None,
@@ -2117,18 +2123,20 @@ def _venv_base(real: str) -> str | None:
     return None
 
 
-def _app_env_skip(root: Path, others: list[str | None] | None = None) -> set[tuple[int, int]]:
-    """Row 1302 (R1145): the ``(st_dev, st_ino)`` of the folders in the app folder that are not looked into for a Python
+def _app_env_skip(root: Path, others: list[str | None] | None = None) -> list[list]:
+    """Row 1302 (R1145): ``[path, st_dev, st_ino]`` of the folders in the app folder that are not looked into for a Python
     environment somebody else made: its own ``.venv`` (a real folder at that place) and the installer's Python that ``.venv`` was
-    built on, and ``others`` (the data folder and the columnar store)."""
+    built on, and ``others`` (the data folder and the columnar store). One with no file number (0, as some network drives say) is
+    left out: every folder there would match it."""
     real = os.path.realpath(root)
     own = os.path.join(real, ".venv")
-    out = set()
+    out: list[list] = []
     for p in ([own, _venv_base(real)] if _is_real_venv(own) else []) + (others or []):
         if p:
             with contextlib.suppress(OSError):
                 st = os.stat(p)
-                out.add((st.st_dev, st.st_ino))
+                if st.st_ino:
+                    out.append([os.path.realpath(p), st.st_dev, st.st_ino])
     return out
 
 
@@ -2173,7 +2181,7 @@ def app_folder_refusal(root: Path, *, skip: set[tuple[int, int]] | None = None, 
             return "not_identified"
         if environments:
             mounts = _mount_points()
-            if python_envs.python_environment_in(real, _app_env_skip(root) if skip is None else skip,
+            if python_envs.python_environment_in(real, {(d, i) for _p, d, i in _app_env_skip(root)} if skip is None else skip,
                                                  lambda p, st, dev: _boundary_why(p, st, dev, mounts)):
                 return "interpreter_folder"
         return None

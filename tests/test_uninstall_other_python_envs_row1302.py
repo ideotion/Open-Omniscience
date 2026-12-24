@@ -11,6 +11,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -34,6 +35,10 @@ ENVS = {
     "debian": ["root/usr/lib/python3/dist-packages/"],
     "unpacked python": ["py/lib/python3.13/os.py", "py/lib/python3.13/site.py"],
     "embeddable python": ["pyw/python313._pth"],
+    "free-threaded embeddable": ["pyw/python314t._pth"],
+    "embeddable without its _pth": ["pyw/python313.zip", "pyw/python.exe"],
+    "its library only": ["pyw/python314t.dll"],
+    "pip install --target": ["libs/requests/__init__.py", "libs/requests-2.32.0.dist-info/"],
     "spelled in capitals": ["W/Lib/Site-Packages/"],
     "the folder itself": ["pyvenv.cfg"],
     "a stray bundled python": [".python-runtime/lib/python3.13/site-packages/"],
@@ -126,6 +131,39 @@ def test_the_installers_python_the_venv_was_built_on_goes_with_the_folder(app, t
     assert not app.exists(), text
 
 
+def test_a_folder_number_used_again_since_the_plan_skips_nothing(app, tmp_path):
+    """The .venv is gone by the time the watcher looks, and a new folder may have been given its number."""
+    plan = U.plan_uninstall(app, remove_folder=True)
+    shutil.rmtree(app / ".venv")
+    _make(app, ["theirs/pyvenv.cfg"])
+    st = (app / "theirs").stat()
+    handed = _handed(plan)
+    assert [k[0] for k in handed["app_env_skip"]][0] == os.path.realpath(app / ".venv"), handed
+    handed["app_env_skip"] = [[k[0], st.st_dev, st.st_ino] for k in handed["app_env_skip"]]
+    text = _watch(tmp_path, handed)
+    assert (app / "theirs" / "pyvenv.cfg").exists() and "app folder KEPT" in text, text
+
+
+def test_a_disk_that_gives_no_folder_numbers_skips_nothing(app, monkeypatch):
+    real = os.stat
+
+    def stat(p, *a, **k):
+        st = real(p, *a, **k)
+        return os.stat_result([st.st_mode, 0, *st[2:]]) if str(p).endswith(".venv") else st
+
+    scope_os(monkeypatch, U, stat=stat)
+    assert U._app_env_skip(app) == []
+
+
+def test_nothing_to_remove_never_says_to_delete_a_folder_holding_an_environment(app):
+    """Minimal mode with no .venv and no launcher: the note gives why the folder is kept, not "delete it manually"."""
+    shutil.rmtree(app / ".venv")
+    _make(app, ["theirs/pyvenv.cfg"])
+    out = U.request_uninstall(confirm=True, src_dir=app, _spawn=lambda *_a: pytest.fail("spawned"))
+    assert out["scheduled"] is False and out["install_refused"] == {"path": str(app), "why": "interpreter_folder"}, out
+    assert "manually" not in out["note"], out
+
+
 def test_the_data_folder_is_not_looked_into(app, monkeypatch):
     """The app's own vLLM environment is made in the data folder, whose fate is its own choice."""
     data = app / "data"
@@ -197,7 +235,8 @@ def test_this_repository_itself_holds_no_marker():
         for i, part in enumerate(parts):
             dirs.setdefault("/".join(parts[:i]), set()).add(part)
     marks = {"pyvenv.cfg", "conda-meta", "site-packages", "dist-packages", "__pypackages__"}
-    assert not [d for d, names in dirs.items() if names & marks or {"os.py", "site.py"} <= names]
+    assert not [d for d, names in dirs.items() if names & marks or {"os.py", "site.py"} <= names
+                or any(n.endswith((".dist-info", "._pth", ".dll")) or n.startswith("python3") for n in names)]
 
 
 def test_the_watcher_carries_the_plans_own_function():
