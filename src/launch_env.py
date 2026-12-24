@@ -52,8 +52,8 @@ DRIVE_MARKER = ".oos-volume"
 _SET = re.compile(r"[ \t]*(?:(export)[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)", re.DOTALL)
 _MENTION = re.compile(rf"(?<![A-Za-z0-9_])(?:{'|'.join(NAMES)})(?![A-Za-z0-9_])")
 #: What may follow a ``=`` on the file's other lines when it is not one plain word: quoted text and plain ``$NAME`` values, nothing that
-#: starts, joins or ends a command.
-_HARMLESS = re.compile(r"""(?:[^\s;&|(){}<>`\\$"']|\$\w++|\$\{\w+\}|'[^']*'|"(?:[^"`\\$]|\$\w++|\$\{\w+\})*")*(?:[ \t]+#.*)?[ \t]*""")
+#: starts, joins or ends a command. ``\$\w`` takes one letter of the name and the plain characters take the rest: only one way to read a line.
+_HARMLESS = re.compile(r"""(?:[^\s;&|(){}<>`\\$"']|\$\w|\$\{\w+\}|'[^']*'|"(?:[^"`\\$]|\$\w|\$\{\w+\})*")*(?:[ \t]+#.*)?[ \t]*""")
 _ANSI = {"a": 7, "b": 8, "e": 27, "E": 27, "f": 12, "n": 10, "r": 13, "t": 9, "v": 11, "\\": 92, "'": 39, '"': 34, "?": 63}
 
 
