@@ -703,7 +703,8 @@ def do_action(action: str, state: PanelState, snap: Snapshot, port: int, url: st
                                                                               url=url))
     elif action == "pause":
         r = fetch(port, "POST", "/api/scheduler/stop", {})
-        now_offline = r is None and isinstance(net := fetch(port, "GET", "/api/system/network"), dict) and net.get("online") is False  # the answer of a stuck stop comes later than this waits
+        # The answer of a stop that is stuck comes later than this waits for one; the press counted at once, and the status says so.
+        now_offline = r is None and isinstance(sch := fetch(port, "GET", "/api/scheduler/status"), dict) and sch.get("online") is False
         if now_offline or isinstance(r, dict) and r.get("still_stopping"):
             say(_t("Offline for this app, but the collection has not finished stopping yet. Check the task manager."), "warn")  # row 1495: offline, the loop not ended yet
         elif isinstance(r, dict) and "_error" not in r:

@@ -220,7 +220,7 @@ def test_pause_whose_answer_does_not_come_says_whether_the_app_is_offline():
             return {"online": online} if method == "GET" else None
 
         P.do_action("pause", st, _snap(), 8000, "u", 0.0, fetch=fetch)
-        assert calls == [("POST", "/api/scheduler/stop"), ("GET", "/api/system/network")] and said in st.notice
+        assert calls == [("POST", "/api/scheduler/stop"), ("GET", "/api/scheduler/status")] and said in st.notice
 
 
 def test_pause_is_offered_only_while_there_is_something_to_pause():

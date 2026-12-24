@@ -21,7 +21,12 @@ from pathlib import Path
 import pytest
 
 from src.api import control_lane
-from src.api.unlock import ALLOWED_EXACT_WHILE_LOCKED, KEEP_WHAT_IS_LEFT, LOCKED_STATES, allowed_while_locked
+from src.api.unlock import (
+    ALLOWED_EXACT_WHILE_LOCKED,
+    KEEP_WHAT_IS_LEFT,
+    LOCKED_STATES,
+    allowed_while_locked,
+)
 from src.safety import crypto_erase, panic, wipe_marker
 from src.safety.data_scope import APP_FILES
 
