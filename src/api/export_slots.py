@@ -252,7 +252,7 @@ class MadeInPieces(StallGuarded, StreamingResponse):
     def __init__(self, pieces: Iterator[bytes], reader: Reader, release: Callable[[], None], *, media_type: str, headers: dict[str, str] | None = None) -> None:
         self._release = _once(release)
         self._reader = reader
-        self._failed: Exception | None = None
+        self._failed = False
         try:
             self._maker = self._run(next(pieces, b""), pieces)
             super().__init__(self._maker, media_type=media_type, headers=headers)
@@ -265,8 +265,10 @@ class MadeInPieces(StallGuarded, StreamingResponse):
         try:
             yield first
             yield from pieces
-        except Exception as exc:  # noqa: BLE001 - kept for the exchange, which cuts the answer and logs it
-            self._failed = exc
+        except Exception as exc:  # noqa: BLE001 - the exchange cuts the answer
+            self._failed = True
+            if not self._reader.gone():  # else nobody is there, and it is not an error of the app
+                log_failure(_LOG, "article export cut: it failed after it had started", exc)
         finally:
             pieces.close()  # type: ignore[attr-defined]
             self._release()
@@ -276,11 +278,9 @@ class MadeInPieces(StallGuarded, StreamingResponse):
 
         async def _send(message: dict) -> None:
             # Looked at before the end of the body goes out: this response then never sends it, and the layer keeps back the one a middleware makes up.
-            if self._failed is not None and message.get("type") == "http.response.body" and not message.get("more_body", False):
+            if self._failed and message.get("type") == "http.response.body" and not message.get("more_body", False):
                 if isinstance(state, dict):
                     state["cut"] = True
-                if not isinstance(self._failed, ReaderGone) and not self._reader.gone():
-                    log_failure(_LOG, "article export cut: it failed after it had started", self._failed)
                 return
             await send(message)
 

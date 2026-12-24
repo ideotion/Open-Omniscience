@@ -145,18 +145,23 @@ def erase(root: Path) -> list[str]:
     from src.paths import erase_owned
 
     with contextlib.suppress(OSError), erase_owned():
-        for entry in list(os.scandir(root)):
-            if entry.name != MARK:  # last: with it, the next temporary session can finish what this one could not
-                if entry.is_dir(follow_symlinks=False):
-                    shutil.rmtree(entry.path, ignore_errors=True)
-                else:
-                    os.unlink(entry.path)
-        if [e.name for e in os.scandir(root)] == [MARK]:
-            os.unlink(root / MARK)
-            os.rmdir(root)
+        _remove(root)
     if root.exists():
         short.append(f"something is left in {root}: remove it by hand")
     return short
+
+
+def _remove(root: Path) -> None:
+    """Every entry, then the mark, then the folder. A frame of its own: no cleanup surrounds its loop (``src/utils/interrupts.py``)."""
+    for entry in list(os.scandir(root)):
+        if entry.name != MARK:  # last: with it, the next temporary session can finish what this one could not
+            if entry.is_dir(follow_symlinks=False):
+                shutil.rmtree(entry.path, ignore_errors=True)
+            else:
+                os.unlink(entry.path)
+    if os.listdir(root) == [MARK]:
+        os.unlink(root / MARK)
+        os.rmdir(root)
 
 
 def sweep() -> list[tuple[Path, list[str]]]:
@@ -195,10 +200,10 @@ class _Child:
                 self.process.send_signal(signal.SIGTERM)
 
     def run(self, argv: list[str], env: dict[str, str]) -> None:
-        for name in ("SIGTERM", "SIGHUP"):
-            if hasattr(signal, name):
-                with contextlib.suppress(ValueError, OSError):  # not the main thread
-                    signal.signal(getattr(signal, name), self.pass_on)
+        with contextlib.suppress(ValueError, OSError):  # not the main thread
+            signal.signal(signal.SIGTERM, self.pass_on)
+            if hasattr(signal, "SIGHUP"):
+                signal.signal(signal.SIGHUP, self.pass_on)
         if self.stop:
             return
         self.process = subprocess.Popen([sys.executable, "-m", "src.api.main", *argv], env=env)

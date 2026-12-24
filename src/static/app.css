@@ -1069,6 +1069,9 @@
        state (invariant #14); this ring just emphasises it, painted ONCE. */
     #net-toggle.off { color:var(--err); border-color:var(--err);
                       box-shadow:0 0 0 3px color-mix(in srgb, var(--err) 16%, transparent); }
+    /* A press to go offline the app has not confirmed yet (row 1491): a dashed ring, no fill and no motion. */
+    #net-toggle.asking { border-style:dashed; border-color:var(--caveat); color:var(--caveat);
+                         box-shadow:0 0 0 3px color-mix(in srgb, var(--caveat) 22%, transparent); }
     /* Collection-speed knob (2026-07-23): accent when the governor runs at
        "maximum" — theme-derived (color-mix from tokens, never a hardcoded hue),
        painted once on state change (no animation loops, same discipline as

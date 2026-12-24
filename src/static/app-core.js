@@ -1601,27 +1601,28 @@
       if (!goingOnline) {
         // GOING OFFLINE: react INSTANTLY. The POST that trips the kill switch + installs
         // the airplane socket guard can take a moment (esp. with an in-flight fetch), and
-        // waiting on it before any feedback made the button feel laggy/broken. So paint the
-        // button offline, fire the direction-aware flash + a brief "Entering airplane mode"
-        // pop-up NOW, then POST in the background — reverting only if the backend refuses
-        // (it shouldn't; airplane is a local flag). Honest: on failure we are NOT offline.
-        _paintNetwork(false);
-        _flashNet(false);
+        // waiting on it before any feedback made the button feel laggy/broken. So the button
+        // shows at once that it is ASKING, with a brief "Entering airplane mode" pop-up. It
+        // shows OFF only once the app has answered that it is offline (row 1491): painted
+        // before, a reader could close the page on a state nothing had confirmed.
+        _paintNetAsking(1);
         _airplanePopup(t("Entering airplane mode"));
         // Tentative until the POST that actually trips the kill switch resolves — don't
         // claim requests are refused BEFORE that is true (honesty by construction).
         toast(t("Going offline — cutting new network requests…"), "err");
         try {
           const r = await api("/api/system/network", {method:"POST", body: JSON.stringify({online:false})});
-          _paintNetwork(r.online);  // reconcile with the backend truth
-          // The instant paint above already read the Wikipedia toggle, before this POST
-          // stopped the stream; read it again now that the server says it did.
+          _paintNetAsking(-1);
+          _paintNetwork(r.online);  // the app's own answer
+          if (!r.online) _flashNet(false);
+          // The stream stops with this POST: read the Wikipedia toggle again now that it has.
           if (typeof _wikiLaneRefreshSoon === "function") _wikiLaneRefreshSoon();
           if (!r.online && r.ai_install_still_running) toast(t("Offline for this app, but the AI install it started has not stopped yet: it may still be downloading. Check the task manager."), "err");
           else if (!r.online) toast(t("Offline — every new network request is refused. One in-flight request may finish."), "err");
         } catch (e) {
-          _paintNetwork(true);      // the backend refused -> we are NOT offline; revert honestly
+          _paintNetAsking(-1);
           toast(e.message, "err");
+          try { await _resolveNetState(); } catch (_e) { /* no answer: the button keeps the last state the app confirmed */ }
         }
         return;
       }
@@ -1689,6 +1690,15 @@
       document.body.appendChild(wrap);
       tm = setTimeout(close, 1600);
     }
+    // A press to go offline that the app has not answered yet (row 1491): the plane keeps the last CONFIRMED state and a dashed ring says it is being asked.
+    let _netAsking = 0;
+    function _paintNetAsking(by) {
+      _netAsking = Math.max(0, _netAsking + by);
+      const btn = $("net-toggle"); if (!btn) return;
+      btn.classList.toggle("asking", _netAsking > 0);
+      btn.setAttribute("aria-busy", _netAsking > 0 ? "true" : "false");
+      if (_netAsking > 0) btn.title = ((window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s))("Going offline — cutting new network requests…");
+    }
     function _paintNetwork(online) {
       // From here on the button's state is a REAL, confirmed answer -- see
       // _netStateKnown's declaration above.
@@ -1736,6 +1746,7 @@
         : _egressOpen
           ? t("Offline (airplane mode), except the AI install you allowed — collection stays stopped. Click to go fully online.")
           : t("Offline (airplane mode) — click to go online; you'll be asked to confirm first.");
+      if (_netAsking > 0) _paintNetAsking(0);   // a paint in the meantime (a poll, a language switch) keeps saying it is being asked
       btn.classList.toggle("off", !online);
       btn.classList.toggle("egress-open", !online && _egressOpen);
       document.body.classList.toggle("net-offline", !online);

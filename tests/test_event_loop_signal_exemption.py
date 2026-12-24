@@ -46,6 +46,38 @@ _OWN_PROCESS = {"src/osm/reference_run.py": "reference_run",
                 # the launcher's terminal panel (R600): ``python -m src.tui.panel`` in a process beside the server; its handlers only restore the terminal
                 "src/tui/panel.py": "src.tui.panel"}
 
+#: the launcher of a temporary session (row 1392): ``_Child.run`` takes SIGTERM and SIGHUP in the launcher, which starts the server as another process and
+#: never serves. The module is imported by the server too, for the thread that watches the launcher, so what is checked is that only ``run`` makes a
+#: ``_Child``, that both callers of ``run`` end there, and that the module names no server.
+_LAUNCHER = "src/safety/ephemeral.py"
+
+
+def _launcher_calls(tree: ast.AST, path: str, sources: dict[str, str]) -> tuple[set[ast.Call], list[str]]:
+    if path != _LAUNCHER:
+        return set(), []
+    problems: list[str] = []
+    child = next((n for n in ast.walk(tree) if isinstance(n, ast.ClassDef) and n.name == "_Child"), None)
+    method = next((n for n in ast.walk(child) if isinstance(n, ast.FunctionDef) and n.name == "run"), None) if child is not None else None
+    allowed = {
+        c for c in (_signal_calls(method) if method is not None else ())
+        if len(c.args) == 2 and ast.unparse(c.args[0]) in {"signal.SIGTERM", "signal.SIGHUP"} and ast.unparse(c.args[1]) == "self.pass_on"
+    }
+    run = next((n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "run"), None)
+    made = [c for c in ast.walk(tree) if isinstance(c, ast.Call) and "_Child" in _names_in(c.func)]
+    if run is None or not made or any(c not in set(ast.walk(run)) for c in made):
+        problems.append(f"{path}: something other than run() makes a _Child")
+    if any("uvicorn" in _names_in(n) or (isinstance(n, (ast.Import, ast.ImportFrom)) and "uvicorn" in ast.unparse(n)) for n in ast.walk(tree)):
+        problems.append(f"{path}: the launcher serves")
+    ends = {"src/api/main.py": "        _run_ephemeral([a for a in argv if a != \"--ephemeral\"])\n        return\n    _serve()\n",
+            "src/api/_panic_precheck.py": "    ephemeral.run(rest)\n    sys.exit(0)\n"}
+    for caller, words in ends.items():
+        if words not in sources.get(caller, ""):
+            problems.append(f"{caller}: it does not end once the temporary session's launcher has")
+    others = [p for p, t in sources.items() if p not in ends and "ephemeral.run(" in t]
+    if others:
+        problems.append(f"{others} start the temporary session's launcher")
+    return allowed, problems
+
 
 def _signal_calls(tree: ast.AST):
     for node in ast.walk(tree):
@@ -154,6 +186,9 @@ def exemption_problems(sources: dict[str, str], pyproject: str) -> list[str]:
                         problems.append(f"{path}:{item.lineno}: a uvicorn Server subclass overrides {item.name}")
         allowed, stop_problems = _stop_cleanup_calls(tree, path)
         problems.extend(stop_problems)
+        launcher, launcher_problems = _launcher_calls(tree, path, sources)
+        problems.extend(launcher_problems)
+        allowed |= launcher
         for call in _signal_calls(tree):
             if call in allowed:
                 continue
@@ -280,6 +315,26 @@ def test_the_exemption_check_goes_red_on_each_way_of_losing_it(label, sources, p
         assert problems == [], problems
     else:
         assert any(expect in p for p in problems), (label, problems)
+
+
+
+@pytest.mark.parametrize(
+    ("path", "old", "new", "expect"),
+    [
+        (_LAUNCHER, "signal.signal(signal.SIGTERM, self.pass_on)", "signal.signal(signal.SIGINT, self.pass_on)", "SIGINT"),
+        (_LAUNCHER, "signal.signal(signal.SIGTERM, self.pass_on)", "signal.signal(signal.SIGTERM, print)", "SIGTERM"),
+        (_LAUNCHER, "def _launcher_gone(", "_CHILD = _Child()\n\n\ndef _launcher_gone(", "makes a _Child"),
+        (_LAUNCHER, "import tempfile\n", "import tempfile\nimport uvicorn\n", "serves"),
+        ("src/api/_panic_precheck.py", "    ephemeral.run(rest)\n    sys.exit(0)\n", "    ephemeral.run(rest)\n", "does not end"),
+        ("src/safety/panic.py", "import logging\n", "import logging\n# ephemeral.run(\n", "start the temporary session"),
+    ],
+)
+def test_the_launchers_exemption_goes_red_on_each_way_of_losing_it(path, old, new, expect):
+    sources = _repo_sources()
+    assert old in sources[path], old
+    sources[path] = sources[path].replace(old, new, 1)
+    problems = exemption_problems(sources, (_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    assert any(expect in p for p in problems), problems
 
 
 # --- part 2: a real SIGINT to a real server ------------------------------------------------------------------------------------------------

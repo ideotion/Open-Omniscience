@@ -288,6 +288,8 @@ function makeNetSandbox({apiImpl, ensureOnlineImpl} = {}) {
     function maybeShowNetCoach() {}
     function _flashNet() {}
     function _airplanePopup() {}
+    let _netAsking = 0;
+    ${extract("_paintNetAsking")}
     function toast() {}
     let api = (...args) => this._apiImpl(...args);
     let ensureOnline = (...args) => this._ensureOnlineImpl(...args);
@@ -378,6 +380,24 @@ async function runToggleTests() {
     assert(ensureOnlineCalls === 0, "going offline must never route through the online-consent function");
     assert(apiCalls.some(([p, o]) => p === "/api/system/network" && o && o.method === "POST" &&
       JSON.parse(o.body).online === false), "going offline must still POST online:false");
+  });
+
+  await test("row 1491: a press to go offline shows that it is asking, and shows OFF only once the app has answered", async () => {
+    let answer;
+    const sandbox = makeNetSandbox({apiImpl: (_path, opts) => (opts && opts.method ? new Promise((ok, no) => { answer = {ok, no}; }) : Promise.resolve({online: true}))});
+    const btn = sandbox.netToggleEl;
+    sandbox._paintNetwork(true);
+    let done = sandbox.toggleNetwork();
+    assert(btn.classList.contains("asking") && btn.getAttribute("aria-busy") === "true" && /^Going offline/.test(btn.title), "the press must show at once");
+    assert(!btn.classList.contains("off") && sandbox.netPlaneEl.getAttribute("fill") === "none" && sandbox.getNetOnline() === true, "nothing says offline before the app does");
+    sandbox._paintNetwork(true);   // a poll in the meantime
+    assert(btn.classList.contains("asking") && /^Going offline/.test(btn.title), "a repaint must not hide that it is being asked");
+    answer.ok({online: false}); await done;
+    assert(btn.classList.contains("off") && !btn.classList.contains("asking") && btn.getAttribute("aria-busy") === "false" && sandbox.getNetOnline() === false, "confirmed");
+    sandbox._paintNetwork(true);
+    done = sandbox.toggleNetwork();
+    answer.no(new Error("no answer")); await done;
+    assert(!btn.classList.contains("asking") && !btn.classList.contains("off") && sandbox.getNetOnline() === true, "a press with no answer leaves the state the app confirms");
   });
 
   await test("the boot-time default paints the toggle offline instantly, with zero network calls", async () => {

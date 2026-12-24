@@ -1901,22 +1901,23 @@ def test_airplane_flash_feedback_is_consistent_everywhere():
 
 def test_airplane_toggle_gives_instant_feedback():
     """Maintainer 2026-06-27: clicking the airplane button lagged a few seconds — the POST
-    that trips the kill switch + installs the socket guard blocks. Going OFFLINE must now
-    react INSTANTLY: an optimistic button repaint + the flash + a brief 'Entering airplane
-    mode' pop-up fire BEFORE the background POST, and a failed POST reverts honestly (we are
-    NOT actually offline)."""
+    that trips the kill switch + installs the socket guard blocks. Going OFFLINE must
+    react INSTANTLY: the button shows it is asking + a brief 'Entering airplane mode' pop-up,
+    BEFORE the POST. Row 1491: it shows OFFLINE only once the app has answered, never before."""
     app = app_js()
     css = (_SRC / "static" / "app.css").read_text(encoding="utf-8")
     assert "function _airplanePopup(" in app and "Entering airplane mode" in app
     assert ".net-popup" in css and "net-popup-ok" in css  # the pop-up (auto-dismiss + OK/backdrop close)
     body = app.split("async function toggleNetwork(", 1)[1].split("function _flashNet(", 1)[0]
-    paint = body.find("_paintNetwork(false)")
+    paint = body.find("_paintNetAsking(1)")
     popup = body.find("_airplanePopup(")
     post = body.find('api("/api/system/network"')  # the only network POST in the body is the offline one
     assert 0 <= paint < post and 0 <= popup < post, (
         "the offline transition must paint the button + pop up BEFORE (not await) the network POST"
     )
-    assert "_paintNetwork(true)" in body, "a refused POST must revert the button (still honest about state)"
+    assert "_paintNetwork(false)" not in body and "_paintNetwork(true)" not in body, "a state the app has not confirmed is never painted"
+    assert "_flashNet(false)" in body[post:] and body.count("_paintNetAsking(-1)") == 2, "both ends of the POST end the asking"
+    assert "#net-toggle.asking" in css
 
 
 def test_no_hardcoded_secrets_in_live_src():
@@ -2114,7 +2115,8 @@ def test_no_print_in_library_code():
     import ast
 
     # src/api/_panic_precheck.py: the panic CLI's R809 refusal, printed before the app opens anything (exit 2).
-    CLI_MODULES = {"src/diagnostics.py", "src/api/_panic_precheck.py"}
+    # src/safety/ephemeral.py: what the --ephemeral launcher tells the terminal (where the session's data is, that it was erased).
+    CLI_MODULES = {"src/diagnostics.py", "src/api/_panic_precheck.py", "src/safety/ephemeral.py"}
     CLI_FUNCTIONS = {
         "main",
         "_panic_cli",
