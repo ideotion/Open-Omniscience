@@ -1013,7 +1013,7 @@
         if (panel) panel.hidden = false;
         const _hw = wk && wk.series_window;   // the axis the server sliced these against
         _homeTrendTerms = terms;              // stash so enlargeHomeTrend(i) needs no refetch
-        _homeTrendCaveat = d.caveat || "";
+        _homeTrendCaveat = [d.caveat || "", ooLawsLeftOutText(d.law_texts_left_out)].filter(Boolean).join(" ");
         _homeTrendLang = lang;
         // Held (row 367). These rows carry the translations of the language they were read for, so under
         // another language the hold keeps what it drew (M8's guard, as _renderOverviewTrends) and the re-read

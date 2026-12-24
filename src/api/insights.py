@@ -29,6 +29,7 @@ from sqlalchemy.orm import Session
 from src.analytics import queries as q
 from src.analytics import readmodel as rm
 from src.analytics.convergence import find_convergences
+from src.analytics.law_slice import law_texts_left_out
 from src.analytics.quarantine_scope import split_not_screened, with_not_analysed
 from src.api import served_cache
 from src.api.heavy import HeavyBusy, flight_key, guarded_read, run_heavy
@@ -2656,15 +2657,18 @@ def insights_trending(
     tl = _tlang(target_lang)
     key = _ckey("trending", window_days=window_days, baseline_days=baseline_days,
                 country=country, kind=kind, limit=limit, tl=tl)
-    return _deadlined(db, key, lambda: rm.trending(
-        db,
-        window_days=window_days,
-        baseline_days=baseline_days,
-        country=country,
-        kind=_kind(kind),
-        limit=limit,
-        target_lang=tl,
-    ))
+    return _deadlined(db, key, lambda: {
+        **rm.trending(
+            db,
+            window_days=window_days,
+            baseline_days=baseline_days,
+            country=country,
+            kind=_kind(kind),
+            limit=limit,
+            target_lang=tl,
+        ),
+        "law_texts_left_out": law_texts_left_out(db),  # R1179: said under the list
+    })
 
 
 def _trending_live_budget_s() -> float | None:

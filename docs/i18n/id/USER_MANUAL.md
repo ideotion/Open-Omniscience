@@ -3241,6 +3241,26 @@ negara bagian India), 130 yurisdiksi, masing-masing dalam salah satu dari empat 
 dilacak atau terverifikasi: berkas robots dan lisensi sumber kandidat belum dibaca, dan kandidat
 tidak pernah dihitung sebagai terverifikasi. Bagian ini belum memiliki layar sendiri.
 
+### Menambahkan hukum sendiri, dan negara tempat hukum itu dihitung
+
+**Pemerintah → Hukum → Lacak dokumen melalui URL** menanyakan hukum itu milik siapa. Pilih
+negaranya, atau Uni Eropa atau Internasional untuk hukum yang bukan milik satu negara saja (yang
+demikian tidak dihitung untuk negara mana pun). Pilihan itulah yang dipakai angka cakupan di
+**Sumber hidup → Hukum**: hukum yang tidak menyebutkan negara tidak dihitung untuk negara mana pun.
+Dalam daftar itu, negara yang belum memiliki apa pun yang dilacak punya tautan **tambah hukum** yang
+membuka formulir dengan negara sudah terpilih.
+
+Hukum yang ditambahkan sebelum versi 0.8 dapat menampilkan **negara tidak disebutkan**, karena
+formulirnya tidak menanyakan. Gunakan **tentukan negara** di sampingnya dalam daftar hukum yang
+dilacak. Tidak ada yang diunduh, dan tidak ada yang ditebak dari alamatnya. **ubah negara**
+memperbaiki pilihan yang keliru. Hukum bawaan aplikasi mendapat negaranya dari katalog, jadi tidak
+menawarkan keduanya.
+
+Hukum yang dilacak bukan berita: aplikasi tidak memiliki tanggal terbitnya, hanya hari ketika
+aplikasi membacanya. Karena itu teks hukum yang dilacak tidak disertakan dalam kata yang sedang
+tren, garis waktu, peta untuk suatu periode, dan grup yang naik, dan sebuah baris di bawah tampilan
+itu menyebutkan jumlahnya. Teks itu tetap dihitung dalam pencarian dan dalam total sebuah kata.
+
 ### Cara kerja pelacakan (memakai ulang mesin Wikipedia)
 
 Untuk setiap dokumen yang dilacak, pengambilan pertama yang berhasil adalah **baseline** yang tidak dapat diubah
@@ -3329,6 +3349,7 @@ analitik kata kunci bekerja atasnya seperti pada sumber lainnya.
 | `GET /api/law/documents` | dokumen yang dilacak (opsional `?jurisdiction=`) |
 | `GET /api/law/documents/{id}` | satu dokumen beserta riwayat perubahannya (diff) |
 | `GET /api/law/changes` | perubahan hukum terbaru (yang ditandai), terbaru lebih dulu |
+| `PUT /api/law/documents/{id}/country` | menyatakan dari negara mana hukum yang Anda tambahkan (tidak ada yang diunduh) |
 | `POST /api/law/track` | ambil semua dokumen yang dipantau sekarang (pengambil etis) |
 | `POST /api/law/seed` | isi (ulang) katalog seluruh dunia + daftarkan dokumen |
 

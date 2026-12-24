@@ -31,8 +31,8 @@ function extractEsc(src) {
 function load(i18n) {
   const window = {OOI18N: i18n};
   const body = [extractEsc(SRC)].concat(["ooUndatedCounts", "ooUndatedText", "ooUndatedMethod", "ooUndatedLine",
-    "ooUndatedMark"].map((n) => extractFunction(SRC, n))).join("\n")
-    + "\nreturn {counts: ooUndatedCounts, text: ooUndatedText, line: ooUndatedLine, mark: ooUndatedMark};";
+    "ooUndatedMark", "ooLawsLeftOutText", "ooLawsLeftOutLine"].map((n) => extractFunction(SRC, n))).join("\n")
+    + "\nreturn {counts: ooUndatedCounts, text: ooUndatedText, line: ooUndatedLine, mark: ooUndatedMark, laws: ooLawsLeftOutLine};";
   return new Function("window", "OOI18N", body)(window, i18n);
 }
 
@@ -65,6 +65,10 @@ assert.ok(H.text(b, ["2026-W36"]).includes(": 1, drawn") && H.text(b, ["2026-W36
 assert.strictEqual(H.text(b, ["2026-W30"]), "");  // nothing undated in that range: no line
 assert.strictEqual(H.text(A(3, 1), ["2026-W36"]), "Articles without a date of their own: not counted");
 assert.ok(H.text(b, null).includes(": 3, drawn"));
+
+// R1179: the tracked law texts a figure about days leaves out are counted under it, and nothing is said when there are none.
+assert.ok(H.laws(3).includes("Tracked law texts left out: 3. The app dates a law by the day it read it"), H.laws(3));
+for (const none of [0, null, undefined]) assert.strictEqual(H.laws(none), "");
 
 // The line carries the method on hover; the mark opens the full line in one click.
 const line = H.line(A(3, 1));

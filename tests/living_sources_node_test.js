@@ -673,7 +673,7 @@ const WIKI = {
   }
   assert.ok(!text.includes("Not looked up"), "a readable catalogue drew the unchecked state");
   // row 1366: every country with nothing tracked can be acted on, and one already tracked is not offered again
-  const offered = [...html.matchAll(/lawAddFor\('([A-Z0-9]+)'\)/g)].map((m) => m[1]).sort();
+  const offered = [...html.matchAll(/lawAddFor\((?:&quot;|")([A-Z0-9]+)(?:&quot;|")\)/g)].map((m) => m[1]).sort();
   assert.deepStrictEqual([...new Set(offered)], ["CN3", "DE3", "TW3", "YE3"], "the wrong countries offer the add form");
   // the tally is a count of countries per state, and the head says how many and as of when
   assert.ok(text.includes("6 countries on the floor · list dated 2026-09-07"), text);

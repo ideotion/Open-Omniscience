@@ -812,7 +812,7 @@
         // t() text here it froze in the fetch language, so after a live switch the legend,
         // the hover and the data table still said "mentions" under a Chinese caption.
         if (main && main.resolved && (main.points || []).length)
-          series.push({ label: term, labelIsData: true, unitKey: "mentions", color: "var(--accent)", undated: main.undated, points: main.points.map(pt => ({ t: pt.date, v: pt.count })) });
+          series.push({ label: term, labelIsData: true, unitKey: "mentions", color: "var(--accent)", undated: main.undated, laws: main.law_texts_left_out, points: main.points.map(pt => ({ t: pt.date, v: pt.count })) });
         // Related keywords are corpora too: overlay each one's own coverage series.
         const rel = ((assoc && assoc.nodes) || []).map(n => n.label || n.id)
           .filter(x => x && x.toLowerCase() !== term.toLowerCase()).slice(0, 4);
@@ -822,9 +822,10 @@
         if (_anTrend.key !== key) return;
         relTrends.forEach((rd, i) => {
           if (rd && rd.resolved && (rd.points || []).length)
-            series.push({ label: rel[i], labelIsData: true, unitKey: "mentions", color: palette[i % palette.length], undated: rd.undated, points: rd.points.map(pt => ({ t: pt.date, v: pt.count })) });
+            series.push({ label: rel[i], labelIsData: true, unitKey: "mentions", color: palette[i % palette.length], undated: rd.undated, laws: rd.law_texts_left_out, points: rd.points.map(pt => ({ t: pt.date, v: pt.count })) });
         });
         _anTrend.counts = series;
+        _anTrend.laws = main && main.resolved ? main.law_texts_left_out : null;  // R1179: a word only laws use draws nothing
         // Q502/Q417: the per-language halves the aggregate already publishes. Captured
         // rather than re-fetched -- the stacked view and the hover must describe the
         // SAME resolution as the line above them, and a second call under a different
@@ -855,6 +856,9 @@
       const lines = (counts || []).map((s) => {
         const text = ooUndatedText(s.undated);
         return text ? `<div class="hint undated-line" title="${esc(ooUndatedMethod(s.undated))}">${esc(s.label)}: ${esc(text)}</div>` : "";
+      }).join("") + (counts || []).map((s) => {  // R1179: and the tracked law texts that use it, which are not drawn
+        const text = ooLawsLeftOutText(s.laws);
+        return text ? `<div class="hint undated-line">${esc(s.label)}: ${esc(text)}</div>` : "";
       }).join("");
       if (lines) chart.insertAdjacentHTML("afterend", lines);
     }
@@ -902,7 +906,7 @@
         String(s2).replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null) ? v[k] : m));
       const host = $("an-trend"); if (!host) return;
       const counts = _anTrend.counts || [];
-      if (!counts.length) { host.innerHTML = `<div class="muted">${esc(t("No coverage to chart for this term yet."))}</div>`; return; }
+      if (!counts.length) { host.innerHTML = `<div class="muted">${esc(t("No coverage to chart for this term yet."))}</div>${ooLawsLeftOutLine(_anTrend.laws)}`; return; }
       const picks = Object.keys(_anTrend.picked);
       const indexed = _anTrend.mode === "indexed";
       // Counts always; commodity PRICE series only in indexed mode (different unit).

@@ -3412,6 +3412,11 @@ Use **set country** beside them in the list of tracked laws. Nothing is fetched,
 is guessed from the address. **change country** corrects a wrong pick. A law that ships with
 the app has its country from the catalogue, so it offers neither.
 
+A tracked law is not news: the app has no publication date for it, only the day it read it. So
+the texts of tracked laws are left out of the trending words, the timelines, the map over a
+period and the rising groups, and a line under those views says how many. They still count in
+search and in a word's totals.
+
 ### How tracking works (reuses the Wikipedia engine)
 
 For each tracked document, the first successful fetch is the immutable **baseline**

@@ -3248,6 +3248,24 @@ instalação nova nenhuma está seguida nem verificada: os arquivos robots e as 
 fontes candidatas ainda não foram lidos, e uma candidata nunca conta como verificada. Esta
 seção ainda não tem tela própria.
 
+### Adicionar uma lei por conta própria, e o país para o qual ela conta
+
+**Governos → Direito → Acompanhar um documento por URL** pergunta de quem é a lei. Escolha o país,
+ou a União Europeia ou Internacional para uma lei que não é de um único país (essas não contam para
+nenhum país). É essa escolha que os números de cobertura em **Fontes vivas → Direito** usam: uma lei
+que não indica país não é contada para nenhum. Nessa lista, um país sem nada acompanhado tem um link
+**adicionar uma lei** que abre o formulário com o país já escolhido.
+
+Leis adicionadas antes da versão 0.8 podem mostrar **país não indicado**, porque o formulário não
+perguntava. Use **indicar país** ao lado delas na lista de leis acompanhadas. Nada é baixado, e nada
+é adivinhado a partir do endereço. **alterar país** corrige uma escolha errada. Uma lei que vem com
+o aplicativo tem seu país no catálogo, por isso não oferece nenhuma das duas opções.
+
+Uma lei acompanhada não é notícia: o aplicativo não tem a data de publicação dela, só o dia em que a
+leu. Por isso os textos das leis acompanhadas ficam fora das palavras em alta, das linhas do tempo,
+do mapa de um período e dos grupos em alta, e uma linha abaixo dessas visões diz quantos são. Eles
+continuam contando na busca e nos totais de uma palavra.
+
 ### Como funciona o acompanhamento (reaproveita o motor da Wikipedia)
 
 Para cada documento acompanhado, a primeira busca bem-sucedida é a **referência** imutável
@@ -3336,6 +3354,7 @@ a análise de palavras-chave funcionam sobre ele como sobre qualquer outra fonte
 | `GET /api/law/documents` | documentos rastreados (opcionalmente `?jurisdiction=`) |
 | `GET /api/law/documents/{id}` | um documento com seu histórico de alterações (diffs) |
 | `GET /api/law/changes` | alterações jurídicas recentes (sinalizadas), as mais novas primeiro |
+| `PUT /api/law/documents/{id}/country` | indicar de que país é uma lei que você adicionou (nada é baixado) |
 | `POST /api/law/track` | buscar agora todos os documentos vigiados (buscador ético) |
 | `POST /api/law/seed` | (re)semear o catálogo mundial + registrar documentos |
 

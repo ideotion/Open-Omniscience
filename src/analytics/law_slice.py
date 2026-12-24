@@ -1,0 +1,135 @@
+"""Tracked law texts leave the figures that say WHEN words appeared (R1179 ruling 4, row 1367).
+
+Open Omniscience - Global Intelligence Platform for Investigative Journalism
+Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
+
+A law the app tracks is stored as one article under the synthetic source ``law.<jurisdiction>.local``
+(``src/law/corpus.py``), and that article has no publication date: none is known, and a poll date is not one. The keyword
+index dates an article ``(published_at or created_at)``, so every word of an act of 1949 is dated the day the app first read
+it. Measured 2026-12-24 on 30 synthetic acts: all 2,400 mentions fell on one day and "deutsch" and "grundgesetz" came back
+from ``trending`` as new surges. Nothing surged; a document was collected.
+
+So a law text is left out of every figure whose subject is the day: trending words, the timelines, the map over a period, the
+rising groups. It stays in what is not about a day: search, a keyword's total and article counts, the co-occurrences, the
+reader. (The country map reads the country stamped on a mention, and a law text has none today, so the map's own exclusion
+changes no figure yet; it holds if one is ever stamped.) Nothing stored changes, so an update rebuilds nothing.
+
+ONLY tracked law documents. An article collected from an official gazette's or ministry's own site is dated by its page like any
+other and is not touched, which is why this reads the synthetic domain and not the wider ``provenance.LAW`` class.
+
+Two ways to apply it, one definition (:func:`law_ids_select`):
+
+* :func:`dated_by_day` is the condition a live reader puts where it had ``not_counted``: that slice, less the law texts.
+* :func:`law_window_counts` is what the two stores built WITH the law texts (the per-day counts, the DuckDB rollup) take off as they
+  serve. Rebuilding them without the laws would be the library-wide rebuild an update must not force.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from datetime import date
+from typing import Any
+
+from sqlalchemy import Date, func, select
+
+from src.analytics.quarantine_scope import not_counted
+from src.database.models import Article, Source
+
+logger = logging.getLogger(__name__)
+
+#: The synthetic domains, as an index range on ``sources.domain`` ("/" sorts right after ".") plus the suffix.
+_LO, _HI, _SUFFIX = "law.", "law/", "%.local"
+
+_CHUNK = 900
+
+
+def law_sources_select():
+    """The ids of the synthetic sources tracked laws are filed under."""
+    return select(Source.id).where(Source.domain >= _LO, Source.domain < _HI, Source.domain.like(_SUFFIX))
+
+
+def law_ids_select():
+    """``SELECT id FROM articles WHERE source_id IN (<the law sources>)``: answered from the ``source_id`` index alone."""
+    return select(Article.id).where(Article.source_id.in_(law_sources_select()))
+
+
+def not_a_law_text(article_id_column: Any):
+    """The condition that keeps a row whose article is not a tracked law text."""
+    return article_id_column.not_in(law_ids_select())
+
+
+def dated_by_day(article_id_column: Any):
+    """What a figure about WHEN words appeared counts: ``not_counted``'s slice, less the tracked law texts."""
+    return not_counted(article_id_column) & not_a_law_text(article_id_column)
+
+
+def law_window_counts(
+    session, *, lo: date, hi: date, max_mention_id: int | None = None, deadline: float | None = None
+) -> dict[int, tuple[int, int]]:
+    """``{keyword_id: (mentions, articles)}`` the law texts put in the INCLUSIVE day range ``[lo, hi]``.
+
+    Read article by article through the mentions' ``article_id`` index, never by scanning the window's days: the law texts are few
+    beside a news library. With none it is one index probe. ``max_mention_id`` leaves out the mentions a store built up to
+    that id does not hold. ``deadline`` (``time.monotonic()``) raises :class:`src.database.query.ReadBudgetExceeded`."""
+    from src.database.derived_views import KeywordMentionRead
+    from src.database.query import ReadBudgetExceeded
+
+    ids = [int(i) for (i,) in session.execute(law_ids_select())]
+    out: dict[int, tuple[int, int]] = {}
+    # coalesce(x, x) keeps the planner from walking the DATE index instead: every other article's mentions are on those days.
+    day = func.coalesce(KeywordMentionRead.observed_on, KeywordMentionRead.observed_on, type_=Date)
+    for i in range(0, len(ids), _CHUNK):
+        if deadline is not None and time.monotonic() >= deadline:
+            raise ReadBudgetExceeded("the law texts' share of the window was not read inside the budget")
+        q = (
+            session.query(KeywordMentionRead.keyword_id, func.sum(KeywordMentionRead.count), func.count(KeywordMentionRead.article_id))
+            .filter(KeywordMentionRead.article_id.in_(ids[i : i + _CHUNK]), day >= lo, day <= hi)
+            .filter(not_counted(KeywordMentionRead.article_id))
+        )
+        if max_mention_id is not None:
+            q = q.filter(KeywordMentionRead.id <= max_mention_id)
+        for kid, mentions, articles in q.group_by(KeywordMentionRead.keyword_id):
+            held = out.get(int(kid), (0, 0))
+            out[int(kid)] = (held[0] + int(mentions or 0), held[1] + int(articles or 0))
+    return out
+
+
+def law_texts_left_out(session, keyword_ids=None, *, country: str | None = None) -> int | None:
+    """How many tracked law texts a figure leaves out, for the line under it: the ones that use these keywords, or every one
+    the library holds when no keyword is named. ``None`` when it could not be counted (the page then says nothing of a number)."""
+    from src.database.derived_views import KeywordMentionRead
+    from src.database.maintenance import StatementTimeout
+    from src.monitoring.secret_scrub import log_failure
+
+    try:
+        if keyword_ids is None:
+            return int(session.execute(select(func.count()).select_from(law_ids_select().subquery())).scalar() or 0)
+        seen: set[int] = set()
+        ids = [int(i) for i in keyword_ids]
+        for i in range(0, len(ids), _CHUNK):
+            q = session.query(KeywordMentionRead.article_id).filter(
+                KeywordMentionRead.keyword_id.in_(ids[i : i + _CHUNK]),
+                KeywordMentionRead.article_id.in_(law_ids_select()),
+                not_counted(KeywordMentionRead.article_id),
+            )
+            if country:
+                q = q.filter(KeywordMentionRead.country == country.lower())
+            seen.update(int(a) for (a,) in q.distinct())
+        return len(seen)
+    except StatementTimeout:  # the request's deadline is the caller's to handle
+        raise
+    except Exception as exc:  # noqa: BLE001 - a line under a figure never breaks the figure
+        log_failure(logger, "the count of law texts left out failed", exc, level=logging.WARNING)
+        return None
+
+
+def law_texts_among(session, article_ids) -> int:
+    """How many of these articles are tracked law texts (an analysis drawn from a list of articles)."""
+    ids = sorted({int(i) for i in article_ids})
+    n = 0
+    for i in range(0, len(ids), _CHUNK):
+        n += int(
+            session.query(func.count(Article.id)).filter(Article.id.in_(ids[i : i + _CHUNK]), Article.id.in_(law_ids_select())).scalar() or 0
+        )
+    return n

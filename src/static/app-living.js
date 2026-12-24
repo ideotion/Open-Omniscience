@@ -1122,7 +1122,7 @@
         const list = members.map((m) => `<div>${ooCountryCell(m.cc)} <span class="muted">${esc(lawFloorBasisWords(m.basis, t))}`
           + `${contested.has(m.cc) ? " · " + esc(t("contested")) : ""}</span> · ${esc(lawFloorStateWords(stateOf[m.cc], t))}`
           // Row 1366: a country with nothing tracked had nothing to press. The Law view's own add form opens with it chosen.
-          + `${stateOf[m.cc] === "tracked" ? "" : ` <a href="#" data-on-click="lawAddFor('${esc(ooCountryCode(m.cc))}'); return false">${esc(t("add a law"))}</a>`}</div>`).join("");
+          + `${stateOf[m.cc] === "tracked" ? "" : ` <a href="#" data-on-click="lawAddFor(${esc(JSON.stringify(ooCountryCode(m.cc)))}); return false">${esc(t("add a law"))}</a>`}</div>`).join("");
         const name = typeof ooLangName === "function" ? ooLangName(r.language, r.language) : r.language;
         const openAttr = r.language === "zh" ? " open" : ""; // a flag for the markup, not a language value shown on screen
         return `<details class="living-row"${openAttr}><summary>${ooLangCell(r.language)} ${esc(name)} · `

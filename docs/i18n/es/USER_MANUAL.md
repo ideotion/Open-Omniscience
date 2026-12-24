@@ -3300,6 +3300,25 @@ familias (estados de EE. UU., Länder alemanes, provincias canadienses, cantones
 leído los archivos robots ni las licencias de las fuentes candidatas, y una candidata nunca
 cuenta como verificada. Esta sección aún no tiene pantalla propia.
 
+### Añadir una ley por su cuenta, y el país para el que cuenta
+
+**Gobiernos → Derecho → Rastrear un documento por URL** pregunta de quién es la ley. Elija el país,
+o la Unión Europea o Internacional para una ley que no es de un solo país (esas no cuentan para
+ningún país). Esa elección es la que usan las cifras de cobertura en **Fuentes vivas → Derecho**:
+una ley que no indica país no se cuenta para ninguno. En esa lista, un país sin nada en seguimiento
+tiene un enlace **añadir una ley** que abre el formulario con el país ya elegido.
+
+Las leyes añadidas antes de la versión 0.8 pueden mostrar **país no indicado**, porque el formulario
+no lo preguntaba. Use **indicar país** junto a ellas en la lista de leyes seguidas. No se descarga
+nada y no se adivina nada a partir de la dirección. **cambiar país** corrige una elección
+equivocada. Una ley incluida con la aplicación toma su país del catálogo, por lo que no ofrece
+ninguna de las dos opciones.
+
+Una ley seguida no es una noticia: la aplicación no conoce su fecha de publicación, solo el día en
+que la leyó. Por eso los textos de las leyes seguidas quedan fuera de las palabras en tendencia, de
+las cronologías, del mapa de un periodo y de los grupos en alza, y una línea bajo esas vistas dice
+cuántos son. Siguen contando en la búsqueda y en los totales de una palabra.
+
 ### Cómo funciona el seguimiento (reutiliza el motor de Wikipedia)
 
 Para cada documento seguido, la primera obtención correcta es la **base de referencia** inmutable
@@ -3389,6 +3408,7 @@ analítica de palabras clave funcionan sobre él como con cualquier otra fuente.
 | `GET /api/law/documents` | documentos rastreados (opcionalmente `?jurisdiction=`) |
 | `GET /api/law/documents/{id}` | un documento con su historial de cambios (diffs) |
 | `GET /api/law/changes` | cambios jurídicos recientes (marcados), del más nuevo al más antiguo |
+| `PUT /api/law/documents/{id}/country` | indicar de qué país es una ley que usted añadió (no se descarga nada) |
 | `POST /api/law/track` | descargar ahora todos los documentos vigilados (descargador ético) |
 | `POST /api/law/seed` | (re)sembrar el catálogo mundial + registrar documentos |
 

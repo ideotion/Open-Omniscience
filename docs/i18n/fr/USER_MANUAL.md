@@ -3357,6 +3357,26 @@ familles (États des États-Unis, Länder allemands, provinces canadiennes, cant
 fichiers robots et les licences des sources candidates n'ont pas encore été lus, et une
 candidate n'est jamais comptée comme vérifiée. Cette section n'a pas encore d'écran à elle.
 
+### Ajouter une loi vous-même, et le pays pour lequel elle compte
+
+**Gouvernements → Droit → Suivre un document par URL** demande de qui est cette loi. Choisissez le
+pays, ou l'Union européenne ou International pour une loi qui n'est celle d'aucun pays en
+particulier (celles-là ne comptent pour aucun pays). C'est ce choix que reprennent les chiffres de
+couverture dans **Sources vivantes → Droit** : une loi qui n'indique aucun pays n'est comptée pour
+aucun. Dans cette liste, un pays où rien n'est suivi a un lien **ajouter une loi** qui ouvre le
+formulaire avec le pays déjà choisi.
+
+Les lois ajoutées avant la version 0.8 peuvent afficher **pays non indiqué**, car le formulaire ne
+le demandait pas. Utilisez **indiquer le pays** à côté d'elles dans la liste des lois suivies. Rien
+n'est téléchargé, et rien n'est deviné à partir de l'adresse. **changer le pays** corrige un mauvais
+choix. Une loi fournie avec l'application tient son pays du catalogue : elle ne propose ni l'un ni
+l'autre.
+
+Une loi suivie n'est pas une actualité : l'application n'en a pas la date de publication, seulement
+le jour où elle l'a lue. Les textes de loi suivis sont donc écartés des mots en tendance, des
+chronologies, de la carte sur une période et des groupes en hausse, et une ligne sous ces vues dit
+combien. Ils comptent toujours dans la recherche et dans les totaux d'un mot.
+
 ### Fonctionnement du suivi (réutilise le moteur Wikipédia)
 
 Pour chaque document suivi, la première récupération réussie constitue la **version de référence** immuable
@@ -3445,6 +3465,7 @@ l'analyse des mots-clés s'y appliquent comme à n'importe quelle autre source.
 | `GET /api/law/documents` | documents suivis (éventuellement `?jurisdiction=`) |
 | `GET /api/law/documents/{id}` | un document avec son historique de modifications (différences) |
 | `GET /api/law/changes` | modifications juridiques récentes (signalées), les plus récentes en premier |
+| `PUT /api/law/documents/{id}/country` | indiquer de quel pays est une loi que vous avez ajoutée (rien n'est téléchargé) |
 | `POST /api/law/track` | récupérer maintenant tous les documents surveillés (récupérateur éthique) |
 | `POST /api/law/seed` | (ré)initialiser le catalogue mondial + enregistrer les documents |
 

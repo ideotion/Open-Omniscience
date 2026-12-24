@@ -189,6 +189,8 @@ const src = [
   extract("_lawCodeLabel"),
   extract("_lawFlagReason"),
   "let _lawStatus = null; let _lawDocsById = {};",
+  extract("_lawWhoseCell"),
+  extract("ooLawsLeftOutText"), extract("ooLawsLeftOutLine"),
   "async " + extract("loadLawChanges"),
   "async " + extract("loadLawDocs"),
   "return { AG, _setFeedDir, _agMonth, _agFillCountryOptions, bulletinOpenFile, _feedKindLabel,"

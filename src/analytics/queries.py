@@ -29,6 +29,7 @@ from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.selectable import Join
 
 from src.analytics import pmi_total
+from src.analytics.law_slice import dated_by_day, law_texts_left_out, not_a_law_text
 from src.analytics.quarantine_scope import (
     deleting_ids_select,
     not_counted,
@@ -936,7 +937,7 @@ def annotate_label_languages(
             .filter(Keyword.normalized_term.in_(chunk))
         )
         if start is not None:
-            q = q.filter(KeywordMentionRead.observed_on >= start)
+            q = q.filter(KeywordMentionRead.observed_on >= start, not_a_law_text(KeywordMentionRead.article_id))  # R1179
         if end is not None:
             q = q.filter(KeywordMentionRead.observed_on < end)
         if country:
@@ -1025,7 +1026,7 @@ def _mention_series(session, ids, *, bucket: str, country: str | None) -> list[d
         q = session.query(KeywordMentionRead.observed_on, func.sum(KeywordMentionRead.count)).filter(
             KeywordMentionRead.keyword_id.in_(chunk),
             KeywordMentionRead.observed_on.isnot(None),
-            not_counted(KeywordMentionRead.article_id),  # R101
+            dated_by_day(KeywordMentionRead.article_id),  # R101, R1179
         )
         if country:
             q = q.filter(KeywordMentionRead.country == country.lower())
@@ -1134,6 +1135,7 @@ def trend(
         }
         if undated:
             out["undated"] = _trend_undated(session, ids, country=country, bucket=bucket)
+            out["law_texts_left_out"] = law_texts_left_out(session, ids, country=country)
         return out
     kw = resolve_keyword(session, term, exact=True)
     if kw is None:
@@ -1141,7 +1143,7 @@ def trend(
     q = session.query(KeywordMentionRead.observed_on, func.sum(KeywordMentionRead.count)).filter(
         KeywordMentionRead.keyword_id == kw.id,
         KeywordMentionRead.observed_on.isnot(None),
-        not_counted(KeywordMentionRead.article_id),  # R101
+        dated_by_day(KeywordMentionRead.article_id),  # R101, R1179
     )
     if country:
         q = q.filter(KeywordMentionRead.country == country.lower())
@@ -1166,6 +1168,7 @@ def trend(
     }
     if undated:
         single["undated"] = _trend_undated(session, [kw.id], country=country, bucket=bucket)
+        single["law_texts_left_out"] = law_texts_left_out(session, [kw.id], country=country)
     return single
 
 
@@ -1180,7 +1183,7 @@ def _trend_undated(session, ids, *, country: str | None, bucket: str) -> dict:
     sel = select(KeywordMentionRead.observed_on, KeywordMentionRead.article_id).where(
         KeywordMentionRead.keyword_id.in_(list(ids)),
         KeywordMentionRead.observed_on.isnot(None),
-        not_counted(KeywordMentionRead.article_id),  # R101 / R830, as the points
+        dated_by_day(KeywordMentionRead.article_id),  # R101 / R830 / R1179, as the points
     )
     if country:
         sel = sel.where(KeywordMentionRead.country == country.lower())
@@ -1271,6 +1274,7 @@ def trend_range_article_ids(
         KeywordMentionRead.keyword_id.in_(_concept_seed_ids(concept, kw)),
         KeywordMentionRead.observed_on >= start,
         KeywordMentionRead.observed_on <= end,
+        not_a_law_text(KeywordMentionRead.article_id),  # R1179: the bars do not count them, so a selection of bars opens none
     )
     ids = [
         r[0]
@@ -1278,7 +1282,7 @@ def trend_range_article_ids(
     ]
     mentions = int(
         session.query(func.sum(KeywordMentionRead.count))
-        .filter(*in_range, not_counted(KeywordMentionRead.article_id))  # R101: the bars' own total
+        .filter(*in_range, not_counted(KeywordMentionRead.article_id))  # R101: the bars' own total (``in_range`` leaves the laws out)
         .scalar()
         or 0
     )
@@ -1481,6 +1485,8 @@ def top_terms(
             # R101: the rollup above and the corpus-wide counters leave a quarantined article out, so this does too,
             # or the same call would answer differently depending on which of them served it.
             q = q.filter(not_counted(KeywordMentionRead.article_id))
+            if days:
+                q = q.filter(not_a_law_text(KeywordMentionRead.article_id))  # R1179: over a period only, as the rollup serves it
             if days and end is not None:
                 # Exact half-open [end - days, end): a closed, reproducible period.
                 q = q.filter(
@@ -3094,7 +3100,8 @@ def trending(
             hi=hi,
             keep=keep,
             # R101: a quarantined article's mentions are left out, as the rollup and the counters leave them out.
-            where=(not_counted(KeywordMentionRead.article_id),)
+            # R1179: nor a tracked law's, which are all dated the day the app read it (``law_slice``).
+            where=(dated_by_day(KeywordMentionRead.article_id),)
             + ((KeywordMentionRead.country == country.lower(),) if country else ()),
             deadline=read_deadline,
         )
@@ -3230,7 +3237,10 @@ def trending(
         # scanned, some ratios will be high by chance (winner's curse).
         "scanned": sum(1 for _rc in recent.values() if int(_rc or 0) >= min_recent),
         "keywords_with_recent_mentions": recent_keywords,
-        "method": "recent volume vs prior-period rate (ratio, not a significance test)",
+        "method": (
+            "recent volume vs prior-period rate (ratio, not a significance test); tracked law texts are left out, "
+            "since the app dates a law by the day it read it"
+        ),
     }
     if _served_days:  # disclose the served source (honesty by construction)
         from src.analytics import day_counts
@@ -3324,7 +3334,7 @@ def annotate_trending_undated(session, out: dict, *, country: str | None = None)
                 KeywordMentionRead.observed_on.isnot(None),
                 KeywordMentionRead.observed_on >= lo,
                 KeywordMentionRead.observed_on <= hi,
-                not_counted(KeywordMentionRead.article_id),  # R101 / R830, as the series
+                dated_by_day(KeywordMentionRead.article_id),  # R101 / R830 / R1179, as the series
             )
             if country:
                 sel = sel.where(KeywordMentionRead.country == country.lower())
@@ -3342,6 +3352,7 @@ def annotate_trending_undated(session, out: dict, *, country: str | None = None)
             for kid in ids:
                 found |= by_kw.get(kid, set())
             t["undated"] = block_for_undated_set(session, KIND_COLLECTION, found)
+    out["law_texts_left_out"] = law_texts_left_out(session)  # R1179: said under the windows
     return out
 
 
@@ -3478,7 +3489,7 @@ def trending_windows(
         "windows": windows,
         "method": (
             "Rising keywords per window: recent volume vs the prior-period rate "
-            "(a disclosed ratio, never a score)."
+            "(a disclosed ratio, never a score). Tracked law texts are left out: the app dates a law by the day it read it."
         ),
         "caveat": (
             "Short windows (24h) are sparse on a young corpus — read the count (n) "
@@ -3996,7 +4007,7 @@ def keyword_stats(
                 KeywordMentionRead.keyword_id.in_(stat_ids),
                 KeywordMentionRead.observed_on >= lo,
                 KeywordMentionRead.observed_on < hi,
-                not_counted(KeywordMentionRead.article_id),
+                dated_by_day(KeywordMentionRead.article_id),
             )
             .scalar()
             or 0
@@ -4051,7 +4062,8 @@ def keyword_stats(
         "method": (
             "Mention n and article spread are exact counts over this keyword's "
             "mention index (no article decrypt). The trend is recent volume vs the "
-            "prior-period rate (a transparent ratio, not a significance test). "
+            "prior-period rate (a transparent ratio, not a significance test); tracked "
+            "law texts are left out of it, not out of n. "
             "Co-occurrences are keywords sharing an article, by count and PMI."
         ),
         "caveat": (
@@ -4156,7 +4168,10 @@ def map_data(
             .filter(area_col.isnot(None), not_counted(KeywordMentionRead.article_id))  # R831
         )
         if days:
-            q = q.filter(KeywordMentionRead.observed_on >= date.today() - timedelta(days=days))
+            q = q.filter(
+                KeywordMentionRead.observed_on >= date.today() - timedelta(days=days),
+                not_a_law_text(KeywordMentionRead.article_id),  # R1179: over a period
+            )
         q = _apply_kind(q, kind)
         rows = (
             q.group_by(area_col, Keyword.id).order_by(func.sum(KeywordMentionRead.count).desc()).all()
@@ -4187,7 +4202,10 @@ def map_data(
             .filter(KeywordMentionRead.city.isnot(None), not_counted(KeywordMentionRead.article_id))  # R831
         )
         if days:
-            q = q.filter(KeywordMentionRead.observed_on >= date.today() - timedelta(days=days))
+            q = q.filter(
+                KeywordMentionRead.observed_on >= date.today() - timedelta(days=days),
+                not_a_law_text(KeywordMentionRead.article_id),  # R1179: over a period
+            )
         q = _apply_kind(q, kind)
         rows = (
             q.group_by(KeywordMentionRead.city, KeywordMentionRead.country, Keyword.id)
@@ -4211,6 +4229,8 @@ def map_data(
         "kind": kind,
         "countries": [{"code": c, "top": t} for c, t in sorted(countries.items())],
     }
+    if days:  # R1179: the map over a period says what it leaves out
+        out["law_texts_left_out"] = law_texts_left_out(session)
     spent = time.monotonic() - started
     if budget_s and budget_s > 0 and spent >= budget_s:
         out.update({

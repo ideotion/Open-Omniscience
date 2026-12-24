@@ -24,6 +24,7 @@ from datetime import UTC, date, datetime, timedelta
 
 from sqlalchemy import func, true
 
+from src.analytics.law_slice import not_a_law_text
 from src.analytics.quarantine_scope import not_counted
 from src.analytics.queries import resolve_keyword
 from src.briefing.card import Card, frame, frames_text, numeric_frames
@@ -389,7 +390,7 @@ def _recent_spread(
     It reads the mention's own denormalised ``source_id`` and never joins ``articles``: that join drags whole article rows
     through the codec (the trap ``models.py`` measures), once per candidate term. Only a mention written before
     ``source_id`` existed (NULL) is looked up on its article, by primary key."""
-    from src.analytics.quarantine_scope import not_counted
+    from src.analytics.law_slice import dated_by_day
 
     w_end = (date.today() + timedelta(days=1)) if end is None else end
     rows = (
@@ -397,7 +398,7 @@ def _recent_spread(
         .filter(KeywordMentionRead.keyword_id == keyword_id)
         .filter(KeywordMentionRead.observed_on >= w_end - timedelta(days=window_days))
         .filter(KeywordMentionRead.observed_on < w_end)
-        .filter(not_counted(KeywordMentionRead.article_id))  # R101
+        .filter(dated_by_day(KeywordMentionRead.article_id))  # R101
         .filter(not_a_stand_in_article_id(KeywordMentionRead.article_id))
         .distinct()
         .all()
@@ -937,6 +938,7 @@ def price_narrative(session) -> list[Card]:
                 KeywordMentionRead.observed_on.isnot(None),
                 # the mentions kept for a lost article: a stand-in is no article, and its date would feed the significance test that promotes the Lead
                 not_a_stand_in_article_id(KeywordMentionRead.article_id),
+                not_a_law_text(KeywordMentionRead.article_id),  # R1179: a law's day is the day the app read it, no coverage of a price
             )
             .all()
         )

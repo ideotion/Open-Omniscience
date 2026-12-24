@@ -3256,6 +3256,27 @@ Gesetzesleser zeigt dann eine Zeile **Gliedstaat**. Der Bericht zur Gesetzesabde
 Bundesstaaten), 130 Gebiete, jedes in einem von vier Zuständen: verfolgt, geprüft aber noch nicht verfolgt, ungeprüft oder ohne zulässige Quelle; die übrigen Einheiten erster Ebene derselben Länder werden gesondert ausgewiesen. Auf einer neuen Installation ist keines verfolgt oder geprüft: robots-Dateien und Lizenzen der Kandidatenquellen sind noch nicht gelesen, und ein Kandidat zählt nie
 als geprüft. Dieser Abschnitt hat noch keine eigene Ansicht.
 
+### Ein Gesetz selbst hinzufügen, und für welches Land es zählt
+
+**Regierungen → Recht → Ein Dokument per URL verfolgen** fragt, wessen Gesetz es ist. Wählen Sie das
+Land oder die Europäische Union bzw. International für ein Gesetz, das keinem einzelnen Land gehört
+(diese zählen für kein Land). Diese Wahl verwenden die Abdeckungszahlen unter **Lebende Quellen →
+Recht**: Ein Gesetz ohne Länderangabe zählt für keines. In dieser Liste hat ein Land, von dem nichts
+verfolgt wird, einen Link **Gesetz hinzufügen**, der das Formular mit dem bereits gewählten Land
+öffnet.
+
+Gesetze, die vor Version 0.8 hinzugefügt wurden, können **Land nicht angegeben** anzeigen, weil das
+Formular nicht danach fragte. Verwenden Sie daneben **Land angeben** in der Liste der verfolgten
+Gesetze. Es wird nichts abgerufen, und aus der Adresse wird nichts geraten. **Land ändern**
+korrigiert eine falsche Wahl. Ein mitgeliefertes Gesetz hat sein Land aus dem Katalog und bietet
+daher keines von beidem an.
+
+Ein verfolgtes Gesetz ist keine Nachricht: Die App kennt sein Veröffentlichungsdatum nicht, nur den
+Tag, an dem sie es gelesen hat. Deshalb sind die Texte verfolgter Gesetze nicht in den Trendwörtern,
+den Zeitverläufen, der Karte über einen Zeitraum und den steigenden Gruppen enthalten, und eine
+Zeile unter diesen Ansichten nennt ihre Zahl. In der Suche und in den Summen eines Wortes zählen sie
+weiterhin.
+
 ### Wie die Verfolgung funktioniert (nutzt den Wikipedia-Motor erneut)
 
 Für jedes verfolgte Dokument ist der erste erfolgreiche Abruf die unveränderliche **Basisversion**
@@ -3350,6 +3371,7 @@ Außerdem funktionieren, weil der Rechtstext im einheitlichen Korpus liegt, die 
 | `GET /api/law/documents` | verfolgte Dokumente (optional `?jurisdiction=`) |
 | `GET /api/law/documents/{id}` | ein Dokument mit seinem Änderungsverlauf (Diffs) |
 | `GET /api/law/changes` | jüngste (markierte) Rechtsänderungen, neueste zuerst |
+| `PUT /api/law/documents/{id}/country` | angeben, aus welchem Land ein von Ihnen hinzugefügtes Gesetz stammt (es wird nichts abgerufen) |
 | `POST /api/law/track` | alle beobachteten Dokumente jetzt abrufen (ethischer Fetcher) |
 | `POST /api/law/seed` | den weltweiten Katalog (neu) einspielen + Dokumente registrieren |
 

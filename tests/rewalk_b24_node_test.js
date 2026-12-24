@@ -67,7 +67,7 @@ const T = (lang, s) => { const v = table(lang)[s]; return v == null ? s : v; };
 const NAMES = [
   // app-core
   "ooLabelHtml", "ooLabelText", "ooListJoin", "_tfn",
-  "ooUndatedCounts", "ooUndatedText", "ooUndatedMethod",  // row 459: the trend's undated line
+  "ooUndatedCounts", "ooUndatedText", "ooLawsLeftOutText", "ooLawsLeftOutLine", "ooUndatedMethod",  // row 459: the trend's undated line
   // app-analysis
   "commodityOverlaySvg", "_anPriceHtml", "_anLensSuffix", "commoditiesForTerm",
   "renderAnTrend", "_anCtlLabel", "drawAnTrend", "_anTrendUndated", "renderAnMindmap",
