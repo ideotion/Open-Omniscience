@@ -359,13 +359,14 @@ _END_WORKERS_S = 2.0
 def _end_workers(pool: ProcessPoolExecutor) -> int:
     """Shut ``pool`` down without joining it and end its worker processes. Returns how many were running. Never raises.
 
-    Everything is read BEFORE ``shutdown``, which forgets it: ``_processes`` and ``_result_queue`` become None, so a list taken after
-    it is always empty and a wedged worker keeps its memory for as long as the app runs (row 1329).
+    Both private attributes are read BEFORE ``shutdown``, which sets them to None: a worker list looked up after it is always empty
+    and a wedged worker keeps its memory for as long as the app runs (row 1329). The processes are LISTED after it, so one that
+    another thread's ``submit`` was starting at that moment is in the list too.
 
     THE RESULT PIPE. A worker ended while it writes a result leaves half of one in the pipe, and the pool's manager thread, already
     reading it, waits for the rest: this process holds a write end too, so no end-of-file comes, and ``concurrent.futures`` joins that
     thread at the interpreter's exit. So once the workers are gone our own write end, which nothing here writes to, is closed."""
-    workers = list((getattr(pool, "_processes", None) or {}).values())
+    processes = getattr(pool, "_processes", None) or {}
     results = getattr(pool, "_result_queue", None)
     try:
         pool.shutdown(wait=False, cancel_futures=True)
@@ -374,6 +375,7 @@ def _end_workers(pool: ProcessPoolExecutor) -> int:
     # Private attributes by necessity: there is no public API for "stop waiting and kill", and leaving a deadlocked worker alive would
     # keep its share of the memory that most likely caused the deadlock in the first place.
     ended = 0
+    workers = list(processes.values())
     for worker in workers:
         try:
             if worker.is_alive():

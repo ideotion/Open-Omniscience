@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "digest": "8199b333845d70a47e714a34ee398f215e967577609b6d51088a942d5cbec578",
+  "digest": "7626f247f49d53bb18e5e261894f0b577645036db29345b7a9ce940b5226bc1e",
   "log": [
     {
       "version": 1,
@@ -103,6 +103,12 @@
       "digest": "8199b333845d70a47e714a34ee398f215e967577609b6d51088a942d5cbec578",
       "kind": "same",
       "note": "row 1329: how a pool's worker processes are ended (one helper for the shutdown and for a given-up pool); what a worker computes for an article is untouched"
+    },
+    {
+      "version": 1,
+      "digest": "7626f247f49d53bb18e5e261894f0b577645036db29345b7a9ce940b5226bc1e",
+      "kind": "same",
+      "note": "row 1329: the list of a given-up pool's processes is taken after its shutdown, from the dict read before it; what a worker computes for an article is untouched"
     }
   ]
 }
