@@ -197,7 +197,7 @@ def test_cli_rewrites_a_plaintext_store_inside_the_data_folder_through_every_nam
     _witnessed(link)
     assert crypto_erase.PLAIN_STORE_STATE["overwritten"] in out and crypto_erase.PLAIN_STORE_DELETED in out, out
     assert crypto_erase.PLAIN_STORE_OTHER_NAMES_OVERWRITTEN.format(n=1) in out, out
-    assert crypto_erase.PLAIN_STORE_NOTICE in out, "R818 (a): said as the rewrite starts"
+    assert crypto_erase.PLAIN_STORE_NOTICE_COMMAND in out, "R818 (a): said as the rewrite starts"
     assert GUARANTEE not in out and crypto_erase._PLAINTEXT_SENTENCE in out, out
 
 

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 import time
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -64,7 +65,20 @@ def system_shutdown(body: ShutdownBody) -> dict:
         raise HTTPException(status_code=400, detail="confirmation required to shut down")
     from src.safety.shutdown import request_shutdown
 
+    if control_lane.wiping():
+        # Row 1358: the stop comes when the wipe has ended, so the wipe is never cut and the page that asked for it gets its answer
+        threading.Thread(target=_stop_after_the_wipe, name="oo-stop-after-wipe", daemon=True).start()
+        return {"ok": True, "wiping": True, "detail": "The emergency wipe is still erasing. The app closes when it has finished."}
     return request_shutdown(confirm=True)
+
+
+def _stop_after_the_wipe() -> None:
+    from src.safety.shutdown import request_shutdown
+
+    while control_lane.wiping():
+        time.sleep(0.2)
+    request_shutdown(confirm=True)
+
 
 # Process handle + start time, resolved once. psutil is a core dependency, but we
 # stay defensive: if it is somehow unavailable the endpoint still returns the

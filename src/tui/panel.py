@@ -368,6 +368,8 @@ def _lock_key(snap: Snapshot) -> str:
     """The lock state as a word of its own, so a change of LANGUAGE is never read as a change of state (it compares keys, not text)."""
     if snap.lock_state == "encrypt-at-start":
         return "at-start-running" if snap.encrypting else "at-start"  # row 1021: a plaintext library waits for the answer in the UI (encrypt now, or start without)
+    if snap.lock_state == "wipe-unfinished":
+        return "wipe-unfinished"  # row 1358
     if snap.locked:
         return "locked"
     if snap.lock_state == "unlocked-plaintext":
@@ -386,6 +388,8 @@ def _lock_text(snap: Snapshot) -> tuple[str, str] | None:
         return _t("Encrypting the library at this start; the app is unavailable until this ends."), "warn"
     if key == "at-start":
         return _t("Waiting for an answer in the UI: encrypt the library now, or start without encrypting. Nothing is open until then."), "warn"
+    if key == "wipe-unfinished":
+        return _t("Waiting for an answer in the UI: an emergency wipe did not finish. Nothing is open until then."), "warn"
     if key == "plain":
         return _t("Unlocked (the database is not encrypted)."), "ok"
     if key == "encrypted":

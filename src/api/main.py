@@ -1216,6 +1216,15 @@ async def lifespan(app: FastAPI):
         log_failure(logger, "could not start the event-loop watchdog", exc, level=logging.WARNING)
     yield
 
+    # Row 1358: an emergency wipe still erasing is finished before anything else here, however long it takes. This step has no time limit and comes before the
+    # server ends the process by the stop signal it was sent (the power button, a logout, a service stop), which cut the wipe after 30 s.
+    try:
+        from src.api import control_lane as _control_lane
+
+        await _asyncio.to_thread(_control_lane.finish_wipes, lambda text: print(text, flush=True))
+    except Exception as exc:  # noqa: BLE001 - the wait at the process's end is still there
+        log_failure(logger, "could not wait for the emergency wipe at the shutdown", exc, level=logging.WARNING)
+
     # Row 1076 (Opus read and security reads of #2695): FIRST, a stop that comes while the store is still being opened in the
     # background stops that open at its next step and waits for it (bounded), so nothing it would start (timers, the boot sequence,
     # the storage guard) starts after the steps below stopped them. One still running after the wait is closed to the database with

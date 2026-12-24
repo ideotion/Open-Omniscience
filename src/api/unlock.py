@@ -34,6 +34,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from src.api import control_lane
 from src.api.action_token import require_this_page
 from src.monitoring import storage_events
 from src.monitoring.secret_scrub import (
@@ -99,6 +100,10 @@ def app_lock_state() -> str:
     """
     from src.database.connect import main_header_state, state_for_header
 
+    from src.safety import wipe_marker
+
+    if wipe_marker.asked():  # row 1358: the last wipe was cut; nothing is opened before the page's answer, whatever is left of the store
+        return "wipe-unfinished"
     p = main_db_path()
     if p is None:
         return "unlocked-plaintext"
@@ -115,7 +120,8 @@ def app_lock_state() -> str:
 
 #: The states the lock gate answers for; everything else is an open store. "encrypt-at-start" (row 1021) is a PLAINTEXT library the
 #: operator asked to encrypt at this start: nothing is opened until the page's answer, and the page says the library is NOT encrypted.
-LOCKED_STATES = ("locked", "fresh", "encrypt-at-start")
+#: "wipe-unfinished" (row 1358) is a start that found a cut emergency wipe: it is asked about before anything else.
+LOCKED_STATES = ("locked", "fresh", "encrypt-at-start", "wipe-unfinished")
 
 
 def app_is_locked() -> bool:
@@ -186,11 +192,17 @@ ALLOWED_ONLY_AT_START = (
 )
 
 
+#: Row 1358: the other answer of the page at a start that found a cut wipe (finishing it is the wipe itself, allowed above).
+KEEP_WHAT_IS_LEFT = "/api/system/wipe-unfinished/keep"
+
+
 def allowed_while_locked(path: str, state: str) -> bool:
     """Does the lock gate let ``path`` through in ``state`` (one of ``LOCKED_STATES``)?"""
     if any(path == p or path.startswith(p) for p in ALLOWED_WHILE_LOCKED) or path in ALLOWED_EXACT_WHILE_LOCKED:
         return True
     if state == "encrypt-at-start" and path in ALLOWED_ONLY_AT_START:
+        return True
+    if state == "wipe-unfinished" and path == KEEP_WHAT_IS_LEFT:
         return True
     return state == "fresh" and path in ALLOWED_ONLY_WHILE_FRESH
 
@@ -659,6 +671,30 @@ def encrypt_at_start_skip() -> dict:
         _LOG.info("encryption at this start declined; the app starts unencrypted")
         _open_after_the_answer(encrypted=False)
     return {"started": True, "request_removed": gone, "state": app_lock_state()}
+
+
+@router.post("/wipe-unfinished/keep", dependencies=[Depends(require_this_page)])
+def keep_what_the_wipe_left() -> dict:
+    """Row 1358: "Keep what is left": the file that says a wipe was cut is removed and this start goes on as any other: the unlock page, the first launch, or the
+    library opened when it needs no passphrase. Nothing is erased and nothing is said to be."""
+    from src.api import main as app_main
+    from src.safety import wipe_marker
+
+    with _AT_START_ONE_AT_A_TIME:
+        if app_lock_state() != "wipe-unfinished" or control_lane.wiping():
+            raise HTTPException(status_code=409, detail="no unfinished wipe is waiting for an answer")
+        before = app_main._boot_open_state
+        app_main._boot_open_state = "opening"  # as in the skip above: no request of another tab reaches a data route in between
+        if not wipe_marker.keep_what_is_left():
+            app_main._boot_open_state = before
+            raise HTTPException(status_code=500, detail="The file that says a wipe did not finish could not be removed, so the next start asks again.")
+        _LOG.warning("an unfinished emergency wipe was left as it is: the app starts with what remains")
+        state = app_lock_state()
+        if state in LOCKED_STATES:
+            app_main._boot_open_state = before
+        else:
+            _open_after_the_answer(encrypted=state == "unlocked-encrypted")
+    return {"state": app_lock_state()}
 
 
 @router.post("/encrypt-at-start", dependencies=[Depends(require_this_page)])

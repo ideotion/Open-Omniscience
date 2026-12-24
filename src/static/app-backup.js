@@ -5532,6 +5532,7 @@
       const corpusState = atRest && atRest.corpus ? atRest.corpus.state : null;
       const firstPageOnly = !atRest || (atRest.erase_rewrites_plaintext_body !== true
         && !["encrypted", "n/a"].includes(corpusState));
+      let sent = false;
       const headers = _wipeHeaders();  // row 1491: asked before the questions, so the wipe is one request once they are answered
       headers.catch(() => {});         // a failure is met where it is awaited
       // Row 1025 (R1020) + row 1027 (R1021): the wipe reaches what this page stored in the browser, never the browser's own
@@ -5547,13 +5548,15 @@
         // as information only (nothing to answer). Read from the at-rest state the page holds, or asked for once here.
         // Only where the erase rewrites the body after the delete (not the first-page fallback, Windows).
         if (atRest && atRest.erase_rewrites_plaintext_body === true && atRest.corpus && atRest.corpus.state === "plaintext") {
-          toast(t("Overwriting the unencrypted main database may take several minutes. Closing this page does not stop it; quitting the app does, and by then the file is already deleted."), "ok");
+          toast(t("Overwriting the unencrypted main database may take several minutes. Closing this page does not stop it, and the app waits for it before it closes."), "ok");
         }
         // Row 1027 (R1021): what this page kept in the browser goes first (the Climate place, R683, the search tabs and the
         // rest of _wipePageStorage's list), so a failed or refused server wipe still removes it.
         _wipePageStorage();
         // Phase 1 — instant crypto-erase (destroys the SQLCipher salt; fast at any size).
-        const r = await api("/api/safety/panic", {method: "POST", headers: await headers, body: JSON.stringify({confirm: true})});
+        const own = await headers;
+        sent = true;
+        const r = await api("/api/safety/panic", {method: "POST", headers: own, body: JSON.stringify({confirm: true})});
         _wipePageStorage();   // once more: another open window of the app may have written in between
         // R815 (3): the crypto-erase guarantee only for a main database KNOWN to be encrypted; plaintext or unknown fails closed.
         const plaintext = r.encrypted_corpus !== true;
@@ -5780,7 +5783,9 @@
           : driveAbsent ? t("The erase failed. Read the notice under the wipe button.")  // R809: a failure, never "may be incomplete"
           : t("The erase may be incomplete. Read the notice under the wipe button."), clean ? "warn" : "err");
       } catch (e) {
-        toast(_failMsg("Panic wipe failed: {error}", e), "err");
+        // Row 1358: no answer at all is not a failure of the wipe
+        toast(!sent || (e && e.status) ? _failMsg("Panic wipe failed: {error}", e)
+          : t("The app stopped answering before the wipe could say how it ended. A wipe under way is finished before the app closes; if it was cut, the app asks about it at its next start."), "err");
         // Row 1337: a wipe that failed after it was accepted leaves the app offline; one refused before that changed nothing. Read, never assumed.
         try {
           const nm = await api("/api/system/network");

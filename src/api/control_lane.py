@@ -182,10 +182,17 @@ async def refuse_if_gone(request: Request) -> None:
         raise HTTPException(status_code=499, detail="The page that asked for this has closed the connection: nothing was opened to the network.")
 
 
+def wiping() -> bool:
+    """Whether an emergency wipe is under way or handed over."""
+    return _WIPE.busy()
+
+
 def finish_wipes(say: Callable[[str], None]) -> None:
-    """Called once the server has ended: let an emergency wipe that is still erasing finish, however long it takes, as it did when it ran on a shared thread. A
-    stop signal ends the wait, and so does another Ctrl-C where the program hears it: started by the launcher, in the background of a script, it does so only while
-    uvicorn runs."""
+    """Let an emergency wipe that is still erasing finish, however long it takes. Called first by the app's own shutdown step, on a thread, which has no time limit and
+    runs before uvicorn sends itself the stop signal again (row 1358: with a stop signal the process ended there, 30 s after it, with the wipe in the middle), and
+    once more when the server has ended, for one that began meanwhile. In that second wait a stop signal ends it, and so does another Ctrl-C where the program hears it:
+    started by the launcher, in the background of a script, it does so only while uvicorn runs. What cuts it all the same (a hard kill, a power cut) is asked about at
+    the next start (:mod:`src.safety.wipe_marker`)."""
     if not _WIPE.busy():
         return
     _WAITED.set()

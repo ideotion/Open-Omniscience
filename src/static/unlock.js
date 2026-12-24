@@ -435,17 +435,35 @@
       if (prompt(t("To confirm, type WIPE in capitals:")) !== "WIPE") { $("lw-msg").textContent = t("Panic wipe cancelled."); return; }
       btn.disabled = true; $("lw-msg").textContent = "";
       _lockWipePageStorage();
+      let sent = false;
       try {
-        const r = await post("/api/safety/panic", { confirm: true }, await headers);
+        const own = await headers;
+        sent = true;
+        const r = await post("/api/safety/panic", { confirm: true }, own);
         _lockWipePageStorage();
         const lines = _lockPanicLines(r);
         const box = $("lw-result"); box.textContent = "";
         for (const l of lines) { const p = document.createElement("p"); p.textContent = l; box.appendChild(p); }
       } catch (e) {
         _lockWipeFailed("Panic wipe failed: {error}", e); btn.disabled = false;
+        // Row 1358: no answer at all is not a failure of the wipe
+        if (sent && !(e && e.status)) $("lw-msg").textContent = t("The app stopped answering before the wipe could say how it ended. A wipe under way is finished before the app closes; if it was cut, the app asks about it at its next start.");
         // Row 1337: 500 is an erase that failed after it was accepted, and the app went offline before it began; a refusal (4xx) changed nothing.
         if (e && e.status === 500) $("lw-msg").textContent += " " + t("Offline — every new network request is refused. One in-flight request may finish.");
       }
+    }
+    // Row 1358: the two answers to "An emergency wipe did not finish. Finish it?"
+    async function wipeFinish(btn) {
+      $("wu-keep").disabled = true;
+      await lockPanic(btn);
+      $("wu-keep").disabled = btn.disabled;  // cancelled or refused: both answers are there again
+    }
+    async function wipeKeep(btn) {
+      btn.disabled = $("wu-finish").disabled = true; $("lw-msg").textContent = "";
+      try {
+        const r = await post("/api/system/wipe-unfinished/keep", {}, await _actionHeaders());
+        if (r && String(r.state).startsWith("unlocked")) { $("view-wipe-unfinished").classList.add("hidden"); await waitReadyThenEnter(false); } else location.reload();
+      } catch (e) { btn.disabled = $("wu-finish").disabled = false; $("lw-msg").textContent = t(String((e && e.message) || "")); }
     }
     async function lockUninstall(btn) {
       const mode = ($("lw-mode") || {}).value || "minimal";
@@ -523,6 +541,8 @@
     async function boot() {
       try {
         const s = await (await fetch("/api/system/lock-state")).json();
+        // Row 1358: an emergency wipe that was cut; the question comes before everything else, and what the wipe answers is shown here
+        if (s.state === "wipe-unfinished") { $("view-wipe-unfinished").append($("lw-msg"), $("lw-result")); $("view-wipe-unfinished").classList.remove("hidden"); return; }
         if (s.state === "fresh") { showLanguageStep(); return; }  // first launch: language first
         // Row 1021 (R1062): a plaintext library this start was asked to encrypt; nothing is open until the answer
         if (s.state === "encrypt-at-start" && s.encrypting) { await _afterAtStartFailure(""); return; }  // the run goes on: wait it out
@@ -844,6 +864,8 @@
       const id = ev.target.id;
       if (id === "lw-panic") { lockPanic(ev.target); return; }
       if (id === "lw-uninstall") { lockUninstall(ev.target); return; }
+      if (id === "wu-finish") { wipeFinish(ev.target); return; }
+      if (id === "wu-keep") { wipeKeep(ev.target); return; }
       if (id === "btn-unlock") doUnlock(ev.target);
       if (id === "btn-create") doCreate(ev.target);
       if (id === "btn-at-start") doAtStart(ev.target);

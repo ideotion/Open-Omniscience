@@ -4149,7 +4149,11 @@
       if (!confirm(t("Shut down the app? The server will stop and you'll need to relaunch it. Your data is untouched.")))
         return;
       try {
-        await api("/api/system/shutdown", {method: "POST", body: JSON.stringify({confirm: true})});
+        const r = await api("/api/system/shutdown", {method: "POST", body: JSON.stringify({confirm: true})});
+        if (r && r.wiping) {  // row 1358: this page stays, for the wipe's own answer
+          toast(t("The emergency wipe is still erasing. The app closes when it has finished."), "warn");
+          return;
+        }
       } catch (e) { /* the server may drop the connection as it exits — expected */ }
       _terminalOverlay(t("The app is shutting down — you can close this tab."), {tryClose: true});
     }

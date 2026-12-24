@@ -1140,7 +1140,7 @@ imply a protection we cannot deliver.
   through the kept handle (`SEEK_DATA`/`SEEK_HOLE`, else the logical size stopping before the 64 MiB reserve, R797), after a
   `fstat` check that it is the same regular file, and fsynced; there is no deadline: the CLI prints, and the page shows before
   the request (only where the body is rewritten, not on Windows), that it may take several minutes, that closing the page
-  does not stop it and quitting the app does, by when the file is already deleted, and a stop
+  does not stop it and that the app waits for it before it closes (row 1358), and a stop
   partway is said as "only partially overwritten" wherever a report is still made. The late pass, armed only after the body rewrite and the
   holder check (both use the kept handles), then rewrites page 1 again and closes the handles (R789); another holder is said under R792. Where
   an open file cannot be unlinked (Windows: no share-delete open here) the order is the old one, the first page then the
