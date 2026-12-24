@@ -69,10 +69,10 @@ def test_child_env_drops_the_passphrase_and_nothing_else_and_leaves_the_servers_
     assert _held(before) == list(HELD_ENV_VARS), "the control: the server holds both"
     got = model_store.child_env()
     assert _held(got) == [], "neither the store's passphrase nor the signing keys' goes to a child"
-    assert got == {k: v for k, v in before.items() if k not in HELD_ENV_VARS}
+    assert got == {k: v for k, v in before.items() if k not in HELD_ENV_VARS} | {"NETRC": os.devnull}
     assert dict(os.environ) == before and os.environ[model_store.PASSPHRASE_ENV] == PASS, "the server keeps what it holds"
     handed = {"PATH": "/usr/bin", model_store.PASSPHRASE_ENV: PASS, "OO_KEY_PASSPHRASE": KEY_PASS}
-    assert model_store.child_env(handed) == {"PATH": "/usr/bin"}
+    assert model_store.child_env(handed) == {"PATH": "/usr/bin", "NETRC": os.devnull}
     assert handed[model_store.PASSPHRASE_ENV] == PASS, "the mapping it was given is a source, not a place to write"
     assert handed["OO_KEY_PASSPHRASE"] == KEY_PASS
 

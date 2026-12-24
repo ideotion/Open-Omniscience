@@ -371,6 +371,23 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   config file is not named here, or when this table and the consent popup's hover disagree.
   Every exemption in that test states its reason in a sentence a reviewer can disagree with.
 
+## Logins saved for other programs (`.netrc`)
+- **The app's web requests carry no login from `~/.netrc`** (`_netrc` on Windows, or the file `NETRC` names) (row 1534). The library the
+  app fetches with, `requests`, looks there for each request that has no login of its own and again at every redirect, and sends what
+  it finds; a `default` entry there matches every site. `NoSavedLoginSession` (`src/ingest/__init__.py`) does neither, and both of the
+  app's kinds of session are one (`EthicalFetcher`'s and `GuardedSession`), so it holds for articles, feeds, robots.txt, laws,
+  calendars, Wikipedia, maps and every dataset, connected directly or in protected mode. The system's proxy and certificate settings
+  still count, and a login written in a feed's own address is still sent to that address's host.
+- **Affected: 0.2.0 to 0.6.0.** A site named in the file received its own saved login; with a `default` entry, every site the app
+  contacted received that one, over plain http as well, and in protected mode too, where it could tell the sites who you are.
+- **The programs the app starts** (`pip` and `uv` for the vLLM install, the model weights' downloader, `pip` in an update) and the
+  installers' own `pip` are given `NETRC` pointing at an empty file. So a package mirror that needs a login must have it in its address
+  in your pip settings, not only in `.netrc`.
+- **Not covered: `git`,** which a source install's update uses to fetch from its own remote. `git` reads the file itself and offers a
+  login only when that server answers that it needs one; the app's public repository does not. The other clients read no such file:
+  `httpx` (this computer's AI engine only), Python's `urllib` and `http.client`, and the mail import.
+  Enforced by `tests/test_no_saved_login_row1534.py`.
+
 ## Data at rest & airplane mode
 
 - **Encrypted by default (SQLCipher 4).** A new corpus is created encrypted, opened with

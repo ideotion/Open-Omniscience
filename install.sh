@@ -35,6 +35,9 @@
 
 set -euo pipefail
 unset CDPATH   # with CDPATH set, cd prints the folder it chose: SRC_DIR below, and every path read with cd -P, would carry it
+# pip sends each host it contacts a login saved for it in ~/.netrc. This installer sends none: a package mirror that needs a login takes
+# it from its address in your own pip settings.
+export NETRC=/dev/null
 
 APP_NAME="open-omniscience"
 PY="${OO_PYTHON:-python3.13}"

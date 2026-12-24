@@ -30,6 +30,7 @@ from src.ingest import (
     DEFAULT_USER_AGENT,
     BlockedTarget,
     EthicalFetcher,
+    NoSavedLoginSession,
     _register_fetcher_session,
     kill_switch_active,
 )
@@ -327,8 +328,8 @@ def _proxy_used(url: str, proxies: object) -> dict[str, str] | None:
     return {"selected": chosen} if chosen else None
 
 
-class GuardedSession(requests.Session):
-    """A ``requests.Session`` that consults the global kill switch on EVERY verb.
+class GuardedSession(NoSavedLoginSession):
+    """A ``requests.Session`` (one that sends no saved login, row 1534) that consults the global kill switch on EVERY verb.
 
     The non-EthicalFetcher network paths (Wikipedia dumps, the MediaWiki API
     client, ORES, the gated DuckDuckGo discovery) historically built their own

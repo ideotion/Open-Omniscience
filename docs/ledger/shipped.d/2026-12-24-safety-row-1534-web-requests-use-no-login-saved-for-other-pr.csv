@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-24,safety,Row 1534: web requests use no login saved for other programs,shipped,PR pending,src/ingest/__init__.py; src/safety/fetcher.py; src/llm/model_store.py; scripts/apply_update.py; install.sh; install.ps1; tests/test_no_saved_login_row1534.py,One session class for every request the app makes; the programs it starts are given an empty login file; the system's proxy and certificate settings still count

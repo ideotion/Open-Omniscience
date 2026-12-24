@@ -281,7 +281,8 @@ def ensure_venv(root: Path = ROOT) -> Path:
     if not stamp.exists() or stamp.read_text(encoding="utf-8").strip() != want:
         _say("installing the pinned requirements (once; needs PyPI)")
         subprocess.run([str(py), "-m", "pip", "install", "-q", "--disable-pip-version-check",
-                        "-r", str(root / "requirements.txt")], check=True)
+                        "-r", str(root / "requirements.txt")], check=True,
+                       env={**os.environ, "NETRC": os.devnull})  # pip would send a login saved in ~/.netrc
         stamp.write_text(want, encoding="utf-8")
     return py
 
