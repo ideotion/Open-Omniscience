@@ -137,9 +137,15 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   the query's words literally, so they could hold fewer articles than Search listed.
 - **Exports from a filtered view hold that view** (rows 1180, 1223): a signed evidence bundle or methods appendix made
   from Search or the analysis window holds only the articles that pass the filters set beside the query, and the file,
-  its review and the appendix name each filter. A view that includes quarantined items is refused and says so. The
-  "Show" choice above the analysis window's list of articles only changes that list: it is no filter of the analysis, and
-  the file holds the whole analysis.
+  its review and the appendix name each filter. A view that includes quarantined items is refused and says so.
+- **Exports hold what the "Show" choice shows** (row 1335): the choice above the analysis window's list (web articles,
+  Wikipedia, newsletters, statistics, cited sources) now narrows every file exported from that window (CSV, JSON,
+  methods appendix, signed evidence), and the choice is named beside the export buttons, in the signed file and in the
+  appendix. "Cited sources" now shows only cited sources for a search; before, it showed every article, and "Web
+  articles" also counted cited, law and hazard sources. Affected: 0.2.0 to 0.6.0.
+- **Collection settings** (row 1312): "Start automatically on launch" is gone. It was saved and did nothing: the app
+  always starts in airplane mode with collection off. "Interval (minutes)" appears only when continuous collection is
+  turned off in the saved settings, the only case in which it is used.
 - **Methods appendix text and hashes** (rows 1181, 1313): notes, titles, source names, addresses and the case name are
   shown as text and can no longer add lines, columns or links of their own; the Content SHA-256 is computed from the
   stored text, and a new column says what the hash kept with the article is.

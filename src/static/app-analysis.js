@@ -1724,7 +1724,7 @@
       ooLive(el, () => {
         const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
         const kind = _anShowKinds(t).find(([v]) => v === _anProvenance);
-        return _anProvenance ? t("Show") + ": " + (kind ? kind[1] : _anProvenance) : "";
+        return _anProvenance ? ooLabelText(t("Show"), kind ? kind[1] : _anProvenance) : "";
       });
     }
     function _anSetProvenance(v) {
