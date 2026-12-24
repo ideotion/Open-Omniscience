@@ -39,8 +39,8 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   otherwise. Last checked **2026-09-26**.
 
   **One consent, many hosts.** Every offline→online transition passes the ONE consent
-  popup (`ensureOnline`, UI invariant #14), whose hover lists exactly the hosts below,
-  per lane, so that single decision is an informed one. Every row is gated by the airplane
+  gate (`ensureOnline`, UI invariant #14): the consent popup or, on the first-launch guide's
+  last step, the same disclosure shown in the guide. It lists exactly the hosts below, per lane, so that single decision is an informed one. Every row is gated by the airplane
   kill switch, which is enforced **process-wide at the socket level** — not only inside the
   fetcher — so a row that bypasses `EthicalFetcher` still cannot open a socket while
   offline.

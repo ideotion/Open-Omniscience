@@ -2233,7 +2233,7 @@
     /* The go-online buttons stay in view while the disclosure scrolls; the scroll padding keeps a focused line clear of them. */
     #guide-wizard .gw-go-row { margin-top: 12px; padding: 10px 0; position: sticky; bottom: -16px; background: var(--panel); }
     #guide-wizard #gw-body { scroll-padding-bottom: 84px; }
-    @media (max-height: 600px) {
+    @media (max-height: 600px), (max-width: 700px) {
       #guide-wizard .gw-go-row { position: static; }
       #guide-wizard #gw-body { scroll-padding-bottom: 0; }
     }

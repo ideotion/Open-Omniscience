@@ -39,7 +39,7 @@ class El {
   setAttribute() {}
 }
 
-function harness(answers) {
+function harness(answers, posted) {
   const nodes = {
     "net-consent": new El(false), "net-consent-disclosure": new El(), "net-disclosure": new El(), "net-consent-lanes": new El(),
     "net-consent-ifaces": new El(), "net-consent-ok": new El(), "net-consent-cancel": new El(),
@@ -53,7 +53,7 @@ function harness(answers) {
   nodes["guide-wizard"].appendChild(nodes["gw-disclosure"]);
   nodes["guide-wizard"].open = true;
   for (const id of ["gw-next", "gw-back", "gw-finish", "gw-close", "gw-stay-offline"]) nodes[id] = new El();
-  const posts = [], timers = [], held = [], painted = [];
+  const toasts = [], posts = [], timers = [], held = [], painted = [];
   const api = (p) => {
     if (answers && answers[p] === "hold") return new Promise((r) => held.push(r));
     if (answers && typeof answers[p] === "function") return Promise.resolve(answers[p]());
@@ -71,9 +71,9 @@ function harness(answers) {
     + "_wireGuide();\nreturn { ensureOnline, _gwRenderFinish, _netDisclosureShown, openGuide, step: (i) => { _gwIdx = i; }, saving: (p) => { saved = () => p; } };";
   const fns = new Function("api", "document", "window", "setTimeout", "$", "_renderNetLanes", "_paintNetwork", "_postGoOnline", "ooLive", "toast", "painted", src)(
     api, Object.assign(document, { querySelector: () => null }), {}, (fn) => { timers.push(fn); return timers.length; }, (id) => nodes[id] || null,
-    () => { nodes["net-consent-lanes"].textContent = "THE LANES"; }, () => {}, async () => { posts.push(1); return true; },
-    (el, render) => { el.textContent = render(); }, () => {}, painted);
-  return { fns, nodes, posts, timers, held, painted };
+    () => { nodes["net-consent-lanes"].textContent = "THE LANES"; }, () => {}, async () => { posts.push(1); return posted !== false; },
+    (el, render) => { el.textContent = render(); }, (m) => { toasts.push(m); }, painted);
+  return { toasts, fns, nodes, posts, timers, held, painted };
 }
 const tick = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r)); };
 
@@ -200,11 +200,58 @@ const tick = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => 
     assert.strictEqual(h.fns._netDisclosureShown(n["gw-disclosure"]), true, "the popup closed and the guide stayed without its list");
     assert.strictEqual(n["gw-go-online"].disabled, false);
   }
+  // A click that was taken back stays taken back, whatever was slow and whatever is drawn afterwards. Reopening the guide (or
+  // Back, then Next) draws a new list, which vouches only for a click made beside it.
+  const slowSave = (h, p) => { h.fns.saving(p); }, slowState = (h, p) => { h.state = p; };
+  const leave = {
+    "Stay offline": (n) => n["gw-stay-offline"].onclick(),
+    "Stay offline, then the guide again": async (n, h) => { n["gw-stay-offline"].onclick(); n["guide-wizard"].showModal(); await h.fns._gwRenderFinish(); },
+    "Back": (n) => n["gw-back"].onclick(),
+    "Back, then Next": async (n, h) => { n["gw-back"].onclick(); h.fns.saving(Promise.resolve()); await n["gw-next"].onclick(); await tick(); },
+  };
+  for (const [slowName, slow] of [["the save", slowSave], ["the state read", slowState], ["a state read that fails", slowState]]) {
+    for (const online of [false, true]) for (const [what, go] of Object.entries(leave)) {
+      const h = harness({ "/api/system/network": () => (h.state || { online }) }), n = h.nodes; let release;
+      const label = what + " during " + slowName + (online ? " (already online)" : "");
+      await h.fns._gwRenderFinish();
+      slow(h, new Promise((r, no) => { release = () => (/fails/.test(slowName) ? no(new Error("x")) : r({ online })); }));
+      const clicked = n["gw-go-online"].onclick(); await tick();
+      await go(n, h); release(); await clicked; await tick();
+      assert.strictEqual(h.posts.length, 0, label + ": the withdrawn click went online");
+      assert.strictEqual(n["net-consent"].open, false, label + ": the withdrawn click asked the network question");
+      assert.strictEqual(h.toasts.length, 0, label + ": it said it was collecting");
+      if (/again|Next/.test(what)) assert.strictEqual(n["gw-go-online"].disabled, false, label + ": the new list has no button");
+    }
+  }
+  {
+    const h = harness(null, false), n = h.nodes;            // the server refuses the guide's own request: list and button come back
+    await h.fns._gwRenderFinish();
+    await n["gw-go-online"].onclick(); await tick();
+    assert.strictEqual(h.posts.length, 1);
+    assert.strictEqual(n["guide-wizard"].open, true, "a refused request closed the guide");
+    assert.strictEqual(n["gw-go-online"].disabled, false, "a refused request left the guide's button off");
+  }
+  // The guide draws its list only on its last step and only while it is open.
+  for (const off of [(h) => h.fns.step(1), (h) => { h.nodes["guide-wizard"].open = false; }]) {
+    const h = harness(), n = h.nodes; off(h); await h.fns._gwRenderFinish();
+    assert.ok(!n["gw-disclosure"].contains(n["net-disclosure"]), "the guide took the list while it was not showing it");
+  }
   // A second drawing starts from "not shown", so an earlier complete one never vouches for it.
   {
     let slow = false; const h = harness({ "/api/system/interfaces": () => (slow ? new Promise(() => {}) : { interfaces: [] }) }), n = h.nodes;
     await h.fns._gwRenderFinish(); slow = true; h.fns._gwRenderFinish(); await tick();
     assert.strictEqual(h.fns._netDisclosureShown(n["gw-disclosure"]), false, "the earlier list vouched for the one still being read");
+  }
+  // The airplane button is painted from _netOnline only once the server has said which state it is. Before that _netOnline is
+  // the page's starting value, and a language event or the install window would paint "online" over an app that starts offline.
+  {
+    const lines = APP.split("\n").filter((l) => l.includes("_paintNetwork(_netOnline)") && !l.trim().startsWith("//"));
+    assert.strictEqual(lines.length, 2, "a new repaint from _netOnline: it needs the same check\n" + lines.join("\n"));
+    for (const line of lines) for (const known of [false, true]) {
+      let painted = 0;
+      new Function("_netStateKnown", "_netOnline", "_paintNetwork", "was", "open", line)(known, true, () => { painted += 1; }, false, true);
+      assert.strictEqual(painted, known ? 1 : 0, (known ? "a known" : "an unknown") + " state: " + line.trim());
+    }
   }
   console.log("net_disclosure_node_test.js: OK");
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -1529,11 +1529,15 @@
       if (go) go.onclick = async () => {
         const t = _gwT;
         go.disabled = true;
+        // This click stands only while the list it was made beside is still up. "Stay offline", Esc or Back while something
+        // slow is running takes it back for good: a list drawn again later (its number is a new one) needs a new click.
+        const drawn = _netConsentGen;
+        const still = () => $("guide-wizard").open && _GW_STEPS[_gwIdx] === "finish" && drawn === _netConsentGen;
         await _gwApplySourcePrefs();   // persist theme/emphasis picks before collecting (loopback, no egress)
-        if (!$("guide-wizard").open) return;   // "Stay offline" or Esc while the picks were being saved: nothing is asked or sent
-        const online = await ensureOnline(t("Go online & start collecting"), { shownIn: $("gw-disclosure") });
+        if (!still()) return;   // nothing is asked or sent
+        const online = await ensureOnline(t("Go online & start collecting"), { shownIn: $("gw-disclosure"), still });
         if (!online) {
-          _gwRenderFinish();   // draws the disclosure again and gives the button back
+          if (still()) _gwRenderFinish();   // the request failed: draws the disclosure again and gives the button back
           return;   // let the user retry or choose "Stay offline" instead of closing on failure
         }
         if (typeof _flashNet === "function") _flashNet(true);
@@ -2186,14 +2190,19 @@
     // directly: every caller goes through ensureOnline above, so none can treat a failure here as a yes.
     async function _ensureOnlineAsk(reason, opts) {
       opts = opts || {};
+      // opts.still: the caller's screen says whether the click that asked still stands (the reader may have taken it back
+      // while the state was being read). A click taken back asks nothing and sends nothing.
+      const takenBack = () => !!opts.still && !opts.still();
       try {
         const nm = await api("/api/system/network");
         _paintNetwork(nm.online);
+        if (takenBack()) return false;
         // Already online: no popup to show. A caller whose request names something personal (a place,
         // R683) passes confirmIfOnline, and that plain confirmation is asked here, on the SAME read that
         // decided there was no popup, so no state change between two reads can skip both.
         if (nm.online) return opts.confirmIfOnline ? window.confirm(opts.confirmIfOnline) : true;
       } catch (_e) { /* fall through to consent — flipping online still asks */ }
+      if (takenBack()) return false;
       if (opts.shownIn && _netDisclosureShown(opts.shownIn)) return _postGoOnline();
       const dlg = document.getElementById("net-consent");
       dlg.querySelector("#net-consent-reason b").textContent = reason;
@@ -2361,7 +2370,7 @@
       // than duplicating the wording here: while a window is open the plain
       // "every new network request will be refused" line is false, and a hover
       // that lags the truth by a poll interval is still a hover that lies.
-      if (!!was !== open) _paintNetwork(_netOnline);
+      if (!!was !== open && _netStateKnown) _paintNetwork(_netOnline);
       const netBtn = $("net-toggle");
       if (netBtn) netBtn.classList.toggle("egress-open", open);
       if (was && !open) {

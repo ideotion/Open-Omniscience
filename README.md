@@ -344,7 +344,8 @@ your browser. (Override the set with `OO_COMPONENTS="…"`; Local-LLM/Ollama set
 **not** offered here — it lives in the app's **Settings → AI** tab.) On **first
 launch** the app walks you through **language → legal terms** (declining uninstalls) **→
 a create-passphrase step** (encrypted at rest by default, **no recovery**), then boots
-**offline (airplane mode)** — going online passes **one consent popup**. *(Inspect the
+**offline (airplane mode)** — going online first shows **one consent list** of what the app
+will connect to. *(Inspect the
 tiny [bootstrap](scripts/bootstrap.sh) before piping any script to a shell, or clone
 and run `./install.sh` yourself.)*
 

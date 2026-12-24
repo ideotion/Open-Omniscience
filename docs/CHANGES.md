@@ -88,6 +88,10 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   addresses but not the sites the app would contact, nor whether they would see your address. It now shows the same
   list as that question, from the same piece of the page, and its button waits until the list is complete. Affected:
   0.4.0 to 0.6.0 (before 0.4.0 the usual question had no list either). Nothing was contacted before the click.
+- **The airplane button no longer says "online" before the app knows**: for the first seconds after a start it could show
+  "online" while the app was offline, and a click then asked nothing and stayed offline. It now keeps the offline mark
+  until the app has answered. And "Run now" asks about running jobs first and the network last, so airplane mode
+  switched on in between is not undone by it. Affected: 0.6.0 and earlier.
 - **Search text out of the API log** (row 1237): searches and exports no longer write what you typed into
   `audit/api.log`, which now notes only the search's length and whether it used operators; at start-up, lines older
   versions wrote are rewritten without it, every other line kept. Affected: 0.2.0 to 0.6.0; copies of the log made

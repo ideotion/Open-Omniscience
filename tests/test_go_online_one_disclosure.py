@@ -35,7 +35,7 @@ _SERVER = {
 _OPENERS = re.compile(r"clear_kill_switch\w*|_start_opening_the_network|set_network_mode|unattended_start")
 #: The addresses that reach them, and the AI-install window's (a question of its own, airplane mode stays on).
 _ADDRESS = re.compile(r"/api/(?:(system/network|system/unattended/start|scheduler/start|scheduler/run-now|system/egress-window)"
-                      r"|diagnostics/(release-run))(?![\w/-])")
+                      r"|diagnostics/(release-run(?:/resume)?))(?![\w/-])")
 #: Every page function that names one. "asks": awaits ensureOnline and stops on anything but a yes. "step": inside the consent
 #: step itself. "reads" / "goes offline": opens nothing, which its test below checks from the call's own options.
 _PAGE = {
@@ -44,6 +44,7 @@ _PAGE = {
     ("app-sources.js", "schedulerRunNow", "scheduler/run-now"): "asks",
     ("app-diagnostics.js", "unattendedStart", "system/unattended/start"): "asks",
     ("app-diagnostics.js", "releaseRunStart", "release-run"): "asks",
+    ("app-diagnostics.js", "releaseRunResume", "release-run/resume"): "asks",
     ("app-core.js", "_postGoOnline", "system/network"): "step",
     ("app-core.js", "_openEgressWindow", "system/egress-window"): "step",
     ("app-core.js", "toggleNetwork", "system/network"): "goes offline",
@@ -130,6 +131,10 @@ def test_every_page_function_that_reaches_the_network_switch_is_known():
             body = strip_comments(function_body((_STATIC / rel).read_text(encoding="utf-8"), name))
             asked = re.search(r"if \((?:typeof ensureOnline !== \"function\"\s*\|\| )?!await ensureOnline\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\) return;", body)
             assert asked and asked.end() < body.index(address), f"{name} reaches {address} before the reader's yes"
+            # Nothing slow sits between the answer and the request: airplane mode switched on in between would be undone by it.
+            # firstRun, which no page calls, seeds and imports first.
+            waits = re.findall(r"\bawait\s+(?!api\()", body[asked.end(): body.index(address)])
+            assert name == "firstRun" or not waits, f"{name} waits for something after the reader's yes"
 
 
 def test_the_consent_steps_are_reached_only_through_their_gates():
@@ -164,4 +169,4 @@ def test_there_is_one_disclosure_and_the_guide_borrows_it():
     assert '_netDisclose($("gw-disclosure"), $("gw-go-online")' in function_source(core, "_gwRenderFinish")
     callers = [rel for rel, js in _scripts().items() for _ in re.finditer(r"\bshownIn\s*:", js)]
     assert callers == ["app-core.js"], callers
-    assert '{ shownIn: $("gw-disclosure") }' in core
+    assert '{ shownIn: $("gw-disclosure"), still }' in core
