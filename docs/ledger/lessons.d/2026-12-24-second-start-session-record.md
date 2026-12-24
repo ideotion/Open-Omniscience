@@ -7,6 +7,10 @@ pid in the record and stamped it "clean" on its way out; a later crash then read
   file's own lock before anything else is written. A pid alone is not one: it is reused.
 - The owner has to stop holding it once its state is past `running`: the ordinary restart starts while the old process is still closing, and
   a strict "alive means refuse" rule would leave the new session without a record.
+- And "alive and running" is still not "serving": uvicorn closes the port first and then waits up to 30 s for the requests under way, with the
+  state still `running`. The first version of this fix refused a restart in that window and left no app at all (found by a review with two real
+  servers). Say "already running" only when the address ANSWERS; otherwise wait, with a limit, and then start.
+- A process killed but not reaped still has its `/proc/<pid>/stat` with the same start ticks: state Z is dead.
 - Two processes on one folder are allowed (R176), so refuse by ADDRESS (same host and port), never by folder.
 - Any "it was running, so it died" reading of a file on disk (an import queue, a run journal) has the same fault: check the owner is dead first.
 

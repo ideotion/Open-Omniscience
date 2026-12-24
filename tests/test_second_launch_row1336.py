@@ -44,7 +44,7 @@ for line in sys.stdin:
 def folder(tmp_path, monkeypatch):
     monkeypatch.setenv("OO_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("OO_SESSION_LIVENESS", "0")
-    for name, value in (("_PENDING", None), ("_OTHER", None)):
+    for name, value in (("_PENDING", None), ("_OTHER", None), ("_CLOSING", None), ("PATIENCE_S", 0.0)):
         monkeypatch.setattr(session_claim, name, value)
     for name in ("_PREV_AT_BOOT", "_PREV_LOADED", "_WAL_AT_BOOT", "_SESSION_STARTED_AT", "_SESSION_STARTED_MONO", "_SHUTDOWN_BEGUN", "_OOM_AT_BOOT", "_BOOT_ID_AT_BOOT"):
         monkeypatch.setattr(forensics, name, getattr(forensics, name))
@@ -98,7 +98,8 @@ def test_a_second_start_changes_no_session_record_of_the_running_one(folder, hol
     assert before
 
     assert forensics.record_session_start() is None
-    session_hwm.capture_previous()
+    assert session_hwm.capture_previous() is None
+    assert session_hwm.previous() is None, "the running server's marks are not a previous session's"
     session_hwm.observe("test", force_why="test")
     session_hwm.flush()
     with native_inflight.native_call("dns"):
@@ -146,6 +147,7 @@ def test_the_same_address_is_told_and_another_is_let_in(folder, holder, monkeypa
     monkeypatch.setenv("OO_CRASH_TRACE", "0")
     monkeypatch.setenv("OO_HOST", "127.0.0.1")
     monkeypatch.setenv("OO_PORT", "8000")
+    monkeypatch.setattr(session_claim, "_answers", lambda host, port: True)
     main._serve()
     said = capsys.readouterr().out
     assert "already running at http://127.0.0.1:8000" in said
@@ -155,6 +157,108 @@ def test_the_same_address_is_told_and_another_is_let_in(folder, holder, monkeypa
     monkeypatch.setenv("OO_PORT", "8001")  # R176: several servers may share one folder
     main._serve()
     assert started == [8001]
+
+
+def test_a_start_waits_for_a_server_whose_port_is_already_closed(folder, holder, monkeypatch):
+    """Told to stop, a server closes its port at once and finishes its last requests with the state still ``running``: never "already running", nothing refused."""
+    first = holder()
+    monkeypatch.setattr(session_claim, "PATIENCE_S", 60.0)
+    said: list[str] = []
+
+    def closes(text: str, **_k) -> None:
+        said.append(text)
+        first.stdin.write("finish\n")
+        first.stdin.flush()
+        first.stdin.close()
+
+    monkeypatch.setattr("builtins.print", closes)
+    assert forensics.claim_session("127.0.0.1", _moved_to_a_free_port(folder)) is None
+    first.wait(30)
+    assert len(said) == 1 and str(first.pid) in said[0]
+    prev = forensics.record_session_start()
+    assert prev["state"] == "clean" and session_claim.other_session() is None
+    assert [e["clean"] for e in _records("end")] == [True], "it was given the time to write its own end"
+
+
+def _moved_to_a_free_port(folder: Path) -> int:
+    """The holder's recorded address moved to a port nothing listens on."""
+    port = _free_port()
+    path = folder / "session_state.json"
+    path.write_text(json.dumps({**_sentinel(folder), "port": port}), encoding="utf-8")
+    return port
+
+
+def test_a_server_that_never_answers_does_not_keep_the_app_closed(folder, holder, capsys):
+    first = holder()
+    port = _moved_to_a_free_port(folder)
+    assert forensics.claim_session("127.0.0.1", port) is None, "after the patience it starts all the same"
+    assert session_claim.other_session()["pid"] == first.pid
+    assert _sentinel(folder)["pid"] == first.pid
+
+
+def test_only_an_address_that_answers_counts_as_running():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        s.listen()
+        port = s.getsockname()[1]
+        assert session_claim._answers("127.0.0.1", port) and session_claim._answers("0.0.0.0", port) and session_claim._answers("localhost", port)
+    assert not session_claim._answers("127.0.0.1", port)
+
+
+def test_a_session_killed_while_closing_never_lends_it_an_older_clean_end(folder, holder, monkeypatch):
+    from src.database import damage
+
+    session_history._append({"kind": "boot", "session_id": "z"})
+    session_history._append({"kind": "end", "session_id": "z", "clean": True, "at": "2026-01-01T00:00:00+00:00", "basis": "x"})
+    first = holder("closing")
+    forensics.record_session_start()
+    _kill(first)
+    assert damage._previous_end()["clean"] is False
+
+
+def test_a_closing_session_cannot_put_its_end_over_a_claim_made_meanwhile(folder, holder):
+    from src.safety.file_lock import atomic_replace, file_lock
+
+    first = holder("closing")
+    path = folder / "session_state.json"
+    with file_lock(path):  # the claim of a new start, held while the old session goes to write "clean"
+        first.stdin.write("finish\n")
+        first.stdin.flush()
+        time.sleep(1.0)
+        atomic_replace(path, json.dumps({"state": "running", "pid": os.getpid(), "owner": process_owner.own_mark()}), fsync=False)
+    assert first.stdout.readline().strip() == "finished"
+    assert (_sentinel(folder)["pid"], _sentinel(folder)["state"]) == (os.getpid(), "running")
+
+
+@pytest.mark.parametrize("bad", ['{"pid": Infinity, "started": 1}', '{"pid": 5, "started": 1' + "0" * 400 + "}", '{"pid": "x"}', "[1]", '"x"', '{"pid": 1e400, "started": 1, "ticks": 1, "boot_id": "b", "pidns": 1}'])
+def test_a_damaged_mark_is_nobodys(folder, bad):
+    assert process_owner.is_alive(json.loads(bad)) is False
+    (folder / "session_state.json").write_text('{"state": "running", "owner": ' + bad + "}", encoding="utf-8")
+    assert forensics.claim_session("127.0.0.1", 8000) is None
+    assert forensics.record_session_start()["state"] == "running"
+    assert _sentinel(folder)["pid"] == os.getpid()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no such state on Windows")
+def test_a_killed_process_nobody_has_reaped_holds_nothing(folder, holder):
+    first = holder()
+    first.kill()
+    os.waitid(os.P_PID, first.pid, os.WEXITED | os.WNOWAIT)
+    assert not process_owner.is_alive(_sentinel(folder)["owner"])
+
+
+def test_the_address_on_record_is_this_servers_even_when_the_claim_could_not_be_written(folder, monkeypatch):
+    path = folder / "session_state.json"
+    path.write_text(json.dumps({"state": "clean", "host": "127.0.0.1", "port": 8000}), encoding="utf-8")
+
+    def refuse(*_a, **_k):
+        raise OSError(28, "disk full")
+
+    with monkeypatch.context() as m:
+        m.setattr(session_claim, "atomic_replace", refuse)
+        assert forensics.claim_session("127.0.0.1", 8001) is None
+    forensics.record_session_start()
+    assert _sentinel(folder)["port"] == 8001
 
 
 def test_a_start_that_has_only_claimed_turns_a_second_one_away(folder, holder):

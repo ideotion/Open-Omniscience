@@ -11,8 +11,11 @@ pid in the sentinel and, once it found the port taken, stamped it "clean" on its
 Now a start CLAIMS the sentinel first (:func:`claim`): under the file's cross-process lock it reads whose it is and, unless that process is alive and running, writes its
 own mark there. Where it is alive and running, this process keeps its hands off every session record for its whole life (:func:`other_session` answers who has them).
 
-* A session that is CLOSING (its sentinel is past ``running``) does not hold the claim: a start right after the power button is the ordinary case, its listening socket is
-  already closed, and the new session is the one to record. The old one then finds the sentinel is no longer its own and leaves it (:func:`may_write`).
+* A session that is CLOSING (its sentinel is past ``running``) does not hold the claim: a start right after the power button is the ordinary case, and the new session is the
+  one to record. The start first gives the old one time to finish (:func:`arrive`), so that its own end is on record; one that takes longer finds the sentinel is no longer its
+  own and leaves it (:func:`may_write`), and its import and run journals are read as ended with it (:func:`runs_elsewhere`).
+* "Already running" is said only when that address ANSWERS. A server that was told to stop keeps the state ``running``, with its port closed, until the requests under way are
+  done, and one that is starting has not opened its port yet: a start on the same address waits for either, and after :data:`PATIENCE_S` starts all the same.
 * Only a process that is provably alive holds the claim. No mark (an older version wrote the file), another machine or container, an unreadable one: taken over, as before.
 * STATED LIMITS: a second server on another port keeps no session record of its own, even after the first one ends; and two servers in two containers, which cannot see
   each other's processes, still share the records as they did.
@@ -21,6 +24,8 @@ own mark there. Where it is alive and running, this process keeps its hands off 
 from __future__ import annotations
 
 import json
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -30,9 +35,15 @@ from src.safety.process_owner import is_alive, own_mark
 #: The one state in which a live process holds the claim; anything later is a teardown under way.
 RUNNING = "running"
 
-#: What :func:`claim` found, until ``record_session_start`` picks it up: ``(folder's sentinel path, the previous sentinel)``.
-_PENDING: tuple[str, dict[str, Any] | None] | None = None
+#: How long a start waits for a server on its address to answer or to end. A stop waits up to 30 s for requests under way and up to 15 s for the store's opening.
+PATIENCE_S = 50.0
+_LOOK_EVERY_S = 0.25
+
+#: What :func:`claim` found, until ``record_session_start`` picks it up: ``(folder's sentinel path, the previous sentinel, this server's host, its port)``.
+_PENDING: tuple[str, dict[str, Any] | None, str | None, int | None] | None = None
 _OTHER: dict[str, Any] | None = None
+#: The mark of the session this one took the records over from while it was still closing.
+_CLOSING: Any = None
 
 
 def other_session() -> dict[str, Any] | None:
@@ -54,20 +65,67 @@ def _read(path: Path) -> dict[str, Any] | None:
     return got if isinstance(got, dict) else None
 
 
+def runs_elsewhere(owner: Any) -> bool:
+    """Whether the run marked ``owner`` belongs to another server that is going on with it: alive, and not the closing session this one followed."""
+    return owner != _CLOSING and is_alive(owner)
+
+
+def _held(state: dict[str, Any] | None) -> bool:
+    """Whether ``state`` is the sentinel of another live session that is not closing."""
+    return state is not None and bool(state.get("claimed") or state.get("state") == RUNNING) and is_alive(state.get("owner"))
+
+
+def _described(state: dict[str, Any]) -> dict[str, Any]:
+    return {"pid": state["owner"]["pid"], "host": state.get("host"), "port": state.get("port"), "started_at": state.get("started_at")}
+
+
+def _answers(host: str, port: int) -> bool:
+    """Whether something listens at the address. One that is not this computer's loopback cannot be asked, and counts as answering."""
+    from src.llm.loopback import connect_ex_loopback
+
+    ask = {"": "127.0.0.1", "0.0.0.0": "127.0.0.1", "localhost": "127.0.0.1", "::": "::1"}.get(host, host)  # noqa: S104 - compared, never bound  # nosec B104
+    code = connect_ex_loopback(ask, port, timeout=1.0)
+    return code is None or code == 0
+
+
+def arrive(path: Path, host: str, port: int, *, say: Callable[[str], None]) -> dict[str, Any] | None:
+    """What a server about to start on ``host``:``port`` does first: the session already SERVING that address, or ``None`` when this one is to start.
+
+    Waits, and says so once, while the session on record is closing, or is this address's and does not answer yet (starting, or finishing its last requests)."""
+    until = time.monotonic() + PATIENCE_S
+    said = False
+    while True:
+        state = _read(path)
+        if state is None or not is_alive(state.get("owner")):
+            return None
+        if _held(state):
+            if (state.get("host"), state.get("port")) != (host, port):
+                return None  # a second server on this folder (R176)
+            if _answers(host, port):
+                return _described(state)
+        if time.monotonic() >= until:
+            return None
+        if not said:
+            said = True
+            say(f"Open Omniscience (process {state['owner']['pid']}) is starting or closing. Waiting for it, for up to {PATIENCE_S:.0f} seconds.")
+        time.sleep(_LOOK_EVERY_S)
+
+
 def claim(path: Path, *, host: str | None = None, port: int | None = None) -> dict[str, Any] | None:
     """Claim the sentinel at ``path`` for this process. Returns the running session that already holds it, or ``None`` when this process has it now.
 
     ``claimed`` marks a sentinel whose other fields still describe the PREVIOUS session (this one has not stamped its own yet), so a second start in between is
     turned away too, and a crash in between loses nothing the next start needs. Raises ``OSError`` when the mark cannot be written."""
-    global _PENDING, _OTHER
+    global _PENDING, _OTHER, _CLOSING
     with file_lock(path):
         state = _read(path)
-        owner = (state or {}).get("owner") or {}
-        if state is not None and (state.get("claimed") or state.get("state") == RUNNING) and is_alive(owner):
+        if state is not None and _held(state):
             _PENDING = None
-            _OTHER = {"pid": owner["pid"], "host": state.get("host"), "port": state.get("port"), "started_at": state.get("started_at")}
+            _OTHER = _described(state)
             return _OTHER
-        _PENDING, _OTHER = (str(path), state if state and state.get("state") else None), None
+        owner = (state or {}).get("owner")
+        _CLOSING = owner if is_alive(owner) else None
+        _PENDING, _OTHER = (str(path), state if state and state.get("state") else None, host, port), None
         atomic_replace(path, json.dumps({**(state or {}), "owner": own_mark(), "claimed": True, "host": host, "port": port}, indent=1), fsync=False)
     return None
 
@@ -78,7 +136,6 @@ def take(path: Path) -> tuple[dict[str, Any] | None, dict[str, Any]]:
     global _PENDING
     if _PENDING is None or _PENDING[0] != str(path):
         claim(path)
-    prev = _PENDING[1] if _PENDING is not None else None
+    _, prev, host, port = _PENDING if _PENDING is not None else ("", None, None, None)
     _PENDING = None
-    mine = _read(path) or {}
-    return prev, {"owner": own_mark(), "host": mine.get("host"), "port": mine.get("port")}
+    return prev, {"owner": own_mark(), "host": host, "port": port}
