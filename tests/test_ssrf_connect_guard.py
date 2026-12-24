@@ -275,6 +275,9 @@ def test_a_redirect_hop_to_an_internal_host_refuses_as_a_blocked_target(
     that is refused for exactly the same reason. Found by the negative-space
     pass, not by any test written for the happy path."""
     fetcher = _fetcher(proxy=f"http://127.0.0.1:{loopback_server}")
+    # The first hop is served through the proxy (``session.proxies``); ``_guard_target`` runs as it does with no proxy, the case
+    # where it looks the hop's name up inside the scope (through a proxy it never does, row 1327).
+    fetcher._effective_base_proxy = lambda _host: None  # type: ignore[method-assign]
     with pytest.raises(BlockedTarget):
         fetcher.fetch("http://rebind.test/?redirect=1")
     # Anti-vacuity: the first hop must really have been served, or this is just

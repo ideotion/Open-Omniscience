@@ -102,11 +102,13 @@ def _uninstall_flags(body: UninstallBody) -> tuple[bool, bool]:
 
 
 def _settings_payload(s: safety_settings.SafetySettings) -> dict:
-    """The stored fields, the proxy note, and ``transport``: how a fetch actually
-    leaves, read through the fetch path's own reader (the consent popup's lane lines)."""
-    from src.safety.fetcher import transport_summary
+    """The stored fields, the proxy note, ``transport``: how a fetch actually leaves, read
+    through the fetch path's own reader (the consent popup's lane lines), and
+    ``proxies_in_use``: the proxy address as protected mode uses it, beside the stored one."""
+    from src.safety.fetcher import proxies_in_use, transport_summary
 
-    return {**s.to_dict(), "note": _PROXY_NOTE, "transport": transport_summary(s), "read_failed": bool(s.read_failed)}
+    return {**s.to_dict(), "note": _PROXY_NOTE, "transport": transport_summary(s), "proxies_in_use": proxies_in_use(s),
+            "read_failed": bool(s.read_failed)}
 
 
 @router.get("/settings")

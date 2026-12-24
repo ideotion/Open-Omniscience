@@ -34,7 +34,7 @@ from src.ingest import (
     kill_switch_active,
 )
 from src.ingest.fetch_verdict import KILL_SWITCH_REFUSAL
-from src.ingest.ssrf_guard import BlockedConnectTarget, connect_scope
+from src.ingest.ssrf_guard import BlockedConnectTarget, connect_scope, names_at_proxy, refuse_local_through_proxy
 from src.monitoring.secret_scrub import record_text
 from src.safety.settings import GENERIC_USER_AGENT, SafetySettings, load_settings
 from src.safety.transport_watch import TransportStopped, TransportWatch, current_run  # noqa: F401 - TransportStopped re-exported for the downloads
@@ -431,6 +431,9 @@ class GuardedSession(requests.Session):
 
         ensure_connect_guard_installed()
         try:
+            if self.proxy_pool or self.transport_proxy:
+                # Protected mode: the proxy looks the name up, so the host's TEXT is what can be refused here (row 1327).
+                refuse_local_through_proxy(urlparse(request.url or "").hostname or "")
             with connect_scope(enabled=True, proxies=_proxy_used(request.url or "", kwargs.get("proxies")), prechecked=False):
                 return super().send(request, **kwargs)
         except BlockedConnectTarget as exc:
@@ -499,8 +502,8 @@ _ISOLATION_KEY = secrets.token_bytes(32)
 def _isolation_credential(token: str) -> str:
     """The SOCKS username (and password) that names ``token``'s Tor circuit: distinct tokens, distinct credentials.
 
-    A short token made only of ``[A-Za-z0-9_.-]`` is used as written, as before: a host key (which a ``socks5h`` proxy is told
-    anyway; a ``socks5`` or ``socks4`` one is told the address instead, and learns the name from this credential), or a fixed
+    A short token made only of ``[A-Za-z0-9_.-]`` is used as written, as before: a host key (which the proxy is told
+    anyway: in protected mode it looks the name up, row 1327), or a fixed
     label such as ``dl-1``. Any other token (a URL, a segment's ``url#seg-a-b``, a host key with a port or
     an IPv6 bracket, a Unicode name, anything longer than 32 characters) is named by ``oo.`` and the first 32 hex digits of an
     HMAC-SHA256 of the WHOLE token under :data:`_ISOLATION_KEY`: 128 bits, and 35 characters, so it can never equal an
@@ -597,6 +600,9 @@ def _protected_transport(settings: SafetySettings) -> tuple[str | None, tuple[st
     else a refusal. A pool with a non-SOCKS member is refused WHOLE, as ``save_settings``
     refuses to store one: "all-Tor or refused", never a per-host downgrade.
 
+    Every address comes back spelled so that the PROXY looks site names up
+    (``names_at_proxy``, row 1327): protected mode never does it on this computer.
+
     Before 2026-09-25 ``guarded_session`` read ``http_proxy`` alone, so protected mode with
     only a pool -- a configuration ``save_settings`` accepts -- sent every session this
     module builds (the MediaWiki API and its stream, dumps, ORES, OSM downloads, official
@@ -613,10 +619,23 @@ def _protected_transport(settings: SafetySettings) -> tuple[str | None, tuple[st
             validate_socks_pool(list(pool))
         except ValueError as exc:
             return None, (), record_text(exc)
-        return None, pool, None
+        return None, tuple(names_at_proxy(p) for p in pool), None
     if settings.http_proxy:
-        return settings.http_proxy, (), None
+        return names_at_proxy(settings.http_proxy), (), None
     return None, (), NO_PROXY_REFUSAL
+
+
+def proxies_in_use(settings: SafetySettings) -> list[str]:
+    """The proxy addresses protected mode sends through, spelled as they are used and without any user name or password: what the
+    Settings page shows beside the address the user typed. Empty when no proxy is used (transparent mode, or a refusal)."""
+    if not settings.is_protected:
+        return []
+    single, pool, _refusal = _protected_transport(settings)
+    out = []
+    for address in pool or ((single,) if single else ()):
+        scheme, sep, rest = address.partition("://")
+        out.append(f"{scheme}{sep}{rest.rpartition('@')[2]}" if sep else address.rpartition("@")[2])
+    return out
 
 
 def transport_summary(settings: SafetySettings) -> dict[str, Any]:

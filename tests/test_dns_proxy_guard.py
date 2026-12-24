@@ -1,7 +1,7 @@
 """
-C8 (2026-07-24 throughput brief, S-C slice 1): skip local DNS resolution when a
-REMOTE-RESOLVING SOCKS proxy is engaged (socks5h/socks4a -- the exit resolves),
-plus a short-TTL DNS cache for the path that still resolves locally.
+No local name lookup through a configured proxy, whatever its spelling (C8, 2026-07-24
+throughput brief, widened by row 1327), plus a short-TTL DNS cache for the path that
+resolves locally.
 
 The SSRF guard (and therefore this whole feature) only runs on a REAL
 requests.Session (an injected fake/stub is defined to skip it entirely -- see
@@ -20,7 +20,7 @@ import pytest
 
 import src.ingest as ingest_mod
 from src.ingest import BlockedTarget, EthicalFetcher, FetchFailed
-from src.ingest import _is_remote_resolving_proxy as is_remote_resolving_proxy
+from src.ingest.ssrf_guard import names_at_proxy
 
 
 @pytest.fixture(autouse=True)
@@ -59,25 +59,19 @@ def _fake_get(routes):
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.parametrize("scheme", ["socks5h", "socks4a", "SOCKS5H", "Socks4A"])
-def test_remote_resolving_schemes_are_recognised(scheme):
-    assert is_remote_resolving_proxy(f"{scheme}://127.0.0.1:9050") is True
-
-
-@pytest.mark.parametrize(
-    "proxy",
-    [
-        "socks5://127.0.0.1:9050",  # local-resolve SOCKS -- the app's OWN documented
-        "socks4://127.0.0.1:9050",  # example predating this fix; must NOT be treated
-        "http://127.0.0.1:8118",  # as remote-resolving
-        "https://127.0.0.1:8118",
-        "",
-        None,
-        "not-a-url-at-all",
-    ],
-)
-def test_non_remote_resolving_or_absent_proxies_are_not_recognised(proxy):
-    assert is_remote_resolving_proxy(proxy) is False
+@pytest.mark.parametrize("typed, used", [
+    ("socks5://127.0.0.1:9050", "socks5h://127.0.0.1:9050"),
+    ("SOCKS5://u:p@127.0.0.1:9050", "socks5h://u:p@127.0.0.1:9050"),
+    ("socks4://127.0.0.1:9050", "socks4a://127.0.0.1:9050"),
+    ("socks5h://127.0.0.1:9050", "socks5h://127.0.0.1:9050"),
+    ("socks4a://127.0.0.1:9050", "socks4a://127.0.0.1:9050"),
+    ("http://127.0.0.1:8118", "http://127.0.0.1:8118"),
+    ("https://127.0.0.1:8118", "https://127.0.0.1:8118"),
+    ("127.0.0.1:8118", "127.0.0.1:8118"),
+    ("", ""),
+])
+def test_a_proxy_address_is_spelled_so_the_proxy_looks_names_up(typed, used):
+    assert names_at_proxy(typed) == used
 
 
 # --------------------------------------------------------------------------- #
@@ -97,32 +91,17 @@ def test_no_proxy_still_blocks_a_hostname_resolving_to_an_internal_ip(monkeypatc
         f.fetch("https://totally-public.example/")
 
 
-def test_a_local_resolving_socks5_proxy_still_gets_the_full_guard(monkeypatch):
-    """The critical verify-at-build case: socks5:// (NO trailing h) is the
-    app's OWN documented example prior to this fix -- it must NOT be treated
-    as remote-resolving, or a real SSRF hole opens (PySocks would still hand
-    the proxy a locally-resolved IP with nothing guarding it)."""
-    calls = {"n": 0}
-
-    def fake_getaddrinfo(host, *a, **k):
-        calls["n"] += 1
-        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.169.254", 0))]
-
-    monkeypatch.setattr(ingest_mod.socket, "getaddrinfo", fake_getaddrinfo)
-    f = EthicalFetcher(min_interval_s=0.0, proxy="socks5://127.0.0.1:9050")
-    with pytest.raises(BlockedTarget):
-        f.fetch("https://metadata.example/")
-    assert calls["n"] >= 1  # the guard genuinely resolved (and then refused) it
-
-
 # --------------------------------------------------------------------------- #
-# The proxied-skip: a socks5h/socks4a proxy skips local resolution ENTIRELY --
-# proven by asserting getaddrinfo is never even called, not merely that its
-# result is ignored.
+# The proxied-skip: a configured proxy, however its address is spelled, skips
+# local resolution ENTIRELY -- proven by asserting getaddrinfo is never even
+# called, not merely that its result is ignored.
 # --------------------------------------------------------------------------- #
 
+_SPELLINGS = ["socks5h", "socks4a", "socks5", "socks4", "SOCKS5", "http", "https"]
 
-def test_a_remote_resolving_proxy_skips_local_dns_resolution_entirely(monkeypatch):
+
+@pytest.mark.parametrize("scheme", _SPELLINGS)
+def test_a_configured_proxy_skips_local_dns_resolution_entirely(monkeypatch, scheme):
     calls = {"n": 0}
 
     def fake_getaddrinfo(host, *a, **k):
@@ -130,7 +109,7 @@ def test_a_remote_resolving_proxy_skips_local_dns_resolution_entirely(monkeypatc
         return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]
 
     monkeypatch.setattr(ingest_mod.socket, "getaddrinfo", fake_getaddrinfo)
-    f = EthicalFetcher(min_interval_s=0.0, proxy="socks5h://127.0.0.1:9050")
+    f = EthicalFetcher(min_interval_s=0.0, proxy=f"{scheme}://127.0.0.1:9050")
     routes = {
         "https://public.example/robots.txt": _Resp(status_code=404, text=""),
         "https://public.example/x": _Resp(text="<html><body>hi</body></html>"),
@@ -138,7 +117,55 @@ def test_a_remote_resolving_proxy_skips_local_dns_resolution_entirely(monkeypatc
     monkeypatch.setattr(f.session, "get", _fake_get(routes))
 
     f.fetch("https://public.example/x")
-    assert calls["n"] == 0, "a remote-resolving proxy must never trigger a local resolve"
+    assert calls["n"] == 0, "a configured proxy must never trigger a local resolve"
+
+
+@pytest.mark.parametrize("where", ["http_proxy", "http_proxies"])
+@pytest.mark.parametrize("scheme", _SPELLINGS)
+def test_both_factories_and_the_settings_page_use_the_address_the_proxy_resolves_under(monkeypatch, tmp_path, scheme, where):
+    """The stored address stays as typed; what is sent through, and what the page shows as in use, is ``names_at_proxy`` of it.
+    Two spellings of one proxy are one transport, so saving the page again holds no download."""
+    if where == "http_proxies" and scheme.startswith("http"):
+        pytest.skip("a pool holds SOCKS proxies only")
+    from src.safety import fetcher as sf
+    from src.safety import settings as sset
+    from src.safety.transport_watch import transport_id
+
+    monkeypatch.setattr(sset, "_path", lambda: tmp_path / "safety_settings.json")
+    for var in ("OO_FETCH_MODE", "OO_HTTP_PROXY", "OO_HTTP_PROXIES"):
+        monkeypatch.delenv(var, raising=False)
+    typed = f"{scheme}://u:p@127.0.0.1:9050"
+    used = names_at_proxy(typed)
+    value = [typed] if where == "http_proxies" else typed
+    stored = sset.save_settings({"fetch_mode": "protected", where: value})
+    assert getattr(stored, where) == getattr(sset.load_settings(), where) == value
+    assert sf.proxies_in_use(stored) == [used.replace("u:p@", "")]
+    f, s = sf.make_fetcher(), sf.guarded_session()
+    assert (f.proxy, f._proxy_pool) == ((used, None) if where == "http_proxy" else (None, [used]))
+    assert (s.transport_proxy, s.proxy_pool) == ((used, ()) if where == "http_proxy" else (None, (used,)))
+    again = sset.save_settings({"fetch_mode": "protected", where: [used] if where == "http_proxies" else used})
+    assert transport_id(stored) == transport_id(again)
+    off = sset.save_settings({"fetch_mode": "transparent"})
+    assert sf.proxies_in_use(off) == [] and sf.guarded_session().transport_proxy is None
+
+
+def test_a_proxied_session_judges_the_host_before_it_sends(monkeypatch, tmp_path):
+    """The same text check ``_guard_target`` makes, on every request and redirect hop of a guarded session."""
+    from src.ingest.ssrf_guard import BlockedConnectTarget
+    from src.safety import fetcher as sf
+
+    judged = []
+
+    def refuse(host):
+        judged.append(host)
+        raise BlockedConnectTarget("refused by the test")
+
+    monkeypatch.setenv("OO_FETCH_MODE", "protected")
+    monkeypatch.setenv("OO_HTTP_PROXY", "socks5://127.0.0.1:9")
+    monkeypatch.setattr(sf, "refuse_local_through_proxy", refuse)
+    with pytest.raises(sf.ConnectTargetRefused):
+        sf.guarded_session().get("https://public.example/x", timeout=5)
+    assert judged == ["public.example"]
 
 
 def test_a_remote_resolving_proxy_never_blocks_even_a_would_be_internal_target(monkeypatch):
@@ -162,8 +189,8 @@ def test_a_remote_resolving_proxy_never_blocks_even_a_would_be_internal_target(m
 
 # --------------------------------------------------------------------------- #
 # NEGATIVE-SPACE (mandatory): a redirect hop obeys the SAME rule as the
-# initial fetch, in both directions (guarded when not remote-resolving,
-# skipped when remote-resolving).
+# initial fetch, in both directions (looked up and checked with no proxy,
+# never looked up through one).
 # --------------------------------------------------------------------------- #
 
 

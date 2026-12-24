@@ -5118,8 +5118,19 @@
         if ($("fetch-mode")) $("fetch-mode").value = s.fetch_mode || "transparent";
         if ($("http-proxy")) $("http-proxy").value = s.http_proxy || "";
         if ($("discovery-external")) $("discovery-external").checked = !!s.discovery_external_enabled;
+        _proxiesInUse = s.proxies_in_use || [];
+        _paintProxyInUse();
         onFetchModeChange();
       } catch (e) { /* safety API unavailable -> leave defaults */ }
+    }
+    //: The proxy addresses protected mode uses, as the server spells them (row 1327): beside the field, which keeps what was typed.
+    let _proxiesInUse = [];
+    function _paintProxyInUse() {
+      const box = $("proxy-in-use");
+      if (!box) return;
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      box.hidden = !_proxiesInUse.length;
+      box.textContent = _proxiesInUse.length ? t("Proxy in use now: {proxy}").replace("{proxy}", () => _proxiesInUse.join(", ")) : "";
     }
     function onFetchModeChange() {
       const protectedMode = $("fetch-mode") && $("fetch-mode").value === "protected";
@@ -5141,6 +5152,8 @@
           !confirm(t("Send every fetch through this proxy? You must run and trust the proxy yourself; protected mode cannot guarantee anonymity."))) return;
       try {
         const r = await api("/api/safety/settings", {method: "PUT", body: JSON.stringify(body)});
+        _proxiesInUse = (r && r.proxies_in_use) || [];
+        _paintProxyInUse();
         toast("Fetch mode saved.");
         // R765: the switch stopped an AI install that was downloading over a direct connection. Said, never silent.
         if (r && Array.isArray(r.stopped_ai_installs) && r.stopped_ai_installs.length) {

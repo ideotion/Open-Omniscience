@@ -118,6 +118,7 @@
       // fetch; each returns at once if it has never been drawn.
       try { if (typeof _renderAtRest === "function") _renderAtRest(); } catch (_e) {}
       try { if (typeof _paintDiscoveryResult === "function") _paintDiscoveryResult(); } catch (_e) {}
+      try { if (typeof _paintProxyInUse === "function") _paintProxyInUse(); } catch (_e) {}
       // Settings → Advanced → Quality gates is the same class (click-through S3): its
       // headline, scope sentence, admission rows, floor notes and backlog line are t()
       // and tf() frames welded to measured numbers at render time, so after a switch
