@@ -253,5 +253,13 @@ const tick = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => 
       assert.strictEqual(painted, known ? 1 : 0, (known ? "a known" : "an unknown") + " state: " + line.trim());
     }
   }
+  // Until then the server is asked at once, and an answer that comes after another confirmed one is not painted over it.
+  for (const known of [false, true]) for (const online of [false, true]) {
+    const painted = [];
+    await new Function("_netStateKnown", "api", "_paintNetwork", extract("_askFirstNetState") + "return _askFirstNetState();")(
+      known, async (p) => { assert.strictEqual(p, "/api/system/network"); return { online }; }, (v) => painted.push(v));
+    assert.deepStrictEqual(painted, known ? [] : [online]);
+  }
+  assert.ok(APP.includes('if (!_netStateKnown && typeof _askFirstNetState === "function") _askFirstNetState();'), "nothing asks for the first answer");
   console.log("net_disclosure_node_test.js: OK");
 })().catch((e) => { console.error(e); process.exit(1); });

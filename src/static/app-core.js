@@ -1571,6 +1571,14 @@
       return nm.online;
     }
 
+    // The first answer, asked for as soon as the page's language is ready (app-boot.js) instead of waiting for the poll behind
+    // every other start-up request: until it lands the button carries the offline mark, which is wrong on a page reloaded
+    // while the app is online. An answer that something else confirmed first is never painted over.
+    async function _askFirstNetState() {
+      try { const nm = await api("/api/system/network"); if (!_netStateKnown) _paintNetwork(nm.online); }
+      catch (_e) { /* the poll asks again */ }
+    }
+
     async function toggleNetwork() {
       const btn = $("net-toggle");
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);

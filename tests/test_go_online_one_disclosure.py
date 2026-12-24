@@ -52,6 +52,7 @@ _PAGE = {
     ("taskmanager.js", "wireAir", "system/network"): "goes offline",
     ("app-core.js", "_resolveNetState", "system/network"): "reads",
     ("app-core.js", "_ensureOnlineAsk", "system/network"): "reads",
+    ("app-core.js", "_askFirstNetState", "system/network"): "reads",
     ("app-core.js", "_ensureAiEgressAsk", "system/network"): "reads",
     ("app-core.js", "_ensureAiEgressAsk", "system/egress-window"): "reads",
     ("app-core.js", "_startEgressPoll", "system/egress-window"): "reads",
@@ -133,7 +134,7 @@ def test_every_page_function_that_reaches_the_network_switch_is_known():
             assert asked and asked.end() < body.index(address), f"{name} reaches {address} before the reader's yes"
             # Nothing slow sits between the answer and the request: airplane mode switched on in between would be undone by it.
             # firstRun, which no page calls, seeds and imports first.
-            waits = re.findall(r"\bawait\s+(?!api\()", body[asked.end(): body.index(address)])
+            waits = re.findall(r"\bawait\b(?!\s+api\(\"/api/(?:diagnostics/)?$)", body[asked.end(): body.index(address)])
             assert name == "firstRun" or not waits, f"{name} waits for something after the reader's yes"
 
 
