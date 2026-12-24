@@ -814,6 +814,10 @@ def check_staged_schema(conn: Any, schema: str = "main") -> None:
 _PLANNER_STATISTICS = frozenset({"sqlite_stat1", "sqlite_stat2", "sqlite_stat3", "sqlite_stat4"})
 
 
+def _planner_statistics(tables: list[tuple]) -> list[str]:
+    return [str(name) for (name,) in tables if str(name).lower() in _PLANNER_STATISTICS]
+
+
 def disarm_staged(path: os.PathLike[str] | str) -> int:
     """Check a staged copy's schema (:func:`check_staged_schema`), then DROP every trigger and view in it (row 432). Returns
     how many went.
@@ -856,9 +860,9 @@ def disarm_staged(path: os.PathLike[str] | str) -> int:
                 kind = "TRIGGER" if typ == "trigger" else "VIEW"
                 conn.execute(f'DROP {kind} IF EXISTS main."{name}"')
             left = int(conn.execute(count).fetchone()[0])
-            for (name,) in conn.execute("SELECT name FROM main.sqlite_master WHERE type = 'table'").fetchall():
-                if str(name).lower() in _PLANNER_STATISTICS:
-                    conn.execute(f'DROP TABLE main."{name}"')
+            tables = conn.execute("SELECT name FROM main.sqlite_master WHERE type = 'table'").fetchall()
+            for name in _planner_statistics(tables):
+                conn.execute(f'DROP TABLE main."{name}"')
         except db_errors():
             with suppress(Exception):
                 conn.rollback()
