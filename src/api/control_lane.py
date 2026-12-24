@@ -39,6 +39,7 @@ from concurrent.futures import Future
 import anyio
 from fastapi import HTTPException, Request
 
+from src.api.ended_task import end
 from src.monitoring.secret_scrub import log_failure
 
 _LOG = logging.getLogger(__name__)
@@ -203,8 +204,20 @@ async def say_if_an_install_goes_on(out: dict, **also: object) -> dict:
     return out
 
 
-#: How long a request to go online waits, in seconds, to be told that its page has dropped it. A closed connection is noticed on the next turn of the event loop.
+#: How long a request to go online waits, in seconds, to be told that its page has dropped it, and how many turns of the event loop it then still gives the message.
+#: A closed connection is noticed on the next turn, and the message takes a few more through each http middleware, so on a loop that is slow or has just stalled the time
+#: alone is over before the message is here. Six middlewares need 19 at most. Turns, not timers: a timer takes 15 ms on Windows.
 _GONE_WAIT_S = 0.05
+_GONE_TURNS = 50
+
+
+async def _look(watch: asyncio.Future) -> None:
+    """Wait for ``watch``: the time first, then the turns."""
+    await asyncio.wait({watch}, timeout=_GONE_WAIT_S)
+    for _ in range(_GONE_TURNS):
+        if watch.done():
+            return
+        await asyncio.sleep(0)
 
 
 async def asker_has_gone(request: Request) -> bool:
@@ -213,17 +226,23 @@ async def asker_has_gone(request: Request) -> bool:
     A press to go offline makes every open page drop its unanswered requests to go online (``src/static/oo-token.js``). While the event loop is stalled the server can
     read the offline press FIRST, on a connection already open, and the older request after it, on a new one; that one would then look like a new, deliberate act.
     Its connection is closed by then, and that is what is looked at here. Read with a wait, not ``is_disconnected``, which loses the message under the app's http
-    middlewares."""
+    middlewares. A connection that cannot be read counts as closed: the doubt opens nothing."""
+    gone = asyncio.Event()
 
     async def closed() -> None:
-        while (await request.receive()).get("type") != "http.disconnect":
-            pass  # what is left of a body the route does not read
+        try:
+            while (await request.receive()).get("type") != "http.disconnect":
+                pass  # what is left of a body the route does not read
+        except Exception as exc:  # noqa: BLE001 - whatever it was, nobody is known to be there
+            log_failure(_LOG, "the connection of a request to go online could not be read", exc, level=logging.WARNING)
+        gone.set()
 
+    watch = asyncio.ensure_future(closed())
     try:
-        await asyncio.wait_for(closed(), _GONE_WAIT_S)
-    except TimeoutError:
-        return False
-    return True
+        await _look(watch)
+    finally:
+        await end(watch)  # not ``wait_for``: its one cancel can be swallowed, and the press would then wait for ever
+    return gone.is_set()  # read last: the message can arrive while the watch is being ended
 
 
 async def refuse_if_gone(request: Request) -> None:

@@ -466,6 +466,9 @@ def test_a_slow_install_holds_only_the_answer_of_the_press_that_stopped_it(monke
             for path in ("/api/system/network", "/api/scheduler/stop", "/api/jobs/collect:current/cancel"):
                 gone.clear()
                 off = [asyncio.ensure_future(c.post(path, json={"online": False})) for _ in range(4)]
+                async with asyncio.timeout(_WAIT_S):  # the first request of the process can take a while
+                    while not ingest.kill_switch_active():
+                        await asyncio.sleep(0.01)
                 await asyncio.sleep(0.3)
                 assert ingest.kill_switch_active() and not any(o.done() for o in off)
                 on = await asyncio.wait_for(c.post("/api/system/network", json={"online": True}), _WAIT_S)
@@ -752,6 +755,154 @@ def test_an_export_whose_reader_has_gone_is_ended_and_frees_its_slot():
         return answer.value.status_code
 
     assert asyncio.run(run()) == 499
+
+
+def _receive_that_loses_a_cancel(times: int = 1):
+    """What Starlette's ``receive_or_disconnect`` does to a cancel that lands while its own scope is being cancelled: it is swallowed, and an ordinary message is returned."""
+    state = {"lost": 0}
+
+    async def receive() -> dict:
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            if state["lost"] >= times:
+                raise
+            state["lost"] += 1
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    return receive, state
+
+
+class _Request:
+    def __init__(self, receive) -> None:
+        self.receive = receive
+
+
+@pytest.mark.parametrize("times", [0, 1, 3])
+def test_the_watch_for_a_gone_reader_ends_although_its_cancel_was_swallowed(times):
+    """The macOS run: a refused export was never answered, and kept the one slot."""
+    receive, state = _receive_that_loses_a_cancel(times)
+
+    async def run():
+        async def exchange():
+            watched = export_slots.export_reader(_Request(receive))
+            await anext(watched)
+            await asyncio.sleep(0.05)
+            with pytest.raises(ValueError, match="refused"):
+                await watched.athrow(ValueError("refused"))
+
+        began = time.monotonic()
+        await asyncio.wait_for(exchange(), 5)
+        assert time.monotonic() - began < 4, "it ended by the limit of this test only"
+        return [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+
+    assert asyncio.run(run()) == [], "the watch is still running"
+    assert state["lost"] == min(times, 1), "once the exchange is over it asks for no other message"
+
+
+@pytest.mark.parametrize("times", [0, 1, 3])
+def test_a_press_to_go_online_is_answered_although_a_cancel_was_swallowed(times):
+    receive, _state = _receive_that_loses_a_cancel(times)
+
+    async def run():
+        return await asyncio.wait_for(control_lane.asker_has_gone(_Request(receive)), 5)
+
+    assert asyncio.run(run()) is False
+
+
+def _behind_middlewares(leaves_after: float | None, *, turn_s: float = 0.0, stall: tuple[float, float] | None = None) -> bool:
+    """What ``asker_has_gone`` says under six real http middlewares, for a page that closes its connection after ``leaves_after`` seconds. ``turn_s``: how long every turn
+    of the event loop takes; ``stall``: one stall, as (when it begins, how long)."""
+    from starlette.applications import Starlette
+    from starlette.middleware.base import BaseHTTPMiddleware
+    from starlette.responses import PlainTextResponse
+    from starlette.routing import Route
+
+    said: list[bool] = []
+
+    async def route(request):
+        said.append(await control_lane.asker_has_gone(request))
+        return PlainTextResponse("")
+
+    async def passes(request, call_next):
+        return await call_next(request)
+
+    small = Starlette(routes=[Route("/", route)])
+    for _ in range(6):
+        small.add_middleware(BaseHTTPMiddleware, dispatch=passes)
+    scope = {
+        "type": "http", "method": "GET", "path": "/", "raw_path": b"/", "query_string": b"", "headers": [], "scheme": "http",
+        "server": ("127.0.0.1", 8000), "client": ("127.0.0.1", 1), "http_version": "1.1", "root_path": "", "asgi": {"version": "3.0"},
+    }  # fmt: skip
+
+    async def run() -> None:
+        left, first = asyncio.Event(), [{"type": "http.request", "body": b"", "more_body": False}]
+
+        async def receive() -> dict:
+            if first:
+                return first.pop()
+            await left.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(_message) -> None:
+            pass
+
+        async def slow() -> None:
+            while turn_s:
+                time.sleep(turn_s)
+                await asyncio.sleep(0)
+
+        noise = asyncio.create_task(slow())
+        loop = asyncio.get_running_loop()
+        if stall is not None:
+            loop.call_later(stall[0], time.sleep, stall[1])
+        if leaves_after is not None:
+            loop.call_later(leaves_after, left.set)
+        await asyncio.wait_for(small(scope, receive, send), _WAIT_S)
+        noise.cancel()
+
+    asyncio.run(run())
+    return said[0]
+
+
+@pytest.mark.parametrize("turn_s", [0.0, 0.0002, 0.002, 0.005])
+def test_a_dropped_press_is_recognised_on_a_slow_event_loop(turn_s):
+    """The message needs some turns of the loop through every middleware: on a slow one the 50 ms were over first, and the dropped press went online."""
+    assert [_behind_middlewares(0.0, turn_s=turn_s) for _ in range(5)] == [True] * 5
+    assert _behind_middlewares(None, turn_s=turn_s) is False
+
+
+def test_a_dropped_press_is_recognised_after_a_stall_that_took_the_whole_wait():
+    assert [_behind_middlewares(0.02, stall=(0.01, 0.08)) for _ in range(5)] == [True] * 5
+
+
+def test_a_connection_that_cannot_be_read_opens_nothing():
+    async def receive() -> dict:
+        raise RuntimeError("Unexpected message received")
+
+    assert asyncio.run(control_lane.asker_has_gone(_Request(receive))) is True
+
+
+def test_a_refused_export_is_answered_whatever_the_event_loop_is_doing():
+    """The same through the whole app: a loop busy for a fraction of a millisecond at every turn made every one of these hang."""
+
+    async def run():
+        async def busy():
+            while True:
+                time.sleep(0.0002)
+                await asyncio.sleep(0)
+
+        noise = asyncio.create_task(busy())
+        try:
+            async with _client() as c:
+                for _ in range(15):
+                    answer = await asyncio.wait_for(c.get("/api/articles/export", params={"format": "xml"}), _WAIT_S)
+                    assert answer.status_code == 400, answer.text
+        finally:
+            noise.cancel()
+
+    asyncio.run(run())
+    assert not export_slots.held(export_slots.ARTICLES)
 
 
 def test_an_error_of_the_route_itself_is_not_hidden_while_the_reader_is_there():

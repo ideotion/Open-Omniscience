@@ -12,3 +12,9 @@ was the finding; the measurement in a real browser found a second queue in front
   comes, or an old request to go online undoes a newer stop.
 - "Ends every child" needs a list by owner. Killing by parent alone would end the reader's own browser and the uninstaller; and a stop that ends work the
   person did not press Stop on (a library re-index) is a second fault.
+- **One `task.cancel()` is not the end of a task that waits under Starlette's http middlewares.** `request.receive` there runs a task group whose own scope is cancelled
+  when the message has come; a cancel that lands in that moment counts as the scope's own and is swallowed, and whoever awaits the task waits for ever. A refused article
+  export hung that way and kept its slot: 5 of 5 on macOS, invisible on Linux and Windows until the event loop was made busy for 0.2 ms at every turn (then 5 of 5 too). Use
+  `src/api/ended_task.py` (`end(task)`), also in place of `asyncio.wait_for` around a receive. And run the macOS jobs on a change to how requests are watched.
+- **A wait for "did the page leave" is counted in turns of the event loop as well as in time, and its answer is read after the wait has been ended.** The closing message
+  needs several turns through every middleware; with 50 ms alone a dropped "go online" was taken for a live one on a loop at 2 ms a turn, or after one stall.
