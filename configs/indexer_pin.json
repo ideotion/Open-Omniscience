@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "digest": "ba67a4ff8efb47001e1f75ae89ddbf8c3b9e25c1e106d0473bc9dc04c896e029",
+  "digest": "27eab5cc881460fdb15555524cf8af5394a08fbf3c777df08c3bab56dcacacbc",
   "log": [
     {
       "version": 1,
@@ -263,6 +263,12 @@
     {
       "version": 3,
       "digest": "ba67a4ff8efb47001e1f75ae89ddbf8c3b9e25c1e106d0473bc9dc04c896e029",
+      "kind": "same",
+      "note": "row 1337: a pool is refused after an emergency wipe; nothing computed changes"
+    },
+    {
+      "version": 3,
+      "digest": "27eab5cc881460fdb15555524cf8af5394a08fbf3c777df08c3bab56dcacacbc",
       "kind": "same",
       "note": "row 1337: a pool is refused after an emergency wipe; nothing computed changes"
     }

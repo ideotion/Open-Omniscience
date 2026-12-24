@@ -2554,6 +2554,10 @@ def start(
         enforce_eager=bool(args["enforce_eager"]),
         max_num_seqs=args.get("max_num_seqs"),
     )
+    from src.safety.children import WIPED, may_start
+
+    if not may_start():
+        raise VllmLifecycleError(WIPED)
     run = popen or subprocess.Popen
     # CAPTURE the server's output instead of discarding it (field report 2026-07-29).
     # This used to be stdout=DEVNULL, stderr=DEVNULL, which made every startup failure
@@ -2581,10 +2585,8 @@ def start(
         # disagree about where the weights are.
         proc = run(argv, stdout=out, stderr=subprocess.STDOUT, env=_server_env())  # noqa: S603
         _proc = proc
-        from src.safety.children import may_start
-
         if not may_start():
-            end_children()  # the library was wiped: no job may hand it text any more (row 1337)
+            end_children()  # a wipe came in between: no job may hand it text any more (row 1337)
     _record_start_attempt({
         "at": time.time(),
         "event": "spawned",

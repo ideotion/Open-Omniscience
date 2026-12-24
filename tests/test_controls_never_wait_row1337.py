@@ -448,8 +448,9 @@ def test_an_import_under_way_starts_no_new_reader_after_a_wipe(monkeypatch, tmp_
         return {"status": "skipped", "filename": filename, "reason": "x"}
 
     monkeypatch.setattr(pdf_import, "ingest_pdf_bytes", wiped_during_the_second)
-    pdf_import.ingest_pdf_files(None, paths, extractor=object(), source=object())
+    tally = pdf_import.ingest_pdf_files(None, paths, extractor=object(), source=object())
     assert read == ["0.pdf", "1.pdf"]
+    assert tally["received"] == tally["skipped"] == 4 and [r["reason"] for r in tally["results"][2:]] == [children.WIPED] * 2, "the rest are named, not forgotten"
     pdf_import.ingest_pdf_blobs(None, [("a.pdf", b"")], extractor=object(), source=object())
     assert len(read) == 2
 
@@ -462,6 +463,12 @@ def test_an_import_under_way_starts_no_new_reader_after_a_wipe(monkeypatch, tmp_
     with pytest.raises(rp.PoolUnavailable):
         keeper.acquire(n_workers=1, extractor_name="baseline", gazetteer=None)
     assert not rp._LIVE_POOLS
+    from src.llm import ollama_lifecycle
+
+    monkeypatch.setattr(ollama_lifecycle, "is_running", lambda *a, **k: False)
+    monkeypatch.setattr(ollama_lifecycle, "binary_path", lambda: "/nowhere/ollama")
+    with pytest.raises(ollama_lifecycle.OllamaLifecycleError, match="open the app again"):
+        ollama_lifecycle.start()
 
 
 def test_no_page_goes_to_the_ocr_engine_after_a_wipe(monkeypatch):

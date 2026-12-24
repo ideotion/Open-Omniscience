@@ -39,6 +39,8 @@ _ENDERS: tuple[tuple[str, Callable[[Any], object]], ...] = (
     ("src.analytics.reindex_parallel", lambda module: module.stop_forkserver()),  # the workers' parent: last, as it is asked to stop and waited for up to 5 s
 )
 _NO_MORE = threading.Event()
+#: Why a child, or an import that needs one, was refused.
+WIPED = "an emergency wipe was started: open the app again"
 
 
 def start_no_more() -> None:

@@ -314,6 +314,7 @@ def _clear_network_kill_switch():
         deadline = time.monotonic() + 15
         while lanes._AT_ONCE.busy() and time.monotonic() < deadline:
             time.sleep(0.01)
+        assert not lanes._AT_ONCE.busy(), "a control job of this test is still running"
     children = sys.modules.get("src.safety.children")
     if children is not None:
         children._NO_MORE.clear()

@@ -343,13 +343,21 @@ def _pool_context() -> Any:
 
 
 def _register_pool(pool: ProcessPoolExecutor) -> None:
-    from src.safety.children import may_start
-
     with _LIVE_POOLS_LOCK:
         _LIVE_POOLS.add(pool)
-    if not may_start():  # after the registering, so a wipe that comes in between finds it (row 1337); a pool starts its workers with its first task
+    try:
+        _refuse_after_a_wipe()  # after the registering, so a wipe that comes in between finds it; a pool starts its workers with its first task
+    except PoolUnavailable:
         _unregister_pool(pool)
-        raise PoolUnavailable("the library was wiped")
+        raise
+
+
+def _refuse_after_a_wipe() -> None:
+    """Row 1337: no worker starts once an emergency wipe was accepted."""
+    from src.safety.children import WIPED, may_start
+
+    if not may_start():
+        raise PoolUnavailable(WIPED)
 
 
 def _unregister_pool(pool: ProcessPoolExecutor) -> None:
@@ -563,6 +571,7 @@ class DrainPool:
                 self.shrunk += 1
             if self._pool is not None:
                 self._close_locked(abandon=False)
+            _refuse_after_a_wipe()  # asked before the start method is tried out, which starts a worker too
             ctx = _pool_context()
             pool = ProcessPoolExecutor(
                 max_workers=n_workers,
@@ -1036,6 +1045,7 @@ def precompute_batch(
         if drain_pool is not None:
             pool = drain_pool.acquire(n_workers=n_workers, extractor_name=extractor_name, gazetteer=gazetteer)
         else:
+            _refuse_after_a_wipe()
             ctx = _pool_context()
             pool = ProcessPoolExecutor(
                 max_workers=n_workers,
