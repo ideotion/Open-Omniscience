@@ -1,6 +1,6 @@
 # Changelog
 
-> The repository’s **default branch is `main`** (permanently, since 2026-07-15 — the branch name and the version number are independent). Historically each cycle branch `0.0N` produced release `0.0.N`, the consolidated `0.09` cycle produced **`0.1.0`, the first alpha**, and since then each `0.N` cycle has closed with **`v0.N.0`** — the `0.2` cycle produced **`0.2.0`, data safety at scale** (tagged `v0.2.0` after the live-corpus P0 validation), the `0.3` cycle produced **`0.3.0`, measured & verified** (tagged `v0.3.0`), the `0.4` cycle produced **`0.4.0`, living sources** (tagged `v0.4.0`), the `0.5` cycle produced **`0.5.0`, the investigator's desk** (tagged `v0.5.0`), the `0.6` cycle produced **`0.6.0`, elections and climate, plus breadth** (its `v0.6.0` tag commit is `cd65cb990`, on its release line), and the `0.7` cycle produces **`0.7.0`, medical papers, subnational law and the widening** (see the README’s version note and CONTRIBUTING’s cycle↔version table).
+> The repository’s **default branch is `main`** (permanently, since 2026-07-15 — the branch name and the version number are independent). Historically each cycle branch `0.0N` produced release `0.0.N`, the consolidated `0.09` cycle produced **`0.1.0`, the first alpha**, and since then each `0.N` cycle has closed with **`v0.N.0`** — the `0.2` cycle produced **`0.2.0`, data safety at scale** (tagged `v0.2.0` after the live-corpus P0 validation), the `0.3` cycle produced **`0.3.0`, measured & verified** (tagged `v0.3.0`), the `0.4` cycle produced **`0.4.0`, living sources** (tagged `v0.4.0`), the `0.5` cycle produced **`0.5.0`, the investigator's desk** (tagged `v0.5.0`), the `0.6` cycle produced **`0.6.0`, elections and climate, plus breadth** (its `v0.6.0` tag commit is `9e9570ab6`, on its release line), and the `0.7` cycle produces **`0.7.0`, medical papers, subnational law and the widening** (see the README’s version note and CONTRIBUTING’s cycle↔version table).
 
 ## 0.7.0 — medical papers, subnational law and the widening (the `0.7` cycle, version set 2026-12-19)
 
@@ -35,10 +35,6 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
 
 ### Known in this release
 
-- **Exports from filtered searches** (row 1180): an evidence bundle or methods appendix made from the analysis
-  window, or from a search narrowed with the Search tab's source, language or date filters, holds the whole query,
-  not those filters. The evidence bundle's review before saving says so (the methods appendix does not); carrying
-  the filters into the file is still to come.
 - **A Pillow advisory** (row 1242): Pillow 13.0.0, which this release and 0.6.0 ship, has an advisory
   (GHSA-rr9w-vmjp-9cg9) for a crash in its ImageMath divide and modulo, with no fixed Pillow yet. The app and the
   libraries it installs to run never use ImageMath, so the app is not affected; the dependency audit ignores this one
@@ -66,31 +62,18 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
 - **Annotations restored from a backup** (rows 1342, 1343): Treat the author shown for an annotation restored from a
   backup as unverified, and if you restored a backup that was not yours, do not export annotations from that
   installation until 0.8.
-- **Key file left by an interrupted export** (row 1331): An interrupted export could leave the signing key file and
-  your annotations unencrypted in a hidden folder on the backup drive. If an export was interrupted and none is
-  running, look in the export's dated folder for a hidden folder whose name starts with `.bak-build-` and delete it.
-  This is in 0.2.0 to 0.7.0.
+- **Key file left by an earlier interrupted export** (row 1331): an export interrupted in 0.2.0 to 0.6.0 could leave
+  the signing key file and your annotations unencrypted in a hidden folder on the backup drive. This version no longer
+  does that. On Linux, an export removes such folders beside it when their record shows they are this computer's; on
+  Windows and macOS, and for any other, look in the old export's dated folder for a hidden folder whose name starts
+  with `.bak-build-` and delete it when no export is running.
 - **Airplane mode after pressing Update**: If you switch airplane mode on after pressing Update, the update still
   downloads once the app closes. This is in 0.6.0 and 0.7.0. A fix is planned for 0.8.
-- **Publication times lost on some pages**: an article whose web address contains a full date (such as /2026/12/20/)
-  is stored with that date at 00:00 UTC, even when its page states the exact time. The stored time can be from about
-  14 hours late to 36 hours early, and where the date in the address is not the publication day, the article is filed
-  under the wrong day. A page that gives its time only in JSON-LD or a `<time>` element also loses the time and keeps
-  the day. "Who was first" statements (the echoed-story card, a source's novelty, a claim's timeline) can therefore
-  name the wrong outlet: do not rely on them for articles of the same day. In 0.2.0 to 0.5.0 the publication time of
-  every web article is 00:00.
-- **Near-identical text is misjudged**: The app can say that articles carry near-identical text when they share only a
-  passage, and can miss real copies. In our test at the level the Latest list uses, it joined 3 % of pairs with an
-  overlap of 10 % and 32 % of pairs with an overlap of 50 %, and missed 11 % of pairs with an overlap of 90 % (the
-  overlap counts shared runs of five words). This affects: how the Latest list folds copies ("also reported by N
-  more"); the Home cards Echo chamber, One story N outlets, Lonely signal, Recycled claim, Disputed chronology,
-  Copypasta and Model legislation, with any copy of them pinned to a draft or saved in a bulletin; the
-  source-integrity desk, story prominence and the coordination line of a source profile; the near-identical groups in
-  Explore; near-identical laws; and, from 0.5.0, the number of independent paths in Claims, including in a signed
-  trail bundle. The "sharing host X" words on the Echo chamber card and the desk are also wrong: X is one member's own
-  website, not a shared one. Until you have the fix, open the articles before you rely on any of these. The
-  "near-identical copies" note at the top of an article you open is affected in 0.2.0 to 0.5.0 and not since 0.6.0,
-  which compares the texts exactly. Present in 0.2.0 to 0.7.0.
+- **Publication times of articles already stored** (row 1406): new articles get the time their page states, but
+  articles stored by 0.2.0 to 0.6.0 keep the date they were given: where the web address contains a full date, that
+  date at 00:00 UTC, which can be the wrong day; in 0.2.0 to 0.5.0 every web article has 00:00. Cards and claim trails
+  no longer say which article of a day came first when only the day is known. Do not rely on an order within a day for
+  those older articles.
 - **Two spellings of one country in posted custody metadata** (row 1348): Metadata that a program posts to the custody
   log keeps only one of two entries when a map called "jurisdictions" names one country in two spellings ("fr" and
   "FRA") with values that are not numbers. The app's own custody entries carry no such map. This is new in 0.7.0.
@@ -122,14 +105,14 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   had content, look in its data folder for older unencrypted copies: files named `pre-encrypt-….db` and
   `pre-restore-….db`, and, if the library was repaired or rebuilt before you encrypted it,
   `open_omniscience.damaged-….db` and `open_omniscience.pre-rebuild-….db` (delete those two only once your library
-  opens and works). In 0.6.0 and 0.7.0 the encryption panel's "Every store is encrypted" says too much: it covers the
-  app's own stores, not these copies, and it does not mention the `pre-restore` ones. Delete a `pre-encrypt` file only
-  when the panel shows the store it is a copy of as encrypted; its name ends with that store's file name,
-  `open_omniscience.db` for your library. If an attempt to encrypt reported a failure, keep the file that attempt
-  made. Keep every `pre-restore` file made since the last import that completed and whose check found no problem; you
-  can delete the older ones. The app itself removes older `pre-restore` files, so copy one elsewhere if you may need
-  it. Do not delete `anchors.db` or the `keys` folder: the app uses them, and they can also be unencrypted. The files
-  are left in 0.2.0 to 0.7.0.
+  opens and works). The encryption panel now names these kinds of files and says that they are not encrypted; in 0.6.0
+  its "Every store is encrypted" said too much. The app does not look for them or remove them for you. Delete a
+  `pre-encrypt` file only when the panel shows the store it is a copy of as encrypted; its name ends with that store's
+  file name, `open_omniscience.db` for your library. If an attempt to encrypt reported a failure, keep the file that
+  attempt made. Keep every `pre-restore` file made since the last import that completed and whose check found no
+  problem; you can delete the older ones. The app itself removes older `pre-restore` files, so copy one elsewhere if
+  you may need it. Do not delete `anchors.db` or the `keys` folder: the app uses them, and they can also be
+  unencrypted. The files are left in 0.2.0 to 0.7.0.
 - **Installed between 22 December and this release** (row 1384): If you installed the app from the project page
   between 22 December 2026 and this release, it says it is up to date when it is not. Run the installer again.
 - **The Full uninstall can delete a library placed in the app folder by hand** (row 1506): If you set `DATABASE_URL`
@@ -175,24 +158,10 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   custody log shows a post-quantum half that the backup does not hold.
 - **Custody chain names in a backup** (row 1306): a backup can give its custody chains any name it likes; the name
   proves nothing about who signed them.
-- **A crafted backup can carry wrong article hashes** (row 1313): after you restore a backup made to mislead, the
-  methods appendix can print a wrong "Content SHA-256", and a genuine text can be skipped as already stored (0.2.0
-  on). "Record them, marked late" in the custody log can then sign a wrong hash (0.4.0 on). No verification passes
-  falsely. Restore only backups you trust.
-- **What the evidence review says about other languages and NEAR** (rows 1256, 1257): for a search with a quoted
-  phrase, a prefix, a NEAR group or a filter, the evidence review and the methods appendix can say that no word of the
-  search has forms in other languages when some do, and the appendix states the default NEAR distance even where the
-  search gives its own. The articles in the file are the right ones.
-- **A signed evidence file can be newer than its review** (row 1314): when a signed evidence file is saved, only its
-  articles are compared with the review. If the way the search is read (for example the default NEAR distance) changed
-  between the review and the save, the file holds the newer one.
-- **A dossier's signed file can be newer than its review** (row 1319): when the signed evidence file of an item's
-  dossier is saved, only the number of its articles (and of those left out) is compared with the review. If the
-  dossier's own names, totals or places change between the review and the save, the file holds the newer ones. Nor
-  does the save notice a signing key that was replaced since the review (row 1332): the message after saving shows the
-  key that signed. Compare the file with the dossier page, and the key with the review, after saving. Affected: 0.6.0
-  and 0.7.0.
-### Updating from 0.6.0
+- **A crafted backup can carry wrong article hashes** (row 1313): after you restore a backup made to mislead, a
+  genuine text can be skipped as already stored (0.2.0 on), and "Record them, marked late" in the custody log can sign
+  a wrong hash (0.4.0 on). No verification passes falsely, and the methods appendix now computes its hashes from the
+  stored text and marks a kept hash that does not match. Restore only backups you trust.
 
 - **Scripts that call the app** (row 1078): every request that changes something must now carry the token the
   app makes at each start, in the `X-OO-Action-Token` header; the app's own pages send it for you. Read it again
@@ -210,10 +179,9 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
 - **Bundles made from large searches** (rows 1135, 1136): bundles and appendices made by 0.2.0 to 0.6.0 from a
   search over 20,000 matches held only the best 20,000; make them again with 0.7.0, which holds every match or
   refuses past 100,000.
-- **Bundles made from searches Search widened to other languages** (row 1214): bundles and appendices made by 0.4.0
-  to 0.6.0 from a search read its words literally and could hold fewer articles than Search listed; make them again
-  with 0.7.0, which reads the query as Search reads it (not the Search tab's source, language or date filters: row
-  1180).
+- **Bundles made from searches Search widened to other languages** (row 1214): bundles and appendices made by 0.4.0 to
+  0.6.0 from a search read its words literally and could hold fewer articles than Search listed; make them again with
+  0.7.0, which reads the query as Search reads it and applies the filters set beside it (row 1223).
 - No analysis stage changed version in this release, so no re-analysis is asked for.
 
 ### Security and privacy
@@ -280,14 +248,13 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
 - **Signed evidence** (rows 1135, 1136, 1189, 1202, 1180 part): bundles and appendices made from a search hold every
   match and say so, or are refused past 100,000 matches; a save from a list or a dossier is checked against the very
   articles the review showed, not only their count; an article id too large for the database is refused as an invalid
-  request; the review says that date, source and language filters are not applied. (Leaving out set-aside articles,
-  rows 1178 and 1188, shipped in 0.6.0.)
+  request; the source, language and date filters are carried into the file (row 1223, below). (Leaving out set-aside
+  articles, rows 1178 and 1188, shipped in 0.6.0.)
 - **Evidence from a search reads the query as Search does** (row 1214): a methods appendix or signed evidence bundle
   made from a search holds exactly the articles the query matches as Search reads it, including the forms in other
-  languages Search adds, the meanings you pinned and the NEAR distance (the Search tab's source, language and date
-  filters still do not reach the file: row 1180); the file records how the search was read, and saving a signed
-  evidence bundle is refused if the search matches other articles since its review. In 0.4.0 to 0.6.0 these files read
-  the query's words literally, so they could hold fewer articles than Search listed.
+  languages Search adds, the meanings you pinned and the NEAR distance; the file records how the search was read, and
+  saving a signed evidence bundle is refused if the search matches other articles since its review. In 0.4.0 to 0.6.0
+  these files read the query's words literally, so they could hold fewer articles than Search listed.
 - **Capped CSV exports say so** (row 1137): every row of a search's CSV export says whether the search reached its
   cap ("Cap Applied") and how many articles matched in total ("Matches Total", empty when that could not be
   counted), and such a file is named
@@ -352,6 +319,56 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   hyphenated word, a prefix, a NEAR group or a filter, the review and the methods appendix name those parts as
   searched as typed, and list the distance each NEAR group set for itself. Only development builds of 0.7.0 said
   otherwise; no release did.
+- **Airplane mode, Stop and the wipe act at once** (row 1337; #2793): airplane mode, Stop collection, the power button
+  and the emergency wipe no longer wait behind slow searches or exports, and going offline wins over an earlier
+  request to go online that is still waiting. With 60 large exports asked for at once, each control took about 31
+  seconds; now a second at most. The emergency wipe takes the app offline first, leaves it offline if the erase fails,
+  and ends the helper processes and the AI servers the app started. The app makes one article export at a time and
+  refuses a second until the first has finished. Affected: 0.2.0 to 0.6.0.
+- **Feeds read in a separate, limited process** (rows 1339, 1341; #2805): RSS and Atom feeds are read in a process of
+  their own, held to limits of time, memory and size, and ended at once by Stop, airplane mode, the panic wipe or
+  closing the app. A feed that could not be read is shown as such in Coverage and tried again later; it never counts
+  against its source. Feeds written in UTF-16, which used to look empty, now give their articles.
+- **robots.txt read within limits** (row 1407; #2805): a site's robots.txt is read within limits of size, time and
+  number of rules. When it cannot be read whole, the app fetches nothing from that site until it has asked again. An
+  address of more than 8,192 characters is not fetched.
+- **An import leaves your settings alone** (row 1487): importing a backup no longer changes this computer's settings.
+  Before, when you had never saved your own, an import could take over the backup's: the fetch mode and proxy, topic
+  discovery, custody anchoring, automatic collection, and preferences, AI settings included. They now stay in the
+  backup, and the report names the files left there. If the data folder still holds a settings file from such an
+  import, the app names once the areas where your settings are not the defaults: check that they are your own choice.
+  Affected: 0.2.0 to 0.6.0.
+- **An export keeps your key file off the drive** (row 1331): the signing key file, annotations, settings files, logs
+  and the custody log are prepared in the app's own data folder and no longer placed unencrypted on the backup drive
+  while an export runs. An export therefore needs some free space on the app's disk too, and says so when it is short.
+  If your library is not encrypted, the export window says that a temporary unencrypted copy may be on the drive while
+  it runs. Affected: 0.2.0 to 0.6.0.
+- **What the encryption panel covers** (row 1390): the panel no longer says "Every store is encrypted". It says which
+  stores are, and names what is not: older copies left from before the library was encrypted, and ordinary files such
+  as annotations, bulletins, word lists, logs and downloads. No further file is encrypted or removed by this change.
+  Affected: 0.6.0.
+- **Files made to be slow to read** (rows 1387 to 1389): a page, a Wikipedia text or an evaluation file made to be
+  hard to read no longer keeps the app busy: names, wiki headings and links are read once, in order, with the same
+  results.
+- **Requests that read a folder you choose** (row 1508): The three requests that read a folder you choose (the folder
+  picker, the import checklist and the backup panel) now answer only the app's own page and programs on this computer.
+- **Links ask before they open** (row 1330; #2792): the reader's "view this revision" link (0.4.0 to 0.6.0) and the
+  links of a bulletin opened from the app (0.3.0 to 0.6.0) opened the outside site without asking. Every link to
+  another site now asks in both.
+- **What you review is what is signed** (rows 1314, 1319, 1332): saving a signed evidence file is refused, with the
+  reason, and the review is shown again when the way the search is read, the dossier's own names, totals or places, or
+  the signing key changed since the review. In 0.6.0 a dossier that changed, and in 0.5.0 and 0.6.0 a replaced key,
+  signed unseen.
+- **Filters reach the exported file** (rows 1223, 1335; #2767, #2794): a signed evidence bundle or a methods appendix
+  holds only the articles that pass the filters set beside the query (source, language, dates and the advanced ones),
+  and the file, its review and the appendix name each filter. The analysis window's "Show" choice narrows its CSV,
+  JSON, appendix and signed files too, and "Cited sources" shows only cited sources. Before, in 0.2.0 to 0.6.0, the
+  files ignored both. A view that includes quarantined items cannot be exported as shown and says so.
+- **The methods appendix shows notes and titles as they are** (rows 1181, 1313; #2766, #2767): notes are printed in a
+  block of their own, and a title, source name or address stays on its table row, so none can pass for a part of the
+  appendix, a link or an image. The Content SHA-256 is computed from the stored text, and a new column says what the
+  hash kept with the article is. Before, in 0.2.0 to 0.6.0, the kept hash was printed as the text's own, which it
+  often is not.
 - **Uninstall on a pip install** (row 1288; also on the 0.6.0 release line): the Full and Secure uninstall modes
   deleted the whole Python packages folder the app was installed into when it was installed with pip from a wheel or
   source archive on the Releases page. The app folder is now deleted only when it is the app's own install folder;
@@ -549,6 +566,30 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
 - **The convergence scan** behind the Home briefing and the alert strip (row 1113) keeps a compact list per place:
   on a synthetic 300,000-article library, 750 MiB to 112 MiB for the alert strip and 830 MiB to 295 MiB for the
   briefing, with the same results.
+- **Helper processes end with the app** (row 1329; #2793): when the app was stopped abruptly while it re-analysed your
+  library or an import, its helper processes stayed in memory, about 2 GB on a 4-core computer, until you restarted
+  the computer, and each restart of the app added more. They now stop with it. After updating, restart the computer
+  once if the app crashed before. Affected: 0.3.0 to 0.6.0.
+- **Starting the app twice** (row 1336; #2793): a second start on the same address says that the app is already
+  running, gives its address and stops. Before, it marked the running session as closed normally, so a later crash
+  went unreported and, since 0.5.0, the database check after a crash was skipped. A start right after closing waits up
+  to 50 seconds for the old one to finish. Affected: 0.2.0 to 0.6.0.
+- **Imports with carried analysis** (row 1381; #2804): the merge step no longer slows down out of proportion as the
+  backup grows: for 10,000 articles in 12 languages it took 81.5 s before and 18.6 s now (4 processors, an unencrypted
+  synthetic library), with the same rows written.
+- **Near-identical text** (row 1402; #2800): copies are found far more reliably. At the level the Latest list uses,
+  our test joined 3 % of pairs with an overlap of 10 % and missed 11 % of pairs with an overlap of 90 %; now none of
+  either. The overlap counts shared runs of five words, so a copy with one word in twenty changed is still usually not
+  joined. Groups, copy counts and independent-path counts can change after the update. A lead pinned to the draft, a
+  card in a saved bulletin and a collapse you applied are kept and marked. Affected: 0.2.0 to 0.6.0.
+- **Publication times** (row 1406; #2799): a new article is stored with the publication time its page states in its
+  publication tags or article data. Before, a date in the web address was used instead, at midnight, and could be the
+  wrong day. An article that gives a day but no time is shown as a day, and no card, claim trail or source profile
+  says which article of that day came first. Affected: 0.2.0 to 0.6.0.
+- **Comparing versions on a law's reader page** (row 1376; #2794): the comparison stayed on "Loading…" for any law
+  with a recorded change (0.5.0 and 0.6.0); it now works.
+- **A setting that did nothing** (row 1312; #2794): "Start automatically on launch" is gone: it was saved but never
+  used. The app always starts in airplane mode with collection off.
 - **Memory handed back** (rows 1114, 1119): after a briefing or alert refresh, a bulk qualification run or a
   diagnostics archive, freed memory goes back to the system on Linux with glibc; memory snapshots name the route a
   request served, by its template only.
