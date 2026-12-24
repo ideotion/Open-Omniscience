@@ -554,6 +554,7 @@ def build_manifest(
     dossier: dict | None = None,
     scope: dict | None = None,
     listed: dict | None = None,
+    library_read: dict | None = None,
 ) -> dict:
     """Build the unsigned manifest (items + Merkle root + metadata).
 
@@ -573,7 +574,10 @@ def build_manifest(
     ``listed`` (row 1178, R1097): for an explicit id list or a dossier's joined articles (row 1188), ``{"count": n, "left_out": {...}}``: ``count`` is the number
     of listed articles the gate kept, which must be the number written (else refused, as for a scope), and
     ``left_out`` is recorded as ``manifest.left_out`` when any listed article was left out (quarantined, or from a
-    source being deleted), so the file itself says what it does not hold and why."""
+    source being deleted), so the file itself says what it does not hold and why.
+
+    ``library_read`` (row 1525): the moment the library was read at, and what was read from another store
+    (``src.reporting.signed_read.SignedRead.record``), written as ``manifest.library_read``."""
     items = [_article_item(a) for a in articles]
     if listed is not None and not _same_count(listed.get("count"), len(items)):
         raise ScopeIncomplete("refused: an evidence bundle holds exactly the listed articles the review showed")
@@ -606,6 +610,8 @@ def build_manifest(
         manifest["scope"] = scope
     if listed is not None and any(int(v) for v in (listed.get("left_out") or {}).values()):
         manifest["left_out"] = {k: int(v) for k, v in listed["left_out"].items()}
+    if library_read is not None:
+        manifest["library_read"] = library_read
     return manifest
 
 

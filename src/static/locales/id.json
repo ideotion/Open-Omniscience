@@ -1609,6 +1609,7 @@
   "Counting every keyword mention in the background since {t}; the other figures are exact now.": "Menghitung setiap sebutan kata kunci di latar belakang sejak {t}; angka lainnya sudah akurat.",
   "Counting keyword mentions per day: {day} of {days}": "Menghitung sebutan kata kunci per hari: {day} dari {days}",
   "Counting the articles this search matches took too long, so nothing was written. Narrow the search (more words, or source: for one source) and try again.": "Menghitung artikel yang cocok dengan pencarian ini memakan waktu terlalu lama, sehingga tidak ada yang ditulis. Persempit pencarian (kata tambahan, atau source: untuk satu sumber) lalu coba lagi.",
+  "Reading the library for this file took too long, so nothing was written. Choose fewer articles or narrow the search, and try again.": "Membaca pustaka untuk berkas ini memakan waktu terlalu lama, sehingga tidak ada yang ditulis. Pilih lebih sedikit artikel atau persempit pencarian, lalu coba lagi.",
   "Counting…": "Menghitung…",
   "Countries": "Negara",
   "Countries / floor": "Negara / ambang",

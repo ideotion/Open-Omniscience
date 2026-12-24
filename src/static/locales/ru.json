@@ -1609,6 +1609,7 @@
   "Counting every keyword mention in the background since {t}; the other figures are exact now.": "Все упоминания ключевых слов считаются в фоне с {t}; остальные цифры уже точны.",
   "Counting keyword mentions per day: {day} of {days}": "Подсчёт упоминаний ключевых слов по дням: {day} из {days}",
   "Counting the articles this search matches took too long, so nothing was written. Narrow the search (more words, or source: for one source) and try again.": "Подсчёт статей, подходящих под этот поиск, занял слишком много времени, поэтому ничего не записано. Сузьте поиск (дополнительные слова или source: для одного источника) и попробуйте снова.",
+  "Reading the library for this file took too long, so nothing was written. Choose fewer articles or narrow the search, and try again.": "Чтение библиотеки для этого файла заняло слишком много времени, поэтому ничего не записано. Выберите меньше статей или сузьте поиск и попробуйте снова.",
   "Counting…": "Подсчёт…",
   "Countries": "Страны",
   "Countries / floor": "Страны / порог",

@@ -188,6 +188,18 @@ def dossier_selection(session, qid: str, lang: str = "en") -> DossierSelection |
     return DossierSelection(article_ids=ids, block=_stable(block), left_out=left_out)
 
 
+def read_separately(block: dict) -> list[str]:
+    """Row 1525: the parts of the block that come from another store than the articles' own, so they were read a moment
+    apart from them and the file says so."""
+    lanes = {r.get("key"): (r.get("lane") or {}) for r in block.get("rails") or [] if isinstance(r, dict)}
+    out = []
+    if lanes.get("wikipedia", {}).get("pages"):
+        out.append("the Wikipedia pages listed (the Wikipedia lane's own store)")
+    if lanes.get("map", {}).get("objects"):
+        out.append("the map objects listed (the OpenStreetMap lane's own store)")
+    return out
+
+
 def plan_summary(sel: DossierSelection) -> dict:
     """What the review screen lists about the dossier part of the file, before it is written."""
     b = sel.block

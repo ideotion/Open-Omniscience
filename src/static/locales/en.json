@@ -1609,6 +1609,7 @@
   "Counting every keyword mention in the background since {t}; the other figures are exact now.": "Counting every keyword mention in the background since {t}; the other figures are exact now.",
   "Counting keyword mentions per day: {day} of {days}": "Counting keyword mentions per day: {day} of {days}",
   "Counting the articles this search matches took too long, so nothing was written. Narrow the search (more words, or source: for one source) and try again.": "Counting the articles this search matches took too long, so nothing was written. Narrow the search (more words, or source: for one source) and try again.",
+  "Reading the library for this file took too long, so nothing was written. Choose fewer articles or narrow the search, and try again.": "Reading the library for this file took too long, so nothing was written. Choose fewer articles or narrow the search, and try again.",
   "Counting…": "Counting…",
   "Countries": "Countries",
   "Countries / floor": "Countries / floor",

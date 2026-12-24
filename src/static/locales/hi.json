@@ -1609,6 +1609,7 @@
   "Counting every keyword mention in the background since {t}; the other figures are exact now.": "{t} से हर कीवर्ड उल्लेख की गिनती पृष्ठभूमि में चल रही है; बाकी आँकड़े अभी सटीक हैं।",
   "Counting keyword mentions per day: {day} of {days}": "कीवर्ड के उल्लेख प्रतिदिन गिने जा रहे हैं: {days} में से {day}",
   "Counting the articles this search matches took too long, so nothing was written. Narrow the search (more words, or source: for one source) and try again.": "इस खोज से मेल खाने वाले लेखों की गिनती में बहुत समय लगा, इसलिए कुछ भी नहीं लिखा गया। खोज को सीमित करें (और शब्द, या एक स्रोत के लिए source:) और फिर से प्रयास करें।",
+  "Reading the library for this file took too long, so nothing was written. Choose fewer articles or narrow the search, and try again.": "इस फ़ाइल के लिए लाइब्रेरी पढ़ने में बहुत समय लगा, इसलिए कुछ भी नहीं लिखा गया। कम लेख चुनें या खोज को सीमित करें और फिर से प्रयास करें।",
   "Counting…": "गणना हो रही…",
   "Countries": "देश",
   "Countries / floor": "देश / सीमा",

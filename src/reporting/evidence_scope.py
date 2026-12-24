@@ -39,7 +39,12 @@ from src.database.fts import (
     search_ids,
     search_total,
 )
-from src.database.maintenance import MemoryShort, StatementTimeout, statement_deadline
+from src.database.maintenance import (
+    MemoryShort,
+    StatementTimeout,
+    deadline_expired,
+    statement_deadline,
+)
 from src.database.models import Article
 from src.database.stand_in import not_a_stand_in_article
 from src.monitoring.secret_scrub import http_detail
@@ -140,15 +145,15 @@ SCOPE_COUNT_TIMEOUT = (
 )
 
 
-def _scope_deadline_refusal(exc: StatementTimeout) -> HTTPException:
+def _scope_deadline_refusal(exc: StatementTimeout, said: str = SCOPE_COUNT_TIMEOUT) -> HTTPException:
     """Row 1179: a scope count stopped by the statement deadline (or the memory stop) is a 503 that says so; nothing is
-    written, as for every other refusal before the key."""
+    written, as for every other refusal before the key. ``said``: the sentence for the time limit (row 1525 has its own)."""
     if isinstance(exc, MemoryShort):
         # its message is our own text (the reason and the memory figures, no query, no SQL), but http_detail reduces
         # it to the class name when the stop came mid-read, because the driver's interrupt is chained under it: an
         # unchained copy keeps the words and still passes the scrub
         return HTTPException(status_code=503, detail=http_detail(MemoryShort(f"{exc}. Nothing was written.")))
-    return HTTPException(status_code=503, detail=SCOPE_COUNT_TIMEOUT)
+    return HTTPException(status_code=503, detail=said)
 
 
 def query_scope_ids(
@@ -307,6 +312,8 @@ def iter_articles(
     source whose delete is open, R856 (4)), so an article set aside or leaving after the ids were read is not written as
     a match; the caller then sees fewer articles than ids and refuses (:data:`SCOPE_CHANGED`)."""
     for start in range(0, len(ids), chunk):
+        if deadline_expired(db):  # row 1525: SQLite is not interrupted between short statements
+            raise StatementTimeout("the read of the chosen articles ran past its limit")
         part = list(ids[start : start + chunk])
         q = db.query(Article).filter(Article.id.in_(part), not_a_stand_in_article())
         if regate:

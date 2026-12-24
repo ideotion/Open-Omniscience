@@ -940,6 +940,7 @@ _S5_CHAINED_RAISES: dict[str, int] = {
     "src/llm/vllm_client.py": 7,  # +2 R688: server_kind chains the connection error when the server does not answer its /api/tags or /v1/models read
     # src/llm/vllm_lifecycle.py: 0 -- its one site (pip's unpack directory) now raises a fixed phrase "from None" and logs the detail
     "src/reporting/evidence_scope.py": 5,  # row 1135: the query refusal moved from src/api/reporting.py; row 1214: the field-only parse refusal (both through search_query_http_error, row 1198; detail via http_detail); row 1179: three deadline refusals (_scope_deadline_refusal: a fixed sentence, or an unchained MemoryShort copy through http_detail)
+    "src/reporting/signed_read.py": 1,  # row 1525: the read limit's refusal (_scope_deadline_refusal, as above)
     "src/safety/crypto.py": 4,
     "src/safety/settings.py": 1,
     "src/services/duckduckgo.py": 1,

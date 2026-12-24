@@ -1609,6 +1609,7 @@
   "Counting every keyword mention in the background since {t}; the other figures are exact now.": "{t} からキーワード言及の総数をバックグラウンドで集計中です。ほかの数値はすでに正確です。",
   "Counting keyword mentions per day: {day} of {days}": "キーワードの言及を日ごとに集計中: {days} 日中 {day} 日目",
   "Counting the articles this search matches took too long, so nothing was written. Narrow the search (more words, or source: for one source) and try again.": "この検索に一致する記事の数え上げに時間がかかりすぎたため、何も書き込まれていません。検索を絞り込んで（語を追加する、または source: で情報源を 1 つに限る）もう一度お試しください。",
+  "Reading the library for this file took too long, so nothing was written. Choose fewer articles or narrow the search, and try again.": "このファイルのためのライブラリの読み取りに時間がかかりすぎたため、何も書き込まれていません。記事の数を減らすか検索を絞り込んで、もう一度お試しください。",
   "Counting…": "集計中…",
   "Countries": "国",
   "Countries / floor": "国 / 下限",

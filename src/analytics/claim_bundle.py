@@ -266,7 +266,7 @@ def trail_privacy(session, ws: dict, article_ids: list[int], *, full_text: bool,
 
 
 def _readme(ws: dict, *, generated_at: str, full_text: bool, n_articles: int,
-            weather_members: int) -> str:
+            weather_members: int, library_read: dict | None = None) -> str:
     q = ws.get("query") or {}
     related = ws.get("related") or {}
     out = [
@@ -288,6 +288,8 @@ def _readme(ws: dict, *, generated_at: str, full_text: bool, n_articles: int,
         "and no model wrote any of it.",
         "",
         f"- Written: {generated_at} (UTC).",
+        *([f"- Library read at: {library_read['library_as_of']}; every article here is as it was at that moment."]
+          if library_read and library_read.get("one_state") else []),
         f"- Articles matched: {related.get('total')}; read for this trail: {n_articles}.",
         f"- Full text of each article: {'included' if full_text else 'left out (metadata and SHA-256 only)'}.",
         f"- Weather slices carried: {weather_members} (only slices this machine already held).",
@@ -370,12 +372,13 @@ def sample_checked_ids(session, ids: Iterable[int]) -> set[int]:
 
 
 def build_trail_bundle(session, ws: dict, *, full_text: bool = True, signer=None,
-                       now: datetime | None = None) -> tuple[bytes, dict]:
+                       now: datetime | None = None, library_read: dict | None = None) -> tuple[bytes, dict]:
     """Write the trail ``ws`` as a signed ZIP. Returns ``(zip_bytes, report)``.
 
     Built in memory: a trail is bounded (``MAX_TRAIL`` articles), and a bundle that never
     touches the disk cannot be left half-written. Raises :class:`TrailBundleError` when
-    there is nothing to carry.
+    there is nothing to carry. ``library_read`` (row 1525): the moment the trail and its articles were read at
+    (``src.reporting.signed_read``), signed in the manifest and said in the README.
     """
     from src.backup.attribution import attribution_dicts
     from src.bulletin.evidence import _attribution_markdown
@@ -434,7 +437,7 @@ def build_trail_bundle(session, ws: dict, *, full_text: bool = True, signer=None
         # Row 1085 (R1041): an article whose analysis an import carried by a sample is never signed as confirmed; its record says so.
         sampled = sample_checked_ids(session, present)
         add("README.md", _readme(ws, generated_at=generated_at, full_text=full_text,
-                                 n_articles=len(present), weather_members=len(weather)))
+                                 n_articles=len(present), weather_members=len(weather), library_read=library_read))
         add("trail.json", _json(ws))
         for aid in present:
             a, s = by_id[aid]
@@ -459,6 +462,9 @@ def build_trail_bundle(session, ws: dict, *, full_text: bool = True, signer=None
             "weather_slices": len(weather),
             "disclosure": DISCLOSURE,
             "attribution": attribution,
+            # Row 1525: one state of the library; the weather slices are cached files, read beside it
+            **({"library_read": {**library_read, **({"read_separately": ["the weather slices (cached files)"]} if weather else {})}}
+               if library_read is not None else {}),
             "members": members,
             "merkle_root": _merkle([m["sha256"] for m in members]),
             # Row 1085: how many of the articles' analysis is checked by sample, not confirmed (absent when none is).

@@ -1609,6 +1609,7 @@
   "Counting every keyword mention in the background since {t}; the other figures are exact now.": "Comptage de chaque occurrence de mot-clé en arrière-plan depuis {t} ; les autres chiffres sont exacts dès maintenant.",
   "Counting keyword mentions per day: {day} of {days}": "Décompte des mentions de mots-clés par jour : {day} sur {days}",
   "Counting the articles this search matches took too long, so nothing was written. Narrow the search (more words, or source: for one source) and try again.": "Le comptage des articles correspondant à cette recherche a pris trop de temps, donc rien n'a été écrit. Affinez la recherche (d'autres mots, ou source: pour une seule source) puis réessayez.",
+  "Reading the library for this file took too long, so nothing was written. Choose fewer articles or narrow the search, and try again.": "La lecture de la bibliothèque pour ce fichier a pris trop de temps, donc rien n'a été écrit. Choisissez moins d'articles ou affinez la recherche, puis réessayez.",
   "Counting…": "Comptage…",
   "Countries": "Pays",
   "Countries / floor": "Pays / seuil",

@@ -23,6 +23,7 @@ import pytest
 from src.api import action_token, selection_cut
 from src.database import encrypt_segments, encrypt_tool
 from src.llm import install_transport
+from src.reporting.signed_read import READ_TIMEOUT
 from tests.js_source_helper import function_source
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -72,7 +73,7 @@ def _page_list() -> list[str]:
 
 def _whole() -> list[str]:
     return [action_token.REFUSED, action_token.MISSING, install_transport.PAST_DEADLINE_REFUSAL, *_install_refusals(), *ENCRYPT_WHOLE,
-            selection_cut.CUT_EMPTY, selection_cut.CUT_EMPTY_UNCOUNTED]
+            selection_cut.CUT_EMPTY, selection_cut.CUT_EMPTY_UNCOUNTED, READ_TIMEOUT]
 
 
 def test_the_install_refusals_are_all_found():

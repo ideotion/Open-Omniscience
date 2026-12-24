@@ -239,6 +239,7 @@ def build_methods_markdown(
     ids_given: int | None = None,
     left_out: dict | None = None,
     reading: dict | None = None,
+    library_read: dict | None = None,
 ) -> str:
     """Render the appendix. ``articles`` are ORM Article rows (already selected), in id order, any iterable.
 
@@ -247,7 +248,8 @@ def build_methods_markdown(
     cannot hold, naming the count, rather than cutting it), so no "at least" figure is needed and none is printed.
     ``ids_given``: for an explicit id list, how many ids the request named, so ids that are not stored articles are
     accounted for rather than silently dropped. ``left_out`` (row 1178, R1097): listed articles left out because they are
-    quarantined or from a source being deleted, counted by reason; they are in neither the table nor the count."""
+    quarantined or from a source being deleted, counted by reason; they are in neither the table nor the count. ``library_read`` (row 1525):
+    the moment every figure and article here was read at."""
     now = datetime.now(UTC).isoformat(timespec="seconds")
     if isinstance(articles, list | tuple):
         articles = sorted(articles, key=lambda x: x.id)
@@ -285,6 +287,8 @@ def build_methods_markdown(
             lines.append(f"- **Left out:** {n_out} listed article(s), in neither the table nor the count: "
                          f"{lo.get('quarantined', 0)} set aside (quarantined), "
                          f"{lo.get('source_being_deleted', 0)} from a source being deleted.")
+    if library_read and library_read.get("one_state"):
+        lines.append(f"- **Library read at:** {library_read['library_as_of']}; every article and count here is as it was at that moment")
     lines.append(f"- **Corpus at generation time:** {corpus_total} stored articles"
                  + (f", published {corpus_range[0]} → {corpus_range[1]}"
                     if corpus_range[0] else ""))
