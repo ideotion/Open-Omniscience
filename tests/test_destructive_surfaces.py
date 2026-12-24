@@ -436,6 +436,7 @@ _REQUEST_EXEMPT = {
     "dismissRetiredMode": "clears one informational 'retired mode' notice flag in the scheduler config",
     "dismissDeletion": "R856 (2): sets aside the prompt for a deletion this copy did not start; nothing is deleted or restored, "
     "the intent stays, and the source reads 'partly deleted' until the person's own Delete (which confirms) finishes it",
+    "adoptedSettingsDismiss": "R1188: marks the one-time notice about settings from a backup read; no setting is touched",
     "floorClearedDismiss": "R1034: marks the one-time cleared-values notice read; the kept record and its CSV download stay "
     "(Settings, Import / export source list)",
     "dismissSettingsRepair": "clears one informational 'settings were repaired' notice in the scheduler config (row 94)",

@@ -1,151 +1,172 @@
 """Row 1487 (R1188): settings an import made by an earlier version may have brought in from a backup.
 
 Before row 1487 a restore placed a backup's settings files when this computer had none, and the app then read them as its own
-saved settings. The restore is fixed (``merge.merge_side_files``); this module finds what an earlier one may have left, so the
-person can be told ONCE. It names an area of settings only when all three hold:
+saved settings. The restore is fixed (``merge.merge_side_files``); this module lets the person be told ONCE. Two questions:
 
-* a saved import report says a restore placed that settings file;
-* the file is still in the data folder;
-* a value in it, different from the app's default, is the value in force now.
+* did an import here take, or already find in place, a settings file its backup held? Read from this library's own record of its
+  imports (``merge_batches.report_json``: every version writes it, and an import never brings one in);
+* which settings of that file are not the app's defaults now?
 
-It changes nothing and returns no value, only the fixed area codes. It cannot see a restore whose report was deleted or that kept
-none, or a file moved away since. It cannot tell a person's own backup from someone else's, which is why the notice says "may".
+It does not compare the file with the settings in force: a crafted file can spell a value so that the two differ (as text, or behind
+padding), and the notice would stay silent. So it can name a setting the person chose themselves, which is why its words only ask
+to check. It changes no setting and returns no value, only fixed area codes. It cannot see an import that was undone by putting
+the library's safety copy back.
 """
 
 from __future__ import annotations
 
 import json
-from pathlib import Path
+from dataclasses import asdict
+from pathlib import PurePosixPath
 from typing import Any
 
-#: Where the dismissed areas are kept. Under ``settings.`` so a later import carries it (``merge._CARRIED_SETTINGS_KEYS``).
-DISMISSED_KEY = "settings.adopted_notice"
+#: The last import the person was told about. Under ``settings.`` so a later import carries it (``merge._CARRIED_SETTINGS_KEYS``).
+SEEN_KEY = "settings.adopted_notice"
 
-CONNECTION = "connection"
+NETWORK = "network"
 DISCOVERY = "discovery"
 ANCHORING = "anchoring"
+CUSTODY = "custody"
 COLLECTION = "collection"
+AI = "ai"
+PREFERENCES = "preferences"
+AREAS = (NETWORK, DISCOVERY, ANCHORING, CUSTODY, COLLECTION, AI, PREFERENCES)
 
-#: Per settings file, its fields and the area each belongs to. ``None``: every field the scheduler settings have.
-_FIELDS: dict[str, dict[str, str] | None] = {
-    "safety_settings.json": {
-        "fetch_mode": CONNECTION,
-        "http_proxy": CONNECTION,
-        "http_proxies": CONNECTION,
-        "discovery_external_enabled": DISCOVERY,
-    },
-    "custody_settings.json": {"anchoring_mode": ANCHORING},
-    "scheduler_settings.json": None,
+#: Per settings file: its row, the area of the fields whose name starts so, and the area of every other field.
+_FILES: dict[str, tuple[str, dict[str, str], str]] = {
+    "safety_settings.json": ("settings.safety", {"discovery_external_enabled": DISCOVERY}, NETWORK),
+    "custody_settings.json": ("settings.custody", {"anchoring_mode": ANCHORING}, CUSTODY),
+    "scheduler_settings.json": ("settings.scheduler", {}, COLLECTION),
+    "app_settings.json": ("settings.app", {"ai_": AI, "llm_": AI}, PREFERENCES),
 }
-#: A settings file is a few kB; one larger than this is not read.
-_FILE_MAX = 4 * 1024 * 1024
+#: A record longer than this is not parsed: it counts as one that took every settings file.
+_RECORD_MAX = 64 * 1024 * 1024
+
+#: The answer for one library and its newest import, kept for this process: records do not change once written.
+_CACHE: dict[tuple[str, int, int], tuple[int, frozenset[str]]] = {}
 
 
-def _in_force(name: str) -> tuple[Any, Any]:
+def _file_named(name: str) -> str | None:
+    """The settings file a record's name reached. An older version kept the name as the backup spelled it (``./x``, other case)."""
+    parts = PurePosixPath(name.replace("\\", "/")).parts
+    last = parts[-1].casefold().rstrip(". ") if parts else ""
+    return last if last in _FILES else None
+
+
+def _files_taken(record: str) -> set[str]:
+    """The settings files one import took from its backup, or found here with the very same bytes."""
+    if len(record) > _RECORD_MAX:
+        return set(_FILES)
+    try:
+        report = json.loads(record)
+    except (ValueError, RecursionError):
+        return set(_FILES)  # a record nobody can read is not evidence that nothing was taken
+    side = report.get("side_files") if isinstance(report, dict) else None
+    state = side.get("state") if isinstance(side, dict) else None
+    out: set[str] = set()
+    for name, entry in state.items() if isinstance(state, dict) else ():
+        file = _file_named(name)
+        if file is None or not isinstance(entry, dict):
+            continue
+        # The same bytes here as in the backup: a name listed twice was placed by its first entry and reported by its second.
+        if entry.get("action") == "restored" or (entry.get("action") == "kept-local" and entry.get("differs") is False):
+            out.add(file)
+    return out
+
+
+def _seen() -> int:
+    from src.config.kv_store import kv_get_json_checked
+
+    rec = kv_get_json_checked(SEEN_KEY)
+    batch = rec.get("batch") if isinstance(rec, dict) else None
+    return batch if isinstance(batch, int) and not isinstance(batch, bool) else 0
+
+
+def _imports_since(seen: int) -> tuple[int, frozenset[str]]:
+    """The newest import after ``seen`` that took a settings file, and the files those imports took."""
+    from sqlalchemy import text
+
+    from src.database.session import engine
+
+    with engine.connect() as con:
+        newest = con.execute(text("SELECT COALESCE(MAX(id), 0) FROM merge_batches")).scalar() or 0
+        if newest <= seen:
+            return 0, frozenset()
+        key = (str(engine.url), seen, newest)
+        if key in _CACHE:
+            return _CACHE[key]
+        last, files = 0, set()
+        rows = con.execute(
+            text("SELECT id, substr(report_json, 1, :n) FROM merge_batches WHERE id > :seen "
+                 "AND instr(lower(report_json), '_settings.json') > 0 ORDER BY id"),
+            {"seen": seen, "n": _RECORD_MAX + 1},
+        )
+        for batch, record in rows:
+            taken = _files_taken(record)
+            if taken:
+                last = batch
+                files |= taken
+    _CACHE.clear()  # one library, one newest import: the earlier answers are never asked again
+    _CACHE[key] = (last, frozenset(files))
+    return _CACHE[key]
+
+
+def _in_force(file: str) -> tuple[Any, Any]:
     """The settings in force and the app's defaults, for one settings file."""
-    if name == "safety_settings.json":
+    if file == "safety_settings.json":
         from src.safety.settings import SafetySettings, load_settings
 
         return load_settings(), SafetySettings()
-    if name == "custody_settings.json":
+    if file == "custody_settings.json":
         from src.custody.settings import CustodySettings
         from src.custody.settings import load_settings as load_custody
 
         return load_custody(), CustodySettings()
-    from src.scheduler.settings import SchedulerSettings
-    from src.scheduler.settings import load_settings as load_scheduler
+    if file == "scheduler_settings.json":
+        from src.scheduler.settings import SchedulerSettings
+        from src.scheduler.settings import load_settings as load_scheduler
 
-    return load_scheduler(), SchedulerSettings()
+        return load_scheduler(), SchedulerSettings()
+    from src.config.app_settings import AppSettings
+    from src.config.app_settings import load_settings as load_app
 
-
-def _file_values(path: Path) -> dict:
-    try:
-        if path.is_symlink() or not path.is_file() or path.stat().st_size > _FILE_MAX:
-            return {}
-        data = json.loads(path.read_text("utf-8"))
-    except (OSError, ValueError, RecursionError):
-        return {}
-    return data if isinstance(data, dict) else {}
+    return load_app(), AppSettings()
 
 
-def _plain(value: Any) -> Any:
-    """A value as its settings file spells it: a tuple reads back as a list, and text is stored stripped."""
-    if isinstance(value, tuple):
-        return list(value)
-    return value.strip() if isinstance(value, str) else value
+def _changed_areas(files: frozenset[str]) -> list[str]:
+    from src.config.kv_store import kv_get_json_checked
+    from src.scheduler.settings import _REPAIR_NOTICE_UNCOUNTED
 
-
-def _same(a: Any, b: Any) -> bool:
-    a, b = _plain(a), _plain(b)
-    return type(a) is type(b) and bool(a == b)
-
-
-def _placed_by_a_restore(names: set[str]) -> set[str]:
-    """Which of ``names`` a saved import report says a restore placed."""
-    from src.backup.import_reports import _reports_dir
-    from src.backup.planted_check import _read_report
-
-    reports = _reports_dir()
     found: set[str] = set()
-    for p in sorted(reports.glob("*.json")) if reports.is_dir() else ():
-        side = (_read_report(p) or {}).get("side_files")
-        state = side.get("state") if isinstance(side, dict) else None
-        for name in names - found:
-            entry = state.get(name) if isinstance(state, dict) else None
-            if isinstance(entry, dict) and entry.get("action") == "restored":
-                found.add(name)
-        if found == names:
-            break
-    return found
-
-
-def adopted_areas() -> list[str]:
-    """The areas whose settings in force match a settings file an earlier restore placed. The cheap question comes first: the
-    reports are read only when such a file is there and one of its values is in force."""
-    from src.paths import data_dir
-
-    base = data_dir()
-    by_file: dict[str, set[str]] = {}
-    for name, fields in _FIELDS.items():
-        values = _file_values(base / name)
-        if not values:
-            continue
-        now, default = _in_force(name)
-        areas = {
-            fields[k] if fields is not None else COLLECTION
-            for k, v in values.items()
-            if (k in fields if fields is not None else hasattr(default, k))
-            and _same(v, getattr(now, k)) and not _same(v, getattr(default, k))
-        }
-        if areas:
-            by_file[name] = areas
-    if not by_file:
-        return []
-    placed = _placed_by_a_restore(set(by_file))
-    found = set().union(*(by_file[n] for n in placed)) if placed else set()
-    return [a for a in (CONNECTION, DISCOVERY, ANCHORING, COLLECTION) if a in found]
-
-
-def _dismissed() -> list[str]:
-    from src.config.kv_store import kv_get_json
-
-    rec = kv_get_json(DISMISSED_KEY)
-    areas = rec.get("areas") if isinstance(rec, dict) else None
-    return [a for a in areas if isinstance(a, str)] if isinstance(areas, list) else []
+    for file in files:
+        row, own, rest = _FILES[file]
+        kv_get_json_checked(row)  # a row that cannot be read reads as other settings below: raise instead
+        now, default = _in_force(file)
+        have = asdict(now)
+        for name, value in asdict(default).items():
+            if name not in _REPAIR_NOTICE_UNCOUNTED and have[name] != value:
+                found.add(next((area for start, area in own.items() if name.startswith(start)), rest))
+    return [a for a in AREAS if a in found]
 
 
 def notice() -> dict[str, Any]:
-    """``areas``: what the notice names, empty once each was dismissed."""
-    areas = adopted_areas()
-    seen = set(_dismissed()) if areas else set()
-    return {"areas": [a for a in areas if a not in seen]}
+    """``areas`` to check and ``batch``, the import they are asked about. No areas when the store cannot be read: the question
+    waits for the next page load rather than being asked on a guess."""
+    from src.config.kv_store import KvReadError
+
+    try:
+        batch, files = _imports_since(_seen())
+        areas = _changed_areas(files) if files else []
+    except KvReadError:
+        return {"areas": [], "batch": 0}
+    return {"areas": areas, "batch": batch if areas else 0}
 
 
-def dismiss() -> dict[str, Any]:
-    """Record that the areas found now were shown. No setting is touched."""
-    areas = adopted_areas()
-    if areas:
-        from src.config.kv_store import kv_set_json
+def dismiss(batch: int) -> None:
+    """Record that the notice about the imports up to ``batch`` was read. No setting is touched."""
+    from src.config.kv_store import kv_set_json
 
-        kv_set_json(DISMISSED_KEY, {"areas": sorted(set(areas) | set(_dismissed()))})
-    return {"areas": []}
+    seen = _seen()
+    known, _files = _imports_since(seen)
+    if seen < batch <= known:  # never past what the notice was about: a later import is asked about again
+        kv_set_json(SEEN_KEY, {"batch": batch})

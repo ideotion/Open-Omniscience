@@ -884,6 +884,7 @@
 
     // Row 1487: the one-time notice of settings an earlier version's import may have brought in from a backup. The server names
     // areas only; nothing is changed here or there.
+    let _adoptedSettingsBatch = 0;  // the import the notice on screen is about: "Got it" answers for that one only
     async function adoptedSettingsCheck() {
       let d;
       try { d = await api("/api/system/adopted-settings"); } catch (e) { return; }  // a locked or older server: nothing to say
@@ -892,11 +893,15 @@
       if (!areas.length || !dlg || typeof dlg.showModal !== "function") return;
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const say = {
-        connection: () => t("Connection mode and proxy"),
+        network: () => t("Network fetch mode"),
         discovery: () => t("External topic discovery"),
         anchoring: () => t("OpenTimestamps anchoring"),
+        custody: () => t("Chain of custody"),
         collection: () => t("Automatic collection"),
+        ai: () => t("AI"),
+        preferences: () => t("Preferences"),
       };
+      _adoptedSettingsBatch = d.batch;
       ooLiveHtml($("adopted-settings-list"), () =>
         areas.filter((a) => Object.hasOwn(say, a)).map((a) => `<li>${esc(say[a]())}</li>`).join(""));
       dlg.showModal();
@@ -904,7 +909,7 @@
 
     async function adoptedSettingsDismiss() {
       try {
-        await api("/api/system/adopted-settings/dismiss", {method: "POST"});
+        await api("/api/system/adopted-settings/dismiss", {method: "POST", body: JSON.stringify({batch: _adoptedSettingsBatch})});
         const dlg = $("adopted-settings");
         if (dlg && dlg.close) dlg.close();
       } catch (e) { toast(_failMsg("Could not save: {error}", e), "err"); }
