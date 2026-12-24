@@ -228,7 +228,6 @@ def test_every_environment_for_a_program_the_app_starts_names_an_empty_login_fil
 
 def test_pip_started_with_that_environment_sends_no_saved_login(saved, tmp_path):
     """The real pip against a stand-in on this machine: with the person's environment it sends the login, with the app's it does not."""
-    pytest.importorskip("pip")
     saved("default")
     seen: list[str | None] = []
 
