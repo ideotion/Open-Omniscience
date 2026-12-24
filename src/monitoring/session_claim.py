@@ -14,8 +14,10 @@ own mark there. Where it is alive and running, this process keeps its hands off 
 * A session that is CLOSING (its sentinel is past ``running``) does not hold the claim: a start right after the power button is the ordinary case, and the new session is the
   one to record. The start first gives the old one time to finish (:func:`arrive`), so that its own end is on record; one that takes longer finds the sentinel is no longer its
   own and leaves it (:func:`may_write`), and its import and run journals are read as ended with it (:func:`runs_elsewhere`).
-* "Already running" is said only when that address ANSWERS. A server that was told to stop keeps the state ``running``, with its port closed, until the requests under way are
-  done, and one that is starting has not opened its port yet: a start on the same address waits for either, and after :data:`PATIENCE_S` starts all the same.
+* "Already running" is said only while that server's port is OPEN (:func:`_listens`). A server that was told to stop keeps the state ``running``, with its port closed, until
+  the requests under way are done, and one that is starting has not opened its port yet: a start on the same address waits for either, and after :data:`PATIENCE_S` in all
+  starts all the same. The port is looked up in the computer's own list of open ports, never asked: a connect goes through the native-call record
+  (:mod:`src.monitoring.native_inflight`), which is the running server's until the claim, and a server on a network address may not be asked at all.
 * Only a process that is provably alive holds the claim. No mark (an older version wrote the file), another machine or container, an unreadable one: taken over, as before.
 * STATED LIMITS: a second server on another port keeps no session record of its own, even after the first one ends; and two servers in two containers, which cannot see
   each other's processes, still share the records as they did.
@@ -29,13 +31,15 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import psutil
+
 from src.safety.file_lock import atomic_replace, file_lock
 from src.safety.process_owner import is_alive, own_mark
 
 #: The one state in which a live process holds the claim; anything later is a teardown under way.
 RUNNING = "running"
 
-#: How long a start waits for a server on its address to answer or to end. A stop waits up to 30 s for requests under way and up to 15 s for the store's opening.
+#: How long a start waits, in all, for a server on its address to open its port or to end. A stop waits up to 30 s for requests under way and up to 15 s for the store's opening.
 PATIENCE_S = 50.0
 _LOOK_EVERY_S = 0.25
 
@@ -60,7 +64,7 @@ def may_write(state: dict[str, Any] | None) -> bool:
 def _read(path: Path) -> dict[str, Any] | None:
     try:
         got = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):  # RecursionError: a damaged file nested thousands deep
         return None
     return got if isinstance(got, dict) else None
 
@@ -79,20 +83,28 @@ def _described(state: dict[str, Any]) -> dict[str, Any]:
     return {"pid": state["owner"]["pid"], "host": state.get("host"), "port": state.get("port"), "started_at": state.get("started_at")}
 
 
-def _answers(host: str, port: int) -> bool:
-    """Whether something listens at the address. One that is not this computer's loopback cannot be asked, and counts as answering."""
-    from src.llm.loopback import connect_ex_loopback
+def _listens(pid: int, port: int) -> bool:
+    """Whether process ``pid`` has a listening TCP port ``port``, read from the system's own tables: no connection is made and no name is looked up.
 
-    ask = {"": "127.0.0.1", "0.0.0.0": "127.0.0.1", "localhost": "127.0.0.1", "::": "::1"}.get(host, host)  # noqa: S104 - compared, never bound  # nosec B104
-    code = connect_ex_loopback(ask, port, timeout=1.0)
-    return code is None or code == 0
+    Linux hides the open files of a process that forbids core dumps (:mod:`src.monitoring.core_guard`) from every other process, its own user's included; there the
+    computer-wide list is read, which names the port without its process. ``False`` when neither can be read: the start then waits, and goes on."""
+    try:
+        try:
+            process = psutil.Process(pid)
+            found = getattr(process, "net_connections", None) or process.connections  # the name before psutil 6
+            open_ports = found(kind="tcp")
+        except psutil.AccessDenied:
+            open_ports = [c for c in psutil.net_connections(kind="tcp") if c.pid in (None, pid)]
+        return any(c.status == psutil.CONN_LISTEN and c.laddr and c.laddr.port == port for c in open_ports)
+    except (psutil.Error, OSError, RuntimeError):  # RuntimeError: a system table psutil cannot parse
+        return False
 
 
-def arrive(path: Path, host: str, port: int, *, say: Callable[[str], None]) -> dict[str, Any] | None:
+def arrive(path: Path, host: str, port: int, *, until: float, say: Callable[[str], None]) -> dict[str, Any] | None:
     """What a server about to start on ``host``:``port`` does first: the session already SERVING that address, or ``None`` when this one is to start.
 
-    Waits, and says so once, while the session on record is closing, or is this address's and does not answer yet (starting, or finishing its last requests)."""
-    until = time.monotonic() + PATIENCE_S
+    Waits, until ``time.monotonic()`` reaches ``until``, while the session on record is closing, or is this address's with its port not open (starting, or finishing its
+    last requests), and says so."""
     said = False
     while True:
         state = _read(path)
@@ -101,7 +113,7 @@ def arrive(path: Path, host: str, port: int, *, say: Callable[[str], None]) -> d
         if _held(state):
             if (state.get("host"), state.get("port")) != (host, port):
                 return None  # a second server on this folder (R176)
-            if _answers(host, port):
+            if _listens(state["owner"]["pid"], port):
                 return _described(state)
         if time.monotonic() >= until:
             return None

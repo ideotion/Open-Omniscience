@@ -81,7 +81,7 @@ def _kill(proc: subprocess.Popen[str]) -> None:
 
 
 def _snapshot(folder: Path) -> dict[str, bytes]:
-    return {str(p.relative_to(folder)): p.read_bytes() for p in sorted(folder.rglob("*")) if p.is_file() and p.suffix != ".lock"}
+    return {str(p.relative_to(folder)): p.read_bytes() for p in sorted(folder.rglob("*")) if p.is_file() and p.suffix != ".lock" and p.name != "app_errors.jsonl"}  # the shared error log is no session's
 
 
 def _sentinel(folder: Path) -> dict:
@@ -147,7 +147,7 @@ def test_the_same_address_is_told_and_another_is_let_in(folder, holder, monkeypa
     monkeypatch.setenv("OO_CRASH_TRACE", "0")
     monkeypatch.setenv("OO_HOST", "127.0.0.1")
     monkeypatch.setenv("OO_PORT", "8000")
-    monkeypatch.setattr(session_claim, "_answers", lambda host, port: True)
+    monkeypatch.setattr(session_claim, "_listens", lambda pid, port: True)
     main._serve()
     said = capsys.readouterr().out
     assert "already running at http://127.0.0.1:8000" in said
@@ -196,13 +196,56 @@ def test_a_server_that_never_answers_does_not_keep_the_app_closed(folder, holder
     assert _sentinel(folder)["pid"] == first.pid
 
 
-def test_only_an_address_that_answers_counts_as_running():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        s.listen()
-        port = s.getsockname()[1]
-        assert session_claim._answers("127.0.0.1", port) and session_claim._answers("0.0.0.0", port) and session_claim._answers("localhost", port)
-    assert not session_claim._answers("127.0.0.1", port)
+def test_the_wait_has_one_limit_and_one_message(folder, holder, monkeypatch, capsys):
+    holder()
+    port = _moved_to_a_free_port(folder)
+    monkeypatch.setattr(session_claim, "PATIENCE_S", 1.0)
+    started = time.monotonic()
+    assert forensics.claim_session("127.0.0.1", port) is None
+    assert 1.0 <= time.monotonic() - started < 1.9, "three rounds share one limit"
+    assert capsys.readouterr().out.count("Waiting for it") == 1
+
+
+LISTENER = """
+import socket, sys
+from src.monitoring import core_guard
+if sys.argv[1] == "guarded":
+    core_guard._prctl(core_guard._PR_SET_DUMPABLE, 0)
+s = socket.socket()
+s.bind((sys.argv[2], 0))
+s.listen()
+print(s.getsockname()[1], flush=True)
+sys.stdin.readline()
+s.close()
+print("closed", flush=True)
+sys.stdin.readline()
+"""
+
+
+@pytest.mark.parametrize("bound", ["127.0.0.1", "0.0.0.0"])
+@pytest.mark.parametrize("how", ["plain", "guarded"])
+def test_an_open_port_is_seen_without_a_connection(folder, monkeypatch, how, bound):
+    """``guarded`` is how the app runs on Linux where a crash would write a core file: its open files are hidden from every other process of the same user."""
+    if how == "guarded" and sys.platform != "linux":
+        pytest.skip("prctl is Linux's")
+
+    def never(*_a, **_k):
+        raise AssertionError("no connection, no lookup")
+
+    monkeypatch.setattr(socket.socket, "connect", never)
+    monkeypatch.setattr(socket, "getaddrinfo", never)
+    with subprocess.Popen(
+        [sys.executable, "-c", LISTENER, how, bound], cwd=ROOT, env={**os.environ, "PYTHONPATH": str(ROOT)}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+    ) as proc:
+        port = int(proc.stdout.readline())
+        assert session_claim._listens(proc.pid, port)
+        assert not session_claim._listens(proc.pid, _free_port())
+        proc.stdin.write("\n")
+        proc.stdin.flush()
+        assert proc.stdout.readline().strip() == "closed"
+        assert not session_claim._listens(proc.pid, port), "the state of a server that finishes its last requests"
+        proc.stdin.close()
+    assert not session_claim._listens(proc.pid, port), "no such process"
 
 
 def test_a_session_killed_while_closing_never_lends_it_an_older_clean_end(folder, holder, monkeypatch):
@@ -388,10 +431,13 @@ def test_the_real_server_started_twice_and_then_killed(tmp_path):
             except OSError:
                 time.sleep(0.25)
         sentinel = _sentinel(tmp_path)
+        native = tmp_path / "diagnostics" / "native_inflight.bin"
+        whose = native.read_bytes()[:16] if native.exists() else None  # magic, version, pid
         again = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True, timeout=120)
         assert again.returncode == 0
         assert "already running" in again.stdout
         assert (_sentinel(tmp_path)["pid"], _sentinel(tmp_path)["state"]) == (sentinel["pid"], "running") == (first.pid, "running")
+        assert (native.read_bytes()[:16] if native.exists() else None) == whose, "the running server's record of native calls stays its own"
         kinds = [json.loads(line)["kind"] for line in (tmp_path / "session_history.jsonl").read_text(encoding="utf-8").splitlines()]
         assert kinds.count("boot") == 1
         assert "end" not in kinds

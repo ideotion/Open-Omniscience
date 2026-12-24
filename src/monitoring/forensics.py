@@ -351,17 +351,25 @@ _SESSION_STARTED_MONO: float | None = None
 def _read_state() -> dict[str, Any] | None:
     try:
         return json.loads(_state_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
 
 
 def claim_session(host: str, port: int) -> dict[str, Any] | None:
     """Claim this data folder's session records for the server about to start on ``host``:``port`` (row 1336). Returns the running session that already SERVES that
     address, and claims nothing then, or ``None``: start. Called first in ``serve``, before anything else is written. Never raises."""
+    said: list[str] = []
+
+    def say_once(text: str) -> None:
+        if not said:
+            said.append(text)
+            print(text, flush=True)
+
     try:
         path = _state_path()
+        until = time.monotonic() + session_claim.PATIENCE_S  # one limit for all the rounds
         for _ in range(3):  # two starts at the same moment: the one that finds the other's claim goes back to wait for it
-            serving = session_claim.arrive(path, host, port, say=lambda text: print(text, flush=True))
+            serving = session_claim.arrive(path, host, port, until=until, say=say_once)
             if serving is not None:
                 return serving
             other = session_claim.claim(path, host=host, port=port)
