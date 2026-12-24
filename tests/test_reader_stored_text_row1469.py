@@ -44,7 +44,7 @@ def page(tmp_path):
     def make(title="Search", content=BODY) -> str:
         with Sess() as s:
             if s.get(Source, 1) is None:
-                s.add(Source(name="Sources", domain="wire.test"))
+                s.add(Source(name="Sources", domain="wire.test", tags="news"))
                 s.commit()
             url = f"https://wire.test/{title}-{len(content)}"
             a = Article(url=url, canonical_url=url, source_id=1, title=title, author="Settings", content=content, hash=url,
@@ -111,8 +111,28 @@ def test_the_page_marks_the_stored_text_and_leaves_its_own_words_translatable(pa
     assert "<h1>(untitled)</h1>" in bare and "<article><p class='muted'>(no stored body)</p></article>" in bare
 
 
+def test_the_names_found_in_the_text_and_the_source_tags_are_marked_too(page, monkeypatch):
+    from types import SimpleNamespace
+
+    from src.ai_layer import store as ai_store
+    from src.timemap import datestore, whostore
+
+    monkeypatch.setattr(whostore, "places_for_article", lambda *_a, **_k: [{"name": "Places", "country": "fr"}])
+    monkeypatch.setattr(whostore, "entities_for_article", lambda *_a, **_k: {
+        "people": [{"name": "People", "mentions": 2}], "organizations": [{"name": "Feed", "mentions": 1}]})
+    monkeypatch.setattr(ai_store, "keywords_for_article", lambda *_a, **_k: [SimpleNamespace(kind="topic", term="Law")])
+    monkeypatch.setattr(datestore, "for_article", lambda *_a, **_k: [
+        {"id": 1, "date": "1945-05-08", "precision": "day", "status": "candidate", "snippet": "World"}])
+    html = page()
+    for word in ("Places", "People", "Feed", "Law", "news"):
+        assert f"<span data-i18n-dyn>{word}</span>" in html, word
+    assert re.search(r"data-i18n-dyn>“…World…”</div>", html)
+    source = (ROOT / "src" / "api" / "main.py").read_text(encoding="utf-8")
+    assert "_stored(_rel_titles[rid])" in source and "_stored(titles[m])" in source
+
+
 def test_every_stored_text_the_script_draws_is_marked():
     js = (STATIC / "reader.js").read_text(encoding="utf-8")
-    for drawn in ("esc(an.result)", "esc(an.prompt_text)", "esc(originalText())", "esc(k.evidence)", "esc(k.term)", "esc(n.label)", "esc(center.label)"):
+    for drawn in ("esc(an.result)", "esc(an.prompt_text)", "esc(originalText())", "esc(k.evidence)", "esc(k.term)", "esc(t)", "esc(n.label)", "esc(center.label)"):
         for m in re.finditer(re.escape(drawn), js):
             assert "data-i18n-dyn" in js[max(0, m.start() - 230):m.start()], drawn
