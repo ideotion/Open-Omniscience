@@ -43,7 +43,7 @@ from src.database.models import Article, Source
 from src.database.source_lookup import source_for_domain
 from src.ingest import DEFAULT_USER_AGENT, kill_switch_active
 from src.ingest.fetch_verdict import NETWORK_REFUSED
-from src.ingest.held_text import release_hash
+from src.ingest.held_text import held_article_id, release_hash
 from src.monitoring.secret_scrub import log_failure
 from src.safety.fetcher import guarded_session
 
@@ -255,13 +255,12 @@ def ingest_spm(
         return {"status": "skipped", "key": key, "reason": reason}
 
     content_hash = hashlib.sha256(text.encode()).hexdigest()
-    release_hash(session, content_hash)  # row 1313: a row holding another text under this hash gives it up
-    dup = session.query(Article).filter_by(hash=content_hash).first()
-    if dup is not None:
+    dup_id = held_article_id(session, content_hash)  # row 1313: only a row that holds this text
+    if dup_id is not None:
         return {
             "status": "duplicate",
             "key": key,
-            "article_id": dup.id,
+            "article_id": dup_id,
             "reason": "the same text is already in your corpus, stored under another address",
         }
     prior = session.query(Article).filter_by(url=entry.url).first()
@@ -285,6 +284,7 @@ def ingest_spm(
         hash=content_hash,
         published_at=published,
     )
+    release_hash(session, content_hash)  # row 1313: a row holding another text under this hash gives it up
     session.add(art)
     try:
         session.commit()

@@ -4527,7 +4527,7 @@
       // Metadata a DUPLICATE article contributed (field question 2026-08-10). The
       // article was not stored again; only fields this corpus never had were filled.
       let metaEnriched = 0;
-      let hashApart = 0, hashRekeyed = 0;  // row 1313
+      let hashApart = 0, hashRekeyed = 0, hashLeft = 0;  // row 1313
       const metaByColumn = {};
       let deltaBefore = null, deltaAfter = null;
       const extra = [];  // empty/errored newsletters, surfaced honestly
@@ -4586,7 +4586,7 @@
           // qualified or not.
           newSources += (p.sources && p.sources.new) || 0;
           const ph = p._article_hashes;
-          if (ph) { hashApart += ph.unmatched_added || 0; hashRekeyed += ph.local_rekeyed || 0; }
+          if (ph) { hashApart += ph.unmatched_added || 0; hashRekeyed += ph.local_rekeyed || 0; hashLeft += ph.left_out || 0; }
           const pm = p._article_metadata;
           if (pm) {
             metaEnriched += pm.articles_enriched || 0;
@@ -4802,6 +4802,7 @@
       for (const line of [
         hashApart ? tf("Articles whose recorded hash did not match their own text, stored apart so they cannot hide another article: {n}", { n: num(hashApart) }) : "",
         hashRekeyed ? tf("Articles already here with such a hash, now stored apart too (their text was not changed): {n}", { n: num(hashRekeyed) }) : "",
+        hashLeft ? tf("Articles left out because they hold no text or repeat another article of the backup: {n}", { n: num(hashLeft) }) : "",
       ]) if (line) metaBlock += `<div class="card-caveat" style="font-size:13px;margin-top:6px">${esc(line)}</div>`;
 
       const queueBlock = queueLines.length

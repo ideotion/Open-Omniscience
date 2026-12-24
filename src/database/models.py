@@ -1237,6 +1237,16 @@ class Article(Base):
         return f"<Article(id={self.id}, title='{title}...', source_id={self.source_id})>"
 
 
+@event.listens_for(Article.hash, "set")
+def _a_new_hash_ends_the_kept_claim(target: "Article", value, oldvalue, initiator) -> None:
+    """Row 1313: ``content_multihash`` keeps, as ``claimed:``, the unchecked value of a row stored under a neutral key. A writer
+    that then gives the row a hash of its own text ends that claim."""
+    if isinstance(value, str) and len(value) == 64 and (target.content_multihash or "").startswith("claimed:"):
+        from src.utils.url_utils import CONTENT_HASH_ALGO
+
+        target.content_multihash = f"{CONTENT_HASH_ALGO}:{value}"
+
+
 @event.listens_for(Article, "before_insert")
 def _stamp_article_identity(mapper, connection, target: "Article") -> None:
     """Stamp the K1/K2 identity seams on EVERY insert path (Slice 5).

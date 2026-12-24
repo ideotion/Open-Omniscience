@@ -734,6 +734,7 @@
   "Articles in your corpus that mention the title as a phrase and were published on that UTC day.": "あなたのコーパスの中で、そのタイトルを語句として含み、そのUTC日に公開された記事。",
   "Articles in your corpus whose text mentions this day, with the sentence each date was read from.": "本文でこの日に言及しているコーパス内の記事と、各日付を読み取った文。",
   "Articles join this item three ways: a person or organisation they mention whose name resolves to exactly this Wikidata item; an article keyword that is a name of this item in its own language and of no other item; a place they mention that resolves to a Place carrying this item. The rails split those articles by their source's channel, then add what this machine holds under the same item: the Wikipedia lane's pages, the Places and the OpenStreetMap lane's objects. No network call is made.": "記事がこの項目に結びつく方法は三つです。記事が言及する人物や組織で、その名前がちょうどこの Wikidata 項目に解決されるもの。記事のキーワードで、その言語においてこの項目の名前であり、ほかのどの項目の名前でもないもの。記事が言及する場所で、この項目を持つ場所に解決されるもの。各欄はこれらの記事を情報源のチャネルごとに分け、このマシンが同じ項目の下に保持するもの（Wikipedia レーンのページ、場所、OpenStreetMap レーンのオブジェクト）を加えます。ネットワーク通信は行いません。",
+  "Articles left out because they hold no text or repeat another article of the backup: {n}": "本文がない、またはバックアップ内の別の記事と重複しているため、取り込まなかった記事：{n}",
   "Articles left out, as the delete asked: {k} (from sources that were being deleted when the backup was made: {n}).": "削除の指示どおり除外した記事: {k} 件（バックアップ作成時に削除中だったソース: {n} 件）。",
   "Articles matched": "一致した記事",
   "Articles matching the watch in its window": "期間内でウォッチに合致する記事",

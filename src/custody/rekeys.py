@@ -5,6 +5,8 @@ Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 
 Earlier entries name an article by its id and stay as they are; this one says which value the row held and which key it has now.
 Written only where a custody log is kept (automatic logging on, or a log already on disk): a restore never starts one.
+The time is this computer's own, never an outside timestamp: the consent to OpenTimestamps names the articles collected, so
+nothing here is sent anywhere, and an entry made offline is not lost.
 Best effort, as every automatic entry is: the re-keying is also in the restore report and on the row itself.
 """
 
@@ -13,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+from collections.abc import Iterable
 from typing import Any
 
 from src.monitoring.secret_scrub import log_failure
@@ -40,16 +43,22 @@ def _record(entries: list[tuple[str, str, dict]]) -> int:
     prefs = _kept()
     if prefs is None or not entries:
         return 0
-    with CustodyLog() as log:
+    with CustodyLog(anchoring_mode="local") as log:
         for item_id, item_hash, metadata in entries:
             log.record(item_id, item_hash, CustodyAction.ANNOTATE, actor=prefs.default_actor or "ingest-pipeline",
                        metadata={"reason": "article hash replaced by a neutral key", "note": _NOTE, **metadata})
     return len(entries)
 
 
-def rekey_digest(rows: list[tuple[int, str, str]]) -> str:
-    """SHA-256 of every re-keyed row of a restore (article id, value held, new key), so one entry covers them all."""
-    return hashlib.sha256(json.dumps([list(r) for r in rows], separators=(",", ":"), ensure_ascii=True).encode()).hexdigest()
+def rekey_digest(rows: Iterable[tuple[int, str, str]]) -> str:
+    """SHA-256 of the JSON list of every re-keyed row of a restore (article id, value held, new key), so one entry covers them
+    all. Fed row by row: a restore can re-key a great many."""
+    digest, sep = hashlib.sha256(b"["), b""
+    for row in rows:
+        digest.update(sep + json.dumps(list(row), separators=(",", ":"), ensure_ascii=True).encode())
+        sep = b","
+    digest.update(b"]")
+    return digest.hexdigest()
 
 
 def record_restore(batch_ids: list[int]) -> int:
@@ -76,9 +85,11 @@ def record_restore(batch_ids: list[int]) -> int:
         return 0
 
 
-def record_article(article_id: int, text_hash: str, was: str, key: str) -> None:
-    """The entry for one article re-keyed because a fetch brought the text its hash really belongs to."""
+def record_articles(rows: list[tuple[int, str, str, str]]) -> int:
+    """The entries for articles re-keyed because a fetch brought the text their hash really belongs to: ``(article id, SHA-256
+    of its text, value held, new key)``. One log is opened for all of them."""
     try:
-        _record([(f"article:{int(article_id)}", text_hash, {"was": was, "key": key})])
+        return _record([(f"article:{int(i)}", text_hash, {"was": was, "key": key}) for i, text_hash, was, key in rows])
     except Exception as exc:  # noqa: BLE001 - custody is auxiliary; never fail ingestion
         log_failure(_LOG, "custody: a re-keyed article was not logged", exc, level=logging.WARNING)
+        return 0

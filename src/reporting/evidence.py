@@ -486,7 +486,10 @@ ITEM_FIELDS = (
 
 def _article_item(article) -> dict:
     """One evidence item: provenance + a content hash recomputed from the stored text."""
-    content_sha256 = hashlib.sha256((article.content or "").encode("utf-8")).hexdigest()
+    from src.utils.article_hash import row_body, text_hash
+
+    # The text the app shows for the article: its compressed copy when it has one (row 1313), else ``content``.
+    content_sha256 = text_hash(row_body(article.content, getattr(article, "compressed_content", None)).text)
     return {
         "id": article.id,
         "url": article.url,

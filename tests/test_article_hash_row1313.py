@@ -89,8 +89,13 @@ def test_each_writers_formula_is_known_and_nothing_else_is():
 def test_a_neutral_key_is_never_a_digest_and_is_accepted_only_for_its_own_text():
     key = ah.neutral_key(TRUE)
     assert len(key) == 62 and re.fullmatch(r"unmatched:[0-9a-f]{52}", key)
-    assert ah.is_own_neutral_key(key, TRUE) and not ah.is_own_neutral_key(key, FALSE)
+    own, other = ah.row_body(TRUE, None), ah.row_body(FALSE, None)
+    assert ah.is_own_neutral_key(key, own) and not ah.is_own_neutral_key(key, other)
     assert ah.neutral_key(TRUE.encode()) == key
+    second = ah.neutral_keys(own.identity, "claimed:h2")[1]  # the next key is made from the claim, and recomputes with it only
+    assert ah.is_own_neutral_key(second, own, "claimed:h2") and not ah.is_own_neutral_key(second, own, "claimed:h3")
+    assert ah.claimed_text("x" * 500) != ah.claimed_text("x" * 501)
+    assert ah.claimed_text(key, ah.claimed_text("é" * 90)) == ah.claimed_text("é" * 90)  # a kept claim comes back as it was
     assert len(ah.claimed_text("x" * 500)) <= 80 and len(ah.claimed_text("é\n|`<" * 50)) <= 80
     assert not re.search(r"[\n|`<]", ah.claimed_text("a\n| 2 | `<b>"))
 
@@ -160,7 +165,7 @@ def test_restoring_the_same_backup_twice_adds_nothing(tmp_path):
     keys = {r[0] for r in con.execute("SELECT hash FROM articles WHERE content = 'same'")}
     before = con.execute("SELECT * FROM articles ORDER BY id").fetchall()
     con.close()
-    assert keys == {ah.neutral_key("same"), ah.neutral_key("same", 1)}  # two claims on one text: both kept, told apart
+    assert keys == {ah.neutral_key("same"), ah.neutral_keys(b"same", "claimed:h2")[1]}  # two claims on one text: both kept, told apart
     second, batch = merge_corpus(staged, working, _BATCH_META)
     _ok(working, staged, batch)
     assert second["articles"]["new"] == 0 and second["articles"]["duplicate"] == 4
@@ -247,6 +252,170 @@ def test_two_empty_bodies_with_other_compressed_texts_are_not_one_article(tmp_pa
     assert counts["articles"]["new"] == 1 and counts["_article_hashes"]["local_rekeyed"] == 1
 
 
+def _pack(path, where, text, *, empty=False):
+    from src.utils.compression import database_compressor
+
+    _sql(path, ("UPDATE articles SET compressed_content = ?" + (", content = ''" if empty else "") + " WHERE " + where,
+                (text if isinstance(text, bytes) else database_compressor.compress_text_for_storage(text),)))
+
+
+def test_a_second_text_in_the_compressed_copy_vouches_for_nothing(tmp_path):
+    """The app shows the compressed copy and searches ``content``: a true text beside a false one is no proof of either."""
+    working, staged = _stores(tmp_path, [], [_art(0, TRUE)])
+    _pack(staged, "1", FALSE)
+    counts, batch = merge_corpus(staged, working, _BATCH_META)
+    _ok(working, staged, batch)
+    assert counts["_article_hashes"]["unmatched_added"] == 1 and _rows(working)[TRUE][1] == f"claimed:{H}"
+    (tmp_path / "2").mkdir()
+    _, honest = _stores(tmp_path / "2", [], [_art(1, TRUE)])
+    counts, batch = merge_corpus(honest, working, _BATCH_META)
+    _ok(working, honest, batch)
+    assert counts["articles"]["new"] == 1  # before: a duplicate of the row that shows the false text
+    assert merge_corpus(staged, working, _BATCH_META)[0]["articles"]["new"] == 0
+
+
+def _links(path):
+    con = sqlite3.connect(path)
+    try:
+        return sorted(con.execute("SELECT article_id, url FROM article_links"))
+    finally:
+        con.close()
+
+
+@pytest.mark.parametrize("hashes", [("h1", None), (None, "h1"), ("h1", "h2"), ("h1", "h2", None)])
+@pytest.mark.parametrize("held", [False, True])
+def test_two_rows_with_one_text_each_keep_their_own_children(tmp_path, hashes, held):
+    working, staged = _stores(tmp_path, [_art(9, "same")] if held else [], [_art(n, "same", h) for n, h in enumerate(hashes)])
+    _orm(staged, lambda s: s.add_all([ArticleLink(article_id=n + 1, url=f"https://l.example/{n}", normalized_url=f"https://l.example/{n}")
+                                      for n in range(len(hashes))]))
+    _, batch = merge_corpus(staged, working, _BATCH_META)
+    _ok(working, staged, batch)
+    links = _links(working)
+    assert len(links) == len(hashes) == len({a for a, _ in links})
+    for _ in range(2):  # again, and again: each article finds the row it made
+        counts, batch = merge_corpus(staged, working, _BATCH_META)
+        _ok(working, staged, batch)
+        assert counts["articles"]["new"] == 0 and _links(working) == links
+
+
+@pytest.mark.parametrize("packed", [False, True])
+def test_many_rows_with_one_text_are_kept_and_cost_no_more(tmp_path, packed):
+    n = 1500
+    working, staged = _stores(tmp_path, [], [_art(i, "same text", f"h{i}") for i in range(n)])
+    if packed:
+        _pack(staged, "1", b"no such format", empty=True)
+    counts, batch = merge_corpus(staged, working, _BATCH_META)
+    _ok(working, staged, batch)  # before: the seventeenth refused the whole restore
+    assert counts["articles"]["new"] == n and counts["_article_hashes"]["unmatched_added"] == n
+    assert merge_corpus(staged, working, _BATCH_META)[0]["articles"]["duplicate"] == n
+
+
+def test_the_work_does_not_grow_with_the_square_of_the_rows(tmp_path, monkeypatch):
+    calls = []
+    real = merge_mod._local_article_row
+    monkeypatch.setattr(merge_mod, "_local_article_row", lambda *a: calls.append(1) or real(*a))
+    working, staged = _stores(tmp_path, [], [_art(i, "same text", f"h{i}") for i in range(200)])
+    for _ in range(2):
+        calls.clear()
+        merge_corpus(staged, working, _BATCH_META)
+        assert len(calls) <= 6 * 200
+
+
+@pytest.mark.parametrize("order", [(0, 1), (1, 0)])
+def test_the_order_of_the_rows_decides_nothing(tmp_path, order):
+    incoming = [_art(1, FALSE, "h9"), _art(2, TRUE)]
+    working, staged = _stores(tmp_path, [_art(0, FALSE, H)], [incoming[i] for i in order])
+    counts, batch = merge_corpus(staged, working, _BATCH_META)
+    _ok(working, staged, batch)
+    assert counts["articles"]["new"] == 1 and counts["articles"]["duplicate"] == 1
+
+
+@pytest.mark.parametrize("column", ["quarantine_reason", "url", "content_multihash", "compressed_content"])
+@pytest.mark.parametrize("hash_", [None, "h1"])
+def test_text_that_is_not_utf8_never_stops_a_restore(tmp_path, column, hash_):
+    working, staged = _stores(tmp_path, [_art(0, "kept")], [_art(1, FALSE, hash_)])
+    _sql(staged, f"UPDATE articles SET {column} = CAST(x'66ff66' AS TEXT)")
+    counts, batch = merge_corpus(staged, working, _BATCH_META)
+    con = sqlite3.connect(working)
+    assert con.execute("SELECT COUNT(*) FROM articles").fetchone()[0] == 2
+    con.close()
+    assert counts["articles"]["new"] == 1
+    assert merge_corpus(staged, working, _BATCH_META)[0]["articles"]["new"] == 0
+
+
+def _loose(path):
+    """The backup's ``articles`` without its constraints, as a crafted file may declare it."""
+    con = sqlite3.connect(path)
+    cols = [r[1] for r in con.execute("PRAGMA table_info(articles)") if r[1] != "id"]
+    con.close()
+    names = ", ".join(cols)
+    _sql(path, f"CREATE TABLE a2 (id INTEGER PRIMARY KEY, {names})", f"INSERT INTO a2 (id, {names}) SELECT id, {names} FROM articles",
+         "DROP TABLE articles", "ALTER TABLE a2 RENAME TO articles")
+
+
+def test_a_row_without_a_text_is_left_out_and_attaches_to_nothing(tmp_path):
+    working, staged = _stores(tmp_path, [_art(0, TRUE)], [_art(1, TRUE), _art(2, "other"), _art(3, "fine")])
+    _orm(staged, lambda s: s.add(ArticleLink(article_id=1, url="https://l.example/", normalized_url="https://l.example/")))
+    _loose(staged)
+    _sql(staged, "UPDATE articles SET content = NULL, author = 'someone' WHERE id < 3")
+    counts, batch = merge_corpus(staged, working, _BATCH_META)
+    _ok(working, staged, batch)
+    assert counts["_article_hashes"]["left_out"] == 2 == counts["articles"]["deferred"] and counts["articles"]["new"] == 1
+    con = sqlite3.connect(working)
+    assert con.execute("SELECT author FROM articles WHERE hash = ?", (H,)).fetchone()[0] is None  # before: 'someone', and the link
+    con.close()
+    assert _links(working) == []
+
+
+def test_one_hash_held_twice_by_a_backup_does_not_refuse_it(tmp_path):
+    working, staged = _stores(tmp_path, [], [_art(0, TRUE), _art(1, "other")])
+    _loose(staged)
+    _sql(staged, ("UPDATE articles SET hash = ?, content = ? WHERE id = 2", (H, TRUE)))
+    counts, batch = merge_corpus(staged, working, _BATCH_META)
+    _ok(working, staged, batch)
+    assert counts["articles"]["new"] == 1 and counts["_article_hashes"]["left_out"] == 1
+
+
+def test_a_local_text_that_cannot_be_read_keeps_its_hash(tmp_path):
+    working, staged = _stores(tmp_path, [_art(0, TRUE)], [_art(1, TRUE)])
+    _pack(working, "1", b"damaged", empty=True)
+    counts, _ = merge_corpus(staged, working, _BATCH_META)
+    assert counts["_article_hashes"]["local_rekeyed"] == 0 and counts["_article_conflicts"]["unclassified"] == 1
+
+
+def test_an_unchecked_claim_never_moves_to_another_row(tmp_path):
+    working, staged = _stores(tmp_path, [_art(0, TRUE)], [_art(1, TRUE, "h1")])
+    _sql(working, "UPDATE articles SET content_multihash = NULL")
+    _sql(staged, "UPDATE articles SET content_multihash = 'claimed:zzz'")
+    counts, _ = merge_corpus(staged, working, _BATCH_META)
+    assert counts["articles"]["duplicate"] == 1 and _rows(working)[TRUE][1] is None
+
+
+def test_an_article_whose_source_is_missing_is_not_counted_as_added(tmp_path):
+    working, staged = _stores(tmp_path, [], [_art(0, FALSE, "h1"), _art(1, "x", "h2")])
+    _sql(staged, "PRAGMA foreign_keys = OFF", "UPDATE articles SET source_id = 99 WHERE id = 1")
+    counts, _ = merge_corpus(staged, working, _BATCH_META)
+    assert counts["articles"]["new"] == 1 == counts["_article_hashes"]["unmatched_added"]
+
+
+def test_a_huge_text_is_hashed_in_slices_with_the_same_result(monkeypatch):
+    monkeypatch.setattr(ah, "_SLICE", 7)
+    for t in ("", " ", "a", " a  b\u2003c\x1cd " * 9, "x" * 50, "x" * 50 + "  y", "  " * 30 + "z"):
+        if t:
+            assert ah._normalised_digest(t) == generate_content_hash(t), repr(t)
+
+
+def test_a_part_does_not_take_an_article_stored_here_since(tmp_path):
+    from src.backup.part_import import _pair_with_main
+
+    working, staged = _stores(tmp_path, [_art(0, TRUE), _art(1, "held", generate_content_hash("new"))], [_art(2, TRUE), _art(3, "new"), _art(4, "z")])
+    con = sqlite3.connect(working)
+    con.execute("ATTACH ? AS inc", (str(staged),))
+    _pair_with_main(con, [1, 2, 3])
+    assert con.execute("SELECT old, new FROM temp.article_twin").fetchall() == [(1, 1)]  # the second hash is held by another text
+    con.close()
+
+
 def test_the_backup_is_never_written(tmp_path):
     working, staged = _stores(tmp_path, [_art(0, FALSE, H)], [_art(1, TRUE), _art(2, "x", "h1")])
     before = hashlib.sha256(staged.read_bytes()).hexdigest()
@@ -286,16 +455,37 @@ def test_a_held_hash_counts_only_with_its_own_text(bad_store):
     s.commit()
     assert s.get(Article, held_article_id(s, H)).content == TRUE
     old = s.query(Article).filter_by(content=FALSE).one()
-    assert old.hash == ah.neutral_key(FALSE) and old.content_multihash == f"claimed:{H}"
+    assert old.hash == ah.neutral_key(FALSE) and old.content_multihash == f"claimed:{H}" and old.updated_at is None
+
+
+def test_a_held_text_that_is_not_utf8_is_no_error_for_a_fetch(bad_store):
+    from sqlalchemy import text
+
+    from src.ingest.held_text import held_article_id, release_hash
+
+    bad_store.execute(text("UPDATE articles SET content = CAST(x'66ff66' AS TEXT) WHERE id = 1"))
+    bad_store.commit()
+    assert held_article_id(bad_store, H) is None and release_hash(bad_store, H)  # before: an error that ended the whole import
 
 
 def test_every_writer_frees_the_hash_before_it_stores():
+    """In each function that stores an article (``session.add``, or a hash set on a row), the hash is freed on an earlier line."""
     for name in ("ingest/pipeline.py", "ingest/batch.py", "ingest/email.py", "ingest/pdf_import.py", "ingest/ipcc_spm.py",
                  "wiki/corpus.py", "law/corpus.py", "hazards/ingest.py", "stats/series_corpus.py"):
         tree = ast.parse((REPO / "src" / name).read_text(encoding="utf-8"))
-        makes = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "Article"]
-        frees = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "release_hash"]
-        assert makes and frees, name
+        checked = 0
+        for fn in (n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)):
+            stores, frees = [], []
+            for n in ast.walk(fn):
+                if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "add" and n.args \
+                        and getattr(n.args[0], "id", "") in ("a", "art", "article") and "ession" in ast.dump(n.func.value) or isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Attribute) and n.targets[0].attr == "hash":
+                    stores.append(n.lineno)
+                elif isinstance(n, ast.Call) and getattr(n.func, "id", "") == "release_hash":
+                    frees.append(n.lineno)
+            if stores:
+                checked += 1
+                assert frees and min(frees) < min(stores), (name, fn.name)
+        assert checked, name
 
 
 def test_a_law_page_whose_row_holds_a_false_text_under_its_hash_is_healed(bad_store):
@@ -310,7 +500,8 @@ def test_a_law_page_whose_row_holds_a_false_text_under_its_hash_is_healed(bad_st
     s.commit()
     out = upsert_series_article(s, **args, points=[("2020", 1.0)])
     assert out["status"] == "updated"  # before: "unchanged", and the false table stayed
-    assert s.query(Article).filter_by(url=url).one().content == body
+    healed = s.query(Article).filter_by(url=url).one()
+    assert healed.content == body and healed.content_multihash == f"sha2-256:{healed.hash}"  # no claim is left on a good hash
 
 
 def test_a_late_custody_entry_signs_the_hash_of_the_text(bad_store):
@@ -332,6 +523,9 @@ def test_a_rekeying_is_written_to_the_custody_log_only_where_one_is_kept(bad_sto
     seen = []
 
     class Log:
+        def __init__(self, anchoring_mode=None):
+            assert anchoring_mode == "local"  # never an outside timestamp: no consent covers this entry
+
         def __enter__(self):
             return self
 
@@ -355,6 +549,92 @@ def test_a_rekeying_is_written_to_the_custody_log_only_where_one_is_kept(bad_sto
         assert seen[0][3]["was"] == H and seen[0][3]["key"] == ah.neutral_key(FALSE)
 
 
+@pytest.fixture()
+def logged(monkeypatch):
+    rows = []
+    monkeypatch.setattr("src.custody.rekeys.record_articles", lambda r: rows.extend(r))
+    return rows
+
+
+def test_a_savepoint_neither_signs_a_rekeying_early_nor_hides_it(bad_store, logged):
+    """The collector's batch indexes inside savepoints, and SQLAlchemy calls the end of one a commit or a rollback too."""
+    from src.ingest.held_text import release_hash
+
+    s = bad_store
+    assert release_hash(s, H)
+    with s.begin_nested():
+        pass
+    s.begin_nested().rollback()
+    assert not logged  # nothing before the outer commit
+    s.rollback()
+    assert not logged  # and nothing at all when it never comes
+    inner = s.begin_nested()
+    assert release_hash(s, H)
+    inner.rollback()
+    s.commit()
+    assert not logged and s.get(Article, 1).hash == H
+    assert release_hash(s, H)
+    s.begin_nested().rollback()
+    s.commit()
+    assert [r[0] for r in logged] == [1]
+
+
+def test_a_row_healed_in_the_same_transaction_is_not_signed_as_rekeyed(bad_store, logged):
+    from src.ingest.held_text import release_hash
+
+    assert release_hash(bad_store, H)
+    art = bad_store.get(Article, 1)
+    art.content, art.hash = TRUE, H
+    bad_store.commit()
+    assert not logged
+
+
+def test_a_restore_signs_one_entry_for_all_it_rekeyed(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+
+    from src.custody import rekeys
+
+    working, staged = _stores(tmp_path, [_art(0, FALSE, H), _art(1, "b", generate_content_hash("c"))], [_art(2, TRUE), _art(3, "c")])
+    counts, batch = merge_corpus(staged, working, _BATCH_META)
+    held = counts["_article_hashes"]
+    rows = [(r["article_id"], r["was"], r["key"]) for r in held["rekeyed"]]
+    assert held["local_rekeyed"] == 2 and held["rekeyed_digest"] == hashlib.sha256(
+        json.dumps([list(r) for r in rows], separators=(",", ":")).encode()).hexdigest()
+    seen = []
+    monkeypatch.setattr(rekeys, "_record", lambda e: seen.extend(e) or len(e))
+    engine = app_sqlite_engine(working, future=True)
+    with sessionmaker(bind=engine, future=True)() as s:
+        s.get(MergeBatch, batch).report_json = json.dumps({"article_hashes": held})
+        s.commit()
+        monkeypatch.setattr("src.database.session.session_scope", lambda: nullcontext(s))
+        assert rekeys.record_restore([batch, batch + 1]) == 1
+    engine.dispose()
+    assert seen[0][:2] == (f"restore:{batch}", held["rekeyed_digest"]) and seen[0][2]["count"] == 2
+
+
+def test_the_real_custody_log_takes_the_entry(tmp_path, monkeypatch):
+    from src.custody import rekeys
+    from src.custody.log import CustodyLog
+
+    monkeypatch.setenv("OO_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(rekeys, "_kept", lambda: type("P", (), {"default_actor": None})())
+    assert rekeys.record_articles([(1, ah.text_hash(FALSE), H, ah.neutral_key(FALSE))]) == 1
+    with CustodyLog(create=False) as log:
+        assert log.verify() == (True, [])
+
+
+def test_a_late_entry_for_a_hash_stored_as_bytes_can_be_written(bad_store):
+    from contextlib import nullcontext
+
+    from sqlalchemy import text
+
+    from src.custody.pending import _columns_for
+
+    bad_store.execute(text("UPDATE articles SET hash = x'ff00' WHERE id = 1"))
+    cols = _columns_for([1], session_factory=lambda: nullcontext(bad_store))
+    json.dumps(cols[1])  # what is signed is JSON
+
+
 # --- where the value is shown ------------------------------------------------------------------------------------------------------
 
 
@@ -376,7 +656,35 @@ def test_the_surfaces_say_when_the_value_is_not_the_texts(bad_store):
     bad_store.commit()
     assert _article_row(false)["hash_note"] == ah.UNMATCHED_NOTE
     out = audit_fixity(bad_store)
+    assert build_manifest([false], case_name=None)["items"][0]["content_sha256"] == hashlib.sha256(FALSE.encode()).hexdigest()
     assert out["mismatched"] == 1 and out["mismatches"][0]["claimed_hash_unchecked"] == H
+
+
+def test_fixity_and_the_surfaces_judge_both_copies_of_a_text(bad_store):
+    from src.reporting.evidence import build_manifest
+    from src.utils.compression import database_compressor
+    from src.verification.fixity import audit_fixity
+
+    first, second = bad_store.query(Article).order_by(Article.id).all()
+    second.compressed_content = database_compressor.compress_text_for_storage(FALSE)  # shown, beside an honest ``content``
+    first.url, first.content, first.hash = "https://w.example/", "t", hashlib.sha256(b"https://w.example/\nt").hexdigest()
+    bad_store.commit()
+    out = audit_fixity(bad_store)
+    assert out["mismatched"] == 2 and "two different texts" in out["mismatches"][1]["reason"]  # a web row never hashes with its address
+    assert ah.article_hash_note(second) == ah.MISMATCH_NOTE
+    second.content, second.hash = "", H
+    second.compressed_content = database_compressor.compress_text_for_storage(TRUE)
+    bad_store.commit()
+    assert ah.article_hash_note(second) is None and audit_fixity(bad_store)["mismatched"] == 1
+    assert build_manifest([second], case_name=None)["items"][0]["content_sha256"] == hashlib.sha256(TRUE.encode()).hexdigest()
+
+
+def test_the_exports_carry_the_note(bad_store):
+    from src.api.main import _article_row
+    from src.scheduler import runlog
+
+    assert "article_hash_note" in Path(runlog.__file__).read_text(encoding="utf-8")
+    assert _article_row(bad_store.get(Article, 1))["hash_note"] == ah.MISMATCH_NOTE
 
 
 def test_the_restore_report_says_it_in_words():
@@ -386,6 +694,8 @@ def test_the_restore_report_says_it_in_words():
                                                          "rekeyed": [{"article_id": 5, "was": H, "key": ah.neutral_key(FALSE)}]}}})
     assert "recorded hash is not a hash of their text" in text and ah.neutral_key(FALSE) in text
     assert "recorded hash" not in render_markdown({"plan": {"_article_hashes": {"unmatched_added": 0, "local_rekeyed": 0}}})
+    only_local = render_markdown({"plan": {"_article_hashes": {"unmatched_added": 0, "local_rekeyed": 1, "left_out": 2}}})
+    assert "were added under a neutral key" not in only_local and "2 articles of the backup were left out" in only_local
 
 
 # --- no new reader that believes the bare column --------------------------------------------------------------------------------------
@@ -405,12 +715,14 @@ _READERS = {
     "src/ingest/pdf_import.py": "after release_hash", "src/law/corpus.py": "after release_hash",
     "src/reporting/evidence.py": "says it in the manifest", "src/reporting/methods.py": "lane F3's part of row 1313",
     "src/scheduler/runlog.py": "shows it with the note", "src/verification/fixity.py": "the audit of the column",
+    "src/analytics/golden_output.py": "a label for a test comparison", "src/backup/artifact.py": "a digest over the rows as stored",
+    "src/backup/stream_backup.py": "a digest over the rows as stored",
     "src/wiki/corpus.py": "after release_hash", "src/stats/series_corpus.py": "after release_hash",
 }
 
 
 def test_no_other_module_reads_the_article_hash():
-    rx = re.compile(r"\bArticle\.hash\b|filter_by\(hash=|\b(?:a|art|article)\.hash\b")
+    rx = re.compile(r"\bArticle\.hash\b|filter_by\(hash=|\b(?:a|art|article|r|row)\.hash\b|(?i:select\b.*\bhash\b.*\bfrom (?:\w+\.)?articles\b)")
     found = {str(p.relative_to(REPO)) for p in (REPO / "src").rglob("*.py")
              if any(rx.search(line.split("#")[0]) for line in p.read_text(encoding="utf-8").splitlines())}
     known = set(_READERS) | {"src/backup/part_import.py", "src/backup/alternates.py", "src/ingest/pipeline.py",

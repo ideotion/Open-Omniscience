@@ -734,6 +734,7 @@
   "Articles in your corpus that mention the title as a phrase and were published on that UTC day.": "您的语料库中以短语形式提到该标题、并在该 UTC 日期发布的文章。",
   "Articles in your corpus whose text mentions this day, with the sentence each date was read from.": "您语料库中正文提及这一天的文章，以及读取每个日期的句子。",
   "Articles join this item three ways: a person or organisation they mention whose name resolves to exactly this Wikidata item; an article keyword that is a name of this item in its own language and of no other item; a place they mention that resolves to a Place carrying this item. The rails split those articles by their source's channel, then add what this machine holds under the same item: the Wikipedia lane's pages, the Places and the OpenStreetMap lane's objects. No network call is made.": "文章通过三种方式关联到此条目：文章提及的人物或组织，其名称恰好解析为此 Wikidata 条目；文章的关键词，在其自身语言中是此条目的名称且不是其他条目的名称；文章提及的地点，解析为带有此条目的地点。各栏按来源渠道拆分这些文章，再加上本机在同一条目下保存的内容：维基百科通道的页面、地点和 OpenStreetMap 通道的对象。不发起任何网络调用。",
+  "Articles left out because they hold no text or repeat another article of the backup: {n}": "因没有正文或与备份中另一篇文章重复而未加入的文章数：{n}",
   "Articles left out, as the delete asked: {k} (from sources that were being deleted when the backup was made: {n}).": "按删除要求排除的文章：{k}（来自备份时正在删除的来源：{n}）。",
   "Articles matched": "匹配的文章",
   "Articles matching the watch in its window": "在其窗口内符合监视条件的文章数",

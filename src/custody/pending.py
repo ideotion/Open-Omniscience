@@ -344,7 +344,7 @@ def _columns_for(ids: list[int], session_factory: Any = None) -> dict[int, dict[
     from sqlalchemy import select
 
     from src.database.models import Article
-    from src.utils.article_hash import hash_note, stored_text, text_hash
+    from src.utils.article_hash import CLAIMED_PREFIX, claimed_text, hash_note, row_body, text_hash
 
     if session_factory is None:
         from src.database.session import session_scope as session_factory
@@ -363,8 +363,8 @@ def _columns_for(ids: list[int], session_factory: Any = None) -> dict[int, dict[
                 note = hash_note(row[1], row[5], row[6], row[2], row[7])
                 if note is not None:
                     # Row 1313: what is signed is the hash of the stored text, never a recorded value that is not.
-                    out[int(row[0])].update(item_hash=text_hash(stored_text(row[5], row[6])),
-                                            stored_hash=row[1], stored_hash_note=note)
+                    out[int(row[0])].update(item_hash=text_hash(row_body(row[5], row[6]).text),
+                                            stored_hash=claimed_text(row[1])[len(CLAIMED_PREFIX):], stored_hash_note=note)
     return out
 
 
