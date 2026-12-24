@@ -99,21 +99,20 @@ _ENTITY_START = re.compile(r"&(?=#?\w+;)")
 _EDGE_UNDERSCORE = re.compile(r"(?<![^\W_])_|_(?![^\W_])")
 
 
-_PLAIN_ADDRESS = re.compile(r"https?://[^\s<>|\\`]+", re.IGNORECASE)
-
-
 def _address_cell(url: str) -> str:
-    """Row 1261: an article's address as a table cell. An ordinary web address is written ``<https://...>``, which Markdown
-    reads as exactly that address, so nothing in it is rewritten and it can be copied from the file as it is; anything else
-    (another scheme, a space, a pipe, an invisible character) is a :func:`_cell` like a title."""
-    if _PLAIN_ADDRESS.fullmatch(url) and _one_line(url) == url:
-        return f"<{url}>"
-    return _cell(url)
+    """Row 1261: an article's address as a table cell: a code span, so Markdown rewrites nothing in it (an underscore, an
+    entity, a percent-encoded character), it makes no link or image, and it can be copied from the file as it is. One with a
+    pipe, which a table cannot hold in a code span everywhere, is a :func:`_cell` like a title."""
+    if not url or "|" in url:
+        return _cell(url)
+    return _code_span(url)
 
 
 def _heading(text: str) -> str:
     """:func:`_cell` for the end of a heading line, where Markdown would drop a closing run of ``#``."""
-    return re.sub(r"#+(?=\s*$)", lambda m: "&#35;" * len(m[0]), _cell(text))
+    body = _cell(text).rstrip()
+    core = body.rstrip("#")
+    return core + "&#35;" * (len(body) - len(core))
 
 
 def _cell(text: str) -> str:

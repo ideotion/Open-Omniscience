@@ -109,7 +109,7 @@ const xss = R.imageCheckHtml({ format: "<img>", width: 1, height: 1, has_exif: t
 assert.ok(!xss.includes("<img>") && !xss.includes("<v>"), "every value is escaped");
 
 // row 1261: an invisible character in a file's metadata is shown as an escape, in a value and in a tag name
-const hid = R.imageCheckHtml({ format: "JPEG", width: 1, height: 1, has_exif: true, exif: { Make: "A\u202eB", "K\u200b": ["v\u2066"] }, gps: {} }, t, tf);
-assert.ok(!/[\u202e\u200b\u2066]/.test(hid) && visible(hid).includes("Camera: A<U+202E>B"), hid);
+const hid = R.imageCheckHtml({ format: "JPEG", width: 1, height: 1, has_exif: true, exif: { Make: "A\u202eB\0\0", "K\u200b": ["v\u2066"] }, gps: {} }, t, tf);
+assert.ok(!/[\u202e\u200b\u2066]/.test(hid) && visible(hid).includes("Camera: A<U+202E>B "), hid);
 
 console.log("file check: all checks passed");

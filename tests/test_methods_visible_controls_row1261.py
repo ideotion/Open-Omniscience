@@ -64,7 +64,7 @@ def test_invisible_letters_and_fetched_provenance_cells_are_shown_too():
                                 corpus_range=(None, None))
     row = next(x for x in md.splitlines() if x.startswith("| 1 |"))
     assert "Real&lt;U+202E&gt; title \\| 2 \\| fake \\|" in row, row
-    assert "So&lt;U+202E&gt;urce" in row and "/&lt;U+2066&gt;x" in row
+    assert "So&lt;U+202E&gt;urce" in row and "/<U+2066>x`" in row
     assert len(re.findall(r"(?<!\\)\|", row)) == 7, "six cells: a backslash or pipe in a title cannot add a column"
     assert not any(x.startswith("| 2 |") for x in md.splitlines()), "a title cannot add a table row"
     assert "invisible characters shown as <U+code>; the evidence bundle holds the exact text" in md
@@ -129,16 +129,16 @@ def test_text_that_reads_as_an_escape_is_told_from_an_escape():
     assert _one_line("a <U+ b> <b>") == "a <U+ b> <b>"
 
 
-def test_an_address_stays_exact_and_an_odd_one_is_a_plain_cell():
+def test_an_address_stays_exact_in_a_code_span():
     from src.reporting.methods import _address_cell
 
     for url in ("https://en.wikipedia.org/wiki/Mercury_(planet)", "https://fr.example/Caf%C3%A9_%C3%A9?x=1&lang=fr&_t=3",
-                "http://e.example/_next/a*b~c~d[1]", "https://\u0645\u062b\u0627\u0644.example/\u0627"):
-        assert _address_cell(url) == f"<{url}>"
-    for url in ("javascript:alert(1)", "https://e.example/a b", "https://e.example/a|b", "https://e.example/\u202ex",
-                "https://e.example/><img src=x>", "https://e.example/a\\b", ""):
-        out = _address_cell(url)
-        assert not out.startswith("<") and "<" not in out, out
+                "http://e.example/_next/a*b~c~d[1]", "https://e.example/%E2%80%AEfdp.exe", "https://e.example/&#x202E;gnp",
+                "http\u017f://x/![p](https://t.example/p.png)", "https://e.example/><img src=x>", "javascript:alert(1)"):
+        assert _address_cell(url) == f"`{url}`"
+    assert _address_cell("https://e.example/`x") == "``https://e.example/`x``"
+    assert _address_cell("https://e.example/\u202ex") == "`https://e.example/<U+202E>x`"
+    assert _address_cell("https://e.example/a|b_") == "https://e.example/a\\|b&#95;" and _address_cell("") == ""
 
 
 def test_a_closing_run_of_hashes_an_odd_hash_and_an_empty_value_are_shown():
@@ -153,3 +153,13 @@ def test_a_closing_run_of_hashes_an_odd_hash_and_an_empty_value_are_shown():
     assert "(untitled)" in row and "![" not in row and "\u202e" not in row, row
     assert len(re.findall(r"(?<!\\)\|", row)) == 7
     assert _code_span("") == "`(empty)`"
+
+
+def test_a_long_case_name_costs_linear_time():
+    import time
+
+    from src.reporting.methods import _heading
+
+    t0 = time.perf_counter()
+    assert _heading("#" * 200_000 + "x").endswith("#x")
+    assert time.perf_counter() - t0 < 5, "a pattern that rescans each run took minutes here"
