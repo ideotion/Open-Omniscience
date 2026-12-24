@@ -117,6 +117,11 @@ html = kpiBarsHtml({metrics: [{id: "K13", name: "V", value: null, verdict: "not-
   method: "PARENT", verticals: [{vertical: "climate", state: "not-measured"}]}]}, H);
 assert.ok(/<div class="kpi-bar-block"[^>]*title=""/.test(html), html);
 
+// 4b. A run that recorded its sample but no value: n and the date still show, the value reads "not measured yet".
+txt = text(kpiBarsHtml({metrics: [{id: "K8", name: "S", value: null, n: 0, as_of: "2026-12-02T00:00:00+00:00",
+  verdict: "not-measurable-here", target: "pending-ruling-V1-6"}]}, H));
+assert.ok(txt.includes("value: not measured yet · n = 0 · as of: 2026-12-02"), txt);
+
 // 5. No metrics: an honest line, never an empty div.
 assert.ok(text(kpiBarsHtml({}, H)).includes("No measures could be read."));
 assert.ok(text(kpiBarsHtml(null, H)).includes("No measures could be read."));
