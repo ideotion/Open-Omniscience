@@ -591,6 +591,16 @@ def render_import_report_markdown(report: dict[str, Any]) -> str:
             if isinstance(entry, dict):
                 lines.append(f"- {_md_code(entry.get('name'))}: Ed25519 public key {_md_code(entry.get('ed25519_public_key'))}")
         lines.append("")
+        # R1142 (row 1304): the visible mark on a custody key that has no post-quantum half
+        alone = keys.get("no_post_quantum_half")
+        if isinstance(alone, list) and alone:
+            lines.append(
+                "Restored without a post-quantum half, because the backup holds none. What it signs is signed without a "
+                "post-quantum half (Ed25519 only, not quantum-resistant) until this installation adds one:"
+            )
+            lines.append("")
+            lines.extend(f"- {_md_code(name)}" for name in alone)
+            lines.append("")
 
     return "\n".join(lines)
 
