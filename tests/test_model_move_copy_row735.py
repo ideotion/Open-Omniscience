@@ -405,12 +405,24 @@ def test_a_copy_changed_while_the_removal_runs_stops_it_there(app_dir, at_remova
     assert model_store.migrate_ollama_store(src, dst)["ok"] is True
     hook, removed = at_removal
 
+    refused: list[str] = []
+
     def _spoil_the_next(path: Path) -> None:
         if path.name == A:
-            (dst / "blobs" / B).write_bytes(b"weights-X")
+            try:
+                (dst / "blobs" / B).write_bytes(b"weights-X")
+            except PermissionError:
+                refused.append(B)  # Windows (row 1016): the copy is held shut to writing until the removal ends
 
     hook(_spoil_the_next)
     out = model_store.migrate_ollama_store(src, dst, delete_source=True)
+    if model_store._HOLD_COPIES:
+        # The change never happens: the held copy refuses the write, so it still holds the bytes that were compared, and the
+        # removal goes on to its end.
+        assert refused == [B] and (dst / "blobs" / B).read_bytes() == b"weights-b"
+        assert removed == [A, B, MF] and out["removed"] == 3 and out["ok"] is True and not (src / "blobs" / B).exists()
+        return
+    assert not refused
     assert removed == [A] and out["removed"] == 1 and out["ok"] is False and out["not_verified"] == 1
     assert (src / "blobs" / B).is_file() and _originals(src)[2].is_file()  # B and the manifest that lists it stay
 
@@ -1272,7 +1284,10 @@ def test_a_name_swapped_for_another_file_during_the_check_is_not_read_as_the_con
 
     _blind_look_then(monkeypatch, _swap_in_a_twin)
     out = model_store.migrate_ollama_store(src, dst, delete_source=True)
-    assert out["ok"] is False and out["removed"] == 0 and out["why"] == "content-differs-before-removal"
+    # Windows (row 1016): the hold, taken before the content check, finds that the copy's name is no longer the file that was
+    # read and refuses first; the page's words for it say so ("no longer the one the app had checked").
+    why = "copy-not-held" if model_store._HOLD_COPIES and swap == "copy" else "content-differs-before-removal"
+    assert out["ok"] is False and out["removed"] == 0 and out["why"] == why
     assert _all_there(src)
 
 

@@ -23,6 +23,7 @@ import pytest
 
 from src.stats.indicators import INDICATOR_CATALOG
 from tests.js_source_helper import css_rule, function_body, function_source, read_static
+from tests.node_program import node_file
 
 NODE = shutil.which("node")
 pytestmark = pytest.mark.skipif(NODE is None, reason="node is required to drive app.js logic")
@@ -37,7 +38,7 @@ def _run_js(snippet: str) -> dict:
         """
     ) + "\n".join(function_source(app, n) for n in ("fmtNum", "_govCompact", "_govFmt", "_axisNum"))
     proc = subprocess.run(
-        [NODE, "-e", harness + "\n" + snippet],
+        [NODE, node_file(harness + "\n" + snippet)],
         capture_output=True, text=True, encoding="utf-8", timeout=60,
     )
     assert proc.returncode == 0, proc.stderr
@@ -157,12 +158,12 @@ def test_a_single_point_series_labels_the_year_not_a_month_and_day():
     app = read_static("app.js")
     harness = function_source(app, "_pointLabelFmt")
     proc = subprocess.run(
-        [NODE, "-e", harness + """
+        [NODE, node_file(harness + """
         console.log(JSON.stringify({
           annual: _pointLabelFmt("2022-01-01"),
           daily:  _pointLabelFmt("2026-07-15"),
           hourly: _pointLabelFmt("2026-07-15T13:00:00Z"),
-        }));"""],
+        }));""")],
         capture_output=True, text=True, encoding="utf-8", timeout=60,
     )
     assert proc.returncode == 0, proc.stderr

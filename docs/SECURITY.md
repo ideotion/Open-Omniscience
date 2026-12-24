@@ -719,6 +719,14 @@ down is a RECORD of that date and carries its own disposition table.)*
   warning, so such a page can still be stored short. **The OCR fallback is the exception:** with the optional `[ocr]` extra, an imported PDF
   with no usable text layer is rendered by pypdfium2 in the app's own process, outside these
   budgets (law tracking and the IPCC fetch never use OCR).
+- **Law diffs** (row 1278). Comparing two versions of a tracked law, whose pages are fetched
+  without a click, is bounded in time: shared leading and trailing lines are set aside, the rest
+  is cut at lines that occur once in each version, and the parts are aligned only when they are
+  small enough to align quickly, summed over the parts (old times new lines at most 1,000,000,
+  and, for parts whose new side has under 200 lines, old times new times new at most
+  10,000,000; the slowest shape four reads found within them took 0.44 s of CPU). Anything larger is
+  compared by counting (linear) under notes in the diff that say so and that moved passages are
+  not shown. The bounds are measured, not proven: a shape slower than those found is possible.
 - **The local API.** A state-changing request whose `Origin` (or `Referer`, when no `Origin` is
   sent) does not name this server is refused (403): it must carry the same hostname and the same
   port as the `Host` header, so another web app on a different loopback port is cross-origin

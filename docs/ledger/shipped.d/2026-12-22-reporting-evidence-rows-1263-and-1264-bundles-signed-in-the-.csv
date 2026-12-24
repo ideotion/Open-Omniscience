@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-22,reporting/evidence,rows 1263 and 1264: bundles signed in the form the app sends them; conflict counts per dataset,shipped,PR #2768; rows 1263 1264; R1119,src/reporting/evidence.py; src/custody/log.py; src/entities/dossier.py; src/static/app-dossier.js,"Evidence bundles and custody entries are signed with their country codes in wire form, so a dossier naming a country verifies; a 0.6.0-signed bundle is named as that known fault; the dossier conflict rail never sums GED and Candidate."

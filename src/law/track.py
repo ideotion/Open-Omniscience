@@ -20,6 +20,7 @@ import difflib
 import hashlib
 import logging
 import re
+from collections import Counter
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
@@ -94,12 +95,158 @@ def _without_dated_furniture(text: str) -> str:
     return _BOM_DATE_LINE_RE.sub("\ufeff<date>", text)
 
 
+# Row 1278: difflib's matcher can cost time far beyond linear in the lines it compares: two
+# 10,000-line texts whose lines each repeat just under difflib's "popular" threshold took 26 s
+# of CPU, holding the GIL. Three steps keep it bounded. Lines both texts share at the start and
+# the end are set aside (exact). What is left is cut at ANCHORS, lines that occur exactly once in
+# each text, in the same order in both (the longest such run), so edits far apart in a long law
+# are aligned as separate small parts. Each part is aligned only when it is small enough to align
+# quickly; if any part is not, the whole changed middle is counted instead (linear time) under
+# notes that say so.
+#
+# "Small enough", summed over the parts: old lines times new lines at most _ALIGN_MAX_PRODUCT,
+# and, over the parts whose new side has fewer than 200 lines, old x new x new at most
+# _ALIGN_MAX_SHORT_NEW. Below 200 lines difflib prunes no "popular" line, so one repeated line
+# costs a pass over the whole old part each time it matches: 20,100 x 199 lines took 23 s under
+# a product bound alone. Within both bounds the slowest shape four reads found took 0.44 s of
+# process time; a slower shape is possible, which is why the bounds are stated as measured.
+_ALIGN_MAX_PRODUCT = 1_000_000
+_ALIGN_MAX_SHORT_NEW = 10_000_000
+_AUTOJUNK_MIN_LINES = 200  # difflib's own threshold: below it, autojunk prunes nothing
+_COUNTED_GROUP = 100
+
+# The notes a counted diff carries, as whole '#' lines. They are fixed sentences, so the Law
+# tab shows each one translated (app-gov-law.js renderDiff) and the reader marks them English.
+COUNTED_DIFF_NOTE = (
+    "# Counted, not aligned (the changed part is too large to align quickly): "
+    "a passage that only moved is not shown."
+)
+COUNTED_ORDER_NOTE = "# Removed and added lines alternate in groups of 100, each in its text's order."
+COUNTED_CUT_NOTE = "# More lines changed than are shown here."
+_COUNTED_REORDER_ONLY = "# No line was added or removed: the text was only reordered."
+COUNTED_NOTES = (COUNTED_DIFF_NOTE, COUNTED_ORDER_NOTE, COUNTED_CUT_NOTE, _COUNTED_REORDER_ONLY)
+#: The whole stored diff of a text that was only reordered: notes, and no changed line.
+REORDER_ONLY_DIFF = "\n".join([COUNTED_DIFF_NOTE, _COUNTED_REORDER_ONLY])
+
+
+def _aligns_quickly(parts: list[tuple[int, int]]) -> bool:
+    """Whether difflib can align parts of these (old, new) line counts within the measured
+    bounds, which hold for the parts summed as well as for each one."""
+    product = sum(n_old * n_new for n_old, n_new in parts)
+    short_new = sum(n_old * n_new * n_new for n_old, n_new in parts if n_new < _AUTOJUNK_MIN_LINES)
+    return product <= _ALIGN_MAX_PRODUCT and short_new <= _ALIGN_MAX_SHORT_NEW
+
+
+def _anchored_parts(
+    old: list[str], new: list[str], c_old: Counter[str], c_new: Counter[str]
+) -> list[tuple[list[str], list[str]]]:
+    """The two texts cut at anchors: lines that occur once in each, kept in the order of the
+    longest run that is increasing in both (patience sorting, O(n log n)). The anchors pair
+    with each other, so only the parts between them need aligning; an anchor itself is
+    unchanged and is not part of any part."""
+    from bisect import bisect_left
+
+    where_new = {line: j for j, line in enumerate(new) if c_new[line] == 1}
+    pairs = [(i, where_new[line]) for i, line in enumerate(old) if c_old[line] == 1 and line in where_new]
+    # Longest run of pairs whose new positions increase (they already increase in old).
+    tails: list[int] = []
+    tail_at: list[int] = []
+    back = [-1] * len(pairs)
+    for k, (_, j) in enumerate(pairs):
+        pos = bisect_left(tails, j)
+        if pos == len(tails):
+            tails.append(j)
+            tail_at.append(k)
+        else:
+            tails[pos] = j
+            tail_at[pos] = k
+        back[k] = tail_at[pos - 1] if pos else -1
+    anchors: list[tuple[int, int]] = []
+    k = tail_at[-1] if tail_at else -1
+    while k >= 0:
+        anchors.append(pairs[k])
+        k = back[k]
+    anchors.reverse()
+    parts = []
+    prev_i = prev_j = -1
+    for i, j in [*anchors, (len(old), len(new))]:
+        if i - prev_i > 1 or j - prev_j > 1:
+            parts.append((old[prev_i + 1:i], new[prev_j + 1:j]))
+        prev_i, prev_j = i, j
+    return parts
+
+
+def _counted_changes(old: list[str], new: list[str], c_old: Counter[str], c_new: Counter[str]) -> list[str]:
+    """A counted diff: its notes, then removed and added lines found by counting.
+
+    A line present in both texts the same number of times is not reported, so a line that only
+    MOVED is not shown, where an aligned diff would show it removed and added. Removed and added
+    lines alternate in groups of 100, each kind in its own text's order, so a view that shows only
+    the first few hundred lines (the Law tab, the AI summary's prompt) still sees both kinds. When
+    both kinds exceed half the room left, each gets half; a cut says so in a note.
+    """
+    extra_old = c_old - c_new
+    extra_new = c_new - c_old
+    n_old, n_new = sum(extra_old.values()), sum(extra_new.values())
+    if not n_old and not n_new:
+        return [COUNTED_DIFF_NOTE, _COUNTED_REORDER_ONLY]
+    notes = [COUNTED_DIFF_NOTE]
+    if n_old and n_new:
+        notes.append(COUNTED_ORDER_NOTE)
+    room = _MAX_DIFF_LINES - len(notes)
+    if n_old + n_new > room:
+        notes.append(COUNTED_CUT_NOTE)
+        room -= 1
+    take_old = min(n_old, max(room - n_new, room // 2))
+    take_new = min(n_new, room - take_old)
+
+    def picked(lines: list[str], extra: Counter[str], sign: str, take: int) -> list[str]:
+        out: list[str] = []
+        for line in lines:
+            if len(out) >= take:
+                break
+            if extra[line] > 0:
+                extra[line] -= 1
+                out.append(sign + line)
+        return out
+
+    removed = picked(old, extra_old, "-", take_old)
+    added = picked(new, extra_new, "+", take_new)
+    body: list[str] = []
+    for i in range(0, max(len(removed), len(added)), _COUNTED_GROUP):
+        body += removed[i:i + _COUNTED_GROUP] + added[i:i + _COUNTED_GROUP]
+    return notes + body
+
+
 def _diff(baseline: str, new: str) -> str:
-    """A capped unified diff of baseline → new (added/removed lines only)."""
-    diff_lines = list(
-        difflib.unified_diff(baseline.splitlines(), new.splitlines(), lineterm="", n=1)
-    )
-    changed = [ln for ln in diff_lines if ln[:1] in "+-" and ln[:3] not in ("+++", "---")]
+    """A capped diff of baseline → new: added and removed lines only, or, when it was counted
+    rather than aligned, the same preceded by '#' note lines (COUNTED_NOTES)."""
+    old_lines, new_lines = baseline.splitlines(), new.splitlines()
+    start = 0
+    limit = min(len(old_lines), len(new_lines))
+    while start < limit and old_lines[start] == new_lines[start]:
+        start += 1
+    end = 0
+    while end < limit - start and old_lines[-1 - end] == new_lines[-1 - end]:
+        end += 1
+    old_mid = old_lines[start:len(old_lines) - end]
+    new_mid = new_lines[start:len(new_lines) - end]
+    parts = [(old_mid, new_mid)]
+    if not _aligns_quickly([(len(old_mid), len(new_mid))]):
+        # A stretch between anchors that did not change needs no aligning and costs nothing.
+        c_old, c_new = Counter(old_mid), Counter(new_mid)
+        parts = [(o, n) for o, n in _anchored_parts(old_mid, new_mid, c_old, c_new) if o != n]
+        if not _aligns_quickly([(len(o), len(n)) for o, n in parts]):
+            _LOG.info("law diff: %d x %d changed lines, counted rather than aligned", len(old_mid), len(new_mid))
+            return "\n".join(_counted_changes(old_mid, new_mid, c_old, c_new))
+    changed: list[str] = []
+    for old_part, new_part in parts:
+        # unified_diff opens with two header lines ("--- ", "+++ "); skip exactly those, so a
+        # removed "-- note" line (stored as "--- note") is never mistaken for a header.
+        diff_lines = list(difflib.unified_diff(old_part, new_part, lineterm="", n=1))[2:]
+        changed += [ln for ln in diff_lines if ln[:1] in "+-"]
+        if len(changed) >= _MAX_DIFF_LINES:
+            break
     return "\n".join(changed[:_MAX_DIFF_LINES])
 
 
