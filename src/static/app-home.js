@@ -2631,12 +2631,18 @@
         const d = await api("/api/integrity/actors");
         const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((s, v) => s.replace("{n}", () => v.n));
         // Collapses kept from the earlier near-identical method that no group found now matches.
-        const old = d.applied_earlier_unmatched, kept = old ? '<p class="hint" id="actors-kept"></p>' : "";
-        const sayKept = () => old && ooLive($("actors-kept"), () => tf("Collapses applied with the earlier method that match no group found now: {n}. They are kept, and change no count unless such a group is found again. “Reset all” removes them, and every other collapse too.", {n: old}));
+        const sayKept = () => {
+          const old = d.applied_earlier_unmatched;
+          if (!old) return;
+          const p = document.createElement("p");
+          p.className = "hint";
+          box.firstElementChild.after(p);
+          ooLive(p, () => tf("Collapses applied with the earlier method that match no group found now: {n}. They are kept, and change no count unless such a group is found again. “Reset all” removes them, and every other collapse too.", {n: old}));
+        };
         if (!d.actors || !d.actors.length) {
-          box.innerHTML = '<div class="muted">No coordinated near-duplicate clusters found in the recent window.</div>' + kept; sayKept(); return;
+          box.innerHTML = '<div class="muted">No coordinated near-duplicate clusters found in the recent window.</div>'; sayKept(); return;
         }
-        box.innerHTML = `<p class="hint">${ooSaidHtml(d, "caveat")}</p>` + kept + d.actors.map(a => {
+        box.innerHTML = `<p class="hint">${ooSaidHtml(d, "caveat")}</p>` + d.actors.map(a => {
           const members = a.sources.map(esc).join(", ");
           const btn = a.applied
             ? `<button class="secondary tiny" data-on-click="collapseAction(${esc(JSON.stringify(a.signature))}, false)">Expand (revert)</button>`

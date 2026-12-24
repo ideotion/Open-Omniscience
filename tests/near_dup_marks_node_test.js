@@ -23,7 +23,14 @@ function extract(name) {
 const m = {exports: {}};
 new Function("module", `
   const EL = {};
-  function $(id) { return EL[id] || (EL[id] = {innerHTML: "", value: ""}); }
+  // An element is its innerHTML, and what the page put after its first child.
+  function make(id) {
+    let html = "";
+    return {value: "", added: [], get innerHTML() { return html; }, set innerHTML(v) { html = v; this.added = []; },
+      get firstElementChild() { return {after: (el) => this.added.push(el)}; }};
+  }
+  function $(id) { return EL[id] || (EL[id] = make(id)); }
+  const document = {createElement: (tag) => ({tag})};
   function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
   const window = {OOI18N: {}}, OOI18N = window.OOI18N;
   OOI18N.tf = (s, v) => "[" + s.replace("{n}", v.n) + "]";
@@ -59,16 +66,16 @@ const H = m.exports;
   await H.loadActors();
   html = H.EL["actors-list"].innerHTML;
   assert.strictEqual(html.split("NOTE").length, 2, "one of the two actors is marked");
-  const kept = H.EL["actors-kept"];
-  assert.ok(html.includes('id="actors-kept"') && kept.textContent.includes("no group found now: 2.") && kept.textContent.includes("every other collapse too"));
+  const box = H.EL["actors-list"], kept = () => box.added.map((p) => p.tag + "." + p.className + " " + p.textContent).join();
+  assert.ok(kept().startsWith("p.hint [Collapses") && kept().includes("no group found now: 2.") && kept().includes("every other collapse too"));
   assert.ok(!html.includes("host"), "no host is named");
 
   H.set({actors: [], applied_earlier_unmatched: 1});
   await H.loadActors();
-  assert.ok(H.EL["actors-list"].innerHTML.includes("actors-kept") && kept.textContent.includes("no group found now: 1."), "said when no group is found at all");
+  assert.ok(kept().includes("no group found now: 1."), "said when no group is found at all");
   H.set({actors: [], applied_earlier_unmatched: 0});
   await H.loadActors();
-  assert.ok(!H.EL["actors-list"].innerHTML.includes("actors-kept"));
+  assert.strictEqual(kept(), "");
 
   // Both "apply" buttons hand back the method their proposal named.
   H.set({actors: [{...actor, applied: false}], near_identical_method: "m-1", applied_earlier_unmatched: 0});
