@@ -124,6 +124,9 @@ def _erase_of_two(argv: list[str], settled) -> int:
     base_env = {k: v for k, v in os.environ.items() if k not in settled.taken}  # read again by each, with its own folder
     base_env.pop("OO_DATA_VOLUME_ID", None)
     not_there = in_use_not_there([folders[which] for which in chosen])  # once, before the first erase takes what is there
+    # They run where this one runs, so a relative place in the environment is the same file for them; -P keeps that folder off their
+    # import path, where the app's own is put instead.
+    base_env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(Path(__file__).resolve().parents[2]), base_env.get("PYTHONPATH"))))
     worst = 0
     for done, which in enumerate(chosen):
         folder = folders[which]
@@ -132,9 +135,9 @@ def _erase_of_two(argv: list[str], settled) -> int:
             worst = max(worst, 2)
             continue
         print(f"Erasing {folder}", flush=True)
-        args = [sys.executable, "-m", "src.api.main", "panic", "--yes", ONE_OF_BOTH]
+        args = [sys.executable, "-P", "-m", "src.api.main", "panic", "--yes", ONE_OF_BOTH]
         try:
-            code = abs(subprocess.run(args, env={**base_env, "OO_DATA_DIR": str(folder)}, cwd=Path(__file__).resolve().parents[2]).returncode)
+            code = abs(subprocess.run(args, env={**base_env, "OO_DATA_DIR": str(folder)}).returncode)
         except KeyboardInterrupt:
             print(f"ERASE FAILED: stopped during the erase of {folder}: it may be partly erased.")
             for later in chosen[done + 1:]:

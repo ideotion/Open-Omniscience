@@ -268,7 +268,7 @@ def _elsewhere(names: tuple[str, ...], values: dict[str, str], base: Path, defau
     for name in names:
         value = values[name]
         if name == "DATABASE_URL" and value.startswith("sqlite:///"):
-            out.append((name, Path(value[10:].split("?", 1)[0])))
+            out.append((name, Path(value[10:])))
         elif name == "OO_COLUMNAR_DIR":
             out.append((name, Path(value)))
         elif name == "XDG_DATA_HOME" and not same_folder(default(value), base):

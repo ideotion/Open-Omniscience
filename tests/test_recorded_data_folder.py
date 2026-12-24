@@ -502,6 +502,41 @@ def test_a_database_that_the_erase_of_both_took_is_not_said_to_be_missing(instal
     assert r.returncode == 0 and not used.exists() and "not there" not in r.stdout, r.stdout + r.stderr
 
 
+def test_a_relative_place_in_the_environment_is_the_same_file_for_both_erases(install):
+    install.library(install.chosen)
+    install.library(install.default)
+    install.record(install.chosen)
+    here, name = install.tmp / "here", "same_name.db"
+    here.mkdir()
+    (here / "src").mkdir()
+    (here / "src" / "__init__.py").write_text("raise SystemExit('a folder of the same name was imported')", encoding="utf-8")
+    (here / name).write_bytes(os.urandom(20000))
+    other = install.app / name
+    other.write_bytes(b"another file")
+    env = install.env(DATABASE_URL="sqlite:///" + name)
+    assert install.panic("--both", DATABASE_URL="sqlite:///" + str(install.tmp / "none.db")).returncode in (0, 3)  # its own check of every target
+    install.library(install.chosen)
+    install.library(install.default)
+    code = ("import runpy, sys\nsys.argv = ['open-omniscience', 'panic', '--yes', '--both']\n"
+            f"sys.path[:] = [{str(install.app)!r}] + [p for p in sys.path if p]\nrunpy.run_module('src.api.main', run_name='__main__')")
+    try:
+        r = subprocess.run([sys.executable, "-P", "-c", code], cwd=here, env=env, capture_output=True, text=True, timeout=240)
+        assert r.returncode == 0 and not (here / name).exists(), r.stdout + r.stderr
+        assert other.read_bytes() == b"another file", "the file of that name in the app folder is not the one meant"
+    finally:
+        other.unlink(missing_ok=True)
+
+
+def test_a_database_name_is_taken_as_written(install):
+    install.library(install.default)
+    db = install.tmp / "lib.db?timeout=5"
+    if os.name == "nt":
+        pytest.skip("no such file name there")
+    db.write_bytes(os.urandom(20000))
+    r = install.panic(DATABASE_URL="sqlite:///" + db.as_posix())
+    assert r.returncode == 0 and not db.exists() and "not there" not in r.stdout, r.stdout + r.stderr
+
+
 def test_a_place_the_file_names_inside_the_erased_folder_is_not_said_to_be_left(install):
     db = install.library(install.chosen)
     (install.app / "oo.env").write_text(

@@ -542,8 +542,9 @@ def in_use_not_there(targets: list[Path]) -> list[str]:
     from src.launch_env import inside
 
     out: list[str] = []
+    # the name as written, a "?" included, as src/database/session.py opens it
     url = os.environ.get("DATABASE_URL") or ""
-    file = url[10:].split("?", 1)[0] if url.startswith("sqlite:///") else ""
+    file = url[10:] if url.startswith("sqlite:///") else ""
     for called, place in (("the library's file", file if not file.startswith((":memory:", "file:")) else ""),
                           ("the folder of the analysis store", os.environ.get("OO_COLUMNAR_DIR") or "")):
         if not place or os.path.lexists(place) or any(_same(Path(place), t) or inside(Path(place), t) for t in targets):
