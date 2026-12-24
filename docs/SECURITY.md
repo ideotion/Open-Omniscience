@@ -76,6 +76,10 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   over the direct connection it started on: every session checks its transport before each
   request, redirect hop and chunk, so a dump or map download is held at the head of its queue
   (its partial file kept) and a Medical papers run ends, each saying why, until you start it again.
+  Collection and every other job that reads pages (the bulk source check, the source and feed preflights, topic
+  discovery, markets, hazard feeds, calendars, laws, links you paste) keep to the fetch mode they started under in the same way:
+  the check runs at each name lookup, request, redirect hop and piece of a page, the job stops there and says why, no source is
+  marked failed or put off for it, and the sources left go first in the next pass, which uses the settings then in force.
   Downloads queued under the direct connection are held too, never started over the proxy
   unasked; one "Resume the queue" click, behind the consent popup, resumes them in order,
   and the button names the transport it resumes over before you click. The other direction

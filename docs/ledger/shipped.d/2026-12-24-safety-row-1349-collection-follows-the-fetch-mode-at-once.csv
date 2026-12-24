@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-24,safety,row 1349: collection follows the fetch mode at once,shipped,PR #2787,src/ingest/__init__.py;src/safety/fetcher.py;src/ingest/pipeline.py;src/scheduler/runner.py;src/catalog/qualify_job.py;tests/test_fetch_mode_followed.py,"Every job that fetches keeps to the fetch mode it started under and stops at the next lookup, request, hop or body chunk when it changes; nothing is recorded as failed for it and the screen says why (x12)."

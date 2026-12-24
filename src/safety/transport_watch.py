@@ -320,4 +320,8 @@ class TransportWatch:
         """Raise :class:`TransportStopped` when the download must stop."""
         reason = self.stop_reason()
         if reason is not None:
+            # Row 1349: counted as the fetcher's own refusal is, so a recorder that catches this as "the request failed" stores nothing.
+            from src.ingest import note_transport_refusal
+
+            note_transport_refusal()
             raise TransportStopped(reason)

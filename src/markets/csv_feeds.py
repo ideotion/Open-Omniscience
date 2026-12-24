@@ -37,6 +37,7 @@ from src.database.write import run_write_with_retry
 from src.ingest import (
     EthicalFetcher,
     FetchError,
+    fetch_mode_changed_since,
     kill_switch_active,
     kill_switch_engaged_since,
     kill_switch_epoch,
@@ -198,6 +199,7 @@ class FeedImportResult:
 # verdicts kept as they are under the switch: offline already is; a robots disallow and an HTTP status are answers the host really gave, which a Stop (a cut connection) cannot have produced
 _HOST_ANSWERS = frozenset({"offline", "robots-disallowed", "dead-series", "http-error"})
 _OFFLINE = ("offline", "the network kill switch is engaged — go online first", False)
+_MODE_CHANGED = ("offline", "the fetch mode was changed while this ran — start it again", False)
 
 
 def classify_fetch_failure(exc: Exception) -> tuple[str, str, bool]:
@@ -226,8 +228,10 @@ def classify_fetch_failure(exc: Exception) -> tuple[str, str, bool]:
             "robots.txt could not be determined — fail-closed, not fetched",
             False,
         )
-    from src.ingest.fetch_verdict import is_kill_switch_refusal
+    from src.ingest.fetch_verdict import is_kill_switch_refusal, is_transport_change_refusal
 
+    if is_transport_change_refusal(record_text(exc, typed=False)):
+        return _MODE_CHANGED
     if is_kill_switch_refusal(record_text(exc, typed=False)):
         return _OFFLINE
     if "http 404" in low or "http 410" in low:
@@ -271,7 +275,7 @@ def classify_failed_check(exc: Exception, *, since: int | None = None) -> tuple[
     verdict, note, retryable = classify_fetch_failure(exc)
     stopped = kill_switch_active() if since is None else kill_switch_engaged_since(since)
     if verdict not in _HOST_ANSWERS and stopped:
-        return _OFFLINE
+        return _MODE_CHANGED if since is not None and fetch_mode_changed_since(since) else _OFFLINE
     return verdict, note, retryable
 
 

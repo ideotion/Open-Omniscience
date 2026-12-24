@@ -3722,6 +3722,11 @@
       const cb = $("cov-tm-body");
       if (cb && cb.childNodes.length && !_covLoading) _renderCoverage();
     }
+    // What an answer marked `fetch_mode_changed` says (row 1349): a change of the fetch mode stopped the work, not airplane mode.
+    function ooFetchModeStopText() {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((x) => x);
+      return t("The fetch mode was changed, or the safety settings could not be read, so this stopped before its end. Start it again to fetch under the settings now in force.");
+    }
     function _renderSchedule() {
       const el = $("sched-tm-body");
       if (!el) return;
@@ -3807,6 +3812,8 @@
         sect(t("Collection")) +
         `<div class="vr"><span>${esc(t("State"))}</span><b>${stateHtml}</b></div>` +
         _storageGuardHtml(a, t, tf) +
+        ((a.last_result && a.last_result.fetch_mode_changed && !a.active)
+          ? `<div class="vwarn">${esc(t("The last pass stopped before its end because the fetch mode was changed or the safety settings could not be read. The sources it had left go first in the next pass."))}</div>` : "") +
         pendingHtml +
         nowHtml +
         _concurrencyHtml(a.concurrency, pg, t, row, sect) +

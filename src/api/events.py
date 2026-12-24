@@ -104,14 +104,17 @@ def feed_directory() -> dict:
 def feed_verify(feed_id: str) -> dict:
     """Fetch ONE feed now and record an honest verdict (operator-initiated). A fetch the kill switch refused stores nothing."""
     from src.events.feeds import feed_by_id, verify_feed
+    from src.ingest import kill_switch_epoch, stopped_by_field
     from src.safety.fetcher import make_fetcher
 
     if feed_by_id(feed_id) is None:
         raise HTTPException(status_code=404, detail=f"Unknown feed: {feed_id}")
+    epoch = kill_switch_epoch()
     verdict = verify_feed(make_fetcher(), feed_id)
     body: dict = {"feed": feed_id, "verdict": verdict}
     if verdict.get("status") == "skipped_offline":
         body["skipped_offline"] = 1  # the kill switch refused it: no verdict was stored (present ONLY then)
+        body.update(stopped_by_field(epoch))  # ... or the fetch mode changed (row 1349)
     return body
 
 
@@ -257,6 +260,7 @@ def feed_verify_batch(limit: int = Query(25, ge=1, le=100)) -> dict:
     Repeating clicks walk the whole directory politely; verdicts accumulate in
     the per-machine store and the shareable network diagnostics log."""
     from src.events.feeds import load_families, load_verdicts, verify_feed
+    from src.ingest import kill_switch_epoch, stopped_by_field
     from src.safety.fetcher import make_fetcher
 
     verdicts = load_verdicts()
@@ -267,6 +271,7 @@ def feed_verify_batch(limit: int = Query(25, ge=1, le=100)) -> dict:
         if fd["id"] not in verdicts
     ][:limit]
     fetcher = make_fetcher()
+    epoch = kill_switch_epoch()
     results = {fid: verify_feed(fetcher, fid) for fid in pending}
     # A feed the kill switch refused has no verdict (none was stored) and stays unchecked: it is counted apart, not as a result.
     out = {fid: v for fid, v in results.items() if v.get("status") != "skipped_offline"}
@@ -276,6 +281,7 @@ def feed_verify_batch(limit: int = Query(25, ge=1, le=100)) -> dict:
     ), "verdicts": out}
     if len(results) != len(out):
         body["skipped_offline"] = len(results) - len(out)  # present ONLY when the kill switch caused it
+        body.update(stopped_by_field(epoch))
     return body
 
 

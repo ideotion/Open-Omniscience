@@ -85,10 +85,12 @@ from src.ingest import (
     FetchError,
     RobotsDisallowed,
     RobotsUnavailable,
+    fetch_mode_changed_since,
     kill_switch_active,
     kill_switch_engaged_since,
     kill_switch_epoch,
     outcome_history,
+    transport_stopped,
 )
 from src.ingest.extract import extract_article
 from src.ingest.feed_entry_date import entry_date
@@ -845,6 +847,8 @@ def ingest_source(
         # ``ff:offline`` count uses. The scheduler sums this key like any other int.
         if not isinstance(exc, RobotsDisallowed) and _failure_reason(record_text(exc, typed=False), since=pass_epoch) == "offline":  # a disallow is the host's answer
             tally["skipped_offline"] = 1
+            if fetch_mode_changed_since(pass_epoch):
+                tally["fetch_mode_changed"] = 1  # not airplane mode: the screen says which (row 1349)
         return tally
 
     if feed_resp.status_code in FEED_READ_STATUSES:
@@ -902,12 +906,15 @@ def ingest_source(
     try:
         for done, link in enumerate(links):
             entry_epoch = kill_switch_epoch()  # this entry's own window, for the reason of a failure (R614); before the check, as below it
-            if kill_switch_active():
+            mode_changed = transport_stopped(fetcher)
+            if kill_switch_active() or mode_changed:
                 stopped = True
                 # a Stop mid-feed: the rest were never asked for, so they are not walked through a refusal one by one, but they are COUNTED, so
                 # the stop stays visible in the tally. NOT under ``skipped_offline``: that key counts FEEDS the Stop refused (the Sources UI
                 # reads it as "nothing was fetched"), and some of these entries would have been answered as duplicates without a request.
                 tally["stopped_unwalked"] = len(links) - done
+                if mode_changed:
+                    tally["fetch_mode_changed"] = 1  # not the Stop button: the screen says which (row 1349)
                 break
             outcome = ingest_url(
                 session, source, link, fetcher=fetcher, batch=batch, feed_entry_date=entry_dates.get(link)

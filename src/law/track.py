@@ -545,6 +545,7 @@ def track_document(session, fetcher, doc: LawDocument, *, extractor=None, move_t
         FetchError,
         RobotsDisallowed,
         RobotsUnavailable,
+        TransportChanged,
         kill_switch_engaged_since,
         kill_switch_epoch,
     )
@@ -592,10 +593,12 @@ def track_document(session, fetcher, doc: LawDocument, *, extractor=None, move_t
         # must not read as a refusal that made no request (R293 read 2). The words are the fetcher's own
         # (``KILL_SWITCH_REFUSAL``, raised by name at every site); a fetch error is "a refusal that made no
         # request" only when its text STARTS with the head of that sentence.
-        offline = record_text(exc).startswith(KILL_SWITCH_REFUSAL_HEAD)
+        mode_changed = isinstance(exc, TransportChanged)
+        offline = mode_changed or record_text(exc).startswith(KILL_SWITCH_REFUSAL_HEAD)
         if offline or kill_switch_engaged_since(epoch):
             doc.last_checked_at = prior_checked_at
-        doc.last_status = f"fetch error: {record_text(exc)}"
+        if not mode_changed:  # row 1349: a change of the fetch mode leaves the document exactly as it was
+            doc.last_status = f"fetch error: {record_text(exc)}"
         session.commit()
         out = {"document_id": doc.id, "status": "error", "detail": record_text(exc)}
         if offline:
@@ -954,7 +957,7 @@ def _move_format(session, fetcher, doc: LawDocument, *, move_to: str, html_text:
     (conditions 1 and 2). No :class:`LawRevision` is written: nothing was amended.
     """
     from src.database.models import LawFormatChange
-    from src.ingest import CrawlDelayDeferred, FetchError
+    from src.ingest import CrawlDelayDeferred, FetchError, TransportChanged
     from src.ingest.fetch_verdict import KILL_SWITCH_REFUSAL_HEAD
     from src.law.catalog import law_jurisdiction
 
@@ -980,6 +983,8 @@ def _move_format(session, fetcher, doc: LawDocument, *, move_to: str, html_text:
     except CrawlDelayDeferred as exc:
         stay(f"the XML read was deferred: {record_text(exc, limit=120)}")
         return None
+    except TransportChanged:
+        return None  # row 1349: the fetch mode changed: the document stays as the poll before this found it
     except FetchError as exc:
         if record_text(exc).startswith(KILL_SWITCH_REFUSAL_HEAD):
             stay("the XML read was refused by the kill switch (airplane mode); nothing was requested")

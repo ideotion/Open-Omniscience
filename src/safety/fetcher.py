@@ -815,7 +815,13 @@ def _fetcher_for(s: SafetySettings, **overrides) -> EthicalFetcher:
     if os.getenv("OO_FETCH_BODY_DEADLINE"):
         params["body_deadline_s"] = float(os.environ["OO_FETCH_BODY_DEADLINE"])
     params.update(overrides)
-    return EthicalFetcher(**params)
+    fetcher = EthicalFetcher(**params)
+    # Row 1349: the fetch mode it was built under, checked as it goes; inside a download run, the run's ONE watch (as ``_session_for``)
+    run = current_run()
+    if run is not None:
+        run.bind(s)
+    fetcher.transport_watch = run or TransportWatch.for_settings(s)
+    return fetcher
 
 
 # --------------------------------------------------------------------------- #
@@ -915,9 +921,12 @@ def following_fetcher(owner: str) -> EthicalFetcher:
     key = _transport_key(s)
     with _FOLLOWING_LOCK:
         held = _FOLLOWING.get(owner)
+        watch = held[1].transport_watch if held is not None else None
         if getattr(s, "read_failed", False) and held is not None:
-            return held[1]  # the setting could not be read: keep the transport this was built with, never a direct one
-        if held is None or held[0] != key:
+            watch.bind(s)  # the setting could not be read: this fetcher refuses from now on, whatever it was built with (row 1349)
+            return held[1]
+        if held is None or held[0] != key or (watch.latched and not getattr(s, "store_unreadable", False)):
+            # Once stopped it never goes on; when the settings read again, a fresh one is built under them (as ``following_session``).
             held = (key, _fetcher_for(s))
             _FOLLOWING[owner] = held
         return held[1]

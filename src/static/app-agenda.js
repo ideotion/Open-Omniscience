@@ -1178,6 +1178,7 @@
           : await api(`/api/events/feeds/${encodeURIComponent(id)}/verify`, {method: "POST"});
         if (r && r.skipped_offline) {
           // The kill switch refused the fetch: no verdict was stored and the feed was not checked, so no "Checked." (invariant #14e).
+          if (r.fetch_mode_changed) { toast(ooFetchModeStopText(), "warn"); return; }
           toast(_bulT("Airplane mode is on: nothing was fetched. Click the plane in the top bar to go online, then try again."), "warn");
           return;
         }

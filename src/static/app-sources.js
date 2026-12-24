@@ -939,16 +939,21 @@
       };
       const label = (k) => Object.prototype.hasOwnProperty.call(words, k) ? tr(words[k]) : k;
       const counts = Object.entries(t || {})
-        .filter(([k,v]) => v > 0 && k !== "skipped_offline" && k !== "stopped_unwalked")
+        .filter(([k,v]) => v > 0 && k !== "skipped_offline" && k !== "stopped_unwalked" && k !== "fetch_mode_changed")
         .map(([k,v]) => `${label(k)}: ${v}`).join(", ");
       const cut = (t && t.stopped_unwalked) || 0;
       if (!(cut > 0)) return counts || tr("nothing new");
+      if (t.fetch_mode_changed) {   // the fetch mode, not the Stop button (row 1349)
+        const said = tf("{n} not fetched (the fetch mode was changed)", {n: cut});
+        return counts ? counts + " · " + said : said;
+      }
       return counts
         ? tf("{counts} · {n} entries not asked for (you stopped collection)", {counts, n: cut})
         : tf("{n} entries not asked for (you stopped collection)", {n: cut});
     }
     function tallyHover(t) {
       const tr = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      if (t && t.stopped_unwalked > 0 && t.fetch_mode_changed) return ooFetchModeStopText();
       return (t && t.stopped_unwalked > 0)
         ? tr("Stop was pressed while this feed was being read: the remaining entries were never requested, and they are not failures. The feed is read again on the next collection pass.")
         : "";
@@ -965,8 +970,9 @@
       const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((s2, v) =>
         String(s2).replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null) ? v[k] : m));
       el.title = allOff ? "" : tallyHover(r.aggregate);
-      return allOff ? _srcAirplaneNothing()
-        : tf("Done: {fetched} of {requested} fetched", {fetched: r.ingested - off, requested: r.requested}) + (off ? ` · ${tf("{n} not fetched (airplane mode)", {n: off})}` : "") + ` · ${tally(r.aggregate)}`;
+      const changed = !!(r.aggregate && r.aggregate.fetch_mode_changed);
+      return allOff ? (changed ? ooFetchModeStopText() : _srcAirplaneNothing())
+        : tf("Done: {fetched} of {requested} fetched", {fetched: r.ingested - off, requested: r.requested}) + (off ? ` · ${changed ? tf("{n} not fetched (the fetch mode was changed)", {n: off}) : tf("{n} not fetched (airplane mode)", {n: off})}` : "") + ` · ${tally(r.aggregate)}`;
     }
     // A refusal by airplane mode, in the words of the moment (a held line calls it again at each draw).
     function _srcAirplaneNothing() {
@@ -982,7 +988,8 @@
       try {
         const r = await api(`/api/sources/${id}/ingest`, {method: "POST"});
         if (r.tally && r.tally.skipped_offline) {   // refused by airplane mode: a clean zero would read as "the feed is quiet"
-          ooLive($("ingest-result"), _srcAirplaneNothing); toast(_srcAirplaneNothing(), "warn"); return;
+          const why = r.tally.fetch_mode_changed ? ooFetchModeStopText : _srcAirplaneNothing;
+          ooLive($("ingest-result"), why); toast(why(), "warn"); return;
         }
         // Held (row 367) as HTML, so the line is marked: the walker then leaves its hover to the render, and both follow
         // a language switch (an unmarked line's title is the walker's, which puts back the first one it saw).
@@ -1173,10 +1180,10 @@
           r.results.map(x => { const hov = (x.status === "ok" && x.tally && !x.tally.skipped_offline) ? tallyHover(x.tally) : "";
             return `<tr><td>${esc(x.source || ("#" + x.source_id))}</td>` +
             `<td${hov ? ` title="${esc(hov)}"` : ""}>${x.status === "ok"
-              ? ((x.tally && x.tally.skipped_offline) ? `<span class="pill warn">${esc(t("Not fetched (airplane mode)"))}</span>` : esc(tally(x.tally)))
+              ? ((x.tally && x.tally.skipped_offline) ? `<span class="pill warn">${esc(x.tally.fetch_mode_changed ? t("Not fetched (the fetch mode was changed)") : t("Not fetched (airplane mode)"))}</span>` : esc(tally(x.tally)))
               : `<span class="pill warn">${esc(batchIngestStatusWords(x.status, t))}</span>${x.detail ? " " + ooLabelHtml(esc(t("Error")), `<code dir="ltr">${esc(x.detail)}</code>`) : ""}`}</td></tr>`; }).join("") +
           `</table>`);
-        if (allOff) { toast(_srcAirplaneNothing(), "warn"); return; }
+        if (allOff) { toast(r.aggregate.fetch_mode_changed ? ooFetchModeStopText() : _srcAirplaneNothing(), "warn"); return; }
         toast("Batch ingest complete."); doSearch({refresh: true});
       } catch (e) { st.textContent = ""; toast(_failMsg("Batch ingest failed: {error}", e), "err"); }
       finally { btn.disabled = false; }

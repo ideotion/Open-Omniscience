@@ -50,6 +50,8 @@ from src.ingest import urllib3_log as _urllib3_log  # noqa: F401
 from src.ingest.fetch_verdict import (
     KILL_SWITCH_REFUSAL,
     KILL_SWITCH_REFUSAL_HEAD,
+    TRANSPORT_CHANGE_HEAD,
+    TRANSPORT_CHANGE_REFUSAL,
     address_secrets,
     failure_netloc,
     failure_url,
@@ -182,6 +184,16 @@ class CrawlDelayDeferred(FetchError):
 
 class FetchFailed(FetchError):
     """The page itself could not be fetched, or was not usable HTML."""
+
+
+class TransportChanged(FetchFailed):
+    """The fetch mode changed, or cannot be read, since this fetcher was built (row 1349): it sends nothing more. Raised at the next
+    lookup, request, redirect hop or body chunk. Never retried, and never the target's failure: every raise moves the count that
+    :func:`kill_switch_engaged_since` reads. ``reason`` is one of :data:`src.safety.transport_watch.REASONS`."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(TRANSPORT_CHANGE_REFUSAL)
+        self.reason = reason
 
 
 class BlockedTarget(FetchFailed):
@@ -903,6 +915,11 @@ _KILL = threading.Event()
 #: one a reader captured. The window a reader asks about is everything between its capture and its question,
 #: waits included (a host lock, a Crawl-delay, a retry back-off), not only the bytes on the wire.
 _KILL_EPOCH = 0
+#: The count's value at the last engagement and at the last request refused because the fetch mode changed (row 1349). A recorder must
+#: store nothing in either case, so both move the one count; a caller that has to NAME the cause, or that asks about the switch alone
+#: (:func:`clear_kill_switch_unless_engaged_since`), compares with these.
+_LAST_ENGAGED = 0
+_LAST_TRANSPORT = 0
 # Re-entrant, so a future signal handler that engages the switch cannot deadlock a thread holding it.
 _KILL_EPOCH_LOCK = threading.RLock()
 
@@ -945,6 +962,30 @@ _LIVE_MAILBOX_SOCKETS: weakref.WeakSet[socket.socket] = weakref.WeakSet()
 _LIVE_MAILBOX_SOCKETS_LOCK = threading.RLock()
 
 
+def _watch_bodies(fetcher: EthicalFetcher) -> None:
+    """Ask ``fetcher.refuse_changed_transport`` before every chunk of a body it reads (row 1349), a robots.txt read whole included:
+    ``requests`` calls a response hook before it reads any of the body. Weak, so the session does not keep its fetcher alive."""
+    ref = weakref.ref(fetcher)
+
+    def _hook(resp: requests.Response, *_args: Any, **_kwargs: Any) -> None:
+        chunks = resp.iter_content
+
+        def iter_content(*args: Any, **kwargs: Any) -> Any:
+            for chunk in chunks(*args, **kwargs):
+                owner = ref()
+                if owner is not None:
+                    try:
+                        owner.refuse_changed_transport()
+                    except TransportChanged:
+                        resp.close()
+                        raise
+                yield chunk
+
+        resp.iter_content = iter_content  # type: ignore[method-assign]
+
+    fetcher.session.hooks["response"].append(_hook)
+
+
 def _shut_socket(sock: socket.socket) -> None:
     """Shut a live mailbox socket down at the TCP level. Never raises.
 
@@ -983,11 +1024,20 @@ def _shut_mailbox_sockets() -> int:
     return len(socks)
 
 
+def note_transport_refusal() -> None:
+    """Count a request refused because the fetch mode changed (row 1349), so no recorder stores it as the target's failure."""
+    global _KILL_EPOCH, _LAST_TRANSPORT
+    with _KILL_EPOCH_LOCK:
+        _KILL_EPOCH += 1
+        _LAST_TRANSPORT = _KILL_EPOCH
+
+
 def activate_kill_switch() -> None:
-    global _KILL_EPOCH
+    global _KILL_EPOCH, _LAST_ENGAGED
     with _KILL_EPOCH_LOCK:
         _KILL.set()
         _KILL_EPOCH += 1
+        _LAST_ENGAGED = _KILL_EPOCH
     # The resolver-blip memory (src/ingest/dns_stale.py) is emptied too: going offline is
     # where a network change usually passes, and an answer from the old network must not be
     # handed back on the new one.
@@ -1049,7 +1099,7 @@ def clear_kill_switch_unless_engaged_since(epoch: int) -> bool:
     the switch again) -- never between them.
     """
     with _KILL_EPOCH_LOCK:
-        if _KILL_EPOCH != epoch:
+        if _LAST_ENGAGED > epoch:
             return False
         _KILL.clear()
         return True
@@ -1060,7 +1110,8 @@ def kill_switch_active() -> bool:
 
 
 def kill_switch_epoch() -> int:
-    """How many times the switch has been engaged in this process: capture it before a request (R614)."""
+    """How many times the switch was engaged, or a request was refused because the fetch mode changed (row 1349), in this process:
+    capture it before a request (R614)."""
     return _KILL_EPOCH
 
 
@@ -1072,8 +1123,36 @@ def kill_switch_engaged_since(epoch: int) -> bool:
     not an answer about the target, and the recorder stores nothing for it (R614 (2)). The cost is
     conservative: a real failure that happens to share its window with a Stop (waits included) is asked
     again next time.
+
+    Also true when a request was refused in that time because the fetch mode changed (row 1349): that too is the person's setting and
+    not an answer about the target. :func:`fetch_mode_changed_since` tells the two apart where the cause is said.
     """
     return kill_switch_active() or epoch != _KILL_EPOCH
+
+
+def _switch_itself_engaged_since(epoch: int) -> bool:
+    """:func:`kill_switch_engaged_since` for the switch alone, for a refusal that names it."""
+    return kill_switch_active() or _LAST_ENGAGED > epoch
+
+
+def fetch_mode_changed_since(epoch: int) -> bool:
+    """True when what stopped the work since ``epoch`` was a change of the fetch mode and not the switch (row 1349): for the words only."""
+    return _LAST_TRANSPORT > epoch and not _switch_itself_engaged_since(epoch)
+
+
+def transport_stopped(fetcher: object) -> bool:
+    """Whether ``fetcher`` stopped because the fetch mode changed (row 1349): what a loop over many targets asks beside
+    :func:`kill_switch_active`, so it ends instead of walking the rest through one refusal each."""
+    from src.safety.transport_watch import TransportWatch
+
+    watch = getattr(fetcher, "transport_watch", None)
+    return isinstance(watch, TransportWatch) and watch.stop_reason() is not None
+
+
+def stopped_by_field(epoch: int) -> dict[str, bool]:
+    """What an answer that counts work as "not asked" adds so the screen names the cause: ``{"fetch_mode_changed": True}`` when it was a
+    change of the fetch mode, nothing when it was airplane mode."""
+    return {"fetch_mode_changed": True} if fetch_mode_changed_since(epoch) else {}
 
 
 #: Has an OPERATOR crossed ONLINE in this process? Set by
@@ -1240,8 +1319,11 @@ class EthicalFetcher:
             self._proxy_pool = [names_at_proxy(p) for p in proxy_pool]
         self.session = session or requests.Session()
         self.session.headers.update({"User-Agent": user_agent})
+        #: The fetch mode this fetcher was built under (row 1349), set by ``src.safety.fetcher``. ``None`` for a fetcher built by hand.
+        self.transport_watch: Any = None
         if isinstance(self.session, requests.Session):
             _register_fetcher_session(self.session)  # its pool is closed on a Stop (R638)
+            _watch_bodies(self)
         # Size the connection pool for parallel collection: with up to ~50
         # concurrent DISTINCT hosts (per-host concurrency stays 1 via the host
         # lock), the default urllib3 pool (10) would churn host-pools and warn.
@@ -1400,6 +1482,7 @@ class EthicalFetcher:
         """
         if _KILL.is_set():
             raise FetchFailed(KILL_SWITCH_REFUSAL)
+        self.refuse_changed_transport()
         parsed = urlparse(url)
         if parsed.scheme not in ("http", "https") or not parsed.netloc:
             return []
@@ -1554,6 +1637,7 @@ class EthicalFetcher:
         """
         if _KILL.is_set():
             raise FetchFailed(KILL_SWITCH_REFUSAL)
+        self.refuse_changed_transport()
         try:
             parsed: ParseResult | None = urlparse(url)
         except ValueError:
@@ -1787,6 +1871,18 @@ class EthicalFetcher:
 
     # -- SSRF guard + bounded redirects + size-capped body ----------------- #
 
+    def refuse_changed_transport(self) -> None:
+        """Raise :class:`TransportChanged` when the fetch mode changed, or cannot be read, since this fetcher was built (row 1349), or
+        since the run this code is part of began. Asked at every lookup, request, hop and body chunk; cheap between two changes
+        (``TransportWatch``)."""
+        from src.safety.transport_watch import current_run
+
+        for watch in (self.transport_watch, current_run()):
+            reason = watch.stop_reason() if watch is not None else None
+            if reason is not None:
+                note_transport_refusal()
+                raise TransportChanged(reason)
+
     def _guard_target(self, host: str | None) -> None:
         """Refuse to fetch internal/non-public targets (SSRF, CWE-918).
 
@@ -1815,6 +1911,7 @@ class EthicalFetcher:
             return
         if _KILL.is_set():
             raise FetchFailed(KILL_SWITCH_REFUSAL)
+        self.refuse_changed_transport()
         if not host:
             raise FetchFailed("missing host")
         if _unsafe_url_text(host):
@@ -2035,6 +2132,9 @@ class EthicalFetcher:
                     if stream and self._real_session:
                         kwargs["stream"] = True
                     self._refuse_parser_mismatch(current)
+                    # Every request, each retry and each hop included, right before it is sent: the waits (a host lock, an interval, a
+                    # back-off) are behind it (row 1349).
+                    self.refuse_changed_transport()
                     # The ONE proxy this request goes through, in a scope of its own (follow-up to PR #1979): the scope above holds
                     # every proxy the chain could use, so a proxy named by a hostname for ANOTHER scheme stood the check down for a
                     # request that went direct, reopening the rebinding window this guard closes. ``select_proxy`` on this hop's
@@ -2163,7 +2263,7 @@ class EthicalFetcher:
         if self.respect_robots:
             self._enforce_robots(nxt, host_key, p._replace(netloc=key), hop=True)
         self._respect_rate_limit(key, host_key, hop_url=nxt)
-        if kill_switch_engaged_since(epoch):  # engaged now, or engaged at any moment since the first read
+        if _switch_itself_engaged_since(epoch):  # engaged now, or engaged at any moment since the first read
             raise FetchFailed(KILL_SWITCH_REFUSAL)
         chain.requested = True
 
@@ -2188,7 +2288,7 @@ class EthicalFetcher:
         key = _host_netloc(p.netloc, p.scheme)
         epoch = kill_switch_epoch()  # before the check: its robots read may be a request (R614)
         self._enforce_robots(nxt, f"{p.scheme}://{key}", p._replace(netloc=key), hop=True)
-        if kill_switch_engaged_since(epoch):  # engaged now, or engaged at any moment during the check
+        if _switch_itself_engaged_since(epoch):  # engaged now, or engaged at any moment during the check
             raise FetchFailed(KILL_SWITCH_REFUSAL)
 
     @staticmethod
@@ -2465,7 +2565,9 @@ class EthicalFetcher:
             # The switch's own refusal, by its sentence: engaged before the capture, it refused this read by
             # name, and a clear may land before this line, so neither the switch nor the count says so now.
             # A wider match here could only skip a cache write (the host is asked again), never cause a fetch.
-            refused_by_name = isinstance(exc, FetchError) and record_text(exc, typed=False).startswith(KILL_SWITCH_REFUSAL_HEAD)
+            refused_by_name = isinstance(exc, FetchError) and record_text(exc, typed=False).startswith(
+                (KILL_SWITCH_REFUSAL_HEAD, TRANSPORT_CHANGE_HEAD)
+            )
             if refused_by_name or kill_switch_engaged_since(epoch):
                 # A refusal BY THE SWITCH, or a request cut off by it mid-flight (the socket
                 # guard's OSError arrives here wrapped in a requests error), is not an answer
@@ -2476,7 +2578,7 @@ class EthicalFetcher:
                 # in flight: the epoch says a Stop happened, whatever the switch reads now (R614).
                 if isinstance(exc, FetchError):
                     raise
-                raise FetchFailed(KILL_SWITCH_REFUSAL) from None
+                raise FetchFailed(KILL_SWITCH_REFUSAL if _switch_itself_engaged_since(epoch) else TRANSPORT_CHANGE_REFUSAL) from None
             # network/timeout, an SSRF-blocked redirect target, a redirect to an
             # unsupported scheme, or too many redirects -> cannot safely determine
             # robots -> fail closed.

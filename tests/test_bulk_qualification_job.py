@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 import uuid
 from contextlib import contextmanager
+from types import SimpleNamespace
 from pathlib import Path
 
 import pytest
@@ -213,6 +214,22 @@ def test_pauses_cleanly_under_airplane_mode(db, scope, monkeypatch):
     assert out["complete"] is False
     assert "airplane" in out["paused_reason"]
     assert out["batches_run"] == 0  # never even attempted a batch
+
+
+def test_pauses_when_the_fetch_mode_changed_and_names_it(db, scope, monkeypatch):
+    """Row 1349: the run's fetcher sends nothing more after the change, so the run pauses instead of judging sources unread."""
+    import src.safety.transport_watch as tw
+
+    _add_unqualified(db, 5)
+    monkeypatch.setenv("OO_FETCH_MODE", "transparent")
+    monkeypatch.setattr("src.catalog.qualify_job.qualification_pass", _always_no_evidence_pass)
+    fetcher = SimpleNamespace(transport_watch=tw.TransportWatch())
+    monkeypatch.setenv("OO_FETCH_MODE", "protected")
+    monkeypatch.setenv("OO_HTTP_PROXY", "socks5h://127.0.0.1:9050")
+    tw.bump()
+    out = run_bulk_qualification(_Ctx(), batch_size=5, fetcher=fetcher, session_factory=scope, sleep_s=0.0)
+    assert out["complete"] is False and out["batches_run"] == 0
+    assert out["paused_reason"] == "the fetch mode was changed — progress is saved, start again to resume"
 
 
 def test_pauses_under_the_memory_guard(db, scope, monkeypatch):

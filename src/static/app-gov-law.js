@@ -1246,12 +1246,14 @@
         // clause a pass where every host deferred would read "Tracked 0 law(s) ... 0 errors" and say nothing about why.
         const dfr = r.deferred || 0;
         const dfrClause = dfr ? _govTf("{n} deferred (the host's own Crawl-delay)", {n: dfr}) : "";
-        if (off && off >= r.documents) toast(_govT("Airplane mode is on: nothing was fetched. Click the plane in the top bar to go online, then try again.") + (dfrClause ? " " + dfrClause : ""), "warn");
+        const modeChanged = !!r.fetch_mode_changed;
+        if (off && off >= r.documents && modeChanged) toast(ooFetchModeStopText() + (dfrClause ? " " + dfrClause : ""), "warn");
+        else if (off && off >= r.documents) toast(_govT("Airplane mode is on: nothing was fetched. Click the plane in the top bar to go online, then try again.") + (dfrClause ? " " + dfrClause : ""), "warn");
         else {
           // Row 283: a robots refusal still sits inside `errors` (like `skipped_offline`, the old field is unchanged); it is
           // taken out here and named, because nothing was requested and nothing failed.
           const rb = r.robots_blocked || 0, ru = r.robots_unread || 0;
-          const extra = [off ? _govTf("{n} not fetched (airplane mode)", {n: off}) : "",
+          const extra = [off ? (modeChanged ? _govTf("{n} not fetched (the fetch mode was changed)", {n: off}) : _govTf("{n} not fetched (airplane mode)", {n: off})) : "",
             rb ? _govTf("{n} blocked by the site's robots.txt", {n: rb}) : "",
             ru ? _govTf("{n} not fetched: the site's robots.txt could not be read", {n: ru}) : "",
             dfrClause].filter(Boolean).join(", ");

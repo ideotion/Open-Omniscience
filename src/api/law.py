@@ -318,11 +318,13 @@ def law_track(
     db: Session = Depends(get_db),
 ) -> dict:
     """Fetch all watched legal documents now (through the ethical fetcher)."""
+    from src.ingest import kill_switch_epoch, stopped_by_field
     from src.law.track import track_watched
     from src.safety.fetcher import make_fetcher
 
     fetcher = make_fetcher()
-    return track_watched(db, fetcher, limit_documents=limit)
+    epoch = kill_switch_epoch()
+    return {**track_watched(db, fetcher, limit_documents=limit), **stopped_by_field(epoch)}
 
 
 @router.post("/seed")

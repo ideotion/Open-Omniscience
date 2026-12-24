@@ -31,8 +31,9 @@ from pathlib import Path
 from urllib.parse import urlparse
 from urllib.robotparser import RobotFileParser
 
-from src.ingest import EthicalFetcher, _host_netloc, kill_switch_engaged_since, kill_switch_epoch
+from src.ingest import EthicalFetcher, _host_netloc, kill_switch_engaged_since, kill_switch_epoch, transport_stopped
 from src.ingest.fetch_verdict import is_kill_switch_refusal
+from src.monitoring.preflight import MODE_CHANGED_STOP
 from src.monitoring.secret_scrub import log_failure, record_text
 from src.paths import data_dir
 from src.shared import read_jsonl_tail
@@ -209,7 +210,7 @@ def run_feed_preflight(
                 "hosts": len(hosts),
                 "complete": False,
                 "skipped_offline": len(hosts) - i,
-                "stopped": _OFFLINE_STOP,
+                "stopped": MODE_CHANGED_STOP if transport_stopped(fetcher) else _OFFLINE_STOP,
             }
         robots_by_host[host] = rec
         records.append(rec)
@@ -249,7 +250,7 @@ def run_feed_preflight(
                     "hosts": len(hosts),
                     "complete": False,
                     "skipped_offline": len(calendar_picked) - i + len(market_picked),  # every sampled feed from here on
-                    "stopped": _OFFLINE_STOP,
+                    "stopped": MODE_CHANGED_STOP if transport_stopped(fetcher) else _OFFLINE_STOP,
                 }
             records.append({**t, **verdict})
             calendar_checked += 1
@@ -279,7 +280,7 @@ def run_feed_preflight(
                     "hosts": len(hosts),
                     "complete": False,
                     "skipped_offline": len(market_picked) - i,
-                    "stopped": _OFFLINE_STOP,
+                    "stopped": MODE_CHANGED_STOP if transport_stopped(fetcher) else _OFFLINE_STOP,
                 }
             rec["status"] = "unreachable"
             rec["error"] = record_text(exc, limit=200, typed=False)

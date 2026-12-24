@@ -31,6 +31,7 @@ from typing import Any
 
 from src.database import damage, pool_watch
 from src.database.query import capped
+from src.ingest import transport_stopped
 from src.ingest.tor_throughput import KindLadder
 from src.monitoring.secret_scrub import log_failure
 from src.scheduler import storage_guard
@@ -246,6 +247,7 @@ class _PassWindDown:
         max_sources: int,
         now=time.monotonic,
         should_stop: Callable[[], bool] | None = None,
+        fetcher: object = None,
     ) -> None:
         self._now = now
         self._deadline = (now() + budget_s) if budget_s > 0 else None
@@ -253,6 +255,7 @@ class _PassWindDown:
         self._admitted = 0
         self._lock = threading.Lock()
         self._should_stop = should_stop
+        self._fetcher = fetcher
 
     def admit(self) -> str | None:
         """None = process the next source; else the wind-down reason."""
@@ -270,6 +273,10 @@ class _PassWindDown:
                     return "stopping"
             except Exception as exc:  # noqa: BLE001 - a broken predicate must never wedge a pass
                 log_failure(_LOG, "wind-down stop predicate raised; pass continues", exc, level=logging.DEBUG)
+        # Row 1349: the pass's fetcher was built under a fetch mode that is no longer the one in force. It sends nothing more, so the
+        # sources left wait for the next pass, which builds its own fetcher. No forward-progress floor, as for a stop.
+        if transport_stopped(self._fetcher):
+            return "transport"
         if memguard.memory_guard.engaged:
             return "memory"
         # The storage guard (WAL pinned past this machine's limit, or the drive nearly full):
@@ -985,7 +992,7 @@ def run_scrape_once(
     # flight finishes (politeness untouched) and the remainder is deferred to
     # run first next pass. Checked before each source — never mid-fetch.
     wind = _PassWindDown(
-        budget_s=_pass_budget_s(), max_sources=_pass_max_sources(), should_stop=should_stop
+        budget_s=_pass_budget_s(), max_sources=_pass_max_sources(), should_stop=should_stop, fetcher=fetcher
     )
     deferred_sources: list = []
     deferred_lock = threading.Lock()
@@ -1306,6 +1313,8 @@ def run_scrape_once(
         out["deferred_next_pass"] = len(deferred_sources)
         if pool_deferred:
             out["pool_timeout_deferred"] = len(pool_deferred)
+    if transport_stopped(fetcher):
+        out["fetch_mode_changed"] = True  # the Schedule tab says why the pass stopped before its end (row 1349)
     if extraction_lock is not None:
         out["extraction_lock"] = extraction_lock
     if encrypted_opens is not None:
@@ -1823,6 +1832,9 @@ def run_housekeeping_lane(session, fetcher, settings: SchedulerSettings) -> dict
         _storage = storage_guard.storage_guard.admit()
         if _storage is not None:
             out["_paused"] = {"reason": f"storage ({_storage})", "remaining": order[i:]}
+            break
+        if transport_stopped(fetcher):
+            out["_paused"] = {"reason": "fetch mode changed", "remaining": order[i:]}  # row 1349: the next lane has its own fetcher
             break
         step = _LANE_STEPS.get(kind)
         if step is None:
