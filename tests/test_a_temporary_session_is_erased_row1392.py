@@ -1,0 +1,260 @@
+"""Row 1392: a temporary session (``--ephemeral``) is erased however it ends, says where its data is, and never reaches the person's own library.
+
+Audit: closing the terminal left the folder, a stop signal to the launcher left the folder and a running server, and "RAM-only" was a folder on the disk. The endings here
+are real ones: a real launcher with a real server, stopped, hung up on and killed.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import signal
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+from src.safety import ephemeral, other_servers
+from src.safety.process_owner import machine_tag, owner_record
+
+_ROOT = Path(__file__).resolve().parents[1]
+_DEAD = {"pid": 4_000_000, "started": 1.0, "machine": machine_tag()}
+
+
+@pytest.fixture(autouse=True)
+def _reset(monkeypatch):
+    from src import paths
+
+    for name in ("OO_DATA_DIR", "OO_AUDIT_DIR", "OO_AUDIT_EARLIER_DIR", "DATABASE_URL"):  # the launcher sets these for itself: put back after each test
+        if name in os.environ:
+            monkeypatch.setenv(name, os.environ[name])
+        else:
+            monkeypatch.setenv(name, "")
+            monkeypatch.delenv(name)
+    yield
+    paths._reset_erased_for_tests()
+
+
+@pytest.fixture
+def places(tmp_path, monkeypatch):
+    """The two places a session can be in, both here."""
+    disk, memory = tmp_path / "tmp", tmp_path / "shm"
+    disk.mkdir()
+    memory.mkdir()
+    monkeypatch.setattr(ephemeral, "_SHM", memory)
+    monkeypatch.setattr(ephemeral.tempfile, "gettempdir", lambda: str(disk))
+    monkeypatch.setattr(ephemeral.tempfile, "tempdir", str(disk))
+    monkeypatch.setattr(ephemeral, "_memory_folder", lambda: None)
+    return disk, memory
+
+
+# -- where it is ------------------------------------------------------------------------------------------------------
+
+
+def test_it_is_in_memory_only_where_that_is_memory_and_there_is_room(monkeypatch):
+    if not sys.platform.startswith("linux") or not os.path.ismount("/dev/shm"):
+        assert ephemeral._memory_folder() is None
+        return
+    import shutil
+
+    import psutil
+
+    from src.scheduler import storage_guard
+
+    gib = 1024**3
+    monkeypatch.setattr(storage_guard, "disk_reserve_bytes", lambda total: gib)
+    room = lambda free, avail: (  # noqa: E731
+        monkeypatch.setattr(ephemeral.shutil, "disk_usage", lambda p: shutil._ntuple_diskusage(8 * gib, 0, free)),
+        monkeypatch.setattr(psutil, "virtual_memory", lambda: type("M", (), {"available": avail})()),
+    )
+    room(2 * gib, 2 * gib)
+    assert ephemeral._memory_folder() == Path("/dev/shm")
+    room(2 * gib - 1, 8 * gib)
+    assert ephemeral._memory_folder() is None, "collection would pause at once"
+    room(8 * gib, 2 * gib - 1)
+    assert ephemeral._memory_folder() is None, "a memory file system promises room the computer may not have"
+    room(8 * gib, 8 * gib)
+    monkeypatch.setattr(ephemeral, "_SHM", Path("/proc"))
+    assert ephemeral._memory_folder() is None, "not a memory file system"
+
+
+@pytest.mark.parametrize("in_memory", [True, False])
+def test_the_first_line_says_which_and_never_promises_the_disk_is_not_touched(places, monkeypatch, capsys, in_memory):
+    monkeypatch.setattr(ephemeral, "_memory_folder", lambda: places[1] if in_memory else None)
+    seen: list[Path] = []
+    monkeypatch.setattr(ephemeral._Child, "run", lambda self, argv, env: seen.append(Path(env["OO_DATA_DIR"]).parent))
+    ephemeral.run([])
+    out = capsys.readouterr().out.splitlines()
+    assert ("in this computer's memory" in out[0]) is in_memory and ("on this computer's disk" in out[0]) is not in_memory
+    assert ("uses swap" in out[0]) is in_memory and str(seen[0]) in out[0]
+    assert seen[0].parent == places[1 if in_memory else 0] and not seen[0].exists() and out[-1] == "The temporary session was erased."
+
+
+# -- what it reaches --------------------------------------------------------------------------------------------------
+
+
+def test_nothing_in_the_environment_leads_it_to_the_library_of_the_person(places, monkeypatch):
+    for name, value in (("DATABASE_URL", "sqlite:////home/me/library.db"), ("OO_DATA_VOLUME_ID", "abc"), ("OO_COLUMNAR_DIR", "/home/me/figures"),
+                        ("OO_AUDIT_DIR", "/home/me/logs"), ("OO_AUDIT_EARLIER_DIR", "/home/me/logs"), ("OO_DATA_DIR", "/home/me/data"), ("OO_PORT", "8123")):
+        monkeypatch.setenv(name, value)
+    root, _ = ephemeral._make()
+    env = ephemeral._environment(root)
+    assert [k for k, v in env.items() if "/home/me" in v and k.startswith(("OO_", "DATABASE"))] == [] and "OO_DATA_VOLUME_ID" not in env
+    assert env["OO_DATA_DIR"] == str(root / "data") and env["OO_AUDIT_DIR"] == env["OO_AUDIT_EARLIER_DIR"] == str(root / "logs")
+    assert env["OO_PORT"] == "8123" and env["OO_EPHEMERAL"] == "0"
+    if os.name != "nt":
+        assert root.stat().st_mode & 0o077 == 0
+
+
+def _session(parent: Path, name: str, launcher: object, *, servers: object = None) -> Path:
+    root = parent / (ephemeral.PREFIX + name)
+    (root / "data" / "keys").mkdir(parents=True)
+    (root / "logs").mkdir()
+    root.chmod(0o700)
+    (root / "data" / "open_omniscience.db").write_bytes(b"S" * 9000)
+    (root / "logs" / "api.log").write_text("a line")
+    if launcher is not None:
+        (root / ephemeral.MARK).write_text(json.dumps({"v": 1, "launcher": launcher}))
+    if servers is not None:
+        (root / "data" / other_servers.FOLDER).mkdir()
+        (root / "data" / other_servers.FOLDER / "1.json").write_text(json.dumps(servers))
+    return root
+
+
+def test_the_next_session_erases_what_an_earlier_one_left_and_nothing_else(places):
+    disk, memory = places
+    host = owner_record()["host"]
+    dead = _DEAD | {"host": host}
+    left = [_session(disk, "a", dead), _session(memory, "b", dead, servers=dead)]
+    kept = [_session(disk, "running", owner_record()), _session(disk, "no-mark", None), _session(disk, "elsewhere", dead | {"host": "another-computer"}),
+            _session(disk, "its server runs", dead, servers=owner_record())]
+    if os.name != "nt":
+        kept.append(_session(disk, "open to others", dead))
+        kept[-1].chmod(0o755)
+    mine = _session(disk, "x", dead)
+    mine = mine.rename(disk / "my-folder")
+    done = ephemeral.sweep()
+    assert sorted(r for r, _ in done) == sorted(left) and all(short == [] for _r, short in done)
+    assert not any(r.exists() for r in left)
+    assert all((r / "data" / "open_omniscience.db").exists() for r in [*kept, mine])
+
+
+def test_a_link_of_that_name_is_not_followed(places, tmp_path):
+    target = _session(tmp_path, "target", _DEAD | {"host": owner_record()["host"]})
+    try:
+        (places[0] / (ephemeral.PREFIX + "link")).symlink_to(target)
+    except OSError:
+        pytest.skip("no links here")
+    assert ephemeral.sweep() == [] and (target / "data" / "open_omniscience.db").exists()
+
+
+def test_what_the_erase_fell_short_of_is_said(places, monkeypatch, capsys):
+    monkeypatch.setattr(ephemeral._Child, "run", lambda self, argv, env: None)
+    monkeypatch.setattr(other_servers, "end_others", lambda base: {"ended": 0, "left": ["77"]})
+    ephemeral.run([])
+    assert capsys.readouterr().out.splitlines()[-1] == "THE ERASE MAY BE INCOMPLETE: another copy of the app may still be running on it (process 77)."
+    monkeypatch.undo()
+
+
+def test_the_variable_alone_never_makes_a_server_erase_anything(places, monkeypatch, tmp_path):
+    root = _session(places[0], "s", _DEAD | {"host": owner_record()["host"]})
+    monkeypatch.setenv("OO_DATA_DIR", str(tmp_path / "library"))
+    assert not ephemeral.watch_the_launcher(), "no session"
+    monkeypatch.setenv(ephemeral.ENV_ROOT, str(root))
+    assert not ephemeral.watch_the_launcher(), "the server's data folder is another one"
+    monkeypatch.setenv(ephemeral.ENV_ROOT, str(tmp_path))
+    monkeypatch.setenv("OO_DATA_DIR", str(tmp_path / "data"))
+    assert not ephemeral.watch_the_launcher(), "not a session's folder"
+
+
+# -- how it ends ------------------------------------------------------------------------------------------------------
+
+
+class _Launcher:
+    def __init__(self, tmp_path: Path) -> None:
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            self.port = s.getsockname()[1]
+        self.places = tmp_path / "tmp"
+        self.places.mkdir()
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("OO_", "DATABASE_URL"))}
+        env |= {"OO_PORT": str(self.port), "OO_AUTOSEED": "0", "OO_LLM_AUTOSTART": "0", "OO_STORAGE_GUARD": "0", "OO_DB_PLAINTEXT": "1", "OO_DATA_DIR": str(tmp_path / "library"),
+                "OO_AUDIT_DIR": str(tmp_path / "logs"), "OO_AUDIT_EARLIER_DIR": str(tmp_path / "logs"), "TMPDIR": str(self.places), "TEMP": str(self.places), "TMP": str(self.places),
+                "PYTHONPATH": str(_ROOT), "HOME": str(tmp_path)}
+        # The program itself, as the installed command starts it. The session is on the disk here, so nothing of a test is ever left in this computer's memory.
+        script = tmp_path / "open-omniscience"
+        script.write_text("import sys\nfrom src.safety import ephemeral\nephemeral._memory_folder = lambda: None\nfrom src.api.main import main\nsys.exit(main())\n", encoding="utf-8")
+        self.out = (tmp_path / "out.txt").open("w+", encoding="utf-8")
+        self.process = subprocess.Popen([sys.executable, str(script), "--ephemeral"], env=env, cwd=_ROOT, stdout=self.out, stderr=self.out, start_new_session=os.name != "nt")
+        deadline = time.monotonic() + 180
+        while True:
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/api/system/lock-state", timeout=30) as r:  # noqa: S310 - this computer
+                    assert r.status == 200
+                break
+            except OSError:
+                assert self.process.poll() is None and time.monotonic() < deadline, self.said()
+                time.sleep(0.2)
+        (self.root,) = [p for p in self.places.iterdir() if p.name.startswith(ephemeral.PREFIX)]
+        (record,) = list((self.root / "data" / other_servers.FOLDER).iterdir())
+        self.server = int(record.stem)
+        assert (self.root / "logs" / "api.log").exists() and not (tmp_path / "library").exists() and not (tmp_path / "logs").exists()
+
+    def said(self) -> str:
+        return Path(self.out.name).read_text(encoding="utf-8", errors="replace")
+
+    def close(self) -> None:
+        import psutil
+
+        for pid in (self.process.pid, getattr(self, "server", 0)):
+            if pid and psutil.pid_exists(pid):
+                try:
+                    psutil.Process(pid).kill()
+                except psutil.Error:
+                    pass
+        self.process.wait(30)
+        self.out.close()
+
+
+def _gone(pid: int) -> bool:
+    import psutil
+
+    try:
+        return psutil.Process(pid).status() == psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        return True
+
+
+@pytest.mark.skipif(os.name == "nt", reason="these signals are not there")
+@pytest.mark.parametrize("how", ["a stop signal to the launcher", "the terminal closed", "Ctrl-C to both", "Ctrl-C to the launcher only", "the launcher killed", "the server killed"])
+def test_it_is_erased_however_it_ends(tmp_path, how):
+    launcher = _Launcher(tmp_path)
+    try:
+        if how == "a stop signal to the launcher":
+            launcher.process.send_signal(signal.SIGTERM)
+        elif how == "the terminal closed":
+            os.killpg(launcher.process.pid, signal.SIGHUP)
+        elif how == "Ctrl-C to both":
+            os.killpg(launcher.process.pid, signal.SIGINT)
+        elif how == "Ctrl-C to the launcher only":
+            launcher.process.send_signal(signal.SIGINT)
+        elif how == "the launcher killed":
+            launcher.process.kill()
+        else:
+            os.kill(launcher.server, signal.SIGKILL)
+        launcher.process.wait(90)
+        deadline = time.monotonic() + 60
+        while not (_gone(launcher.server) and not launcher.root.exists()):
+            assert time.monotonic() < deadline, (how, _gone(launcher.server), sorted(str(p) for p in launcher.root.rglob("*")), launcher.said()[-3000:])
+            time.sleep(0.2)
+        time.sleep(0.5)
+        assert [p for p in launcher.places.iterdir() if p.name.startswith(ephemeral.PREFIX)] == []
+        assert not (tmp_path / "library").exists() and not (tmp_path / "logs").exists(), "the person's own folders are never made, let alone written into"
+        if how != "the launcher killed":
+            assert "The temporary session was erased." in launcher.said() and "INCOMPLETE" not in launcher.said()
+    finally:
+        launcher.close()

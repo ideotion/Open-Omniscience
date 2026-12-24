@@ -182,6 +182,11 @@ async def refuse_if_gone(request: Request) -> None:
         raise HTTPException(status_code=499, detail="The page that asked for this has closed the connection: nothing was opened to the network.")
 
 
+def erase_first(fn: Callable[[], object]) -> None:
+    """:func:`wipe` from a thread, which waits for it: the app's end waits for it too. Raises what ``fn`` raises."""
+    _WIPE.submit(fn).result()
+
+
 def wiping() -> bool:
     """Whether an emergency wipe is under way or handed over."""
     return _WIPE.busy()

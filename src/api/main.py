@@ -1135,6 +1135,12 @@ async def lifespan(app: FastAPI):
     from src.safety import other_servers as _other_servers
 
     _other_servers.register()
+    try:
+        from src.safety import ephemeral as _ephemeral
+
+        _ephemeral.watch_the_launcher()  # row 1392: a temporary session whose launcher was killed erases itself
+    except Exception as exc:  # noqa: BLE001 - never blocks a start; the next temporary session erases what is left
+        log_failure(logger, "could not watch the temporary session's launcher", exc, level=logging.WARNING)
 
     # Import/export run journals that never reached run_end: marked here, BEFORE the
     # lock check, because they need no database (only files under data_dir()) and
@@ -5587,7 +5593,7 @@ def main() -> None:
             "  migrate-countries  move the store's country codes to alpha-3 (app CLOSED; --estimate reads only)\n"
             "  terms        show the legal documents to accept (docs/legal/) and the consent status\n"
             "  accept-terms record explicit acceptance of the legal documents (asks to confirm)\n"
-            "  --ephemeral  run against a throwaway temp data dir, wiped on exit\n"
+            "  --ephemeral  run on a temporary data folder, erased when the session ends\n"
         )
         return
     if argv and argv[0] in ("terms", "show-terms"):
@@ -5743,30 +5749,10 @@ def _accept_terms_cli(*, force: bool) -> None:
 
 
 def _run_ephemeral(argv: list[str]) -> None:
-    """Run the app against a throwaway temp data dir, wiped on exit (leave-no-trace).
+    """Run the app against a throwaway data folder, erased however the session ends (:mod:`src.safety.ephemeral`)."""
+    from src.safety import ephemeral
 
-    Runs in a child process so the DB engine binds to the temp dir; the parent wipes it
-    afterwards. Honest limit: this leaves no *application* trace; it cannot scrub OS-level
-    swap/temp artefacts — pair with an amnesic OS (Tails) for that.
-    """
-    import shutil
-    import subprocess
-    import sys
-    import tempfile
-
-    tmp = tempfile.mkdtemp(prefix="oo-ephemeral-")
-    from src.monitoring.secret_scrub import taken_environment
-
-    # a process that is this program again: the passphrases taken out of this environment at start are handed over by name
-    env = {**os.environ, **taken_environment(), "OO_DATA_DIR": tmp, "OO_EPHEMERAL": "0"}
-    print(f"Ephemeral mode: data in {tmp} (wiped on exit). Ctrl-C to stop.")
-    try:
-        subprocess.run([sys.executable, "-m", "src.api.main", *(argv or ["serve"])], env=env)
-    except KeyboardInterrupt:
-        pass
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
-        print(f"Ephemeral data wiped: {tmp}")
+    ephemeral.run(argv)
 
 
 #: The event loop the server runs on (R642): the stdlib's, whose resolves and connects go through the patched ``socket`` calls the

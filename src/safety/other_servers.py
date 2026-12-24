@@ -122,6 +122,12 @@ def left_sentence(report: dict[str, Any]) -> str:
             "Close it, then run the wipe again.")
 
 
+def any_left(base: Path) -> bool:
+    """Whether a server of the app may still run on ``base``: one that does, or one that cannot be told."""
+    machine = machine_tag()
+    return any(record_state(r, machine=machine) != "dead" for _p, r in _records(base / FOLDER))
+
+
 def end_others(base: Path) -> dict[str, Any]:
     """End every other server of this app on ``base``, at once: ``{"ended": count, "left": [names]}``. Never raises, and never waits more than :data:`_GONE_WAIT_S`."""
     left: list[str] = []
