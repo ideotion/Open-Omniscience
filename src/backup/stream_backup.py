@@ -1658,7 +1658,13 @@ def _collect_side_members(tmp_dir: Path) -> list[MemberFile]:
     """Stage every non-corpus member into ``tmp_dir``, a :func:`_private_staging` folder (small copies, stable while
     they hash + encrypt). Custody is snapshotted PRESERVING its encryption state. Keys are always included (the
     volume backup is always encrypted; D2)."""
-    from src.backup.artifact import _ANNOTATIONS_DIR, _CUSTODY_DB, _KEYS_DIR, _store_bytes, annotation_files
+    from src.backup.artifact import (
+        _ANNOTATIONS_DIR,
+        _CUSTODY_DB,
+        _KEYS_DIR,
+        _store_bytes,
+        annotation_files,
+    )
     from src.backup.artifact import _LOG_FILES as LOG_FILES
     from src.backup.artifact import _STATE_FILES as STATE_FILES
     from src.database.connect import snapshot_preserving
