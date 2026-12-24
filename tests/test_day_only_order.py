@@ -133,6 +133,35 @@ def test_coordination_reports_no_hours_from_a_day():
     assert span(DAY, DAY) is None and span(DAY, TIMED) is None and span(TIMED, TIMED + timedelta(hours=2)) == 2
 
 
+def test_the_echo_card_says_why_it_has_no_hours(corpus):
+    from src.briefing.producers import echo_chamber
+
+    corpus.add_articles([_today(), _today(1), _today(2), _today(3)])
+    (card,) = echo_chamber(corpus)
+    assert card.signal["median_span_hours"] is None and "Articles here with a date but no time: 1 of 4" in card.caveat
+
+
+def test_a_quarantined_article_is_neither_named_nor_counted(corpus):
+    from src.briefing.producers import story_lineage
+    from src.integrity.profile import source_profile
+
+    arts = corpus.add_articles([_today(), _today(1), _today(5), _today(9)])
+    arts[0].quarantined = True
+    corpus.commit()
+    (card,) = story_lineage(corpus)
+    assert "traces earliest to Outlet 1." in card.summary and "Outlet 0" not in card.summary
+    assert source_profile(corpus, "Outlet 1")["dimensions"]["novelty"]["mean_ratio"] == 1
+
+
+def test_exports_write_a_day_as_a_day(corpus):
+    from src.analytics.claim_bundle import _article_record
+    from src.reporting.evidence import _article_item
+
+    (day, timed) = corpus.add_articles([DAY, TIMED])
+    assert _article_item(day)["published_at"] == "2026-12-20" and _article_item(timed)["published_at"] == "2026-12-20T09:30:00"
+    assert "2026-12-20T00:00" not in json.dumps(_article_record(day, None, full_text=False), default=str)
+
+
 def test_novelty_scores_no_original_within_an_unordered_day():
     from src.signals.novelty import novelty_scores_by_day
 

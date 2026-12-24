@@ -172,14 +172,14 @@ def _with_stated_time(doc: ExtractedDoc, html: str, url: str | None) -> Extracte
     stated time was lost and an address date that is not the publication day won (:mod:`src.ingest.stated_time`, which
     also says why htmldate's own ``deferred_url_extractor`` is not the fix). A page that states nothing usable keeps the
     reading it had. A fault in the reading never costs the article."""
+    known = doc.published_at
     try:
-        known = doc.published_at
-        day = known.date() if known is not None and doc.published_without_offset and is_day_only(known) else None
-        stated = stated_publication(html, url=url, known_day=day)
+        stated = stated_publication(html, url=url, known_day=known.date() if known is not None else None)
     except Exception as exc:  # noqa: BLE001 - the date is metadata; the body is already extracted
         log_failure(_LOG, "reading the page's stated publication time failed", exc, level=logging.WARNING)
         return doc
-    if stated is not None:
+    # A stated day never replaces a time already read for that same day.
+    if stated is not None and (stated.has_time or known is None or is_day_only(known) or known.date() != stated.day):
         doc.published_at, doc.published_without_offset = stated.moment, stated.without_offset
     return doc
 

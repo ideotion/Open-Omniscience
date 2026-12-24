@@ -22,6 +22,7 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func
 
+from src.analytics.quarantine_scope import not_counted
 from src.database.models import Article, Source
 from src.database.source_lookup import source_for_domain
 from src.integrity.actors import corpus_actors
@@ -50,6 +51,7 @@ def source_profile(session, source_name: str, *, days: int = _PROFILE_DAYS) -> d
         .filter(
             Article.source_id == source.id,
             func.coalesce(Article.published_at, Article.created_at) >= cutoff,
+            not_counted(Article.id),
         )
         .order_by(func.coalesce(Article.published_at, Article.created_at).asc())
         .limit(_MAX_ARTICLES)
@@ -82,7 +84,7 @@ def source_profile(session, source_name: str, *, days: int = _PROFILE_DAYS) -> d
     corpus = (
         session.query(Article.id, Article.content, Article.title, Article.published_at, Article.created_at, Article.url,
                       Article.canonical_url)
-        .filter(func.coalesce(Article.published_at, Article.created_at) >= cutoff)
+        .filter(func.coalesce(Article.published_at, Article.created_at) >= cutoff, not_counted(Article.id))
         .order_by(func.coalesce(Article.published_at, Article.created_at).asc())
         .limit(_MAX_ARTICLES)
         .all()

@@ -2642,6 +2642,7 @@
             ${a.shared_hosts && a.shared_hosts.length ? "· host "+esc(a.shared_hosts[0]) : ""}
             ${a.median_span_hours!=null ? "· ~"+a.median_span_hours+"h span" : ""}
             <div class="hint" style="margin-top:4px">${members}</div>
+            ${a.order_note ? `<div class="hint" style="margin-top:4px">${esc(_orderNoteText(a.order_note))}</div>` : ""}
             <div class="acts" style="margin-top:6px">${btn}</div></div>`;
         }).join("");
       } catch (e) { box.innerHTML = '<div class="muted">Could not scan: ' + esc(e.message) + '</div>'; }
@@ -2656,10 +2657,14 @@
     }
 
     // The articles left out of the novelty mean because a same-day article without a time could have come first, and why.
+    function _orderTf() {
+      return (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((x, v) => x.replace(/\{(\w+)\}/g, (m, k) => (k in v ? v[k] : m)));
+    }
+    function _orderNoteText(note) { const tf = _orderTf(); return tf(note.template, note.vars); }
     function _profileOrderNote(nv) {
-      const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((x, v) => x.replace(/\{(\w+)\}/g, (m, k) => (k in v ? v[k] : m)));
+      const tf = _orderTf();
       return (nv.n_order_unknown ? `<br>${esc(tf("Articles left out because their order within a day is not known: {n}.", {n: nv.n_order_unknown}))}` : "")
-        + (nv.order_note ? `<div class="hint">${esc(tf(nv.order_note.template, nv.order_note.vars))}</div>` : "");
+        + (nv.order_note ? `<div class="hint">${esc(_orderNoteText(nv.order_note))}</div>` : "");
     }
     async function loadProfile() {
       const src = $("prof-source").value.trim(); if (!src) return;

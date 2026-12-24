@@ -48,9 +48,10 @@ TABLE = [
     ("JSON-LD time, dated address", LD, DATED, "2026-12-20 00:00", UTC_TIME),
     ("JSON-LD time, a date in the slug", LD, SLUG, "2024-03-15 00:00", UTC_TIME),
     ("JSON-LD time, plain address", LD, PLAIN, "2026-12-20 00:00", UTC_TIME),
-    ("<time>, dated address", TIME, DATED, "2026-12-20 00:00", UTC_TIME),
-    ("<time>, plain address", TIME, PLAIN, "2026-12-20 00:00", UTC_TIME),
-    ("<time datePublished>, a date in the slug", MARKED, SLUG, "2024-03-15 00:00", UTC_TIME),
+    ("plain <time>, dated address", TIME, DATED, "2026-12-20 00:00", "2026-12-20 00:00"),
+    ("plain <time>, plain address", TIME, PLAIN, "2026-12-20 00:00", "2026-12-20 00:00"),
+    ("<time datePublished>, dated address", MARKED, DATED, "2026-12-20 00:00", UTC_TIME),
+    ("<time datePublished>, a date in the slug", MARKED, SLUG, "2024-03-15 00:00", "2024-03-15 00:00"),
     ("only a day stated, dated address", DAY, DATED, "2026-12-20 00:00", "2026-12-20 00:00"),
     ("only a day stated, a date in the slug", DAY, SLUG, "2024-03-15 00:00", "2026-12-20 00:00"),
     ("only a modified time, dated address", MODIFIED, DATED, "2026-12-20 00:00", "2026-12-20 00:00"),
@@ -96,9 +97,65 @@ def test_only_an_unambiguous_plausible_value_is_read(value, expected):
     assert _moment(f'<meta name="pubdate" content="{value}">') == expected
 
 
-def test_midnight_without_an_offset_is_a_day_not_a_time():
-    page = '<meta name="pubdate" content="2026-12-20T00:00:00">' + _ld({"@type": "Article", "datePublished": "2026-12-20T08:15:00"})
-    assert _moment(page) == datetime(2026, 12, 20, 8, 15)  # the statement that has a time completes the one that has none
+@pytest.mark.parametrize("zone", ["", "Z", "+01:00", "-05:00"])
+def test_midnight_as_written_is_a_day_not_a_time(zone):
+    midnight = f'<meta name="pubdate" content="2026-12-20T00:00:00{zone}">'
+    found = stated_publication(midnight)
+    assert found.moment == datetime(2026, 12, 20) and not found.has_time
+    # The statement that has a time completes the one that has none.
+    assert _moment(midnight + _ld({"@type": "Article", "datePublished": "2026-12-20T08:15:00"})) == datetime(2026, 12, 20, 8, 15)
+
+
+def test_a_time_with_its_offset_wins_over_the_same_time_without():
+    page = '<meta name="pubdate" content="2026-12-20T10:00:00">' + _ld({"@type": "Article", "datePublished": "2026-12-20T10:00:00+05:30"})
+    assert _moment(page) == datetime(2026, 12, 20, 4, 30)
+
+
+def test_a_stated_day_never_replaces_a_time_already_read_for_it():
+    page = _page('<meta name="sailthru.date" content="2026-12-20T09:15:00Z">' + _ld({"@type": "Article", "datePublished": "2026-12-20"}))
+    assert _stored(page, PLAIN) == "2026-12-20 09:15"
+
+
+_LATER, _OTHER = "2026-12-23T18:00:00Z", "2026-11-02T08:00:00Z"
+
+
+@pytest.mark.parametrize("body", [
+    f'<div itemscope itemtype="https://schema.org/Comment"><time itemprop="datePublished" datetime="{_LATER}">x</time></div>',
+    '<div itemscope itemtype="https://schema.org/Comment"><time itemprop="datePublished" datetime="2026-12-20T18:00:00Z">x</time></div>',
+    f'<aside itemscope itemtype="https://schema.org/NewsArticle"><meta itemprop="datePublished" content="{_OTHER}"></aside>',
+    f'<time itemprop="datePublished" datetime="{_OTHER}">x</time><time itemprop="datePublished" datetime="2026-12-20T09:00:00Z">y</time>',
+    '<time itemprop="dateModified" datetime="2026-12-20T18:00:00Z">updated</time>',
+    '<time class="updated" datetime="2026-12-20T18:00:00Z">updated</time>',
+    _ld({"@type": "NewsArticle", "url": "https://news.example/other", "datePublished": _OTHER}),
+    _ld([{"@type": "NewsArticle", "url": DATED, "datePublished": "December 20, 2026"},
+         {"@type": "NewsArticle", "url": "https://news.example/other", "datePublished": "2026-12-20T08:00:00Z"}]),
+    _ld([{"@type": "NewsArticle", "url": DATED}, {"@type": "NewsArticle", "datePublished": _OTHER}]),
+], ids=["a comment's day", "a comment's time", "a related card", "two marked times", "modified", "updated", "another page",
+        "own date unreadable", "own date missing"])
+def test_a_date_that_may_be_about_something_else_changes_nothing(body):
+    assert _stored(_page(body=body), DATED) == "2026-12-20 00:00"
+
+
+def test_the_canonical_page_and_a_web_page_node_without_a_date():
+    ld = _ld({"@type": "NewsArticle", "url": "https://news.example/other", "datePublished": _OTHER})
+    assert _moment('<link rel="canonical" href="https://www.news.example/other/">' + ld, url=DATED) == datetime(2026, 11, 2, 8)
+    graph = {"@graph": [{"@type": "WebPage", "url": DATED}, {"@type": "NewsArticle", "datePublished": STATED}]}
+    assert _moment(_ld(graph), url=DATED) == datetime(2026, 12, 21, 4, 30)
+
+
+_FAKE = "<meta property='article:published_time' content='2019-01-02T03:04:05Z'>"
+
+
+@pytest.mark.parametrize("carrier", [
+    f"<script>var state = {json.dumps({'comment': _FAKE})};</script>", f'<img alt="{_FAKE}">', f"<textarea>{_FAKE}</textarea>",
+    f"<template>{_FAKE}</template>", f"<noscript>{_FAKE}</noscript>", f"<!-- {_FAKE} -->", f"<title>{_FAKE}</title>",
+    _ld({"@type": "NewsArticle", "articleBody": _FAKE, "datePublished": "2026-12-20T10:00:00Z"}),
+    "<textarea>" + _ld({"@type": "NewsArticle", "datePublished": "2019-01-02T03:04:05Z"}) + "</textarea>",
+])
+def test_text_that_only_looks_like_a_tag_states_nothing(carrier):
+    real = _ld({"@type": "NewsArticle", "datePublished": "2026-12-20T10:00:00Z"})
+    assert _moment(carrier + real) == datetime(2026, 12, 20, 10)
+    assert _moment(real + carrier) == datetime(2026, 12, 20, 10)
 
 
 def test_another_articles_date_is_never_taken():
@@ -112,21 +169,17 @@ def test_another_articles_date_is_never_taken():
     assert _moment(_ld({"@type": "NewsArticle", "comment": {"@type": "Comment", "datePublished": "2026-12-01T08:00:00Z"}})) is None
 
 
-def test_a_plain_time_tag_only_completes_a_known_day():
-    page = '<time datetime="2026-12-20T09:00:00Z">'
-    assert _moment(page) is None and _moment(page, known_day=date(2026, 12, 19)) is None
-    assert _moment(page, known_day=date(2026, 12, 20)) == datetime(2026, 12, 20, 9)
-    assert _moment(page + '<time datetime="2026-12-20T11:00:00Z">', known_day=date(2026, 12, 20)) is None
-
-
-def test_a_commented_out_tag_states_nothing():
-    assert _moment('<!-- <meta name="pubdate" content="2026-12-20T10:00:00Z"> -->') is None
+def test_one_bad_value_costs_only_itself():
+    page = '<meta name="pubdate" content="&#%s">' % ("9" * 5000) + '<meta name="pubdate" content="2026-12-20T10:00:00Z">'
+    assert _moment(page) == datetime(2026, 12, 20, 10)
 
 
 @pytest.mark.parametrize("page", [
     "<meta " * 200_000, "<!--" * 200_000, "<time datetime=" * 100_000, '<meta a="' * 100_000,
     '<script type="application/ld+json">' * 20_000 + "datePublished",
     '<script type="application/ld+json">' + "[" * 200_000 + '"datePublished"</script>', "\u0130<meta>" * 100_000,
+    "<meta <script <time a a a a a a a a>" * 50_000, "<meta " + "a " * 2_000_000 + ">", "<a =\"" * 500_000, "<a='" * 500_000 + "\"",
+    "<!-- -->" * 500_000, "</script <script>" * 200_000, "<a>" * 1_000_000,
 ])
 def test_a_hostile_page_costs_little_and_raises_nothing(page):
     started = time.perf_counter()

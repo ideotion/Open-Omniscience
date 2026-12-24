@@ -50,7 +50,7 @@ from functools import lru_cache
 from typing import Any
 
 from src.analytics.quarantine_scope import not_counted
-from src.utils.publish_day import order_note, possible_firsts
+from src.utils.publish_day import order_note, possible_firsts, shown_moment
 
 #: The longest claim the workspace accepts (characters). A claim is a sentence or a short
 #: paragraph; anything longer is a document, and deriving a query from it would widen the
@@ -569,7 +569,7 @@ def build_workspace(session, claim: str, *, query: str | None = None,
             "source_type": ((s.source_type or "").strip().lower() or "untyped") if s else None,
             "country": ((s.country or "").strip().lower() or None) if s else None,
             "language": a.language or a.detected_language or (s.language if s else None),
-            "published_at": a.published_at.isoformat() if a.published_at else None,
+            "published_at": shown_moment(a.published_at),
             "wire": detect_wire_attribution(content),
             "said": said,
             "said_words": carried,

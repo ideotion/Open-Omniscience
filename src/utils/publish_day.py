@@ -5,8 +5,8 @@ Open Omniscience - Global Intelligence Platform for Investigative Journalism
 Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 
 THE RULE. ``Article.published_at`` at exactly 00:00:00 means "this day, no time known". The store has always written a day
-that way (a page that states only a date, a date taken from a web address), and every publication time stored before 0.6.0
-has that shape, so nothing needs to be marked or rewritten. ITS COST, accepted (coordinator, 2026-12-24): an article truly
+that way (a page that states only a date, a date taken from a web address), and every publication time read from a web
+page before 0.6.0 has that shape, so nothing needs to be marked or rewritten. ITS COST, accepted (coordinator, 2026-12-24): an article truly
 published at exactly 00:00:00 UTC is read as day-only too. That claims less than is known, never more.
 
 WHAT FOLLOWS. Within one day nothing can be said about the order of a day-only article and any other. So "who was first"

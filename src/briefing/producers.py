@@ -1307,6 +1307,8 @@ def echo_chamber(session) -> list[Card]:
                         else frame("Coordinated actor ({n} sources) — collapsed", n=n)
                     ],
                     summary=summary,
+                    caveat=[frame(result.caveat)]
+                    + ([frame(actor.order_note["template"], **actor.order_note["vars"])] if actor.order_note else []),
                 ),
                 bucket="overtold",
                 signal={
@@ -1320,7 +1322,6 @@ def echo_chamber(session) -> list[Card]:
                     "collapse_applied": applied,
                 },
                 method=result.method,
-                caveat=result.caveat,
                 evidence=evidence,
                 # The EXACT coordinated article set, so the card opens the analysis
                 # window over precisely these articles (the actor's near-duplicates).
@@ -2031,7 +2032,7 @@ def story_lineage(session) -> list[Card]:
         session.query(Article.id, Source.name, Article.title, Article.content, Article.published_at,
                       Article.source_id, Source.domain, Article.url, Article.canonical_url)
         .outerjoin(Source, Source.id == Article.source_id)
-        .filter(func.coalesce(Article.published_at, Article.created_at) >= cutoff)
+        .filter(func.coalesce(Article.published_at, Article.created_at) >= cutoff, not_counted(Article.id))
         .order_by(Article.id.desc())
         .limit(2000)
         .all()
@@ -2063,7 +2064,7 @@ def story_lineage(session) -> list[Card]:
         if first is None and lin.firsts:
             first = lin.firsts[0]
             if len({by_id[i.doc_id]["outlet"] for i in lin.firsts}) > 1:
-                tied = sorted({i.source or "?" for i in lin.firsts})
+                tied = sorted({i.source for i in lin.firsts if i.source}) or ["?"]
         if first is None:
             continue
         note = order_note([(d["published_at"], d["addresses"]) for d in docs])

@@ -22,7 +22,6 @@ Pure: an incremental in-memory index of shingle hashes; no DB, no network, unit-
 
 from __future__ import annotations
 
-from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
 from itertools import groupby
@@ -114,20 +113,32 @@ def novelty_scores_by_day(
     seen: set[int] = set()
     out: dict[str, NoveltyResult | None] = {}
     for _day, group in groupby(documents, key=lambda d: d[2].date()):
-        day = [(doc_id, shingles(text, k), is_day_only(when)) for doc_id, text, when in group]
-        everyone = Counter(s for _id, sh, _only in day for s in sh)
-        untimed = Counter(s for _id, sh, only in day if only for s in sh)
+        day = [(doc_id, text, is_day_only(when)) for doc_id, text, when in group]
+        # Which shingles MAY have come first that day. Shingles are computed again below rather than kept: on a busy library
+        # every document of the call can fall on one day.
+        anyone: set[int] = set()
+        shared: set[int] = set()  # in two documents or more
+        untimed: set[int] = set()
+        if any(only for _id, _text, only in day):
+            for _id, text, only in day:
+                sh = shingles(text, k)
+                shared |= sh & anyone
+                anyone |= sh
+                if only:
+                    untimed |= sh
+        prior = seen
         before = set(seen)  # prior days, then this day's timed documents in their own order
-        for doc_id, sh, only in day:
+        for doc_id, text, only in day:
+            sh = shingles(text, k)
             if not sh:
                 out[doc_id] = NoveltyResult(ratio=None, n_shingles=0, new_shingles=0)
                 continue
-            certain = seen if only else before
-            new = [s for s in sh if s not in certain]
-            unsure = sum(1 for s in new if (everyone[s] > 1 if only else untimed[s] > 0))
-            out[doc_id] = None if unsure else NoveltyResult(ratio=len(new) / len(sh), n_shingles=len(sh), new_shingles=len(new))
+            new = sh - (prior if only else before)
+            out[doc_id] = (
+                None if new & (shared if only else untimed)
+                else NoveltyResult(ratio=len(new) / len(sh), n_shingles=len(sh), new_shingles=len(new))
+            )
             if not only:
                 before |= sh
-        for _id, sh, _only in day:
-            seen |= sh
+        seen = before | anyone
     return out

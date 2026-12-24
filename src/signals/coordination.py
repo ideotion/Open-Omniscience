@@ -77,6 +77,9 @@ class Actor:
     # A stable identity for this actor (hash of member set), attached by the corpus
     # adapter so a user's collapse decision can be persisted and re-applied.
     signature: str | None = None
+    # How many of its articles give a day but no time (src/utils/publish_day.py ``order_note``), attached by the same adapter:
+    # their hours are not in ``median_span_hours``.
+    order_note: dict | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -90,6 +93,7 @@ class Actor:
             else round(self.median_span_hours, 2),
             "events": [e.to_dict() for e in self.events],
             "signature": self.signature,
+            "order_note": self.order_note,
         }
 
 
