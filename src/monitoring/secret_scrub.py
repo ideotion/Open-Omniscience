@@ -993,6 +993,16 @@ def log_failure(
     :data:`TRACEBACK_ATTRIBUTE`, and the log takes its tail from there (the frames that say WHERE the failure
     happened are the part a developer reads the bundle for). ``what`` is the code's own words, never built from
     the exception. When the scrub cannot run the record carries the exception's class and none of its words."""
+    if _is_shutdown_refusal(exc):
+        # Row 1285: the database closed to a background job (the lifespan's shutdown, a panic wipe, the data-drive restart) is that
+        # stop working, already said once by kind at WARNING (``src/database/after_shutdown.py``): here one INFO line whatever level
+        # the caller asked for, no traceback, and nothing once the interpreter finalises, so a refused thread is not still writing a
+        # traceback to stderr then. The words are fixed; the refusal's own message is not read. A refusal wrapped in another
+        # exception is not matched and keeps the ordinary path.
+        level = min(level, logging.INFO)
+        if log.isEnabledFor(level) and not sys.is_finalizing():
+            log.log(level, "%s: stopped, the database is closed to this job", what)
+        return
     if not log.isEnabledFor(level):
         return
     head: str | None
@@ -1010,6 +1020,14 @@ def log_failure(
     if head is None or tb is None:
         head = tb = _class_only(exc)
     log.log(level, "%s: %s\n%s", what, head[:300], tb, extra={TRACEBACK_ATTRIBUTE: tb})
+
+
+def _is_shutdown_refusal(exc: BaseException) -> bool:
+    """Row 1285: ``src.database.after_shutdown.WriteAfterShutdownRefused`` (or a subclass), found by name so this module stays
+    stdlib-only."""
+    return any(
+        c.__name__ == "WriteAfterShutdownRefused" and c.__module__ == "src.database.after_shutdown" for c in type(exc).__mro__
+    )
 
 
 def _framework_responses() -> tuple[type[BaseException], ...]:
