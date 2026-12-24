@@ -93,14 +93,6 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   disk on most computers, not only in memory, and deletes it when you stop the app with Ctrl-C. Closing the terminal
   window, or ending the launcher another way, leaves the folder behind (its name starts with oo-ephemeral-). Stop it
   with Ctrl-C. Affected: 0.2.0 to 0.7.0.
-- **Temporary files of an export** (row 1542): While an encrypted backup is being written (0.2.0 to 0.7.0), the app
-  keeps a temporary folder on the backup drive, and some files in it are not encrypted: your annotations, the app's
-  record files and older settings files. The custody log, the signing key and, in some exports, the library are copied
-  there as they are stored: on an install without a passphrase they are not encrypted, and from 0.2.0 to 0.5.0 the
-  signing key was not encrypted on any install. The app removes the folder when the export ends. Until this is fixed,
-  export only to a drive that nobody else can read or write while the export runs, and let it finish. If an export was
-  cut off, close the app and delete any folder on that drive whose name starts with `.bak-build-`. The finished backup
-  files are encrypted.
 - **A signed file made while articles change** (row 1525): A signed evidence file, or a methods appendix, made from a
   search while the app was updating articles (an import, or the Wikipedia or law updates, for example) can hold an
   article whose text no longer matched the search when it was signed, because the matching list and the articles were
@@ -220,6 +212,20 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   `audit/duckduckgo.log`). The `audit/` folder sits in the install folder, outside the data folder; since row 1238 the
   panic wipe overwrites and removes the app's log files in it, rotated ones included (every file, for a source
   checkout's own `audit/`), and names any file it could not remove or kept as not the app's.
+- **No saved login goes out with the app's web requests** (row 1534): the app sent logins saved in a `.netrc` file
+  (`_netrc` on Windows, where tools such as curl and git keep passwords) with its own web requests. It now sends none.
+  Affected: 0.2.0 to 0.6.0, only if you have such a file in your home folder or one named by the `NETRC` setting. A
+  site named in the file received the login saved for it when the app contacted that site; with a `default` entry,
+  every contacted site the file does not name received that one. Update first, on every computer where you use the
+  app. Then, if the file has a `default` entry, change that password wherever you use it; for each site the file
+  names, change the password if the app contacted it over plain http. In protected mode too, such a login could tell a
+  site who you are. If your package mirror's login is only in `.netrc`, put it in the mirror's address in your pip
+  settings, and in uv's own settings for the vLLM install.
+- **What going online contacts, in the legal documents and the manual** (row 1470; #2755): the privacy policy, the
+  legal notice and the manual now say which sites the app contacts once you agree to go online, and what some
+  functions send. In 0.2.0 to 0.6.0 they named only your own sources and local AI. The legal documents go from version
+  1.0 to 1.1, so the app shows them once more: accept them, or choose Not now and it asks again at the next start.
+  What the app connects to has not changed.
 - **The panic wipe erases the app's log folder** (row 1238): the panic wipe overwrote and removed the data folder
   only, so the app's log folder (`audit/`, in the install folder) kept its logs, which could hold what you typed into
   searches and exports, while the page said "Local data crypto-erased. Restart the app." It now also overwrites and
@@ -687,6 +693,11 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   reduced motion is set.
 - **Contrast and colour** (rows 1043, 1044). **Languages** (rows 1039, 1040, 1045, 1069, 1070, 1127): labels, Lead
   titles, country names, counts, times of day and refusals that showed in English now follow your language.
+- **Stored text stays as stored in the reader** (row 1469; #2755): in any language but English, the article reader
+  replaced a keyword, title, source or author that equals one of the app's own words with its translation. The stored
+  articles were never changed. **Maps and laws, said plainly** (row 1409; #2755): the app and the manual now say that
+  downloading a map extract does not add it to the map by itself, and that the law screen follows a chosen set of
+  documents, not all the laws of a country.
 - **Documents** (rows 1056, 1058 to 1061, 1075): the manual, README and quick start match the app.
 - **Refusals in your language** (rows 1217, 1209): the refusal of an action sent without the app's own token, the
   answers of the page shown while the app waits for its data drive, and the last restore refusals that showed in
