@@ -19,8 +19,8 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy import case, func
+from sqlalchemy.orm import Session, defer
 
 from src.backup.country_codes import LAW_JURISDICTION_CODE, law_jurisdiction_key
 from src.catalog.countries import config_country, country_query_forms, normalize_country
@@ -31,6 +31,9 @@ from src.ingest.pdf import is_not_fully_read
 from src.monitoring.secret_scrub import http_detail, log_failure
 
 router = APIRouter(prefix="/api/law", tags=["law"])
+
+#: The most laws the list of single laws shows at once (row 1367); the answer states the total beside them.
+DOCUMENTS_SHOWN = 500
 
 _CAVEAT = (
     "A research mirror, not the authoritative source and not legal advice. Every "
@@ -163,7 +166,8 @@ def _summary_dict(row: LawRevisionSummary | None) -> dict | None:
     }
 
 
-def _doc_dict(doc: LawDocument, *, revisions: int = 0, flagged: int = 0) -> dict:
+def _doc_dict(doc: LawDocument, *, revisions: int = 0, flagged: int = 0, held: bool | None = None) -> dict:
+    """``held``: whether a text is stored, when the caller already knows (a list must not read every law to say so)."""
     return {
         "id": doc.id,
         "jurisdiction": doc.jurisdiction,
@@ -181,7 +185,7 @@ def _doc_dict(doc: LawDocument, *, revisions: int = 0, flagged: int = 0) -> dict
         # catalogue's own assertion about where it comes from) are two different claims
         # that can differ on one row; the wire layer (src/api/country_wire.py) turns both
         # into their alpha-3 (Q303: `uk` reads GBR), so there is no `*_iso3` beside them.
-        "has_baseline": doc.baseline_text is not None,
+        "has_baseline": doc.baseline_text is not None if held is None else held,
         "last_checked_at": doc.last_checked_at.isoformat() if doc.last_checked_at else None,
         "last_status": doc.last_status,
         "verdict": _verdict_of(doc.last_status),
@@ -235,17 +239,35 @@ def law_documents(
     jurisdiction: str | None = None,
     db: Session = Depends(get_db),
 ) -> dict:
-    """List tracked legal documents (optionally by jurisdiction)."""
-    q = db.query(LawDocument)
+    """List the laws tracked one by one (optionally by jurisdiction), at most ``DOCUMENTS_SHOWN``, the ones being tracked first.
+
+    Row 1367: the laws a collection keeps are counted (``collected``) and left to their own list, which has pages and a search
+    (``/api/law/collections/{key}/entries``). No law's text is read here: a store with thousands of laws answers as fast."""
+    from src.law.collect import collected_ids
+
+    q = db.query(LawDocument).options(defer(LawDocument.baseline_text), defer(LawDocument.latest_text))
     if jurisdiction:
         # BOTH forms, and this is the case that makes the widening necessary rather
         # than tidy: Q303 displays `GBR` for a row stored as `uk`, so an operator can
         # read the code off the screen, paste it here, and must not get an empty list.
         q = q.filter(LawDocument.jurisdiction.in_(country_query_forms(jurisdiction)))
-    docs = sorted(q.all(), key=lambda d: order_key(d.jurisdiction, d.id))  # in Python: the stored form (alpha-3) would order differently
+    with_text = {i for (i,) in db.query(LawDocument.id).filter(LawDocument.baseline_text.isnot(None))}
+    collected = collected_ids(db)
+    kept = [d for d in q.all() if d.id not in collected or d.watched]
+    total = len(kept)
+    if total > DOCUMENTS_SHOWN:  # said in the answer (total > shown), never a silent cut
+        kept = sorted(kept, key=lambda d: (not d.watched, d.id))[:DOCUMENTS_SHOWN]
+    docs = sorted(kept, key=lambda d: order_key(d.jurisdiction, d.id))  # in Python: the stored form (alpha-3) would order differently
     rev_counts: dict[int, int] = {
         doc_id: n
         for doc_id, n in db.query(LawRevision.document_id, func.count(LawRevision.id))
+        .group_by(LawRevision.document_id)
+        .all()
+    }
+    # Row 1374: the first capture is a version, not a change. Its row says "first"; before that column it is the oldest one.
+    first_rows: dict[int, int] = {
+        doc_id: max(int(said or 0), 1)
+        for doc_id, said in db.query(LawRevision.document_id, func.sum(case((LawRevision.diff_basis == "first", 1), else_=0)))
         .group_by(LawRevision.document_id)
         .all()
     }
@@ -261,10 +283,13 @@ def law_documents(
     shipped = catalogue_document_countries()
     return {
         "caveat": _CAVEAT,
+        "total": total,
+        "collected": len(collected),
         "documents": [
             {
-                **_doc_dict(d, revisions=rev_counts.get(d.id, 0), flagged=flag_counts.get(d.id, 0)),
+                **_doc_dict(d, revisions=rev_counts.get(d.id, 0), flagged=flag_counts.get(d.id, 0), held=d.id in with_text),
                 # Row 1366: may the reader say which country this law belongs to? Not where the shipped catalogue already does.
+                "changes": max(0, rev_counts.get(d.id, 0) - first_rows.get(d.id, 0)),
                 "country_editable": (law_jurisdiction_key(d.jurisdiction), d.url) not in shipped,
             }
             for d in docs

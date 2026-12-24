@@ -1023,7 +1023,7 @@
     const _LAW_FLOOR_ORDER = ["tracked", "verified-not-yet-tracked", "unverified", "no-eligible-source", "unchecked"];
     function lawFloorStateWords(state, t) {
       if (state === "tracked") return t("Tracked here");
-      if (state === "verified-not-yet-tracked") return t("Verified, not tracked yet");
+      if (state === "verified-not-yet-tracked") return t("Portal listed, not tracked");
       if (state === "unverified") return t("Not verified");
       if (state === "no-eligible-source") return t("No eligible source");
       if (state === "unchecked") return t("Not looked up");
@@ -1031,11 +1031,22 @@
     }
     function lawFloorStateWhy(state, t) {
       if (state === "tracked") return t("This install holds at least one law document that states this country.");
-      if (state === "verified-not-yet-tracked") return t("A law source is listed for this country and a researcher or this app recorded a check of it, but no document is tracked yet.");
+      if (state === "verified-not-yet-tracked") return t("A law portal is listed for this country, but no law of it is tracked here yet. Each country's line says how the portal is known: being listed does not mean that this app can read it.");
       if (state === "unverified") return t("A law source is listed for this country and nothing recorded a check of it.");
       if (state === "no-eligible-source") return t("The catalogue lists no law source for this country yet: research to do, not a statement that none exists.");
       if (state === "unchecked") return t("The law catalogue could not be read, so this country was not looked up.");
       return "";
+    }
+    // How the country's portal is known, and since when (Q924, row 1377). A basis this build does not know is shown as sent.
+    function lawPortalEvidenceWords(e, t, tf) {
+      if (!e) return "";
+      const date = e.as_of || "—";
+      if (e.basis === "live") return tf("portal read by this app on {date}", { date });
+      if (e.basis === "fixture") return tf("format read from a stored sample ({date}), the portal itself never read by this app", { date });
+      if (e.basis === "fetched") return tf("portal opened once during research ({date}), never read by this app", { date });
+      if (e.basis === "search-verified") return tf("portal known from a search result ({date}), never read by this app", { date });
+      if (e.basis === "none") return t("no check of the portal recorded, never read by this app");
+      return String(e.basis);
     }
     function lawFloorBasisWords(basis, t) {
       if (basis === "official") return t("official language");
@@ -1114,6 +1125,10 @@
       const pos = {};
       for (const st of Object.keys(f.by_state)) (Array.isArray(f.by_state[st]) ? f.by_state[st] : []).forEach((cc, i) => { pos[cc] = i; });
       const at = (cc) => (cc in pos ? pos[cc] : Infinity);
+      const evidence = {};
+      for (const basis of Object.keys(f.portal_evidence || {}))
+        for (const day of Object.keys(f.portal_evidence[basis] || {}))
+          for (const cc of f.portal_evidence[basis][day] || []) evidence[cc] = { basis, as_of: day };
       const langRow = (r) => {
         const members = [];
         for (const basis of ["official", "de-facto", "regional"]) for (const cc of (r[basis] || [])) members.push({ cc, basis });
@@ -1121,6 +1136,7 @@
         const contested = new Set(r.contested || []);
         const list = members.map((m) => `<div>${ooCountryCell(m.cc)} <span class="muted">${esc(lawFloorBasisWords(m.basis, t))}`
           + `${contested.has(m.cc) ? " · " + esc(t("contested")) : ""}</span> · ${esc(lawFloorStateWords(stateOf[m.cc], t))}`
+          + `${stateOf[m.cc] !== "tracked" && evidence[m.cc] ? ` <span class="muted">(${esc(lawPortalEvidenceWords(evidence[m.cc], t, tf))})</span>` : ""}`
           // Row 1366: a country with nothing tracked had nothing to press. The Law view's own add form opens with it chosen.
           + `${stateOf[m.cc] === "tracked" ? "" : ` <a href="#" data-on-click="lawAddFor(${esc(JSON.stringify(ooCountryCode(m.cc)))}); return false">${esc(t("add a law"))}</a>`}</div>`).join("");
         const name = typeof ooLangName === "function" ? ooLangName(r.language, r.language) : r.language;

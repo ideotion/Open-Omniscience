@@ -1219,7 +1219,7 @@
           d.documents.map(x =>
             `<tr${x.watched?'':' style="opacity:.55"'}><td>${_lawWhoseCell(x)}</td><td>${esc(x.title)}</td><td>${_lawCodeLabel(_LAW_CATEGORY_LABEL, x.category)}</td>
               <td>${lawVerdictBadge(x)}${x.watched?'':' <span class="pill">'+esc(tr("not tracked"))+'</span>'}</td>
-              <td>${esc(fmtNum(x.revisions || 0, 0))}${x.flagged?` ${esc(_govTf("({n} flagged)", {n: fmtNum(x.flagged, 0)}))}`:''}</td>
+              <td>${esc(fmtNum(x.changes || 0, 0))}${x.flagged?` ${esc(_govTf("({n} flagged)", {n: fmtNum(x.flagged, 0)}))}`:''}</td>
               <td><a href="/api/law/documents/${x.id}/view" target="_blank" rel="noopener" title="offline stored copy + history">${esc(tr("reader"))}</a>
                 · ${extLink(x.official_url||x.url, tr("official ↗"), "muted")}
                 · <a href="#" data-on-click="lawSetWatched(${x.id}, ${!x.watched}); return false" title="${x.watched?esc(tr('Stop tracking this document (its history stays).')):esc(tr('Resume tracking this document.'))}">${x.watched?esc(tr('stop')):esc(tr('resume'))}</a></td></tr>`).join("") +

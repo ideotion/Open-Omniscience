@@ -314,6 +314,24 @@ def source_is_verified(source: dict) -> bool:
     return status in RESEARCH_VERIFIED_STATUSES or verified_tier(source)["tier"] in ("live", "fixture")
 
 
+#: How a listed portal is known, best first (Q924, row 1377). ``live`` and ``fixture`` are this app's own reading
+#: (:func:`verified_tier`); the other three say how research found the portal, and that this app never read it.
+PORTAL_EVIDENCE: tuple[str, ...] = ("live", "fixture", "fetched", "search-verified", "none")
+
+
+def portal_evidence(source: dict) -> dict:
+    """Pure: ``{"basis": one of PORTAL_EVIDENCE, "as_of": its date or None}`` for one catalogue row."""
+    app = verified_tier(source)
+    if app["tier"] in ("live", "fixture"):
+        return {"basis": app["tier"], "as_of": str(app["as_of"]) if app["as_of"] else None}
+    block = source.get("verification")
+    block = block if isinstance(block, dict) else {}
+    status = str(block.get("status") or "").strip().lower()
+    if status not in RESEARCH_VERIFIED_STATUSES:
+        return {"basis": "none", "as_of": None}
+    return {"basis": status, "as_of": str(block["retrieved_at"]) if block.get("retrieved_at") else None}
+
+
 def source_for_url(url: str | None, catalog: dict | None = None) -> dict | None:
     """The catalogue row whose domain serves ``url``, or ``None``. Pure.
 

@@ -1548,6 +1548,14 @@ def _lane_step_law(session, fetcher, settings: SchedulerSettings) -> dict:
 
     out = dict(auto_track_due(session, fetcher))
     try:
+        # Row 1367: a few laws of each collection the operator turned on. Under its own keys, beside the daily tracking's.
+        from src.law.collect import collect_due
+
+        out.update({f"collected_{name}": n for name, n in collect_due(session, fetcher).items()})
+    except Exception as exc:  # noqa: BLE001 - a collection must never break the tracking of single laws
+        log_failure(_LOG, "law collection failed this pass", exc, level=logging.WARNING)
+        out["collect_error"] = type(exc).__name__
+    try:
         from src.law.summarize import advance_law_summaries
 
         sum_res = advance_law_summaries(session)

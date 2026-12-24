@@ -57,12 +57,10 @@ observed, so a count of zero means "none of these", never "no chrome". Widening 
 one move that could start matching real statute text, so it stays deliberately narrow and
 the number stays a floor.
 
-THE STRUCTURED HALF (the literal ruling 34c). Re-parsing stored XML needs stored XML, and
-nothing captures any yet: the CLML adapter landed alongside this file, and the enumeration
-that would populate it is blocked on egress. Rather than ship a mechanism over an empty
-set and let it read as a working feature, the structured section reports honestly that it
-has no subject, and runs the adapter against its own fixture so at least the PARSER's
-health in this install is a measured fact rather than an assumption.
+THE STRUCTURED HALF (ruling 34c). The XML an adapter reads is not kept, only its articles and
+sections (law.db), so there is nothing to re-parse offline. The section counts what the adapters
+captured here and runs each one against its own bundled file (row 1378: it used to answer a
+fixed 0 and name one adapter of two).
 
 Read-only and network-free by construction: it opens no socket, and every field is read
 from the database or computed from a bundled fixture.
@@ -290,45 +288,69 @@ def law_ingest_report(session: Session) -> dict:
     }
 
 
-def _structured_section() -> dict:
-    """The XML half of ruling 34c, and an honest account of its subject.
+#: Each adapter this build has and the bundled file its self-test reads.
+_ADAPTER_FIXTURES: tuple[tuple[str, str], ...] = (("clml", "example_act.clml.xml"), ("gii", "gii/gg_excerpt.xml"))
 
-    Runs the adapter against its own bundled fixture: with nothing captured to re-parse
-    yet, the parser's health in THIS install is the only thing here that can be measured
-    rather than assumed.
-    """
+
+def _adapter_selftests() -> dict[str, dict]:
+    """Run each adapter on its own bundled file. ``ok`` is ``None`` with ``state: "sample-missing"`` where the install carries no
+    ``tests/`` folder (a wheel does not): nothing was tested, which is not a parser that failed."""
     from pathlib import Path
 
     from src.law.adapters import AdapterRefusal
-    from src.law.adapters.clml import FORMAT, parse_clml
+    from src.law.adapters.clml import parse_clml
+    from src.law.adapters.gii import parse_gii
 
-    fixture = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "law" / "example_act.clml.xml"
-    selftest: dict = {"fixture": fixture.name, "ok": False}
-    try:
-        parsed = parse_clml(fixture.read_bytes(), retrieved_on=None)
-        selftest.update(
-            ok=True,
-            provisions=len(parsed.provisions),
-            text_recovered_pct=round(100 * parsed.text_recovered_pct, 1),
+    parsers = {"clml": parse_clml, "gii": parse_gii}
+    root = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "law"
+    out: dict[str, dict] = {}
+    for name, rel in _ADAPTER_FIXTURES:
+        row: dict = {"fixture": rel, "ok": None, "state": "sample-missing"}
+        out[name] = row
+        if not (root / rel).is_file():
+            continue
+        try:
+            parsed = parsers[name]((root / rel).read_bytes(), retrieved_on=None)
+        except (AdapterRefusal, OSError) as exc:
+            # A diagnostic that cannot run its own check says so; it never reports a pass.
+            row.update(ok=False, state="failed", error=record_text(exc, typed=True))
+            continue
+        row.update(
+            ok=True, state="passed", provisions=len(parsed.provisions), text_recovered_pct=round(100 * parsed.text_recovered_pct, 1),
             unknown_elements=parsed.unknown_elements,
         )
-    except (AdapterRefusal, OSError) as exc:
-        # A diagnostic that cannot run its own check says so; it never reports a pass.
-        selftest.update(ok=False, error=record_text(exc, typed=True))
+    return out
 
+
+def _structured_held() -> dict:
+    """What the law history file (law.db) holds from the adapters: documents with at least one stored article or section, and how
+    many stored articles and sections. An install with no such file holds none; one that cannot be read says so (``None``)."""
+    from sqlalchemy import func, select
+
+    from src.law.lane_models import LawProvision
+    from src.versioned.store import lane_exists, lane_session
+
+    if not lane_exists("law"):
+        return {"documents_captured": 0, "provisions_stored": 0, "error": None}
+    try:
+        with lane_session("law") as lane:
+            docs, rows = lane.execute(select(func.count(func.distinct(LawProvision.document_lane_key)), func.count())).one()
+    except Exception as exc:  # noqa: BLE001 - a diagnostic reports the file it could not read, it does not fail on it
+        return {"documents_captured": None, "provisions_stored": None, "error": record_text(exc, typed=True)}
+    return {"documents_captured": int(docs), "provisions_stored": int(rows), "error": None}
+
+
+def _structured_section() -> dict:
+    """The structured half: which adapters this build has, whether each still reads its bundled file, and what they captured here."""
     return {
-        "adapters": [FORMAT],
-        "documents_captured": 0,
-        "documents_reparsed": 0,
-        "adapter_selftest": selftest,
+        "adapters": [name for name, _rel in _ADAPTER_FIXTURES],
+        **_structured_held(),
+        "adapter_selftest": _adapter_selftests(),
         "note": (
-            "No structured (XML) legal documents are captured yet, so there is nothing to "
-            "re-parse: the CLML adapter exists but the enumeration that would populate it "
-            "is blocked on egress in the build environment. `documents_captured: 0` is the "
-            "real subject count, not a failure. The self-test above exercises the parser "
-            "against its own bundled fixture, which is hand-authored (see "
-            "tests/fixtures/law/PROVENANCE.md) -- it proves the parser runs correctly HERE, "
-            "and says nothing about whether it reads the live service correctly. That needs "
-            "one document fetched on a machine with egress."
+            "`documents_captured` counts the law documents whose articles or sections an adapter stored in law.db, and "
+            "`provisions_stored` those articles and sections over every stored version; null means law.db could not be read (see `error`). "
+            "The XML itself is not kept, so nothing is re-parsed here. Each self-test runs one adapter on a file bundled with the "
+            "source tree (see tests/fixtures/law/PROVENANCE.md): it shows the parser runs in this install, not that it "
+            "reads the live site; `sample-missing` means the install does not carry that file, so nothing was tested."
         ),
     }

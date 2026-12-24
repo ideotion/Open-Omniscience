@@ -66,3 +66,20 @@ and the mirror's own `scrape.py`).
 Licence: German federal statutes are official works (*amtliche Werke*) under § 5 (1) of the
 German Copyright Act (UrhG) and enjoy no copyright protection, so the excerpts may be
 reproduced here.
+
+## `lists/gii-toc_excerpt.xml` (gesetze-im-internet's own list of laws, row 1367, 2026-12-24)
+
+**Not hand-authored:** an excerpt of the portal's `/gii-toc.xml`, 16 of its 6,155 `<item>` entries, each copied byte for byte
+with the file's own opening and closing lines. The first 12 entries, then the Bundesdatenschutzgesetz, the Bürgerliches Gesetzbuch,
+the Grundgesetz and the Straßenverkehrs-Ordnung.
+
+Where it came from: a **third-party copy, not compared with the official site** (the build sandbox cannot reach the portal). The
+GitHub repository `QuantLaw/gesetze-im-internet`, commit `5449657eb0541ef973c4adf4cd0ea5eaeef502ac`, path `data/toc.xml`,
+1,294,025 bytes, SHA-256 `cdb3ab0533803d147d5366da6f4fc515d5eeed5451b34d42c0a7dc4c95a998a0`. That project's own script stores the
+portal's answer unchanged; its code is BSD-3-Clause.
+
+What it proves: the list reader reads this shape. The whole file was read once by the same reader outside the repository (6,155
+laws, none refused; reading it is what showed that 36 folders start with an underscore). What it does not prove: that the live
+site answers this way, or that its `robots.txt` allows it. **The live read is still unproven.**
+
+Licence: titles of German federal statutes, official works under § 5 (1) UrhG, as above.

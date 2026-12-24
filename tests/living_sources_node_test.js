@@ -58,7 +58,7 @@ const LIVING = [
   "livingStorageGroup", "_livingCount", "livingRunFacts", "livingWalkGroup", "livingCoverageGroup", "livingTotalWhy", "livingWalkSwitchFact", "livingLocatedFact", "livingWarmGroup", "livingWikiGroups", "livingLawGroups",
   "livingMapGroups", "livingMapDataDates", "livingDailyGroup", "livingGroupsFor",
   "livingDiffHtml", "livingStreamRowsHtml", "livingLawRowsHtml", "livingMapRowsHtml",
-  "lawFloorStateWords", "lawFloorStateWhy", "lawFloorBasisWords", "lawFloorUnreadHtml", "lawFloorStatesIn", "lawFloorCountsHtml", "livingLawFloorHtml",
+  "lawFloorStateWords", "lawFloorStateWhy", "lawFloorBasisWords", "lawPortalEvidenceWords", "lawFloorUnreadHtml", "lawFloorStatesIn", "lawFloorCountsHtml", "livingLawFloorHtml",
   "lawVelocityHtml", "lawThesaurusWords", "lawThesaurusWhy", "livingThesauriHtml",
 ];
 // `window` is defined so `window.OOI18N && ...` resolves to the fallbacks: a sandbox
@@ -668,7 +668,7 @@ const WIKI = {
   noJunk(html, "the language floor");
   noVerdict(html, "the language floor");
   // every state is a WORD, and "No eligible source" is a state the reader can see, not an empty cell
-  for (const word of ["Tracked here", "Verified, not tracked yet", "Not verified", "No eligible source"]) {
+  for (const word of ["Tracked here", "Portal listed, not tracked", "Not verified", "No eligible source"]) {
     assert.ok(text.includes(word), `the floor never said "${word}"`);
   }
   assert.ok(!text.includes("Not looked up"), "a readable catalogue drew the unchecked state");
@@ -694,7 +694,7 @@ const WIKI = {
   assert.ok(text.includes("official language") && text.includes("regional language"), text);
   assert.ok(text.includes("CC(tw) regional language · contested · Not verified"), text);
   // each language lists its countries, each with its state: fr -> fr tracked, de verified
-  assert.ok(text.includes("CC(fr) official language · Tracked here") && text.includes("CC(de) regional language · Verified, not tracked yet"), text);
+  assert.ok(text.includes("CC(fr) official language · Tracked here") && text.includes("CC(de) regional language · Portal listed, not tracked"), text);
   // the disclosures: many-country sources credited to none, documents with no country credited to none
   assert.ok(text.includes("3 sources that serve many countries at once are credited to no single country."), text);
   assert.ok(text.includes("6 tracked documents state no country and are credited to none."), text);
@@ -704,13 +704,20 @@ const WIKI = {
   const tt = (x) => { seen.add(x); return "«" + x + "»"; };
   const ttf = (x, v) => { seen.add(x); return tf(x, v); };
   R.livingLawFloorHtml({ floor: CHECKED }, tt, ttf);
-  for (const label of ["Tracked here", "Verified, not tracked yet", "Not verified", "No eligible source", "official language",
+  for (const label of ["Tracked here", "Portal listed, not tracked", "Not verified", "No eligible source", "official language",
     "regional language", "contested", "{n} countries on the floor · list dated {date}", "{n} tracked documents in this language",
     "Named by the Chinese seed list but not on the floor (the floor excludes territories)",
     "{n} sources that serve many countries at once are credited to no single country.",
     "{n} tracked documents state no country and are credited to none."]) {
     assert.ok(seen.has(label), `"${label}" never reached the translator`);
   }
+  // Row 1377 (Q924): each country not tracked says how its portal is known and since when; a basis this build does not know is
+  // shown as sent, a missing date is a dash, and a tracked country says nothing of it.
+  const known = visible(R.livingLawFloorHtml({ floor: { ...CHECKED, portal_evidence: {
+    "search-verified": { "2026-07-17": ["de"] }, fixture: { "": ["tw"] }, none: { "": ["fr"] }, "rumour": { "": ["cn"] } } } }, t, tf));
+  assert.ok(known.includes("CC(de) regional language · Portal listed, not tracked (portal known from a search result (2026-07-17), never read by this app)"), known);
+  assert.ok(known.includes("(format read from a stored sample (—), the portal itself never read by this app)") && known.includes("(rumour)"), known);
+  assert.ok(!known.includes("no check of the portal recorded"), "a tracked country carried the listed portal's note");
   // an ISO-ish state this build does not know is shown as sent, never mapped onto the nearest known word
   assert.strictEqual(R.lawFloorStateWords("on-the-fence", t), "on-the-fence");
   // a status that is no longer "drafted" is printed, not replaced by the old caveat
@@ -749,7 +756,7 @@ const WIKI = {
   assert.ok(text.includes("Not looked up") && text.includes("the law catalogue legal_sources.yml could not be read (YAMLError)"), text);
   // row 272: a state nothing looked up is left out, never drawn as 0 -- in the tally and in the language row
   assert.ok(text.includes("Tracked here 1 Not looked up 1"), text);
-  for (const word of ["Verified, not tracked yet", "Not verified", "No eligible source"]) {
+  for (const word of ["Portal listed, not tracked", "Not verified", "No eligible source"]) {
     assert.ok(!text.includes(word), word + " was drawn for a state nothing looked up: " + text);
   }
   assert.ok(!/\b0\b/.test(text.replace(/\d{4}-\d\d-\d\d/g, "")), "a 0 was drawn for an unread catalogue: " + text);
@@ -818,7 +825,7 @@ const WIKI = {
   const text = visible(html).replace(/\s+/g, " ");
   noJunk(html, "the newer-build floor");
   assert.ok(text.includes("brand-new-state 2"), `an unknown state was dropped from the counts: ${text}`);
-  assert.ok(text.includes("Tracked here 1") && text.includes("Verified, not tracked yet 0"), text);
+  assert.ok(text.includes("Tracked here 1") && text.includes("Portal listed, not tracked 0"), text);
   // a null member list is a state nothing looked up (row 272): left out, never drawn as "Not verified 0"
   assert.ok(!text.includes("Not verified"), text);
   assert.ok(text.includes("CC(de) official language · brand-new-state") && text.includes("CC(es) official language · brand-new-state"), text);

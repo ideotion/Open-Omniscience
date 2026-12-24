@@ -52,7 +52,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy import ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.versioned.models import LaneBase, LaneUTCDateTime
@@ -236,7 +236,77 @@ class LawProvision(LaneBase):
         return f"<LawProvision({self.address!r} of {self.revision_lane_key})>"
 
 
+class LawCollection(LaneBase):
+    """One publisher's list of laws and what the operator chose to do with it (row 1367; R1179 (3)).
+
+    A row exists once the list was asked for. Both tables are created empty and filled by a click, never on update, and a restore
+    does not copy them (``src/backup/lane_merge.py`` reads neither): collecting is this machine's own network activity, so it is
+    agreed to here, and the list is read again from the publisher with that click. The laws collected travel with the library.
+    """
+
+    __tablename__ = "law_collections"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    #: A key of ``src.law.lists.COLLECTIONS``; a row this build has no definition for is ignored, never guessed at.
+    key: Mapped[str] = mapped_column(String(32), nullable=False, unique=True)
+    #: On only by the operator's own click, with ``consent_at`` the moment of it.
+    collecting: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    #: ``acts`` | ``all`` | ``picked`` (``src.law.collect.SCOPES``).
+    scope: Mapped[str] = mapped_column(String(16), nullable=False, default="acts")
+    consent_at: Mapped[datetime | None] = mapped_column(LaneUTCDateTime)
+    #: The last list that was read whole, and how many laws it named. NULL until one was.
+    list_read_at: Mapped[datetime | None] = mapped_column(LaneUTCDateTime)
+    list_count: Mapped[int | None] = mapped_column(Integer)
+    #: The last ATTEMPT, and why it gave no list (NULL after a good one).
+    list_tried_at: Mapped[datetime | None] = mapped_column(LaneUTCDateTime)
+    list_error: Mapped[str | None] = mapped_column(String(255))
+    #: The hash of a list much shorter than the last one, waiting for a second reading (``collect.read_list``).
+    short_list_hash: Mapped[str | None] = mapped_column(String(64))
+    #: Nothing is asked of the publisher before this moment; ``pause_reason`` says why.
+    paused_until: Mapped[datetime | None] = mapped_column(LaneUTCDateTime)
+    pause_reason: Mapped[str | None] = mapped_column(String(255))
+
+    def __repr__(self) -> str:  # pragma: no cover - debugging aid
+        return f"<LawCollection({self.key} collecting={self.collecting})>"
+
+
+class LawListEntry(LaneBase):
+    """One law the publisher's list names: its address and title as listed, and how the last attempt to read it ended.
+
+    Whether a law is HELD is not stored here: that is the library's own fact (``law_documents``), and a copy would go stale the
+    day the document is deleted.
+    """
+
+    __tablename__ = "law_list_entries"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    collection_key: Mapped[str] = mapped_column(String(32), nullable=False)
+    #: The publisher's own name for the law (Germany: the folder in its address).
+    entry_key: Mapped[str] = mapped_column(String(200), nullable=False)
+    title: Mapped[str] = mapped_column(String(512), nullable=False)
+    url: Mapped[str] = mapped_column(String(1000), nullable=False)
+    #: ``act`` | ``regulation`` | ``treaty`` | ``other``, read from the title where the list states no kind.
+    kind: Mapped[str] = mapped_column(String(16), nullable=False, default="other")
+    first_listed_at: Mapped[datetime] = mapped_column(LaneUTCDateTime, nullable=False)
+    #: When a list was first read without this law. It says the list no longer names it, never that the law was repealed.
+    unlisted_at: Mapped[datetime | None] = mapped_column(LaneUTCDateTime)
+    #: Picked by the operator, whatever the scope.
+    picked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    asked_at: Mapped[datetime | None] = mapped_column(LaneUTCDateTime)
+    #: ``src.law.collect.OUTCOMES``; NULL = never asked.
+    outcome: Mapped[str | None] = mapped_column(String(24))
+    detail: Mapped[str | None] = mapped_column(String(255))
+
+    __table_args__ = (
+        UniqueConstraint("collection_key", "entry_key", name="uq_law_list_entry"),
+        Index("ix_law_list_entry_kind", "collection_key", "kind"),
+    )
+
+    def __repr__(self) -> str:  # pragma: no cover - debugging aid
+        return f"<LawListEntry({self.collection_key} {self.entry_key})>"
+
+
 #: The law lane's own tables. ``src/versioned/store.create_schema`` materialises these
 #: in ``law.db`` ONLY — a wiki lane gets the shared tables and none of these, so an
 #: operator who never tracked a law does not carry three empty law tables in wiki.db.
-LAW_LANE_MODELS: tuple[type[LaneBase], ...] = (LawIdentity, LawDocumentMeta, LawProvision)
+LAW_LANE_MODELS: tuple[type[LaneBase], ...] = (LawIdentity, LawDocumentMeta, LawProvision, LawCollection, LawListEntry)
