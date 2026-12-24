@@ -542,7 +542,7 @@ def build_term(session: Any, term: str, *, depth: int | None = None, weights: tu
         lengths: dict[int, int] = {}
         for at in range(0, len(ids), gr._CHUNK):
             for rid, sz in session.execute(
-                text("SELECT id, sz FROM article_fts_docsize WHERE id IN (SELECT value FROM json_each(:ids))"),
+                text(gr._SIZES_SQL),
                 {"ids": gr._ids_json(ids[at : at + gr._CHUNK])},
             ):
                 lengths[int(rid)] = gr._row_length(sz)
@@ -728,12 +728,14 @@ def page(session: Any, plan: Plan, k: int, *, gate: str, weights: tuple[float, f
     missing = [t for t in terms if t not in meta]
     if missing:
         return no("no_list", missing)
+    from src.database.fts_top_parts import _listed_row, _sane
+
+    if not all(_sane(meta[t]) for t in terms):
+        return no("bad_list", terms)  # row 1270: values no build writes (deeper, more rows, a sign or type it never has)
     if any(float(meta[t][1]) != wt or float(meta[t][2]) != wb for t in terms):
         return no("weights", terms)
     if any(int(meta[t][9]) < k for t in terms):
         return no("deeper_than_list")
-    if any(not 0 <= int(meta[t][10]) <= int(meta[t][9]) + 1 or int(meta[t][9]) > DEPTH for t in terms):
-        return no("bad_list", terms)  # row 1270: deeper, or holding more rows, than a build writes
     avgdl = totals.tokens / totals.rows
     watermark = min(int(meta[t][6]) for t in terms)
     # ONE PREFIX ALONE (row 1104 B): no FTS5 read of the prefix at all, since each one merges every word's posting list (the
@@ -791,14 +793,15 @@ def page(session: Any, plan: Plan, k: int, *, gate: str, weights: tuple[float, f
         text(f"SELECT term, article_id, title_n, body_n, len FROM {TOP} WHERE term IN (SELECT value FROM json_each(:t)) LIMIT :n"),  # noqa: S608  # nosec B608 # a module constant
         {"t": _json(terms), "n": sum(int(meta[t][10]) for t in terms) + 1},  # more rows than the lists say are refused below
     ):
-        aid = int(aid)
-        if int(tn) < 0 or int(bn) < 0:
+        listed = _listed_row(aid, tn, bn, d)
+        if listed is None:
             return no("bad_list", terms)
+        aid, tn, bn, d = listed
         if aid in changed or aid > watermark:
             continue
         for pi in by_term[str(term)]:
-            counts[pi][aid] = (int(tn), int(bn))
-        listed_len[aid] = int(d)
+            counts[pi][aid] = (tn, bn)
+        listed_len[aid] = d
     # The reads above are separate statements: a list built again, or dropped, between them would mix two builds. The same
     # lists (same build, same rows) and the same state are read again; anything else and the full ranking answers.
     again = {
@@ -819,7 +822,7 @@ def page(session: Any, plan: Plan, k: int, *, gate: str, weights: tuple[float, f
     lengths: dict[int, int] = {}
     for at in range(0, len(keep), gr._CHUNK):
         for rid, sz in session.execute(
-            text("SELECT id, sz FROM article_fts_docsize WHERE id IN (SELECT value FROM json_each(:ids))"),
+            text(gr._SIZES_SQL),
             {"ids": gr._ids_json(keep[at : at + gr._CHUNK])},
         ):
             lengths[int(rid)] = gr._row_length(sz)

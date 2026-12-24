@@ -355,8 +355,8 @@ def test_the_self_check_refuses_exact_when_a_files_own_score_is_not_reproduced(t
     monkeypatch.setattr(gr, "_zeroed_under_and", lambda *a, **k: False)
     real = gr.score_rows
 
-    def off(tree, phrases, fc, shared, weights, ids):
-        out = real(tree, phrases, fc, shared, weights, ids)
+    def off(tree, phrases, fc, shared, weights, ids, **kw):
+        out = real(tree, phrases, fc, shared, weights, ids, **kw)
         return {i: v * 1.5 for i, v in out.items()}  # as a wrong reproduction would
 
     monkeypatch.setattr(gr, "score_rows", off)

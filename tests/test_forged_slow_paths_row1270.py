@@ -7,6 +7,7 @@ deadline themselves. Every refusal ranks the search another way: never a failed 
 
 from __future__ import annotations
 
+import contextlib
 import random
 import sqlite3
 import time
@@ -15,11 +16,14 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from src.database import fts, fts_norm, fts_top, segment_open
+from src.database import fts, fts_norm, fts_top, maintenance, segment_open
+from src.database import fts_top_parts as parts
 from src.database import global_rank as gr
 from src.database.maintenance import StatementTimeout, statement_deadline
+from tests._app_engine import app_sqlite_engine
+from tests.test_fts_top_parts_row1105a import _library as _parts_library
 from tests.test_fts_top_row1093 import _full, _library, _same_page
-from tests.test_search_relevance_one_order_row1089 import _build, _run
+from tests.test_search_relevance_one_order_row1089 import _build, _open_set, _run
 
 
 @pytest.fixture(autouse=True)
@@ -74,8 +78,12 @@ def test_a_blob_longer_than_an_index_writes_is_refused_before_it_is_walked():
             gr._row_length(bad)
     con = sqlite3.connect(":memory:")
     con.execute("CREATE TABLE article_fts_data(id INTEGER PRIMARY KEY, block)")
-    for bad in (b"\x01" * 28, "text", 9):
-        con.execute("INSERT OR REPLACE INTO article_fts_data VALUES (1, ?)", (bad,))
+    for rid, bad in ((1, b"\x01" * 28), (1, "text"), (1, 9), (10, 10**13), (10, "text"), (10, bytes(2 << 20))):
+        con.execute("DELETE FROM article_fts_data")
+        con.execute("INSERT INTO article_fts_data VALUES (1, ?)", (b"\x02\x05\x05",))
+        totals = gr.file_totals(con)
+        assert totals is not None and (totals.rows, totals.tokens, len(totals.key)) == (2, 10, 64)
+        con.execute("INSERT OR REPLACE INTO article_fts_data VALUES (?, ?)", (rid, bad))
         with pytest.raises(gr.UnusableValue):
             gr.file_totals(con)
 
@@ -109,7 +117,7 @@ def test_a_repeated_word_is_read_once(tmp_path, monkeypatch):
     assert a == b and any(a[1].values())
 
 
-@pytest.mark.parametrize("bound", ["_SCRATCH_TEXT_MAX", "_SCRATCH_INSTANCES_MAX"])
+@pytest.mark.parametrize("bound", ["_SCRATCH_ARTICLE_MAX", "_SCRATCH_TEXT_MAX", "_SCRATCH_INSTANCES_MAX"])
 def test_too_much_text_or_too_many_instances_go_to_the_scored_pass(tmp_path, monkeypatch, bound):
     con, phrases, ids, totals, hits = _one_file(tmp_path, monkeypatch)
     monkeypatch.setattr(gr, "_SCRATCH_COST", 0)
@@ -152,9 +160,11 @@ def _listed(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(("sql", "reason"), [
-    (f"UPDATE {fts_top.TOP} SET title_n = 1000000000000", None),
+    (f"UPDATE {fts_top.TOP} SET title_n = 1000000000000", "bad_list"),
     (f"UPDATE {fts_top.TOP} SET body_n = -5", "bad_list"),
-    (f"UPDATE {fts_top.TOP} SET title_n = 'x'", "bad_value"),
+    (f"UPDATE {fts_top.TOP} SET title_n = 'x'", "bad_list"),
+    (f"UPDATE {fts_top.TOP} SET title_n = 0, body_n = 0", "bad_list"),  # else dropped from the page in silence
+    (f"UPDATE {fts_top.WORDS} SET bound = -1", "bad_list"),
     (f"UPDATE {fts_top.WORDS} SET depth = 1000000000", "bad_list"),
     (f"UPDATE {fts_top.WORDS} SET n = 1000000000", "bad_list"),
     (f"UPDATE {fts_top.WORDS} SET n = -1", "bad_list"),
@@ -174,8 +184,7 @@ def test_a_one_file_library_with_forged_values_never_hangs_or_fails_the_search(t
             t0 = time.monotonic()
             got = fts_top.top_page(s, "harbour rail", 5, cap=5)
             assert time.monotonic() - t0 < 5.0
-            if reason is not None:
-                assert got is None and fts_top.STATS[reason] >= 1, dict(fts_top.STATS)
+            assert got is None and fts_top.STATS[reason] >= 1, dict(fts_top.STATS)
     finally:
         eng.dispose()
 
@@ -215,3 +224,165 @@ def test_a_refused_read_leaves_the_order_over_parts_as_it_was_and_says_so(tmp_pa
     monkeypatch.setattr(gr, "_read_candidates", refuse)
     (ids, total2, exact, _across), = _run(split, monkeypatch, cases, with_segments=True)
     assert len(ids) == 5 and total2 == total and not exact
+
+
+def test_an_article_past_the_bound_is_neither_fetched_nor_folded(tmp_path, monkeypatch):
+    con, phrases, ids, totals, hits = _one_file(tmp_path, monkeypatch)
+    con.execute("UPDATE articles SET content = ? WHERE id = ?", ("harbour " * 1000, ids[0]))
+    totals = gr.file_totals(con)
+    seen: list[tuple] = []
+
+    def fill(_sc, got, *_a):
+        seen.extend(got)
+        raise gr._TooMuch
+
+    monkeypatch.setattr(gr, "_fill_scratch", fill)
+    monkeypatch.setattr(gr, "_SCRATCH_COST", 0)
+    monkeypatch.setattr(gr, "_SCRATCH_ARTICLE_MAX", 5000)
+    gr._read_candidates(con, phrases, ids, totals, hits)
+    by_id = {r[0]: r for r in seen}
+    assert by_id[ids[0]][1] >= 8000 and by_id[ids[0]][2:] == (None, None)
+    assert by_id[ids[1]][2] and by_id[ids[1]][3]
+
+
+class _Asked(Exception):
+    pass
+
+
+def _stop_on(n: int):
+    left = [n]
+
+    def go_on() -> None:
+        left[0] -= 1
+        if left[0] <= 0:
+            raise _Asked
+
+    return go_on, left
+
+
+def test_every_python_loop_asks_the_deadline(tmp_path, monkeypatch):
+    """The hits loop asks once a phrase, the in-memory index once an article and once a word of a phrase (and inside a word's
+    instances), the score once a row: counted, so a loop that stops asking is seen."""
+    con, phrases, ids, totals, hits = _one_file(tmp_path, monkeypatch)
+    monkeypatch.setattr(gr, "_SCRATCH_COST", 0)
+    go_on, left = _stop_on(10**9)
+    gr.file_counts(con, "asked", phrases, [], go_on=go_on)
+    assert 10**9 - left[0] == len(phrases)
+    go_on, left = _stop_on(10**9)
+    gr._read_candidates(con, phrases, ids, totals, hits, go_on=go_on)
+    assert 10**9 - left[0] == len(ids) + 2  # two different words, one token each
+    monkeypatch.setattr(gr, "_LOOK_EVERY", 1)
+    go_on, left = _stop_on(10**9)
+    gr._read_candidates(con, phrases, ids, totals, hits, go_on=go_on)
+    assert 10**9 - left[0] > len(ids) + 2 + len(ids)
+    fc = gr.file_counts(con, "asked", phrases, ids)
+    tree, _p = gr.phrases_of(fts.build_match("harbour rail harbour", grammar=True))
+    go_on, _left = _stop_on(3)
+    with pytest.raises(_Asked):
+        gr.score_rows(tree, phrases, fc, gr.shared_stats([fc], phrases), (4.0, 1.0), ids, go_on=go_on)
+
+
+def _expires_at_the_candidate_read(monkeypatch) -> None:
+    watch = maintenance.OtherConnectionWatch(time.monotonic() + 600, None)
+    monkeypatch.setattr(maintenance, "other_connection_watch", lambda *_a, **_k: watch)
+    real = gr._read_candidates
+
+    def late(con, *a, **kw):
+        if hasattr(con, "set_progress_handler"):
+            con.set_progress_handler(None, 0)  # what stops must be a Python step, not a statement
+        watch._at = 0.0
+        return real(con, *a, **kw)
+
+    monkeypatch.setattr(gr, "_read_candidates", late)
+
+
+def test_the_requests_deadline_reaches_the_lists_candidate_read(tmp_path, monkeypatch):
+    eng = _listed(tmp_path, monkeypatch)
+    try:
+        with Session(eng) as s:
+            _expires_at_the_candidate_read(monkeypatch)
+            with pytest.raises(StatementTimeout):
+                fts_top.top_page(s, "harbour rail", 5, cap=5)
+    finally:
+        eng.dispose()
+
+
+def test_the_requests_deadline_reaches_the_order_over_parts_and_is_no_fault_of_a_part(tmp_path, monkeypatch):
+    split, _whole = _build(tmp_path, monkeypatch, 7, key=None)
+    _expires_at_the_candidate_read(monkeypatch)
+    moved: list[int] = []
+    monkeypatch.setattr(segment_open, "bump_view", lambda: moved.append(1))
+    got: list = []
+    real = gr.reorder
+
+    def reorder(*a, **kw):
+        moved.clear()
+        try:
+            got.append(real(*a, **kw)[1])
+        except StatementTimeout:
+            got.append("timeout")
+            raise
+        finally:
+            got.append(list(moved))
+        return a[3], False
+
+    monkeypatch.setattr(gr, "reorder", reorder)
+    with contextlib.suppress(StatementTimeout):
+        _run(split, monkeypatch, [{"query": "harbour", "offset": 0, "limit": 5}], with_segments=True)
+    assert got[:2] in ([False, []], ["timeout", []]), got  # stopped, and no part marked as failed
+
+
+def test_the_requests_deadline_reaches_a_page_over_parts(tmp_path, monkeypatch):
+    seen: list = []
+    real = gr._read_candidates
+
+    def spy(*a, **kw):
+        seen.append(kw.get("go_on"))
+        return real(*a, **kw)
+
+    monkeypatch.setattr(gr, "_read_candidates", spy)
+    watch = maintenance.OtherConnectionWatch(time.monotonic() + 600, None)
+    page = parts.parts_page
+    monkeypatch.setattr(fts_top, "DEPTH", 12)
+    split, _whole = _parts_library(tmp_path, monkeypatch, 5, random.Random(5), lists=(True, True, True))
+    monkeypatch.setenv("OO_DATA_DIR", str(split))
+    sset = _open_set(split, monkeypatch, None)
+    eng = app_sqlite_engine(split / "open_omniscience.db")
+    try:
+        with Session(eng) as s:
+            for w in ("harbour", "rail"):
+                fts_top.build_term(s, w)
+            s.commit()
+            for q in ("harbour rail", "harbour OR rail", "harbour"):
+                plan = fts_top.plan_of(s, fts.build_match(q, grammar=True))
+                if plan is not None:
+                    page(s, sset, plan, 5, watch=watch)
+    finally:
+        eng.dispose()
+    assert seen and all(callable(g) for g in seen)
+    watch._at = 0.0
+    with pytest.raises(StatementTimeout):
+        seen[0]()
+
+
+def test_a_page_with_weights_that_round_is_ranked_as_before_past_the_budget(tmp_path, monkeypatch):
+    monkeypatch.setenv("OO_BM25_TITLE_WEIGHT", "2.5")
+    eng = _listed(tmp_path, monkeypatch)
+    try:
+        with Session(eng) as s:
+            assert fts_top.top_page(s, "harbour rail", 5, cap=5) is not None
+            monkeypatch.setattr(gr, "_PAGE_STEPS_MAX", 3)
+            fts_top.STATS.clear()
+            assert fts_top.top_page(s, "harbour rail", 5, cap=5) is None and fts_top.STATS["bad_value"] == 1
+    finally:
+        eng.dispose()
+
+
+def test_a_tokenizer_that_cannot_be_made_closes_the_in_memory_index(monkeypatch):
+    made: list = []
+    real = sqlite3.connect
+    monkeypatch.setattr(sqlite3, "connect", lambda *a, **k: made.append(real(*a, **k)) or made[-1])
+    with pytest.raises(sqlite3.OperationalError):
+        gr._Scratch("tokenize='no_such_tokenizer'")
+    with pytest.raises(sqlite3.ProgrammingError):
+        made[0].execute("SELECT 1")
