@@ -4377,6 +4377,16 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
     )
 
     title = _html.escape(a.title or "(untitled)")
+    # Row 1469: stored text is DATA. The page's translator (i18n.js) looks every text node up among the interface's words, so a
+    # headline, a name or a marked keyword equal to one ("confirmed", "World") was shown translated inside the article.
+    # data-i18n-dyn keeps the translator out and, unlike translate="no", leaves a browser's own page translation alone.
+    # The placeholders ("(untitled)", "(no stored body)") are the app's words and stay translatable.
+    _title_attr = " data-i18n-dyn" if a.title else ""
+    _body_attr = " data-i18n-dyn" if content.strip() else ""
+
+    def _stored(value: str) -> str:
+        return f"<span data-i18n-dyn>{_html.escape(value)}</span>"
+
     lang = _html.escape(a.language or "en")
 
     def _row(label: str, value: str | None) -> str:
@@ -4389,7 +4399,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
         (
             f"<span title='{_html.escape(a.source.name)}'>{_html.escape(a.source.domain)}</span>"
             if _looks_like_bare_qid(a.source.name) and a.source.domain
-            else _html.escape(a.source.name)
+            else _stored(a.source.name)
         )
         if a.source
         else None
@@ -4502,7 +4512,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
         [
             _row("Source", src_name),
             _row("Published", published),
-            _row("Author", _html.escape(a.author) if a.author else None),
+            _row("Author", _stored(a.author) if a.author else None),
             _row("Language", lang if a.language else None),
             version_row,
         ]
@@ -4915,7 +4925,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
                 }
                 items = "".join(
                     f'<li><a href="/api/articles/{rid}/view">'
-                    f'{_html.escape(_rel_titles.get(rid) or "(untitled)")}</a>'
+                    f'{_stored(_rel_titles[rid]) if _rel_titles.get(rid) else "(untitled)"}</a>'
                     f' <span class="muted">— {shared} shared keyword{"s" if shared != 1 else ""}</span></li>'
                     for rid, shared in ranked
                 )
@@ -4998,7 +5008,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
             source_of = {str(a.id): a.source_id}
             for c in db.query(Article).filter(Article.id.in_(_cand)).all():
                 docs[str(c.id)] = (c.title or "") + "\n" + strip_known(c.get_content() or "")
-                titles[str(c.id)] = c.title or "(untitled)"
+                titles[str(c.id)] = c.title or ""
                 source_of[str(c.id)] = c.source_id
             # Field test 2026-11-14 row 67: text a source repeats on half or more of its recent pages is its
             # template, and twelve unrelated pages of one site read as copies of each other on it. Each PAIR is
@@ -5019,7 +5029,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
             if mine:
                 others = [m for m in mine.members if m != str(a.id)][:8]
                 lis = "".join(
-                    f'<li><a href="/api/articles/{m}/view">{_html.escape(titles.get(m, "(untitled)"))}</a></li>'
+                    f'<li><a href="/api/articles/{m}/view">{_stored(titles[m]) if titles.get(m) else "(untitled)"}</a></li>'
                     for m in others
                 )
                 dup_badge = (
@@ -5143,7 +5153,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
        main region, and the footer is the page's contentinfo, so every part sits in a landmark. -->
   <header><div class="crumb"><span class="dot"></span> Open Omniscience · offline stored copy</div></header>
   <main>
-  <h1>{title}</h1>
+  <h1{_title_attr}>{title}</h1>
   <nav class="rtabs" role="tablist" aria-label="Article views">
     <button class="rtab active" data-rtab="read" role="tab" aria-selected="true" tabindex="0">Read</button>
     <button class="rtab" data-rtab="summary" role="tab" aria-selected="false" tabindex="-1">Summary</button>
@@ -5160,7 +5170,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
     <div class="meta">{meta_rows}</div>
     {dup_badge}
     {licence_block}
-    <article>{paras}</article>
+    <article{_body_attr}>{paras}</article>
     {dates_section}
   </section>
   <section class="rpane" id="rp-summary" role="tabpanel" aria-label="Summary" data-lazy="summary" hidden></section>
