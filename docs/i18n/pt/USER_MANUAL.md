@@ -307,7 +307,7 @@ O ciclo principal é:
 
 1. **Configurações → Avançado → Fontes** — um catálogo mundial já vem carregado; adicione as suas próprias se quiser.
 2. **Configurações → Avançado → Coleta** — busque o feed RSS de uma fonte ou cole a URL de um único artigo.
-   Ou deixe o **agendador** fazer isso automaticamente em um intervalo. Coletar exige a
+   Ou deixe o **agendador** fazer isso sozinho, uma passagem após a outra, enquanto você está online. Coletar exige a
    rede: o botão de avião na barra superior precisa estar desligado, e desligá-lo pede a sua confirmação
    antes.
 3. **Início** e **Fluxo** — leia o que chegou: Início como sinais medidos (Pistas), Fluxo como
@@ -667,21 +667,30 @@ em intervalos regulares. Controles:
 - **Iniciar / Parar / Coletar agora** — executar continuamente, interromper ou fazer uma única passagem
   imediatamente. A etiqueta de status mostra `running` / `running — scrape in progress` /
   `stopped` e o horário da próxima execução; a linha abaixo mostra o balanço da última execução.
-- **Intervalo (minutos)** e um controle deslizante **Velocidade de coleta** (uma meta de taxa de download). O
+- **Intervalo (minutos)** não tem efeito enquanto a coleta é contínua, que é o padrão. O controle deslizante
+  **Velocidade de coleta** define uma meta de taxa de download. O
   aplicativo mede sua própria taxa real de download e aumenta ou diminui o número de hosts
   simultâneos para acompanhar a sua meta, recuando automaticamente quando a CPU, a memória ou o único
   gravador criptografado se torna o limite; a cortesia com cada host nunca é trocada por velocidade.
   *(Não existe um limite de "máximo de fontes por execução" — com o tempo todas as fontes são cobertas, então nenhuma
   fica sem vez.)*
-- **Modo:** *Feeds RSS*, *Rastreamento recursivo*, *Mercados (regras de preços)* ou *Wikipédia (páginas vigiadas)*.
-  Escolher **rastreamento** exibe **Profundidade de rastreamento** e **Páginas máx. / fonte**
-  (o rastreador fica dentro do próprio domínio de cada fonte, respeita o robots.txt
-  com bloqueio por padrão em caso de dúvida, tem limite de taxa e limites rígidos — ele *descobre* artigos, não
-  espelha sites).
+- **Nenhum modo para escolher:** feeds, um rastreamento limitado, mercados, leis e Wikipédia rodam lado a lado.
+  **Profundidade de rastreamento** e **Páginas máx. / fonte** limitam o rastreamento, que nunca passa da profundidade 2
+  nem de 20 páginas por fonte, seja qual for o valor que você informe (o rastreador fica dentro do próprio domínio de
+  cada fonte, respeita o robots.txt com bloqueio por padrão em caso de dúvida, tem limite de taxa e limites rígidos —
+  ele *descobre* artigos, não espelha sites).
 - **Alvos:** **Idiomas**, **Tipos de fonte** e **Tags / palavras-chave (qualquer uma)**
-  restringem quais fontes uma execução toca. **Pré-visualizar alvos** mostra exatamente quantas
-  fontes correspondem (com detalhamento por idioma e tipo) *antes* de você executar.
-- **Iniciar automaticamente ao abrir** + **Guardar agendamento** salvam a configuração.
+  restringem quais fontes uma execução toca. **Pré-visualizar alvos** mostra quantas
+  fontes correspondem às configurações salvas (com detalhamento por idioma e tipo) *antes* de você executar.
+- **Guardar agendamento** salva estas configurações. **Iniciar automaticamente ao abrir** é salvo, mas não tem efeito: o
+  aplicativo sempre começa offline, e a coleta começa quando você fica online.
+- **Reverificar as leis que acompanho a cada passagem** (ativado por padrão). Enquanto a coleta está em andamento, os
+  documentos legais que você acompanha são buscados de novo nos servidores de quem os publica quando chega a hora, no
+  máximo uma vez por dia cada um e de 5 a 25 por passagem, sem um clique para cada página. Se um modelo de IA local
+  estiver em execução, as alterações em leis escritas em um dos idiomas do aplicativo são então resumidas, até cinco por
+  passagem. Isso só acontece depois que você fica online (o único popup de consentimento), nunca em modo avião, e pelo
+  mesmo coletor que respeita o robots usado para todo o resto. Desmarque para interromper a verificação em segundo
+  plano; **Acompanhar alterações agora** em Governos → Direito continua funcionando.
 
 **B. Ingestão manual.**
 
@@ -1094,8 +1103,7 @@ zoom ＋/－, zoom pela roda do mouse, arrastar para mover, ⛶ ampliar, e os se
   proxy, não o servidor).
 - **Litorais e fronteiras vêm incluídos:** a geometria de países/litorais acompanha o aplicativo
   (Natural Earth, simplificada) — nada a construir, nenhuma fronteira inventada.
-- **Dados do OpenStreetMap e ruas, com limites publicados:** depois de transferir os dados do
-  OpenStreetMap de um país (nas Definições), os seus objetos aparecem neste mapa, desenhados neste
+- **Dados do OpenStreetMap e ruas, com limites publicados:** depois de o extrato do OpenStreetMap de um país ter sido **lido para os dados do mapa do aplicativo** (baixá-lo não basta: veja **OpenStreetMap** nas Definições), os seus objetos aparecem neste mapa, desenhados neste
   computador a partir desses dados — sem servidor de mosaicos nem outro anfitrião. O que uma vista
   desenha tem um teto, e os tetos são indicados, não escondidos:
   - até **8.000 objetos** numa vista são desenhados um a um; acima disso, são desenhados como
@@ -1103,7 +1111,7 @@ zoom ＋/－, zoom pela roda do mouse, arrastar para mover, ⛶ ampliar, e os se
   - as formas são simplificadas para cerca de um píxel de ecrã e, acima de **60.000 vértices**
     numa vista, cada forma é desenhada como o seu ponto;
   - ao aproximar até uma vista com **0,2 graus de largura ou menos**, o mapa desenha as **ruas** a
-    partir das vias transferidas, com os mesmos dois tetos (8.000 vias, 60.000 vértices). Acima de
+    partir das vias lidas para os dados do mapa, com os mesmos dois tetos (8.000 vias, 60.000 vértices). Acima de
     qualquer um, as classes de via menos importantes são omitidas, uma classe inteira de cada vez
     (os caminhos primeiro, as autoestradas por último), e a linha de estado do mapa nomeia cada
     classe omitida.
@@ -1537,16 +1545,26 @@ muda. Ela tem seis subabas:
     isso claramente em vez de mostrar um número.
 - **Mapa** — um **coroplético ooMap** de um indicador selecionável, com um seletor de
   ano/histórico; clique em um país para abrir o seu detalhe na subaba Países.
-- **Direito** — acompanhamento do **direito** (leis, diários oficiais, registros de propriedade intelectual) a partir de fontes oficiais
-  do mundo todo, observando como ele muda ao longo do tempo (as *mudanças são os dados*). Um **espelho
+- **Direito** — acompanha um **conjunto escolhido de documentos jurídicos oficiais** (leis, diários oficiais, registros de propriedade intelectual) e registra como cada um muda ao longo do tempo (as *mudanças são os dados*). Um **espelho
   de pesquisa**, nunca a fonte oficial de referência e **não é aconselhamento jurídico** — cada registro tem um link
   de volta ao seu diário oficial. Um catálogo mundial de fontes oficiais reais
   (`legislation.gov.uk`, EUR-Lex, Légifrance, govinfo, WIPO Lex, USPTO, EPO, …) vem carregado
-  por padrão. **Acompanhar alterações agora** obtém os documentos acompanhados através do
+  por padrão.
+  Uma fonte desse catálogo não é uma lei acompanhada: só os documentos da lista são, exceto os marcados como "não acompanhado". A tela informa, a partir das contagens guardadas, quantos documentos a lista contém (incluindo os que deixaram de ser acompanhados) e de quais jurisdições. O aplicativo ainda não reúne todas as leis de um país.
+  **Acompanhar alterações agora** obtém os documentos acompanhados através do
   coletor ético, guardando uma referência e depois **diferenças** honestas com um sinalizador de grande mudança; **Mudanças
   legais sinalizadas** as lista (jurisdição · título · Δ bytes · motivos) com as diferenças e
   um link para a fonte oficial. O resumo também apresenta uma Pista de **legislação-modelo**
   quando um texto quase idêntico aparece em várias jurisdições.
+  O texto de uma lei publicada em PDF é lido da mesma forma que um PDF importado (veja **Documentos PDF** em
+  Configurações), com os mesmos limites, e nunca por OCR: em um PDF que tem texto, uma página que é só uma imagem fica
+  faltando sem aviso, e um PDF inteiramente digitalizado é recusado com o status "sem texto utilizável". Quando uma busca
+  é recusada, nada dela é armazenado: a última cópia válida continua sendo a atual e nenhuma nova versão ou alteração é
+  registrada. Se um limite interrompeu a leitura, se uma página não pôde ser lida ou se o leitor parou inesperadamente, o
+  status da lei indica "última obtenção não lida por completo; mantida a última cópia válida" com o momento em que essa
+  busca foi feita ("última obtenção não lida por completo; ainda nada guardado" quando não há cópia anterior); passe o
+  cursor sobre ele para ver o motivo. Um PDF criptografado ou danificado aparece como "outros". Os quatro resumos do IPCC
+  (Configurações → Avançado → **Relatórios do IPCC**) são lidos da mesma forma, também sem OCR.
 - **Estatísticas** — o diretório de produtores e os números brutos com data de referência por trás das outras
   subabas, mais **Adicionar as séries ao corpus** (abaixo).
 
@@ -1819,6 +1837,7 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
   que você configurou e é recusada no modo avião.
 - **OpenStreetMap:** escolha uma região do mapa (com uma estimativa datada em `~GB`) e baixe-a
   como uma tarefa retomável e pausável do gerenciador de tarefas (sujeita ao único popup de consentimento de rede).
+  **Baixar um extrato não o adiciona aos dados do mapa do aplicativo.** O aplicativo ainda não consegue ler um país pela primeira vez; isso está previsto para uma versão posterior. Enquanto nenhum país tiver sido lido, o download só pode oferecer uma prévia aproximada no mapa-múndi. Hoje, a primeira leitura é uma etapa manual de desenvolvedor, não um recurso com suporte: com o aplicativo parado, a partir da pasta do aplicativo e com o seu ambiente Python ativado, `python scripts/osm_ingest.py --extract PATH --country FR` (os downloads ficam na pasta `osm_regions` da pasta de dados do aplicativo; uma biblioteca criptografada também precisa da frase secreta em `OO_DB_PASSPHRASE`). Depois que um país é lido, seus lugares, estradas e edifícios podem ser mostrados no mapa.
 - **Boletins:** importe boletins como artigos — **anonimizados na ingestão** (o
   destinatário nunca é armazenado, ecos do destinatário são ocultados, parâmetros de rastreamento conhecidos são removidos (tokens próprios de cada destinatário podem permanecer num link)
   e invólucros de rastreamento do lado do servidor são sinalizados; **nada é baixado nunca**, então importar
@@ -1847,6 +1866,33 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
     caixa de correio), para substituir um conjunto defeituoso por uma reimportação limpa
     (a restauração é apenas aditiva, então deixar os boletins fora de um backup nunca os remove — isto
     remove).
+- **Documentos PDF:** **Importar documentos (PDF)** traz os seus próprios arquivos PDF para o corpus, como uma fonte
+  própria ("PDF importados"). Escolha os arquivos e clique em **Importar PDFs**, ou informe uma pasta desta máquina e
+  clique em **Importar pasta**. Nada é buscado na rede: cada arquivo é lido nesta máquina. Se você importar o mesmo
+  documento de novo, ele é ignorado.
+  - **Cada PDF é lido em um processo separado, com limites.** O aplicativo lê o texto de um PDF em um programa separado
+    que não tem nenhuma chave, nenhuma configuração e nenhuma rede, e que não pode iniciar nenhum outro programa. Ele é
+    interrompido depois de cerca de dois minutos. A memória dele é limitada a 1 GB no Linux, e no Windows quando o
+    sistema permite esse limite; no macOS a memória não é limitada, e os limites de tempo, de páginas e de texto
+    continuam valendo. No máximo dois PDFs são lidos ao mesmo tempo; os outros esperam a vez.
+  - **Um PDF cuja leitura falha em qualquer página é recusado por inteiro.** Se um limite interrompe a leitura, ou se
+    alguma página não pode ser lida, o arquivo inteiro é recusado e nada dele é armazenado. O resultado diz quantos
+    arquivos foram "recusados por um limite de segurança, não importados" e quantos estavam "com páginas que não puderam
+    ser lidas, não importados", e dá o motivo de cada um dos oito primeiros arquivos ignorados, por exemplo
+    "Recusado por um limite de segurança: tempo", "Recusado por um limite de segurança: memória",
+    "Recusado por um limite de segurança: tamanho do texto", "Recusado por um limite de segurança: número de páginas",
+    "Recusado por um limite de segurança: estrutura do PDF",
+    "Recusado por um limite de segurança: um limite do leitor numa página",
+    "{n} de {m} páginas não puderam ser lidas; não guardado" ou
+    "O leitor de PDF parou inesperadamente (código {code}); não guardado". Um arquivo assim também não é enviado ao OCR.
+  - **PDFs digitalizados.** Um PDF sem camada de texto só é lido por OCR quando o extra opcional `[ocr]` e o programa
+    Tesseract estão instalados; o resultado é marcado como lido de uma digitalização. O OCR roda no próprio processo do
+    aplicativo e no Tesseract, fora dos limites acima. Ele lê no máximo as 50 primeiras páginas e pula uma página que não
+    consegue ler, e o resultado não diz isso.
+  - **Páginas que são só uma imagem.** Em um PDF que tem texto, uma página que é só uma imagem conta como lida: o
+    conteúdo dela falta no texto armazenado, e o resultado não diz isso.
+  - **As cópias armazenadas por versões anteriores não são reverificadas.** Antes da 0.7, um PDF com algumas páginas
+    ilegíveis podia ser importado sem essas páginas, sem nenhum aviso. Essas cópias ficam como estão.
 - **Dados e cópia de segurança — a Exportação / Importação unificada:** um só lugar para fazer backup de tudo, com
   **qualquer tamanho de banco de dados**. **Exportar / Cópia…** abre uma caixa de diálogo: escolha uma **pasta de destino
   ou unidade**, marque o que incluir (corpus, boletins importados, modelos LLM locais,
@@ -1912,8 +1958,20 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
     relatório vai junto no seu **próximo** backup criptografado, então ele viaja com o corpus. Ele pode ser
     baixado via `GET /api/backup/import-reports` (lista) e
     `GET /api/backup/import-reports/{filename}` (como JSON, ou `?format=md` para uma
-    versão legível em Markdown) — ainda não há uma tela dedicada no app para isso,
-    então use esses endpoints (ou o navegador) para ler um relatório.
+    versão legível em Markdown) — ou leia-os em **Configurações → Dados e cópia de segurança → Histórico de
+    importações**, os mais recentes primeiro, cada um com um link **abrir o relatório**.
+  - **Backups que uma importação deixou de fora.** Quando uma importação reúne vários backups e a frase-senha informada
+    não abre um deles (ou o primeiro volume de um backup não abre e a lista de volumes dele não pôde ser verificada),
+    esse backup é deixado de fora: nada dele é importado, os outros backups não esperam por ele, e os dados grandes da
+    pasta dele e os modelos do Hugging Face que ele contém ficam de fora junto com ele. Enquanto a importação roda, o
+    gerenciador de tarefas mostra quantos foram deixados de fora (**Deixado de fora**: N). Depois, eles continuam
+    identificados: **Configurações → Dados e cópia de segurança → Histórico de importações** os lista em uma entrada
+    própria, com o motivo, o que ficou de fora com cada um e um link **abrir o relatório** para um relatório curto; a
+    linha **Última importação** na janela **Importar** os conta. Esse relatório viaja nos seus backups como qualquer
+    outro relatório de importação. Os arquivos de Diagnóstico e de Dados de campo contam os backups deixados de fora, mas
+    nunca os nomeiam. Para trazer um deles, importe-o de novo com a frase-senha correta; se a lista de volumes dele não
+    pôde ser verificada, o próprio backup pode ter mudado, e a frase-senha pode não bastar. Se não sobrar nenhum backup
+    para importar, nada começa e a mensagem diz o motivo.
   - **Triagem de não artigos.** Toda mesclagem de restauração e toda importação de boletins por pasta
     examina automaticamente os artigos que acabou de trazer e **coloca em quarentena** — mantidos,
     nunca excluídos, e de forma reversível — os que correspondem aos mesmos critérios de validade de extração
@@ -2100,32 +2158,62 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
     (dados só na RAM, apagados ao sair).
     **O apagamento só é completo quando nenhum outro programa tem a base de dados aberta.** Um programa que ainda a tenha aberta (uma segunda cópia da aplicação, uma ferramenta de bases de dados) pode voltar a gravar no disco o material de chave da base enquanto o apagamento decorre. Em Linux e macOS o apagamento procura-o, continua a sobrescrever até dois segundos enquanto ele lá está e, se ainda lá estiver no fim, o resultado diz que o apagamento pode estar incompleto. Um programa que tem a base de dados aberta mas não detém nenhum bloqueio sobre ela nesse momento não pode ser visto, por isso a verificação pode não o detetar. Em Windows, e onde quer que essa verificação falhe, o apagamento não consegue saber, e o resultado di-lo.
   - **Desinstalar o aplicativo** — remove o **ambiente virtual (virtualenv)** e os **atalhos da área de trabalho** do app,
-    e depois para o servidor (confirmação por digitação). Os seus **dados são mantidos** (use primeiro o Apagamento de emergência para
-    destruí-los); a pasta do app fica no lugar para ser excluída manualmente. Equivale a
+    e depois para o servidor (confirmação por digitação). No modo padrão, **Mínimo**, os seus **dados são mantidos** (use primeiro o
+    Apagamento de emergência para destruí-los) e a pasta do app fica no lugar para ser excluída manualmente. Semelhante a
     `./install.sh --uninstall` ou ao ícone **“Desinstalar o Open Omniscience” [Uninstall Open Omniscience]** na área de trabalho que o
     instalador cria ao lado dos dois atalhos do app.
-    Os modos que excluem a pasta do app só a excluem quando ela é a pasta de instalação do próprio app. Ou seja:
-    ela contém o `install.sh` do app, o código dele e um `pyproject.toml` que nomeia `open-omniscience`; não é,
-    nem contém, uma pasta de pacotes Python ou outro ambiente Python; não fica dentro da pasta de uma instalação
-    do Python; e não é, nem contém, a sua pasta pessoal ou a raiz de uma unidade. Caso contrário, a pasta é
-    mantida. O virtualenv dentro dela também é mantido, a menos que a pasta cumpra todas estas condições: contém
-    os arquivos do próprio app; não contém, no seu nível superior, o `.dist-info` de nenhum pacote instalado;
-    não é uma pasta de pacotes Python nem fica dentro de uma; não contém a pasta de pacotes do Python que
-    executa o app; e não é, nem contém, a sua pasta pessoal ou a raiz de uma unidade. Ou seja, o virtualenv do
-    próprio app é removido quando a pasta é mantida apenas por haver outro ambiente dentro dela. Outro ambiente
-    que esteja dentro da sua pasta de dados ou do seu armazenamento colunar não conta, e é mantido ou apagado
-    com eles. A prévia e o resultado dizem o motivo (enquanto o app está bloqueado não há prévia: é o resultado
-    que o diz). Um `.venv` que é um link só é removido junto com a pasta do app, e como link: o virtualenv para
-    o qual ele aponta nunca é removido através dele e, quando está dentro da pasta do app, tanto a pasta do app
-    como o link são mantidos. Se você instalou o app com pip a partir de um wheel ou de um arquivo de
-    código-fonte da página Releases,
+    Os modos que excluem a pasta do app só a excluem quando ela é a pasta de instalação do próprio app: ela contém o
+    `install.sh` do app, o código dele e um `pyproject.toml` que nomeia `open-omniscience`. Mesmo assim, ela é mantida
+    quando qualquer uma destas condições é verdadeira: ela é uma pasta de pacotes Python ou fica dentro de uma; contém, no
+    seu nível superior, o `.dist-info` de um pacote instalado; contém uma pasta de pacotes Python ou outro ambiente Python;
+    fica dentro da pasta de instalação do Python que executa o app; é, ou contém, a sua pasta pessoal ou a raiz de uma
+    unidade. O `.venv` do próprio app, e o Python que o instalador dele colocou na pasta para ele, não contam nessas
+    verificações. Também não conta um ambiente dentro da sua pasta de dados ou do seu armazenamento colunar: ele fica ou
+    sai conforme essa pasta.
+    Os arquivos seus que estiverem na pasta do app são excluídos com ela: mova-os para fora antes.
+    A prévia e o resultado dizem por que uma pasta é mantida (enquanto o app está bloqueado não há prévia: é o resultado
+    que o diz).
+    O virtualenv do próprio app é excluído em todos os modos, também quando a pasta do app é mantida, exceto quando essa
+    pasta não contém os arquivos do próprio app; é uma pasta de pacotes Python ou fica dentro de uma; contém, no seu nível
+    superior, o `.dist-info` de um pacote instalado; contém a pasta de pacotes do Python que executa o app (sem contar o
+    `.venv` do próprio app e o Python do instalador dele); ou é, ou contém, a sua pasta pessoal ou a raiz de uma unidade.
+    Um `.venv` que é um link só sai junto com a pasta do app, e como link. O virtualenv para o qual ele aponta nunca é
+    removido através dele; quando esse virtualenv está dentro da pasta do app, e não na sua pasta de dados nem no seu
+    armazenamento colunar, a pasta do app e o link são ambos mantidos.
+    Se a sua pasta de dados ou o seu armazenamento colunar está dentro da pasta do app e permanece, mesmo depois de um
+    apagamento, o resto da pasta do app é excluído em volta; no Windows, a pasta do app inteira é então mantida, exceto o
+    virtualenv. Se você instalou o app com pip a partir de um wheel ou de um arquivo de código-fonte da página Releases,
     remova-o com `pip uninstall open-omniscience` (0.7, linha 1288; as versões anteriores excluíam a pasta de
     pacotes inteira nesse caso).
     A desinstalação nunca passa para outro disco: tudo o que, dentro de uma pasta que ela remove, estiver em outro
     disco ou sistema de arquivos, for um ponto de montagem ou, no Windows, for uma junção (junction) ou um ponto de
     montagem de volume é mantido intacto, e a prévia e o registro de desinstalação o nomeiam (0.7, linha 1289).
-    A sua pasta de dados e o seu armazenamento colunar em si são apagados no modo seguro onde quer que estejam, mesmo
-    em outro disco, pois foi você quem os escolheu.
+    A desinstalação dos próprios instaladores (`./install.sh --uninstall`, o ícone
+    **“Desinstalar o Open Omniscience” [Uninstall Open Omniscience]** e `install.ps1 -Uninstall`) nunca exclui a pasta do app. Ela remove o virtualenv e os
+    atalhos; o `install.ps1` faz isso sem perguntar antes, e também remove o Python que o instalador baixou para a sua
+    conta, de modo que outra cópia do app que use esse Python para de funcionar. Os dois perguntam depois sobre a pasta de
+    dados que encontram, normalmente `data` na pasta do app. Se você concordar, tudo o que há nessa pasta é excluído,
+    inclusive arquivos seus, e nada é sobrescrito antes. Leia o caminho que é mostrado antes de concordar. Se você escolheu
+    outro lugar para os seus dados, ou um armazenamento colunar separado, esses dados normalmente permanecem e o script não
+    diz isso: o `install.sh` só oferece excluí-los quando `OO_DATA_DIR` está definida onde você o executa, e não pergunta
+    nada sobre dados quando o virtualenv já não existe. Para apagar esses dados, use a desinstalação do próprio app no modo
+    seguro em vez do script.
+    Tudo o que, dentro das pastas que ele remove, estiver em outro disco, for um ponto de montagem ou, no Windows, uma
+    junção ou um ponto de montagem de volume, ou cuja identidade não puder ser lida, é mantido, com as pastas que o contêm.
+    Um link é removido como link, nunca seguido; uma pasta de dados que é ela mesma um link é mantida, com aquilo para o
+    qual aponta. No fim, o script lista o que manteve e por quê (0.7, linha 1305).
+    No macOS, nem o app nem o script reconhecem uma montagem do mesmo disco.
+    Os dados do app na sua pasta de dados e no seu armazenamento colunar são apagados no modo seguro, e também em
+    Personalizar quando você marca **Apagar também os meus dados e chaves**, onde quer que estejam, mesmo em outro disco,
+    pois foi você quem escolheu esses lugares. Se a pasta de dados é a padrão, se chama `OOS data` ou não contém nada além
+    de arquivos e pastas com os nomes do app (`cache`, `keys`, `leases`, `models` e `runtime` não contam como tais), tudo o
+    que há nela é apagado, inclusive arquivos seus, exceto os itens que o app não reconhece dentro de algumas das pastas
+    dele (como `keys` e `models`), que são deixados e contados. Nos casos a seguir, só são apagados os arquivos e pastas que
+    levam os nomes do app (algumas dessas pastas, por exemplo `diagnostics`, vão com tudo o que contêm): qualquer outra
+    pasta que também contenha arquivos que o app não gravou; e, em todos os casos, a raiz de uma unidade, um ponto de
+    montagem, a sua pasta pessoal, uma pasta acima dela ou uma das pastas padrão dela (como Documentos), e uma pasta cujo
+    conteúdo o app não consegue listar. Em um armazenamento colunar mantido fora da pasta de dados, só são apagados os
+    arquivos do próprio app.
     No Windows, um espaço reservado do OneDrive, um arquivo desduplicado ou um arquivo compactado conta como um arquivo
     comum: a sobrescrita do modo seguro em um arquivo sincronizado com a nuvem pode alcançar apenas a cópia local, e as
     cópias já sincronizadas com a nuvem não são tocadas.
@@ -2187,15 +2275,16 @@ esquema bruto da API fica em `/openapi.json`.
 
 **Reunir notícias sobre um tema e pesquisá-las**
 1. **Configurações → Avançado → Fontes** → confirme que as fontes relevantes estão ativadas (filtre por país/tag).
-2. **Configurações → Avançado → Coleta** → clique em **Buscar feed** fonte por fonte, ou configure o
-   **agendador** no modo RSS com as suas **Tags / palavras-chave (Tags/keywords)** e clique em **Iniciar** (ou simplesmente fique online
-   — a coleta é executada automaticamente).
+2. **Configurações → Avançado → Coleta** → basta ficar online: a coleta roda sozinha. Para restringi-la, abra
+   **Avançado (legado)**, defina as suas **Tags / palavras-chave (qualquer uma)** e clique em **Guardar agendamento**.
+   Para ler uma fonte agora, use **Buscar feed** em **Legado: ingestão manual**.
 3. Pesquise pela **omnibar** → consulta booleana → **Exportar CSV/JSON** se precisar.
 
 **Monitorar continuamente um assunto em segundo plano**
-1. **Configurações → Avançado → Coleta** → no agendador, **Modo: Feeds RSS**, defina **Idiomas**/**Tags**,
-   **Pré-visualizar alvos**, defina um **Intervalo**, marque **Iniciar automaticamente ao abrir**,
-   **Salvar (Save)**.
+1. **Configurações → Avançado → Coleta** → abra **Avançado (legado)**, defina **Idiomas** e
+   **Tags / palavras-chave (qualquer uma)** e clique em **Guardar agendamento**: a página mostra então quantas fontes
+   correspondem. A coleta roda uma passagem após a outra enquanto você está online. O aplicativo sempre começa offline,
+   então fique online de novo a cada vez que o abrir.
 2. Se quiser, ative **Provas e custódia → Registro automático na ingestão** para que cada captura seja
    assinada assim que chega.
 
@@ -2768,6 +2857,19 @@ divulgação" da audit-07). Nenhum deles é um bug; cada um molda a forma de ler
   backup genuíno do Open Omniscience, e **Aplicar** fica desativado se a verificação
   preparada falhar. O seu corpus atual não é tocado em nenhum dos casos; a restauração só
   *acrescenta*, nunca substitui.
+- **Uma importação parou antes de ler um backup.** A importação primeiro copia a biblioteca do backup para um arquivo
+  de preparação privado e trabalha nessa cópia. Se a cópia não puder ser usada, esse backup não é importado e nada dele
+  chega à sua biblioteca. Em uma importação de vários backups, os seguintes continuam, mas os backups mesclados logo
+  antes dele e ainda não salvos também são descartados: a lista diz quais, e importá-los de novo é seguro. A mensagem dá
+  o motivo; três dos possíveis são:
+  - "A cópia preparada do backup estava aberta em outro lugar deste aplicativo, por isso nada foi lido dela.": outra
+    parte do aplicativo ainda estava com a cópia aberta. Ela pode soltá-la em instantes, ou só quando o aplicativo for
+    reiniciado. O aplicativo não tenta de novo sozinho.
+  - "Outro programa está usando a cópia preparada do backup.": outro programa está com a cópia. Feche-o e importe de
+    novo.
+  - "Não foi possível preparar a cópia do backup para a importação, por isso nada foi lido dela.": o aplicativo não
+    conseguiu deixar a cópia pronta, por exemplo porque este sistema não lhe dá nenhum meio de verificar quais arquivos
+    ele mesmo tem abertos.
 - **O dump da Wikipedia é enorme.** O `enwiki` tem dezenas de GB. Use **Estimar tamanho (Estimate size)** primeiro;
   a maioria das edições é bem menor, e você não precisa de um dump para acompanhar alterações.
 
@@ -3348,7 +3450,7 @@ diff + proveniência (revid, editor, data e hora), o que se conecta à
 - **Feito:** esquema (`wiki_pages`, `wiki_revisions`; migração `d4e5f6a7b8c9`);
   o parser da API do MediaWiki + o cliente ao vivo (`mediawiki.py`, `client.py`); a
   lógica de sinalização de edições (`flagging.py`); o cliente ORES (`ores.py`); o
-  orquestrador de acompanhamento (`track.py`, armazenamento de referência + deltas); o modo `wiki` do agendador;
+  orquestrador de acompanhamento (`track.py`, armazenamento de referência + deltas); a via da Wikipédia ao lado da coleta de feeds;
   a **API** (`/api/wiki/*`) e **Configurações → Wikipédia** (lista de vigiados, acompanhar agora,
   feed de alterações sinalizadas, visualizador de diffs); o **baixador de bases de referência offline**
   (`dumps.py` — por idioma, retomável, sondagem de tamanho), agora conduzido por um **seletor
@@ -3369,11 +3471,10 @@ de revisão; nada é buscado até o acompanhamento rodar.
 
 ## Direito mundial — acompanhamento de alterações de leis, diários oficiais e PI
 
-> **Status:** `0.06` Fase E — entregue. A vertical do §5: uma "Wikipedia do direito".
+> **Status:** `0.06` Fase E. O acompanhamento de alterações de um conjunto escolhido de documentos está entregue; reunir todas as leis de um país ainda não foi construído (veja abaixo).
 > Reaproveita o motor de acompanhamento de alterações (`src/wiki`) e os motores compartilhados de `src/signals/`.
 
-Reunir o **direito** — leis, legislação, diários oficiais, registros de PI — de
-fontes oficiais do mundo inteiro, e **acompanhar como ele muda ao longo do tempo**. O direito é público em
+Acompanhar um conjunto escolhido de **documentos jurídicos oficiais** — leis, legislação, diários oficiais, registros de PI — e **como cada um muda ao longo do tempo**. O direito é público em
 muitos países e muda por emenda, então os dados *são o diff*: o que mudou e quando.
 
 ### Ativado por padrão — um catálogo mundial de fontes oficiais reais
@@ -3406,8 +3507,9 @@ Para cada documento acompanhado, a primeira busca bem-sucedida é a **referênci
 ("a lei tal como estava na data X"). Cada busca posterior cujo *texto visível normalizado*
 seja diferente registra uma revisão com o delta de bytes, um **diff** unificado limitado em relação à
 referência e uma **sinalização de grande alteração** honesta (reaproveitando os limites de sinalização da wiki).
-Execute-o a partir da **aba Governos → subaba Direito** ("Acompanhar alterações agora") ou pelo
-agendador em segundo plano (modo `law`). Toda busca passa pelo caminho **ético,
+Execute-o a partir da **aba Governos → subaba Direito** ("Acompanhar alterações agora") ou em
+segundo plano enquanto a coleta está em andamento (Configurações → Avançado → Coleta → **Reverificar as leis que
+acompanho a cada passagem**). Toda busca passa pelo caminho **ético,
 fail-closed quanto ao robots.txt**.
 
 ### Lendo uma lei a partir do próprio XML do editor (fontes estruturadas)

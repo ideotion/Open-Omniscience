@@ -307,7 +307,7 @@ Der Grundablauf ist:
 
 1. **Einstellungen → Erweitert → Quellen** — ein weltweiter Katalog ist bereits angelegt; fügen Sie nach Belieben eigene hinzu.
 2. **Einstellungen → Erweitert → Erfassung** — rufen Sie den RSS-Feed einer Quelle ab oder fügen Sie eine einzelne Artikel-URL ein.
-   Oder lassen Sie den **Zeitplaner** das automatisch in Intervallen erledigen. Sammeln braucht das
+   Oder lassen Sie den **Zeitplaner** das von selbst erledigen, Durchlauf für Durchlauf, solange Sie online sind. Sammeln braucht das
    Netzwerk: Die Flugzeug-Schaltfläche in der oberen Leiste muss aus sein, und das Ausschalten fragt Sie
    vorher.
 3. **Start** und **Feed** — lesen Sie, was hereingekommen ist: Start als gemessene Signale (Spuren), Feed als
@@ -674,21 +674,30 @@ Zeitabständen erfasst. Bedienelemente:
 - **Starten / Stoppen / Jetzt sammeln** – dauerhaft laufen lassen, anhalten oder sofort einen
   einzelnen Durchlauf ausführen. Die Statusanzeige zeigt `running` / `running — scrape in progress` /
   `stopped` sowie den Zeitpunkt des nächsten Laufs; die Zeile darunter zeigt die Bilanz des letzten Laufs.
-- **Intervall (Minuten)** und ein Schieberegler **Sammelgeschwindigkeit** (ein Zielwert für die Downloadrate). Die
+- **Intervall (Minuten)** hat keine Wirkung, solange die Erfassung fortlaufend ist, was die Voreinstellung ist. Der
+  Schieberegler **Sammelgeschwindigkeit** legt einen Zielwert für die Downloadrate fest. Die
   App misst ihre eigene tatsächliche Downloadrate und erhöht oder senkt die Zahl der gleichzeitig
   angesprochenen Hosts, um Ihren Zielwert zu halten; sie drosselt automatisch, wenn CPU, Arbeitsspeicher oder der eine
   verschlüsselte Schreibvorgang zum Engpass werden. Die Rücksichtnahme pro Host wird nie gegen Geschwindigkeit eingetauscht.
   *(Es gibt keine Obergrenze „max. Quellen pro Lauf“ – mit der Zeit kommt jede Quelle an die Reihe, sodass keine
   zu kurz kommt.)*
-- **Modus:** *RSS-Feeds*, *Rekursives Crawling*, *Märkte (Preisregeln)* oder *Wikipedia
-  (beobachtete Seiten)*. Wenn Sie **Crawling** wählen, erscheinen **Crawl-Tiefe** und **Max. Seiten /
-  Quelle** (der Crawler bleibt innerhalb der Domain der jeweiligen Quelle, beachtet robots.txt
+- **Kein Modus zu wählen:** Feeds, ein begrenztes Crawling, Märkte, Gesetze und Wikipedia laufen nebeneinander. **Crawl-Tiefe** und
+  **Max. Seiten / Quelle** begrenzen das Crawling, das nie über Tiefe 2 oder 20 Seiten pro Quelle hinausgeht, was immer Sie
+  eingeben (der Crawler bleibt innerhalb der Domain der jeweiligen Quelle, beachtet robots.txt
   nach dem Prinzip „im Zweifel gesperrt“, ist ratenbegrenzt und hart beschränkt – er *entdeckt* Artikel, er
   spiegelt keine Websites).
 - **Ausrichtung:** **Sprachen**, **Quellentypen** und **Tags / Schlüsselwörter (eines genügt)**
-  schränken ein, welche Quellen ein Lauf berührt. **Ziele vorschauen** zeigt genau, wie viele
-  Quellen passen (aufgeschlüsselt nach Sprache und Typ), *bevor* Sie den Lauf starten.
-- **Beim Start automatisch beginnen** + **Zeitplan speichern** speichern die Konfiguration dauerhaft.
+  schränken ein, welche Quellen ein Lauf berührt. **Ziele vorschauen** zeigt, wie viele
+  Quellen zu den gespeicherten Einstellungen passen (aufgeschlüsselt nach Sprache und Typ), *bevor* Sie den Lauf starten.
+- **Zeitplan speichern** speichert diese Einstellungen. **Beim Start automatisch beginnen** wird gespeichert, hat aber keine
+  Wirkung: Die App startet immer offline, und die Erfassung beginnt, wenn Sie online gehen.
+- **Die von mir beobachteten Gesetze bei jedem Durchlauf erneut prüfen** (standardmäßig eingeschaltet). Während die Erfassung
+  läuft, werden die von Ihnen beobachteten Rechtsdokumente erneut von den Servern ihrer Herausgeber abgerufen, sobald sie fällig
+  sind: jedes höchstens einmal am Tag, 5 bis 25 pro Durchlauf und ohne einen Klick für jede Seite. Läuft ein lokales KI-Modell,
+  werden Änderungen an Gesetzen in einer der Sprachen der App anschließend zusammengefasst, höchstens fünf pro Durchlauf. Das
+  geschieht nur, wenn Sie online sind (das eine Einwilligungsfenster), nie im Flugmodus, und über denselben Abrufer, der
+  robots.txt beachtet, wie alles andere. Entfernen Sie das Häkchen, um die Prüfung im Hintergrund zu beenden; **Änderungen jetzt
+  verfolgen** unter Regierungen → Recht funktioniert weiterhin.
 
 **B. Manuelle Erfassung.**
 
@@ -1104,8 +1113,7 @@ Zoom ＋/－, Zoomen mit dem Mausrad, Verschieben durch Ziehen, ⛶ Vergrößern
   Proxy ist, nicht der Server).
 - **Küstenlinien und Grenzen werden mitgeliefert:** Die Geometrie der Länder und Küsten wird mit der App ausgeliefert
   (Natural Earth, vergröbert) – nichts zu erstellen, keine Grenzen erfunden.
-- **OpenStreetMap-Daten und Straßen, mit veröffentlichten Grenzen:** Sobald Sie die
-  OpenStreetMap-Daten eines Landes heruntergeladen haben (in den Einstellungen), erscheinen seine
+- **OpenStreetMap-Daten und Straßen, mit veröffentlichten Grenzen:** Sobald der OpenStreetMap-Auszug eines Landes **in die Kartendaten der App eingelesen** ist (das Herunterladen genügt nicht: siehe **OpenStreetMap** in den Einstellungen), erscheinen seine
   Objekte auf dieser Karte, auf diesem Computer aus diesen Daten gezeichnet – kein Kachelserver,
   kein anderer Host. Wie viel eine Ansicht zeichnet, ist begrenzt, und die Grenzen werden genannt,
   nicht verborgen:
@@ -1114,7 +1122,7 @@ Zoom ＋/－, Zoomen mit dem Mausrad, Verschieben durch Ziehen, ⛶ Vergrößern
   - Formen werden auf etwa ein Bildschirmpixel ausgedünnt, und über **60.000 Stützpunkten** in
     einer Ansicht wird jede Form als ihr Punkt gezeichnet;
   - in eine Ansicht von **0,2 Grad Breite oder weniger** hineingezoomt, zeichnet die Karte
-    **Straßen** aus den heruntergeladenen Wegen, unter denselben zwei Grenzen (8.000 Straßen,
+    **Straßen** aus den in die Kartendaten eingelesenen Wegen, unter denselben zwei Grenzen (8.000 Straßen,
     60.000 Stützpunkte). Über einer davon werden die unwichtigsten Straßenklassen weggelassen,
     jeweils eine ganze Klasse (Pfade zuerst, Autobahnen zuletzt), und die Statuszeile der Karte
     nennt jede weggelassene Klasse.
@@ -1550,16 +1558,26 @@ Beschriftung lautet „Regierungen“) sammelt amtliche Daten pro Land und verfo
     das klar, statt eine Zahl anzuzeigen.
 - **Karte** — eine **ooMap-Choroplethenkarte** eines wählbaren Indikators mit einer Auswahl für Jahr/Verlauf;
   klicken Sie auf ein Land, um seine Details im Unterreiter Länder zu öffnen.
-- **Recht** — verfolgt das **Recht** (Gesetze, Amtsblätter, Register zu geistigem Eigentum) aus amtlichen Quellen
-  weltweit und beobachtet, wie es sich im Lauf der Zeit ändert (die *Änderungen sind die Daten*). Ein **Recherche-Spiegel**,
+- **Recht** — verfolgt eine **ausgewählte Reihe amtlicher Rechtsdokumente** (Gesetze, Amtsblätter, Register zu geistigem Eigentum) und zeichnet auf, wie sich jedes im Lauf der Zeit ändert (die *Änderungen sind die Daten*). Ein **Recherche-Spiegel**,
   nie die maßgebliche Quelle und **keine Rechtsberatung** — jeder Eintrag verweist
   zurück auf sein amtliches Verkündungsblatt. Ein weltweiter Katalog echter amtlicher Quellen
   (`legislation.gov.uk`, EUR-Lex, Légifrance, govinfo, WIPO Lex, USPTO, EPO, …) ist
-  standardmäßig vorbelegt. **Änderungen jetzt verfolgen** ruft die verfolgten Dokumente über den ethischen
+  standardmäßig vorbelegt.
+  Eine Quelle in diesem Katalog ist noch kein verfolgtes Gesetz: Verfolgt werden nur die Dokumente in der Liste, außer denen mit der Markierung „nicht verfolgt“. Der Bildschirm nennt anhand der gespeicherten Zahlen, wie viele Dokumente die Liste enthält (auch nicht mehr verfolgte) und für welche Rechtsräume. Die App sammelt noch nicht alle Gesetze eines Landes.
+  **Änderungen jetzt verfolgen** ruft die verfolgten Dokumente über den ethischen
   Abrufer ab, speichert einen Ausgangsstand und danach ehrliche **Diffs** mit einer Markierung für große Änderungen; **Markierte
   Gesetzesänderungen** listet sie auf (Rechtsraum · Titel · Δ Bytes · Gründe), mit dem Diff und
   einem Link zur amtlichen Quelle. Das Briefing zeigt außerdem eine **Mustergesetzgebungs**-Spur,
   wenn nahezu identischer Text in mehreren Rechtsräumen auftaucht.
+  Der Text eines als PDF veröffentlichten Gesetzes wird genauso gelesen wie ein importiertes PDF (siehe **PDF-Dokumente** in den
+  Einstellungen), mit denselben Grenzen und nie per OCR: In einem PDF, das Text enthält, fehlt eine Seite, die nur ein Bild ist,
+  ohne Hinweis, und ein vollständig gescanntes PDF wird mit dem Status „kein verwertbarer Text“ abgelehnt. Wird ein Abruf
+  abgelehnt, wird nichts davon gespeichert: Die letzte gute Fassung bleibt aktuell, und weder eine neue Version noch eine Änderung
+  wird erfasst. Hat ein Limit das Lesen beendet, ließ sich eine Seite nicht lesen oder wurde der Leser unerwartet beendet, lautet
+  der Status des Gesetzes „letzter Abruf nicht vollständig gelesen; letzte gute Fassung bleibt“, mit dem Zeitpunkt dieses Abrufs
+  („letzter Abruf nicht vollständig gelesen; noch nichts gespeichert“, wenn es keine frühere Fassung gibt); fahren Sie mit der Maus
+  darüber, um den Grund zu sehen. Bei einem verschlüsselten oder beschädigten PDF steht „Sonstiges“. Die vier IPCC-Zusammenfassungen
+  (Einstellungen → Erweitert → **IPCC-Berichte**) werden genauso gelesen, ebenfalls ohne OCR.
 - **Statistik** — das Verzeichnis der Produzenten und die rohen, mit Stand versehenen Zahlen hinter den anderen
   Unterreitern, dazu **Reihen zum Korpus hinzufügen** (siehe unten).
 
@@ -1686,8 +1704,8 @@ python scripts/verify_custody.py custody_bundle.json [--pin] [--accept-unendorse
 python scripts/verify_evidence.py bundle.json [signer_pubkey]
 ```
 
-Die Verwahrungsprüfung endet mit 0, wenn geprüft, mit 3 für das ältere, schwächere Paketformat und mit 4, wenn sie nur geprüft hat,
-weil Sie `--accept-unendorsed-rotation` übergeben haben: Ihre VERIFIED-Zeile sagt dann, dass der Schlüsselwechsel unbestätigt war, nie ein
+Die Verwahrungsprüfung endet mit 0, wenn das Paket die Prüfung bestanden hat, mit 3 für das ältere, schwächere Paketformat und mit 4, wenn
+es die Prüfung nur deshalb bestanden hat, weil Sie `--accept-unendorsed-rotation` übergeben haben: Ihre VERIFIED-Zeile sagt dann, dass der Schlüsselwechsel unbestätigt war, nie ein
 schlichtes „verified“, da das Akzeptieren nichts darüber beweist, wer diesen Wechsel vorgenommen hat.
 
 **Der Exit-Code ist das Ergebnis.** Jedes Offline-Prüfprogramm (`verify_custody.py`, `verify_evidence.py`, `verify_claim_trail.py`) endet mit einer `RESULT`-Zeile, die allein aus seinem Exit-Code gebildet wird; seine eigene `VERIFIED`-Zeile sagt dasselbe. Jede andere Zeile, die wie ein Urteil aussieht, ist aus dem Paket zitierter Text, und wenn irgendetwas auf dem Bildschirm `RESULT` widerspricht, gilt `RESULT`.
@@ -1831,6 +1849,7 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
   Transport ins Netz und wird im Flugmodus verweigert.
 - **OpenStreetMap:** Wählen Sie eine Kartenregion (mit einer datierten Schätzung in `~GB`) und laden Sie sie
   als fortsetzbaren, pausierbaren Auftrag im Task-Manager herunter (abgesichert durch das eine Netzwerk-Zustimmungsfenster).
+  **Das Herunterladen eines Auszugs fügt ihn nicht den Kartendaten der App hinzu.** Die App kann ein Land noch nicht zum ersten Mal einlesen; das ist für eine spätere Version geplant. Solange noch kein Land eingelesen ist, kann der Download nur eine grobe Vorschau auf der Weltkarte liefern. Heute ist das erste Einlesen ein manueller Entwicklerschritt, keine unterstützte Funktion: bei beendeter App, aus dem Ordner der App und mit ihrer aktivierten Python-Umgebung, `python scripts/osm_ingest.py --extract PATH --country FR` (Downloads liegen im Ordner `osm_regions` des Datenordners der App; eine verschlüsselte Bibliothek braucht außerdem die Passphrase in `OO_DB_PASSPHRASE`). Sobald ein Land eingelesen ist, können seine Orte, Straßen und Gebäude auf der Karte angezeigt werden.
 - **Newsletter:** Importieren Sie Newsletter als Artikel — **beim Einlesen anonymisiert** (der
   Empfänger wird nie gespeichert, Wiederholungen der Empfängerangaben werden geschwärzt, bekannte Tracker-Parameter werden entfernt (empfängerbezogene Token können in einem Link bleiben)
   und serverseitige Tracker-Umleitungen werden markiert; **es wird nie etwas abgerufen**, daher kann ein Import
@@ -1859,6 +1878,33 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
     Postfach) aus dem aktiven Korpus, um einen fehlerhaften Satz durch einen sauberen Neuimport zu ersetzen
     (die Wiederherstellung ist additiv, daher entfernt das Weglassen von Newslettern aus einer Sicherung sie nie — dies
     hier schon).
+- **PDF-Dokumente:** **Dokumente importieren (PDF)** bringt Ihre eigenen PDF-Dateien in Ihren Korpus, als eigene Quelle
+  („Importierte PDFs“). Wählen Sie Dateien aus und klicken Sie auf **PDFs importieren**, oder geben Sie einen Ordner auf diesem
+  Rechner an und klicken Sie auf **Ordner importieren**. Nichts wird abgerufen: Jede Datei wird auf diesem Rechner gelesen. Wird
+  dasselbe Dokument erneut importiert, wird es übersprungen.
+  - **Jedes PDF wird in einem eigenen Prozess mit Grenzen gelesen.** Die App liest den Text eines PDFs in einem eigenen Programm, das
+    keinen Schlüssel, keine Einstellung und kein Netzwerk hat und kein anderes Programm starten darf. Es wird nach etwa zwei
+    Minuten beendet. Sein Speicher ist unter Linux auf 1 GB begrenzt, und unter Windows, wenn das System die Begrenzung zulässt;
+    unter macOS ist der Speicher nicht begrenzt, und die Grenzen für Zeit, Seiten und Text gelten trotzdem. Höchstens
+    zwei PDFs werden gleichzeitig gelesen; weitere warten, bis sie an der Reihe sind.
+  - **Ein PDF, bei dem das Lesen auch nur einer Seite scheitert, wird ganz abgelehnt.** Beendet ein Limit das Lesen oder lässt sich
+    irgendeine Seite nicht lesen, wird die ganze Datei abgelehnt und nichts davon gespeichert. Das Ergebnis sagt, wie viele Dateien
+    „durch ein Sicherheitslimit abgelehnt, nicht importiert“ wurden und wie viele „mit nicht lesbaren Seiten, nicht importiert“
+    waren, und nennt für jede der ersten acht übersprungenen Dateien den Grund, zum Beispiel
+    „Durch ein Sicherheitslimit abgelehnt: Zeit“, „Durch ein Sicherheitslimit abgelehnt: Speicher“,
+    „Durch ein Sicherheitslimit abgelehnt: Textumfang“, „Durch ein Sicherheitslimit abgelehnt: Seitenzahl“,
+    „Durch ein Sicherheitslimit abgelehnt: PDF-Struktur“,
+    „Durch ein Sicherheitslimit abgelehnt: ein Limit des Lesers auf einer Seite“,
+    „{n} von {m} Seiten konnten nicht gelesen werden; nicht gespeichert“ oder
+    „Der PDF-Leser wurde unerwartet beendet (Code {code}); nicht gespeichert“. Eine solche Datei wird auch nicht an die OCR übergeben.
+  - **Gescannte PDFs.** Ein PDF ohne Textebene wird nur dann per OCR gelesen, wenn das optionale Extra `[ocr]` und das Programm
+    Tesseract installiert sind; das Ergebnis wird als aus einem Scan gelesen gekennzeichnet. Die OCR läuft im eigenen Prozess der App
+    und in Tesseract, außerhalb der oben genannten Grenzen. Sie liest höchstens die ersten 50 Seiten und überspringt eine Seite, die
+    sie nicht lesen kann, und das Ergebnis sagt das nicht.
+  - **Seiten, die nur ein Bild sind.** In einem PDF, das Text enthält, gilt eine Seite, die nur ein Bild ist, als gelesen: Ihr
+    Inhalt fehlt im gespeicherten Text, und das Ergebnis sagt das nicht.
+  - **Von früheren Versionen gespeicherte Kopien werden nicht erneut geprüft.** Vor 0.7 konnte ein PDF mit einigen unlesbaren Seiten
+    importiert werden, wobei diese Seiten fehlten, ohne ein Wort darüber. Solche Kopien bleiben, wie sie sind.
 - **Daten & Sicherung — der einheitliche Export / Import:** eine Stelle, um alles zu sichern, bei
   **jeder Datenbankgröße**. **Exportieren / Sichern…** öffnet einen Dialog: Wählen Sie einen **Zielordner
   oder ein Laufwerk**, haken Sie an, was enthalten sein soll (Korpus, importierte Newsletter, lokale LLM-Modelle,
@@ -1924,8 +1970,20 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
     selbst reist mit Ihrer **nächsten** verschlüsselten Sicherung, sodass er mit dem Korpus mitwandert. Er lässt sich
     herunterladen über `GET /api/backup/import-reports` (Liste) und
     `GET /api/backup/import-reports/{filename}` (als JSON oder mit `?format=md` als
-    lesbare Markdown-Darstellung) — es gibt noch keinen eigenen Bildschirm dafür in der App,
-    verwenden Sie also diese Endpunkte (oder den Browser), um einen zu lesen.
+    lesbare Markdown-Darstellung) — oder lesen Sie sie unter **Einstellungen → Daten & Sicherung → Importverlauf**, die neuesten
+    zuerst, jeweils mit einem Link **Bericht öffnen**.
+  - **Sicherungen, die ein Import ausgelassen hat.** Enthält ein Import mehrere Sicherungen und öffnet die angegebene Passphrase
+    eine davon nicht (oder lässt sich das erste Volume einer Sicherung nicht öffnen und konnte ihre Volume-Liste nicht geprüft
+    werden), wird diese Sicherung ausgelassen: Nichts daraus wird importiert, die anderen Sicherungen warten nicht auf sie, und die
+    großen Daten in ihrem Ordner sowie die Hugging-Face-Modelle, die sie enthält, werden mit ihr ausgelassen. Während der Import
+    läuft, zeigt der Task-Manager, wie viele ausgelassen wurden (**Ausgelassen**: N). Danach bleiben sie benannt:
+    **Einstellungen → Daten & Sicherung → Importverlauf** führt sie als eigenen Eintrag auf, mit dem Grund, mit dem, was jeweils
+    mit ihnen ausgelassen wurde, und mit einem Link **Bericht öffnen** zu einem kurzen Bericht; die Zeile **Letzter Import** im
+    Fenster **Importieren** zählt sie. Dieser Bericht reist in Ihren Sicherungen mit wie jeder andere Importbericht. Die Dateien
+    von Diagnose und Felddaten zählen ausgelassene Sicherungen, nennen sie aber nie. Um eine davon hereinzuholen, importieren Sie
+    sie erneut mit der richtigen Passphrase; konnte ihre Volume-Liste nicht geprüft werden, ist möglicherweise die Sicherung selbst
+    verändert worden, und die Passphrase reicht vielleicht nicht aus. Bleibt keine Sicherung zum Importieren übrig, startet nichts,
+    und die Meldung sagt, warum.
   - **Aussortieren von Nicht-Artikeln.** Jede Merge-Wiederherstellung und jeder Newsletter-Import aus einem Ordner
     prüft automatisch die gerade eingebrachten Artikel und **stellt** alle **unter Quarantäne** — behalten,
     nie gelöscht und umkehrbar —, die dieselben Kriterien für die Gültigkeit der Extraktion erfüllen,
@@ -2112,38 +2170,83 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
     (Daten nur im RAM, beim Beenden gelöscht).
     **Die Löschung ist nur vollständig, wenn kein anderes Programm die Datenbank geöffnet hat.** Ein Programm, das sie noch geöffnet hat (eine zweite Kopie der App, ein Datenbankwerkzeug), kann während der Löschung das Schlüsselmaterial der Datenbank wieder auf die Festplatte schreiben. Unter Linux und macOS sucht die Löschung nach einem solchen Programm, überschreibt höchstens zwei Sekunden lang weiter, solange es da ist, und ist es am Ende noch da, sagt das Ergebnis, dass die Löschung möglicherweise unvollständig ist. Ein Programm, das die Datenbank geöffnet hat, aber in diesem Moment keine Sperre auf ihr hält, ist nicht zu sehen, daher kann die Prüfung es übersehen. Unter Windows und überall, wo diese Prüfung fehlschlägt, kann die Löschung es nicht erkennen, und das Ergebnis sagt das.
   - **App deinstallieren** — entfernt die **virtuelle Umgebung** (virtualenv) und die **Desktop-Starter** der App
-    und stoppt dann den Server (Bestätigung durch Eintippen). Ihre **Daten bleiben erhalten** (verwenden Sie zuerst die Notfall-Löschung, um
-    sie zu vernichten); der App-Ordner bleibt bestehen und muss von Hand gelöscht werden. Gleichwertig mit
+    und stoppt dann den Server (Bestätigung durch Eintippen). Im voreingestellten Modus **Minimal** bleiben Ihre **Daten erhalten**
+    (verwenden Sie zuerst die Notfall-Löschung, um sie zu vernichten), und der App-Ordner bleibt bestehen und muss von Hand gelöscht
+    werden. Das ähnelt
     `./install.sh --uninstall` oder dem Desktop-Symbol **„Open Omniscience deinstallieren“** (Uninstall Open Omniscience), das das
     Installationsprogramm neben den beiden App-Startern anlegt.
-    Die Modi, die den App-Ordner löschen, löschen ihn nur, wenn er der eigene
-    Installationsordner der App ist. Das heißt: Er enthält die `install.sh` der App, ihren Code
-    und eine `pyproject.toml`, die `open-omniscience` nennt; er ist weder ein Python-Paketordner
-    noch eine andere Python-Umgebung und enthält auch nichts davon; er liegt nicht im Ordner
-    einer Python-Installation; und er ist weder Ihr Benutzerordner noch das Stammverzeichnis
-    eines Laufwerks und enthält auch nichts davon. Andernfalls bleibt der Ordner erhalten. Auch
-    die virtuelle Umgebung darin bleibt dann erhalten, es sei denn, der Ordner erfüllt alle
-    diese Bedingungen: Er enthält die eigenen Dateien der App; er enthält auf oberster Ebene
-    kein `.dist-info` eines installierten Pakets; er ist kein Python-Paketordner und liegt nicht
-    in einem solchen; er enthält nicht den Paketordner des Python, mit dem die App läuft; und er
-    ist weder Ihr Benutzerordner noch das Stammverzeichnis eines Laufwerks und enthält auch
-    nichts davon. Die eigene virtuelle Umgebung der App wird also gelöscht, wenn der Ordner nur
-    wegen einer anderen Umgebung darin erhalten bleibt. Eine andere Umgebung in Ihrem
-    Datenordner oder Spaltenspeicher zählt nicht und wird mit diesen erhalten oder gelöscht. Die
-    Vorschau und das Ergebnis nennen den Grund (während die App gesperrt ist, gibt es keine
-    Vorschau: dann nennt ihn das Ergebnis). Ein `.venv`, das ein Link ist, wird nur zusammen mit
-    dem App-Ordner entfernt, und zwar als Link: Die virtuelle Umgebung, auf die er zeigt, wird
-    nie über ihn entfernt, und wenn sie innerhalb des App-Ordners liegt, bleiben der App-Ordner
-    und der Link beide erhalten. Wenn Sie die App mit pip aus einem Wheel oder Quellarchiv von
-    der Releases-Seite installiert haben, entfernen Sie sie mit `pip uninstall open-omniscience`
-    (0.7, Zeile 1288; frühere Versionen löschten dort den gesamten Paketordner).
+    Die Modi, die den App-Ordner löschen, löschen ihn nur, wenn er der eigene Installationsordner
+    der App ist: Er enthält die `install.sh` der App, ihren Code und eine `pyproject.toml`, die
+    `open-omniscience` nennt. Selbst dann bleibt er erhalten, wenn einer dieser Punkte zutrifft: Er
+    ist ein Python-Paketordner oder liegt in einem; er enthält auf oberster Ebene das `.dist-info`
+    eines installierten Pakets; er enthält einen Python-Paketordner oder eine andere
+    Python-Umgebung; er liegt im Installationsordner des Python, mit dem die App läuft; er ist Ihr
+    Benutzerordner oder das Stammverzeichnis eines Laufwerks oder enthält eines davon. Das eigene
+    `.venv` der App und das Python, das ihr Installationsprogramm für sie in den Ordner gelegt hat,
+    zählen bei diesen Prüfungen nicht. Ebenso wenig zählt eine Umgebung in Ihrem Datenordner oder
+    Spaltenspeicher: Sie bleibt erhalten oder wird gelöscht, so wie dieser Ordner.
+    Ihre eigenen Dateien im App-Ordner werden mit ihm gelöscht: Verschieben Sie sie vorher an einen
+    anderen Ort.
+    Die Vorschau und das Ergebnis nennen den Grund, warum ein Ordner erhalten bleibt (während die
+    App gesperrt ist, gibt es keine Vorschau: dann nennt ihn das Ergebnis).
+    Die eigene virtuelle Umgebung der App wird in jedem Modus gelöscht, auch wenn der App-Ordner
+    erhalten bleibt. Ausgenommen ist der Fall, dass dieser Ordner die eigenen Dateien der App nicht
+    enthält; dass er ein Python-Paketordner ist oder in einem liegt; dass er auf oberster Ebene das
+    `.dist-info` eines installierten Pakets enthält; dass er den Paketordner des Python enthält, mit
+    dem die App läuft (abgesehen vom eigenen `.venv` der App und vom Python ihres
+    Installationsprogramms); oder dass er Ihr Benutzerordner oder das Stammverzeichnis eines
+    Laufwerks ist oder eines davon enthält.
+    Ein `.venv`, das ein Link ist, wird nur zusammen mit dem App-Ordner entfernt, und zwar als Link.
+    Die virtuelle Umgebung, auf die er zeigt, wird nie über ihn entfernt; liegt sie innerhalb des
+    App-Ordners und nicht in Ihrem Datenordner oder Spaltenspeicher, bleiben der App-Ordner und der
+    Link beide erhalten.
+    Liegt Ihr Datenordner oder Spaltenspeicher im App-Ordner und bleibt er bestehen, auch nach einer
+    Löschung der Daten, wird der übrige App-Ordner um ihn herum gelöscht; unter Windows bleibt dann
+    der gesamte App-Ordner erhalten, mit Ausnahme der virtuellen Umgebung.
+    Wenn Sie die App mit pip aus einem Wheel oder Quellarchiv von der Releases-Seite installiert
+    haben, entfernen Sie sie mit `pip uninstall open-omniscience` (0.7, Zeile 1288; frühere
+    Versionen löschten dort den gesamten Paketordner).
     Die Deinstallation greift nie auf einen anderen Datenträger über: Alles in einem von ihr
-    entfernten Ordner, was auf einem anderen Datenträger oder Dateisystem liegt, ein
-    Einhängepunkt ist oder unter Windows eine Verbindung (Junction) oder ein
-    Volume-Bereitstellungspunkt ist, bleibt unberührt erhalten, und die Vorschau und das
-    Deinstallationsprotokoll nennen es (0.7, Zeile 1289).
-    Ihr Datenordner und Ihr Spaltenspeicher selbst werden im sicheren Modus gelöscht, wo immer
-    sie liegen, auch auf einem anderen Datenträger, da Sie sie so gewählt haben.
+    entfernten Ordner, was auf einem anderen Datenträger oder Dateisystem liegt, ein Einhängepunkt
+    ist oder unter Windows eine Verbindung (Junction) oder ein Volume-Bereitstellungspunkt ist,
+    bleibt unberührt erhalten, und die Vorschau und das Deinstallationsprotokoll nennen es (0.7,
+    Zeile 1289).
+    Die in die Installationsprogramme eingebaute Deinstallation (`./install.sh --uninstall`, das Symbol
+    **„Open Omniscience deinstallieren“** (Uninstall Open Omniscience) und `install.ps1 -Uninstall`)
+    löscht den App-Ordner nie. Sie entfernt die virtuelle Umgebung und die Starter; `install.ps1`
+    tut das, ohne vorher zu fragen, und entfernt auch das Python, das das Installationsprogramm für
+    Ihr Benutzerkonto heruntergeladen hat, sodass eine andere Kopie der App, die dieses Python
+    verwendet, nicht mehr funktioniert. Beide fragen dann nach dem Datenordner, den sie finden,
+    meist `data` im App-Ordner. Wenn Sie zustimmen, wird alles in diesem Ordner gelöscht, auch Ihre
+    eigenen Dateien, und nichts wird vorher überschrieben. Lesen Sie den angezeigten Pfad, bevor Sie
+    zustimmen. Wenn Sie einen anderen Ort für Ihre Daten oder einen getrennten Spaltenspeicher
+    gewählt haben, bleiben diese Daten normalerweise bestehen, und das Skript sagt es nicht:
+    `install.sh` bietet ihre Löschung nur an, wenn `OO_DATA_DIR` dort gesetzt ist, wo Sie es
+    ausführen, und fragt gar nicht nach Daten, wenn die virtuelle Umgebung bereits fort ist. Um
+    diese Daten zu löschen, verwenden Sie statt des Skripts die eigene Deinstallation der App im
+    sicheren Modus.
+    Alles in den von ihm entfernten Ordnern, was auf einem anderen Datenträger liegt, ein
+    Einhängepunkt oder unter Windows eine Verbindung (Junction) oder ein Volume-Bereitstellungspunkt
+    ist oder dessen Identität nicht gelesen werden kann, bleibt erhalten, samt den Ordnern, die es
+    enthalten. Ein Link wird als Link entfernt, ihm wird nie gefolgt; ein Datenordner, der selbst
+    ein Link ist, bleibt erhalten, mitsamt dem, worauf er zeigt. Am Ende listet das Skript auf, was
+    es behalten hat und warum (0.7, Zeile 1305).
+    Unter macOS erkennt weder die App noch das Skript eine Einhängung desselben Datenträgers.
+    Die Daten der App in Ihrem Datenordner und Ihrem Spaltenspeicher werden im sicheren Modus
+    gelöscht, und im Modus **Anpassen**, wenn Sie **Auch meine Daten und Schlüssel löschen**
+    ankreuzen, wo immer sie liegen, auch auf einem anderen Datenträger, da Sie diese Orte gewählt
+    haben. Ist der Datenordner der voreingestellte, heißt er `OOS data` oder enthält er nichts als
+    Dateien und Ordner mit den Namen der App (`cache`, `keys`, `leases`, `models` und `runtime`
+    zählen nicht als solche), wird alles darin gelöscht, auch Ihre eigenen Dateien. Ausgenommen sind
+    Elemente, die die App in einigen ihrer eigenen Ordner (etwa `keys` und `models`) nicht erkennt:
+    Sie bleiben stehen und werden gezählt. Jeder andere Ordner, der auch Dateien enthält, die nicht
+    von der App geschrieben wurden, verliert nur die Dateien und Ordner, die die Namen der App
+    tragen (einige dieser Ordner, zum Beispiel `diagnostics`, werden mit allem gelöscht, was sie
+    enthalten). Dasselbe gilt in jedem Fall für das Stammverzeichnis eines Laufwerks, einen
+    Einhängepunkt, Ihren Benutzerordner, einen ihm übergeordneten Ordner oder einen seiner
+    Standardordner (etwa Dokumente) und für einen Ordner, dessen Inhalt die App nicht auflisten
+    kann. In einem Spaltenspeicher außerhalb des Datenordners werden nur die eigenen Dateien der App
+    gelöscht.
     Unter Windows gilt ein OneDrive-Platzhalter, eine deduplizierte oder eine komprimierte Datei
     als gewöhnliche Datei: Das sichere Überschreiben einer mit der Cloud synchronisierten Datei
     erreicht möglicherweise nur die lokale Kopie, und bereits in die Cloud synchronisierte
@@ -2206,15 +2309,16 @@ rohe API-Schema liegt unter `/openapi.json`.
 
 **Nachrichten zu einem Thema sammeln und durchsuchen**
 1. **Einstellungen → Erweitert → Quellen** → prüfen Sie, ob die passenden Quellen aktiviert sind (Filter nach Land/Tag).
-2. **Einstellungen → Erweitert → Erfassung** → klicken Sie entweder pro Quelle auf **Feed abrufen**, oder stellen Sie den
-   **Planer** (scheduler) auf den RSS-Modus mit Ihren **Tags / Schlüsselwörter** und klicken Sie auf **Starten** (oder gehen Sie einfach online
-   — die Erfassung läuft dann automatisch).
+2. **Einstellungen → Erweitert → Erfassung** → gehen Sie einfach online: Die Erfassung läuft von selbst. Um sie einzugrenzen, öffnen Sie
+   **Erweitert (Legacy)**, legen Sie Ihre **Tags / Schlüsselwörter (eines genügt)** fest und klicken Sie auf **Zeitplan speichern**. Um
+   eine Quelle sofort zu lesen, verwenden Sie **Feed abrufen** unter **Legacy: Manuelles Einlesen**.
 3. Suchen Sie über die **Omnibar** → boolesche Abfrage → bei Bedarf **CSV exportieren**/**JSON exportieren**.
 
 **Ein Themenfeld dauerhaft im Hintergrund beobachten**
-1. **Einstellungen → Erweitert → Erfassung** → Planer **Modus: RSS-Feeds**, **Sprachen**/**Tags** festlegen,
-   **Ziele vorschauen**, ein **Intervall** festlegen, **Beim Start automatisch beginnen** ankreuzen,
-   **Speichern (Save)**.
+1. **Einstellungen → Erweitert → Erfassung** → öffnen Sie **Erweitert (Legacy)**, legen Sie **Sprachen** und
+   **Tags / Schlüsselwörter (eines genügt)** fest und klicken Sie auf **Zeitplan speichern**: Die Seite zeigt dann, wie viele Quellen
+   passen. Die Erfassung läuft Durchlauf für Durchlauf, solange Sie online sind. Die App startet immer offline, gehen Sie also nach
+   jedem Start wieder online.
 2. Aktivieren Sie optional **Beweise & Verwahrung → Automatisch beim Erfassen protokollieren**, damit jede Erfassung
    beim Eintreffen signiert wird.
 
@@ -2787,6 +2891,18 @@ was es kann. Dies sind die dauerhaften Grenzen der Methoden (audit-07, „Offenl
   echte Open-Omniscience-Sicherung sein, und **Anwenden (Apply)** bleibt deaktiviert, wenn die vorbereitete
   Prüfung fehlschlägt. Ihr aktueller Korpus bleibt in jedem Fall unberührt; die Wiederherstellung
   *ergänzt* immer nur, sie ersetzt nie.
+- **Ein Import hat angehalten, bevor er eine Sicherung gelesen hat.** Der Import kopiert zuerst die Bibliothek der Sicherung in eine
+  private bereitgestellte Datei und arbeitet mit dieser Kopie. Ist die Kopie nicht verwendbar, wird diese Sicherung nicht importiert,
+  und nichts daraus gelangt in Ihre Bibliothek. Bei einem Import mehrerer Sicherungen laufen die nächsten weiter, aber Sicherungen, die
+  unmittelbar davor zusammengeführt und noch nicht gespeichert wurden, werden ebenfalls verworfen: Die Liste sagt, welche, und sie
+  erneut zu importieren ist unbedenklich. Die Meldung nennt den Grund; drei der möglichen sind:
+  - „Die bereitgestellte Kopie der Sicherung war an anderer Stelle in dieser App geöffnet, daher wurde nichts daraus gelesen.“: Ein
+    anderer Teil der App hatte die Kopie noch geöffnet. Er gibt sie vielleicht gleich wieder frei, vielleicht aber erst, wenn die App
+    neu startet. Die App versucht es nicht von selbst erneut.
+  - „Ein anderes Programm verwendet die bereitgestellte Kopie der Sicherung.“: Ein anderes Programm hält die Kopie. Schließen Sie es und
+    importieren Sie dann erneut.
+  - „Die Kopie der Sicherung konnte nicht für den Import vorbereitet werden, daher wurde nichts daraus gelesen.“: Die App konnte die
+    Kopie nicht vorbereiten, zum Beispiel weil dieses System ihr keine Möglichkeit gibt zu prüfen, welche Dateien sie geöffnet hat.
 - **Der Wikipedia-Dump ist riesig.** `enwiki` umfasst zig GB. Nutzen Sie zuerst **Größe schätzen (Estimate size)**;
   die meisten Ausgaben sind weit kleiner, und für die Änderungsverfolgung brauchen Sie keinen Dump.
 
@@ -3367,7 +3483,7 @@ Diff + ihrer Herkunft (revid, Bearbeiter, Zeitstempel) dokumentiert, was an die 
 - **Erledigt:** Schema (`wiki_pages`, `wiki_revisions`; Migration `d4e5f6a7b8c9`);
   der MediaWiki-API-Parser + Live-Client (`mediawiki.py`, `client.py`); die
   Logik zum Markieren von Bearbeitungen (`flagging.py`); ORES-Client (`ores.py`); die Steuerung
-  der Verfolgung (`track.py`, Speicherung von Basisversion + Differenzen); der Planermodus `wiki`;
+  der Verfolgung (`track.py`, Speicherung von Basisversion + Differenzen); die Wikipedia-Spur neben der Feed-Erfassung;
   die **API** (`/api/wiki/*`) und **Einstellungen → Wikipedia** (Beobachtungsliste, jetzt verfolgen,
   Feed markierter Änderungen, Diff-Ansicht); das **Download-Programm für Offline-Basislinien**
   (`dumps.py` — je Sprache, fortsetzbar, Größenabfrage), jetzt gesteuert über eine **Sprach-
@@ -3388,11 +3504,10 @@ Versionsdaten; nichts wird abgerufen, bevor die Verfolgung läuft.
 
 ## Weltrecht — Änderungsverfolgung für Gesetze, Amtsblätter & geistiges Eigentum
 
-> **Stand:** `0.06` Phase E — ausgeliefert. Der Fachbereich aus §5: eine „Wikipedia für das Recht“.
+> **Stand:** `0.06` Phase E. Die Änderungsverfolgung für eine ausgewählte Reihe von Dokumenten ist ausgeliefert; das Sammeln aller Gesetze eines Landes ist noch nicht gebaut (siehe unten).
 > Nutzt den Motor zur Änderungsverfolgung (`src/wiki`) und die gemeinsamen Motoren aus `src/signals/` erneut.
 
-Das **Recht** zusammentragen — Gesetze, Rechtsvorschriften, Amtsblätter, Register zum geistigen Eigentum — aus
-offiziellen Quellen weltweit, und **verfolgen, wie es sich im Lauf der Zeit ändert**. Recht ist in
+Eine ausgewählte Reihe **amtlicher Rechtsdokumente** — Gesetze, Rechtsvorschriften, Amtsblätter, Register zum geistigen Eigentum — im Blick behalten und **verfolgen, wie sich jedes im Lauf der Zeit ändert**. Recht ist in
 vielen Ländern öffentlich und ändert sich durch Novellierungen, also *sind* die Daten der Diff: was sich geändert hat und wann.
 
 ### Standardmäßig an — ein weltweiter Katalog echter offizieller Quellen
@@ -3424,8 +3539,9 @@ Für jedes verfolgte Dokument ist der erste erfolgreiche Abruf die unveränderli
 („das Recht, wie es am Datum X galt“). Jeder spätere Abruf, dessen *normalisierter sichtbarer Text*
 abweicht, erfasst eine Version mit der Byte-Differenz, einem gekürzten vereinheitlichten **Diff** gegenüber der
 Basisversion und einer ehrlichen **Markierung für große Änderungen** (mit denselben Markierungsschwellen wie bei Wikipedia).
-Starten Sie sie über **Tab Regierungen → Untertab Recht** („Änderungen jetzt verfolgen“) oder über den
-Hintergrund-Planer (Modus `law`). Jeder Abruf läuft über den **ethischen,
+Starten Sie sie über **Tab Regierungen → Untertab Recht** („Änderungen jetzt verfolgen“) oder im
+Hintergrund, während die Erfassung läuft (Einstellungen → Erweitert → Erfassung → **Die von mir beobachteten Gesetze bei jedem
+Durchlauf erneut prüfen**). Jeder Abruf läuft über den **ethischen,
 robots.txt-fail-closed** Weg.
 
 ### Ein Gesetz aus dem eigenen XML des Herausgebers lesen (strukturierte Quellen)

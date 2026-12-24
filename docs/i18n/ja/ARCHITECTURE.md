@@ -437,7 +437,8 @@ Alembic は**リポジトリのルート**（`alembic.ini`、`migrations/`）で
   記録されていない場合は空です（JSON エクスポートではこれを `fetched_host` として持ちます）。続いて
   `Feed Entry Date (no date of its own)`（行 457）、さらに `Cap Applied` と `Matches Total`
   （行 1137、R1080：検索の上限または ID セットの上限が適用されたかどうか、および数えられた場合の
-  正確な一致件数。上限が適用されたファイルの名前は `articles-capped.csv` です）が続きます。
+  正確な一致件数。上限が適用されたファイルの名前は `articles-capped.csv` です。
+  この 2 つの値はヘッダー `X-OO-Cap-Applied` と `X-OO-Matches-Total` でも送られるため（行 1259）、行が 1 つもないファイルでも示されます）が続きます。
 - **引用グラフ**（`/api/links/export.graphml`、`.json`）：誰が誰を引用しているかのグラフ
   （保存された記事 → 外部の登録可能ドメイン）。**件数のみ — 推定された信用度もスコアもありません**。
   注意書きはファイル自体に埋め込まれています。GraphML は

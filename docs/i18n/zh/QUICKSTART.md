@@ -127,7 +127,8 @@ open-omniscience                   # serve at http://127.0.0.1:8000
 
 常用环境变量：`OO_DATA_DIR`（SQLite 数据库和数据的存放位置）、`OO_HOST`/`OO_PORT`、
 `OO_FETCH_MIN_INTERVAL`（针对每个主机的礼貌间隔，单位为秒）、`OO_AUDIT_DIR`（应用的日志文件夹，默认为应用文件夹中的
-`audit/`；紧急清除会删除该处的应用日志文件，也会删除应用文件夹自身 `audit/` 中的应用日志文件）。
+`audit/`；紧急清除会删除该处的应用日志文件，也会删除应用文件夹自身 `audit/` 中的应用日志文件；
+在 git 检出中，则会删除该自身 `audit/` 顶层的每个文件）。
 
 ### 在 Tails 上
 

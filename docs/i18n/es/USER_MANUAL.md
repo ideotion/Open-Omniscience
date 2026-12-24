@@ -321,7 +321,7 @@ El ciclo básico es:
 
 1. **Ajustes → Avanzado → Fuentes**: ya hay cargado un catálogo mundial; añada las suyas si lo desea.
 2. **Ajustes → Avanzado → Recopilación**: obtenga el feed RSS de una fuente o pegue la URL de un solo artículo.
-   O deje que el **planificador (scheduler)** lo haga automáticamente a intervalos. Recopilar necesita la
+   O deje que el **planificador (scheduler)** lo haga por sí solo, pasada tras pasada, mientras esté en línea. Recopilar necesita la
    red: el botón de avión de la barra superior debe estar desactivado, y desactivarlo le pide
    confirmación primero.
 3. **Inicio** y **Flujo**: lea lo que ha llegado: Inicio como señales medidas (Pistas), Flujo como
@@ -695,21 +695,30 @@ temporizador. Controles:
 - **Iniciar / Detener / Recopilar ahora**: funcionar de forma continua, detenerse o ejecutar una sola pasada
   de inmediato. La etiqueta de estado muestra `running` / `running — scrape in progress` /
   `stopped` y la hora de la próxima ejecución; la línea de abajo muestra el recuento de la última ejecución.
-- **Intervalo (minutos)** y un control deslizante de **Velocidad de recopilación** (un objetivo de velocidad de descarga). La
+- **Intervalo (minutos)** no tiene efecto mientras la recopilación es continua, que es lo predeterminado. El control deslizante
+  de **Velocidad de recopilación** fija un objetivo de velocidad de descarga. La
   aplicación mide su propia velocidad real de descarga y aumenta o reduce el número de servidores
   consultados a la vez para ajustarse a su objetivo, y se modera automáticamente cuando la CPU, la memoria o el único
   proceso de escritura cifrada pasan a ser el límite; la cortesía con cada servidor nunca se sacrifica a cambio de velocidad.
   *(No hay un límite de «máximo de fuentes por ejecución»: con el tiempo se cubren todas las fuentes, así que ninguna
   queda desatendida.)*
-- **Modo:** *Canales RSS*, *Rastreo recursivo*, *Mercados (reglas de precios)* o *Wikipedia
-  (páginas vigiladas)*. Al elegir **rastreo** aparecen **Profundidad de rastreo** y **Páginas máx. /
-  fuente** (el rastreador se mantiene dentro del dominio propio de cada fuente, respeta robots.txt
+- **No hay modo que elegir:** los feeds, un rastreo acotado, los mercados, las leyes y Wikipedia funcionan en paralelo. **Profundidad de
+  rastreo** y **Páginas máx. / fuente** limitan el rastreo, que nunca pasa de la profundidad 2 ni de 20 páginas por fuente, indique
+  lo que indique (el rastreador se mantiene dentro del dominio propio de cada fuente, respeta robots.txt
   en modo de fallo cerrado, tiene un límite de frecuencia y unos límites estrictos: *descubre* artículos,
   no hace copias espejo de sitios).
-- **Selección:** **Idiomas**, **Tipos de fuente** y **Etiquetas/palabras clave (coincide cualquiera) (Tags/keywords (match any))**
-  acotan qué fuentes toca una ejecución. **Previsualizar objetivos** muestra exactamente cuántas
-  fuentes coinciden (con un desglose por idioma y tipo) *antes* de ejecutar.
-- **Iniciar automáticamente al arrancar** + **Guardar la programación** conservan la configuración.
+- **Selección:** **Idiomas**, **Tipos de fuente** y **Etiquetas / palabras clave (cualquiera)**
+  acotan qué fuentes toca una ejecución. **Previsualizar objetivos** muestra cuántas
+  fuentes coinciden con los ajustes guardados (con un desglose por idioma y tipo) *antes* de ejecutar.
+- **Guardar la programación** guarda estos ajustes. **Iniciar automáticamente al arrancar** se guarda, pero no tiene efecto: la
+  aplicación siempre arranca sin conexión, y la recopilación empieza cuando usted se conecta.
+- **Volver a comprobar las leyes que sigo en cada pasada** (activado de forma predeterminada). Mientras la recopilación está en
+  marcha, los documentos legales que usted sigue se vuelven a descargar de los servidores de sus editores cuando les toca: cada uno
+  como máximo una vez al día, de 5 a 25 por pasada, y sin un clic por cada página. Si hay un modelo de IA local en ejecución, los
+  cambios en leyes redactadas en uno de los idiomas de la aplicación se resumen después, hasta cinco por pasada. Esto solo ocurre
+  cuando usted está en línea (la única ventana emergente de consentimiento), nunca en modo avión, y mediante el mismo descargador
+  respetuoso con robots.txt que todo lo demás. Desmárquelo para detener la comprobación en segundo plano; **Rastrear cambios ahora**,
+  en Gobiernos → Derecho, sigue funcionando.
 
 **B. Ingesta manual.**
 
@@ -1125,8 +1134,7 @@ zoom ＋/－, zoom con la rueda, desplazamiento arrastrando, ⛶ ampliar y los s
   proxy, no el servidor).
 - **Las costas y fronteras vienen incluidas:** la geometría de países y costas se distribuye con la aplicación
   (Natural Earth, simplificada): no hay nada que generar y no se inventa ninguna frontera.
-- **Datos de OpenStreetMap y calles, con límites publicados:** una vez descargados los datos
-  de OpenStreetMap de un país (en Ajustes), sus objetos aparecen en este mapa, dibujados en este
+- **Datos de OpenStreetMap y calles, con límites publicados:** una vez que el extracto de OpenStreetMap de un país se ha **leído en los datos del mapa de la aplicación** (descargarlo no basta: véase **OpenStreetMap** en Ajustes), sus objetos aparecen en este mapa, dibujados en este
   ordenador a partir de esos datos — sin servidor de teselas ni otro host. Lo que dibuja una vista
   tiene un tope, y los topes se indican, no se ocultan:
   - hasta **8.000 objetos** en una vista se dibujan uno a uno; si hay más, se dibujan como
@@ -1134,7 +1142,7 @@ zoom ＋/－, zoom con la rueda, desplazamiento arrastrando, ⛶ ampliar y los s
   - las formas se simplifican a cerca de un píxel de pantalla y, por encima de **60.000 vértices**
     en una vista, cada forma se dibuja como su punto;
   - al acercarse a una vista de **0,2 grados de ancho o menos**, el mapa dibuja las **calles** a
-    partir de las vías descargadas, con los mismos dos topes (8.000 vías, 60.000 vértices). Si se
+    partir de las vías leídas en los datos del mapa, con los mismos dos topes (8.000 vías, 60.000 vértices). Si se
     supera alguno, se omiten las clases de vía menos importantes, una clase entera cada vez (los
     senderos primero, las autopistas al final), y la línea de estado del mapa nombra cada clase
     omitida.
@@ -1570,16 +1578,25 @@ Tiene seis subpestañas:
     claramente en lugar de mostrar una cifra.
 - **Mapa**: un **mapa de coropletas ooMap** de un indicador seleccionable, con un selector de año e
   historial; haga clic en un país para abrir su detalle en la subpestaña Países.
-- **Derecho**: seguimiento del **derecho** (leyes, boletines oficiales, registros de propiedad intelectual) a partir de fuentes oficiales
-  de todo el mundo, observando cómo cambia con el tiempo (los *cambios son los datos*). Es un **espejo
+- **Derecho**: sigue un **conjunto elegido de documentos jurídicos oficiales** (leyes, boletines oficiales, registros de propiedad intelectual) y registra cómo cambia cada uno con el tiempo (los *cambios son los datos*). Es un **espejo
   de investigación**, nunca la fuente oficial y **no constituye asesoramiento jurídico**: cada registro enlaza
   a su boletín oficial. Por defecto se carga un catálogo mundial de fuentes oficiales reales
   (`legislation.gov.uk`, EUR-Lex, Légifrance, govinfo, WIPO Lex, USPTO, EPO, …).
+  Una fuente de ese catálogo no es una ley seguida: solo lo son los documentos de la lista, salvo los marcados «no rastreado». La pantalla indica, según los recuentos guardados, cuántos documentos contiene la lista (incluidos los que ya no se siguen) y de qué jurisdicciones. La aplicación aún no reúne todas las leyes de un país.
   **Rastrear cambios ahora** descarga los documentos seguidos mediante el descargador
   ético, guardando una referencia y después **diferencias** fieles, con una marca para los cambios grandes; **Cambios
   legales señalados** los enumera (jurisdicción · título · Δ bytes · motivos) con las diferencias y
   un enlace a la fuente oficial. El resumen también muestra una Pista de **legislación modelo**
   cuando aparece un texto casi idéntico en varias jurisdicciones.
+  El texto de una ley publicada como PDF se lee igual que un PDF importado (véase **Documentos PDF** en
+  Ajustes), con los mismos límites y nunca mediante OCR: en un PDF que tiene texto, una página que es solo una imagen
+  falta sin ningún aviso, y un PDF totalmente escaneado se rechaza con el estado «sin texto utilizable». Cuando se rechaza una
+  descarga, no se guarda nada de ella: la última copia buena sigue vigente y no se registra ninguna versión ni ningún cambio nuevos. Si un
+  límite detuvo la lectura, si no se pudo leer una página o si el lector se detuvo de forma inesperada, el estado de la ley dice
+  «la última descarga no se leyó por completo; se conserva la última copia buena», con el momento en que se hizo esa descarga («la
+  última descarga no se leyó por completo; aún no se ha guardado nada» cuando no hay una copia anterior); pase el cursor por
+  encima para ver el motivo. En un PDF cifrado o dañado dice «otros». Los cuatro resúmenes del IPCC
+  (Ajustes → Avanzado → **Informes del IPCC**) se leen igual, también sin OCR.
 - **Estadísticas**: el directorio de productores y las cifras brutas fechadas por versión que hay detrás de las otras
   subpestañas, además de **Añadir las series al corpus** (véase más abajo).
 
@@ -1852,6 +1869,7 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
   usted haya configurado y se rechaza en modo avión.
 - **OpenStreetMap:** elija una región del mapa (con una estimación fechada en `~GB`) y descárguela
   como una tarea del administrador de tareas reanudable y que se puede pausar (sujeta a la única ventana de consentimiento de red).
+  **Descargar un extracto no lo añade a los datos del mapa de la aplicación.** La aplicación aún no puede leer un país por primera vez; está previsto para una versión posterior. Mientras no se haya leído ningún país, la descarga solo puede ofrecer una vista previa aproximada en el mapa del mundo. Hoy, la primera lectura es un paso manual de desarrollador, no una función admitida: con la aplicación detenida, desde la carpeta de la aplicación y con su entorno de Python activado, `python scripts/osm_ingest.py --extract PATH --country FR` (las descargas están en la carpeta `osm_regions` de la carpeta de datos de la aplicación; una biblioteca cifrada necesita además la frase de contraseña en `OO_DB_PASSPHRASE`). Una vez leído un país, sus lugares, carreteras y edificios pueden mostrarse en el mapa.
 - **Boletines:** importe boletines como artículos, **anonimizados en la ingesta** (el
   destinatario nunca se guarda, las repeticiones del destinatario se ocultan, los parámetros de rastreo conocidos se eliminan (los tokens propios de cada destinatario pueden quedar en un enlace)
   y los envoltorios de rastreo del lado del servidor se señalan; **nunca se descarga nada**, así que importar
@@ -1880,6 +1898,33 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
     buzón) del corpus activo, para sustituir un conjunto defectuoso por una reimportación limpia
     (la restauración es aditiva, así que dejar los boletines fuera de una copia de seguridad nunca los elimina; esto
     sí).
+- **Documentos PDF:** **Importar documentos (PDF)** incorpora sus propios archivos PDF a su corpus, como una fuente propia
+  («PDF importados»). Elija archivos y pulse **Importar PDF**, o indique una carpeta de este equipo y pulse
+  **Importar carpeta**. No se descarga nada: cada archivo se lee en este equipo. Si vuelve a importar el mismo documento, se
+  omite.
+  - **Cada PDF se lee en un proceso separado y con límites.** La aplicación lee el texto de un PDF en un programa separado que no
+    tiene ninguna clave, ningún ajuste ni acceso a la red, y que no puede iniciar ningún otro programa. Se detiene al cabo de unos dos
+    minutos. Su memoria está limitada a 1 GB en Linux, y en Windows cuando el sistema permite ese límite; en macOS
+    la memoria no está limitada, y los límites de tiempo, páginas y texto se siguen aplicando. Se leen como máximo
+    dos PDF a la vez; los demás esperan su turno.
+  - **Un PDF cuya lectura falla en alguna página se rechaza entero.** Si un límite detiene la lectura, o si alguna página no se puede
+    leer, se rechaza el archivo entero y no se guarda nada de él. El resultado dice cuántos archivos fueron
+    «rechazados por un límite de seguridad, no importados» y cuántos «con páginas que no se pudieron leer, no importados»,
+    y da el motivo de cada uno de los ocho primeros archivos omitidos, por ejemplo
+    «Rechazado por un límite de seguridad: tiempo», «Rechazado por un límite de seguridad: memoria»,
+    «Rechazado por un límite de seguridad: tamaño del texto», «Rechazado por un límite de seguridad: número de páginas»,
+    «Rechazado por un límite de seguridad: estructura del PDF»,
+    «Rechazado por un límite de seguridad: un límite del lector en una página»,
+    «No se pudieron leer {n} de {m} páginas; no se guardó» o
+    «El lector de PDF se detuvo de forma inesperada (código {code}); no se guardó». Un archivo así tampoco se envía al OCR.
+  - **PDF escaneados.** Un PDF sin capa de texto se lee mediante OCR solo cuando están instalados el extra opcional `[ocr]` y el
+    programa Tesseract; el resultado se marca como leído de un escaneo. El OCR se ejecuta en el propio proceso de la aplicación y
+    en Tesseract, fuera de los límites anteriores. Lee como máximo las 50 primeras páginas y se salta una página que no puede leer, y
+    el resultado no lo dice.
+  - **Páginas que son solo una imagen.** En un PDF que tiene texto, una página que es solo una imagen cuenta como leída: su
+    contenido falta en el texto guardado, y el resultado no lo dice.
+  - **Las copias guardadas por versiones anteriores no se vuelven a comprobar.** Antes de la 0.7, un PDF con algunas páginas ilegibles
+    podía importarse sin esas páginas y sin ningún aviso. Esas copias se quedan como están.
 - **Datos y copia de seguridad: la Exportación / Importación unificada:** un solo lugar para hacer copia de seguridad de todo, con
   **cualquier tamaño de base de datos**. **Exportar / Copia…** abre un diálogo: elija una **carpeta de destino
   o una unidad**, marque qué incluir (corpus, boletines importados, modelos LLM locales,
@@ -1945,8 +1990,19 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
     informe viaja en su **próxima** copia de seguridad cifrada, así que acompaña al corpus. Se puede
     descargar mediante `GET /api/backup/import-reports` (lista) y
     `GET /api/backup/import-reports/{filename}` (como JSON, o `?format=md` para una
-    versión legible en Markdown); todavía no hay una pantalla específica en la aplicación para ello,
-    así que use esos puntos de acceso (o el navegador) para leer uno.
+    versión legible en Markdown); o léalos en **Ajustes → Datos y copia de seguridad → Historial de importaciones**, los más
+    recientes primero, cada uno con un enlace **abrir el informe**.
+  - **Copias de seguridad que una importación excluyó.** Cuando una importación contiene varias copias de seguridad y la frase de
+    contraseña indicada no abre una de ellas (o el primer volumen de una copia no se abre y su lista de volúmenes no se pudo
+    comprobar), esa copia se excluye: no se importa nada de ella, las demás copias no la esperan, y los datos grandes de
+    su carpeta y los modelos de Hugging Face que contiene se excluyen con ella. Mientras la importación está en marcha, el
+    administrador de tareas muestra cuántas se excluyeron (**Excluido**: N). Después siguen figurando por su nombre:
+    **Ajustes → Datos y copia de seguridad → Historial de importaciones** las muestra como una entrada propia, con el motivo, lo que
+    se excluyó con cada una y un enlace **abrir el informe** a un informe breve; la línea **Última importación** de la ventana
+    **Importar** las cuenta. Ese informe viaja en sus copias de seguridad como cualquier otro informe de importación. Los archivos de
+    Diagnóstico y de Datos de campo cuentan las copias excluidas, pero nunca las nombran. Para incorporar una, vuelva a importarla con la
+    frase de contraseña correcta; si su lista de volúmenes no se pudo comprobar, es posible que la propia copia haya cambiado, y la frase
+    de contraseña puede no bastar. Si no queda ninguna copia que importar, no se inicia nada y el mensaje dice por qué.
   - **Filtrado de no artículos.** Cada restauración por fusión e importación de boletines desde una carpeta
     revisa automáticamente los artículos que acaba de traer y **pone en cuarentena** —conservados,
     nunca borrados, y de forma reversible— los que cumplan los mismos criterios de validez de extracción
@@ -2057,7 +2113,7 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
     en texto plano se sobrescribe una vez y luego se elimina donde el sistema de archivos lo permite (uno que
     no puede crear un segundo enlace, como FAT, solo lo deja eliminado), pero
     los SSD y los sistemas de archivos de copia en escritura pueden conservar sus bloques antiguos, y los
-    archivos temporales de la aplicación (incluidas las carpetas de descarga de los análisis) se eliminan, no se
+    archivos temporales de la aplicación (incluidas las carpetas temporales donde los análisis vuelcan datos al disco) se eliminan, no se
     sobrescriben, así que su contenido puede seguir siendo recuperable del disco hasta que este
     se reutilice, y lo mismo el de la instantánea después de que la borre. El cifrado de disco completo que estuviera activado cuando
     se escribieron los protege; sobrescribir el espacio libre (que se ofrece tras un
@@ -2132,37 +2188,80 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
     (datos solo en RAM, borrados al salir).
     **El borrado solo es completo cuando ningún otro programa tiene la base de datos abierta.** Un programa que aún la tenga abierta (una segunda copia de la aplicación, una herramienta de bases de datos) puede volver a escribir en el disco el material de clave de la base mientras el borrado se ejecuta. En Linux y macOS el borrado lo busca, sigue sobrescribiendo hasta dos segundos mientras está ahí y, si sigue ahí al final, el resultado dice que el borrado puede estar incompleto. Un programa que tiene la base de datos abierta pero no tiene ningún bloqueo sobre ella en ese momento no se puede ver, así que la comprobación puede pasarlo por alto. En Windows, y dondequiera que esa comprobación falle, el borrado no puede saberlo, y el resultado lo dice.
   - **Desinstalar la aplicación**: elimina el **entorno virtual** (virtualenv) y los **lanzadores de escritorio** de la aplicación,
-    y luego detiene el servidor (confirmación escribiendo). Sus **datos se conservan** (use antes el Borrado de emergencia para
-    destruirlos); la carpeta de la aplicación se deja en su sitio para que la borre manualmente. Equivale a
+    y luego detiene el servidor (confirmación escribiendo). En el modo predeterminado, **Mínimo**, sus **datos se conservan** (use antes
+    el Borrado de emergencia para destruirlos) y la carpeta de la aplicación se deja en su sitio para que la borre manualmente. Es similar a
     `./install.sh --uninstall` o al icono de escritorio **“Desinstalar Open Omniscience”** (Uninstall Open Omniscience) que el
     instalador crea junto a los dos lanzadores de la aplicación.
     Los modos que borran la carpeta de la aplicación solo la borran cuando es la carpeta de
-    instalación propia de la aplicación. Es decir: contiene el `install.sh` de la aplicación, su
-    código y un `pyproject.toml` que nombra `open-omniscience`; no es, ni contiene, una carpeta
-    de paquetes de Python ni otro entorno de Python; no está dentro de la carpeta de una
-    instalación de Python; y no es, ni contiene, su carpeta personal ni la raíz de una unidad.
-    En caso contrario, la carpeta se conserva. También se conserva el entorno virtual que hay en
-    ella, salvo que la carpeta cumpla todas estas condiciones: contiene los archivos propios de
-    la aplicación; no contiene en su nivel superior el `.dist-info` de ningún paquete instalado;
-    no es una carpeta de paquetes de Python ni está dentro de una; no contiene la carpeta de
-    paquetes del Python que ejecuta la aplicación; y no es, ni contiene, su carpeta personal ni
-    la raíz de una unidad. Es decir, el entorno virtual propio de la aplicación se borra cuando
-    la carpeta se conserva solo porque hay otro entorno en ella. Otro entorno que esté dentro de
-    su carpeta de datos o de su almacén columnar no cuenta, y se conserva o se borra con ellos.
-    La vista previa y el resultado dicen por qué (mientras la aplicación está bloqueada no hay
-    vista previa: lo dice el resultado). Un `.venv` que es un enlace solo se elimina junto con
-    la carpeta de la aplicación, y como enlace: el entorno virtual al que apunta nunca se
-    elimina a través de él y, cuando está dentro de la carpeta de la aplicación, se conservan
-    tanto la carpeta de la aplicación como el enlace. Si instaló la aplicación con pip desde un
-    wheel o un archivo de código fuente de
-    la página Releases, elimínela con `pip uninstall open-omniscience` (0.7, fila 1288; las
-    versiones anteriores borraban allí toda la carpeta de paquetes).
-    La desinstalación nunca pasa a otro disco: todo lo que, dentro de una carpeta que elimina,
-    esté en otro disco o sistema de archivos, sea un punto de montaje o, en Windows, sea una
-    unión (junction) o un punto de montaje de volumen se conserva intacto, y la vista previa y
-    el registro de desinstalación lo nombran (0.7, fila 1289).
-    Su carpeta de datos y su almacén columnar en sí se borran en el modo seguro estén donde
-    estén, incluso en otro disco, ya que usted los eligió así.
+    instalación propia de la aplicación: contiene el `install.sh` de la aplicación, su código y un
+    `pyproject.toml` que nombra `open-omniscience`. Aun así, se conserva cuando se cumple cualquiera
+    de estas condiciones: es una carpeta de paquetes de Python o está dentro de una; contiene en su
+    nivel superior el `.dist-info` de un paquete instalado; contiene una carpeta de paquetes de
+    Python u otro entorno de Python; está dentro de la carpeta de instalación del Python que ejecuta
+    la aplicación; es, o contiene, su carpeta personal o la raíz de una unidad. El `.venv` propio de
+    la aplicación, y el Python que su instalador puso en la carpeta para ella, no cuentan en estas
+    comprobaciones. Tampoco cuenta un entorno que esté dentro de su carpeta de datos o de su almacén
+    columnar: se conserva o se borra igual que esa carpeta.
+    Los archivos de usted que estén en la carpeta de la aplicación se borran con ella: sáquelos
+    antes.
+    La vista previa y el resultado dicen por qué se conserva una carpeta (mientras la aplicación
+    está bloqueada no hay vista previa: lo dice el resultado).
+    El entorno virtual propio de la aplicación se borra en todos los modos, también cuando la
+    carpeta de la aplicación se conserva, excepto cuando esa carpeta no contiene los archivos
+    propios de la aplicación; es una carpeta de paquetes de Python o está dentro de una; contiene en
+    su nivel superior el `.dist-info` de un paquete instalado; contiene la carpeta de paquetes del
+    Python que ejecuta la aplicación (sin contar el `.venv` propio de la aplicación ni el Python de
+    su instalador); o es, o contiene, su carpeta personal o la raíz de una unidad.
+    Un `.venv` que es un enlace solo se elimina junto con la carpeta de la aplicación, y como
+    enlace. El entorno virtual al que apunta nunca se elimina a través de él; cuando ese entorno
+    virtual está dentro de la carpeta de la aplicación, y no en su carpeta de datos ni en su almacén
+    columnar, se conservan tanto la carpeta de la aplicación como el enlace.
+    Si su carpeta de datos o su almacén columnar está dentro de la carpeta de la aplicación y
+    permanece, incluso después de un borrado de los datos, el resto de la carpeta de la aplicación
+    se borra a su alrededor; en Windows se conserva entonces toda la carpeta de la aplicación,
+    excepto el entorno virtual.
+    Si instaló la aplicación con pip desde un wheel o un archivo de código fuente de la página
+    Releases, elimínela con `pip uninstall open-omniscience` (0.7, fila 1288; las versiones
+    anteriores borraban allí toda la carpeta de paquetes).
+    La desinstalación nunca pasa a otro disco: todo lo que, dentro de una carpeta que elimina, esté
+    en otro disco o sistema de archivos, sea un punto de montaje o, en Windows, sea una unión
+    (junction) o un punto de montaje de volumen se conserva intacto, y la vista previa y el registro
+    de desinstalación lo nombran (0.7, fila 1289).
+    La desinstalación propia de los instaladores (`./install.sh --uninstall`, el icono
+    **“Desinstalar Open Omniscience”** (Uninstall Open Omniscience) e `install.ps1 -Uninstall`)
+    nunca borra la carpeta de la aplicación. Elimina el entorno virtual y los lanzadores;
+    `install.ps1` lo hace sin preguntar antes, y elimina también el Python que el instalador
+    descargó para su cuenta, de modo que otra copia de la aplicación que use ese Python deja de
+    funcionar. Después, ambos preguntan por la carpeta de datos que encuentran, normalmente `data`
+    en la carpeta de la aplicación. Si usted acepta, se borra todo lo que hay en esa carpeta,
+    incluidos los archivos de usted, y no se sobrescribe nada antes. Lea la ruta que se muestra
+    antes de aceptar. Si eligió otro lugar para sus datos, o un almacén columnar aparte, esos datos
+    normalmente se quedan y el script no lo dice: `install.sh` solo ofrece borrarlos cuando
+    `OO_DATA_DIR` está definida donde usted lo ejecuta, y no pregunta nada sobre los datos cuando el
+    entorno virtual ya no existe. Para borrar esos datos, use la desinstalación propia de la
+    aplicación en el modo seguro en lugar del script.
+    Todo lo que, dentro de las carpetas que elimina, esté en otro disco, sea un punto de montaje o,
+    en Windows, sea una unión (junction) o un punto de montaje de volumen, o cuya identidad no se
+    pueda leer, se conserva, junto con las carpetas que lo contienen. Un enlace se elimina como
+    enlace, y nunca se sigue; una carpeta de datos que es ella misma un enlace se conserva, junto
+    con aquello a lo que apunta. Al final, el script enumera lo que conservó y por qué (0.7, fila
+    1305).
+    En macOS, ni la aplicación ni el script reconocen un montaje del mismo disco.
+    Los datos de la aplicación en su carpeta de datos y en su almacén columnar se borran en el modo
+    seguro, y en el modo **Personalizar** cuando usted marca **Borrar también mis datos y claves**,
+    estén donde estén, incluso en otro disco, ya que usted eligió esos lugares. Si la carpeta de
+    datos es la predeterminada, se llama `OOS data` o no contiene más que archivos y carpetas con
+    los nombres de la aplicación (`cache`, `keys`, `leases`, `models` y `runtime` no cuentan como
+    tales), se borra todo lo que contiene, incluidos los archivos de usted, salvo los elementos que
+    la aplicación no reconoce dentro de algunas de sus propias carpetas (como `keys` y `models`),
+    que se dejan y se cuentan. Cualquier otra carpeta que también contenga archivos que la
+    aplicación no escribió pierde solo los archivos y carpetas que llevan los nombres de la
+    aplicación (algunas de estas carpetas, por ejemplo `diagnostics`, se borran con todo lo que
+    contienen). Lo mismo vale en todos los casos para la raíz de una unidad, un punto de montaje, su
+    carpeta personal, una carpeta situada por encima de ella o una de sus carpetas estándar (como
+    Documentos), y para una carpeta cuyo contenido la aplicación no puede enumerar. En un almacén
+    columnar situado fuera de la carpeta de datos, solo se borran los archivos propios de la
+    aplicación.
     En Windows, un marcador de posición de OneDrive, un archivo deduplicado o uno comprimido
     cuentan como un archivo normal: es posible que la sobrescritura segura de un archivo
     sincronizado con la nube solo alcance la copia local, y las copias ya sincronizadas con la nube no se
@@ -2225,15 +2324,16 @@ esquema de la API sin procesar está en `/openapi.json`.
 
 **Reunir noticias sobre un tema y buscar en ellas**
 1. **Ajustes → Avanzado → Fuentes** → confirme que las fuentes pertinentes están activadas (filtre por país/etiqueta).
-2. **Ajustes → Avanzado → Recopilación** → haga clic en **Obtener feed** en cada fuente, o configure el
-   **programador (scheduler)** en modo RSS con sus **Etiquetas / palabras clave (Tags/keywords)** y pulse **Iniciar** (o simplemente conéctese
-   — la recopilación se ejecuta automáticamente).
+2. **Ajustes → Avanzado → Recopilación** → simplemente conéctese: la recopilación funciona por sí sola. Para acotarla, abra
+   **Avanzado (heredado)**, defina sus **Etiquetas / palabras clave (cualquiera)** y pulse **Guardar la programación**. Para leer una
+   sola fuente ahora, use **Obtener feed** en **Heredado: ingesta manual**.
 3. Busque desde la **omnibarra (omnibar)** → consulta booleana → **Exportar CSV/JSON** si lo necesita.
 
 **Vigilar un tema de forma continua en segundo plano**
-1. **Ajustes → Avanzado → Recopilación** → programador en **Modo: Canales RSS**, defina **Idiomas**/**Etiquetas**,
-   **Previsualizar objetivos**, fije un **Intervalo**, marque **Iniciar automáticamente al arrancar** y pulse
-   **Guardar (Save)**.
+1. **Ajustes → Avanzado → Recopilación** → abra **Avanzado (heredado)**, defina **Idiomas** y
+   **Etiquetas / palabras clave (cualquiera)**, y pulse **Guardar la programación**: la página muestra entonces cuántas fuentes
+   coinciden. La recopilación hace una pasada tras otra mientras usted está en línea. La aplicación siempre arranca sin conexión, así que
+   vuelva a conectarse después de cada arranque.
 2. Si lo desea, active **Evidencia y custodia → Registro automático al ingerir** para que cada captura se
    firme en cuanto llega.
 
@@ -2806,6 +2906,18 @@ de la auditoría 07). Ninguno es un fallo; cada uno condiciona cómo leer un res
   diseño: debe ser una copia de seguridad auténtica de Open Omniscience, y **Aplicar (Apply)**
   sigue desactivado si falla la verificación preparada. Su corpus actual no se toca en ningún
   caso; la restauración solo *añade*, nunca reemplaza.
+- **Una importación se detuvo antes de leer una copia de seguridad.** La importación copia primero la biblioteca de la copia de
+  seguridad a un archivo privado preparado y trabaja sobre esa copia. Si la copia no se puede usar, esa copia de seguridad no se importa
+  y nada de ella llega a su biblioteca. En una importación de varias copias de seguridad las siguientes continúan, pero también se
+  descartan las que se fusionaron justo antes y aún no se habían guardado: la lista dice cuáles, y volver a importarlas es
+  seguro. El mensaje da el motivo; tres de los posibles son:
+  - «La copia preparada de la copia de seguridad estaba abierta en otra parte de esta aplicación, así que no se leyó nada de ella.»: otra
+    parte de la aplicación aún tenía la copia abierta. Puede que la suelte en un momento, o solo cuando se reinicie la aplicación. La
+    aplicación no lo reintenta por sí sola.
+  - «Otro programa está usando la copia preparada de la copia de seguridad.»: otro programa tiene la copia en uso. Ciérrelo y vuelva a
+    importar.
+  - «No se pudo preparar la copia de la copia de seguridad para la importación, así que no se leyó nada de ella.»: la aplicación no pudo
+    dejar lista la copia, por ejemplo porque este sistema no le da ninguna forma de comprobar qué archivos tiene abiertos.
 - **El volcado de Wikipedia es enorme.** `enwiki` ocupa decenas de GB. Use primero **Estimar
   tamaño (Estimate size)**; la mayoría de las ediciones son mucho más pequeñas, y no necesita un
   volcado para el seguimiento de cambios.
@@ -3405,8 +3517,8 @@ custodia** existente para obtener evidencia firmada y con sello de tiempo.
 - **Hecho:** esquema (`wiki_pages`, `wiki_revisions`; migración `d4e5f6a7b8c9`); el analizador de
   la API de MediaWiki + el cliente en vivo (`mediawiki.py`, `client.py`); la lógica de marcado de
   ediciones (`flagging.py`); el cliente de ORES (`ores.py`); el orquestador de seguimiento
-  (`track.py`, almacenamiento de base de referencia + diferencias); el modo `wiki` del
-  planificador; la **API** (`/api/wiki/*`) y **Ajustes → Wikipedia** (lista de seguimiento,
+  (`track.py`, almacenamiento de base de referencia + diferencias); el canal de
+  Wikipedia junto a la recopilación de feeds; la **API** (`/api/wiki/*`) y **Ajustes → Wikipedia** (lista de seguimiento,
   seguir ahora, canal de cambios marcados, visor de diferencias); el **descargador de bases de
   referencia sin conexión** (`dumps.py`: por idioma, reanudable, con sondeo de tamaño), ahora
   controlado por un **selector de idioma** (`languages.py`, `GET /api/wiki/languages`) trasladado
@@ -3427,12 +3539,11 @@ almacenamos datos públicos de revisiones; no se obtiene nada hasta que se ejecu
 
 ## Derecho mundial: seguimiento de cambios en leyes, boletines oficiales y PI
 
-> **Estado:** `0.06` Fase E: publicada. La vertical del §5: una «Wikipedia del derecho».
+> **Estado:** `0.06` Fase E. El seguimiento de cambios de un conjunto elegido de documentos está publicado; reunir todas las leyes de un país aún no está construido (véase más abajo).
 > Reutiliza el motor de seguimiento de cambios (`src/wiki`) y los motores compartidos de
 > `src/signals/`.
 
-Reunir el **derecho** (leyes, legislación, boletines oficiales, registros de PI) a partir de
-fuentes oficiales de todo el mundo, y **seguir cómo cambia con el tiempo**. El derecho es público en
+Seguir un conjunto elegido de **documentos jurídicos oficiales** (leyes, legislación, boletines oficiales, registros de PI) y **cómo cambia cada uno con el tiempo**. El derecho es público en
 muchos países y cambia mediante enmiendas, así que los datos *son la diferencia*: qué cambió y
 cuándo.
 
@@ -3467,7 +3578,8 @@ Para cada documento seguido, la primera obtención correcta es la **base de refe
 normalizado* difiera registra una revisión con la variación de bytes, una **diferencia** unificada
 y acotada respecto de la base de referencia, y una **marca de cambio grande** honesta (que
 reutiliza los umbrales de marcado de la wiki). Ejecútelo desde la **pestaña Gobiernos → subpestaña
-Derecho** («Rastrear cambios ahora») o con el planificador en segundo plano (modo `law`). Toda
+Derecho** («Rastrear cambios ahora») o en segundo plano mientras la recopilación está en marcha (Ajustes →
+Avanzado → Recopilación → **Volver a comprobar las leyes que sigo en cada pasada**). Toda
 obtención pasa por la vía **ética, con robots.txt en modo de fallo cerrado**.
 
 ### Leer una ley desde el XML del propio editor (fuentes estructuradas)

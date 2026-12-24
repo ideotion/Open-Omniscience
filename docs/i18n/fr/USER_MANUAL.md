@@ -352,8 +352,8 @@ La boucle principale est :
 1. **Paramètres → Avancé → Sources** — un catalogue mondial est déjà amorcé ; ajoutez les
    vôtres si vous le souhaitez.
 2. **Paramètres → Avancé → Collecte** — récupérez le flux RSS d'une source ou collez l'URL
-   d'un article. Ou laissez le **planificateur** le faire automatiquement à intervalles
-   réguliers. La collecte a besoin du réseau : le bouton avion de la barre supérieure doit
+   d'un article. Ou laissez le **planificateur** le faire tout seul, passage après passage,
+   tant que vous êtes en ligne. La collecte a besoin du réseau : le bouton avion de la barre supérieure doit
    être désactivé, et le désactiver vous demande d'abord votre accord.
 3. **Accueil** et **Fil** — lisez ce qui est arrivé : Accueil sous forme de signaux mesurés
    (Pistes), Fil sous forme de simple flux d'articles.
@@ -775,21 +775,30 @@ intervalles réguliers. Commandes :
 - **Démarrer / Arrêter / Collecter maintenant** : tourner en continu, s'arrêter, ou lancer une seule passe
   immédiatement. La pastille d'état affiche `running` / `running — scrape in progress` /
   `stopped` et l'heure de la prochaine exécution ; la ligne en dessous donne le bilan de la dernière exécution.
-- **Intervalle (minutes)** et un curseur **Vitesse de collecte** (un débit de téléchargement visé). L'application
+- **Intervalle (minutes)** est sans effet tant que la collecte est continue, ce qui est le réglage par défaut. Le curseur
+  **Vitesse de collecte** fixe un débit de téléchargement visé. L'application
   mesure son propre débit de téléchargement réel et augmente ou réduit le nombre d'hôtes interrogés
   simultanément pour suivre votre objectif, en ralentissant automatiquement lorsque le processeur, la mémoire ou
   l'unique processus d'écriture chiffrée devient le facteur limitant ; la politesse envers chaque hôte n'est jamais sacrifiée à la vitesse.
   *(Il n'y a pas de plafond « nombre maximal de sources par exécution » : avec le temps, chaque source est couverte, si bien qu'aucune n'est
   laissée de côté.)*
-- **Mode :** *Flux RSS*, *Exploration récursive*, *Marchés (règles de prix)* ou *Wikipédia
-  (pages suivies)*. Choisir **l'exploration** fait apparaître **Profondeur d'exploration** et **Pages max /
-  source** (l'explorateur reste à l'intérieur du domaine propre à chaque source, respecte robots.txt
+- **Aucun mode à choisir :** les flux, une exploration bornée, les marchés, les lois et Wikipédia fonctionnent côte à côte. **Profondeur
+  d'exploration** et **Pages max / source** plafonnent l'exploration, qui ne dépasse jamais la profondeur 2 ni 20 pages par source,
+  quelle que soit la valeur saisie (l'explorateur reste à l'intérieur du domaine propre à chaque source, respecte robots.txt
   en mode fermé par défaut (fail-closed), est limité en débit et strictement borné : il *découvre* des articles, il
   ne fait pas de copie miroir des sites).
 - **Ciblage :** **Langues**, **Types de source** et **Étiquettes / mots-clés (au moins un)**
-  restreignent les sources concernées par une exécution. **Aperçu des cibles** indique exactement combien de
-  sources correspondent (avec une répartition par langue et par type) *avant* que vous ne lanciez l'exécution.
-- **Démarrer automatiquement au lancement** + **Enregistrer la planification** conservent la configuration.
+  restreignent les sources concernées par une exécution. **Aperçu des cibles** indique combien de
+  sources correspondent aux réglages enregistrés (avec une répartition par langue et par type) *avant* que vous ne lanciez l'exécution.
+- **Enregistrer la planification** enregistre ces réglages. **Démarrer automatiquement au lancement** est enregistré mais sans effet :
+  l'application démarre toujours hors ligne, et la collecte commence lorsque vous passez en ligne.
+- **Revérifier les lois que je suis à chaque passage** (activé par défaut). Pendant que la collecte tourne, les documents juridiques
+  que vous suivez sont récupérés à nouveau sur les serveurs de leurs éditeurs lorsque leur tour est venu : chacun au plus une fois par
+  jour, 5 à 25 par passage, sans un clic pour chaque page. Si un modèle d'IA local est en cours d'exécution, les modifications des lois
+  rédigées dans l'une des langues de l'application sont ensuite résumées, jusqu'à cinq par passage. Cela n'a lieu que lorsque vous êtes
+  en ligne (l'unique fenêtre de consentement), jamais en mode avion, et par le même récupérateur respectueux de robots.txt que tout
+  le reste. Décochez la case pour arrêter la vérification en arrière-plan ; **Suivre les modifications maintenant**, dans
+  Gouvernements → Droit, fonctionne toujours.
 
 **B. Ingestion manuelle.**
 
@@ -1204,8 +1213,7 @@ zoom ＋/－, zoom à la molette, déplacement par glisser, ⛶ agrandir, et les
   proxy, pas au serveur).
 - **Les côtes et les frontières sont incluses :** la géométrie des pays et des côtes est livrée avec l'application
   (Natural Earth, simplifiée) : rien à construire, aucune frontière inventée.
-- **Données OpenStreetMap et rues, avec des limites publiées :** une fois les données
-  OpenStreetMap d'un pays téléchargées (dans les Paramètres), ses objets apparaissent sur cette
+- **Données OpenStreetMap et rues, avec des limites publiées :** une fois l'extrait OpenStreetMap d'un pays **lu dans les données cartographiques de l'application** (le télécharger ne suffit pas : voir **OpenStreetMap** dans les Paramètres), ses objets apparaissent sur cette
   carte, dessinés sur cet ordinateur à partir de ces données — aucun serveur de tuiles, aucun
   autre hôte. Ce qu'une vue dessine est plafonné, et les plafonds sont affichés, pas cachés :
   - jusqu'à **8 000 objets** dans une vue sont dessinés un par un ; au-delà, ils sont dessinés
@@ -1213,7 +1221,7 @@ zoom ＋/－, zoom à la molette, déplacement par glisser, ⛶ agrandir, et les
   - les formes sont simplifiées à environ un pixel d'écran, et au-delà de **60 000 sommets**
     dans une vue chaque forme est dessinée comme son point ;
   - en zoomant sur une vue de **0,2 degré de large ou moins**, la carte dessine les **rues** à
-    partir des routes téléchargées, sous les deux mêmes plafonds (8 000 routes, 60 000 sommets).
+    partir des routes lues dans les données cartographiques, sous les deux mêmes plafonds (8 000 routes, 60 000 sommets).
     Au-delà de l'un ou l'autre, les classes de routes les moins importantes sont omises, une
     classe entière à la fois (les chemins d'abord, les autoroutes en dernier), et la ligne
     d'état de la carte nomme chaque classe omise.
@@ -1649,16 +1657,26 @@ Il comporte six sous-onglets :
     clairement au lieu d'afficher un chiffre.
 - **Carte** — une **carte choroplèthe ooMap** d'un indicateur au choix, avec un sélecteur
   d'année/d'historique ; cliquez sur un pays pour ouvrir son détail dans le sous-onglet Pays.
-- **Droit** — suivi du **droit** (lois, journaux officiels, registres de propriété intellectuelle) à partir de sources officielles
-  du monde entier, en observant comment il évolue dans le temps (ce sont les *modifications qui constituent les données*). Un **miroir
+- **Droit** — suit un **ensemble choisi de documents juridiques officiels** (lois, journaux officiels, registres de propriété intellectuelle) et enregistre comment chacun évolue dans le temps (ce sont les *modifications qui constituent les données*). Un **miroir
   de recherche**, jamais la source qui fait foi et **pas un conseil juridique** — chaque enregistrement renvoie
   à son journal officiel. Un catalogue mondial de véritables sources officielles
   (`legislation.gov.uk`, EUR-Lex, Légifrance, govinfo, WIPO Lex, USPTO, EPO, …) est fourni
-  par défaut. **Suivre les modifications maintenant** récupère les documents suivis via le récupérateur
+  par défaut.
+  Une source de ce catalogue n'est pas une loi suivie : seuls les documents de la liste le sont, sauf ceux marqués « non suivi ». L'écran indique, d'après les comptes enregistrés, combien de documents contient la liste (y compris ceux dont le suivi est arrêté) et pour quelles juridictions. L'application ne rassemble pas encore toutes les lois d'un pays.
+  **Suivre les modifications maintenant** récupère les documents suivis via le récupérateur
   éthique, en stockant une référence puis des **différences** honnêtes, avec un signalement des changements importants ; **Changements
   juridiques signalés** les liste (juridiction · titre · Δ octets · motifs) avec les différences et
   un lien vers la source officielle. La synthèse fait aussi ressortir une piste de **législation type**
   lorsqu'un texte quasi identique apparaît dans plusieurs juridictions.
+  Le texte d'une loi publiée en PDF est lu de la même façon qu'un PDF importé (voir **Documents PDF** dans
+  Paramètres), avec les mêmes limites, et jamais par OCR : dans un PDF qui contient du texte, une page qui n'est qu'une image
+  manque sans aucun avertissement, et un PDF entièrement scanné est refusé avec l'état « aucun texte exploitable ». Lorsqu'une
+  récupération est refusée, rien n'en est stocké : la dernière copie valide reste la version courante, et aucune nouvelle version ni
+  modification n'est enregistrée. Si une limite a arrêté la lecture, si une page n'a pas pu être lue ou si le lecteur s'est arrêté de façon
+  inattendue, l'état de la loi indique « dernière récupération lue incomplètement ; dernière copie valide conservée », avec le moment où
+  cette récupération a été faite (« dernière récupération lue incomplètement ; rien d'enregistré pour l'instant » lorsqu'il n'y a pas de
+  copie antérieure) ; survolez-le pour en voir la raison. Pour un PDF chiffré ou endommagé, l'état indique « autre ». Les quatre résumés du
+  GIEC (Paramètres → Avancé → **Rapports du GIEC**) sont lus de la même façon, également sans OCR.
 - **Statistiques** — le répertoire des producteurs et les chiffres bruts datés par version qui sous-tendent les autres
   sous-onglets, plus **Ajouter les séries au corpus** (voir ci-dessous).
 
@@ -1930,6 +1948,7 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
   que vous avez configuré et est refusée en mode avion.
 - **OpenStreetMap :** choisissez une région de carte (avec une estimation datée en `~GB`) et téléchargez-la
   sous forme de tâche du gestionnaire de tâches, pouvant être reprise et mise en pause (soumise à l'unique fenêtre de consentement réseau).
+  **Télécharger un extrait ne l'ajoute pas aux données cartographiques de l'application.** L'application ne sait pas encore lire un pays pour la première fois ; c'est prévu pour une version ultérieure. Tant qu'aucun pays n'a été lu, le téléchargement ne peut donner qu'un aperçu sommaire sur la carte du monde. Aujourd'hui, la première lecture est une opération manuelle de développeur, pas une fonction prise en charge : application arrêtée, depuis le dossier de l'application et avec son environnement Python activé, `python scripts/osm_ingest.py --extract PATH --country FR` (les téléchargements se trouvent dans le dossier `osm_regions` du dossier de données de l'application ; une bibliothèque chiffrée a aussi besoin de la phrase secrète dans `OO_DB_PASSPHRASE`). Une fois un pays lu, ses lieux, routes et bâtiments peuvent être affichés sur la carte.
 - **Infolettres :** importez des infolettres comme articles — **anonymisées à l'ingestion** (le
   destinataire n'est jamais stocké, les échos du destinataire sont masqués, les paramètres de pistage connus sont supprimés (des jetons propres à chaque destinataire peuvent rester dans un lien)
   et les enveloppes de pistage côté serveur sont signalées ; **rien n'est jamais récupéré**, donc l'import
@@ -1958,6 +1977,33 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
     boîte mail), pour remplacer un lot défectueux par une réimportation propre
     (la restauration est additive, donc laisser les infolettres hors d'une sauvegarde ne les retire jamais — ceci
     les retire).
+- **Documents PDF :** **Importer des documents (PDF)** fait entrer vos propres fichiers PDF dans votre corpus, comme une source à part
+  entière (« PDF importés »). Choisissez des fichiers et cliquez sur **Importer les PDF**, ou indiquez un dossier de cette machine et
+  cliquez sur **Importer le dossier**. Rien n'est récupéré sur le réseau : chaque fichier est lu sur cette machine. Si vous importez de
+  nouveau le même document, il est ignoré.
+  - **Chaque PDF est lu dans un processus séparé, avec des limites.** L'application lit le texte d'un PDF dans un programme séparé qui
+    ne détient aucune clé ni aucun réglage, n'a aucun accès au réseau et ne peut lancer aucun autre programme. Il est arrêté au bout
+    d'environ deux minutes. Sa mémoire est plafonnée à 1 Go sous Linux, et sous Windows lorsque le système permet ce plafond ; sous macOS,
+    la mémoire n'est pas plafonnée, et les limites de temps, de pages et de texte s'appliquent quand même. Au plus
+    deux PDF sont lus à la fois ; les autres attendent leur tour.
+  - **Un PDF dont la lecture échoue sur une page, quelle qu'elle soit, est refusé en entier.** Si une limite arrête la lecture, ou si une
+    page ne peut pas être lue, le fichier entier est refusé et rien n'en est stocké. Le résultat indique combien de fichiers ont été
+    « refusés par une limite de sécurité, non importés » et combien étaient « avec des pages illisibles, non importés »,
+    et donne la raison pour chacun des huit premiers fichiers ignorés, par exemple
+    « Refusé par une limite de sécurité : temps », « Refusé par une limite de sécurité : mémoire »,
+    « Refusé par une limite de sécurité : taille du texte », « Refusé par une limite de sécurité : nombre de pages »,
+    « Refusé par une limite de sécurité : structure du PDF »,
+    « Refusé par une limite de sécurité : une limite du lecteur sur une page »,
+    « {n} pages sur {m} n'ont pas pu être lues ; non enregistré » ou
+    « Le lecteur PDF s'est arrêté de façon inattendue (code {code}) ; non enregistré ». Un tel fichier n'est pas non plus envoyé à l'OCR.
+  - **PDF scannés.** Un PDF sans couche de texte n'est lu par OCR que si l'extra facultatif `[ocr]` et le programme Tesseract
+    sont installés ; le résultat est marqué comme lu à partir d'un scan. L'OCR s'exécute dans le processus de l'application elle-même et
+    dans Tesseract, hors des limites ci-dessus. Il lit au plus les 50 premières pages et saute une page qu'il ne peut pas lire, et
+    le résultat ne le dit pas.
+  - **Pages qui ne sont qu'une image.** Dans un PDF qui contient du texte, une page qui n'est qu'une image compte comme lue : son
+    contenu manque dans le texte stocké, et le résultat ne le dit pas.
+  - **Les copies stockées par des versions antérieures ne sont pas revérifiées.** Avant la 0.7, un PDF comportant des pages illisibles
+    pouvait être importé sans ces pages, sans que rien ne le signale. Ces copies restent telles quelles.
 - **Données & sauvegarde — l'Export / Import unifié :** un seul endroit pour tout sauvegarder, quelle que soit
   la **taille de la base de données**. **Exporter / Sauvegarder…** ouvre une boîte de dialogue : choisissez un **dossier de destination
   ou un disque**, cochez ce qu'il faut inclure (corpus, infolettres importées, modèles de LLM locaux,
@@ -2023,8 +2069,19 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
     lui-même voyage dans votre **prochaine** sauvegarde chiffrée, il accompagne donc le corpus. Il est
     téléchargeable via `GET /api/backup/import-reports` (liste) et
     `GET /api/backup/import-reports/{filename}` (en JSON, ou `?format=md` pour un
-    rendu Markdown lisible) — il n'existe pas encore d'écran dédié dans l'application pour cela,
-    utilisez donc ces points d'accès (ou le navigateur) pour en lire un.
+    rendu Markdown lisible) — ou lisez-les dans **Paramètres → Données & sauvegarde → Historique des imports**, du plus récent au plus
+    ancien, chacun avec un lien **ouvrir le rapport**.
+  - **Sauvegardes laissées de côté par un import.** Lorsqu'un import contient plusieurs sauvegardes et que la phrase secrète donnée
+    n'ouvre pas l'une d'elles (ou que le premier volume d'une sauvegarde ne s'ouvre pas et que sa liste de volumes n'a pas pu être
+    vérifiée), cette sauvegarde est exclue : rien n'en est importé, les autres sauvegardes ne l'attendent pas, et les données
+    volumineuses de son dossier ainsi que les modèles Hugging Face qu'elle contient sont exclus avec elle. Pendant l'import, le
+    gestionnaire de tâches montre combien ont été exclues (**Exclu** : N). Ensuite, elles restent nommées :
+    **Paramètres → Données & sauvegarde → Historique des imports** les liste comme une entrée à part, avec la raison, ce qui a été
+    exclu avec chacune et un lien **ouvrir le rapport** vers un court rapport ; la ligne **Dernière importation** de la fenêtre
+    **Importer** les compte. Ce rapport voyage dans vos sauvegardes comme tout autre rapport d'import. Les fichiers de Diagnostics et de
+    Données de terrain comptent les sauvegardes exclues mais ne les nomment jamais. Pour en faire entrer une, importez-la de nouveau avec
+    la bonne phrase secrète ; si sa liste de volumes n'a pas pu être vérifiée, la sauvegarde elle-même a peut-être changé, et la phrase
+    secrète peut ne pas suffire. S'il ne reste aucune sauvegarde à importer, rien ne démarre et le message dit pourquoi.
   - **Filtrage des non-articles.** Chaque fusion par restauration et chaque import d'infolettres depuis un dossier
     filtre automatiquement les articles qu'il vient d'apporter et **met en quarantaine** — conservés,
     jamais supprimés, et de façon réversible — ceux qui répondent aux mêmes critères de validité d'extraction
@@ -2210,40 +2267,82 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
     (données en RAM uniquement, effacées à la sortie).
     **L’effacement n’est complet que si aucun autre programme n’a la base de données ouverte.** Un programme qui l’a encore ouverte (une deuxième copie de l’application, un outil de base de données) peut réécrire sur le disque les éléments de clé de la base pendant l’effacement. Sous Linux et macOS, l’effacement le recherche, continue d’écraser pendant au plus deux secondes tant qu’il est là, et s’il y est encore à la fin, le résultat indique que l’effacement est peut-être incomplet. Un programme qui a la base de données ouverte mais ne détient aucun verrou dessus à ce moment-là ne peut pas être vu, donc la vérification peut le manquer. Sous Windows, et partout où cette vérification échoue, l’effacement ne peut pas le savoir, et le résultat le dit.
   - **Désinstaller l'application** — supprime le **virtualenv** et les **lanceurs de bureau** de l'application,
-    puis arrête le serveur (confirmation par saisie). Vos **données sont conservées** (utilisez d'abord l'Effacement d’urgence pour
-    les détruire) ; le dossier de l'application est laissé en place, à supprimer manuellement. Équivalent à
+    puis arrête le serveur (confirmation par saisie). Dans le mode par défaut, **Minimal**, vos **données sont conservées** (utilisez
+    d'abord l'Effacement d’urgence pour les détruire) et le dossier de l'application est laissé en place, à supprimer manuellement. Semblable à
     `./install.sh --uninstall` ou à l'icône de bureau **« Uninstall Open Omniscience »** que
     l'installateur crée à côté des deux lanceurs de l'application.
-    Les modes qui suppriment le dossier de l’application ne le suppriment que s’il s’agit du
-    propre dossier d’installation de l’application. Autrement dit : il contient le `install.sh`
-    de l’application, son code et un `pyproject.toml` qui nomme `open-omniscience` ; il n’est
-    pas, et ne contient pas, un dossier de paquets Python ni un autre environnement Python ; il
-    ne se trouve pas dans le dossier d’une installation de Python ; et il n’est pas, et ne
-    contient pas, votre dossier personnel ni la racine d’un disque. Sinon, le dossier est
-    conservé. Le virtualenv qu’il contient est conservé aussi, sauf si le dossier remplit toutes
-    ces conditions : il contient les propres fichiers de l’application ; il ne contient, à son
-    premier niveau, le `.dist-info` d’aucun paquet installé ; il n’est pas un dossier de paquets
-    Python et ne se trouve pas dans un tel dossier ; il ne contient pas le dossier de paquets du
-    Python qui exécute l’application ; et il n’est pas, et ne contient pas, votre dossier
-    personnel ni la racine d’un disque. Autrement dit, le propre virtualenv de l’application est
-    supprimé quand le dossier n’est conservé qu’à cause d’un autre environnement qu’il contient.
-    Un autre environnement situé dans votre dossier de données ou votre magasin en colonnes ne
-    compte pas, et il est conservé ou effacé avec eux. L’aperçu et le résultat disent pourquoi
-    (tant que l’application est verrouillée, il n’y a pas d’aperçu : c’est le résultat qui le
-    dit). Un `.venv` qui est un lien n’est supprimé qu’avec le dossier de l’application, et en
-    tant que lien : le virtualenv vers lequel il pointe n’est jamais supprimé à travers lui et,
-    s’il se trouve dans le dossier de l’application, ce dossier et le lien sont tous deux
-    conservés. Si vous avez installé l’application avec pip à partir
-    d’une wheel ou d’une archive source de la page Releases, supprimez-la avec
-    `pip uninstall open-omniscience` (0.7, ligne 1288 ; les versions précédentes y supprimaient
-    tout le dossier de paquets).
-    La désinstallation ne passe jamais sur un autre disque : tout ce qui, dans un dossier
-    qu’elle supprime, se trouve sur un autre disque ou système de fichiers, est un point de
-    montage ou, sous Windows, est une jonction ou un point de montage de volume, est conservé
-    intact, et l’aperçu et le journal de désinstallation le nomment (0.7, ligne 1289).
-    Votre dossier de données et votre magasin en colonnes eux-mêmes sont effacés en mode
-    sécurisé où qu’ils se trouvent, même sur un autre disque, puisque vous les avez choisis
-    ainsi.
+    Les modes qui suppriment le dossier de l’application ne le suppriment que s’il s’agit du propre
+    dossier d’installation de l’application : il contient le `install.sh` de l’application, son code
+    et un `pyproject.toml` qui nomme `open-omniscience`. Même alors, il est conservé dès que l’un de
+    ces points est vrai : il est un dossier de paquets Python ou se trouve dans un tel dossier ; il
+    contient, à son premier niveau, le `.dist-info` d’un paquet installé ; il contient un dossier de
+    paquets Python ou un autre environnement Python ; il se trouve dans le dossier d’installation du
+    Python qui exécute l’application ; il est, ou contient, votre dossier personnel ou la racine
+    d’un disque. Le propre `.venv` de l’application, et le Python que son installateur a placé dans
+    le dossier pour elle, ne comptent pas dans ces vérifications. Un environnement situé dans votre
+    dossier de données ou votre magasin en colonnes ne compte pas non plus : il reste ou disparaît
+    avec ce dossier.
+    Vos propres fichiers placés dans le dossier de l’application sont supprimés avec lui :
+    déplacez-les d’abord ailleurs.
+    L’aperçu et le résultat disent pourquoi un dossier est conservé (tant que l’application est
+    verrouillée, il n’y a pas d’aperçu : c’est le résultat qui le dit).
+    Le propre virtualenv de l’application est supprimé dans tous les modes, même quand le dossier de
+    l’application est conservé, sauf si ce dossier ne contient pas les propres fichiers de
+    l’application ; s’il est un dossier de paquets Python ou se trouve dans un tel dossier ; s’il
+    contient, à son premier niveau, le `.dist-info` d’un paquet installé ; s’il contient le dossier
+    de paquets du Python qui exécute l’application (le propre `.venv` de l’application et le Python
+    de son installateur mis à part) ; ou s’il est, ou contient, votre dossier personnel ou la racine
+    d’un disque.
+    Un `.venv` qui est un lien n’est supprimé qu’avec le dossier de l’application, et en tant que
+    lien. Le virtualenv vers lequel il pointe n’est jamais supprimé à travers lui ; quand ce
+    virtualenv se trouve dans le dossier de l’application, et non dans votre dossier de données ou
+    votre magasin en colonnes, le dossier de l’application et le lien sont tous deux conservés.
+    Si votre dossier de données ou votre magasin en colonnes se trouve dans le dossier de
+    l’application et reste en place, même après un effacement des données, le reste du dossier de
+    l’application est supprimé autour de lui ; sous Windows, tout le dossier de l’application est
+    alors conservé, sauf le virtualenv.
+    Si vous avez installé l’application avec pip à partir d’une wheel ou d’une archive source de la
+    page Releases, supprimez-la avec `pip uninstall open-omniscience` (0.7, ligne 1288 ; les
+    versions précédentes y supprimaient tout le dossier de paquets).
+    La désinstallation ne passe jamais sur un autre disque : tout ce qui, dans un dossier qu’elle
+    supprime, se trouve sur un autre disque ou système de fichiers, est un point de montage ou, sous
+    Windows, est une jonction ou un point de montage de volume, est conservé intact, et l’aperçu et
+    le journal de désinstallation le nomment (0.7, ligne 1289).
+    La désinstallation propre aux installateurs (`./install.sh --uninstall`, l’icône **« Uninstall
+    Open Omniscience »** et `install.ps1 -Uninstall`) ne supprime jamais le dossier de
+    l’application. Elle supprime le virtualenv et les lanceurs ; `install.ps1` le fait sans demander
+    d’abord, et supprime aussi le Python que l’installateur a téléchargé pour votre compte, si bien
+    qu’une autre copie de l’application qui utilise ce Python cesse de fonctionner. Tous deux posent
+    ensuite la question pour le dossier de données qu’ils trouvent, en général `data` dans le
+    dossier de l’application. Si vous acceptez, tout ce que contient ce dossier est supprimé, vos
+    propres fichiers compris, et rien n’est écrasé au préalable. Lisez le chemin affiché avant
+    d’accepter. Si vous avez choisi un autre emplacement pour vos données, ou un magasin en colonnes
+    séparé, ces données restent normalement en place et le script ne le dit pas : `install.sh` ne
+    propose de les supprimer que si `OO_DATA_DIR` est définie là où vous le lancez, et ne demande
+    rien au sujet des données quand le virtualenv a déjà disparu. Pour effacer ces données, utilisez
+    la propre désinstallation de l’application en mode sécurisé plutôt que le script.
+    Tout ce qui, dans les dossiers qu’il supprime, se trouve sur un autre disque, est un point de
+    montage ou, sous Windows, une jonction ou un point de montage de volume, ou dont l’identité ne
+    peut pas être lue, est conservé, avec les dossiers qui le contiennent. Un lien est supprimé en
+    tant que lien, jamais suivi ; un dossier de données qui est lui-même un lien est conservé, avec
+    ce vers quoi il pointe. À la fin, le script énumère ce qu’il a conservé et pourquoi (0.7, ligne
+    1305).
+    Sous macOS, ni l’application ni le script ne reconnaissent un montage du même disque.
+    Les données de l’application dans votre dossier de données et votre magasin en colonnes sont
+    effacées en mode sécurisé, et en mode **Personnaliser** lorsque vous cochez **Effacer aussi mes
+    données et clés**, où qu’elles se trouvent, même sur un autre disque, puisque vous avez choisi
+    ces emplacements. Si le dossier de données est celui par défaut, s’appelle `OOS data` ou ne
+    contient que des fichiers et dossiers portant les noms de l’application (`cache`, `keys`,
+    `leases`, `models` et `runtime` ne comptent pas comme tels), tout ce qu’il contient est effacé,
+    vos propres fichiers compris, sauf les éléments que l’application ne reconnaît pas dans
+    quelques-uns de ses propres dossiers (comme `keys` et `models`), qui sont laissés et comptés.
+    Tout autre dossier qui contient aussi des fichiers que l’application n’a pas écrits ne perd que
+    les fichiers et dossiers qui portent les noms de l’application (certains de ces dossiers, par
+    exemple `diagnostics`, partent avec tout ce qu’ils contiennent). Il en va de même, dans tous les
+    cas, pour la racine d’un disque, un point de montage, votre dossier personnel, un dossier situé
+    au-dessus de lui ou l’un de ses dossiers standard (comme Documents), et pour un dossier dont
+    l’application ne peut pas lister le contenu. Dans un magasin en colonnes situé hors du dossier
+    de données, seuls les propres fichiers de l’application sont effacés.
     Sous Windows, un fichier OneDrive à la demande, un fichier dédupliqué ou un fichier
     compressé compte comme un fichier ordinaire : l’écrasement sécurisé d’un fichier synchronisé
     avec le cloud peut n’atteindre que la copie locale, et les copies déjà synchronisées dans le
@@ -2307,15 +2406,16 @@ schéma brut de l'API se trouve à `/openapi.json`.
 
 **Rassembler l'actualité sur un sujet et y faire des recherches**
 1. **Paramètres → Avancé → Sources** → vérifiez que les sources pertinentes sont activées (filtrez par pays/étiquette).
-2. **Paramètres → Avancé → Collecte** → cliquez sur **Récupérer le flux** pour chaque source, ou réglez le
-   **planificateur** (scheduler) en mode RSS avec vos **Étiquettes / mots-clés** (Tags/keywords) puis **Démarrer** (ou passez simplement en ligne
-   — la collecte se lance automatiquement).
+2. **Paramètres → Avancé → Collecte** → passez simplement en ligne : la collecte tourne d'elle-même. Pour la restreindre, ouvrez
+   **Avancé (hérité)**, réglez vos **Étiquettes / mots-clés (au moins un)** et cliquez sur **Enregistrer la planification**. Pour lire
+   une seule source maintenant, utilisez **Récupérer le flux** sous **Hérité : ingestion manuelle**.
 3. Cherchez depuis l'**omnibarre** (omnibar) → requête booléenne → **Exporter en CSV/JSON** si besoin.
 
 **Surveiller un sujet en continu, en arrière-plan**
-1. **Paramètres → Avancé → Collecte** → planificateur **Mode : Flux RSS**, réglez **Langues**/**Étiquettes**,
-   **Aperçu des cibles**, réglez un **Intervalle**, cochez **Démarrer automatiquement au lancement**,
-   **Enregistrer** (Save).
+1. **Paramètres → Avancé → Collecte** → ouvrez **Avancé (hérité)**, réglez **Langues** et
+   **Étiquettes / mots-clés (au moins un)**, puis cliquez sur **Enregistrer la planification** : la page montre alors combien de sources
+   correspondent. La collecte enchaîne les passages tant que vous êtes en ligne. L'application démarre toujours hors ligne : repassez donc
+   en ligne après chaque lancement.
 2. Vous pouvez aussi activer **Preuves & possession → Journalisation automatique à l'ingestion** pour que chaque capture soit
    signée dès son arrivée.
 
@@ -2887,6 +2987,18 @@ de l'audit-07). Aucune n'est un bogue ; chacune conditionne la lecture d'un rés
   véritable sauvegarde Open Omniscience, et **Appliquer (Apply)** reste désactivé si la
   vérification préalable échoue. Votre corpus actuel n'est touché dans aucun cas ; la restauration ne fait jamais
   qu'*ajouter*, elle ne remplace jamais.
+- **Un import s'est arrêté avant de lire une sauvegarde.** L'import copie d'abord la bibliothèque de la sauvegarde dans un fichier privé
+  préparé à cet effet et travaille sur cette copie. Si la copie est inutilisable, cette sauvegarde n'est pas importée et rien n'en
+  parvient dans votre bibliothèque. Dans un import de plusieurs sauvegardes, les suivantes continuent, mais les sauvegardes fusionnées juste
+  avant et pas encore enregistrées sont abandonnées elles aussi : la liste dit lesquelles, et les importer de nouveau est sans risque. Le
+  message donne la raison ; trois des raisons possibles sont :
+  - « La copie préparée de la sauvegarde était ouverte ailleurs dans cette application, donc rien n'y a été lu. » : une autre partie de
+    l'application avait encore la copie ouverte. Elle peut la libérer dans un instant, ou seulement au redémarrage de l'application.
+    L'application ne réessaie pas d'elle-même.
+  - « Un autre programme utilise la copie préparée de la sauvegarde. » : un autre programme retient la copie. Fermez-le, puis importez
+    de nouveau.
+  - « La copie de la sauvegarde n'a pas pu être préparée pour l'import, donc rien n'y a été lu. » : l'application n'a pas pu préparer la
+    copie, par exemple parce que ce système ne lui donne aucun moyen de vérifier quels fichiers elle a ouverts.
 - **Le dump Wikipédia est énorme.** `enwiki` pèse des dizaines de Go. Utilisez d'abord **Estimer la taille (Estimate size)** ;
   la plupart des éditions sont bien plus petites, et vous n'avez pas besoin d'un dump pour le suivi des modifications.
 
@@ -3467,7 +3579,7 @@ différence + sa provenance (revid, auteur de la modification, horodatage), qui 
 - **Fait :** schéma (`wiki_pages`, `wiki_revisions` ; migration `d4e5f6a7b8c9`) ;
   l'analyseur de l'API MediaWiki + le client en direct (`mediawiki.py`, `client.py`) ; la
   logique de signalement des modifications (`flagging.py`) ; le client ORES (`ores.py`) ; l'orchestrateur
-  de suivi (`track.py`, stockage version de référence + différences) ; le mode `wiki` du planificateur ;
+  de suivi (`track.py`, stockage version de référence + différences) ; la voie Wikipédia à côté de la collecte des flux ;
   l'**API** (`/api/wiki/*`) et **Paramètres → Wikipédia** (liste de suivi, suivre maintenant,
   fil des modifications signalées, visualiseur de différences) ; le **téléchargeur de versions de référence hors ligne**
   (`dumps.py` — par langue, reprenable, sonde de taille), désormais piloté par un **sélecteur
@@ -3488,11 +3600,10 @@ de révision publiques ; rien n'est récupéré tant que le suivi ne s'exécute 
 
 ## Droit mondial — suivi des modifications des lois, journaux officiels et PI
 
-> **État :** `0.06` Phase E — livrée. La verticale du §5 : un « Wikipédia du droit ».
+> **État :** `0.06` Phase E. Le suivi des modifications d'un ensemble choisi de documents est livré ; la collecte de toutes les lois d'un pays n'est pas encore construite (voir plus bas).
 > Réutilise le moteur de suivi des modifications (`src/wiki`) et les moteurs partagés de `src/signals/`.
 
-Rassembler le **droit** — lois, législation, journaux officiels, registres de PI — à partir de
-sources officielles du monde entier, et **suivre son évolution dans le temps**. Le droit est public dans
+Suivre un ensemble choisi de **documents juridiques officiels** — lois, législation, journaux officiels, registres de PI — et **la façon dont chacun change dans le temps**. Le droit est public dans
 de nombreux pays et change par voie d'amendement, si bien que les données *sont la différence* : ce qui a changé, et quand.
 
 ### Activé par défaut — un catalogue mondial de vraies sources officielles
@@ -3525,8 +3636,9 @@ Pour chaque document suivi, la première récupération réussie constitue la **
 (« la loi telle qu'elle était à la date X »). Chaque récupération ultérieure dont le *texte visible normalisé*
 diffère enregistre une révision portant la variation en octets, une **différence** unifiée plafonnée par rapport à la
 version de référence, et un **indicateur de changement important** honnête (qui réutilise les seuils de signalement du wiki).
-Lancez-le depuis l'**onglet Gouvernements → sous-onglet Droit** (« Suivre les modifications maintenant ») ou via le
-planificateur d'arrière-plan (mode `law`). Toute récupération passe par le chemin **éthique,
+Lancez-le depuis l'**onglet Gouvernements → sous-onglet Droit** (« Suivre les modifications maintenant ») ou en
+arrière-plan pendant que la collecte tourne (Paramètres → Avancé → Collecte → **Revérifier les lois que je suis à chaque
+passage**). Toute récupération passe par le chemin **éthique,
 fermé par défaut vis-à-vis de robots.txt**.
 
 ### Lire une loi à partir du XML de l'éditeur lui-même (sources structurées)

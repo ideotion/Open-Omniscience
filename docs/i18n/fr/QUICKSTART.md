@@ -128,7 +128,8 @@ open-omniscience                   # serve at http://127.0.0.1:8000
 
 Variables d'environnement utiles : `OO_DATA_DIR` (emplacement de la base SQLite et des données), `OO_HOST`/`OO_PORT`,
 `OO_FETCH_MIN_INTERVAL` (délai de politesse par hôte, en secondes), `OO_AUDIT_DIR` (le dossier des journaux de l'application,
-`audit/` dans le dossier de l'application par défaut ; l'effacement d'urgence y efface les fichiers journaux de l'application, et aussi dans le propre `audit/` du dossier de l'application).
+`audit/` dans le dossier de l'application par défaut ; l'effacement d'urgence y efface les fichiers journaux de l'application, et aussi dans le propre `audit/` du dossier de l'application ;
+dans un checkout git, chaque fichier au premier niveau de ce propre `audit/`).
 
 ### Sous Tails
 

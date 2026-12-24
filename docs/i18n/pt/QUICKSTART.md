@@ -128,7 +128,8 @@ open-omniscience                   # serve at http://127.0.0.1:8000
 
 Variáveis de ambiente úteis: `OO_DATA_DIR` (onde ficam o banco SQLite + os dados), `OO_HOST`/`OO_PORT`,
 `OO_FETCH_MIN_INTERVAL` (intervalo de cortesia por host, em segundos), `OO_AUDIT_DIR` (a pasta de logs do aplicativo, `audit/` na
-pasta do aplicativo por padrão; o apagamento de emergência apaga ali os arquivos de log do aplicativo, e também no próprio `audit/` da pasta do aplicativo).
+pasta do aplicativo por padrão; o apagamento de emergência apaga ali os arquivos de log do aplicativo, e também no próprio `audit/` da pasta do aplicativo;
+em um checkout git, todos os arquivos no nível superior desse `audit/` próprio).
 
 ### No Tails
 

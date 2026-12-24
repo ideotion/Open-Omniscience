@@ -437,7 +437,8 @@ Alembic 配置在**仓库根目录**（`alembic.ini`、`migrations/`）。Alembi
   实际抓取所用的主机，未记录时为空（JSON 导出中对应的字段为 `fetched_host`）；然后是
   `Feed Entry Date (no date of its own)`（第 457 行）；然后是 `Cap Applied` 和 `Matches Total`
   （第 1137 行，R1080：是否触及了搜索上限或 id 集合的上限，以及在能够计数时的确切
-  匹配数；受上限限制的文件名为 `articles-capped.csv`）。
+  匹配数；受上限限制的文件名为 `articles-capped.csv`；这两个值也会通过标头
+  `X-OO-Cap-Applied` 和 `X-OO-Matches-Total` 发送（第 1259 行），因此没有任何数据行的文件也会说明它们）。
 - **引用图**（`/api/links/export.graphml`、`.json`）：谁引用谁的关系图
   （已存储的文章 → 外部可注册域名）。**只有计数——没有推断出的
   可信度，没有评分**；注意事项就嵌入在文件本身中。GraphML 可在

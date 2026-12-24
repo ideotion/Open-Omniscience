@@ -438,7 +438,8 @@ Las exportaciones legibles por máquina llevan un contrato estable y autodescrip
   sus redirecciones, vacío cuando no se registró (la exportación JSON lo lleva como `fetched_host`); después
   `Feed Entry Date (no date of its own)` (fila 457); después `Cap Applied` y `Matches Total`
   (fila 1137, R1080: si se aplicó el tope de la búsqueda o el límite del conjunto de ids, y el número
-  exacto de coincidencias cuando pudo contarse; un archivo recortado se llama `articles-capped.csv`).
+  exacto de coincidencias cuando pudo contarse; un archivo recortado se llama `articles-capped.csv`; los dos valores van también en las cabeceras
+  `X-OO-Cap-Applied` y `X-OO-Matches-Total`, fila 1259, de modo que un archivo sin ninguna fila también los indica).
 - **Grafo de citas** (`/api/links/export.graphml`, `.json`): el grafo de quién cita a quién
   (artículos almacenados → dominios registrables externos). **Solo recuentos: ninguna credibilidad
   inferida, ninguna puntuación**; la advertencia va incrustada en el propio archivo. GraphML se abre en

@@ -438,7 +438,8 @@ Maschinenlesbare Exporte tragen einen stabilen, selbstbeschreibenden Vertrag (Sc
   Weiterleitungen abgerufen wurde, leer, wenn nicht erfasst (der JSON-Export führt ihn als `fetched_host`); dann
   `Feed Entry Date (no date of its own)` (Zeile 457); dann `Cap Applied` und `Matches Total`
   (Zeile 1137, R1080: ob die Obergrenze der Suche oder die Grenze der ID-Menge griff, und die exakte
-  Zahl der Treffer, wenn sie gezählt werden konnte; eine gekappte Datei heißt `articles-capped.csv`).
+  Zahl der Treffer, wenn sie gezählt werden konnte; eine gekappte Datei heißt `articles-capped.csv`; beide Werte stehen auch in den Headern
+  `X-OO-Cap-Applied` und `X-OO-Matches-Total`, Zeile 1259, sodass auch eine Datei ohne Zeile sie angibt).
 - **Zitationsgraph** (`/api/links/export.graphml`, `.json`): der Graph „wer zitiert wen“
   (gespeicherte Artikel → externe registrierbare Domains). **Nur Zählwerte — keine abgeleitete
   Glaubwürdigkeit, keine Bewertungen**; der Vorbehalt ist in die Datei selbst eingebettet. GraphML lässt sich in

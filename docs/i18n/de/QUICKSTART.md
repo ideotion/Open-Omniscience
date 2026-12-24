@@ -128,7 +128,8 @@ open-omniscience                   # serve at http://127.0.0.1:8000
 
 Nützliche Umgebungsvariablen: `OO_DATA_DIR` (wo die SQLite-Datenbank + die Daten liegen), `OO_HOST`/`OO_PORT`,
 `OO_FETCH_MIN_INTERVAL` (Höflichkeitsverzögerung pro Host, in Sekunden), `OO_AUDIT_DIR` (der Protokollordner der App,
-standardmäßig `audit/` im Ordner der App; die Notfall-Löschung löscht die Protokolldateien der App dort, und auch im eigenen `audit/` des App-Ordners).
+standardmäßig `audit/` im Ordner der App; die Notfall-Löschung löscht die Protokolldateien der App dort, und auch im eigenen `audit/` des App-Ordners;
+in einem Git-Checkout jede Datei auf der obersten Ebene dieses eigenen `audit/`).
 
 ### Unter Tails
 

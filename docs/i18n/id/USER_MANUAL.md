@@ -306,7 +306,7 @@ Siklus intinya adalah:
 
 1. **Pengaturan → Lanjutan → Sumber** — katalog sedunia sudah terisi; tambahkan sumber Anda sendiri jika mau.
 2. **Pengaturan → Lanjutan → Pengumpulan** — ambil feed RSS suatu sumber atau tempelkan URL satu artikel.
-   Atau biarkan **penjadwal** melakukannya secara otomatis pada selang waktu tertentu. Pengumpulan memerlukan
+   Atau biarkan **penjadwal** melakukannya sendiri, putaran demi putaran, selama Anda daring. Pengumpulan memerlukan
    jaringan: tombol pesawat di bilah atas harus mati, dan mematikannya akan meminta persetujuan Anda
    terlebih dahulu.
 3. **Beranda** dan **Feed** — baca apa yang masuk: Beranda sebagai sinyal terukur (Petunjuk), Feed sebagai
@@ -665,21 +665,31 @@ pengatur waktu. Kontrol:
 - **Mulai / Hentikan / Kikis sekarang** — berjalan terus-menerus, berhenti, atau menjalankan satu putaran
   segera. Pil status menampilkan `running` / `running — scrape in progress` /
   `stopped` dan waktu jalan berikutnya; baris di bawahnya menampilkan rekapitulasi putaran terakhir.
-- **Interval (menit)** dan penggeser **Kecepatan pengumpulan** (target laju unduh).
+- **Interval (menit)** tidak berpengaruh selama pengumpulan berjalan terus-menerus, yang merupakan bawaan. Penggeser
+  **Kecepatan pengumpulan** menetapkan target laju unduh.
   Aplikasi mengukur laju unduhnya sendiri yang sebenarnya dan menaikkan atau menurunkan jumlah host
   yang dihubungi bersamaan untuk mengikuti target Anda, serta mundur secara otomatis ketika CPU, memori, atau
   satu-satunya penulis terenkripsi menjadi batasnya; kesopanan per host tidak pernah dikorbankan demi kecepatan.
   *(Tidak ada batas "sumber maksimum per putaran" — seiring waktu setiap sumber tercakup, sehingga tidak ada yang
   terabaikan.)*
-- **Mode:** *Umpan RSS*, *Perayapan rekursif*, *Pasar (aturan harga)*, atau *Wikipedia
-  (halaman yang dipantau)*. Memilih **perayapan** memunculkan **Kedalaman perayapan** dan **Maks. halaman /
-  sumber** (perayap tetap berada di dalam domain milik setiap sumber, mematuhi robots.txt
-  secara gagal-tertutup, dibatasi lajunya, dan dibatasi secara ketat — ia *menemukan* artikel, ia
-  tidak mencerminkan seluruh situs).
+- **Tidak ada mode yang perlu dipilih:** umpan, perayapan terbatas, pasar, hukum, dan Wikipedia berjalan
+  berdampingan. **Kedalaman perayapan** dan **Maks. halaman / sumber** membatasi perayapan, yang tidak pernah
+  melewati kedalaman 2 atau 20 halaman per sumber, berapa pun yang Anda masukkan (perayap tetap berada di dalam domain
+  milik setiap sumber, mematuhi robots.txt secara gagal-tertutup, dibatasi lajunya, dan dibatasi secara ketat — ia
+  *menemukan* artikel, ia tidak mencerminkan seluruh situs).
 - **Penargetan:** **Bahasa**, **Jenis sumber**, dan **Tag / kata kunci (cocok salah satu)**
-  mempersempit sumber mana yang disentuh oleh satu putaran. **Pratinjau target** menunjukkan dengan tepat berapa banyak
-  sumber yang cocok (dengan rincian menurut bahasa dan jenis) *sebelum* Anda menjalankannya.
-- **Mulai otomatis saat diluncurkan** + **Simpan jadwal** menyimpan konfigurasi secara permanen.
+  mempersempit sumber mana yang disentuh oleh satu putaran. **Pratinjau target** menunjukkan berapa banyak
+  sumber yang cocok dengan pengaturan yang tersimpan (dengan rincian menurut bahasa dan jenis) *sebelum* Anda
+  menjalankannya.
+- **Simpan jadwal** menyimpan pengaturan ini. **Mulai otomatis saat diluncurkan** ikut tersimpan tetapi tidak
+  berpengaruh: aplikasi selalu dimulai dalam keadaan luring, dan pengumpulan dimulai ketika Anda daring.
+- **Periksa ulang undang-undang yang saya pantau pada setiap putaran** (aktif secara bawaan). Selama pengumpulan
+  berjalan, dokumen hukum yang Anda pantau diambil lagi dari server penerbitnya ketika sudah waktunya, paling banyak
+  sekali sehari untuk masing-masing dan 5 hingga 25 per putaran, tanpa klik untuk setiap halaman. Jika model AI lokal
+  sedang berjalan, perubahan pada undang-undang dalam salah satu bahasa aplikasi kemudian diringkas, hingga lima per
+  putaran. Ini hanya terjadi setelah Anda daring (satu-satunya popup persetujuan), tidak pernah dalam mode pesawat, dan
+  melalui pengambil yang sama yang mematuhi robots seperti semua hal lainnya. Hapus centangnya untuk menghentikan
+  pemeriksaan latar belakang; **Lacak perubahan sekarang** di Pemerintah → Hukum tetap berfungsi.
 
 **B. Penelanan manual.**
 
@@ -1091,8 +1101,7 @@ zoom ＋/－, zoom dengan roda tetikus, geser dengan seret, ⛶ perbesar, dan pe
   proksi, bukan server).
 - **Garis pantai & perbatasan sudah disertakan:** geometri negara/garis pantai disertakan bersama aplikasi
   (Natural Earth, disederhanakan) — tidak ada yang perlu dibangun, tidak ada perbatasan yang direka.
-- **Data OpenStreetMap dan jalan, dengan batas yang dipublikasikan:** setelah Anda mengunduh data
-  OpenStreetMap suatu negara (di Pengaturan), objek-objeknya muncul di peta ini, digambar di
+- **Data OpenStreetMap dan jalan, dengan batas yang dipublikasikan:** setelah ekstrak OpenStreetMap suatu negara **dibaca ke data peta aplikasi** (mengunduhnya saja tidak cukup: lihat **OpenStreetMap** di Pengaturan), objek-objeknya muncul di peta ini, digambar di
   komputer ini dari data tersebut — tanpa server ubin, tanpa host lain. Jumlah yang digambar satu
   tampilan dibatasi, dan batasnya dinyatakan, tidak disembunyikan:
   - hingga **8.000 objek** dalam satu tampilan digambar satu per satu; lebih dari itu digambar
@@ -1100,7 +1109,7 @@ zoom ＋/－, zoom dengan roda tetikus, geser dengan seret, ⛶ perbesar, dan pe
   - bentuk disederhanakan hingga sekitar satu piksel layar, dan di atas **60.000 verteks** dalam
     satu tampilan setiap bentuk digambar sebagai titiknya;
   - saat diperbesar ke tampilan **selebar 0,2 derajat atau kurang**, peta menggambar **jalan** dari
-    ruas jalan yang diunduh dengan dua batas yang sama (8.000 ruas, 60.000 verteks). Di atas salah
+    ruas jalan yang dibaca ke data peta dengan dua batas yang sama (8.000 ruas, 60.000 verteks). Di atas salah
     satunya, kelas jalan yang paling tidak penting ditinggalkan satu kelas utuh setiap kali
     (jalan setapak lebih dulu, jalan tol terakhir), dan baris status peta menyebut setiap kelas
     yang ditinggalkan.
@@ -1533,16 +1542,28 @@ berubah. Tab ini memiliki enam subtab:
     hal itu secara terus terang alih-alih menampilkan angka.
 - **Peta** — **choropleth ooMap** dari indikator yang dapat dipilih dengan pemilih
   tahun/riwayat; klik sebuah negara untuk membuka detailnya di subtab Negara.
-- **Hukum** — melacak **hukum** (undang-undang, lembaran negara, catatan kekayaan intelektual) dari sumber resmi
-  di seluruh dunia, memantau bagaimana ia berubah seiring waktu (*perubahannya adalah data*). Sebuah **cermin
+- **Hukum** — mengikuti **sekumpulan dokumen hukum resmi yang dipilih** (undang-undang, lembaran negara, catatan kekayaan intelektual) dan mencatat bagaimana masing-masing berubah seiring waktu (*perubahannya adalah data*). Sebuah **cermin
   riset**, tidak pernah menjadi sumber otoritatif dan **bukan nasihat hukum** — setiap catatan menautkan
   kembali ke lembaran negara resminya. Katalog sumber resmi nyata di seluruh dunia
   (`legislation.gov.uk`, EUR-Lex, Légifrance, govinfo, WIPO Lex, USPTO, EPO, …) disediakan
-  secara bawaan. **Lacak perubahan sekarang** mengambil dokumen yang dilacak melalui pengambil
+  secara bawaan.
+  Sumber di katalog itu bukan berarti undang-undang yang diikuti: hanya dokumen dalam daftar yang diikuti, kecuali yang ditandai "tidak dilacak". Layar menyatakan, dari hitungan yang tersimpan, berapa dokumen yang ada dalam daftar (termasuk yang pelacakannya dihentikan) dan untuk yurisdiksi mana. Aplikasi ini belum mengumpulkan semua undang-undang suatu negara.
+  **Lacak perubahan sekarang** mengambil dokumen yang dilacak melalui pengambil
   etis, menyimpan versi dasar lalu **diff** yang jujur dengan tanda perubahan besar; **Perubahan
   hukum yang ditandai** mencantumkannya (yurisdiksi · judul · Δ bita · alasan) dengan diff dan
   tautan ke sumber resmi. Ringkasan juga memunculkan Petunjuk **legislasi-model**
   ketika teks yang nyaris identik muncul di berbagai yurisdiksi.
+  Teks undang-undang yang diterbitkan sebagai PDF dibaca dengan cara yang sama seperti PDF yang diimpor (lihat
+  **Dokumen PDF** di Pengaturan), dengan batas yang sama, dan tidak pernah dengan OCR: dalam PDF yang memiliki teks,
+  halaman yang hanya berupa gambar hilang tanpa pemberitahuan, dan PDF yang seluruhnya hasil pindai ditolak dengan
+  status "tidak ada teks yang dapat digunakan". Bila suatu pengambilan ditolak, tidak ada apa pun darinya yang disimpan:
+  salinan baik terakhir tetap menjadi yang berlaku dan tidak ada versi atau perubahan baru yang dicatat. Jika suatu
+  batas menghentikan pembacaan, ada halaman yang tidak dapat dibaca, atau pembaca berhenti secara tak terduga, status
+  undang-undang itu berbunyi "pengambilan terakhir tidak terbaca sepenuhnya; salinan baik terakhir disimpan" beserta
+  waktu pengambilan itu dilakukan ("pengambilan terakhir tidak terbaca sepenuhnya; belum ada yang disimpan" bila tidak
+  ada salinan sebelumnya); arahkan kursor ke sana untuk melihat alasannya. PDF yang terenkripsi atau rusak berstatus
+  "lainnya". Keempat ringkasan IPCC (Pengaturan → Lanjutan → **Laporan IPCC**) dibaca dengan cara yang sama, juga tanpa
+  OCR.
 - **Statistik** — direktori produsen dan angka mentah berversi yang mendasari subtab
   lainnya, ditambah **Tambahkan seri ke korpus** (di bawah).
 
@@ -1815,6 +1836,7 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
   transport yang Anda konfigurasi dan ditolak dalam mode pesawat.
 - **OpenStreetMap:** pilih wilayah peta (dengan perkiraan `~GB` bertanggal) dan unduh
   sebagai tugas pengelola tugas yang dapat dilanjutkan dan dijeda (dijaga oleh satu-satunya dialog persetujuan jaringan).
+  **Mengunduh ekstrak tidak menambahkannya ke data peta aplikasi.** Aplikasi belum dapat membaca suatu negara untuk pertama kali; ini direncanakan untuk versi mendatang. Selama belum ada negara yang dibaca, unduhan hanya dapat memberikan pratinjau kasar di peta dunia. Saat ini pembacaan pertama adalah langkah manual untuk pengembang, bukan fitur yang didukung: saat aplikasi berhenti, dari folder aplikasi dan dengan lingkungan Python-nya aktif, `python scripts/osm_ingest.py --extract PATH --country FR` (unduhan ada di folder `osm_regions` dalam folder data aplikasi; pustaka terenkripsi juga memerlukan frasa sandi di `OO_DB_PASSPHRASE`). Setelah suatu negara dibaca, tempat, jalan, dan bangunannya dapat ditampilkan di peta.
 - **Buletin:** impor buletin sebagai artikel — **dianonimkan saat penyerapan** (penerima
   tidak pernah disimpan, gema penerima disamarkan, parameter pelacak yang dikenal dibuang (token khusus tiap penerima bisa tersisa di tautan),
   dan pembungkus pelacak sisi server ditandai; **tidak ada yang pernah diambil dari jaringan**, sehingga mengimpor
@@ -1843,6 +1865,34 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
     kotak surat) dari korpus aktif, untuk mengganti kumpulan yang bermasalah dengan impor ulang yang bersih
     (pemulihan bersifat aditif, jadi tidak menyertakan buletin dalam cadangan tidak pernah menghapusnya — tindakan ini
     yang menghapusnya).
+- **Dokumen PDF:** **Impor dokumen (PDF)** memasukkan berkas PDF Anda sendiri ke korpus Anda, sebagai sumber
+  tersendiri ("PDF terimpor"). Pilih berkas lalu tekan **Impor PDF**, atau berikan sebuah folder di mesin ini lalu
+  tekan **Impor folder**. Tidak ada yang diambil dari jaringan: setiap berkas dibaca di mesin ini. Jika dokumen yang sama diimpor lagi, dokumen itu dilewati.
+  - **Setiap PDF dibaca dalam proses terpisah yang dibatasi.** Aplikasi membaca teks PDF dalam program terpisah yang
+    tidak memegang kunci, pengaturan, maupun jaringan apa pun, dan tidak boleh memulai program lain. Program itu
+    dihentikan setelah sekitar dua menit. Memorinya dibatasi 1 GB di Linux, dan di Windows bila sistem mengizinkan
+    pembatasan itu; di macOS memori tidak dibatasi, dan batas waktu, halaman, serta teks tetap berlaku. Paling banyak
+    dua PDF dibaca sekaligus; yang lain menunggu giliran.
+  - **PDF yang pembacaannya gagal pada halaman mana pun ditolak seluruhnya.** Jika suatu batas menghentikan pembacaan,
+    atau jika ada halaman yang tidak dapat dibaca, seluruh berkas ditolak dan tidak ada apa pun darinya yang disimpan.
+    Hasilnya menyatakan berapa banyak berkas yang "ditolak oleh batas keamanan, tidak diimpor" dan berapa banyak yang
+    "berisi halaman yang tidak dapat dibaca, tidak diimpor", dan memberikan alasan untuk masing-masing dari delapan
+    berkas pertama yang dilewati, misalnya
+    "Ditolak oleh batas keamanan: waktu", "Ditolak oleh batas keamanan: memori",
+    "Ditolak oleh batas keamanan: ukuran teks", "Ditolak oleh batas keamanan: jumlah halaman",
+    "Ditolak oleh batas keamanan: struktur PDF", "Ditolak oleh batas keamanan: batas pembaca pada satu halaman",
+    "{n} dari {m} halaman tidak dapat dibaca; tidak disimpan", atau
+    "Pembaca PDF berhenti secara tak terduga (kode {code}); tidak disimpan". Berkas seperti itu juga tidak dikirim ke
+    OCR.
+  - **PDF hasil pindai.** PDF tanpa lapisan teks dibaca dengan OCR hanya bila ekstra opsional `[ocr]` dan program
+    Tesseract terpasang; hasilnya ditandai sebagai dibaca dari hasil pindai. OCR berjalan di dalam proses aplikasi
+    sendiri dan di Tesseract, di luar batas-batas di atas. OCR membaca paling banyak 50 halaman pertama dan melewati
+    halaman yang tidak dapat dibacanya, dan hasilnya tidak menyatakan hal itu.
+  - **Halaman yang hanya berupa gambar.** Dalam PDF yang memiliki teks, halaman yang hanya berupa gambar dihitung
+    sebagai terbaca: isinya tidak ada dalam teks yang disimpan, dan hasilnya tidak menyatakan hal itu.
+  - **Salinan yang disimpan oleh versi sebelumnya tidak diperiksa ulang.** Sebelum 0.7, PDF dengan beberapa halaman yang
+    tidak terbaca dapat diimpor tanpa halaman-halaman itu, tanpa pemberitahuan apa pun. Salinan seperti itu tetap
+    seperti adanya.
 - **Data & cadangan — Ekspor / Impor terpadu:** satu tempat untuk mencadangkan semuanya, pada
   **ukuran basis data berapa pun**. **Ekspor / Cadangkan…** membuka dialog: pilih **folder
   atau drive tujuan**, centang apa yang disertakan (korpus, buletin yang diimpor, model LLM lokal,
@@ -1908,8 +1958,20 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
     itu sendiri ikut dalam cadangan terenkripsi Anda **berikutnya**, sehingga ia ikut bepergian bersama korpus. Laporan dapat
     diunduh melalui `GET /api/backup/import-reports` (daftar) dan
     `GET /api/backup/import-reports/{filename}` (sebagai JSON, atau `?format=md` untuk
-    tampilan Markdown yang mudah dibaca) — belum ada layar khusus di dalam aplikasi untuk itu,
-    jadi gunakan endpoint tersebut (atau peramban) untuk membacanya.
+    tampilan Markdown yang mudah dibaca) — atau baca di **Pengaturan → Data & cadangan → Riwayat impor**, yang terbaru lebih dulu,
+    masing-masing dengan tautan **buka laporan**.
+  - **Cadangan yang dikecualikan oleh suatu impor.** Bila suatu impor memuat beberapa cadangan dan frasa sandi yang
+    diberikan tidak membuka salah satunya (atau volume pertama suatu cadangan tidak terbuka dan daftar volumenya tidak
+    dapat diperiksa), cadangan itu dikecualikan: tidak ada apa pun darinya yang diimpor, cadangan lain tidak
+    menunggunya, dan data besar di foldernya serta model Hugging Face yang dibawanya ikut dikecualikan bersamanya.
+    Selama impor berjalan, pengelola tugas menampilkan berapa banyak yang dikecualikan (**Dikecualikan**: N). Setelahnya
+    cadangan itu tetap disebutkan: **Pengaturan → Data & cadangan → Riwayat impor** mencantumkannya sebagai entri
+    tersendiri, dengan alasannya, apa yang dikecualikan bersama masing-masing, dan tautan **buka laporan** ke laporan
+    singkat; baris **Impor terakhir** di jendela **Impor** menghitungnya. Laporan itu ikut dalam cadangan Anda seperti
+    setiap laporan impor lainnya. Berkas Diagnostik dan Data lapangan menghitung cadangan yang dikecualikan tetapi tidak
+    pernah menyebutkan namanya. Untuk memasukkannya, impor lagi dengan frasa sandi yang benar; jika daftar volumenya
+    tidak dapat diperiksa, cadangan itu sendiri mungkin telah berubah, dan frasa sandi mungkin tidak cukup. Jika tidak
+    ada cadangan yang tersisa untuk diimpor, tidak ada yang dimulai dan pesannya menyatakan alasannya.
   - **Penyaringan non-artikel.** Setiap penggabungan-pemulihan dan impor buletin dari folder
     secara otomatis menyaring artikel yang baru dibawanya masuk dan **mengarantina** — disimpan,
     tidak pernah dihapus, dan dapat dibatalkan — artikel apa pun yang cocok dengan kriteria
@@ -2094,39 +2156,70 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
     tidak dapat dipulihkan pada SSD/flash — untuk itu, gunakan enkripsi disk penuh (LUKS/Qubes/Tails)
     dan musnahkan kuncinya. Tersedia juga CLI `panic` dan mode jalan `--ephemeral`
     (data hanya di RAM, dihapus saat keluar).
-    **Penghapusan hanya lengkap bila tidak ada program lain yang membuka basis data.** Program yang masih membukanya (salinan kedua aplikasi, alat basis data) dapat menulis kembali materi kunci basis data ke disk selama penghapusan berjalan. Di Linux dan macOS penghapusan mencarinya, terus menimpa hingga dua detik selama program itu ada, dan jika masih ada di akhir, hasilnya menyatakan penghapusan mungkin tidak lengkap. Program yang membuka basis data tetapi tidak memegang kunci apa pun padanya pada saat itu tidak dapat terlihat, jadi pemeriksaan dapat melewatkannya. Di Windows, dan di mana pun pemeriksaan itu gagal, penghapusan tidak dapat mengetahuinya, dan hasilnya menyatakan hal itu.
+    **Penghapusan hanya lengkap bila tidak ada program lain yang membuka basis data.** Program yang masih membukanya (salinan kedua aplikasi, alat basis data) dapat menulis kembali materi kunci basis data ke disk selama penghapusan berjalan. Di Linux dan macOS penghapusan mencarinya, terus menimpa hingga dua detik selama program itu ada, dan jika masih ada di akhir, hasilnya menyatakan penghapusan mungkin tidak lengkap. Program yang membuka basis data tetapi tidak memegang penguncian (lock) apa pun padanya pada saat itu tidak dapat terlihat, jadi pemeriksaan dapat melewatkannya. Di Windows, dan di mana pun pemeriksaan itu gagal, penghapusan tidak dapat mengetahuinya, dan hasilnya menyatakan hal itu.
   - **Hapus instalasi aplikasi** — menghapus **virtualenv** dan **peluncur desktop** aplikasi,
-    lalu menghentikan server (dikonfirmasi dengan mengetik). **Data Anda tetap disimpan** (gunakan Hapus darurat terlebih dahulu untuk
-    memusnahkannya); folder aplikasi dibiarkan di tempatnya untuk dihapus secara manual. Setara dengan
+    lalu menghentikan server (dikonfirmasi dengan mengetik). Dalam mode bawaan **Minimal**, **data Anda tetap disimpan** (gunakan Hapus darurat
+    terlebih dahulu untuk memusnahkannya) dan folder aplikasi dibiarkan di tempatnya untuk dihapus secara manual. Mirip dengan
     `./install.sh --uninstall` atau ikon desktop **“Copot Open Omniscience” (“Uninstall Open Omniscience”)** yang dibuat
     pemasang di samping dua peluncur aplikasi.
     Mode yang menghapus folder aplikasi hanya menghapusnya bila folder itu adalah folder pemasangan milik
-    aplikasi sendiri. Artinya, folder itu berisi `install.sh` aplikasi, kodenya, dan sebuah `pyproject.toml`
-    yang menyebut `open-omniscience`; folder itu bukan, dan tidak berisi, folder paket Python atau lingkungan
-    Python lain; tidak berada di dalam folder suatu instalasi Python; dan bukan, serta tidak berisi, folder
-    rumah Anda atau akar sebuah drive. Jika tidak demikian, folder itu dipertahankan. Virtualenv di dalamnya
-    juga dipertahankan, kecuali bila folder itu memenuhi semua syarat ini: berisi berkas milik aplikasi sendiri;
-    tidak berisi `.dist-info` milik paket terpasang mana pun di tingkat teratasnya; bukan folder paket Python
-    dan tidak berada di dalam folder semacam itu; tidak berisi folder paket milik Python yang menjalankan
-    aplikasi; serta bukan dan tidak berisi folder rumah Anda atau akar sebuah drive. Dengan kata lain,
-    virtualenv milik aplikasi sendiri dihapus bila folder itu dipertahankan hanya karena ada lingkungan lain di
-    dalamnya. Lingkungan lain yang berada di dalam folder data atau penyimpanan kolom Anda tidak dihitung, dan
-    dipertahankan atau dihapus bersama keduanya. Pratinjau dan hasilnya menyatakan alasannya (saat aplikasi
-    terkunci tidak ada pratinjau: hasilnya yang menyatakannya). `.venv` yang berupa tautan hanya dihapus bersama
-    folder aplikasi, sebagai tautan: virtualenv yang ditunjuknya tidak pernah dihapus melalui tautan itu, dan
-    bila virtualenv itu berada di dalam folder aplikasi, folder aplikasi dan tautan itu sama-sama dipertahankan.
-    Jika Anda memasang aplikasi dengan pip dari wheel atau arsip sumber di halaman Releases, hapus dengan
+    aplikasi sendiri: folder itu berisi `install.sh` aplikasi, kodenya, dan sebuah `pyproject.toml` yang menyebut
+    `open-omniscience`. Meski demikian, folder itu tetap dipertahankan bila salah satu dari hal berikut benar: folder itu
+    adalah, atau berada di dalam, folder paket Python; folder itu berisi `.dist-info` milik paket terpasang di tingkat
+    teratasnya; folder itu berisi folder paket Python atau lingkungan Python lain; folder itu berada di dalam folder
+    pemasangan Python yang menjalankan aplikasi; folder itu adalah, atau berisi, folder rumah Anda atau akar sebuah drive.
+    `.venv` milik aplikasi sendiri, dan Python yang ditempatkan pemasangnya di folder itu untuk aplikasi, tidak dihitung
+    dalam pemeriksaan ini. Begitu pula lingkungan di dalam folder data atau penyimpanan kolom Anda: lingkungan itu
+    dipertahankan atau dihapus mengikuti folder tersebut.
+    Berkas milik Anda di folder aplikasi ikut dihapus bersamanya: pindahkan dahulu ke luar.
+    Pratinjau dan hasilnya menyatakan mengapa suatu folder dipertahankan (saat aplikasi terkunci tidak ada pratinjau:
+    hasilnya yang menyatakannya).
+    Virtualenv milik aplikasi sendiri dihapus dalam setiap mode, juga bila folder aplikasi dipertahankan, kecuali bila
+    folder itu tidak berisi berkas milik aplikasi sendiri; adalah, atau berada di dalam, folder paket Python; berisi
+    `.dist-info` milik paket terpasang di tingkat teratasnya; berisi folder paket milik Python yang menjalankan aplikasi
+    (di luar `.venv` milik aplikasi sendiri dan Python dari pemasangnya); atau adalah, atau berisi, folder rumah Anda atau
+    akar sebuah drive.
+    `.venv` yang berupa tautan hanya dihapus bersama folder aplikasi, sebagai tautan. Virtualenv yang ditunjuknya tidak
+    pernah dihapus melalui tautan itu; bila virtualenv itu berada di dalam folder aplikasi, dan tidak di dalam folder data
+    atau penyimpanan kolom Anda, folder aplikasi dan tautan itu sama-sama dipertahankan.
+    Jika folder data atau penyimpanan kolom Anda berada di dalam folder aplikasi dan tetap ada, bahkan setelah penghapusan
+    data, sisa folder aplikasi dihapus di sekelilingnya; di Windows, seluruh folder aplikasi dalam hal itu dipertahankan,
+    kecuali virtualenv. Jika Anda memasang aplikasi dengan pip dari wheel atau arsip sumber di halaman Releases, hapus dengan
     `pip uninstall open-omniscience` (0.7, baris 1288; rilis sebelumnya menghapus seluruh folder paket
     di sana).
     Pencopotan tidak pernah masuk ke disk lain: apa pun di dalam folder yang dihapusnya yang berada di disk atau
     sistem berkas lain, yang merupakan titik kait (mount point), atau yang di Windows merupakan junction atau titik
     kait volume, dipertahankan tanpa disentuh, dan pratinjau serta log pencopotan menyebutkannya (0.7, baris 1289).
-    Folder data dan penyimpanan kolom Anda itu sendiri dihapus dalam mode Aman di mana pun letaknya, bahkan di disk lain,
-    karena Anda sendiri yang memilihnya.
+    Pencopotan milik pemasang sendiri (`./install.sh --uninstall`, ikon
+    **“Copot Open Omniscience” (“Uninstall Open Omniscience”)**, dan `install.ps1 -Uninstall`) tidak pernah menghapus folder aplikasi. Pencopotan itu menghapus
+    virtualenv dan peluncurnya; `install.ps1` melakukannya tanpa bertanya terlebih dahulu, dan juga menghapus Python yang
+    diunduh pemasang untuk akun Anda, sehingga salinan lain aplikasi yang memakai Python itu berhenti berfungsi. Keduanya
+    kemudian menanyakan tentang folder data yang ditemukannya, biasanya `data` di folder aplikasi. Jika Anda setuju, semua
+    isi folder itu dihapus, termasuk berkas milik Anda, dan tidak ada yang ditimpa terlebih dahulu. Baca jalur yang
+    ditampilkannya sebelum Anda setuju. Jika Anda memilih tempat lain untuk data Anda, atau penyimpanan kolom yang
+    terpisah, data itu biasanya tetap ada dan skrip tidak menyatakannya: `install.sh` menawarkan penghapusannya hanya bila
+    `OO_DATA_DIR` ditetapkan di tempat Anda menjalankannya, dan tidak menanyakan apa pun tentang data bila virtualenv sudah
+    tidak ada. Untuk menghapus data itu, gunakan pencopotan milik aplikasi sendiri dalam mode Aman, bukan skrip itu.
+    Apa pun di dalam folder yang dihapus skrip yang berada di disk lain, yang merupakan titik kait, yang di Windows merupakan
+    junction atau titik kait volume, atau yang identitasnya tidak dapat dibaca, dipertahankan, beserta folder-folder yang
+    memuatnya. Tautan dihapus sebagai tautan, tidak pernah diikuti; folder data yang merupakan tautan dipertahankan,
+    beserta apa yang ditunjuknya. Di akhir, skrip mencantumkan apa yang dipertahankannya dan alasannya (0.7, baris 1305).
+    Di macOS, baik aplikasi maupun skrip tidak mengenali pengaitan (mount) dari disk yang sama.
+    Data aplikasi di folder data dan penyimpanan kolom Anda dihapus dalam mode Aman, dan juga dalam Sesuaikan bila
+    Anda mencentang **Hapus juga data dan kunci saya**, di mana pun letaknya, bahkan di disk lain, karena Anda sendiri yang
+    memilih tempat itu. Jika folder data adalah folder bawaan, bernama `OOS data`, atau tidak berisi apa pun selain berkas
+    dan folder dengan nama-nama aplikasi (`cache`, `keys`, `leases`, `models`, dan `runtime` tidak dihitung sebagai nama
+    seperti itu), semua isinya dihapus, termasuk berkas milik Anda, kecuali item yang tidak dikenali aplikasi di dalam
+    beberapa foldernya sendiri (seperti `keys` dan `models`), yang dibiarkan dan dihitung. Dalam kasus berikut, hanya
+    berkas dan folder yang memakai nama-nama aplikasi yang dihapus (sebagian folder ini, misalnya `diagnostics`, terhapus
+    beserta seluruh isinya): folder lain mana pun yang juga berisi berkas yang tidak ditulis aplikasi; dan, apa pun
+    keadaannya, akar sebuah drive, titik kait, folder rumah Anda, folder di atasnya atau salah satu folder standarnya
+    (seperti Dokumen), serta folder yang isinya tidak dapat didaftar aplikasi. Dalam penyimpanan kolom yang berada di luar
+    folder data, hanya berkas milik aplikasi sendiri yang dihapus.
     Di Windows, placeholder OneDrive, berkas yang dideduplikasi, atau berkas terkompresi dihitung sebagai berkas biasa:
     penimpaan mode Aman atas berkas yang disinkronkan ke cloud mungkin hanya menjangkau salinan lokal, dan salinan yang
     sudah disinkronkan ke cloud tidak disentuh.
-    Jika Anda memilih mode yang juga menghapus data Anda, penghapusan itu berjalan setelah aplikasi berhenti dan mencatat apa yang dilakukannya di `.open-omniscience-uninstall.log` di folder rumah Anda. Penghapusan itu juga hanya lengkap bila tidak ada program lain yang membuka basis data: log menyatakan kapan program lain masih membukanya, atau kapan penghapusan tidak dapat memeriksanya (di Windows tidak pernah bisa). Program yang membuka basis data tetapi tidak memegang kunci apa pun padanya pada saat itu tidak dapat terlihat, jadi pemeriksaan dapat melewatkannya.
+    Jika Anda memilih mode yang juga menghapus data Anda, penghapusan itu berjalan setelah aplikasi berhenti dan mencatat apa yang dilakukannya di `.open-omniscience-uninstall.log` di folder rumah Anda. Penghapusan itu juga hanya lengkap bila tidak ada program lain yang membuka basis data: log menyatakan kapan program lain masih membukanya, atau kapan penghapusan tidak dapat memeriksanya (di Windows tidak pernah bisa). Program yang membuka basis data tetapi tidak memegang penguncian (lock) apa pun padanya pada saat itu tidak dapat terlihat, jadi pemeriksaan dapat melewatkannya.
 
   **Keduanya juga berfungsi saat aplikasi terkunci, tanpa frasa sandi** (0.7, R1032): layar
   buka kunci menampilkan **Hapus tanpa membuka kunci**, dengan hapus darurat dan pencopotan pemasangan serta
@@ -2182,15 +2275,16 @@ API mentah ada di `/openapi.json`.
 
 **Mengumpulkan berita tentang suatu topik lalu mencarinya**
 1. **Pengaturan → Lanjutan → Sumber** → pastikan sumber yang relevan sudah diaktifkan (saring menurut negara/tag).
-2. **Pengaturan → Lanjutan → Pengumpulan** → klik **Ambil umpan** untuk tiap sumber, atau atur
-   **penjadwal (scheduler)** ke mode RSS dengan **Tag / kata kunci** Anda lalu **Mulai** (atau cukup sambungkan ke internet
-   — pengumpulan berjalan otomatis).
+2. **Pengaturan → Lanjutan → Pengumpulan** → cukup sambungkan ke internet: pengumpulan berjalan dengan sendirinya. Untuk
+   mempersempitnya, buka **Lanjutan (lama)**, atur **Tag / kata kunci (cocok salah satu)** Anda, lalu tekan
+   **Simpan jadwal**. Untuk membaca satu sumber sekarang, gunakan **Ambil umpan** di bawah **Lama: telan manual**.
 3. Cari dari **omnibar** → kueri Boolean → **Ekspor CSV/JSON (Export CSV/JSON)** bila perlu.
 
 **Memantau suatu bidang liputan secara terus-menerus di latar belakang**
-1. **Pengaturan → Lanjutan → Pengumpulan** → penjadwal **Mode: Umpan RSS**, atur **Bahasa**/**Tag**,
-   **Pratinjau target**, atur **Interval**, centang **Mulai otomatis saat diluncurkan**,
-   **Simpan (Save)**.
+1. **Pengaturan → Lanjutan → Pengumpulan** → buka **Lanjutan (lama)**, atur **Bahasa** dan
+   **Tag / kata kunci (cocok salah satu)**, lalu tekan **Simpan jadwal**: halaman itu kemudian menunjukkan berapa banyak
+   sumber yang cocok. Pengumpulan berjalan putaran demi putaran selama Anda daring. Aplikasi selalu dimulai dalam
+   keadaan luring, jadi sambungkan lagi ke internet setiap kali aplikasi diluncurkan.
 2. Jika mau, aktifkan **Bukti & kustodi → Catat otomatis saat menelan** agar setiap tangkapan
    ditandatangani begitu masuk.
 
@@ -2763,6 +2857,19 @@ pengungkapan"). Tidak satu pun merupakan bug; masing-masing menentukan cara memb
   cadangan Open Omniscience yang asli, dan **Terapkan (Apply)** tetap nonaktif jika verifikasi
   bertahap gagal. Korpus Anda saat ini tidak tersentuh dalam kedua kasus; pemulihan hanya pernah
   *menambah*, tidak pernah menggantikan.
+- **Impor berhenti sebelum membaca suatu cadangan.** Impor terlebih dahulu menyalin pustaka cadangan ke berkas
+  persiapan pribadi dan bekerja pada salinan itu. Jika salinan itu tidak dapat dipakai, cadangan tersebut tidak diimpor
+  dan tidak ada apa pun darinya yang mencapai pustaka Anda. Dalam impor beberapa cadangan, cadangan berikutnya tetap
+  dilanjutkan, tetapi cadangan yang digabungkan tepat sebelumnya dan belum tersimpan juga dibatalkan: daftarnya
+  menyatakan yang mana, dan mengimpornya lagi aman. Pesannya memberikan alasan; tiga di antara yang mungkin adalah:
+  - "Salinan cadangan yang disiapkan sedang terbuka di bagian lain aplikasi ini, jadi tidak ada yang dibaca darinya.":
+    bagian lain aplikasi masih membuka salinan itu. Bagian itu mungkin melepaskannya sebentar lagi, atau baru ketika
+    aplikasi dimulai ulang. Aplikasi tidak mencoba lagi dengan sendirinya.
+  - "Program lain sedang menggunakan salinan cadangan yang disiapkan.": program lain memegang salinan itu. Tutup program
+    itu, lalu impor lagi.
+  - "Salinan cadangan tidak dapat disiapkan untuk impor, jadi tidak ada yang dibaca darinya.": aplikasi tidak dapat
+    menyiapkan salinan itu, misalnya karena sistem ini tidak memberinya cara untuk memeriksa berkas mana yang sedang
+    dibukanya.
 - **Dump Wikipedia sangat besar.** `enwiki` berukuran puluhan GB. Gunakan **Perkirakan ukuran (Estimate size)** terlebih dahulu;
   sebagian besar edisi jauh lebih kecil, dan Anda tidak memerlukan dump untuk pelacakan perubahan.
 
@@ -3343,7 +3450,7 @@ diff + provenansnya (revid, penyunting, stempel waktu), yang tersambung ke
 - **Selesai:** skema (`wiki_pages`, `wiki_revisions`; migrasi `d4e5f6a7b8c9`);
   parser MediaWiki API + klien langsung (`mediawiki.py`, `client.py`); logika
   penandaan suntingan (`flagging.py`); klien ORES (`ores.py`); orkestrator
-  pelacakan (`track.py`, penyimpanan baseline + delta); mode `wiki` penjadwal;
+  pelacakan (`track.py`, penyimpanan baseline + delta); jalur Wikipedia di samping pengumpulan umpan;
   **API** (`/api/wiki/*`) dan **Pengaturan → Wikipedia** (daftar pantauan, lacak sekarang,
   umpan perubahan yang ditandai, penampil diff); **pengunduh baseline luring**
   (`dumps.py` — per bahasa, dapat dilanjutkan, pemeriksa ukuran) yang kini digerakkan oleh **pemilih
@@ -3364,11 +3471,10 @@ revisi publik; tidak ada yang diambil sampai pelacakan berjalan.
 
 ## Hukum dunia — pelacakan perubahan untuk undang-undang, lembaran negara & HKI
 
-> **Status:** `0.06` Fase E — sudah dirilis. Vertikal §5: sebuah "Wikipedia untuk hukum."
+> **Status:** `0.06` Fase E. Pelacakan perubahan untuk sekumpulan dokumen yang dipilih sudah dirilis; pengumpulan semua undang-undang suatu negara belum dibangun (lihat di bawah).
 > Memakai ulang mesin pelacakan perubahan (`src/wiki`) dan mesin bersama `src/signals/`.
 
-Menghimpun **hukum** — undang-undang, peraturan perundang-undangan, lembaran negara resmi, catatan HKI — dari
-sumber resmi di seluruh dunia, dan **melacak bagaimana hukum itu berubah dari waktu ke waktu**. Hukum bersifat publik di
+Mengikuti sekumpulan **dokumen hukum resmi** yang dipilih — undang-undang, peraturan perundang-undangan, lembaran negara resmi, catatan HKI — dan **melacak bagaimana masing-masing berubah dari waktu ke waktu**. Hukum bersifat publik di
 banyak negara dan berubah melalui amandemen, sehingga datanya *adalah diff itu sendiri*: apa yang berubah, kapan.
 
 ### Aktif secara bawaan — katalog sumber resmi nyata dari seluruh dunia
@@ -3400,8 +3506,9 @@ Untuk setiap dokumen yang dilacak, pengambilan pertama yang berhasil adalah **ba
 ("hukum sebagaimana adanya pada tanggal X"). Setiap pengambilan berikutnya yang *teks tampaknya yang dinormalisasi*
 berbeda mencatat sebuah revisi yang membawa delta byte, **diff** terpadu yang dibatasi ukurannya terhadap
 baseline, dan **bendera perubahan besar** yang jujur (memakai ulang ambang penandaan wiki).
-Jalankan dari **tab Pemerintah → subtab Hukum** ("Lacak perubahan sekarang") atau melalui
-penjadwal latar belakang (mode `law`). Semua pengambilan melewati jalur yang **etis
+Jalankan dari **tab Pemerintah → subtab Hukum** ("Lacak perubahan sekarang") atau di
+latar belakang selama pengumpulan berjalan (Pengaturan → Lanjutan → Pengumpulan → **Periksa ulang undang-undang yang saya
+pantau pada setiap putaran**). Semua pengambilan melewati jalur yang **etis
 dan gagal-tertutup terhadap robots**.
 
 ### Membaca undang-undang dari XML milik penerbitnya sendiri (sumber terstruktur)

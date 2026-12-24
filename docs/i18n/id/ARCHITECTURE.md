@@ -438,7 +438,8 @@ Ekspor yang dapat dibaca mesin membawa kontrak yang stabil dan menjelaskan dirin
   pengalihannya, kosong bila tidak tercatat (ekspor JSON membawanya sebagai `fetched_host`); lalu
   `Feed Entry Date (no date of its own)` (baris 457); lalu `Cap Applied` dan `Matches Total`
   (baris 1137, R1080: apakah batas pencarian atau batas set id berlaku, dan jumlah persis
-  kecocokan bila jumlah itu dapat dihitung; file yang terbatasi bernama `articles-capped.csv`).
+  kecocokan bila jumlah itu dapat dihitung; file yang terbatasi bernama `articles-capped.csv`; kedua nilai itu juga dikirim sebagai header
+  `X-OO-Cap-Applied` dan `X-OO-Matches-Total`, baris 1259, sehingga file tanpa baris pun tetap menyatakannya).
 - **Graf sitasi** (`/api/links/export.graphml`, `.json`): graf siapa-mengutip-siapa
   (artikel tersimpan → domain eksternal yang dapat didaftarkan). **Hanya jumlah — tanpa kredibilitas
   yang disimpulkan, tanpa skor**; catatan peringatannya tertanam dalam berkas itu sendiri. GraphML dapat dibuka di

@@ -128,7 +128,8 @@ open-omniscience                   # serve at http://127.0.0.1:8000
 
 Variabel lingkungan yang berguna: `OO_DATA_DIR` (lokasi DB SQLite + data), `OO_HOST`/`OO_PORT`,
 `OO_FETCH_MIN_INTERVAL` (jeda kesopanan per host, dalam detik), `OO_AUDIT_DIR` (folder log aplikasi, secara bawaan `audit/` di
-folder aplikasi; hapus darurat menghapus file log aplikasi di sana, dan juga di `audit/` milik folder aplikasi itu sendiri).
+folder aplikasi; hapus darurat menghapus file log aplikasi di sana, dan juga di `audit/` milik folder aplikasi itu sendiri;
+dalam checkout git, setiap file di tingkat teratas `audit/` milik folder itu sendiri).
 
 ### Di Tails
 
