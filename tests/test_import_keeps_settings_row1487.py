@@ -76,7 +76,7 @@ def test_the_four_settings_files_are_the_state_files_that_are_not_the_calendar()
 @pytest.mark.parametrize("online", [True, False])
 @pytest.mark.parametrize("signature", ["verified", "unsigned"])
 def test_no_settings_file_is_placed_and_the_defaults_stay_in_force(tmp_path, live, monkeypatch, signature, online):
-    """Online or in airplane mode: an import made while online would have applied the planted settings at once."""
+    """An import does not look at the network state: the result is the same online and in airplane mode."""
     from src import ingest
     from src.backup.merge import merge_side_files
 
