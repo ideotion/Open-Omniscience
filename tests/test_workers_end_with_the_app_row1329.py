@@ -24,6 +24,7 @@ from pathlib import Path
 import psutil
 import pytest
 
+from src.analytics import reindex_parallel as R
 from src.monitoring import parent_watch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,15 +32,9 @@ _METHODS = [m for m in ("forkserver", "spawn") if m in multiprocessing.get_all_s
 _LINUX = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the kernel's signal on the parent's pipe is Linux's")
 
 
-# Run in the workers, so they are importable names of this module.
-def arm_at_once() -> None:
-    parent_watch._ARM_AFTER_S = 0.1
-    parent_watch.end_with_parent()
-
-
+# Run in the workers, so it is an importable name of this module.
 def hold_the_interpreter_lock() -> None:
     """One regular expression that never comes back: the C call keeps the lock, so no thread of the worker runs again."""
-    time.sleep(1.0)  # past the arming
     print("STUCK", flush=True)
     re.match(r"(a+)+$", "a" * 64 + "b")
 
@@ -69,16 +64,17 @@ time.sleep(120)
 """
 # A pool built for one window, killed while that window runs.
 _ONE_WINDOW = _HEAD + """
-threading.Thread(target=rp.precompute_batch, args=([(*t[:1], t[1] * 400, *t[2:]) for t in TASKS],),
+threading.Thread(target=rp.precompute_batch, args=([(t[0], t[1] * 1500, *t[2:]) for t in TASKS],),
                  kwargs={"extractor": get_extractor("baseline"), "workers": 2}, daemon=True).start()
 while not (rp._LIVE_POOLS and len(next(iter(rp._LIVE_POOLS))._processes or ()) == 2):
     time.sleep(0.02)
 report(next(iter(rp._LIVE_POOLS)))
 time.sleep(120)
 """
+# A worker whose FIRST task never comes back (a resumed job hands the same bad article to a fresh worker).
 _BUSY = _HEAD + """
-pool = ProcessPoolExecutor(max_workers=1, mp_context=rp._POOL_CTX, initializer=T.arm_at_once)
-pool.submit(T.hold_the_interpreter_lock)
+pool = ProcessPoolExecutor(max_workers=1, mp_context=rp._POOL_CTX, initializer=rp._worker_init, initargs=("baseline", None))
+stuck = pool.submit(T.hold_the_interpreter_lock)
 report(pool)
 time.sleep(120)
 """
@@ -89,13 +85,19 @@ def _start(script: str, method: str) -> subprocess.Popen:
     return subprocess.Popen([sys.executable, "-c", script, method], cwd=ROOT, env=env, stdout=subprocess.PIPE, text=True)
 
 
-def _line(proc: subprocess.Popen, start: str) -> str:
-    """The first output line that begins with ``start``; a child that hangs is killed, which ends the read."""
+def _lines(proc: subprocess.Popen, starts: tuple[str, ...]) -> dict[str, str]:
+    """The first output line for each of ``starts``, in whichever order they come (a worker and its server write to one pipe).
+    A child that hangs is killed, which ends the read."""
     assert proc.stdout is not None
+    got: dict[str, str] = {}
     guard = threading.Timer(120, proc.kill)
     guard.start()
     try:
-        return next((ln for ln in proc.stdout if ln.startswith(start)), "")
+        for ln in proc.stdout:
+            got.update({s: ln for s in starts if ln.startswith(s) and s not in got})
+            if len(got) == len(starts):
+                break
+        return got
     finally:
         guard.cancel()
 
@@ -111,16 +113,17 @@ def _left(family: list[psutil.Process]) -> list[int]:
     return out
 
 
-def _kill_and_look(proc: subprocess.Popen, workers: int, *, wait_for: str | None = None) -> None:
+def _kill_and_look(proc: subprocess.Popen, workers: int, *, stuck: bool = False) -> None:
     """Kill the stand-in server; every process it had started, the forkserver and the resource tracker included, must end."""
     family: list[psutil.Process] = []
     try:
-        line = _line(proc, "PIDS ")
-        assert line, "the stand-in server ended before it had a pool"
-        pids = json.loads(line[5:])
+        starts = ("PIDS ", "STUCK") if stuck else ("PIDS ",)
+        got = _lines(proc, starts)
+        assert set(got) == set(starts), "the stand-in server ended before it had a pool"
+        pids = json.loads(got["PIDS "][5:])
         assert len(pids) == workers
-        if wait_for:
-            assert _line(proc, wait_for)
+        if stuck:
+            time.sleep(0.5)  # from the line to well inside the expression
         family = psutil.Process(proc.pid).children(recursive=True)
         assert set(pids) <= {p.pid for p in family}
         proc.kill()
@@ -137,7 +140,7 @@ def _kill_and_look(proc: subprocess.Popen, workers: int, *, wait_for: str | None
         proc.communicate()
 
 
-@pytest.mark.parametrize("method", _METHODS)
+@pytest.mark.parametrize("method", [*_METHODS, *(["fork"] if sys.platform.startswith("linux") else [])])
 def test_the_kept_pools_idle_workers_end_when_the_server_is_killed(method):
     """MUTATION TARGET: ``end_with_parent()`` taken out of ``_worker_init``."""
     _kill_and_look(_start(_KEPT, method), 2)
@@ -149,18 +152,20 @@ def test_a_window_in_flight_ends_when_the_server_is_killed(method):
 
 
 @_LINUX
-def test_a_worker_stuck_in_one_regular_expression_ends_when_the_server_is_killed():
-    """The watching thread cannot run while the expression holds the interpreter lock; the kernel's signal ends the process.
-    MUTATION TARGET: ``_arm_kernel_signal`` not called."""
-    _kill_and_look(_start(_BUSY, "forkserver"), 1, wait_for="STUCK")
+@pytest.mark.parametrize("method", [*_METHODS, "fork"])
+def test_a_worker_stuck_in_one_regular_expression_ends_when_the_server_is_killed(method):
+    """Its very first task: the watching thread cannot run while the expression holds the interpreter lock, so the kernel's signal
+    must be ready before any task is. MUTATION TARGET: ``end_even_when_busy()`` taken out of ``_worker_init``."""
+    _kill_and_look(_start(_BUSY, method), 1, stuck=True)
 
 
 @pytest.mark.parametrize("method", _METHODS)
 def test_a_watched_worker_goes_on_working_and_ends_normally_while_its_server_lives(method):
-    """The watch must never end a healthy worker: past the arming it still answers, is the same process, and leaves with code 0."""
+    """The watch must never end a healthy worker: it still answers, is the same process, and leaves with code 0."""
     from concurrent.futures import ProcessPoolExecutor
 
-    pool = ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context(method), initializer=arm_at_once)
+    pool = ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context(method), initializer=R._worker_init,
+                               initargs=("baseline", None))
     first = pool.submit(os.getpid).result(60)
     worker = pool._processes[first]
     for _ in range(5):
@@ -170,10 +175,24 @@ def test_a_watched_worker_goes_on_working_and_ends_normally_while_its_server_liv
     assert worker.exitcode == 0
 
 
+def test_a_pool_given_up_on_leaves_no_worker_behind():
+    """A window that broke or timed out abandons its pool. The executor forgets its processes at ``shutdown``, so they are listed
+    before it. MUTATION TARGET: the list read after the shutdown (a wedged worker then stays for as long as the app runs)."""
+    from concurrent.futures import ProcessPoolExecutor
+
+    pool = ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context(_METHODS[0]))
+    pool.submit(os.getpid).result(60)
+    pool.submit(time.sleep, 60)
+    worker = next(iter(pool._processes.values()))
+    R._abandon_pool(pool)
+    worker.join(20)
+    assert not worker.is_alive()
+
+
 def test_the_app_itself_is_never_watched():
     """The serial path runs in the server: there is no parent to watch, and nothing may end it."""
     before = {t.name for t in threading.enumerate()}
-    assert parent_watch.end_with_parent() is False
+    assert parent_watch.end_with_parent() is False and parent_watch.end_even_when_busy() is False
     assert "oo-parent-watch" not in {t.name for t in threading.enumerate()} - before
 
 

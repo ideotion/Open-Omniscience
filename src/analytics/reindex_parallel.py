@@ -86,7 +86,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from src.analytics.extract import ExtractedTerm
-from src.monitoring.parent_watch import end_with_parent
+from src.monitoring.parent_watch import end_even_when_busy, end_with_parent
 from src.monitoring.secret_scrub import log_failure, record_text
 
 _LOG = logging.getLogger(__name__)
@@ -432,6 +432,9 @@ def _abandon_pool(pool: ProcessPoolExecutor) -> None:
     still alive. A leaked worker is strictly better than a hung import.
     """
     _unregister_pool(pool)
+    # Taken BEFORE the shutdown, which forgets them (``_processes`` becomes None): read after it, the list was always empty and a
+    # wedged worker kept its memory for as long as the app ran (row 1329).
+    workers = list((getattr(pool, "_processes", None) or {}).values())
     try:
         pool.shutdown(wait=False, cancel_futures=True)
     except Exception as exc:  # noqa: BLE001 - teardown must never mask the original failure
@@ -439,7 +442,7 @@ def _abandon_pool(pool: ProcessPoolExecutor) -> None:
     # Private attribute by necessity: there is no public API for "stop waiting
     # and kill", and leaving a deadlocked worker alive would keep its share of
     # the memory that most likely caused the deadlock in the first place.
-    for worker in list((getattr(pool, "_processes", None) or {}).values()):
+    for worker in workers:
         try:
             if worker.is_alive():
                 worker.terminate()
@@ -620,6 +623,8 @@ def _worker_init(extractor_name: str, gazetteer: dict[str, str] | None) -> None:
     from src.analytics.extract import get_extractor
 
     _worker_extractor = get_extractor(extractor_name, gazetteer=gazetteer)
+    # Last, before the first task: a killed server now ends this worker inside one long expression too (Linux).
+    end_even_when_busy()
 
 
 def _extract_www(content: str, language: str | None, www_ctx) -> dict | None:

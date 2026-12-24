@@ -15,7 +15,13 @@ is gone. A thread waits on it and ends the process. The forkserver and the resou
 when the last process holding its pipe does.
 
 LINUX, A WORKER THAT IS BUSY. That thread needs the interpreter lock, and one long regular expression keeps it. So the same pipe is
-also set to raise SIGIO when its write end closes, whose default action, taken by the kernel, is to end the process.
+also set to raise SIGIO when its write end closes, whose default action, taken by the kernel, is to end the process. A WRITE to the
+pipe raises SIGIO too, and the last bytes written there are the ones the worker was started with, so the signal is ignored while the
+worker builds what it needs (:func:`end_with_parent`, called first) and lethal from just before its first task
+(:func:`end_even_when_busy`, called last).
+
+THE ``fork`` FALLBACK. A worker forked later inherits the write ends of the ones before it, so there the workers end one after the
+other, the last one first.
 
 WHY NOT ``PR_SET_PDEATHSIG``. It follows the THREAD that made the child, not the process: a pool started from a helper thread would
 lose its healthy workers when that thread ends. And a worker's parent is the forkserver, not the app.
@@ -37,13 +43,10 @@ from typing import Any
 
 _LOG = logging.getLogger(__name__)
 
-#: How long after the worker's start the kernel signal is armed. SIGIO is raised by a WRITE to the pipe as well, and the last bytes the
-#: parent writes there are the ones this process was started with; nothing is written after. The thread covers these seconds.
-_ARM_AFTER_S = 5.0
 
-
-def _arm_kernel_signal(fd: int) -> bool:
-    """Linux: have the kernel end this process when the last write end of the pipe ``fd`` closes. Returns whether it is armed."""
+def _raise_sigio_when_the_parent_goes(fd: int) -> bool:
+    """Linux: have the kernel raise SIGIO here when the last write end of the pipe ``fd`` closes; ignored until
+    :func:`end_even_when_busy`. Returns whether it is set."""
     if not sys.platform.startswith("linux"):
         return False  # macOS ignores SIGIO by default; Windows has neither
     try:
@@ -51,29 +54,50 @@ def _arm_kernel_signal(fd: int) -> bool:
 
         if signal.getsignal(signal.SIGIO) is not signal.SIG_DFL:
             return False  # somebody else's handler or an inherited "ignore": the thread alone then
+        signal.signal(signal.SIGIO, signal.SIG_IGN)
         fcntl.fcntl(fd, fcntl.F_SETOWN, os.getpid())
         fcntl.fcntl(fd, fcntl.F_SETFL, fcntl.fcntl(fd, fcntl.F_GETFL) | os.O_ASYNC)
         return True
     except (OSError, ValueError, AttributeError) as exc:
-        _LOG.debug("the kernel's parent signal could not be armed (%s); the watching thread stands", type(exc).__name__)
+        _LOG.debug("the kernel's parent signal could not be set (%s); the watching thread stands", type(exc).__name__)
         return False
 
 
-def _end_when_gone(parent: Any) -> None:
-    parent.join(_ARM_AFTER_S)
-    if parent.is_alive():
-        _arm_kernel_signal(parent.sentinel)
-        parent.join()  # returns at once when the parent ended between the two lines above
+def _end() -> None:
     # No cleanup on purpose: a worker owns no file and no database, and the process its handlers would report to is gone.
     os._exit(1)
+
+
+def _end_when_gone(parent: Any) -> None:
+    parent.join()
+    _end()
+
+
+#: Whether this process set the pipe's signal itself, so that only then its action is changed.
+_signal_set = False
 
 
 def end_with_parent() -> bool:
     """Called first in a pool worker: from here on this process ends when the one that started it is gone.
 
     A no-op (False) in a process ``multiprocessing`` did not start, so the serial path can never end the app itself."""
+    global _signal_set
     parent = multiprocessing.parent_process()
     if parent is None:
         return False
     threading.Thread(target=_end_when_gone, args=(parent,), name="oo-parent-watch", daemon=True).start()
+    _signal_set = _raise_sigio_when_the_parent_goes(parent.sentinel)
+    return True
+
+
+def end_even_when_busy() -> bool:
+    """Called last in a worker's start, before its first task: from here on the kernel's signal ends it too (Linux).
+
+    Returns whether it does. A parent that went while the signal was ignored is looked for once, after the change."""
+    parent = multiprocessing.parent_process()
+    if parent is None or not _signal_set:
+        return False
+    signal.signal(signal.SIGIO, signal.SIG_DFL)
+    if not parent.is_alive():
+        _end()
     return True
