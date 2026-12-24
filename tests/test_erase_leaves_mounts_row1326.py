@@ -184,12 +184,13 @@ def test_the_pages_say_it_and_never_call_it_clean():
 @pytest.mark.skipif(sys.platform != "win32", reason="a junction is Windows's")
 @pytest.mark.parametrize("held", [False, True], ids=["free", "a name held open"])
 def test_what_a_real_junction_leads_to_is_kept_on_windows(base, tmp_path, held):
-    """``mklink /J``: the junction goes as a link does, also by the second try, and what it leads to is never touched."""
+    """``mklink /J``: the junction goes as a link does, and what it leads to is never touched."""
     away = tmp_path / "away"
     (away / "sub").mkdir(parents=True)
     (away / "thesis.txt").write_bytes(b"mine")
     (away / "sub" / "photo.bin").write_bytes(b"mine too")
-    for at in (base / "elsewhere", base / "annotations" / "elsewhere"):
+    links = (base / "elsewhere", base / "annotations" / "elsewhere")
+    for at in links:
         subprocess.run(["cmd", "/c", "mklink", "/J", str(at), str(away)], check=True, capture_output=True)
     hold = open(base / "attached" / "thesis.txt", "rb") if held else None  # noqa: SIM115 - closed below
     try:
@@ -198,7 +199,21 @@ def test_what_a_real_junction_leads_to_is_kept_on_windows(base, tmp_path, held):
         if hold is not None:
             hold.close()
     assert (away / "thesis.txt").read_bytes() == b"mine" and (away / "sub" / "photo.bin").read_bytes() == b"mine too"
-    assert not (base / "open_omniscience.db").exists()
+    assert not (base / "open_omniscience.db").exists() and not any(map(os.path.lexists, links))
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="a junction is Windows's")
+def test_the_second_try_takes_a_real_junction_as_a_link_on_windows(base, tmp_path):
+    away = tmp_path / "away"
+    away.mkdir()
+    (away / "thesis.txt").write_bytes(b"mine")
+    link = base / "annotations" / "elsewhere"
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(away)], check=True, capture_output=True)
+    entry = crypto_erase._retry_entry(base, whole=False, names=["annotations"])
+    assert entry is not None and [parts for parts, _d, _i in entry["tree"]] == [("annotations",), ("annotations", "a.jsonl"), ("annotations", "elsewhere")]
+    crypto_erase._RETRY_NAMES[-1326] = entry
+    crypto_erase.retry_names_left(-1326)
+    assert not os.path.lexists(base / "annotations") and (away / "thesis.txt").read_bytes() == b"mine"
 
 
 @pytest.mark.skipif(sys.platform != "win32" or not os.environ.get("GITHUB_ACTIONS"),
@@ -224,6 +239,6 @@ def test_a_real_volume_mounted_in_the_data_folder_keeps_its_files_on_windows(bas
         (inside / "sub" / "photo.bin").write_bytes(b"mine too")
         crypto_erase.quick_crypto_erase(confirm=True, data_dir=base)
         assert (second / "thesis.txt").read_bytes() == b"mine" and (second / "sub" / "photo.bin").read_bytes() == b"mine too"
-        assert not (base / "open_omniscience.db").exists()
+        assert not (base / "open_omniscience.db").exists() and not os.path.lexists(inside)
     finally:
         diskpart(f'select vdisk file="{image}"', "detach vdisk")
