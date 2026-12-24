@@ -268,6 +268,19 @@ def _launcher_gone(root: Path) -> bool:
     return record_state(_launcher_of(root), machine=machine_tag()) == "dead"
 
 
+def hold_the_session() -> None:
+    """The server's first step, before a log or a library is made. Its record is in the session's folder from here on, so no later session takes that for a dead one's. When
+    one already did (the launcher was killed before this server had come this far), it ends: it would make the folder again, unmarked, and nothing would ever erase it."""
+    from src.safety import other_servers
+
+    root = Path(os.environ.get(ENV_ROOT, ""))
+    if not root.name.startswith(PREFIX) or Path(os.environ.get("OO_DATA_DIR", "")) != root / "data":
+        return  # a variable that came from elsewhere
+    other_servers.register()
+    if not _is_ours(root) or _launcher_of(root) is None:
+        sys.exit("The temporary session this server belongs to is over.")
+
+
 def watch_the_launcher() -> bool:
     """Called as the server starts: when this is a temporary session's and its launcher goes, erase the session and close. Whether it watches."""
     given = os.environ.get(ENV_ROOT)

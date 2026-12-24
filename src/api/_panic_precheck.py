@@ -151,5 +151,14 @@ def temporary_session(argv: list[str]) -> None:
     sys.exit(0)
 
 
+def server_of_a_temporary_session() -> None:
+    """The server such a session started, before anything here makes a folder: it holds the session's folder, or ends when that is gone."""
+    if os.environ.get("OO_EPHEMERAL_ROOT") and _is_the_program():
+        from src.safety import ephemeral
+
+        ephemeral.hold_the_session()
+
+
 precheck(sys.argv[1:])
 temporary_session(sys.argv[1:])
+server_of_a_temporary_session()

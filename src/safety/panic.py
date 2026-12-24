@@ -74,7 +74,7 @@ def panic_wipe(data_dir: Path | None = None, *, confirm: bool = False, off_drive
     elif not off_drive_only:
         with erase_owned():  # the latch refuses every other write from here on
             # Row 1358: a wipe cut before its end is asked about at the next start; the erase removes the file last.
-            if not wipe_marker.write(base, deleted=cut_before) and base.is_dir():
+            if not wipe_marker.write(base, deleted=bool(cut_before), unknown=cut_before == "unknown") and base.is_dir():
                 _LOG.warning("the file that says a wipe is under way could not be written: if this one is cut, the next start does not ask about it")
         # Row 1493: the other servers on this folder end here, before any key is destroyed: what refuses every write from now on is in this process only, and
         # theirs would write the database's first page, key material included, back. A server that starts from here on finds the file above and opens nothing.
@@ -101,9 +101,9 @@ def panic_wipe(data_dir: Path | None = None, *, confirm: bool = False, off_drive
         try:
             report = quick_crypto_erase(confirm=True, data_dir=data_dir, hold_for_rescrub=True, hold_generation=generation,
                                         settle=False, off_drive_only=off_drive_only)
-            if body_rewrite_ahead(generation, 0):
+            if ahead := body_rewrite_ahead(generation):
                 with erase_owned():
-                    overwriting = wipe_marker.overwriting(base)  # at once: whatever ends this process from here on, the next start asks
+                    overwriting = wipe_marker.overwriting(base, unknown=ahead == "unknown")  # at once: whatever ends this process from here on, the next start asks
             erased = True
         finally:
             # In a `finally` because a partial wipe still removed the store.
@@ -137,7 +137,7 @@ def panic_wipe(data_dir: Path | None = None, *, confirm: bool = False, off_drive
             if overwriting is not None:
                 wipe_marker.overwritten(base, overwriting)
             if cut_before and not report.get("plaintext_store"):
-                report["plaintext_store"] = {"state": "first_page", "reason": "stopped", "other_names": 0, "deleted": True, "touched": True, "form": None}
+                report["plaintext_store"] = {"state": "first_page", "reason": "stopped", "other_names": 0, "deleted": True, "touched": True, "form": "unknown" if cut_before == "unknown" else None}
             finish_holder_check(report, generation)
     except BaseException:
         # no report is returned: the names its own handles kept are still removed, and the entry not left behind (row 590)

@@ -154,7 +154,7 @@ def test_a_wipe_cut_while_it_overwrites_the_deleted_library_is_asked_about_and_n
     monkeypatch.setattr(crypto_erase, "_rewrite_plain", cut)
     with pytest.raises(SystemExit):
         panic.panic_wipe(base, confirm=True)
-    assert seen == [([NAME], True)]
+    assert seen == [([NAME], "plain")]
     assert wipe_marker.on_disk(base) and wipe_marker.says_deleted(base)
 
     monkeypatch.setattr(crypto_erase, "_rewrite_plain", real)
@@ -183,8 +183,31 @@ def test_from_the_deleted_library_to_the_end_of_its_overwrite_there_is_no_moment
     look(panic, "_tidy_after_erase")
     look(panic, "_dispose_after_erase")
     report = panic.panic_wipe(base, confirm=True)
-    assert seen == {"_take_record": True, "_files_under": True, "_tidy_after_erase": True, "_dispose_after_erase": True}
+    assert seen == dict.fromkeys(("_take_record", "_files_under", "_tidy_after_erase", "_dispose_after_erase"), "plain")
     assert report["plaintext_store"]["state"] == "overwritten" and not base.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="as above")
+def test_a_library_whose_encryption_cannot_be_told_is_asked_about_too_and_never_called_unencrypted(tmp_path, monkeypatch):
+    base, seen = _plain_library(tmp_path, monkeypatch), []
+    with (base / "open_omniscience.db").open("r+b") as f:
+        f.write(b"a damaged header")
+    real = crypto_erase._files_under
+    monkeypatch.setattr(crypto_erase, "_files_under", lambda *a, **k: (seen.append(wipe_marker.says_deleted(base)), real(*a, **k))[1])
+    rewrite = crypto_erase._rewrite_plain
+
+    def cut(rec, **k):
+        seen.append(wipe_marker.says_deleted(base))
+        raise SystemExit
+
+    monkeypatch.setattr(crypto_erase, "_rewrite_plain", cut)
+    with pytest.raises(SystemExit):
+        panic.panic_wipe(base, confirm=True)
+    assert set(seen) == {"unknown"}
+    monkeypatch.setattr(crypto_erase, "_rewrite_plain", rewrite)
+    report = panic.panic_wipe(base, confirm=True)
+    said = crypto_erase.plaintext_store_sentences(report)
+    assert said[0] == crypto_erase.PLAIN_STORE_STATE_UNKNOWN["first_page"] and not base.exists()
 
 
 @pytest.mark.parametrize("planted", ["link", "second name", "pipe"])

@@ -142,7 +142,8 @@ def test_a_server_of_the_app_is_ended(tmp_path, program, name):
     ([r"C:\\venv\\python.exe", r"C:\\venv\\open-omniscience.exe"], True), (["python", "/app/src/api/main.py"], True),
     (["code", "/home/me/open-omniscience"], False), (["python", "/usr/bin/meld", "/home/me/open-omniscience"], False), (["rsync", "-a", "/x/open-omniscience", "/y"], False),
     (["vim", "/app/src/api/main.py"], False), (["python", "-m", "pytest", "src/api/main.py"], False), (["python", "-c", "x", "src.api.main"], False), (["grep", "src.api.main:app"], False),
-    ([""], False), ([], False), (["python"], False), (["python", "-m"], False)])
+    (["python", "-um", "src.api.main"], True), (["python", "--check-hash-based-pycs", "never", "-Im", "src.api.main"], True), (["pythonista", "/app/src/api/main.py"], False),
+    (["python", "-Ic", "x", "src.api.main"], False), ([""], False), ([], False), (["python"], False), (["python", "-m"], False)])
 def test_the_app_is_told_by_how_it_was_started_never_by_a_name_it_was_given(argv, ours):
     assert other_servers._started_as_this_app(argv) is ours
 

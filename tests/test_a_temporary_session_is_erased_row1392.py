@@ -203,6 +203,33 @@ def test_the_variable_alone_never_makes_a_server_erase_anything(places, monkeypa
     assert not ephemeral.watch_the_launcher(), "not a session's folder"
 
 
+_SERVER = """
+import sys
+from src.safety import ephemeral
+ephemeral.hold_the_session()
+print("goes on")
+"""
+
+
+def _server_of(root: Path, **more: str) -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, "-c", _SERVER], env=ephemeral._environment(root) | {"PYTHONPATH": str(_ROOT)} | more, cwd=_ROOT, capture_output=True, text=True, timeout=60)
+
+
+def test_a_server_whose_session_was_erased_before_it_came_up_ends_and_makes_nothing(places):
+    root, _ = ephemeral._make()
+    assert "goes on" in _server_of(root).stdout and (root / "data" / other_servers.FOLDER).is_dir()
+    assert ephemeral.erase(root) == [] and not root.exists()
+    run = _server_of(root)
+    assert run.returncode != 0 and "is over" in run.stderr and "goes on" not in run.stdout and not root.exists()
+    assert "goes on" in _server_of(root, OO_DATA_DIR=str(root.parent / "other")).stdout, "a variable from elsewhere changes nothing"
+
+
+def test_the_program_asks_that_before_it_loads_anything_else():
+    first = [n for n in (_ROOT / "src/api/main.py").read_text(encoding="utf-8").splitlines() if n.startswith(("import src", "from src"))][0]
+    assert first.startswith("import src.api._panic_precheck")
+    assert (_ROOT / "src/api/_panic_precheck.py").read_text(encoding="utf-8").rstrip().endswith("\nserver_of_a_temporary_session()")
+
+
 # -- how it ends ------------------------------------------------------------------------------------------------------
 
 

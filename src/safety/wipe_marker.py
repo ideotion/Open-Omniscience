@@ -27,6 +27,8 @@ from pathlib import Path
 MARKER_NAME = "oo-wipe-unfinished.json"
 _CONTENT = b'{"v": 1}'
 _DELETED = b'{"v": 1, "deleted": true}'
+#: The same of a library whose encryption could not be told, so that finishing says that and never "unencrypted".
+_DELETED_UNKNOWN = b'{"v": 1, "deleted": true, "form": "unknown"}'
 #: Anything larger is not one of ours.
 _MAX_BYTES = 256
 
@@ -34,7 +36,7 @@ _LOCK = threading.Lock()
 _ASKED: bool | None = None  # read once per process, at the first look (the boot's own lock-state read)
 
 
-def write(base: Path, *, deleted: bool = False) -> bool:
+def write(base: Path, *, deleted: bool = False, unknown: bool = False) -> bool:
     """Say in ``base`` that a wipe of it begins, or (``deleted``) that the library is deleted and its overwrite goes on; whether the file is there. Only into a folder that
     is there, and always a new file: what has the name already, a link or a file with a second name, is never written through. Never raises."""
     p = base / MARKER_NAME
@@ -44,7 +46,7 @@ def write(base: Path, *, deleted: bool = False) -> bool:
         p.unlink(missing_ok=True)
         fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0), 0o600)
         try:
-            os.write(fd, _DELETED if deleted else _CONTENT)
+            os.write(fd, (_DELETED_UNKNOWN if unknown else _DELETED) if deleted else _CONTENT)
         finally:
             os.close(fd)
     except OSError:
@@ -52,25 +54,28 @@ def write(base: Path, *, deleted: bool = False) -> bool:
     return True
 
 
-def says_deleted(base: Path) -> bool:
-    """Whether the file in ``base`` was left by a wipe that had deleted an unencrypted library and was still overwriting it."""
+def says_deleted(base: Path) -> str | None:
+    """``"plain"`` when the file in ``base`` was left by a wipe that had deleted an unencrypted library and was still overwriting it, ``"unknown"`` when that library's
+    encryption could not be told, else ``None``."""
     if not on_disk(base):
-        return False
+        return None
     try:
-        return json.loads((base / MARKER_NAME).read_bytes()[:_MAX_BYTES]).get("deleted") is True
+        got = json.loads((base / MARKER_NAME).read_bytes()[:_MAX_BYTES])
+        return None if got.get("deleted") is not True else "unknown" if got.get("form") == "unknown" else "plain"
     except (OSError, ValueError, RecursionError, AttributeError):
-        return False
+        return None
 
 
-def library_deleted(folder: str | Path, dfd: int | None = None) -> None:
-    """The unencrypted library that was in ``folder`` has just lost its name there: the file, when this wipe left one beside it, says so from now on, in place. Never raises."""
+def library_deleted(folder: str | Path, dfd: int | None = None, *, unknown: bool = False) -> None:
+    """The library, not known to be encrypted, that was in ``folder`` has just lost its name there: the file, when this wipe left one beside it, says so from now on, in place. Never raises."""
     try:
         flags = os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
         fd = os.open(Path(folder) / MARKER_NAME, flags) if dfd is None else os.open(MARKER_NAME, flags, dir_fd=dfd)
         try:
             st = os.fstat(fd)
             if stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_size <= _MAX_BYTES:  # anything else is not the one this wipe wrote
-                os.write(fd, _DELETED)
+                os.write(fd, _DELETED_UNKNOWN if unknown else _DELETED)
+                os.ftruncate(fd, len(_DELETED_UNKNOWN if unknown else _DELETED))
                 os.fsync(fd)
         finally:
             os.close(fd)
@@ -78,14 +83,15 @@ def library_deleted(folder: str | Path, dfd: int | None = None) -> None:
         pass
 
 
-def overwriting(base: Path) -> bool:
+def overwriting(base: Path, *, unknown: bool = False) -> bool:
     """A deleted library is still to be overwritten: the file is there again, on the disk before this returns, and the folder with it when the wipe had removed that (what
-    is returned, for :func:`overwritten`). Left by an exception or a cut, both stay and the next start asks."""
+    is returned, for :func:`overwritten`). Left by an exception or a cut, both stay and the next start asks. Not covered: a cut in the milliseconds between the erase's own
+    removal of the file, its last step, and this."""
     made = False
     with contextlib.suppress(OSError):
         os.mkdir(base, 0o700)
         made = True
-    if write(base, deleted=True) and os.name != "nt":
+    if write(base, deleted=True, unknown=unknown) and os.name != "nt":
         for folder in (base, base.parent):
             with contextlib.suppress(OSError):
                 fd = os.open(folder, os.O_RDONLY)

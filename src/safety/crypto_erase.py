@@ -1277,8 +1277,8 @@ def _open_and_unlink_plain_at(db: Path, pin: tuple[int, int, int, int, str] | st
                 deleted = False
                 _note_left(rec, st, name, dfd)  # rewritten through its handle; the walks of the folder only remove the name
                 _LOG.warning("crypto-erase: could not delete a file of an unencrypted store")
-            if suffix == "" and deleted and rec["form"] == "plain":
-                wipe_marker.library_deleted(folder, dfd)  # before its logs, whose overwrite can be long
+            if suffix == "" and deleted and not rec["body_keyed"]:
+                wipe_marker.library_deleted(folder, dfd, unknown=rec["form"] != "plain")  # before its logs, whose overwrite can be long
         rec["deleted"] = deleted
         # R820 (3): the app's record beside the store, read once the main file's first page is destroyed (the key is gone), before
         # its logs (above), through the pinned folder's handle, no-follow, a regular file only, size-bounded; overwritten and
@@ -1599,10 +1599,13 @@ def _is_head(entry: list) -> bool:
     return entry[1] == "head"
 
 
-def body_rewrite_ahead(generation: int, own_open: int | None) -> bool:
-    """Whether :func:`finish_plaintext_rewrite` is about to overwrite a deleted library of this wipe (row 1358: what a cut would then leave)."""
+def body_rewrite_ahead(generation: int) -> str | None:
+    """``"plain"`` or ``"unknown"`` (its encryption could not be told) when :func:`finish_plaintext_rewrite` has a deleted library of this wipe to overwrite, else ``None``
+    (row 1358: what a cut would then leave)."""
     pending = _PLAIN_PENDING.get(generation)
-    return pending is not None and pending[0]["state"] is None and pending[1] and bool(pending[0].get("deleted")) and own_open == 0
+    if pending is None or pending[0]["state"] is not None or not pending[1] or not pending[0].get("deleted"):
+        return None
+    return "plain" if pending[0].get("form") == "plain" else "unknown"
 
 
 def finish_plaintext_rewrite(report: dict, generation: int, own_open: int | None) -> None:

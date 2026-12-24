@@ -44,7 +44,8 @@ _MAX_BYTES = 4096
 _GONE_WAIT_S = 1.0
 _COMMAND = re.compile(r"(^|[\\/])open-omniscience(\.exe|-script\.pyw?)?$")
 _SCRIPT = re.compile(r"(^|[\\/])src[\\/]api[\\/]main\.py$")
-_PYTHON = re.compile(r"(^|[\\/])(python|pypy)[\w.]*$", re.IGNORECASE)
+_PYTHON = re.compile(r"(^|[\\/])(python|pypy)[\d.]*w?t?(\.exe)?$", re.IGNORECASE)
+_LAST_OPTION = re.compile(r"-[A-Za-z]*[mc]$|-$")  # "-m", "-c", and with other short options before it, "-um"
 _UVICORN = re.compile(r"(^|[\\/])uvicorn(\.exe|-script\.pyw?)?$")
 
 
@@ -57,9 +58,9 @@ def _started_as_this_app(argv: list[str]) -> bool:
         return True
     program, rest = argv[0], argv[1:]
     if _PYTHON.search(program):
-        while rest and rest[0].startswith("-") and rest[0] not in ("-m", "-c", "-"):  # the interpreter's own options; two of them take a value
-            rest = rest[2 if rest[0] in ("-X", "-W") else 1:]
-        if rest[:1] == ["-m"]:
+        while rest and rest[0].startswith("-") and not _LAST_OPTION.match(rest[0]):  # the interpreter's own options; three of them take a value
+            rest = rest[2 if rest[0] in ("-X", "-W", "--check-hash-based-pycs") else 1:]
+        if rest and rest[0].startswith("-") and rest[0].endswith("m"):
             program, rest = (rest[1:2] or [""])[0], rest[2:]
             if program == "src.api.main":
                 return True
@@ -96,8 +97,10 @@ def _read(p: Path, limit: int) -> Any:
     """The JSON of a regular file; ``None`` for anything else. Never waits: a pipe of that name would hold the wipe before its first erased byte."""
     try:
         fd = os.open(p, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0) | getattr(os, "O_BINARY", 0))
-        with os.fdopen(fd, "rb") as f:
-            return json.loads(f.read(limit)) if stat.S_ISREG(os.fstat(fd).st_mode) else None
+        try:
+            return json.loads(os.read(fd, limit)) if stat.S_ISREG(os.fstat(fd).st_mode) else None
+        finally:
+            os.close(fd)
     except (OSError, ValueError, RecursionError):
         return None
 
