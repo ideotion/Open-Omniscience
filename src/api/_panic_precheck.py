@@ -85,6 +85,7 @@ def _erase_of_two(argv: list[str], settled) -> int:
 
     from src.launch_env import inside
     from src.safety.crypto_erase import first_page_only_notice
+    from src.safety.data_scope import named_places_left
 
     folders = {"1": settled.recorded, "2": settled.default}
     print("This install has two data folders:")
@@ -146,6 +147,9 @@ def _erase_of_two(argv: list[str], settled) -> int:
     if len(chosen) == 1:
         kept = folders["2" if chosen[0] == "1" else "1"]
         print(f"THE ERASE IS NOT COMPLETE: you chose one folder. The library of this install in the other one was left: {kept}")
+        worst = max(worst, 3)
+    if (others := named_places_left([folders[which] for which in chosen])):
+        print(f"THE ERASE IS NOT COMPLETE: {settled.file} also names {', '.join(others)}, and data there was left.")
         worst = max(worst, 3)
     return worst
 

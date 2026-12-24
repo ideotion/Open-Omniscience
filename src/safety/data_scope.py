@@ -499,6 +499,36 @@ def stores_in(folder: Path) -> list[str] | None:
     return found
 
 
+def named_places_left(erased: list[Path], *, before: bool = False) -> list[str]:
+    """What ``oo.env`` names (``DATABASE_URL``, ``OO_COLUMNAR_DIR``) that a start did not use, and that may still hold data once the
+    folders in ``erased`` are gone: each name, with its place when that is a file or a folder. A place that is not there counts when
+    the folder it would be in is not there either: its drive may not be connected. ``before``: asked before the erase, when a place
+    inside ``erased`` is still there and will go with it."""
+    from src.launch_env import inside
+    from src.paths import LAUNCH
+
+    out: list[str] = []
+    for name in ("DATABASE_URL", "OO_COLUMNAR_DIR"):
+        if name not in LAUNCH.left_aside:
+            continue
+        places = [p for n, p in LAUNCH.elsewhere if n == name]
+        if not places:
+            out.append(name)  # not a file here: nothing more is known of it
+        for place in places:
+            within = any(_same(place, e) or inside(place, e) for e in erased)
+            if before and within:
+                continue
+            if place.is_dir():
+                left = stores_in(place) != []
+            elif os.path.lexists(place):
+                left = True
+            else:
+                left = not place.parent.is_dir() and not within
+            if left:
+                out.append(f"{name} ({place})")
+    return out
+
+
 def uninstall_probe() -> str:
     """For the installers' uninstall, which removes the app before it asks about the data: four lines, ``state``, the data folder,
     a word, and ``inside-default`` when the folder is somewhere under the default one, which must then not be deleted. ``own`` (the folder is the app's alone and may be removed whole), ``shared`` (with the reason code), ``missing``

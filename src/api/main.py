@@ -5592,12 +5592,12 @@ def _panic_cli(*, force: bool, one_of_both: bool = False) -> None:
 
     from src.paths import data_dir_path
     from src.safety import crypto_erase, panic_wipe
-    from src.safety.data_scope import stores_in
     from src.safety.crypto_erase import (
         CORPUS_ENCRYPTION,
         _plain_sentence,
         plaintext_store_sentences,
     )
+    from src.safety.data_scope import stores_in
 
     target = data_dir_path()  # named, never made or checked: data_dir() raises when the marked drive is not there (R809)
     from src.api import _panic_precheck
@@ -5642,7 +5642,8 @@ def _panic_cli(*, force: bool, one_of_both: bool = False) -> None:
         sys.exit(2)
     nothing = not report.get("files_wiped") and not report.get("plaintext_store") and not report.get("drive_lost")
     # a database outside the folder that was erased is what the erase was for: the folder not being there is then no failure
-    there = was_there or (main_db is not None and not os.path.lexists(main_db))
+    # (only the unused default folder: a recorded or named one that is not there may be on a drive that is not connected)
+    there = was_there or (main_db is not None and not os.path.lexists(main_db) and _is_unused_default(target))
     kept_db = main_db is not None and not report.get("drive_lost") and os.path.lexists(main_db)
     if kept_db:
         print(f"ERASE FAILED: the library's file is still there: {main_db}. Close every program that uses it and run this again.")
@@ -5715,6 +5716,14 @@ def _panic_cli(*, force: bool, one_of_both: bool = False) -> None:
         sys.exit(3)
 
 
+def _is_unused_default(target: Path) -> bool:
+    """``target`` is this install's default data folder, and neither ``oo.env`` nor the environment names a folder."""
+    from src.launch_env import DATA_DIR
+    from src.paths import LAUNCH
+
+    return LAUNCH.recorded is None and not LAUNCH.file_unreadable and not os.environ.get(DATA_DIR) and not target.is_symlink()
+
+
 def _main_db_file() -> Path | None:
     """The main database's file, when there is one before the erase; None when that cannot be told."""
     from src.safety import crypto_erase
@@ -5730,9 +5739,9 @@ def _library_elsewhere(target: Path, *, after: bool = False) -> tuple[list[str],
     """What an erase of ``target`` leaves on this install, in the folder it records or in the default one: ``(left, notes)``.
     ``left``: a library, keys or another store, which makes the erase not complete. ``notes``: what is only good to know. ``after``:
     asked again once the erase ran, when a folder inside ``target`` has gone with it. Named only, never erased."""
-    from src.launch_env import DATA_DIR, holds_library, inside, may_hold_library, same_folder
+    from src.launch_env import holds_library, inside, may_hold_library, same_folder
     from src.paths import APP_DIRNAME, LAUNCH
-    from src.safety.data_scope import folder_scope, owned_names, stores_in
+    from src.safety.data_scope import folder_scope, named_places_left, owned_names, stores_in
 
     left: list[str] = []
     notes: list[str] = []
@@ -5755,12 +5764,10 @@ def _library_elsewhere(target: Path, *, after: bool = False) -> tuple[list[str],
         elif not after and owned_names(folder):
             notes.append(f"{folder}, {called}, holds no library. The app's small files there, such as its error list, are not erased: "
                          "add --both to erase them too.")
-    if (others := [n for n in LAUNCH.left_aside if n in ("OO_COLUMNAR_DIR", "DATABASE_URL")]) and DATA_DIR in os.environ:
-        left.append(f"{LAUNCH.file} also sets {', '.join(others)}, which can put data in another place, and this erase does not touch it.")
-    elif others:
-        left.append(f"{LAUNCH.file} sets {', '.join(others)}, which was not used, and data there is not touched by this erase.")
+    if (others := named_places_left([target], before=not after)):
+        left.append(f"{LAUNCH.file} also names {', '.join(others)}, which this start does not use, and this erase does not touch it.")
     if "XDG_DATA_HOME" in LAUNCH.left_aside:
-        for place in LAUNCH.elsewhere:
+        for _name, place in LAUNCH.elsewhere:
             if place.name == APP_DIRNAME and not same_folder(place, target) and stores_in(place) != []:
                 left.append(f"there is also data of the app in {place}, where scripts/launch.sh keeps it, and this erase does not touch it.")
     return left, notes

@@ -169,7 +169,7 @@ def test_a_mark_that_reached_a_command_from_another_process_is_not_believed(tmp_
 def test_the_environment_and_the_file_naming_two_places_is_said(tmp_path):
     env = {"OO_COLUMNAR_DIR": str(tmp_path / "c1")}
     got = _settle(tmp_path, env, tmp_path / "drive", f"export OO_COLUMNAR_DIR={shlex.quote(str(tmp_path / 'c2'))}\n")
-    assert got.state == "recorded" and got.left_aside == ("OO_COLUMNAR_DIR",) and got.elsewhere == (tmp_path / "c2",)
+    assert got.state == "recorded" and got.left_aside == ("OO_COLUMNAR_DIR",) and got.elsewhere == (("OO_COLUMNAR_DIR", tmp_path / "c2"),)
 
 
 def test_a_folder_that_cannot_be_looked_into_holds_no_library():
@@ -426,6 +426,76 @@ def test_an_erase_of_both_is_not_complete_when_one_of_them_was_not_reached(insta
     assert r.returncode == 3 and not db.exists(), r.stdout + r.stderr
     assert f"THE ERASE IS NOT COMPLETE: {install.tmp / 'unplugged'} was not fully erased" in r.stdout
     assert f"THE ERASE IS NOT COMPLETE: {install.default}" not in r.stdout
+
+
+def test_a_recorded_folder_that_is_not_there_is_no_success_because_a_database_elsewhere_went(install):
+    db = install.library(install.tmp / "internal")
+    gone = install.tmp / "unplugged"
+    lines = f"export DATABASE_URL={shlex.quote('sqlite:///' + db.as_posix())}\n"
+    (install.app / "oo.env").write_text(f"export OO_DATA_DIR={shlex.quote(str(gone))}\n" + lines, encoding="utf-8")
+    r = install.panic()
+    assert r.returncode == 3 and not db.exists() and f"ERASE FAILED: {gone} is not there now" in r.stdout, r.stdout + r.stderr
+    # the default folder that was never made is another matter: the library was only ever in the other place
+    db.write_bytes(os.urandom(20000))
+    shutil.rmtree(install.default, ignore_errors=True)
+    (install.app / "oo.env").write_text(lines, encoding="utf-8")
+    r = install.panic()
+    assert r.returncode == 0 and not db.exists(), r.stdout + r.stderr
+
+
+def test_an_erase_of_both_names_a_database_or_store_that_the_file_names_and_was_not_used(install):
+    install.library(install.chosen)
+    install.library(install.default)
+    kept = install.library(install.tmp / "named")
+    store = install.tmp / "c2"
+    store.mkdir()
+    (store / "analytics.duckdb").write_bytes(b"x" * 100)
+    (install.app / "oo.env").write_text(
+        f"export OO_DATA_DIR={shlex.quote(str(install.chosen))}\nexport OO_COLUMNAR_DIR={shlex.quote(str(store))}\n"
+        f"export DATABASE_URL={shlex.quote('sqlite:///' + kept.as_posix())}\n", encoding="utf-8")
+    used = install.library(install.tmp / "used")
+    r = install.panic("--both", OO_COLUMNAR_DIR=str(install.tmp / "c1"), DATABASE_URL="sqlite:///" + used.as_posix())
+    assert r.returncode == 3 and kept.exists() and (store / "analytics.duckdb").exists(), r.stdout + r.stderr
+    assert f"DATABASE_URL ({kept})" in r.stdout and f"OO_COLUMNAR_DIR ({store})" in r.stdout
+
+
+def test_a_place_the_file_names_inside_the_erased_folder_is_not_said_to_be_left(install):
+    db = install.library(install.chosen)
+    (install.app / "oo.env").write_text(
+        f"export OO_DATA_DIR={shlex.quote(str(install.chosen))}\nexport DATABASE_URL="
+        f"{shlex.quote('sqlite:///' + (install.chosen / 'sub.db').as_posix())}\n", encoding="utf-8")
+    (install.chosen / "sub.db").write_bytes(b"x" * 100)
+    r = install.panic(DATABASE_URL="sqlite:///" + db.as_posix())
+    assert r.returncode == 0 and not db.exists() and "also names" not in r.stdout, r.stdout + r.stderr
+
+
+def test_the_full_uninstall_keeps_a_library_in_use_that_is_in_the_app_folder_and_not_in_the_data_folder(install):
+    code = ("import json; from src.safety import uninstall as u; p = u.plan_uninstall(remove_folder=True); "
+            "print(json.dumps([[k['path'] for k in p['kept_inside']], [d[1] for d in u._keep_dirs(p)], p['app_folder_kept']]))")
+    script = install.app / "install.sh"
+    script.write_text("", encoding="utf-8")
+    db = install.library(install.app / "lib")
+    top = install.app / "top.db"
+    top.write_bytes(b"x" * 100)
+    try:
+        r = install.py("-c", code, DATABASE_URL="sqlite:///" + db.as_posix())
+        said, kept, _whole = json.loads(r.stdout)
+        assert str(db.parent.resolve()) in said and str(db.parent.resolve()) in kept, r.stdout + r.stderr
+        assert json.loads(install.py("-c", code, DATABASE_URL="sqlite:///" + top.as_posix()).stdout)[2] is True, (
+            "a library directly in the app folder: the whole folder is kept, and said to be")
+    finally:
+        shutil.rmtree(db.parent)
+        top.unlink()
+        script.unlink()
+
+
+def test_a_long_line_of_the_file_is_read_in_no_time():
+    import time
+
+    line = "X=" + '"' + "".join(f"$LIBRARY_PATH{i}:" for i in range(40)) + '"; true'
+    started = time.monotonic()
+    assert not launch_env._one_line(line) and launch_env._one_line(line.removesuffix("; true"))
+    assert time.monotonic() - started < 5
 
 
 def test_an_empty_recorded_folder_is_not_a_second_library(install):

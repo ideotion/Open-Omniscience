@@ -53,7 +53,7 @@ _SET = re.compile(r"[ \t]*(?:(export)[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)", re.
 _MENTION = re.compile(rf"(?<![A-Za-z0-9_])(?:{'|'.join(NAMES)})(?![A-Za-z0-9_])")
 #: What may follow a ``=`` on the file's other lines when it is not one plain word: quoted text and plain ``$NAME`` values, nothing that
 #: starts, joins or ends a command.
-_HARMLESS = re.compile(r"""(?:[^\s;&|(){}<>`\\$"']|\$\w+|\$\{\w+\}|'[^']*'|"(?:[^"`\\$]|\$\w+|\$\{\w+\})*")*(?:[ \t]+#.*)?[ \t]*""")
+_HARMLESS = re.compile(r"""(?:[^\s;&|(){}<>`\\$"']|\$\w++|\$\{\w+\}|'[^']*'|"(?:[^"`\\$]|\$\w++|\$\{\w+\})*")*(?:[ \t]+#.*)?[ \t]*""")
 _ANSI = {"a": 7, "b": 8, "e": 27, "E": 27, "f": 12, "n": 10, "r": 13, "t": 9, "v": 11, "\\": 92, "'": 39, '"': 34, "?": 63}
 
 
@@ -78,8 +78,8 @@ class Settled:
     taken: tuple[str, ...] = field(default=())
     #: Names the file sets that were left aside because the default folder holds a library.
     left_aside: tuple[str, ...] = field(default=())
-    #: Where those lead: a database's file, a columnar store's folder, a default folder under another ``XDG_DATA_HOME``.
-    elsewhere: tuple[Path, ...] = field(default=())
+    #: Where those lead, each with its name: a database's file, a columnar store's folder, a default folder under another ``XDG_DATA_HOME``.
+    elsewhere: tuple[tuple[str, Path], ...] = field(default=())
     #: The recorded folder's drive id, when the file has one.
     drive_id: str | None = None
 
@@ -261,17 +261,18 @@ def inside(inner: Path | None, outer: Path | None) -> bool:
     return b in a.parents
 
 
-def _elsewhere(names: tuple[str, ...], values: dict[str, str], base: Path, default: Callable[[str | None], Path]) -> tuple[Path, ...]:
+def _elsewhere(names: tuple[str, ...], values: dict[str, str], base: Path, default: Callable[[str | None], Path],
+               ) -> tuple[tuple[str, Path], ...]:
     """Where the file's ``names`` lead, for what an erase or an uninstall did not reach."""
-    out: list[Path] = []
+    out: list[tuple[str, Path]] = []
     for name in names:
         value = values[name]
         if name == "DATABASE_URL" and value.startswith("sqlite:///"):
-            out.append(Path(value[10:].split("?", 1)[0]))
+            out.append((name, Path(value[10:].split("?", 1)[0])))
         elif name == "OO_COLUMNAR_DIR":
-            out.append(Path(value))
+            out.append((name, Path(value)))
         elif name == "XDG_DATA_HOME" and not same_folder(default(value), base):
-            out.append(default(value))
+            out.append((name, default(value)))
     return tuple(out)
 
 

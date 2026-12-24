@@ -1690,14 +1690,29 @@ def _launcher_paths() -> list[Path]:
 
 def _other_data_folders(data: str | None) -> list[str]:
     """The recorded and the default data folder that are not ``data`` and hold a library, keys or another store of the app, and the
-    folders of a database or columnar store that ``oo.env`` names and this start did not use."""
+    folders of a database or columnar store that ``oo.env`` names and this start did not use. Each once, and never ``data``."""
     from src.launch_env import same_folder
     from src.paths import LAUNCH
     from src.safety.data_scope import stores_in
 
-    return [str(f) for f in (LAUNCH.recorded, LAUNCH.default)
-            if f is not None and f.is_dir() and not (data and same_folder(f, data)) and stores_in(f) != []] + [
-            str(p if p.is_dir() else p.parent) for p in LAUNCH.elsewhere if p.exists()]
+    found = [f for f in (LAUNCH.recorded, LAUNCH.default) if f is not None and f.is_dir() and stores_in(f) != []]
+    found += [p if p.is_dir() else p.parent for _name, p in LAUNCH.elsewhere if p.exists()]
+    out: list[str] = []
+    for f in found:
+        if not any(same_folder(f, seen) for seen in [*out, *([data] if data else [])]):
+            out.append(str(f))
+    return out
+
+
+def _open_database_folder() -> str | None:
+    """The folder of the library in use (``DATABASE_URL`` can put it outside the data folder); None when that cannot be told."""
+    try:
+        from src.api.unlock import main_db_path
+
+        db = main_db_path()
+        return str(db.resolve().parent) if db is not None and db.exists() else None
+    except Exception:  # noqa: BLE001 - as for the data folder above: the plan is still made
+        return None
 
 
 def _mode_label(*, remove_folder: bool, wipe_data: bool) -> str:
@@ -1799,7 +1814,12 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
         for other in _other_data_folders(data):
             if other not in also_wiped and _inside(other, app_folder) and other not in [k["path"] for k in kept_inside]:
                 kept_inside.append({"what": "data", "path": other, "wiped": False})
-    app_folder_kept = bool(kept_inside) and not _folder_handles()
+        # the library in use, when it is neither in the data folder nor wiped: "your data is kept" is said of it too
+        used = None if wipe_data else _open_database_folder()
+        if used and _inside(used, app_folder) and not any(_inside(used, k["path"]) for k in kept_inside):
+            kept_inside.append({"what": "data", "path": used, "wiped": False})
+    # kept whole too when what is kept is the app folder itself: nothing can then be deleted around it
+    app_folder_kept = bool(kept_inside) and (not _folder_handles() or any(_inside(str(app_folder), k["path"]) for k in kept_inside))
     folder_goes = bool(app_folder) and not app_folder_kept
     venv_link = _venv_link(venv, root, folder_goes, [k["path"] for k in kept_inside])
     # Row 1289 (R1135): what the removal will keep because it never crosses a device boundary, looked for now so the preview names
