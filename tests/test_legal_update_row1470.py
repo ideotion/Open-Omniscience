@@ -79,13 +79,30 @@ def test_a_fresh_installation_is_not_told_of_a_change(client, data):
     assert not (data / "legal_consent.json").exists()
 
 
-@pytest.mark.parametrize("left", [b"", b"{ not json", b"[]", b'{"version":"1.0"}\x80', b"\xff\xfe{\x00", b"[" * 200_000])
+@pytest.mark.parametrize("left", [b"", b"{ not json", b"[]", b'{"version":"1.0"}\x80', b"\xff\xfe{\x00", b"[" * 200_000,
+                                  b'{"version":"\\ud800"}', b'{"version":' + b"[" * 900 + b"]" * 900 + b"}"])
 def test_a_record_that_no_longer_reads_is_asked_again(client, data, left):
     (data / "legal_consent.json").write_bytes(left)
     assert client.get("/").status_code == 307
     assert client.get("/api/legal/consent").json()["update"] is True
     assert client.post("/api/legal/consent", json={"version": "1.1"}).json()["update"] is False
     assert client.get("/").status_code == 200
+
+
+@pytest.mark.parametrize("gone", ["DataVolumeMissing", "DataFolderErased"])
+def test_a_data_folder_that_is_not_there_never_hides_the_app(client, data, monkeypatch, gone):
+    """An unplugged drive, an erase under way: "/" still gives the page, which is what tells the user."""
+    from src import paths
+
+    _accept_1_0(data)
+    exc = getattr(paths, gone)
+
+    def _gone():
+        raise exc.__new__(exc)
+
+    monkeypatch.setattr(consent, "data_dir", _gone)
+    assert client.get("/").status_code == 200
+    assert client.get("/api/legal/consent").json()["update"] is False
 
 
 def test_the_terms_command_says_which_version_was_accepted(data, capsys):

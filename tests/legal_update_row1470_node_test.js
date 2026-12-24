@@ -8,7 +8,7 @@ const HTML = fs.readFileSync(path.join(__dirname, "..", "src", "static", "unlock
 function page({ state, update, docsFail, laterFail }) {
   const els = {}, handlers = {}, posts = [], went = [];
   const el = (id) => els[id] || (els[id] = {
-    id, textContent: "", innerHTML: "", value: "", disabled: false, checked: false, style: {}, focus() {},
+    id, textContent: "", innerHTML: "", value: "", disabled: false, checked: false, style: {}, focus() { els.focused = id; },
     _c: new Set(new RegExp(`id="${id}"[^>]*class="[^"]*\\bhidden\\b`).test(HTML) ? ["hidden"] : []),
     get classList() {
       const c = this._c;
@@ -46,7 +46,7 @@ function page({ state, update, docsFail, laterFail }) {
     console, setTimeout, clearTimeout, setInterval: () => 0, clearInterval() {}, OOI18N: window.OOI18N, URLSearchParams, navigator: {} });
   const settle = () => new Promise((r) => setTimeout(r, 20));
   const click = async (id) => { (handlers.click || []).forEach((f) => f({ target: el(id), isTrusted: true })); await settle(); };
-  return { el, posts, went, settle, click, shown: (id) => !el(id)._c.has("hidden") };
+  return { focused: () => els.focused, el, posts, went, settle, click, shown: (id) => !el(id)._c.has("hidden") };
 }
 
 (async () => {
@@ -56,6 +56,7 @@ function page({ state, update, docsFail, laterFail }) {
   assert(p.shown("view-legal") && !p.shown("view-unlock"));
   assert.strictEqual(p.el("lg-heading").textContent, "UH");
   assert.strictEqual(p.el("lg-update-what").textContent, "WHAT");
+  assert.strictEqual(p.focused(), "lg-update");
   assert(p.shown("lg-update") && p.shown("lg-later") && !p.shown("lg-decline"));
   await p.click("lg-accept");
   assert.deepStrictEqual(p.posts, [["/api/legal/consent", { version: "1.1" }]]);

@@ -160,7 +160,7 @@
       $("lg-later").classList.toggle("hidden", !_legalUpdate);
       $("lg-decline").classList.toggle("hidden", _legalUpdate);
       $("view-legal").classList.remove("hidden");
-      $("lg-docs").focus();
+      (_legalUpdate ? $("lg-update") : $("lg-docs")).focus();  // a screen reader starts at what changed, not past it
     }
     function legalToPassphrase() {
       const card = document.querySelector(".card"); if (card) card.classList.remove("wide");

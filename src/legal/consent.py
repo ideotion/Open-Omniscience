@@ -78,10 +78,9 @@ def load_consent() -> dict | None:
 
     Never raises: a corrupt or missing file is treated as "not yet accepted".
     """
-    path = consent_path()
     try:
-        raw = path.read_text(encoding="utf-8")
-    except OSError:
+        raw = consent_path().read_text(encoding="utf-8")
+    except OSError:  # no record, or no data folder to read (an unplugged drive, an erase under way)
         return None
     except ValueError:  # not text at all (a damaged file): the page asks again, it never fails
         _LOG.warning("legal consent record is unreadable; treating as not accepted")
@@ -117,7 +116,13 @@ def update_pending(version: str = CONSENT_DOC_VERSION) -> bool:
     Only an installation that HAS an acceptance record is asked here (one that no longer
     reads counts as a record): a fresh one meets the documents in the first-launch flow.
     """
-    return _put_off_version != version and consent_path().exists() and needs_acceptance(version)
+    if _put_off_version == version:
+        return False
+    try:
+        recorded = consent_path().exists()
+    except OSError:  # the data folder itself is not there: "/" still opens and says so, and nothing could be recorded
+        return False
+    return recorded and needs_acceptance(version)
 
 
 def put_off_update(version: str = CONSENT_DOC_VERSION) -> None:
@@ -148,15 +153,20 @@ def record_consent(version: str = CONSENT_DOC_VERSION, *, actor: str = "local") 
     return record
 
 
+def _said(value: object) -> str | None:
+    """A field of the record as it may be shown: short printable text, or nothing (a damaged record never breaks an answer)."""
+    return value if isinstance(value, str) and len(value) <= 64 and value.isprintable() else None
+
+
 def consent_status(version: str = CONSENT_DOC_VERSION) -> dict:
     """A serialisable status for the API / CLI: what is required and what was accepted."""
-    record = load_consent()
+    record = load_consent() or {}
     return {
         "required": needs_acceptance(version),
         "update": update_pending(version),
         "current_version": version,
-        "accepted_version": (record or {}).get("version"),
-        "accepted_at": (record or {}).get("accepted_at"),
+        "accepted_version": _said(record.get("version")),
+        "accepted_at": _said(record.get("accepted_at")),
         "documents": [
             {**d, "url": f"{_DOCS_BASE_URL}/{d['path']}"} for d in LEGAL_DOCUMENTS
         ],
