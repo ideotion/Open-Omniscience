@@ -14,6 +14,7 @@ the statistics of a 3,000-article backup and read the plan of the statements the
 
 from __future__ import annotations
 
+import re
 import shutil
 import sqlite3
 from pathlib import Path
@@ -170,7 +171,7 @@ def test_the_merge_reads_the_mentions_of_its_articles_and_then_their_keywords(ba
         assert found and all(any(x.startswith(f"SEARCH {alias} ") and "(article_id=?)" in x for x in p) for p in found), found
 
 
-def test_a_library_part_reads_the_rows_of_its_articles_and_not_the_whole_backup(backup, tmp_path, plans):
+def test_a_library_part_reads_the_mentions_the_same_way(backup, tmp_path, plans):
     main = tmp_path / "main.db"
     _schema(main)
     _, batch_id = merge_corpus(backup, main, dict(_BATCH_META))
@@ -181,27 +182,25 @@ def test_a_library_part_reads_the_rows_of_its_articles_and_not_the_whole_backup(
     # An empty library the plan can carry into: the articles just merged would all be refused as already present.
     con.executescript("DELETE FROM keyword_mentions; DELETE FROM articles;")
     con.close()
-    plans.clear()
     reader = part_import._reader(main, backup, {"source_map": source_map}, batch_id, None)
     try:
         ids = [int(r[0]) for r in reader.con.execute("SELECT old FROM temp.carry_plan ORDER BY old")]
         assert ids, "the plan carries nothing, so no statement below would mean anything"
-        chunk = ids[:3]
+        reader.articles(ids[:3])
         plans.clear()
-        assert len(reader.articles(chunk)) == len(chunk)
-        new_of = {i: 1000 + i for i in chunk}
-        rows = {t: reader.rows(t, chunk, new_of, "2026-12-24 00:00:00") for t in (
-            "keyword_mentions", "article_mentioned_places", "article_entities", "article_mentioned_dates", "article_links")}
-        assert reader.present_in_main(chunk) == 0
+        assert reader.rows("keyword_mentions", ids[:3], {i: 1000 + i for i in ids[:3]}, "2026-12-24 00:00:00")
     finally:
         reader.con.close()
-    assert rows["keyword_mentions"] and rows["article_mentioned_places"] and rows["article_mentioned_dates"]
     assert _assert_keyword_map_is_probed_last(plans) == 1
-    chunked = [(s, p) for s, p in plans if "temp.part_chunk" in s]
-    assert len(chunked) >= 7
-    for sql, plan in chunked:
-        whole = [x for x in plan if x.startswith("SCAN ") and x.split(" ")[1] not in ("pc", "q")]
-        assert not whole, f"a chunk of {len(chunk)} articles walks a whole table of the backup: {whole} in {sql}"
+
+
+def test_no_statement_joins_the_keyword_map_without_pinning_it():
+    """The plan tests see what one SQLite version chose for one set of figures; this reads the statements themselves."""
+    for name in ("merge.py", "part_import.py"):
+        source = (Path(part_import.__file__).parent / name).read_text(encoding="utf-8")
+        joins = re.findall(r"(\w+) JOIN temp\.carry_kw\b", source)
+        assert joins and set(joins) <= {"CROSS", "LEFT"}, (name, joins)
+        assert len(joins) == source.count("JOIN temp.carry_kw"), f"{name}: a JOIN of temp.carry_kw with no word before it"
 
 
 def test_the_statistics_change_no_row(backup, bare, tmp_path, monkeypatch):

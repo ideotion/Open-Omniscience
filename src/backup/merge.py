@@ -7318,11 +7318,11 @@ def _carry_derived_rows(con, batch_id, results) -> dict:
             "INSERT INTO temp.carry_win SELECT * FROM temp.carry_ids WHERE old >= ? AND old <= ?",
             (lo, hi),
         )
-        # CROSS JOIN before EVERY table, here and in every carry statement: SQLite's
-        # spelling for "keep this join order". The temp tables have no planner statistics,
-        # and the staged copy usually DOES (a backup is a copy of a library that has run
-        # ``ANALYZE``), so the planner prices the two sides on different terms, and either
-        # pinned gap has cost a real import:
+        # CROSS JOIN before EVERY table, here and in every statement that joins the plan or a
+        # window to the incoming mentions and carry_kw: SQLite's spelling for "keep this join
+        # order". The temp tables have no planner statistics, and the staged copy usually DOES
+        # (a backup is a copy of a library that has run ``ANALYZE``), so the planner prices the
+        # two sides on different terms, and either gap, left unpinned, has been seen to go wrong:
         #   * window -> mentions unpinned: it SCANNED the mention table and probed the
         #     window, a full pass over every incoming mention PER WINDOW;
         #   * mentions -> carry_kw unpinned (row 1381): for each article it walked EVERY
