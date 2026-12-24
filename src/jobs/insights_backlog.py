@@ -52,8 +52,9 @@ _state_lock = threading.Lock()
 _stuck: dict[str, Any] = {"last": None, "refused": False}
 
 
-def _busy_reason() -> str | None:
-    """Why the drain must not run now (None when it may). Unknown state is treated as busy."""
+def machine_taken_reason() -> str | None:
+    """An import or another exclusive operation owns the machine, or the storage guard holds writes back: every job of the kind
+    this module describes stops for these, also in the middle of its work. Unknown state is treated as taken."""
     try:
         from src.scheduler.runner import get_scheduler
 
@@ -68,11 +69,24 @@ def _busy_reason() -> str | None:
             return "storage_guard"
     except Exception:  # noqa: BLE001
         return "storage_guard_unreadable"
+    return None
+
+
+def busy_reason_for(kind: str) -> str | None:
+    """Why the job ``kind`` must not start now (None when it may)."""
+    taken = machine_taken_reason()
+    if taken:
+        return taken
     from src.scheduler.maintenance import _backlog_busy_reason
 
     # A re-index, a corpus lease, another writer job, or a caller of the old page endpoint (/api/insights/reindex) draining the
     # same least-recently-attempted rows.
-    return _backlog_busy_reason(exclude_kind=KIND)
+    return _backlog_busy_reason(exclude_kind=kind)
+
+
+def _busy_reason() -> str | None:
+    """Why the drain must not run now (None when it may). Unknown state is treated as busy."""
+    return busy_reason_for(KIND)
 
 
 def _drain(ctx: JobContext) -> dict:

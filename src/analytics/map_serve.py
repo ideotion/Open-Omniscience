@@ -283,6 +283,17 @@ def refresh(session: Session | None = None) -> None:
     _maybe_refresh(session, force_check=True)
 
 
+def places_changed() -> None:
+    """The mentions' stored countries were filled in (``mention_places``), which the change token cannot see: build again now, and
+    if that build is declined (an exclusive window) at the next check past the churn bound. Never blocks."""
+    with _LOCK:
+        if _STATE["con"] is None:
+            return  # nothing was built from the old values
+        _STATE["token"] = None
+        _STATE["pending"] = True
+    _trigger_build_async()
+
+
 def _same_bind(session: Session | None, built_bind) -> bool:
     """True only when ``session`` queries the SAME database the current rollup was built over
     (#572: a process-lifetime singleton must never answer for a database it was not built

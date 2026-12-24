@@ -1589,6 +1589,25 @@ def insights_backlog_start() -> dict:
     return start()
 
 
+@router.get("/mention-places")
+def insights_mention_places(db: Session = Depends(get_db)) -> dict:
+    """Whether keyword mentions lack their source's country (an import or a re-index of a version before 0.7.0 left it out, so the
+    per-country figures leave those articles out), and the state of the job that fills it in. A bounded read; starts nothing."""
+    from src.analytics.mention_places import status
+
+    return status(db.connection())
+
+
+@router.post("/mention-places")
+def insights_mention_places_start() -> dict:
+    """Fill the missing countries and cities from the sources already stored, in the background: no article is changed or analysed
+    again, and nothing goes online. Stopped from the task manager, it goes on from there at the next press. ``started`` False with
+    a ``reason`` when it runs already, or an import, its analysis, a re-index or another writer job is using the library."""
+    from src.analytics.mention_places import start
+
+    return start()
+
+
 @router.post("/prune-keywords")
 def insights_prune_keywords(db: Session = Depends(get_db)) -> dict:
     """Garbage-collect keywords that no view references (zero mentions) — the cleanup

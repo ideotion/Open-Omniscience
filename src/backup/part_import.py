@@ -630,7 +630,7 @@ class _Reader:
         """The plan rows of the chunk in ``temp.part_chunk`` (per chunk, so memory follows the chunk, not the import)."""
         self._carry = {int(r[0]): tuple(r) for r in self.con.execute(
             "SELECT cp.old, cp.source_id, cp.inputs, cp.observed_on, cp.country, cp.language, cp.top_keyword_id,"
-            " cp.top_keyword_count, cp.top_keyword_tied_n, cp.www_inputs, cp.key_lang"
+            " cp.top_keyword_count, cp.top_keyword_tied_n, cp.www_inputs, cp.key_lang, cp.city"
             " FROM temp.part_chunk pc JOIN temp.carry_plan cp ON cp.old = pc.old")}
 
     def _ids_table(self, ids: Sequence[int]) -> None:
@@ -704,7 +704,7 @@ class _Reader:
         ):
             cp = self._carry[int(old)]
             out.append({"keyword_id": kid, "article_id": new_of[int(old)], "count": count, "first_offset": offset,
-                        "observed_on": cp[3], "country": cp[4], "city": None, "language": cp[5],
+                        "observed_on": cp[3], "country": cp[4], "city": cp[11], "language": cp[5],
                         "source_id": cp[1], "extractor": "baseline",
                         "created_at": now})
         return out

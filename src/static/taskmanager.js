@@ -334,7 +334,7 @@
       acts.push('<button class="tbtn" data-tm="resume" data-id="' + esc(j.id) + '">' + esc(t("Resume")) + "</button>");
     // The bulk summary & translation queue and the Insights backlog drain (R600's second PR):
     // the actions the server lists, drawn as listed; local work, so a resume asks nothing.
-    if (j.kind === "llm-bulk-queue" || j.kind === "insights-backlog" || j.kind === "reindex-backlog") {
+    if (j.kind === "llm-bulk-queue" || j.kind === "insights-backlog" || j.kind === "mention-places" || j.kind === "reindex-backlog") {
       var sa = Array.isArray(j.actions) ? j.actions : [];
       if (sa.indexOf("resume") >= 0)
         acts.push('<button class="tbtn" data-tm="resume" data-local="1" data-id="' + esc(j.id) + '">' + esc(t("Resume")) + "</button>");

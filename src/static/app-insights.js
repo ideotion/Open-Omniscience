@@ -1908,7 +1908,74 @@
         // the top-up decides from the indexer's own never_attempted, so it must not wait on a scan that may take minutes.
         if ((s.remaining == null || s.remaining > 0) && !_indexing) autoIndexInsights();
       } catch (e) { if (!_insStatusBuilt) $("ins-status").textContent = _failMsg("Status unavailable: {error}", e); }
+      loadMentionPlaces();
       loadLandscape();
+    }
+
+    // THE MISSING COUNTRIES (audit R-COUNTRY): an import or a re-index of a version before 0.7.0 left the source's country off the
+    // keyword mentions, so every per-country figure leaves those articles out. The notice stands on the page whose figures are
+    // affected for as long as the server finds such mentions, and its one button starts the fill (or goes on with a stopped one).
+    // Pure: the lines, and the button's action, from the status payload. Null when there is nothing to say.
+    function ooMentionPlacesNote(s, refused, t, tf, n) {
+      if (!s) return null;
+      const walk = s.walk || {};
+      if (s.running) {
+        return {lines: [ooLabelText(t("Filling in missing countries"),
+          tf("Keyword mentions checked: {done} of {total}", {done: n(walk.cursor), total: n(walk.end)}))], action: "stop"};
+      }
+      if (!s.needed) {
+        const r = s.state === "done" && s.result && s.result.ended === "filled" ? s.result : null;
+        return r ? {lines: [tf("Missing countries filled in: {filled}. Still without one, because their source has no country: {left}.",
+          {filled: n(r.countries), left: n(r.no_country)})], action: null} : null;
+      }
+      const lines = [t("Some keywords have lost the country of their source: an earlier version of the app left it out when it imported articles or indexed them again. Until it is filled in, trends and maps by country leave those articles out or show too few mentions. The articles themselves are complete.")];
+      if (s.state === "error") lines.push(t("It stopped on an error; the log has the details. The button continues from where it stopped."));
+      else if (walk.cursor > 0) lines.push(t("Stopped part way. What was filled in is kept, and the button continues from there."));
+      if (refused) lines.push(t("Not started: an import, its analysis or another job is using the library. Try again when it has finished."));
+      return {lines, action: "start"};
+    }
+    let _placesRefused = false, _placesRan = false;
+    async function loadMentionPlaces() {
+      const host = $("ins-places");
+      if (!host) return;
+      let s;
+      try { s = await api("/api/insights/mention-places"); }
+      catch (_e) { return; }  // the notice is a courtesy line: what is shown stays until the next read
+      if (s.running) { _placesRan = true; _placesRefused = false; }
+      else if (_placesRan) {
+        // It ended while this page was open: draw again what was read from the old values.
+        _placesRan = false;
+        if (_insLoaded.has("trends")) loadTrends();
+        if (_insLoaded.has("map")) loadMap();
+      }
+      const draw = () => {
+        const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((x) => x);
+        const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf
+          : ((x, v) => String(x).replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null ? String(v[k]) : m)));
+        const note = ooMentionPlacesNote(s, _placesRefused, t, tf, (v) => fmtNum(Number(v || 0), 0));
+        if (!note) return "";
+        const how = t("Uses only what is already stored: each article's source and its country. No article is changed or indexed again, and nothing goes online. It took about 3 seconds per million keyword mentions on a fast disk, and takes longer on a slow one. You can stop it and continue later.");
+        const button = note.action === "start"
+          ? `<button class="secondary" data-on-click="fillMentionPlaces()">${esc(t("Fill in the missing countries"))}</button>`
+          : note.action === "stop" ? `<button class="secondary" data-on-click="stopMentionPlaces()">${esc(t("Stop"))}</button>` : "";
+        return note.lines.map(l => `<div>${esc(l)}</div>`).join("")
+          + (note.action === "start" ? `<div class="hint">${esc(how)}</div>` : "")
+          + (button ? `<div class="row" style="margin-top:4px">${button}</div>` : "");
+      };
+      host.hidden = !draw();
+      ooLiveHtml(host, draw);
+    }
+    async function fillMentionPlaces() {
+      try {
+        const r = await api("/api/insights/mention-places", {method: "POST"});
+        _placesRefused = !!(r && !r.started && r.reason !== "running");
+      } catch (e) { toast((e && e.message) || String(e), "err"); }
+      loadMentionPlaces();
+    }
+    async function stopMentionPlaces() {
+      try { await api("/api/jobs/mention-places/cancel", {method: "POST"}); }
+      catch (e) { toast((e && e.message) || String(e), "err"); }
+      loadMentionPlaces();
     }
 
     // Insights indexing follows ingest automatically (the index_article hook

@@ -1116,7 +1116,7 @@ def run_scrape_once(
                         # The worker processes ITS OWN session's copy of the row, found
                         # by an id read on the caller's thread. ``source`` belongs to the
                         # CALLER'S session: the first unloaded relationship a worker
-                        # touched on it (``IngestBatch._source_city`` reads
+                        # touched on it (``ArticleBatch``'s source city reads
                         # ``source_metadata``) lazy-loaded through that one session and
                         # its one connection, from every worker at once, and segfaulted
                         # the process (2 crashes in 30 runs of the pool test, 2026-09-25).

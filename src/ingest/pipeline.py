@@ -417,15 +417,11 @@ def _maybe_index_keywords(session: Session, article: Article, source: Source) ->
         return
     try:
         from src.analytics.extract import get_extractor
-        from src.analytics.store import index_article
+        from src.analytics.store import index_article, source_city
         from src.database.write import run_write_with_retry
 
-        city = None
-        try:
-            meta = source.source_metadata
-            city = meta.city if meta else None
-        except Exception:  # noqa: BLE001 - metadata is optional
-            city = None
+        city = source_city(source)
+
         # The single-writer gate (keystone #1) serialises writers so a lock should
         # never occur; this retry is belt-and-braces for a transient lock (gate
         # disabled, a restore's FTS rebuild racing the live engine, etc.) so the

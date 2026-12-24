@@ -1,0 +1,426 @@
+"""A mention keeps its source's country and city whichever path writes it, and the ones written without are filled in.
+
+Open Omniscience - Global Intelligence Platform for Investigative Journalism
+Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
+
+THE DEFECT (audit R-COUNTRY, 2026-12-24; every release up to 0.6.0): collection wrote the source's country on each keyword
+mention; a re-index, the backfill and an import wrote ``article.country``, which collection never sets. So after either, the
+per-country trends, the Insights map, the map's country panel and the bulletin left those articles out.
+
+The figures compared here are those of the readers themselves, before an export and after an import (or a re-index).
+"""
+
+from __future__ import annotations
+
+import shutil
+import sqlite3
+import subprocess
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+from sqlalchemy import text
+
+from src.analytics import mention_places as mp
+from src.analytics import queries as q
+from src.analytics.extract import get_extractor
+from src.analytics.store import backfill_corpus, index_article, reindex_all_batch
+from src.database.country_form import writing_in
+from src.database.models import Article, Source, SourceMetadata
+from tests import test_derived_carry as dc
+
+_ROOT = Path(__file__).resolve().parent.parent
+_NOW = datetime.now(UTC).replace(microsecond=0)
+
+#: (name, domain, country, city)
+_SOURCES = [
+    ("Le Test", "letest.example", "fr", "Lyon"),
+    ("Der Test", "dertest.example", "de", None),
+    ("Nowhere Post", "nowhere.example", None, None),
+    ("City Only", "cityonly.example", None, "Atlantis"),
+]
+_BODY = "Energy prices rose in {p} as the budget talks stalled. NATO and the OECD sent observers. Budget energy {n}."
+_PLACES = ("Berlin", "Paris", "Madrid")
+
+
+@pytest.fixture(params=["alpha2", "alpha3"])
+def form(request):
+    dc._FORM[0] = request.param
+    with writing_in(request.param):
+        yield request.param
+    dc._FORM[0] = "alpha2"
+
+
+def _library(path, per_source: int = 5) -> None:
+    """A library as collection leaves it: no article has a country of its own, every mention its source's."""
+    dc._schema(path)
+    engine, s = dc._session(path)
+    try:
+        n = 0
+        for name, domain, country, city in _SOURCES:
+            src = Source(name=name, domain=domain, country=country)
+            s.add(src)
+            s.flush()
+            if city:
+                s.add(SourceMetadata(source_id=src.id, city=city))
+            s.commit()
+            for i in range(per_source):
+                n += 1
+                day = _NOW - timedelta(days=i)
+                a = Article(
+                    url=f"https://{domain}/{i}", canonical_url=f"https://{domain}/{i}", source_id=src.id, title=f"Budget {n}",
+                    content=_BODY.format(p=_PLACES[n % 3], n=n), hash=f"m{n:04d}", language="en", published_at=day, created_at=day,
+                )
+                s.add(a)
+                s.commit()
+                index_article(s, a, extractor=get_extractor("baseline"), country=src.country, city=city)  # as the collector calls it
+    finally:
+        s.close()
+        engine.dispose()
+
+
+def _figures(path) -> dict:
+    """What the per-country screens read, through their own readers."""
+    from src.bulletin.coverage import country_coverage
+    from src.bulletin.period import Period
+
+    engine, s = dc._session(path)
+    try:
+        area = q.map_data(s, days=None)
+        today = _NOW.date()
+        period = Period("monthly", today - timedelta(days=30), today + timedelta(days=2), today - timedelta(days=60))
+        cover = country_coverage(s, period)
+        return {
+            "top": {cc: sorted((t["normalized"], t["mentions"]) for t in q.top_terms(s, days=30, country=cc)["terms"]) for cc in ("fr", "de")},
+            "trend": {cc: [tuple(p.values()) for p in q.trend(s, "budget", country=cc)["points"]] for cc in ("fr", "de")},
+            "panel": sorted((r["country"], r["articles"], r["keywords"]) for r in q.source_country_counts(s)["by_country"]),
+            "map": sorted((c["code"], sorted((t["term"], t["mentions"]) for t in c["top"])) for c in area["countries"]),
+            "cities": sorted((c["name"], c["country"], sorted((t["term"], t["mentions"]) for t in c["top"])) for c in area["cities"]),
+            "bulletin": sorted((c["country"], c["local"]["articles"], c["international"]["articles"])
+                               for c in cover["countries"]),
+        }
+    finally:
+        s.close()
+        engine.dispose()
+
+
+def _nonempty(f: dict) -> None:
+    assert f["top"]["fr"] and f["top"]["de"] and f["trend"]["fr"], f
+    assert [c for c, _ in f["map"]] == ["de", "fr"] and ("Lyon", "fr") in [c[:2] for c in f["cities"]]
+    assert {c: (a, k > 0) for c, a, k in f["panel"]} == {"de": (5, True), "fr": (5, True)}
+    assert [c[0] for c in f["bulletin"]] and all(c[1] == 5 for c in f["bulletin"])
+
+
+# --- (1) every writer keeps the country ------------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("carry", [True, False])
+def test_the_per_country_figures_are_the_same_before_an_export_and_after_an_import(tmp_path, monkeypatch, form, carry):
+    with writing_in("alpha2"):
+        dc._FORM[0] = "alpha2"
+        _library(tmp_path / "backup.db")
+        want = _figures(tmp_path / "backup.db")
+    _nonempty(want)
+    dc._FORM[0] = form
+    dc._schema(tmp_path / "empty.db")
+    r = dc._restore(tmp_path / "backup.db", tmp_path / "empty.db", tmp_path / "in.db", carry=carry, monkeypatch=monkeypatch)
+    assert bool(r["reindexed"]) is not carry, "each path is the one under test"
+    con = sqlite3.connect(tmp_path / "in.db")
+    con.execute("DELETE FROM screening_pending")  # the junk screening an import queues, done: until then no figure counts its articles
+    con.commit()
+    con.close()
+    assert _figures(tmp_path / "in.db") == want
+
+
+@pytest.mark.parametrize("how", ["re-index", "backfill"])
+def test_a_re_index_and_the_backfill_keep_the_per_country_figures(tmp_path, form, how):
+    path = tmp_path / "lib.db"
+    _library(path)
+    want = _figures(path)
+    engine, s = dc._session(path)
+    try:
+        if how == "backfill":
+            s.execute(text("DELETE FROM keyword_mentions"))
+            s.commit()
+            backfill_corpus(s, extractor=get_extractor("baseline"))
+        else:
+            reindex_all_batch(s, extractor=get_extractor("baseline"), limit=500, after_id=0)
+    finally:
+        s.close()
+        engine.dispose()
+    assert _figures(path) == want
+
+
+def test_a_mention_takes_its_articles_country_only_when_the_source_has_none(tmp_path):
+    dc._schema(tmp_path / "a.db")
+    engine, s = dc._session(tmp_path / "a.db")
+    try:
+        for i, (src_cc, art_cc, want) in enumerate([("fr", "de", "fr"), (None, "de", "de"), (None, None, None)]):
+            src = Source(name=f"s{i}", domain=f"s{i}.example", country=src_cc)
+            s.add(src)
+            s.flush()
+            a = Article(url=f"https://s{i}.example/1", canonical_url=f"https://s{i}.example/1", source_id=src.id, title="Budget",
+                        content="Budget energy prices.", hash=f"p{i}", language="en", country=art_cc, created_at=_NOW)
+            s.add(a)
+            s.commit()
+            index_article(s, a, extractor=get_extractor("baseline"))
+            assert {r[0] for r in s.execute(text("SELECT country FROM keyword_mentions WHERE article_id = :a"), {"a": a.id})} == {want}
+    finally:
+        s.close()
+        engine.dispose()
+
+
+# --- (2) the repair --------------------------------------------------------------------------------------------------- #
+
+
+@pytest.fixture(autouse=True)
+def _no_other_work(monkeypatch):
+    monkeypatch.setattr(mp, "_taken", lambda: None)
+    monkeypatch.setattr(mp, "_checked", {"bind": None, "at": 0.0, "found": False})
+    monkeypatch.setattr(mp, "_refresh_readers", lambda: None)
+
+
+def _rows(path, columns: str = "*") -> list:
+    con = sqlite3.connect(path)
+    try:
+        return con.execute(f"SELECT {columns} FROM keyword_mentions ORDER BY id").fetchall()
+    finally:
+        con.close()
+
+
+def _erase(path, where: str = "1") -> None:
+    con = sqlite3.connect(path)
+    con.execute(f"UPDATE keyword_mentions SET country = NULL, city = NULL WHERE {where}")
+    con.commit()
+    con.close()
+
+
+class _Ctx:
+    def __init__(self, stop_after: int | None = None):
+        self.windows, self.stop_after = 0, stop_after
+
+    @property
+    def stopping(self) -> bool:
+        return self.stop_after is not None and self.windows >= self.stop_after
+
+    def set_progress(self, **_k) -> None:
+        self.windows += 1
+
+
+def _fill(path, ctx=None) -> dict:
+    engine, s = dc._session(path)
+    s.close()
+    try:
+        return mp.fill(engine, ctx)
+    finally:
+        engine.dispose()
+
+
+def test_the_repair_gives_back_every_country_and_city_and_changes_nothing_else(tmp_path, form):
+    path = tmp_path / "lib.db"
+    _library(path)
+    want, rows = _figures(path), _rows(path)
+    con = sqlite3.connect(path)
+    everything = {t: con.execute(f"SELECT * FROM {t} ORDER BY 1").fetchall()
+                  for t in ("articles", "sources", "source_metadata", "article_index_stamps", "article_www_stamps", "keywords")}
+    con.close()
+    _erase(path)
+    assert not _figures(path)["map"], "the fixture must show the defect"
+
+    out = _fill(path)
+
+    assert out["ended"] == "filled" and out["finished_at"]
+    assert _rows(path) == rows and _figures(path) == want
+    had = list(_rows(path, "country, city"))
+    assert out["countries"] == sum(1 for c, _ in had if c) and out["no_country"] == sum(1 for c, _ in had if not c) > 0
+    assert out["cities"] == sum(1 for _, c in had if c) > 0
+    con = sqlite3.connect(path)
+    assert everything == {t: con.execute(f"SELECT * FROM {t} ORDER BY 1").fetchall() for t in everything}
+    con.close()
+
+
+def test_a_value_that_is_there_is_left_alone(tmp_path):
+    path = tmp_path / "lib.db"
+    _library(path)
+    con = sqlite3.connect(path)
+    # A mention of the French source kept from when it was a Belgian one: neither its country nor its (empty) city is today's to change.
+    con.execute("UPDATE keyword_mentions SET country = 'be', city = NULL WHERE source_id = 1 AND id % 2 = 0")
+    con.execute("UPDATE keyword_mentions SET country = NULL, city = NULL WHERE source_id = 1 AND id % 2 = 1")
+    con.commit()
+    con.close()
+    _fill(path)
+    assert set(_rows(path, "source_id = 1, id % 2, country, city")) >= {(1, 0, "be", None), (1, 1, "fr", "Lyon")}
+
+
+def test_a_row_without_its_own_source_id_is_filled_through_its_article(tmp_path):
+    path = tmp_path / "lib.db"
+    _library(path)
+    want = _rows(path, "country, city")
+    con = sqlite3.connect(path)
+    con.execute("UPDATE keyword_mentions SET country = NULL, city = NULL, source_id = NULL")
+    con.commit()
+    con.close()
+    _fill(path)
+    assert _rows(path, "country, city") == want
+
+
+def test_a_source_country_with_no_meaning_is_not_copied(tmp_path):
+    path = tmp_path / "lib.db"
+    _library(path)
+    _erase(path)
+    con = sqlite3.connect(path)
+    con.execute("UPDATE sources SET country = 'nowhere' WHERE id = 1")
+    con.commit()
+    con.close()
+    _fill(path)
+    assert {r[0] for r in _rows(path, "country")} == {"de", None}
+
+
+def test_a_stopped_walk_goes_on_from_where_it_was_and_counts_nothing_twice(tmp_path, monkeypatch):
+    path = tmp_path / "lib.db"
+    _library(path)
+    rows = _rows(path)
+    _erase(path)
+    monkeypatch.setattr(mp, "FIRST_WINDOW", 7)
+    monkeypatch.setattr(mp, "MIN_WINDOW", 7)
+    monkeypatch.setattr(mp, "MAX_WINDOW", 7)
+    first = _fill(path, _Ctx(stop_after=3))
+    assert first["ended"] == "stopping" and first["cursor"] == 21 and not first["finished_at"]
+    assert sum(1 for r in _rows(path, "id, country") if r[1]) == first["countries"]
+    second = _fill(path)
+    assert second["ended"] == "filled" and _rows(path) == rows
+    assert second["countries"] == sum(1 for r in _rows(path, "country") if r[0])
+    assert second["countries"] + second["no_country"] == len(rows)
+
+
+def test_a_walk_stops_at_the_next_window_when_an_import_takes_the_machine(tmp_path, monkeypatch):
+    path = tmp_path / "lib.db"
+    _library(path)
+    _erase(path)
+    before = _rows(path)
+    monkeypatch.setattr(mp, "_taken", lambda: "exclusive_hold")
+    out = _fill(path)
+    assert out["ended"] == "exclusive_hold" and _rows(path) == before
+
+
+def test_a_crash_inside_a_window_leaves_neither_its_rows_nor_its_position(tmp_path, monkeypatch):
+    path = tmp_path / "lib.db"
+    _library(path)
+    rows = _rows(path)
+    _erase(path)
+    erased = _rows(path)
+    real = mp._write_state
+    monkeypatch.setattr(mp, "_write_state", lambda *_a: (_ for _ in ()).throw(RuntimeError("power cut")))
+    with pytest.raises(RuntimeError):
+        _fill(path)
+    assert _rows(path) == erased
+    monkeypatch.setattr(mp, "_write_state", real)
+    _fill(path)
+    assert _rows(path) == rows
+
+
+def _needed(path) -> bool:
+    engine, s = dc._session(path)
+    try:
+        return mp.status(s.connection())["needed"]
+    finally:
+        s.close()
+        engine.dispose()
+
+
+def test_the_repair_is_offered_only_while_there_is_something_to_fill(tmp_path, monkeypatch):
+    path = tmp_path / "lib.db"
+    _library(path)
+    assert not _needed(path), "mentions of a source without a country are not a reason to offer it"
+    _erase(path, "id > 40")
+    assert _needed(path)
+    monkeypatch.setattr(mp, "FIRST_WINDOW", 7)
+    _fill(path, _Ctx(stop_after=1))
+    assert _needed(path), "stopped half way: still offered"
+    _fill(path)
+    assert not _needed(path)
+
+
+def test_the_check_finds_an_import_behind_many_mentions_that_rightly_have_no_country(tmp_path, monkeypatch):
+    path = tmp_path / "lib.db"
+    _library(path, per_source=2)
+    monkeypatch.setattr(mp, "_CHECK_FIRST", 50)
+    con = sqlite3.connect(path)
+    first = con.execute("SELECT max(id) FROM keyword_mentions").fetchone()[0]
+    kid = con.execute("SELECT min(id) FROM keywords").fetchone()[0]
+    con.execute("PRAGMA foreign_keys = OFF")
+    # 30,000 mentions of the source without a country, then an "import" of 3,000 of the French source, then 30,000 more.
+    for start, n, source in ((first, 30_000, 3), (first + 30_000, 3_000, 1), (first + 33_000, 30_000, 3)):
+        con.executemany(
+            "INSERT INTO keyword_mentions (id, keyword_id, article_id, count, source_id) VALUES (?, ?, ?, 1, ?)",
+            [(start + i, kid, 10_000 + start + i, source) for i in range(1, n + 1)],
+        )
+    con.commit()
+    con.close()
+    assert _needed(path)
+
+
+@pytest.mark.parametrize("why", ["exclusive_hold", "reindex_running", "import_analysis_pending", "import_analysis_unreadable"])
+def test_it_never_starts_while_an_import_or_its_analysis_is_unfinished(monkeypatch, why):
+    import src.backup.merge as merge
+    from src.jobs import insights_backlog as ib
+
+    monkeypatch.setattr(ib, "busy_reason_for", lambda _k: why if why in ("exclusive_hold", "reindex_running") else None)
+    monkeypatch.setattr(merge, "reindex_backlog", lambda: {"available": why != "import_analysis_unreadable", "articles_pending": 4})
+    monkeypatch.setattr(mp.JOB, "start_for_operator", lambda **_k: pytest.fail("started"))
+    assert mp.start() == {"started": False, "reason": why}
+
+
+def test_the_button_starts_the_operators_own_writer_job(monkeypatch):
+    import src.backup.merge as merge
+    from src.jobs import insights_backlog as ib
+
+    monkeypatch.setattr(ib, "busy_reason_for", lambda _k: None)
+    monkeypatch.setattr(merge, "reindex_backlog", lambda: {"available": True, "articles_pending": 0})
+    asked = []
+    monkeypatch.setattr(mp.JOB, "start_for_operator", lambda **k: asked.append(k))
+    assert mp.start() == {"started": True, "reason": None} and asked == [{}]
+    assert mp.JOB.is_writer and mp.JOB.cancellable, "an import waits for a running writer job, and the person can stop it"
+
+
+def test_filling_drops_the_answers_computed_before_and_not_the_epoch(tmp_path, monkeypatch):
+    monkeypatch.undo()
+    from src.analytics import corpus_epoch, map_serve
+    from src.api import served_cache
+
+    path = tmp_path / "lib.db"
+    _library(path)
+    _erase(path)
+    monkeypatch.setattr(mp, "_taken", lambda: None)
+    calls = []
+    monkeypatch.setattr(served_cache, "invalidate", lambda *a: calls.append("cache"))
+    monkeypatch.setattr(map_serve, "_trigger_build_async", lambda: calls.append("map"))
+    monkeypatch.setitem(map_serve._STATE, "con", object())
+    monkeypatch.setitem(map_serve._STATE, "token", ("t",))
+    monkeypatch.setitem(map_serve._STATE, "pending", False)
+    monkeypatch.setattr(corpus_epoch, "bump_corpus_epoch", lambda *a, **k: calls.append("epoch"))
+    _fill(path)
+    assert calls == ["cache", "map"] and map_serve._STATE["token"] is None and map_serve._STATE["pending"]
+    calls.clear()
+    _fill(path)
+    assert calls == [], "a run that filled nothing drops nothing"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_the_notice_says_what_the_status_says() -> None:
+    proc = subprocess.run(
+        ["node", str(_ROOT / "tests" / "mention_places_node_test.js")], capture_output=True, text=True, encoding="utf-8", timeout=120,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "passed" in proc.stdout
+
+
+def test_the_notice_stands_on_the_insights_page_and_its_buttons_are_registered() -> None:
+    page = (_ROOT / "src/static/index.html").read_text(encoding="utf-8")
+    insights = page[page.index('id="tab-insights"'):]
+    assert insights.index('id="ins-places"') < insights.index('id="ins-subtabs"'), "above the subtabs, whichever is open"
+    on = (_ROOT / "src/static/oo-on.js").read_text(encoding="utf-8")
+    for handler in ("fillMentionPlaces", "stopMentionPlaces"):
+        assert on.count(f'"{handler}"') == 2, handler
+    for name in ("app-core.js", "taskmanager.js"):
+        assert 'j.kind === "mention-places"' in (_ROOT / "src/static" / name).read_text(encoding="utf-8"), name
