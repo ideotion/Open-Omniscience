@@ -551,7 +551,7 @@ def _read(job: dict[str, Any], stopping, progress) -> None:
         _build_missing_indexes(stopping, progress)
     elif stands is not None and stands[0] is not None and sequence is not None and sequence > stands[0]:
         # The days between were not seen as changes, and that is published with the cut (row 783).
-        apply.rebaseline(alpha3, path, reason="read again from a newer file", cut=cut)
+        apply.rebaseline(alpha3, path, reason="newer_extract", cut=cut)
     else:
         cut()
 
