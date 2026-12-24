@@ -34,10 +34,10 @@ const COMPARE = {
 };
 
 async function open(dir, held, to) {
-  const asked = [];
+  const asked = [], on = {};
   const attrs = Object.assign({ "data-ov-base": BASE }, to ? { "data-ov-to": to } : {});
   const host = {
-    innerHTML: "", isConnected: true, classList: { add() {} }, setAttribute() {}, addEventListener() {},
+    innerHTML: "", isConnected: true, classList: { add() {} }, setAttribute() {}, addEventListener(type, fn) { on[type] = fn; },
     contains() { return true; }, getAttribute: (a) => (a in attrs ? attrs[a] : null),
   };
   const document = {
@@ -61,7 +61,7 @@ async function open(dir, held, to) {
     window: {}, document, fetch, location: { origin: "http://127.0.0.1:8000", assign() {} },
   }), { filename: "ooversions.js" });
   for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
-  return { html: host.innerHTML, asked };
+  return { html: host.innerHTML, asked, on, host };
 }
 
 process.on("unhandledRejection", (e) => { console.error(e); process.exit(1); });
@@ -85,6 +85,14 @@ process.on("unhandledRejection", (e) => { console.error(e); process.exit(1); });
     const q = span(await open("ltr", held, pin));
     assert.deepStrictEqual([q.get("from"), q.get("to")], [from, next], "opened on version " + pin);
   }
+
+  // The facts then describe the version on the page, until the reader picks another end.
+  const link = (h) => h.match(/<dt>Permalink<\/dt><dd><a href="([^"]+)"/)[1];
+  const oldest = await open("ltr", HELD, "6");
+  assert.strictEqual(link(oldest.html), BASE + "/view?version=6");
+  oldest.on.change({ target: { getAttribute: (a) => (a === "data-ov" ? "to" : null), value: "8" } });
+  assert.strictEqual(link(oldest.host.innerHTML), BASE + "/view?version=8");
+  assert.strictEqual(link((await open("ltr", HELD, "7")).html), BASE + "/view?version=7");
 
   console.log("version reader, standalone page: all checks passed");
 })();
