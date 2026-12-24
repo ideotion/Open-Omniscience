@@ -137,6 +137,8 @@ def test_the_forms_ordinary_rules_come_in(site, sent):
     (None, _RULES + b"Allow: /a\n" * 50_001),
     (None, _RULES + b"Allow: /*a*\n" * 25_001),
     (None, b"".join(b"User-agent: a%d\n" % i for i in range(900)) + b"Allow: /a\n" * 3000),
+    (None, b"".join(b"User-agent: %03d" % i + b"a" * 700 + b"\n" for i in range(100)) + b"Allow: /\n"),
+    (None, _RULES + ("Allow: /" + "é" * 1900 + "\n").encode() * 200),
     (None, _RULES + b" " * 5000 + b"Allow: /a\n"),
 ])
 def test_what_cannot_be_read_whole_as_rules_is_never_taken_as_permission(site, sent):
@@ -183,7 +185,7 @@ def test_long_rules_with_awildcard_and_long_addresses_are_both_held(site):
     assert time.monotonic() - began < 20
     with pytest.raises(ingest.FetchFailed, match="longer than the app checks"):
         fetcher.fetch(served.base + "/" + "a" * 8200, require_html=False)
-    for letter in "é:":  # what the parser writes out as six and as three characters
+    for letter in "é:?":  # what the parser writes out as six and as three characters
         with pytest.raises(ingest.FetchFailed, match="longer than the app checks"):
             fetcher.fetch(served.base + "/" + letter * 2800, require_html=False)
     assert len(served.asked) == 2
@@ -199,6 +201,8 @@ def test_long_rules_with_awildcard_and_long_addresses_are_both_held(site):
 def test_rules_in_another_byte_order_than_declared_are_not_no_rules(site):
     served, fetcher = site(lambda path: _http(_RULES.decode().encode("utf-16-le"), Content_Type="text/plain; charset=utf-16be"))
     assert _refused(fetcher, served).cause == "unreadable"
+    blank, fetcher = site(lambda path: _http("\n\n".encode("utf-16-le"), Content_Type="text/plain; charset=utf-16le") if path == "/robots.txt" else _http(b"hello"))
+    assert fetcher.fetch(blank.base + "/page", require_html=False).content == "hello", "blank lines only: no rules"
 
 
 @pytest.mark.parametrize("charset", ["punycode", "idna", "undefined", "no-such-thing", "utf-16", "utf-32-le"])
