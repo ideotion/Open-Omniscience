@@ -324,9 +324,9 @@ def test_stopping_the_erase_of_both_leaves_the_second_alone(install):
     install.library(install.chosen)
     second = install.library(install.default)
     install.record(install.chosen)
-    # The first erase is a stand-in that waits, so the stop always lands inside it.
+    # The first erase is a stand-in that waits and says so itself, so the stop always lands inside it.
     code = ("import subprocess, sys, time\nreal = subprocess.run\n"
-            "def slow(*a, **k):\n    print('WAITING', flush=True)\n    return real([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+            "def slow(*a, **k):\n    return real([sys.executable, '-c', 'import time; print(\"WAITING\", flush=True); time.sleep(60)'])\n"
             "subprocess.run = slow\nsys.argv = ['open-omniscience', 'panic', '--both']\nimport src.api._panic_precheck")
     p = subprocess.Popen([sys.executable, "-c", code], cwd=install.app, env=install.env(), stdout=subprocess.PIPE, text=True, start_new_session=True)
     seen = ""
