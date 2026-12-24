@@ -25,11 +25,17 @@ function draw(corpus, atRest) {
 }
 const HEAD = "Your library, its custody log and its source stores are encrypted.";
 const COPIES = "files named pre-encrypt-….db and pre-restore-….db";
+const WHEN = "only when every store listed above is shown as encrypted";
 const KEEP = "Keep anchors.db and the keys folder";
 const FILES = "Not encrypted: ordinary files";
 const has = (html) => [HEAD, COPIES, KEEP, FILES].map((s) => html.includes(s));
 
 assert.deepStrictEqual(has(draw("encrypted", { complete: true })), [true, true, true, true]);
+{ // the condition for deleting points at the lines above it, so it must come after them
+  const html = draw("encrypted", { not_this_key: ["custody"], plaintext_snapshots: ["pre-encrypt-x-custody_log.db"] });
+  assert.ok(html.indexOf(WHEN) > html.indexOf("Custody log: "), "the store lines come first");
+  assert.ok(html.includes("after an import whose check found a problem or did not finish, the newest one may still be needed"));
+}
 // what is outside is said for every library that is not plaintext, finished or not, checked or not
 for (const s of ["encrypted", "looks_encrypted", "busy", "unreadable", "not_this_key"]) {
   assert.deepStrictEqual(has(draw(s, {})), [false, true, true, true], s);
@@ -37,4 +43,4 @@ for (const s of ["encrypted", "looks_encrypted", "busy", "unreadable", "not_this
 assert.deepStrictEqual(has(draw("encrypted", { pending: ["custody"] })), [false, true, true, true], "never the headline while one is pending");
 // a plaintext library already says so on its own line, and an absent one has nothing to say
 for (const s of ["plaintext", "absent", "n/a"]) assert.deepStrictEqual(has(draw(s, {})), [false, false, false, false], s);
-assert.ok(!/every (store|database)/i.test(src.slice(start, end).replace(/\/\/.*$/gm, "")), "the panel never says 'every' again");
+assert.ok(!/every (store|database)( of your library)? is encrypted/i.test(src.slice(start, end).replace(/\/\/.*$/gm, "")), "the panel never says that every store is encrypted again");
