@@ -65,21 +65,21 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   deleted too. Before uninstalling that way, unmount or remove anything mounted or linked inside those folders, or use
   the in-app uninstall in Settings (which before 0.6.0 crosses into other disks too, so there unmount first in every
   case). On 0.2.0 to 0.5.0, never choose Full, or "Also delete the app folder" under Customize, if your data is
-  anywhere inside the app folder: it is deleted too, although the app says it is kept. Choose Minimal, or first close
-  the app, copy the whole data folder elsewhere, and start the app again to uninstall.
+  anywhere inside the app folder (by default its `data` folder): it is deleted too, although the app says it is kept.
+  Choose Minimal, or first close the app, copy the whole data folder elsewhere, and start the app again to uninstall.
 - **The script uninstall can miss the data folder you chose** (row 1333): Until 0.7.0, uninstall only from inside the
   app, not with `./install.sh --uninstall`, `install.ps1 -Uninstall` or the uninstall icon. On 0.2.0 to 0.5.0, never
-  choose Full, or "Also delete the app folder" under Customize, if your data is anywhere inside the app folder: it is
-  deleted too, although the app says it is kept. Choose Minimal, or first close the app, copy the whole data folder
-  elsewhere, and start the app again to uninstall. `./install.sh --uninstall`, and the uninstall icon that runs it,
-  does not look for your data in the folder you chose (from 0.4.0 on the first-launch page, or with OO_DATA_DIR when
-  you installed). If you answer yes to deleting your data, it deletes the app folder's own `data` folder and says
-  "Deleted data directory", while your library and signing keys are still in the folder you chose. On Windows,
-  `install.ps1 -Uninstall` looks only in the app folder's `data` folder, so data put elsewhere with OO_DATA_DIR stays
-  there. To delete your data, open the folder you chose (the `oo.env` file in the app folder names it on Linux and
-  macOS), move out anything of yours, then delete it; or use the app's own uninstall in Secure mode first, which
-  before 0.6.0 deletes everything in that folder, your own files too. Affected: 0.2.0 to 0.6.0 (Windows: 0.3.0 to
-  0.6.0). A fix is planned for 0.7.0.
+  choose Full, or "Also delete the app folder" under Customize, if your data is anywhere inside the app folder (by
+  default its `data` folder): it is deleted too, although the app says it is kept. Choose Minimal, or first close the
+  app, copy the whole data folder elsewhere, and start the app again to uninstall. `./install.sh --uninstall`, and the
+  uninstall icon that runs it, does not look for your data in the folder you chose (from 0.4.0 on the first-launch
+  page, or with OO_DATA_DIR when you installed). If you answer yes to deleting your data, it deletes the app folder's
+  own `data` folder and says "Deleted data directory", while your library and signing keys are still in the folder you
+  chose. On Windows, `install.ps1 -Uninstall` looks only in the app folder's `data` folder, so data put elsewhere with
+  OO_DATA_DIR stays there. To delete your data, open the folder you chose (the `oo.env` file in the app folder names
+  it on Linux and macOS), move out anything of yours, then delete it; or use the app's own uninstall in Secure mode
+  first, which before 0.6.0 deletes everything in that folder, your own files too. Affected: 0.2.0 to 0.6.0 (Windows:
+  0.3.0 to 0.6.0). A fix is planned for 0.7.0.
 - **The script uninstall can delete your own files** (row 1324): `./install.sh --uninstall`, and the uninstall icon
   that runs it, can delete your own files: if OO_DATA_DIR is set when it runs and names a folder that also holds files
   of yours, answering yes twice to deleting the data deletes the whole folder, not only the app's files. Answer no
@@ -96,8 +96,8 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   Affected: 0.2.0 to 0.6.0. A fix is planned for 0.7.0.
 - **The release run can turn airplane mode off**: The release run (Settings, Diagnostics) goes online after its backup
   and test restores, possibly hours after you start it, and turns airplane mode off if you turned it on in the
-  meantime. If you start the release run, do not rely on airplane mode until it has finished; stop the run first.
-  Affected: 0.4.0 to 0.6.0. A fix is planned for 0.7.0.
+  meantime. If you start the release run, do not rely on airplane mode until it has finished; press Cancel to stop the
+  run first. Affected: 0.4.0 to 0.6.0. A fix is planned for 0.7.0.
 - **A panic wipe can leave the data folder behind** (row 1352): After a panic wipe, the data folder can still be
   there. When your data is in the default place (the app folder's own `data` folder, or the app's folder in your home
   folder), the wipe erases the library and the keys but usually leaves the folder, says it is not the app's own, and
@@ -130,7 +130,9 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
 - **Custody chain names in a backup** (row 1306): a backup can give its custody chains any name it likes; the name
   proves nothing about who signed them.
 - **Changing the fetch mode while collection runs** (row 1349): turn on protected mode before starting collection, or
-  stop collection first. A change of the fetch mode takes effect when collection next starts. This is in 0.2.0 to
+  stop collection first. A change of the fetch mode takes effect when collection next starts. Cancel running downloads
+  before you switch. In 0.2.0 and 0.3.0, adding a web address, market imports and natural-hazard fetches may ignore
+  protected mode, on an encrypted library even after a restart: update, or use airplane mode. This is in 0.2.0 to
   0.6.0. A fix is planned for 0.7.0.
 - **A crafted feed can freeze the app** (row 1339): 0.2.0 to 0.6.0: a crafted feed can make the app stop responding
   for a long time. Nothing is lost or sent; close and restart the app. A fix is planned for 0.7.0.
@@ -141,9 +143,10 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   backup as unverified, and if you restored a backup that was not yours, do not export annotations from that
   installation until 0.8.
 - **Two watches with the same name stop an import**: A backup cannot be imported when two watches have the same name,
-  in the backup or in the library receiving it. Rename one of them in that library (and make the backup again if the
-  pair is in the backup). Nothing is lost: the import stops before it changes anything. This is in 0.3.0 to 0.6.0. A
-  fix is planned for 0.7.0.
+  in the backup or in the library receiving it. A watch cannot be renamed: in that library, note one watch's settings,
+  delete it (its history goes too), then add it again under another name (and make the backup again if the pair is in
+  the backup). Nothing is lost: the import stops before it changes anything. This is in 0.3.0 to 0.6.0. A fix is
+  planned for 0.7.0.
 - **A crafted backup can carry wrong article hashes** (row 1313): after you restore a backup made to mislead, the
   methods appendix can print a wrong "Content SHA-256", and a genuine text can be skipped as already stored (0.2.0
   on). "Record them, marked late" in the custody log can then sign a wrong hash (0.4.0 on). No verification passes
@@ -163,7 +166,8 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
 - **The "Show" choice in an analysis's article list** (row 1350): in the list of articles of an analysis, the "Show"
   choice did not always do what it says: "Cited sources" did not narrow a search at all and showed every article, and
   "Web articles" also listed cited, legal and (from 0.3.0) natural-hazard sources. The number of articles given for
-  that list was wrong in the same way; the other views of the analysis were not affected. This affects 0.2.0 to 0.6.0.
+  that list was wrong in the same way; the other views of the analysis were not affected. This affects 0.2.0 to 0.6.0
+  ("Cited sources" from 0.3.0).
 - **Key file left by an interrupted export** (row 1331): An interrupted export could leave the signing key file and
   your annotations unencrypted in a hidden folder on the backup drive. If an export was interrupted and none is
   running, look in the export's dated folder for a hidden folder whose name starts with `.bak-build-` and delete it.
@@ -243,10 +247,10 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   0.2.0 to 0.5.0 it can instead erase a folder of the same name in your home folder. Give it a full path, starting
   with `/` or a drive letter, before you uninstall. The installer always writes a full path. Affected: 0.2.0 to 0.6.0.
 - **What the files made to be sent can hold** (row 1234): The files made to be sent (the diagnostics archive, the
-  Field data cards file, the Bulletin preview report) can hold the names and search text of your saved watches, the
-  keyword themes you made, newsletter senders and subjects, and folder paths with your computer's user name. Check
-  these files before sharing them. Affected: 0.2.0 to 0.6.0 (the Bulletin preview from 0.3.0, the Field data cards
-  file in 0.6.0).
+  files the "Field data" button saves, the Bulletin preview report) can hold the names and search text of your saved
+  watches, the keyword themes you made, newsletter senders and subjects, and folder paths with your computer's user
+  name. Check every one of these files before sharing it. Affected: 0.2.0 to 0.6.0 (the Bulletin preview from 0.3.0,
+  the "Field data" files in 0.6.0).
 - **An import can change settings you never saved** (row 1487): Importing a backup can change settings you never saved
   yourself: network and proxy settings, topic discovery, custody anchoring, automatic collection, AI settings and
   preferences. This can happen even when the import ends with an error. Turn airplane mode on before you import a
@@ -301,7 +305,8 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   update: from 0.3.0, for Tor, type socks5h://127.0.0.1:9050; in 0.2.0, turn on airplane mode or stop collecting.
   Fixed in this version.
 - **A proxy that needs a password** (row 1327 follow-up): if you are on 0.2.0 to 0.5.0 and your proxy needs a user
-  name and password, pause collection or use airplane mode until you update. Fixed in this version.
+  name and password, use airplane mode until you update, then change that proxy password, because others may have seen
+  it. Fixed in this version.
 - **Who an imported annotation is from** (row 1316): imported annotation records are read more strictly. In 0.2.0 to
   0.5.0, treat who an imported annotation says it is from as unverified until you update. After updating, look at your
   imported authors in the annotations panel, which now shows each one with their whole key, and remove any you do not
@@ -350,8 +355,8 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   and "Also delete the app folder" under Customize, deleted the app folder with your data inside it, library and
   signing keys included, although the app said your data was kept. Now a data folder or columnar store inside the app
   folder is kept whole, and the preview names what is kept. If you still run 0.2.0 to 0.5.0 and your data is anywhere
-  inside the app folder, choose Minimal, or first close the app, copy the whole data folder elsewhere, and start the
-  app again to uninstall.
+  inside the app folder (by default its `data` folder), choose Minimal, or first close the app, copy the whole data
+  folder elsewhere, and start the app again to uninstall.
 - **Uninstall on a pip install** (row 1288): in 0.2.0 to 0.5.0, if you installed the app with pip from a wheel or
   source archive on the Releases page, rather than with git and install.sh, the Full and Secure uninstall modes
   deleted the whole Python packages folder the app was installed into, with every other package in it. Now the app
