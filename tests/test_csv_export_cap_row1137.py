@@ -86,8 +86,9 @@ def test_a_capped_csv_whose_count_cannot_be_made_leaves_the_total_empty(client, 
     import src.api.main as m
 
     monkeypatch.setattr(m, "_export_exact_total", lambda db, **kw: None)
-    rows = _rows(client.get("/api/articles/export", params={"query": "harbour", "format": "csv"}))
-    assert {(row[-2], row[-1]) for row in rows[1:]} == {("true", "")}  # never a guess
+    r = client.get("/api/articles/export", params={"query": "harbour", "format": "csv"})
+    assert {(row[-2], row[-1]) for row in _rows(r)[1:]} == {("true", "")}  # never a guess
+    assert (r.headers["X-OO-Cap-Applied"], r.headers["X-OO-Matches-Total"]) == ("true", "")  # row 1259: empty, like the column
 
 
 def test_the_exact_count_gives_up_quietly_on_a_deadline(client, monkeypatch):
@@ -111,6 +112,7 @@ def test_an_id_set_past_the_bound_says_the_cap_applied_and_states_no_total(clien
     rows = _rows(r)
     assert rows[1:] and {(row[-2], row[-1]) for row in rows[1:]} == {("true", "")}
     assert "articles-capped.csv" in r.headers["Content-Disposition"]
+    assert (r.headers["X-OO-Cap-Applied"], r.headers["X-OO-Matches-Total"]) == ("true", "")  # row 1259
     rows = _rows(client.get("/api/articles/export", params={"ids": "1,2,2,3", "format": "csv"}))
     # The same parse and cut as /api/articles: a repeated id stays, so the file holds the rows the list showed; the
     # total counts articles, so the repeat counts once.
@@ -240,3 +242,24 @@ def test_the_count_gets_the_exports_own_filters(client, monkeypatch):
         assert kw[k] == params[k], k
     assert str(kw["start_date"])[:10] == "2000-01-01" and str(kw["end_date"])[:10] == "2100-01-01"
     assert seen[1]["language"] is None
+
+
+def test_a_capped_csv_that_a_filter_left_empty_still_says_capped(client):
+    """Row 1259: the search reached its cap and a filter left none of the capped candidates. The file has no row to carry
+    the columns, so its name and the response say it: capped, with the exact total (none match the filter)."""
+    r = client.get("/api/articles/export", params={"query": "harbour", "language": "fr", "format": "csv"})
+    rows = _rows(r)
+    assert rows == [rows[0]] and rows[0][-2:] == ["Cap Applied", "Matches Total"]  # the header only
+    assert "articles-capped.csv" in r.headers["Content-Disposition"]
+    assert r.headers["X-OO-Cap-Applied"] == "true"
+    assert r.headers["X-OO-Matches-Total"] == "0"  # counted: none of the matches is in French
+    assert r.headers.get("X-OO-Candidate-Cap") == "3"
+
+
+def test_every_csv_response_carries_the_columns_values(client):
+    """The same two values on every CSV response, capped or not, so the headers never disagree with the rows."""
+    for params, want in (({"query": "harbour"}, ("true", "7")), ({"query": "weather"}, ("false", "1"))):
+        r = client.get("/api/articles/export", params={**params, "format": "csv"})
+        rows = _rows(r)
+        assert (r.headers["X-OO-Cap-Applied"], r.headers["X-OO-Matches-Total"]) == want
+        assert {(row[-2], row[-1]) for row in rows[1:]} == {want}
