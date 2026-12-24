@@ -1441,7 +1441,7 @@ def _switch_itself_engaged_since(epoch: int) -> bool:
 def switch_engaged_after(epoch: int) -> bool:
     """Whether the switch was engaged after ``epoch`` was captured, whatever it is now, and nothing else: not a refusal over a changed fetch mode (row 1349), which moves
     the count too. For a caller that acts while the switch is engaged (the AI-install window, row 1337)."""
-    return _LAST_ENGAGED > epoch
+    return epoch < _LAST_ENGAGED
 
 
 def fetch_mode_changed_since(epoch: int) -> bool:
