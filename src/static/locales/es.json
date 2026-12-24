@@ -3626,7 +3626,7 @@
   "NATO": "OTAN",
   "NEAR": "CERCA",
   "NEAR distance (words): {n} by default.": "Distancia NEAR (palabras): {n} por defecto.",
-  "NEAR distance (words): {n} by default; given in the search: {list}.": "Distancia NEAR (palabras): {n} por defecto; indicadas en la búsqueda: {list}.",
+  "NEAR distance (words): {n} by default; given in the search: {list}.": "Distancia NEAR (palabras): {n} por defecto; en la búsqueda: {list}.",
   "NEAR distance when none is given": "Distancia NEAR cuando no se indica ninguna",
   "NGOs and civil society": "ONG y sociedad civil",
   "NO composite — there is no overall score or count-of-greens by design. not-measurable-here is the honest verdict for a metric whose instrument needs the live corpus, a graded gold set, an operator P0 run, CI facts, or an expensive scan not run on this GET. Feed two snapshots to scripts/kpi_diff.py for the cycle report.": "NINGÚN compuesto — por diseño no hay puntuación global ni recuento de verdes. not-measurable-here es el veredicto honesto para una métrica cuyo instrumento necesita el corpus real, un conjunto de referencia calificado, una ejecución P0 del operador, datos de CI o un análisis costoso que no se ejecuta en este GET. Pase dos instantáneas a scripts/kpi_diff.py para el informe del ciclo.",
