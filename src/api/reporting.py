@@ -184,7 +184,7 @@ def plan_evidence(req: EvidenceRequest, db: Session = Depends(get_db)) -> dict:
     if not n_articles and dossier is None:
         raise HTTPException(status_code=404, detail="No matching articles to export.")
     state, pub = signing_key_state()
-    extra = {}
+    extra: dict = {}
     if dossier is not None:
         from src.reporting.dossier_evidence import plan_summary
 
