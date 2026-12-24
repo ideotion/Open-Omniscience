@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "digest": "d791c264d0907c994fefc7d3b8f6eb12a3d194ac31e46ff2b8b106dc227c6cfb",
+  "digest": "faff4adfd27489f24ee3f62b75a6edea72393c8201c42c8691434c31171c20bc",
   "log": [
     {
       "version": 1,
@@ -241,6 +241,12 @@
       "digest": "d791c264d0907c994fefc7d3b8f6eb12a3d194ac31e46ff2b8b106dc227c6cfb",
       "kind": "same",
       "note": "row 1329: which process ends when, and the list of workers a given-up pool terminates; what a worker computes for an article is untouched"
+    },
+    {
+      "version": 3,
+      "digest": "faff4adfd27489f24ee3f62b75a6edea72393c8201c42c8691434c31171c20bc",
+      "kind": "same",
+      "note": "row 1329: how a pool's worker processes are ended (one helper for the shutdown and for a given-up pool); what a worker computes for an article is untouched"
     }
   ]
 }

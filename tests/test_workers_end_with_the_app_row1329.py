@@ -35,7 +35,7 @@ _LINUX = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the ke
 # Run in the workers, so it is an importable name of this module.
 def hold_the_interpreter_lock() -> None:
     """One regular expression that never comes back: the C call keeps the lock, so no thread of the worker runs again."""
-    print("STUCK", flush=True)
+    print("STUCK\n", end="", flush=True)  # one write: the server prints to the same pipe
     re.match(r"(a+)+$", "a" * 64 + "b")
 
 
@@ -51,7 +51,7 @@ rp._POOL_CTX, rp._POOL_CTX_RESOLVED = multiprocessing.get_context(METHOD), True
 TASKS = [(i, "The council of Geneva met on 3 May 2026 to vote the budget. " * 4, "Budget", "en", "en") for i in range(1, 33)]
 
 def report(pool):
-    print("PIDS " + json.dumps(sorted(pool._processes)), flush=True)
+    print("PIDS " + json.dumps(sorted(pool._processes)) + "\\n", end="", flush=True)
 """
 # The kept pool of a re-index (Settings) and of an import's analysis: a finished window, its workers waiting for the next one.
 _KEPT = _HEAD + """
@@ -191,6 +191,27 @@ def test_a_pool_given_up_on_leaves_no_worker_behind():
     R._abandon_pool(pool)
     worker.join(20)
     assert not worker.is_alive()
+
+
+def large_result() -> bytes:
+    return b"x" * 30_000_000
+
+
+def test_a_pool_given_up_on_while_results_arrive_leaves_no_thread_waiting():
+    """A worker ended in the middle of a result leaves half of one in the pipe. The pool's manager thread, joined at the interpreter's
+    exit, must not wait for the rest. MUTATION TARGET: our own write end of the result pipe left open."""
+    from concurrent.futures import ProcessPoolExecutor
+
+    for _ in range(4):  # each try lands in a transfer about two times in three
+        pool = ProcessPoolExecutor(max_workers=2, mp_context=multiprocessing.get_context(_METHODS[0]))
+        pool.submit(large_result).result(60)
+        for _ in range(40):
+            pool.submit(large_result)
+        time.sleep(0.2)
+        manager = pool._executor_manager_thread
+        R._abandon_pool(pool)
+        manager.join(20)
+        assert not manager.is_alive()
 
 
 def test_the_app_itself_is_never_watched():

@@ -83,6 +83,7 @@ import time
 from collections.abc import Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
+from multiprocessing.connection import wait as _wait_ready
 from typing import Any
 
 from src.analytics.extract import ExtractedTerm
@@ -351,6 +352,48 @@ def _unregister_pool(pool: ProcessPoolExecutor) -> None:
         _LIVE_POOLS.discard(pool)
 
 
+#: How long the workers of a pool that is being ended are waited for, all together, before they are killed outright.
+_END_WORKERS_S = 2.0
+
+
+def _end_workers(pool: ProcessPoolExecutor) -> int:
+    """Shut ``pool`` down without joining it and end its worker processes. Returns how many were running. Never raises.
+
+    Everything is read BEFORE ``shutdown``, which forgets it: ``_processes`` and ``_result_queue`` become None, so a list taken after
+    it is always empty and a wedged worker keeps its memory for as long as the app runs (row 1329).
+
+    THE RESULT PIPE. A worker ended while it writes a result leaves half of one in the pipe, and the pool's manager thread, already
+    reading it, waits for the rest: this process holds a write end too, so no end-of-file comes, and ``concurrent.futures`` joins that
+    thread at the interpreter's exit. So once the workers are gone our own write end, which nothing here writes to, is closed."""
+    workers = list((getattr(pool, "_processes", None) or {}).values())
+    results = getattr(pool, "_result_queue", None)
+    try:
+        pool.shutdown(wait=False, cancel_futures=True)
+    except Exception as exc:  # noqa: BLE001 - teardown must never mask the original failure
+        log_failure(_LOG, "pool shutdown raised while ending its workers", exc, level=logging.DEBUG)
+    # Private attributes by necessity: there is no public API for "stop waiting and kill", and leaving a deadlocked worker alive would
+    # keep its share of the memory that most likely caused the deadlock in the first place.
+    ended = 0
+    for worker in workers:
+        try:
+            if worker.is_alive():
+                worker.terminate()
+                ended += 1
+        except Exception as exc:  # noqa: BLE001 - best effort, per pool worker
+            log_failure(_LOG, "could not terminate a pool worker", exc, level=logging.DEBUG)
+    deadline = time.monotonic() + _END_WORKERS_S
+    for worker in workers:
+        # The sentinel is waited on, never ``join``: the manager thread reaps these processes, and only one of us may.
+        # A worker forked from this process (the last-resort start method) inherits a handler for SIGTERM, hence the kill.
+        with contextlib.suppress(Exception):
+            if not _wait_ready([worker.sentinel], timeout=max(0.0, deadline - time.monotonic())):
+                worker.kill()
+    if results is not None:
+        with contextlib.suppress(Exception):
+            results._writer.close()
+    return ended
+
+
 def terminate_live_pools() -> int:
     """Kill every worker process this module currently owns. Returns how many died.
 
@@ -379,17 +422,7 @@ def terminate_live_pools() -> int:
         _LIVE_POOLS.clear()
     killed = 0
     for pool in pools:
-        for worker in list((getattr(pool, "_processes", None) or {}).values()):
-            try:
-                if worker.is_alive():
-                    worker.terminate()
-                    killed += 1
-            except Exception as exc:  # noqa: BLE001 - best effort, per pool worker
-                log_failure(_LOG, "could not terminate a pool worker at shutdown", exc, level=logging.DEBUG)
-        try:
-            pool.shutdown(wait=False, cancel_futures=True)
-        except Exception as exc:  # noqa: BLE001 - teardown must never block a shutdown
-            log_failure(_LOG, "pool shutdown raised at app shutdown", exc, level=logging.DEBUG)
+        killed += _end_workers(pool)
     if killed:
         _LOG.warning("shutdown: terminated %d live precompute worker(s)", killed)
     return killed
@@ -432,22 +465,7 @@ def _abandon_pool(pool: ProcessPoolExecutor) -> None:
     still alive. A leaked worker is strictly better than a hung import.
     """
     _unregister_pool(pool)
-    # Taken BEFORE the shutdown, which forgets them (``_processes`` becomes None): read after it, the list was always empty and a
-    # wedged worker kept its memory for as long as the app ran (row 1329).
-    workers = list((getattr(pool, "_processes", None) or {}).values())
-    try:
-        pool.shutdown(wait=False, cancel_futures=True)
-    except Exception as exc:  # noqa: BLE001 - teardown must never mask the original failure
-        log_failure(_LOG, "pool shutdown raised while abandoning", exc, level=logging.DEBUG)
-    # Private attribute by necessity: there is no public API for "stop waiting
-    # and kill", and leaving a deadlocked worker alive would keep its share of
-    # the memory that most likely caused the deadlock in the first place.
-    for worker in workers:
-        try:
-            if worker.is_alive():
-                worker.terminate()
-        except Exception as exc:  # noqa: BLE001 - best effort
-            log_failure(_LOG, "could not terminate a pool worker", exc, level=logging.DEBUG)
+    _end_workers(pool)
 
 
 #: How many articles one kept pool computes before it is replaced by a fresh one (row 416). See :class:`DrainPool`.

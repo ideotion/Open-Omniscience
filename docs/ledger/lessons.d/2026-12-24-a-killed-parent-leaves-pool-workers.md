@@ -12,6 +12,8 @@ An orderly-shutdown fix (row 1067) says nothing about this, because no handler r
   worker's initializer, not later from the thread: the thread may never get the lock (both reads of #2793 found that). A write to the
   pipe raises SIGIO too, so ignore it until the worker's start is over.
 - `ProcessPoolExecutor.shutdown()` sets `_processes` to None: list the workers BEFORE it, or a "terminate what is left" loop is empty.
+- And once that loop works, close the parent's own write end of the result pipe after it: a worker ended in the middle of a result
+  otherwise leaves the pool's manager thread waiting for the rest, and `concurrent.futures` joins that thread at exit (a hang).
 - The forkserver and the resource tracker end by themselves once no process holds their pipes: fix the workers and they follow.
 
 THE RULE: a child process that must not outlive the app needs a test that KILLS its parent (tests/test_workers_end_with_the_app_row1329.py).
