@@ -36,7 +36,10 @@ jobs:
   build:
     runs-on: ubuntu-22.04
     permissions:
-      contents: write   # only so the optional "attach to a release" step can upload
+      contents: read    # this job installs packages and runs them; only `publish` may write
+    outputs:
+      zip_digest: ${{ steps.notes.outputs.zip_digest }}
+      notes_digest: ${{ steps.notes.outputs.notes_digest }}
     env:
       # Routed through the shell as a variable rather than spliced into the
       # script text via ${{ }} templating -- a free-text workflow_dispatch
@@ -46,6 +49,8 @@ jobs:
       EXTRAS: ${{ inputs.extras }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python 3.13
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -104,13 +109,13 @@ jobs:
           name: offline-bundle
           path: dist/*.zip
           retention-days: 14
+          if-no-files-found: error
+          overwrite: true        # a re-run replaces its own earlier file
           compression-level: 0   # already a zip; recompressing buys nothing
 
-      - name: Publish to the rolling offline-bundle release
+      - name: Write the release notes
+        id: notes
         if: inputs.publish
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
           ZIP="$(ls dist/*.zip)"
@@ -157,17 +162,87 @@ jobs:
           machine matching your target.""")
           PYEOF
 
+          echo "zip_digest=$(sha256sum "$ZIP" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "notes_digest=$(sha256sum notes.md | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Hand the notes to the publish job
+        if: inputs.publish
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: offline-bundle-notes
+          path: notes.md
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true
+
+  # The only job that may write. No checkout, no setup-python, no install: the runner's
+  # own shell, coreutils and gh. The downloaded files are data here and are never run.
+  # tests/test_release_workflow.py holds that. The SHA-256 says the files did not change
+  # between the two jobs, not that the build was clean.
+  publish:
+    needs: build
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # create or update the rolling release
+      actions: read     # download the files of this run
+    steps:
+      - name: Fetch the files the build job made
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          gh run download "${RUN_ID}" --name offline-bundle --dir dist
+          gh run download "${RUN_ID}" --name offline-bundle-notes --dir notes
+
+      - name: Verify them against what that job reported
+        env:
+          ZIP_DIGEST: ${{ needs.build.outputs.zip_digest }}
+          NOTES_DIGEST: ${{ needs.build.outputs.notes_digest }}
+        run: |
+          set -euo pipefail
+          for d in "${ZIP_DIGEST}" "${NOTES_DIGEST}"; do
+            if ! [[ "$d" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "::error::the build job reported no SHA-256 for its files" >&2
+              exit 1
+            fi
+          done
+          shopt -s nullglob dotglob
+          files=(dist/*)
+          if [ "${#files[@]}" -ne 1 ] || ! [[ "${files[0]}" =~ ^dist/open-omniscience-offline-[A-Za-z0-9._+-]+\.zip$ ]]; then
+            printf '::error::expected exactly one bundle zip, got: %s\n' "${files[*]}" >&2
+            exit 1
+          fi
+          echo "${ZIP_DIGEST}  ${files[0]}" | sha256sum --check --strict -
+          echo "${NOTES_DIGEST}  notes/notes.md" | sha256sum --check --strict -
+
+      - name: Publish to the rolling offline-bundle release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}   # no checkout here for gh to read it from
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          # The rolling tag only, never the tag of an app version.
+          if ! [[ "$TAG" =~ ^offline-bundle[A-Za-z0-9._-]*$ ]]; then
+            echo "::error::release_tag must start with offline-bundle" >&2
+            exit 1
+          fi
+          ZIP="$(ls dist/*.zip)"
+
           # Create on first run, update in place afterwards -- so this is one click
           # every time, not "create a release, then remember to attach to it".
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --notes-file notes.md --title "Offline dependency bundle"
+            gh release edit "$TAG" --notes-file notes/notes.md --title "Offline dependency bundle"
             gh release upload "$TAG" "$ZIP" --clobber
           else
             # --prerelease so this auxiliary artifact never takes the "Latest release"
             # badge away from an actual tagged version of the app.
             gh release create "$TAG" "$ZIP" \
               --title "Offline dependency bundle" \
-              --notes-file notes.md \
+              --notes-file notes/notes.md \
               --prerelease \
               --target "$GITHUB_SHA"
           fi

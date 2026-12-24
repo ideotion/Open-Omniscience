@@ -5,13 +5,20 @@
 # the wheel/sdist + install.sh are the shippable artifacts. No signing key yet (manual,
 # checksums-only for now -- signing is a tracked FUTURE_DEVELOPMENTS item).
 #
-# ONE job (build + publish together) so no artifacts cross job boundaries -- that keeps
-# the action set to the two SHA-pinned actions already vetted in ci.yml (checkout,
-# setup-python) and avoids unpinned upload/download-artifact.
+# FOUR jobs. `test`, `build` and `notes` install packages and run code, and may only READ
+# the repository. `publish` is the one job that may write to it: it checks nothing out,
+# installs nothing and runs no Python; it takes the files the other jobs made, checks
+# them against the SHA-256 each of those jobs reported, and uploads them. The files cross
+# the job boundary through the SHA-pinned upload-artifact (as in offline-bundle.yml) and
+# the runner's own `gh run download`, so no further action is needed.
+# tests/test_release_workflow.py holds that for every job that may write more than issues.
+# WHAT IT DOES NOT PROMISE: the SHA-256 says a file did not change between two jobs, not
+# that the build was clean. Code that runs in `build` can still alter what is built (and
+# `python -m build` fetches setuptools), and code that runs in `notes` can alter the text.
 name: Release
 
-# Least privilege: read by default. The single job elevates to contents:write only
-# because publishing a Release writes to the repo.
+# Least privilege: read by default. Only `publish` elevates to contents:write, because
+# publishing a Release writes to the repo.
 permissions:
   contents: read
 
@@ -19,7 +26,7 @@ on:
   push:
     tags:
       - "v*"
-  # A manual dry-run from the Actions tab validates the build without publishing.
+  # A manual dry-run on a BRANCH validates the build without publishing; on a v* tag it publishes.
   workflow_dispatch:
 
 concurrency:
@@ -36,6 +43,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Set up Python 3.13
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -48,35 +57,25 @@ jobs:
       - name: Test (pytest)
         run: python -m pytest -q -rsfE
 
-  release:
-    name: Build + publish release
+  # The sdist and the wheel, built where only the build tool is installed.
+  build:
+    name: Build sdist + wheel
     needs: test
     runs-on: ubuntu-latest
     permissions:
-      contents: write  # create the GitHub Release + upload assets
+      contents: read
+    outputs:
+      digest: ${{ steps.sums.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The notes are "shipped.csv since the PREVIOUS tag" (Q111 = a), so the
-          # generator has to resolve that tag -- and the default depth-1 checkout is
-          # SHALLOW, which CLAUDE.md rule (5b) records as answering every archaeology
-          # question with its own truncation point. scripts/release_notes.py REFUSES a
-          # shallow clone rather than answering from the boundary; this is the half
-          # that makes that refusal never fire here.
-          fetch-depth: 0
+          persist-credentials: false
       - name: Set up Python 3.13
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
       - name: Install build tooling
         run: python -m pip install --upgrade build
-      - name: Install (core + analysis + dev) for the no-telemetry re-check
-        # CLAUDE.md's per-release ritual re-confirms the no-telemetry claim BEFORE a
-        # tag. The `test` job above already ran the whole suite at this SHA, but the
-        # notes must state a run this step can SEE -- a sentence written from another
-        # job's green is a template, and the ritual exists precisely because a claim
-        # nobody re-reads is one the code can silently outgrow.
-        run: python -m pip install -e ".[analysis,dev]"
       - name: Verify the tag matches the package version
         # The version is single-sourced from pyproject; a tag that disagrees is a
         # mistake -- fail loudly rather than publish a mislabelled release.
@@ -93,31 +92,146 @@ jobs:
       - name: Build sdist + wheel
         run: python -m build --outdir dist
       - name: Compute SHA256SUMS
+        id: sums
         run: |
           set -euo pipefail
           cd dist
           sha256sum * > SHA256SUMS
           cat SHA256SUMS
-      - name: Publish GitHub Release with checksums in the notes
-        if: startsWith(github.ref, 'refs/tags/v')
+          echo "digest=$(sha256sum SHA256SUMS | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Hand the built files to the publish job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-dist
+          path: dist/
+          if-no-files-found: error
+          overwrite: true   # a re-run replaces its own earlier files
+
+  # The generated half of the release notes. It needs the project installed, because the
+  # generator runs the no-telemetry re-check itself.
+  notes:
+    name: Release notes
+    needs: test
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      digest: ${{ steps.notes.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The notes are "shipped.csv since the PREVIOUS tag" (Q111 = a), so the
+          # generator has to resolve that tag -- and the default depth-1 checkout is
+          # SHALLOW, which CLAUDE.md rule (5b) records as answering every archaeology
+          # question with its own truncation point. scripts/release_notes.py REFUSES a
+          # shallow clone rather than answering from the boundary; this is the half
+          # that makes that refusal never fire here.
+          fetch-depth: 0
+      - name: Set up Python 3.13
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install (core + analysis + dev) for the no-telemetry re-check
+        # CLAUDE.md's per-release ritual re-confirms the no-telemetry claim BEFORE a
+        # tag. The `test` job above already ran the whole suite at this SHA, but the
+        # notes must state a run this step can SEE -- a sentence written from another
+        # job's green is a template, and the ritual exists precisely because a claim
+        # nobody re-reads is one the code can silently outgrow.
+        run: python -m pip install -e ".[analysis,dev]"
+      - name: Generate the notes
+        id: notes
         env:
-          GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           # Q111 = a: the notes are GENERATED from docs/ledger/shipped.csv since the
           # previous tag, and carry the no-telemetry re-check. Every line in this block
           # traces to a ledger row; the generator refuses rather than inventing one (an
-          # unswept `PR pending`, a shallow clone, a ratchet it could not run). The
-          # fixed install + SHA-256 block below is unchanged and still the tail.
+          # unswept `PR pending`, a shallow clone, a ratchet it could not run).
           python scripts/release_notes.py --tag "${TAG}" -o generated_notes.md
-          {
+          echo "digest=$(sha256sum generated_notes.md | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Hand the notes to the publish job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-notes
+          path: generated_notes.md
+          if-no-files-found: error
+          overwrite: true
+
+  # The only job that may write. No checkout, no setup-python, no install: the runner's
+  # own shell, coreutils and gh. The downloaded files are data here and are never run.
+  publish:
+    name: Publish release
+    needs: [test, build, notes]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # create the GitHub Release + upload assets
+      actions: read    # download the files of this run
+    steps:
+      - name: Fetch the files the other jobs built
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          gh run download "${RUN_ID}" --name release-dist --dir dist
+          gh run download "${RUN_ID}" --name release-notes --dir notes
+      - name: Verify them against what those jobs reported
+        env:
+          DIST_DIGEST: ${{ needs.build.outputs.digest }}
+          NOTES_DIGEST: ${{ needs.notes.outputs.digest }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          for d in "${DIST_DIGEST}" "${NOTES_DIGEST}"; do
+            if ! [[ "$d" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "::error::a job reported no SHA-256 for its files" >&2
+              exit 1
+            fi
+          done
+          echo "${NOTES_DIGEST}  notes/generated_notes.md" | sha256sum --check --strict -
+          # Exactly the wheel, the sdist and their checksum list, for THIS tag. The build tool
+          # writes a pre-release in its short form: 0.9.0-beta.1 is 0.9.0b1 in a file name.
+          ver="$(printf '%s' "${TAG#v}" | sed -E 's/-?alpha\.?([0-9]+)$/a\1/; s/-?beta\.?([0-9]+)$/b\1/; s/-?rc\.?([0-9]+)$/rc\1/')"
+          want="$(printf '%s\n' SHA256SUMS "open_omniscience-${ver}-py3-none-any.whl" "open_omniscience-${ver}.tar.gz" | sort)"
+          got="$(cd dist && find . -mindepth 1 -printf '%P\n' | sort)"
+          if [ "$got" != "$want" ]; then
+            printf '::error::unexpected files to publish\nwanted:\n%s\ngot:\n%s\n' "$want" "$got" >&2
+            exit 1
+          fi
+          cd dist
+          echo "${DIST_DIGEST}  SHA256SUMS" | sha256sum --check --strict -
+          if grep -qvE '^[0-9a-f]{64} [ *][A-Za-z0-9._+-]+$' SHA256SUMS; then
+            echo "::error::SHA256SUMS holds a line that is no checksum" >&2
+            exit 1
+          fi
+          sha256sum --check --strict SHA256SUMS
+          listed="$(cut -c67- SHA256SUMS | sort)"
+          if [ "$listed" != "$(printf '%s\n' "$want" | grep -vx SHA256SUMS)" ]; then
+            echo "::error::SHA256SUMS does not list exactly the wheel and the sdist" >&2
+            exit 1
+          fi
+          cp ../notes/generated_notes.md ../generated_notes.md
+      - name: Publish GitHub Release with checksums in the notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}   # no checkout here for gh to read it from
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          # generated_notes.md comes from the `notes` job; the fixed install + SHA-256
+          # block below is the tail.
+          compose() {
             echo "## Open Omniscience ${TAG}"
             echo ""
             echo "Local-first, offline-first investigative-intelligence platform."
             echo "Debian is the supported install target for this release."
             echo ""
-            cat generated_notes.md
+            cat "$1"
             echo ""
             echo "### Install"
             echo '```'
@@ -129,7 +243,31 @@ jobs:
             echo '```'
             cat dist/SHA256SUMS
             echo '```'
-          } > release_notes.md
+          }
+          compose generated_notes.md > release_notes.md
+          # GitHub refuses a release text over 125,000 characters, and the list of what
+          # shipped grows with the ledger. Past the limit the whole text goes up as a file
+          # and the page keeps the parts after that list, saying where the list is.
+          full=()
+          if [ "$(wc -c < release_notes.md)" -gt 120000 ]; then
+            cp release_notes.md FULL_RELEASE_NOTES.md
+            full=(FULL_RELEASE_NOTES.md)
+            {
+              echo "The list of what shipped is too long for this page: it is in FULL_RELEASE_NOTES.md, attached below."
+              echo ""
+              awk '/^### No-telemetry re-check/{on=1} on{print}' generated_notes.md
+            } > short_notes.md
+            if ! grep -q "^### No-telemetry re-check" short_notes.md; then
+              echo "::error::the generated notes carry no No-telemetry re-check section"
+              exit 1
+            fi
+            compose short_notes.md > release_notes.md
+            if [ "$(wc -c < release_notes.md)" -gt 120000 ]; then
+              echo "::error::the release notes are over GitHub's limit even without the list of what shipped"
+              exit 1
+            fi
+            echo "::warning::the release notes are over GitHub's limit; the full text is attached as FULL_RELEASE_NOTES.md"
+          fi
           # An 0.x version is an alpha by the project's own maturity ladder
           # (docs/CONTRIBUTING.md) -- mark it honestly as a pre-release.
           prerelease=""
@@ -144,7 +282,7 @@ jobs:
             # left alone, except that the generated no-telemetry re-check (the
             # per-release ritual, row V) is appended when the body lacks it: kept
             # out, it never reached the notes of a release made on GitHub's page.
-            gh release upload "${TAG}" dist/*.whl dist/*.tar.gz dist/SHA256SUMS --clobber
+            gh release upload "${TAG}" dist/*.whl dist/*.tar.gz dist/SHA256SUMS ${full[@]+"${full[@]}"} --clobber
             gh release view "${TAG}" --json body --jq .body > existing_notes.md
             cp existing_notes.md merged_notes.md
             if ! grep -q "^### No-telemetry re-check" existing_notes.md; then
@@ -171,9 +309,14 @@ jobs:
             if ! cmp -s existing_notes.md merged_notes.md; then
               gh release edit "${TAG}" --notes-file merged_notes.md
             fi
+            # A run cut off while uploading leaves a draft, which nobody else can see.
+            if [ "$(gh release view "${TAG}" --json isDraft --jq .isDraft)" = "true" ]; then
+              echo "::error::release ${TAG} is still a draft: publish it on its page, or delete the draft (not the tag) and run this job again"
+              exit 1
+            fi
           else
             gh release create "${TAG}" \
-              dist/*.whl dist/*.tar.gz dist/SHA256SUMS \
+              dist/*.whl dist/*.tar.gz dist/SHA256SUMS ${full[@]+"${full[@]}"} \
               --title "${TAG}" \
               --notes-file release_notes.md \
               --verify-tag ${prerelease}
