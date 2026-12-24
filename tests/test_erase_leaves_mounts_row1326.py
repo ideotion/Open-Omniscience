@@ -14,6 +14,7 @@ was reached through.
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -178,3 +179,51 @@ def test_the_pages_say_it_and_never_call_it_clean():
     assert SAID in page
     clean = next(ln for ln in page.splitlines() if "const clean = holder ===" in ln)
     assert "!mountsLeft.length" in clean
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="a junction is Windows's")
+@pytest.mark.parametrize("held", [False, True], ids=["free", "a name held open"])
+def test_what_a_real_junction_leads_to_is_kept_on_windows(base, tmp_path, held):
+    """``mklink /J``: the junction goes as a link does, also by the second try, and what it leads to is never touched."""
+    away = tmp_path / "away"
+    (away / "sub").mkdir(parents=True)
+    (away / "thesis.txt").write_bytes(b"mine")
+    (away / "sub" / "photo.bin").write_bytes(b"mine too")
+    for at in (base / "elsewhere", base / "annotations" / "elsewhere"):
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(at), str(away)], check=True, capture_output=True)
+    hold = open(base / "attached" / "thesis.txt", "rb") if held else None  # noqa: SIM115 - closed below
+    try:
+        crypto_erase.quick_crypto_erase(confirm=True, data_dir=base)
+    finally:
+        if hold is not None:
+            hold.close()
+    assert (away / "thesis.txt").read_bytes() == b"mine" and (away / "sub" / "photo.bin").read_bytes() == b"mine too"
+    assert not (base / "open_omniscience.db").exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32" or not os.environ.get("GITHUB_ACTIONS"),
+                    reason="makes and mounts a small disk image, which needs an administrator: on the throwaway CI machine only")
+def test_a_real_volume_mounted_in_the_data_folder_keeps_its_files_on_windows(base, tmp_path):
+    """A disk of its own, mounted on a folder of the data folder and on a second one, through which it is read after the wipe."""
+    image, second = tmp_path / "disk.vhd", tmp_path / "second"
+    inside = base / "drive"
+    inside.mkdir()
+    second.mkdir()
+
+    def diskpart(*lines: str) -> subprocess.CompletedProcess[bytes]:
+        script = tmp_path / "diskpart.txt"
+        script.write_text("\n".join(lines) + "\n", encoding="ascii")
+        return subprocess.run(["diskpart", "/s", str(script)], capture_output=True, timeout=300)
+
+    made = diskpart(f'create vdisk file="{image}" maximum=64 type=expandable', f'select vdisk file="{image}"', "attach vdisk",
+                    "create partition primary", "format fs=ntfs quick", f'assign mount="{inside}"', f'assign mount="{second}"')
+    try:
+        assert made.returncode == 0 and os.path.ismount(inside) and os.path.ismount(second), made.stdout.decode(errors="replace")
+        (inside / "sub").mkdir()
+        (inside / "thesis.txt").write_bytes(b"mine")
+        (inside / "sub" / "photo.bin").write_bytes(b"mine too")
+        crypto_erase.quick_crypto_erase(confirm=True, data_dir=base)
+        assert (second / "thesis.txt").read_bytes() == b"mine" and (second / "sub" / "photo.bin").read_bytes() == b"mine too"
+        assert not (base / "open_omniscience.db").exists()
+    finally:
+        diskpart(f'select vdisk file="{image}"', "detach vdisk")
