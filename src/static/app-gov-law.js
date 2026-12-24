@@ -991,6 +991,9 @@
       const lines = diff.split("\n").slice(0, max);
       const more = diff.split("\n").length > max ? `<div class="dl ctx">… (diff truncated)</div>` : "";
       return `<div class="law-diff">` + lines.map(ln => {
+        // A counted diff's own notes (row 1278) show translated (ooLawDiffNote, app-core.js).
+        const note = (typeof ooLawDiffNote === "function") ? ooLawDiffNote(ln) : null;
+        if (note !== null) return `<div class="dl note">${esc(note)}</div>`;
         const c = ln[0] === "+" ? "add" : (ln[0] === "-" ? "del" : "ctx");
         return `<div class="dl ${c}">${esc(ln)}</div>`;
       }).join("") + more + `</div>`;

@@ -22,7 +22,9 @@ import pytest
 from src.api import action_token
 from src.api.unlock import allowed_while_locked
 from src.database.connect import have_driver
+from tests._app_install import mark_app_install
 from tests.js_source_helper import function_body, function_source
+from tests.node_program import node_file
 
 _ROOT = Path(__file__).resolve().parents[1]
 _HERE = "http://127.0.0.1:8000"
@@ -126,6 +128,7 @@ def _run(tmp_path: Path, action: str, wrong_first: bool) -> tuple[dict, Path]:
     app = tmp_path / "app"
     (app / ".venv").mkdir(parents=True)
     (app / "keepme.txt").write_text("x", encoding="utf-8")
+    mark_app_install(app)  # row 1288: the venv goes only from the app's own install folder
     script = tmp_path / "child.py"
     script.write_text(_CHILD, encoding="utf-8")
     run = subprocess.run([sys.executable, str(script), action, "1" if wrong_first else "0"], env=_env(tmp_path, data, app),
@@ -201,7 +204,7 @@ def test_the_lock_screen_offers_both_wipes_with_the_apps_own_confirmations():
         "PANIC WIPE: irreversibly delete the corpus, the keys and the app’s logs on this machine, and the searches this page kept in the browser?",
         "This cannot be undone. Type-confirm follows.",
         "To confirm, type WIPE in capitals:",
-        "UNINSTALL: remove the virtualenv and desktop launchers, then stop the server.",
+        "UNINSTALL: remove the desktop launchers and the virtualenv if it is the app's own, then stop the server.",
         "To confirm, type UNINSTALL in capitals:",
         "Also WIPE your data and keys — IRREVERSIBLE.",
     ):
@@ -250,7 +253,7 @@ def _lines_for(report: dict) -> list:
         "const tfl = (s, v) => s.replace(/\\{(\\w+)\\}/g, (m, k) => (v && v[k] != null) ? String(v[k]) : m);\n"
         + body + "\nprocess.stdout.write(JSON.stringify(_lockPanicLines(JSON.parse(process.argv[1]))));\n"
     )
-    out = subprocess.run(["node", "-e", prog, json.dumps(report)], capture_output=True, text=True, timeout=60, check=True)
+    out = subprocess.run(["node", node_file(prog), json.dumps(report)], capture_output=True, text=True, timeout=60, check=True)
     return json.loads(out.stdout)
 
 

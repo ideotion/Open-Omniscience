@@ -2173,7 +2173,8 @@
       // seeing this?" sentence stayed English under a translated method); math values
       // are numbers/symbols (language-neutral).
       const _whyRows = (c.trigger && c.trigger.math || []).map(r =>
-        `<tr><td>${esc(t(r.label))}</td><td class="why-val">${esc(r.value)}</td></tr>`).join("");
+        // Row 1248: a row may carry a constant hint, the label's hover (what the figure counts and what it leaves out).
+        `<tr><td${r.hint ? ` title="${esc(t(r.hint))}"` : ""}>${esc(t(r.label))}</td><td class="why-val">${esc(r.value)}</td></tr>`).join("");
       const _whyPlain = (c.trigger && c.trigger.plain) ? `<p class="why-plain">${esc(t(c.trigger.plain))}</p>` : "";
       const methodBlock = c.method ? `<div class="mc">${ooLabelHtml(`<b>${esc(t("Method"))}</b>`, esc(cardText(c, "method")))}</div>` : "";
       const mathBlock = _whyRows

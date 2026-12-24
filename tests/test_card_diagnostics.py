@@ -43,6 +43,8 @@ def _run(monkeypatch, cards, fts):
     monkeypatch.setattr(
         fts_mod, "search_ids", lambda session, q, **k: list(range(fts.get(q, 0)))
     )
+    # Row 1144: the click count is the exact total (``search_total``), never the ranked list's length.
+    monkeypatch.setattr(fts_mod, "search_total", lambda session, q, **k: fts.get(q, 0))
     return cd.card_click_diagnostics(session=None)
 
 

@@ -19,15 +19,28 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
-from src.analytics.quarantine_scope import split_not_screened
+from src.api.fts_resolve import INDEX_FORM_MIN_IDS, INDEX_FORM_RATIO, _have_index
 from src.api.search_refusal import search_query_http_error
 from src.commodity.correlation import correlate_price_with_counts
 from src.commodity.csv_import import parse_price_csv
 from src.commodity.units import UnitError, convert_price
-from src.database.fts import SearchQueryError, search_ids
+from src.database.fts import SearchQueryError, matches_sql, search_total
+from src.database.maintenance import StatementTimeout, statement_deadline
 from src.database.models import CommodityPrice
 from src.database.session import get_db
 from src.monitoring.secret_scrub import http_detail
+
+#: Row 1139: rows fetched at a time from the streamed pass over every match of a query.
+_STREAM_ROWS = 10_000
+
+
+def _many_for_the_store(db: Session, n_matches: int) -> bool:
+    """Row 1139: walk the published_at index rather than read each match's row (``fts_resolve.use_index_form``'s rule)."""
+    if n_matches < INDEX_FORM_MIN_IDS or db.get_bind().dialect.name != "sqlite":
+        return False
+    store_rows = int(db.execute(text("SELECT coalesce(max(id), 0) FROM articles")).scalar() or 0)
+    return n_matches >= store_rows // INDEX_FORM_RATIO and _have_index(db, "idx_article_published_at")
+
 
 router = APIRouter(prefix="/api/commodities", tags=["commodities"])
 
@@ -214,22 +227,57 @@ def correlation(
             # These ids become the article-count series drawn against the price
             # curve, so a quarantined page would show up as coverage that never
             # existed. Counts on a chart are figures, not a list of results.
-            ids = search_ids(db, query, exclude_quarantined=True)
+            # Row 1139 (R1077 (1)): EVERY match, unranked and uncapped (R864 (2)), counted by day in one streamed pass:
+            # the best 20k ids alone under-counted a broad query's days with no mark, and holding every id (or sorting
+            # them in SQLite's memory) would cost memory (row 1111).
+            every = matches_sql(query, exclude_quarantined=True)
         except SearchQueryError as exc:
             raise search_query_http_error(exc, "Invalid query: ") from exc
-        ids, not_yet = split_not_screened(db, list(ids or []))
-        if not ids:
-            article_counts: dict[date, int] = {}
-        else:
-            marks = ",".join(str(int(i)) for i in ids)
-            article_counts = {
-                date.fromisoformat(d): int(c)
-                for d, c in db.execute(
-                    text(  # nosec B608 # marks is a joined list of int()-cast ids from search_ids, never input
-                        f"{base} AND id IN ({marks}) GROUP BY substr(published_at, 1, 10)"
-                    )
-                )
-            }
+        article_counts: dict[date, int] = {}
+        not_yet = 0
+        undated_found: list[int] = []
+        undated_n = 0
+        by_day: dict[str, int] = {}
+        if every is not None:
+            from src.analytics.undated import FEED_COUNT_CAP
+
+            id_sql, params = every
+            # One streamed pass over every match (no id list, no in-memory sort of a million rows): the day of each
+            # counted article, the undated ones (Row 459) and the ones still queued for screening (R830), bounded by the
+            # statement deadline as framing's count is (a broad query on a slow disk ends with a 503). Two plans, the
+            # same rows, chosen as the search's own resolve chooses (``fts_resolve.use_index_form``): MANY matches for
+            # the size of the store walk the published_at index, which holds the id and the date, and keep an entry
+            # whose id is a match, so no article row is read; FEW matches read each match's row by its primary key,
+            # since the index walk costs in proportion to the store. On an encrypted store with 8.4 KB bodies, 40,000
+            # matches took 0.03 s through the index and 1.04 s through the rows (published_at sits after content, so
+            # each row read walks its overflow pages); 20 matches in 1M took 62 ms through the index and 0.1 ms
+            # through the rows. 1M synthetic plaintext matches, warm: index plan 2.0 s and +44 MiB anon (the match set
+            # SQLite holds). A missing index takes the row plan (``INDEXED BY`` would fail the statement).
+            try:
+                with statement_deadline(db):
+                    if _many_for_the_store(db, search_total(db, query, exclude_quarantined=True) or 0):
+                        plan = (  # id_sql from fts.matches_sql: literals and bound params only; the rest is fixed SQL
+                            "SELECT a.id, substr(a.published_at, 1, 10), sp.article_id IS NOT NULL"  # nosec B608 # see above
+                            " FROM articles a INDEXED BY idx_article_published_at"
+                            f" LEFT JOIN screening_pending sp ON sp.article_id = a.id WHERE a.id IN ({id_sql})"  # nosec B608
+                        )
+                    else:
+                        plan = (
+                            f"SELECT a.id, substr(a.published_at, 1, 10), sp.article_id IS NOT NULL FROM ({id_sql}) m"  # nosec B608 # see above
+                            " JOIN articles a ON a.id = m.id LEFT JOIN screening_pending sp ON sp.article_id = m.id"
+                        )
+                    for article_id, d, queued in db.execute(text(plan), params).yield_per(_STREAM_ROWS):
+                        if queued:
+                            not_yet += 1
+                        elif d is None:
+                            undated_n += 1
+                            if undated_n <= FEED_COUNT_CAP:
+                                undated_found.append(int(article_id))
+                        else:
+                            by_day[d] = by_day.get(d, 0) + 1
+            except StatementTimeout as exc:
+                raise HTTPException(status_code=503, detail=http_detail(exc)) from exc
+            article_counts = {date.fromisoformat(d): c for d, c in by_day.items()}
     else:
         from src.analytics.quarantine_scope import _DELETING_SOURCES_SQL
 
@@ -250,11 +298,11 @@ def correlation(
     from sqlalchemy import select
 
     from src.analytics.quarantine_scope import not_counted
-    from src.analytics.undated import KIND_LEFT_OUT_FIGURE, undated_in_ids, undated_in_select
+    from src.analytics.undated import KIND_LEFT_OUT_FIGURE, undated_from_found, undated_in_select
     from src.database.models import Article
 
     if query:
-        out["undated"] = undated_in_ids(db, ids or [], kind=KIND_LEFT_OUT_FIGURE)
+        out["undated"] = undated_from_found(db, undated_found, undated_n, kind=KIND_LEFT_OUT_FIGURE)
     else:
         out["undated"] = undated_in_select(db, select(Article.id).where(not_counted(Article.id)), kind=KIND_LEFT_OUT_FIGURE)
     if not_yet is not None:
