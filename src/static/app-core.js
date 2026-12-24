@@ -380,6 +380,21 @@
     // Drawn in the page's language, like every t() line: a surface follows a language switch when it redraws. (A
     // keyed constant could go in as English for the i18n walker to re-translate on a switch, but the walker skips
     // every [data-i18n-dyn] container, where that English would then stand unlabelled.)
+    // The notes a counted law diff carries (row 1278, src/law/track.py COUNTED_NOTES): fixed
+    // sentences stored as '# ' lines. ooLawDiffNote gives a note's translated text, or null for
+    // any other line (a '#' line that is not ours stays as stored). Both law diff views use it.
+    const OO_LAW_DIFF_NOTES = new Set([
+      "# Counted, not aligned (the changed part is too large to align quickly): a passage that only moved is not shown.",
+      "# Removed and added lines alternate in groups of 100, each in its text's order.",
+      "# More lines changed than are shown here.",
+      "# No line was added or removed: the text was only reordered.",
+    ]);
+    function ooLawDiffNote(line) {
+      if (!OO_LAW_DIFF_NOTES.has(line)) return null;
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : (s) => s;
+      return t(line.slice(2));
+    }
+
     // Row 1276 (R1125): the PDF reader's refusals, in the active language. The server stores
     // "refused by a safety limit (<cause>)", "<n> of <m> pages unreadable" or "... ended
     // unexpectedly (code <c>)" (src/ingest/pdf.py's REASON_* sentences);
@@ -2624,6 +2639,77 @@
       }
       if (/^could not restore this backup: a drive ran out of space\. Free up space, then import again\.$/.test(s.trim())) {
         return t("Could not restore this backup: a drive ran out of space. Free up space, then import again.");
+      }
+      // Rows 1184 and 1185: a backup whose staged corpus the app did not make, refused whole before the merge writes
+      // (src/backup/merge.py _refuse_unwindowable_keys, src/backup/staged_key.py _unknown_collation). The table and the column
+      // are plain names; nothing else of the server's text is shown in another language.
+      // The volume restore (and an import-queue volume item) puts "could not restore this backup: " before a refusal raised
+      // while the backup is staged (backup/merge.py classify_restore_error), so the staging refusals arrive with it there. A
+      // legacy single-file queue item keeps the HTTP error's own text, "400: <sentence>" or "500: could not restore ..." (row
+      // 1209). Only whole sentences below are compared, so nothing else is rewritten by these strips.
+      const _rs = s.trim().replace(/^(?:400|409|500): /, "").replace(/^could not restore this backup: /, "");
+      const _keyRow = /^the backup's corpus table ([A-Za-z_][A-Za-z0-9_]*) holds a row whose ([A-Za-z_][A-Za-z0-9_]*) is not a whole number; it was not read$/.exec(_rs);
+      if (_keyRow) {
+        return tf("The backup's table {table} holds a row whose {column} is not a whole number, so the backup was not imported. Nothing was changed.", { table: iso(_keyRow[1]), column: iso(_keyRow[2]) });
+      }
+      const _coll = /^the backup's corpus table ([A-Za-z_][A-Za-z0-9_]*) uses a text ordering \(collation\) this app does not know; it was not read$/.exec(_rs);
+      if (_coll) {
+        return tf("The backup's table {table} uses a text ordering (collation) this app does not know, so the backup was not imported. Nothing was changed.", { table: iso(_coll[1]) });
+      }
+      const _noCol = /^the backup's corpus table ([A-Za-z_][A-Za-z0-9_]*) has no column ([A-Za-z_][A-Za-z0-9_]*), which this app always makes; it was not read$/.exec(_rs);
+      if (_noCol) {
+        return tf("The backup's table {table} has no column {column}, which this app always makes, so the backup was not imported. Nothing was changed.", { table: iso(_noCol[1]), column: iso(_noCol[2]) });
+      }
+      const _noIdx = /^the backup's corpus table ([A-Za-z_][A-Za-z0-9_]*) has no index on ([A-Za-z_][A-Za-z0-9_]*), which this app always makes; it was not read$/.exec(_rs);
+      if (_noIdx) {
+        return tf("The backup's table {table} has no index on {column}, which this app always makes, so the backup was not imported. Nothing was changed.", { table: iso(_noIdx[1]), column: iso(_noIdx[2]) });
+      }
+      // Row 1195: a staged corpus without a table this app always makes (src/backup/merge.py _refuse_unwindowable_keys).
+      const _noTable = /^the backup's corpus has no table ([A-Za-z_][A-Za-z0-9_]*), which this app always makes; it was not read$/.exec(_rs);
+      if (_noTable) {
+        return tf("The backup has no table {table}, which this app always makes, so it was not imported. Nothing was changed.", { table: iso(_noTable[1]) });
+      }
+      if (_rs === "the backup's corpus uses a text ordering (collation) this app does not know; it was not read") {
+        return t("The backup uses a text ordering (collation) this app does not know, so it was not imported. Nothing was changed.");
+      }
+      // Rows 1184/1185 (reads): the staged schema's two other new refusals (src/backup/staged_key.py check_staged_schema).
+      if (_rs === "the backup's corpus holds a table whose columns could not be read; it was not read") {
+        return t("The backup holds a table whose columns could not be read, so it was not imported. Nothing was changed.");
+      }
+      // Row 1209: a definition of a kind SQLite has but the app never writes (src/backup/staged_key.py _DEFINITION_UNKNOWN_KIND).
+      if (_rs === "the backup's corpus holds a definition of an unknown kind; it was not read") {
+        return t("The backup holds a database definition of a kind this app does not make, so it was not imported. Nothing was changed.");
+      }
+      if (_rs === "the backup's corpus holds a definition whose name or text is not text; it was not read") {
+        return t("The backup holds a database definition (such as a table or index) that is not stored as text, so it was not imported. Nothing was changed.");
+      }
+      // Row 1209 (reads): the older staged-schema refusals (src/backup/staged_key.py check_staged_schema and the drop of
+      // the backup's own triggers and views) reach the page translated on the same paths.
+      if (_rs === "the backup's corpus holds a trigger this app does not make; it was not read") {
+        return t("The backup holds a trigger this app does not make, so it was not imported. Nothing was changed.");
+      }
+      if (_rs === "the backup's corpus holds a view this app does not make; it was not read") {
+        return t("The backup holds a view this app does not make, so it was not imported. Nothing was changed.");
+      }
+      if (_rs === "the backup's corpus holds a generated column this app does not make; it was not read") {
+        return t("The backup holds a generated column this app does not make, so it was not imported. Nothing was changed.");
+      }
+      if (_rs === "the backup's corpus holds a virtual table this app does not make; it was not read") {
+        return t("The backup holds a virtual table this app does not make, so it was not imported. Nothing was changed.");
+      }
+      if (_rs === "the backup's corpus holds a trigger or view that could not be removed; it was not read") {
+        return t("The backup holds a trigger or view that could not be removed, so it was not imported. Nothing was changed.");
+      }
+      // Row 1209: the staged copy's own refusals (src/backup/staged_key.py NOT_PREPARED, IN_USE_HERE and IN_USE) reach
+      // the page translated on the same paths.
+      if (_rs === "the backup's copy could not be prepared for the import, so nothing was read from it") {
+        return t("The backup's copy could not be prepared for the import, so nothing was read from it.");
+      }
+      if (_rs === "the staged copy of the backup was open elsewhere in this app, so nothing was read from it") {
+        return t("The staged copy of the backup was open elsewhere in this app, so nothing was read from it.");
+      }
+      if (_rs === "another program is using the staged copy of the backup") {
+        return t("Another program is using the staged copy of the backup.");
       }
       // R795 (row 330) and row 337: the early passphrase check's refusals (src/backup/stream_backup.py, and the import
       // queue's in src/backup/import_queue.py) and the two crypto refusals of rows 312 and 329 (src/safety/crypto.py).

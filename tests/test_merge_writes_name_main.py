@@ -108,6 +108,7 @@ _ALLOWED: dict[str, str] = {
     "_attach_scratch: PRAGMA oo_scratch.synchronous is not a known read-only pragma on a schema that is not main": "as above: the scratch file is thrown away whatever happens",
     "_attach_scratch: PRAGMA oo_scratch.cache_size is not a known read-only pragma on a schema that is not main": "as above: bounds the scratch's page cache, which is the low-memory path's whole point",
     "merge_corpus: PRAGMA inc.cache_size is not a known read-only pragma on a schema that is not main": "row 410-A: the keyed staged copy's own page cache, a connection setting that writes nothing to the file; without it every page read again is decrypted again",
+    "_refuse_unwindowable_keys: cannot classify: 'EXPLAIN QUERY PLAN SELECT \"{}\" FROM inc.\"{}\" ORDER BY \"{}\" L'": "rows 1193/1195: EXPLAIN QUERY PLAN only compiles the SELECT and reports its plan; it runs nothing and writes nothing",
     "merge_custody: sql": "the two SELECTs appended to `sources` just above (a chain's rows are only fetched by _custody_rows); no write reaches it",
 }
 

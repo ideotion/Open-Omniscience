@@ -22,6 +22,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.node_program import node_file
+
 _STATIC = Path(__file__).resolve().parents[1] / "src" / "static"
 _OPEN = re.compile(r"document\.addEventListener\(\s*[\"']click[\"']\s*,\s*(?:function\s*[\w$]*\s*\(\s*(\w+)\s*\)|\(\s*(\w+)\s*\)\s*=>)\s*\{")
 _ACTS = re.compile(r"""\bmethod\s*:\s*["'](?:POST|PUT|PATCH|DELETE)["']|\bwindow\.TM\.|\bpost\(""")
@@ -85,7 +87,7 @@ console.log(JSON.stringify({ untrusted, trusted: calls.slice(untrusted) }));
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_a_scripted_click_cancels_no_job_and_a_real_one_does():
     out = subprocess.run(  # noqa: S603
-        ["node", "-e", _NODE, str(_STATIC / "taskmanager.js")],  # noqa: S607
+        ["node", node_file(_NODE), str(_STATIC / "taskmanager.js")],  # noqa: S607
         capture_output=True, text=True, encoding="utf-8", timeout=60, check=True,
     )
     got = json.loads(out.stdout)

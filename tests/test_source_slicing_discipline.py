@@ -36,6 +36,7 @@ from tests.js_source_helper import (
     strip_comments,
     strip_ps_comments,
 )
+from tests.node_program import node_file
 
 _TESTS = Path(__file__).resolve().parent
 
@@ -113,14 +114,14 @@ def test_the_whole_declaration_slice_is_runnable_and_not_vacuous():
     if node is None:
         pytest.skip("node is required to prove the slice is executable")
     proc = subprocess.run(
-        [node, "-e", function_source(js, "add") + "\nconsole.log(add(2));"],
+        [node, node_file(function_source(js, "add") + "\nconsole.log(add(2));")],
         capture_output=True, text=True, encoding="utf-8", timeout=60,
     )
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.strip() == "3"
     # ...and the failure mode it replaces: the body alone is NOT a program.
     broken = subprocess.run(
-        [node, "-e", function_body(js, "add") + "\nconsole.log(add(2));"],
+        [node, node_file(function_body(js, "add") + "\nconsole.log(add(2));")],
         capture_output=True, text=True, encoding="utf-8", timeout=60,
     )
     assert broken.returncode != 0, "a bare body must not silently work -- that is the whole gap"
