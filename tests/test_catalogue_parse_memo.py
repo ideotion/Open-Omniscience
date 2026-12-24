@@ -219,10 +219,11 @@ def test_the_start_up_upkeep_ends_by_dropping_the_parses():
     body = ast.get_source_segment(text, fn) or ""
     assert body.count("forget_parsed_catalogues()") == 1
     assert body.index("forget_parsed_catalogues()") > body.index("seed_default_sources(session)")
-    # the last statements of the function: the drop, then the "started" line
+    # the last statements of the function: the drop, then the "started" line (row 1285: under the lock the shutdown's stop is set under)
     last, started = fn.body[-2:], fn.body[-1]
     assert ast.get_source_segment(text, last[0]) == "forget_parsed_catalogues()"
-    assert (ast.get_source_segment(text, started) or "").startswith('logger.info(f"Open Omniscience API')
+    assert isinstance(started, ast.With) and ast.get_source_segment(text, started.items[0].context_expr) == "_upkeep_say_lock"
+    assert (ast.get_source_segment(text, started.body[-1]) or "").startswith('logger.info(f"Open Omniscience API')
 
 
 # --- the whole start-up pass: parse count, the held tree untouched, the rows unchanged ----------------------------------------

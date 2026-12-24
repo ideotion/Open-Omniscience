@@ -468,6 +468,21 @@ def _restore_claim_reset():
         claim._reset_for_tests()
 
 
+@pytest.fixture(autouse=True)
+def _upkeep_stop_reset():
+    """Row 1285: a lifespan's shutdown stops the startup upkeep and the boot sequence for the rest of the process (a real process
+    starts no upkeep after its shutdown). A test that runs either outside a lifespan starts with neither stopped."""
+    import sys as _sys
+
+    main_mod = _sys.modules.get("src.api.main")
+    if main_mod is not None:
+        main_mod._boot_open_stop.clear()
+    seq = _sys.modules.get("src.api.boot_sequence")
+    if seq is not None:
+        seq.allow()
+    yield
+
+
 #: Row 592: the suite's own store and the lock-safe reader, resolved at the first test's setup (before any fixture of it runs), never
 #: at import: this module must import ``src.database.session`` exactly once, on its own line (tests/test_suite_dir_guard.py).
 _SUITE_DB_READ: dict = {}
