@@ -138,7 +138,7 @@ operations detected») on a fresh plaintext store at head `d1085a5c3e7b`; `tests
 |---|---|---|---|---|
 | 1 | Alembic #86 to #94 | `index_engines`, `screening_pending`, `corpus_segments`, `corpus_id_counter`, `feed_proposals`, `article_sample_checks` (new tables); `stage_version` and `carried_from_batch` on both stamp tables, `corpus_segments.generation`, `source_qualification_attempts.failing_criteria`, `articles.feed_entry_published_at`, `feed_fetch_state.recent_outcomes` (nullable columns); `idx_feed_proposal_status` | additive, all nine | none: no UPDATE, DELETE, drop or rename in any `upgrade()` |
 | 2 | Boot self-heals | `ensure_stamp_provenance_columns`, `ensure_corpus_segment_generation_column`, `ensure_article_feed_entry_date_column`, `ensure_qualification_attempt_failing_column`, the `recent_outcomes` heal | additive (`ADD COLUMN`, nullable) | none |
-| 3 | Boot data steps | `_bring_data_to_floor` (`src/database/migrate.py`, row 1029, R1034): a store stamped below the data floor whose schema a boot has healed now runs the data steps of #9, #12 and #15 at boot, in one transaction, writing each source's cleared country or rating to a kept record in that same transaction (only clears are itemised: the country re-encodings, in `sources` and the other tables, are not, and the fabricated `external_sources.credibility_score = 50.0` is cleared without a record, as the code's own comment says) | **not additive** (the same rewrites as #12 and #15) | ruled (R1034); the cleared values are kept, with a notice. A third non-additive boot path beside the two §1 names; F4's «no NEW boot rewrite after the freeze» is unaffected, since it landed before it |
+| 3 | Boot data steps | `_bring_data_to_floor` (`src/database/migrate.py`, row 1029, R1034): a store stamped below the data floor whose schema a boot has healed now runs the data steps of #9, #12 and #15 at boot, in one transaction, writing each source's cleared country or rating to a kept record in that same transaction. #9 is an index drop (`idx_article_content`), not a rewrite of any row. Only clears are itemised: the country re-encodings, in `sources` and the other tables, are not; Phase C then rebuilds `keyword_mentions.country` from the source's country for every source the run changed, a derived value with no record of its own; and the fabricated `external_sources.credibility_score = 50.0` is cleared without a record, as the code's own comment says | **not additive** (the same rewrites as #12 and #15) | ruled (R1034); the cleared values are kept, with a notice. A third non-additive boot path beside the two §1 names; F4's «no NEW boot rewrite after the freeze» is unaffected, since it landed before it |
 | 4 | Lane stores | `medical_retraction_checks`, `wiki_gap_refetch` (new tables); `osm_countries.machine_json` (nullable) | additive (`add_missing_columns`) | none |
 | 5 | Raw DDL | `article_fts_top`, `_changes`, `_state`, `_words` (rows 1093/1104: per-word top lists, rebuilt when idle); the in-memory `scratch_*` FTS tables of `global_rank`; `segment_meta` in a part file | derived (F3); in-memory; see row 6 | none: each top-list table is recomputed from `articles` |
 | 6 | **Library part files** (row 409, rows 1081 to 1090: a FIFTH path §1 does not list) | a part holds the eight per-article tables (`segment_schema.SEGMENT_TABLES`), `segment_meta`, and its own search indexes (`article_fts*`, `article_fts_title*` and their shadow tables), made from the models and the search DDL; every open compares the file's schema with what this build would make, **exactly** (`segment_open.check_schema`), and refuses the part (`"schema"`) on any difference | see the finding | **FINDING (PROPOSAL K8-1)** below |
@@ -158,7 +158,7 @@ any other difference is still refused, as R909's exact check intends (no foreign
 alternative, «after the freeze no column is ever added to the eight tables», would make the blob store's
 `articles.blob_addr` impossible and is not recommended.
 
-**RULED (coordinator, 2026-12-18): approved as gate row 1081.19, under these conditions.** (a) Only a part whose schema
+**RULED (coordinator, 2026-12-18, R1092): approved as gate row 1081.19, under these conditions.** (a) Only a part whose schema
 exactly equals a schema an EARLIER build of this app made is brought up to date, matched against a list compiled into
 the build; «any nullable column or index is fine» is refused, because parts stay untrusted input (R908, R909). (b) That
 exact comparison happens before anything evaluates an expression stored in the part. (c) The change runs in one
@@ -168,10 +168,48 @@ refused, never altered. (e) Each upgrade is recorded (part, from, to) and shown 
 no stage or indexer bump. Coordinator-class gates (two security reads and two independent reads on the exact final
 head). The alternative, freezing the eight tables for good, is refused.
 
-**Noted after the ruling (the independent read of 2026-12-18), for the coordinator:** a part's search indexes are part
-of its exact schema too, so a derived change F3 allows after the freeze (the R39 tokenizer rebuild, any change to the
-search DDL) would also leave every existing part refused. 1081.19 as ruled covers schemas an earlier build made; how a
-part's search index is rebuilt under condition (f) is not yet said, and is with the coordinator.
+**Ruled again (coordinator, 2026-12-18 at 20:58 UTC, R1092), after the independent read.** (1) Condition (c) is REPLACED: the
+original part is never opened read-write. A free-space check comes first; the full open checks and the compiled-list
+match run on a read-only open; the upgrade runs on a COPY, which must pass the normal exact check and is fsynced and then
+renamed atomically over the original. The original stays untouched until the copy passes; a leftover copy is removed at
+the next start and never adopted; a stray `-journal` or `-wal` beside a part is refused, never replayed. (2) A part's search
+indexes are in its exact schema too, so a derived change F3 allows after the freeze (the R39 tokenizer rebuild, any
+change to the search DDL) would leave every existing part refused. New gate row 1081.21: when such a change ships (never
+under the import hold), each part's search index is rebuilt from that part's own text by the same copy route, one part
+at a time, only when idle, visible and stoppable; every article stays readable, and search says how many articles are
+not yet searchable until the last part is done.
+
+**Security read of 2026-12-19 on the two rows above (PR #2742), RULED by the coordinator the same day at 11:37 UTC
+(R1102).** All twelve points are conditions on whoever builds 1081.19 and 1081.21: (1) the copy stays under the corpus key, never plaintext on disk
+at any moment (a byte copy of the ciphertext, its at-rest state equal to the original's as read from the header, temp
+files kept in memory); (2) copy FIRST, then run every check on the copy, and just before the rename confirm the original
+is unchanged (same file, size and time, or a digest taken at copy time), else refuse; (3) the copy lives in the part's own
+directory, created exclusively under one fixed app-only name and never through a link, with a per-part lock so one opener
+never deletes another's copy, and its removal takes the copy's own `-journal`, `-wal` and `-shm`; (4) the stray `-journal`,
+`-wal` and `-shm` refusal comes before ANY open of the part, read-only included, and the read-only open cannot create one
+(immutable, query-only); (5) the exact compare covers every schema row (tables, indexes, triggers, views), the upgrade
+connection keeps `trusted_schema` off and never loads an extension, and the search tables' stored settings are data, not
+trusted; (6) 1081.21 drops the part's search tables, settings included, and recreates them from this build's DDL and
+tokenizer, re-reading only the stored article text; (7) a part held open when the rename comes (a reader, a pin) is named:
+none may hold it, or the behaviour is stated (Windows refuses the rename); (8) the directory is fsynced after the rename;
+(9) the free-space check names its margin (the copy, the migration's journal, and for 1081.21 the index's growth);
+(10) a part path that is a link or not a regular file is refused; (11) 1081.21's "every article stays readable" needs the
+open path that reads a part whose only difference is its search objects, still exact on everything else, since today
+such a part is refused whole; (12) a stop discards the copy under the leftover rule and never renames a partial index into
+place. The coordinator made six of them precise and left (1), (3), (5), (6), (8) and (10) as written.
+(2) "Unchanged" means the same device and file id, the same size and the same modification time, checked while the
+per-part lock of (3) has been held for the whole copy; where that lock cannot exclude other writers (another process, or
+a filesystem without usable locks), a digest of the original is compared instead; any mismatch refuses and keeps the
+original. (4) A stray `-journal`, `-wal` or `-shm` is refused, never deleted or replayed by this route, and the refusal
+names the file. (7) If a holder has the part open when the rename comes, the route waits a bounded time, then refuses
+and discards the copy; it never forces a close. (9) The margin is stated in the refusal and in the docs, and the check
+runs before the copy starts. (11) The read path is allowed only when the exact compare of (5) shows every schema row
+outside the search objects identical to this build's: the part is opened read-only, immutable and query-only, its search
+objects are never queried or evaluated, the number of articles not yet searchable is shown, and any other difference
+still refuses the part whole. (12) A stop or a crash at any point leaves the original as the only file in use, and a
+copy's leftovers are removed at the next start under (3). Where the 20:58 UTC order above runs checks on a read-only open of the original before the copy, (2) replaces it: copy
+first, every check on the copy, and any open of the original is immutable and query-only under (4). Two security reads on
+the exact final head when either row is built.
 
 **K8-2 — row 3 recorded in §1 (RULED: approved, wording only).** §1 point 2 now names the R1034 floor steps as the
 third non-additive boot path. Nothing to build.
