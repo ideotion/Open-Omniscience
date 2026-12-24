@@ -14,11 +14,9 @@ This module builds that actor graph from **structural facts only** (FUTURE_DEVEL
 
   * **near-duplicate co-publication** — the *same* story (shared word-shingles, via
     :mod:`near_dup`) appearing across several sources;
-  * **lockstep timing** — those near-identical pieces published within a tight window;
-  * **shared infrastructure** — pieces served from the same host fingerprint.
+  * **lockstep timing** — those near-identical pieces published within a tight window.
 
-It is **high-precision by design** (biased toward *under*-merging — false merges hurt
-the innocent, §6): an actor edge needs near-duplicate text *and* (when timestamps are
+False merges hurt the innocent (§6): an actor edge needs near-duplicate text *and* (when timestamps are
 known) a tight window. It outputs a *proposal with its evidence*; it **never** decides
 that coordination is collusion, and it never scores a source. The human disposes — see
 the user-guided collapse in the source-integrity layer.
@@ -35,10 +33,10 @@ from src.signals.near_dup import near_duplicate_clusters
 
 _CAVEAT = (
     "Coordination here means a *structural* pattern — the same text across several "
-    "sources, close in time and/or sharing infrastructure. It is NOT proof of collusion, "
+    "sources, close in time. It is NOT proof of collusion, "
     "and it never judges the content true or false. Legitimate causes exist: a shared "
     "wire agency, a syndication deal, or independent outlets quoting one primary source. "
-    "Detection is high-precision (biased to under-merge); always read the evidence and "
+    "The overlap is estimated, so a group can be wrong or incomplete; always read the evidence and "
     "treat a proposed actor as a question, not a verdict."
 )
 
@@ -70,6 +68,8 @@ class Actor:
     sources: list[str]
     shared_stories: int  # number of coordination events spanning these sources
     documents: list[str]
+    # Hosts that TWO OR MORE member sources serve this content from. Empty for the corpus adapter, whose members are
+    # outlets (one domain each): until 2026-12-24 this was every member's own host, and the card named one as "shared".
     shared_hosts: list[str] = field(default_factory=list)
     median_span_hours: float | None = None
     events: list[CoordinationEvent] = field(default_factory=list)
@@ -212,7 +212,11 @@ def detect_coordination(
         comp_sources = sorted(comp)
         comp_events = [ev for ev in events if all(s in comp for s in ev.sources)]
         docs = sorted({d for ev in comp_events for d in ev.documents})
-        hosts = sorted({h for d in docs if (h := by_id[d].get("host"))})
+        served_by: dict[str, set[str]] = {}
+        for doc_id in docs:
+            if (h := by_id[doc_id].get("host")) and by_id[doc_id].get("source"):
+                served_by.setdefault(h, set()).add(by_id[doc_id]["source"])
+        hosts = sorted(h for h, served in served_by.items() if len(served) > 1)
         actors.append(
             Actor(
                 sources=comp_sources,
@@ -227,7 +231,7 @@ def detect_coordination(
 
     return CoordinationResult(
         method=(
-            f"near-duplicate co-publication (Jaccard ≥ {threshold}) across ≥2 sources"
+            f"near-duplicate co-publication (estimated Jaccard ≥ {threshold}) across ≥2 sources"
             + (f" within {window_hours}h" if require_timing else "")
             + f"; sources sharing ≥ {min_shared_stories} story collapsed (union-find)"
         ),

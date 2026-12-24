@@ -1735,7 +1735,7 @@ figerait des biais et réduirait au silence les sources petites, étrangères, n
 
 - **Anti-amplification (proposer → vous décidez) :** *Détecter la coordination* trouve
   des déferlements de quasi-doublons publiés en même temps par de nombreuses sources, avec leurs éléments de preuve
-  (texte commun, chronologie, hôte). Par défaut, ils sont seulement **annotés** — jamais regroupés
+  (texte commun, chronologie). Par défaut, ils sont seulement **annotés** — jamais regroupés
   en silence. **Appliquer le regroupement** pour compter un réseau comme **une seule voix** (dans tout comptage qui
   mesure un consensus) ; il reste signalé, et **Développer (annuler)** rétablit exactement la vue brute
   où chaque source pèse autant. Rien n'est jamais regroupé sans votre action. Les pistes de chambre d'écho sur l'Accueil
@@ -2863,7 +2863,7 @@ pourquoi** (dégradation signalée) ; il ne fabrique jamais de carte.
 | **Prix ↔ récit** | contexte | corrélation scipy honnête (coef + p + n) | disponible¹ |
 | **Données périmées** | intégrité des données | `last_run_at` / `last_status` de la règle d'extraction des marchés | disponible |
 | **Auto-audit du régime d'information (Diet self-audit)** | contexte | `signals.concentration` (Gini + part des 3 premières sur vos sources) | disponible |
-| **Chambre d'écho** | sur-raconté | graphe d'acteurs `signals.coordination` (quasi-doublon + synchronisation + hôte) | nouveau |
+| **Chambre d'écho** | sur-raconté | graphe d'acteurs `signals.coordination` (quasi-doublon + synchronisation) | nouveau |
 | **Signal isolé** | sous-raconté | groupe de quasi-doublons à source unique qui n'a pas eu d'écho | nouveau |
 | **Capacité invraisemblable (Capacity implausible)** | à enquêter | articles/jour par rapport à la médiane du corpus | nouveau |
 | **Profil émotionnel** | contexte | lexique des émotions appliqué aux fenêtres de contexte d'un mot-clé | nouveau² |
@@ -3011,10 +3011,44 @@ Nous restons strictement dans la moitié **autorisée** de la distinction du §6
 |---|---|---|
 | `concentration` | Gini + part des N premiers | concentration de la propriété / du régime d'information, notoriété |
 | `near_dup` | groupes de quasi-doublons MinHash + LSH | détection d'écho / de syndication |
-| `coordination` | graphe d'acteurs issu des quasi-doublons + synchronisation en cadence + hôte partagé | regroupement d'acteurs |
+| `coordination` | graphe d'acteurs issu des quasi-doublons + synchronisation en cadence | regroupement d'acteurs |
 | `novelty` | part des séquences de mots nouvelles pour le corpus | pondération source d'origine / simple écho |
 
 Les quatre sont **pures** (ni base de données, ni réseau), testées par propriétés, et portent une méthode + une mise en garde.
+
+#### Comment les textes quasi identiques sont trouvés, et à quelle fréquence c'est faux
+
+Chaque article est découpé en suites de cinq mots. Le recouvrement de deux articles est le nombre de
+suites communes, divisé par le nombre de suites différentes présentes dans les deux. L'application
+estime ce recouvrement à partir de 128 valeurs de hachage par article : chaque chiffre comporte donc
+une erreur. Deux articles sont réunis quand l'estimation atteint 0,5, 0,6 ou 0,7, selon la vue.
+L'erreur a été mesurée sur 3 000 paires de textes inventés de 600 mots pour chaque ligne :
+
+| Recouvrement réel | 19 estimations sur 20 à moins de | Réunis à 0,5 (%) | Réunis à 0,6 (%) | Réunis à 0,7 (%) |
+|---|---|---|---|---|
+| 0 % | 0,00 | 0 | 0 | 0 |
+| 10 % | 0,05 | 0 | 0 | 0 |
+| 30 % | 0,08 | 0 | 0 | 0 |
+| 50 % | 0,09 | 49 | 1 | 0 |
+| 70 % | 0,08 | 100 | >99 | 54 |
+| 80 % | 0,07 | 100 | 100 | >99 |
+| 90 % | 0,05 | 100 | 100 | 100 |
+| 100 % | 0,00 | 100 | 100 | 100 |
+
+Près du seuil lui-même, la réponse tient presque du pile ou face : une paire dont le recouvrement
+réel est de 70 % est réunie à 0,7 environ une fois sur deux. Les vrais articles varient en longueur
+et se répètent ; prenez donc ce tableau comme un repère. Des articles réunis en chaîne (A avec B, B
+avec C) forment un seul groupe même si A et C diffèrent. Vous pouvez refaire la mesure avec `python
+scripts/near_dup_error_table.py`.
+
+**Les versions 0.2.0 à 0.6.0 utilisaient une ancienne méthode aux erreurs bien plus grandes.** Dans
+le même test, à 0,7, elle réunissait 3 % des paires ne partageant que 10 % de leur texte et 32 % de
+celles qui en partageaient la moitié, et elle manquait 11 % des paires qui en partageaient 90 %. Les
+groupes trouvés aujourd'hui peuvent donc différer de ceux affichés auparavant. Un regroupement que
+vous avez appliqué auparavant est conservé et signalé sur le bureau, jamais annulé à votre place.
+Une archive de piste d'affirmation exportée par une version antérieure se vérifie toujours, car
+c'est bien ce fichier qui a été signé, mais la vérification indique qu'elle a été faite avec
+l'ancienne méthode.
 
 ### L'anti-amplification est **guidée par l'utilisateur** (l'application propose → vous disposez)
 
@@ -3032,7 +3066,7 @@ d'*annuler* — cela ferait de l'application l'arbitre que le §6 interdit.
 
 C'est le **bureau d'intégrité des sources** (Paramètres → Avancé → Sécurité → « Ouvrir le bureau d'intégrité des sources ») :
 *Détecter la coordination* liste les acteurs proposés avec leurs éléments (texte partagé,
-synchronisation en cadence, hôte partagé) ; *Appliquer le regroupement* / *Développer (annuler)* sont à votre choix.
+synchronisation en cadence) ; *Appliquer le regroupement* / *Développer (annuler)* sont à votre choix.
 Les Pistes chambre d'écho de l'Accueil portent la même action *Regrouper en un seul acteur*.
 
 ### Le profil de la source — des dimensions mesurées, **aucun score composite**
@@ -3076,8 +3110,8 @@ vue brute à égalité toujours à un clic.
 
 - **Course aux armements / Goodhart** — tout signal publié devient une cible d'optimisation ; il s'agit
   d'une défense en profondeur, jamais d'une prétention à l'exhaustivité.
-- **Les fusions erronées pénalisent les innocents** — la détection privilégie la précision, penche vers
-  le *sous*-regroupement, montre toujours ses éléments, reste toujours réversible.
+- **Les fusions erronées pénalisent les innocents** — le recouvrement est une estimation et un groupe peut
+  être erroné (voir le tableau des erreurs plus haut) ; les éléments sont donc toujours montrés et un regroupement reste toujours réversible.
 - **Capture** — nous livrons *des mécanismes, pas des verdicts* ; la vue par défaut est la vue transparente
   à égalité ; vous pouvez tout outrepasser.
 - **L'objectif** n'est pas de « détecter tous les contenus pourris » (impossible, et le prétendre serait la

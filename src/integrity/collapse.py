@@ -30,10 +30,17 @@ from typing import Any
 
 from src.integrity.actors import corpus_actors
 from src.monitoring.secret_scrub import log_failure
-from src.signals.near_dup import near_duplicate_clusters
+from src.signals.near_dup import NEAR_DUP_METHOD, near_duplicate_clusters
 
 _LOG = logging.getLogger(__name__)
 COLLAPSE_VERSION = "oo-integrity-collapse-1"
+
+#: Shown beside a collapse the person applied to a group found with an earlier near-identical method (see
+#: :data:`src.signals.near_dup.NEAR_DUP_METHOD`). The collapse is theirs: it is kept and flagged, never undone.
+EARLIER_METHOD_NOTE = (
+    "This collapse was applied to a group found with the earlier, less reliable method. It is kept. Check the sources; "
+    "to confirm it, expand it and apply it again."
+)
 
 
 def _path():
@@ -46,15 +53,22 @@ def _shape(d) -> bool:
     return isinstance(d, dict) and isinstance(d.get("applied", []), list) and all(isinstance(x, str) for x in d.get("applied", []))
 
 
-def _read(*, locked: bool) -> set[str]:
+def _read(*, locked: bool) -> dict[str, str | None]:
+    """Each applied signature with the near-identical method its group was found with, ``None`` when the file does not say
+    (it was applied before the method was recorded, so with the earlier one)."""
     from src.safety.state_file import read_json_state
 
     d = read_json_state(_path(), shape=_shape, locked=locked, label="integrity_collapse.json")
-    return set(d.get("applied", [])) if d else set()
+    if not d:
+        return {}
+    methods = d.get("methods")
+    if not isinstance(methods, dict):
+        methods = {}
+    return {s: m if isinstance(m := methods.get(s), str) else None for s in d.get("applied", [])}
 
 
-def applied_signatures() -> set[str]:
-    """The applied collapses, for a page that shows them. A damaged file is moved aside to a dated copy and a fresh one starts (row 1053, R1024);
+def _applied() -> dict[str, str | None]:
+    """The applied collapses with their method, for a page that shows them. A damaged file is moved aside to a dated copy and a fresh one starts (row 1053, R1024);
     one that cannot be read just now reads as empty for this request and is left as it is."""
     from src.safety.state_file import StateFileUnavailable
 
@@ -62,15 +76,27 @@ def applied_signatures() -> set[str]:
         return _read(locked=False)
     except StateFileUnavailable as exc:
         log_failure(_LOG, "integrity_collapse.json could not be read just now; shown as empty and left as it is", exc, level=logging.WARNING)
-        return set()
+        return {}
 
 
-def _save(sigs: set[str]) -> None:
+def applied_signatures() -> set[str]:
+    """The signatures of the collapses the person has applied."""
+    return set(_applied())
+
+
+def applied_with_earlier_method() -> set[str]:
+    """Those applied to a group found with another near-identical method than the one in use now."""
+    return {s for s, method in _applied().items() if method != NEAR_DUP_METHOD}
+
+
+def _save(sigs: dict[str, str | None]) -> None:
     """A unique temp, flushed, then moved over the file and the folder flushed (``atomic_replace``), under the file's lock (the callers):
     the fixed ``.json.tmp`` with no flush and no lock could leave a torn file after a crash or two saves at once (row 1053)."""
     from src.safety.file_lock import atomic_replace
 
-    atomic_replace(_path(), json.dumps({"version": COLLAPSE_VERSION, "applied": sorted(sigs)}, indent=2), encoding="utf-8")
+    atomic_replace(_path(), json.dumps({
+        "version": COLLAPSE_VERSION, "applied": sorted(sigs), "methods": {s: m for s, m in sorted(sigs.items()) if m},
+    }, indent=2), encoding="utf-8")
 
 
 def is_applied(signature: str) -> bool:
@@ -86,23 +112,23 @@ def _change(fn) -> set[str]:
         sigs = _read(locked=True)
         fn(sigs)
         _save(sigs)
-    return sigs
+    return set(sigs)
 
 
 def apply_collapse(signature: str) -> set[str]:
     """Apply a proposed collapse (the user's explicit action)."""
-    return _change(lambda sigs: sigs.add(signature))
+    return _change(lambda sigs: sigs.update({signature: NEAR_DUP_METHOD}))
 
 
 def revert_collapse(signature: str) -> set[str]:
     """Undo an applied collapse — the raw equal view returns for that cluster."""
-    return _change(lambda sigs: sigs.discard(signature))
+    return _change(lambda sigs: sigs.pop(signature, None))
 
 
 def apply_all(session, **kwargs) -> set[str]:
     """Apply every currently-proposed actor (the 'collapse globally' action)."""
     result = corpus_actors(session, **kwargs)
-    return _change(lambda sigs: sigs.update(actor.signature for actor in result.actors))
+    return _change(lambda sigs: sigs.update({actor.signature: NEAR_DUP_METHOD for actor in result.actors}))
 
 
 def revert_all() -> set[str]:
@@ -115,16 +141,21 @@ def collapse_status(session, **kwargs) -> dict:
     from src.integrity.actors import actor_view
 
     result = corpus_actors(session, **kwargs)
-    applied = applied_signatures()
+    applied = _applied()
+    earlier = {s for s, m in applied.items() if m != NEAR_DUP_METHOD}
     actors = actor_view(result)
     for a in actors:
         a["applied"] = a["signature"] in applied
+        a["applied_earlier_method"] = a["signature"] in earlier
     return {
         "method": result.method,
         "caveat": result.caveat,
         "n_documents": result.n_documents,
         "n_sources": result.n_sources,
         "applied_count": sum(1 for a in actors if a["applied"]),
+        # Kept from the earlier method and matching no group found now: they change nothing until one matches again.
+        "applied_earlier_unmatched": len(earlier - {a["signature"] for a in actors}),
+        "earlier_method_note": EARLIER_METHOD_NOTE,
         "actors": actors,
     }
 

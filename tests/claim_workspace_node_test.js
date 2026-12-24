@@ -273,6 +273,12 @@ assert.ok(done.indexOf("trail.json") < done.indexOf("articles/") && done.indexOf
 assert.ok(done.includes("ab".repeat(32)) && done.includes("text is left out"), done);
 const ok = visible(R.claimVerifyHtml({ verified: true, members: 9, identity: { ed25519_pub: "cd".repeat(32) } }, t, tf));
 assert.ok(ok.includes("all 9 files match") && ok.includes("only if that key matches"), ok);
+// what the near-identical method of a verified bundle was is said only when it is not this version's own
+assert.ok(!ok.includes("near-identical text joins"), ok);
+assert.ok(!visible(R.claimVerifyHtml({ verified: true, members: 9, near_identical: "this_version" }, t, tf)).includes("near-identical text joins"));
+assert.ok(visible(R.claimVerifyHtml({ verified: true, members: 9, near_identical: "earlier" }, t, tf)).includes("made with the earlier method"));
+const other = R.claimVerifyHtml({ verified: true, members: 9, near_identical: "other", near_identical_name: "<b>x" }, t, tf);
+assert.ok(other.includes("does not know") && !other.includes("<b>x"), other);
 const bad = visible(R.claimVerifyHtml({ verified: false, issues: ["member altered: trail.json"],
   problems: [{ code: "member_altered", member: "trail.json" }, { code: "merkle_mismatch" }] }, t, tf));
 assert.ok(bad.includes("Not verified") && bad.includes("Changed since it was signed: trail.json"), bad);

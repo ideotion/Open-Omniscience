@@ -502,7 +502,7 @@ def build_workspace(session, claim: str, *, query: str | None = None,
     from src.database.fts import search_ids
     from src.database.models import Article, ArticleLink, Source
     from src.signals.lineage import detect_wire_attribution
-    from src.signals.near_dup import near_duplicate_clusters
+    from src.signals.near_dup import NEAR_DUP_METHOD, near_duplicate_clusters
 
     claim = (claim or "").strip()
     if not claim:
@@ -647,7 +647,8 @@ def build_workspace(session, claim: str, *, query: str | None = None,
                 for a in trail
             ],
         },
-        "independence": independence,
+        # The way near-identical text was found, so a signed copy of this trail says which one it used.
+        "independence": {**independence, "near_identical_method": NEAR_DUP_METHOD},
         "timeline": timeline_rows,
         "corroboration": corroboration_offers(session, [a["id"] for a in trail]),
         "missing": missing,

@@ -1625,7 +1625,7 @@ embutiria vieses e silenciaria fontes pequenas, estrangeiras, novas ou dissident
 
 - **Antiamplificação (propor → você decide):** *Buscar coordenação* encontra
   enxurradas de quase duplicatas publicadas em sincronia por muitas fontes, com as suas provas
-  (texto compartilhado, horário, host). Por padrão elas são apenas **anotadas** — nunca
+  (texto compartilhado, horário). Por padrão elas são apenas **anotadas** — nunca
   agrupadas silenciosamente. **Aplicar agrupamento** para contar uma rede como **uma voz** (em qualquer contagem que
   meça consenso); ela continua sinalizada, e **Expandir (reverter)** restaura exatamente a visão bruta
   de pesos iguais. Nada é jamais agrupado sem uma ação sua. As Pistas de câmara de eco no Início
@@ -2754,7 +2754,7 @@ o porquê** (degradação ruidosa); ele nunca fabrica um cartão.
 | **Preço ↔ narrativa (Price ↔ narrative)** | contexto | correlação honesta do scipy (coef + p + n) | agora¹ |
 | **Dados desatualizados** | integridade dos dados | `last_run_at` / `last_status` da regra de extração de mercado | agora |
 | **Autoauditoria da dieta (Diet self-audit)** | contexto | `signals.concentration` (Gini + parcela das 3 maiores entre as suas fontes) | agora |
-| **Câmara de eco** | sobrecontado | grafo de atores de `signals.coordination` (quase-duplicata + sincronia + host) | novo |
+| **Câmara de eco** | sobrecontado | grafo de atores de `signals.coordination` (quase-duplicata + sincronia) | novo |
 | **Sinal isolado** | subcontado | agrupamento de quase-duplicatas de uma única fonte que não ecoou | novo |
 | **Capacidade implausível** | investigar | artigos/dia em comparação com a mediana do corpus | novo |
 | **Perfil emocional** | contexto | léxico de emoções sobre as janelas de contexto de uma palavra-chave | novo² |
@@ -2902,10 +2902,43 @@ Ficamos estritamente na metade **permitida** da distinção do §6:
 |---|---|---|
 | `concentration` | Gini + parcela dos N maiores | concentração de propriedade/de dieta, proeminência |
 | `near_dup` | agrupamentos de quase-duplicatas por MinHash + LSH | detecção de eco / sindicação |
-| `coordination` | grafo de atores a partir de quase-duplicatas + sincronia rígida + host compartilhado | agrupamento de atores |
+| `coordination` | grafo de atores a partir de quase-duplicatas + sincronia rígida | agrupamento de atores |
 | `novelty` | parcela de shingles de palavras novos para o corpus | ponderação origina-vs-ecoa |
 
 As quatro são **puras** (sem banco de dados, sem rede), testadas por propriedades, e carregam método + ressalva.
+
+#### Como o texto quase idêntico é encontrado e com que frequência isso falha
+
+Cada artigo é cortado em sequências de cinco palavras. A sobreposição de dois artigos é o número de
+sequências que eles compartilham, dividido pelo número de sequências diferentes existentes nos dois.
+O app estima essa sobreposição a partir de 128 valores de hash por artigo, então todo número tem um
+erro. Dois artigos são unidos quando a estimativa chega a 0,5, 0,6 ou 0,7, conforme a visualização.
+O erro foi medido em 3.000 pares de textos inventados de 600 palavras para cada linha:
+
+| Sobreposição real | 19 de cada 20 estimativas a no máximo | Unidos com 0,5 (%) | Unidos com 0,6 (%) | Unidos com 0,7 (%) |
+|---|---|---|---|---|
+| 0 % | 0,00 | 0 | 0 | 0 |
+| 10 % | 0,05 | 0 | 0 | 0 |
+| 30 % | 0,08 | 0 | 0 | 0 |
+| 50 % | 0,09 | 49 | 1 | 0 |
+| 70 % | 0,08 | 100 | >99 | 54 |
+| 80 % | 0,07 | 100 | 100 | >99 |
+| 90 % | 0,05 | 100 | 100 | 100 |
+| 100 % | 0,00 | 100 | 100 | 100 |
+
+Perto do próprio limite, o resultado é quase um cara ou coroa: um par com sobreposição real de 70 %
+é unido com 0,7 mais ou menos metade das vezes. Artigos reais variam em tamanho e se repetem, então
+use a tabela como orientação. Alguns artigos unidos em cadeia (A com B, B com C) formam um só grupo
+mesmo que A e C sejam diferentes. Você pode repetir a medição com `python
+scripts/near_dup_error_table.py`.
+
+**As versões 0.2.0 a 0.6.0 usavam um método anterior com erros muito maiores.** No mesmo teste, com
+0,7, ele unia 3 % dos pares que compartilhavam só 10 % do texto e 32 % dos que compartilhavam
+metade, e deixava passar 11 % dos pares que compartilhavam 90 %. Por isso, os grupos encontrados
+agora podem diferir dos mostrados antes. Um agrupamento que você aplicou antes é mantido e
+sinalizado no painel, nunca desfeito por você. Um pacote com a trilha de uma afirmação exportado por
+uma versão anterior continua passando na verificação, porque foi esse arquivo que foi assinado, mas
+a verificação informa que ele foi feito com o método anterior.
 
 ### A antiamplificação é **guiada pelo usuário** (o app propõe → você decide)
 
@@ -2923,7 +2956,7 @@ A antiamplificação **nunca** é uma transformação silenciosa que o app execu
 
 Este é o **painel de integridade das fontes** (Configurações → Avançado → Segurança → "Abrir o painel de integridade das fontes"):
 *Buscar coordenação* lista os atores propostos com suas evidências (texto compartilhado,
-sincronia rígida, host compartilhado); *Aplicar agrupamento* / *Expandir (reverter)* ficam à sua escolha.
+sincronia rígida); *Aplicar agrupamento* / *Expandir (reverter)* ficam à sua escolha.
 As Pistas de câmara de eco no Início trazem a mesma ação *Agrupar num só ator*.
 
 ### O perfil da fonte — dimensões medidas, **nenhuma pontuação composta**
@@ -2967,8 +3000,8 @@ visão bruta igual sempre a um clique de distância.
 
 - **Corrida armamentista / Goodhart** — todo sinal publicado é um alvo de otimização; isto é
   defesa em profundidade, nunca uma alegação de completude.
-- **Fusões indevidas prejudicam inocentes** — a detecção é de alta precisão, inclinada a
-  agrupar *de menos*, sempre com as evidências exibidas, sempre reversível.
+- **Fusões indevidas prejudicam inocentes** — a sobreposição é uma estimativa e um grupo
+  pode estar errado (veja a tabela de erros acima), por isso as evidências são sempre exibidas e um agrupamento é sempre reversível.
 - **Captura** — entregamos *mecanismos, não vereditos*; o padrão é a visão igual
   transparente; você pode sobrepor tudo.
 - **O objetivo** não é "detectar todo o lixo" (impossível, e alegá-lo seria o gesto

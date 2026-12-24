@@ -1621,7 +1621,7 @@ menanamkan bias dan membungkam sumber yang kecil, asing, baru, atau pembangkang.
 
 - **Anti-amplifikasi (Anti-amplification) (mengusulkan → Anda yang memutuskan):** *Pindai koordinasi* menemukan
   banjir konten yang nyaris duplikat yang diterbitkan serempak di banyak sumber, beserta buktinya
-  (teks bersama, waktu, host). Secara bawaan konten itu hanya **diberi anotasi** — tidak pernah digabungkan
+  (teks bersama, waktu). Secara bawaan konten itu hanya **diberi anotasi** — tidak pernah digabungkan
   diam-diam. **Terapkan penggabungan** untuk menghitung suatu jaringan sebagai **satu suara** (dalam setiap hitungan yang
   mengukur konsensus); ia tetap ditandai, **Perluas (kembalikan)** memulihkan tampilan mentah yang setara
   secara persis. Tidak ada yang pernah digabungkan tanpa tindakan Anda. Petunjuk ruang gema di Beranda
@@ -2748,7 +2748,7 @@ alasannya** (degradasi yang lantang); ia tidak pernah mengarang kartu.
 | **Harga ↔ narasi (Price ↔ narrative)** | konteks | korelasi scipy yang jujur (koef + p + n) | sekarang¹ |
 | **Data kedaluwarsa** | integritas data | `last_run_at` / `last_status` aturan ekstraksi pasar | sekarang |
 | **Audit diri pola konsumsi (Diet self-audit)** | konteks | `signals.concentration` (Gini + porsi 3 teratas atas sumber Anda) | sekarang |
-| **Ruang gema** | terlalu diberitakan | grafik aktor `signals.coordination` (hampir-duplikat + waktu + host) | baru |
+| **Ruang gema** | terlalu diberitakan | grafik aktor `signals.coordination` (hampir-duplikat + waktu) | baru |
 | **Sinyal tunggal** | kurang diberitakan | klaster hampir-duplikat satu sumber yang tidak bergema | baru |
 | **Kapasitas tidak masuk akal (Capacity implausible)** | selidiki | artikel/hari vs median korpus | baru |
 | **Profil emosi** | konteks | leksikon emosi atas jendela konteks suatu kata kunci | baru² |
@@ -2896,10 +2896,44 @@ Kami berada sepenuhnya di sisi yang **diizinkan** dari pembedaan §6:
 |---|---|---|
 | `concentration` | Gini + porsi N teratas | konsentrasi kepemilikan/pola konsumsi, keterkemukaan |
 | `near_dup` | klaster hampir-duplikat MinHash + LSH | deteksi gema / sindikasi |
-| `coordination` | grafik aktor dari hampir-duplikat + waktu serempak + host bersama | penggabungan aktor |
+| `coordination` | grafik aktor dari hampir-duplikat + waktu serempak | penggabungan aktor |
 | `novelty` | porsi shingle kata yang baru bagi korpus | pembobotan mengawali-vs-menggemakan |
 
 Keempatnya **murni** (tanpa DB, tanpa jaringan), diuji berbasis properti, dan membawa metode + peringatan.
+
+#### Cara teks nyaris identik ditemukan, dan seberapa sering hasilnya salah
+
+Setiap artikel dipotong menjadi rangkaian lima kata. Tumpang tindih dua artikel adalah jumlah
+rangkaian yang sama-sama dimiliki, dibagi jumlah rangkaian berbeda pada keduanya. Aplikasi
+memperkirakan tumpang tindih ini dari 128 nilai hash per artikel, jadi setiap angka punya galat. Dua
+artikel digabung bila perkiraannya mencapai 0,5, 0,6, atau 0,7, tergantung tampilannya. Galat diukur
+pada 3.000 pasang teks rekaan 600 kata untuk setiap baris:
+
+| Tumpang tindih sebenarnya | 19 dari 20 perkiraan berselisih paling banyak | Digabung pada 0,5 (%) | Digabung pada 0,6 (%) | Digabung pada 0,7 (%) |
+|---|---|---|---|---|
+| 0 % | 0,00 | 0 | 0 | 0 |
+| 10 % | 0,05 | 0 | 0 | 0 |
+| 30 % | 0,08 | 0 | 0 | 0 |
+| 50 % | 0,09 | 49 | 1 | 0 |
+| 70 % | 0,08 | 100 | >99 | 54 |
+| 80 % | 0,07 | 100 | 100 | >99 |
+| 90 % | 0,05 | 100 | 100 | 100 |
+| 100 % | 0,00 | 100 | 100 | 100 |
+
+Di dekat ambangnya sendiri, hasilnya hampir seperti lempar koin: pasangan dengan tumpang tindih
+sebenarnya 70 % digabung pada 0,7 kira-kira separuh dari waktu. Artikel nyata berbeda panjangnya dan
+sering berulang, jadi anggaplah tabel ini sebagai panduan. Beberapa artikel yang terhubung berantai
+(A dengan B, B dengan C) membentuk satu kelompok walaupun A dan C berbeda. Anda dapat mengulang
+pengukuran dengan `python scripts/near_dup_error_table.py`.
+
+**Versi 0.2.0 sampai 0.6.0 memakai metode sebelumnya dengan galat yang jauh lebih besar.** Dalam
+pengujian yang sama, pada 0,7, metode itu menggabungkan 3 % pasangan yang hanya berbagi 10 % teksnya
+dan 32 % pasangan yang berbagi separuhnya, serta melewatkan 11 % pasangan yang berbagi 90 %. Karena
+itu kelompok yang ditemukan sekarang bisa berbeda dari yang ditampilkan sebelumnya. Penggabungan
+yang pernah Anda terapkan dipertahankan dan ditandai di meja ini, tidak pernah dibatalkan untuk
+Anda. Bundel jejak klaim yang diekspor versi sebelumnya tetap lolos verifikasi, karena berkas itulah
+yang ditandatangani, tetapi pemeriksaannya menyebutkan bahwa bundel itu dibuat dengan metode
+sebelumnya.
 
 ### Anti-amplifikasi **dipandu pengguna** (usulkan → Anda yang memutuskan)
 
@@ -2917,7 +2951,7 @@ Anti-amplifikasi **tidak pernah** merupakan transformasi diam-diam yang dilakuka
 
 Inilah **meja integritas sumber** (Pengaturan → Lanjutan → Keamanan → "Buka meja integritas sumber"):
 *Pindai koordinasi* mencantumkan aktor yang diusulkan beserta buktinya (teks bersama,
-waktu serempak, host bersama); *Terapkan penggabungan* / *Perluas (kembalikan)* adalah pilihan Anda.
+waktu serempak); *Terapkan penggabungan* / *Perluas (kembalikan)* adalah pilihan Anda.
 Petunjuk ruang gema di Beranda membawa tindakan *Gabungkan jadi satu aktor* yang sama.
 
 ### Profil sumber — dimensi terukur, **tanpa skor gabungan**
@@ -2961,8 +2995,8 @@ tampilan setara yang mentah selalu hanya berjarak satu klik.
 
 - **Perlombaan senjata / Goodhart** — setiap sinyal yang dipublikasikan menjadi sasaran optimasi; ini adalah
   pertahanan berlapis, tidak pernah klaim kelengkapan.
-- **Penggabungan keliru merugikan yang tidak bersalah** — deteksinya berpresisi tinggi, condong untuk
-  *kurang*-menggabungkan, selalu menampilkan bukti, selalu dapat dibatalkan.
+- **Penggabungan keliru merugikan yang tidak bersalah** — tumpang tindihnya adalah perkiraan dan
+  sebuah kelompok bisa salah (lihat tabel galat di atas), jadi bukti selalu ditampilkan dan penggabungan selalu dapat dibatalkan.
 - **Penguasaan** — kami merilis *mekanisme, bukan vonis*; bawaannya adalah tampilan setara yang
   transparan; Anda dapat mengesampingkan segalanya.
 - **Tujuannya** bukan "mendeteksi semua sampah" (mustahil, dan mengklaimnya justru merupakan langkah

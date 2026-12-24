@@ -48,8 +48,15 @@ _LOG = logging.getLogger(__name__)
 # first read recomputes it -- in the background on the HTTP path, with the old cards
 # on screen meanwhile rather than an empty "building" Home. A v1 cache (no
 # article_ids) is still refused outright.
-CACHE_VERSION = "oo-briefing-cache-3"
-_SERVABLE_PRIOR_VERSIONS: frozenset[str] = frozenset({"oo-briefing-cache-2"})
+# Bumped 3->4 (audit 2026-12-24): the near-identical-text detector behind the card types below joined articles that share
+# only a passage and missed real copies. A v2 or v3 cache is served while it recomputes, without those cards: they may
+# state something false about named sources.
+CACHE_VERSION = "oo-briefing-cache-4"
+_SERVABLE_PRIOR_VERSIONS: frozenset[str] = frozenset({"oo-briefing-cache-2", "oo-briefing-cache-3"})
+_NEAR_IDENTICAL_CARD_TYPES: frozenset[str] = frozenset({
+    "echo_chamber", "lonely_signal", "model_legislation", "story_lineage", "recycled_claim", "copypasta",
+    "disputed_chronology",
+})
 
 # Register the built-in producers once, at import.
 register_default_producers()
@@ -782,6 +789,8 @@ def _read_cache() -> dict | None:
         data = json.loads(path.read_text("utf-8"))
         if data.get("version") != CACHE_VERSION and data.get("version") not in _SERVABLE_PRIOR_VERSIONS:
             return None
+        if data.get("version") != CACHE_VERSION:
+            data["cards"] = [c for c in data.get("cards") or [] if c.get("type") not in _NEAR_IDENTICAL_CARD_TYPES]
         return data
     except Exception as exc:  # noqa: BLE001 - a corrupt cache just triggers a recompute
         log_failure(_LOG, "briefing_cache.json unreadable; will recompute", exc, level=logging.WARNING)

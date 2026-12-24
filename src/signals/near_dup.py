@@ -30,18 +30,26 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from random import Random
 
-# Mersenne prime 2**61 - 1: a large prime for the universal hash family h(x)=(a·x+b) mod p.
-# Domain bounds chosen so a·x+b fits in 64 bits EXACTLY (a,b < 2^31; x reduced to
-# 32 bits): the numpy fast path and the pure-Python fallback then compute the
-# *identical* signature — clusters never depend on which optional deps are
-# installed (performance batch 2026-06-12; the briefing refresh measured 36 s
-# at the live corpus scale, >95% of it in this module's pure-Python inner loop;
-# that 36 s is an unreproduced field observation, the scale was not recorded. Probe,
-# 2026-11-14, 4 vCPU cloud VM, 1,000 docs of 20,000 chars: 40.1 s pure Python, 5.18 s
-# with numpy: item (c) of docs/testing/PERF_FIGURES_REMEASURE_2026-11-14.md).
-_MERSENNE = (1 << 61) - 1
-_MAX_HASH = (1 << 32) - 1
-_AB_BOUND = 1 << 31
+# The hash family behind the signature: each shingle hash is mixed once (``_mix64``, a bijection on 64 bits), then slot i
+# takes the smallest (a_i * mixed + b_i) mod 2^64, a_i odd. Multiplication that wraps at 64 bits is what makes each slot a
+# shuffle of its own; numpy wraps in uint64 and the pure-Python path masks, so both give the same numbers and clusters
+# never depend on which optional deps are installed.
+#
+# From 2026-06-12 to 2026-12-24 (0.2.0 to 0.6.0) the family was (a*x + b) mod (2^61 - 1) with a, b < 2^31 and x cut to 32
+# bits. That product hardly ever passes the modulus, so a slot was a straight line, not a shuffle: one shingle, the
+# smallest, decided about half of the 128 slots. The estimate was right on average and 6 to 7 times too spread out: at the
+# 0.7 threshold it joined 30 % of the pairs that shared half their text and missed 20 % of those that shared four fifths.
+# scripts/near_dup_error_table.py measures both kinds of error; tests/test_near_dup_error_rates.py pins them.
+_MASK64 = (1 << 64) - 1
+_MIX_1 = 0xBF58476D1CE4E5B9
+_MIX_2 = 0x94D049BB133111EB
+#: Elements hashed at a time on the numpy path, so a long law text never builds one matrix of 128 x all its shingles.
+_BLOCK = 4096
+
+#: The name of this way of finding near-identical text, recorded where a result outlives the process (a signed claim
+#: bundle, an applied collapse). A record without it was made by the earlier family above. Change it whenever a change
+#: here could join or part different texts.
+NEAR_DUP_METHOD = "minhash128-mix64-2"
 
 try:  # optional accelerator (the analysis extra); identical math either way
     import numpy as _np
@@ -56,7 +64,8 @@ _CAVEAT = (
     "Near-duplication measures *text overlap* (shared word-shingles), not meaning, "
     "truth or quality. High overlap means the wording is shared (syndication, copy-"
     "paste, light rewrite); it never implies either copy is right or wrong. MinHash "
-    "estimates Jaccard similarity — it is approximate, and short texts are noisy."
+    "estimates Jaccard similarity: in tests, 19 estimates in 20 were within 0.09 of the "
+    "true overlap, so a pair close to the threshold can fall on either side of it."
 )
 
 
@@ -156,38 +165,46 @@ def _h64(s: str) -> int:
 
 @lru_cache(maxsize=8)
 def _hash_family(num_perm: int, seed: int = 0) -> tuple[tuple[int, int], ...]:
-    """``num_perm`` deterministic (a, b) pairs for h(x) = (a·x + b) mod p, a≠0.
-
-    a, b < 2^31 so that with x reduced to 32 bits the affine form stays below
-    2^64 — exact in unsigned 64-bit arithmetic (the numpy path) and in Python
-    ints alike. Cached: the family is pure in (num_perm, seed).
-    """
+    """``num_perm`` deterministic (a, b) pairs, both 64-bit and a odd. Cached: the family is pure in (num_perm, seed)."""
     rng = Random(seed)
-    return tuple(
-        (rng.randrange(1, _AB_BOUND), rng.randrange(0, _AB_BOUND)) for _ in range(num_perm)
-    )
+    return tuple((rng.getrandbits(64) | 1, rng.getrandbits(64)) for _ in range(num_perm))
+
+
+def _mix64(x: int) -> int:
+    """A bijection on 64 bits that spreads every input bit over the whole word (the splitmix64 finaliser). Shingle hashes
+    are well spread already; keyword ids, which the skeleton tier hashes, are small and close together."""
+    x = ((x ^ (x >> 30)) * _MIX_1) & _MASK64
+    x = ((x ^ (x >> 27)) * _MIX_2) & _MASK64
+    return x ^ (x >> 31)
 
 
 def minhash_signature(elements: set[int], num_perm: int = 128, *, seed: int = 0) -> list[int]:
-    """MinHash signature of a shingle set: the min of each hash permutation.
+    """MinHash signature of a set of 64-bit ints: for each slot, the smallest hash of any element.
 
-    An empty set yields a sentinel signature (all ``_MERSENNE``) that matches
-    nothing. Vectorised through numpy when available; the pure-Python fallback
-    computes the identical numbers (parity is unit-tested), so results never
-    depend on optional dependencies.
+    An empty set yields a sentinel signature (every slot ``_MASK64``). Vectorised through numpy when available; the
+    pure-Python fallback computes the identical numbers (parity is unit-tested), so results never depend on optional
+    dependencies.
     """
     family = _hash_family(num_perm, seed)
     if not elements:
-        return [_MERSENNE] * num_perm
+        return [_MASK64] * num_perm
     if _np is not None:
-        x = _np.fromiter(elements, dtype=_np.uint64, count=len(elements))
-        x &= _np.uint64(_MAX_HASH)  # reduce to the 32-bit domain (exactness bound)
-        ab = _np.asarray(family, dtype=_np.uint64)  # (num_perm, 2)
-        # (a·x + b) % p, broadcast: num_perm × n — max value < 2^63 + 2^31 < 2^64.
-        hashed = (ab[:, 0:1] * x[_np.newaxis, :] + ab[:, 1:2]) % _np.uint64(_MERSENNE)
-        return [int(v) for v in hashed.min(axis=1)]
-    reduced = [x & _MAX_HASH for x in elements]
-    return [min((a * x + b) % _MERSENNE for x in reduced) for a, b in family]
+        u = _np.uint64
+        x = _np.fromiter(elements, dtype=u, count=len(elements))
+        x ^= x >> u(30)
+        x *= u(_MIX_1)
+        x ^= x >> u(27)
+        x *= u(_MIX_2)
+        x ^= x >> u(31)
+        ab = _np.asarray(family, dtype=u)  # (num_perm, 2)
+        best = _np.full(num_perm, _MASK64, dtype=u)
+        for i in range(0, len(x), _BLOCK):  # array arithmetic on uint64 wraps at 2^64, which is the hash
+            hashed = ab[:, 0:1] * x[_np.newaxis, i : i + _BLOCK]
+            hashed += ab[:, 1:2]
+            _np.minimum(best, hashed.min(axis=1), out=best)
+        return best.tolist()
+    mixed = [_mix64(x) for x in elements]
+    return [min((a * x + b) & _MASK64 for x in mixed) for a, b in family]
 
 
 #: Row 1065 (audit D5-4): the MinHash signature of a text, kept for the process so a text is shingled and hashed once.
@@ -358,9 +375,10 @@ def near_duplicate_clusters(
     """Cluster ``{id: text}`` into near-duplicate groups.
 
     LSH proposes candidate pairs (cheap); each candidate is *confirmed* only when its
-    MinHash-estimated Jaccard ≥ ``threshold`` (high-precision — biased toward
-    *under*-merging, per the §6 "false merges hurt the innocent" rule). ``bands * rows``
-    must equal ``num_perm``.
+    MinHash-estimated Jaccard ≥ ``threshold``. Measured (scripts/near_dup_error_table.py): the
+    estimate is off by at most about 0.09 for 19 pairs in 20, so at 0.7 a pair that shares half its
+    text is not joined and a pair that shares nine tenths is; a pair AT the threshold is a coin toss.
+    ``bands * rows`` must equal ``num_perm``.
 
     ``group_of`` and ``group_drop`` leave out, PER PAIR, the text the pair's outlets repeat on their
     pages (field test 2026-11-14 row 67, see :mod:`src.analytics.outlet_furniture`): ``group_of``
@@ -424,6 +442,8 @@ def near_duplicate_clusters(
                     sims[(a, b)] = s
     else:
         signatures = {doc_id: cached_signature(text, num_perm, seed=seed) for doc_id, text in docs.items()}
+        empty = [_MASK64] * num_perm  # a text with no word has nothing to share: two of them are not copies
+        signatures = {d: sig for d, sig in signatures.items() if sig != empty}
         for a, b in _lsh_candidate_pairs(signatures, bands, rows):
             s = jaccard_estimate(signatures[a], signatures[b])
             if s >= threshold:
@@ -448,7 +468,8 @@ def near_duplicate_clusters(
         method=(
             f"exact Jaccard over word 5-shingles, each pair without the text its sources repeat; pairs at ≥ {threshold}"
             if pair_mode
-            else f"MinHash({num_perm} perm) + LSH({bands}×{rows} banding); pairs confirmed at Jaccard ≥ {threshold}"
+            else f"MinHash({num_perm} hashes) + LSH({bands}×{rows} banding); pairs confirmed at estimated Jaccard ≥ "
+            f"{threshold}. In tests, 19 estimates in 20 were within 0.09 of the true overlap"
         ),
         n=len(docs),
         threshold=threshold,

@@ -1246,9 +1246,10 @@ def echo_chamber(session) -> list[Card]:
     # untouched behaviour is byte-identical to the old module constants.
     from src.briefing.catalog import settings_for
     from src.integrity.actors import corpus_actors
-    from src.integrity.collapse import is_applied
+    from src.integrity.collapse import EARLIER_METHOD_NOTE, applied_with_earlier_method, is_applied
 
     cfg = settings_for("echo_chamber")
+    earlier = applied_with_earlier_method()
     min_sources, max_cards = cfg["min_sources"], cfg["max_cards"]
     result = corpus_actors(session, days=cfg["days"])
     cards: list[Card] = []
@@ -1268,12 +1269,6 @@ def echo_chamber(session) -> list[Card]:
         n = len(actor.sources)
         summary = [
             frame(
-                "{n} sources published near-identical text on {stories} story(ies), sharing "
-                "host {host}.",
-                n=n, stories=actor.shared_stories, host=actor.shared_hosts[0],
-            )
-            if actor.shared_hosts
-            else frame(
                 "{n} sources published near-identical text on {stories} story(ies).",
                 n=n, stories=actor.shared_stories,
             ),
@@ -1281,6 +1276,8 @@ def echo_chamber(session) -> list[Card]:
             if applied
             else frame("Apply a collapse to count it as one voice, or expand to inspect."),
         ]
+        if applied and sig in earlier:
+            summary.append(frame(EARLIER_METHOD_NOTE))
         math_rows = [
             ("Sources that published near-identical text", str(n)),
             ("Stories they shared", str(actor.shared_stories)),
@@ -1314,7 +1311,6 @@ def echo_chamber(session) -> list[Card]:
                     "shared_stories": actor.shared_stories,
                     "signature": sig,
                     "sources": actor.sources,
-                    "shared_hosts": actor.shared_hosts,
                     "median_span_hours": actor.median_span_hours,
                     "collapse_applied": applied,
                 },

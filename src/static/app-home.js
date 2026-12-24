@@ -2628,10 +2628,16 @@
       box.innerHTML = '<div class="muted">Scanning recent corpus for coordination…</div>';
       try {
         const d = await api("/api/integrity/actors");
+        const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+        const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((s, v) => s.replace("{n}", v.n));
+        // Collapses kept from the earlier near-identical method that no group found now matches.
+        const kept = d.applied_earlier_unmatched
+          ? `<p class="hint">${esc(tf("Collapses applied with the earlier method that match no group found now: {n}. They are kept, and change no count unless such a group is found again. “Reset all” removes them.", {n: d.applied_earlier_unmatched}))}</p>`
+          : "";
         if (!d.actors || !d.actors.length) {
-          box.innerHTML = '<div class="muted">No coordinated near-duplicate clusters found in the recent window.</div>'; return;
+          box.innerHTML = '<div class="muted">No coordinated near-duplicate clusters found in the recent window.</div>' + kept; return;
         }
-        box.innerHTML = `<p class="hint">${ooSaidHtml(d, "caveat")}</p>` + d.actors.map(a => {
+        box.innerHTML = `<p class="hint">${ooSaidHtml(d, "caveat")}</p>` + kept + d.actors.map(a => {
           const members = a.sources.map(esc).join(", ");
           const btn = a.applied
             ? `<button class="secondary tiny" data-on-click="collapseAction(${esc(JSON.stringify(a.signature))}, false)">Expand (revert)</button>`
@@ -2639,9 +2645,9 @@
           const flag = a.applied ? '<span class="pill ok">collapsed</span> ' : '<span class="pill warn">annotated only</span> ';
           return `<div class="panel" style="background:var(--panel2); margin-top:8px">
             ${flag}<b>${a.size} sources</b> · ${a.shared_stories} shared story(ies)
-            ${a.shared_hosts && a.shared_hosts.length ? "· host "+esc(a.shared_hosts[0]) : ""}
             ${a.median_span_hours!=null ? "· ~"+a.median_span_hours+"h span" : ""}
             <div class="hint" style="margin-top:4px">${members}</div>
+            ${a.applied_earlier_method ? `<div class="hint" style="margin-top:4px">${esc(t(d.earlier_method_note))}</div>` : ""}
             <div class="acts" style="margin-top:6px">${btn}</div></div>`;
         }).join("");
       } catch (e) { box.innerHTML = '<div class="muted">Could not scan: ' + esc(e.message) + '</div>'; }

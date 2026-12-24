@@ -4941,7 +4941,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
 
     # Inline "1 voice" near-dup badge (maintainer-ruled): flag when THIS article is
     # one of several NEAR-IDENTICAL copies in the corpus (= effectively one voice, not
-    # independent confirmation). Bounded + honest: a high-precision MinHash check over
+    # independent confirmation). Bounded + honest: a MinHash estimate over
     # this article's most keyword-related neighbours (near-dups share many keywords),
     # never a corpus-wide scan here. The ≈N pill is a number (language-neutral); the
     # caption is a keyed string so i18n.js translates it to the UI language.
