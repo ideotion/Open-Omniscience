@@ -34,7 +34,7 @@ def page(tmp_path):
     from sqlalchemy.orm import sessionmaker
 
     from src.api.main import app
-    from src.database.models import Article, Base, Source
+    from src.database.models import Article, ArticleLink, Base, Source
     from src.database.session import get_db
 
     engine = app_sqlite_engine(tmp_path / "rd.db", future=True, connect_args={"check_same_thread": False})
@@ -52,6 +52,9 @@ def page(tmp_path):
             s.add(a)
             s.commit()
             aid = a.id
+            link = "https://other.test/x"
+            s.add(ArticleLink(article_id=aid, url=link, normalized_url=link, link_text="Read more", link_type="external", position=0))
+            s.commit()
 
         def _db():
             d = Sess()
@@ -73,7 +76,7 @@ def page(tmp_path):
 def test_the_words_used_here_are_interface_words():
     """Otherwise the tests below would pass on an unfixed page."""
     for loc, words in WORDS.items():
-        for w in ("confirmed", "Search", "Sources", "Settings"):
+        for w in ("confirmed", "Search", "Sources", "Settings", "Read more"):
             assert words[w] != w or (loc, w) == ("fr", "Sources"), (loc, w)
 
 
@@ -94,6 +97,8 @@ def test_the_stored_text_stays_as_stored_while_the_interface_is_translated(page,
         assert got["body"] == BODY.replace("\n", ""), loc
         assert got["marks"] == ["ministry", "confirmed", "Confirmed", "confirmed"], loc
         assert "Settings" in got["meta"] and "Sources" in got["meta"], loc
+        assert got["cited"] == ["Read more"], loc
+        assert words["Name"] + "Sources" in got["profile"], loc
         assert words["Author"] in got["meta"] and got["tab"] == words["Keywords"], "the interface itself is still translated"
         assert got["hover"] == words["Analyse this keyword across your corpus ↗"], loc
 

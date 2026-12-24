@@ -30,6 +30,8 @@ const { chromium } = require("playwright");
     body: document.querySelector("#rp-read article").textContent,
     marks: [...document.querySelectorAll("#rp-read a.r-kw-mark")].map((a) => a.textContent),
     hover: document.querySelector("#rp-read a.r-kw-mark").title,
+    profile: [...document.querySelectorAll("section .mrow")].map((r) => r.textContent),
+    cited: [...document.querySelectorAll(".cites li a")].map((a) => a.textContent),
     meta: document.querySelector("#rp-read .meta").textContent,
     tab: document.querySelector('[data-rtab="keywords"]').textContent,
   }));

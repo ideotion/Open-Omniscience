@@ -4566,7 +4566,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
                 _row(
                     "Places in text",
                     " · ".join(
-                        f"{_html.escape(loc['name'])}"
+                        _stored(loc["name"])
                         + (f" <span class='muted'>({_html.escape(loc.get('country') or '')})</span>" if loc.get("country") else "")
                         for loc in locs
                     ),
@@ -4590,7 +4590,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
                 _row(
                     "People in text",
                     " · ".join(
-                        f"{_html.escape(p['name'])}"
+                        _stored(p["name"])
                         + (f" <span class='muted'>×{p['mentions']}</span>" if p["mentions"] > 1 else "")
                         for p in ents["people"]
                     ),
@@ -4601,7 +4601,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
                 _row(
                     "Organizations in text",
                     " · ".join(
-                        f"{_html.escape(o['name'])}"
+                        _stored(o["name"])
                         + (f" <span class='muted'>×{o['mentions']}</span>" if o["mentions"] > 1 else "")
                         for o in ents["organizations"]
                     ),
@@ -4672,7 +4672,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
         for _r in _ai_store.keywords_for_article(db, a.id):
             _ai_by_kind.setdefault(_r.kind or "keyword", []).append(_r.term)
         _ai_rows = "".join(
-            _row(_html.escape(k), ", ".join(_html.escape(x) for x in v))
+            _row(_html.escape(k), ", ".join(_stored(x) for x in v))
             for k, v in _ai_by_kind.items()
             if v
         )
@@ -4744,7 +4744,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
             else "<span class='muted'>only here</span>"
         )
         cite_items.append(
-            f"<li><a class='ext' href='{_html.escape(safe_ln)}' rel='noopener noreferrer'>{label}</a>"
+            f"<li><a class='ext' href='{_html.escape(safe_ln)}' rel='noopener noreferrer' data-i18n-dyn>{label}</a>"
             f"<span class='muted'> · {host}</span> {shared}"
             + (marks_html(paper_marks[pos]) if pos in paper_marks else "")
             + "</li>"
@@ -4798,12 +4798,12 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
         ) or None
         source_profile_rows = "".join(
             [
-                _row("Name", _html.escape(src.name) if src.name else None),
+                _row("Name", _stored(src.name) if src.name else None),
                 _row("Domain", f"<code>{_html.escape(src.domain)}</code>" if src.domain else None),
                 _row("Place", _place),
                 _row("Type", _html.escape(src.source_type) if src.source_type else None),
                 _row("Language", _html.escape(src.language) if src.language else None),
-                _row("Tags", _html.escape(src.tags) if src.tags else None),
+                _row("Tags", _stored(src.tags) if src.tags else None),
                 _row("In your corpus", f"{src_footprint:,} article(s) collected from this source"),
             ]
         )
@@ -4834,7 +4834,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
             f"<b>{_html.escape(t['date'])}</b> <span class='muted'>· {_html.escape(t['precision'])}</span> "
             f"<span style='color:{col};font-weight:600'>· {_html.escape(t['status'])}</span>"
             + (
-                f"<div class='muted' style='font-size:13px;margin-top:2px'>“…{snip}…”</div>"
+                f"<div class='muted' style='font-size:13px;margin-top:2px' data-i18n-dyn>“…{snip}…”</div>"
                 if snip
                 else ""
             )
