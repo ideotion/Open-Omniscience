@@ -192,7 +192,8 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
 - **Importing a large analysed backup is slow** (row 1381): Importing a backup that carries its own analysis takes
   longer than it should, and more so the larger the backup: on synthetic unencrypted data, 30,000 articles took about
   14 minutes where a corrected version takes about 2. The imported data is not affected. The fix is planned for 0.7.0.
-  Affected: 0.6.0.
+  Affected: 0.6.0; 0.4.0 and 0.5.0 have a smaller form, which grows with the number of acronyms and names in the
+  backup.
 - **Prepared pages can freeze or close the app** (rows 1387 to 1389): A specially prepared web page, article or
   Wikipedia page can make the app stop answering for a while, or run out of memory and close. No stored data is lost.
   If it happens, start the app again. A fix is planned for a later version. Affected: 0.5.0 and 0.6.0 were checked;
