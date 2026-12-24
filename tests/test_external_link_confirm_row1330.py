@@ -71,8 +71,37 @@ def test_a_bulletin_opened_in_the_app_asks_and_a_saved_one_carries_no_script(mon
     assert saved.status_code == opened.status_code == 200, opened.text
     assert saved.text == page
     assert opened.text.count('<script src="/static/ext-confirm.js" defer></script></head>') == 1
-    said = unescape(re.search(r'<body data-ext-question="([^"]*)" data-ext-note="[^"]+">', opened.text).group(1))
+    said, note = map(unescape, re.search(r'<body data-ext-question="([^"]*)" data-ext-note="([^"]+)">', opened.text).groups())
     code = lang.split("-")[0]
     f = _ROOT / "src" / "static" / "locales" / f"{code}.json"
     expected = json.loads(f.read_text(encoding="utf-8"))[_QUESTION] if code in ("fr", "ar", "pt") else _QUESTION
     assert said == expected
+    assert note != said and (code in ("fr", "ar", "pt") or note.startswith("This leaves your local copy"))
+
+
+def test_the_real_rendered_page_takes_the_guard():
+    """The guard is put in by the page's own ``</head>`` and ``<body>``: a renderer that wrote them otherwise would lose it."""
+    from src.api.bulletin import _ask_before_links
+    from src.bulletin.render import render
+
+    page = render({"period": {}}, "html")
+    opened = _ask_before_links(page, "de")
+    assert "ext-confirm.js" not in page and opened.count("/static/ext-confirm.js") == 1
+    assert re.search(r'<body data-ext-question="[^"]+" data-ext-note="[^"]+"><main>', opened)
+
+
+def test_the_language_code_never_leaves_the_locale_folder(monkeypatch):
+    from src.api.bulletin import _ask_before_links
+
+    read: list[str] = []
+    real = Path.read_text
+    monkeypatch.setattr(Path, "read_text", lambda self, *a, **k: (read.append(str(self)), real(self, *a, **k))[1])
+    for lang in ("../../../x", "/etc/passwd", "f/r", "fr"):
+        assert "data-ext-question" in _ask_before_links("<head></head><body>", lang)
+    assert [Path(p).name for p in read] == ["fr.json"], read
+
+
+def test_a_link_with_no_preview_to_show_asks_too():
+    src = (_ROOT / "src" / "static" / "app-home.js").read_text(encoding="utf-8")
+    fallback = src[src.index("async function openLinkPreview("):].split("return false;", 1)[0]
+    assert re.search(r"if \(confirm\(.*?\)\) window\.open\(url,", fallback, re.S), fallback

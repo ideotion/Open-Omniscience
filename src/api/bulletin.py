@@ -535,7 +535,8 @@ def render_edition(
 def _ask_before_links(page: str, lang: str) -> str:
     """The rendered page with the readers' external-link confirm (row 1330, invariant #7), for the tab the app opens.
 
-    Never in the saved report: that file is read outside the app, where the script does not exist. The two sentences are
+    Never in what the app downloads: only this tab asks for it (``ask_links``). A copy kept with the browser's own Save
+    names the script, and its links open unasked when the script was not saved beside it, as they always did. The two sentences are
     the interface's own (src/static/locales), written in the document's language: the app's i18n engine would
     re-translate the document around them."""
     import html

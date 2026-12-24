@@ -19,7 +19,7 @@ function press(href, { cls = "", type = "click", button = 0, attrs = {}, answer 
     addEventListener: (t, f) => { listeners[t] = f; },
     body: { getAttribute: (k) => (k in attrs ? attrs[k] : null) },
   };
-  const window = { confirm: (m) => { seen.asked.push(m); return answer; }, open: (u) => seen.opened.push(u) };
+  const window = { confirm: (m) => { seen.asked.push(m); return answer; }, open: (u, target, how) => { seen.opened.push(u); seen.how = [target, how]; } };
   vm.runInContext(SRC, vm.createContext({ window, document, URL, location: { hostname: host } }));
   const a = { href, classList: { contains: (c) => cls.split(" ").includes(c) } };
   const target = { closest: (sel) => (sel === "a[href]" ? a : null) };
@@ -34,7 +34,10 @@ for (const how of [{}, { type: "auxclick", button: 1 }]) {
   assert.ok(no.asked[0].includes(WIKI), "the question shows the whole address");
 }
 assert.deepStrictEqual(press(WIKI, { answer: true }).opened, [WIKI], "Yes opens it once");
+assert.deepStrictEqual(Array.from(press(WIKI, { answer: true }).how), ["_blank", "noopener"], "in a new tab that cannot reach this one");
 assert.strictEqual(press("http://example.org/", { cls: "ext" }).asked.length, 1);
+assert.strictEqual(press("http://127.0.0.1:9/", { cls: "a ext" }).asked.length, 1, "a link marked as outside always asks");
+assert.strictEqual(press("https://[bad").asked.length, 1, "an address that cannot be read asks");
 assert.strictEqual(press("HTTPS://EXAMPLE.ORG/").asked.length, 1, "the scheme in capitals too");
 assert.strictEqual(press("https://127.0.0.1.evil.example/").asked.length, 1, "a host that only begins like this machine");
 assert.strictEqual(press("https://localhost@evil.example/").asked.length, 1, "a sign-in part is no host");
