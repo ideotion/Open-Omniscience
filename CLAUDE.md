@@ -181,7 +181,7 @@ finding things, or it finds so much that every answer is the same answer).
   `v0.3.0` (2026-08-23, the 0.3 close per `RC01`), `v0.4.0` (2026-09-28) and `v0.5.0` (on `8cbb54ef4`, R408).** `v0.4.0` was
   first cut where pyproject still read `0.3.0`, and `release.yml` refuses a tag ≠ the version:
   the fix is the `0.4.0` flip + the tag moved onto it (`RELEASE_0.4_GATE.md` row G); `v0.5.0` sits on
-  `8cbb54ef4` (the 2026-11-02 merge of #1701, R408), 227 merges after the flip PR's `eea913e7a`; `0.6.0` set 2026-12-10, its tag the maintainer's on `9e9570ab6` (the release line); `0.7.0` set 2026-12-19. 0.6.1 open items: `RELEASE_0.6_GATE.md` §1c.
+  `8cbb54ef4` (the 2026-11-02 merge of #1701, R408), 227 merges after the flip PR's `eea913e7a`; `0.6.0` set 2026-12-10, its tag the maintainer's on `947bf20c6` (the release line); `0.7.0` set 2026-12-19. 0.6.1 open items: `RELEASE_0.6_GATE.md` §1c.
 - No bundling of Ollama/models in the repo (GitHub 100 MB limit). Model catalog
   stays date-stamped (`CATALOG_AS_OF` + freshness test); clearnet is a stated
   install prerequisite for model downloads.
