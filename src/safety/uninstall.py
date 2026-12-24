@@ -1803,29 +1803,39 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
     # before the user confirms, and never removed with the folder.
     # A wiped folder is named too when the wipe leaves the folder itself: the store's (only its four files are wiped) and a broad
     # data folder's (only the app's own names go, R711). With no folder handles here the app folder is kept whole (R867 (c)).
-    kept_inside: list[dict] = []
     # Another data folder of this install inside the one that is wiped whole goes with it: named before anyone confirms.
     also_wiped = [o for o in _other_data_folders(data) if wipe_data_dir and not (data_scope and data_scope.get("broad"))
                   and _inside(o, wipe_data_dir)]
-    if app_folder:
+
+    def kept_in(folder: str) -> list[dict]:
+        """What stays inside ``folder`` when it is removed: this install's folders and library that no wipe takes."""
+        kept: list[dict] = []
         broad = bool(data_scope and data_scope.get("broad"))
         # the store's folder stays after its wipe, unless it is inside a data folder that is wiped whole with everything in it
         store_goes = bool(store and wipe_data_dir and not broad and _inside(store, wipe_data_dir))
         for what, p, wiped, stays in (("data", data if data_exists else None, wipe_data_dir, broad),
                                       ("store", store, wipe_store_dir, not store_goes)):
-            if p and Path(p).is_dir() and (not wiped or stays) and _inside(p, app_folder):
-                kept_inside.append({"what": what, "path": p, "wiped": bool(wiped)})
+            if p and Path(p).is_dir() and (not wiped or stays) and _inside(p, folder):
+                kept.append({"what": what, "path": p, "wiped": bool(wiped)})
         # this install's other data folder (src/launch_env.py): not the one in use, and as precious; kept, and named, in every mode
         for other in _other_data_folders(data):
-            if other not in also_wiped and _inside(other, app_folder) and other not in [k["path"] for k in kept_inside]:
-                kept_inside.append({"what": "data", "path": other, "wiped": False})
+            if other not in also_wiped and _inside(other, folder) and other not in [k["path"] for k in kept]:
+                kept.append({"what": "data", "path": other, "wiped": False})
         # the library in use, when it is neither in the data folder nor wiped: "your data is kept" is said of it too
         used = None if wipe_data else _open_database_folder()
-        if used and _inside(used, app_folder) and not any(_inside(used, k["path"]) for k in kept_inside):
-            kept_inside.append({"what": "data", "path": used, "wiped": False})
+        if used and _inside(used, folder) and not any(_inside(used, k["path"]) for k in kept):
+            kept.append({"what": "data", "path": used, "wiped": False})
+        return kept
+
+    kept_inside = kept_in(app_folder) if app_folder else []
     # kept whole too when what is kept is the app folder itself: nothing can then be deleted around it
     app_folder_kept = bool(kept_inside) and (not _folder_handles() or any(_inside(str(app_folder), k["path"]) for k in kept_inside))
     folder_goes = bool(app_folder) and not app_folder_kept
+    # Row 1506: the .venv is removed whole and first, in every mode. With this install's data inside it (put there by hand) it is not:
+    # it stays, or, when the app folder goes, the rest of it goes with that folder, around the data.
+    kept_in_venv = kept_in(str(venv)) if venv_ok else []
+    venv_ok = venv_ok and not kept_in_venv
+    venv_around = bool(kept_in_venv) and folder_goes and not any(_inside(str(venv), k["path"]) for k in kept_in_venv)
     venv_link = _venv_link(venv, root, folder_goes, [k["path"] for k in kept_inside])
     # Row 1289 (R1135): what the removal will keep because it never crosses a device boundary, looked for now so the preview names
     # it (the watcher checks again at removal time, and its log names what it kept)
@@ -1843,11 +1853,12 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
         scan, skip=[k["path"] for k in kept_inside] + [p for p in (wipe_data_dir,) if p], held=[wipe_data_dir or "", wipe_store_dir or ""],
         tops=[str(venv)] if venv_ok else [], files=store_files)
     # a venv itself on another disk or a mount point stays whole: it is named there, and never said to be removed
-    venv_boundary = venv_ok and any(b["path"] == str(venv) for b in boundary_kept)
+    venv_boundary = (venv_ok or venv_around) and any(b["path"] == str(venv) for b in boundary_kept)
     if venv_boundary:
-        venv_ok = False
+        venv_ok = venv_around = False
+    if not venv_ok:
         removable = bool(launchers or (app_folder and root.exists()) or wipe_data_dir)
-    venv_in_folder = folder_goes and not venv_ok and venv_link is None and _links_to_folder(venv)
+    venv_in_folder = venv_around or (folder_goes and not venv_ok and venv_link is None and _links_to_folder(venv))
     # row 1289: a .venv link into a folder kept at a device boundary: the link goes, what it points to stays (said as a link)
     venv_into_kept = venv_in_folder and any(_same_or_under(os.path.realpath(venv), os.path.realpath(b["path"])) for b in boundary_kept)
     venv_in_folder = venv_in_folder and not venv_into_kept
@@ -1857,11 +1868,14 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
         "src_dir": str(root),
         "venv": str(venv) if venv_ok else None,
         # row 1288: a .venv that is there but kept, because the folder it is in is not the app's own install folder
-        "venv_kept": str(venv) if _is_real_venv(str(venv)) and not venv_ok and not venv_boundary else None,
+        "venv_kept": str(venv) if _is_real_venv(str(venv)) and not venv_ok and not venv_boundary and not kept_in_venv else None,
+        # row 1506: a .venv of the app's own that is kept because a data folder is inside it
+        "venv_data": str(venv) if kept_in_venv and not venv_around and not venv_boundary else None,
         "venv_boundary": str(venv) if venv_boundary else None,   # row 1289: kept untouched, named in boundary_kept
         # row 1288: a .venv that is a link (or a junction): only the link can go (with the folder); what it points to is never removed
         "venv_link": venv_link if venv_link is not None or not venv_into_kept else str(venv),   # row 1289: its target is kept
-        # row 1288: a .venv that is a link into the app folder that goes: what it points to goes with the folder
+        # row 1288: a .venv that is a link into the app folder that goes: what it points to goes with the folder; row 1506: a .venv
+        # with a data folder inside, whose rest goes with the app folder
         "venv_in_folder": str(venv) if venv_in_folder else None,
         "launchers": [str(p) for p in launchers],
         "data_dir": data,                       # reported for honesty, always
@@ -2646,6 +2660,8 @@ def _default_arm_shutdown(delay: float = 2.0) -> None:
 NOTE_NOTHING_WILL_BE_REMOVED = "Nothing will be removed."
 #: Row 1288: a .venv kept with the folder it is in.
 NOTE_VENV_KEPT = "The virtualenv {path} is kept: the folder it is in is not the app's own install folder."
+#: Row 1506: a .venv of the app's own, kept because this install's data is inside it.
+NOTE_VENV_DATA = "The virtualenv {path} is kept: a data folder is inside it."
 #: Row 1288: a .venv that is a link: what it points to is never removed.
 NOTE_VENV_LINK = "{path} is a link: the virtualenv it points to is not removed."
 NOTE_STOP_LAUNCHERS_AND_FOLDER = "The app will stop in a moment, then the desktop launchers will be removed and the app folder deleted."
@@ -2828,10 +2844,11 @@ def request_uninstall(*, confirm: bool, remove_folder: bool = False, wipe_data: 
         refused = plan.get("app_folder_refused") or plan.get("install_refused")
         return {**plan, "scheduled": False, "data_kept": not plan.get("data_erased_earlier"),  # nothing is wiped from here
                 **_note_fields([_part(NOTE_NOTHING_WILL_BE_REMOVED if refused or plan.get("venv_kept") or plan.get("venv_link")
-                                      or plan.get("venv_boundary")
+                                      or plan.get("venv_boundary") or plan.get("venv_data")
                                       else NOTE_NOTHING_TO_REMOVE)]
                                + ([_part(NOTE_APP_FOLDER_REFUSED[refused["why"]], path=str(refused["path"]))] if refused else [])
                                + ([_part(NOTE_VENV_KEPT, path=str(plan["venv_kept"]))] if plan.get("venv_kept") else [])
+                               + ([_part(NOTE_VENV_DATA, path=str(plan["venv_data"]))] if plan.get("venv_data") else [])
                                + ([_part(NOTE_VENV_LINK, path=str(plan["venv_link"]))] if plan.get("venv_link") else [])
                                + (_boundary_parts(plan) if plan.get("venv_boundary") else []))}
     _spawn(plan, os.getpid())
@@ -2864,6 +2881,8 @@ def request_uninstall(*, confirm: bool, remove_folder: bool = False, wipe_data: 
         parts.append(_part(NOTE_APP_FOLDER_REFUSED[refused["why"]], path=str(refused["path"])))
     if plan.get("venv_kept"):
         parts.append(_part(NOTE_VENV_KEPT, path=str(plan["venv_kept"])))
+    if plan.get("venv_data"):
+        parts.append(_part(NOTE_VENV_DATA, path=str(plan["venv_data"])))
     if plan.get("venv_link"):
         parts.append(_part(NOTE_VENV_LINK, path=str(plan["venv_link"])))
     if plan.get("app_folder_kept"):

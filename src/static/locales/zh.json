@@ -6770,6 +6770,7 @@
   "The version of this app that produced the edition.": "生成这一期的本应用版本。",
   "The virtualenv and desktop launchers are always removed; whether the app folder and your data go too depends on the mode. You can also run it in a terminal:": "虚拟环境和桌面启动器始终会被移除;应用文件夹和你的数据是否一并移除取决于模式。你也可以在终端中运行它:",
   "The virtualenv and desktop launchers are always removed; whether the app folder and your data go too depends on the mode. You can also run it in a terminal: ./install.sh --uninstall": "虚拟环境和桌面启动器总会被移除；应用文件夹和你的数据是否一并移除取决于所选模式。你也可以在终端中运行：./install.sh --uninstall",
+  "The virtualenv {path} is kept: a data folder is inside it.": "虚拟环境 {path} 予以保留：其中有一个数据文件夹。",
   "The virtualenv {path} is kept: the folder it is in is not the app's own install folder.": "虚拟环境 {path} 予以保留：它所在的文件夹不是本应用自己的安装文件夹。",
   "The volume index is not signed, so it cannot be relied on (a backup made by an older version, an interrupted finish, or a change after it was written). Re-run the backup.": "卷索引未签名，因此无法依赖（由旧版本创建的备份、收尾过程被中断，或写入后被更改）。请重新运行备份。",
   "The volume index's signature does not match its content, so it cannot be relied on (an interrupted finish, or a change after it was written). Re-run the backup.": "卷索引的签名与其内容不符，因此无法依赖（收尾过程被中断，或写入后被更改）。请重新运行备份。",

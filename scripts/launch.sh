@@ -24,10 +24,15 @@ cd "$DIR"
 # opt-in persistent OO_DATA_DIR pointing at a bind-mounted/external volume so the corpus
 # survives on a disposable/ephemeral VM -- load them so every launch uses that location.
 # The file lives in the install tree (0600, owner-only); a plain KEY='value' env file.
-if [ -f "$DIR/oo.env" ]; then
+if [ -f "$DIR/oo.env" ] && "$BASH" -n "$DIR/oo.env" 2>/dev/null; then
     # shellcheck disable=SC1091
     . "$DIR/oo.env" || true
     export OO_LAUNCH_ENV_READ=shell  # the app takes what this shell read and does not read the file again (src/launch_env.py)
+elif [ -f "$DIR/oo.env" ]; then
+    # Damaged (a quote never closed, say): the shell would stop part way and the app would open the default folder in place of the
+    # recorded one. Nothing in it is used, and the app reads it itself: it does not start when a data folder is named there.
+    printf '%s\n' "The settings file $DIR/oo.env is damaged (a quote that is never closed, for example), so its settings are not used." >&2
+    unset OO_LAUNCH_ENV_READ
 else
     unset OO_LAUNCH_ENV_READ
 fi

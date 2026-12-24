@@ -5957,6 +5957,7 @@
         // row 1288: a .venv that is there but kept is said, with why, never "No virtualenv found."
         // row 1289: a venv on another disk or at a mount point is named below with the other items kept untouched
         p.venv_boundary ? null : (p.venv || p.venv_in_folder) ? esc(t("Will remove the virtualenv.")) : p.venv_kept ? withPath("The virtualenv {path} is kept: the folder it is in is not the app's own install folder.", p.venv_kept)
+          : p.venv_data ? withPath("The virtualenv {path} is kept: a data folder is inside it.", p.venv_data)   // row 1506
           : p.venv_link ? withPath("{path} is a link: the virtualenv it points to is not removed.", p.venv_link) : esc(t("No virtualenv found.")),
         esc(nL === 0 ? t("No desktop launchers found.")
           : nL === 1 ? tfp("Will remove {n} desktop launcher.", { n: fmtNum(1, 0) })
@@ -6022,10 +6023,11 @@
         const say = () => {   // computed at each render, so a language switch says it again in the new language (ooLive)
           const kept = plan.app_folder_refused || plan.install_refused;
           const why = kept && _APP_FOLDER_REFUSED[kept.why];
-          const parts = (why || plan.venv_kept || plan.venv_link || plan.venv_boundary) ? [t("Nothing will be removed.")]
+          const parts = (why || plan.venv_kept || plan.venv_link || plan.venv_boundary || plan.venv_data) ? [t("Nothing will be removed.")]
             : [t("Nothing to remove (no virtualenv or launchers found). Delete the app folder manually if needed.")];
           if (why) parts.push(tfr(why, { path: kept.path }));
           if (plan.venv_kept) parts.push(tfr("The virtualenv {path} is kept: the folder it is in is not the app's own install folder.", { path: plan.venv_kept }));
+          if (plan.venv_data) parts.push(tfr("The virtualenv {path} is kept: a data folder is inside it.", { path: plan.venv_data }));
           if (plan.venv_link) parts.push(tfr("{path} is a link: the virtualenv it points to is not removed.", { path: plan.venv_link }));
           // row 1289: a venv on another disk or at a mount point, kept untouched, said with why
           const vb = plan.venv_boundary && (plan.boundary_kept || []).find((b) => b.path === plan.venv_boundary);
@@ -6036,7 +6038,7 @@
         return;
       }
       let msg = !plan ? t("UNINSTALL: remove the desktop launchers and the virtualenv if it is the app's own, then stop the server.")
-        : (plan.venv_kept || plan.venv_link || plan.venv_boundary) ? t("UNINSTALL: remove the desktop launchers, then stop the server.")
+        : (plan.venv_kept || plan.venv_link || plan.venv_boundary || plan.venv_data) ? t("UNINSTALL: remove the desktop launchers, then stop the server.")
         : t("UNINSTALL: remove the virtualenv and desktop launchers, then stop the server.");
       if (sel.remove_folder) {
         let folderLine = t("Also delete the app folder.");
