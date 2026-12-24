@@ -447,7 +447,7 @@ def record_session_start() -> dict[str, Any] | None:
     if other is not None:
         # Row 1336: a second server on this folder. The records on disk are the running one's: nothing is read from them as "the previous session", nothing written.
         _PREV_AT_BOOT, _PREV_LOADED = None, True
-        _WAL_AT_BOOT = {"bytes": None, "state": "unreadable", "reason": "another running server is using the library, so its log says nothing about how a session ended"}
+        _WAL_AT_BOOT = {"bytes": None, "state": "unreadable", "reason": "other-session"}
         _SESSION_STARTED_AT, _SESSION_STARTED_MONO = _now(), time.monotonic()
         _LOG.warning(
             "another Open Omniscience (process %s) is already running on this data folder. Its session records are left alone, so this one keeps none: "
