@@ -279,6 +279,7 @@ def test_only_the_segment_modules_reach_the_corpus_folder_and_they_build_only_th
         if any(r in text for r in reach):
             modules[f.relative_to(root).as_posix()] = text
     assert set(modules) == {
+        "src/backup/inventory.py",  # row 1331: reads the header of each part by its exact name, to say whether all are encrypted
         "src/backup/segment_members.py",  # R873: a backup lists and reads each registered file; it makes none, writes none
         "src/database/at_rest_state.py",  # SEGMENT_DIR itself, and the record's entries (never a file made there)
         "src/database/encrypt_segments.py",  # R872: lists and reads the parts; every file it makes is segment_open's
