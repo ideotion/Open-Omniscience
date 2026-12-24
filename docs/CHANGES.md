@@ -93,6 +93,14 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   disk on most computers, not only in memory, and deletes it when you stop the app with Ctrl-C. Closing the terminal
   window, or ending the launcher another way, leaves the folder behind (its name starts with oo-ephemeral-). Stop it
   with Ctrl-C. Affected: 0.2.0 to 0.7.0.
+- **A signed file made while articles change** (row 1525): A signed evidence file, or a methods appendix, made from a
+  search while the app was updating articles (an import, or the Wikipedia or law updates, for example) can hold an
+  article whose text no longer matched the search when it was signed, because the matching list and the articles were
+  read one after the other. The file still verifies: what it holds is what the library held when each article was
+  read. Nothing in the library is affected. Until the fix, make a signed file when nothing is changing the library:
+  airplane mode on, and no import, re-index or other job running in the task manager. Present in 0.2.0 to 0.7.0 (read
+  in the code, not run, for 0.2.0 to 0.6.0); to be fixed in 0.7.1, where each file is read from one state of the
+  library and says which.
 - **Encrypting a database reached through a link** (row 1505): If you put a link (a symbolic link) in place of one of
   the app's database files, or pointed `DATABASE_URL` at a link, encrypting that database leaves the old unencrypted
   file where the link pointed. The link itself is replaced by the encrypted file, and the app does not name the old
@@ -352,6 +360,42 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   reason, and the review is shown again when the way the search is read, the dossier's own names, totals or places, or
   the signing key changed since the review. In 0.6.0 a dossier that changed, and in 0.5.0 and 0.6.0 a replaced key,
   signed unseen.
+- **The script uninstall finds your data, and deletes only the app's** (rows 1324, 1333; #2803): `./install.sh
+  --uninstall`, the "Uninstall Open Omniscience" icons and `install.ps1 -Uninstall` now find your data where the app
+  keeps it and name the folder before the first question. They offer to delete it only when every name at its top, and
+  inside the app's own folders there, is one the app uses. If they cannot tell where your data is, if its drive is not
+  connected, or if there are two libraries, they delete no data and name the places it may be. Before, a folder chosen
+  on the first-launch page or with `OO_DATA_DIR` could be missed while the script said the data was deleted, and a
+  chosen folder that also held your files could be deleted whole. Affected: install.sh from 0.2.0, install.ps1 from
+  0.3.0, both to 0.6.0.
+- **`install.ps1 -Uninstall -Yes` keeps your data** (row 1325; #2803; Windows): it deleted the app folder's `data`
+  folder, library and signing keys included, without asking (0.3.0 to 0.6.0). Deleting data now takes two answers
+  typed at the keyboard, and `-Path` stops when the app is not installed in the folder you name.
+- **The Windows script uninstall keeps the Python it installed** (row 1334; #2803): another copy of the app may use
+  it. The script names the folder, so that you can delete it if you have no other copy. Affected: 0.3.0 to 0.6.0.
+- **The panic wipe stays inside the data folder** (row 1326; #2803): a folder mounted inside the data folder from
+  another place is no longer emptied at its real place; it is named in the result, which then says the erase is not
+  complete. Only files known by the app's own names are still erased there. Affected: 0.2.0 to 0.6.0 (in 0.6.0 only
+  for a folder of the same disk).
+- **The panic wipe removes the default data folder again** (row 1352; #2803): in 0.6.0 it erased the library and the
+  keys but left the folder and, in it, a Hugging Face sign-in token if you had saved one. If you used the panic wipe
+  in 0.6.0, check that the folder is gone, delete what is left, and revoke the token in your Hugging Face account.
+- **A data folder set without a full path** (row 1391): the Secure uninstall now also erases a data folder set by hand
+  as, for example, `OO_DATA_DIR=mydata`. Before, that data stayed readable on the disk although the page said it would
+  be overwritten; in 0.2.0 to 0.5.0 a folder of that name in your home folder could be erased instead. The installer
+  always writes a full path. If you removed the app this way, look for that folder below the folder the app was
+  started in. Affected: 0.2.0 to 0.6.0.
+- **The release run leaves airplane mode on** (row 1410; #2803): the run (Settings, Diagnostics) asks to go online at
+  the start and goes online only after its backup and test restores, which can take hours. If you turn airplane mode
+  on in the meantime, it now stays offline, says so in its report and skips the parts that need the network. Before,
+  it turned airplane mode off again and started collecting (0.4.0 to 0.6.0; there, stop the run before you rely on
+  airplane mode).
+- **Your watches and themes stay out of the files you send** (row 1234; #2803): the diagnostics archive, the reports
+  in it that can be downloaded one by one, the Field data cards file and the Bulletin reports no longer carry the name
+  or the search text of a watch you saved, nor the keyword themes you made; they say so and keep the counts. Some
+  still list articles that matched, from which a reader may guess the subject, and a sentence beside the two buttons
+  says what the files still name. Files you already saved are not changed: check them before you share them. Affected:
+  0.2.0 to 0.6.0.
 - **Uninstall on a pip install** (row 1288; also on the 0.6.0 release line): the Full and Secure uninstall modes
   deleted the whole Python packages folder the app was installed into when it was installed with pip from a wheel or
   source archive on the Releases page. The app folder is now deleted only when it is the app's own install folder;
@@ -597,6 +641,9 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
 
 ### Imports
 
+- **Two watches with one name** (row 1408; #2803): a backup can be imported again when two of your watches have the
+  same name. Before, the import and its preview stopped with "UNIQUE constraint failed: map_watches.old". Nothing was
+  lost, and a backup you already have works. Affected: 0.3.0 to 0.6.0.
 - **Imports wait instead of failing, in most cases** (row 1110): five background jobs pause at a safe point while an
   import runs and start again after it (indexing for Insights then, or when Insights next opens if other work is
   still running; the language detection with the next collection pass); the import waits for other writers and says
