@@ -191,6 +191,25 @@ _CACHE_TTL_S = int(_os.getenv("OO_INSIGHTS_CACHE_TTL", "120"))
 WARM_TRENDING_HOME = (4, 4)
 WARM_TRENDING_INSIGHTS = (6, 6)
 _read_cache = SimpleCache(max_size=128, default_ttl=max(1, _CACHE_TTL_S))
+#: Moved by ``forget_read_answers``: a read that began before it neither stores its answer nor is shared with one that began after.
+_read_generation = 0
+_read_generation_lock = _threading.Lock()
+
+
+def forget_read_answers() -> None:
+    """Drop every kept answer: something they were computed from changed that a short staleness must not hide (the missing countries
+    were filled in, ``mention_places``)."""
+    global _read_generation
+    with _read_generation_lock:
+        _read_generation += 1
+        _read_cache.clear()
+        _degraded_cache.clear()
+
+
+def _keep_read(key: str, out: dict, generation: int) -> None:
+    with _read_generation_lock:
+        if generation == _read_generation:
+            _read_cache.set(key, out)
 
 
 def _degraded_window_s() -> float:
@@ -317,6 +336,7 @@ def _cached(key: str, compute, *, degraded_replay: bool = False):
     hit = _read_cache.get(key)
     if isinstance(hit, dict):
         return {**hit, "cached": True}
+    generation = _read_generation
     out = compute()
     if degraded_replay and isinstance(out, dict) and out.get("partial"):
         _degraded_put(key, "partial", out)
@@ -331,7 +351,7 @@ def _cached(key: str, compute, *, degraded_replay: bool = False):
             "computed_at": datetime.now(UTC).isoformat(timespec="seconds"),
             "cache_ttl_s": _CACHE_TTL_S,
         }
-        _read_cache.set(key, out)
+        _keep_read(key, out, generation)
         return {**out, "cached": False}
     return out
 
@@ -435,6 +455,8 @@ def _deadlined(db: Session, key: str, compute, *, on_timeout=None, on_busy=None,
     # clicked read never shares (and inherits the 5 s stop of) a bounded one, and identical clicks share one read.
     wmode = window_note.read_mode()
     fkey = flight_key(db, key if wmode is None else f"{key}|window-read={wmode}")
+    if _read_generation:
+        fkey = f"{fkey}|after={_read_generation}"
     bkey = _bind_key(db, key)  # D5: bind-qualify the TTL cache key (never cross-corpus)
 
     def _run():
@@ -1585,6 +1607,27 @@ def insights_backlog_start() -> dict:
     manager. Idempotent: ``started`` False with a ``reason`` when it runs already, other work owns the rows, or a stuck backlog
     stopped the restarts."""
     from src.jobs.insights_backlog import start
+
+    return start()
+
+
+@router.get("/mention-places")
+def insights_mention_places(offer: bool = False, db: Session = Depends(get_db)) -> dict:
+    """Whether keyword mentions lack their source's country (an import or a re-index of a version before 0.7.0 left it out, or the
+    source was given it later, so the per-country figures leave those articles out), and the state of the job that fills it in. A
+    bounded read; starts nothing. ``checking``: not known yet, ask again. ``offer=true`` also says (``offer``) whether the fill could
+    start now, for the pages that offer it once and must not beside an unfinished import."""
+    from src.analytics.mention_places import status
+
+    return status(db.connection(), offer=offer)
+
+
+@router.post("/mention-places")
+def insights_mention_places_start() -> dict:
+    """Fill the missing countries and cities from the sources already stored, in the background: no article is changed or analysed
+    again, and nothing goes online. Stopped from the task manager, it goes on from there at the next press. ``started`` False with
+    a ``reason`` when it runs already, or an import, its analysis, a re-index or another writer job is using the library."""
+    from src.analytics.mention_places import start
 
     return start()
 
@@ -3678,6 +3721,7 @@ def warm_cache(db: Session) -> dict:
         # passes run faster than the TTL, recomputing only once a value expires.
         if _read_cache.get(key) is not None:
             continue
+        generation = _read_generation
         try:
             # The same statement deadline and memory stop every endpoint read runs under
             # (`_deadlined`): warming used to compute OUTSIDE it, so a whole-corpus trending
@@ -3690,7 +3734,7 @@ def warm_cache(db: Session) -> dict:
             if isinstance(out, dict):
                 out = {**out, "computed_at": datetime.now(UTC).isoformat(timespec="seconds"),
                        "cache_ttl_s": _CACHE_TTL_S}
-                _read_cache.set(key, out)
+                _keep_read(key, out, generation)
                 warmed.append(key)
         except StatementTimeout as exc:
             log_failure(_LOG, f"insights cache warm stopped for {key}", exc, level=logging.WARNING)

@@ -186,15 +186,9 @@ class ArticleBatch:
         self._pending_hashes: set[str] = set()
         self._pending_canonicals: set[str] = set()
         self.tally: dict[str, int] = {"stored": 0, "duplicate": 0, "errors": 0}
-        self._city = self._source_city(source)
+        from src.analytics.store import source_city
 
-    @staticmethod
-    def _source_city(source) -> str | None:
-        try:
-            meta = source.source_metadata
-            return meta.city if meta else None
-        except Exception:  # noqa: BLE001 - metadata is optional
-            return None
+        self._city = source_city(source)
 
     def has_hash(self, content_hash: str) -> bool:
         return content_hash in self._pending_hashes

@@ -146,10 +146,9 @@ def _backup(path: Path) -> None:
     try:
         sources = {}
         for name, domain in (_DAILY, _WIRE):
-            # A source country that DIFFERS from its articles' own, on purpose: live
-            # ingest denormalises the SOURCE's country and city onto each mention, a
-            # re-index the ARTICLE's country and no city, and a carried mention must come
-            # out the way the re-index would write it.
+            # A source country that DIFFERS from its articles' own, on purpose: every writer
+            # of a mention takes the SOURCE's (tests/test_mention_places.py), and the digest
+            # of the inputs reads the ARTICLE's, so mixing the two up shows here.
             src = Source(name=name, domain=domain, country="fr")
             s.add(src)
             s.flush()
@@ -172,7 +171,8 @@ def _backup(path: Path) -> None:
                 a.content = ""
             s.add(a)
             s.commit()
-            # Indexed the way src/ingest/pipeline.py indexes: the source's country, a city.
+            # Indexed the way src/ingest/pipeline.py indexes: the source's country, a city. The backup holds no
+            # metadata row for the source, so the local store has no city to give the mention, by either path.
             index_article(s, a, extractor=ex, country=sources[src].country, city="Lyon")
     finally:
         s.close()

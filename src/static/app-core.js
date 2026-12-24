@@ -3364,7 +3364,7 @@
       // it waits for memory or disk space.
       // Row 1110: any job paused for an import says so (its keyed "Paused while an import runs" line), whatever its kind.
       if (j.kind === "wiki-walk" || j.kind === "article-indexes" || j.kind === "repair-database" || j.kind === "keyword-day-counts"
-          || j.kind === "reindex-resume" || j.kind === "keyword-indexes" || (j.state === "paused" && String(j.detail_i18n || "").startsWith("Paused while an import runs; "))) {
+          || j.kind === "reindex-resume" || j.kind === "keyword-indexes" || j.kind === "mention-places" || (j.state === "paused" && String(j.detail_i18n || "").startsWith("Paused while an import runs; "))) {
         const line = j.detail ? _framedText(j.detail, j.detail_i18n, j.detail_vars, t) : "";
         return line ? `<div class="muted" style="font-size:11px">${esc(line)}</div>` : "";
       }
@@ -3498,7 +3498,7 @@
         // Local work the server lists actions for, drawn as listed (R600's second PR): the bulk
         // summary & translation queue (a waiting run's Cancel; the paused queue's Resume / Cancel)
         // and the Insights backlog drain (Cancel). Local model and DB work: a resume asks nothing.
-        if (j.kind === "llm-bulk-queue" || j.kind === "insights-backlog" || j.kind === "reindex-backlog") {
+        if (j.kind === "llm-bulk-queue" || j.kind === "insights-backlog" || j.kind === "mention-places" || j.kind === "reindex-backlog") {
           const a = Array.isArray(j.actions) ? j.actions : [];
           if (a.includes("resume"))
             acts.push(`<button class="tiny secondary" data-on-click="jobResume(${esc(JSON.stringify(j.id))}, true)">${esc(t("Resume"))}</button>`);

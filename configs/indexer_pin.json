@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "digest": "a9659cc40cd34eba565d9ac0cc496741b4404ecb3d57a0a1027461ce19678f65",
+  "digest": "939caf1f1282b8d08fb6d8924ba961a58d5af30e16ce1dd584ca9590fcfbd139",
   "log": [
     {
       "version": 1,
@@ -235,6 +235,12 @@
       "digest": "a9659cc40cd34eba565d9ac0cc496741b4404ecb3d57a0a1027461ce19678f65",
       "kind": "same",
       "note": "Row 1117: catch_up_source_counters reads the created_at half of its range and its first-run starting id through idx_article_created_at (Source.article_count bookkeeping); no function index_article calls changed, so the rows an article gets are identical"
+    },
+    {
+      "version": 3,
+      "digest": "939caf1f1282b8d08fb6d8924ba961a58d5af30e16ce1dd584ca9590fcfbd139",
+      "kind": "same",
+      "note": "a mention's country and city are copied from its source by every writer (audit R-COUNTRY); nothing extracted from the text changes, and the golden pass now files its sources without a country so that copy is no part of the engine's output"
     }
   ]
 }

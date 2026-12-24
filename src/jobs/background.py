@@ -852,6 +852,12 @@ def _an_import_holds() -> bool:
         return True
 
 
+def an_import_holds() -> bool:
+    """``_an_import_holds`` for a job that asks while it runs, or before it starts (it must not go on beside an import)."""
+    with _IMPORT_PAUSE_LOCK:
+        return _an_import_holds()
+
+
 def _close_stale_pause_locked() -> dict[str, tuple[int, bool]]:
     """Under ``_IMPORT_PAUSE_LOCK``: close a pause whose import is gone and hand back what it paused or held."""
     kinds = dict(_IMPORT_PAUSE["kinds"])

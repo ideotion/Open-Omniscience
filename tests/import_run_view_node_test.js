@@ -58,6 +58,9 @@ const src = [
   extract("function _uxImFactsRows("),
   extract("function _uxImElapsedText("),
   "let _ooImpPillHideT = null;",
+  "let _ooImpRunSeen = false; const PLACES = [];",
+  "function mentionPlacesImportStarts() { PLACES.push('starts'); }",
+  "function loadMentionPlaces(where) { PLACES.push(where); }",
   extract("function _ooImportPillPaint("),
 ].join("\n");
 
@@ -89,7 +92,7 @@ const sandbox = {
 };
 const fn = new Function("tf", "t", "esc", "fmtNum", "ooLabelHtml", "ooLabelText", "_uxImDur", "_uxImPhaseBits",
   "_uxVolPhase", "fmtDateTime", "window", "document", "setTimeout", "clearTimeout",
-  src + "\nreturn { _uxImRunModel, _uxImRunTitle, _uxImHeroHtml, _uxImFactsRows, _ooImportPillPaint, _uxImPctText, _uxImElapsedText };");
+  src + "\nreturn { _uxImRunModel, _uxImRunTitle, _uxImHeroHtml, _uxImFactsRows, _ooImportPillPaint, _uxImPctText, _uxImElapsedText, PLACES };");
 const M = fn(tf, t, esc, fmtNum, ooLabelHtml, ooLabelText, _uxImDur, _uxImPhaseBits, _uxVolPhase, fmtDateTime,
   sandbox.window, sandbox.document, sandbox.setTimeout, sandbox.clearTimeout);
 
@@ -131,6 +134,14 @@ test("the current phase's bar is drawn only over a counter", () => {
   assert(unmeasured.indexOf("imp-pbar-ind") !== -1, "a phase with no counter is indeterminate");
   assert(unmeasured.indexOf("aria-valuenow") === -1, "and carries no value");
   assert(unmeasured.indexOf("publishes no counter") !== -1, "and says why");
+});
+
+test("a run that starts clears the put-away notice about countries, and its end offers the fill once, on Home and in the report", () => {
+  M.PLACES.length = 0;
+  M._ooImportPillPaint(run(), false); M._ooImportPillPaint(run(), false);
+  assert(M.PLACES.join() === "starts", M.PLACES.join());
+  M._ooImportPillPaint(run({ state: "done" }), false); M._ooImportPillPaint(run({ state: "done" }), false);
+  assert(M.PLACES.join() === "starts,home,import", M.PLACES.join());
 });
 
 // Row 837: the two states rows 832 and 836 call undecided (the app stopped before the result was recorded).

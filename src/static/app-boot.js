@@ -78,6 +78,7 @@
       try { if (typeof conflictRepaint === "function") conflictRepaint(); } catch (_e) {}
       // Row 553: the library-change notice (Home and Diagnostics), from the payload it last read.
       try { if (typeof libraryChangeRepaint === "function") libraryChangeRepaint(); } catch (_e) {}
+      try { if (typeof mentionPlacesRepaint === "function") mentionPlacesRepaint(); } catch (_e) {}
       // S08-02 S2: the KPI bars (Settings > Diagnostics) redraw from the snapshot they were drawn from; never read again.
       try { if (typeof kpiBarsRepaint === "function") kpiBarsRepaint(); } catch (_e) {}
       // Row 364: every node drawn through ooLive/ooLiveHtml (app-core.js) redraws from the render it keeps; never fetches.

@@ -640,6 +640,7 @@
       if (typeof loadLibraryChangeNotice === "function") loadLibraryChangeNotice("home");
       // Row 1028: a state file of the user's own that could not be read and was kept aside (named until moved or deleted).
       loadSetAsideNotice();
+      if (typeof loadMentionPlaces === "function") loadMentionPlaces("home");
       loadHomeAlerts();
       loadHomeTrends();
       // Each panel decides its OWN visibility (it hides when it has nothing), and the

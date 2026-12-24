@@ -6249,7 +6249,9 @@ def _ensure_carry_tables(con: sqlite3.Connection) -> None:
         " kw INTEGER NOT NULL DEFAULT 0, www INTEGER NOT NULL DEFAULT 0, www_inputs TEXT,"
         " key_lang TEXT NOT NULL DEFAULT '',"
         # Row 1085: the other engine whose stamp a passing SAMPLE let this half carry (NULL: carried the ordinary way), and the group.
-        " kw_seen TEXT, www_seen TEXT, sample_lang TEXT)"
+        " kw_seen TEXT, www_seen TEXT, sample_lang TEXT,"
+        # The mentions' city, from the local source's metadata (``country`` above is that source's too).
+        " city TEXT)"
     )
     # Row 1085: the sample groups that passed, per half, with the counts each article's mark records.
     con.execute(
@@ -6940,9 +6942,8 @@ def _plan_derived_carry(con, batch_id, results) -> None:
 
     from src.analytics.engine_identity import date_part, index_inputs_digest, www_inputs_digest
     from src.analytics.managed import normalize_lang
-    from src.analytics.store import _self_name_forms
+    from src.analytics.store import _self_name_forms, city_text, mention_country
     from src.backup.country_codes import canonical_country, store_form_of
-    from src.catalog.countries import normalize_country
     from src.database.country_form import CountryCode
 
     # The staged articles are read in this store's form (the step before the carry decided it, ``_cc``). The stamp's
@@ -6985,16 +6986,20 @@ def _plan_derived_carry(con, batch_id, results) -> None:
                              tuple(r[12] for r in rows))
         }
         src_ids = tuple({int(r[3]) for r in rows if r[3] is not None})
-        local_src: dict[int, tuple] = {}
+        local_src: dict[int, tuple] = {}  # incoming source id -> (local id, name, domain, country as stored, city)
         if src_ids:
             smarks = ",".join("?" * len(src_ids))
-            for old, new, name, domain in _q(
+            for old, new, name, domain, src_country, city in _q(
                 con,
-                "SELECT ms.old, m.id, m.name, m.domain FROM temp.map_sources ms"  # noqa: S608  # nosec B608 # only placeholders are interpolated
-                f" JOIN sources m ON m.id = ms.new WHERE ms.old IN ({smarks})",
+                # The country and the city as bytes: a stored value that is not UTF-8 would stop the whole import where it is read.
+                "SELECT ms.old, m.id, m.name, m.domain,"  # noqa: S608  # nosec B608 # only placeholders are interpolated
+                " CASE WHEN typeof(m.country) = 'text' THEN CAST(m.country AS BLOB) END,"
+                " (SELECT CAST(sm.city AS BLOB) FROM main.source_metadata sm WHERE sm.source_id = m.id AND typeof(sm.city) = 'text')"
+                " FROM temp.map_sources ms"
+                f" JOIN main.sources m ON m.id = ms.new WHERE ms.old IN ({smarks})",
                 src_ids,
             ):
-                local_src[int(old)] = (int(new), name, domain)
+                local_src[int(old)] = (int(new), name, domain, _utf8_or_none(src_country), city_text(_utf8_or_none(city)))
         planned = []
         for (aid, kw_inputs, www_inputs, sid, title, content, compressed, lang, detected,
              published, created, country, ahash) in rows:
@@ -7069,21 +7074,20 @@ def _plan_derived_carry(con, batch_id, results) -> None:
             known = (lang or "").strip() or (detected or "").strip() or None
             planned.append((
                 int(aid), src[0], kw_inputs if kw_ok else None, date_part(published or created),
-                # A re-index passes the ARTICLE's country and no city
-                # (src.analytics.store.reindex_articles), so that is what a carried mention
-                # carries -- not whatever the exporter's ingest denormalised from its source.
-                _carried_country(normalize_country(country), form, canonical_country),
+                # What a re-index here writes (src.analytics.store.index_article): the LOCAL source's country (the
+                # article's own when it has none) and city, never the exporter's own mention rows.
+                _carried_country(mention_country(to_python(src[3], None), country), form, canonical_country),
                 normalize_lang(known) or None,
                 int(kw_ok), int(www_ok), www_inputs if www_ok else None,
                 # The value index_article hands the keyword resolution (known_lang): the
                 # stripped tag or detection, NOT its normalised form -- "-en" normalises to
                 # "" yet is a language, and keyword_language_takes treats the two apart.
                 known or "",
-                kw_seen if kw_ok else None, www_seen if www_ok else None, sample_lang,
+                kw_seen if kw_ok else None, www_seen if www_ok else None, sample_lang, src[4],
             ))
         con.executemany(
             "INSERT INTO temp.carry_plan (old, source_id, inputs, observed_on, country, language, kw, www, www_inputs, key_lang,"
-            " kw_seen, www_seen, sample_lang) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " kw_seen, www_seen, sample_lang, city) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             planned,
         )
 
@@ -7265,13 +7269,13 @@ def _carry_derived_rows(con, batch_id, results) -> dict:
         "CREATE TEMP TABLE carry_ids (old INTEGER PRIMARY KEY, new INTEGER NOT NULL,"
         " source_id INTEGER, inputs TEXT, observed_on TEXT, country TEXT,"
         " language TEXT, kw INTEGER NOT NULL, www INTEGER NOT NULL, www_inputs TEXT,"
-        " key_lang TEXT NOT NULL, kw_seen TEXT, www_seen TEXT, sample_lang TEXT)"
+        " key_lang TEXT NOT NULL, kw_seen TEXT, www_seen TEXT, sample_lang TEXT, city TEXT)"
     )
     con.execute(
         "INSERT INTO temp.carry_ids (old, new, source_id, inputs, observed_on, country, language, kw, www, www_inputs, key_lang,"
-        " kw_seen, www_seen, sample_lang)"
+        " kw_seen, www_seen, sample_lang, city)"
         " SELECT cp.old, ma.new, cp.source_id, cp.inputs, cp.observed_on, cp.country,"
-        " cp.language, cp.kw, cp.www, cp.www_inputs, cp.key_lang, cp.kw_seen, cp.www_seen, cp.sample_lang FROM temp.carry_plan cp"
+        " cp.language, cp.kw, cp.www, cp.www_inputs, cp.key_lang, cp.kw_seen, cp.www_seen, cp.sample_lang, cp.city FROM temp.carry_plan cp"
         " JOIN temp.map_articles ma ON ma.old = cp.old"
         " JOIN merged_rows r ON r.batch_id = ? AND r.table_name = 'articles' AND r.row_id = ma.new",
         (batch_id,),
@@ -7308,7 +7312,7 @@ def _carry_derived_rows(con, batch_id, results) -> dict:
             "CREATE TEMP TABLE carry_win (old INTEGER PRIMARY KEY, new INTEGER NOT NULL,"
             " source_id INTEGER, inputs TEXT, observed_on TEXT, country TEXT,"
             " language TEXT, kw INTEGER NOT NULL, www INTEGER NOT NULL, www_inputs TEXT,"
-            " key_lang TEXT NOT NULL, kw_seen TEXT, www_seen TEXT, sample_lang TEXT)"
+            " key_lang TEXT NOT NULL, kw_seen TEXT, www_seen TEXT, sample_lang TEXT, city TEXT)"
         )
         con.execute(
             "INSERT INTO temp.carry_win SELECT * FROM temp.carry_ids WHERE old >= ? AND old <= ?",
@@ -7328,7 +7332,7 @@ def _carry_derived_rows(con, batch_id, results) -> dict:
             "INSERT INTO main.keyword_mentions (keyword_id, article_id, count, first_offset,"
             " observed_on, country, city, language, source_id, extractor, created_at)"
             " SELECT ck.new, w.new, im.count, im.first_offset, w.observed_on, w.country,"
-            " NULL, w.language, w.source_id, 'baseline', ?"
+            " w.city, w.language, w.source_id, 'baseline', ?"
             " FROM temp.carry_win w CROSS JOIN inc.keyword_mentions im ON im.article_id = w.old"
             " JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = w.key_lang"
             " WHERE w.kw = 1"
