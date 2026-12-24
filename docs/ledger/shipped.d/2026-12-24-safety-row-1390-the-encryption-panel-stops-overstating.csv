@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-24,safety,row 1390 the encryption panel stops overstating (words only),shipped,PR pending; row 1390; R1190; R1191,src/static/app-backup.js;src/api/unlock.py;tests/test_at_rest_words_row1390.py,"The panel names the stores it means and always says x12 what is outside the passphrase: older copies by file name, and ordinary files. Finding the copies is row 1497."

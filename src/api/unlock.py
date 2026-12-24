@@ -367,7 +367,7 @@ def _alone_with_the_library() -> Iterator[None]:
 FINISH_NEEDS_THE_SAME_PASSPHRASE = "type the passphrase the library is already encrypted with to finish the other stores"
 #: Row 153: the retry's answers when nothing is pending, each true at the state it names (fixed words, keyed in every locale; the
 #: Settings panel names the stores, which these words cannot carry and still be translated).
-NOTHING_LEFT = "every store is already encrypted"
+NOTHING_LEFT = "there is nothing left for this button to encrypt"  # row 1390: never "every store"
 NOTHING_LEFT_BUT_UNCHECKED = (
     "A store could not be checked right now (in use, being encrypted, or a read error), so it may still be unencrypted. Try again "
     "in a moment; Settings names it."
@@ -381,7 +381,7 @@ NOTHING_LEFT_BUT_NOT_THIS_KEY = (
 def _nothing_left_words(st: dict) -> str:
     """The 409 of a retry with nothing pending: a store not checked to its end first (busy, a read error after its header, a swap in
     progress: a moment later may differ, and a store whose header could not be read may be plaintext), then a store under another
-    passphrase, else every store is encrypted. Never "every store is already encrypted" while one of the first two holds."""
+    passphrase, else nothing is left. Never "nothing left" while one of the first two holds."""
     if st.get("busy") or (st.get("key_held") and st.get("unchecked")) or st.get("looks_encrypted"):
         # R821: a store that only LOOKS encrypted (the library among them) is not checked either, never "already encrypted"
         return NOTHING_LEFT_BUT_UNCHECKED

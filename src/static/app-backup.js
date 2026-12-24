@@ -5419,14 +5419,19 @@
       // A busy store whose header could not be read is in "busy" but not in "unchecked": both are "not checked yet".
       const unchecked = [...new Set([].concat(Array.isArray(ar.unchecked) ? ar.unchecked : [], Array.isArray(ar.busy) ? ar.busy : []))];
       const snaps = Array.isArray(ar.plaintext_snapshots) ? ar.plaintext_snapshots : [];
-      // R742: the whole set first, and never "every store is encrypted" while one is not; a plaintext pre-encrypt copy still on
+      // R742: the whole set first, and never "encrypted" while one of its stores is not; a plaintext pre-encrypt copy still on
       // the disk is said beside it, so "encrypted" is never read as "no plaintext anywhere".
       let overall = "";
       if (d.corpus.state === "encrypted" && pending.length) {
         overall = `<div class="caveat"><b>${esc(tfw("Not finished: {n} store(s) still unencrypted beside the encrypted library. They are finished at the next unlock, or type your passphrase below and press the encrypt button to finish now.", { n: fmtNum(pending.length, 0) }))}</b></div>`;
       } else if (ar.complete) {
-        overall = `<div><b>${esc(t("Every store is encrypted."))}</b></div>`;
+        overall = `<div><b>${esc(t("Your library, its custody log and its source stores are encrypted."))}</b></div>`;
       }
+      // Row 1390: "encrypted" above is about those stores only. Older copies are not looked for, and ordinary files are never
+      // encrypted, so an encrypted library always says both, never behind a click.
+      const besides = ["plaintext", "absent", "n/a"].includes(d.corpus.state) ? "" :
+        `<div class="caveat">${esc(t("The app does not look for every older copy. If your library was ever unencrypted, unencrypted copies of it may still be in the data folder: files named pre-encrypt-….db and pre-restore-….db, and copies left by a repair, a rebuild, or a backup or restore that was cut short. Once your library opens with its passphrase and no import is running, you can delete the pre-encrypt and pre-restore files, though deleted files can stay recoverable on the disk. Keep anchors.db and the keys folder: the app uses them, and they may be unencrypted too."))}</div>` +
+        `<div class="caveat">${esc(t("Not encrypted: ordinary files in the app's folders, which anyone who can read this disk can read. They are your annotations; bulletins and drafts; the Home briefing (article titles and links); your word lists and calendars, and some settings files; files saved by Diagnostics; logs, reports and working files, which can name sources and articles; and downloads such as Wikipedia dumps, maps and AI models, with the sign-in token for model downloads if one was saved. Only full-disk encryption protects these files."))}</div>`;
       // R821: a library that only LOOKS encrypted while a key is held is "not checked yet" too, never counted as encrypted
       if (ar.key_held && d.corpus.state === "looks_encrypted" && !unchecked.includes("corpus")) unchecked.unshift("corpus");
       if (ar.key_held && (d.corpus.state === "encrypted" || d.corpus.state === "looks_encrypted") && unchecked.length) {
@@ -5450,7 +5455,7 @@
         `<div>${ooLabelHtml(esc(t("Corpus")), `<b>${esc(word(d.corpus))}</b>`)}` +
         (d.corpus.cipher ? ` <span class="muted">${esc(d.corpus.cipher)}</span>` : "") + `</div>` +
         `<div>${ooLabelHtml(esc(t("Custody log")), `<b>${esc(word(d.custody_log))}</b>`)}</div>` +
-        lanes.map((k) => `<div>${ooLabelHtml(esc(tfw("Source store ({kind})", { kind: laneWord(k) })), `<b>${esc(word(d.lanes[k]))}</b>`)}</div>`).join("");
+        lanes.map((k) => `<div>${ooLabelHtml(esc(tfw("Source store ({kind})", { kind: laneWord(k) })), `<b>${esc(word(d.lanes[k]))}</b>`)}</div>`).join("") + besides;
       // The panel stays for a plaintext library, and (R742) for an encrypted one whose other stores are not finished.
       $("atrest-encrypt").style.display = (d.corpus.state === "plaintext" || (d.corpus.state === "encrypted" && pending.length)
         || (ar.key_held && d.corpus.state === "looks_encrypted")) ? "" : "none";

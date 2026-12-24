@@ -372,6 +372,17 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
 - **Encrypted by default (SQLCipher 4).** A new corpus is created encrypted, opened with
   a passphrase the user chooses at first launch and re-enters at every start. Running a
   **plaintext** store is an explicit opt-out that requires typed confirmation of the risk.
+- **What the passphrase does not cover (row 1390).** The passphrase encrypts the library, its custody log and its source
+  stores. Ordinary files beside them in the app's folders are **plain text on the disk**: the reader's annotations, bulletins
+  and drafts, the Home briefing (article titles and links), word lists and calendars, some settings files, what Diagnostics
+  saved, and logs, reports and working files, which can name sources and articles; downloads are not encrypted either. "Encrypt
+  this corpus" also does not touch **older copies made while the library was unencrypted**: the `pre-encrypt-*.db` files it keeps
+  on purpose, a restore's safety copy (`pre-restore-*.db`: the three newest are kept, and from 0.3.0 one older than a week is
+  normally removed), and copies a repair, a rebuild, or a backup or restore cut short left behind. The local anchor book
+  (`anchors.db`) and a signing key in `keys/` made before the encryption are in use and can be unencrypted too: neither is to be
+  deleted. The panel says all this for every encrypted library; except for the pre-encrypt copies and the unfinished `.enc-*`
+  ones, it does **not look for them** or name the ones it has. Only full-disk encryption protects these files. **Version 0.6.0
+  showed "Every store is encrypted" without saying this.**
 - **The browser's own cache is outside the encrypted store (row 1025, R1020; row 1027, R1021).** The app is read in a
   browser, and a browser keeps what it caches on disk, in plaintext, beyond this app's reach and beyond the panic wipe.
   From 0.7 every response outside `/static/` (every `/api/*` answer, the reader and article pages, the app's own pages) is
