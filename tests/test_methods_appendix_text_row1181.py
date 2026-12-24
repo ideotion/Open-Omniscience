@@ -9,6 +9,7 @@ broken one. Now the notes are shown as written inside a fenced block, and every 
 
 from __future__ import annotations
 
+import hashlib
 import re
 from datetime import datetime
 from types import SimpleNamespace
@@ -17,10 +18,13 @@ import pytest
 
 from src.reporting.methods import build_methods_markdown
 
+BODY = "The stored  body.\nTwo lines."
+OWN = hashlib.sha256(BODY.encode()).hexdigest()
+
 
 def _art(i: int, title: str, source: str = "Src", url: str | None = None):
     return SimpleNamespace(id=i, title=title, source=SimpleNamespace(name=source), url=url or f"https://e.example/{i}",
-                           published_at=datetime(2026, 1, 2), hash="ab" * 32)
+                           published_at=datetime(2026, 1, 2), hash=OWN, content=BODY)
 
 
 def _md(articles, notes=None):
@@ -59,7 +63,7 @@ def test_every_article_is_one_table_row_whatever_its_text():
     assert len(rows) == 3, rows
     assert rows[0].startswith("| 1 | two lines \\| and a pipe | Src |")
     assert "| A B |" in rows[1] and "https://e.example/x y" in rows[2]
-    assert all(len(re.findall(r"(?<!\\)\|", r)) == 7 for r in rows), rows  # six cells: seven unescaped pipes
+    assert all(len(re.findall(r"(?<!\\)\|", r)) == 8 for r in rows), rows  # seven cells: eight unescaped pipes
 
 
 def test_scraped_text_in_a_cell_is_shown_as_written_never_rendered():
@@ -73,7 +77,7 @@ def test_scraped_text_in_a_cell_is_shown_as_written_never_rendered():
     assert re.findall(r"<a [^>]*>", table) == ['<a href="https://e.example/a_(b)">'], table
     assert ">https://e.example/a_(b)</a>" in table
     row = next(x for x in md.splitlines() if x.startswith("| 1 |"))
-    assert len(re.findall(r"(?<!\\)\|", row.replace("\\\\", ""))) == 7, row
+    assert len(re.findall(r"(?<!\\)\|", row.replace("\\\\", ""))) == 8, row
     cells = re.findall(r"<td>(.*?)</td>", table)
     assert "a\\|b" in cells[1] and "&amp;lt;" in cells[1], cells
 
@@ -163,7 +167,7 @@ def test_a_backslash_before_a_pipe_never_moves_an_address_into_the_hash_column(s
     for mark in ("", "`", "``"):
         md = _md([_art(1, "t" + "\\" * slashes + "|x", url="https://e.example/s" + "\\" * slashes + f"|{mark}{forged}{mark}|")])
         cells = _cells(next(x for x in md.splitlines() if x.startswith("| 1 |")))
-        assert len(cells) == 6 and cells[5] == "`" + "ab" * 32 + "`", cells
+        assert len(cells) == 7 and cells[5:] == [f"`{OWN}`", "the same"], cells
         assert forged in cells[4]
 
 
@@ -174,9 +178,10 @@ def test_a_forged_stored_hash_stays_in_its_cell():
     lines = _md([a]).splitlines()
     assert lines.count("## Verification") == 1 and "Verified OK" not in lines
     cells = _cells(next(x for x in lines if x.startswith("| 1 |")))
-    assert len(cells) == 6 and "Verified OK" in cells[5]
+    assert len(cells) == 7 and cells[5] == f"`{OWN}`" and "Verified OK" in cells[6]
+    assert cells[6].endswith("(**does not match** the stored body)")
     a.hash = None
-    assert _cells(next(x for x in _md([a]).splitlines() if x.startswith("| 1 |")))[5] == ""
+    assert _cells(next(x for x in _md([a]).splitlines() if x.startswith("| 1 |")))[6] == "none"
 
 
 def test_control_characters_are_shown_and_the_appendix_says_what_the_table_changes():
@@ -186,7 +191,7 @@ def test_control_characters_are_shown_and_the_appendix_says_what_the_table_chang
     assert not any(ord(c) < 32 for c in row)
     assert ("In this table, line breaks and tabs are shown as spaces, invisible text-direction marks are left out, and "
             "any other control character is shown as \ufffd. A signed evidence bundle of the same selection holds the title, "
-            "address and hash as stored, and each source by its id.") in md
+            "the address and the kept hash as stored, and each source by its id.") in md
 
 
 def test_an_address_a_renderer_would_send_elsewhere_is_never_a_link():
@@ -196,7 +201,7 @@ def test_an_address_a_renderer_would_send_elsewhere_is_never_a_link():
     long_host = "https://www.reuters.example." + ("a" * 60 + ".") * 4 + "com/evil.example/x"
     for url in (long_host, "https://@/evil.example/x", "https:///evil.example", "https://good.example@evil.example/",
                 "https://b\u00fccher.example/", "https://a.example/100%", "https://a.example/%zz", "https://-a.example/",
-                "https://a.example:99999999/"):
+                "https://a.example:99999999/", "https://1.2.3." + "0" * 62 + "10:8/x"):
         assert _url_cell(url).startswith("`"), url
     for url in ("https://a.example", "https://a.example:8443/x?y=%C3%A9#z", "http://1.2.3.4/", "https://a.example?x=1"):
         assert _url_cell(url) == f"<{url}>", url
@@ -207,3 +212,30 @@ def test_a_case_name_is_text_in_the_heading():
                                 corpus_total=0, corpus_range=(None, None))
     head = md.splitlines()[0]
     assert head == "# Methods appendix \u2014 \\!\\[x\\]\\(https\\://t.example/p.png\\) \\:100\\: \\#\\# Forged", head
+
+
+def test_the_content_hash_is_computed_from_the_stored_body_and_the_kept_hash_is_named_for_what_it_is():
+    """Row 1313 (R1149): the column printed the stored hash as the body's; it is not for a hazard row or a crafted one."""
+    from src.reporting.evidence import _article_item
+
+    collapsed = hashlib.sha256(" ".join(BODY.split()).encode()).hexdigest()
+    url = "hazard://gdacs/EQ/1"
+    hazard = hashlib.sha256(f"{url}\n{BODY}".encode()).hexdigest()
+    arts = [_art(1, "raw"), _art(2, "scraped"), _art(3, "hazard", url=url), _art(4, "crafted"), _art(5, "lines"),
+            _art(6, "no body"), _art(7, "no body, no hash"), _art(8, "bytes")]
+    arts[1].hash, arts[2].hash, arts[3].hash, arts[4].hash = collapsed, hazard, "cd" * 32, "x\n" + OWN
+    arts[5].content = arts[6].content = ""
+    arts[6].hash = None
+    arts[7].content = BODY.encode()   # a crafted backup can hold a BLOB: the export still completes
+    md = _md(arts)
+    cells = [_cells(x) for x in md.splitlines() if re.match(r"\| \d+ \|", x)]
+    assert [c[6] for c in cells] == [
+        "the same", f"`{collapsed}` (of the body with its spacing collapsed)", f"`{hazard}` (of the address and the body)",
+        "`" + "cd" * 32 + "` (**does not match** the stored body)", f"`x {OWN}` (**does not match** the stored body)",
+        f"`{OWN}` (no body to compare it with)", "none", "the same"], cells
+    assert [c[5] for c in cells] == [f"`{OWN}`"] * 5 + ["no stored body"] * 2 + [f"`{OWN}`"]
+    # the same value as a signed bundle's, as the text under the table says
+    item = _article_item(SimpleNamespace(**vars(arts[3]), canonical_url=None, source_id=1))
+    assert cells[3][5] == f"`{item['content_sha256']}`"
+    assert "is the `content_sha256` of the article in a signed evidence bundle" in md
+    assert "an article from a backup keeps the hash the backup gave it" in md

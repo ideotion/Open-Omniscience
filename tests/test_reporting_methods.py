@@ -35,6 +35,7 @@ class _FakeArticle:
     hash: str
     source: _FakeSource | None = None
     published_at: object = None
+    content: str = "The stored body."
 
 
 def _rows(markdown: str) -> list[str]:
@@ -92,9 +93,9 @@ def test_url_containing_pipe_is_escaped_in_the_url_column():
     unescaped_pipes = sum(
         1 for i, ch in enumerate(row) if ch == "|" and row[i - 1] != "\\"
     )
-    # 6 named columns (#, Title, Source, Published, URL, Content SHA-256)
-    # delimited by 7 real pipes.
-    assert unescaped_pipes == 7
+    # 7 named columns (#, Title, Source, Published, URL, Content SHA-256, Hash kept with the article)
+    # delimited by 8 real pipes.
+    assert unescaped_pipes == 8
 
 
 def test_title_and_source_pipes_still_escaped():

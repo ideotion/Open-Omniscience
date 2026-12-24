@@ -14,11 +14,14 @@ corpus or in the request.
 
 from __future__ import annotations
 
+import hashlib
 import re
 import unicodedata
 import urllib.parse
 from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError, version
+
+from src.verification.fixity import HASH_KINDS
 
 METHODS_SCHEMA = "oo-methods-1"
 
@@ -161,10 +164,10 @@ def _cell(text: str) -> str:
     return "".join("\\" + ch if ch in _CELL_ESCAPED else ch for ch in _clean(text))
 
 
-#: The address a cell may link: a plain host name (no sign-in part, no other script; ``_MAX_HOST`` characters at most), then
+#: The address a cell may link: a plain host name (no sign-in part, no other script; each label 63 and the whole ``_MAX_HOST`` characters at most), then
 #: a path without a character or a lone ``%`` that a renderer would rewrite. One Markdown reader drops a host it finds too
 #: long or empty and links ``https:///evil.example`` instead, which a browser opens as another site.
-_WEB_ADDRESS = re.compile(r"https?://([A-Za-z0-9][A-Za-z0-9.-]*)(?::[0-9]{1,5})?"
+_WEB_ADDRESS = re.compile(r"https?://([A-Za-z0-9][A-Za-z0-9-]{0,62}(?:\.[A-Za-z0-9-]{1,63})*\.?)(?::[0-9]{1,5})?"
                           r"(?:[/?#](?:[^\s<>|`^$%\\\x00-\x1f\x7f]|%[0-9A-Fa-f]{2})*)?", re.IGNORECASE)
 _MAX_HOST = 253
 _ENTITY = re.compile(r"&[#A-Za-z0-9]+;")
@@ -203,6 +206,31 @@ def _url_cell(url: str) -> str:
             and _no_hidden(urllib.parse.unquote(one))):  # a renderer may show the link text percent-decoded
         return "<" + one + ">"
     return _code_cell(url)
+
+
+#: Row 1313 (R1149): what a stored hash that is not the body's own SHA-256 is, by the writer's formula it matches.
+_STORED_HASH_IS = (("normalised", "the body with its spacing collapsed"), ("url+content", "the address and the body"))
+
+
+def _hash_cells(article) -> tuple[str, str]:
+    """Row 1313 (R1149): the last two cells of a row. The first is the SHA-256 computed now from the stored body, as an
+    evidence bundle's ``content_sha256``; the second says what the hash KEPT with the article is. The app keeps that one
+    to find duplicates: some writers hash the body with its spacing collapsed or the address with it, and a backup brings
+    whatever it holds, so it is never printed as the body's hash."""
+    body, kept = article.content, article.hash
+    if not body:
+        return "no stored body", (_code_cell(kept) + " (no body to compare it with)") if kept else "none"
+    raw = body if isinstance(body, bytes) else body.encode("utf-8")
+    own = hashlib.sha256(raw).hexdigest()
+    if not kept:
+        return f"`{own}`", "none"
+    if kept == own:
+        return f"`{own}`", "the same"
+    if not isinstance(body, bytes):
+        for kind, meaning in _STORED_HASH_IS:
+            if HASH_KINDS[kind](article.url, body) == kept:
+                return f"`{own}`", f"`{kept}` (of {meaning})"
+    return f"`{own}`", _code_cell(kept) + " (**does not match** the stored body)"
 
 
 def _fenced(text: str) -> list[str]:
@@ -247,7 +275,7 @@ def build_methods_markdown(
         src = _cell(getattr(a.source, "name", "") or "")
         title = _cell(a.title or "(untitled)")
         url = _url_cell(a.url)
-        rows.append(f"| {i} | {title} | {src} | {pub} | {url} | {_code_cell(a.hash or '')} |")
+        rows.append(f"| {i} | {title} | {src} | {pub} | {url} | {' | '.join(_hash_cells(a))} |")
     n = len(rows)
     lines: list[str] = []
     lines.append(f"# Methods appendix — {_cell(case_name) if case_name else 'untitled analysis'}")
@@ -286,21 +314,23 @@ def build_methods_markdown(
     lines.append("")
     lines.append("## Articles (provenance)")
     lines.append("")
-    lines.append("| # | Title | Source | Published | URL | Content SHA-256 |")
-    lines.append("|---|-------|--------|-----------|-----|-----------------|")
+    lines.append("| # | Title | Source | Published | URL | Content SHA-256 | Hash kept with the article |")
+    lines.append("|---|-------|--------|-----------|-----|-----------------|---------------------------|")
     lines.extend(rows)
     lines.append("")
     lines.append(
         "In this table, line breaks and tabs are shown as spaces, invisible text-direction marks are left out, and any "
         "other control character is shown as \ufffd. A signed evidence bundle of the same selection "
-        "holds the title, address and hash as stored, and each source by its id."
+        "holds the title, the address and the kept hash as stored, and each source by its id."
     )
     lines.append("")
     lines.append("## Verification")
     lines.append("")
     lines.append(
-        "Each row's hash is the SHA-256 of the stored article body (whitespace-"
-        "normalised). To verify integrity and provenance independently of this tool, "
+        "Content SHA-256 was computed from the stored article body, exactly as stored, when this appendix was made; it "
+        "is the `content_sha256` of the article in a signed evidence bundle. The hash kept with the article is the one "
+        "the app uses to find duplicates: for some kinds of article it covers the body with its spacing collapsed, or "
+        "the address and the body, and an article from a backup keeps the hash the backup gave it. To verify integrity and provenance independently of this tool, "
         "request a signed evidence bundle for the same selection "
         "(`POST /api/reports/evidence`) and check it with "
         "`scripts/verify_evidence.py <bundle.json> [signer_public_key]` — verification "
