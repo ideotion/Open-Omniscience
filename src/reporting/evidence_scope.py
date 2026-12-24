@@ -106,6 +106,25 @@ SEARCH_READING_CHANGED = (
     "adds), so the file would not say what the review showed. Nothing was written; try again."
 )
 
+#: Row 1319: an item's dossier (its names, totals, places, map objects, pages) is signed too, not only its articles.
+DOSSIER_CHANGED = (
+    "refused: the item's dossier changed since the review, so the file would not hold what the review showed. "
+    "Nothing was written; try again."
+)
+
+#: Row 1321: half of a surrogate pair is not text: it cannot be written as UTF-8, so it can be neither signed nor sent.
+NOT_TEXT = (
+    "refused: the search, the case name or the notes hold a character that cannot be written as text (half of a split "
+    "emoji or symbol). Nothing was written; retype it and try again."
+)
+
+
+def refuse_not_text(*values: object) -> None:
+    """Row 1321: a 422 naming the reason when any given text holds an unpaired surrogate, before anything is read."""
+    for value in values:
+        if isinstance(value, str) and any("\ud800" <= ch <= "\udfff" for ch in value):
+            raise HTTPException(status_code=422, detail=NOT_TEXT)
+
 
 def query_scope_ids(
     db: Session,
@@ -184,6 +203,12 @@ def reading_sha256(query: str, reading: dict) -> str:
     """Row 1314: the digest of a search scope's query and how it was read (the manifest's ``reading`` record: NEAR
     distances, added forms, parts searched as typed), as the review showed it and as the save checks it."""
     text = json.dumps({"query": query, "reading": reading}, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode("ascii")).hexdigest()
+
+
+def dossier_sha256(block: dict) -> str:
+    """Row 1319: the digest of a dossier's block as the manifest carries it, so the save signs the dossier reviewed."""
+    text = json.dumps(block, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(text.encode("ascii")).hexdigest()
 
 

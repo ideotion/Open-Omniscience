@@ -25,18 +25,21 @@ from src.reporting.evidence import (
     BUNDLE_VERSION,
     ITEM_FIELDS,
     ScopeIncomplete,
-    build_signed_bundle,
+    build_manifest,
     load_or_create_signing_key,
+    sign_manifest,
     signing_key_state,
     verify_bundle,
 )
 from src.reporting.evidence_scope import (
     CHUNK,
+    DOSSIER_CHANGED,
     LIST_CHANGED,
     SCOPE_CHANGED,
     SEARCH_CHANGED_SINCE_REVIEW,
     SEARCH_READING_CHANGED,
     any_stored,
+    dossier_sha256,
     explicit_ids,
     gate_listed_ids,
     ids_sha256,
@@ -44,6 +47,7 @@ from src.reporting.evidence_scope import (
     listed_all_left_out,
     query_scope_ids,
     reading_sha256,
+    refuse_not_text,
 )
 from src.reporting.methods import METHODS_SCHEMA, build_methods_markdown
 
@@ -72,6 +76,8 @@ class EvidenceExpected(BaseModel):
     # row 1314: the SHA-256 of a search's query and reading (``reading_sha256`` of the plan); a search read another way since
     # the review (a new NEAR default, other added forms) is refused even when it matches the same articles. Optional, as above
     reading_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    # row 1319: the SHA-256 of an item's dossier block (``dossier_sha256`` of the plan), which is signed beside its articles
+    dossier_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
 
@@ -126,6 +132,7 @@ def export_evidence(req: EvidenceRequest, db: Session = Depends(get_db)) -> dict
     from src.analytics.split_gate import refuse_when_split
 
     refuse_when_split()  # R1046 (row 1090): covers every part of the library or is not made
+    _refuse_not_text(req)
     dossier = _dossier(req, db)
     # A dossier with no joined article is still a dossier (its Places, lane pages and map
     # objects are the record), so it is exported with zero items rather than refused.
@@ -139,17 +146,18 @@ def export_evidence(req: EvidenceRequest, db: Session = Depends(get_db)) -> dict
     if dossier is not None:
         # row 1188: the dossier's save is checked against its review, as a list's is
         _check_expected(req, dossier.article_ids, dossier.left_out or {"quarantined": 0, "source_being_deleted": 0})
-    key = _signing_key()
-    if dossier is not None:
+        # row 1319: and so is the dossier itself, whose names, totals and places can change while its articles do not
+        if req.expected is not None and req.expected.dossier_sha256 not in (None, dossier_sha256(dossier.block)):
+            raise HTTPException(status_code=409, detail=DOSSIER_CHANGED)
         # row 1188: each joined article gated again as it is read; one set aside or leaving since the selection would
         # leave the file short of it, so that is refused (409), never signed
         listed = {"count": len(dossier.article_ids), "left_out": dossier.left_out or {}}
         try:
-            return build_signed_bundle(iter_articles(db, dossier.article_ids, regate=True), key, case_name=req.case_name,
-                                       dossier=dossier.block, listed=listed)
+            return _sign(iter_articles(db, dossier.article_ids, regate=True), case_name=req.case_name,
+                         dossier=dossier.block, listed=listed)
         except ScopeIncomplete as exc:
             raise HTTPException(status_code=409, detail=LIST_CHANGED) from exc
-    return _signed_scope(db, ids, scope, key, req.case_name, listed=listed)
+    return _signed_scope(db, ids, scope, req.case_name, listed=listed)
 
 
 @router.post("/evidence/plan")
@@ -164,6 +172,7 @@ def plan_evidence(req: EvidenceRequest, db: Session = Depends(get_db)) -> dict:
     from src.analytics.split_gate import refuse_when_split
 
     refuse_when_split()  # R1046 (row 1090): covers every part of the library or is not made
+    _refuse_not_text(req)
     dossier = _dossier(req, db)
     scope = listed = None
     if dossier is not None:
@@ -180,6 +189,7 @@ def plan_evidence(req: EvidenceRequest, db: Session = Depends(get_db)) -> dict:
         from src.reporting.dossier_evidence import plan_summary
 
         extra["dossier"] = plan_summary(dossier)
+        extra["dossier_sha256"] = dossier_sha256(dossier.block)  # row 1319
     return {
         **extra,
         "bundle_version": BUNDLE_VERSION,
@@ -392,7 +402,23 @@ def _signing_key():
         raise HTTPException(status_code=409, detail=http_detail(exc, KEY_UNUSABLE)) from exc
 
 
-def _signed_scope(db, ids: list[int], scope: dict | None, key, case_name: str | None, *, listed: dict | None = None) -> dict:
+def _refuse_not_text(req, *more) -> None:
+    """Row 1321: the request's own text, checked before anything is read, signed or answered (a sense choice is refused by its
+    field's own check)."""
+    refuse_not_text(req.query, req.case_name, *more)
+
+
+def _sign(articles, *, case_name: str | None, dossier: dict | None = None, scope: dict | None = None,
+          listed: dict | None = None) -> dict:
+    """The signed bundle. Row 1320: the articles are read, and checked a last time, before an install's FIRST key is made,
+    so a save refused there leaves no key file; a key file that is there is loaded first, so an unusable one is named
+    before a large scope is read."""
+    key = _signing_key() if signing_key_state()[0] != "none" else None
+    manifest = build_manifest(articles, case_name=case_name, dossier=dossier, scope=scope, listed=listed)
+    return sign_manifest(manifest, key if key is not None else _signing_key())
+
+
+def _signed_scope(db, ids: list[int], scope: dict | None, case_name: str | None, *, listed: dict | None = None) -> dict:
     """Sign the selection, read in chunks: each article's text is hashed and let go before the next chunk is read.
 
     For a search, ``scope.match_count`` is the number of ids the search matched; an article removed or set aside
@@ -402,11 +428,11 @@ def _signed_scope(db, ids: list[int], scope: dict | None, key, case_name: str | 
         # row 1178: the listed articles the gate kept, each gated again as it is read; one set aside or leaving since
         # the review would leave the file short of what it showed, so that is refused (409), never signed
         try:
-            return build_signed_bundle(articles, key, case_name=case_name, listed=listed)
+            return _sign(articles, case_name=case_name, listed=listed)
         except ScopeIncomplete as exc:
             raise HTTPException(status_code=409, detail=LIST_CHANGED) from exc
     try:
-        return build_signed_bundle(articles, key, case_name=case_name, scope=scope)
+        return _sign(articles, case_name=case_name, scope=scope)
     except ScopeIncomplete as exc:  # only the scope's own check: any other error stays what it is
         raise HTTPException(status_code=409, detail=SCOPE_CHANGED) from exc
 
@@ -437,6 +463,8 @@ def export_methods(req: MethodsRequest, db: Session = Depends(get_db)) -> dict:
 
     refuse_when_split()  # R1046 (row 1090): covers every part of the library or is not made
     from sqlalchemy import func
+
+    _refuse_not_text(req, req.notes)
 
     # Row 1135/1136 (R1078/R1079): the same selection as the evidence bundle, every match or a refusal naming the
     # exact count; read in chunks, so the appendix never holds the scope's stored text at once.
@@ -473,6 +501,5 @@ def export_methods(req: MethodsRequest, db: Session = Depends(get_db)) -> dict:
         "markdown": markdown,
     }
     if req.include_bundle:
-        key = _signing_key()
-        out["bundle"] = _signed_scope(db, ids, scope, key, req.case_name, listed=listed)
+        out["bundle"] = _signed_scope(db, ids, scope, req.case_name, listed=listed)
     return out

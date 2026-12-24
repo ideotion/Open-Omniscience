@@ -10,6 +10,7 @@ query and its reading, the save refuses another reading (nothing signed, no key 
 
 from __future__ import annotations
 
+import json
 import uuid
 
 import pytest
@@ -89,3 +90,60 @@ def test_the_digest_does_not_depend_on_key_order_and_covers_the_query():
     assert a == evidence_scope.reading_sha256("q", {"expand": True, "near": 10})
     assert a != evidence_scope.reading_sha256("q2", {"near": 10, "expand": True})
     assert len(evidence_scope.reading_sha256("\ud800", {})) == 64, "an unpaired surrogate is hashed, never a 500"
+
+
+@pytest.mark.parametrize("by_query", [True, False])
+def test_a_save_refused_at_the_last_check_makes_no_key_row1320(key_path, monkeypatch, by_query):  # noqa: F811
+    """Row 1320: an article set aside after the selection was read and before it is signed refuses the save; the install's
+    first key was made before that check, so a save that said nothing was written left a key file."""
+    from src.api import reporting
+    from src.database.models import Article
+    from src.database.session import session_scope
+
+    marker = "ky" + uuid.uuid4().hex[:10]
+    ids = _seed(marker, _WORDS)
+    real = reporting.iter_articles
+
+    def set_aside_then_read(db, wanted, **kw):
+        with session_scope() as s:
+            s.get(Article, ids[0]).quarantined = True
+        return real(db, wanted, **kw)
+
+    body = {"query": marker} if by_query else {"article_ids": ids}
+    with TestClient(app) as client:
+        monkeypatch.setattr(reporting, "iter_articles", set_aside_then_read)
+        r = client.post("/api/reports/evidence", json=body)
+        assert r.status_code == 409 and "Nothing was written" in r.json()["detail"], r.text
+        assert not key_path.exists(), "nothing was written, the key included"
+        monkeypatch.setattr(reporting, "iter_articles", real)
+        assert client.post("/api/reports/evidence", json=body).status_code == 200 and key_path.exists()
+
+
+def test_an_unusable_key_is_still_named_before_the_articles_are_read_row1320(key_path, monkeypatch):  # noqa: F811
+    from src.api import reporting
+
+    marker = "ky" + uuid.uuid4().hex[:10]
+    _seed(marker, _WORDS)
+    key_path.parent.mkdir(parents=True, exist_ok=True)
+    key_path.write_text("not a key", encoding="utf-8")
+    monkeypatch.setattr(reporting, "build_manifest", lambda *a, **k: pytest.fail("the scope was read first"))
+    with TestClient(app) as client:
+        r = client.post("/api/reports/evidence", json={"query": marker})
+    assert r.status_code == 409 and r.json()["detail"].startswith(reporting.KEY_UNUSABLE)
+
+
+@pytest.mark.parametrize("url", ["/api/reports/evidence/plan", "/api/reports/evidence", "/api/reports/methods"])
+@pytest.mark.parametrize("field", ["query", "case_name", "notes"])
+def test_half_a_surrogate_pair_is_refused_by_name_row1321(key_path, url, field):  # noqa: F811
+    """Row 1321: it cannot be written as UTF-8, so it was a server error (and, in a case name, left a new key behind)."""
+    if field == "notes" and not url.endswith("methods"):
+        pytest.skip("only the appendix has notes")
+    body = {"query": "climate", field: "x \ud83d"}
+    with TestClient(app) as client:
+        r = client.post(url, content=json.dumps(body), headers={"content-type": "application/json"})
+    assert r.status_code == 422 and r.json()["detail"] == evidence_scope.NOT_TEXT, r.text
+    assert not key_path.exists()
+
+
+def test_a_whole_emoji_is_not_refused_row1321():
+    evidence_scope.refuse_not_text("\U0001f600 climate", None, 5)

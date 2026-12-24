@@ -95,6 +95,8 @@
       if (typeof plan.ids_sha256 === "string" && /^[0-9a-f]{64}$/.test(plan.ids_sha256)) expected.ids_sha256 = plan.ids_sha256;
       // row 1314: and how the search was read (NEAR distances, added forms), which is signed too
       if (typeof plan.reading_sha256 === "string" && /^[0-9a-f]{64}$/.test(plan.reading_sha256)) expected.reading_sha256 = plan.reading_sha256;
+      // row 1319: and the dossier's own part of the file (its names, totals, places)
+      if (typeof plan.dossier_sha256 === "string" && /^[0-9a-f]{64}$/.test(plan.dossier_sha256)) expected.dossier_sha256 = plan.dossier_sha256;
       return Object.assign({}, scope, {expected});
     }
 
@@ -107,10 +109,16 @@
       // NEAR group in the search gives for itself
       const near = Number.isInteger(r.near) ? _evNum(r.near) : "";
       const given = (Array.isArray(r.near_in_query) ? r.near_in_query : []).filter(Number.isInteger).map((n) => _evNum(n)).join(", ");
-      const nearLine = !near ? "" : `<p class="muted">${esc(given
+      const facts = [];
+      if (near) facts.push(given
         ? tf("NEAR distance (words): {n} by default; given in the search: {list}.", {n: near, list: given})
-        : tf("NEAR distance (words): {n} by default.", {n: near}))}</p>`;
-      if (!r.expand) return `<p class="muted">${esc(t("Other languages are not added, as in Search: only the words as typed are searched."))}</p>` + nearLine;
+        : tf("NEAR distance (words): {n} by default.", {n: near}));
+      // row 1322: the limit on added forms and the exact mode are signed too
+      if (r.expand && Number.isInteger(r.forms_per_term)) facts.push(tf("Forms searched per word, at most: {n}.", {n: _evNum(r.forms_per_term)}));
+      else if (r.expand && r.literal_cap === false) facts.push(t("Searching every form of the concept."));
+      if (r.exact === true) facts.push(t("Accents and letter case must match exactly."));
+      const factLine = facts.length ? `<p class="muted">${esc(facts.join(" "))}</p>` : "";
+      if (!r.expand) return `<p class="muted">${esc(t("Other languages are not added, as in Search: only the words as typed are searched."))}</p>` + factLine;
       const terms = (r.expanded_terms || []).map((x) => {
         const langs = x.languages || {};
         // each word isolated (FSI…PDI) so a right-to-left form cannot reorder its neighbours
@@ -138,7 +146,14 @@
         const word = String(pin).replace(/:[^:]*$/, "");
         out += `<p class="muted">${esc("\u2068" + word + "\u2069: " + t("The sense you chose is not one this word belongs to, so it was ignored."))}</p>`;
       });
-      return out + nearLine;
+      // row 1322: a meaning chosen in Search that was applied, by its concept's name where the record holds one
+      const chosen = list(r.senses).map((pin) => {
+        const m = /^([\s\S]*):([^:]*)$/.exec(String(pin)) || [null, String(pin), ""];
+        const hit = (r.expanded_terms || []).find((x) => x && x.term === m[1]);
+        return "\u2068" + m[1] + "\u2069 (\u2068" + ((hit && hit.concept) || m[2]) + "\u2069)";
+      });
+      if (chosen.length) out += `<p class="muted">${esc(tf("Read with the meaning you chose: {terms}", {terms: chosen.join(", ")}))}</p>`;
+      return out + factLine;
     }
 
     // scope is the selection the file will be written for: the case name it carries is the
@@ -248,13 +263,15 @@
       return !!(err && err.status === 409 && typeof d === "string"
         && (d.indexOf("refused: the library changed while this was being made (a listed article") === 0
           || d.indexOf("refused: the library changed since the review") === 0   // row 1214: a search's review
-          || _evReadingChanged(err)));
+          || _evChangedPart(err)));
     }
 
-    // Row 1314: the search is read another way than its review showed (a new NEAR default, other added forms).
-    function _evReadingChanged(err) {
-      return !!(err && err.status === 409 && typeof err.detail === "string"
-        && err.detail.indexOf("refused: how the search is read changed since the review") === 0);
+    // What else changed since the review: "reading" (row 1314: the search is read another way, a new NEAR default or other
+    // added forms), "dossier" (row 1319: the item's names, totals or places), or "".
+    function _evChangedPart(err) {
+      const d = err && err.status === 409 && typeof err.detail === "string" ? err.detail : "";
+      if (d.indexOf("refused: how the search is read changed since the review") === 0) return "reading";
+      return d.indexOf("refused: the item's dossier changed since the review") === 0 ? "dossier" : "";
     }
 
     // Row 1135 (R1078): a search scope too large for one file is refused with its exact count, before anything is
@@ -262,7 +279,13 @@
     // methods appendix has no review step, so a changed list is said as the articles selected, not what a review showed.
     function evidenceScopeRefusal(err, tf, opts) {
       const d = err && err.detail;
-      if (_evReadingChanged(err)) return tf("How the search is read changed since the review (its NEAR distance, or the forms in other languages it adds), so the file would not say what the review showed. Nothing was written; try again.", {});
+      const part = _evChangedPart(err);
+      if (part === "dossier") return tf("The item's dossier changed since the review, so the file would not hold what the review showed. Nothing was written; try again.", {});
+      // row 1321
+      if (err && err.status === 422 && typeof d === "string" && d.indexOf("refused: the search, the case name or the notes hold") === 0) {
+        return tf("The search, the case name or the notes hold a character that cannot be written as text (half of a split emoji or symbol). Nothing was written; retype it and try again.", {});
+      }
+      if (part === "reading") return tf("How the search is read changed since the review (its NEAR distance, or the forms in other languages it adds), so the file would not say what the review showed. Nothing was written; try again.", {});
       if (_evListChanged(err)) {
         return (opts && opts.noReview)
           ? tf("The library changed while this was being made, so the file would not hold the articles you selected. Nothing was written; try again.", {})

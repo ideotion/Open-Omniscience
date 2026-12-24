@@ -435,3 +435,29 @@ def test_an_offline_checker_without_the_web_layer_gives_the_plain_verdict_row126
     bundle["manifest"]["case_name"] = "changed"
     monkeypatch.setitem(sys.modules, "src.api.country_wire", None)  # as if fastapi were not installed
     assert ev.verify_bundle(bundle) == (False, "signature does not match (manifest altered or wrong key)")
+
+
+def test_a_dossier_whose_own_content_changed_since_the_review_is_refused_row1319(client, db, seeded, lanes, key_path):  # noqa: F811
+    """Row 1319: the dossier's block (names, totals, places) is signed beside its articles; a place that changed after the
+    review, with the same articles, was signed unseen. Now refused (409, no key made), and the fresh review saves."""
+    from src.database.models import Place
+    from src.reporting import evidence_scope as es
+
+    body = {"dossier_qid": ZED, "lang": "en"}
+
+    def expected(p: dict) -> dict:
+        return {k: p[k] for k in ("articles", "left_out", "ids_sha256", "dossier_sha256")}
+
+    plan = client.post("/api/reports/evidence/plan", json=body).json()
+    assert client.post("/api/reports/evidence/plan", json=body).json()["dossier_sha256"] == plan["dossier_sha256"]
+    db.get(Place, ZED_PLACE).kind = "village"
+    db.commit()
+    r = client.post("/api/reports/evidence", json={**body, "expected": expected(plan)})
+    assert r.status_code == 409 and r.json()["detail"] == es.DOSSIER_CHANGED, r.text
+    assert not key_path.exists()
+    fresh = client.post("/api/reports/evidence/plan", json=body).json()
+    assert fresh["ids_sha256"] == plan["ids_sha256"], "the same articles"
+    ok = client.post("/api/reports/evidence", json={**body, "expected": expected(fresh)})
+    assert ok.status_code == 200 and es.dossier_sha256(ok.json()["manifest"]["dossier"]) == fresh["dossier_sha256"]
+    bad = client.post("/api/reports/evidence", json={**body, "expected": {**expected(fresh), "dossier_sha256": "x"}})
+    assert bad.status_code == 422
