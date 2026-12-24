@@ -356,14 +356,14 @@ def _read_state() -> dict[str, Any] | None:
         return None
 
 
-def claim_session(host: str, port: int, *, say: Callable[[str], None] = _LOG.info) -> dict[str, Any] | None:
+def claim_session(host: str, port: int, *, say: Callable[[str], None] | None = None) -> dict[str, Any] | None:
     """Claim this data folder's session records for the server about to start on ``host``:``port`` (row 1336). Returns the running session that already SERVES that
     address, and claims nothing then, or ``None``: start. Called first in ``serve``, before anything else is written; ``say`` tells the person
     that the start is waiting, once. Never raises."""
     said: list[str] = []
 
     def say_once(text: str) -> None:
-        if not said:
+        if not said and say is not None:
             said.append(text)
             say(text)
 
@@ -394,8 +394,10 @@ def _write_state(state: dict[str, Any]) -> None:
 
     Written only while the sentinel is this session's (row 1336, :mod:`src.monitoring.session_claim`): never over another running server's, and never by a closing
     session over the one that started after it."""
-    path = _state_path()
+    if session_claim.other_session() is not None:
+        return  # before the lock, whose file is the other server's too
     try:
+        path = _state_path()
         with file_lock(path):  # the look and the swap in one hold, as a claim takes it: a closing session never puts its own end over a claim made in between
             if session_claim.may_write(_read_state()):
                 atomic_replace(path, json.dumps(state, indent=1), fsync=False)
