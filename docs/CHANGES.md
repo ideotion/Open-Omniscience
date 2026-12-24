@@ -55,6 +55,14 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
 - **Moved clauses in tracked laws** (R1136): Tracked laws: when a new version only moves text around, it is recorded
   as reordered and gets no summary or flag, so a clause that moves from one section to another (for example from
   'prohibited' to 'permitted') is not reported as a change. 0.8 will flag such versions.
+- **Windows shortcuts after an uninstall** (row 1296): On Windows, the app's own uninstall (from Settings, or by
+  declining the legal terms at first launch) leaves the two shortcuts the installer made, Open Omniscience on the
+  Desktop and in the Start menu. They point at the removed folder and can be deleted by hand; running install.ps1
+  -Uninstall also removes them. Affected: 0.3.0 to 0.7.0.
+- **A log folder outside the install folder** (row 1298): Uninstalling does not erase the app's log folder when it is
+  outside the app's install folder: a folder set with OO_AUDIT_DIR, or, for a pip install, the audit folder next to
+  the installed package. Delete the app's log files there by hand (api.log and the other .log files, rotated copies
+  included), knowing a plain delete does not overwrite them. Affected: 0.7.0.
 
 ### Updating from 0.6.0
 
