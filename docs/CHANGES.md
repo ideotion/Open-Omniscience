@@ -208,6 +208,12 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   disk on most computers, not only in memory, and deletes it when you stop the app with Ctrl-C. Closing the terminal
   window, or ending the launcher another way, leaves the folder behind (its name starts with oo-ephemeral-). Stop it
   with Ctrl-C. Affected: 0.2.0 to 0.6.0.
+- **Unencrypted copies left after encrypting a library** (rows 1390, 1497): If you encrypted a library that already
+  had content, look in its data folder for older unencrypted copies: files named `pre-encrypt-….db` and
+  `pre-restore-….db`. In this release the encryption panel's "Every store is encrypted" says too much: it covers the
+  app's own stores, not these copies, and it does not mention the `pre-restore` ones. Delete them once your library
+  opens with its passphrase. Do not delete `anchors.db` or the `keys` folder: the app uses them, and they can also be
+  unencrypted. The files are left in 0.2.0 to 0.6.0.
 - **Search text in a local log** (row 1237): searches and exports write the search text into the local log file
   `audit/api.log` in the app's own folder, which is not encrypted, with up to five older copies beside it (`api.log.1`
   to `api.log.5`). A panic wipe does not remove them. To remove them, close the app and delete those files. A fix that
