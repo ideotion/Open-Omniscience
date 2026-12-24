@@ -587,7 +587,7 @@ def _renew(state: dict[str, Any], s, kind: int, rows: list[Row], alpha3: str, la
         gone = [r for r in page if r[1] not in here]
         if not gone:
             continue
-        _tell_the_others(s, alpha3, [(osm_type, oid, lat, lon) for _id, oid, _kind, lat, lon in gone])
+        _tell_the_others(s, alpha3, [(osm_type, oid, lat, lon) for rid, oid, _kind, lat, lon in gone if rid != top])
         for r in gone:
             if r[0] == top:
                 state["delete_last"].append(top)
@@ -1026,7 +1026,14 @@ def _finish(state: dict[str, Any], alpha3: str, path: Path, hdr, rings: bytes, r
     with lane_work(stopping), store.lane_session("osm") as s:
         row = s.query(OsmCountry).filter_by(alpha3=alpha3).one()
         _take_corrections(state, row)
-        _drop(runner(s), state["delete_last"])
+        sql = runner(s)
+        if last := state["delete_last"]:
+            # The others are told of it now that it goes: one read while it was still here counted it as stored with this country.
+            _tell_the_others(s, alpha3, [tuple(r) for r in sql(
+                f"SELECT osm_type, osm_id, lat, lon FROM osm_objects WHERE id IN ({','.join('?' * len(last))}) AND country_alpha3 = ?",  # noqa: S608  # nosec B608 # marks only
+                (*last, alpha3),
+            )])
+        _drop(sql, last)
         counts: dict[str, Any] = {k: v for k, v in state["counts"].items() if k != "extended_bytes"}
         if state["shared"]:
             counts["shared"] = state["shared"]

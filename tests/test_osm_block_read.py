@@ -496,6 +496,26 @@ def test_what_a_second_read_gives_up_is_missing_from_the_country_that_shared_it(
         assert said[key] == 2 and said["shared"]["ZZZ"] == {"n": 1, "w": 0, "r": [100]}
 
 
+def test_the_object_kept_to_the_end_is_told_to_the_others_when_it_goes(osm_lane_dir, small_pieces):
+    """The row with the highest number stays until the read ends. A country read in between counts it as stored here, so it is told then."""
+    B.read_country(_file(osm_lane_dir), "ZZ")
+    with store.lane_session("osm") as s:
+        s.execute(sa.text("UPDATE osm_objects SET id = 9999 WHERE osm_type = 'n' AND osm_id = 6"))
+    path = _file(osm_lane_dir, "new.osm.pbf", size=2, **_newer())
+    while True:
+        stopping, progress = _stop_after(3)
+        with pytest.raises(B.ReadStopped):
+            B.read_country(path, "ZZ", readers=1, stopping=stopping, on_progress=progress)
+        if json.loads(_country()["blob_json"])[B.STATE_KEY]["delete_last"]:
+            break
+    assert ("n", 6) in _rows()
+    _other({}, n=1)
+    B.read_country(path, "ZZ", readers=1)
+    assert ("n", 6) not in _rows()
+    counts, state = _of_other()
+    assert counts["missing"] == 1 and state["lost"] == 1 and counts["shared"]["ZZZ"]["n"] == 0
+
+
 def test_what_was_lost_while_a_country_was_being_read_is_on_its_row_when_it_ends(osm_lane_dir, small_pieces):
     path = _file(osm_lane_dir, size=2)
     stopping, progress = _stop_after(4)
