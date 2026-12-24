@@ -262,7 +262,7 @@ class _Server:
         script.write_text(_SERVER, encoding="utf-8")
         env = {k: v for k, v in os.environ.items() if not k.startswith(("OO_", "DATABASE_URL"))}
         env |= {"OO_DATA_DIR": str(tmp_path / "data"), "OO_NO_SCHEDULER": "1", "OO_AUTOSEED": "0", "OO_LLM_AUTOSTART": "0", "OO_DB_PLAINTEXT": "1", "OO_AUDIT_DIR": str(tmp_path / "logs"),
-                "PYTHONPATH": str(_ROOT), "HOME": str(tmp_path)}
+                "OO_AUDIT_EARLIER_DIR": str(tmp_path / "logs"), "PYTHONPATH": str(_ROOT), "HOME": str(tmp_path)}
         self.out = (tmp_path / "out.txt").open("w+", encoding="utf-8")
         self.process = subprocess.Popen([sys.executable, str(script), str(self.port), str(self.said), str(lasts)], env=env, cwd=_ROOT, stdout=self.out, stderr=self.out)
         deadline = time.monotonic() + 120

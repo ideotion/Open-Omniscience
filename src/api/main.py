@@ -1221,7 +1221,7 @@ async def lifespan(app: FastAPI):
     try:
         from src.api import control_lane as _control_lane
 
-        await _asyncio.to_thread(_control_lane.finish_wipes, lambda text: print(text, flush=True))
+        await _asyncio.to_thread(_control_lane.finish_wipes)
     except Exception as exc:  # noqa: BLE001 - the wait at the process's end is still there
         log_failure(logger, "could not wait for the emergency wipe at the shutdown", exc, level=logging.WARNING)
 

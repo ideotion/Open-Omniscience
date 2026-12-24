@@ -187,7 +187,12 @@ def wiping() -> bool:
     return _WIPE.busy()
 
 
-def finish_wipes(say: Callable[[str], None]) -> None:
+def _say(text: str) -> None:
+    sys.stdout.write(text + "\n")
+    sys.stdout.flush()
+
+
+def finish_wipes(say: Callable[[str], None] = _say) -> None:
     """Let an emergency wipe that is still erasing finish, however long it takes. Called first by the app's own shutdown step, on a thread, which has no time limit and
     runs before uvicorn sends itself the stop signal again (row 1358: with a stop signal the process ended there, 30 s after it, with the wipe in the middle), and
     once more when the server has ended, for one that began meanwhile. In that second wait a stop signal ends it, and so does another Ctrl-C where the program hears it:
@@ -209,10 +214,5 @@ _WAITED = threading.Event()
 @atexit.register
 def _finish_wipes_at_exit() -> None:
     """For a server started another way than ``src.api.main``'s own ``serve`` (``python -m uvicorn``): Python ends the lanes' daemon threads right after this."""
-
-    def say(text: str) -> None:
-        sys.stdout.write(text + "\n")
-        sys.stdout.flush()
-
     if not _WAITED.is_set():
-        finish_wipes(say)
+        finish_wipes()
