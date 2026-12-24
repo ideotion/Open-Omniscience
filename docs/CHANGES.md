@@ -51,9 +51,9 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   (`audit/source_management_api.log`, `audit/source_manager.log`), the discovery topic and the addresses it found
   (`audit/duckduckgo.log`), the words of errors over text sent to the keyword tools (`audit/api.keyword.log`,
   `audit/api.log`), and a tracked Wikipedia page's title and the data folder's path (`audit/api.log`). These files are
-  not encrypted, and a panic wipe does not remove them; to remove them, close the app and delete the log files in its
-  `audit` folder. The words stay in the old logs until 0.8, which rewrites past lines without them. Affected: 0.2.0 to
-  0.7.0.
+  not encrypted. The panic wipe removes them from 0.7.0 on (row 1238), not before; to remove them yourself, close the
+  app and delete the log files in its `audit` folder. The words stay in the old logs until 0.8, which rewrites past
+  lines without them. Affected: 0.2.0 to 0.7.0.
 - **Moved clauses in tracked laws** (R1136): Tracked laws: when a new version only moves text around, it is recorded
   as reordered and gets no summary or flag, so a clause that moves from one section to another (for example from
   'prohibited' to 'permitted') is not reported as a change. 0.8 will flag such versions.
