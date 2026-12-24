@@ -5597,13 +5597,15 @@ def _panic_cli(*, force: bool, one_of_both: bool = False) -> None:
         _plain_sentence,
         plaintext_store_sentences,
     )
-    from src.safety.data_scope import stores_in
+    from src.safety.data_scope import named_places, stores_in
 
     target = data_dir_path()  # named, never made or checked: data_dir() raises when the marked drive is not there (R809)
     from src.api import _panic_precheck
 
     was_there = _panic_precheck.target_was_there  # an unmarked drive that is not connected: what is erased elsewhere is never "wiped" for it
+    named = named_places()
     left, notes = ([], []) if one_of_both else _library_elsewhere(target)
+    not_there = None if one_of_both else _library_not_there(target)
     for line in [*notes, *([] if force else left)]:  # before anything is erased: what goes with it, and what it will not reach
         print(line)
     if not force:
@@ -5704,7 +5706,8 @@ def _panic_cli(*, force: bool, one_of_both: bool = False) -> None:
     if report.get("drive_lost"):
         sys.exit(1)  # R809: the data drive went away during the erase (its sentence leads report["limit"] above)
     if not one_of_both:
-        left, _notes = _library_elsewhere(target, after=True)
+        left, _notes = _library_elsewhere(target, after=True, named=named)
+        left += [not_there] if not_there else []
     for line in left:
         print("THE ERASE IS NOT COMPLETE: " + line)
     doubt = holder == "held" or any(report.get(k) for k in (
@@ -5724,6 +5727,21 @@ def _is_unused_default(target: Path) -> bool:
     return LAUNCH.recorded is None and not LAUNCH.file_unreadable and not os.environ.get(DATA_DIR) and not target.is_symlink()
 
 
+def _library_not_there(target: Path) -> str | None:
+    """The library in use is a file outside ``target`` (``DATABASE_URL``) and is not there: said, for its drive may not be connected."""
+    from src.launch_env import inside
+    from src.safety import crypto_erase
+
+    try:
+        db = crypto_erase._resolve(None).get("main_db")
+    except Exception:  # noqa: BLE001 - the erase's own report is then all there is to go by
+        return None
+    if db is None or os.path.lexists(db) or not Path(db).name or inside(Path(db), target) or str(db).startswith((":", "file:")):
+        return None
+    return (f"the library's file, {db}, is not there now, so it was not erased. If you erased it before, nothing is left of it. If it is on "
+            "a drive that is not connected, it is still on that drive.")
+
+
 def _main_db_file() -> Path | None:
     """The main database's file, when there is one before the erase; None when that cannot be told."""
     from src.safety import crypto_erase
@@ -5735,13 +5753,20 @@ def _main_db_file() -> Path | None:
         return None
 
 
-def _library_elsewhere(target: Path, *, after: bool = False) -> tuple[list[str], list[str]]:
+def _library_elsewhere(target: Path, *, after: bool = False, named: list | None = None) -> tuple[list[str], list[str]]:
     """What an erase of ``target`` leaves on this install, in the folder it records or in the default one: ``(left, notes)``.
     ``left``: a library, keys or another store, which makes the erase not complete. ``notes``: what is only good to know. ``after``:
-    asked again once the erase ran, when a folder inside ``target`` has gone with it. Named only, never erased."""
+    asked again once the erase ran, when a folder inside ``target`` has gone with it; ``named`` is then what
+    :func:`src.safety.data_scope.named_places` answered before it. Named only, never erased."""
     from src.launch_env import holds_library, inside, may_hold_library, same_folder
     from src.paths import APP_DIRNAME, LAUNCH
-    from src.safety.data_scope import folder_scope, named_places_left, owned_names, stores_in
+    from src.safety.data_scope import (
+        folder_scope,
+        named_places,
+        named_places_left,
+        owned_names,
+        stores_in,
+    )
 
     left: list[str] = []
     notes: list[str] = []
@@ -5764,7 +5789,7 @@ def _library_elsewhere(target: Path, *, after: bool = False) -> tuple[list[str],
         elif not after and owned_names(folder):
             notes.append(f"{folder}, {called}, holds no library. The app's small files there, such as its error list, are not erased: "
                          "add --both to erase them too.")
-    if (others := named_places_left([target], before=not after)):
+    if (others := named_places_left(named_places() if named is None else named, [target], before=not after)):
         left.append(f"{LAUNCH.file} also names {', '.join(others)}, which this start does not use, and this erase does not touch it.")
     if "XDG_DATA_HOME" in LAUNCH.left_aside:
         for _name, place in LAUNCH.elsewhere:

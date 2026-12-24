@@ -187,8 +187,8 @@ def _place(name: str, value: str, folder: Path) -> str:
         return head + str(folder / rest)
     try:
         path = Path(value).expanduser()
-    except RuntimeError as exc:
-        raise _NotPlain from exc
+    except RuntimeError:
+        raise _NotPlain from None
     return str(path if path.is_absolute() else folder / path)
 
 

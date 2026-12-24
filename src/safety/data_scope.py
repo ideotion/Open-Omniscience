@@ -499,33 +499,40 @@ def stores_in(folder: Path) -> list[str] | None:
     return found
 
 
-def named_places_left(erased: list[Path], *, before: bool = False) -> list[str]:
-    """What ``oo.env`` names (``DATABASE_URL``, ``OO_COLUMNAR_DIR``) that a start did not use, and that may still hold data once the
-    folders in ``erased`` are gone: each name, with its place when that is a file or a folder. A place that is not there counts when
-    the folder it would be in is not there either: its drive may not be connected. ``before``: asked before the erase, when a place
-    inside ``erased`` is still there and will go with it."""
-    from src.launch_env import inside
+def named_places() -> list[tuple[str, Path | None, bool]]:
+    """What ``oo.env`` names (``DATABASE_URL``, ``OO_COLUMNAR_DIR``) that this start did not use: the name, its place (None when that
+    is not a file or a folder), and whether something is there now. Asked before an erase, for :func:`named_places_left`."""
     from src.paths import LAUNCH
 
-    out: list[str] = []
+    out: list[tuple[str, Path | None, bool]] = []
     for name in ("DATABASE_URL", "OO_COLUMNAR_DIR"):
-        if name not in LAUNCH.left_aside:
+        if name in LAUNCH.left_aside:
+            places: list[Path | None] = [p for n, p in LAUNCH.elsewhere if n == name]
+            out += [(name, p, p is not None and os.path.lexists(p)) for p in places or [None]]
+    return out
+
+
+def named_places_left(named: list[tuple[str, Path | None, bool]], erased: list[Path], *, before: bool = False) -> list[str]:
+    """Which of ``named`` may still hold data once the folders in ``erased`` are gone, in words. What was there and has gone was
+    erased; what was not there to begin with may be on a drive that is not connected. ``before``: asked before the erase, when a place
+    inside ``erased`` is still there and will go with it."""
+    from src.launch_env import inside
+
+    out: list[str] = []
+    for name, place, was_there in named:
+        if place is None:
+            out.append(name)  # nothing more is known of it
             continue
-        places = [p for n, p in LAUNCH.elsewhere if n == name]
-        if not places:
-            out.append(name)  # not a file here: nothing more is known of it
-        for place in places:
-            within = any(_same(place, e) or inside(place, e) for e in erased)
-            if before and within:
-                continue
-            if place.is_dir():
-                left = stores_in(place) != []
-            elif os.path.lexists(place):
-                left = True
-            else:
-                left = not place.parent.is_dir() and not within
-            if left:
+        within = any(_same(place, e) or inside(place, e) for e in erased)
+        if before and within:
+            continue
+        if place.is_dir():
+            if stores_in(place) != []:
                 out.append(f"{name} ({place})")
+        elif os.path.lexists(place):
+            out.append(f"{name} ({place})")
+        elif not was_there and not within:
+            out.append(f"{name} ({place}, which is not there now: its drive may not be connected)")
     return out
 
 

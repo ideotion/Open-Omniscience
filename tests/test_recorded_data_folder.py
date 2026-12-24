@@ -459,6 +459,30 @@ def test_an_erase_of_both_names_a_database_or_store_that_the_file_names_and_was_
     assert f"DATABASE_URL ({kept})" in r.stdout and f"OO_COLUMNAR_DIR ({store})" in r.stdout
 
 
+@pytest.mark.parametrize("both", [False, True])
+def test_a_named_place_that_was_not_there_is_said_though_its_mount_folder_is(install, both):
+    db = install.library(install.default)
+    mount = install.tmp / "mnt"
+    mount.mkdir()
+    line = f"export DATABASE_URL={shlex.quote('sqlite:///' + (mount / 'real.db').as_posix())}\n"
+    if both:
+        install.library(install.chosen)
+        line += f"export OO_DATA_DIR={shlex.quote(str(install.chosen))}\n"
+    (install.app / "oo.env").write_text(line, encoding="utf-8")
+    r = install.panic(*(["--both"] if both else []))
+    assert r.returncode == 3 and not db.exists(), r.stdout + r.stderr
+    assert f"{mount / 'real.db'}, which is not there now" in r.stdout
+
+
+def test_a_library_in_use_that_is_not_there_is_no_success(install):
+    (install.default / "keys").mkdir(parents=True)
+    (install.default / "keys" / "custody_ed25519.pem").write_text("k", encoding="utf-8")
+    (install.tmp / "mnt").mkdir()
+    db = install.tmp / "mnt" / "real.db"
+    r = install.panic(DATABASE_URL="sqlite:///" + db.as_posix())
+    assert r.returncode == 3 and f"the library's file, {db}, is not there now" in r.stdout, r.stdout + r.stderr
+
+
 def test_a_place_the_file_names_inside_the_erased_folder_is_not_said_to_be_left(install):
     db = install.library(install.chosen)
     (install.app / "oo.env").write_text(
