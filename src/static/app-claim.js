@@ -468,7 +468,7 @@
         if (out) out.innerHTML = claimExportDoneHtml(rep, t, tf);
       } catch (e) {
         const msg = (e && e.message) || String(e);
-        status.textContent = t("The bundle could not be written:") + " " + msg;
+        status.textContent = t("The bundle could not be written:") + " " + ooServerText(msg);
       } finally {
         if (btn) btn.disabled = false;
       }

@@ -54,6 +54,7 @@ from src.reporting.evidence_scope import (
     refuse_not_text,
 )
 from src.reporting.methods import METHODS_SCHEMA, build_methods_markdown
+from src.reporting.signed_read import SignedRead, signed_read
 
 router = APIRouter(prefix="/api/reports", tags=["reporting"])
 
@@ -153,17 +154,18 @@ class EvidenceRequest(SearchReading):
     expected: EvidenceExpected | None = None
 
 
-def _dossier(req, db):
+def _dossier(req, read: SignedRead):
     """The dossier selection for ``req.dossier_qid``, or None when the request names no dossier."""
     if not req.dossier_qid:
         return None
     if req.article_ids or req.query or req.filters is not None:
         raise HTTPException(status_code=400, detail="Provide a dossier_qid, or article_ids or a query, not both.")
-    from src.reporting.dossier_evidence import dossier_selection
+    from src.reporting.dossier_evidence import dossier_selection, read_separately
 
-    sel = dossier_selection(db, req.dossier_qid.strip().upper(), req.lang or "en")
+    sel = dossier_selection(read.db, req.dossier_qid.strip().upper(), req.lang or "en")
     if sel is None:
         raise HTTPException(status_code=400, detail="dossier_qid is not a Wikidata item id (Q followed by digits).")
+    read.separately = read_separately(sel.block)  # row 1525: a lane's own store is another file
     return sel
 
 
@@ -179,31 +181,32 @@ def export_evidence(req: EvidenceRequest, db: Session = Depends(get_db)) -> dict
 
     refuse_when_split()  # R1046 (row 1090): covers every part of the library or is not made
     _refuse_not_text(req)
-    dossier = _dossier(req, db)
-    # A dossier with no joined article is still a dossier (its Places, lane pages and map
-    # objects are the record), so it is exported with zero items rather than refused.
-    if dossier is None:
-        # Row 1135 (R1078): every article of the scope or a refusal naming the exact count, never the best 20,000;
-        # read in chunks, so the scope's stored text is never held at once.
-        ids, scope, listed = _selection(req, db)
-        if not any_stored(db, ids):
-            raise HTTPException(status_code=404, detail="No matching articles to export.")
+    with signed_read(db, mentions_view=bool(req.dossier_qid)) as read:  # row 1525: one state of the library for every read below
+        dossier = _dossier(req, read)
+        # A dossier with no joined article is still a dossier (its Places, lane pages and map
+        # objects are the record), so it is exported with zero items rather than refused.
+        if dossier is None:
+            # Row 1135 (R1078): every article of the scope or a refusal naming the exact count, never the best 20,000;
+            # read in chunks, so the scope's stored text is never held at once.
+            ids, scope, listed = _selection(req, read.db)
+            if not any_stored(read.db, ids):
+                raise HTTPException(status_code=404, detail="No matching articles to export.")
 
-    if dossier is not None:
-        # row 1188: the dossier's save is checked against its review, as a list's is
-        _check_expected(req, dossier.article_ids, dossier.left_out or {"quarantined": 0, "source_being_deleted": 0})
-        # row 1319: and so is the dossier itself, whose names, totals and places can change while its articles do not
-        if req.expected is not None and req.expected.dossier_sha256 not in (None, dossier_sha256(dossier.block)):
-            raise HTTPException(status_code=409, detail=DOSSIER_CHANGED)
-        # row 1188: each joined article gated again as it is read; one set aside or leaving since the selection would
-        # leave the file short of it, so that is refused (409), never signed
-        listed = {"count": len(dossier.article_ids), "left_out": dossier.left_out or {}}
-        try:
-            return _sign(iter_articles(db, dossier.article_ids, regate=True), case_name=req.case_name,
-                         dossier=dossier.block, listed=listed, expected=req.expected)
-        except ScopeIncomplete as exc:
-            raise HTTPException(status_code=409, detail=LIST_CHANGED) from exc
-    return _signed_scope(db, ids, scope, req.case_name, listed=listed, expected=req.expected)
+        if dossier is not None:
+            # row 1188: the dossier's save is checked against its review, as a list's is
+            _check_expected(req, dossier.article_ids, dossier.left_out or {"quarantined": 0, "source_being_deleted": 0})
+            # row 1319: and so is the dossier itself, whose names, totals and places can change while its articles do not
+            if req.expected is not None and req.expected.dossier_sha256 not in (None, dossier_sha256(dossier.block)):
+                raise HTTPException(status_code=409, detail=DOSSIER_CHANGED)
+            # row 1188: each joined article gated again as it is read; one set aside or leaving since the selection would
+            # leave the file short of it, so that is refused (409), never signed
+            listed = {"count": len(dossier.article_ids), "left_out": dossier.left_out or {}}
+            try:
+                return _sign(iter_articles(read.db, dossier.article_ids, regate=True), case_name=req.case_name,
+                             dossier=dossier.block, listed=listed, expected=req.expected, read=read)
+            except ScopeIncomplete as exc:
+                raise HTTPException(status_code=409, detail=LIST_CHANGED) from exc
+        return _signed_scope(read, ids, scope, req.case_name, listed=listed, expected=req.expected)
 
 
 @router.post("/evidence/plan")
@@ -219,16 +222,18 @@ def plan_evidence(req: EvidenceRequest, db: Session = Depends(get_db)) -> dict:
 
     refuse_when_split()  # R1046 (row 1090): covers every part of the library or is not made
     _refuse_not_text(req)
-    dossier = _dossier(req, db)
-    scope = listed = None
-    if dossier is not None:
-        ids = dossier.article_ids
-        listed = {"count": len(ids), "left_out": dossier.left_out or {}}  # row 1188
-    else:
-        ids, scope, listed = _selection(req, db)
-    n_articles, n_sources = _count_articles_and_sources(db, list(ids))
-    if not n_articles and dossier is None:
-        raise HTTPException(status_code=404, detail="No matching articles to export.")
+    with signed_read(db, mentions_view=bool(req.dossier_qid)) as read:  # row 1525: the counts below are of the very set named
+        dossier = _dossier(req, read)
+        scope = listed = None
+        if dossier is not None:
+            ids = dossier.article_ids
+            listed = {"count": len(ids), "left_out": dossier.left_out or {}}  # row 1188
+        else:
+            ids, scope, listed = _selection(req, read.db)
+        n_articles, n_sources = _count_articles_and_sources(read.db, list(ids))
+        if not n_articles and dossier is None:
+            raise HTTPException(status_code=404, detail="No matching articles to export.")
+        read.check()
     state, pub = signing_key_state()
     extra: dict = {}
     if dossier is not None:
@@ -566,7 +571,7 @@ def _refuse_not_text(req, *more) -> None:
 
 
 def _sign(articles, *, case_name: str | None, dossier: dict | None = None, scope: dict | None = None,
-          listed: dict | None = None, expected: EvidenceExpected | None = None) -> dict:
+          listed: dict | None = None, expected: EvidenceExpected | None = None, read: SignedRead) -> dict:
     """The signed bundle, by the key the review named (``expected.signer``) or not at all. Row 1320: the articles are read, and checked a last time, before an install's FIRST key is made,
     so a save refused there leaves no key file; a key file that is there is loaded first, so an unusable one is named
     before a large scope is read."""
@@ -574,7 +579,8 @@ def _sign(articles, *, case_name: str | None, dossier: dict | None = None, scope
     named = expected.signer if expected is not None else None
     if named is not None and named != ("none" if key is None else public_key_hex(key)):
         raise HTTPException(status_code=409, detail=SIGNER_CHANGED)
-    manifest = build_manifest(articles, case_name=case_name, dossier=dossier, scope=scope, listed=listed)
+    manifest = build_manifest(articles, case_name=case_name, dossier=dossier, scope=scope, listed=listed, library_read=read.record())
+    read.check()  # row 1525: past the limit nothing is signed and no key is made
     if key is None:
         try:
             key = _signing_key(only_new=named == "none")  # one put there while the articles were read is not the one named
@@ -583,22 +589,22 @@ def _sign(articles, *, case_name: str | None, dossier: dict | None = None, scope
     return sign_manifest(manifest, key)
 
 
-def _signed_scope(db, ids: list[int], scope: dict | None, case_name: str | None, *, listed: dict | None = None,
+def _signed_scope(read: SignedRead, ids: list[int], scope: dict | None, case_name: str | None, *, listed: dict | None = None,
                   expected: EvidenceExpected | None = None) -> dict:
     """Sign the selection, read in chunks: each article's text is hashed and let go before the next chunk is read.
 
     For a search, ``scope.match_count`` is the number of ids the search matched; an article removed or set aside
     between that read and its chunk would leave the file short of it, so that is refused (409), never signed."""
-    articles = iter_articles(db, ids, regate=True)
+    articles = iter_articles(read.db, ids, regate=True)
     if scope is None:
         # row 1178: the listed articles the gate kept, each gated again as it is read; one set aside or leaving since
         # the review would leave the file short of what it showed, so that is refused (409), never signed
         try:
-            return _sign(articles, case_name=case_name, listed=listed, expected=expected)
+            return _sign(articles, case_name=case_name, listed=listed, expected=expected, read=read)
         except ScopeIncomplete as exc:
             raise HTTPException(status_code=409, detail=LIST_CHANGED) from exc
     try:
-        return _sign(articles, case_name=case_name, scope=scope, expected=expected)
+        return _sign(articles, case_name=case_name, scope=scope, expected=expected, read=read)
     except ScopeIncomplete as exc:  # only the scope's own check: any other error stays what it is
         raise HTTPException(status_code=409, detail=SCOPE_CHANGED) from exc
 
@@ -632,42 +638,44 @@ def export_methods(req: MethodsRequest, db: Session = Depends(get_db)) -> dict:
 
     _refuse_not_text(req, req.notes)
 
-    # Row 1135/1136 (R1078/R1079): the same selection as the evidence bundle, every match or a refusal naming the
-    # exact count; read in chunks, so the appendix never holds the scope's stored text at once.
-    ids, scope, listed = _selection(req, db)
-    if not any_stored(db, ids):
-        raise HTTPException(status_code=404, detail="No matching articles.")
+    with signed_read(db) as read:  # row 1525: the appendix and its bundle are read from one state of the library
+        # Row 1135/1136 (R1078/R1079): the same selection as the evidence bundle, every match or a refusal naming the
+        # exact count; read in chunks, so the appendix never holds the scope's stored text at once.
+        ids, scope, listed = _selection(req, read.db)
+        if not any_stored(read.db, ids):
+            raise HTTPException(status_code=404, detail="No matching articles.")
 
-    corpus_total = (
-        db.query(func.count(Article.id)).filter(not_a_stand_in_article()).scalar() or 0
-    )  # a stand-in is no article of the corpus
-    row = db.query(func.min(Article.published_at), func.max(Article.published_at)).first()
-    lo, hi = row if row is not None else (None, None)
-    counted = _Counted(iter_articles(db, ids, regate=True))
-    markdown = build_methods_markdown(
-        counted,
-        query=req.query if scope is not None else None,
-        case_name=req.case_name,
-        notes=req.notes,
-        corpus_total=corpus_total,
-        corpus_range=(
-            lo.date().isoformat() if lo else None,
-            hi.date().isoformat() if hi else None,
-        ),
-        ids_given=None if scope is not None else len(set(req.article_ids or [])),
-        left_out=(listed or {}).get("left_out"),
-        reading=(scope or {}).get("reading"),
-        filters=(scope or listed or {}).get("filters"),
-        shown=(listed or {}).get("shown"),
-    )
-    if counted.n != len(ids):
-        raise HTTPException(status_code=409, detail=SCOPE_CHANGED if scope is not None else LIST_CHANGED)
-    out: dict = {
-        "schema": METHODS_SCHEMA,
-        "case_name": req.case_name,
-        "article_count": counted.n,
-        "markdown": markdown,
-    }
-    if req.include_bundle:
-        out["bundle"] = _signed_scope(db, ids, scope, req.case_name, listed=listed, expected=req.expected)
+        corpus_total = (
+            read.db.query(func.count(Article.id)).filter(not_a_stand_in_article()).scalar() or 0
+        )  # a stand-in is no article of the corpus
+        row = read.db.query(func.min(Article.published_at), func.max(Article.published_at)).first()
+        lo, hi = row if row is not None else (None, None)
+        counted = _Counted(iter_articles(read.db, ids, regate=True))
+        markdown = build_methods_markdown(
+            counted,
+            query=req.query if scope is not None else None,
+            case_name=req.case_name,
+            notes=req.notes,
+            corpus_total=corpus_total,
+            corpus_range=(
+                lo.date().isoformat() if lo else None,
+                hi.date().isoformat() if hi else None,
+            ),
+            ids_given=None if scope is not None else len(set(req.article_ids or [])),
+            left_out=(listed or {}).get("left_out"),
+            reading=(scope or {}).get("reading"),
+            filters=(scope or listed or {}).get("filters"),
+            shown=(listed or {}).get("shown"),
+            library_read=read.record(),
+        )
+        if counted.n != len(ids):
+            raise HTTPException(status_code=409, detail=SCOPE_CHANGED if scope is not None else LIST_CHANGED)
+        out: dict = {
+            "schema": METHODS_SCHEMA,
+            "case_name": req.case_name,
+            "article_count": counted.n,
+            "markdown": markdown,
+        }
+        if req.include_bundle:
+            out["bundle"] = _signed_scope(read, ids, scope, req.case_name, listed=listed, expected=req.expected)
     return out
