@@ -80,6 +80,10 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   hash. A backup made to mislead can therefore make the methods appendix print a wrong "Content SHA-256", and can make
   a genuine text look already stored, so that it is skipped (0.2.0 on). "Record gaps" in the custody log signs such a
   hash without checking it (0.4.0 on). No verification passes falsely. Restore only backups you trust.
+- **A dossier's signed file can be newer than its review** (row 1319): when the signed evidence file of an item's
+  dossier is saved, only its articles are compared with the review. If the dossier's own names, totals or places
+  change between the review and the save, the file holds the newer ones. Compare the file with the dossier page after
+  saving. Affected: 0.6.0 and 0.7.0.
 
 ### Updating from 0.6.0
 
