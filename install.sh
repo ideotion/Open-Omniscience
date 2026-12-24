@@ -894,30 +894,34 @@ _oo_devino() {   # "device:inode" of $1 itself (a link is never followed); fails
     else out="$(stat -f '%d:%i' -- "$1" 2>/dev/null)" || return 1; fi
     case "$out" in *[!0-9:]*|"") return 1 ;; *:*) printf '%s' "$out" ;; *) return 1 ;; esac
 }
-_oo_mounts() {   # the mount points a mountinfo file ($1) lists, one per line ("/" left out); empty where none can be read
+_oo_mounts() {   # the mount points a mountinfo file ($1) lists, one per line, as the kernel escapes them ("/" left out)
     local mi="$1" _a _b _c _d f _rest
     [ -r "$mi" ] || return 0
-    while read -r _a _b _c _d f _rest; do   # field 5 is the mount point, with space, tab, newline and \ as octal escapes
-        # \NNN always has three digits, but printf %b reads \0 and up to three more: "\0402" (a space, then 2) would eat
-        # the 2, so \0 becomes \00 first
-        if [ -n "$f" ] && [ "$f" != "/" ]; then printf '%b\n' "${f//\\0/\\00}"; fi
+    while read -r _a _b _c _d f _rest; do   # field 5: space, tab, newline and backslash written as \040 \011 \012 \134
+        if [ -n "$f" ] && [ "$f" != "/" ]; then printf '%s\n' "$f"; fi
     done < "$mi"
 }
-OO_MOUNTS="$(_oo_mounts /proc/self/mountinfo 2>/dev/null || true)"
-_oo_is_mount() {   # $1 (an absolute, resolved path) is a mount point
-    local m
+OO_MOUNTS=""
+OO_MOUNTINFO=/proc/self/mountinfo   # set here, never taken from the environment (the tests point it at a file after sourcing)
+_oo_read_mounts() { OO_MOUNTS="$(_oo_mounts "$OO_MOUNTINFO" 2>/dev/null || true)"; }
+_oo_read_mounts
+_oo_is_mount() {   # $1 (an absolute, resolved path) is a mount point: compared in the kernel's escaped form, never decoded
+    local m e
     [ -n "$OO_MOUNTS" ] || return 1
-    while IFS= read -r m; do [ "$m" = "$1" ] && return 0; done <<<"$OO_MOUNTS"
+    e="${1//\\/\\134}"; e="${e// /\\040}"; e="${e//$'\t'/\\011}"; e="${e//$'\n'/\\012}"
+    while IFS= read -r m; do [ "$m" = "$e" ] && return 0; done <<<"$OO_MOUNTS"
     return 1
 }
-_oo_keep() {   # names $1 as kept, with the reason $2
-    [ -n "$OO_KEPT_FILE" ] && printf '%s\t%s\n' "$2" "$1" >> "$OO_KEPT_FILE"
+_oo_keep() {   # names $1 as kept, with the reason $2 (a tab or newline in the name is written as \t or \n)
+    local n="${1//$'\t'/\\t}"
+    n="${n//$'\n'/\\n}"
+    [ -n "$OO_KEPT_FILE" ] && printf '%s\t%s\n' "$2" "$n" >> "$OO_KEPT_FILE"
     return 0
 }
 _oo_rm_walk() {   # empties the working directory ($1 is its resolved path, $2 the device of the folder removed); 1 if something stayed
     local here="$1" dev="$2" nm q id rc clean=0
     local -a files=()
-    if [ ! -r . ] || [ ! -x . ]; then _oo_keep "$here" unreadable; return 1; fi
+    if [ ! -r . ] || [ ! -x . ]; then _oo_keep "$here" unenterable; return 1; fi
     for nm in ./* ./.[!.]* ./..?*; do
         [ -e "$nm" ] || [ -L "$nm" ] || continue
         if [ -L "$nm" ] || [ ! -d "$nm" ]; then files+=("$nm"); continue; fi   # a file, or a link (removed as a link)
@@ -931,7 +935,7 @@ _oo_rm_walk() {   # empties the working directory ($1 is its resolved path, $2 t
           _oo_rm_walk "$q" "$dev" ) || rc=$?
         case "$rc" in
             0) rmdir -- "$nm" 2>/dev/null || { _oo_keep "$q" could_not_remove; clean=1; } ;;
-            3) _oo_keep "$q" unreadable; clean=1 ;;
+            3) _oo_keep "$q" unenterable; clean=1 ;;
             4) _oo_keep "$q" changed_since_asked; clean=1 ;;
             *) clean=1 ;;   # what stayed inside is named there
         esac
@@ -950,6 +954,7 @@ _oo_rm_walk() {   # empties the working directory ($1 is its resolved path, $2 t
 # be read); another folder under the name now is kept, and so is one whose identity could not be read when asked.
 oo_rm_bounded() {
     local p="$1" own_top="${2:-0}" want="${3:-}" id abs parent pid
+    _oo_read_mounts   # the mount table as it is now, not as it was before the asks
     if [ -L "$p" ]; then rm -f -- "$p" 2>/dev/null && return 0; _oo_keep "$p" could_not_remove; return 1; fi
     [ -e "$p" ] || return 0
     if [ "$want" = unreadable ]; then _oo_keep "$p" unreadable; return 1; fi
@@ -972,7 +977,7 @@ oo_rm_bounded() {
         0) if ! rmdir -- "$p" 2>/dev/null; then
                if _oo_is_mount "$abs"; then _oo_keep "$p" mount_point_emptied; else _oo_keep "$p" could_not_remove; fi
            fi ;;
-        3) _oo_keep "$p" unreadable ;;
+        3) _oo_keep "$p" unenterable ;;
         4) _oo_keep "$p" changed_since_asked ;;
     esac
     [ ! -e "$p" ] && [ ! -L "$p" ]
@@ -987,6 +992,7 @@ _oo_say_kept() {   # names what the removals kept, and why
             other_device)        say "    • $path  (on another disk)" ;;
             mount_point)         say "    • $path  (a mount point)" ;;
             unreadable)          say "    • $path  (its identity could not be read)" ;;
+            unenterable)         say "    • $path  (it could not be opened)" ;;
             changed_since_asked) say "    • $path  (another folder is there now than when you were asked)" ;;
             mount_point_emptied) say "    • $path  (a mount point: what it held on its own disk went, the folder stays)" ;;
             *)                   say "    • $path  (could not be removed)" ;;
@@ -1024,7 +1030,7 @@ do_uninstall() {
     say ""
     say "  The following will be ${BOLD}removed${RST}:"
     local venv_id="absent"
-    if [ -L "$SRC_DIR/.venv" ]; then say "    • virtualenv link (the link only, never what it points to):  $SRC_DIR/.venv"; venv_id=""
+    if [ -L "$SRC_DIR/.venv" ]; then say "    • virtualenv link (the link only, never what it points to):  $SRC_DIR/.venv"; venv_id="link"
     elif [ -d "$SRC_DIR/.venv" ]; then say "    • virtualenv:  $SRC_DIR/.venv"; venv_id="$(_oo_devino "$SRC_DIR/.venv" || echo unreadable)"; fi
     [ -f "$apps" ]               && say "    • launcher:    $apps"
     [ -f "$apps_desk" ]          && say "    • launcher:    $apps_desk"

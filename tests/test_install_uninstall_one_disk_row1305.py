@@ -110,7 +110,7 @@ def test_a_folder_on_another_disk_is_kept_with_the_folders_holding_it_and_named(
     assert f"{mounted}  (on another disk)" in r.stdout, r.stdout
 
 
-@pytest.mark.parametrize("name", ["bind me", "disk 2", "tab\t7", "back\\1"])
+@pytest.mark.parametrize("name", ["bind me", "disk 2", "tab\t7", "back\\1", "new\nline", "\\040 literal"])
 def test_a_same_disk_mount_point_listed_by_the_system_is_kept(tmp_path: Path, name: str) -> None:
     v = _venv(tmp_path)
     bind = v / "lib" / name
@@ -122,7 +122,7 @@ def test_a_same_disk_mount_point_listed_by_the_system_is_kept(tmp_path: Path, na
     esc = "".join(f"\\{ord(c):03o}" if c in " \t\n\\" else c for c in real)
     mi = tmp_path / "mountinfo"
     mi.write_text(f"36 35 98:0 / / rw - ext4 /dev/root rw\n37 36 98:0 /x {esc} rw - ext4 /dev/root rw\n", encoding="utf-8")
-    r = _run(tmp_path, f"OO_MOUNTS=\"$(_oo_mounts '{mi}')\"\noo_rm_bounded '{v}' 0 \"$(_oo_devino '{v}')\" || echo KEPT")
+    r = _run(tmp_path, f"OO_MOUNTINFO='{mi}'\noo_rm_bounded '{v}' 0 \"$(_oo_devino '{v}')\" || echo KEPT")
     assert r.returncode == 0, r.stderr
     assert (bind / "theirs").read_text(encoding="utf-8") == "keep"
     assert not (v / "lib" / "a").exists()
@@ -188,7 +188,7 @@ def test_a_folder_that_cannot_be_entered_is_kept_and_named(tmp_path: Path) -> No
         locked.chmod(0o755)
     assert "KEPT" in r.stdout
     assert (locked / "f").exists()
-    assert "(its identity could not be read)" in r.stdout
+    assert "(it could not be opened)" in r.stdout
 
 
 def _app_copy(tmp: Path) -> Path:
@@ -225,8 +225,29 @@ def test_the_uninstall_keeps_a_disk_mounted_in_the_venv_and_names_it(tmp_path: P
 
 def test_the_shipped_script_reads_only_the_system_mount_table() -> None:
     text = SCRIPT.read_text(encoding="utf-8")
-    assert 'OO_MOUNTS="$(_oo_mounts /proc/self/mountinfo' in text
-    assert "OO_TEST_MOUNTINFO" not in text, "no environment variable can replace the mount table"
+    assert "\nOO_MOUNTINFO=/proc/self/mountinfo " in text, "set by the script, so the environment cannot replace it"
+    assert "OO_TEST_MOUNTINFO" not in text
+
+
+def test_the_mount_table_is_read_again_when_the_removal_starts(tmp_path: Path) -> None:
+    """A mount made while the operator sat at a prompt is seen: the table is read at removal, not only at start."""
+    v = _venv(tmp_path)
+    bind = v / "lib" / "later"
+    bind.mkdir()
+    (bind / "theirs").write_text("keep", encoding="utf-8")
+    mi = tmp_path / "mountinfo"
+    mi.write_text("36 35 98:0 / / rw - ext4 /dev/root rw\n", encoding="utf-8")
+    r = _run(tmp_path, f"OO_MOUNTINFO='{mi}'; _oo_read_mounts\nwant=\"$(_oo_devino '{v}')\"\n"
+                       f"printf '37 36 98:0 /x %s rw - ext4 /dev/root rw\\n' '{os.path.realpath(bind)}' >> '{mi}'\n"
+                       f"oo_rm_bounded '{v}' 0 \"$want\" || echo KEPT")
+    assert "KEPT" in r.stdout, r.stdout + r.stderr
+    assert (bind / "theirs").read_text(encoding="utf-8") == "keep"
+
+
+def test_a_venv_link_replaced_by_a_folder_after_the_ask_is_kept() -> None:
+    """The ask records "link"; oo_rm_bounded keeps a non-link under that name (the behaviour is tested above with want=link)."""
+    text = SCRIPT.read_text(encoding="utf-8")
+    assert 'never what it points to):  $SRC_DIR/.venv"; venv_id="link"' in text, "the ask records that it was a link"
 
 
 def test_no_rm_rf_is_left_in_the_uninstall() -> None:
