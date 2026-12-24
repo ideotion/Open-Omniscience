@@ -586,21 +586,19 @@ function Get-ShortcutPaths {
 # again just before it is listed.
 $script:OoKept = New-Object System.Collections.Generic.List[object]
 $script:OoFsReady = $false
-function Initialize-OoFs {   # once, at -Uninstall only (compiling the helper costs a second or two)
-    if ($script:OoFsReady -or $env:OS -ne 'Windows_NT') { return }
-    try {
-        Add-Type -ErrorAction Stop -TypeDefinition @'
+$script:OoFsSource = @'
 using System;
 using System.Runtime.InteropServices;
 public static class OoFs {
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    struct FindData {
+    // Pack = 4: FILETIME is two 32-bit halves, aligned to 4 as in the native structs (8 would shift every later field)
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode, Pack = 4)]
+    public struct FindData {
         public uint Attributes; public long Created, Accessed, Written; public uint SizeHigh, SizeLow, Reserved0, Reserved1;
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string Name;
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)] public string ShortName;
     }
-    [StructLayout(LayoutKind.Sequential)]
-    struct HandleInfo {
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    public struct HandleInfo {
         public uint Attributes; public long Created, Accessed, Written; public uint Serial, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
     }
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -610,6 +608,13 @@ public static class OoFs {
     static extern IntPtr CreateFileW(string name, uint access, uint share, IntPtr sec, uint disposition, uint flags, IntPtr template);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetFileInformationByHandle(IntPtr h, out HandleInfo info);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    // The layout as marshalled, for the tests: WIN32_FIND_DATAW is 592 bytes with dwReserved0 at 36, BY_HANDLE_FILE_INFORMATION
+    // 52 bytes with dwVolumeSerialNumber at 28 and nFileIndexLow at 48.
+    public static string Layout() {
+        return Marshal.SizeOf(typeof(FindData)) + "," + Marshal.OffsetOf(typeof(FindData), "Reserved0") + ","
+            + Marshal.SizeOf(typeof(HandleInfo)) + "," + Marshal.OffsetOf(typeof(HandleInfo), "Serial") + ","
+            + Marshal.OffsetOf(typeof(HandleInfo), "IndexLow");
+    }
     // The reparse tag of the entry itself (0 when it is no reparse point), or -1 when it cannot be read.
     public static long Tag(string path) {
         FindData d;
@@ -631,6 +636,10 @@ public static class OoFs {
     }
 }
 '@
+function Initialize-OoFs {   # once, at -Uninstall only (compiling the helper costs a second or two)
+    if ($script:OoFsReady -or $env:OS -ne 'Windows_NT') { return }
+    try {
+        Add-Type -ErrorAction Stop -TypeDefinition $script:OoFsSource
         $script:OoFsReady = $true
     } catch {
         $script:OoFsReady = $false   # no identity or tag can be read: every reparse point but a symbolic link is kept

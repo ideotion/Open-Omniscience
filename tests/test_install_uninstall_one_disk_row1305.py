@@ -13,7 +13,7 @@ everything kept is named with its reason.
 Every test runs offline in a temporary folder. Another device is simulated by a
 ``stat`` stand-in early on PATH that reports a different device for one name
 (an unprivileged run cannot mount anything); a same-device mount point by a
-mountinfo file handed through ``OO_TEST_MOUNTINFO``.
+mountinfo file the test reads with the script's own parser.
 """
 from __future__ import annotations
 
@@ -64,9 +64,8 @@ def _fake_stat(tmp: Path, marker: str) -> Path:
     return bindir
 
 
-def _run(tmp: Path, body: str, *, path_first: Path | None = None, env_extra: dict[str, str] | None = None):
+def _run(tmp: Path, body: str, *, path_first: Path | None = None):
     env = {"HOME": str(tmp), "PATH": (f"{path_first}:" if path_first else "") + os.environ["PATH"], "LC_ALL": "C"}
-    env.update(env_extra or {})
     script = f"set -euo pipefail\nsource '{_helpers(tmp)}'\nOO_KEPT_FILE=\"$(mktemp)\"\n{body}\n_oo_say_kept\n"
     return subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, cwd=tmp, timeout=60)
 
@@ -111,15 +110,19 @@ def test_a_folder_on_another_disk_is_kept_with_the_folders_holding_it_and_named(
     assert f"{mounted}  (on another disk)" in r.stdout, r.stdout
 
 
-def test_a_same_disk_mount_point_listed_by_the_system_is_kept(tmp_path: Path) -> None:
+@pytest.mark.parametrize("name", ["bind me", "disk 2", "tab\t7", "back\\1"])
+def test_a_same_disk_mount_point_listed_by_the_system_is_kept(tmp_path: Path, name: str) -> None:
     v = _venv(tmp_path)
-    bind = v / "lib" / "bind me"
+    bind = v / "lib" / name
     bind.mkdir()
     (bind / "theirs").write_text("keep", encoding="utf-8")
-    real = os.path.realpath(bind).replace(" ", "\\040")
+    # mountinfo writes space, tab, newline and backslash as three-digit octal escapes; "disk 2" is "disk\0402", which
+    # printf %b alone would read as \0402 and lose the 2
+    real = os.path.realpath(bind)
+    esc = "".join(f"\\{ord(c):03o}" if c in " \t\n\\" else c for c in real)
     mi = tmp_path / "mountinfo"
-    mi.write_text(f"36 35 98:0 / / rw - ext4 /dev/root rw\n37 36 98:0 /x {real} rw - ext4 /dev/root rw\n", encoding="utf-8")
-    r = _run(tmp_path, f"oo_rm_bounded '{v}' 0 \"$(_oo_devino '{v}')\" || echo KEPT", env_extra={"OO_TEST_MOUNTINFO": str(mi)})
+    mi.write_text(f"36 35 98:0 / / rw - ext4 /dev/root rw\n37 36 98:0 /x {esc} rw - ext4 /dev/root rw\n", encoding="utf-8")
+    r = _run(tmp_path, f"OO_MOUNTS=\"$(_oo_mounts '{mi}')\"\noo_rm_bounded '{v}' 0 \"$(_oo_devino '{v}')\" || echo KEPT")
     assert r.returncode == 0, r.stderr
     assert (bind / "theirs").read_text(encoding="utf-8") == "keep"
     assert not (v / "lib" / "a").exists()
@@ -218,6 +221,12 @@ def test_the_uninstall_keeps_a_disk_mounted_in_the_venv_and_names_it(tmp_path: P
     assert f"{v / 'MOUNTED'}  (on another disk)" in r.stdout
     assert "rm -rf '" not in r.stdout, "the closing advice no longer offers a plain rm -rf of the app folder"
     assert "--one-file-system" in r.stdout
+
+
+def test_the_shipped_script_reads_only_the_system_mount_table() -> None:
+    text = SCRIPT.read_text(encoding="utf-8")
+    assert 'OO_MOUNTS="$(_oo_mounts /proc/self/mountinfo' in text
+    assert "OO_TEST_MOUNTINFO" not in text, "no environment variable can replace the mount table"
 
 
 def test_no_rm_rf_is_left_in_the_uninstall() -> None:

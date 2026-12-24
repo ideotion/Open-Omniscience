@@ -894,14 +894,16 @@ _oo_devino() {   # "device:inode" of $1 itself (a link is never followed); fails
     else out="$(stat -f '%d:%i' -- "$1" 2>/dev/null)" || return 1; fi
     case "$out" in *[!0-9:]*|"") return 1 ;; *:*) printf '%s' "$out" ;; *) return 1 ;; esac
 }
-_oo_mounts() {   # the mount points this system lists, one per line ("/" left out); empty where none can be read
-    local mi="${OO_TEST_MOUNTINFO:-/proc/self/mountinfo}" _a _b _c _d f _rest
+_oo_mounts() {   # the mount points a mountinfo file ($1) lists, one per line ("/" left out); empty where none can be read
+    local mi="$1" _a _b _c _d f _rest
     [ -r "$mi" ] || return 0
     while read -r _a _b _c _d f _rest; do   # field 5 is the mount point, with space, tab, newline and \ as octal escapes
-        if [ -n "$f" ] && [ "$f" != "/" ]; then printf '%b\n' "$f"; fi
+        # \NNN always has three digits, but printf %b reads \0 and up to three more: "\0402" (a space, then 2) would eat
+        # the 2, so \0 becomes \00 first
+        if [ -n "$f" ] && [ "$f" != "/" ]; then printf '%b\n' "${f//\\0/\\00}"; fi
     done < "$mi"
 }
-OO_MOUNTS="$(_oo_mounts 2>/dev/null || true)"
+OO_MOUNTS="$(_oo_mounts /proc/self/mountinfo 2>/dev/null || true)"
 _oo_is_mount() {   # $1 (an absolute, resolved path) is a mount point
     local m
     [ -n "$OO_MOUNTS" ] || return 1
@@ -1053,6 +1055,7 @@ do_uninstall() {
           "$autostart_file" "$mac_autostart"
     command -v update-desktop-database >/dev/null 2>&1 && \
         update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
+    if [ "$venv_id" != absent ]; then say "  Removing the virtualenv (this can take a minute)..."; fi
     if oo_rm_bounded "$SRC_DIR/.venv" 0 "$venv_id"; then
         ok "Removed virtualenv and launcher."
     else

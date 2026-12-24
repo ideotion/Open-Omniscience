@@ -148,13 +148,24 @@ def test_a_venv_or_data_folder_that_is_a_junction_is_never_entered(tmp_path: Pat
     assert (outside / "theirs").exists() and os.path.lexists(j)
 
 
+@pytest.mark.skipif(_powershell() is None, reason="needs pwsh/powershell")
+def test_the_kernel32_structs_have_the_native_layout(tmp_path: Path) -> None:
+    """WIN32_FIND_DATAW: 592 bytes, dwReserved0 (the reparse tag) at 36; BY_HANDLE_FILE_INFORMATION: 52 bytes, the volume
+    serial at 28, nFileIndexLow at 48. A FILETIME declared as a long under the default packing shifts every later field by
+    4 bytes: the tag read was dwReserved1 (0) and every junction looked like an ordinary folder. Compiled wherever PowerShell
+    runs: the layout is the marshaller's, the same on every system."""
+    r = _ps(tmp_path, "Add-Type -TypeDefinition $script:OoFsSource; Write-Output \"LAYOUT=$([OoFs]::Layout())\"")
+    assert "LAYOUT=592,36,52,28,48" in r.stdout, r.stdout + r.stderr
+
+
 @pytest.mark.skipif(sys.platform != "win32" or _powershell() is None, reason="reads identities through kernel32")
-def test_the_identity_helper_compiles_and_reads_a_volume_and_index(tmp_path: Path) -> None:
+def test_the_identity_helper_reads_the_volume_and_file_index_python_reads(tmp_path: Path) -> None:
     r = _ps(tmp_path, "Write-Output \"READY=$script:OoFsReady\"; Write-Output \"ID=$(Get-OoIdent $root)\"")
     assert "READY=True" in r.stdout, r.stdout + r.stderr
     ident = r.stdout.split("ID=", 1)[1].strip()
     vol, _, idx = ident.partition(":")
-    assert vol.isdigit() and idx.isdigit(), ident
+    st = os.stat(tmp_path)
+    assert (int(vol), int(idx)) == (st.st_dev, st.st_ino), (ident, st.st_dev, st.st_ino)
 
 
 def test_no_recursive_remove_item_is_left_in_the_uninstall() -> None:

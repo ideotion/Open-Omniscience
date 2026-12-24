@@ -2103,7 +2103,8 @@ Official **figures** are not here at all — they are data, so they live under
     (it holds the app's `install.sh`, its code and a `pyproject.toml` naming `open-omniscience`, and no
     installed package's metadata at its top; it is not, and does not sit in, a folder named `site-packages`
     or `dist-packages`; it is not, does not hold and does not sit in the installation or packages folders of
-    the Python running the app, its own `.venv` aside; and it is not and does not hold your home folder or a
+    the Python running the app, its own `.venv` and the installer's bundled Python that `.venv` was built on
+    (`.python-runtime`, `.python-x64`) aside; and it is not and does not hold your home folder or a
     drive's root). Other Python installations or environments on the computer are not looked for: one you
     placed inside the app folder is deleted with it. Otherwise the folder is kept (and the virtualenv in it
     too, unless the folder holds the app's own files and was kept only for sitting in or holding the running
