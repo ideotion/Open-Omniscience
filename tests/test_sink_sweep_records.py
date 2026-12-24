@@ -923,7 +923,7 @@ _S5_CHAINED_RAISES: dict[str, int] = {
     "src/ai_layer/bench_batch.py": 2,
     "src/ai_layer/source_tags_job.py": 1,
     "src/ai_layer/triage_job.py": 1,
-    "src/analytics/ir_eval.py": 2,
+    "src/analytics/ir_eval.py": 3,
     "src/analytics/keyword_log_export.py": 3,
     "src/analytics/keyword_log_scan.py": 2,
     "src/analytics/watches.py": 1,

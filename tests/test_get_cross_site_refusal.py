@@ -30,6 +30,7 @@ GUARDED = [
     # row 1078: the two answers that carry the per-start action token are never served to another site's page
     ("src.api.legal", "/api/legal/action-token"),
     ("src.api.legal", "/api/legal/documents"),
+    ("src.api.diagnostics.evals", "/api/diagnostics/ir-eval"),
 ]
 
 # Routes that WERE guarded GETs and are POSTs since R694 (R278's proposals adopted): a GET there is answered 405 before any handler

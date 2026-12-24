@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "digest": "d57b5a267960d5e185f7a208d3967ee8fd160ba4344364e9495291f31ef07ce1",
+  "digest": "81bf20ef86ae40f0d65107da860d4c7ff11fd5085601906d6563ccbb6a593a89",
   "log": [
     {
       "version": 1,
@@ -121,6 +121,18 @@
       "digest": "d57b5a267960d5e185f7a208d3967ee8fd160ba4344364e9495291f31ef07ce1",
       "kind": "same",
       "note": "row 1337: after an emergency wipe a pool's worker is not started or is ended (reindex_parallel); what a worker computes for an article is untouched"
+    },
+    {
+      "version": 1,
+      "digest": "f0772f8971fa7acc718573421e9509670a81677b91878a86ce6e07c57219d405",
+      "kind": "same",
+      "note": "entextract.py reads each run of joined words once instead of once per word start; the phrases, positions and snippets it returns are identical, pinned by tests/test_entity_runs.py and the golden output digest, so the rows index_article writes are identical"
+    },
+    {
+      "version": 1,
+      "digest": "81bf20ef86ae40f0d65107da860d4c7ff11fd5085601906d6563ccbb6a593a89",
+      "kind": "same",
+      "note": "the 0.7.0 changes to these files joined: the phrases, positions and snippets are identical (golden output digest unchanged)"
     }
   ]
 }
