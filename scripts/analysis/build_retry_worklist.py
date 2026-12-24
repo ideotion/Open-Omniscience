@@ -45,7 +45,7 @@ try:
     from scripts.analysis.verify_candidate_feeds import DEFERRED_REASONS
 except ImportError:  # pragma: no cover - the verifier is part of the kit, not of every tree
     DEFERRED_REASONS = frozenset({
-        "robots_refused", "robots_server_error", "robots_unreachable", "robots_unavailable",
+        "robots_refused", "robots_server_error", "robots_unreachable", "robots_unreadable", "robots_unavailable",
         "homepage_unreachable", "crawl_delay_too_long", "host_timeout",
     })
 

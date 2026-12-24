@@ -434,10 +434,10 @@ def _trial_feed_ingest(session: Session, source: Source, fetcher: EthicalFetcher
     """The feed half of a feedless candidate's trial: the tally of the first same-site feed its
     home page names that gives something to judge (an article stored, or one already held),
     with that feed kept as the source's ``rss_url``; or None when the page names none that
-    does. A feed tried and not kept leaves nothing behind: its address is taken off the row
-    and its conditional-GET and backoff state deleted, both COMMITTED (``ingest_source``
-    commits its own bookkeeping, so a revert only in memory would be undone by the next
-    commit), and each feed tried starts with no state of another's."""
+    does. The address is stored only once the feed is kept, and a feed tried and not kept leaves
+    nothing behind: its conditional-GET and backoff state is deleted and that COMMITTED
+    (``ingest_source`` commits its own bookkeeping), and each feed tried starts with no state
+    of another's."""
     from src.database.feed_key import feed_key
     from src.database.models import Source as _Source
     from src.ingest.feed_find import find_trial_feed
@@ -454,19 +454,44 @@ def _trial_feed_ingest(session: Session, source: Source, fetcher: EthicalFetcher
         if owner is not None:
             continue
         _forget_feed_state(session, int(source.id))
-        source.rss_url = url
+        session.commit()  # the write lock is not held across the trial's requests and the reading of its feed
         kept = False
         try:
+            # The address is given, not stored: a process that ends during the trial leaves no feed nobody kept on the source.
             tally = ingest_source(session, source, fetcher=fetcher, max_items=max_items,
-                                  entry_site=source.domain)
+                                  entry_site=source.domain, feed_url=url)
             judged = int(tally.get("stored") or 0) + int(tally.get("duplicate") or 0)
-            kept = judged > 0
+            if judged > 0:
+                kept = _keep_feed(session, source, url)
+                if not kept:  # an address set during the trial stays, and starts with no state of this feed's
+                    return {**tally, "channel": "feed"}
         finally:
             if not kept:
                 _put_feed_back(session, source)
         if kept:
             return {**tally, "channel": "feed", "feed_found_on_page": True}
     return None
+
+
+def _keep_feed(session: Session, source: Source, url: str) -> bool:
+    """Store the tried feed's address, in one statement, only while the source still has none and no other row of its domain
+    took the feed meanwhile. Whether it was stored."""
+    from sqlalchemy import func
+    from sqlalchemy.exc import IntegrityError
+
+    from src.database.feed_key import feed_key
+    from src.database.models import Source as _Source
+
+    try:
+        stored = (session.query(_Source)
+                  .filter(_Source.id == source.id, func.coalesce(_Source.rss_url, "") == "")
+                  .update({_Source.rss_url: url, _Source.feed_key: feed_key(url)}, synchronize_session=False))
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        stored = 0
+    session.refresh(source)
+    return stored == 1
 
 
 def _forget_feed_state(session: Session, source_id: int) -> None:
@@ -479,14 +504,12 @@ def _forget_feed_state(session: Session, source_id: int) -> None:
 
 
 def _put_feed_back(session: Session, source: Source) -> None:
-    """Undo a feed that was tried and not kept, and commit it: no ``rss_url``, no feed state."""
+    """Undo a feed that was tried and not kept, and commit it: no feed state, and the address never stored."""
     try:
-        source.rss_url = None
         _forget_feed_state(session, int(source.id))
         session.commit()
     except Exception:
         session.rollback()
-        source.rss_url = None
         _forget_feed_state(session, int(source.id))
         session.commit()
 

@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-24,ingest,row 1339 one plain bounded input for every feed,shipped,PR #2805,src/ingest/feed_text.py;tests/test_feed_text_row1339.py,"One entry point (parse_feed_text) hands every feed to the parser with a plain start and fixed bounds, and in the encoding its text really has: feeds declared UTF-16, which read as empty, now give their entries. On feedparser's own 2,242 test feeds no link or date changed."

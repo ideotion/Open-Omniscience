@@ -737,7 +737,7 @@ _INTERPOLATED_RAISES_LEFT = {
     "src/database/segment_open.py": 3,
     "src/database/source_identity.py": 3,
     "src/database/verify.py": 1,
-    "src/ingest/__init__.py": 20,
+    "src/ingest/__init__.py": 19,
     "src/ingest/airplane.py": 1,
     "src/ingest/egress_window.py": 2,
     "src/ingest/email.py": 3,
@@ -815,7 +815,7 @@ def test_the_raise_sites_left_unconverted_are_the_recorded_ones_to_the_count():
             if n:
                 now[path.relative_to(ROOT).as_posix()] = n
     assert now == _INTERPOLATED_RAISES_LEFT
-    assert sum(now.values()) == 146
+    assert sum(now.values()) == 145
 
 
 #: WHAT THE READING ABOVE CANNOT SEE, in the converted files (``src/backup``, ``database/connect.py``,

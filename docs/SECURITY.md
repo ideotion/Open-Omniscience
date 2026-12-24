@@ -39,8 +39,8 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   otherwise. Last checked **2026-09-26**.
 
   **One consent, many hosts.** Every offline→online transition passes the ONE consent
-  gate (`ensureOnline`, UI invariant #14): the consent popup or, on the first-launch guide's
-  last step, the same disclosure shown in the guide. It lists exactly the hosts below, per lane, so that single decision is an informed one. Every row is gated by the airplane
+  popup (`ensureOnline`, UI invariant #14), whose hover lists exactly the hosts below,
+  per lane, so that single decision is an informed one. Every row is gated by the airplane
   kill switch, which is enforced **process-wide at the socket level** — not only inside the
   fetcher — so a row that bypasses `EthicalFetcher` still cannot open a socket while
   offline.
@@ -711,7 +711,12 @@ down is a RECORD of that date and carries its own disposition table.)*
 - **The fetch path.** Robots fail-closed, per-host rate limits, an honest bot User-Agent,
   bounded redirects re-validated per hop on the page *and* robots fetches, a declared
   `Content-Length` refused up front, and the streamed body aborted mid-read once it exceeds
-  the cap (so a gzip bomb never materialises). SSRF is checked twice: the target is resolved
+  the cap (so a gzip bomb never materialises). A robots.txt is read up to 1 MiB, inflated, and for at most 60 seconds
+  once the host has answered; one past either, damaged, cut short, holding what no text file holds, or with more rules than the app applies is
+  not used in part: nothing on that host is fetched until it is asked again, with the ordinary back-off. An address of more
+  than 8,192 characters, written out in full, is not checked against the rules, and not fetched. The time a host
+  takes over its response headers is bounded per read by the request timeout, not as a whole; so is the whole answer through a
+  proxy that is itself reached over TLS. SSRF is checked twice: the target is resolved
   and validated before the fetch, and — since 2026-09-07 — every address the request actually
   resolves or connects to is validated as it happens, closing the DNS-rebinding window
   between the two (`src/ingest/ssrf_guard.py`). In protected mode the proxy resolves the name,
@@ -747,6 +752,21 @@ down is a RECORD of that date and carries its own disposition table.)*
   warning, so such a page can still be stored short. **The OCR fallback is the exception:** with the optional `[ocr]` extra, an imported PDF
   with no usable text layer is rendered by pypdfium2 in the app's own process, outside these
   budgets (law tracking and the IPCC fetch never use OCR).
+- **Feeds** (rows 1339 and 1341). The app's own process never parses an RSS or Atom feed. Its text goes over a
+  pipe to a separate process (`src/ingest/feed_child.py`, run with `python -I -S`), which sees the
+  standard library and the folder feedparser is installed in (the installed packages), an environment holding only what an interpreter needs (no key, no
+  setting, no proxy), and no database handle. Once its modules are loaded
+  it refuses connections, name lookups, programs and opening any file but a Python module: a
+  guard against accidents, not a sandbox. Only each entry's link and dates come back, for the first 20,000 entries at most; their size is bounded, every
+  field is checked, and a link over 8,192 characters is dropped. The app holds the limits from its side on every system: a wall clock
+  (15 s plus 4.5 s per million characters, so at most about a minute; `OO_FEED_MAX_SECONDS` lowers it) and the memory in
+  use, looked at twenty times a second (`OO_FEED_MAX_MEMORY_MB`, default 768). Linux (a resource limit)
+  and Windows (a job object) hold the memory limit as well; on macOS only the app's own look does, and
+  it does not see memory the system has compressed. At most two such processes run at once and others wait their turn. One
+  serves many feeds, is replaced after a limit, an error, 500 feeds or 50 million characters, and ends after a minute
+  without work, when the app closes or is killed, and at once on Stop, airplane mode or the panic wipe. A feed that
+  could not be read is a failed check: it is backed off like any other (unless the reader itself could not be started), Coverage says so in its own words, and
+  the source keeps its standing.
 - **Law diffs** (row 1278) **and version diffs** (row 1280). Comparing two versions of a
   tracked law or a watched Wikipedia page (both fetched without a click; anyone can edit a
   Wikipedia page), and the law and wiki compare view, are bounded in time: shared leading and
@@ -929,18 +949,6 @@ imply a protection we cannot deliver.
   install" only when every check the app counts is clean, and otherwise says that not everything could be confirmed erased.
   The answers of a wipe run while locked name folder paths (the data and app folders it removed or left); they go only to the
   page that sent the request, and by then that wipe has already run.
-- **The terminal erase uses the folder the app uses (0.7).** `open-omniscience panic` reads the data folder recorded for the install
-  (`src/launch_env.py`), as every start does. Up to 0.6.0 it used the default folder unless `OO_DATA_DIR` was set in the terminal, so on an
-  install with a recorded folder it left the library. With a library in each of two folders it asks which, or erases both with `--both`; when
-  one folder is inside the other it does not offer the outer one alone. It erases no other folder than those two, or the one
-  `OO_DATA_DIR` names. Exit status: 0 erased, and no library, key, note or other store of this install was found left in either folder; 1 the data drive went away
-  during the erase; 2 nothing or not everything was erased, because the folder is not known, its drive is not there, no folder was chosen,
-  nobody confirmed, or it was stopped; 3 nothing was found, something of this install was left (which it names), or the erase may be
-  incomplete (it says why; that it could not check whether another program had the database open is said, and does not change the status).
-  The erase and the uninstall inside the app reach only the folder in use, with everything of the app inside it; the notice about a second
-  folder says so. The uninstall names and keeps the second folder when it is inside the app folder, or names it as erased when it is inside
-  the data folder being wiped. A start from `scripts/launch.sh` opens the recorded folder and does not mention a library left in the default
-  one. When `oo.env` cannot be read exactly and `OO_DATA_DIR` names another folder, the uninstall does not know the recorded one.
 - **Panic wipe** (`src/safety/panic.py`, under **Advanced → Uninstall & wipe** — kept in a
   section of its own, apart from the tools above, because it cannot be undone):
   best-effort overwrite-then-delete of the whole data dir, requiring an explicit confirmation. **The app's log folder too

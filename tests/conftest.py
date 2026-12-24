@@ -453,6 +453,9 @@ def _erase_latch_reset():
     from src import paths
 
     paths._reset_erased_for_tests()
+    reader = sys.modules.get("src.ingest.feed_reader")
+    if reader is not None:
+        reader._REFUSING = False  # a wipe that failed on the way leaves feeds refused until a restart
 
 
 @pytest.fixture(autouse=True)

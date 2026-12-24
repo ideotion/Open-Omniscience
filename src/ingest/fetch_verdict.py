@@ -12,7 +12,7 @@ broken down per reason. It is DESCRIPTIVE, never a score, and deliberately does
 NOT assert "Tor" for a 403 (a 403 has many causes) — it reports the HTTP status
 and lets the operator read it against their transport.
 
-No heavy imports on purpose: kept out of ``pipeline`` (which pulls feedparser) so
+No heavy imports on purpose: kept out of ``pipeline`` (which pulls the database) so
 it is unit-testable anywhere.
 """
 

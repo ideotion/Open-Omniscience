@@ -13,7 +13,6 @@ no raw-requests bypass, and no silently-stored junk.
 from __future__ import annotations
 
 import contextlib
-import io
 import logging
 import os
 import re
@@ -23,7 +22,6 @@ from enum import Enum
 from typing import TYPE_CHECKING
 from urllib.parse import urlparse
 
-import feedparser
 from sqlalchemy import Row
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -95,6 +93,7 @@ from src.ingest import (
 )
 from src.ingest.extract import extract_article
 from src.ingest.feed_entry_date import entry_date
+from src.ingest.feed_reader import read_feed
 from src.ingest.fetch_verdict import (
     KILL_SWITCH_REFUSAL,
     classify_fetch_failure,
@@ -764,8 +763,12 @@ def ingest_source(
     fetcher: EthicalFetcher,
     max_items: int = 50,
     entry_site: str | None = None,
+    feed_url: str | None = None,
 ) -> dict[str, int]:
     """Ingest a source's RSS/Atom feed (the feed is fetched through the ethical path).
+
+    ``feed_url`` reads that feed instead of the source's own ``rss_url``, which stays as it is: a candidate's trial of a feed
+    it may not keep.
 
     ``entry_site`` (R773 (3), a candidate's qualification trial on a feed its own page named): only entries whose
     address is on that site (the same host, `www.` ignored, the crawler's rule: a subdomain is another site) are fetched; the others are counted in ``off_site_entries``
@@ -777,7 +780,8 @@ def ingest_source(
     is present ONLY when the kill switch (airplane mode) refused the feed fetch, so an all-zero tally
     that means "nothing was fetched" is told apart from one that means "the feed had nothing new".
     The key is absent otherwise (no permanent zero line) and every other key is unchanged. ``stopped_unwalked`` is present ONLY when a Stop
-    ended the walk of the feed's entries: how many entries were left, never asked for.
+    ended the walk of the feed's entries: how many entries were left, never asked for. ``feed_not_read: 1`` is present ONLY when the feed
+    answered and was not read (row 1341).
     """
     # STAGED is transient by contract (resolved at flush) — it must never
     # appear as a permanent zero line in a user-facing tally.
@@ -785,7 +789,8 @@ def ingest_source(
     tally["entries"] = 0
     tally["not_modified"] = 0  # feeds answered 304 Not Modified (skipped cheaply)
 
-    if not source.rss_url:
+    feed_url = feed_url or source.rss_url
+    if not feed_url:
         return tally
 
     # Conditional GET: reuse the stored ETag / Last-Modified so an UNCHANGED feed
@@ -800,7 +805,7 @@ def ingest_source(
     pass_epoch = kill_switch_epoch()
     try:
         feed_resp = fetcher.fetch(
-            source.rss_url, require_html=False, extra_headers=extra_headers or None
+            feed_url, require_html=False, extra_headers=extra_headers or None
         )
     except FetchError as exc:
         # Feed itself blocked/unavailable: nothing to ingest, but not an article
@@ -862,16 +867,30 @@ def ingest_source(
         _commit_feed_bookkeeping(session)
         return tally
 
-    # Row 1328: the parser takes the body as an in-memory stream.
-    parsed = feedparser.parse(io.BytesIO(feed_resp.content.encode("utf-8")))
-    links = [e.link for e in parsed.entries if getattr(e, "link", None)]
+    parsed = read_feed(feed_resp.content)
+    if parsed.not_read:
+        # Row 1341: the body arrived and this app did not read it, within its limits or at all. A failed read of the feed, never
+        # a verdict on its source: recorded with its own status, backed off as a failure is, validators kept so the next check
+        # gets the body again. A Stop is the person's own doing and records nothing, as above. A reader that could not be run
+        # is this app's fault, so the feed's back-off is left as it was.
+        if parsed.not_read == "stopped" or kill_switch_engaged_since(pass_epoch):
+            tally["skipped_offline"] = 1
+        else:
+            _record_feed_failure(session, source.id, FEED_STATUS_NOT_READ)
+            if parsed.not_read != "start":
+                _update_feed_backoff(session, source.id, reset=False)
+            _record_outcomes(session, source.id, outcome_history.feed_outcome_of_status(FEED_STATUS_NOT_READ))
+            tally["feed_not_read"] = 1
+        _commit_feed_bookkeeping(session)
+        return tally
+    links = [e["link"] for e in parsed.entries if e["link"]]
     # Each item's own date in the feed (row 457, R847), by link; the first entry wins when a feed lists a link twice, as
     # the first is the one the walk below reaches. Kept only for a page that turns out to have no date of its own.
     read_at = datetime.now(UTC)
     entry_dates: dict[str, datetime | None] = {}
     for e in parsed.entries:
-        if getattr(e, "link", None):
-            entry_dates.setdefault(e.link, entry_date(e, read_at=read_at))
+        if e["link"]:
+            entry_dates.setdefault(e["link"], entry_date(e, read_at=read_at))
     if entry_site is None:
         # Row 463: a feed accepted from a crawl-page proposal keeps its entries to the source's own site.
         from src.ingest.feed_proposals import entry_site_for
@@ -1101,6 +1120,11 @@ def _record_feed_state(session: Session, source_id: int, resp, *, keep_validator
 #: The HTTP status a fetch failure names: the fetcher raises ``FetchFailed("HTTP 403 for <url>")`` for a non-200 answer
 #: (``src/ingest/__init__.py``), and every other failure (DNS, connect, TLS, timeout, a size or type refusal) names none.
 _FAILURE_HTTP_STATUS = re.compile(r"HTTP (\d{3}) for ")
+
+
+#: The ``FeedFetchState.last_status`` of a feed that answered and that this app could not read, or stopped reading at one of its
+#: own limits (row 1341). Below zero, so it is never taken for an HTTP status or for ``0`` ("no HTTP status").
+FEED_STATUS_NOT_READ = -1
 
 
 def feed_failure_status(failure_text: str, *, robots: bool = False) -> int:

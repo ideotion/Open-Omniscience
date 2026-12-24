@@ -28,6 +28,7 @@ import json
 import logging
 import math
 import os
+import re
 import socket
 import sys
 import threading
@@ -40,11 +41,14 @@ from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _pkg_version
 from pathlib import Path
-from typing import Any
-from urllib.parse import ParseResult, urljoin, urlparse, urlsplit, urlunsplit
+from typing import TYPE_CHECKING, Any
+from urllib.parse import ParseResult, quote, unquote, urljoin, urlparse, urlsplit, urlunsplit
 from urllib.robotparser import RobotFileParser
+from zlib import decompressobj
+from zlib import error as ZlibError
 
 import requests
+import urllib3
 
 # Importing urllib3_log puts the request-path filter on urllib3's loggers (R142).
 from src.ingest import urllib3_log as _urllib3_log  # noqa: F401
@@ -66,6 +70,9 @@ from src.ingest.ssrf_guard import (
 )
 from src.monitoring.activity import activity_monitor
 from src.monitoring.secret_scrub import log_failure, record_text
+
+if TYPE_CHECKING:
+    from src.safety.transport_watch import TransportWatch
 
 _LOG = logging.getLogger(__name__)
 
@@ -128,7 +135,7 @@ class RobotsDisallowed(FetchError):
 class RobotsUnavailable(FetchError):
     """robots.txt could not be determined -> fail closed, do not fetch.
 
-    ``cause`` NAMES WHICH OF THREE DIFFERENT FACTS THIS IS, because they were one bucket
+    ``cause`` NAMES WHICH OF FOUR DIFFERENT FACTS THIS IS, because they were one bucket
     until 2026-09-11 and the difference decides what a caller may honestly do next:
 
       * ``"refused"``      401/403 -- the host (or something in front of it) declined to
@@ -138,6 +145,9 @@ class RobotsUnavailable(FetchError):
       * ``"server_error"`` 5xx or an unexpected status -- the host is broken, not speaking.
       * ``"unreachable"``  a network failure, timeout, SSRF-blocked redirect or redirect
                            loop -- we never got an answer at all.
+
+      * ``"unreadable"``   the host answered with something this app cannot read whole as rules within
+                           its limits (:class:`RobotsUnreadable`).
 
     A 404/410 is NOT here: no robots.txt means everything is allowed, and ``_get_robots``
     returns an empty parser for it. So this exception only ever covers a refusal or a
@@ -348,6 +358,237 @@ def _carries_userinfo(url: str) -> bool:
         return False
 
 
+#: The most a robots.txt may weigh, as sent and inflated: twice the 500 KiB a crawler must read (RFC 9309 2.5).
+_ROBOTS_MAX_BYTES = 1024 * 1024
+#: The longest its body may take to arrive once the host has answered.
+_ROBOTS_DEADLINE_S = 60.0
+#: What one file may ask of the parser, which works in proportion to these: names of crawlers, lines, characters of a line, wildcards.
+_ROBOTS_MAX_AGENTS = 1000
+_ROBOTS_MAX_LINES = 50_000
+_ROBOTS_MAX_LINE = 4096
+_ROBOTS_MAX_WILDCARDS = 50_000
+#: ... and each rule once for every name it is written under, since the parser may keep such a list for each name.
+_ROBOTS_MAX_NAMED_RULES = 1_000_000
+#: One check of one address costs up to the length of a crawler's rules with a wildcard, more for each wildcard, times the address's.
+_ROBOTS_MAX_WILDCARD_CHARS = 131_072
+_ROBOTS_MAX_ADDRESS = 8192
+#: The names in all, which the parser goes through for each check; and the rules in all, as it writes them out (é is %C3%A9).
+_ROBOTS_MAX_NAME_CHARS = 65_536
+_ROBOTS_MAX_WRITTEN = 2 * 1024 * 1024
+#: A declared Crawl-delay past this (thirty years) is read as this, so it stays a number the fetcher can wait for, or defer.
+_ROBOTS_MAX_DELAY_S = 10**9
+#: The two compressions asked for, and the only ones read.
+_ROBOTS_ENCODINGS = {"gzip": 31, "x-gzip": 31, "deflate": 15}
+#: Labels servers put on a body that is not compressed at all.
+_ROBOTS_PLAIN = frozenset({
+    "", "identity", "none", "utf-8", "utf8", "us-ascii", "iso-8859-1", "text/plain", "binary", "7bit", "8bit", "chunked", "aws-chunked",
+})
+#: What a text file does not hold more than a stray one of.
+_ROBOTS_CONTROL = re.compile("[\x01-\x08\x0e-\x1f\x7f]")
+#: An unwanted body up to this size, arriving within this time, is read to its end, so its connection serves the next request.
+_LET_GO_MAX_BYTES = 64 * 1024
+_LET_GO_DEADLINE_S = 5.0
+
+
+class RobotsUnreadable(FetchError):
+    """A host answered for robots.txt with something this app cannot read whole as rules, within its limits. The rules are then
+    unknown, and a part of them is never taken for the whole."""
+
+
+class _BodyOverLimit(Exception):
+    """A body past the size or time given to it. Never leaves this module."""
+
+
+def _declared_over(headers, limit: int) -> bool:
+    """Whether ``Content-Length`` declares more than ``limit`` bytes. A number of thousands of digits is one ``int`` refuses."""
+    declared = str((headers or {}).get("Content-Length") or "").strip().lstrip("0")
+    return declared.isascii() and declared.isdigit() and (len(declared) > 18 or int(declared) > limit)
+
+
+def _read_within(fetcher, resp, *, max_bytes: int, seconds: float) -> bytes:
+    """The body of a streamed answer as it was sent, or :class:`_BodyOverLimit`. A Stop raises the switch's own refusal, a changed
+    fetch mode its own (row 1349; this reads below ``iter_content``, where ``_watch_bodies`` asks).
+
+    The size is held as it arrives. The time, a Stop and a changed mode are held by a second thread that shuts the connection's reading side:
+    a read waits for more than the next byte (a chunk's size line, a trailer), so looking at the clock between reads is not enough.
+    The headers have already come by then; the request's timeout, per read, is all that bounds those, and any read made through a
+    proxy that is itself spoken to over TLS, whose connection cannot be shut from outside."""
+    if _declared_over(resp.headers, max_bytes):
+        raise _BodyOverLimit
+    until = time.monotonic() + seconds
+    epoch = kill_switch_epoch()  # a Stop pressed and cleared again during the read is still a Stop (R614)
+    done = threading.Event()
+    watches = fetcher._transport_watches()  # taken here: the run is this thread's
+
+    def _watch() -> None:
+        while not done.wait(0.25):
+            if _KILL.is_set() or time.monotonic() > until or any(watch.stop_reason() is not None for watch in watches):
+                with contextlib.suppress(Exception):  # it may have ended just now
+                    resp.raw.shutdown()
+                return
+
+    try:
+        threading.Thread(target=_watch, name="oo-read-limit", daemon=True).start()
+    except RuntimeError:
+        raise FetchFailed("the app could not start the thread that limits a read") from None
+    body = bytearray()
+    failed = False
+    try:
+        while chunk := resp.raw.read1(65536, decode_content=False):
+            body += chunk
+            if len(body) > max_bytes:
+                raise _BodyOverLimit
+            if _KILL.is_set() or time.monotonic() > until:
+                break
+            fetcher.refuse_changed_transport()  # here too: some connections cannot be shut from outside
+    except (urllib3.exceptions.HTTPError, OSError, ValueError):
+        failed = True
+    finally:
+        done.set()
+    # Asked after the loop as well: a connection shut by the watching thread reads as an ordinary end or as a broken transfer.
+    if _switch_itself_engaged_since(epoch):
+        raise FetchFailed(KILL_SWITCH_REFUSAL)
+    fetcher.refuse_changed_transport()
+    if time.monotonic() > until:
+        raise _BodyOverLimit
+    if failed:
+        raise FetchFailed("the answer broke off before its end")
+    return bytes(body)
+
+
+def _let_go(fetcher, resp) -> None:
+    """Be done with an answer whose body nobody wants. A small one is read, so the connection can be used again (a new one costs a
+    round trip or several, more over Tor); anything else is closed unread. Never raises."""
+    if isinstance(getattr(resp, "raw", None), urllib3.BaseHTTPResponse):
+        with contextlib.suppress(_BodyOverLimit, FetchFailed):
+            _read_within(fetcher, resp, max_bytes=_LET_GO_MAX_BYTES, seconds=_LET_GO_DEADLINE_S)
+    if hasattr(resp, "close"):
+        resp.close()
+
+
+def _inflate_whole(data: bytes, encoding: str | None) -> bytes:
+    """``data`` inflated, or :class:`RobotsUnreadable`: an encoding that was not asked for or several of them, a body that is
+    damaged or cut short, or one past the size. One pass over the input, so the work is bounded by what was sent."""
+    name = (encoding or "").strip().lower()
+    if name in _ROBOTS_PLAIN:
+        return data
+    if name not in _ROBOTS_ENCODINGS:
+        raise RobotsUnreadable("robots.txt came in an encoding this app did not ask for")
+    wbits = _ROBOTS_ENCODINGS[name]
+    if name == "deflate" and not (len(data) > 1 and data[0] & 15 == 8 and (data[0] * 256 + data[1]) % 31 == 0):
+        wbits = -15  # deflate without its zlib header, as some servers send it
+    out = bytearray()
+    inflater = decompressobj(wbits)
+    try:
+        for at in range(0, len(data), 16384):
+            piece = data[at : at + 16384]
+            while piece:
+                if inflater.eof:
+                    if wbits != 31 or not piece.startswith(b"\x1f"):
+                        return bytes(out)  # what follows the end is not part of the file
+                    inflater = decompressobj(wbits)  # a gzip file may be several, one after another
+                out += inflater.decompress(piece, _ROBOTS_MAX_BYTES + 1 - len(out))
+                if len(out) > _ROBOTS_MAX_BYTES:
+                    raise RobotsUnreadable("robots.txt is over the app's size limit")
+                piece = inflater.unconsumed_tail or inflater.unused_data
+    except ZlibError:
+        raise RobotsUnreadable("robots.txt came damaged") from None
+    if data and not inflater.eof:
+        raise RobotsUnreadable("robots.txt came cut short")
+    return bytes(out)
+
+
+def robots_get(fetcher, robots_url: str, *, proxies: dict[str, str] | None = None):
+    """``(status, text)`` of a GET of ``robots_url`` through ``fetcher``'s guarded redirect path; the text only for a 200.
+
+    Every read of a robots.txt comes through here: the fetcher's own and the two preflights'. The body is held to
+    :data:`_ROBOTS_MAX_BYTES` and :data:`_ROBOTS_DEADLINE_S` while it arrives. Raises :class:`RobotsUnreadable` for one that is
+    past either or cannot be read whole."""
+    asked = {"Accept-Encoding": "gzip, deflate"} if getattr(fetcher, "_real_session", False) else None
+    resp, _final = fetcher._guarded_redirect_get(robots_url, proxies=proxies, stream=True, extra_headers=asked)
+    if resp.status_code != 200:
+        _let_go(fetcher, resp)
+        return resp.status_code, ""
+    if isinstance(getattr(resp, "raw", None), urllib3.BaseHTTPResponse):
+        try:
+            sent = _read_within(fetcher, resp, max_bytes=_ROBOTS_MAX_BYTES, seconds=_ROBOTS_DEADLINE_S)
+        except _BodyOverLimit:
+            raise RobotsUnreadable("robots.txt is over the app's size or time limit") from None
+        finally:
+            resp.close()
+        body = _inflate_whole(sent, resp.headers.get("Content-Encoding"))
+        # The page read's own choice, which takes a declared character set only when it is one of text (src/ingest/charset.py).
+        from src.ingest.charset import choose_encoding
+
+        encoding = choose_encoding(body, resp.encoding)
+        if encoding.startswith(("utf-16", "utf-32")) and b"\0" not in body:
+            encoding = "utf-8"  # rules written in either hold zero bytes: the label is wrong
+        text = body.decode(encoding, errors="replace")
+        if encoding.startswith(("utf-16", "utf-32")) and text.strip() and not re.search("[A-Za-z]", text):
+            raise RobotsUnreadable("robots.txt is not in the character set it is said to be in")  # its byte order, say
+        return 200, text
+    return 200, resp.text or ""
+
+
+def robots_rules(text: str) -> RobotFileParser:
+    """The rules of one robots.txt, or :class:`RobotsUnreadable` for a file that is not text or asks too much of the parser."""
+    text = text.rstrip("\0")
+    if len(text) > _ROBOTS_MAX_BYTES or "\0" in text or len(_ROBOTS_CONTROL.findall(text)) > 3 + len(text) // 50:
+        raise RobotsUnreadable("robots.txt is not a text file of an accepted size")
+    lines = text.removeprefix("\ufeff").removeprefix("\xef\xbb\xbf").splitlines()
+    names = held_rules = 0  # crawler names in the file; its rules, one counted once for each name it is under
+    name_chars = written = 0
+    group: set[str] = set()  # the names of the group being read
+    in_rules = False
+    kept = []
+    for line in lines:
+        field = line.partition("#")[0]
+        if not field.strip():
+            continue  # to an older parser a blank line ends a group whose rules are yet to come
+        kind, colon, value = field.partition(":")
+        kind = kind.strip().lower()
+        if not colon or kind not in ("user-agent", "allow", "disallow", "crawl-delay", "request-rate"):
+            kept.append(line)  # not a rule: a page of HTML, a comment, a sitemap's address, of any length
+            continue
+        if len(field) > _ROBOTS_MAX_LINE:
+            raise RobotsUnreadable("robots.txt has a rule longer than the app applies")
+        written += len(field) if field.isascii() else 3 * len(field.encode("utf-8", "replace"))
+        if kind == "user-agent":
+            names += 1
+            if in_rules:
+                group = set()
+            in_rules = False
+            if (name := value.strip().lower()) in group:
+                continue  # said twice of one group, a name may have the parser double its rules each time
+            group.add(name)
+            name_chars += len(name)
+            line = f"User-agent: {name}"  # the parser joins groups only under names in the same letters
+        else:
+            held_rules += len(group)
+            in_rules = True
+        kept.append(line)
+    if (
+        len(lines) > _ROBOTS_MAX_LINES
+        or text.count("*") > _ROBOTS_MAX_WILDCARDS
+        or names > _ROBOTS_MAX_AGENTS
+        or held_rules > _ROBOTS_MAX_NAMED_RULES
+        or name_chars > _ROBOTS_MAX_NAME_CHARS
+        or written > _ROBOTS_MAX_WRITTEN
+    ):
+        raise RobotsUnreadable("robots.txt has more rules than the app applies")
+    rules = RobotFileParser()
+    rules.parse(kept)
+    # the library's own holders of a group of rules, which differ between Python versions
+    held = [*getattr(rules, "entries", []), *getattr(rules, "groups", {}).values(), getattr(rules, "default_entry", None)]
+    for entry in held:
+        wild = [rule.path for rule in entry.rulelines if getattr(rule, "matcher", None)] if entry is not None else []
+        if sum(len(path) + 8 * path.count("*") for path in wild) > _ROBOTS_MAX_WILDCARD_CHARS:
+            raise RobotsUnreadable("robots.txt has more rules than the app applies")
+        if entry is not None and entry.delay:
+            entry.delay = min(entry.delay, _ROBOTS_MAX_DELAY_S)
+    return rules
+
+
 def _robots_key_is_normal(key: str) -> bool:
     """Whether a robots-cache key is ``scheme://`` and the host key of what follows, as :meth:`EthicalFetcher.fetch` writes it."""
     scheme, sep, netloc = key.partition("://")
@@ -366,7 +607,13 @@ def _drop_unkeyed_robots(raw: dict) -> dict:
     does (the next fetch of the host reads its robots.txt again, fail-closed as ever), so a drop costs one robots.txt request; and
     a credentialed entry's decision was read WITH the URL's credentials, which is not the anonymous read the host's one entry now
     holds, so folding it in, or choosing between it and the host's own entry, would keep a decision no anonymous read made."""
-    return {key: entry for key, entry in raw.items() if _robots_key_is_normal(key)}
+    return {key: entry for key, entry in raw.items() if _robots_key_is_normal(key) and _robots_body_fits(entry)}
+
+
+def _robots_body_fits(entry) -> bool:
+    """Whether a persisted entry's body is one :func:`robots_get` would read today: an older build kept any size."""
+    body = entry.get("body") if isinstance(entry, dict) else None
+    return not isinstance(body, str) or len(body) <= _ROBOTS_MAX_BYTES
 
 
 def _stamp_of(entry) -> tuple[float, float] | None:
@@ -477,9 +724,7 @@ def _load_persisted_robots(
                 continue  # expired -- re-fetch, never trust stale (NEGATIVE-SPACE)
             decision: RobotFileParser | None
             if kind == "parsed":
-                rp = RobotFileParser()
-                rp.parse(str(entry.get("body") or "").splitlines())
-                decision = rp
+                decision = robots_rules(str(entry.get("body") or ""))  # one an older build kept and this one refuses is asked for again
             elif kind == "allow_all":
                 rp = RobotFileParser()
                 rp.parse([])
@@ -1092,6 +1337,13 @@ def end_what_the_switch_stops() -> None:
             pdf.end_children(fetched_only=True)
     except Exception:  # noqa: BLE001, S110 - as above
         pass
+    # Row 1341: a feed being read is let go at once. Only when the reader was ever used, so going offline loads nothing.
+    try:
+        reader = sys.modules.get("src.ingest.feed_reader")
+        if reader is not None:
+            reader.stop_all()
+    except Exception:  # noqa: BLE001, S110 - the kill switch must engage no matter what
+        pass
     # No keep-alive connection is left idle to be reused after the Stop (R638). After the switch is set, so a request that takes a
     # connection from a pool between the two meets the putrequest guard instead.
     _close_fetcher_pools()
@@ -1387,6 +1639,9 @@ class EthicalFetcher:
         self.session.headers.update({"User-Agent": user_agent})
         if isinstance(self.session, requests.Session):
             _register_fetcher_session(self.session)  # its pool is closed on a Stop (R638)
+            # Hops are followed by ``_guarded_redirect_get``, never by requests, which even with ``allow_redirects=False`` reads the
+            # whole body of a redirect answer to prepare the next request. Told there is no target, it reads none of it.
+            self.session.get_redirect_target = lambda _resp: None  # type: ignore[method-assign, assignment]
             _watch_bodies(self)
         # Size the connection pool for parallel collection: with up to ~50
         # concurrent DISTINCT hosts (per-host concurrency stays 1 via the host
@@ -1935,14 +2190,18 @@ class EthicalFetcher:
 
     # -- SSRF guard + bounded redirects + size-capped body ----------------- #
 
+    def _transport_watches(self) -> list[TransportWatch]:
+        """What :meth:`refuse_changed_transport` asks: this fetcher's watch, and that of the run this thread is part of."""
+        from src.safety.transport_watch import current_run
+
+        return [watch for watch in (self.transport_watch, current_run()) if watch is not None]
+
     def refuse_changed_transport(self) -> None:
         """Raise :class:`TransportChanged` when the fetch mode changed, or cannot be read, since this fetcher was built (row 1349), or
         since the run this code is part of began. Asked at every lookup, request, hop and body chunk; cheap between two changes
         (``TransportWatch``)."""
-        from src.safety.transport_watch import current_run
-
-        for watch in (self.transport_watch, current_run()):
-            reason = watch.stop_reason() if watch is not None else None
+        for watch in self._transport_watches():
+            reason = watch.stop_reason()
             if reason is not None:
                 note_transport_refusal()
                 raise TransportChanged(reason)
@@ -2133,8 +2392,8 @@ class EthicalFetcher:
         ``declared_sitemaps`` too, and both preflights' own reads of robots.txt), whose own
         hops are never made to read robots.txt again, so a read can never recurse.
 
-        Both the page fetch (``_http_get``, ``stream=True``) and the robots.txt
-        fetch (``_get_robots``, ``stream=False``) route through here, so a 30x
+        Both the page fetch (``_http_get``) and the robots.txt
+        fetch (``robots_get``) route through here, so a 30x
         redirect to an internal address (``127.0.0.1`` / ``169.254.169.254`` / a
         rebinding hostname) is refused on the robots path exactly as on the page
         path -- closing the prior gap where robots used ``allow_redirects=True``
@@ -2218,13 +2477,16 @@ class EthicalFetcher:
                     status = resp.status_code
                     location = resp.headers.get("Location") if hasattr(resp, "headers") else None
                     if 300 <= status < 400 and location:
+                        _let_go(self, resp)  # its headers are all that is read from here on, refused or followed
                         try:
                             nxt = urljoin(current, location)
                             p = urlparse(nxt)
                         except ValueError:
                             # An unclosed IPv6 bracket (``http://[::1/x``) or a netloc NFKC would change: a bare ValueError escaped the
                             # fetch, so the robots read never backed the host off and ``ingest_url`` did not catch it (R622 read).
-                            raise FetchFailed(f"redirect to a URL that cannot be read: {failure_url(location)!r}") from None
+                            # Raised below, outside this handler (see the last one).
+                            unreadable_from = current
+                            break
                         if p.scheme not in ("http", "https") or not p.netloc:
                             raise FetchFailed(f"redirect to unsupported URL: {failure_url(nxt)!r}")
                         # The hop is read BEFORE the guard looks its host up (R622), not on the next turn of the loop: a Location
@@ -2253,8 +2515,6 @@ class EthicalFetcher:
                         if chain is not None:
                             self._refuse_out_of_scope(chain, nxt)  # before the guard looks the host up: nothing is asked of it (R629)
                         self._guard_target(p.hostname)  # re-validate the redirect target
-                        if hasattr(resp, "close"):
-                            resp.close()
                         if chain is not None and hop < self._max_redirects:  # never for a hop the bound will not request
                             self._take_hop_host(chain, current, nxt, p)
                         elif hop_robots and hop < self._max_redirects:  # the homepage ping's hop (R636)
@@ -2268,7 +2528,8 @@ class EthicalFetcher:
                 raise
             except ValueError:
                 # requests parses a 3xx answer's Location even when it is told not to follow it (``Session.send`` builds
-                # ``Response.next`` through ``resolve_redirects``), and a Location urlsplit cannot read (an unclosed IPv6
+                # ``Response.next`` through ``resolve_redirects``) unless the session says there is no target, as this fetcher's
+                # own does since robots_get; an injected one may not, and a Location urlsplit cannot read (an unclosed IPv6
                 # bracket) raised a bare ValueError out of the request: the robots read never backed the host off, and
                 # ``ingest_url`` did not catch it (R622 read). Handled here, round the loop, and not round the request itself,
                 # so the request line stays as main has it (the CodeQL fingerprint lesson of 2026-10-16); the loop's own reads
@@ -2470,8 +2731,8 @@ class EthicalFetcher:
         ``max_bytes``), else None so no extra memory is held.
         """
         cl = response.headers.get("Content-Length") if hasattr(response, "headers") else None
-        if cl and str(cl).isdigit() and int(cl) > self.max_bytes:
-            raise FetchFailed(f"declared length {cl} exceeds {self.max_bytes} bytes for {failure_url(url)}")
+        if cl and _declared_over(response.headers, self.max_bytes):
+            raise FetchFailed(f"declared length {str(cl)[:20]} exceeds {self.max_bytes} bytes for {failure_url(url)}")
         if self._real_session and hasattr(response, "iter_content"):
             total = 0
             chunks: list[bytes] = []
@@ -2553,6 +2814,9 @@ class EthicalFetcher:
         """Refuse ``url`` unless its host's robots.txt allows it. ``hop``: ``url`` is a redirect hop's (R629), and the refusal
         ends with fixed words saying so, since the caller records it against the address it asked for."""
         via = f" ({_REDIRECT_HOP_NOTE})" if hop else ""
+        written = quote(unquote(url, errors="surrogateescape"), safe="/", errors="surrogateescape")  # as the parser writes it, or longer
+        if len(written) > _ROBOTS_MAX_ADDRESS:
+            raise FetchFailed("the address, or one it led to, is longer than the app checks against a site's rules")
         parser = self._get_robots(host_key, parsed)
         if parser is None:
             # "unknown", never a plausible default: a sidecar entry written before the
@@ -2600,13 +2864,10 @@ class EthicalFetcher:
             # (SSRF, CWE-918). Previously this used allow_redirects=True, which let
             # the robots redirect chain bypass the per-hop SSRF guard that the page
             # fetch always applied (finding OO-D2-001).
-            resp, _robots_final = self._guarded_redirect_get(robots_url, proxies=iso)
-            status = resp.status_code
+            status, text = robots_get(self, robots_url, proxies=iso)
             if status == 200:
-                rp = RobotFileParser()
-                rp.parse(resp.text.splitlines())
-                decision = rp
-                persist_kind, persist_body = "parsed", resp.text
+                decision = robots_rules(text)
+                persist_kind, persist_body = "parsed", text
             elif status in (404, 410):
                 # No robots.txt -> everything allowed (standard behaviour).
                 rp = RobotFileParser()
@@ -2625,6 +2886,9 @@ class EthicalFetcher:
                 # 5xx / unexpected -> the host is broken, not speaking -> fail closed.
                 decision = None
                 cause = "server_error"
+        except RobotsUnreadable:
+            decision = None
+            cause = "unreadable"
         except (requests.RequestException, FetchError) as exc:
             # The switch's own refusal, by its sentence: engaged before the capture, it refused this read by
             # name, and a clear may land before this line, so neither the switch nor the count says so now.

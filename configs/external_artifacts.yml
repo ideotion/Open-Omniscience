@@ -1681,3 +1681,17 @@ artifacts:
     refresh: "verify the live shape, update the fixtures in tests/test_ghcnd_parser.py, bump GHCND_AS_OF"
     freshness: {max_age_months: 18}
     last_verified: "2026-11-07"
+
+  - id: feedparser-bounded-methods
+    title: feedparser methods the feed reader bounds
+    kind: runtime-coupling
+    description: >-
+      src/ingest/feed_text.py replaces two methods of `feedparser.mixin._FeedParserMixin`, `_sync_author_detail` and `_add_tag`, with
+      bounded versions (row 1339), because the library offers no setting for either. They are private names: a release that renames or
+      stops calling one leaves that bound off. pyproject.toml therefore keeps feedparser below 6.1, and
+      tests/test_feed_text_row1339.py::test_the_bounds_on_one_item_are_in_force fails on an install where a bound is not in force.
+    upstream: https://pypi.org/project/feedparser/ (https://github.com/kurtmckee/feedparser)
+    check_upstream: "pypi.org/pypi/feedparser/json - compare info.version with the ceiling in pyproject.toml; 6.0.12 is the version requirements.lock pins"
+    refresh: "raise the ceiling in pyproject.toml, run tests/test_feed_text_row1339.py and tests/test_feed_reader_row1341.py, then update last_verified"
+    freshness: {policy: on-security}
+    last_verified: "2026-12-24"

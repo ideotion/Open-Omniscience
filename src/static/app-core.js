@@ -4014,8 +4014,10 @@
       // R848: a failed check shows its REASON CLASS (the record keeps the HTTP status it named, or none), never an address.
       const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((x, v) => x.replace(/\{(\w+)\}/g, (m, k) => (v[k] == null ? m : v[k])));
       const v = r || {};
-      return tf("{http_4xx} HTTP 4xx · {http_5xx} HTTP 5xx · {none} no HTTP status (a network error or a refusal) · {other} other",
+      const said = tf("{http_4xx} HTTP 4xx · {http_5xx} HTTP 5xx · {none} no HTTP status (a network error or a refusal) · {other} other",
         {http_4xx: v.http_4xx || 0, http_5xx: v.http_5xx || 0, none: v.no_http_status || 0, other: v.other || 0});
+      // Row 1341: named only when there is one, since most installs never see it.
+      return v.not_parsed ? said + " · " + tf("{n} answered but not read by the app (unreadable, or past its own time, memory or size limit)", {n: v.not_parsed}) : said;
     }
     function _renderCoverage() {
       const el = $("cov-tm-body");

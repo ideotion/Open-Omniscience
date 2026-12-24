@@ -23,8 +23,8 @@ once, and otherwise the settings are re-read at most every :data:`RECHECK_S`. On
 holder (``following_session``) asks :attr:`TransportWatch.latched` and builds a fresh session under the rules then in force, never
 re-opening the stopped one.
 
-Only bodies read through ``iter_content`` (and so ``iter_lines`` and ``content``) are watched; nothing here reads ``resp.raw``
-directly, and a reader that did would bypass the watch.
+Only bodies read through ``iter_content`` (and so ``iter_lines`` and ``content``) are watched by themselves. A reader of
+``resp.raw`` bypasses that and must ask on its own, as the robots.txt read does (``src/ingest/__init__.py`` ``_read_within``).
 """
 
 from __future__ import annotations

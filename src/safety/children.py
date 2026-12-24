@@ -33,6 +33,7 @@ _WORDS = "a child process could not be ended"
 _ENDERS: tuple[tuple[str, Callable[[Any], object]], ...] = (
     ("src.analytics.reindex_parallel", lambda module: module.terminate_live_pools()),  # re-index and import-analysis workers
     ("src.ingest.pdf", lambda module: module.end_children()),  # the PDF readers, a person's own files included
+    ("src.ingest.feed_reader", lambda module: module.stop_all()),  # the feed readers (row 1341)
     ("src.monitoring.release_run", lambda module: module.end_children()),  # a backup check's restore into a fresh folder
     ("src.llm.vllm_lifecycle", lambda module: module.end_children()),  # the model servers this app started: they hold article text
     ("src.llm.ollama_lifecycle", lambda module: module.end_children()),
