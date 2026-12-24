@@ -1,4 +1,7 @@
 {
+  "Counted only in the articles analysed here ({n}).": "Подсчитано только в проанализированных здесь статьях ({n}).",
+  "This analysis holds too many articles to chart on their own: the chart counts the whole library, over all dates.": "В этом анализе слишком много статей для отдельного графика: график учитывает всю библиотеку за все даты.",
+  "Weeks that start on these dates are only partly counted (still running, or cut by the chosen dates), so a lower figure there is not a fall: {weeks}": "Недели, начинающиеся в эти даты, подсчитаны лишь частично (они ещё не закончились или обрезаны выбранными датами), поэтому более низкое значение там не означает спад: {weeks}",
   "_meta": {
     "name": "Russian",
     "native": "Русский",
@@ -1249,6 +1252,7 @@
   "Collection is running.": "Сбор идёт.",
   "Collection is stopped and those pages are set aside, never deleted. The site may have changed hands.": "Сбор остановлен, а эти страницы отложены и никогда не удаляются. Возможно, сайт сменил владельца.",
   "Collection is stopped — no source is being contacted.": "Сбор остановлен — ни один источник не запрашивается.",
+  "Collection never finishes: this is reach and freshness, not completion. A source that is backed off is checked less often for a while; that is not a failure. Sources read by crawling have no check record, so their reach is not tracked and they are counted separately.": "Сбор никогда не заканчивается: здесь показаны охват и свежесть, а не завершённость. Источник, который какое-то время проверяется реже, — это не сбой. У источников, читаемых через обход, нет записи о проверках: их охват не отслеживается, и они считаются отдельно.",
   "Collection pass: {stored} article(s) stored from {sources} source(s) read": "Проход сбора: сохранено статей — {stored}, прочитано источников — {sources}",
   "Collection paused and the app is offline. To resume, open the UI (it asks before going online).": "Сбор приостановлен, приложение не в сети. Чтобы продолжить, откройте интерфейс (он спросит, прежде чем выйти в сеть).",
   "Collection pauses again if memory is still low.": "Сбор снова встанет на паузу, если памяти по-прежнему мало.",
@@ -4915,6 +4919,7 @@
   "Re-run the first-launch guide": "Запустить руководство по первому запуску снова",
   "Re-seed catalog": "Пересоздать каталог",
   "Reachable": "Доступен",
+  "Reached = the last check was read (HTTP 200 or 304). Failed = the last check failed: an HTTP error, a network error or a refusal. Not read = no check on record. Fresh = reached within the freshness window. Deferred = read, but the wait the site asks for put its new articles off. A source counts under each of its tags. Counts only, no score. Every enabled source is counted, also those not qualified yet, so the totals are larger than what collection reads.": "Охвачен = последняя проверка прочитана (HTTP 200 или 304). Сбой = последняя проверка не удалась: ошибка HTTP, ошибка сети или отказ. Не прочитан = проверок не записано. Свежий = охвачен в пределах окна свежести. Отложен = прочитан, но из-за паузы, которую просит сайт, новые статьи отложены. Источник учитывается под каждым своим тегом. Только подсчёты, никаких оценок. Учитываются все включённые источники, в том числе ещё не прошедшие отбор, поэтому итоги больше того, что читает сбор.",
   "Reached by the daily files": "Охвачено ежедневными файлами",
   "Reaches only sources you have ENABLED — discovered candidates are disabled and stay out either way. A source that was judged and DISQUALIFIED is never admitted by this: the re-qualification ladder is how one comes back.": "Затрагивает только ВКЛЮЧЁННЫЕ вами источники — найденные кандидаты отключены и остаются вне в любом случае. Источник, оценённый и ДИСКВАЛИФИЦИРОВАННЫЙ, этим никогда не допускается: путь назад — график переквалификации.",
   "Read": "Чтение",

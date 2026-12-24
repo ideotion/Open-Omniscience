@@ -1,4 +1,7 @@
 {
+  "Counted only in the articles analysed here ({n}).": "Contado solo en los artículos analizados aquí ({n}).",
+  "This analysis holds too many articles to chart on their own: the chart counts the whole library, over all dates.": "Este análisis contiene demasiados artículos para un gráfico propio: el gráfico cuenta toda la biblioteca, en todas las fechas.",
+  "Weeks that start on these dates are only partly counted (still running, or cut by the chosen dates), so a lower figure there is not a fall: {weeks}": "Las semanas que empiezan en estas fechas solo están contadas en parte (siguen en curso o las cortan las fechas elegidas), así que una cifra más baja ahí no es una caída: {weeks}",
   "_meta": {
     "name": "Spanish",
     "native": "Español",
@@ -1249,6 +1252,7 @@
   "Collection is running.": "La recopilación está en marcha.",
   "Collection is stopped and those pages are set aside, never deleted. The site may have changed hands.": "La recopilación está detenida y esas páginas quedan apartadas, nunca borradas. Puede que el sitio haya cambiado de dueño.",
   "Collection is stopped — no source is being contacted.": "La recopilación está detenida — no se contacta ninguna fuente.",
+  "Collection never finishes: this is reach and freshness, not completion. A source that is backed off is checked less often for a while; that is not a failure. Sources read by crawling have no check record, so their reach is not tracked and they are counted separately.": "La recopilación nunca termina: esto es alcance y frescura, no finalización. Una fuente que se comprueba con menos frecuencia durante un tiempo no es un fallo. Las fuentes leídas por rastreo no tienen registro de comprobación; su alcance no se registra y se cuentan aparte.",
   "Collection pass: {stored} article(s) stored from {sources} source(s) read": "Pasada de recopilación: {stored} artículo(s) guardado(s) de {sources} fuente(s) leída(s)",
   "Collection paused and the app is offline. To resume, open the UI (it asks before going online).": "Recopilación en pausa y aplicación sin conexión. Para reanudar, abra la interfaz (pregunta antes de conectarse).",
   "Collection pauses again if memory is still low.": "La recopilación vuelve a pausarse si la memoria sigue siendo escasa.",
@@ -4915,6 +4919,7 @@
   "Re-run the first-launch guide": "Volver a ejecutar la guía de primer inicio",
   "Re-seed catalog": "Resembrar catálogo",
   "Reachable": "Accesible",
+  "Reached = the last check was read (HTTP 200 or 304). Failed = the last check failed: an HTTP error, a network error or a refusal. Not read = no check on record. Fresh = reached within the freshness window. Deferred = read, but the wait the site asks for put its new articles off. A source counts under each of its tags. Counts only, no score. Every enabled source is counted, also those not qualified yet, so the totals are larger than what collection reads.": "Alcanzada = la última comprobación se leyó (HTTP 200 o 304). Fallida = la última comprobación falló: un error HTTP, un error de red o un rechazo. No leída = ninguna comprobación registrada. Reciente = alcanzada dentro de la ventana de frescura. Aplazada = leída, pero la espera que pide el sitio pospuso sus artículos nuevos. Una fuente cuenta en cada una de sus etiquetas. Solo recuentos, ninguna puntuación. Se cuentan todas las fuentes activadas, también las que aún no están cualificadas; por eso los totales son mayores que lo que lee la recopilación.",
   "Reached by the daily files": "Alcanzados por los archivos diarios",
   "Reaches only sources you have ENABLED — discovered candidates are disabled and stay out either way. A source that was judged and DISQUALIFIED is never admitted by this: the re-qualification ladder is how one comes back.": "Solo alcanza a las fuentes que ha ACTIVADO — las candidatas descubiertas están desactivadas y quedan fuera igualmente. Una fuente juzgada y DESCALIFICADA nunca es admitida por esto: el calendario de recualificación es su vía de regreso.",
   "Read": "Leer",

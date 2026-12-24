@@ -16,6 +16,7 @@ from __future__ import annotations
 import contextlib
 import heapq
 import itertools
+import json
 import logging
 import math
 import os
@@ -1012,7 +1013,15 @@ def _bucket_span(d: date, bucket: str) -> tuple[date, date]:
     return monday, monday + timedelta(days=6)
 
 
-def _mention_series(session, ids, *, bucket: str, country: str | None) -> list[dict]:
+def _only_articles(article_ids) -> tuple:
+    """Row 1475: the condition that keeps a trend to one article set (one bound value whatever its size); none for ``None``."""
+    if article_ids is None:
+        return ()
+    each = func.json_each(json.dumps([int(i) for i in article_ids])).table_valued("value")
+    return (KeywordMentionRead.article_id.in_(select(each.c.value)),)
+
+
+def _mention_series(session, ids, *, bucket: str, country: str | None, only: tuple = ()) -> list[dict]:
     """``[{date, count}]`` over a set of keyword ids — the shared trend arithmetic.
 
     Chunked at ``_IN_CHUNK`` because a ring can carry more forms than SQLite's historical
@@ -1026,6 +1035,7 @@ def _mention_series(session, ids, *, bucket: str, country: str | None) -> list[d
             KeywordMentionRead.keyword_id.in_(chunk),
             KeywordMentionRead.observed_on.isnot(None),
             not_counted(KeywordMentionRead.article_id),  # R101
+            *only,
         )
         if country:
             q = q.filter(KeywordMentionRead.country == country.lower())
@@ -1035,7 +1045,7 @@ def _mention_series(session, ids, *, bucket: str, country: str | None) -> list[d
     return [{"date": k, "count": v} for k, v in sorted(buckets.items())]
 
 
-def _distinct_articles(session, ids) -> int:
+def _distinct_articles(session, ids, *, only: tuple = ()) -> int:
     """DISTINCT articles across a set of keyword ids — one article counted ONCE.
 
     This is the "single total" Q509's note asks for, and it is why the per-language
@@ -1058,6 +1068,7 @@ def _distinct_articles(session, ids) -> int:
                 KeywordMentionRead.keyword_id.in_(ids),
                 not_a_stand_in_article_id(KeywordMentionRead.article_id),
                 not_counted(KeywordMentionRead.article_id),  # R101
+                *only,
             )
             .scalar()
             or 0
@@ -1071,6 +1082,7 @@ def _distinct_articles(session, ids) -> int:
                 KeywordMentionRead.keyword_id.in_(chunk),
                 not_a_stand_in_article_id(KeywordMentionRead.article_id),
                 not_counted(KeywordMentionRead.article_id),  # R101
+                *only,
             )
             .distinct()
             .all()
@@ -1087,8 +1099,12 @@ def trend(
     country: str | None = None,
     concept: Any = None,
     undated: bool = False,
+    article_ids: Any = None,
 ) -> dict:
     """Mention volume over time for one keyword — or for its whole RING (Q417).
+
+    ``article_ids`` (row 1475): count only these articles' mentions, so the analysis window charts the set it analyses;
+    ``None`` is the whole library. An empty list is an empty set, never the library.
 
     ``undated=True`` (row 459, R853; the chart endpoint asks for it, the other callers keep the payload they had) adds
     an ``undated`` block: how many of the articles behind these points have no date of their own and are therefore drawn
@@ -1099,13 +1115,14 @@ def trend(
     every form of the concept and a per-language breakdown rides along for the hover;
     otherwise this is byte-identical to the single-keyword behaviour that preceded it.
     """
+    only = _only_articles(article_ids)
     # EXACT ONLY (audit §4.1, P0, 2026-09-08): this is a chart/hover LABEL surface --
     # "resolved" is rendered as the answer, not a candidate. See resolve_keyword's
     # exact= docstring for why the fuzzy LIKE fallback must never reach here. The ring
     # path is exact by construction: every form is matched on normalized_term equality.
     if concept is not None and concept.is_ring:
         ids = concept.ids
-        points = _mention_series(session, ids, bucket=bucket, country=country)
+        points = _mention_series(session, ids, bucket=bucket, country=country, only=only)
         primary = concept.primary
         out = {
             "term": term,
@@ -1122,18 +1139,18 @@ def trend(
             ),
             "points": points,
             "total": sum(p["count"] for p in points),
-            "articles": _distinct_articles(session, ids),
+            "articles": _distinct_articles(session, ids, only=only),
             "concept": concept_block(concept),
             "by_language": {
                 lang: {
-                    "points": _mention_series(session, kids, bucket=bucket, country=country),
-                    "articles": _distinct_articles(session, kids),
+                    "points": _mention_series(session, kids, bucket=bucket, country=country, only=only),
+                    "articles": _distinct_articles(session, kids, only=only),
                 }
                 for lang, kids in sorted(concept.by_language.items())
             },
         }
         if undated:
-            out["undated"] = _trend_undated(session, ids, country=country, bucket=bucket)
+            out["undated"] = _trend_undated(session, ids, country=country, bucket=bucket, only=only)
         return out
     kw = resolve_keyword(session, term, exact=True)
     if kw is None:
@@ -1142,6 +1159,7 @@ def trend(
         KeywordMentionRead.keyword_id == kw.id,
         KeywordMentionRead.observed_on.isnot(None),
         not_counted(KeywordMentionRead.article_id),  # R101
+        *only,
     )
     if country:
         q = q.filter(KeywordMentionRead.country == country.lower())
@@ -1150,7 +1168,7 @@ def trend(
     for d, c in rows:
         buckets[_bucket_key(d, bucket)] = buckets.get(_bucket_key(d, bucket), 0) + int(c or 0)
     points = [{"date": k, "count": v} for k, v in sorted(buckets.items())]
-    articles = _distinct_articles(session, [kw.id])
+    articles = _distinct_articles(session, [kw.id], only=only)
     single: dict[str, Any] = {
         "term": term,
         "bucket": bucket,
@@ -1165,11 +1183,25 @@ def trend(
         "articles": int(articles),
     }
     if undated:
-        single["undated"] = _trend_undated(session, [kw.id], country=country, bucket=bucket)
+        single["undated"] = _trend_undated(session, [kw.id], country=country, bucket=bucket, only=only)
     return single
 
 
-def _trend_undated(session, ids, *, country: str | None, bucket: str) -> dict:
+def part_counted_buckets(points: list[dict], *, bucket: str, today: date, start: date | None = None,
+                         end: date | None = None) -> list[str]:
+    """Row 1475: the drawn weeks or months only part of which is counted: the one ``today`` falls in, and those a chosen
+    range (``start``/``end``, inclusive) cuts. A lower figure there is not a fall. A day is its own whole bucket."""
+    if bucket == "day":
+        return []
+    cut = {_bucket_key(today, bucket)}
+    if start is not None and start > _bucket_span(start, bucket)[0]:
+        cut.add(_bucket_key(start, bucket))
+    if end is not None and end < _bucket_span(end, bucket)[1]:
+        cut.add(_bucket_key(end, bucket))
+    return [p["date"] for p in points if p["date"] in cut]
+
+
+def _trend_undated(session, ids, *, country: str | None, bucket: str, only: tuple = ()) -> dict:
     """Row 459 (R853): the undated block over EXACTLY the mention rows :func:`trend` sums (the same keyword ids, the
     same ``observed_on IS NOT NULL``, country and R101/R830 slice). A ring with more forms than one bound-variable chunk
     is "not counted" rather than counted in part."""
@@ -1181,6 +1213,7 @@ def _trend_undated(session, ids, *, country: str | None, bucket: str) -> dict:
         KeywordMentionRead.keyword_id.in_(list(ids)),
         KeywordMentionRead.observed_on.isnot(None),
         not_counted(KeywordMentionRead.article_id),  # R101 / R830, as the points
+        *only,
     )
     if country:
         sel = sel.where(KeywordMentionRead.country == country.lower())

@@ -1,4 +1,7 @@
 {
+  "Counted only in the articles analysed here ({n}).": "Compté uniquement dans les articles analysés ici ({n}).",
+  "This analysis holds too many articles to chart on their own: the chart counts the whole library, over all dates.": "Cette analyse contient trop d'articles pour avoir son propre graphique : il compte toute la bibliothèque, à toutes les dates.",
+  "Weeks that start on these dates are only partly counted (still running, or cut by the chosen dates), so a lower figure there is not a fall: {weeks}": "Les semaines qui commencent à ces dates ne sont comptées qu'en partie (encore en cours, ou coupées par les dates choisies) ; un chiffre plus bas n'y est donc pas une baisse : {weeks}",
   "_meta": {
     "name": "French",
     "native": "Français",
@@ -1249,6 +1252,7 @@
   "Collection is running.": "La collecte tourne.",
   "Collection is stopped and those pages are set aside, never deleted. The site may have changed hands.": "La collecte est arrêtée et ces pages sont mises à l’écart, jamais supprimées. Le site a peut-être changé de mains.",
   "Collection is stopped — no source is being contacted.": "La collecte est arrêtée — aucune source n'est contactée.",
+  "Collection never finishes: this is reach and freshness, not completion. A source that is backed off is checked less often for a while; that is not a failure. Sources read by crawling have no check record, so their reach is not tracked and they are counted separately.": "La collecte ne se termine jamais : il s'agit de portée et de fraîcheur, pas d'achèvement. Une source en repli est vérifiée moins souvent pendant un temps ; ce n'est pas un échec. Les sources lues par exploration n'ont pas d'enregistrement de vérification : leur portée n'est pas suivie et elles sont comptées à part.",
   "Collection pass: {stored} article(s) stored from {sources} source(s) read": "Passage de collecte : {stored} article(s) enregistré(s) depuis {sources} source(s) lue(s)",
   "Collection paused and the app is offline. To resume, open the UI (it asks before going online).": "Collecte en pause et application hors ligne. Pour reprendre, ouvrez l’interface (elle demande avant de se connecter).",
   "Collection pauses again if memory is still low.": "La collecte se remet en pause si la mémoire reste insuffisante.",
@@ -4915,6 +4919,7 @@
   "Re-run the first-launch guide": "Relancer le guide de premier lancement",
   "Re-seed catalog": "Réinitialiser le catalogue",
   "Reachable": "Joignable",
+  "Reached = the last check was read (HTTP 200 or 304). Failed = the last check failed: an HTTP error, a network error or a refusal. Not read = no check on record. Fresh = reached within the freshness window. Deferred = read, but the wait the site asks for put its new articles off. A source counts under each of its tags. Counts only, no score. Every enabled source is counted, also those not qualified yet, so the totals are larger than what collection reads.": "Atteinte = la dernière vérification a été lue (HTTP 200 ou 304). Échec = la dernière vérification a échoué : une erreur HTTP, une erreur de réseau ou un refus. Non lue = aucune vérification enregistrée. Fraîche = atteinte dans la fenêtre de fraîcheur. Différée = lue, mais l'attente demandée par le site a reporté ses nouveaux articles. Une source compte sous chacune de ses étiquettes. Des comptages seulement, aucun score. Toutes les sources activées sont comptées, même celles qui ne sont pas encore qualifiées ; les totaux dépassent donc ce que la collecte lit.",
   "Reached by the daily files": "Atteints par les fichiers quotidiens",
   "Reaches only sources you have ENABLED — discovered candidates are disabled and stay out either way. A source that was judged and DISQUALIFIED is never admitted by this: the re-qualification ladder is how one comes back.": "Ne concerne que les sources que vous avez ACTIVÉES — les candidates découvertes sont désactivées et restent exclues dans tous les cas. Une source jugée et DISQUALIFIÉE n'est jamais admise par cette option : c'est le calendrier de requalification qui permet son retour.",
   "Read": "Lire",

@@ -482,12 +482,13 @@
         // The unit is chrome, so it is keyed (M-10: the legend read "n=20 · mentions" in zh).
         const insDraw = (pts) => {
           ooChart($("ins-trend-oo"), [{label: r.term, labelIsData: true, unit: t8("mentions"),
-            points: pts.map(pt => ({t: pt.date, v: pt.count}))}],
+            points: ooTrendPoints({points: pts, part_counted: tr.part_counted})}],
             {height: 180, zeroBase: true, lineMin: 8, bucket: "week",
              onSelectRange: _brushToCorpus(r.term, "week")});
           // Row 459 (R853): how many of the drawn articles have no date of their own, for the range drawn.
           const ud = $("ins-trend-undated");
-          if (ud) ud.innerHTML = ooUndatedLine(tr.undated, pts.length === allPts.length ? null : pts.map(pt => pt.date));
+          if (ud) ud.innerHTML = ooPartCountedLine((tr.part_counted || []).filter((k) => pts.some((pt) => pt.date === k)))
+            + ooUndatedLine(tr.undated, pts.length === allPts.length ? null : pts.map(pt => pt.date));
         };
         const insDef = _buildTrendScope($("ins-trend-scope"), allPts, insDraw);
         insDraw(_windowTrendPoints(allPts, insDef.from, insDef.to));

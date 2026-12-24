@@ -2035,7 +2035,7 @@
           for (const p of (s.points || [])) {
             const t = toMs(p.t);
             if (_missing(p.v) || !isFinite(t)) { hole = true; continue; }
-            out.push({t, v: +p.v, gapBefore: hole});
+            out.push({t, v: +p.v, gapBefore: hole, part: !!p.part});  // part: only partly counted (row 1475)
             hole = false;
           }
           return out.sort((a, b) => a.t - b.t);
@@ -2414,7 +2414,7 @@
               const x0 = g0 + si * bw;
               const y = Yof(vt(pv(s, p)));
               const bwv = Math.max(1, bw - inset);
-              ctx.globalAlpha = 0.72; ctx.fillRect(x0, y, bwv, Math.max(0, baseY - y));
+              ctx.globalAlpha = p.part ? 0.25 : 0.72; ctx.fillRect(x0, y, bwv, Math.max(0, baseY - y));
               ctx.globalAlpha = 1;    ctx.fillRect(x0, y - 1, bwv, 2);
               // The series' own marker above its bar, so identity survives greyscale
               // here too — the fill colour alone cannot carry it (worst mutual
@@ -2427,14 +2427,21 @@
             // cadence gap counts here; the visible window is what is split, so
             // zooming into a quiet stretch still shows it as quiet, not as a line.
             ctx.setLineDash(st.dash);
-            ctx.beginPath();
-            for (const run of _seriesRuns(s.vis, {timed: true})) {
-              run.forEach((ix, i) => {
-                const p = s.vis[ix], x = Xof(p.t), y = Yof(vt(pv(s, p)));
-                i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
-              });
+            // Row 1475: the stretch to or from a point that is only partly counted is drawn faint, in a second pass.
+            const runs = _seriesRuns(s.vis, {timed: true});
+            for (const faint of s.vis.some((p) => p.part) ? [false, true] : [false]) {
+              ctx.globalAlpha = faint ? 0.35 : 1;
+              ctx.beginPath();
+              for (const run of runs) {
+                run.forEach((ix, i) => {
+                  const p = s.vis[ix], x = Xof(p.t), y = Yof(vt(pv(s, p)));
+                  const soft = i > 0 && (p.part || s.vis[run[i - 1]].part);
+                  (i && soft === faint) ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+                });
+              }
+              ctx.stroke();
             }
-            ctx.stroke();
+            ctx.globalAlpha = 1;
             ctx.setLineDash([]);
             // The honest dot on a roomy line, now carrying the series' own SHAPE — so
             // identity survives greyscale, a colour-blind reader, and a dash pattern
@@ -2448,8 +2455,10 @@
             // means "measured here" would read the unmarked points as unmeasured.
             if (pxPer > 9) {
               for (const p of s.vis) {
+                ctx.globalAlpha = p.part ? 0.35 : 1;
                 _figMarkerCanvas(ctx, st.marker, Xof(p.t), Yof(vt(pv(s, p))), 3.2);
               }
+              ctx.globalAlpha = 1;
             }
           }
         }

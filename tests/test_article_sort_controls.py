@@ -56,7 +56,9 @@ def test_the_request_reads_the_live_control_not_the_captured_params() -> None:
     """`_anArtParams` is snapshotted when the corpus loads. Reading sort from it would
     order by whatever was chosen THEN and silently ignore the header just clicked --
     a control that looks live and is not."""
-    body = strip_comments(function_body(read_static("app.js"), "_anLoadArticles"))
+    js = read_static("app.js")
+    assert "_anListSort(q)" in strip_comments(function_body(js, "_anLoadArticles"))
+    body = strip_comments(function_body(js, "_anListSort"))
     assert '$("an-adv-sort")' in body, "the sort must be read from the control at request time"
     assert 'q.delete("sort_by")' in body, (
         "clearing the control must clear the parameter, or a stale sort survives a reset"

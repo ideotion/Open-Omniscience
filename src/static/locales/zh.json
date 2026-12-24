@@ -1,4 +1,7 @@
 {
+  "Counted only in the articles analysed here ({n}).": "仅在此处分析的文章中统计（{n}）。",
+  "This analysis holds too many articles to chart on their own: the chart counts the whole library, over all dates.": "此分析包含的文章太多，无法单独绘制图表：图表统计的是整个资料库的所有日期。",
+  "Weeks that start on these dates are only partly counted (still running, or cut by the chosen dates), so a lower figure there is not a fall: {weeks}": "从这些日期开始的周只统计了一部分（仍在进行，或被所选日期截断），因此那里的数值较低并不代表下降：{weeks}",
   "_meta": {
     "name": "Chinese (Mandarin)",
     "native": "中文",
@@ -1249,6 +1252,7 @@
   "Collection is running.": "采集正在运行。",
   "Collection is stopped and those pages are set aside, never deleted. The site may have changed hands.": "收集已停止，这些页面被搁置，从不删除。该网站可能已易主。",
   "Collection is stopped — no source is being contacted.": "采集已停止——没有联系任何来源。",
+  "Collection never finishes: this is reach and freshness, not completion. A source that is backed off is checked less often for a while; that is not a failure. Sources read by crawling have no check record, so their reach is not tracked and they are counted separately.": "采集永远不会结束：这里显示的是覆盖范围和新鲜度，不是完成度。已退避的来源会在一段时间内减少检查次数，这不是失败。通过抓取读取的来源没有检查记录，因此其覆盖范围未跟踪，并单独计数。",
   "Collection pass: {stored} article(s) stored from {sources} source(s) read": "采集轮次：从读取的 {sources} 个来源保存了 {stored} 篇文章",
   "Collection paused and the app is offline. To resume, open the UI (it asks before going online).": "采集已暂停，应用已离线。要继续，请打开界面（联网前它会先询问）。",
   "Collection pauses again if memory is still low.": "如果内存仍然不足，采集会再次暂停。",
@@ -4915,6 +4919,7 @@
   "Re-run the first-launch guide": "重新运行首次启动向导",
   "Re-seed catalog": "重新填充目录",
   "Reachable": "可访问",
+  "Reached = the last check was read (HTTP 200 or 304). Failed = the last check failed: an HTTP error, a network error or a refusal. Not read = no check on record. Fresh = reached within the freshness window. Deferred = read, but the wait the site asks for put its new articles off. A source counts under each of its tags. Counts only, no score. Every enabled source is counted, also those not qualified yet, so the totals are larger than what collection reads.": "已覆盖 = 最近一次检查已读取（HTTP 200 或 304）。失败 = 最近一次检查失败：HTTP 错误、网络错误或被拒绝。未读取 = 没有检查记录。新鲜 = 在新鲜度窗口内已覆盖。已推迟 = 已读取，但网站要求的等待时间使其新文章被推后。一个来源会计入它的每个标签。仅为计数，不是评分。所有已启用的来源都计入，包括尚未通过资格审核的，因此总数大于采集实际读取的数量。",
   "Reached by the daily files": "每日文件已覆盖的国家",
   "Reaches only sources you have ENABLED — discovered candidates are disabled and stay out either way. A source that was judged and DISQUALIFIED is never admitted by this: the re-qualification ladder is how one comes back.": "只涉及你已启用的来源——发现的候选来源处于停用状态，无论如何都不在其中。已判定并被取消资格的来源永远不会因此被纳入：重新判定的时间阶梯才是它回来的途径。",
   "Read": "阅读",

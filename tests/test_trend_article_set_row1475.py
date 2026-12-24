@@ -1,0 +1,142 @@
+"""The analysis window's trend counts the analysed set and the chosen dates, and names a partly counted week (row 1475)."""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy.orm import sessionmaker
+
+from src.analytics import queries as q
+from src.api import insights
+from src.api.main import app
+from src.database.fts import ensure_fts
+from src.database.models import Article, Base, Keyword, KeywordMention, Source
+from src.database.session import get_db
+from tests._app_engine import app_sqlite_engine
+
+_DATES = [date(2025, 1, 6), date(2025, 1, 8), date(2025, 2, 3), date(2025, 3, 5)]
+
+
+@pytest.fixture()
+def store(tmp_path):
+    engine = app_sqlite_engine(str(tmp_path / "c.db"), future=True, connect_args={"check_same_thread": False})
+    Base.metadata.create_all(engine)
+    ensure_fts(engine)
+    make = sessionmaker(bind=engine, future=True)
+    with make() as s:
+        src = Source(name="S", domain="s.example", country="fr")
+        s.add(src)
+        kw = Keyword(term="harbour", normalized_term="harbour", language="en")
+        port = Keyword(term="port", normalized_term="port", language="fr")
+        s.add_all([kw, port])
+        s.flush()
+        ids = []
+        for i, day in enumerate(_DATES):
+            a = Article(title=f"harbour {i}", content="harbour news " + ("strike" if i % 2 else "calm"), source_id=src.id,
+                        url=f"https://s.example/{i}", canonical_url=f"https://s.example/{i}", hash=f"h{i}",
+                        language="fr" if i % 2 else "en", published_at=datetime(day.year, day.month, day.day))
+            s.add(a)
+            s.flush()
+            ids.append(a.id)
+            s.add(KeywordMention(keyword_id=kw.id, article_id=a.id, count=i + 1, observed_on=day, source_id=src.id))
+            if i == 1:
+                s.add(KeywordMention(keyword_id=port.id, article_id=a.id, count=5, observed_on=day, source_id=src.id))
+        s.commit()
+
+    def _db():
+        with make() as s:
+            yield s
+
+    app.dependency_overrides[get_db] = _db
+    try:
+        with TestClient(app) as c:
+            yield c, ids
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+        engine.dispose()
+
+
+def _trend(c, **params):
+    r = c.get("/api/insights/trend", params={"term": "harbour", **params})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_without_a_set_it_is_the_whole_library(store):
+    c, _ids = store
+    out = _trend(c)
+    assert out["total"] == 1 + 2 + 3 + 4 and out["articles"] == 4 and "scope" not in out
+
+
+def test_a_search_with_filters_counts_its_own_articles(store):
+    c, _ids = store
+    out = _trend(c, query="harbour", language="fr")
+    assert (out["scope"], out["set_size"], out["total"], out["articles"]) == ("set", 2, 2 + 4, 2)
+    assert out["undated"]["n"] == 0
+    assert _trend(c, query="strike")["total"] == 2 + 4
+    # a filter with no words, and the advanced filters
+    assert _trend(c, langs="fr")["set_size"] == 2
+    # a search that matches nothing charts nothing, never the library
+    none = _trend(c, query="harbour", language="de")
+    assert (none["scope"], none["set_size"], none["points"], none["articles"]) == ("set", 0, [], 0)
+
+
+def test_the_chosen_dates_bound_the_chart_and_a_cut_week_is_named(store):
+    c, _ids = store
+    out = _trend(c, query="harbour", start_date="2025-01-08", end_date="2025-02-09")
+    assert [p["date"] for p in out["points"]] == ["2025-W02", "2025-W06"]
+    assert out["points"][0]["count"] == 2  # Monday the 6th is outside the range
+    assert out["part_counted"] == ["2025-W02"]  # 9 February is a Sunday: that week is whole
+
+
+def test_an_exact_set_counts_only_its_articles(store):
+    c, ids = store
+    out = _trend(c, article_ids=f"{ids[0]},{ids[3]},{ids[3]},x")
+    assert (out["scope"], out["set_size"], out["total"], out["articles"]) == ("set", 2, 1 + 4, 2)
+
+
+def test_a_set_too_large_to_list_is_the_library_and_says_so(store, monkeypatch):
+    c, ids = store
+    monkeypatch.setattr(insights, "_TREND_SET_MAX", 1)
+    for params in ({"query": "harbour"}, {"langs": "fr"}, {"article_ids": f"{ids[0]},{ids[1]}"}):
+        out = _trend(c, **params)
+        assert out["scope"] == "library" and "set_size" not in out and out["total"] == 10, params
+    assert _trend(c, article_ids=str(ids[2]))["scope"] == "set"
+
+
+def test_how_words_are_read_is_not_a_set(store):
+    c, _ids = store
+    assert "scope" not in _trend(c, near=3, exact=True)
+
+
+def test_the_running_week_is_partly_counted():
+    monday = date(2025, 1, 6)
+    points = [{"date": "2025-W01", "count": 1}, {"date": "2025-W02", "count": 1}]
+    for d in range(7):
+        assert q.part_counted_buckets(points, bucket="week", today=monday + timedelta(days=d)) == ["2025-W02"]
+    assert q.part_counted_buckets(points, bucket="week", today=monday + timedelta(days=7)) == []
+    assert q.part_counted_buckets([{"date": "2025-01", "count": 1}], bucket="month", today=monday) == ["2025-01"]
+    assert q.part_counted_buckets([{"date": "2025-01-06", "count": 1}], bucket="day", today=monday) == []
+
+
+def test_a_concept_in_several_languages_is_kept_to_the_set(store, monkeypatch):
+    _c, ids = store
+    db = next(app.dependency_overrides[get_db]())
+    kws = {k.normalized_term: k for k in db.query(Keyword)}
+    concept = q.ConceptKeywords(concept=SimpleNamespace(expanded=True), keywords=list(kws.values()), primary=kws["harbour"],
+                                by_language={"en": [kws["harbour"].id], "fr": [kws["port"].id]}, missing=[])
+    monkeypatch.setattr(q, "concept_block", lambda _c: {})
+    try:
+        whole = q.trend(db, "harbour", concept=concept, undated=True)
+        two = q.trend(db, "harbour", concept=concept, undated=True, article_ids=[ids[1], ids[2]])
+        none = q.trend(db, "harbour", concept=concept, article_ids=[])
+    finally:
+        db.close()
+    assert (whole["total"], whole["articles"]) == (15, 4)
+    assert (two["total"], two["articles"]) == (2 + 5 + 3, 2)
+    assert {k: (v["articles"], sum(p["count"] for p in v["points"])) for k, v in two["by_language"].items()} == {
+        "en": (2, 5), "fr": (1, 5)}
+    assert none["points"] == [] and none["articles"] == 0

@@ -18,6 +18,8 @@
     * GET /api/jobs/history         — recent completed passes (the History tab)
     * GET /api/scheduler/activity   — schedule facts, current-pass progress, the plan,
                                        and `online` (airplane mode)
+    * GET /api/scheduler/coverage   — how much of the source list was really read, tag by tag
+                                       (the Coverage tab; read when it is opened, never polled)
     * GET /api/system/vitals        — this process's CPU / memory / disk I/O / scraping ↓
   Controls POST the same endpoints the in-app window used (cancel / resume / reorder).
   Honest by construction: real states only, no fabricated "healthy", no countdown the
@@ -123,6 +125,9 @@
   .led dt { color: var(--muted, #8c95a6); }
   .led dd { margin: 0; }
   .led .led-reserved { font-size: 11px; margin-top: 4px; }
+  .cov-row { padding: 4px 0; }
+  .cov-row > div:first-child { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
+  .cov-row .muted { font-size: 11px; }
   /* Performance cards: a metric + a live sparkline (built from a rolling buffer). */
   .perf-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
   .perf-card { border: 1px solid var(--line, #232733); border-radius: 10px; padding: 10px 12px;
@@ -194,6 +199,7 @@
     <button data-panel="performance" role="tab" data-i18n>Performance</button>
     <button data-panel="queue" role="tab" data-i18n>Queue</button>
     <button data-panel="schedule" role="tab" data-i18n>Schedule</button>
+    <button data-panel="coverage" role="tab" data-i18n>Coverage</button>
     <button data-panel="history" role="tab" data-i18n>Sessions</button>
     <button data-panel="ledger" role="tab" data-i18n>Ledger</button>
   </nav>
@@ -202,6 +208,7 @@
     <div class="tm-panel" id="p-performance" hidden><div id="vitals-body"></div></div>
     <div class="tm-panel" id="p-queue" hidden><div id="queue-body"></div></div>
     <div class="tm-panel" id="p-schedule" hidden><div id="sched-body"></div></div>
+    <div class="tm-panel" id="p-coverage" hidden><div id="cov-body"></div></div>
     <div class="tm-panel" id="p-history" hidden><div id="hist-body"></div></div>
     <div class="tm-panel" id="p-ledger" hidden><div id="ledger-body"></div></div>
   </div>

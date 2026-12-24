@@ -109,8 +109,8 @@ const CORE = ["_ooLiveWatch", "_ooLiveMark", "_ooLiveForeign", "_ooLiveDrop", "_
   "ooLiveRepaint"];
 const FNS = ["_paintHealth", "_paintCrashScreen", "_airplanePopup", "_renderNetLanes", "_laneState", "_transportKind",
   "_storeUnreadable", "_transportHint", "_laneHostTitle", "_laneLine", "_gwT", "_gwRenderFinish", "_netDisclose", "_netConsentConfig", "ensureAiEgress", "_ensureAiEgressAsk",
-  "repaintTaskManager", "_paintJobs", "_jobRow", "_renderSchedule", "_renderCoverage", "loadTagCoverage",
-  "_renderEquilibrium", "_covBar", "_planNoteHtml", "_storagePausedText", "_resumeQueueLabel",
+  "repaintTaskManager", "_paintJobs", "_jobRow", "_renderSchedule",
+  "_planNoteHtml", "_storagePausedText", "_resumeQueueLabel",
   "_resumeAllButton", "_resumeAllLabel", "_retryLine"];
 
 function harness(answers) {
@@ -119,7 +119,7 @@ function harness(answers) {
   const OOI18N = engine(map, () => lang);
   const nodes = {};
   REGISTRY = { fresh(id, el) { if (nodes[id]) nodes[id]._connected = false; nodes[id] = el; } };
-  for (const id of ["health", "net-consent-lanes", "net-consent-ifaces", "gw-go-online", "guide-wizard", "jobs-body", "queue-body", "sched-tm-body", "cov-tm-body"]) {
+  for (const id of ["health", "net-consent-lanes", "net-consent-ifaces", "gw-go-online", "guide-wizard", "jobs-body", "queue-body", "sched-tm-body"]) {
     nodes[id] = new El("DIV");
   }
   const egress = new El("DIALOG");
@@ -147,7 +147,7 @@ function harness(answers) {
   const src = [
     "const _ooLiveNodes = new Set();", "let _ooLiveObs = null;",
     "let _serverDown = false, _lastReachableAt = Date.now();",
-    "let _jobsData = null, _actData = null, _covData = null, _covLoading = false, _covEq = null;",
+    "let _jobsData = null, _actData = null;",
     "const _NET_CONSENT_READ_MS = 2000, _GW_STEPS = ['finish'], _gwIdx = 0; let _netConsentGen = 0, _netDisclosedIn = null;",
     extractConst("_CRASH_WHAT"), extractConst("_CRASH_UNKNOWN"), extractConst("_CRASH_CORPUS"),
     ...CORE.map(extract), ...FNS.map(extract),
@@ -246,28 +246,21 @@ const has = (el, s) => el.innerHTML.includes(s) || el.textContent.includes(s);
     assert.strictEqual(slot.textContent, FR["Install the local AI"], "the default reason follows a switch");
   }
 
-  // 6. The task manager: the lists and the schedule redraw from what they read; a panel never drawn is left alone;
-  //    the Coverage loading line is held until the read lands.
+  // 6. The task manager: the lists and the schedule redraw from what they read; a panel never drawn is left alone.
   {
-    const h = harness({ "GET /api/scheduler/coverage": "hold" });
+    const h = harness({});
     h.switchTo("fr");
-    for (const id of ["jobs-body", "sched-tm-body", "cov-tm-body"]) assert.strictEqual(h.$(id).innerHTML, "", id + " never drawn");
+    for (const id of ["jobs-body", "sched-tm-body"]) assert.strictEqual(h.$(id).innerHTML, "", id + " never drawn");
     h.switchTo("en");
     h.set("jobs", { jobs: [] });
     h.fns._paintJobs();
     h.fns._renderSchedule();
     assert.ok(has(h.$("jobs-body"), esc("Active")));
-    h.fns.loadTagCoverage(true);
     h.switchTo("de");
     assert.ok(has(h.$("jobs-body"), esc(DE["Active"])), "the Active list follows a switch");
     assert.ok(has(h.$("queue-body"), esc(DE["Queue"])), "the Queue list follows a switch");
     assert.ok(has(h.$("sched-tm-body"), esc(DE["No collection scheduled or running right now — when collection is on, the schedule appears here."])),
       "the Schedule follows a switch");
-    assert.ok(has(h.$("cov-tm-body"), esc(DE["Loading coverage…"])), "the Coverage loading line follows a switch");
-    h.held[0].reject(new Error("x"));
-    await tick(); await tick();
-    h.switchTo("fr");
-    assert.ok(has(h.$("cov-tm-body"), esc(FR["Coverage is unavailable right now."])), "the Coverage result follows a switch");
     // A failed /api/jobs read empties both lists and keeps the last payload: a switch must not bring that list back.
     h.$("jobs-body").innerHTML = ""; h.$("queue-body").innerHTML = "";
     h.switchTo("de");
@@ -285,8 +278,8 @@ const has = (el, s) => el.innerHTML.includes(s) || el.textContent.includes(s);
 
   const own = (loc, name, keys) => keys.forEach((k) => assert.ok(loc[k] && loc[k] !== k, name + " has its own words for " + k));
   own(FR, "fr", ["healthy", "Backend status", "The app stopped answering", "Check again", "The host table could not be read.",
-    "Install the local AI", "Coverage is unavailable right now."]);
-  own(DE, "de", ["not responding", "Still not answering.", "Check again", "Active", "Queue", "Loading coverage…",
+    "Install the local AI"]);
+  own(DE, "de", ["not responding", "Still not answering.", "Check again", "Active", "Queue",
     "This machine's network interfaces could not be read just now.",
     "No collection scheduled or running right now — when collection is on, the schedule appears here."]);
   console.log("core_live_node_test.js: OK");

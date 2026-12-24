@@ -401,6 +401,8 @@ def result_ordering(
     resolved to a stored keyword; otherwise the list is in the default order, and this says that
     order rather than the one asked for.
 
+    ``ids`` (row 1465): the list is an explicit id set; without a sort of its own it is in the order the ids were given.
+
     ``capped_at`` (R864, row 508): the query matched more than the ``capped_at`` candidates search
     ranks, so a sort other than relevance ordered those only; ``cap_statement`` says so. (A query with no
     ranked part never reaches the cap: field filters alone are a browse, and a negative alone searches nothing.)
@@ -411,7 +413,7 @@ def result_ordering(
     ``parts_capped`` (row 1123): a relevance list merged from more than one file passed the cap and was not proved to be the
     one-file list, so which matches were kept can differ too (each file kept its own best before the merge):
     ``parts_statement`` says that instead."""
-    if ids:
+    if ids and (sort_by in (None, "relevance") or (sort_by == "keyword_count" and not keyword_resolved)):
         return {"by": "request", "direction": None, "statement": _ORDER_STATEMENTS["request"]}
     by = sort_by or ("relevance" if query else "date")
     if by == "keyword_count" and not keyword_resolved:

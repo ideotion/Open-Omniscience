@@ -1,4 +1,7 @@
 {
+  "Counted only in the articles analysed here ({n}).": "Counted only in the articles analysed here ({n}).",
+  "This analysis holds too many articles to chart on their own: the chart counts the whole library, over all dates.": "This analysis holds too many articles to chart on their own: the chart counts the whole library, over all dates.",
+  "Weeks that start on these dates are only partly counted (still running, or cut by the chosen dates), so a lower figure there is not a fall: {weeks}": "Weeks that start on these dates are only partly counted (still running, or cut by the chosen dates), so a lower figure there is not a fall: {weeks}",
   "_meta": {
     "name": "English",
     "native": "English",
@@ -1249,6 +1252,7 @@
   "Collection is running.": "Collection is running.",
   "Collection is stopped and those pages are set aside, never deleted. The site may have changed hands.": "Collection is stopped and those pages are set aside, never deleted. The site may have changed hands.",
   "Collection is stopped — no source is being contacted.": "Collection is stopped — no source is being contacted.",
+  "Collection never finishes: this is reach and freshness, not completion. A source that is backed off is checked less often for a while; that is not a failure. Sources read by crawling have no check record, so their reach is not tracked and they are counted separately.": "Collection never finishes: this is reach and freshness, not completion. A source that is backed off is checked less often for a while; that is not a failure. Sources read by crawling have no check record, so their reach is not tracked and they are counted separately.",
   "Collection pass: {stored} article(s) stored from {sources} source(s) read": "Collection pass: {stored} article(s) stored from {sources} source(s) read",
   "Collection paused and the app is offline. To resume, open the UI (it asks before going online).": "Collection paused and the app is offline. To resume, open the UI (it asks before going online).",
   "Collection pauses again if memory is still low.": "Collection pauses again if memory is still low.",
@@ -4915,6 +4919,7 @@
   "Re-run the first-launch guide": "Re-run the first-launch guide",
   "Re-seed catalog": "Re-seed catalog",
   "Reachable": "Reachable",
+  "Reached = the last check was read (HTTP 200 or 304). Failed = the last check failed: an HTTP error, a network error or a refusal. Not read = no check on record. Fresh = reached within the freshness window. Deferred = read, but the wait the site asks for put its new articles off. A source counts under each of its tags. Counts only, no score. Every enabled source is counted, also those not qualified yet, so the totals are larger than what collection reads.": "Reached = the last check was read (HTTP 200 or 304). Failed = the last check failed: an HTTP error, a network error or a refusal. Not read = no check on record. Fresh = reached within the freshness window. Deferred = read, but the wait the site asks for put its new articles off. A source counts under each of its tags. Counts only, no score. Every enabled source is counted, also those not qualified yet, so the totals are larger than what collection reads.",
   "Reached by the daily files": "Reached by the daily files",
   "Reaches only sources you have ENABLED — discovered candidates are disabled and stay out either way. A source that was judged and DISQUALIFIED is never admitted by this: the re-qualification ladder is how one comes back.": "Reaches only sources you have ENABLED — discovered candidates are disabled and stay out either way. A source that was judged and DISQUALIFIED is never admitted by this: the re-qualification ladder is how one comes back.",
   "Read": "Read",

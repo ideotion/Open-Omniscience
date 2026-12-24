@@ -1,4 +1,7 @@
 {
+  "Counted only in the articles analysed here ({n}).": "محسوب فقط في المقالات المحللة هنا ({n}).",
+  "This analysis holds too many articles to chart on their own: the chart counts the whole library, over all dates.": "يضم هذا التحليل مقالات أكثر من أن يُرسم لها مخطط خاص بها: يحسب المخطط المكتبة كلها في جميع التواريخ.",
+  "Weeks that start on these dates are only partly counted (still running, or cut by the chosen dates), so a lower figure there is not a fall: {weeks}": "الأسابيع التي تبدأ في هذه التواريخ محسوبة جزئيًا فقط (ما زالت جارية أو تقطعها التواريخ المختارة)، لذا فإن انخفاض الرقم فيها ليس تراجعًا: {weeks}",
   "_meta": {
     "name": "Arabic",
     "native": "العربية",
@@ -1249,6 +1252,7 @@
   "Collection is running.": "الجمع قيد التشغيل.",
   "Collection is stopped and those pages are set aside, never deleted. The site may have changed hands.": "توقف الجمع ووُضعت تلك الصفحات جانبًا، ولا تُحذف أبدًا. ربما تغيّر مالك الموقع.",
   "Collection is stopped — no source is being contacted.": "الجمع متوقف — لا يتم الاتصال بأي مصدر.",
+  "Collection never finishes: this is reach and freshness, not completion. A source that is backed off is checked less often for a while; that is not a failure. Sources read by crawling have no check record, so their reach is not tracked and they are counted separately.": "الجمع لا ينتهي أبدًا: هذا مدى الوصول والحداثة، لا الاكتمال. المصدر الذي يُفحص بوتيرة أقل لبعض الوقت ليس إخفاقًا. المصادر التي تُقرأ بالزحف ليس لها سجل فحص، لذلك لا يُتتبَّع الوصول إليها وتُحسب على حدة.",
   "Collection pass: {stored} article(s) stored from {sources} source(s) read": "[zero]جولة جمع: حُفظت {stored} مقالة من {sources} مصدر مقروء[one]جولة جمع: حُفظت {stored} مقالة من {sources} مصدر مقروء[two]جولة جمع: حُفظت {stored} مقالتان من {sources} مصدر مقروء[few]جولة جمع: حُفظت {stored} مقالات من {sources} مصدر مقروء[many]جولة جمع: حُفظت {stored} مقالة من {sources} مصدر مقروء[other]جولة جمع: حُفظت {stored} مقالة من {sources} مصدر مقروء",
   "Collection paused and the app is offline. To resume, open the UI (it asks before going online).": "أُوقف الجمع مؤقتًا والتطبيق غير متصل. للاستئناف، افتح الواجهة (تسأل قبل الاتصال).",
   "Collection pauses again if memory is still low.": "يتوقف الجمع مؤقتًا مرة أخرى إذا ظلت الذاكرة منخفضة.",
@@ -4915,6 +4919,7 @@
   "Re-run the first-launch guide": "إعادة تشغيل دليل التشغيل الأول",
   "Re-seed catalog": "إعادة تهيئة الكتالوج",
   "Reachable": "يمكن الوصول",
+  "Reached = the last check was read (HTTP 200 or 304). Failed = the last check failed: an HTTP error, a network error or a refusal. Not read = no check on record. Fresh = reached within the freshness window. Deferred = read, but the wait the site asks for put its new articles off. A source counts under each of its tags. Counts only, no score. Every enabled source is counted, also those not qualified yet, so the totals are larger than what collection reads.": "وُصِل إليه = قُرئ آخر فحص (HTTP 200 أو 304). فشل = أخفق آخر فحص: خطأ HTTP أو خطأ في الشبكة أو رفض. لم يُقرأ = لا يوجد فحص مسجَّل. حديث = وُصِل إليه ضمن نافذة الحداثة. مؤجَّل = قُرئ، لكن مدة الانتظار التي يطلبها الموقع أجّلت مقالاته الجديدة. يُحسب المصدر ضمن كل وسم من وسومه. أعداد فقط، بلا أي تقييم. تُحسب كل المصادر المفعَّلة، حتى غير المؤهَّلة بعد، ولذلك تفوق المجاميع ما يقرؤه الجمع.",
   "Reached by the daily files": "البلدان التي بلغتها الملفات اليومية",
   "Reaches only sources you have ENABLED — discovered candidates are disabled and stay out either way. A source that was judged and DISQUALIFIED is never admitted by this: the re-qualification ladder is how one comes back.": "يشمل فقط المصادر التي فعّلتها — أما المرشّحات المكتشفة فمعطّلة وتبقى خارجاً على أي حال. والمصدر الذي حُكم عليه واستُبعد لا يُقبل بهذا أبداً: جدول إعادة التأهيل هو سبيل عودته.",
   "Read": "قراءة",

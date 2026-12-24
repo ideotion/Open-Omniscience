@@ -1,4 +1,7 @@
 {
+  "Counted only in the articles analysed here ({n}).": "ここで分析した記事だけで集計しています（{n}）。",
+  "This analysis holds too many articles to chart on their own: the chart counts the whole library, over all dates.": "この分析は記事が多すぎるため、単独のグラフにできません。グラフはライブラリ全体を全期間で集計しています。",
+  "Weeks that start on these dates are only partly counted (still running, or cut by the chosen dates), so a lower figure there is not a fall: {weeks}": "これらの日付から始まる週は一部しか集計されていません（まだ途中か、選択した日付で区切られています）。そのため、そこで数値が低くても減少ではありません：{weeks}",
   "_meta": {
     "name": "Japanese",
     "native": "日本語",
@@ -1249,6 +1252,7 @@
   "Collection is running.": "収集が動いています。",
   "Collection is stopped and those pages are set aside, never deleted. The site may have changed hands.": "収集は停止し、それらのページは取り置かれます。削除はされません。サイトの持ち主が変わった可能性があります。",
   "Collection is stopped — no source is being contacted.": "収集は停止しています — どのソースにも接続していません。",
+  "Collection never finishes: this is reach and freshness, not completion. A source that is backed off is checked less often for a while; that is not a failure. Sources read by crawling have no check record, so their reach is not tracked and they are counted separately.": "収集に終わりはありません。これは到達範囲と新しさであり、完了度ではありません。待機中のソースはしばらく確認の回数が減りますが、失敗ではありません。クロールで読み取るソースには確認の記録がないため、到達状況は追跡せず、別に数えます。",
   "Collection pass: {stored} article(s) stored from {sources} source(s) read": "収集の回: {sources} 件のソースを読み、{stored} 件の記事を保存",
   "Collection paused and the app is offline. To resume, open the UI (it asks before going online).": "収集を一時停止し、アプリはオフラインです。再開するには画面を開いてください（オンラインにする前に確認します）。",
   "Collection pauses again if memory is still low.": "メモリ不足が続く場合、収集は再び一時停止します。",
@@ -4915,6 +4919,7 @@
   "Re-run the first-launch guide": "初回起動ガイドを再実行",
   "Re-seed catalog": "カタログを再投入",
   "Reachable": "到達可能",
+  "Reached = the last check was read (HTTP 200 or 304). Failed = the last check failed: an HTTP error, a network error or a refusal. Not read = no check on record. Fresh = reached within the freshness window. Deferred = read, but the wait the site asks for put its new articles off. A source counts under each of its tags. Counts only, no score. Every enabled source is counted, also those not qualified yet, so the totals are larger than what collection reads.": "到達 = 直近の確認を読み取れた（HTTP 200 または 304）。失敗 = 直近の確認が失敗した：HTTP エラー、ネットワークエラー、または拒否。未読み取り = 確認の記録なし。新着 = 新着判定の期間内に到達した。延期 = 読み取れたが、サイトが求める待ち時間のため新しい記事が先送りになった。ソースはそのタグごとに数えます。件数のみで、スコアではありません。まだ認定されていないものを含め、有効なソースをすべて数えるため、合計は収集が実際に読み取る数より大きくなります。",
   "Reached by the daily files": "毎日のファイルが届いた国",
   "Reaches only sources you have ENABLED — discovered candidates are disabled and stay out either way. A source that was judged and DISQUALIFIED is never admitted by this: the re-qualification ladder is how one comes back.": "有効にしたソースのみが対象です — 発見された候補は無効のままで、いずれにせよ対象外です。判定のうえ資格を失ったソースがこれで許可されることはありません。戻る道は再判定の段階的スケジュールです。",
   "Read": "本文",

@@ -1,4 +1,7 @@
 {
+  "Counted only in the articles analysed here ({n}).": "শুধু এখানে বিশ্লেষিত নিবন্ধগুলিতে গণনা করা হয়েছে ({n})।",
+  "This analysis holds too many articles to chart on their own: the chart counts the whole library, over all dates.": "এই বিশ্লেষণে এত বেশি নিবন্ধ আছে যে সেগুলির আলাদা চার্ট করা যায় না: চার্টটি সব তারিখ জুড়ে পুরো লাইব্রেরি গণনা করে।",
+  "Weeks that start on these dates are only partly counted (still running, or cut by the chosen dates), so a lower figure there is not a fall: {weeks}": "এই তারিখগুলিতে শুরু হওয়া সপ্তাহগুলি কেবল আংশিক গণনা করা হয়েছে (এখনও চলছে, বা বেছে নেওয়া তারিখে কাটা পড়েছে), তাই সেখানে কম সংখ্যা মানে পতন নয়: {weeks}",
   "_meta": {
     "name": "Bengali",
     "native": "বাংলা",
@@ -1249,6 +1252,7 @@
   "Collection is running.": "সংগ্রহ চলছে।",
   "Collection is stopped and those pages are set aside, never deleted. The site may have changed hands.": "সংগ্রহ বন্ধ এবং সেই পাতাগুলো সরিয়ে রাখা হয়েছে, কখনো মুছে ফেলা হয় না। সাইটটির মালিকানা হয়তো বদলেছে।",
   "Collection is stopped — no source is being contacted.": "সংগ্রহ বন্ধ — কোনো উৎসের সঙ্গে যোগাযোগ করা হচ্ছে না।",
+  "Collection never finishes: this is reach and freshness, not completion. A source that is backed off is checked less often for a while; that is not a failure. Sources read by crawling have no check record, so their reach is not tracked and they are counted separately.": "সংগ্রহ কখনও শেষ হয় না: এটি নাগাল ও সতেজতা, সম্পূর্ণতা নয়। কোনো উৎস কিছু সময় কম ঘন ঘন পরীক্ষা করা হলে সেটি ব্যর্থতা নয়। ক্রল করে পড়া উৎসের পরীক্ষার রেকর্ড থাকে না, তাই তাদের নাগাল অনুসরণ করা হয় না এবং সেগুলো আলাদাভাবে গণনা করা হয়।",
   "Collection pass: {stored} article(s) stored from {sources} source(s) read": "সংগ্রহ পর্ব: {sources}টি পড়া উৎস থেকে {stored}টি প্রবন্ধ সংরক্ষিত হয়েছে",
   "Collection paused and the app is offline. To resume, open the UI (it asks before going online).": "সংগ্রহ বিরতিতে এবং অ্যাপ অফলাইন। আবার চালু করতে UI খুলুন (অনলাইনে যাওয়ার আগে এটি জিজ্ঞেস করে)।",
   "Collection pauses again if memory is still low.": "মেমরি এখনও কম থাকলে সংগ্রহ আবার বিরতিতে যায়।",
@@ -4915,6 +4919,7 @@
   "Re-run the first-launch guide": "প্রথম-চালু গাইড আবার চালান",
   "Re-seed catalog": "ক্যাটালগ পুনরায় তৈরি করুন",
   "Reachable": "অভিগম্য",
+  "Reached = the last check was read (HTTP 200 or 304). Failed = the last check failed: an HTTP error, a network error or a refusal. Not read = no check on record. Fresh = reached within the freshness window. Deferred = read, but the wait the site asks for put its new articles off. A source counts under each of its tags. Counts only, no score. Every enabled source is counted, also those not qualified yet, so the totals are larger than what collection reads.": "পৌঁছানো = শেষ পরীক্ষাটি পড়া গেছে (HTTP 200 বা 304)। ব্যর্থ = শেষ পরীক্ষাটি ব্যর্থ হয়েছে: HTTP ত্রুটি, নেটওয়ার্ক ত্রুটি বা প্রত্যাখ্যান। পড়া হয়নি = কোনো পরীক্ষার রেকর্ড নেই। তাজা = সতেজতার সময়সীমার মধ্যে পৌঁছানো। স্থগিত = পড়া হয়েছে, কিন্তু সাইটের চাওয়া অপেক্ষার কারণে তার নতুন নিবন্ধগুলো পিছিয়ে গেছে। একটি উৎস তার প্রতিটি ট্যাগে গণনা হয়। শুধু গণনা, কোনো স্কোর নয়। সক্রিয় প্রতিটি উৎস গণনা করা হয়, এখনও যোগ্য বিবেচিত নয় এমনগুলোও, তাই মোট সংখ্যা সংগ্রহ যা পড়ে তার চেয়ে বেশি।",
   "Reached by the daily files": "দৈনিক ফাইলে পৌঁছানো",
   "Reaches only sources you have ENABLED — discovered candidates are disabled and stay out either way. A source that was judged and DISQUALIFIED is never admitted by this: the re-qualification ladder is how one comes back.": "কেবল আপনার সক্রিয় করা উৎসেই পৌঁছায় — আবিষ্কৃত প্রার্থীরা নিষ্ক্রিয় এবং যেভাবেই হোক বাইরে থাকে। যে উৎস বিচার করে অযোগ্য ঘোষিত হয়েছে তা এর দ্বারা কখনও গৃহীত হয় না: ফেরার পথ হল পুনঃযোগ্যতার ধাপ।",
   "Read": "পড়ুন",

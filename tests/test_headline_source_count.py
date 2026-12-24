@@ -179,7 +179,7 @@ def test_the_coverage_panel_says_which_of_its_rows_collection_will_not_touch(
     out = tag_coverage(session)
     assert out["enabled_not_collectable"] == ENABLED_ANY - HEADLINE == 2
     assert out["not_collectable_note"].strip()
-    assert "ENABLED sources" in out["method"]
+    assert "Every enabled source is counted" in out["method"]
 
 
 def test_a_corpus_where_every_enabled_source_is_admitted_reports_a_real_zero(

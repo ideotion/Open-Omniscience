@@ -1,4 +1,7 @@
 {
+  "Counted only in the articles analysed here ({n}).": "Nur in den hier analysierten Artikeln gezählt ({n}).",
+  "This analysis holds too many articles to chart on their own: the chart counts the whole library, over all dates.": "Diese Analyse enthält zu viele Artikel für ein eigenes Diagramm: Gezählt wird die ganze Bibliothek, über alle Daten.",
+  "Weeks that start on these dates are only partly counted (still running, or cut by the chosen dates), so a lower figure there is not a fall: {weeks}": "Wochen, die an diesen Tagen beginnen, sind nur teilweise gezählt (sie laufen noch oder sind durch die gewählten Daten abgeschnitten); ein niedrigerer Wert dort ist also kein Rückgang: {weeks}",
   "_meta": {
     "name": "German",
     "native": "Deutsch",
@@ -1249,6 +1252,7 @@
   "Collection is running.": "Die Sammlung läuft.",
   "Collection is stopped and those pages are set aside, never deleted. The site may have changed hands.": "Die Sammlung ist gestoppt und diese Seiten sind zurückgestellt, nie gelöscht. Die Website hat möglicherweise den Besitzer gewechselt.",
   "Collection is stopped — no source is being contacted.": "Die Sammlung ist gestoppt — es wird keine Quelle kontaktiert.",
+  "Collection never finishes: this is reach and freshness, not completion. A source that is backed off is checked less often for a while; that is not a failure. Sources read by crawling have no check record, so their reach is not tracked and they are counted separately.": "Die Sammlung wird nie fertig: Dies zeigt Reichweite und Aktualität, keinen Abschluss. Eine zurückgestellte Quelle wird eine Zeit lang seltener geprüft; das ist kein Fehler. Gecrawlte Quellen haben keinen Prüfeintrag; ihre Reichweite wird nicht erfasst, und sie werden getrennt gezählt.",
   "Collection pass: {stored} article(s) stored from {sources} source(s) read": "Sammeldurchlauf: {stored} Artikel gespeichert aus {sources} gelesenen Quelle(n)",
   "Collection paused and the app is offline. To resume, open the UI (it asks before going online).": "Sammlung pausiert und die App ist offline. Zum Fortsetzen öffnen Sie die Oberfläche (sie fragt, bevor sie online geht).",
   "Collection pauses again if memory is still low.": "Die Sammlung pausiert erneut, wenn der Arbeitsspeicher weiterhin knapp ist.",
@@ -4915,6 +4919,7 @@
   "Re-run the first-launch guide": "Erststart-Anleitung erneut ausführen",
   "Re-seed catalog": "Katalog neu befüllen",
   "Reachable": "Erreichbar",
+  "Reached = the last check was read (HTTP 200 or 304). Failed = the last check failed: an HTTP error, a network error or a refusal. Not read = no check on record. Fresh = reached within the freshness window. Deferred = read, but the wait the site asks for put its new articles off. A source counts under each of its tags. Counts only, no score. Every enabled source is counted, also those not qualified yet, so the totals are larger than what collection reads.": "Erreicht = die letzte Prüfung wurde gelesen (HTTP 200 oder 304). Fehlgeschlagen = die letzte Prüfung ist gescheitert: ein HTTP-Fehler, ein Netzwerkfehler oder eine Ablehnung. Nicht gelesen = keine Prüfung verzeichnet. Frisch = innerhalb des Aktualitätsfensters erreicht. Aufgeschoben = gelesen, aber die von der Website verlangte Wartezeit hat ihre neuen Artikel verschoben. Eine Quelle zählt unter jedem ihrer Schlagwörter. Nur Zählungen, keine Bewertung. Jede aktivierte Quelle wird gezählt, auch noch nicht qualifizierte; die Summen sind deshalb größer als das, was die Sammlung liest.",
   "Reached by the daily files": "Von den täglichen Dateien erreicht",
   "Reaches only sources you have ENABLED — discovered candidates are disabled and stay out either way. A source that was judged and DISQUALIFIED is never admitted by this: the re-qualification ladder is how one comes back.": "Betrifft nur Quellen, die Sie AKTIVIERT haben — entdeckte Kandidaten sind deaktiviert und bleiben so oder so draußen. Eine beurteilte und DISQUALIFIZIERTE Quelle wird hierdurch nie zugelassen: Der Requalifizierungs-Zeitplan ist der Weg zurück.",
   "Read": "Lesen",

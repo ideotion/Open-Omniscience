@@ -88,6 +88,7 @@
     // passes article_ids, and the backend's _resolve_corpus prefers them over a
     // search. null = the normal omnibar/Advanced search path.
     let _anIds = null;
+    const _AN_IDS_MAX = 5000;  // how many ids a tab keeps and the list endpoint reads (main.py's _ID_SET_MAX)
     let _anCommodity = null;   // {symbol,name,unit} when seeded by a commodity click (Price subtab)
     let _anLastParams = null;  // last analysis params — for the lazily-rendered Trend subtab
     let _anSubtabs = null;     // ooSubtabs handle for the analysis window (to fall back off Price)
@@ -156,7 +157,8 @@
         // Persist only the lightweight SEEDS (never the rendered data).
         const slim = _anTabs.map(tb => ({
           id: tb.id, key: tb.key, label: tb.label, kind: tb.kind, query: tb.query || "",
-          ids: tb.kind === "ids" ? (tb.ids || []).slice(0, 5000) : null,
+          ids: tb.kind === "ids" ? (tb.ids || []).slice(0, _AN_IDS_MAX) : null,
+          idsOf: tb.idsOf || 0,   // how many the set named, when that is more than a tab keeps
           commodity: tb.commodity || null, src: tb.src || "", lang: tb.lang || "",
           from: tb.from || "", to: tb.to || "",
           // The advanced search's filters (S05-01): the whole builder state, as the API
@@ -207,7 +209,7 @@
     }
     function _anApplySeed(tb) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
-      _anIds = (tb.kind === "ids" && Array.isArray(tb.ids)) ? tb.ids.slice(0, 5000) : null;
+      _anIds = (tb.kind === "ids" && Array.isArray(tb.ids)) ? tb.ids.slice(0, _AN_IDS_MAX) : null;
       _anCommodity = tb.commodity || null;
       // The lens belongs to the TAB: switching between two analyses must not carry one
       // reader's narrowing onto the other's corpus.
@@ -404,7 +406,8 @@
     // Open the analysis window over an EXACT article set (echo / convergence / a card's
     // precise selection). The corpus is exactly these ids, not a re-run search.
     function openAnalysisForIds(ids, label, prov, lens) {
-      _anSpawn({kind: "ids", ids: Array.isArray(ids) ? ids.slice(0, 5000) : [], label: label || "",
+      const all = Array.isArray(ids) ? ids : [];
+      _anSpawn({kind: "ids", ids: all.slice(0, _AN_IDS_MAX), idsOf: all.length, label: label || "",
                 query: "", prov: prov || null, lens: lens || null});
     }
     // Open the analysis window seeded with a query (omnibar Enter, keyword/card click).
@@ -613,14 +616,15 @@
         // volume over time). Either may be absent — degrade loudly, never fake.
         const [pd, td] = await Promise.all([
           api(`/api/commodities/${encodeURIComponent(c.symbol)}/prices`).catch(() => null),
-          api(kwP(`/api/insights/trend?bucket=week&term=${encodeURIComponent(term)}`)).catch((e) => { if (e && e.notRead) throw e; return null; })  /* row 546: not read is passed on */,
+          api(kwP(`/api/insights/trend?bucket=week&term=${encodeURIComponent(term)}${_anSetSuffix(_anLastParams)}`)).catch((e) => { if (e && e.notRead) throw e; return null; })  /* row 546: not read is passed on */,
         ]);
         if (stale()) return;
         const prices = (pd && pd.prices) || [];
         const vol = (td && td.resolved) ? (td.points || []) : [];
+        const scope = td ? { scope: td.scope, set_size: td.set_size } : null;
         const unit = c.unit || (prices[0] ? `${prices[0].currency}/${prices[0].unit}` : "");
         _anPriceLast = {symbol: c.symbol, name: c.name || c.symbol, prices, vol, unit,
-                        total: td ? td.total : null};
+                        total: td ? td.total : null, scope, part: (td && td.part_counted) || []};
         _anPriceHtml(el, _anPriceLast);
       } catch (e) {
         if (stale()) return; _anPriceLast = null;
@@ -640,6 +644,7 @@
       // the same figure the Trend tab mislabelled (the 2026-09-27 re-walk, N-3).
       const note = d.vol.length
         ? `<div class="hint muted" style="font-size:11px;margin-top:4px">${ooLabelHtml(esc(t("Mentions")), esc(fmtNum(d.total, 0)))} · ${d.vol.length}×</div>`
+          + `<div class="hint an-trend-scope">${esc(_anTrendScopeText(d.scope))}</div>` + ooPartCountedLine(d.part)
         : `<div class="muted" style="font-size:12px;margin:6px 0">${esc(t("No corpus coverage to overlay yet."))}</div>`;
       el.innerHTML = head + commodityOverlaySvg(d.prices, d.vol, d.unit) + note;
     }
@@ -660,7 +665,7 @@
       const t9 = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const P = (prices || []).map(p => ({t: Date.parse(p.observed_on), v: +p.price}))
         .filter(p => isFinite(p.t) && isFinite(p.v)).sort((a, b) => a.t - b.t);
-      const V = (vol || []).map(p => ({t: Date.parse(p.date), v: +p.count}))
+      const V = (vol || []).map(p => ({t: _trendBucketMs(p.date), v: +p.count}))  /* row 1475: a week key ("2026-W52") is no date to Date.parse */
         .filter(p => isFinite(p.t) && isFinite(p.v)).sort((a, b) => a.t - b.t);
       if (!P.length && !V.length) return `<div class="muted">${esc(t9("no data points yet"))}</div>`;
       const W = 660, H = 230, padL = 54, padR = 50, padT = 16, padB = 28;
@@ -781,23 +786,38 @@
       const qs = out.toString();
       return qs ? "&" + qs : "";
     }
+    // Row 1475: the analysed set itself, for the trend endpoint: the search, its filters and its lens (or the exact ids),
+    // so the chart counts the articles the other tabs describe and the dates the reader chose. An order chooses nothing.
+    function _anSetSuffix(p) {
+      const out = new URLSearchParams(p || "");
+      ["sort_by", "sort_dir"].forEach((k) => out.delete(k));
+      const qs = out.toString();
+      return qs ? "&" + qs : "";
+    }
+    // What the figures were counted over, said beside the chart: the set, or the whole library when the set was too large.
+    function _anTrendScopeText(d) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((s2, v) => s2.replace(/\{(\w+)\}/g, (_m, k) => v[k]));
+      if (d && d.scope === "library") return t("This analysis holds too many articles to chart on their own: the chart counts the whole library, over all dates.");
+      return d && d.scope === "set" ? tf("Counted only in the articles analysed here ({n}).", {n: fmtNum(d.set_size, 0)}) : "";
+    }
     async function renderAnTrend(p, now) {
       const kwP = (p) => (now ? ooReadNowPath(p) : p);  // row 546: the not-read button's one read
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const host = $("an-trend"); if (!host) return;
       const term = (p && p.get && p.get("query")) || anQuery() || "";
-      const lens = _anLensSuffix(p);
-      // Cached on the term AND THE LENS. Keyed on the term alone, a reader who narrowed
+      const lens = _anLensSuffix(p), set = _anSetSuffix(p);
+      // Cached on the term AND THE SET (its lens included). Keyed on the term alone, a reader who narrowed
       // to the words they typed would be handed the widened chart straight from the
       // cache -- which reads as the toggle being broken rather than as a stale cache.
-      const key = term + "\u0000" + lens;
+      const key = term + "\u0000" + set;
       if (_anTrend.key === key && _anTrend.counts.length) { drawAnTrend(); return; }
       if (!term) { ooLiveHtml(host, () => `<div class="muted">${esc(t("Open the analysis from a keyword or a search to see its combined trend."))}</div>`); return; }
       ooLiveHtml(host, () => `<div class="muted">${esc(t("Loading…"))}</div>`);   // row 361: follows a language switch until the result is drawn over it
       _anTrend.key = key; _anTrend.term = term; _anTrend.counts = []; _anTrend.suggested = []; _anTrend.picked = {}; _anTrend.mode = "counts"; _anTrend.autoIndexed = false;
       try {
         const [main, assoc] = await Promise.all([
-          api(kwP("/api/insights/trend?bucket=week&term=" + encodeURIComponent(term) + lens)).catch((e) => { if (e && e.notRead) throw e; return null; }),
+          api(kwP("/api/insights/trend?bucket=week&term=" + encodeURIComponent(term) + set)).catch((e) => { if (e && e.notRead) throw e; return null; }),
           api(kwP("/api/insights/associations?term=" + encodeURIComponent(term) + "&limit=8" + lens)).catch((e) => { if (e && e.notRead) throw e; return null; }),
         ]);
         if (_anTrend.key !== key) return;   // row 394: a newer term or lens owns the chart
@@ -812,17 +832,17 @@
         // t() text here it froze in the fetch language, so after a live switch the legend,
         // the hover and the data table still said "mentions" under a Chinese caption.
         if (main && main.resolved && (main.points || []).length)
-          series.push({ label: term, labelIsData: true, unitKey: "mentions", color: "var(--accent)", undated: main.undated, points: main.points.map(pt => ({ t: pt.date, v: pt.count })) });
+          series.push({ label: term, labelIsData: true, unitKey: "mentions", color: "var(--accent)", undated: main.undated, part: main.part_counted, points: ooTrendPoints(main) });
         // Related keywords are corpora too: overlay each one's own coverage series.
         const rel = ((assoc && assoc.nodes) || []).map(n => n.label || n.id)
           .filter(x => x && x.toLowerCase() !== term.toLowerCase()).slice(0, 4);
         const palette = ["var(--ok)", "var(--warn)", "#6ea8fe", "#c084fc"];
         const relTrends = await Promise.all(rel.map(rt =>
-          api(kwP("/api/insights/trend?bucket=week&term=" + encodeURIComponent(rt) + lens)).catch((e) => { if (e && e.notRead) throw e; return null; })));
+          api(kwP("/api/insights/trend?bucket=week&term=" + encodeURIComponent(rt) + set)).catch((e) => { if (e && e.notRead) throw e; return null; })));
         if (_anTrend.key !== key) return;
         relTrends.forEach((rd, i) => {
           if (rd && rd.resolved && (rd.points || []).length)
-            series.push({ label: rel[i], labelIsData: true, unitKey: "mentions", color: palette[i % palette.length], undated: rd.undated, points: rd.points.map(pt => ({ t: pt.date, v: pt.count })) });
+            series.push({ label: rel[i], labelIsData: true, unitKey: "mentions", color: palette[i % palette.length], undated: rd.undated, part: rd.part_counted, points: ooTrendPoints(rd) });
         });
         _anTrend.counts = series;
         // Q502/Q417: the per-language halves the aggregate already publishes. Captured
@@ -830,6 +850,7 @@
         // SAME resolution as the line above them, and a second call under a different
         // lens is how two views of one term come to disagree.
         _anTrend.byLang = (main && main.by_language) || null;
+        _anTrend.scope = main ? { scope: main.scope, set_size: main.set_size } : null;
         _anTrend.concept = (main && main.concept) || null;
         _anTrend.articles = (main && main.articles != null) ? main.articles : null;
         _anTrend.suggested = commoditiesForTerm(term, rel);
@@ -856,7 +877,10 @@
         const text = ooUndatedText(s.undated);
         return text ? `<div class="hint undated-line" title="${esc(ooUndatedMethod(s.undated))}">${esc(s.label)}: ${esc(text)}</div>` : "";
       }).join("");
-      if (lines) chart.insertAdjacentHTML("afterend", lines);
+      const scope = _anTrendScopeText(_anTrend.scope);
+      const above = (scope ? `<div class="hint an-trend-scope">${esc(scope)}</div>` : "")
+        + ooPartCountedLine((counts || []).flatMap((s) => s.part || []));
+      if (above + lines) chart.insertAdjacentHTML("afterend", above + lines);
     }
     function anTrendSetMode(m) { _anTrend.mode = m; _anTrend.autoIndexed = false; drawAnTrend(); }
     async function anTrendPick(sym) {
@@ -1710,11 +1734,20 @@
       return [["", t("All")], ["wikipedia", "Wikipedia"], ["web", t("Web articles")],
         ["newsletter", t("Newsletters")], ["statistics", t("Statistics")], ["cited", t("Cited sources")]];
     }
-    // Row 1335: what the window's export buttons send: its scope and the "Show" choice, so a file holds the articles
-    // the list shows. Not in anParams(): the choice is the list's, and the other subtabs keep the whole analysis.
+    // The order the list is in, read from the controls rather than from captured params: those were taken when the corpus
+    // loaded, so they would order by whatever was chosen THEN and ignore the header just clicked.
+    function _anListSort(q) {
+      const by = $("an-adv-sort") && $("an-adv-sort").value;
+      if (by) { q.set("sort_by", by); q.set("sort_dir", ($("an-adv-dir") && $("an-adv-dir").value) || "desc"); }
+      else { q.delete("sort_by"); q.delete("sort_dir"); }
+      if (_anKwSort) { q.set("sort_by", "keyword_count"); q.set("sort_dir", "desc"); }
+    }
+    // Row 1335: what the window's export buttons send: its scope, the "Show" choice and (row 1465) the list's order, so a
+    // file holds the articles the list shows, as it shows them. Not in anParams(): the choice is the list's, and the other subtabs keep the whole analysis.
     function anExportParams() {
       const p = anParams();
       if (_anProvenance) p.set("provenance", _anProvenance);
+      _anListSort(p);
       return p;
     }
     // The choice named beside the export buttons, which every subtab shows, so no file is narrowed unseen.
@@ -2069,7 +2102,7 @@
       const tb = _anTabs.find((x) => x.id === _anActiveId);
       if (!tb) return;
       const ids = (s) => String(s || "").split(",").map(Number)
-        .filter((n) => Number.isFinite(n) && n > 0).slice(0, 5000).join(",");
+        .filter((n) => Number.isFinite(n) && n > 0).slice(0, _AN_IDS_MAX).join(",");
       // S05-01 (Q616): a search's filters are part of its name, so the URL spells the
       // whole search -- the query AND every filter -- and a reload or a shared link opens
       // that search, not the bare query.
@@ -2477,13 +2510,7 @@
         q.set("limit", String(_AN_ART_PAGE));
         q.set("offset", String(_anArtPage * _AN_ART_PAGE));
         if (_anProvenance) q.set("provenance", _anProvenance);
-        // Read the sort from the controls rather than from the captured params: `p` was
-        // snapshotted when the corpus loaded, so a params-only read would order by
-        // whatever was chosen THEN and silently ignore the header just clicked.
-        const _sb = $("an-adv-sort") && $("an-adv-sort").value;
-        if (_sb) { q.set("sort_by", _sb); q.set("sort_dir", ($("an-adv-dir") && $("an-adv-dir").value) || "desc"); }
-        else { q.delete("sort_by"); q.delete("sort_dir"); }
-        if (_anKwSort) { q.set("sort_by", "keyword_count"); q.set("sort_dir", "desc"); }
+        _anListSort(q);
         const d = await api("/api/articles?" + q.toString());
         if (run != null && run !== _anRunSeq) return;   // superseded by a newer loadAnalysis
         _anKwForCount = d.keyword_for_count || "";
@@ -2542,6 +2569,12 @@
       const seg = d && d.segments;
       if (!n || !seg || typeof seg.total !== "number") return "";
       return tf("{n} of {m} corpus files could not be searched.", {n: fmtNum(n, 0), m: fmtNum(seg.total + 1, 0)});
+    }
+    // Row 1465: a chosen set longer than a tab keeps is cut, and the count line says so.
+    function _anIdsCutText(tf) {
+      const tb = _anTabs.find((x) => x.id === _anActiveId);
+      if (!tb || tb.kind !== "ids" || !(tb.idsOf > (tb.ids || []).length)) return "";
+      return tf("Showing the first {shown} of {total}.", {shown: fmtNum(tb.ids.length, 0), total: fmtNum(tb.idsOf, 0)});
     }
     // Row 1055 (audit D4-4): a date range cannot hold an article with no publication date; how many matched everything else
     // is said on the count line (`undated_left_out` = {count, exact[, reason]}), never left silent. Empty without a range.
@@ -2657,7 +2690,7 @@
         // R864 (1), row 508: past the candidate cap this is a lower bound, said as one (never a plain count).
         + `<div class="hint" id="an-art-total">${d.total_exact === false
             ? `<b>${esc(TFW("At least {n} articles", {n: fmtNum(total, 0)}))}</b>`
-            : `<b>${fmtNum(total, 0)}</b> ${esc(t("Articles"))}`}${_segUnreadText(d, TFW) ? ` <span class="card-caveat" id="an-art-unread">· ${esc(_segUnreadText(d, TFW))}</span>` : ""} <span class="muted">· ${esc(t("Open an article to read it, see its original source, and summarize or translate it."))}</span></div>`
+            : `<b>${fmtNum(total, 0)}</b> ${esc(t("Articles"))}`}${_segUnreadText(d, TFW) ? ` <span class="card-caveat" id="an-art-unread">· ${esc(_segUnreadText(d, TFW))}</span>` : ""}${_anIdsCutText(TFW) ? ` <span class="card-caveat" id="an-art-ids-cut">· ${esc(_anIdsCutText(TFW))}</span>` : ""} <span class="muted">· ${esc(t("Open an article to read it, see its original source, and summarize or translate it."))}</span></div>`
         + _anSegmentsNote(d.segments, t, TFW, d.ordering)
         // Q618: the ORDER the list is in, stated on the list itself -- a ranked list is
         // not a sample of the corpus, and the reader should not have to infer which it is.

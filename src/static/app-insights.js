@@ -31,6 +31,19 @@
       const ms = _trendBucketMs(key);
       return isFinite(ms) ? new Date(ms).toISOString().slice(0, 10) : null;
     }
+    // Row 1475: the weeks of a trend only part of which is counted (`part_counted`: the running one, and those a chosen
+    // range cuts). Their points are drawn faint, and this line under the chart names them, so a drop there is not read as
+    // a fall. "" when every drawn week is whole.
+    function ooPartCountedLine(keys) {
+      const days = [...new Set((keys || []).map(_trendBucketIso).filter(Boolean))].sort();
+      if (!days.length) return "";
+      const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((s, v) => s.replace(/\{(\w+)\}/g, (_m, k) => v[k]));
+      return `<div class="hint part-counted">${esc(tf("Weeks that start on these dates are only partly counted (still running, or cut by the chosen dates), so a lower figure there is not a fall: {weeks}", {weeks: days.join(", ")}))}</div>`;
+    }
+    function ooTrendPoints(d) {
+      const part = new Set((d && d.part_counted) || []);
+      return ((d && d.points) || []).map((pt) => ({t: pt.date, v: pt.count, part: part.has(pt.date)}));
+    }
     // Span (oldest -> newest bucket) as ISO dates, to bound the ooTimeScope.
     function _trendSpan(points) {
       let min = null, max = null;
