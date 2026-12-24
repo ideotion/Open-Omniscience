@@ -5406,7 +5406,7 @@
   "Search the laws as they stood on a day": "特定の日時点の法令を検索",
   "Search titles": "タイトルを検索",
   "Search your data, jump to a tool, run an action…": "データを検索、ツールへ移動、アクションを実行…",
-  "Searched as typed, because Search widens a whole word or a whole quoted phrase, never the words inside a phrase, a prefix or a NEAR group: {terms}": "入力どおりに検索しました。検索が広げるのは単語全体か、引用符で囲んだフレーズ全体だけで、フレーズ、前方一致、NEAR グループの中の単語は広げません：{terms}",
+  "Searched as typed: {terms}. Search widens a whole word or a whole quoted phrase, never the words inside a phrase, a prefix, a NEAR group or a filter such as author:name.": "入力どおりに検索しました：{terms}。検索が広げるのは単語全体か、引用符で囲んだフレーズ全体だけで、フレーズ、前方一致、NEAR グループ、author:name のようなフィルターの中の単語は広げません。",
   "Searched only the texts the Wikipedia lane holds on this machine, not Wikipedia itself:": "検索したのはWikipediaレーンがこのマシンに保存しているテキストだけで、Wikipedia自体ではありません：",
   "Searched {n} of {m} parts of your corpus": "コーパスの {m} 部分のうち {n} 部分を検索しました",
   "Searched {searched} of {total} stored versions; {missing} cannot be searched (no stored text, or no version key); {pending} are still being indexed.": "保存済みの {total} 版のうち {searched} 版を検索しました。{missing} 版は検索できません（テキスト未保存、または版キーなし）。{pending} 版は索引作成中です。",

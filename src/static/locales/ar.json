@@ -5406,7 +5406,7 @@
   "Search the laws as they stood on a day": "ابحث في القوانين كما كانت في يوم ما",
   "Search titles": "البحث في العناوين",
   "Search your data, jump to a tool, run an action…": "ابحث في بياناتك، وافتح أداة، وشغّل إجراءً…",
-  "Searched as typed, because Search widens a whole word or a whole quoted phrase, never the words inside a phrase, a prefix or a NEAR group: {terms}": "بُحث عنها كما كُتبت، لأن البحث يوسّع كلمة كاملة أو عبارة كاملة بين علامتي اقتباس، ولا يوسّع أبدًا الكلمات داخل عبارة أو بادئة أو مجموعة NEAR: {terms}",
+  "Searched as typed: {terms}. Search widens a whole word or a whole quoted phrase, never the words inside a phrase, a prefix, a NEAR group or a filter such as author:name.": "بُحث عنها كما كُتبت: {terms}. يوسّع البحث كلمة كاملة أو عبارة كاملة بين علامتي اقتباس، ولا يوسّع أبدًا الكلمات داخل عبارة أو بادئة أو مجموعة NEAR أو مرشّح مثل author:name.",
   "Searched only the texts the Wikipedia lane holds on this machine, not Wikipedia itself:": "جرى البحث فقط في النصوص التي يحفظها مسار ويكيبيديا على هذا الجهاز، لا في ويكيبيديا نفسها:",
   "Searched {n} of {m} parts of your corpus": "تم البحث في {n} من {m} أجزاء من مجموعتك",
   "Searched {searched} of {total} stored versions; {missing} cannot be searched (no stored text, or no version key); {pending} are still being indexed.": "جرى البحث في {searched} من أصل {total} إصدارًا مخزَّنًا؛ لا يمكن البحث في {missing} (لا نص مخزَّن أو لا مفتاح إصدار)؛ ولا يزال {pending} قيد الفهرسة.",

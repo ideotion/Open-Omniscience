@@ -303,8 +303,8 @@ assert.ok(letter.includes("Not widened, because each is a single letter (as in S
   !letter.includes("No word of this search"), "a lone letter is named, never hidden behind silence or a false 'no forms'");
 // rows 1256/1257: a phrase, a prefix and a NEAR group are never widened, so they are named as searched as typed and
 // "no word has forms" is never said of them (the audit's NEAR(climate x, 3) case)
-const nearQ = rd({ expand: true, expanded_terms: [], not_widened: { phrases: ["sea level"], prefixes: ["climat*"], near_groups: ["climate x"] } });
-assert.ok(nearQ.includes("Searched as typed, because Search widens a whole word or a whole quoted phrase, never the words inside a phrase, a prefix or a NEAR group: \u201csea level\u201d, climat*, NEAR(climate x)") &&
+const nearQ = rd({ expand: true, expanded_terms: [], not_widened: { phrases: ["sea level"], prefixes: ["climat*"], near_groups: ["climate x"], field_filters: ["author:climate"] } });
+assert.ok(nearQ.includes("Searched as typed: \u201csea level\u201d, climat*, NEAR(climate x), author:climate. Search widens a whole word or a whole quoted phrase, never the words inside a phrase, a prefix, a NEAR group or a filter such as author:name.") &&
   !nearQ.includes("No word of this search"), nearQ);
 assert.ok(rd({ expand: true, expanded_terms: [], not_widened: { phrases: [], prefixes: [], near_groups: [] } }).includes("No word of this search"));
 assert.ok(rd({ expand: true, expanded_terms: [], not_widened: "junk" }).includes("No word of this search"), "a malformed record shows nothing new");

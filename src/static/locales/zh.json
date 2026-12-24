@@ -5406,7 +5406,7 @@
   "Search the laws as they stood on a day": "搜索某一天的法律原貌",
   "Search titles": "搜索标题",
   "Search your data, jump to a tool, run an action…": "搜索您的数据、跳转到工具、运行操作……",
-  "Searched as typed, because Search widens a whole word or a whole quoted phrase, never the words inside a phrase, a prefix or a NEAR group: {terms}": "按输入原样搜索，因为搜索只扩展完整的词或加引号的完整短语，从不扩展短语、前缀或 NEAR 组内部的词：{terms}",
+  "Searched as typed: {terms}. Search widens a whole word or a whole quoted phrase, never the words inside a phrase, a prefix, a NEAR group or a filter such as author:name.": "按输入原样搜索：{terms}。搜索只扩展完整的词或加引号的完整短语，从不扩展短语、前缀、NEAR 组或 author:name 这类筛选条件内部的词。",
   "Searched only the texts the Wikipedia lane holds on this machine, not Wikipedia itself:": "只搜索了维基百科通道在本机保存的文本，而不是维基百科本身：",
   "Searched {n} of {m} parts of your corpus": "已搜索您语料库 {m} 个部分中的 {n} 个",
   "Searched {searched} of {total} stored versions; {missing} cannot be searched (no stored text, or no version key); {pending} are still being indexed.": "已搜索 {total} 个已保存版本中的 {searched} 个；{missing} 个无法搜索（未保存文本或无版本键）；{pending} 个仍在建立索引。",

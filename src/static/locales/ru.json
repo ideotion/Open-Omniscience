@@ -5406,7 +5406,7 @@
   "Search the laws as they stood on a day": "Поиск по законам в редакции на определённый день",
   "Search titles": "Искать заголовки",
   "Search your data, jump to a tool, run an action…": "Ищите в своих данных, открывайте инструмент, запускайте действие…",
-  "Searched as typed, because Search widens a whole word or a whole quoted phrase, never the words inside a phrase, a prefix or a NEAR group: {terms}": "Искали как введено, потому что Поиск расширяет целое слово или целую фразу в кавычках и никогда не расширяет слова внутри фразы, префикса или группы NEAR: {terms}",
+  "Searched as typed: {terms}. Search widens a whole word or a whole quoted phrase, never the words inside a phrase, a prefix, a NEAR group or a filter such as author:name.": "Искали как введено: {terms}. Поиск расширяет целое слово или целую фразу в кавычках и никогда не расширяет слова внутри фразы, префикса, группы NEAR или фильтра вроде author:name.",
   "Searched only the texts the Wikipedia lane holds on this machine, not Wikipedia itself:": "Поиск шёл только по текстам, которые канал Википедии хранит на этой машине, а не по самой Википедии:",
   "Searched {n} of {m} parts of your corpus": "Просмотрено частей корпуса: {n} из {m}",
   "Searched {searched} of {total} stored versions; {missing} cannot be searched (no stored text, or no version key); {pending} are still being indexed.": "Просмотрено сохранённых версий: {searched} из {total}; недоступно для поиска: {missing} (нет сохранённого текста или ключа версии); ещё индексируется: {pending}.",

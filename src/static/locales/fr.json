@@ -5406,7 +5406,7 @@
   "Search the laws as they stood on a day": "Chercher dans les lois telles qu'elles étaient un jour donné",
   "Search titles": "Rechercher des titres",
   "Search your data, jump to a tool, run an action…": "Cherchez dans vos données, ouvrez un outil, lancez une action…",
-  "Searched as typed, because Search widens a whole word or a whole quoted phrase, never the words inside a phrase, a prefix or a NEAR group: {terms}": "Cherché tel que saisi, car la Recherche élargit un mot entier ou une expression entière entre guillemets, jamais les mots à l’intérieur d’une expression, d’un préfixe ou d’un groupe NEAR : {terms}",
+  "Searched as typed: {terms}. Search widens a whole word or a whole quoted phrase, never the words inside a phrase, a prefix, a NEAR group or a filter such as author:name.": "Cherché tel que saisi : {terms}. La Recherche élargit un mot entier ou une expression entière entre guillemets, jamais les mots à l’intérieur d’une expression, d’un préfixe, d’un groupe NEAR ou d’un filtre comme author:name.",
   "Searched only the texts the Wikipedia lane holds on this machine, not Wikipedia itself:": "Recherche limitée aux textes que la voie Wikipédia conserve sur cette machine, pas à Wikipédia elle-même :",
   "Searched {n} of {m} parts of your corpus": "{n} parties de votre corpus sur {m} parcourues",
   "Searched {searched} of {total} stored versions; {missing} cannot be searched (no stored text, or no version key); {pending} are still being indexed.": "{searched} versions conservées sur {total} ont été recherchées ; {missing} ne peuvent pas l'être (texte non conservé, ou sans clé de version) ; {pending} sont encore en cours d'indexation.",

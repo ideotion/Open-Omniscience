@@ -67,12 +67,12 @@ def _near_text(reading: dict) -> str:
 
 
 def _unwidened(reading: dict) -> list[str]:
-    """Row 1256: the phrases, prefixes and NEAR groups the reading records as never widened, as typed."""
+    """Row 1256: the phrases, prefixes, NEAR groups and field filters the reading records as never widened, as typed."""
     nw = reading.get("not_widened")
     if not isinstance(nw, dict):
         return []
     out: list[str] = []
-    for key in ("phrases", "prefixes", "near_groups"):
+    for key in ("phrases", "prefixes", "near_groups", "field_filters"):
         items = nw.get(key)
         for x in (items if isinstance(items, list) else []):
             text = f'"{x}"' if key == "phrases" else f"NEAR({x})" if key == "near_groups" else str(x)
@@ -108,10 +108,11 @@ def _reading_lines(reading: dict | None) -> list[str]:
             out.append(f"  - {_code_span(term)} not expanded: a single letter of an alphabet is never widened (as in Search).")
         unwidened = _unwidened(reading)
         if unwidened:
-            # row 1256: Search widens a word or a quoted phrase as one unit, never the words inside a phrase, a prefix
-            # or a NEAR group, so these were searched as typed whatever forms their words have
-            out.append("  - Searched as typed, because Search widens a whole word or a whole quoted phrase, never the words "
-                       "inside a phrase, a prefix or a NEAR group: " + ", ".join(_code_span(x) for x in unwidened) + ".")
+            # row 1256: Search widens a word or a quoted phrase as one unit, never the words inside a phrase, a prefix,
+            # a NEAR group or a field filter, so these were searched as typed whatever forms their words have
+            out.append("  - Searched as typed: " + ", ".join(_code_span(x) for x in unwidened) + ". Search widens a whole "
+                       "word or a whole quoted phrase, never the words inside a phrase, a prefix, a NEAR group or a filter "
+                       "such as `author:name`.")
         if not unwidened and not any(reading.get(k) for k in ("expanded_terms", "not_expanded_several_senses",
                                                               "not_expanded_single_letter")):
             out.append("  - No term of the query has forms in other languages, so only the words as typed were searched.")

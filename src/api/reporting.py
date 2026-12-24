@@ -287,13 +287,14 @@ def _reading_record(req, expander, near: int, *, field_only: bool = False) -> di
 
 
 def _query_shapes(query: str | None, looked_up: set) -> dict:
-    """Rows 1256/1257: ``not_widened`` (phrases, prefixes and NEAR groups as typed; a phrase expansion did look up and
+    """Rows 1256/1257: ``not_widened`` (phrases, prefixes, NEAR groups and field filters as typed; a phrase expansion did look up and
     widen or decline is left out, as it is named above) and ``near_in_query`` (each ``NEAR(..., n)`` distance)."""
     from src.database.fts import unwidened_parts
 
     parts = unwidened_parts(query)
     return {"not_widened": {"phrases": [p for p in parts["phrases"] if p not in looked_up],
-                            "prefixes": parts["prefixes"], "near_groups": parts["near_groups"]},
+                            "prefixes": parts["prefixes"], "near_groups": parts["near_groups"],
+                            "field_filters": parts["field_filters"]},
             "near_in_query": parts["near_distances"]}
 
 

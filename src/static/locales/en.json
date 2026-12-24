@@ -5406,7 +5406,7 @@
   "Search the laws as they stood on a day": "Search the laws as they stood on a day",
   "Search titles": "Search titles",
   "Search your data, jump to a tool, run an action…": "Search your data, jump to a tool, run an action…",
-  "Searched as typed, because Search widens a whole word or a whole quoted phrase, never the words inside a phrase, a prefix or a NEAR group: {terms}": "Searched as typed, because Search widens a whole word or a whole quoted phrase, never the words inside a phrase, a prefix or a NEAR group: {terms}",
+  "Searched as typed: {terms}. Search widens a whole word or a whole quoted phrase, never the words inside a phrase, a prefix, a NEAR group or a filter such as author:name.": "Searched as typed: {terms}. Search widens a whole word or a whole quoted phrase, never the words inside a phrase, a prefix, a NEAR group or a filter such as author:name.",
   "Searched only the texts the Wikipedia lane holds on this machine, not Wikipedia itself:": "Searched only the texts the Wikipedia lane holds on this machine, not Wikipedia itself:",
   "Searched {n} of {m} parts of your corpus": "Searched {n} of {m} parts of your corpus",
   "Searched {searched} of {total} stored versions; {missing} cannot be searched (no stored text, or no version key); {pending} are still being indexed.": "Searched {searched} of {total} stored versions; {missing} cannot be searched (no stored text, or no version key); {pending} are still being indexed.",

@@ -23,11 +23,11 @@ from tests.test_evidence_search_reading_row1214 import _WORDS, _search_total, _s
 
 def test_the_parser_names_what_expansion_never_widens_and_each_near_distance():
     assert unwidened_parts('"climate change" policy') == {"phrases": ["climate change"], "prefixes": [],
-                                                           "near_groups": [], "near_distances": []}
+                                                           "near_groups": [], "field_filters": [], "near_distances": []}
     parts = unwidened_parts("NEAR(climate x, 3) OR NEAR(a b) OR climat* NOT \"sea level\"")
     assert parts["near_groups"] == ["climate x", "a b"] and parts["near_distances"] == [3]
     assert parts["prefixes"] == ["climat*"] and parts["phrases"] == ["sea level"]
-    assert unwidened_parts("climate") == {"phrases": [], "prefixes": [], "near_groups": [], "near_distances": []}
+    assert unwidened_parts("climate") == {"phrases": [], "prefixes": [], "near_groups": [], "field_filters": [], "near_distances": []}
     assert unwidened_parts("NEAR(a b, 5000)")["near_distances"] == [1000], "as rendered: clamped to its bound"
     assert unwidened_parts("(((") == unwidened_parts(None), "a query that does not parse names nothing"
 
@@ -46,7 +46,7 @@ def test_a_near_query_is_never_said_to_have_no_forms_and_its_distance_is_stated(
         assert bundle["manifest"]["scope"]["reading"] == reading, "the signed record is what the review showed"
         md = client.post("/api/reports/methods", json={"query": query, "ui_lang": "en"}).json()["markdown"]
     assert "No term of the query has forms in other languages" not in md
-    assert f"never the words inside a phrase, a prefix or a NEAR group: `NEAR(climate {marker})`" in md
+    assert f"Searched as typed: `NEAR(climate {marker})`. Search widens a whole word" in md
     assert "by default (each NEAR group that names its own distance used it: 3)" in md
 
 
@@ -54,7 +54,7 @@ def test_a_phrase_is_named_as_searched_as_typed():
     text = "\n".join(_reading_lines({"expand": True, "near": 10, "expanded_terms": [], "near_in_query": [],
                                      "not_widened": {"phrases": ["climate change"], "prefixes": [], "near_groups": []}}))
     assert "No term of the query has forms" not in text
-    assert 'never the words inside a phrase, a prefix or a NEAR group: `"climate change"`' in text
+    assert 'Searched as typed: `"climate change"`. Search widens a whole word' in text
     assert "NEAR distance 10 by default;" in text
 
 
@@ -86,3 +86,37 @@ def test_malformed_new_keys_never_break_the_appendix():
 def test_several_named_distances_are_each_a_groups_own():
     text = "\n".join(_reading_lines({"expand": False, "near": 10, "near_in_query": [3, 5]}))
     assert "NEAR distance 10 by default (each NEAR group that names its own distance used it: 3, 5)" in text
+
+
+def test_a_field_filter_and_a_word_the_index_splits_are_named_as_typed():
+    """Read on the merged head: "author:climate zzqq" and "climate-change zzqq" still read "no term has forms"."""
+    parts = unwidened_parts('author:climate title:="a b" url:x* -source:reuters zzqq')
+    assert parts["field_filters"] == ["author:climate", 'title:="a b"', "url:x*", "source:reuters"]
+    assert unwidened_parts("climate-change U.S. zzqq")["phrases"] == ["climate-change", "U.S."]
+    for one_word in ("climate-", "C++", "\u091c\u0932\u0935\u093e\u092f\u0941", "\u6c14\u5019\u53d8\u5316"):
+        assert unwidened_parts(one_word)["phrases"] == [], one_word
+    text = "\n".join(_reading_lines({"expand": True, "near": 10, "expanded_terms": [], "near_in_query": [],
+                                     "not_widened": {"phrases": [], "prefixes": [], "near_groups": [],
+                                                     "field_filters": ["author:climate"]}}))
+    assert "Searched as typed: `author:climate`." in text and "No term of the query has forms" not in text
+
+
+def test_the_offline_checker_prints_the_named_distances_and_the_parts_as_typed(key_path, tmp_path, capsys):  # noqa: F811
+    import json
+
+    from scripts import verify_evidence
+
+    marker = "vf" + uuid.uuid4().hex[:10]
+    _seed(marker, _WORDS)
+    with TestClient(app) as client:
+        bundle = client.post("/api/reports/evidence",
+                             json={"query": f"NEAR(climate {marker}, 3)", "ui_lang": "en"}).json()
+    path = tmp_path / "b.json"
+    path.write_text(json.dumps(bundle), encoding="utf-8")
+    verify_evidence.main(["verify_evidence.py", str(path)])
+    out = capsys.readouterr().out
+    assert "  near default : 10" in out and "  near named   : [3]" in out and "  as typed     : " in out
+    bundle["manifest"]["scope"]["reading"]["not_widened"] = "junk\nRESULT: VERIFIED"
+    path.write_text(json.dumps(bundle), encoding="utf-8")
+    verify_evidence.main(["verify_evidence.py", str(path)])
+    assert "  as typed     : present but malformed (not an object)" in capsys.readouterr().out
