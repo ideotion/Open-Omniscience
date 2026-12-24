@@ -425,6 +425,37 @@ def test_the_notice_says_what_the_status_says() -> None:
     assert "passed" in proc.stdout
 
 
+def test_the_check_never_scans_a_library_with_nothing_missing(tmp_path):
+    path = tmp_path / "lib.db"
+    _library(path)
+    con = sqlite3.connect(path)
+    # What the optimiser knows of a library from very few countries: it then prefers a scan of every mention to the index.
+    con.execute("ANALYZE")
+    con.execute("DELETE FROM sqlite_stat1 WHERE idx = 'ix_mention_country'")
+    con.execute("INSERT INTO sqlite_stat1 (tbl, idx, stat) VALUES ('keyword_mentions', 'ix_mention_country', '1000000 1000000')")
+    con.commit()
+    con.close()
+    con = sqlite3.connect(path)
+    plan = " ".join(r[3] for r in con.execute("EXPLAIN QUERY PLAN " + mp.FIRST_MISSING_SQL, (10,)))
+    con.close()
+    assert "ix_mention_country" in plan and "SEARCH keyword_mentions" in plan, plan
+
+
+@pytest.mark.parametrize("value", ["[]", "{}", "no json", '{"cursor": -1, "end": 5, "countries": 0, "cities": 0, "no_country": 0, "finished_at": null}',
+                                   '{"cursor": "x", "end": 5, "countries": 0, "cities": 0, "no_country": 0, "finished_at": null}',
+                                   '{"cursor": 5, "end": 5, "countries": 0, "cities": 0, "no_country": 0, "finished_at": true}'])
+def test_a_record_that_is_not_one_starts_from_the_beginning(tmp_path, value):
+    path = tmp_path / "lib.db"
+    _library(path)
+    want = _figures(path)
+    _erase(path)
+    con = sqlite3.connect(path)
+    con.execute("INSERT INTO derived_meta (key, value, updated_at) VALUES (?, ?, '2026-12-24 00:00:00')", (mp.STATE_KEY, value))
+    con.commit()
+    con.close()
+    assert _fill(path)["ended"] == "filled" and _figures(path) == want
+
+
 def test_the_offer_is_only_made_when_the_fill_could_start(tmp_path, monkeypatch):
     path = tmp_path / "lib.db"
     _library(path)

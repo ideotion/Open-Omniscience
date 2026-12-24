@@ -66,8 +66,12 @@ def read_state(conn: Connection) -> dict[str, Any] | None:
     row = conn.exec_driver_sql("SELECT value FROM derived_meta WHERE key = ?", (STATE_KEY,)).fetchone()
     try:
         st = json.loads(row[0]) if row is not None else None
-        return {**_fresh(0), **{k: st[k] for k in _fresh(0) if k in st}} if isinstance(st, dict) else None
-    except (TypeError, ValueError):
+        if not isinstance(st, dict):
+            return None
+        out = {k: int(st[k]) for k in ("cursor", "end", "countries", "cities", "no_country")}
+        at = st["finished_at"]
+        return {**out, "finished_at": at} if min(out.values()) >= 0 and (at is None or isinstance(at, str)) else None
+    except (KeyError, TypeError, ValueError, OverflowError):
         return None
 
 
@@ -223,14 +227,18 @@ _CHECK_RUNS = 64
 _CHECK_RUN_ROWS = 200
 
 
+FIRST_MISSING_SQL = (
+    "SELECT 1 FROM (SELECT source_id FROM keyword_mentions INDEXED BY ix_mention_country WHERE country IS NULL LIMIT ?)"
+)
+
+
 def missing_found(conn: Connection) -> bool:
     """Whether a mention without a country, of a source that has one, turns up in a bounded read (about 33,000 rows at most, whatever
     the library's size). An import writes its mentions in one run of ids, so any but a very small one is met by the spread."""
     has_place = "source_id IN (SELECT s.id FROM sources s WHERE s.country IS NOT NULL)"
-    if conn.exec_driver_sql(
-        "SELECT 1 FROM (SELECT source_id FROM keyword_mentions_all WHERE country IS NULL LIMIT ?) WHERE " + has_place + " LIMIT 1",  # nosec B608 # constants
-        (_CHECK_FIRST,),
-    ).first() is not None:
+    # The index is NAMED: with few distinct countries the planner prefers a scan, and on a library with nothing missing a scan
+    # reads every mention before it can say so. The table itself, because a view takes no index hint.
+    if conn.exec_driver_sql(FIRST_MISSING_SQL + " WHERE " + has_place + " LIMIT 1", (_CHECK_FIRST,)).first() is not None:  # nosec B608 # constants
         return True
     top = int(conn.exec_driver_sql("SELECT COALESCE(MAX(id), 0) FROM keyword_mentions_all").scalar() or 0)
     for i in range(_CHECK_RUNS if top > _CHECK_FIRST else 0):
