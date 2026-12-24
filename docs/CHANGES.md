@@ -212,20 +212,21 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   with Ctrl-C. Affected: 0.2.0 to 0.6.0.
 - **Unencrypted copies left after encrypting a library** (rows 1390, 1497): If you encrypted a library that already
   had content, look in its data folder for older unencrypted copies: files named `pre-encrypt-….db` and
-  `pre-restore-….db`, and, if you repaired or rebuilt the library before encrypting it,
-  `open_omniscience.damaged-….db` and `open_omniscience.pre-rebuild-….db`. In this release the encryption panel's
-  "Every store is encrypted" says too much: it covers the app's own stores, not these copies, and it does not mention
-  the `pre-restore` ones. Delete a `pre-encrypt` file only when the panel shows the store it is a copy of as
-  encrypted; its name ends with that store's file name, `open_omniscience.db` for your library. If an attempt to
-  encrypt reported a failure, keep the file that attempt made. Keep every `pre-restore` file made since the last
-  import that completed and whose check found no problem; you can delete the older ones. The app itself removes older
-  `pre-restore` files, so copy one elsewhere if you may need it. Do not delete `anchors.db` or the `keys` folder: the
-  app uses them, and they can also be unencrypted. The files are left in 0.2.0 to 0.6.0.
+  `pre-restore-….db`, and, if the library was repaired or rebuilt before you encrypted it,
+  `open_omniscience.damaged-….db` and `open_omniscience.pre-rebuild-….db` (delete those two only once your library
+  opens and works). In this release the encryption panel's "Every store is encrypted" says too much: it covers the
+  app's own stores, not these copies, and it does not mention the `pre-restore` ones. Delete a `pre-encrypt` file only
+  when the panel shows the store it is a copy of as encrypted; its name ends with that store's file name,
+  `open_omniscience.db` for your library. If an attempt to encrypt reported a failure, keep the file that attempt
+  made. Keep every `pre-restore` file made since the last import that completed and whose check found no problem; you
+  can delete the older ones. The app itself removes older `pre-restore` files, so copy one elsewhere if you may need
+  it. Do not delete `anchors.db` or the `keys` folder: the app uses them, and they can also be unencrypted. The files
+  are left in 0.2.0 to 0.6.0.
 - **A library kept elsewhere by hand after a Secure uninstall** (row 1499): If you set `DATABASE_URL` by hand so that
   your library is outside the data folder, the Secure uninstall does not erase it, and neither the page nor the
   uninstall log mentions it. The library file stays on the disk; if it is inside the app folder, it is deleted with
   that folder but not overwritten first. The panic wipe (Settings) does delete it; a library that is not encrypted is
-  overwritten in full first only from 0.6.0, and not on Windows. The installer never sets this, so most people are not
+  overwritten in full only from 0.6.0, and not on Windows. The installer never sets this, so most people are not
   concerned. Affected: 0.2.0 to 0.6.0.
 - **A data folder set without a full path after a Secure uninstall** (row 1391): If you set `OO_DATA_DIR` by hand
   without a full path, the Secure uninstall does not erase your data folder, and the uninstall log does not say so.
@@ -238,9 +239,9 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   file in 0.6.0).
 - **An import can change settings you never saved** (row 1487): Importing a backup can change settings you never saved
   yourself: network and proxy settings, topic discovery, custody anchoring, automatic collection, AI settings and
-  preferences. This can happen even when the import ends with an error. After importing a backup, above all one
-  someone else made, look at Settings, Safety and Custody before you go online. The app starts in airplane mode, and
-  nothing leaves while it is on. Affected: 0.2.0 to 0.6.0.
+  preferences. This can happen even when the import ends with an error. Turn airplane mode on before you import a
+  backup, above all one someone else made, and keep it on until you have checked Settings, Safety and Custody.
+  Affected: 0.2.0 to 0.6.0.
 - **Search text in a local log** (row 1237): searches and exports write the search text into the local log file
   `audit/api.log` in the app's own folder, which is not encrypted, with up to five older copies beside it (`api.log.1`
   to `api.log.5`). Other logs in that `audit` folder can hold words you typed in the sources list or in topic
