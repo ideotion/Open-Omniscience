@@ -172,6 +172,26 @@ def test_a_folder_whose_mount_cannot_be_read_is_not_called_a_mount(base, monkeyp
     assert report["mounts_left"] == [] and report["unlisted_folders"] == 1
 
 
+@pytest.mark.parametrize("left", [True, False])
+def test_the_terminal_erase_ends_with_3_when_it_left_a_mount(tmp_path, monkeypatch, capsys, left):
+    """Row 1403's status: 0 is only for an erase with nothing left to doubt. The wipe itself is stood in for: nothing is erased here."""
+    from src.api import _panic_precheck, main
+
+    monkeypatch.setenv("OO_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(_panic_precheck, "target_was_there", True)
+    monkeypatch.setattr(main, "_library_elsewhere", lambda *_a, **_k: ([], []))
+    monkeypatch.setattr(main, "_main_db_file", lambda: None)
+    monkeypatch.setattr("src.safety.panic_wipe", lambda **_k: {
+        "files_wiped": 3, "files_seen": 3, "data_dir": str(tmp_path / "data"), "scope": "data-folder", "removed": not left, "limit": "",
+        "other_holder": "none", "mounts_left": [str(tmp_path / "data" / "attached")] if left else []})
+    if left:
+        with pytest.raises(SystemExit) as ended:
+            main._panic_cli(force=True, one_of_both=True)
+        assert ended.value.code == 3 and "mounted inside the data folder" in capsys.readouterr().out
+    else:
+        main._panic_cli(force=True, one_of_both=True)
+
+
 def test_the_pages_say_it_and_never_call_it_clean():
     unlock = (REPO / "src" / "static" / "unlock.js").read_text(encoding="utf-8")
     page = (REPO / "src" / "static" / "app-backup.js").read_text(encoding="utf-8")

@@ -5747,7 +5747,7 @@ def _panic_cli(*, force: bool, one_of_both: bool = False) -> None:
     for line in left:
         print("THE ERASE IS NOT COMPLETE: " + line)
     doubt = holder == "held" or any(report.get(k) for k in (
-        "partially_overwritten", "not_overwritten", "unlisted_folders", "folder_back"))
+        "partially_overwritten", "not_overwritten", "unlisted_folders", "mounts_left", "folder_back"))
     if report.get("scope") == "data-folder" and not nothing and not kept_db and stores_in(target) != []:
         doubt = True
         print(f"THE ERASE IS NOT COMPLETE: files of the app are still in {target}.")

@@ -6098,8 +6098,6 @@
         }
         st.textContent = "Importing market data (official price feeds)…";
         await api("/api/markets/feeds/import-all", {method: "POST"}).catch(() => null);
-        // The import above can take long, and run-now opens the network: airplane mode turned on meanwhile is asked about again.
-        if (!await ensureOnline(t9("Start a collection pass (RSS, crawl, markets, watched Wikipedia pages)"))) { if (btn) btn.disabled = false; return; }
         st.textContent = "Running a first news ingestion (bounded; may take a moment)…";
         // Asked again after the seed and the import: the app may have been sent offline since (row 1337). Online still, it asks nothing.
         if (!await ensureOnline(t9("Start a collection pass (RSS, crawl, markets, watched Wikipedia pages)"))) { st.textContent = ""; if (btn) btn.disabled = false; return; }
