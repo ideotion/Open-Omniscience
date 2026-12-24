@@ -76,12 +76,12 @@ def test_a_line_cut_short_costs_one_host(large):
 def test_ended_between_the_two_files_nothing_is_lost(large):
     _add(large, "https://a.example")
     added = ingest._robots_added(large).read_bytes()
-    newer = {"https://a.example": _entry("User-agent: *\nDisallow: /newer\n")}
+    newer = {"https://a.example": _entry("User-agent: *\nDisallow: /later\n")}
     ingest._write_robots_sidecar(large, {**ingest._robots_sidecar(large), **newer})
     assert not ingest._robots_added(large).exists()
     ingest._robots_added(large).write_bytes(added)
     loaded = _loaded(large)
-    assert len(loaded) == 101 and not loaded["https://a.example"][0].can_fetch("x", "https://a.example/newer")
+    assert len(loaded) == 101 and not loaded["https://a.example"][0].can_fetch("x", "https://a.example/later")
 
 
 def test_a_new_fetcher_reads_the_file_once_and_knows_what_was_added(large, monkeypatch):

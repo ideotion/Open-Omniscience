@@ -91,8 +91,10 @@ def test_a_changed_mode_ends_the_read_under_its_own_name(site, monkeypatch):  # 
     monkeypatch.setattr(fetcher, "refuse_changed_transport", refuse)
     timer = threading.Timer(0.7, changed.set)
     timer.start()
+    started = time.monotonic()
     with pytest.raises(ingest.TransportChanged):
         fetcher.fetch(served.base + "/page")
+    assert time.monotonic() - started < 2.5
     timer.join()
 
 
