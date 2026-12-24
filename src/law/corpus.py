@@ -98,9 +98,13 @@ def _index_corpus_article(session: Session, art: Article, extractor) -> dict:
         from src.analytics.extract import BaselineExtractor
 
         extractor = BaselineExtractor()
+    from src.analytics.law_slice import forget_window_counts
     from src.analytics.store import index_article
 
-    return index_article(session, art, extractor=extractor)
+    try:
+        return index_article(session, art, extractor=extractor)
+    finally:
+        forget_window_counts()
 
 
 def reindex_healed_article(session: Session, art: Article, extractor=None, *, bump: bool = True) -> dict:

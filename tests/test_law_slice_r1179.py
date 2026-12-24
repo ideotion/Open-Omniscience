@@ -235,3 +235,15 @@ def test_a_figure_with_no_law_in_the_library_costs_one_probe(pair):
     event.listen(eng, "before_cursor_execute", lambda c, cur, st, *a: seen.append(st))
     assert law_slice.law_window_counts(bare, lo=date.today(), hi=date.today()) == {}
     assert len(seen) == 1
+
+
+def test_a_kept_share_is_dropped_when_a_law_is_read(pair, monkeypatch):
+    monkeypatch.setattr(law_slice, "MEMO_FROM_TEXTS", 1)
+    law_slice.forget_window_counts()
+    (_, s), _ = pair
+    today = date.today()
+    first = law_slice.law_window_counts(s, lo=today, hi=today)
+    assert law_slice.law_window_counts(s, lo=today, hi=today) is first, "the second read of one window is the kept one"
+    _law(s, "more")
+    assert sum(m for m, _ in law_slice.law_window_counts(s, lo=today, hi=today).values()) > sum(m for m, _ in first.values())
+    law_slice.forget_window_counts()
