@@ -55,6 +55,12 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
 - **Moved clauses in tracked laws** (R1136): Tracked laws: when a new version only moves text around, it is recorded
   as reordered and gets no summary or flag, so a clause that moves from one section to another (for example from
   'prohibited' to 'permitted') is not reported as a change. 0.8 will flag such versions.
+- **A Secure uninstall on Windows can leave your data without saying so on screen** (row 1323): On Windows, a Secure
+  uninstall can leave your data in place without telling you on screen, in one narrow case: the app runs on Python
+  3.12 or later, and the uninstall has to finish with an older Python on the computer. It then refuses the erase, and
+  only the file `.open-omniscience-uninstall.log` in your home folder says so. After a Secure uninstall on Windows,
+  read that file: if it says the erase may be incomplete, delete the data folder by hand. This comes from reading the
+  code, not from a test. Affected: 0.6.0 and 0.7.0. A fix is planned for 0.8.
 - **Windows shortcuts after an uninstall** (row 1296): On Windows, the app's own uninstall (from Settings, or by
   declining the legal terms at first launch) leaves the two shortcuts the installer made, Open Omniscience on the
   Desktop and in the Start menu. They point at the removed folder and can be deleted by hand; running install.ps1
