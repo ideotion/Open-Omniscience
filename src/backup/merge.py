@@ -6942,7 +6942,7 @@ def _plan_derived_carry(con, batch_id, results) -> None:
 
     from src.analytics.engine_identity import date_part, index_inputs_digest, www_inputs_digest
     from src.analytics.managed import normalize_lang
-    from src.analytics.store import _self_name_forms, mention_country
+    from src.analytics.store import _self_name_forms, city_text, mention_country
     from src.backup.country_codes import canonical_country, store_form_of
     from src.database.country_form import CountryCode
 
@@ -6997,7 +6997,7 @@ def _plan_derived_carry(con, batch_id, results) -> None:
                 f" JOIN main.sources m ON m.id = ms.new WHERE ms.old IN ({smarks})",
                 src_ids,
             ):
-                local_src[int(old)] = (int(new), name, domain, src_country, city or None)
+                local_src[int(old)] = (int(new), name, domain, src_country if isinstance(src_country, str) else None, city_text(city))
         planned = []
         for (aid, kw_inputs, www_inputs, sid, title, content, compressed, lang, detected,
              published, created, country, ahash) in rows:

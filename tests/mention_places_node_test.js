@@ -35,12 +35,12 @@ test("nothing to say: unread, or nothing missing", () => {
 });
 test("needed and never begun: one line and the start button", () => {
   const r = say({running: false, state: "idle", needed: true, walk: null});
-  assert(r.action === "start" && r.lines.length === 1 && r.lines[0].startsWith("Some keywords have lost"), JSON.stringify(r));
+  assert(r.action === "start" && r.lines.length === 1 && r.lines[0].startsWith("Some keywords have no country"), JSON.stringify(r));
 });
 test("running: how many were checked, and a stop button", () => {
   const r = say({running: true, state: "running", needed: true, walk: {cursor: 40, end: 100}});
   assert(r.action === "stop", "stop");
-  assert(r.lines[0] === "Filling in missing countries: Keyword mentions checked: 40 of 100", r.lines[0]);
+  assert(r.lines[0] === "Filling in missing countries: Checked so far: 40%", r.lines[0]);
 });
 test("stopped, failed and refused each say which it was", () => {
   const stopped = say({running: false, state: "cancelled", needed: true, walk: {cursor: 40, end: 100}});
@@ -52,6 +52,85 @@ test("stopped, failed and refused each say which it was", () => {
 });
 test("finished: both counts, and no button", () => {
   const r = say({running: false, state: "done", needed: false, walk: {cursor: 9, end: 9}, result: {ended: "filled", countries: 7, no_country: 2}});
-  assert(r.action === null && r.lines[0].includes("filled in: 7.") && r.lines[0].endsWith("no country: 2."), JSON.stringify(r));
+  assert(r.action === null && r.lines[0].includes("given their country: 7.") && r.lines[0].endsWith("for their source: 2."), JSON.stringify(r));
 });
-console.log(passed + " passed");
+test("needed again after a finished fill (a source got its country later): offered, and not called stopped", () => {
+  const r = say({running: false, state: "done", needed: true, walk: {cursor: 9, end: 9, finished_at: "2026-12-24"}, result: {ended: "filled"}});
+  assert(r.action === "start" && r.lines.length === 1, JSON.stringify(r));
+});
+
+// ---- the page around it, run whole with stand-ins for the page, the server and the clock
+const start = APP.indexOf("const _PLACES_HOSTS"), end = APP.indexOf("// Insights indexing follows ingest", start);
+assert(start !== -1 && end !== -1, "could not find the page part");
+function page() {
+  const calls = [], timers = [], store = {}, hosts = {};
+  const el = () => { const e = {children: [], dataset: {}, style: {}, hidden: true, textContent: "",
+    replaceChildren(...n) { e.children = n; }, appendChild(c) { e.children.push(c); }, addEventListener(_t, f) { e.click = f; }}; return e; };
+  for (const id of ["ins-places", "home-places", "ux-imp-places"]) hosts[id] = el();
+  const w = {status: null, post: {started: true}};
+  const env = {
+    $: (id) => hosts[id], document: {createElement: el}, window: {}, fmtNum: (v) => String(v), toast: (m) => calls.push("toast " + m),
+    localStorage: {getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = v; }},
+    api: async (url, o) => {
+      calls.push((o && o.method === "POST" ? "POST " : "GET ") + url);
+      if (o && o.method === "POST") return w.post;
+      if (w.status === null) throw new Error("unread");
+      return w.status;
+    },
+    setTimeout: (_f, ms) => { timers.push(ms); return timers.length; }, clearTimeout: () => { timers.length = 0; },
+    _insLoaded: new Set(["trends", "map"]), loadTrends: () => calls.push("TRENDS"), loadMap: () => calls.push("MAP"),
+    ooLabelText: (l, v) => l + ": " + v,
+  };
+  const names = Object.keys(env);
+  const mod = new Function(...names, extract("function ooMentionPlacesNote(") + "\n" + APP.slice(start, end)
+    + "\nreturn {loadMentionPlaces, fillMentionPlaces, dismissMentionPlaces, mentionPlacesImportStarts};")(...names.map((k) => env[k]));
+  const words = (h) => h.children.map((c) => c.textContent + (c.children || []).map((b) => "[" + b.textContent + "]").join("")).join(" ");
+  return {...mod, w, calls, timers, store, home: hosts["home-places"], ins: hosts["ins-places"], imp: hosts["ux-imp-places"], words};
+}
+const NEEDED = {running: false, state: "idle", needed: true, offer: true, walk: null};
+const RUNNING = {running: true, state: "running", needed: true, offer: false, walk: {cursor: 40, end: 100}};
+const DONE = {running: false, state: "done", needed: false, offer: false, walk: {cursor: 100, end: 100, finished_at: "x"},
+  result: {ended: "filled", countries: 7, no_country: 2}};
+async function atest(name, fn) { await fn(); passed += 1; console.log("ok  - " + name); }
+(async () => {
+  await atest("after a fill, trends and map are drawn again once, however often the page asks", async () => {
+    const p = page(); p.w.status = NEEDED; await p.loadMentionPlaces("insights");
+    p.w.status = RUNNING; await p.fillMentionPlaces(); await p.loadMentionPlaces("insights");
+    p.w.status = DONE; for (let i = 0; i < 4; i++) await p.loadMentionPlaces("insights");
+    assert(p.calls.filter((c) => c === "TRENDS").length === 1 && p.calls.filter((c) => c === "MAP").length === 1, p.calls.join());
+  });
+  await atest("a fill that ended before the next read is drawn again too", async () => {
+    const p = page(); p.w.status = DONE; await p.fillMentionPlaces();
+    assert(p.calls.filter((c) => c === "MAP").length === 1, p.calls.join());
+  });
+  await atest("Home: offered, dismissed, and it stays dismissed after a fill or a refusal", async () => {
+    const p = page(); p.w.status = NEEDED; await p.loadMentionPlaces("home");
+    assert(!p.home.hidden && p.words(p.home).includes("[Fill in the missing countries][Dismiss]"), p.words(p.home));
+    p.dismissMentionPlaces(); assert(p.home.hidden, "hidden at once");
+    await p.loadMentionPlaces("home"); assert(p.home.hidden, "and at the next visit");
+    p.w.post = {started: false, reason: "import_running"}; p.w.status = {...NEEDED, offer: false};
+    await p.fillMentionPlaces(); await p.loadMentionPlaces("home"); assert(p.home.hidden, "a refusal does not bring it back");
+    p.w.status = DONE; p.w.post = {started: true}; await p.fillMentionPlaces(); await p.loadMentionPlaces("home");
+    assert(p.home.hidden, "nor does a finished fill");
+  });
+  await atest("never offered on Home or in the report while the fill could not start", async () => {
+    const p = page(); p.w.status = {...NEEDED, offer: false};
+    await p.loadMentionPlaces("home"); await p.loadMentionPlaces("import"); await p.loadMentionPlaces("insights");
+    assert(p.home.hidden && p.imp.hidden && !p.ins.hidden, "Insights alone keeps the notice");
+    assert(p.timers[0] === 60000, "asked again until the analysis is done: " + p.timers);
+    p.w.status = NEEDED; await p.loadMentionPlaces(); assert(!p.imp.hidden, "then offered");
+    p.mentionPlacesImportStarts(); assert(p.home.hidden && p.imp.hidden, "a second import clears both");
+  });
+  await atest("a failed read keeps what is shown and is tried again", async () => {
+    const p = page(); p.w.status = RUNNING; await p.loadMentionPlaces("home"); const was = p.words(p.home);
+    p.w.status = null; await p.loadMentionPlaces();
+    assert(p.words(p.home) === was && p.timers.length === 1, was + " / " + p.timers);
+  });
+  await atest("a refusal is said until the fill could start", async () => {
+    const p = page(); p.w.status = {...NEEDED, offer: false}; p.w.post = {started: false, reason: "import_running"};
+    await p.loadMentionPlaces("insights"); await p.fillMentionPlaces();
+    assert(p.words(p.ins).includes("Not started"), p.words(p.ins));
+    p.w.status = NEEDED; await p.loadMentionPlaces("insights"); assert(!p.words(p.ins).includes("Not started"), p.words(p.ins));
+  });
+  console.log(passed + " passed");
+})().catch((e) => { console.error("FAIL: " + (e && e.stack || e)); process.exit(1); });

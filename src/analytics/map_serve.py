@@ -66,6 +66,8 @@ _STATE: dict = {
     # S6.1 (2026-09-03): the last DECLINED build and why, so a skip is visible in the
     # status rather than reading as a build that simply never happened.
     "last_skip": None,
+    # Raised by ``places_changed``: a build that began before it read the old countries and must not settle the change.
+    "places": 0,
 }
 
 # P1.10: the old TTL is now the MINIMUM interval between rebuilds (bounds churn while the
@@ -139,6 +141,7 @@ def _build_and_swap() -> None:
     rollup serving with ``change_pending`` true, so the next check retries, and the serve
     falls back to live queries: a declined build costs latency, never an answer.
     """
+    again = False
     try:
         from src.analytics import columnar, serve_gate
         from src.api import boot_sequence
@@ -172,6 +175,8 @@ def _build_and_swap() -> None:
             with session_scope() as s:
                 # Token BEFORE the build (conservative: rows landing DURING the build compare
                 # "changed" next check -> one extra rebuild, never a silently-missed one).
+                with _LOCK:
+                    places = _STATE["places"]
                 token = serve_gate.change_token(s, articles=True, sources=True)
                 columnar.build_source_coverage(con, s)
                 rows = con.execute("SELECT COUNT(*) FROM source_coverage").fetchone()[0]
@@ -200,9 +205,11 @@ def _build_and_swap() -> None:
                 _STATE["built_at"] = time.time()
                 _STATE["rows"] = int(rows)
                 _STATE["bind"] = built_bind
-                _STATE["token"] = token
-                _STATE["pending"] = False
+                settled = _STATE["places"] == places
+                _STATE["token"] = token if settled else None
+                _STATE["pending"] = not settled
                 served = True
+                again = not settled
                 if old is not None:
                     rollup_serve._close_con(old, old_spill)  # safe: serves hold _LOCK, so none is mid-query here
             rollup_serve._remove_spill(old_spill)  # the retired connection's folder, closed above; deleted outside the lock
@@ -216,6 +223,8 @@ def _build_and_swap() -> None:
         log_failure(_LOG, "map serve: background build failed", exc, level=logging.WARNING)
     finally:
         _BUILD_LOCK.release()
+    if again:
+        _trigger_build_async()
 
 
 def _trigger_build_async() -> None:
@@ -285,10 +294,12 @@ def refresh(session: Session | None = None) -> None:
 
 def places_changed() -> None:
     """The mentions' stored countries were filled in (``mention_places``), which the change token cannot see: build again now, and
-    if that build is declined (an exclusive window) at the next check past the churn bound. Never blocks."""
+    if that build is declined (an exclusive window) at the next check past the churn bound. A build under way that began before
+    is served, then built again. Never blocks."""
     with _LOCK:
+        _STATE["places"] += 1
         if _STATE["con"] is None:
-            return  # nothing was built from the old values
+            return  # nothing is served from the old values; a first build under way sees the number moved
         _STATE["token"] = None
         _STATE["pending"] = True
     _trigger_build_async()

@@ -181,6 +181,9 @@ def test_a_mention_takes_its_articles_country_only_when_the_source_has_none(tmp_
 # --- (2) the repair --------------------------------------------------------------------------------------------------- #
 
 
+_REAL_TAKEN = mp._taken
+
+
 @pytest.fixture(autouse=True)
 def _no_other_work(monkeypatch):
     monkeypatch.setattr(mp, "_taken", lambda: None)
@@ -370,6 +373,134 @@ def test_the_check_finds_an_import_behind_many_mentions_that_rightly_have_no_cou
     assert _needed(path)
 
 
+def test_the_check_finds_a_small_import_in_a_large_library_by_its_own_record(tmp_path, monkeypatch):
+    path = tmp_path / "lib.db"
+    _library(path, per_source=2)
+    monkeypatch.setattr(mp, "_CHECK_FIRST", 50)
+    con = sqlite3.connect(path)
+    kid = con.execute("SELECT min(id) FROM keywords").fetchone()[0]
+    con.execute("PRAGMA foreign_keys = OFF")
+    # 700 mentions of 7 French articles between two runs of 64 spread over 40 million ids; the first mentions have no country rightly.
+    for start, n, source in ((1_000, 100, 3), (1_000_000, 700, 1), (40_000_000, 100, 3)):
+        con.executemany(
+            "INSERT INTO keyword_mentions (id, keyword_id, article_id, count, source_id, country) VALUES (?, ?, ?, 1, ?, NULL)",
+            [(start + i, kid + i % 5, 900_000 + start // 1_000 + i // 5, source) for i in range(n)],
+        )
+    con.commit()
+    assert not _needed(path), "the fixture must hide the import from the spread"
+    con.execute("INSERT INTO merge_batches (id, artifact_kind, origin_fingerprint, status) VALUES (1, 'x', 'unsigned', 'merged')")
+    con.executemany("INSERT INTO merged_rows (batch_id, table_name, row_id) VALUES (1, 'articles', ?)", [(901_000 + i,) for i in range(140)])
+    con.commit()
+    con.close()
+    assert _needed(path)
+
+
+def test_the_check_answers_while_the_bulk_build_has_taken_the_indexes_away(tmp_path):
+    path = tmp_path / "lib.db"
+    _library(path)
+    con = sqlite3.connect(path)
+    con.execute("DROP INDEX ix_mention_country")
+    con.execute("DROP INDEX ix_mention_article")
+    con.commit()
+    con.close()
+    assert not _needed(path)
+    _erase(path)
+    assert _needed(path)
+
+
+def test_a_source_given_its_country_after_a_finished_fill_is_offered_again(tmp_path):
+    path = tmp_path / "lib.db"
+    _library(path)
+    _erase(path)
+    assert _fill(path)["ended"] == "filled" and not _needed(path)
+    con = sqlite3.connect(path)
+    con.execute("UPDATE sources SET country = 'nowhere' WHERE id = 3")
+    con.commit()
+    assert not _needed(path), "a country the app does not know fills nothing, so it is not offered"
+    con.execute("UPDATE sources SET country = (SELECT country FROM sources WHERE id = 1) WHERE id = 3")
+    con.commit()
+    con.close()
+    assert _needed(path)
+    assert _fill(path)["countries"] > 0 and not _needed(path)
+
+
+def test_a_country_or_city_that_is_no_text_is_no_value(tmp_path):
+    path = tmp_path / "lib.db"
+    _library(path)
+    _erase(path)
+    con = sqlite3.connect(path)
+    con.execute("UPDATE sources SET country = x'0102ff' WHERE id = 1")
+    con.execute("UPDATE source_metadata SET city = x'0102ff'")
+    con.commit()
+    con.close()
+    assert _fill(path)["ended"] == "filled"
+    assert {r[0] for r in _rows(path, "country") if r[0]} and not [r for r in _rows(path, "city") if r[0]]
+    from src.analytics.store import city_text, mention_country
+
+    assert mention_country(b"fr", None) is None and city_text(b"x") is None and city_text("L" * 500) is None  # type: ignore[arg-type]
+
+
+def test_a_window_grown_on_rows_it_only_read_is_cut_where_the_missing_ones_begin(tmp_path, monkeypatch):
+    path = tmp_path / "lib.db"
+    _library(path)
+    want = _rows(path)
+    _erase(path, "id > 100")
+    monkeypatch.setattr(mp, "FIRST_WINDOW", 10)
+    monkeypatch.setattr(mp, "MIN_WINDOW", 10)
+    monkeypatch.setattr(mp, "HOLD_TARGET_S", 1e9)  # every window doubles
+    ctx, seen = _Ctx(), []
+    real = mp._window
+
+    def window(conn, st, hi, most):
+        out = real(conn, st, hi, most)
+        seen.append((st["cursor"], hi, most, out["cursor"], out["countries"] + out["no_country"] - st["countries"] - st["no_country"]))
+        return out
+
+    monkeypatch.setattr(mp, "_window", window)
+    assert _fill(path, ctx)["ended"] == "filled" and _rows(path) == want
+    assert any(got < asked for _c, asked, _m, got, _n in seen), "the fixture must meet the border with a large window"
+    assert all(n <= max(most, 10) or got - cur <= 10 for cur, _hi, most, got, n in seen if n)
+
+
+@pytest.mark.parametrize("how", ["restore", "newsletter", "re-index"])
+def test_an_import_of_any_kind_keeps_the_walk_away(monkeypatch, how):
+    from src.analytics import reindex_job
+    from src.backup import restore_claim
+    from src.database import corpus_lease
+    from src.jobs import insights_backlog as ib
+
+    monkeypatch.setattr(ib, "machine_taken_reason", lambda: None)
+    assert _REAL_TAKEN() is None
+    if how == "restore":
+        monkeypatch.setattr(restore_claim, "held", lambda: True)
+        assert _REAL_TAKEN() == "import_running"
+    elif how == "newsletter":
+        monkeypatch.setattr(corpus_lease, "active_leases", lambda: ["newsletter-import"])
+        assert _REAL_TAKEN() == "reindex_running"
+        monkeypatch.setattr(corpus_lease, "active_leases", lambda: ["screening"])
+        assert _REAL_TAKEN() is None, "a lease of ordinary work does not stop it"
+    else:
+        monkeypatch.setattr(reindex_job.get_reindex_manager(), "status", lambda: {"state": "running"})
+        assert _REAL_TAKEN() == "reindex_running"
+    monkeypatch.setattr(ib, "machine_taken_reason", lambda: "storage_guard")
+    assert _REAL_TAKEN() == "storage_guard"
+
+
+def test_a_map_build_that_read_the_old_countries_does_not_settle_the_change(monkeypatch):
+    import inspect
+
+    from src.analytics import map_serve
+
+    src = inspect.getsource(map_serve._build_and_swap)
+    assert src.index('places = _STATE["places"]') < src.index("columnar.build_source_coverage(con, s)") < src.index('settled = _STATE["places"] == places')
+    asked = []
+    monkeypatch.setattr(map_serve, "_trigger_build_async", lambda: asked.append(1))
+    monkeypatch.setitem(map_serve._STATE, "con", None)
+    before = map_serve._STATE["places"]
+    map_serve.places_changed()
+    assert map_serve._STATE["places"] == before + 1 and not asked, "a first build under way sees the number moved"
+
+
 @pytest.mark.parametrize("why", ["exclusive_hold", "reindex_running", "import_analysis_pending", "import_analysis_unreadable"])
 def test_it_never_starts_while_an_import_or_its_analysis_is_unfinished(monkeypatch, why):
     import src.backup.merge as merge
@@ -443,7 +574,8 @@ def test_the_check_never_scans_a_library_with_nothing_missing(tmp_path):
 
 @pytest.mark.parametrize("value", ["[]", "{}", "no json", '{"cursor": -1, "end": 5, "countries": 0, "cities": 0, "no_country": 0, "finished_at": null}',
                                    '{"cursor": "x", "end": 5, "countries": 0, "cities": 0, "no_country": 0, "finished_at": null}',
-                                   '{"cursor": 5, "end": 5, "countries": 0, "cities": 0, "no_country": 0, "finished_at": true}'])
+                                   '{"cursor": 5, "end": 5, "countries": 0, "cities": 0, "no_country": 0, "finished_at": true}',
+                                   '{"cursor": 9, "end": 5, "countries": 0, "cities": 0, "no_country": 0, "finished_at": null}'])
 def test_a_record_that_is_not_one_starts_from_the_beginning(tmp_path, value):
     path = tmp_path / "lib.db"
     _library(path)

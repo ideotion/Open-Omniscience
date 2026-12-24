@@ -3484,7 +3484,10 @@
       }
       if (!st || !(st.items || []).length) { pill.hidden = true; return; }
       const m = _uxImRunModel(st);
-      if (m.running) _ooImpRunSeen = true;
+      if (m.running) {
+        if (!_ooImpRunSeen && typeof mentionPlacesImportStarts === "function") mentionPlacesImportStarts();
+        _ooImpRunSeen = true;
+      }
       else if (_ooImpRunSeen) {
         _ooImpRunSeen = false;
         // The import ended: if earlier ones left keywords without their country, offer the fill in this import's report and on Home.

@@ -103,14 +103,23 @@ def mention_country(source_country: str | None, article_country: str | None) -> 
 
     # Through the one conversion layer (0.09): the old `cc[:2].lower()` truncation corrupted legacy full-name values into
     # wrong codes ("china" -> "ch" = Switzerland); unrecognisable input is None.
-    return normalize_country(source_country or article_country)
+    # A value that is no text (a damaged or forged file keeps a BLOB in a text column) is no country.
+    for value in (source_country, article_country):
+        if value and isinstance(value, str):
+            return normalize_country(value)
+    return None
+
+
+def city_text(value) -> str | None:
+    """A stored city as a mention may carry it: text of a sensible length, else none (it is copied onto every mention)."""
+    return value if isinstance(value, str) and 0 < len(value) <= 200 else None
 
 
 def source_city(source) -> str | None:
     """The city a mention carries: its source's, from the source's metadata row. ``None`` when it has none or cannot be read."""
     try:
         meta = source.source_metadata if source is not None else None
-        return (meta.city or None) if meta else None
+        return city_text(meta.city) if meta else None
     except Exception:  # noqa: BLE001 - metadata is optional
         return None
 

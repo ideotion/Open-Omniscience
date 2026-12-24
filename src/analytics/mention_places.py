@@ -28,6 +28,7 @@ import json
 import logging
 import threading
 import time
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from typing import Any
 
@@ -52,7 +53,8 @@ MAX_WINDOW = 400_000
 HOLD_TARGET_S = 0.4
 _REST = 0.25
 
-FRAME_CHECKED = "Keyword mentions checked: {done} of {total}"
+#: A share, never a count: the walk is over row ids, and a library indexed again has gaps in them.
+FRAME_CHECKED = "Checked so far: {percent}%"
 
 _PLACE = "temp.oo_source_place"
 
@@ -70,7 +72,8 @@ def read_state(conn: Connection) -> dict[str, Any] | None:
             return None
         out = {k: int(st[k]) for k in ("cursor", "end", "countries", "cities", "no_country")}
         at = st["finished_at"]
-        return {**out, "finished_at": at} if min(out.values()) >= 0 and (at is None or isinstance(at, str)) else None
+        sound = min(out.values()) >= 0 and out["cursor"] <= out["end"] < 2**62 and (at is None or isinstance(at, str))
+        return {**out, "finished_at": at} if sound else None
     except (KeyError, TypeError, ValueError, OverflowError):
         return None
 
@@ -90,10 +93,9 @@ def _write_state(conn: Connection, st: dict[str, Any]) -> None:
 # ------------------------------------------------------------------------------------------------------------- the walk
 
 
-def _load_places(conn: Connection) -> None:
-    """``temp.oo_source_place``: each source's country, by the writers' own rule and in the form this store keeps, and its city.
-    A temporary table (memory only: every connection of the app sets ``temp_store=MEMORY``), probed by its key per mention."""
-    from src.analytics.store import mention_country
+def _source_places(conn: Connection) -> list[tuple[int, str | None, str | None]]:
+    """Each source that has a country or a city to give: by the writers' own rule, in the country form this store keeps."""
+    from src.analytics.store import city_text, mention_country
     from src.database.country_form import CountryCode
 
     kind = CountryCode()
@@ -101,9 +103,17 @@ def _load_places(conn: Connection) -> None:
     for sid, country, city in conn.exec_driver_sql(
         "SELECT s.id, s.country, m.city FROM sources s LEFT JOIN source_metadata m ON m.source_id = s.id"
     ):
-        code = kind.process_bind_param(mention_country(kind.process_result_value(country, conn.dialect), None), conn.dialect)
-        if code or city:
-            rows.append((int(sid), code, city or None))
+        known = kind.process_result_value(country, conn.dialect) if isinstance(country, str) else None
+        code = kind.process_bind_param(mention_country(known, None), conn.dialect)
+        if code or city_text(city):
+            rows.append((int(sid), code, city_text(city)))
+    return rows
+
+
+def _load_places(conn: Connection) -> None:
+    """``temp.oo_source_place``: ``_source_places`` as a temporary table (memory only: every connection of the app sets
+    ``temp_store=MEMORY``), probed by its key per mention. Read once per run: a source edited while it walks counts at the next."""
+    rows = _source_places(conn)
     conn.exec_driver_sql(f"DROP TABLE IF EXISTS {_PLACE}")
     conn.exec_driver_sql(f"CREATE TEMP TABLE {_PLACE.split('.')[1]} (id INTEGER PRIMARY KEY, country TEXT, city TEXT)")
     if rows:
@@ -130,10 +140,15 @@ _FILL_SQL = (
 )
 
 
-def _window(conn: Connection, st: dict[str, Any], hi: int) -> dict[str, Any]:
-    """One window ``(cursor, hi]``: fill it and store the new position, in one transaction the caller opened."""
+def _window(conn: Connection, st: dict[str, Any], hi: int, most: int) -> dict[str, Any]:
+    """One window ``(cursor, hi]``: fill it and store the new position, in one transaction the caller opened. Cut shorter when
+    more than ``most`` values are missing in it: the walk leaves a filled stretch with a window grown on rows it only read."""
     span = (int(st["cursor"]), hi)
     before = conn.exec_driver_sql(_MISSING_SQL, span).one()
+    if max(before) > most and hi - span[0] > MIN_WINDOW:
+        hi = span[0] + max(MIN_WINDOW, (hi - span[0]) * most // max(before))
+        span = (span[0], hi)
+        before = conn.exec_driver_sql(_MISSING_SQL, span).one()
     after = before
     if before[0] or before[1]:
         conn.exec_driver_sql(_FILL_SQL, span)
@@ -155,11 +170,30 @@ def _end_read(conn: Connection) -> None:
         conn.commit()
 
 
+#: The leases of an import and of the analysis that finishes it. Not every lease: the collector's own passes take some.
+_IMPORT_LEASES = frozenset({"newsletter-import", "reindex", "reindex-resume"})
+
+
 def _taken() -> str | None:
-    """Why a walk under way must stop now: an import owns the machine, or the storage guard holds writes back."""
+    """Why the walk must not start and must not go on: an import of any kind (the queue's, a single file's, a newsletter's), its
+    analysis or a re-index is at work, or the storage guard holds writes back. Unknown is treated as taken."""
+    from src.jobs.background import an_import_holds
     from src.jobs.insights_backlog import machine_taken_reason
 
-    return machine_taken_reason()
+    why = machine_taken_reason()
+    if why:
+        return why
+    if an_import_holds():
+        return "import_running"
+    try:
+        from src.analytics.reindex_job import get_reindex_manager
+        from src.database.corpus_lease import active_leases
+
+        if (get_reindex_manager().status() or {}).get("state") == "running" or _IMPORT_LEASES & set(active_leases()):
+            return "reindex_running"
+    except Exception:  # noqa: BLE001 - cannot tell
+        return "reindex_unreadable"
+    return None
 
 
 def fill_missing_places(engine: Engine, ctx: JobContext | None = None) -> dict[str, Any]:
@@ -167,14 +201,15 @@ def fill_missing_places(engine: Engine, ctx: JobContext | None = None) -> dict[s
     the reason the walk gave way (its position kept)."""
     with engine.connect() as conn:
         st = read_state(conn)
+        top = int(conn.exec_driver_sql("SELECT COALESCE(MAX(id), 0) FROM keyword_mentions_all").scalar() or 0)
         if st is None or st["finished_at"]:
-            end = conn.exec_driver_sql("SELECT COALESCE(MAX(id), 0) FROM keyword_mentions_all").scalar()
-            st = _fresh(int(end or 0))
+            st = _fresh(top)
+        st["end"] = max(int(st["cursor"]), min(int(st["end"]), top))
         filled_before = st["countries"] + st["cities"]
         _load_places(conn)
         _end_read(conn)
         ended = "filled"
-        size = FIRST_WINDOW
+        size = most = FIRST_WINDOW
         try:
             while not st["finished_at"]:
                 if ctx is not None and ctx.stopping:
@@ -184,14 +219,17 @@ def fill_missing_places(engine: Engine, ctx: JobContext | None = None) -> dict[s
                 if taken:
                     ended = taken
                     break
-                hi = min(st["end"], int(st["cursor"]) + size)
+                hi, was = min(st["end"], int(st["cursor"]) + size), st
                 with write_lock(), conn.begin():
                     t0 = time.monotonic()
-                    st = _window(conn, st, hi)
+                    st = _window(conn, st, hi, most)
                 took = time.monotonic() - t0
+                filled = max(st["countries"] - was["countries"], st["cities"] - was["cities"])
+                if filled:
+                    most = max(MIN_WINDOW, min(MAX_WINDOW, 2 * most, max(most // 2, int(filled * HOLD_TARGET_S / max(took, 1e-3)))))
                 if ctx is not None:
-                    ctx.set_progress(done=st["cursor"], total=st["end"], detail=Framed(
-                        FRAME_CHECKED.format(done=st["cursor"], total=st["end"]), FRAME_CHECKED, done=st["cursor"], total=st["end"]))
+                    share = 100 if st["finished_at"] else min(99, 100 * int(st["cursor"]) // max(1, int(st["end"])))
+                    ctx.set_progress(done=share, total=100, detail=Framed(FRAME_CHECKED.format(percent=share), FRAME_CHECKED, percent=share))
                 # At most twice the last window, so one served from the cache cannot open the next one far past the target.
                 size = max(MIN_WINDOW, min(MAX_WINDOW, 2 * size, int(size * HOLD_TARGET_S / max(took, 1e-3))))
                 if not st["finished_at"]:
@@ -200,6 +238,8 @@ def fill_missing_places(engine: Engine, ctx: JobContext | None = None) -> dict[s
             _end_read(conn)
             conn.exec_driver_sql(f"DROP TABLE IF EXISTS {_PLACE}")
             _end_read(conn)
+            with _check_lock:
+                _checked["bind"] = None  # what was missing before this run says nothing about now
             if st["countries"] + st["cities"] != filled_before:
                 _refresh_readers()
     return {"ended": ended, **st}
@@ -221,34 +261,57 @@ def _refresh_readers() -> None:
 # -------------------------------------------------------------------------------------------------------- is it needed
 
 
-#: How much of the table the check reads: the first mentions without a country, then short runs of ids spread over the table.
+#: How much the check reads: the first mentions without a country, a few articles of each import, and short runs of ids spread
+#: over the table.
 _CHECK_FIRST = 20_000
+_CHECK_BATCHES = 400
 _CHECK_RUNS = 64
 _CHECK_RUN_ROWS = 200
 
-
+#: The index is NAMED: with few distinct countries the planner prefers a scan, and on a library with nothing missing a scan reads
+#: every mention before it can say so. The table itself, because a view takes no index hint.
 FIRST_MISSING_SQL = (
-    "SELECT 1 FROM (SELECT source_id FROM keyword_mentions INDEXED BY ix_mention_country WHERE country IS NULL LIMIT ?)"
+    "SELECT DISTINCT source_id FROM"
+    " (SELECT source_id FROM keyword_mentions INDEXED BY ix_mention_country WHERE country IS NULL LIMIT ?)"
 )
+_OF_ARTICLE_SQL = "SELECT DISTINCT source_id FROM keyword_mentions_all WHERE article_id = ? AND country IS NULL"
+_RUN_SQL = "SELECT DISTINCT source_id FROM keyword_mentions_all WHERE id > ? AND id <= ? AND country IS NULL"
+
+
+def _has_index(conn: Connection, name: str) -> bool:
+    """The bulk index build after a large import takes some of them away for a while, also across a restart."""
+    return conn.exec_driver_sql("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?", (name,)).first() is not None
+
+
+def _import_samples(conn: Connection) -> Iterator[int]:
+    """The first, a middle and the last article of each of the newest imports, by the record each import keeps of its rows."""
+    edge = "SELECT row_id FROM merged_rows WHERE batch_id = ? AND table_name = 'articles' AND row_id >= ? ORDER BY row_id {} LIMIT 1"
+    for (batch,) in conn.exec_driver_sql("SELECT id FROM merge_batches ORDER BY id DESC LIMIT ?", (_CHECK_BATCHES,)).fetchall():
+        first = conn.exec_driver_sql(edge.format("ASC"), (batch, 0)).scalar()
+        if first is None:
+            continue
+        last = int(conn.exec_driver_sql(edge.format("DESC"), (batch, 0)).scalar() or first)
+        middle = int(conn.exec_driver_sql(edge.format("ASC"), (batch, (int(first) + last) // 2)).scalar() or first)
+        yield from {int(first), middle, last}
 
 
 def missing_found(conn: Connection) -> bool:
-    """Whether a mention without a country, of a source that has one, turns up in a bounded read (about 33,000 rows at most, whatever
-    the library's size). An import writes its mentions in one run of ids, so any but a very small one is met by the spread."""
-    has_place = "source_id IN (SELECT s.id FROM sources s WHERE s.country IS NOT NULL)"
-    # The index is NAMED: with few distinct countries the planner prefers a scan, and on a library with nothing missing a scan
-    # reads every mention before it can say so. The table itself, because a view takes no index hint.
-    if conn.exec_driver_sql(FIRST_MISSING_SQL + " WHERE " + has_place + " LIMIT 1", (_CHECK_FIRST,)).first() is not None:  # nosec B608 # constants
+    """Whether a mention without a country, of a source that has one, turns up in a bounded read (tens of thousands of rows
+    whatever the library's size). It can miss a small stretch left by a re-index that was cut short; an import is met by its own
+    record."""
+    placed = {sid for sid, country, _city in _source_places(conn) if country}
+    if not placed:
+        return False
+
+    def hit(sql: str, args: tuple[int, ...]) -> bool:
+        return any(r[0] in placed for r in conn.exec_driver_sql(sql, args))
+
+    if _has_index(conn, "ix_mention_country") and hit(FIRST_MISSING_SQL, (_CHECK_FIRST,)):
         return True
     top = int(conn.exec_driver_sql("SELECT COALESCE(MAX(id), 0) FROM keyword_mentions_all").scalar() or 0)
-    for i in range(_CHECK_RUNS if top > _CHECK_FIRST else 0):
-        lo = top * i // _CHECK_RUNS
-        if conn.exec_driver_sql(
-            "SELECT 1 FROM keyword_mentions_all WHERE id > ? AND id <= ? AND country IS NULL AND " + has_place + " LIMIT 1",  # nosec B608 # constants
-            (lo, lo + _CHECK_RUN_ROWS),
-        ).first() is not None:
-            return True
-    return False
+    if any(hit(_RUN_SQL, (lo, lo + _CHECK_RUN_ROWS)) for lo in (top * i // _CHECK_RUNS for i in range(_CHECK_RUNS))):
+        return True
+    return _has_index(conn, "ix_mention_article") and any(hit(_OF_ARTICLE_SQL, (a,)) for a in _import_samples(conn))
 
 
 _CHECK_TTL_S = 600.0
@@ -257,8 +320,8 @@ _checked: dict[str, Any] = {"bind": None, "at": 0.0, "found": False}
 
 
 def _needed(conn: Connection, st: dict[str, Any] | None) -> bool:
-    if st is not None:
-        return not st["finished_at"]  # begun and not finished: offered until it is; finished: every row was read
+    if st is not None and not st["finished_at"]:
+        return True  # begun and not finished: offered until it is
     now = time.monotonic()
     with _check_lock:
         if _checked["bind"] is conn.engine and now - _checked["at"] < _CHECK_TTL_S:
@@ -299,7 +362,7 @@ def busy_reason() -> str | None:
     from src.backup.merge import reindex_backlog
     from src.jobs import insights_backlog
 
-    why = insights_backlog.busy_reason_for(KIND)
+    why = _taken() or insights_backlog.busy_reason_for(KIND)
     if why:
         return why
     owed = reindex_backlog()
