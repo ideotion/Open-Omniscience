@@ -284,6 +284,8 @@ def test_the_installers_pip_is_given_an_empty_login_file():
     assert sh.index("\nexport NETRC=/dev/null\n") < sh.index("-m pip install")
     bundle = (ROOT / "scripts" / "build_offline_bundle.sh").read_text(encoding="utf-8")
     assert bundle.index("\nexport NETRC=/dev/null") < bundle.index("-m pip download")
+    kit = (ROOT / "scripts" / "analysis" / "run_stage_a.py").read_text(encoding="utf-8")
+    assert '"NETRC": os.devnull' in kit[kit.index('"-m", "pip", "install"'):][:400]
     ps1 = (ROOT / "install.ps1").read_text(encoding="utf-8")
     first, last = ps1.index("'-m', 'pip', 'install'"), ps1.rindex("'-m', 'pip', 'install'")
     assert ps1.index("$savedNetrc = $env:NETRC") < ps1.index("$env:NETRC = 'nul'") < first

@@ -383,8 +383,10 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
 - **The programs the app starts** (`pip` and `uv` for the vLLM install, the model weights' downloader, `pip` in an update) and the
   installers' own `pip` are given `NETRC` pointing at an empty file. So a package mirror that needs a login must have it in its address
   in your pip settings, not only in `.netrc`.
-- **Not covered: `git`,** which a source install's update uses to fetch from its own remote. `git` reads the file itself and offers a
-  login only when that server answers that it needs one; the app's public repository does not. The other clients read no such file:
+- **Not covered: `git`,** which fetches the app for the installers and for a source install's update. `git` reads the file itself and
+  offers a login only when the server answers that it needs one; the app's public repository does not. Nor is `curl` in Ollama's own
+  install script, if your own `.curlrc` tells curl to read the file. A Hugging Face sign-in is kept in another file: if you have set
+  one up, the weights' downloader uses it, with Hugging Face only. The other clients read no such file:
   `httpx` (this computer's AI engine only), Python's `urllib` and `http.client`, and the mail import.
   Enforced by `tests/test_no_saved_login_row1534.py`.
 

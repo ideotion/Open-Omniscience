@@ -84,7 +84,7 @@ def child_env(base: dict | None = None) -> dict:
     the OSM reference run) are given it by name, and not by inheritance.
 
     ``NETRC`` names an empty file (row 1534): pip, uv and the weights' downloader look in ``~/.netrc`` for a login for each host they
-    contact and send it. What the app starts sends no login the person saved for other programs. A package mirror that needs a login
+    contact and send it. None of the three reads that file here. A package mirror that needs a login
     takes it from the address in the person's own pip settings."""
     env = dict(base if base is not None else os.environ)
     for name in HELD_ENV_VARS:
