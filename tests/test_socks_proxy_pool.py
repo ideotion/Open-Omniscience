@@ -16,7 +16,6 @@ consulting the SHARDED member's scheme rather than the now-empty single
 
 from __future__ import annotations
 
-
 import pytest
 
 import src.ingest as ingest_mod
