@@ -119,9 +119,31 @@ def test_a_caller_with_its_own_bound_gets_one_try(tmp_path, monkeypatch):
     assert len(calls) == 1 and target.read_text(encoding="utf-8") == "old"
 
 
-def test_the_segment_claim_keeps_its_own_short_bound_under_the_registry_lock():
-    """Its five tries (0.37 s of waiting) are the bound under _REGISTRY_LOCK; a 2 s wait inside each would make it ~10 s."""
+#: callers that keep atomic_replace to one try: a bound of their own under a lock, a best-effort write under a lock, a
+#: logging path, or a save that takes no file lock (a retried older save could land after a newer one)
+_ONE_TRY = {
+    "src/database/segment_write.py": "_write_claim",
+    "src/monitoring/errorlog.py": "_trim",
+    "src/database/corpus_lease.py": "_write_file",
+    "src/custody/settings.py": "_write_raw",
+    "src/scheduler/settings.py": "save_settings",
+}
+
+
+@pytest.mark.parametrize("rel", sorted(_ONE_TRY))
+def test_callers_that_must_not_wait_keep_one_try(rel):
+    import ast
     from pathlib import Path
 
-    src = (Path(__file__).resolve().parents[1] / "src" / "database" / "segment_write.py").read_text(encoding="utf-8")
-    assert "_retrying(atomic_replace, path, json.dumps(record), fsync=True, replace_retry_s=0.0)" in src
+    tree = ast.parse((Path(__file__).resolve().parents[1] / rel).read_text(encoding="utf-8"))
+    (fn,) = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == _ONE_TRY[rel]]
+    calls = [
+        c
+        for c in ast.walk(fn)
+        if isinstance(c, ast.Call) and getattr(c.func, "id", getattr(c.func, "attr", None)) == "atomic_replace"
+        or isinstance(c, ast.Call) and any(getattr(a, "id", None) == "atomic_replace" for a in c.args)
+    ]
+    assert calls, rel
+    for c in calls:
+        kw = {k.arg: k.value for k in c.keywords}
+        assert isinstance(kw.get("replace_retry_s"), ast.Constant) and kw["replace_retry_s"].value == 0.0, (rel, ast.dump(c))
