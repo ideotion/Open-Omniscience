@@ -161,6 +161,38 @@ def test_a_name_said_many_times_of_one_group_counts_once(between):
     assert [rules.can_fetch("x", p) for p in ("/a", "/b", "/c")] == [False, False, True]
 
 
+@pytest.mark.parametrize("sent", [
+    "User-agent: OpenOmniscience\nAllow: /b\nDisallow: /a\nUser-agent: openomniscience\nUser-agent: OpenOmniscience\n",
+    "User-agent: *\n\nUser-agent: *\n\n# a comment\nDisallow: /a\n",
+])
+def test_repeats_and_blank_lines_lose_no_rule(sent, monkeypatch):
+    """An older parser ends a group at a blank line, so none reaches it."""
+    given: list[str] = []
+    real = ingest.RobotFileParser.parse
+    monkeypatch.setattr(ingest.RobotFileParser, "parse", lambda self, lines: (given.extend(lines), real(self, lines))[1])
+    assert not ingest.robots_rules(sent).can_fetch("OpenOmniscience/1.0", "https://example.org/a")
+    assert given and all(line.partition("#")[0].strip() for line in given)
+
+
+def test_long_rules_with_awildcard_and_long_addresses_are_both_held(site):
+    """One check costs up to the one length times the other, and nothing can interrupt it."""
+    rule = b"Disallow: *" + b"a" * 3900 + b"b\n"
+    served, fetcher = site(lambda path: _http(b"User-agent: *\n" + rule * 32) if path == "/robots.txt" else _http(b"hello"))
+    began = time.monotonic()
+    assert fetcher.fetch(served.base + "/" + "a" * 8000, require_html=False).content == "hello"
+    assert time.monotonic() - began < 20
+    with pytest.raises(ingest.FetchFailed, match="longer than the app checks"):
+        fetcher.fetch(served.base + "/" + "a" * 8200, require_html=False)
+    with pytest.raises(ingest.FetchFailed, match="longer than the app checks"):
+        fetcher.fetch(served.base + "/" + "é" * 1400, require_html=False)
+    assert len(served.asked) == 2
+    held = ingest.robots_rules("User-agent: *\nDisallow: /*a")
+    wild = getattr(held, "default_entry", None) or held.entries[-1]
+    if any(getattr(r, "matcher", None) for r in wild.rulelines):
+        with pytest.raises(ingest.RobotsUnreadable):
+            ingest.robots_rules("User-agent: *\n" + rule.decode() * 40)
+
+
 def test_rules_in_another_byte_order_than_declared_are_not_no_rules(site):
     served, fetcher = site(lambda path: _http(_RULES.decode().encode("utf-16-le"), Content_Type="text/plain; charset=utf-16be"))
     assert _refused(fetcher, served).cause == "unreadable"
