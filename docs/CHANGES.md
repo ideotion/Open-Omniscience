@@ -64,6 +64,13 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   virtualenv and the app folder without the app's checks, so a folder or a disk mounted or linked inside them is
   deleted too. Before uninstalling that way, unmount or remove anything mounted or linked inside those folders, or use
   the in-app uninstall in Settings.
+- **PDF pages left out without a notice** (row 1311): a page that is only an image, inside a PDF that also has text,
+  is skipped without a notice, wherever the app reads PDFs (files you import, laws you track, the IPCC summaries).
+  When a scanned PDF you import is read with the optional OCR extra, only its first 50 pages are read by default
+  (`OO_PDF_OCR_MAX_PAGES`), and a page that fails is skipped; neither is reported. In this release a page whose text
+  cannot be read is also skipped without a notice in an ordinary PDF; 0.7.0 refuses such a PDF as a whole and says why
+  (row 1276). Notices are planned for 0.8. Until then, compare a long or mixed PDF with its original. Affected: 0.2.0
+  to 0.7.0 (the IPCC summaries since 0.6.0).
 - **Custody records and annotations after a restore without the optional post-quantum library** (rows 1304, 1307):
   without that library, a restore places neither the backup's custody signing key nor its annotation signing key, so
   on a new machine old custody records and old annotations read as signed by another installation. For custody records
