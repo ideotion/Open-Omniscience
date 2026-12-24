@@ -9807,5 +9807,6 @@
   "＋ zoom": "＋ увеличить",
   "－ zoom": "－ уменьшить",
   "📍 places": "📍 места",
-  "🛒 Draft (": "🛒 Черновик ("
+  "🛒 Draft (": "🛒 Черновик (",
+  "Another copy of the app may still be running on this data folder (process {pid}), so the erase may be incomplete. Close it, open this app again and run the wipe again.": "Возможно, с этой папкой данных всё ещё работает другая копия приложения (процесс {pid}), поэтому стирание может быть неполным. Закройте её, снова откройте это приложение и повторите стирание."
 }

@@ -5620,7 +5620,9 @@
         // Security reads (row 402): a corpus folder that could not be reached counts too (the server says "not_overwritten" with no file)
         const segShort = Math.max((Number(seg.partially_overwritten) || 0) + (Number(seg.not_overwritten) || 0) + (Number(seg.left) || 0),
           (seg.corpus === "not_overwritten" || seg.corpus === "partially_overwritten") ? 1 : 0);
-        const clean = holder === "none" && unlisted === 0 && partial === 0 && failed === 0 && !back && !notRemoved && !keysLink && !leftOver && !shapedN && !hfTokenLeft.length && !linkedLeft && !linkedRefused && !linkedKeys && !driveAbsent && !driveLost && !plaintext && !keyLeft && !recordLeft && !copiesShort && !segShort && !auditLeft.length && !auditUnwritten.length;
+        // Row 1493: another copy of the app on this data folder that the wipe could not end: named, and never clean.
+        const othersLeft = (r.other_servers && Array.isArray(r.other_servers.left)) ? r.other_servers.left.map(String) : [];
+        const clean = holder === "none" && !othersLeft.length && unlisted === 0 && partial === 0 && failed === 0 && !back && !notRemoved && !keysLink && !leftOver && !shapedN && !hfTokenLeft.length && !linkedLeft && !linkedRefused && !linkedKeys && !driveAbsent && !driveLost && !plaintext && !keyLeft && !recordLeft && !copiesShort && !segShort && !auditLeft.length && !auditUnwritten.length;
         // R815 (2)/(4): the plaintext main database kept outside the data folder, said apart from the file count, never in it.
         const tfwNow = (window.OOI18N && OOI18N.tf)
           ? OOI18N.tf
@@ -5723,6 +5725,7 @@
           // Row 1337: the app went offline when the wipe was asked for, and stays so whatever the erase answered.
           (r.offline === true && !clean ? `<div class="hint">${esc(t("Offline — every new network request is refused. One in-flight request may finish."))}</div>` : "") +
           (holder === "none" ? "" : `<div class="card-caveat">${esc(holderNote())}</div>`) +
+          (othersLeft.length ? `<div class="card-caveat">${esc(tfw("Another copy of the app may still be running on this data folder (process {pid}), so the erase may be incomplete. Close it, open this app again and run the wipe again.", { pid: "\u2066" + othersLeft.join(", ") + "\u2069" }))}</div>` : "") +
           // R806 (4): one of two outcomes for the folder, a count and never the names of what was kept.
           (keptForeign
             ? (keptCount ? `<div class="card-caveat">${esc(tfw("The data folder was kept because it holds items the app did not create (count: {n}).", { n: fmtNum(keptCount, 0) }))}</div>` : "")

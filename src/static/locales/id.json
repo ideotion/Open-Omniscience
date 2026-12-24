@@ -9807,5 +9807,6 @@
   "＋ zoom": "＋ perbesar",
   "－ zoom": "－ perkecil",
   "📍 places": "📍 tempat",
-  "🛒 Draft (": "🛒 Draf ("
+  "🛒 Draft (": "🛒 Draf (",
+  "Another copy of the app may still be running on this data folder (process {pid}), so the erase may be incomplete. Close it, open this app again and run the wipe again.": "Salinan lain aplikasi ini mungkin masih berjalan di folder data ini (proses {pid}), jadi penghapusan mungkin tidak lengkap. Tutup salinan itu, buka kembali aplikasi ini, lalu jalankan penghapusan lagi."
 }

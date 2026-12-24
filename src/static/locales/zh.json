@@ -9807,5 +9807,6 @@
   "＋ zoom": "＋ 放大",
   "－ zoom": "－ 缩小",
   "📍 places": "📍 地点",
-  "🛒 Draft (": "🛒 草稿 ("
+  "🛒 Draft (": "🛒 草稿 (",
+  "Another copy of the app may still be running on this data folder (process {pid}), so the erase may be incomplete. Close it, open this app again and run the wipe again.": "此数据文件夹上可能仍有另一个应用副本在运行（进程 {pid}），因此擦除可能不完整。请关闭它，重新打开本应用，然后再次执行擦除。"
 }

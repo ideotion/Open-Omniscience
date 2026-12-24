@@ -9807,5 +9807,6 @@
   "＋ zoom": "＋ zoom",
   "－ zoom": "－ zoom",
   "📍 places": "📍 lieux",
-  "🛒 Draft (": "🛒 Brouillon ("
+  "🛒 Draft (": "🛒 Brouillon (",
+  "Another copy of the app may still be running on this data folder (process {pid}), so the erase may be incomplete. Close it, open this app again and run the wipe again.": "Une autre copie de l’application est peut-être encore en cours d’exécution sur ce dossier de données (processus {pid}), l’effacement est donc peut-être incomplet. Fermez-la, rouvrez cette application et relancez l’effacement."
 }

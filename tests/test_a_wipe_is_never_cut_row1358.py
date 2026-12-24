@@ -252,14 +252,16 @@ uvicorn.run(main.app, host="127.0.0.1", port=port, timeout_graceful_shutdown=1, 
 
 
 class _Server:
+    script_name, source = "server.py", _SERVER
+
     def __init__(self, tmp_path: Path, lasts: float) -> None:
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             self.port = s.getsockname()[1]
         self.said = tmp_path / "said.txt"
         self.said.touch()
-        script = tmp_path / "server.py"
-        script.write_text(_SERVER, encoding="utf-8")
+        script = tmp_path / self.script_name
+        script.write_text(self.source, encoding="utf-8")
         env = {k: v for k, v in os.environ.items() if not k.startswith(("OO_", "DATABASE_URL"))}
         env |= {"OO_DATA_DIR": str(tmp_path / "data"), "OO_NO_SCHEDULER": "1", "OO_AUTOSEED": "0", "OO_LLM_AUTOSTART": "0", "OO_DB_PLAINTEXT": "1", "OO_AUDIT_DIR": str(tmp_path / "logs"),
                 "OO_AUDIT_EARLIER_DIR": str(tmp_path / "logs"), "PYTHONPATH": str(_ROOT), "HOME": str(tmp_path)}

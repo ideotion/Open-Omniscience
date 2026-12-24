@@ -1131,6 +1131,10 @@ async def lifespan(app: FastAPI):
             logger.warning("data folder: %s", _scope_note)
     except Exception as exc:  # noqa: BLE001 - forensics must never block startup
         log_failure(logger, "could not stamp the session sentinel", exc, level=logging.WARNING)
+    # Row 1493: this server's own record in the data folder, whatever its lock state: an emergency wipe from another copy of the app on this folder ends it.
+    from src.safety import other_servers as _other_servers
+
+    _other_servers.register()
 
     # Import/export run journals that never reached run_end: marked here, BEFORE the
     # lock check, because they need no database (only files under data_dir()) and
@@ -1405,6 +1409,7 @@ async def lifespan(app: FastAPI):
         record_clean_shutdown()
     except Exception as exc:  # noqa: BLE001 - best-effort
         log_failure(logger, "could not stamp the clean-shutdown sentinel", exc, level=logging.WARNING)
+    _other_servers.unregister()
     logger.info("Open Omniscience API shut down cleanly")
 
 
@@ -5616,6 +5621,7 @@ def _panic_cli(*, force: bool) -> None:
         _plain_sentence,
         plaintext_store_sentences,
     )
+    from src.safety.other_servers import left_sentence
 
     target = data_dir_path()  # named, never made or checked: data_dir() raises when the marked drive is not there (R809)
     if not force:
@@ -5672,6 +5678,8 @@ def _panic_cli(*, force: bool) -> None:
     elif holder != "none":
         print("The erase could not check whether another program had the database open. If one did, the erase may be "
               "incomplete: close such a program or restart the computer.")
+    if (servers_line := left_sentence(report)):
+        print(servers_line)  # row 1493
     if report.get("partially_overwritten"):
         # R797 (row 332): a rewrite that stopped short (disk reserve, error) is "partially overwritten", never destroyed.
         print("THE ERASE MAY BE INCOMPLETE: some files were only partially overwritten before they were deleted "

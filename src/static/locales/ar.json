@@ -9807,5 +9807,6 @@
   "＋ zoom": "＋ تكبير",
   "－ zoom": "－ تصغير",
   "📍 places": "📍 أماكن",
-  "🛒 Draft (": "🛒 المسودة ("
+  "🛒 Draft (": "🛒 المسودة (",
+  "Another copy of the app may still be running on this data folder (process {pid}), so the erase may be incomplete. Close it, open this app again and run the wipe again.": "ربما لا تزال نسخة أخرى من التطبيق تعمل على مجلد البيانات هذا (العملية {pid})، لذا قد يكون المسح غير مكتمل. أغلقها، ثم افتح هذا التطبيق من جديد وشغّل المسح مرة أخرى."
 }

@@ -76,6 +76,8 @@ APP_DIRS: frozenset[str] = frozenset({
     "annotations", "bench", "bulletin", "cache", "diagnostics", "duckdb_tmp", "import_reports", "ip_geo", "keys",
     "leases", "models", "osm_borders", "osm_regions", "osm_work", "rings", "run_logs", "runtime", "thesauri", "triage",
     "vllm_failed_starts", "vllm_venv", "weather_context", "wiki_dumps", ".oo_scrub",
+    # Row 1493: one small file per running server (src/safety/other_servers.py)
+    ".oo_servers",
 })
 
 #: The app's names an operator's own entry can also carry. In a SHARED folder these are left and named in the report, never

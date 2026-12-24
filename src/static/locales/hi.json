@@ -9807,5 +9807,6 @@
   "＋ zoom": "＋ ज़ूम",
   "－ zoom": "－ ज़ूम",
   "📍 places": "📍 स्थान",
-  "🛒 Draft (": "🛒 ड्राफ़्ट ("
+  "🛒 Draft (": "🛒 ड्राफ़्ट (",
+  "Another copy of the app may still be running on this data folder (process {pid}), so the erase may be incomplete. Close it, open this app again and run the wipe again.": "इस डेटा फ़ोल्डर पर ऐप की कोई दूसरी प्रति शायद अभी भी चल रही है (प्रक्रिया {pid}), इसलिए मिटाना शायद अधूरा है। उसे बंद करें, इस ऐप को फिर से खोलें और मिटाना दोबारा चलाएँ।"
 }

@@ -9807,5 +9807,6 @@
   "＋ zoom": "＋ জুম",
   "－ zoom": "－ জুম",
   "📍 places": "📍 স্থান",
-  "🛒 Draft (": "🛒 খসড়া ("
+  "🛒 Draft (": "🛒 খসড়া (",
+  "Another copy of the app may still be running on this data folder (process {pid}), so the erase may be incomplete. Close it, open this app again and run the wipe again.": "এই ডেটা ফোল্ডারে অ্যাপের আরেকটি কপি হয়তো এখনও চলছে (প্রক্রিয়া {pid}), তাই মোছা হয়তো অসম্পূর্ণ। সেটি বন্ধ করুন, এই অ্যাপটি আবার খুলুন এবং আবার মোছা চালান।"
 }

@@ -9807,5 +9807,6 @@
   "＋ zoom": "＋ Zoom",
   "－ zoom": "－ Zoom",
   "📍 places": "📍 Orte",
-  "🛒 Draft (": "🛒 Entwurf ("
+  "🛒 Draft (": "🛒 Entwurf (",
+  "Another copy of the app may still be running on this data folder (process {pid}), so the erase may be incomplete. Close it, open this app again and run the wipe again.": "Möglicherweise läuft noch eine andere Kopie der App mit diesem Datenordner (Prozess {pid}), daher ist die Löschung möglicherweise unvollständig. Beenden Sie sie, öffnen Sie diese App erneut und führen Sie die Löschung noch einmal aus."
 }

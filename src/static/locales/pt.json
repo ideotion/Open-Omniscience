@@ -9807,5 +9807,6 @@
   "＋ zoom": "＋ zoom",
   "－ zoom": "－ zoom",
   "📍 places": "📍 locais",
-  "🛒 Draft (": "🛒 Rascunho ("
+  "🛒 Draft (": "🛒 Rascunho (",
+  "Another copy of the app may still be running on this data folder (process {pid}), so the erase may be incomplete. Close it, open this app again and run the wipe again.": "Outra cópia da aplicação pode ainda estar em execução nesta pasta de dados (processo {pid}), por isso o apagamento pode estar incompleto. Feche-a, volte a abrir esta aplicação e execute o apagamento novamente."
 }

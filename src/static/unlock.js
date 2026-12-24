@@ -336,7 +336,8 @@
         && r.corpus_encryption !== "encrypted_key_left" && r.at_rest_record !== "left"
         && !(sum(r.copies_partially_overwritten) + sum(r.copies_not_overwritten)) && !segShort
         && !(r.audit_logs && Array.isArray(r.audit_logs.left) && r.audit_logs.left.length)  // row 1238: a log file still there
-        && !(r.audit_logs && Array.isArray(r.audit_logs.removed_not_overwritten) && r.audit_logs.removed_not_overwritten.length);
+        && !(r.audit_logs && Array.isArray(r.audit_logs.removed_not_overwritten) && r.audit_logs.removed_not_overwritten.length)
+        && !(r.other_servers && Array.isArray(r.other_servers.left) && r.other_servers.left.length);  // row 1493: another copy of the app the wipe could not end
     }
     function _lockPanicLines(r) {
       const clean = _eraseClean(r);
@@ -418,6 +419,8 @@
       const holder = r.other_holder || "unknown";
       if (holder === "held") lines.push(t("Another program had the database open during the erase, so the erase may be incomplete: that program may have written the database’s key material back to the disk. Close that program or restart the computer."));
       else if (holder !== "none") lines.push(t("The erase could not check whether another program had the database open. If one did, the erase may be incomplete: close such a program or restart the computer."));
+      const others = (r.other_servers && Array.isArray(r.other_servers.left)) ? r.other_servers.left.map(String) : [];  // row 1493
+      if (others.length) lines.push(tfl("Another copy of the app may still be running on this data folder (process {pid}), so the erase may be incomplete. Close it, open this app again and run the wipe again.", { pid: "\u2066" + others.join(", ") + "\u2069" }));
       if (r.removed === true && r.folder_kept_foreign !== true) lines.push(t("The data folder was removed."));
       if (!clean) lines.push(t("Not everything could be confirmed erased: some data or key material may remain on this computer."));
       lines.push(t("The optional full overwrite of free disk space is not offered on this screen."));

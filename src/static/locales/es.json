@@ -9807,5 +9807,6 @@
   "＋ zoom": "＋ zoom",
   "－ zoom": "－ zoom",
   "📍 places": "📍 lugares",
-  "🛒 Draft (": "🛒 Borrador ("
+  "🛒 Draft (": "🛒 Borrador (",
+  "Another copy of the app may still be running on this data folder (process {pid}), so the erase may be incomplete. Close it, open this app again and run the wipe again.": "Puede que otra copia de la aplicación siga en ejecución en esta carpeta de datos (proceso {pid}), así que el borrado puede estar incompleto. Ciérrela, vuelva a abrir esta aplicación y ejecute de nuevo el borrado."
 }

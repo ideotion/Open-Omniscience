@@ -1,0 +1,266 @@
+"""Row 1493: an emergency wipe ends the other servers of the app on the same data folder, and never calls itself clean when one could not be ended.
+
+What refuses every write after a wipe is in the memory of the process that wiped. A second server on the folder (R176 allows it) made the folder and an empty library
+again within seconds of a wipe that had said "removed". Here two real servers share a folder. A record is only a file, so the negative space is tested as much: another
+program's process number, a recycled one, and a record from another computer end nothing.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from src.safety import other_servers, panic
+from src.safety.data_scope import APP_DIRS
+from src.safety.process_owner import machine_tag, owner_record
+from tests.test_a_wipe_is_never_cut_row1358 import _ROOT, _Server
+from tests.test_wipe_while_locked_row1034 import _CLEAN, _lines_for
+
+_REAL = """
+import sys, uvicorn
+import src.api.main as main
+from src.ingest import activate_kill_switch
+activate_kill_switch()
+uvicorn.run(main.app, host="127.0.0.1", port=int(sys.argv[1]), timeout_graceful_shutdown=1, loop="asyncio", log_level="critical")
+"""
+_WAITS = "import sys, time; print('up', flush=True); time.sleep(120)"
+_SENTENCE = "Another copy of the app may still be running on this data folder (process {pid}), so the erase may be incomplete. Close it, open this app again and run the wipe again."
+
+
+class _App(_Server):
+    """A real server. Its script is named as the installed command is, so its command line reads as the app's own."""
+
+    script_name = "open-omniscience"
+    source = _REAL
+
+
+def _files(folder: Path) -> list[str]:
+    return sorted(p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()) if folder.exists() else []
+
+
+def _program(tmp_path: Path, name: str) -> subprocess.Popen:
+    """A process that only waits, started from a script of that name."""
+    script = tmp_path / name
+    script.write_text(_WAITS, encoding="utf-8")
+    p = subprocess.Popen([sys.executable, str(script)], stdout=subprocess.PIPE)
+    assert p.stdout is not None and p.stdout.readline().strip() == b"up"
+    return p
+
+
+def _record_of(pid: int) -> dict:
+    code = "import json,sys; from src.safety import process_owner as o; import psutil; p=psutil.Process(int(sys.argv[1])); print(json.dumps({**o.owner_record(), 'pid': p.pid, 'started': round(p.create_time(), 3), **o._boot_fields(p.pid)}))"
+    return json.loads(subprocess.run([sys.executable, "-c", code, str(pid)], capture_output=True, text=True, check=True, cwd=_ROOT, env={**os.environ, "PYTHONPATH": str(_ROOT)}).stdout)
+
+
+def _put(base: Path, record: object, name: str = "4242") -> None:
+    (base / other_servers.FOLDER).mkdir(exist_ok=True)
+    (base / other_servers.FOLDER / f"{name}.json").write_text(json.dumps(record), encoding="utf-8")
+
+
+@pytest.fixture
+def program(tmp_path):
+    started: list[subprocess.Popen] = []
+
+    def start(name: str) -> subprocess.Popen:
+        started.append(_program(tmp_path, name))
+        return started[-1]
+
+    yield start
+    for p in started:
+        p.kill()
+        p.wait(30)
+        p.stdout.close()
+
+
+# -- two real servers ---------------------------------------------------------------------------------------------------
+
+
+def test_a_wipe_from_one_server_ends_the_other_and_nothing_comes_back(tmp_path):
+    first = _App(tmp_path, 0)
+    second = None
+    try:
+        second = _App(tmp_path, 0)
+        folder = tmp_path / "data"
+        assert sorted(p.stem for p in (folder / other_servers.FOLDER).iterdir()) == sorted([str(first.process.pid), str(second.process.pid)])
+        assert second.ask("GET", "/api/articles")[0] == 200
+        status, body = first.ask("POST", "/api/safety/panic/confirmed")
+        report = json.loads(body)
+        assert status == 200 and report["other_servers"] == {"ended": 1, "left": []}
+        assert report["other_holder"] == ("unknown" if os.name == "nt" else "none") and report["removed"] is True
+        assert second.process.wait(10) != 0, "ended hard, not asked to stop"
+        time.sleep(1.5)
+        assert _files(folder) == []
+    finally:
+        first.close()
+        if second is not None:
+            second.close()
+
+
+def test_a_server_takes_its_record_away_when_it_stops(tmp_path):
+    if os.name == "nt":
+        pytest.skip("a stop signal there is a hard kill")
+    server = _App(tmp_path, 0)
+    folder = tmp_path / "data" / other_servers.FOLDER
+    try:
+        assert [p.stem for p in folder.iterdir()] == [str(server.process.pid)]
+        server.process.terminate()
+        server.process.wait(60)
+        assert list(folder.iterdir()) == []
+    finally:
+        server.close()
+
+
+# -- who is ended, who is named -----------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", ["open-omniscience", "src.api.main"])
+def test_a_server_of_the_app_is_ended(tmp_path, program, name):
+    p = program(name)
+    _put(tmp_path, _record_of(p.pid))
+    assert other_servers.end_others(tmp_path) == {"ended": 1, "left": []}
+    assert p.wait(10) != 0
+
+
+def test_the_running_session_of_the_version_before_is_ended_too(tmp_path, program):
+    p = program("open-omniscience")
+    mark = {k: v for k, v in _record_of(p.pid).items() if k not in ("host", "machine")}
+    (tmp_path / "session_state.json").write_text(json.dumps({"state": "running", "owner": mark}))
+    assert other_servers.end_others(tmp_path) == {"ended": 1, "left": []}
+    assert p.wait(10) != 0
+
+
+def test_a_record_never_gets_another_program_ended(tmp_path, program):
+    p = program("my-editor.py")
+    _put(tmp_path, _record_of(p.pid))
+    assert other_servers.end_others(tmp_path) == {"ended": 0, "left": [str(p.pid)]}
+    assert p.poll() is None
+
+
+def test_a_process_number_used_again_since_is_left_alone(tmp_path, program):
+    p = program("open-omniscience")
+    record = _record_of(p.pid)
+    record["started"] -= 500
+    if "ticks" in record:
+        record["ticks"] -= 500
+    _put(tmp_path, record)
+    assert other_servers.end_others(tmp_path) == {"ended": 0, "left": []}, "its server is gone"
+    assert p.poll() is None
+
+
+@pytest.mark.parametrize("record", [
+    None, [], {}, "x", {"pid": "a"}, {"pid": -1, "started": 1.0}, {"pid": 10**30, "started": 1.0}, {"pid": 0, "started": 1.0}, {"pid": None, "started": None},
+])
+def test_a_record_that_cannot_be_read_ends_nothing(tmp_path, record):
+    _put(tmp_path, record)
+    got = other_servers.end_others(tmp_path)
+    assert got["ended"] == 0 and len(got["left"]) <= 1
+
+
+def test_a_server_of_another_computer_is_named_with_its_computer(tmp_path):
+    _put(tmp_path, {"pid": 77, "started": 1.0, "host": "the-other\n one", "machine": "m"})
+    assert other_servers.end_others(tmp_path) == {"ended": 0, "left": ["77 (the-other one)"]}
+
+
+def test_one_that_may_not_be_ended_is_named(tmp_path, program, monkeypatch):
+    import psutil
+
+    p = program("open-omniscience")
+    _put(tmp_path, _record_of(p.pid))
+
+    def refused(self):
+        raise psutil.AccessDenied(self.pid)
+
+    monkeypatch.setattr(psutil.Process, "kill", refused)
+    assert other_servers.end_others(tmp_path) == {"ended": 0, "left": [str(p.pid)]}
+    monkeypatch.undo()
+    monkeypatch.setattr(psutil.Process, "kill", lambda self: None)  # the call went through and the process goes on
+    monkeypatch.setattr(other_servers, "_GONE_WAIT_S", 0.05)
+    assert other_servers.end_others(tmp_path) == {"ended": 0, "left": [str(p.pid)]}
+
+
+def test_this_process_is_never_ended_nor_named(tmp_path):
+    _put(tmp_path, owner_record(), str(os.getpid()))
+    (tmp_path / "session_state.json").write_text(json.dumps({"owner": owner_record()}))
+    assert other_servers.end_others(tmp_path) == {"ended": 0, "left": []}
+
+
+# -- the records --------------------------------------------------------------------------------------------------------
+
+
+def test_a_start_drops_the_records_of_the_dead_and_keeps_those_it_cannot_judge(tmp_path, monkeypatch, program):
+    monkeypatch.setenv("OO_DATA_DIR", str(tmp_path))
+    gone = _record_of(program("a").pid) | {"pid": 4_000_000}
+    _put(tmp_path, gone, "4000000")
+    _put(tmp_path, {"pid": 5, "started": 1.0, "host": "elsewhere", "machine": machine_tag()}, "5")
+    other_servers.register()
+    assert sorted(p.stem for p in (tmp_path / other_servers.FOLDER).iterdir()) == sorted(["5", str(os.getpid())])
+    other_servers.unregister()
+    assert [p.stem for p in (tmp_path / other_servers.FOLDER).iterdir()] == ["5"]
+    assert other_servers.FOLDER in APP_DIRS  # so a wipe or an uninstall of a shared folder takes it too
+
+
+def test_a_record_is_never_written_through_a_link_nor_into_a_folder_that_is_not_there(tmp_path, monkeypatch):
+    monkeypatch.setenv("OO_DATA_DIR", str(tmp_path / "data"))
+    other_servers.register()
+    assert not (tmp_path / "data").exists()
+    (tmp_path / "data").mkdir()
+    (tmp_path / "elsewhere").mkdir()
+    try:
+        (tmp_path / "data" / other_servers.FOLDER).symlink_to(tmp_path / "elsewhere")
+    except OSError:
+        pytest.skip("no links here")
+    other_servers.register()
+    assert list((tmp_path / "elsewhere").iterdir()) == []
+
+
+# -- what the wipe says -------------------------------------------------------------------------------------------------
+
+
+def _wiped(tmp_path: Path) -> dict:
+    base = tmp_path / "data"
+    base.mkdir(exist_ok=True)
+    (base / "session_hwm.json").write_text("{}")
+    return panic.panic_wipe(base, confirm=True)
+
+
+def test_the_others_end_before_the_first_step_of_the_erase(tmp_path, monkeypatch):
+    order: list[str] = []
+    real = panic._close_database_now
+    monkeypatch.setattr(other_servers, "end_others", lambda base: (order.append("others"), {"ended": 0, "left": []})[1])
+    monkeypatch.setattr(panic, "_close_database_now", lambda: (order.append("close"), real())[1])
+    report = _wiped(tmp_path)
+    assert order == ["others", "close"] and report["other_servers"] == {"ended": 0, "left": []} and not other_servers.left_sentence(report)
+
+
+def test_one_that_could_not_be_ended_is_said_everywhere_and_the_wipe_is_never_clean(tmp_path, monkeypatch):
+    monkeypatch.setattr(other_servers, "end_others", lambda base: {"ended": 0, "left": ["77 (the-other)"]})
+    report = _wiped(tmp_path)
+    assert report["other_holder"] != "none"
+    assert "77 (the-other)" in other_servers.left_sentence(report) and "MAY BE INCOMPLETE" in other_servers.left_sentence(report)
+    lines = _lines_for({**_CLEAN, "other_servers": report["other_servers"]})
+    assert lines[0] == "erase may be incomplete" and any("77 (the-other)" in line for line in lines)
+    page = (_ROOT / "src/static/app-backup.js").read_text(encoding="utf-8")
+    assert 'const clean = holder === "none" && !othersLeft.length' in page and _SENTENCE in page
+    for p in (_ROOT / "src/static/locales").glob("*.json"):
+        text = json.loads(p.read_text(encoding="utf-8"))[_SENTENCE]
+        assert "{pid}" in text and (p.stem == "en" or text != _SENTENCE), p.name
+
+
+def test_a_wipe_of_what_is_off_a_missing_drive_ends_nothing(tmp_path, monkeypatch):
+    from src.safety import crypto_erase
+
+    asked: list[Path] = []
+    monkeypatch.setattr(other_servers, "end_others", asked.append)
+    monkeypatch.setattr(crypto_erase, "_drive_state", lambda base: "absent")
+    monkeypatch.setattr(crypto_erase, "_pin_drive", lambda base: 0)
+    monkeypatch.setattr(crypto_erase, "_latch", lambda base: None)
+    monkeypatch.setattr(panic, "_close_database_now", lambda: (_ for _ in ()).throw(RuntimeError("far enough")))
+    with pytest.raises(RuntimeError, match="far enough"):
+        panic.panic_wipe(confirm=True)
+    assert asked == []

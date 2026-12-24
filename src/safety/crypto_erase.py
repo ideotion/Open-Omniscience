@@ -3985,6 +3985,8 @@ def finish_holder_check(report: dict, generation: int) -> str:
     _fold_held_shorts(report, generation)  # before the limit below is built from the counts
     if report.get("files_not_kept") and state == HOLDER_NONE:
         state = HOLDER_UNKNOWN  # a file of the store that could not be kept could not be asked either
+    if (report.get("other_servers") or {}).get("left") and state == HOLDER_NONE:
+        state = HOLDER_UNKNOWN  # row 1493: another server of the app on this folder that the wipe could not end; it holds nothing now and may open it again
     # R805 (a): this process's own connections that the erase could not close count as a holder too: a lock the process holds
     # itself is never seen by the probe above (POSIX locks of one process do not conflict), so it is counted, not probed.
     own_open = report.get("own_connections_open", 0)

@@ -227,7 +227,7 @@ _CLEAN_FIELDS = (
     "other_holder", "unlisted_folders", "partially_overwritten", "not_overwritten", "folder_back", "folder_kept_foreign",
     "scope", "removed", "drive_absent", "drive_lost", "not_removed", "keys_link", "keys_left", "shaped_left", "hf_token_left",
     "linked_files", "encrypted_corpus", "corpus_encryption", "at_rest_record", "copies_partially_overwritten",
-    "copies_not_overwritten", "corpus_segments",
+    "copies_not_overwritten", "corpus_segments", "other_servers",
 )
 
 
@@ -296,6 +296,7 @@ def test_a_clean_report_reads_as_the_app_says_it():
     {"drive_lost": True},
     {"copies_partially_overwritten": {"backups": 1}},
     {"copies_not_overwritten": {"backups": 1}},
+    {"other_servers": {"ended": 0, "left": ["4242"]}},
 ])
 def test_a_report_short_of_clean_never_says_crypto_erased_or_new_install(change):
     lines = _lines_for({**_CLEAN, **change})
