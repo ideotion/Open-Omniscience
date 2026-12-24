@@ -949,7 +949,7 @@ class NoSavedLoginSession(requests.Session):
 
     def rebuild_auth(self, prepared_request: requests.PreparedRequest, response: requests.Response) -> None:
         """The library's, called for each redirect it follows, less its second look in the file: the login goes when the host changes."""
-        if "Authorization" in prepared_request.headers and self.should_strip_auth(response.request.url, prepared_request.url):
+        if "Authorization" in prepared_request.headers and self.should_strip_auth(response.request.url or "", prepared_request.url or ""):
             del prepared_request.headers["Authorization"]
 
 
