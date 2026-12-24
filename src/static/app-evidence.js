@@ -111,15 +111,15 @@
       });
       const several = r.not_expanded_several_senses || [];
       // row 1256: a phrase, a prefix, a NEAR group and a field filter are never widened (Search widens a whole word or a whole quoted phrase), whatever forms
-      // their words have, so they are named as searched as typed and "no word has forms" is never said of them
+      // their words have, so they are named as searched as typed and "no word was found" is never said of them
       const nw = (r.not_widened && typeof r.not_widened === "object") ? r.not_widened : {};
       const list = (v) => (Array.isArray(v) ? v : []);
       const unwidened = [].concat(list(nw.phrases).map((x) => "\u201c" + x + "\u201d"), list(nw.prefixes),
         list(nw.near_groups).map((x) => "NEAR(" + x + ")"), list(nw.field_filters)).map((w) => "\u2068" + w + "\u2069");
-      // read B: "no word has forms" only when no word was left as typed for its several meanings either
+      // read B: "no word was found" only when no word was left as typed for its several meanings either
       let out = terms.length
         ? `<p class="muted">${esc(tf("Also searched in other languages, as in Search: {terms}", {terms: terms.join(" · ")}))}</p>`
-        : (several.length || (r.not_expanded_single_letter || []).length || unwidened.length ? "" : `<p class="muted">${esc(t("No word of this search has forms in other languages, so only the words as typed are searched."))}</p>`);
+        : (several.length || (r.not_expanded_single_letter || []).length || unwidened.length ? "" : `<p class="muted">${esc(t("No word of this search, as typed, was found in the app's list of forms in other languages, so none was added."))}</p>`);
       if (unwidened.length) out += `<p class="muted">${esc(tf("Searched as typed: {terms}. Search widens a whole word or a whole quoted phrase, never the words inside a phrase, a prefix, a NEAR group or a filter such as author:name.", {terms: unwidened.join(", ")}))}</p>`;
       if (several.length) out += `<p class="muted">${esc(tf("Not widened, because each has several meanings: {terms}", {terms: several.map((w) => "\u2068" + w + "\u2069").join(", ")}))}</p>`;
       const letters = r.not_expanded_single_letter || [];

@@ -4008,7 +4008,7 @@
   "No watches fired (no new matching articles).": "Aucune veille déclenchée (aucun nouvel article correspondant).",
   "No watches yet — add one above. The engine runs after every collection pass.": "Aucune veille pour l'instant — ajoutez-en une ci-dessus. Le moteur s'exécute après chaque passe de collecte.",
   "No weather signal has been derived yet.": "Aucun signal météo n’a encore été déduit.",
-  "No word of this search has forms in other languages, so only the words as typed are searched.": "Aucun mot de cette recherche n'a de forme dans d'autres langues : seuls les mots tels que saisis sont recherchés.",
+  "No word of this search, as typed, was found in the app's list of forms in other languages, so none was added.": "Aucun mot de cette recherche, tel que saisi, n'a été trouvé dans la liste de l'application des formes dans d'autres langues : aucune forme n'a donc été ajoutée.",
   "No zero: with a count of 0 or 1 there is no signature to see, only an article — and a clean cohort's p90 is exactly 0, so the tail test would turn any single article into a verdict.": "Pas de zéro : avec un compte de 0 ou 1, il n’y a pas de signature à voir, seulement un article — et le p90 d’une cohorte saine vaut exactement 0, si bien que le test de queue ferait d’un seul article un verdict.",
   "No, keep no search history": "Non, ne conserver aucun historique de recherche",
   "Non-resource rich Sub-Saharan Africa countries": "Pays d’Afrique subsaharienne non riches en ressources",

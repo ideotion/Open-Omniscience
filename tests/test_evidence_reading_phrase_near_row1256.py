@@ -45,7 +45,7 @@ def test_a_near_query_is_never_said_to_have_no_forms_and_its_distance_is_stated(
         bundle = client.post("/api/reports/evidence", json={"query": query, "ui_lang": "en"}).json()
         assert bundle["manifest"]["scope"]["reading"] == reading, "the signed record is what the review showed"
         md = client.post("/api/reports/methods", json={"query": query, "ui_lang": "en"}).json()["markdown"]
-    assert "No term of the query has forms in other languages" not in md
+    assert "No term of the query, as typed, was found" not in md
     assert f"Searched as typed: `NEAR(climate {marker})`. Search widens a whole word" in md
     assert "by default (each NEAR group that names its own distance used it: 3)" in md
 
@@ -53,7 +53,7 @@ def test_a_near_query_is_never_said_to_have_no_forms_and_its_distance_is_stated(
 def test_a_phrase_is_named_as_searched_as_typed():
     text = "\n".join(_reading_lines({"expand": True, "near": 10, "expanded_terms": [], "near_in_query": [],
                                      "not_widened": {"phrases": ["climate change"], "prefixes": [], "near_groups": []}}))
-    assert "No term of the query has forms" not in text
+    assert "No term of the query, as typed, was found" not in text
     assert 'Searched as typed: `"climate change"`. Search widens a whole word' in text
     assert "NEAR distance 10 by default;" in text
 
@@ -61,7 +61,7 @@ def test_a_phrase_is_named_as_searched_as_typed():
 def test_a_reading_made_before_row_1257_reads_as_before():
     text = "\n".join(_reading_lines({"expand": True, "near": 10, "expanded_terms": []}))
     assert "NEAR distance 10;" in text and "by default" not in text
-    assert "No term of the query has forms in other languages" in text
+    assert "No term of the query, as typed, was found" in text
 
 
 def test_title_filters_and_a_phrase_inside_near_are_named_as_typed():
@@ -80,7 +80,7 @@ def test_malformed_new_keys_never_break_the_appendix():
     for extra in ({"near_in_query": 5}, {"near_in_query": "35"}, {"not_widened": {"phrases": 5}},
                   {"not_widened": {"phrases": "ab"}}, {"not_widened": "junk"}):
         text = "\n".join(_reading_lines({**base, **extra}))
-        assert "No term of the query has forms" in text and '`"a"`' not in text, (extra, text)
+        assert "No term of the query, as typed, was found" in text and '`"a"`' not in text, (extra, text)
 
 
 def test_several_named_distances_are_each_a_groups_own():
@@ -91,14 +91,14 @@ def test_several_named_distances_are_each_a_groups_own():
 def test_a_field_filter_and_a_word_the_index_splits_are_named_as_typed():
     """Read on the merged head: "author:climate zzqq" and "climate-change zzqq" still read "no term has forms"."""
     parts = unwidened_parts('author:climate title:="a b" url:x* -source:reuters zzqq')
-    assert parts["field_filters"] == ["author:climate", 'title:="a b"', "url:x*", "source:reuters"]
+    assert parts["field_filters"] == ["author:climate", 'title:="a b"', "url:x*", "-source:reuters"]
     assert unwidened_parts("climate-change U.S. zzqq")["phrases"] == ["climate-change", "U.S."]
     for one_word in ("climate-", "C++", "\u091c\u0932\u0935\u093e\u092f\u0941", "\u6c14\u5019\u53d8\u5316"):
         assert unwidened_parts(one_word)["phrases"] == [], one_word
     text = "\n".join(_reading_lines({"expand": True, "near": 10, "expanded_terms": [], "near_in_query": [],
                                      "not_widened": {"phrases": [], "prefixes": [], "near_groups": [],
                                                      "field_filters": ["author:climate"]}}))
-    assert "Searched as typed: `author:climate`." in text and "No term of the query has forms" not in text
+    assert "Searched as typed: `author:climate`." in text and "No term of the query, as typed, was found" not in text
 
 
 def test_the_offline_checker_prints_the_named_distances_and_the_parts_as_typed(key_path, tmp_path, capsys):  # noqa: F811
@@ -120,3 +120,10 @@ def test_the_offline_checker_prints_the_named_distances_and_the_parts_as_typed(k
     path.write_text(json.dumps(bundle), encoding="utf-8")
     verify_evidence.main(["verify_evidence.py", str(path)])
     assert "  as typed     : present but malformed (not an object)" in capsys.readouterr().out
+
+
+def test_nothing_added_never_claims_a_word_has_no_forms():
+    """"climate," is looked up as typed and not found, though "climate" has forms: the sentence states the lookup only."""
+    text = "\n".join(_reading_lines({"expand": True, "near": 10, "expanded_terms": [], "near_in_query": [],
+                                     "not_widened": unwidened_parts("climate, zzqq")}))
+    assert "No term of the query, as typed, was found in the app's list of forms" in text and "has forms" not in text

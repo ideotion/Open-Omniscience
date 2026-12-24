@@ -4008,7 +4008,7 @@
   "No watches fired (no new matching articles).": "Ни одно наблюдение не сработало (нет новых подходящих статей).",
   "No watches yet — add one above. The engine runs after every collection pass.": "Наблюдений пока нет — добавьте одно выше. Движок работает после каждого прохода сбора.",
   "No weather signal has been derived yet.": "Погодные сигналы ещё не выведены.",
-  "No word of this search has forms in other languages, so only the words as typed are searched.": "Ни у одного слова этого поиска нет форм на других языках, поэтому ищутся только слова в том виде, в каком они введены.",
+  "No word of this search, as typed, was found in the app's list of forms in other languages, so none was added.": "Ни одно слово этого поиска в том виде, в каком оно введено, не найдено в списке форм на других языках в приложении, поэтому формы не добавлены.",
   "No zero: with a count of 0 or 1 there is no signature to see, only an article — and a clean cohort's p90 is exactly 0, so the tail test would turn any single article into a verdict.": "Без нуля: при счёте 0 или 1 никакой сигнатуры не видно, есть лишь статья, — а p90 чистой когорты равен ровно 0, так что проверка хвоста превратила бы любую отдельную статью в вердикт.",
   "No, keep no search history": "Нет, не сохранять историю поиска",
   "Non-resource rich Sub-Saharan Africa countries": "Страны Африки к югу от Сахары, не богатые ресурсами",

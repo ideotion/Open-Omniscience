@@ -112,7 +112,7 @@ def main(argv: list[str]) -> int:
                  "(as stated by the signer)")
             _say(f"  exact        : {_value(reading.get('exact'))}")
             # row 1257: the default distance, then each distance a NEAR group in the query names for itself; row 1256: the
-            # parts expansion never widens. Bundle text like the rest: one value a line, cut, a malformed one said so
+            # parts expansion never widens. Bundle text like the rest: one value a line, cut
             _say(f"  near default : {_value(reading.get('near'))}")
             if "near_in_query" in reading:
                 _say(f"  near named   : {_value(reading.get('near_in_query'))}")

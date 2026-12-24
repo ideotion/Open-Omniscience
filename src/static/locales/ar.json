@@ -4008,7 +4008,7 @@
   "No watches fired (no new matching articles).": "لم تتفعّل أي مراقبة (لا مقالات جديدة مطابقة).",
   "No watches yet — add one above. The engine runs after every collection pass.": "لا توجد مراقبات بعد — أضف واحدة أعلاه. يعمل المحرّك بعد كل جولة جمع.",
   "No weather signal has been derived yet.": "لم تُستنتج أي إشارة طقس بعد.",
-  "No word of this search has forms in other languages, so only the words as typed are searched.": "لا توجد لأي كلمة في هذا البحث صيغ في لغات أخرى، لذا يُبحث عن الكلمات كما كُتبت فقط.",
+  "No word of this search, as typed, was found in the app's list of forms in other languages, so none was added.": "لم يُعثر على أي كلمة من هذا البحث، كما كُتبت، في قائمة التطبيق للصيغ في لغات أخرى، لذا لم تُضف أي صيغة.",
   "No zero: with a count of 0 or 1 there is no signature to see, only an article — and a clean cohort's p90 is exactly 0, so the tail test would turn any single article into a verdict.": "لا صفر: مع عدد 0 أو 1 لا توجد بصمة تُرى، بل مقال فقط — وقيمة p90 لمجموعة مرجعية سليمة تساوي 0 تمامًا، فيحوّل اختبار الذيل أي مقال منفرد إلى حكم.",
   "No, keep no search history": "لا، لا تحتفظ بسجل البحث",
   "Non-resource rich Sub-Saharan Africa countries": "بلدان أفريقيا جنوب الصحراء غير الغنية بالموارد",

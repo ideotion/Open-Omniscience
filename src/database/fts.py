@@ -2203,7 +2203,7 @@ def unwidened_parts(query: str | None) -> dict:
         return f'"{value}"' if len(str(value).split()) > 1 else str(value)
 
     for f in parsed.fields:
-        add("field_filters", f"{f.field}:{'=' if f.mode == 'exact' else ''}{_shown(f.value)}"
+        add("field_filters", f"{'-' if f.negated else ''}{f.field}:{'=' if f.mode == 'exact' else ''}{_shown(f.value)}"
                              f"{'*' if f.mode == 'prefix' else ''}")
     stack = [parsed.ast]
     while stack:

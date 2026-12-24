@@ -113,9 +113,11 @@ def _reading_lines(reading: dict | None) -> list[str]:
             out.append("  - Searched as typed: " + ", ".join(_code_span(x) for x in unwidened) + ". Search widens a whole "
                        "word or a whole quoted phrase, never the words inside a phrase, a prefix, a NEAR group or a filter "
                        "such as `author:name`.")
+        # row 1256: what was looked up, never that a word has no forms: the lookup takes the word as typed, so "climate,",
+        # an unaccented spelling or a Chinese compound is not found though its word has forms
         if not unwidened and not any(reading.get(k) for k in ("expanded_terms", "not_expanded_several_senses",
                                                               "not_expanded_single_letter")):
-            out.append("  - No term of the query has forms in other languages, so only the words as typed were searched.")
+            out.append("  - No term of the query, as typed, was found in the app's list of forms in other languages, so none was added.")
     else:
         why = ("exact mode" if reading.get("exact")
                else "field filters only: Search widens no word of such a query, not even an excluded one"

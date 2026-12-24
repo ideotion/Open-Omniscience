@@ -4008,7 +4008,7 @@
   "No watches fired (no new matching articles).": "没有监视项触发（没有新的匹配文章）。",
   "No watches yet — add one above. The engine runs after every collection pass.": "暂无监视项 — 请在上方添加。引擎会在每次采集之后运行。",
   "No weather signal has been derived yet.": "尚未推断出任何天气信号。",
-  "No word of this search has forms in other languages, so only the words as typed are searched.": "此搜索中没有任何词语有其他语言的形式，因此只搜索输入的词语本身。",
+  "No word of this search, as typed, was found in the app's list of forms in other languages, so none was added.": "此搜索中的词语按输入的写法，均未在应用的其他语言形式列表中找到，因此没有添加任何形式。",
   "No zero: with a count of 0 or 1 there is no signature to see, only an article — and a clean cohort's p90 is exactly 0, so the tail test would turn any single article into a verdict.": "不能为零：计数为 0 或 1 时看不到任何特征，只有一篇文章——而干净同类群的 p90 恰好为 0，于是尾部检验会把任何单篇文章变成一个结论。",
   "No, keep no search history": "不，不保留搜索历史",
   "Non-resource rich Sub-Saharan Africa countries": "撒哈拉以南非洲非资源丰富国家",
