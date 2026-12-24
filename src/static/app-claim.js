@@ -148,6 +148,7 @@
       rows.forEach((r) => {
         const badges = [];
         if (r.first_in_corpus) badges.push(`<span class="claim-badge">${esc(t("first in your corpus"))}</span>`);
+        if (r.may_be_first) badges.push(`<span class="claim-badge">${esc(t("may be the first in your corpus"))}</span>`);
         if (r.wire) badges.push(`<span class="claim-badge">${esc(tf("attributes {wire}", {wire: r.wire}))}</span>`);
         const said = r.said
           ? `<q class="claim-said">${esc(r.said)}</q>`
@@ -158,6 +159,8 @@
           + `<td><div>${esc(claimRef(posOf[r.id] != null ? posOf[r.id] : "?"))} ${_claimArticleLink(r, t)} ${badges.join(" ")}</div>${said}</td></tr>`;
       });
       body += `</tbody></table></div>`;
+      const note = ws.timeline_order_note;
+      if (note) body += `<p class="hint">${esc(tf(note.template, note.vars))}</p>`;
       return _claimStep("③", t("Who said what, when"), method, body);
     }
 

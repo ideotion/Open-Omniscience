@@ -2653,6 +2653,7 @@
             ${a.median_span_hours!=null ? "· ~"+a.median_span_hours+"h span" : ""}
             <div class="hint" style="margin-top:4px">${members}</div>
             ${a.applied_earlier_method ? `<div class="hint" style="margin-top:4px">${esc(d.earlier_method_note)}</div>` : ""}
+            ${a.order_note ? `<div class="hint" style="margin-top:4px">${esc(_orderNoteText(a.order_note))}</div>` : ""}
             <div class="acts" style="margin-top:6px">${btn}</div></div>`;
         }).join("");
         sayKept();
@@ -2667,6 +2668,16 @@
       catch (e) { toast(e.message, "err"); }
     }
 
+    // The articles left out of the novelty mean because a same-day article without a time could have come first, and why.
+    function _orderTf() {
+      return (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((x, v) => x.replace(/\{(\w+)\}/g, (m, k) => (k in v ? v[k] : m)));
+    }
+    function _orderNoteText(note) { const tf = _orderTf(); return tf(note.template, note.vars); }
+    function _profileOrderNote(nv) {
+      const tf = _orderTf();
+      return (nv.n_order_unknown ? `<br>${esc(tf("Articles left out because their order within a day is not known: {n}.", {n: nv.n_order_unknown}))}` : "")
+        + (nv.order_note ? `<div class="hint">${esc(_orderNoteText(nv.order_note))}</div>` : "");
+    }
     async function loadProfile() {
       const src = $("prof-source").value.trim(); if (!src) return;
       const out = $("profile-out");
@@ -2681,7 +2692,7 @@
         out.innerHTML =
           `<p class="hint"><b>No composite score</b> — these are independent measured dimensions you weigh yourself.</p>` +
           dim("Coordination", co.is_member ? `Member of ${co.actors.length} detected actor(s).` : "No coordination detected.", co.method, co.caveat) +
-          dim("Novelty (originates vs echoes)", nv.mean_ratio==null ? "Not enough data." : `Mean novelty <b>${nv.mean_ratio}</b> over ${nv.n} articles.`, nv.method, nv.caveat) +
+          dim("Novelty (originates vs echoes)", (nv.mean_ratio==null ? "Not enough data." : `Mean novelty <b>${nv.mean_ratio}</b> over ${nv.n} articles.`) + _profileOrderNote(nv), nv.method, nv.caveat) +
           dim("Output capacity", `${oc.articles} articles · ~${oc.per_day}/day (corpus median ${oc.corpus_median_per_day}/day).`, oc.method, oc.caveat) +
           dim("Transparency", `${tr.country?ooCountryCell(tr.country):"?"} · ${tr.language?ooLangCell(tr.language):"?"} · ownership: ${(tr.ownership_tags||[]).map(esc).join(", ")||"—"} · leaning: ${(tr.leaning_tags||[]).map(esc).join(", ")||"—"}`, tr.method, tr.caveat) +
           dim("Track record", `${rec.total_articles} articles in your corpus.`, rec.method, rec.caveat);
