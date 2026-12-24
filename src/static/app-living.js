@@ -543,6 +543,9 @@
     // what was stored when the change arrived.
     function livingDiffHtml(text) {
       return String(text || "").split("\n").map((l) => {
+        // A counted law diff's own notes (row 1278) show translated (ooLawDiffNote, app-core.js).
+        const note = (typeof ooLawDiffNote === "function") ? ooLawDiffNote(l) : null;
+        if (note !== null) return `<div class="living-diff-l" style="color:var(--muted);font-style:italic">${esc(note)}</div>`;
         const head = l.startsWith("+++") || l.startsWith("---") || l.startsWith("@@");
         const cls = head ? "muted" : l.charAt(0) === "+" ? "ok" : l.charAt(0) === "-" ? "err" : "muted";
         return `<div class="living-diff-l" style="color:var(--${cls})">${esc(l)}</div>`;

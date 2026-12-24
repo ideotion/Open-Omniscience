@@ -2444,6 +2444,87 @@ _WINDOWED_STEPS: dict[str, str] = {
     "conflict_events": "constraint",  # uq_conflict_event (dataset, version, event_id) + OR IGNORE
 }
 
+#: The column each windowed step slices on (``_insert_tracked``'s ``src_key``). Two link tables have no ``id`` and slice on
+#: ``article_id``. Kept beside :data:`_WINDOWED_STEPS` so the preflight below reads the same keys the windows use.
+_WINDOW_KEYS: dict[str, str] = {
+    step: ("article_id" if step in ("article_keyword_association", "article_keywords") else "id") for step in _WINDOWED_STEPS
+}
+
+
+_INT64_MIN = -(2**63)
+
+
+def _window_table_columns(table: str) -> tuple[str, ...]:
+    """The columns this build's model gives a windowed table, lower-cased (rows 1195 and 1200)."""
+    from src.database.models import Base
+
+    return tuple(str(c.name).lower() for c in Base.metadata.tables[table].columns)
+
+
+#: Windowed tables whose step looks for them itself and merges nothing when the backup has none (row 1149,
+#: ``_merge_conflict_events``): the preflight leaves their absence to that step and checks them only when present.
+_WINDOW_TABLES_A_STEP_MAY_LACK = frozenset({"conflict_events"})
+
+
+def _refuse_unwindowable_keys(con: sqlite3.Connection) -> None:
+    """Refuse, before the merge writes anything, a staged table whose window key holds a value that is not a whole number
+    (row 1184).
+
+    The windows slice the key's range in whole numbers: a text or a blob sorts above every number in SQLite, so the
+    range read (``int(MAX(...))``) failed part-way through the merge with a driver's error, and a text that reads as a
+    number would sit outside every window and never be carried. A real at either end of the range would make the range
+    itself whatever size the file says, and the smallest whole number would put the window's floor below it. The app
+    writes whole numbers only, from 1 up, so such a backup is not the app's: the whole import is refused, in fixed words
+    naming the table and the column, and no row is skipped. A lone ``MIN`` or ``MAX`` reads one end of the key's own
+    index (or of the table, for a rowid key), so the check costs two seeks per table, never a scan. A range of whole
+    numbers that is merely sparse still passes: how many windows it takes is not this check's subject.
+    """
+    for table, key in _WINDOW_KEYS.items():
+        # SQLite finds a table by its name ignoring ASCII case, as the steps' own statements do, so SQLite is asked.
+        if not _q(con, "SELECT 1 FROM inc.sqlite_master WHERE type = 'table' AND name = ? COLLATE NOCASE", (table,)):
+            if table in _WINDOW_TABLES_A_STEP_MAY_LACK:
+                continue  # its step reads the table's absence itself and carries nothing (row 1149's conflict tables)
+            # Row 1195: the schema upgrade before the merge makes every table this build has, so a staged corpus still
+            # without one is not the app's; the step would fail on it part-way with a driver's "no such table".
+            raise MergeError(sentence.said(
+                "the backup's corpus has no table {table}, which this app always makes; it was not read",
+                table=table,
+            ))
+        # Rows 1195 and 1200: every column this build's model gives the table, which is every column the merge's steps
+        # can read from it (the upgrade before the merge makes them all). A missing one failed part-way with a driver's
+        # "no such column", and a missing key read as the text of its own name (SQLite's double-quoted string fallback).
+        have = {str(c[1]).lower() for c in _q(con, f'PRAGMA inc.table_info("{table}")')}
+        for column in _window_table_columns(table):
+            if column not in have:
+                raise MergeError(sentence.said(
+                    "the backup's corpus table {table} has no column {column}, which this app always makes; it was not read",
+                    table=table,
+                    column=column,
+                ))
+        # The windows walk the key in order (``_keyset_hi``): without an index on it (a forged table that drops its
+        # primary key) every window would scan and sort the whole table, quadratic in its rows. SQLite's own plan says.
+        # No WHERE in the probe: a partial index could serve a fixed bound and none of the windows' later ones.
+        plan = " ".join(
+            str(r[3]) for r in _q(con, f'EXPLAIN QUERY PLAN SELECT "{key}" FROM inc."{table}" ORDER BY "{key}" LIMIT 1')  # noqa: S608  # nosec B608 # table and key from the app's own fixed map above, never input
+        )
+        if "TEMP B-TREE" in plan:
+            raise MergeError(sentence.said(
+                "the backup's corpus table {table} has no index on {column}, which this app always makes; it was not read",
+                table=table,
+                column=key,
+            ))
+        # One aggregate per statement: SQLite seeks for a lone MIN or MAX and scans the table for the two together.
+        lo, lo_value = _q(con, f'SELECT typeof(MIN("{key}")), MIN("{key}") FROM inc."{table}"')[0]  # noqa: S608  # nosec B608 # table and key from the app's own fixed map above, never input
+        hi = _q(con, f'SELECT typeof(MAX("{key}")) FROM inc."{table}"')[0][0]  # noqa: S608  # nosec B608 # table and key from the app's own fixed map above, never input
+        # The smallest whole number is refused too: the window's exclusive floor (MIN - 1) would not be a whole number.
+        if lo not in ("integer", "null") or hi not in ("integer", "null") or lo_value == _INT64_MIN:
+            raise MergeError(sentence.said(
+                "the backup's corpus table {table} holds a row whose {column} is not a whole number; it was not read",
+                table=table,
+                column=key,
+            ))
+
+
 #: Corpus-proportional steps left UNWINDOWED, and why. Each would need a
 #: ``_materialise_rep`` collapse added first -- which is a change to dedup
 #: semantics, not a bounding change, so it is not smuggled in under a performance
@@ -2967,7 +3048,8 @@ def _avg_row_bytes(con: sqlite3.Connection, src: str, lo: int, hi: int, key: str
     # CAST to BLOB so LENGTH counts BYTES: on TEXT it would count characters, and
     # a corpus is not ASCII -- every non-Latin script would be under-counted, i.e.
     # the window would be widest exactly where rows are biggest.
-    expr = " + ".join(f'LENGTH(CAST(COALESCE("{c}", \'\') AS BLOB))' for c in cols)
+    # the names are the backup's own (any column it carries, not only the model's): quoted, never pasted in
+    expr = " + ".join(f"LENGTH(CAST(COALESCE({_ident(c)}, '') AS BLOB))" for c in cols)
     per = max(1, _MERGE_SAMPLE_ROWS // 3)
     span = max(1, hi - lo)
     total, seen = 0.0, 0
@@ -3093,6 +3175,22 @@ def _insert_window(
     return int(n)
 
 
+def _keyset_hi(con: sqlite3.Connection, src: str, key: str, lo: int, hi_max: int, rows: int) -> int | None:
+    """Row 1193: the upper bound of a window that starts above ``lo`` and holds ``rows`` rows of ``inc.<src>``: the key of
+    the ``rows``-th row past ``lo`` (KEYSET), so a gap in the keys costs nothing. ``None`` when fewer rows remain, i.e.
+    one window to ``hi_max`` holds them all. The keys are whole numbers (``_refuse_unwindowable_keys``); a real between
+    two of them is carried by rounding the bound up, and the bound always moves forward. One index walk of ``rows``
+    entries; ``src`` and ``key`` come from the app's own fixed maps."""
+    found = _q(
+        con,
+        f'SELECT "{key}" FROM inc."{src}" WHERE "{key}" > ? ORDER BY "{key}" LIMIT 1 OFFSET ?',  # noqa: S608  # nosec B608 # table/key names from the app's OWN fixed maps, never input
+        (lo, rows - 1),
+    )
+    if not found:
+        return None
+    return min(hi_max, max(lo + 1, math.ceil(found[0][0])))
+
+
 def _insert_tracked(
     con: sqlite3.Connection,
     batch_id: int,
@@ -3125,8 +3223,9 @@ def _insert_tracked(
     all of an article's rows together, which is if anything the more natural
     grain.
 
-    The slice is as many ids as fit ``_MERGE_WINDOW_BYTES`` of source data, from
-    a sampled average row size -- NOT a fixed row count. Rows differ in size by
+    The slice is as many rows as fit ``_MERGE_WINDOW_BYTES`` of source data, from
+    a sampled average row size -- NOT a fixed row count -- and it ends at the key of
+    the last of those rows (keyset, row 1193), so a gap in the keys costs nothing. Rows differ in size by
     orders of magnitude (this corpus holds articles from 1 KB to 412 KB), and
     the cost is bytes, so a fixed row count means a bound that silently means
     something different on every corpus.
@@ -3193,19 +3292,26 @@ def _insert_tracked(
             )
         )
 
+    if _WINDOW_KEYS.get(src) != src_key:  # the preflight (row 1184) checked the keys in _WINDOW_KEYS, and only those
+        raise ValueError(sentence.said("{src!r} windows on a key the preflight does not check", src=sentence.judged(src)))
     sql = insert_sql.replace(_WINDOW_MARK, f' AND i."{src_key}" > ? AND i."{src_key}" <= ?')
     # MIN as well as MAX: SQLite rowids may be negative if a row was inserted
     # with an explicit id, and starting at 0 would silently skip every such row.
     # The floor is exclusive, hence -1.
-    row = _q(con, f'SELECT COALESCE(MIN("{src_key}"), 1) - 1, COALESCE(MAX("{src_key}"), 0) FROM inc."{src}"')[0]  # noqa: S608  # nosec B608 # table/column names come from the app's OWN fixed schema maps (design doc D3), never input; src_key is regex-validated above
-    lo_min, hi_max = int(row[0]), int(row[1])
+    # One aggregate per statement (row 1184's reads): SQLite seeks for a lone MIN or MAX, and scans the table for the two together.
+    lo_min = int(_q(con, f'SELECT COALESCE(MIN("{src_key}"), 1) - 1 FROM inc."{src}"')[0][0])  # noqa: S608  # nosec B608 # table/column names come from the app's OWN fixed schema maps (design doc D3), never input; src_key is regex-validated above
+    hi_max = int(_q(con, f'SELECT COALESCE(MAX("{src_key}"), 0) FROM inc."{src}"')[0][0])  # noqa: S608  # nosec B608 # as above
     step = _window_ids_for(con, src, lo_min, hi_max, src_key)
-    if hi_max - lo_min <= step:
-        return _insert_window(con, batch_id, table, sql, (lo_min, hi_max))
+    # Row 1193: a window ends at the key of the step-th row past its floor (KEYSET, ``_keyset_hi``), never at floor + step.
+    # On a dense unique key the two are the same window; on a sparse one (a forged 1 and 2**62) the arithmetic span made
+    # one empty window per step ids, an effectively endless loop, where the keyset makes one window per step ROWS.
+    if hi_max - lo_min <= step or _keyset_hi(con, src, src_key, lo_min, hi_max, step + 1) is None:
+        return _insert_window(con, batch_id, table, sql, (lo_min, hi_max))  # one window holds every row
 
     total, lo = 0, lo_min
     while lo < hi_max:
-        hi = min(lo + step, hi_max)
+        hi = _keyset_hi(con, src, src_key, lo, hi_max, step)
+        hi = hi_max if hi is None else hi  # never ``or``: a bound of 0 is a bound
         total += _insert_window(con, batch_id, table, sql, (lo, hi))
         # Commit the window, then reopen. The step's progress-handler watcher
         # (see _step_watch) still owns stop-and-tick INSIDE each statement; this
@@ -3669,6 +3775,8 @@ def merge_corpus(
                 con.execute(f"PRAGMA inc.cache_size=-{int(cache_mb) * 1024}")
         # The source joins key on (domain, feed_key): ``_merge_sources`` registers the incoming keys as a SQL function
         # (``oo_inc_feed_key``, derived by the ONE feed normaliser) before its first statement.
+        # Row 1184: a window key that is not a whole number refuses the import here, before the batch row or any step writes.
+        _refuse_unwindowable_keys(con)
         con.execute("BEGIN IMMEDIATE")
         results: dict[str, DomainResult] = {}
 
@@ -5594,8 +5702,9 @@ def _adopt_article_metadata(con) -> dict:
         + ", ".join(sets) + " FROM temp.oo_adopt_window w WHERE w.mid = ?1) WHERE m.id = ?1"
     )
 
-    row = _q(con, "SELECT COALESCE(MIN(id), 1) - 1, COALESCE(MAX(id), 0) FROM inc.articles")[0]
-    lo_min, hi_max = int(row[0]), int(row[1])
+    # Two statements: a lone MIN or MAX is an index seek, the two in one statement scan the whole table (row 1209).
+    lo_min = int(_q(con, "SELECT COALESCE(MIN(id), 1) - 1 FROM inc.articles")[0][0])
+    hi_max = int(_q(con, "SELECT COALESCE(MAX(id), 0) FROM inc.articles")[0][0])
     step = _window_ids_for(con, "articles", lo_min, hi_max)
 
     by_group: dict[str, int] = {}
@@ -5640,12 +5749,15 @@ def _adopt_article_metadata(con) -> dict:
     # it should know they are trading a small saving, not breaking a contract.
     # The temp table is dropped on the way out; after a failure it is left for the connection's close (or the next call's
     # DROP) rather than dropped in a ``finally`` whose own error could mask the merge's.
-    if hi_max - lo_min <= step:
+    # Row 1193 (its security read): the same keyset windows as _insert_tracked, so a forged sparse id range (1 and 2**62)
+    # takes one window per step rows here too, never one empty window per step ids.
+    if hi_max - lo_min <= step or _keyset_hi(con, "articles", "id", lo_min, hi_max, step + 1) is None:
         _one(lo_min, hi_max)
     else:
         lo = lo_min
         while lo < hi_max:
-            hi = min(lo + step, hi_max)
+            hi = _keyset_hi(con, "articles", "id", lo, hi_max, step)
+            hi = hi_max if hi is None else hi  # never ``or``: a bound of 0 is a bound
             _one(lo, hi)
             con.execute("COMMIT")
             con.execute("BEGIN IMMEDIATE")
@@ -6202,12 +6314,13 @@ def _has_column(con: sqlite3.Connection, schema: str, table: str, column: str) -
 
 def _inc_has_leading_index(con: sqlite3.Connection, table: str, column: str) -> bool:
     """Does the INCOMING table have a full (non-partial) index whose first column is
-    ``column``? ``table`` is always a module literal below, never input."""
-    for row in con.execute(f'PRAGMA inc.index_list("{table}")'):  # noqa: S608  module-local literal table names
+    ``column``? ``table`` is always a module literal below, never input; an index's NAME is the backup's own, so it is
+    quoted, never pasted in (a name holding ``"`` would otherwise ask about another index, or fail)."""
+    for row in con.execute(f"PRAGMA inc.index_list({_ident(table)})"):  # noqa: S608  module-local literal table names
         name, partial = row[1], row[4] if len(row) > 4 else 0
         if partial:
             continue
-        cols = [r[2] for r in con.execute(f'PRAGMA inc.index_info("{name}")')]
+        cols = [r[2] for r in con.execute(f"PRAGMA inc.index_info({_ident(name)})")]  # noqa: S608  # nosec B608 # quoted by _ident
         if cols and cols[0] == column:
             return True
     return False
@@ -10374,6 +10487,19 @@ _KEY_KINDS: dict[str, frozenset[str]] = {
 _KEY_UNREADABLE = (
     "not a regular file, or larger than any key file, so it was not read; it is not written and stays in the backup"
 )
+#: Row 1293: a carried Ed25519 key file refused before it is parsed (src/custody/pem_bounds.py), once per backup, since
+#: no passphrase changes the answer
+_KEY_TOO_LARGE_TO_PARSE = (
+    "larger than any Ed25519 key file this app reads, so it was not read; it is not written and stays in the backup"
+)
+_KEY_KDF_REFUSED = (
+    "a password-protected key that asks for more key-derivation work than this app ever writes, so it was not read; it "
+    "is not written and stays in the backup"
+)
+_KEY_NOT_A_FORM_WRITTEN = (
+    "not one Ed25519 private key in a form this app writes (another kind of key, several in one file, a password "
+    "protection this app never used, or a damaged file), so it was not read; it is not written and stays in the backup"
+)
 _KEY_PAIR_LONE = "only one half of this key pair was in the backup; it is not written and stays in the backup"
 #: R811 (a security read of row 386): a manifest may list one name twice; no copy of it is placed, nor the rest of its pair
 _KEY_LISTED_TWICE = "the backup lists this key file more than once; no copy is written, and it stays in the backup"
@@ -10437,6 +10563,21 @@ def _reseal_key(
 
     if kind == "ml_dsa" and not signing.PQC_AVAILABLE:
         return _move_wrapped_mldsa(raw, candidates, held)
+    if kind == "ed25519":
+        from src.custody import pem_bounds
+
+        # row 1293: the refusals no passphrase changes are made once, before any parse; and a PEM that is not
+        # password-protected reads the same under every candidate, so it is parsed once
+        try:
+            pem_bounds.check_before_any_parse(raw)
+        except pem_bounds.KeyTooLarge:
+            return _KEY_TOO_LARGE_TO_PARSE
+        except pem_bounds.KdfRefused:
+            return _KEY_KDF_REFUSED
+        except pem_bounds.Refused:  # another algorithm, several blocks, a scheme this app never wrote, or damaged
+            return _KEY_NOT_A_FORM_WRITTEN
+        if signing._PEM_START in raw and not pem_bounds.needs_a_passphrase(raw):
+            candidates = candidates[:1]
     for i, cand in enumerate(candidates):
         try:
             if kind == "ed25519":
@@ -10445,6 +10586,8 @@ def _reseal_key(
             else:
                 pk, sk, form = signing.parse_mldsa_key(local, raw, cand)
                 public = None
+        except signing.NotEd25519KeyError:  # row 1293: opened, and of another algorithm (never "no passphrase opened it")
+            return _KEY_NOT_A_FORM_WRITTEN
         except Exception:  # noqa: BLE001 - SigningError, and what the library raises for a file it cannot read: not this passphrase
             continue
         if kind == "ml_dsa" and not _mldsa_halves_match(pk, sk):
@@ -11326,12 +11469,22 @@ def merge_custody(staged_custody: Path, origin_fingerprint: str) -> dict:
     its ancestors' chains, so on a 1-million-article backup that was gigabytes: two
     imports on a 7 GB machine were killed in this stage at 5.6 and 6.0 GB, after hours
     of merging, before the swap."""
-    from src.backup.staged_key import StagedKeyError, check_staged_schema, open_staged
+    from src.backup.staged_key import (
+        StagedKeyError,
+        StagedSchemaRefused,
+        check_staged_schema,
+        open_staged,
+    )
 
     src = open_staged(staged_custody)  # keyed when the import sealed it (R829 A3)
     try:
         try:
             check_staged_schema(src)  # foreign input: no row of it is read past an object the app does not make
+        except StagedSchemaRefused:
+            from src.backup.staged_key import CUSTODY_REFUSED
+
+            # Row 1196: in words that name the custody log, never the corpus (the store the refusal sentences name).
+            return {"entries": 0, "imported": 0, "duplicate": 0, "chains": [], "refused": CUSTODY_REFUSED}  # fixed words
         except StagedKeyError as exc:
             from src.monitoring.secret_scrub import record_text
 

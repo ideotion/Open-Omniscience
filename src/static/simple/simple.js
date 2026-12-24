@@ -375,7 +375,7 @@
     var word = { approx: t("approximate"), partial: t("partial"), stale: t("may be out of date") }[props.kind] || "";
     return html`<span class=${"s-mark s-mark-" + props.kind} title=${word}><span aria-hidden="true">${sym}</span><span class="s-sr">${word}</span></span>`;
   }
-  function Row(props) { return html`<div class="s-drow"><span class="s-dk">${props.k}</span><span class="s-dv">${props.v}</span></div>`; }
+  function Row(props) { return html`<div class="s-drow"><span class="s-dk" title=${props.hint || null}>${props.k}</span><span class="s-dv">${props.v}</span></div>`; }
   function Loading() { return html`<div class="s-loading" role="status">${t("Loading…")}</div>`; }
   function ErrorLine(props) { return html`<div class="s-error" role="alert">${t("Could not load this: {why}", { why: props.msg })}</div>`; }
   function Empty(props) { return html`<div class="s-empty">${props.children}</div>`; }
@@ -540,7 +540,7 @@
           ${trig.plain ? html`<p class="s-why"><b>${t("Why you see this")}</b> ${tf(trig.plain)}</p>` : null}
           ${c.caveat ? html`<p class="s-caveat"><b>${t("Caveat")}</b> ${cardText(c, "caveat") || c.caveat}</p>` : null}
           ${c.method ? html`<p class="s-method"><b>${t("Method")}</b> ${cardText(c, "method") || c.method}</p>` : null}
-          ${Array.isArray(trig.math) ? trig.math.map(function (m) { return html`<${Row} k=${tf(m.label)} v=${mathValue(c, m)}/>`; }) : null}
+          ${Array.isArray(trig.math) ? trig.math.map(function (m) { return html`<${Row} k=${tf(m.label)} v=${mathValue(c, m)} hint=${m.hint ? tf(m.hint) : null}/>`; }) : null}
           <${Row} k="n" v=${c.n}/>
           <${Row} k=${t("Found")} v=${fmtTime(c.created_at)}/>
         <//>

@@ -30,6 +30,7 @@ from src.analytics import watches as W
 from src.database import fts
 from src.database.models import Article, Base, Source
 from tests._app_engine import app_sqlite_engine
+from tests.node_program import node_file
 
 CAP = 5
 
@@ -784,7 +785,7 @@ def _simple(card: dict, field_or_row: str) -> str:
             else f"process.stdout.write(JSON.stringify(cardText(c, {json.dumps(field_or_row)})));\n"
         )
     )
-    out = subprocess.run([node, "-e", prog], capture_output=True, text=True, encoding="utf-8", check=True).stdout
+    out = subprocess.run([node, node_file(prog)], capture_output=True, text=True, encoding="utf-8", check=True).stdout
     return json.loads(out)
 
 

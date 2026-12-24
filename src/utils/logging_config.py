@@ -85,11 +85,6 @@ def setup_logging(
 
     # File handler (rotating log)
     file_path = AUDIT_DIR / log_file
-    if log_file == "api.log":
-        # Row 1237 (R1111): past search text out of the api log and its rotations, once, before the handler opens the file.
-        from src.utils.log_query_scrub import scrub_api_logs
-
-        scrub_api_logs(AUDIT_DIR, log_file)
     OPENED_LOG_FILES.add(file_path.name)
     file_handler = RotatingFileHandler(
         filename=file_path,
@@ -114,16 +109,45 @@ def setup_logging(
     # ``logger.exception`` among them) carries what the exception said, and the audit file keeps it.
     logger.addHandler(protect_handler(file_handler))
     logger.addHandler(protect_handler(console_handler))
-    if log_file == "api.log":
-        from src.utils.log_query_scrub import STATE as scrub_state
-
-        if scrub_state.get("left"):
-            logger.warning(
-                "Past search text could not be removed from %d api log item(s) (a file, or the log folder); the next start tries again (row 1237)",
-                len(scrub_state["left"]),
-            )
-
     return logger
+
+
+def scrub_api_log_for_server(name: str = "api", log_file: str = "api.log") -> dict:
+    """Row 1237 (R1111), moved by row 1255: past search text out of the api log and its rotations, called by the server's own
+    start path (``src.api.main._serve``) only. It used to run inside :func:`setup_logging`, so every process that imported
+    ``src.api.main`` ran it: re-analysis workers (spawn and forkserver re-import the main module before the child knows its
+    parent) and command-line subcommands beside a live server, any of which could replace the file under the server's handler.
+
+    The logger's own file handler is closed first and reopens on its next record (a ``FileHandler`` whose stream is ``None``
+    opens it again), so the rewrite replaces a file nothing in this process holds open (Windows refuses to replace an open
+    file) and later lines go to the new file. Records logged before this call are in the file and are kept as they were."""
+    from src.utils.log_query_scrub import STATE as scrub_state
+    from src.utils.log_query_scrub import scrub_api_logs
+
+    target = os.path.abspath(AUDIT_DIR / log_file)
+    logger = logging.getLogger(name)
+    # One file handler per logger (``setup_logging`` adds one); found in a generator, its own frame (no loop under the try below).
+    held = next((h for h in logger.handlers if isinstance(h, logging.FileHandler) and os.path.abspath(h.baseFilename) == target), None)
+    if held is not None:
+        held.acquire()
+    try:
+        stream = held.stream if held is not None else None
+        if held is not None and stream is not None:
+            held.stream = None  # type: ignore[assignment]
+            try:
+                stream.flush()
+            finally:
+                stream.close()
+        state = scrub_api_logs(AUDIT_DIR, log_file)
+    finally:
+        if held is not None:
+            held.release()
+    if scrub_state.get("left"):
+        logger.warning(
+            "Past search text could not be removed from %d api log item(s) (a file, or the log folder); the next start tries again (row 1237)",
+            len(scrub_state["left"]),
+        )
+    return state
 
 
 def uvicorn_log_config() -> dict:

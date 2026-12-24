@@ -19,6 +19,7 @@ import pytest
 import yaml
 
 from src.civic.calendar_report import SNAPSHOT_PATH, SNAPSHOT_STALE_DAYS, with_snapshot
+from tests.node_program import node_file
 
 ROOT = Path(__file__).resolve().parents[1]
 TODAY = date(2026, 11, 21)
@@ -138,6 +139,6 @@ def test_the_agenda_draws_the_age_in_the_caveat_colour():
             assert tr, (loc.name, k)
             for ph in ("{days}", "{limit}", "{date}"):
                 assert (ph in tr) == (ph in k), (loc.name, ph)
-    proc = subprocess.run(["node", "-e", _NODE, str(ROOT / "src" / "static" / "app-agenda.js")],
+    proc = subprocess.run(["node", node_file(_NODE), str(ROOT / "src" / "static" / "app-agenda.js")],
                           capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert proc.returncode == 0, proc.stderr

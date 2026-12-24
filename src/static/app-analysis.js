@@ -318,7 +318,8 @@
       // The trigger's plain sentence is ONE constant per card type (keyable), and each
       // math row is a constant label + a language-neutral value -- so both translate.
       const mathRows = ((prov.trigger && prov.trigger.math) || []).map(r =>
-        `<tr><td>${esc(t(r.label))}</td><td class="why-val">${esc(r.value)}</td></tr>`).join("");
+        // Row 1248: a row's constant hint is the label's hover here too, as on the Home card back.
+        `<tr><td${r.hint ? ` title="${esc(t(r.hint))}"` : ""}>${esc(t(r.label))}</td><td class="why-val">${esc(r.value)}</td></tr>`).join("");
       const why = (prov.trigger && prov.trigger.plain)
         ? `<p class="why-plain">${esc(t(prov.trigger.plain))}</p>` : "";
       const math = mathRows

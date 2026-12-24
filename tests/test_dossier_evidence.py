@@ -29,6 +29,7 @@ from fastapi.testclient import TestClient
 from src.database.session import get_db
 from src.reporting import dossier_evidence as DE
 from src.reporting import evidence as ev
+from tests.node_program import node_file
 from tests.test_dossier_seed import ZED, ZED_PLACE, db, lanes, rings, seeded  # noqa: F401 - fixtures
 
 FORBIDDEN_KEY_PARTS = ("score", "rating", "ranking", "grade")
@@ -214,8 +215,8 @@ def test_a_whole_degree_coordinate_survives_the_browsers_save_and_still_verifies
     if node is None:
         pytest.skip("node is not installed")
     # What app-evidence.js does when it saves: JSON.stringify(bundle, null, 2) of the parsed answer.
-    saved = subprocess.run([node, "-e", "let s='';process.stdin.on('data',c=>s+=c).on('end',()=>"
-                            "process.stdout.write(JSON.stringify(JSON.parse(s),null,2)))"],
+    saved = subprocess.run([node, node_file("let s='';process.stdin.on('data',c=>s+=c).on('end',()=>"
+                            "process.stdout.write(JSON.stringify(JSON.parse(s),null,2)))")],
                            input=json.dumps(bundle), capture_output=True, text=True, encoding="utf-8", check=True).stdout
     ok, reason = ev.verify_bundle(json.loads(saved))
     assert ok is True, reason

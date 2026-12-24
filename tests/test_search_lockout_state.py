@@ -36,6 +36,7 @@ from pathlib import Path
 import pytest
 
 from tests.js_source_helper import function_body, function_source, read_static, strip_comments
+from tests.node_program import node_file
 
 _ROOT = Path(__file__).resolve().parents[1]
 
@@ -125,7 +126,7 @@ def test_the_helpers_are_hoisted_declarations_not_arrow_consts() -> None:
 
 
 def _run_node(js: str) -> dict:
-    r = subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    r = subprocess.run(["node", node_file(js)], capture_output=True, text=True, encoding="utf-8", timeout=30)
     assert r.returncode == 0, f"node failed:\n--- stdout ---\n{r.stdout}\n--- stderr ---\n{r.stderr}"
     return json.loads(r.stdout.strip())
 
