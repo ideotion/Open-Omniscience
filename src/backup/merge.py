@@ -7134,15 +7134,15 @@ def _plan_derived_carry(con, batch_id, results) -> None:
         "entity_upgrade",
         "SELECT im.article_id FROM temp.carry_plan cp"
         " CROSS JOIN inc.keyword_mentions im ON im.article_id = cp.old"
-        " JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = cp.key_lang"
-        " JOIN keywords k ON k.id = ck.new"
+        " CROSS JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = cp.key_lang"
+        " CROSS JOIN keywords k ON k.id = ck.new"
         " WHERE cp.kw = 1 AND ck.inc_entity = 1 AND COALESCE(k.is_entity, 0) = 0",
     )
     _refuse(
         "keyword_collision",
         "SELECT im.article_id FROM temp.carry_plan cp"
         " CROSS JOIN inc.keyword_mentions im ON im.article_id = cp.old"
-        " JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = cp.key_lang"
+        " CROSS JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = cp.key_lang"
         " WHERE cp.kw = 1"
         " GROUP BY im.article_id, ck.new HAVING COUNT(*) > 1",
     )
@@ -7166,18 +7166,18 @@ def _plan_derived_carry(con, batch_id, results) -> None:
     con.execute(
         "UPDATE temp.carry_plan SET top_keyword_count = ("
         " SELECT MAX(im.count) FROM inc.keyword_mentions im"
-        " JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = carry_plan.key_lang"
+        " CROSS JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = carry_plan.key_lang"
         " WHERE im.article_id = carry_plan.old AND im.count > 0"
         " AND ck.new NOT IN (SELECT new FROM temp.carry_hidden)) WHERE kw = 1"
     )
     con.execute(
         "UPDATE temp.carry_plan SET"
         " top_keyword_tied_n = (SELECT COUNT(*) FROM inc.keyword_mentions im"
-        "  JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = carry_plan.key_lang"
+        "  CROSS JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = carry_plan.key_lang"
         "  WHERE im.article_id = carry_plan.old AND im.count = carry_plan.top_keyword_count"
         "  AND ck.new NOT IN (SELECT new FROM temp.carry_hidden)),"
         " top_keyword_id = (SELECT MIN(ck.new) FROM inc.keyword_mentions im"
-        "  JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = carry_plan.key_lang"
+        "  CROSS JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = carry_plan.key_lang"
         "  WHERE im.article_id = carry_plan.old AND im.count = carry_plan.top_keyword_count"
         "  AND ck.new NOT IN (SELECT new FROM temp.carry_hidden))"
         " WHERE kw = 1 AND top_keyword_count IS NOT NULL"
@@ -7318,13 +7318,19 @@ def _carry_derived_rows(con, batch_id, results) -> dict:
             "INSERT INTO temp.carry_win SELECT * FROM temp.carry_ids WHERE old >= ? AND old <= ?",
             (lo, hi),
         )
-        # CROSS JOIN, here and in every carry statement driven by the plan: SQLite's
-        # spelling for "keep this join order". The staged copy has no planner statistics,
-        # so SQLite cannot know the window holds 2,000 articles and the incoming mention
-        # table ~100 M rows -- and on the fixture it chose to SCAN the mention table and
-        # probe the window, which at field scale is a full pass over every incoming mention
-        # PER WINDOW. The plan now drives from the window and reads only its articles'
-        # rows, through the index on article_id (EXPLAIN QUERY PLAN, checked).
+        # CROSS JOIN before EVERY table, here and in every carry statement: SQLite's
+        # spelling for "keep this join order". The temp tables have no planner statistics,
+        # and the staged copy usually DOES (a backup is a copy of a library that has run
+        # ``ANALYZE``), so the planner prices the two sides on different terms, and either
+        # pinned gap has cost a real import:
+        #   * window -> mentions unpinned: it SCANNED the mention table and probed the
+        #     window, a full pass over every incoming mention PER WINDOW;
+        #   * mentions -> carry_kw unpinned (row 1381): for each article it walked EVERY
+        #     incoming keyword of the article's language and probed the mentions by
+        #     (keyword, article), so an import cost articles x keywords.
+        # The order is window -> its articles' mentions, by the index on article_id -> each
+        # mention's keyword, by carry_kw's key. The rows are the same in any order
+        # (tests/test_carry_join_order_row1381.py pins the plans with statistics present).
         # "Sorted bulk" (R24's words): keyword-major order, so the unique
         # (keyword_id, article_id) index takes runs of neighbouring entries instead of a
         # scatter across the whole B-tree.
@@ -7334,7 +7340,7 @@ def _carry_derived_rows(con, batch_id, results) -> dict:
             " SELECT ck.new, w.new, im.count, im.first_offset, w.observed_on, w.country,"
             " w.city, w.language, w.source_id, 'baseline', ?"
             " FROM temp.carry_win w CROSS JOIN inc.keyword_mentions im ON im.article_id = w.old"
-            " JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = w.key_lang"
+            " CROSS JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = w.key_lang"
             " WHERE w.kw = 1"
             " ORDER BY ck.new, w.new",
             (now,),
@@ -7370,7 +7376,7 @@ def _carry_derived_rows(con, batch_id, results) -> dict:
             "INSERT INTO temp.carry_delta (kid, m, a) SELECT ck.new, SUM(im.count), COUNT(*)"
             " FROM temp.carry_win w"
             " CROSS JOIN inc.keyword_mentions im ON im.article_id = w.old"
-            " JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = w.key_lang WHERE w.kw = 1"
+            " CROSS JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = w.key_lang WHERE w.kw = 1"
             # R101: an article that arrives already quarantined adds nothing to the counters. Answered from
             # idx_article_quarantined (one covering range read per window), never by reading the article rows.
             " AND w.new NOT IN (SELECT id FROM main.articles WHERE quarantined IS 1)"

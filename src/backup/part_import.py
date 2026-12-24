@@ -518,7 +518,7 @@ def _present_in_parts(reader: _Reader, ids: Sequence[int]) -> set[int] | None:
         return None
     reader._ids_table(ids)
     by_hash = _ids_by_hash(reader.con.execute(
-        "SELECT i.id, i.hash FROM temp.part_chunk pc JOIN inc.articles i ON i.id = pc.old"))
+        "SELECT i.id, i.hash FROM temp.part_chunk pc CROSS JOIN inc.articles i ON i.id = pc.old"))
     hashes = list(by_hash)
     found: set[int] = set()
     for seg in seg_set.segments:
@@ -623,7 +623,7 @@ class _Reader:
         """How many of ``ids`` (backup ids) have a hash the live main file holds."""
         self._ids_table(ids)
         return int(self.con.execute(
-            "SELECT count(*) FROM temp.part_chunk pc JOIN inc.articles i ON i.id = pc.old"
+            "SELECT count(*) FROM temp.part_chunk pc CROSS JOIN inc.articles i ON i.id = pc.old"
             " WHERE EXISTS (SELECT 1 FROM main.articles a WHERE a.hash = i.hash)").fetchone()[0])
 
     def _load_carry(self) -> None:
@@ -647,7 +647,7 @@ class _Reader:
         country = m._cc(self.con, "articles", "country") if "country" in cols else None
         select = ", ".join(country if (c == "country" and country) else f"i.{c}" for c in cols)
         cur = self.con.execute(
-            f"SELECT i.id, i.source_id, {select} FROM temp.part_chunk pc JOIN inc.articles i ON i.id = pc.old"  # noqa: S608  # nosec B608 # columns from this module's list, checked against the backup
+            f"SELECT i.id, i.source_id, {select} FROM temp.part_chunk pc CROSS JOIN inc.articles i ON i.id = pc.old"  # noqa: S608  # nosec B608 # columns from this module's list, checked against the backup
             " ORDER BY i.id"
         )
         out = []
@@ -680,10 +680,10 @@ class _Reader:
             return []
         select = ", ".join(expr.get(c, f"x.{c}") for c in cols)
         group = _DEDUPE.get(table)
-        where = f" AND x.id IN (SELECT MIN(y.id) FROM inc.{table} y JOIN temp.part_chunk q ON q.old = y.article_id GROUP BY {group})" if group else ""  # noqa: S608  # nosec B608 # fixed table and column names
+        where = f" AND x.id IN (SELECT MIN(y.id) FROM temp.part_chunk q CROSS JOIN inc.{table} y ON y.article_id = q.old GROUP BY {group})" if group else ""  # noqa: S608  # nosec B608 # fixed table and column names
         out = []
         for r in self.con.execute(
-            f"SELECT x.article_id, {select} FROM temp.part_chunk pc JOIN inc.{table} x ON x.article_id = pc.old"  # noqa: S608  # nosec B608 # table from this module's list, columns checked against the backup
+            f"SELECT x.article_id, {select} FROM temp.part_chunk pc CROSS JOIN inc.{table} x ON x.article_id = pc.old"  # noqa: S608  # nosec B608 # table from this module's list, columns checked against the backup
             + where + " ORDER BY x.article_id, x.id"
         ):
             row = dict(zip(cols, r[1:], strict=True))
@@ -697,9 +697,9 @@ class _Reader:
         out = []
         for old, kid, count, offset in self.con.execute(
             "SELECT im.article_id, ck.new, im.count, im.first_offset FROM temp.part_chunk pc"
-            " JOIN temp.carry_plan cp ON cp.old = pc.old"
+            " CROSS JOIN temp.carry_plan cp ON cp.old = pc.old"
             " CROSS JOIN inc.keyword_mentions im ON im.article_id = pc.old"
-            " JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = cp.key_lang"
+            " CROSS JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = cp.key_lang"
             " ORDER BY ck.new, im.article_id"
         ):
             cp = self._carry[int(old)]
