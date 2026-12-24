@@ -106,6 +106,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import shutil
 import sys
 import threading
@@ -223,6 +224,7 @@ def held_passphrases() -> tuple[str, ...] | None:
             session,
             *(v for name in HELD_ENV_VARS for v in (os.environ.get(name), _TAKEN.get(name))),
             *(secret for _token, secret in _JOB_HELD),
+            *_PROXY_HELD,
         )
         found = tuple(dict.fromkeys(p for p in values if p))
         return found if all(isinstance(p, str) for p in found) else None
@@ -235,8 +237,27 @@ def held_passphrases() -> tuple[str, ...] | None:
 #: whole under :data:`_JOB_LOCK` and read without it, so :func:`held_passphrases` (which a handler calls from inside whatever
 #: failed) never waits on a lock and never sees one half-changed.
 _JOB_HELD: tuple[tuple[int, str], ...] = ()
+#: The passwords of the proxy addresses the safety settings hold or held since the app started (:func:`hold_proxy_secrets`), newest
+#: last. Read without a lock, as :data:`_JOB_HELD` is.
+_PROXY_HELD: tuple[str, ...] = ()
+_PROXY_HELD_MAX = 32
 _JOB_LOCK = threading.Lock()
 _JOB_TOKENS = iter(range(1, 1 << 62))
+
+
+def hold_proxy_secrets(*secrets: str) -> None:
+    """From now until the app ends, every net that reads what the process holds (:func:`held_passphrases`) also takes these out: the
+    password of a proxy address, which a network library quotes with the address when it cannot read it. Called by every read of the
+    safety settings, so it costs nothing when nothing is new. One that was replaced stays: an older record can still hold it. One
+    under :data:`MIN_SECRET_CHARS` is not held, for the reason :func:`holding` gives. Never raises."""
+    global _PROXY_HELD
+    try:
+        new = [s for s in dict.fromkeys(secrets) if _scrubbable(s) and s not in _PROXY_HELD]
+        if new:
+            with _JOB_LOCK:
+                _PROXY_HELD = (*(s for s in _PROXY_HELD if s not in new), *new)[-_PROXY_HELD_MAX:]
+    except Exception:  # noqa: BLE001 - reading the settings must not depend on this
+        return
 
 
 @contextlib.contextmanager
@@ -545,9 +566,29 @@ def _walk(value: Any, forms: tuple[str, ...]) -> Any:
     return value
 
 
+#: The name and password of an address in a text, for one nothing holds any more (a line written before the address was replaced):
+#: everything up to the last ``@`` after one of the sentences that quote a whole address (two of the network libraries', one an earlier
+#: version wrote), and, wherever it stands, ``scheme://name:password@``.
+_QUOTED_ADDRESS = re.compile(
+    r"((?:Unable to determine SOCKS version from|Failed to parse:|not a SOCKS proxy \(refused, no downgrade\):) ?)[^\n\"\\]*@"
+    r"|(://)[^\s/?#:@\"'\\]*:[^\s@\"'\\]*@"
+)
+
+
+def without_proxy_secrets(text: str) -> str:
+    """``text`` with only what a proxy address carries taken out: the passwords :func:`hold_proxy_secrets` holds and the addresses
+    :data:`_QUOTED_ADDRESS` finds. For rewriting a record already on disk, which :func:`scrubbed` must not do: it withholds a whole
+    text while the passphrases cannot be read, and that would erase the record. May raise."""
+    out = _clean(text, _held_forms(_PROXY_HELD)[0], ())
+    return text if out is None else out
+
+
 def _clean(text: str, forms: tuple[str, ...], short: tuple[str, ...]) -> str | None:
     """``text`` with the shapes in ``forms`` taken out, as it was when it holds none, or ``None`` when it holds a shape of a
-    secret that is under the floor (``short``): that secret cannot be taken out, so the text is not kept."""
+    secret that is under the floor (``short``): that secret cannot be taken out, so the text is not kept. The name and password of an
+    address one of :data:`_QUOTED_ADDRESS`'s sentences quotes go too."""
+    if "@" in text:
+        text = _QUOTED_ADDRESS.sub(lambda m: (m[1] or m[2]) + "***@", text)
     if any(form in text for form in short):
         return None
     if not any(form in text for form in forms):

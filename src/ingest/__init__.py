@@ -1311,6 +1311,12 @@ class EthicalFetcher:
         # Bounded retry/backoff for transient fetch failures (finding BUG-02).
         self.max_retries = max(0, int(max_retries))
         self.retry_backoff_s = max(0.0, float(retry_backoff_s))
+        if proxy:
+            from src.safety.proxy_address import problem_text
+
+            why = problem_text(proxy)
+            if why:  # never handed to the network library, whose error would quote the address
+                raise ValueError(why)
         self.proxy = names_at_proxy(proxy) if proxy else None  # names are looked up by the proxy (row 1327)
         # C10 (2026-07-24 throughput brief, §6b): an operator-run SOCKS pool.
         # TAKES PRECEDENCE over ``proxy`` when non-empty (see _isolated_proxies,

@@ -41,13 +41,14 @@ from src.ingest.ssrf_guard import (
     refuse_local_through_proxy,
 )
 from src.monitoring.secret_scrub import record_text
+from src.safety import proxy_address
 from src.safety.settings import GENERIC_USER_AGENT, SafetySettings, load_settings
 from src.safety.transport_watch import TransportStopped, TransportWatch, current_run  # noqa: F401 - TransportStopped re-exported for the downloads
 
 # The SOCKS proxy schemes requests[socks]/PySocks understand. Shared by the
 # stream-isolation helper below and the C10 (2026-07-24 throughput brief)
 # operator-run proxy POOL -- both need "is this actually a SOCKS proxy".
-SOCKS_SCHEMES = ("socks5", "socks5h", "socks4", "socks4a")
+SOCKS_SCHEMES = proxy_address.SOCKS_SCHEMES
 
 
 def is_socks_proxy(proxy_url: str | None) -> bool:
@@ -84,6 +85,11 @@ class TransportUnavailable(requests.exceptions.ConnectionError):
 NO_PROXY_REFUSAL = (
     "protected fetch mode is on but no proxy is configured, so this request was refused "
     "instead of being sent directly (a lane never downgrades Tor -> clearnet)"
+)
+#: How the refusal of a proxy address that cannot be used begins; the reason (``proxy_address.PROBLEMS``) follows. No address is quoted.
+BAD_PROXY_REFUSAL = (
+    "protected fetch mode is on but the proxy address cannot be used, so this request was refused "
+    "instead of being sent directly."
 )
 
 
@@ -563,13 +569,15 @@ def _with_stream_isolation(proxy_url: str, token: str | None) -> str:
 
 
 def validate_socks_pool(proxies: list[str]) -> None:
-    """Raise ``ValueError`` naming the first non-SOCKS entry -- never silently
-    drop or partially apply a pool with a bad member (transport honesty)."""
-    for p in proxies:
+    """Raise ``ValueError`` naming the first non-SOCKS entry by its place -- never silently
+    drop or partially apply a pool with a bad member (transport honesty). The entry itself is
+    never quoted: it can hold a password."""
+    for n, p in enumerate(proxies, 1):
         if not is_socks_proxy(p):
-            raise ValueError(
-                f"proxy pool entry is not a SOCKS proxy (refused, no downgrade): {p!r}"
-            )
+            raise ValueError(f"proxy pool entry {n} is not a SOCKS proxy (refused, no downgrade)")
+        why = proxy_address.problem_text(p)
+        if why:
+            raise ValueError(f"proxy pool entry {n} cannot be used (refused, no downgrade). {why}")
 
 
 def shard_host_to_proxy(host: str, proxies: list[str]) -> str:
@@ -626,6 +634,9 @@ def _protected_transport(settings: SafetySettings) -> tuple[str | None, tuple[st
             return None, (), record_text(exc)
         return None, tuple(names_at_proxy(p) for p in pool), None
     if settings.http_proxy:
+        why = proxy_address.problem_text(settings.http_proxy)
+        if why:
+            return None, (), f"{BAD_PROXY_REFUSAL} {why}"
         return names_at_proxy(settings.http_proxy), (), None
     return None, (), NO_PROXY_REFUSAL
 
@@ -656,9 +667,8 @@ def transport_summary(settings: SafetySettings) -> dict[str, Any]:
     configured" in transparent mode, where that proxy is ignored.
 
     The token carries no address of its own. A refusal's ``reason`` is a CODE
-    (``no-proxy``, or ``pool-not-socks`` for a pool refused whole), never the refusal's
-    text: that text comes from an exception and quotes the stored entry it refused, and
-    the popup draws its own translated sentence for each kind anyway.
+    (``no-proxy``, ``bad-address`` for one that cannot be used, or ``pool-not-socks`` for a pool
+    refused whole), never the refusal's text: the popup draws its own translated sentence for each kind.
     """
     if getattr(settings, "read_failed", False):
         return {"kind": "unknown", "reason": "unreadable"}  # the UI's own "settings could not be read" line
@@ -666,7 +676,8 @@ def transport_summary(settings: SafetySettings) -> dict[str, Any]:
         return {"kind": "direct"}
     _single, pool, refusal = _protected_transport(settings)
     if refusal is not None:
-        out: dict[str, Any] = {"kind": "refused", "reason": "no-proxy" if refusal == NO_PROXY_REFUSAL else "pool-not-socks"}
+        reason = "no-proxy" if refusal == NO_PROXY_REFUSAL else "bad-address" if refusal.startswith(BAD_PROXY_REFUSAL) else "pool-not-socks"
+        out: dict[str, Any] = {"kind": "refused", "reason": reason}
     elif pool:
         out = {"kind": "pool", "members": len(pool)}
     else:

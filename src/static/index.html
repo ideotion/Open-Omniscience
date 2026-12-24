@@ -3829,6 +3829,7 @@
       </div>
       <div class="hint" style="color:var(--warn)">Protected mode cannot guarantee anonymity — you must
         run and trust the proxy yourself. SOCKS proxies such as Tor need nothing extra installed.</div>
+      <div class="hint" id="proxy-problem" role="status" style="color:var(--warn)" data-i18n-dyn hidden></div>
       <div class="hint" id="proxy-in-use" data-i18n-dyn hidden></div>
       <div class="hint" id="proxy-names-note">In protected mode the proxy looks up the name of every site reached through it, never the app itself: a socks5:// address is used as socks5h://, and a socks4:// address as socks4a://. The app refuses private addresses and common local names; a site name that points to a private address is for the proxy to refuse: Tor does so by default, another proxy may not. In transparent mode the proxy is not used, and this computer looks names up itself.</div>
 

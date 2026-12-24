@@ -46,6 +46,8 @@ from src.monitoring.secret_scrub import (
 from src.paths import data_dir_path, erased_folder_of
 from src.safety.file_lock import atomic_replace, file_lock, locked_append
 
+_LOG = logging.getLogger(__name__)
+
 _CAP = 2000  # newest records kept; the file is trimmed when it doubles that
 _LOCK = threading.Lock()
 #: How long a record waits for the journal's lock before it goes to stderr instead (R802 read: never an unbounded wait).
@@ -174,6 +176,51 @@ def _trim(path: Path) -> None:
         lines = path.read_text(encoding="utf-8").splitlines()[-_CAP:]
         # row 1063: one try; a trim refused by a program holding the journal waits for the next one, never stalls the logging thread
         atomic_replace(path, "\n".join(lines) + "\n", newline="\n", replace_retry_s=0.0)  # LF on every OS: the kept lines are the bytes they were (row 109)
+
+
+def clear_proxy_passwords() -> int | None:
+    """Take the password of a proxy address out of the records already on disk (an earlier version could write one), and return how many
+    records changed, or ``None`` when the journal could not be read or rewritten: the next start tries again. Runs at every start, and
+    after the first finds nothing: the file is bounded (:func:`_append` trims it), so that costs one read. Only a line that holds one is
+    rewritten; every other keeps its bytes. The count is logged, never a value."""
+    changed = 0
+    try:
+        from src.monitoring.secret_scrub import without_proxy_secrets
+        from src.safety.settings import load_settings
+
+        load_settings()  # from here on the stored addresses' passwords are held
+        path = _log_path()
+        if not path.is_file():
+            return 0
+        if not _LOCK.acquire(timeout=_LOCK_WAIT_S):
+            return None
+        try:
+            if erased_folder_of(path):
+                return None
+            with file_lock(path, create_folder=False):
+                lines = path.read_bytes().decode("utf-8", "surrogateescape").split("\n")
+                for i, line in enumerate(lines):
+                    try:
+                        entry = json.loads(line)
+                    except ValueError:
+                        clean = without_proxy_secrets(line)  # not a record: cleaned as the text it is
+                    else:
+                        if not isinstance(entry, dict):
+                            continue
+                        new = {k: without_proxy_secrets(v) if isinstance(v, str) else v for k, v in entry.items()}
+                        clean = line if new == entry else json.dumps(new, ensure_ascii=False)
+                    if clean != line:
+                        lines[i], changed = clean, changed + 1
+                if changed:
+                    atomic_replace(path, "\n".join(lines).encode("utf-8", "surrogateescape"))
+        finally:
+            _LOCK.release()
+    except Exception as exc:  # noqa: BLE001 - a log that cannot be cleaned must not stop the start; the class only, never its words
+        _LOG.warning("the error log could not be checked for a proxy password (%s); the next start tries again", type(exc).__name__)
+        return None
+    if changed:
+        _LOG.warning("a proxy password was removed from %d record(s) of the error log", changed)
+    return changed
 
 
 _IN_APPEND = threading.local()

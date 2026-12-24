@@ -5250,16 +5250,21 @@
         if ($("http-proxy")) $("http-proxy").value = s.http_proxy || "";
         if ($("discovery-external")) $("discovery-external").checked = !!s.discovery_external_enabled;
         _proxiesInUse = s.proxies_in_use || [];
+        _proxyProblem = s.proxy_problem || "";
         _paintProxyInUse();
         onFetchModeChange();
       } catch (e) { /* safety API unavailable -> leave defaults */ }
     }
     //: The proxy addresses protected mode uses, as the server spells them (row 1327): beside the field, which keeps what was typed.
     let _proxiesInUse = [];
+    //: Why the stored proxy address cannot be used: one of the server's fixed sentences (src/safety/proxy_address.py), a key of every locale.
+    let _proxyProblem = "";
     function _paintProxyInUse() {
       const box = $("proxy-in-use");
       if (!box) return;
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const bad = $("proxy-problem");
+      if (bad) { bad.hidden = !_proxyProblem; bad.textContent = _proxyProblem ? t(_proxyProblem) : ""; }
       box.hidden = !_proxiesInUse.length;
       box.textContent = _proxiesInUse.length ? t("Proxy in use now: {proxy}").replace("{proxy}", () => _proxiesInUse.join(", ")) : "";
     }
@@ -5284,13 +5289,14 @@
       try {
         const r = await api("/api/safety/settings", {method: "PUT", body: JSON.stringify(body)});
         _proxiesInUse = (r && r.proxies_in_use) || [];
+        _proxyProblem = (r && r.proxy_problem) || "";
         _paintProxyInUse();
         toast("Fetch mode saved.");
         // R765: the switch stopped an AI install that was downloading over a direct connection. Said, never silent.
         if (r && Array.isArray(r.stopped_ai_installs) && r.stopped_ai_installs.length) {
           toast(t("Protected mode is on, so the AI install that was running was stopped: it was downloading over a direct connection, not through your proxy. Switch protected mode off and start it again to finish."), "warn");
         }
-      } catch (e) { toast(_failMsg("Save failed: {error}", e), "err"); }
+      } catch (e) { toast(_failMsg("Save failed: {error}", {message: t(e && e.message ? e.message : String(e))}), "err"); }
     }
     //: The state the discovery result line last reported (null: nothing saved yet), so a
     //: language switch can redraw it. The line is `data-i18n-dyn`: it is written through

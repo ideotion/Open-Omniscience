@@ -31,7 +31,8 @@ import logging
 import os
 from dataclasses import asdict, dataclass, field
 
-from src.monitoring.secret_scrub import record_text
+from src.monitoring.secret_scrub import hold_proxy_secrets, record_text
+from src.safety import proxy_address
 from src.safety.file_lock import atomic_replace
 
 _LOG = logging.getLogger(__name__)
@@ -243,7 +244,15 @@ def _settings_from(raw: dict | None) -> SafetySettings:
     env_discovery = os.getenv("OO_DISCOVERY_EXTERNAL")
     if env_discovery is not None:
         s.discovery_external_enabled = env_discovery.strip().lower() in ("1", "true", "yes")
+    # The system's own proxy variables too: transparent mode's requests go through them, and an address there can hold a password.
+    system = (os.getenv(name) or os.getenv(name.upper()) or "" for name in ("http_proxy", "https_proxy", "all_proxy"))
+    _hold_secrets(s.http_proxy, *s.http_proxies, *system)
     return s
+
+
+def _hold_secrets(*addresses: str) -> None:
+    """From here on no record the app writes keeps the password of these proxy addresses, whatever shape they have."""
+    hold_proxy_secrets(*(secret for address in addresses for secret in proxy_address.secrets_of(address)))
 
 
 def save_settings(updates: dict) -> SafetySettings:
@@ -270,12 +279,18 @@ def save_settings(updates: dict) -> SafetySettings:
             raise SafetySettingsError(f"fetch_mode must be one of {VALID_MODES}")
         current.fetch_mode = mode
     if "http_proxy" in updates and updates["http_proxy"] is not None:
-        current.http_proxy = str(updates["http_proxy"]).strip()
+        typed = str(updates["http_proxy"]).strip()
+        _hold_secrets(typed)
+        why = proxy_address.problem_text(typed)
+        if why:
+            raise SafetySettingsError(why)
+        current.http_proxy = typed
     if "http_proxies" in updates and updates["http_proxies"] is not None:
         pool_raw = updates["http_proxies"]
         if not isinstance(pool_raw, list) or not all(isinstance(p, str) for p in pool_raw):
             raise SafetySettingsError("http_proxies must be a list of proxy URL strings")
         pool = _clean_proxy_list(pool_raw)
+        _hold_secrets(*pool)
         if pool:
             try:
                 validate_socks_pool(pool)
