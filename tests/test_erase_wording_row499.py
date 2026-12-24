@@ -105,7 +105,10 @@ def _request(tmp_path, monkeypatch, **flags):
 def test_the_shown_note_says_what_will_be_done_in_keyed_sentences(tmp_path, monkeypatch):
     res = _request(tmp_path, monkeypatch, remove_folder=True, wipe_data=True)
     keys = [p["i18n"] for p in res["note_parts"]]
-    assert keys == [U.NOTE_STOP_AND_FOLDER, U.NOTE_DATA_WILL_BE_OVERWRITTEN, U.NOTE_LOG_PATH]
+    # row 1289: this data folder is a shared one (wiped by the app's own names only, not looked through now), so the note says
+    # that what turns out to sit on another disk is found and kept when the uninstall runs
+    assert res["data_scope"]["broad"] and not res["boundary_checked"]
+    assert keys == [U.NOTE_STOP_AND_FOLDER, U.NOTE_DATA_WILL_BE_OVERWRITTEN, U.NOTE_BOUNDARY_UNCHECKED, U.NOTE_LOG_PATH]
     assert res["note_parts"][-1]["vars"] == {"path": res["audit_log"]}
     assert "wiped" not in res["note"] and "destroyed" not in res["note"].lower()
     assert res["note"] == " ".join(k.format(**p.get("vars", {})) for k, p in zip(keys, res["note_parts"], strict=True))
