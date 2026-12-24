@@ -697,9 +697,9 @@ class _Reader:
         out = []
         for old, kid, count, offset in self.con.execute(
             "SELECT im.article_id, ck.new, im.count, im.first_offset FROM temp.part_chunk pc"
-            " JOIN temp.carry_plan cp ON cp.old = pc.old"
+            " CROSS JOIN temp.carry_plan cp ON cp.old = pc.old"
             " CROSS JOIN inc.keyword_mentions im ON im.article_id = pc.old"
-            " JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = cp.key_lang"
+            " CROSS JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = cp.key_lang"
             " ORDER BY ck.new, im.article_id"
         ):
             cp = self._carry[int(old)]
