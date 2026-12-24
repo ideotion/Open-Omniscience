@@ -58,6 +58,10 @@ _ALLOWED: dict[tuple[str, str], str] = {
     ("safety/file_lock.py", "file_lock"): (
         "refuse_if_erased(path) only READS the erase latch (R802) and raises before anything is taken; there is nothing to give back"
     ),
+    ("osm/lane_work.py", "lane_work"): (
+        "an interrupt is raised only on the main thread; the app takes this lock on its worker threads only, and a script that takes it "
+        "on the main thread ends with the interrupt, and the lock, which lives in the process, ends with it"
+    ),
     ("api/main.py", "lifespan"): "the lifespan runs on the event loop, which uvicorn's signal capture covers (tests/test_event_loop_signal_exemption.py); its pre-yield work is the boot",
     ("backup/merge.py", "_fts_insert_suspended"): "works on a disposable working copy (its docstring), and a DROP TRIGGER that an interrupt strands is undone by the copy's rollback or its discard",
     ("backup/merge.py", "_step_watch"): "two nested function definitions: a def takes nothing",
