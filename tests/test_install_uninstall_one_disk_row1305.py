@@ -126,7 +126,24 @@ def test_a_same_disk_mount_point_listed_by_the_system_is_kept(tmp_path: Path, na
     assert r.returncode == 0, r.stderr
     assert (bind / "theirs").read_text(encoding="utf-8") == "keep"
     assert not (v / "lib" / "a").exists()
-    assert "(a mount point)" in r.stdout, r.stdout
+    shown = real.replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n")
+    assert f"{shown}  (a mount point)" in r.stdout, r.stdout
+
+
+def test_cdpath_cannot_bend_the_resolved_path(tmp_path: Path) -> None:
+    """With CDPATH set, bash's cd prints the folder it chose, and that would land in every path read with cd -P && pwd -P:
+    the mount check would then never match. The script unsets it."""
+    d = tmp_path / "dd"
+    inner = d / "inner"
+    inner.mkdir(parents=True)
+    (inner / "theirs").write_text("keep", encoding="utf-8")
+    mi = tmp_path / "mountinfo"
+    mi.write_text(f"36 35 98:0 / / rw - ext4 /dev/root rw\n37 36 98:0 /x {os.path.realpath(inner)} rw - ext4 /dev/root rw\n",
+                  encoding="utf-8")
+    r = _run(tmp_path, f"export CDPATH=.:/nonexistent\nsource '{_helpers(tmp_path)}'\nOO_MOUNTINFO='{mi}'\n"
+                       "oo_rm_bounded dd 1 \"$(_oo_devino dd)\" || echo KEPT")
+    assert "KEPT" in r.stdout, r.stdout + r.stderr
+    assert (inner / "theirs").read_text(encoding="utf-8") == "keep"
 
 
 def test_a_folder_whose_name_ends_in_a_newline_keeps_its_mount_points(tmp_path: Path) -> None:

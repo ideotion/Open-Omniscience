@@ -116,6 +116,23 @@ def test_a_plain_folder_is_removed_whole(tmp_path: Path) -> None:
     assert not v.exists()
 
 
+@pytest.mark.skipif(_powershell() is None or sys.platform == "win32" or os.geteuid() == 0,
+                    reason="needs pwsh, and a non-root POSIX account for a folder that cannot be listed")
+def test_a_folder_that_cannot_be_listed_is_kept_and_named(tmp_path: Path) -> None:
+    v = _venv(tmp_path)
+    locked = v / "Lib" / "locked"
+    locked.mkdir()
+    (locked / "f").write_text("x", encoding="utf-8")
+    locked.chmod(0)
+    try:
+        r = _ps(tmp_path, f"$w = Get-OoAskId '{v}'; Write-Output \"GONE=$(Remove-OoBounded -Path '{v}' -Want $w)\"; Write-OoKept")
+    finally:
+        locked.chmod(0o755)
+    assert "GONE=False" in r.stdout, r.stdout + r.stderr
+    assert (locked / "f").exists()
+    assert f"{locked}  (it could not be opened)" in r.stdout, r.stdout
+
+
 @pytest.mark.skipif(sys.platform != "win32" or _powershell() is None, reason="a junction is a Windows folder kind")
 def test_a_junction_inside_is_kept_with_the_folders_holding_it_and_named(tmp_path: Path) -> None:
     v = _venv(tmp_path)

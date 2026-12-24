@@ -887,6 +887,7 @@ do_check() {
 # entered: the device and inode of "." are compared with the ones read before.
 # Everything kept is named, with the reason, at the end.
 OO_KEPT_FILE=""
+unset CDPATH   # with CDPATH set, cd prints the folder it chose, which would land in every path read with cd -P && pwd -P
 if stat -c %d / >/dev/null 2>&1; then OO_STAT_FLAVOUR=gnu; else OO_STAT_FLAVOUR=bsd; fi
 _oo_devino() {   # "device:inode" of $1 itself (a link is never followed); fails when unreadable
     local out
@@ -905,17 +906,37 @@ OO_MOUNTS=""
 OO_MOUNTINFO=/proc/self/mountinfo   # set here, never taken from the environment (the tests point it at a file after sourcing)
 _oo_read_mounts() { OO_MOUNTS="$(_oo_mounts "$OO_MOUNTINFO" 2>/dev/null || true)"; }
 _oo_read_mounts
+_oo_esc() {   # $2 with a space, tab, newline and backslash escaped: k as the kernel writes mountinfo (\040 \011 \012 \134),
+    # d for display (tab \t, newline \n, backslash \\, a space kept). A loop, not ${x//\\/...}: bash 3.2 (macOS) treats
+    # backslashes in a pattern replacement differently from bash 5
+    local s="$2" out="" c i bs='\' tab=$'\t' nl=$'\n'
+    case "$s" in *"$bs"*|*" "*|*"$tab"*|*"$nl"*) ;; *) printf '%s' "$s"; return 0 ;; esac
+    for (( i = 0; i < ${#s}; i++ )); do
+        c="${s:i:1}"
+        if [ "$c" = "$bs" ]; then
+            if [ "$1" = k ]; then out="$out${bs}134"; else out="$out$bs$bs"; fi
+        elif [ "$c" = "$tab" ]; then
+            if [ "$1" = k ]; then out="$out${bs}011"; else out="$out${bs}t"; fi
+        elif [ "$c" = "$nl" ]; then
+            if [ "$1" = k ]; then out="$out${bs}012"; else out="$out${bs}n"; fi
+        elif [ "$c" = " " ] && [ "$1" = k ]; then
+            out="$out${bs}040"
+        else
+            out="$out$c"
+        fi
+    done
+    printf '%s' "$out"
+}
 _oo_is_mount() {   # $1 (an absolute, resolved path) is a mount point: compared in the kernel's escaped form, never decoded
     local m e
     [ -n "$OO_MOUNTS" ] || return 1
-    e="${1//\\/\\134}"; e="${e// /\\040}"; e="${e//$'\t'/\\011}"; e="${e//$'\n'/\\012}"
+    e="$(_oo_esc k "$1")"
     while IFS= read -r m; do [ "$m" = "$e" ] && return 0; done <<<"$OO_MOUNTS"
     return 1
 }
 _oo_keep() {   # names $1 as kept, with the reason $2 (a backslash, tab or newline in the name is written as \\, \t or \n)
-    local n="${1//\\/\\\\}"
-    n="${n//$'\t'/\\t}"
-    n="${n//$'\n'/\\n}"
+    local n
+    n="$(_oo_esc d "$1")"
     [ -n "$OO_KEPT_FILE" ] && printf '%s\t%s\n' "$2" "$n" >> "$OO_KEPT_FILE"
     return 0
 }
@@ -964,7 +985,7 @@ oo_rm_bounded() {
     if [ -n "$want" ] && [ "$id" != "$want" ]; then _oo_keep "$p" changed_since_asked; return 1; fi
     if [ ! -d "$p" ]; then rm -f -- "$p" 2>/dev/null && return 0; _oo_keep "$p" could_not_remove; return 1; fi
     # a "." after the path, removed again, keeps a name ending in a newline (a command substitution strips trailing newlines)
-    if ! abs="$(cd -P -- "$p" 2>/dev/null && pwd -P && printf .)"; then _oo_keep "$p" unreadable; return 1; fi
+    if ! abs="$(cd -P -- "$p" 2>/dev/null && pwd -P && printf .)"; then _oo_keep "$p" unenterable; return 1; fi
     abs="${abs%$'\n.'}"
     if [ "$own_top" != 1 ]; then
         parent="${abs%/*}"; [ -n "$parent" ] || parent=/
