@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-24,law,Row 1366: a law added by its address counts for the country the reader picks,shipped,PR pending,src/api/law.py; src/law/coverage.py; src/static/app-gov-law.js,"The add form never sent a country, so an added law counted for none. It now asks whose law it is, a country with nothing tracked links to the form, and laws added before can be given a country without a fetch."
