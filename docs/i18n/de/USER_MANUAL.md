@@ -1078,8 +1078,7 @@ Zoom ＋/－, Zoomen mit dem Mausrad, Verschieben durch Ziehen, ⛶ Vergrößern
   Proxy ist, nicht der Server).
 - **Küstenlinien und Grenzen werden mitgeliefert:** Die Geometrie der Länder und Küsten wird mit der App ausgeliefert
   (Natural Earth, vergröbert) – nichts zu erstellen, keine Grenzen erfunden.
-- **OpenStreetMap-Daten und Straßen, mit veröffentlichten Grenzen:** Sobald Sie die
-  OpenStreetMap-Daten eines Landes heruntergeladen haben (in den Einstellungen), erscheinen seine
+- **OpenStreetMap-Daten und Straßen, mit veröffentlichten Grenzen:** Sobald der OpenStreetMap-Auszug eines Landes **in die Kartendaten der App eingelesen** ist (das Herunterladen genügt nicht: siehe **OpenStreetMap** in den Einstellungen), erscheinen seine
   Objekte auf dieser Karte, auf diesem Computer aus diesen Daten gezeichnet – kein Kachelserver,
   kein anderer Host. Wie viel eine Ansicht zeichnet, ist begrenzt, und die Grenzen werden genannt,
   nicht verborgen:
@@ -1088,7 +1087,7 @@ Zoom ＋/－, Zoomen mit dem Mausrad, Verschieben durch Ziehen, ⛶ Vergrößern
   - Formen werden auf etwa ein Bildschirmpixel ausgedünnt, und über **60.000 Stützpunkten** in
     einer Ansicht wird jede Form als ihr Punkt gezeichnet;
   - in eine Ansicht von **0,2 Grad Breite oder weniger** hineingezoomt, zeichnet die Karte
-    **Straßen** aus den heruntergeladenen Wegen, unter denselben zwei Grenzen (8.000 Straßen,
+    **Straßen** aus den in die Kartendaten eingelesenen Wegen, unter denselben zwei Grenzen (8.000 Straßen,
     60.000 Stützpunkte). Über einer davon werden die unwichtigsten Straßenklassen weggelassen,
     jeweils eine ganze Klasse (Pfade zuerst, Autobahnen zuletzt), und die Statuszeile der Karte
     nennt jede weggelassene Klasse.
@@ -1524,12 +1523,13 @@ Beschriftung lautet „Regierungen“) sammelt amtliche Daten pro Land und verfo
     das klar, statt eine Zahl anzuzeigen.
 - **Karte** — eine **ooMap-Choroplethenkarte** eines wählbaren Indikators mit einer Auswahl für Jahr/Verlauf;
   klicken Sie auf ein Land, um seine Details im Unterreiter Länder zu öffnen.
-- **Recht** — verfolgt das **Recht** (Gesetze, Amtsblätter, Register zu geistigem Eigentum) aus amtlichen Quellen
-  weltweit und beobachtet, wie es sich im Lauf der Zeit ändert (die *Änderungen sind die Daten*). Ein **Recherche-Spiegel**,
+- **Recht** — verfolgt eine **ausgewählte Reihe amtlicher Rechtsdokumente** (Gesetze, Amtsblätter, Register zu geistigem Eigentum) und zeichnet auf, wie sich jedes im Lauf der Zeit ändert (die *Änderungen sind die Daten*). Ein **Recherche-Spiegel**,
   nie die maßgebliche Quelle und **keine Rechtsberatung** — jeder Eintrag verweist
   zurück auf sein amtliches Verkündungsblatt. Ein weltweiter Katalog echter amtlicher Quellen
   (`legislation.gov.uk`, EUR-Lex, Légifrance, govinfo, WIPO Lex, USPTO, EPO, …) ist
-  standardmäßig vorbelegt. **Änderungen jetzt verfolgen** ruft die verfolgten Dokumente über den ethischen
+  standardmäßig vorbelegt.
+  Eine Quelle in diesem Katalog ist noch kein verfolgtes Gesetz: Verfolgt werden nur die Dokumente in der Liste, außer denen mit der Markierung „nicht verfolgt“. Der Bildschirm nennt anhand der gespeicherten Zahlen, wie viele Dokumente die Liste enthält (auch nicht mehr verfolgte) und für welche Rechtsräume. Die App sammelt noch nicht alle Gesetze eines Landes.
+  **Änderungen jetzt verfolgen** ruft die verfolgten Dokumente über den ethischen
   Abrufer ab, speichert einen Ausgangsstand und danach ehrliche **Diffs** mit einer Markierung für große Änderungen; **Markierte
   Gesetzesänderungen** listet sie auf (Rechtsraum · Titel · Δ Bytes · Gründe), mit dem Diff und
   einem Link zur amtlichen Quelle. Das Briefing zeigt außerdem eine **Mustergesetzgebungs**-Spur,
@@ -1755,6 +1755,7 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
   Transport ins Netz und wird im Flugmodus verweigert.
 - **OpenStreetMap:** Wählen Sie eine Kartenregion (mit einer datierten Schätzung in `~GB`) und laden Sie sie
   als fortsetzbaren, pausierbaren Auftrag im Task-Manager herunter (abgesichert durch das eine Netzwerk-Zustimmungsfenster).
+  **Das Herunterladen eines Auszugs fügt ihn nicht den Kartendaten der App hinzu.** Die App kann ein Land noch nicht zum ersten Mal einlesen; das ist für eine spätere Version geplant. Solange noch kein Land eingelesen ist, kann der Download nur eine grobe Vorschau auf der Weltkarte liefern. Heute ist das erste Einlesen ein manueller Entwicklerschritt, keine unterstützte Funktion: bei beendeter App, aus dem Ordner der App und mit ihrer aktivierten Python-Umgebung, `python scripts/osm_ingest.py --extract PATH --country FR` (Downloads liegen im Ordner `osm_regions` des Datenordners der App; eine verschlüsselte Bibliothek braucht außerdem die Passphrase in `OO_DB_PASSPHRASE`). Sobald ein Land eingelesen ist, können seine Orte, Straßen und Gebäude auf der Karte angezeigt werden.
 - **Newsletter:** Importieren Sie Newsletter als Artikel — **beim Einlesen anonymisiert** (der
   Empfänger wird nie gespeichert, Wiederholungen der Empfängerangaben werden geschwärzt, bekannte Tracker-Parameter werden entfernt (empfängerbezogene Token können in einem Link bleiben)
   und serverseitige Tracker-Umleitungen werden markiert; **es wird nie etwas abgerufen**, daher kann ein Import
@@ -3226,11 +3227,10 @@ Versionsdaten; nichts wird abgerufen, bevor die Verfolgung läuft.
 
 ## Weltrecht — Änderungsverfolgung für Gesetze, Amtsblätter & geistiges Eigentum
 
-> **Stand:** `0.06` Phase E — ausgeliefert. Der Fachbereich aus §5: eine „Wikipedia für das Recht“.
+> **Stand:** `0.06` Phase E. Die Änderungsverfolgung für eine ausgewählte Reihe von Dokumenten ist ausgeliefert; das Sammeln aller Gesetze eines Landes ist noch nicht gebaut (siehe unten).
 > Nutzt den Motor zur Änderungsverfolgung (`src/wiki`) und die gemeinsamen Motoren aus `src/signals/` erneut.
 
-Das **Recht** zusammentragen — Gesetze, Rechtsvorschriften, Amtsblätter, Register zum geistigen Eigentum — aus
-offiziellen Quellen weltweit, und **verfolgen, wie es sich im Lauf der Zeit ändert**. Recht ist in
+Eine ausgewählte Reihe **amtlicher Rechtsdokumente** — Gesetze, Rechtsvorschriften, Amtsblätter, Register zum geistigen Eigentum — im Blick behalten und **verfolgen, wie sich jedes im Lauf der Zeit ändert**. Recht ist in
 vielen Ländern öffentlich und ändert sich durch Novellierungen, also *sind* die Daten der Diff: was sich geändert hat und wann.
 
 ### Standardmäßig an — ein weltweiter Katalog echter offizieller Quellen

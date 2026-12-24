@@ -1179,8 +1179,7 @@ zoom ＋/－, zoom à la molette, déplacement par glisser, ⛶ agrandir, et les
   proxy, pas au serveur).
 - **Les côtes et les frontières sont incluses :** la géométrie des pays et des côtes est livrée avec l'application
   (Natural Earth, simplifiée) : rien à construire, aucune frontière inventée.
-- **Données OpenStreetMap et rues, avec des limites publiées :** une fois les données
-  OpenStreetMap d'un pays téléchargées (dans les Paramètres), ses objets apparaissent sur cette
+- **Données OpenStreetMap et rues, avec des limites publiées :** une fois l'extrait OpenStreetMap d'un pays **lu dans les données cartographiques de l'application** (le télécharger ne suffit pas : voir **OpenStreetMap** dans les Paramètres), ses objets apparaissent sur cette
   carte, dessinés sur cet ordinateur à partir de ces données — aucun serveur de tuiles, aucun
   autre hôte. Ce qu'une vue dessine est plafonné, et les plafonds sont affichés, pas cachés :
   - jusqu'à **8 000 objets** dans une vue sont dessinés un par un ; au-delà, ils sont dessinés
@@ -1188,7 +1187,7 @@ zoom ＋/－, zoom à la molette, déplacement par glisser, ⛶ agrandir, et les
   - les formes sont simplifiées à environ un pixel d'écran, et au-delà de **60 000 sommets**
     dans une vue chaque forme est dessinée comme son point ;
   - en zoomant sur une vue de **0,2 degré de large ou moins**, la carte dessine les **rues** à
-    partir des routes téléchargées, sous les deux mêmes plafonds (8 000 routes, 60 000 sommets).
+    partir des routes lues dans les données cartographiques, sous les deux mêmes plafonds (8 000 routes, 60 000 sommets).
     Au-delà de l'un ou l'autre, les classes de routes les moins importantes sont omises, une
     classe entière à la fois (les chemins d'abord, les autoroutes en dernier), et la ligne
     d'état de la carte nomme chaque classe omise.
@@ -1624,12 +1623,13 @@ Il comporte six sous-onglets :
     clairement au lieu d'afficher un chiffre.
 - **Carte** — une **carte choroplèthe ooMap** d'un indicateur au choix, avec un sélecteur
   d'année/d'historique ; cliquez sur un pays pour ouvrir son détail dans le sous-onglet Pays.
-- **Droit** — suivi du **droit** (lois, journaux officiels, registres de propriété intellectuelle) à partir de sources officielles
-  du monde entier, en observant comment il évolue dans le temps (ce sont les *modifications qui constituent les données*). Un **miroir
+- **Droit** — suit un **ensemble choisi de documents juridiques officiels** (lois, journaux officiels, registres de propriété intellectuelle) et enregistre comment chacun évolue dans le temps (ce sont les *modifications qui constituent les données*). Un **miroir
   de recherche**, jamais la source qui fait foi et **pas un conseil juridique** — chaque enregistrement renvoie
   à son journal officiel. Un catalogue mondial de véritables sources officielles
   (`legislation.gov.uk`, EUR-Lex, Légifrance, govinfo, WIPO Lex, USPTO, EPO, …) est fourni
-  par défaut. **Suivre les modifications maintenant** récupère les documents suivis via le récupérateur
+  par défaut.
+  Une source de ce catalogue n'est pas une loi suivie : seuls les documents de la liste le sont, sauf ceux marqués « non suivi ». L'écran indique, d'après les comptes enregistrés, combien de documents contient la liste (y compris ceux dont le suivi est arrêté) et pour quelles juridictions. L'application ne rassemble pas encore toutes les lois d'un pays.
+  **Suivre les modifications maintenant** récupère les documents suivis via le récupérateur
   éthique, en stockant une référence puis des **différences** honnêtes, avec un signalement des changements importants ; **Changements
   juridiques signalés** les liste (juridiction · titre · Δ octets · motifs) avec les différences et
   un lien vers la source officielle. La synthèse fait aussi ressortir une piste de **législation type**
@@ -1855,6 +1855,7 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
   que vous avez configuré et est refusée en mode avion.
 - **OpenStreetMap :** choisissez une région de carte (avec une estimation datée en `~GB`) et téléchargez-la
   sous forme de tâche du gestionnaire de tâches, pouvant être reprise et mise en pause (soumise à l'unique fenêtre de consentement réseau).
+  **Télécharger un extrait ne l'ajoute pas aux données cartographiques de l'application.** L'application ne sait pas encore lire un pays pour la première fois ; c'est prévu pour une version ultérieure. Tant qu'aucun pays n'a été lu, le téléchargement ne peut donner qu'un aperçu sommaire sur la carte du monde. Aujourd'hui, la première lecture est une opération manuelle de développeur, pas une fonction prise en charge : application arrêtée, depuis le dossier de l'application et avec son environnement Python activé, `python scripts/osm_ingest.py --extract PATH --country FR` (les téléchargements se trouvent dans le dossier `osm_regions` du dossier de données de l'application ; une bibliothèque chiffrée a aussi besoin de la phrase secrète dans `OO_DB_PASSPHRASE`). Une fois un pays lu, ses lieux, routes et bâtiments peuvent être affichés sur la carte.
 - **Infolettres :** importez des infolettres comme articles — **anonymisées à l'ingestion** (le
   destinataire n'est jamais stocké, les échos du destinataire sont masqués, les paramètres de pistage connus sont supprimés (des jetons propres à chaque destinataire peuvent rester dans un lien)
   et les enveloppes de pistage côté serveur sont signalées ; **rien n'est jamais récupéré**, donc l'import
@@ -3326,11 +3327,10 @@ de révision publiques ; rien n'est récupéré tant que le suivi ne s'exécute 
 
 ## Droit mondial — suivi des modifications des lois, journaux officiels et PI
 
-> **État :** `0.06` Phase E — livrée. La verticale du §5 : un « Wikipédia du droit ».
+> **État :** `0.06` Phase E. Le suivi des modifications d'un ensemble choisi de documents est livré ; la collecte de toutes les lois d'un pays n'est pas encore construite (voir plus bas).
 > Réutilise le moteur de suivi des modifications (`src/wiki`) et les moteurs partagés de `src/signals/`.
 
-Rassembler le **droit** — lois, législation, journaux officiels, registres de PI — à partir de
-sources officielles du monde entier, et **suivre son évolution dans le temps**. Le droit est public dans
+Suivre un ensemble choisi de **documents juridiques officiels** — lois, législation, journaux officiels, registres de PI — et **la façon dont chacun change dans le temps**. Le droit est public dans
 de nombreux pays et change par voie d'amendement, si bien que les données *sont la différence* : ce qui a changé, et quand.
 
 ### Activé par défaut — un catalogue mondial de vraies sources officielles

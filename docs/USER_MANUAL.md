@@ -1091,16 +1091,17 @@ zoom ＋/－, wheel-zoom, drag-pan, ⛶ enlarge, and the layer/measure pickers.
   proxy, not the server).
 - **Coastlines & borders are bundled:** the country/coastline geometry ships with the app
   (Natural Earth, coarsened) — nothing to build, no borders invented.
-- **OpenStreetMap data and streets, with published limits:** once you have downloaded a
-  country's OpenStreetMap data (in Settings), its objects appear on this map, drawn on this
+- **OpenStreetMap data and streets, with published limits:** once a country's OpenStreetMap
+  extract has been **read into the app's map data** (downloading it is not enough: see
+  **OpenStreetMap** in Settings), its objects appear on this map, drawn on this
   computer from that data — no tile server, no other host. How much one view draws is capped,
   and the caps are stated, not hidden:
   - up to **8,000 objects** in one view are drawn one by one; more are drawn as **clusters**
     on a 40 by 40 grid, each with its exact count;
   - shapes are thinned to about one screen pixel, and above **60,000 vertices** in one view
     every shape is drawn as its point;
-  - zoomed in to a view **0.2 degrees wide or less**, the map draws **streets** from the
-    downloaded roads under the same two caps (8,000 roads, 60,000 vertices). Above either,
+  - zoomed in to a view **0.2 degrees wide or less**, the map draws **streets** from the roads
+    read into the map data under the same two caps (8,000 roads, 60,000 vertices). Above either,
     the least important road classes are left out one whole class at a time (paths first,
     motorways last), and the map's status line names each class left out.
 
@@ -1525,12 +1526,17 @@ changes. It has six subtabs:
     that plainly instead of showing a figure.
 - **Map** — an **ooMap choropleth** of a selectable indicator with a year/history
   selector; click a country to open its detail in the Countries subtab.
-- **Law** — tracking the **law** (statutes, gazettes, IP records) from official sources
-  worldwide, watching how it changes over time (the *changes are the data*). A **research
+- **Law** — follows a **chosen set of official legal documents** (statutes, gazettes, IP
+  records) and records how each one changes over time (the *changes are the data*). A **research
   mirror**, never the authoritative source and **not legal advice** — every record links
   back to its official gazette. A worldwide catalog of real official sources
   (`legislation.gov.uk`, EUR-Lex, Légifrance, govinfo, WIPO Lex, USPTO, EPO, …) is seeded
-  by default. **Track changes now** fetches the tracked documents through the ethical
+  by default.
+  A source in that catalog is not a law that is followed: only the documents in the list are,
+  except those marked "not tracked". The screen states, from the stored counts, how many
+  documents the list holds (stopped ones included) and for which jurisdictions. The app does not
+  yet collect all the laws of a country.
+  **Track changes now** fetches the tracked documents through the ethical
   fetcher, storing a baseline then honest **diffs** with a large-change flag; **Flagged
   legal changes** lists them (jurisdiction · title · Δ bytes · reasons) with the diff and
   a link to the official source. The briefing also surfaces a **model-legislation** Lead
@@ -1807,6 +1813,15 @@ Official **figures** are not here at all — they are data, so they live under
   transport and is refused under airplane mode.
 - **OpenStreetMap:** pick a map region (with a dated `~GB` estimate) and download
   it as a resumable, pausable task-manager job (gated by the one network-consent popup).
+  **Downloading an extract does not add it to the app's map data.** The app cannot read a
+  country for the first time yet; this is planned for a later version. Until a first country is
+  read, the download can only give a rough preview on the world map. Today the first read is a
+  manual developer step, not a supported feature: with the app stopped, from the app's folder
+  and with its Python environment active,
+  `python scripts/osm_ingest.py --extract PATH --country FR`
+  (downloads are in the `osm_regions` folder of the app's data folder; an encrypted library
+  also needs the passphrase in `OO_DB_PASSPHRASE`). Once a country has been read, its places,
+  roads and buildings can be shown on the map.
 - **Newsletters:** import newsletters as articles — **anonymised at ingest** (the
   recipient is never stored, recipient echoes are redacted, known tracker parameters are
   stripped (per-recipient tokens can remain in a link) and server-side tracker wrappers are flagged; **nothing is ever fetched**, so importing
@@ -3366,11 +3381,12 @@ revision data; nothing is fetched until tracking runs.
 
 ## World law — change-tracking for statutes, gazettes & IP
 
-> **Status:** `0.06` Phase E — shipped. The §5 vertical: a "Wikipedia for the law."
+> **Status:** `0.06` Phase E. Change tracking for a chosen set of documents is shipped;
+> collecting all the laws of a country is not built yet (see below).
 > Reuses the change-tracking engine (`src/wiki`) and the shared `src/signals/` engines.
 
-Aggregate the **law** — statutes, legislation, official gazettes, IP records — from
-official sources worldwide, and **track how it changes over time**. Law is public in
+Follow a chosen set of **official legal documents** — statutes, legislation, official gazettes,
+IP records — and **track how each one changes over time**. Law is public in
 many countries and changes by amendment, so the data *is the diff*: what changed, when.
 
 ### On by default — a worldwide catalog of real official sources

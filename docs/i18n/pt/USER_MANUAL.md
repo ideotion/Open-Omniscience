@@ -1071,8 +1071,7 @@ zoom ＋/－, zoom pela roda do mouse, arrastar para mover, ⛶ ampliar, e os se
   proxy, não o servidor).
 - **Litorais e fronteiras vêm incluídos:** a geometria de países/litorais acompanha o aplicativo
   (Natural Earth, simplificada) — nada a construir, nenhuma fronteira inventada.
-- **Dados do OpenStreetMap e ruas, com limites publicados:** depois de transferir os dados do
-  OpenStreetMap de um país (nas Definições), os seus objetos aparecem neste mapa, desenhados neste
+- **Dados do OpenStreetMap e ruas, com limites publicados:** depois de o extrato do OpenStreetMap de um país ter sido **lido para os dados do mapa do aplicativo** (baixá-lo não basta: veja **OpenStreetMap** nas Definições), os seus objetos aparecem neste mapa, desenhados neste
   computador a partir desses dados — sem servidor de mosaicos nem outro anfitrião. O que uma vista
   desenha tem um teto, e os tetos são indicados, não escondidos:
   - até **8.000 objetos** numa vista são desenhados um a um; acima disso, são desenhados como
@@ -1080,7 +1079,7 @@ zoom ＋/－, zoom pela roda do mouse, arrastar para mover, ⛶ ampliar, e os se
   - as formas são simplificadas para cerca de um píxel de ecrã e, acima de **60.000 vértices**
     numa vista, cada forma é desenhada como o seu ponto;
   - ao aproximar até uma vista com **0,2 graus de largura ou menos**, o mapa desenha as **ruas** a
-    partir das vias transferidas, com os mesmos dois tetos (8.000 vias, 60.000 vértices). Acima de
+    partir das vias lidas para os dados do mapa, com os mesmos dois tetos (8.000 vias, 60.000 vértices). Acima de
     qualquer um, as classes de via menos importantes são omitidas, uma classe inteira de cada vez
     (os caminhos primeiro, as autoestradas por último), e a linha de estado do mapa nomeia cada
     classe omitida.
@@ -1514,12 +1513,13 @@ muda. Ela tem seis subabas:
     isso claramente em vez de mostrar um número.
 - **Mapa** — um **coroplético ooMap** de um indicador selecionável, com um seletor de
   ano/histórico; clique em um país para abrir o seu detalhe na subaba Países.
-- **Direito** — acompanhamento do **direito** (leis, diários oficiais, registros de propriedade intelectual) a partir de fontes oficiais
-  do mundo todo, observando como ele muda ao longo do tempo (as *mudanças são os dados*). Um **espelho
+- **Direito** — acompanha um **conjunto escolhido de documentos jurídicos oficiais** (leis, diários oficiais, registros de propriedade intelectual) e registra como cada um muda ao longo do tempo (as *mudanças são os dados*). Um **espelho
   de pesquisa**, nunca a fonte oficial de referência e **não é aconselhamento jurídico** — cada registro tem um link
   de volta ao seu diário oficial. Um catálogo mundial de fontes oficiais reais
   (`legislation.gov.uk`, EUR-Lex, Légifrance, govinfo, WIPO Lex, USPTO, EPO, …) vem carregado
-  por padrão. **Acompanhar alterações agora** obtém os documentos acompanhados através do
+  por padrão.
+  Uma fonte desse catálogo não é uma lei acompanhada: só os documentos da lista são, exceto os marcados como "não acompanhado". A tela informa, a partir das contagens guardadas, quantos documentos a lista contém (incluindo os que deixaram de ser acompanhados) e de quais jurisdições. O aplicativo ainda não reúne todas as leis de um país.
+  **Acompanhar alterações agora** obtém os documentos acompanhados através do
   coletor ético, guardando uma referência e depois **diferenças** honestas com um sinalizador de grande mudança; **Mudanças
   legais sinalizadas** as lista (jurisdição · título · Δ bytes · motivos) com as diferenças e
   um link para a fonte oficial. O resumo também apresenta uma Pista de **legislação-modelo**
@@ -1746,6 +1746,7 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
   que você configurou e é recusada no modo avião.
 - **OpenStreetMap:** escolha uma região do mapa (com uma estimativa datada em `~GB`) e baixe-a
   como uma tarefa retomável e pausável do gerenciador de tarefas (sujeita ao único popup de consentimento de rede).
+  **Baixar um extrato não o adiciona aos dados do mapa do aplicativo.** O aplicativo ainda não consegue ler um país pela primeira vez; isso está previsto para uma versão posterior. Enquanto nenhum país tiver sido lido, o download só pode oferecer uma prévia aproximada no mapa-múndi. Hoje, a primeira leitura é uma etapa manual de desenvolvedor, não um recurso com suporte: com o aplicativo parado, a partir da pasta do aplicativo e com o seu ambiente Python ativado, `python scripts/osm_ingest.py --extract PATH --country FR` (os downloads ficam na pasta `osm_regions` da pasta de dados do aplicativo; uma biblioteca criptografada também precisa da frase secreta em `OO_DB_PASSPHRASE`). Depois que um país é lido, seus lugares, estradas e edifícios podem ser mostrados no mapa.
 - **Boletins:** importe boletins como artigos — **anonimizados na ingestão** (o
   destinatário nunca é armazenado, ecos do destinatário são ocultados, parâmetros de rastreamento conhecidos são removidos (tokens próprios de cada destinatário podem permanecer num link)
   e invólucros de rastreamento do lado do servidor são sinalizados; **nada é baixado nunca**, então importar
@@ -3217,11 +3218,10 @@ de revisão; nada é buscado até o acompanhamento rodar.
 
 ## Direito mundial — acompanhamento de alterações de leis, diários oficiais e PI
 
-> **Status:** `0.06` Fase E — entregue. A vertical do §5: uma "Wikipedia do direito".
+> **Status:** `0.06` Fase E. O acompanhamento de alterações de um conjunto escolhido de documentos está entregue; reunir todas as leis de um país ainda não foi construído (veja abaixo).
 > Reaproveita o motor de acompanhamento de alterações (`src/wiki`) e os motores compartilhados de `src/signals/`.
 
-Reunir o **direito** — leis, legislação, diários oficiais, registros de PI — de
-fontes oficiais do mundo inteiro, e **acompanhar como ele muda ao longo do tempo**. O direito é público em
+Acompanhar um conjunto escolhido de **documentos jurídicos oficiais** — leis, legislação, diários oficiais, registros de PI — e **como cada um muda ao longo do tempo**. O direito é público em
 muitos países e muda por emenda, então os dados *são o diff*: o que mudou e quando.
 
 ### Ativado por padrão — um catálogo mundial de fontes oficiais reais

@@ -1068,8 +1068,7 @@ zoom ＋/－, zoom dengan roda tetikus, geser dengan seret, ⛶ perbesar, dan pe
   proksi, bukan server).
 - **Garis pantai & perbatasan sudah disertakan:** geometri negara/garis pantai disertakan bersama aplikasi
   (Natural Earth, disederhanakan) — tidak ada yang perlu dibangun, tidak ada perbatasan yang direka.
-- **Data OpenStreetMap dan jalan, dengan batas yang dipublikasikan:** setelah Anda mengunduh data
-  OpenStreetMap suatu negara (di Pengaturan), objek-objeknya muncul di peta ini, digambar di
+- **Data OpenStreetMap dan jalan, dengan batas yang dipublikasikan:** setelah ekstrak OpenStreetMap suatu negara **dibaca ke data peta aplikasi** (mengunduhnya saja tidak cukup: lihat **OpenStreetMap** di Pengaturan), objek-objeknya muncul di peta ini, digambar di
   komputer ini dari data tersebut — tanpa server ubin, tanpa host lain. Jumlah yang digambar satu
   tampilan dibatasi, dan batasnya dinyatakan, tidak disembunyikan:
   - hingga **8.000 objek** dalam satu tampilan digambar satu per satu; lebih dari itu digambar
@@ -1077,7 +1076,7 @@ zoom ＋/－, zoom dengan roda tetikus, geser dengan seret, ⛶ perbesar, dan pe
   - bentuk disederhanakan hingga sekitar satu piksel layar, dan di atas **60.000 verteks** dalam
     satu tampilan setiap bentuk digambar sebagai titiknya;
   - saat diperbesar ke tampilan **selebar 0,2 derajat atau kurang**, peta menggambar **jalan** dari
-    ruas jalan yang diunduh dengan dua batas yang sama (8.000 ruas, 60.000 verteks). Di atas salah
+    ruas jalan yang dibaca ke data peta dengan dua batas yang sama (8.000 ruas, 60.000 verteks). Di atas salah
     satunya, kelas jalan yang paling tidak penting ditinggalkan satu kelas utuh setiap kali
     (jalan setapak lebih dulu, jalan tol terakhir), dan baris status peta menyebut setiap kelas
     yang ditinggalkan.
@@ -1510,12 +1509,13 @@ berubah. Tab ini memiliki enam subtab:
     hal itu secara terus terang alih-alih menampilkan angka.
 - **Peta** — **choropleth ooMap** dari indikator yang dapat dipilih dengan pemilih
   tahun/riwayat; klik sebuah negara untuk membuka detailnya di subtab Negara.
-- **Hukum** — melacak **hukum** (undang-undang, lembaran negara, catatan kekayaan intelektual) dari sumber resmi
-  di seluruh dunia, memantau bagaimana ia berubah seiring waktu (*perubahannya adalah data*). Sebuah **cermin
+- **Hukum** — mengikuti **sekumpulan dokumen hukum resmi yang dipilih** (undang-undang, lembaran negara, catatan kekayaan intelektual) dan mencatat bagaimana masing-masing berubah seiring waktu (*perubahannya adalah data*). Sebuah **cermin
   riset**, tidak pernah menjadi sumber otoritatif dan **bukan nasihat hukum** — setiap catatan menautkan
   kembali ke lembaran negara resminya. Katalog sumber resmi nyata di seluruh dunia
   (`legislation.gov.uk`, EUR-Lex, Légifrance, govinfo, WIPO Lex, USPTO, EPO, …) disediakan
-  secara bawaan. **Lacak perubahan sekarang** mengambil dokumen yang dilacak melalui pengambil
+  secara bawaan.
+  Sumber di katalog itu bukan berarti undang-undang yang diikuti: hanya dokumen dalam daftar yang diikuti, kecuali yang ditandai "tidak dilacak". Layar menyatakan, dari hitungan yang tersimpan, berapa dokumen yang ada dalam daftar (termasuk yang pelacakannya dihentikan) dan untuk yurisdiksi mana. Aplikasi ini belum mengumpulkan semua undang-undang suatu negara.
+  **Lacak perubahan sekarang** mengambil dokumen yang dilacak melalui pengambil
   etis, menyimpan versi dasar lalu **diff** yang jujur dengan tanda perubahan besar; **Perubahan
   hukum yang ditandai** mencantumkannya (yurisdiksi · judul · Δ bita · alasan) dengan diff dan
   tautan ke sumber resmi. Ringkasan juga memunculkan Petunjuk **legislasi-model**
@@ -1742,6 +1742,7 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
   transport yang Anda konfigurasi dan ditolak dalam mode pesawat.
 - **OpenStreetMap:** pilih wilayah peta (dengan perkiraan `~GB` bertanggal) dan unduh
   sebagai tugas pengelola tugas yang dapat dilanjutkan dan dijeda (dijaga oleh satu-satunya dialog persetujuan jaringan).
+  **Mengunduh ekstrak tidak menambahkannya ke data peta aplikasi.** Aplikasi belum dapat membaca suatu negara untuk pertama kali; ini direncanakan untuk versi mendatang. Selama belum ada negara yang dibaca, unduhan hanya dapat memberikan pratinjau kasar di peta dunia. Saat ini pembacaan pertama adalah langkah manual untuk pengembang, bukan fitur yang didukung: saat aplikasi berhenti, dari folder aplikasi dan dengan lingkungan Python-nya aktif, `python scripts/osm_ingest.py --extract PATH --country FR` (unduhan ada di folder `osm_regions` dalam folder data aplikasi; pustaka terenkripsi juga memerlukan frasa sandi di `OO_DB_PASSPHRASE`). Setelah suatu negara dibaca, tempat, jalan, dan bangunannya dapat ditampilkan di peta.
 - **Buletin:** impor buletin sebagai artikel — **dianonimkan saat penyerapan** (penerima
   tidak pernah disimpan, gema penerima disamarkan, parameter pelacak yang dikenal dibuang (token khusus tiap penerima bisa tersisa di tautan),
   dan pembungkus pelacak sisi server ditandai; **tidak ada yang pernah diambil dari jaringan**, sehingga mengimpor
@@ -3211,11 +3212,10 @@ revisi publik; tidak ada yang diambil sampai pelacakan berjalan.
 
 ## Hukum dunia — pelacakan perubahan untuk undang-undang, lembaran negara & HKI
 
-> **Status:** `0.06` Fase E — sudah dirilis. Vertikal §5: sebuah "Wikipedia untuk hukum."
+> **Status:** `0.06` Fase E. Pelacakan perubahan untuk sekumpulan dokumen yang dipilih sudah dirilis; pengumpulan semua undang-undang suatu negara belum dibangun (lihat di bawah).
 > Memakai ulang mesin pelacakan perubahan (`src/wiki`) dan mesin bersama `src/signals/`.
 
-Menghimpun **hukum** — undang-undang, peraturan perundang-undangan, lembaran negara resmi, catatan HKI — dari
-sumber resmi di seluruh dunia, dan **melacak bagaimana hukum itu berubah dari waktu ke waktu**. Hukum bersifat publik di
+Mengikuti sekumpulan **dokumen hukum resmi** yang dipilih — undang-undang, peraturan perundang-undangan, lembaran negara resmi, catatan HKI — dan **melacak bagaimana masing-masing berubah dari waktu ke waktu**. Hukum bersifat publik di
 banyak negara dan berubah melalui amandemen, sehingga datanya *adalah diff itu sendiri*: apa yang berubah, kapan.
 
 ### Aktif secara bawaan — katalog sumber resmi nyata dari seluruh dunia

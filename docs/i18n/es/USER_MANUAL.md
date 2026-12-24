@@ -1099,8 +1099,7 @@ zoom ＋/－, zoom con la rueda, desplazamiento arrastrando, ⛶ ampliar y los s
   proxy, no el servidor).
 - **Las costas y fronteras vienen incluidas:** la geometría de países y costas se distribuye con la aplicación
   (Natural Earth, simplificada): no hay nada que generar y no se inventa ninguna frontera.
-- **Datos de OpenStreetMap y calles, con límites publicados:** una vez descargados los datos
-  de OpenStreetMap de un país (en Ajustes), sus objetos aparecen en este mapa, dibujados en este
+- **Datos de OpenStreetMap y calles, con límites publicados:** una vez que el extracto de OpenStreetMap de un país se ha **leído en los datos del mapa de la aplicación** (descargarlo no basta: véase **OpenStreetMap** en Ajustes), sus objetos aparecen en este mapa, dibujados en este
   ordenador a partir de esos datos — sin servidor de teselas ni otro host. Lo que dibuja una vista
   tiene un tope, y los topes se indican, no se ocultan:
   - hasta **8.000 objetos** en una vista se dibujan uno a uno; si hay más, se dibujan como
@@ -1108,7 +1107,7 @@ zoom ＋/－, zoom con la rueda, desplazamiento arrastrando, ⛶ ampliar y los s
   - las formas se simplifican a cerca de un píxel de pantalla y, por encima de **60.000 vértices**
     en una vista, cada forma se dibuja como su punto;
   - al acercarse a una vista de **0,2 grados de ancho o menos**, el mapa dibuja las **calles** a
-    partir de las vías descargadas, con los mismos dos topes (8.000 vías, 60.000 vértices). Si se
+    partir de las vías leídas en los datos del mapa, con los mismos dos topes (8.000 vías, 60.000 vértices). Si se
     supera alguno, se omiten las clases de vía menos importantes, una clase entera cada vez (los
     senderos primero, las autopistas al final), y la línea de estado del mapa nombra cada clase
     omitida.
@@ -1544,11 +1543,11 @@ Tiene seis subpestañas:
     claramente en lugar de mostrar una cifra.
 - **Mapa**: un **mapa de coropletas ooMap** de un indicador seleccionable, con un selector de año e
   historial; haga clic en un país para abrir su detalle en la subpestaña Países.
-- **Derecho**: seguimiento del **derecho** (leyes, boletines oficiales, registros de propiedad intelectual) a partir de fuentes oficiales
-  de todo el mundo, observando cómo cambia con el tiempo (los *cambios son los datos*). Es un **espejo
+- **Derecho**: sigue un **conjunto elegido de documentos jurídicos oficiales** (leyes, boletines oficiales, registros de propiedad intelectual) y registra cómo cambia cada uno con el tiempo (los *cambios son los datos*). Es un **espejo
   de investigación**, nunca la fuente oficial y **no constituye asesoramiento jurídico**: cada registro enlaza
   a su boletín oficial. Por defecto se carga un catálogo mundial de fuentes oficiales reales
   (`legislation.gov.uk`, EUR-Lex, Légifrance, govinfo, WIPO Lex, USPTO, EPO, …).
+  Una fuente de ese catálogo no es una ley seguida: solo lo son los documentos de la lista, salvo los marcados «no rastreado». La pantalla indica, según los recuentos guardados, cuántos documentos contiene la lista (incluidos los que ya no se siguen) y de qué jurisdicciones. La aplicación aún no reúne todas las leyes de un país.
   **Rastrear cambios ahora** descarga los documentos seguidos mediante el descargador
   ético, guardando una referencia y después **diferencias** fieles, con una marca para los cambios grandes; **Cambios
   legales señalados** los enumera (jurisdicción · título · Δ bytes · motivos) con las diferencias y
@@ -1776,6 +1775,7 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
   usted haya configurado y se rechaza en modo avión.
 - **OpenStreetMap:** elija una región del mapa (con una estimación fechada en `~GB`) y descárguela
   como una tarea del administrador de tareas reanudable y que se puede pausar (sujeta a la única ventana de consentimiento de red).
+  **Descargar un extracto no lo añade a los datos del mapa de la aplicación.** La aplicación aún no puede leer un país por primera vez; está previsto para una versión posterior. Mientras no se haya leído ningún país, la descarga solo puede ofrecer una vista previa aproximada en el mapa del mundo. Hoy, la primera lectura es un paso manual de desarrollador, no una función admitida: con la aplicación detenida, desde la carpeta de la aplicación y con su entorno de Python activado, `python scripts/osm_ingest.py --extract PATH --country FR` (las descargas están en la carpeta `osm_regions` de la carpeta de datos de la aplicación; una biblioteca cifrada necesita además la frase de contraseña en `OO_DB_PASSPHRASE`). Una vez leído un país, sus lugares, carreteras y edificios pueden mostrarse en el mapa.
 - **Boletines:** importe boletines como artículos, **anonimizados en la ingesta** (el
   destinatario nunca se guarda, las repeticiones del destinatario se ocultan, los parámetros de rastreo conocidos se eliminan (los tokens propios de cada destinatario pueden quedar en un enlace)
   y los envoltorios de rastreo del lado del servidor se señalan; **nunca se descarga nada**, así que importar
@@ -3267,12 +3267,11 @@ almacenamos datos públicos de revisiones; no se obtiene nada hasta que se ejecu
 
 ## Derecho mundial: seguimiento de cambios en leyes, boletines oficiales y PI
 
-> **Estado:** `0.06` Fase E: publicada. La vertical del §5: una «Wikipedia del derecho».
+> **Estado:** `0.06` Fase E. El seguimiento de cambios de un conjunto elegido de documentos está publicado; reunir todas las leyes de un país aún no está construido (véase más abajo).
 > Reutiliza el motor de seguimiento de cambios (`src/wiki`) y los motores compartidos de
 > `src/signals/`.
 
-Reunir el **derecho** (leyes, legislación, boletines oficiales, registros de PI) a partir de
-fuentes oficiales de todo el mundo, y **seguir cómo cambia con el tiempo**. El derecho es público en
+Seguir un conjunto elegido de **documentos jurídicos oficiales** (leyes, legislación, boletines oficiales, registros de PI) y **cómo cambia cada uno con el tiempo**. El derecho es público en
 muchos países y cambia mediante enmiendas, así que los datos *son la diferencia*: qué cambió y
 cuándo.
 
