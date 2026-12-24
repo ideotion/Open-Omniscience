@@ -4,10 +4,9 @@ What a proxy address must look like, and the secret one carries.
 Open Omniscience - Global Intelligence Platform for Investigative Journalism
 Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 
-A proxy address can hold a password (``socks5h://user:password@host:port``). An address the network libraries cannot read
-is quoted whole in their error, so :func:`problem` is asked before any of them sees it: at save, and again where a transport
-is built, because an address can also come from an older version's settings or from the environment. :func:`secrets_of` names
-what ``src.monitoring.secret_scrub`` takes out of every record the app writes, whatever shape the address has.
+A proxy address can hold a password (``socks5h://user:password@host:port``). :func:`problem` is asked at save, and again where a
+transport is built, because an address can also come from an older version's settings or from the environment. :func:`secrets_of`
+names what ``src.monitoring.secret_scrub`` takes out of every record the app writes, whatever shape the address has.
 
 Pure and import-free (the standard library and urllib3's own parser): nothing here reads a setting, logs or raises, and no
 answer quotes any part of the address.
@@ -58,7 +57,7 @@ def problem(address: str | None) -> str | None:
         if not (host_port and parse_url(address).host):
             return "unreadable"
         return None
-    except Exception:  # noqa: BLE001 - the parser's own refusal quotes the address: only that it cannot be read leaves here
+    except Exception:  # noqa: BLE001 - only that it cannot be read leaves here
         return "unreadable"
 
 
@@ -80,8 +79,8 @@ def secrets_of(address: str | None) -> tuple[str, ...]:
             return ()
         user, colon, password = userinfo.partition(":")
         secret = password if colon else (user if len(user) >= 12 else "")
-        # A library that stops at the first "/", "?" or "#" quotes the piece before it, so the pieces count too.
-        pieces = [secret, unquote(secret), *re.split(r"[/?#@]", secret)]
+        # The pieces around a "/", "?", "#" or a control character count too: an address can be read as ending at one.
+        pieces = [secret, unquote(secret), *re.split(r"[/?#@\x00-\x1f\x7f]", secret)]
         return tuple(dict.fromkeys(p for p in pieces if p))
     except Exception:  # noqa: BLE001
         return ()

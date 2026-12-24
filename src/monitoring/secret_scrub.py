@@ -247,8 +247,7 @@ _JOB_TOKENS = iter(range(1, 1 << 62))
 
 def hold_proxy_secrets(*secrets: str) -> None:
     """From now until the app ends, every net that reads what the process holds (:func:`held_passphrases`) also takes these out: the
-    password of a proxy address, which a network library quotes with the address when it cannot read it. Called by every read of the
-    safety settings, so it costs nothing when nothing is new. One that was replaced stays: an older record can still hold it. One
+    password of a proxy address. Called by every read of the safety settings, so it costs nothing when nothing is new. One that was replaced stays: an older record can still hold it. One
     under :data:`MIN_SECRET_CHARS` is not held, for the reason :func:`holding` gives. Never raises."""
     global _PROXY_HELD
     try:
@@ -567,8 +566,7 @@ def _walk(value: Any, forms: tuple[str, ...]) -> Any:
 
 
 #: The name and password of an address in a text, for one nothing holds any more (a line written before the address was replaced):
-#: everything up to the last ``@`` after one of the sentences that quote a whole address (two of the network libraries', one an earlier
-#: version wrote), and, wherever it stands, ``scheme://name:password@``.
+#: everything up to the last ``@`` after one of these sentences, and, wherever it stands, ``scheme://name:password@``.
 _QUOTED_ADDRESS = re.compile(
     r"((?:Unable to determine SOCKS version from|Failed to parse:|not a SOCKS proxy \(refused, no downgrade\):) ?)[^\n\"\\]*@"
     r"|(://)[^\s/?#:@\"'\\]*:[^\s@\"'\\]*@"

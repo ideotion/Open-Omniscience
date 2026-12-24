@@ -1315,7 +1315,7 @@ class EthicalFetcher:
             from src.safety.proxy_address import problem_text
 
             why = problem_text(proxy)
-            if why:  # never handed to the network library, whose error would quote the address
+            if why:
                 raise ValueError(why)
         self.proxy = names_at_proxy(proxy) if proxy else None  # names are looked up by the proxy (row 1327)
         # C10 (2026-07-24 throughput brief, §6b): an operator-run SOCKS pool.

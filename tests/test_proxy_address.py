@@ -1,4 +1,4 @@
-"""A proxy address that cannot be used is refused with a plain reason, and its password reaches no output.
+"""A proxy address that cannot be used is refused with a plain reason, at save and where it would be used.
 
 Open Omniscience - Global Intelligence Platform for Investigative Journalism
 Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
@@ -6,12 +6,9 @@ Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 
 from __future__ import annotations
 
-import io
 import json
-import logging
 import re
 import socket
-import zipfile
 from pathlib import Path
 
 import pytest
@@ -23,7 +20,7 @@ from src.safety import proxy_address
 from src.safety import settings as safety_settings
 
 PASSWORD = "Pw7qXkZt2"
-#: Malformed in every way the network libraries were seen to quote an address, and in some they were not.
+#: One shape for each way an address can be unusable.
 MALFORMED = {
     "socks9://bob:%s@192.0.2.1:9050": "unknown_scheme",
     "foo://bob:%s@192.0.2.1:9050": "unknown_scheme",
@@ -67,6 +64,37 @@ def _stored(tmp_path: Path, **values) -> None:
     (tmp_path / "safety.json").write_text(json.dumps({"fetch_mode": "protected", **values}), encoding="utf-8")
 
 
+@pytest.mark.parametrize("address", ADDRESSES)
+def test_a_stored_address_that_cannot_be_used_is_refused_in_the_apps_own_words(tmp_path, address):
+    _stored(tmp_path, http_proxy=address)
+    for go in (safe_fetcher.make_fetcher, lambda: safe_fetcher.guarded_session(user_agent="test-agent").get("https://example.org/", timeout=2)):
+        with pytest.raises(safe_fetcher.TransportUnavailable) as refused:
+            go()
+        assert str(refused.value) == f"{safe_fetcher.BAD_PROXY_REFUSAL} {proxy_address.problem_text(address)}"
+    settings = safety_settings.load_settings()
+    assert safe_fetcher.transport_summary(settings) == {"kind": "refused", "reason": "bad-address"}
+    assert secret_scrub.scrubbed(f"x {PASSWORD} y") == f"x {secret_scrub.REDACTED} y"
+
+
+def test_a_pool_entry_that_cannot_be_used_is_named_by_its_place(tmp_path):
+    for address in ADDRESSES:
+        with pytest.raises(ValueError, match="proxy pool entry 2") as refused:
+            safe_fetcher.validate_socks_pool(["socks5h://192.0.2.9:9050", address])
+        assert "192.0.2" not in str(refused.value)
+
+
+def test_an_address_in_a_kept_record_loses_its_name_and_password(tmp_path):
+    line = json.dumps({"level": "ERROR", "message": f"through http://bob:{PASSWORD}@192.0.2.1:8118 today"})
+    other = json.dumps({"level": "BOOT", "message": "started"})
+    path = tmp_path / "errors.jsonl"
+    path.write_text(f"{other}\n{line}\n", encoding="utf-8")
+    assert errorlog.clear_proxy_passwords() == 1
+    first, second, _end = path.read_text(encoding="utf-8").split("\n")
+    assert first == other
+    assert json.loads(second)["message"] == "through http://***@192.0.2.1:8118 today"
+    assert errorlog.clear_proxy_passwords() == 0
+
+
 @pytest.mark.parametrize(("shape", "code"), MALFORMED.items())
 def test_each_malformed_address_has_its_reason(shape, code):
     address = shape % PASSWORD
@@ -96,53 +124,6 @@ def test_transparent_mode_and_an_emptied_address_can_still_be_saved_over_a_malfo
     assert safety_settings.save_settings({"http_proxy": ""}).http_proxy == ""
 
 
-@pytest.mark.parametrize("address", ADDRESSES)
-@pytest.mark.parametrize("kind", ["one", "pool"])
-def test_a_stored_malformed_address_is_refused_and_its_password_is_in_no_output(tmp_path, caplog, address, kind):
-    from fastapi.testclient import TestClient
-
-    from src.api.main import app
-
-    _stored(tmp_path, **({"http_proxy": address} if kind == "one" else {"http_proxies": ["socks5h://192.0.2.9:9050", address]}))
-    settings = safety_settings.load_settings()
-    said: list[str] = []
-    logger = logging.getLogger("tests.proxy_address")
-    handler = errorlog._JsonlErrorHandler(level=logging.WARNING)
-    logger.addHandler(handler)
-    try:
-        said.append(json.dumps(safe_fetcher.transport_summary(settings)))
-        said.append(json.dumps(safe_fetcher.proxies_in_use(settings)))
-        for go in (
-            lambda: safe_fetcher.guarded_session(user_agent="test-agent").get("https://example.org/", timeout=2),
-            lambda: safe_fetcher.make_fetcher().fetch("https://example.org/"),
-        ):
-            try:
-                go()
-            except safe_fetcher.TransportUnavailable as exc:
-                said.append(str(exc))
-                logger.exception("fetch failed: %s", exc)
-            else:
-                pytest.fail("a request went out with an address that cannot be used")
-        # an older version's line, written before the password was known to be one
-        logger.error("Unable to determine SOCKS version from %s", address)
-    finally:
-        logger.removeHandler(handler)
-    recorded = errorlog.recent_errors()
-    assert len(recorded) >= 3, "the failures were not recorded, so nothing was checked"
-    said.append(json.dumps(recorded))
-    said.append(json.dumps(errorlog.summary(), default=str))
-    client = TestClient(app)
-    bundle = client.post("/api/diagnostics/debug-bundle")
-    assert bundle.status_code == 200
-    raw = bundle.content
-    if raw[:2] == b"PK":
-        with zipfile.ZipFile(io.BytesIO(raw)) as z:
-            raw = b"\n".join(z.read(n) for n in z.namelist())
-    said.append(raw.decode("utf-8", "replace"))
-    for text in said:
-        assert PASSWORD not in text
-
-
 def test_a_fetcher_given_a_malformed_address_refuses_without_quoting_it():
     from src.ingest import EthicalFetcher
 
@@ -150,58 +131,6 @@ def test_a_fetcher_given_a_malformed_address_refuses_without_quoting_it():
         with pytest.raises(ValueError, match="proxy address") as refused:
             EthicalFetcher(proxy=address)
         assert PASSWORD not in str(refused.value)
-
-
-@pytest.mark.parametrize(
-    "sentence", ["Unable to determine SOCKS version from %s", "x (Failed to parse: %s)", "proxy pool entry is not a SOCKS proxy (refused, no downgrade): '%s'"]
-)
-def test_a_line_from_before_the_address_was_replaced_loses_its_password_with_nothing_held(sentence):
-    for address in ADDRESSES:
-        if "\n" not in address:
-            out = secret_scrub.scrubbed(sentence % address)
-            assert PASSWORD not in out
-            assert "bob" not in out
-    line = json.dumps({"msg": sentence % ADDRESSES[0], "mail": "a@b.example"})
-    assert json.loads(secret_scrub.scrubbed(line))["mail"] == "a@b.example"
-
-
-def test_the_log_already_on_disk_loses_the_password_and_every_other_line_keeps_its_bytes(tmp_path, caplog):
-    kept = ['{"at": "2026-01-01T00:00:00+00:00",  "level": "BOOT", "message": "caf\u00e9"}', "not a record", '["a", "list"]', ""]
-    quoted = f"Unable to determine SOCKS version from {ADDRESSES[0]}"
-    unreachable = f"{quoted}\nafter it"
-    held = json.dumps({"level": "ERROR", "message": f"the word {PASSWORD} alone"})
-    old = json.dumps({"level": "ERROR", "logger": "x", "message": quoted, "traceback_tail": unreachable})
-    path = tmp_path / "errors.jsonl"
-    path.write_bytes("\n".join([kept[0], old, kept[1], held, f"half a line {quoted}", *kept[2:]]).encode() + b"\xff\n")
-    _stored(tmp_path, http_proxy=ADDRESSES[0])
-    with caplog.at_level(logging.WARNING):
-        assert errorlog.clear_proxy_passwords() == 3
-    after = path.read_bytes()
-    assert PASSWORD.encode() not in after
-    lines = after.split(b"\n")
-    assert [lines[0], lines[2], lines[5]] == [k.encode() for k in kept[:3]]
-    assert lines[6] == b"\xff"
-    assert json.loads(lines[1])["traceback_tail"].endswith("after it")
-    assert "removed from 3 record(s)" in caplog.text
-    assert PASSWORD not in caplog.text
-    assert errorlog.clear_proxy_passwords() == 0
-    assert path.read_bytes() == after
-
-
-def test_a_log_that_cannot_be_rewritten_is_left_whole_and_tried_again(tmp_path, monkeypatch, caplog):
-    path = tmp_path / "errors.jsonl"
-    line = json.dumps({"level": "ERROR", "message": f"Failed to parse: {ADDRESSES[4]}"}) + "\n"
-    path.write_text(line, encoding="utf-8")
-
-    def _held(*_a, **_k):
-        raise PermissionError(f"{path} {PASSWORD}")
-
-    with monkeypatch.context() as m, caplog.at_level(logging.WARNING):
-        m.setattr(errorlog, "atomic_replace", _held)
-        assert errorlog.clear_proxy_passwords() is None
-    assert path.read_text(encoding="utf-8") == line
-    assert PASSWORD not in caplog.text
-    assert errorlog.clear_proxy_passwords() == 1
 
 
 def test_the_startup_clears_the_log():

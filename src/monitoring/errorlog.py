@@ -179,8 +179,7 @@ def _trim(path: Path) -> None:
 
 
 def clear_proxy_passwords() -> int | None:
-    """Take the password of a proxy address out of the records already on disk (an earlier version could write one), and return how many
-    records changed, or ``None`` when the journal could not be read or rewritten: the next start tries again. Runs at every start, and
+    """Take the password of a proxy address out of the records already on disk, and return how many records changed, or ``None`` when the journal could not be read or rewritten: the next start tries again. Runs at every start, and
     after the first finds nothing: the file is bounded (:func:`_append` trims it), so that costs one read. Only a line that holds one is
     rewritten; every other keeps its bytes. The count is logged, never a value."""
     changed = 0
