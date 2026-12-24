@@ -1079,6 +1079,28 @@ def _distinct_articles(session, ids) -> int:
     return len(seen)
 
 
+def _keyword_points(
+    session, keyword_id: int, *, bucket: str, country: str | None, lo: date | None = None, hi: date | None = None
+) -> list[dict]:
+    """One keyword's mentions per ``bucket``, oldest first; over the days ``[lo, hi]`` alone when they are given."""
+    q = session.query(KeywordMentionRead.observed_on, func.sum(KeywordMentionRead.count)).filter(
+        KeywordMentionRead.keyword_id == keyword_id,
+        KeywordMentionRead.observed_on.isnot(None),
+        not_counted(KeywordMentionRead.article_id),  # R101
+    )
+    if lo is not None:
+        q = q.filter(KeywordMentionRead.observed_on >= lo)
+    if hi is not None:
+        q = q.filter(KeywordMentionRead.observed_on <= hi)
+    if country:
+        q = q.filter(KeywordMentionRead.country == country.lower())
+    buckets: dict[str, int] = {}
+    for d, c in q.group_by(KeywordMentionRead.observed_on):
+        key = _bucket_key(d, bucket)
+        buckets[key] = buckets.get(key, 0) + int(c or 0)
+    return [{"date": k, "count": v} for k, v in sorted(buckets.items())]
+
+
 def trend(
     session,
     term: str,
@@ -1138,18 +1160,7 @@ def trend(
     kw = resolve_keyword(session, term, exact=True)
     if kw is None:
         return {"term": term, "resolved": None, "points": [], "total": 0, "articles": 0}
-    q = session.query(KeywordMentionRead.observed_on, func.sum(KeywordMentionRead.count)).filter(
-        KeywordMentionRead.keyword_id == kw.id,
-        KeywordMentionRead.observed_on.isnot(None),
-        not_counted(KeywordMentionRead.article_id),  # R101
-    )
-    if country:
-        q = q.filter(KeywordMentionRead.country == country.lower())
-    rows = q.group_by(KeywordMentionRead.observed_on).all()
-    buckets: dict[str, int] = {}
-    for d, c in rows:
-        buckets[_bucket_key(d, bucket)] = buckets.get(_bucket_key(d, bucket), 0) + int(c or 0)
-    points = [{"date": k, "count": v} for k, v in sorted(buckets.items())]
+    points = _keyword_points(session, kw.id, bucket=bucket, country=country)
     articles = _distinct_articles(session, [kw.id])
     single: dict[str, Any] = {
         "term": term,
@@ -3261,22 +3272,21 @@ def _window_daily_series(
 ) -> list[dict]:
     """Daily mention-count series for ``term`` over the last ``days`` days.
 
-    REUSES :func:`trend` (bucket="day") so the numbers match the existing trend
-    chart exactly, then slices its full-history points to this window's date range
-    ``[today - days, today]``. Counts only, no interpolation: only days that carry
-    mentions appear (zero-count days are omitted, exactly as :func:`trend` does).
+    The same read as :func:`trend` (bucket="day", :func:`_keyword_points`), so the numbers match the
+    existing trend chart exactly, over this window's days ``[today - days, today]`` alone: a common word's
+    whole history was read, and its articles counted, for each of Home's sparklines (row 1535). Counts only,
+    no interpolation: only days that carry mentions appear (zero-count days are omitted, as :func:`trend` does).
 
     ``today`` is injectable so a caller can slice the series and describe its axis
     (``supergroup_stats.series_window``) against ONE date. Two unsynchronised calls
     to ``date.today()`` either side of midnight describe different windows, and the
     chart would then be drawn on an axis its own points do not belong to.
     """
-    day_keys = trend(session, term, bucket="day", country=country)["points"]
     today = today or date.today()
-    lo = (today - timedelta(days=days)).isoformat()
-    hi = today.isoformat()
-    # ISO date strings (YYYY-MM-DD) sort chronologically, so a string range is exact.
-    return [p for p in day_keys if lo <= p["date"] <= hi]
+    kw = resolve_keyword(session, term, exact=True)
+    if kw is None:
+        return []
+    return _keyword_points(session, kw.id, bucket="day", country=country, lo=today - timedelta(days=days), hi=today)
 
 
 #: The most (keyword, article) pairs one trending window's undated read may return before its cards say "not counted".

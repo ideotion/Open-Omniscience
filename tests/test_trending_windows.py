@@ -101,3 +101,24 @@ def test_trending_windows_endpoint(tmp_path):
             assert data["method"] and data["caveat"]
     finally:
         app.dependency_overrides.clear()
+
+
+def test_a_sparkline_reads_its_own_days_and_shows_what_the_chart_shows(tmp_path):
+    """Row 1535: a common word's whole history was read for each of Home's sparklines; the figures are the chart's."""
+    from sqlalchemy import event
+
+    Sess = _seed(tmp_path)
+    today = date.today()
+    with Sess() as s:
+        asked: list[tuple] = []
+        event.listen(s.get_bind(), "before_cursor_execute", lambda _c, _cur, sql, params, *_: asked.append((sql, params)))
+        for days in (1, 7, 30):
+            lo = today - timedelta(days=days)
+            asked.clear()
+            series = q._window_daily_series(s, "steady", days=days, today=today)
+            reads = [params for sql, params in asked if "sum(" in sql]
+            assert len(reads) == 1 and lo.isoformat() in reads[0] and today.isoformat() in reads[0]
+            whole = q.trend(s, "steady", bucket="day")["points"]
+            assert series == [p for p in whole if lo.isoformat() <= p["date"] <= today.isoformat()] and series
+        assert len(whole) > len(series)
+        assert q._window_daily_series(s, "no such word", days=7) == []
