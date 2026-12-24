@@ -50,21 +50,21 @@ A conceção do Software garante, **por construção**:
 
 **O que o Software contacta depois de o Utilizador aceitar ficar online:**
 
-- as **fontes que o Utilizador ativou**, sítios que examina como possíveis novas fontes
-  e, por predefinição, **serviços públicos de informação**: Wikidata, Wikipédia,
-  editores de estatísticas e de dados de mercado, calendários, alertas de sismos e
-  catástrofes, e editores oficiais de textos legais. Estes pedidos solicitam dados
-  públicos; como qualquer ligação, mostram a cada serviço o que é pedido e o endereço IP
-  do Utilizador (ou o do proxy ou do Tor, se for utilizado);
+- as **fontes que o Utilizador ativou**, sítios que o Software examina como possíveis
+  novas fontes e, por predefinição, **serviços públicos de informação**: Wikidata,
+  Wikipédia, editores de estatísticas e de dados de mercado, calendários, alertas de
+  sismos e catástrofes, e editores oficiais de textos legais. Estes pedidos solicitam
+  dados públicos; como qualquer ligação, mostram a cada serviço o que é pedido e o
+  endereço IP do Utilizador (ou o do proxy ou do Tor, se for utilizado);
 - **algumas funções que o Utilizador inicia ou ativa enviam algo mais**: os
-  identificadores (DOI) dos artigos médicos conservados à Crossref; um tema escrito pelo
-  Utilizador ao DuckDuckGo; um lugar, arredondado a 0,1 grau, e datas ao Open-Meteo;
-  palavras-chave, nomes de fontes e identificadores de itens ao Wikidata; uma impressão
-  criptográfica ao OpenTimestamps; as credenciais do Utilizador ao seu próprio servidor
-  de correio; o token de acesso do Hugging Face guardado na máquina, se existir, ao
-  Hugging Face quando um modelo de IA é transferido de lá. As restantes transferências
-  (mapas, clima, artigos médicos, dados de conflitos, modelos de IA, atualizações) pedem
-  ficheiros públicos.
+  identificadores (DOI) dos artigos médicos conservados, à Crossref; um tema escrito
+  pelo Utilizador, ao DuckDuckGo; um lugar, arredondado a 0,1 grau, e datas ao
+  Open-Meteo; palavras-chave, nomes de fontes e identificadores de itens ao Wikidata;
+  uma impressão digital criptográfica ao OpenTimestamps; as credenciais do Utilizador ao
+  seu próprio servidor de correio; o token de acesso do Hugging Face guardado na
+  máquina, se existir, ao Hugging Face quando um modelo de IA é transferido de lá. As
+  restantes transferências (mapas, clima, artigos médicos, dados de conflitos, modelos
+  de IA, atualizações) pedem ficheiros públicos.
 
 A janela de consentimento de rede enumera estes sítios antes de o Utilizador aceitar; o
 [`SECURITY.md`](../../SECURITY.md) apresenta a lista completa, com o que desencadeia

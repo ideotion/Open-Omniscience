@@ -51,15 +51,16 @@ El diseño del Software garantiza, **por construcción**:
 
 **Con qué contacta el Software una vez que el Usuario ha aceptado conectarse:**
 
-- las **fuentes que el Usuario ha activado**, sitios que examina como posibles fuentes
-  nuevas y, de forma predeterminada, **servicios públicos de información**: Wikidata,
-  Wikipedia, editores de estadísticas y de datos de mercado, calendarios, alertas de
-  terremotos y catástrofes, y editores oficiales de textos legales. Estas solicitudes
-  piden datos públicos; como cualquier conexión, muestran a cada servicio lo que se
-  solicita y la dirección IP del Usuario (o la del proxy o de Tor, si se utiliza);
+- las **fuentes que el Usuario ha activado**, sitios que el Software examina como
+  posibles fuentes nuevas y, de forma predeterminada, **servicios públicos de
+  información**: Wikidata, Wikipedia, editores de estadísticas y de datos de mercado,
+  calendarios, alertas de terremotos y catástrofes, y editores oficiales de textos
+  legales. Estas solicitudes piden datos públicos; como cualquier conexión, muestran a
+  cada servicio lo que se solicita y la dirección IP del Usuario (o la del proxy o de
+  Tor, si se utiliza);
 - **algunas funciones que el Usuario inicia o activa envían algo más**: los
-  identificadores (DOI) de los artículos médicos conservados a Crossref; un tema que el
-  Usuario escribe a DuckDuckGo; un lugar, redondeado a 0,1 grados, y fechas a
+  identificadores (DOI) de los artículos médicos conservados, a Crossref; un tema
+  escrito por el Usuario, a DuckDuckGo; un lugar, redondeado a 0,1 grados, y fechas a
   Open-Meteo; palabras clave, nombres de fuentes e identificadores de elementos a
   Wikidata; una huella criptográfica a OpenTimestamps; las credenciales del Usuario a su
   propio servidor de correo; el token de acceso de Hugging Face guardado en la máquina,

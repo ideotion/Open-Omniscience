@@ -98,10 +98,11 @@ Im Einklang mit dem **„local-first"**-Konzept der Software:
 - **keine Telemetrie** und kein **Tracking**; es werden keine Nutzungsdaten an den
   Herausgeber übermittelt;
 - es wird keine Verbindung hergestellt, bevor **die Nutzerin bzw. der Nutzer zustimmt,
-  online zu gehen**; danach kontaktiert die Software die von der Nutzerin bzw. dem
-  Nutzer aktivierten Quellen und die öffentlichen Dienste, die in Abschnitt 2 der
-  [Datenschutzerklärung](POLITIQUE_DE_CONFIDENTIALITE.md) beschrieben sind; dort steht
-  auch, was einige Funktionen an sie senden.
+  online zu gehen** (oder, um ein lokales KI-Modell zu installieren, im dafür
+  vorgesehenen Fenster zustimmt); danach kontaktiert die Software die von der Nutzerin
+  bzw. dem Nutzer aktivierten Quellen und die öffentlichen Informationsdienste, die in
+  Abschnitt 2 der [Datenschutzerklärung](POLITIQUE_DE_CONFIDENTIALITE.md) beschrieben
+  sind; dort steht auch, was einige Funktionen an sie senden.
 
 ## 7. Kontakt
 

@@ -46,22 +46,23 @@ La conception du Logiciel garantit, **par construction** :
 **Ce que le Logiciel contacte une fois que l'Utilisateur a accepté de passer en ligne
 :**
 
-- les **sources que l'Utilisateur a activées**, des sites qu'il examine comme nouvelles
-  sources possibles et, par défaut, des **services publics d'information** : Wikidata,
-  Wikipédia, des éditeurs de statistiques et de données de marché, des calendriers, des
-  alertes de séismes et de catastrophes, et des éditeurs officiels de textes de loi. Ces
-  requêtes demandent des données publiques ; comme toute connexion, elles montrent à
-  chaque service ce qui est demandé et l'adresse IP de l'Utilisateur (ou celle du proxy
-  ou de Tor, s'il en utilise un) ;
+- les **sources que l'Utilisateur a activées**, des sites que le Logiciel examine comme
+  nouvelles sources possibles et, par défaut, des **services publics d'information** :
+  Wikidata, Wikipédia, des éditeurs de statistiques et de données de marché, des
+  calendriers, des alertes de séismes et de catastrophes, et des éditeurs officiels de
+  textes de loi. Ces requêtes demandent des données publiques ; comme toute connexion,
+  elles montrent à chaque service ce qui est demandé et l'adresse IP de l'Utilisateur
+  (ou celle du proxy ou de Tor, s'il en utilise un) ;
 - **certaines fonctions que l'Utilisateur lance ou active envoient davantage** : les
-  identifiants (DOI) des articles médicaux conservés à Crossref ; un sujet saisi par
-  l'Utilisateur à DuckDuckGo ; un lieu, arrondi à 0,1 degré, et des dates à Open-Meteo ;
-  des mots-clés, des noms de sources et des identifiants d'éléments à Wikidata ; une
-  empreinte cryptographique à OpenTimestamps ; les identifiants de connexion de
-  l'Utilisateur à son propre serveur de messagerie ; le jeton de connexion Hugging Face
-  enregistré sur la machine, s'il y en a un, à Hugging Face lorsqu'un modèle d'IA y est
-  téléchargé. Les autres téléchargements (cartes, climat, articles médicaux, données de
-  conflit, modèles d'IA, mises à jour) demandent des fichiers publics.
+  identifiants (DOI) des articles médicaux conservés, à Crossref ; un sujet saisi par
+  l'Utilisateur, à DuckDuckGo ; un lieu, arrondi à 0,1 degré, et des dates à
+  Open-Meteo ; des mots-clés, des noms de sources et des identifiants d'éléments à
+  Wikidata ; une empreinte cryptographique à OpenTimestamps ; les identifiants de
+  connexion de l'Utilisateur à son propre serveur de messagerie ; le jeton de connexion
+  Hugging Face enregistré sur la machine, s'il y en a un, à Hugging Face lorsqu'un
+  modèle d'IA est téléchargé depuis ce site. Les autres téléchargements (cartes, climat,
+  articles médicaux, données de conflit, modèles d'IA, mises à jour) demandent des
+  fichiers publics.
 
 La fenêtre de consentement réseau énumère ces sites avant que l'Utilisateur n'accepte ;
 [`SECURITY.md`](../SECURITY.md) en donne la liste complète, avec ce qui déclenche chaque

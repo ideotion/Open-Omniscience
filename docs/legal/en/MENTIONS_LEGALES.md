@@ -91,8 +91,9 @@ In keeping with the **"local-first"** design of the Software:
 - no **account**, no **registration**, no **central server**;
 - **no telemetry** and no **tracking**; no usage data is transmitted to the
   Publisher;
-- no connection is made before **the User agrees to go online**; the Software then
-  contacts the sources the User has enabled and the public services described in section
+- no connection is made before **the User agrees to go online** (or, to install a local
+  AI model, agrees in the window provided for that); the Software then contacts the
+  sources the User has enabled and the public information services described in section
   2 of the [Privacy Policy](POLITIQUE_DE_CONFIDENTIALITE.md), which also says what some
   functions send them.
 

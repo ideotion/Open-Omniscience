@@ -88,7 +88,8 @@ Conformément à la conception **« local d'abord »** du Logiciel :
 - **aucune télémétrie** ni **traçage** ; aucune donnée d'utilisation n'est transmise à
   l'Éditeur ;
 - aucune connexion n'est établie avant que **l'Utilisateur n'accepte de passer en
-  ligne** ; le Logiciel contacte alors les sources que l'Utilisateur a activées et les
+  ligne** (ou, pour installer un modèle d'IA local, ne l'accepte dans la fenêtre
+  prévue) ; le Logiciel contacte alors les sources que l'Utilisateur a activées et les
   services publics d'information décrits à la section 2 de la
   [Politique de confidentialité](POLITIQUE_DE_CONFIDENTIALITE.md), qui dit aussi ce que
   certaines fonctions leur envoient.

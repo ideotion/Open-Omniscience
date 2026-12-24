@@ -93,7 +93,8 @@ Conforme al diseño **«local-first»** del Software:
 
 - ni **cuenta**, ni **registro**, ni **servidor central**;
 - **sin telemetría** ni **rastreo**; ningún dato de uso se transmite al Editor;
-- no se establece ninguna conexión antes de que **el Usuario acepte conectarse**; el
+- no se establece ninguna conexión antes de que **el Usuario acepte conectarse** (o,
+  para instalar un modelo de IA local, lo acepte en la ventana prevista para ello); el
   Software contacta entonces con las fuentes que el Usuario ha activado y con los
   servicios públicos de información descritos en la sección 2 de la
   [Política de privacidad](POLITIQUE_DE_CONFIDENTIALITE.md), que también indica qué les

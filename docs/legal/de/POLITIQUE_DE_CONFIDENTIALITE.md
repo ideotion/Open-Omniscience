@@ -57,22 +57,23 @@ Die Konzeption der Software garantiert **konstruktionsbedingt**:
 **Was die Software kontaktiert, sobald die Nutzerin bzw. der Nutzer zugestimmt hat,
 online zu gehen:**
 
-- die **von der Nutzerin bzw. dem Nutzer aktivierten Quellen**, Websites, die sie als
-  mögliche neue Quellen prüft, und standardmäßig **öffentliche Dienste**: Wikidata,
-  Wikipedia, Anbieter von Statistiken und Marktdaten, Kalender, Erdbeben- und
-  Katastrophenmeldungen sowie amtliche Herausgeber von Gesetzestexten. Diese Anfragen
-  rufen öffentliche Daten ab; wie jede Verbindung zeigen sie dem jeweiligen Dienst, was
-  angefragt wird, und die IP-Adresse der Nutzerin bzw. des Nutzers (oder die des Proxys
-  oder von Tor, falls verwendet);
+- die **von der Nutzerin bzw. dem Nutzer aktivierten Quellen**, Websites, die die
+  Software als mögliche neue Quellen prüft, und standardmäßig **öffentliche
+  Informationsdienste**: Wikidata, Wikipedia, Anbieter von Statistiken und Marktdaten,
+  Kalender, Erdbeben- und Katastrophenmeldungen sowie amtliche Herausgeber von
+  Gesetzestexten. Diese Anfragen rufen öffentliche Daten ab; wie jede Verbindung zeigen
+  sie dem jeweiligen Dienst, was angefragt wird, und die IP-Adresse der Nutzerin bzw.
+  des Nutzers (oder die des Proxys oder von Tor, falls verwendet);
 - **einige Funktionen, die die Nutzerin bzw. der Nutzer startet oder einschaltet, senden
-  mehr**: die Kennungen (DOIs) aufbewahrter medizinischer Artikel an Crossref; ein
-  eingegebenes Thema an DuckDuckGo; einen auf 0,1 Grad gerundeten Ort und Datumsangaben
-  an Open-Meteo; Schlüsselwörter, Namen von Quellen und Objektkennungen an Wikidata;
-  einen kryptografischen Fingerabdruck an OpenTimestamps; die Zugangsdaten der Nutzerin
-  bzw. des Nutzers an den eigenen Mailserver; das auf dem Rechner gespeicherte
-  Hugging-Face-Zugriffstoken, falls vorhanden, an Hugging Face, wenn dort ein KI-Modell
-  heruntergeladen wird. Die übrigen Downloads (Karten, Klima, medizinische Artikel,
-  Konfliktdaten, KI-Modelle, Aktualisierungen) rufen öffentliche Dateien ab.
+  mehr**: die Kennungen (DOIs) aufbewahrter medizinischer Artikel an Crossref; ein von
+  der Nutzerin bzw. dem Nutzer eingegebenes Thema an DuckDuckGo; einen auf 0,1 Grad
+  gerundeten Ort und Datumsangaben an Open-Meteo; Schlüsselwörter, Namen von Quellen und
+  Objektkennungen an Wikidata; einen kryptografischen Fingerabdruck an OpenTimestamps;
+  die Zugangsdaten der Nutzerin bzw. des Nutzers an den eigenen Mailserver; das auf dem
+  Rechner gespeicherte Hugging-Face-Zugriffstoken, falls vorhanden, an Hugging Face,
+  wenn dort ein KI-Modell heruntergeladen wird. Die übrigen Downloads (Karten, Klima,
+  medizinische Artikel, Konfliktdaten, KI-Modelle, Aktualisierungen) rufen öffentliche
+  Dateien ab.
 
 Das Fenster zur Netzwerkzustimmung führt diese Websites auf, bevor die Nutzerin bzw. der
 Nutzer zustimmt; [`SECURITY.md`](../../SECURITY.md) enthält die vollständige Liste mit

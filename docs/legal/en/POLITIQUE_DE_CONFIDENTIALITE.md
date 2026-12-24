@@ -42,7 +42,7 @@ The design of the Software guarantees, **by construction**:
 - **start-up with no network call whatsoever**; a **network switch ("airplane mode")**
   in the interface cuts off all outbound traffic;
 - **no connection before the User agrees to go online** (or, to install a local AI
-  model, agrees in that window);
+  model, agrees in the window provided for that);
 - the use of an AI model (Ollama) is **local** and **does not leave the machine**;
 - **nothing is sent to the Publisher**;
 - as the code is **free (GPL v3)**, this behaviour is **auditable by anyone**.
@@ -50,19 +50,19 @@ The design of the Software guarantees, **by construction**:
 **What the Software contacts once the User has agreed to go online:**
 
 - the **sources the User has enabled**, sites it checks as possible new sources and, by
-  default, **public services**: Wikidata, Wikipedia, publishers of statistics and market
-  data, calendars, earthquake and disaster alerts, and official publishers of legal
-  texts. These requests ask for public data; like any connection, they show each service
-  what is requested and the User's IP address (or that of the proxy or Tor, if one is
-  used);
+  default, **public information services**: Wikidata, Wikipedia, publishers of
+  statistics and market data, calendars, earthquake and disaster alerts, and official
+  publishers of legal texts. These requests ask for public data; like any connection,
+  they show each service what is requested and the User's IP address (or that of the
+  proxy or Tor, if one is used);
 - **some functions the User starts or switches on send something more**: the identifiers
-  (DOIs) of kept medical papers to Crossref; a topic the User types to DuckDuckGo; a
+  (DOIs) of kept medical papers, to Crossref; a topic the User types, to DuckDuckGo; a
   place, rounded to 0.1 degree, and dates to Open-Meteo; keywords, names of sources and
   item identifiers to Wikidata; a cryptographic fingerprint to OpenTimestamps; the
   User's login details to their own mail server; the Hugging Face sign-in token saved on
-  the machine, if there is one, to Hugging Face when an AI model is downloaded there.
-  The other downloads (maps, climate, medical papers, conflict data, AI models, updates)
-  ask for public files.
+  the machine, if there is one, to Hugging Face when an AI model is downloaded from
+  there. The other downloads (maps, climate, medical papers, conflict data, AI models,
+  updates) ask for public files.
 
 The network consent window lists these sites before the User agrees;
 [`SECURITY.md`](../../SECURITY.md) gives the complete list, with what starts each

@@ -17,6 +17,6 @@
   "decline_refused": "Aplikasi menolak mencopot pemasangan dari permintaan ini: aplikasi hanya menerimanya dari halaman peluncuran pertamanya sendiri. Muat ulang halaman ini lalu coba lagi.",
   "update_heading": "Dokumen hukum telah berubah",
   "update_what": "Yang berubah: kebijakan privasi dan pemberitahuan hukum kini menyebutkan situs mana yang dihubungi aplikasi setelah Anda setuju untuk online, dan apa yang dikirimkannya; versi 1.0 hanya menyebutkan sumber Anda sendiri.",
-  "update_same": "Cara aplikasi tersambung tidak berubah, dan pilihan jaringan Anda tetap. Pilih “Nanti saja” untuk membuka aplikasi tanpa menyetujui; aplikasi akan bertanya lagi saat dimulai berikutnya.",
+  "update_same": "Cara aplikasi tersambung tidak berubah, dan pilihan jaringan Anda tetap. Pilih “Nanti saja” untuk membuka aplikasi tanpa menerima dokumen ini; aplikasi akan bertanya lagi saat dimulai berikutnya.",
   "update_later_btn": "Nanti saja"
 }

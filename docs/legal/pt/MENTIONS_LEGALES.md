@@ -91,7 +91,8 @@ Em conformidade com a conceção **«local-first»** do Software:
 
 - nem **conta**, nem **registo**, nem **servidor central**;
 - **sem telemetria** nem **rastreio**; nenhum dado de utilização é transmitido ao Editor;
-- nenhuma ligação é estabelecida antes de **o Utilizador aceitar ficar online**; o
+- nenhuma ligação é estabelecida antes de **o Utilizador aceitar ficar online** (ou,
+  para instalar um modelo de IA local, o aceitar na janela prevista para isso); o
   Software contacta então as fontes que o Utilizador ativou e os serviços públicos de
   informação descritos na secção 2 da
   [Política de Privacidade](POLITIQUE_DE_CONFIDENTIALITE.md), que indica também o que

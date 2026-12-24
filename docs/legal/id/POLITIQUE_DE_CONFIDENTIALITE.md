@@ -48,19 +48,19 @@ Desain Perangkat Lunak menjamin, **secara konstruksi**:
 
 **Yang dihubungi Perangkat Lunak setelah Pengguna setuju untuk online:**
 
-- **sumber yang telah diaktifkan Pengguna**, situs yang diperiksanya sebagai calon
-  sumber baru dan, secara bawaan, **layanan publik**: Wikidata, Wikipedia, penerbit
-  statistik dan data pasar, kalender, peringatan gempa dan bencana, serta penerbit resmi
-  teks hukum. Permintaan ini meminta data publik; seperti koneksi apa pun, permintaan
-  itu memperlihatkan kepada setiap layanan apa yang diminta dan alamat IP Pengguna (atau
-  alamat proksi atau Tor, jika digunakan);
+- **sumber yang telah diaktifkan Pengguna**, situs yang diperiksa Perangkat Lunak
+  sebagai calon sumber baru dan, secara bawaan, **layanan informasi publik**: Wikidata,
+  Wikipedia, penerbit statistik dan data pasar, kalender, peringatan gempa dan bencana,
+  serta penerbit resmi teks hukum. Permintaan ini meminta data publik; seperti koneksi
+  apa pun, permintaan itu memperlihatkan kepada setiap layanan apa yang diminta dan
+  alamat IP Pengguna (atau alamat proksi atau Tor, jika digunakan);
 - **beberapa fungsi yang dijalankan atau diaktifkan Pengguna mengirim lebih dari itu**:
-  pengenal (DOI) makalah medis yang disimpan ke Crossref; topik yang diketik Pengguna ke
-  DuckDuckGo; tempat, dibulatkan ke 0,1 derajat, dan tanggal ke Open-Meteo; kata kunci,
-  nama sumber, dan pengenal item ke Wikidata; sidik jari kriptografis ke OpenTimestamps;
-  data masuk Pengguna ke server surelnya sendiri; token masuk Hugging Face yang
-  tersimpan di mesin, jika ada, ke Hugging Face ketika model AI diunduh dari sana.
-  Unduhan lainnya (peta, iklim, makalah medis, data konflik, model AI, pembaruan)
+  ke Crossref, pengenal (DOI) makalah medis yang disimpan; ke DuckDuckGo, topik yang
+  diketik Pengguna; tempat, dibulatkan ke 0,1 derajat, dan tanggal ke Open-Meteo; kata
+  kunci, nama sumber, dan pengenal item ke Wikidata; sidik jari kriptografis ke
+  OpenTimestamps; data masuk Pengguna ke server surelnya sendiri; token masuk Hugging
+  Face yang tersimpan di mesin, jika ada, ke Hugging Face ketika model AI diunduh dari
+  sana. Unduhan lainnya (peta, iklim, makalah medis, data konflik, model AI, pembaruan)
   meminta berkas publik.
 
 Jendela persetujuan jaringan mencantumkan situs-situs ini sebelum Pengguna setuju;

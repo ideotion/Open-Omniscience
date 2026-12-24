@@ -94,10 +94,12 @@ Sesuai dengan desain **"local-first"** Perangkat Lunak:
 - tanpa **akun**, tanpa **pendaftaran**, tanpa **server pusat**;
 - **tanpa telemetri** dan tanpa **pelacakan**; tidak ada data penggunaan yang dikirim ke
   Penerbit;
-- tidak ada koneksi yang dibuat sebelum **Pengguna setuju untuk online**; Perangkat
-  Lunak kemudian menghubungi sumber yang telah diaktifkan Pengguna dan layanan publik
-  yang diuraikan di bagian 2 [Kebijakan Privasi](POLITIQUE_DE_CONFIDENTIALITE.md), yang
-  juga menyebutkan apa yang dikirim beberapa fungsi kepada layanan tersebut.
+- tidak ada koneksi yang dibuat sebelum **Pengguna setuju untuk online** (atau, untuk
+  memasang model AI lokal, setuju di jendela yang disediakan untuk itu); Perangkat Lunak
+  kemudian menghubungi sumber yang telah diaktifkan Pengguna dan layanan informasi
+  publik yang diuraikan di bagian 2
+  [Kebijakan Privasi](POLITIQUE_DE_CONFIDENTIALITE.md), yang juga menyebutkan apa yang
+  dikirim beberapa fungsi kepada layanan tersebut.
 
 ## 7. Kontak
 
