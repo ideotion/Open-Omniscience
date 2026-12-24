@@ -42,7 +42,7 @@ _STATIC = _ROOT / "src" / "static"
 _RAW = re.compile(r"""esc\(\s*[A-Za-z_][\w.]*\.(?:state|status|kind)\s*\)""")
 
 _PINS = {
-    "app-ai-tools.js": 1, "app-backup.js": 1, "app-diagnostics.js": 1, "app-home.js": 2, "app-insights.js": 2, "app-map.js": 2,
+    "app-ai-tools.js": 1, "app-backup.js": 1, "app-diagnostics.js": 1, "app-home.js": 1, "app-insights.js": 2, "app-map.js": 2,
     "app-settings.js": 1, "ooversions.js": 1, "reader.js": 1,
     "taskmanager.js": 2,
 }
