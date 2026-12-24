@@ -195,13 +195,13 @@ def _settings_status(*, count_late: bool = True) -> dict:
 
 
 def _restored_without_pq_half() -> bool:
-    """R1142 (row 1304): the custody key here was placed by a restore (its marker is beside it) and has no ML-DSA key file
-    beside it. A look at names only; no key is opened."""
+    """R1142 (row 1304): a restore placed the custody key here alone, because the backup held no post-quantum half (its
+    marker records that), and no ML-DSA key file has been made beside it since. No key is opened."""
     from src.paths import data_dir
-    from src.reporting.evidence import restored_key_marker
+    from src.reporting.evidence import restored_without_pq_half
 
     keys = data_dir() / "keys"
-    return os.path.lexists(restored_key_marker(keys / "custody_ed25519.pem")) and not os.path.lexists(keys / "custody_ml_dsa_65.key")
+    return not os.path.lexists(keys / "custody_ml_dsa_65.key") and restored_without_pq_half(keys / "custody_ed25519.pem")
 
 
 def _late_block(*, count_late: bool = True) -> dict:
