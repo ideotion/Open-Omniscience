@@ -750,23 +750,75 @@ def _scrub_sidecar(path: Path, lock: threading.Lock, is_normal, scrub) -> None:
         log_failure(_LOG, f"host key scrub failed for {path.name}", exc, level=logging.DEBUG)
 
 
+#: Row 1457. Past this many bytes in all, a verdict is ADDED to a second file beside the sidecar (one line, the last one for a host
+#: wins) instead of rewriting everything kept: at 4,096 hosts that was some 10 MB, under one lock, for each host read.
+_ROBOTS_REWRITE_MAX_BYTES = 256 * 1024
+
+
+def _robots_added(path: Path) -> Path:
+    """The file of the verdicts added since the sidecar was last written whole."""
+    return path.with_suffix(".log")
+
+
+def _size_of(path: Path) -> int:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return 0
+
+
+def _robots_sidecar(path: Path) -> dict:
+    """What the sidecar and the verdicts added to it hold, as written. A part that cannot be read is left out: its hosts are asked
+    again. Read under the persist lock by a caller that writes."""
+    raw: dict = {}
+    with contextlib.suppress(Exception):
+        kept = json.loads(path.read_text("utf-8"))
+        raw = kept if isinstance(kept, dict) else {}
+    with contextlib.suppress(Exception), _robots_added(path).open(encoding="utf-8", errors="replace") as added:
+        for line in added:
+            with contextlib.suppress(Exception):  # the last line may have been cut short
+                raw.update(json.loads(line))
+    return raw
+
+
+def _write_robots_sidecar(path: Path, raw: dict) -> None:
+    """Write ``raw`` whole (atomic temp+replace), bounded the SAME way the in-memory cache is (_ROBOTS_CACHE_MAX), oldest-fetched
+    out first. The added verdicts are in it, so their file goes AFTER: ended in between, they are only read twice."""
+    raw = _drop_unkeyed_robots(raw)  # an older build's credentialed or differently spelled key is never carried forward (R621)
+    if len(raw) > _ROBOTS_CACHE_MAX:
+        ordered = sorted(raw.items(), key=lambda kv: kv[1].get("fetched_at", 0))
+        raw = dict(ordered[-_ROBOTS_CACHE_MAX:])
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(raw), "utf-8")
+    tmp.replace(path)
+    _robots_added(path).unlink(missing_ok=True)
+
+
+def _robots_sidecar_scrubbed(path: Path) -> dict:
+    """:func:`_robots_sidecar`, read once for a new fetcher, with what an older build kept under other keys taken out of the FILE
+    too, as :func:`_scrub_sidecar` does for the schedule (R621), whether or not this run persists. Never raises."""
+    with _ROBOTS_PERSIST_LOCK:
+        raw = _robots_sidecar(path)
+        if not all(_robots_key_is_normal(key) for key in raw):
+            try:
+                _write_robots_sidecar(path, raw)
+            except Exception as exc:  # noqa: BLE001 - best-effort; the loaders and the writer leave the keys out regardless
+                log_failure(_LOG, f"host key scrub failed for {path.name}", exc, level=logging.DEBUG)
+    return raw
+
+
 def _load_persisted_robots(
-    path: Path, *, now_monotonic, now_wall: float | None = None
+    path: Path, *, now_monotonic, now_wall: float | None = None, raw: dict | None = None
 ) -> dict[str, tuple[RobotFileParser | None, float]]:
     """Reconstruct ``{host_key: (RobotFileParser|None, monotonic_expiry)}`` from
     the persisted sidecar, DROPPING any entry whose wall-clock TTL has already
     lapsed -- an expired verdict must be re-fetched, never trusted stale (the
     fail-closed semantics are unchanged: a dropped/missing entry just means
-    the next fetch recomputes it, exactly like a fresh process today)."""
-    if not path.exists():
-        return {}
+    the next fetch recomputes it, exactly like a fresh process today). ``raw``:
+    the sidecar, for a caller that has read it."""
     wall_now = now_wall if now_wall is not None else time.time()
-    try:
-        raw = json.loads(path.read_text("utf-8"))
-    except Exception:  # noqa: BLE001 - a corrupt sidecar must never break startup
-        return {}
     out: dict[str, tuple[RobotFileParser | None, float]] = {}
-    for host_key, entry in _drop_unkeyed_robots(raw or {}).items():
+    for host_key, entry in _drop_unkeyed_robots(_robots_sidecar(path) if raw is None else raw).items():
         try:
             fetched_at = float(entry["fetched_at"])
             kind = entry["kind"]
@@ -796,18 +848,12 @@ def _load_persisted_robots(
     return out
 
 
-def _persisted_robots_fails(path: Path) -> dict[str, int]:
+def _persisted_robots_fails(path: Path, raw: dict | None = None) -> dict[str, int]:
     """``{host_key: consecutive_failures}`` from the sidecar. Absent (an entry written
     before the backoff existed) reads as 0, which only means the next failure starts the
     schedule from the base -- never that the host is treated as having succeeded."""
-    if not path.exists():
-        return {}
-    try:
-        raw = json.loads(path.read_text("utf-8")) or {}
-    except Exception:  # noqa: BLE001 - a corrupt sidecar must never break startup
-        return {}
     out: dict[str, int] = {}
-    for host_key, entry in _drop_unkeyed_robots(raw).items():
+    for host_key, entry in _drop_unkeyed_robots(_robots_sidecar(path) if raw is None else raw).items():
         try:
             fails = int(entry.get("fails") or 0)
         except (TypeError, ValueError, AttributeError):
@@ -817,7 +863,7 @@ def _persisted_robots_fails(path: Path) -> dict[str, int]:
     return out
 
 
-def _persisted_robots_causes(path: Path) -> dict[str, str]:
+def _persisted_robots_causes(path: Path, raw: dict | None = None) -> dict[str, str]:
     """``{host_key: cause}`` from the sidecar, for entries that recorded one.
 
     Separate from :func:`_load_persisted_robots` on purpose: that function's shape is
@@ -826,14 +872,8 @@ def _persisted_robots_causes(path: Path) -> dict[str, str]:
     none, and the reader then reports ``"unknown"`` -- which is the honest answer, and the
     reason this does not fall back to a plausible-looking default.
     """
-    if not path.exists():
-        return {}
-    try:
-        raw = json.loads(path.read_text("utf-8")) or {}
-    except Exception:  # noqa: BLE001 - a corrupt sidecar must never break startup
-        return {}
     out: dict[str, str] = {}
-    for host_key, entry in _drop_unkeyed_robots(raw).items():
+    for host_key, entry in _drop_unkeyed_robots(_robots_sidecar(path) if raw is None else raw).items():
         try:
             cause = entry.get("cause")
         except Exception:  # noqa: BLE001 - one bad entry never breaks the load
@@ -843,17 +883,11 @@ def _persisted_robots_causes(path: Path) -> dict[str, str]:
     return out
 
 
-def _persisted_robots_led(path: Path) -> dict[str, tuple[str, ...]]:
+def _persisted_robots_led(path: Path, raw: dict | None = None) -> dict[str, tuple[str, ...]]:
     """``{host_key: sites}`` from the sidecar, for the entries whose robots.txt was reached through redirects (row 1522). An
     entry written before they were noted has none."""
-    if not path.exists():
-        return {}
-    try:
-        raw = json.loads(path.read_text("utf-8")) or {}
-    except Exception:  # noqa: BLE001 - a corrupt sidecar must never break startup
-        return {}
     out: dict[str, tuple[str, ...]] = {}
-    for host_key, entry in _drop_unkeyed_robots(raw).items():
+    for host_key, entry in _drop_unkeyed_robots(_robots_sidecar(path) if raw is None else raw).items():
         led = entry.get("led") if isinstance(entry, dict) else None
         if isinstance(led, list) and led:
             out[host_key] = tuple(str(site) for site in led)
@@ -865,20 +899,13 @@ def _persist_robots_entry(
     fails: int = 0, ttl: float | None = None, led: tuple[str, ...] = (),
 ) -> None:
     """Best-effort: record ONE host's freshly-computed verdict in the persisted
-    sidecar (read-modify-write, atomic temp+replace, lock-guarded against
-    concurrent writers for different hosts). Never raises into the fetch path
+    sidecar (a small one read, changed and written whole, a larger one added to:
+    row 1457; lock-guarded against concurrent writers). Never raises into the fetch path
     -- a write failure only means the next process/pass re-fetches this host,
     the SAME fail-closed fallback that already exists today."""
     try:
         with _ROBOTS_PERSIST_LOCK:
-            raw: dict = {}
-            if path.exists():
-                try:
-                    raw = json.loads(path.read_text("utf-8")) or {}
-                except Exception:  # noqa: BLE001 - a corrupt sidecar starts fresh
-                    raw = {}
-            raw = _drop_unkeyed_robots(raw)  # an older build's credentialed or differently spelled key is never carried forward (R621)
-            raw[host_key] = {
+            entry: dict[str, Any] = {
                 "kind": kind, "body": body, "fetched_at": time.time(), "cause": cause,
                 # The backoff must SURVIVE a restart, or every cold start would hand a
                 # host that has refused fifty times a fresh one-hour clock -- which is
@@ -886,15 +913,13 @@ def _persist_robots_entry(
                 "fails": fails, "ttl": ttl,
             }
             if led:
-                raw[host_key]["led"] = list(led)  # the sites its redirects led to (row 1522), for a caller that keeps to one
-            # Bound the persisted file the SAME way the in-memory cache is bounded
-            # (_ROBOTS_CACHE_MAX) -- oldest-fetched entries evicted first.
-            if len(raw) > _ROBOTS_CACHE_MAX:
-                ordered = sorted(raw.items(), key=lambda kv: kv[1].get("fetched_at", 0))
-                raw = dict(ordered[-_ROBOTS_CACHE_MAX:])
-            tmp = path.with_suffix(".json.tmp")
-            tmp.write_text(json.dumps(raw), "utf-8")
-            tmp.replace(path)
+                entry["led"] = list(led)  # the sites its redirects led to (row 1522), for a caller that keeps to one
+            whole, added = _size_of(path), _size_of(_robots_added(path))
+            if whole + added > _ROBOTS_REWRITE_MAX_BYTES and added < whole:
+                with _robots_added(path).open("a", encoding="utf-8") as out:
+                    out.write("\n" + json.dumps({host_key: entry}) + "\n")  # a line of its own, whatever a cut-short write left
+            else:
+                _write_robots_sidecar(path, {**_robots_sidecar(path), host_key: entry})
     except Exception as exc:  # noqa: BLE001 - persistence is an optimisation, never required
         # the fetcher's key names the host only (R621: it holds no userinfo), so this writes the host; the mask and the secrets stay
         # for any other caller's key, which could carry one (R620, Steward 3 #2)
@@ -1832,17 +1857,17 @@ class EthicalFetcher:
         self._robots_cache_path = robots_cache_path or _robots_cache_path()
         # An older build's keys leave the file whether or not this run persists (R621, Steward 3's item 4): a credential left
         # on disk is not this run's to keep. Nothing new is written when persistence is off.
-        _scrub_sidecar(self._robots_cache_path, _ROBOTS_PERSIST_LOCK, _robots_key_is_normal, _drop_unkeyed_robots)
+        raw = _robots_sidecar_scrubbed(self._robots_cache_path)
         if _robots_persist_enabled():
             try:
                 self._robots.update(
-                    _load_persisted_robots(self._robots_cache_path, now_monotonic=self._now)
+                    _load_persisted_robots(self._robots_cache_path, now_monotonic=self._now, raw=raw)
                 )
-                self._robots_cause.update(_persisted_robots_causes(self._robots_cache_path))
-                self._robots_fails.update(_persisted_robots_fails(self._robots_cache_path))
+                self._robots_cause.update(_persisted_robots_causes(self._robots_cache_path, raw))
+                self._robots_fails.update(_persisted_robots_fails(self._robots_cache_path, raw))
                 self._robots_led.update(
                     (key, (led, self._robots[key][1]))
-                    for key, led in _persisted_robots_led(self._robots_cache_path).items() if key in self._robots
+                    for key, led in _persisted_robots_led(self._robots_cache_path, raw).items() if key in self._robots
                 )
             except Exception:  # noqa: BLE001 - a bad cache load must never break construction
                 pass

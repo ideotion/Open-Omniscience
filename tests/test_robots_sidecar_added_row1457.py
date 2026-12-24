@@ -1,0 +1,101 @@
+"""Row 1457: past a size, one more robots.txt verdict is added to the kept ones, not a reason to rewrite them all."""
+
+from __future__ import annotations
+
+import json
+import time
+
+import pytest
+
+import src.ingest as ingest
+
+
+def _entry(body: str = "User-agent: *\nDisallow: /private\n", **more) -> dict:
+    return {"kind": "parsed", "body": body, "fetched_at": time.time(), "cause": None, "fails": 0, "ttl": None, **more}
+
+
+def _add(path, host, body="User-agent: *\nDisallow: /new\n"):
+    ingest._persist_robots_entry(path, host, kind="parsed", body=body)
+
+
+def _loaded(path):
+    return ingest._load_persisted_robots(path, now_monotonic=time.monotonic)
+
+
+@pytest.fixture
+def large(tmp_path):
+    path = tmp_path / "robots_cache.json"
+    path.write_text(json.dumps({f"https://h{n}.example": _entry("# " + "x" * 3000) for n in range(100)}), encoding="utf-8")
+    return path
+
+
+def test_a_small_file_is_written_whole_as_before(tmp_path):
+    path = tmp_path / "robots_cache.json"
+    _add(path, "https://a.example")
+    _add(path, "https://b.example")
+    assert sorted(json.loads(path.read_text(encoding="utf-8"))) == ["https://a.example", "https://b.example"]
+    assert not ingest._robots_added(path).exists()
+
+
+def test_a_large_one_is_left_alone_and_the_last_word_on_a_host_wins(large):
+    before = large.read_bytes()
+    _add(large, "https://h1.example", "User-agent: *\nDisallow: /first\n")
+    _add(large, "https://h1.example")
+    _add(large, "https://new.example")
+    assert large.read_bytes() == before
+    assert ingest._robots_added(large).stat().st_size < 1000
+    loaded = _loaded(large)
+    assert len(loaded) == 101 and loaded["https://h1.example"][0].can_fetch("x", "https://h1.example/first")
+    assert not loaded["https://h1.example"][0].can_fetch("x", "https://h1.example/new")
+
+
+def test_what_was_added_is_folded_in_once_it_is_as_large(large):
+    size = large.stat().st_size
+    for n in range(200):
+        _add(large, f"https://n{n}.example", "# " + "y" * 3000)
+    assert ingest._robots_added(large).stat().st_size <= large.stat().st_size and large.stat().st_size > 1.9 * size
+    assert len(_loaded(large)) == 300
+
+
+def test_the_number_of_hosts_kept_is_still_bounded(large, monkeypatch):
+    monkeypatch.setattr(ingest, "_ROBOTS_CACHE_MAX", 120)
+    for n in range(300):
+        _add(large, f"https://n{n}.example", "# " + "y" * 3000)
+    assert len(json.loads(large.read_text(encoding="utf-8"))) == 120
+
+
+def test_a_line_cut_short_costs_one_host(large):
+    _add(large, "https://a.example")
+    with ingest._robots_added(large).open("a", encoding="utf-8") as out:
+        out.write('{"https://cut.example": {"kind": "par')
+    _add(large, "https://b.example")
+    loaded = _loaded(large)
+    assert "https://a.example" in loaded and "https://b.example" in loaded and "https://cut.example" not in loaded
+
+
+def test_ended_between_the_two_files_nothing_is_lost(large):
+    _add(large, "https://a.example")
+    added = ingest._robots_added(large).read_bytes()
+    ingest._write_robots_sidecar(large, ingest._robots_sidecar(large))
+    assert not ingest._robots_added(large).exists()
+    ingest._robots_added(large).write_bytes(added)
+    assert len(_loaded(large)) == 101
+
+
+def test_a_new_fetcher_reads_the_file_once_and_knows_what_was_added(large, monkeypatch):
+    ingest._persist_robots_entry(large, "https://down.example", kind="disallow_all", body=None, cause="refused", fails=3, ttl=3600.0)
+    real, reads = ingest._robots_sidecar, []
+    monkeypatch.setattr(ingest, "_robots_sidecar", lambda path: reads.append(path) or real(path))
+    fetcher = ingest.EthicalFetcher(robots_cache_path=large)
+    assert reads == [large]
+    assert fetcher._robots["https://down.example"][0] is None
+    assert (fetcher._robots_cause["https://down.example"], fetcher._robots_fails["https://down.example"]) == ("refused", 3)
+
+
+def test_a_name_and_password_an_older_build_kept_leave_both_files(large):
+    raw = json.loads(large.read_text(encoding="utf-8"))
+    large.write_text(json.dumps({**raw, "https://alice:pw@old.example": _entry()}), encoding="utf-8")
+    ingest._robots_added(large).write_text(json.dumps({"https://bob:pw@old.example": _entry()}) + "\n", encoding="utf-8")
+    fetcher = ingest.EthicalFetcher(robots_cache_path=large)
+    assert "pw@" not in large.read_text(encoding="utf-8") and not ingest._robots_added(large).exists()
+    assert len(fetcher._robots) == 100
