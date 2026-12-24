@@ -182,7 +182,8 @@ def test_the_identity_helper_reads_the_volume_and_file_index_python_reads(tmp_pa
     ident = r.stdout.split("ID=", 1)[1].strip()
     vol, _, idx = ident.partition(":")
     st = os.stat(tmp_path)
-    assert (int(vol), int(idx)) == (st.st_dev, st.st_ino), (ident, st.st_dev, st.st_ino)
+    # kernel32's handle information gives the volume serial number's low 32 bits; Python 3.12 and later give all 64
+    assert (int(vol), int(idx)) == (st.st_dev & 0xFFFFFFFF, st.st_ino), (ident, st.st_dev, st.st_ino)
 
 
 def test_no_recursive_remove_item_is_left_in_the_uninstall() -> None:
