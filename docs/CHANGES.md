@@ -89,6 +89,13 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   hash. A backup made to mislead can therefore make the methods appendix print a wrong "Content SHA-256", and can make
   a genuine text look already stored, so that it is skipped (0.2.0 on). "Record gaps" in the custody log signs such a
   hash without checking it (0.4.0 on). No verification passes falsely. Restore only backups you trust.
+- **What the evidence review says about other languages and NEAR** (rows 1256, 1257): for a search with a quoted
+  phrase, a prefix, a NEAR group or a filter, the evidence review and the methods appendix can say that no word of the
+  search has forms in other languages when some do, and the appendix states the default NEAR distance even where the
+  search gives its own. The articles in the file are the right ones.
+- **A signed evidence file can be newer than its review** (row 1314): when a signed evidence file is saved, only its
+  articles are compared with the review. If the way the search is read (for example the default NEAR distance) changed
+  between the review and the save, the file holds the newer one.
 - **A dossier's signed file can be newer than its review** (row 1319): when the signed evidence file of an item's
   dossier is saved, only its articles are compared with the review. If the dossier's own names, totals or places
   change between the review and the save, the file holds the newer ones. Nor does the save notice a signing key that
