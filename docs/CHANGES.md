@@ -87,6 +87,9 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   words on the Echo chamber card and the desk are also wrong: X is one member's own website, not a shared one. Until
   you have the fix, open the articles before you rely on any of these. The "near-identical copies" note at the top of
   an article you open is not affected: it compares the texts exactly. Present in 0.2.0 to 0.7.0.
+- **Two spellings of one country in posted custody metadata** (row 1348): Metadata that a program posts to the custody
+  log keeps only one of two entries when a map called "jurisdictions" names one country in two spellings ("fr" and
+  "FRA") with values that are not numbers. The app's own custody entries carry no such map. This is new in 0.7.0.
 - **Windows shortcuts after an uninstall** (row 1296): On Windows, the app's own uninstall (from Settings, or by
   declining the legal terms at first launch) leaves the two shortcuts the installer made, Open Omniscience on the
   Desktop and in the Start menu. They point at the removed folder and can be deleted by hand; running install.ps1
