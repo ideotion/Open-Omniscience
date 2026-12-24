@@ -251,10 +251,11 @@ def _distinct_spellings(con: sqlite3.Connection, schema: str, table: str, column
 
     Read as BYTES (row 1369): a value that is not UTF-8 text raises where the driver decodes it, and stopped the whole import. A value
     that is text has ``?`` and no bytes, as before. A damaged one is spelled with each byte that is not text written out (``f\\xff``), so
-    that nothing is lost and two different values stay two; a value stored as a blob is spelled the same way."""
+    that nothing is lost and two different values stay two; a value stored as a blob is spelled the same way. ``COLLATE BINARY``: a file
+    that declares the column NOCASE would name one of two damaged values and leave the other as it is."""
     out: list[tuple[str, str, bytes | None]] = []
     for kind, raw in con.execute(
-        f'SELECT typeof(v), CAST(v AS BLOB) FROM (SELECT DISTINCT "{column}" AS v FROM {schema}."{table}" '  # noqa: S608  # nosec B608 # both identifiers come from COUNTRY_COLUMNS (or its in-memory copy's fixed name), and `schema` is a module-internal literal
+        f'SELECT typeof(v), CAST(v AS BLOB) FROM (SELECT DISTINCT "{column}" COLLATE BINARY AS v FROM {schema}."{table}" '  # noqa: S608  # nosec B608 # both identifiers come from COUNTRY_COLUMNS (or its in-memory copy's fixed name), and `schema` is a module-internal literal
         f'WHERE "{column}" IS NOT NULL AND "{column}" <> \'\')'
     ).fetchall():
         try:
@@ -476,8 +477,13 @@ def _convert_spellings(
             # document. A collision must cost exactly the rows that collide.
             n_rows, row_collisions = _convert_row_by_row(con, schema, table, column, value if raw is None else raw, target, stored)
             if raw is not None:
-                # A damaged value must not stay: its rows that collide are written byte by byte, a spelling no other row has.
-                n_rows += _convert_row_by_row(con, schema, table, column, raw, "".join(f"\\x{b:02x}" for b in raw), stored)[0]
+                # A damaged value must not stay: its rows that collide are written byte by byte, and numbered where a row has that too.
+                plain = "".join(f"\\x{b:02x}" for b in raw)
+                for spelling in (plain, *(f"{plain}~{n}" for n in range(2, 100))):
+                    n_more, left = _convert_row_by_row(con, schema, table, column, raw, spelling, stored)
+                    n_rows += n_more
+                    if not left:
+                        break
             converted[key] = converted.get(key, 0) + n_rows
             for reason in row_collisions or [record_text(exc)]:
                 collisions.append({"column": key, "from": str(value), "to": target, "reason": reason})
@@ -753,7 +759,7 @@ def plan_staged_country_codes(con: sqlite3.Connection, *, schema: str = "inc") -
                 (kind == "blob", raw): int(n)
                 for kind, raw, n in con.execute(
                     f'SELECT typeof(v), CAST(v AS BLOB), n FROM (SELECT "{column}" AS v, COUNT(*) AS n FROM {schema}."{table}"'  # noqa: S608  # nosec B608 # as above
-                    f' WHERE "{column}" IS NOT NULL GROUP BY "{column}")'
+                    f' WHERE "{column}" IS NOT NULL GROUP BY "{column}" COLLATE BINARY)'
                 )
             }
             converted[key] = converted.get(key, 0) + sum(

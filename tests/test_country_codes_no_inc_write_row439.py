@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 import random
+import re
 import shutil
 import sqlite3
 from datetime import UTC, datetime, timedelta
@@ -308,6 +309,44 @@ def test_a_country_that_is_not_text_does_not_stop_the_import(monkeypatch, tmp_pa
     monkeypatch.setattr(merge_mod, "_normalise_country_codes", _old_step)
     old_counts, _ = merge_corpus(src_old, tgt_old, _META)
     assert _dump(tgt_old) == dumped and _report(old_counts) == _report(counts)
+
+
+def _damaged_backup(tmp_path, template, *statements: str) -> tuple[Path, Path]:
+    src, tgt = tmp_path / "src.db", tmp_path / "tgt.db"
+    shutil.copy(template, src)
+    shutil.copy(template, tgt)
+    con = sqlite3.connect(src)
+    for sql in statements:
+        con.execute(sql)
+    con.commit()
+    con.close()
+    return src, tgt
+
+
+def test_a_file_that_ignores_case_in_the_column_hides_no_damaged_value(tmp_path, template):
+    con = sqlite3.connect(template)
+    made = con.execute("SELECT sql FROM sqlite_master WHERE name = 'sources'").fetchone()[0]
+    con.close()
+    nocase = re.sub(r"(\n\s*country VARCHAR\(\d+\))", r"\1 COLLATE NOCASE", made)
+    assert nocase != made
+    src, tgt = _damaged_backup(
+        tmp_path, template, "DROP TABLE sources", nocase,
+        "INSERT INTO sources (name, domain, enabled, country) VALUES ('a', 'a.example', 1, CAST(X'66FF' AS TEXT)), ('b', 'b.example', 1, CAST(X'46FF' AS TEXT))",
+    )
+    counts, _ = merge_corpus(src, tgt, _META)
+    assert counts["_country_codes"]["converted"] == {"sources.country": 2}
+    con = sqlite3.connect(tgt)
+    assert con.execute("SELECT country FROM sources ORDER BY domain").fetchall() == [("f\\xff",), ("F\\xff",)]
+    con.close()
+
+
+def test_a_damaged_jurisdiction_whose_spellings_are_taken_is_numbered(tmp_path, template):
+    rows = ", ".join(f"({v}, 'Loi', 'https://law.example/a', 1)" for v in ("CAST(X'66FF' AS TEXT)", "'f\\xff'", "'\\x66\\xff'"))
+    src, tgt = _damaged_backup(tmp_path, template, f"INSERT INTO law_documents (jurisdiction, title, url, watched) VALUES {rows}")
+    merge_corpus(src, tgt, _META)
+    con = sqlite3.connect(tgt)
+    assert {r[0] for r in con.execute("SELECT jurisdiction FROM law_documents")} == {"f\\xff", "\\x66\\xff", "\\x66\\xff~2"}
+    con.close()
 
 
 def test_a_step_run_without_the_plan_reads_the_column_as_stored(tmp_path, template):
