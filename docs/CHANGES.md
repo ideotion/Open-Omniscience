@@ -397,8 +397,7 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   appendix's "Articles selected" counts only those. This is in 0.2.0 to 0.6.0, and a fix is planned for a later release. Until
   then, keep the search under 20,000 matches, and make any such bundle or appendix again once the fix is released.
 - **Exports from a filtered analysis window** (row 1180): an export or an appendix made from a filtered analysis
-  window holds the whole query, every source, language and date, not just the filtered view. A fix is planned for a
-  later release.
+  window holds the whole query, every source, language and date, not just the filtered view. Fixed in 0.7.0.
 - **Evidence bundles and methods appendices from a search, in other languages** (row 1222; added after the release
   commit): a methods appendix or evidence bundle made from a search reads the query's words literally, while Search
   also adds forms in other languages, so the file can hold fewer articles than Search listed. This is in 0.4.0 to
