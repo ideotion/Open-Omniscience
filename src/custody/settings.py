@@ -157,7 +157,8 @@ def _write_raw(payload: dict) -> None:
         from src.safety.file_lock import atomic_replace
 
         # A temp named for the process and thread, moved over the file (R176): the fixed ".json.tmp" two writers shared is gone.
-        atomic_replace(_settings_path(), json.dumps(payload, indent=2, sort_keys=True), fsync=False)
+        # row 1063: one try; saves here take no file lock, so a retried older save could land after a newer one
+        atomic_replace(_settings_path(), json.dumps(payload, indent=2, sort_keys=True), fsync=False, replace_retry_s=0.0)
         _sweep_legacy_tmp()
         return
     from src.config.kv_store import kv_set_json
