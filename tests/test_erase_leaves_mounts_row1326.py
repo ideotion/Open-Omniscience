@@ -50,9 +50,11 @@ def _kept(base: Path) -> bool:
     return (a / "thesis.txt").read_bytes() == b"mine" and (a / "sub" / "photo.bin").read_bytes() == b"mine too"
 
 
+@pytest.mark.parametrize("names_stay", [True, False], ids=["retried as on Windows", "no retry"])
 @pytest.mark.parametrize("by_handle", [True, False])
-def test_a_folder_mounted_in_the_data_folder_is_left_whole_and_named(base, monkeypatch, by_handle):
+def test_a_folder_mounted_in_the_data_folder_is_left_whole_and_named(base, monkeypatch, by_handle, names_stay):
     _mounted(monkeypatch, base / "attached")
+    monkeypatch.setattr(crypto_erase, "_open_names_stay", lambda: names_stay)
     if not by_handle:
         monkeypatch.setattr(crypto_erase, "_walk_fd", lambda hold: None)
     report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=base)

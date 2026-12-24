@@ -385,12 +385,13 @@ def _retry_entry(base: Path, *, whole: bool, names: list[str]) -> dict | None:
     """Row 590: what :func:`retry_names_left` may remove later, read when the erase returns: the data folder's identity, and under
     each of ``names`` that is in it now every entry by its place and its own (device, file id, creation time), a link as itself and
     never followed. Read at that moment, after the erase's own removal: an entry that arrived between that removal and this reading
-    is recorded with the rest. Left out, so never removed later: an entry that cannot be looked at, one with no file id, one on another device, and whatever
-    is in a folder that cannot be listed. None (nothing is retried) when the folder has no identity or too much was left."""
+    is recorded with the rest. Left out, so never removed later: an entry that cannot be looked at, one with no file id, one on another device, a mount point
+    with whatever is in it (row 1326), and whatever is in a folder that cannot be listed. None (nothing is retried) when the folder has no identity or too much was left."""
     ident = _dir_ident(base)
     if ident is None:
         return None
     wanted = set(names)
+    mounts = _mounts_below(base)
     tree: list[tuple[tuple[str, ...], bool, tuple[int, int, int | None]]] = []  # a folder before what it holds
     todo: list[tuple[str, ...]] = [(e.name,) for e in sorted(_listing(base, None), key=lambda e: e.name, reverse=True) if e.name in wanted]
     top = [parts[0] for parts in reversed(todo)]
@@ -398,7 +399,7 @@ def _retry_entry(base: Path, *, whole: bool, names: list[str]) -> dict | None:
         parts = todo.pop()
         here = base.joinpath(*parts)
         kind, fid = _kind(here), _retry_ident(here)
-        if kind in ("absent", "unreached") or fid is None or not fid[1] or fid[0] != ident[0]:
+        if kind in ("absent", "unreached") or fid is None or not fid[1] or fid[0] != ident[0] or here in mounts:
             continue
         if len(tree) >= _RETRY_MAX:
             return None
