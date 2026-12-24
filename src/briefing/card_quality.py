@@ -382,7 +382,18 @@ def _jaccard(a: set, b: set) -> float:
     return len(a & b) / len(a | b) if (a or b) else 0.0
 
 
+#: ``src/briefing/typed_text.py``'s words, spelled again because this module imports nothing from the app (a test holds them equal).
+NAME_LEFT_OUT = "(name left out)"
+
+
+def _words_left_out(card: dict) -> bool:
+    """A card whose own words were taken out before it came here (row 1234): two of them read alike because of that, not on Home."""
+    return NAME_LEFT_OUT in _text(card, "title")
+
+
 def _norm_title(card: dict) -> str:
+    if _words_left_out(card):
+        return ""
     return " ".join(_text(card, "title").lower().split())
 
 
@@ -399,7 +410,7 @@ def check_feed(cards: list[dict]) -> list[dict]:
             ids = [c.get("id") for c in group]
             for c in group:
                 out.append(_finding("duplicate_title", c, f"{len(group)} cards share this title", {"card_ids": ids}))
-    tokens = [_tokens(c) for c in cards]
+    tokens = [set() if _words_left_out(c) else _tokens(c) for c in cards]
     idsets = [set(c.get("article_ids") or []) for c in cards]
     for i in range(len(cards)):
         for j in range(i + 1, len(cards)):
