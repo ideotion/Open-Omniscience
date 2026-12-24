@@ -17,6 +17,7 @@ import sys
 import pytest
 
 from src.backup import stream_backup as sb
+from tests.os_scope import scope_os
 from tests.test_stream_backup import VOL, _make_corpus, _src
 
 KEY = b"-----BEGIN PRIVATE KEY-----"
@@ -173,7 +174,7 @@ def test_a_leftover_of_another_boot_waits_until_nothing_in_it_changed_for_a_day(
 def test_a_folder_that_shows_as_another_users_is_named(tmp_path, tagged, monkeypatch):
     p = _dead(tmp_path / "202601010101_OpenOmniscience_Backup" / ".bak-build-1")
     me = os.getuid()
-    monkeypatch.setattr(os, "getuid", lambda: me + 1)
+    scope_os(monkeypatch, sb, getuid=lambda: me + 1)
     assert sb.sweep_neighbour_exports(tmp_path / "202612240101_OpenOmniscience_Backup") == [str(p)] and p.exists()
 
 
@@ -257,7 +258,7 @@ def test_a_private_copy_that_cannot_be_emptied_does_not_cost_the_export(home, tm
             raise PermissionError(13, "in use")
         return real(path, flags, *a, **kw)
 
-    monkeypatch.setattr(sb.os, "open", held)
+    scope_os(monkeypatch, sb, open=held)
     assert _export(tmp_path, tmp_path / "drive")["leftover_build_folders"] == []
     assert not list(home.glob(".bak-build-*"))
 
@@ -275,7 +276,7 @@ def test_a_small_private_copy_is_overwritten_before_it_is_emptied(tmp_path, monk
     big.write_bytes(b"x" * (1024 * 1024 + 1))
     outside.write_bytes(KEY)
     real = os.write
-    monkeypatch.setattr(sb.os, "write", lambda fd, data: wrote.append(data) or real(fd, data))
+    scope_os(monkeypatch, sb, write=lambda fd, data: wrote.append(data) or real(fd, data))
     for p in (key, big, outside):
         folder.drop(p)
     assert wrote == [b"\0" * len(KEY)]
