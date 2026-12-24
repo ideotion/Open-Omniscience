@@ -48,7 +48,6 @@ _PINS = {
     "app-corpus.js": 1,
     "app-diagnostics.js": 1,
     "app-evidence.js": 1,
-    "app-home.js": 1,
     "app-insights.js": 3,
     "app-living.js": 1,
     "app-map.js": 3,
