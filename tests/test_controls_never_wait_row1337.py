@@ -465,6 +465,9 @@ def test_a_slow_install_holds_only_the_answer_of_the_press_that_stopped_it(monke
             for path in ("/api/system/network", "/api/scheduler/stop", "/api/jobs/collect:current/cancel"):
                 gone.clear()
                 off = [asyncio.ensure_future(c.post(path, json={"online": False})) for _ in range(4)]
+                async with asyncio.timeout(_WAIT_S):  # the first request of the process can take a while
+                    while not ingest.kill_switch_active():
+                        await asyncio.sleep(0.01)
                 await asyncio.sleep(0.3)
                 assert ingest.kill_switch_active() and not any(o.done() for o in off)
                 on = await asyncio.wait_for(c.post("/api/system/network", json={"online": True}), _WAIT_S)

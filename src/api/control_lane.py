@@ -155,19 +155,20 @@ async def say_if_an_install_goes_on(out: dict, **also: object) -> dict:
     return out
 
 
-#: How long a request to go online waits, in seconds, to be told that its page has dropped it, and in how many looks at the least. Both must have passed: a closed
-#: connection is noticed on the next turn of the event loop, and the message then takes a few turns through each http middleware, so on a loop that is slow or has just
-#: stalled the time alone is over before the message is here.
+#: How long a request to go online waits, in seconds, to be told that its page has dropped it, and how many turns of the event loop it then still gives the message.
+#: A closed connection is noticed on the next turn, and the message takes a few more through each http middleware, so on a loop that is slow or has just stalled the time
+#: alone is over before the message is here. Six middlewares need 19 at most. Turns, not timers: a timer takes 15 ms on Windows.
 _GONE_WAIT_S = 0.05
-_GONE_LOOKS = 50
+_GONE_TURNS = 50
 
 
 async def _look(watch: asyncio.Future) -> None:
-    """Wait for ``watch``, no longer than both limits allow."""
-    until, looks = time.monotonic() + _GONE_WAIT_S, 0
-    while not watch.done() and (looks < _GONE_LOOKS or time.monotonic() < until):
-        await asyncio.wait({watch}, timeout=_GONE_WAIT_S / _GONE_LOOKS)
-        looks += 1
+    """Wait for ``watch``: the time first, then the turns."""
+    await asyncio.wait({watch}, timeout=_GONE_WAIT_S)
+    for _ in range(_GONE_TURNS):
+        if watch.done():
+            return
+        await asyncio.sleep(0)
 
 
 async def asker_has_gone(request: Request) -> bool:
