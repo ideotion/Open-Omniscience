@@ -53,6 +53,7 @@ def _dead(folder, **change):
     child = "import json; from src.safety.process_owner import owner_record; print(json.dumps(owner_record()))"
     rec = json.loads(subprocess.run([sys.executable, "-c", child], capture_output=True, text=True, check=True).stdout)
     rec["machine"] = "0123456789abcdef"  # the tests give this computer a tag, also where the system keeps none
+    rec.setdefault("boot_id", sb._process_owner.boot_id())
     rec.update(change)
     (folder / ".owner.json").write_text(json.dumps(rec), encoding="utf-8")
     (folder / "evidence.pem").write_bytes(KEY)
@@ -62,6 +63,8 @@ def _dead(folder, **change):
 @pytest.fixture()
 def tagged(monkeypatch):
     monkeypatch.setattr(sb, "_machine_tag", lambda: "0123456789abcdef")
+    if sb._process_owner.boot_id() is None:  # nor a boot id outside Linux
+        monkeypatch.setattr(sb._process_owner, "boot_id", lambda: "this-boot")
 
 
 def test_no_private_file_is_ever_on_the_drive_and_both_folders_go(home, tmp_path, monkeypatch):
@@ -233,12 +236,64 @@ def test_a_stop_ends_the_look_at_the_neighbours(tmp_path, tagged):
 
 def test_the_window_says_so_when_only_a_part_of_the_library_is_plain(home, monkeypatch):
     from src.backup import inventory
-    from src.database import encrypt_segments
+    from src.database.at_rest_state import SEGMENT_DIR
     from src.versioned import store
 
     monkeypatch.setattr(store, "_corpus_is_encrypted", lambda: True)
-    monkeypatch.setattr(encrypt_segments, "plaintext_parts", lambda main: ["corpus-seg-1"])
-    assert inventory.backup_inventory()["library_encrypted"] is False
+    monkeypatch.setattr(store, "_corpus_path", lambda: home / "corpus.db")
+    assert inventory._library_encrypted() is True
+    (home / SEGMENT_DIR).mkdir()
+    (home / SEGMENT_DIR / "seg-1.db.old-1").write_bytes(b"SQLite format 3\0" + b"\0" * 4096)
+    assert inventory._library_encrypted() is True  # a retired copy: no export carries it
+    (home / SEGMENT_DIR / "seg-1.db").write_bytes(b"SQLite format 3\0" + b"\0" * 4096)
+    assert inventory._library_encrypted() is False
+
+
+def test_a_private_copy_that_cannot_be_removed_does_not_cost_the_export(home, tmp_path, monkeypatch):
+    from pathlib import Path
+
+    real = Path.unlink
+
+    def held(self, *a, **kw):
+        if ".bak-build-" in str(self) and home in self.parents:
+            raise PermissionError(13, "in use")
+        return real(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "unlink", held)
+    assert _export(tmp_path, tmp_path / "drive")["leftover_build_folders"] == []
+    assert not list(home.glob(".bak-build-*"))
+
+
+def test_a_small_private_copy_is_overwritten_before_it_goes(tmp_path):
+    key, outside = tmp_path / "p" / "k.pem", tmp_path / "o.pem"
+    key.parent.mkdir()
+    key.write_bytes(KEY)
+    key.chmod(0o400)
+    outside.write_bytes(KEY)
+    with open(key, "rb") as f:
+        if os.name == "nt":
+            f.close()
+        sb._drop_private_copy(key, key.parent)
+        assert os.name == "nt" or f.read() == b"\0" * len(KEY)
+    sb._drop_private_copy(outside, key.parent)
+    assert not key.exists() and outside.read_bytes() == KEY
+
+
+def test_the_disk_space_sentence_is_one_the_page_translates(tmp_path, monkeypatch):
+    """The page writes a server sentence in the person's language only when it has a pattern for it."""
+    import re
+    from pathlib import Path
+
+    from src.backup.artifact import BackupSpaceError
+
+    monkeypatch.setattr("src.backup.folder_backup.free_bytes", lambda p: 1000)
+    with pytest.raises(BackupSpaceError) as e:
+        sb._staging_room(tmp_path, 3 * 1024**3)
+    js = (Path(__file__).parents[1] / "src/static/app-core.js").read_text(encoding="utf-8")
+    size = re.search(r'const _OO_SIZE_RE = "(.+?)";', js).group(1).replace("\\\\", "\\")
+    expr = re.search(r'\[new RegExp\(("Not enough free space on the disk of the app.+?)\), "data_disk"\]', js, re.S).group(1)
+    pattern = "".join(size if part == "_OO_SIZE_RE" else part.strip('"').replace("\\\\", "\\") for part in re.split(r"\s*\+\s*(?=[\"_])", expr))
+    assert re.fullmatch(pattern, str(e.value)), (pattern, str(e.value))
 
 
 def test_an_export_that_made_no_dated_folder_looks_at_no_neighbour(tmp_path, tagged):

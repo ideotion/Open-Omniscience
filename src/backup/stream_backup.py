@@ -80,8 +80,9 @@ import shutil
 import stat
 import threading
 import time
+import unicodedata
 from collections.abc import Callable, Iterable, Iterator
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -425,7 +426,9 @@ def sweep_neighbour_exports(dest: Path | str, *, should_stop: Callable[[], bool]
             # the owner of the dated folder does not matter here: a mount can show everything as another user's
             if folder == own or not is_export_folder_name(folder.name) or not _real_folder(folder):
                 continue
-            left += [_shown_path(p) for p in _entries(folder) if p.name.startswith(".bak-build-") and _stays(p)]
+            for p in _entries(folder):
+                if p.name.startswith(".bak-build-") and _stays(p):
+                    left.append(_shown_path(p))
     except Exception as exc:  # noqa: BLE001 - a look at older exports never costs the person this one
         log_failure(_LOG, "backup: the older exports on the drive could not be looked at", exc, level=logging.WARNING)
     return left
@@ -460,7 +463,7 @@ def _provably_our_leftover(staging: Path) -> bool:
 def _shown_path(p: Path) -> str:
     """A path for the page and the summary file: a character that cannot be shown there, or that ends a code span, is written as its
     escape, so that a name on somebody's drive neither breaks the file nor adds text of its own to it."""
-    return "".join(c if c.isprintable() and c != "`" else f"\\x{ord(c):02x}" for c in str(p))
+    return "".join(c if (c.isprintable() or unicodedata.category(c) == "Zs") and c != "`" else f"\\x{ord(c):02x}" for c in str(p))
 
 
 def _entries(folder: Path) -> list[Path]:
@@ -1558,13 +1561,43 @@ def _private_staging() -> Iterator[Path]:
     log and the inner manifest. In the DATA folder, which holds them in the same form already, never on the destination, where a killed
     export left them in clear and even a finished one had written them (row 1331). Removed when the export ends, whatever way; a kill's
     leftover goes at the next start (its marker names a dead process), and the panic wipe covers its name."""
-    folder = make_restore_staging(data_dir(), ".bak-build-")
+    folder: Path | None = None
     try:
+        folder = make_restore_staging(data_dir(), ".bak-build-")
         with active_staging(folder):
             write_owner_marker(folder)
             yield folder
     finally:
-        shutil.rmtree(folder, ignore_errors=True)
+        if folder is not None:
+            _drop_private_copies(folder)
+
+
+def _drop_private_copies(folder: Path) -> None:
+    """Remove a private staging folder: the copies of the keys, annotations and settings a stopped export still held are overwritten first."""
+    for p in folder.rglob("*"):
+        _drop_private_copy(p, folder)
+    shutil.rmtree(folder, ignore_errors=True)
+
+
+def _drop_private_copy(path: Path, private_dir: Path) -> None:
+    """Remove one private copy once it is written into the volumes, so that it need not take room for the hours the library may take.
+    A small one (a key among them) is overwritten first, because its freed blocks could be read from a switched-off computer; an SSD or a
+    copy-on-write file system can keep them anyway. Best effort: a copy another program holds open never costs the export; the folder's
+    removal at the end tries again. A file outside ``private_dir`` is not touched."""
+    if private_dir not in path.parents:
+        return
+    with suppress(OSError):
+        st = path.lstat()
+        if not stat.S_ISREG(st.st_mode):
+            return
+        os.chmod(path, 0o600)  # a copy keeps the read-only mark of its source, and Windows deletes no such file
+        if st.st_nlink == 1 and st.st_size <= 1024 * 1024:
+            with open(path, "r+b") as f:
+                f.write(b"\0" * st.st_size)
+                f.flush()
+                os.fsync(f.fileno())
+    with suppress(OSError):
+        path.unlink(missing_ok=True)
 
 
 @contextmanager
@@ -1572,16 +1605,18 @@ def _drive_staging(dest: Path) -> Iterator[Path]:
     """The folder on the DESTINATION for what is too large for the data folder's drive: the copies of the library and of the
     living-source stores, each keeping the encryption of the store it is made from. The destination is remembered before the folder is
     made, whatever will be put in it, so the next start sweeps a kill's leftover (row 1331)."""
-    remember_snapshot_destination(dest)
-    folder = dest / f".bak-build-{secrets.token_hex(6)}"
+    folder: Path | None = None
     try:
+        remember_snapshot_destination(dest)
+        folder = dest / f".bak-build-{secrets.token_hex(6)}"
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         remember_snapshot_destination(dest)  # again: a sweep that looked in between found the drive empty and dropped it
         with active_staging(folder):
             write_owner_marker(folder)  # a crash's leftover is told from a live job's dir by its owner
             yield folder
     finally:
-        shutil.rmtree(folder, ignore_errors=True)
+        if folder is not None:
+            shutil.rmtree(folder, ignore_errors=True)
 
 
 def _staging_room(folder: Path, size: int) -> None:
@@ -2217,8 +2252,7 @@ def write_stream_backup(
             for mf in side:
                 e = _emit_member(st, mf)
                 members_out.append(e)
-                if private_dir in mf.path.parents:
-                    mf.path.unlink(missing_ok=True)  # written: its copy need not take room for the hours the library may need
+                _drop_private_copy(mf.path, private_dir)
 
             _ms("stage_end", "export:side_members")
 
