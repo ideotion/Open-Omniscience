@@ -148,6 +148,9 @@ def test_a_library_behind_a_link_in_the_data_folder_is_named(app, tmp_path):
     (data / "open_omniscience.db").symlink_to(kept)
     got = sud.answer(reads_env_file=True)
     assert (got["state"], got["also"]) == ("own", [str(kept)])
+    kept.rename(tmp_path / "unplugged.db")
+    got = sud.answer(reads_env_file=True)
+    assert got["state"] == "own" and got["also"] == [f"{kept} (not there now: its disk may not be connected)"]
 
 
 def test_the_folder_around_the_data_folder_is_named_only_when_it_holds_more(app):
