@@ -2373,7 +2373,11 @@
     async function openLinkPreview(url) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((x) => x);
       const dlg = $("link-preview"), body = $("lp-body"), out = $("lp-out");
-      if (!dlg) { window.open(url, "_blank", "noopener"); return false; }
+      if (!dlg) {   // no preview to show: the plain confirm, never an unasked opening (#7, row 1330)
+        if (confirm(t("Open this external link in your browser?") + "\n\n" + url + "\n\n"
+          + t("This leaves the app and contacts an outside server."))) window.open(url, "_blank", "noopener");
+        return false;
+      }
       // Held (row 367): every line below is drawn again in the new language if it changes while the preview is open.
       ooLive(body, () => t("Loading…")); out.innerHTML = "";
       dlg.showModal();

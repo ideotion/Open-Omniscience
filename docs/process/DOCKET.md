@@ -1608,3 +1608,9 @@ Rows already in this docket: the newest owner/status Plan's working log and GitH
 |---|---|---|---|
 | 1312 | SETTINGS: `#sch-autostart` was saved and nothing read it (the app always boots in airplane mode, collection off). Box and string removed x12; the saved `autostart` field still loads and is accepted, and a test refuses any other reader of it. `#sch-interval` is shown (and saved) only while the saved `continuous` is false. Manual x12. | lane F3 | #2794 |
 | 1335 | EXPORTS: the analysis window's "Show" choice (`provenance`) narrowed the list, not the files. CSV, JSON, appendix and evidence now carry it, for a query and for an id list (`manifest.scope.filters` or `manifest.filters`); the id-list branch of `/api/articles/export` ignored it. Found: `_provenance_filter` had no branch for cited, law and hazard, so it dropped the filter and "web" counted them; it now asks `provenance_of`, as each row's label does. Affected v0.2.0 to v0.6.0. | lane F3 | #2794 |
+
+## 2026-12-24 (web lane F3): row 1330
+
+| Row | What | Lane | State |
+|---|---|---|---|
+| 1330 | CONSENT UI (audit A3-7, invariant #7): the readers' guard (`ext-confirm.js`) acted only on `a.ext`, and the reader's revision link had no class, so it opened wikipedia.org unasked; a bulletin opened from the app (`/render?fmt=html`) had no guard. Fix: the guard asks for every http(s) link to another host; the opened bulletin (`ask_links=true`) carries it with its two sentences in the document's language, the app's downloads never do; `openLinkPreview`'s no-dialog fallback asks. Limit: the browser's own link menu. Affected: revision link v0.4.0 to v0.6.0, bulletin v0.3.0 to v0.6.0. | lane F3 | #2792 |
