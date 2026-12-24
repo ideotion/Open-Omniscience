@@ -32,4 +32,22 @@ assert.strictEqual(en({ documents: 0, tracked: 0, jurisdictions: {} }),
 const DE = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "src", "static", "locales", "de.json"), "utf-8"));
 const de = text(line({ documents: 2, tracked: 1, jurisdictions: { DE: 2 } }, (s, v) => fill(DE[s], v)));
 assert.strictEqual(de, "Rechtsdokumente in der Liste: 2 · Rechtsräume: 1 · mit gespeicherter Kopie: 1 · DE 2");
-console.log("law_osm_coverage_words_node_test.js: OK");
+
+// loadLaw() itself writes the line, and empties it when the counts cannot be read.
+const from = SRC.indexOf("let _lawStatus = null;");
+const to = SRC.indexOf("// Field report 2026-07-17 (S2c)", from);
+assert.ok(from > 0 && to > from, "loadLaw() not found in app-gov-law.js");
+const els = { "law-status": { innerHTML: "" }, "law-coverage": { innerHTML: "" } };
+let answer = async () => ({ documents: 2, tracked: 1, changes: 0, flagged: 0, jurisdictions: { DE: 2 } });
+const loadLaw = new Function("$", "api", "esc", "fmtNum", "ooCountryCell", "ooLiveHtml", "loadLawChanges", "loadLawDocs", "window",
+  SRC.slice(from, to) + "; return loadLaw;")((id) => els[id], () => answer(), String, String, String,
+  (el, r) => { el.innerHTML = r(); }, () => {}, () => {}, {});
+(async () => {
+  await loadLaw();
+  assert.strictEqual(text(els["law-coverage"].innerHTML),
+    "Law documents in the list: 2 · jurisdictions: 1 · with a copy stored: 1 · DE 2");
+  answer = async () => { throw new Error("down"); };
+  await loadLaw();
+  assert.strictEqual(els["law-coverage"].innerHTML, "");
+  console.log("law_osm_coverage_words_node_test.js: OK");
+})().catch((e) => { console.error(e); process.exit(1); });

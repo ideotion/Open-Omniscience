@@ -43,6 +43,16 @@ def test_the_law_screen_shows_stored_counts_and_its_limit():
     assert "from official sources worldwide and track" not in html
 
 
+def test_the_other_places_say_it_too():
+    html = _index()
+    assert "adding a country's history is a manual developer step today" in html
+    assert "Wikipedia pages and a chosen set of laws" in html
+    living = (_STATIC / "app-living.js").read_text(encoding="utf-8")
+    assert "may still have a law in the list" in living
+    assert "return caveat + gap + " in living
+    assert "The app cannot read a country for the first time yet" in (_STATIC / "app-map.js").read_text(encoding="utf-8")
+
+
 def test_the_coverage_line_is_made_of_the_counts():
     if shutil.which("node") is None:
         pytest.skip("node is not installed")
