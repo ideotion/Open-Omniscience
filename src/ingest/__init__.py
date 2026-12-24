@@ -495,7 +495,10 @@ def robots_get(fetcher, robots_url: str, *, proxies: dict[str, str] | None = Non
         encoding = choose_encoding(body, resp.encoding)
         if encoding.startswith(("utf-16", "utf-32")) and b"\0" not in body:
             encoding = "utf-8"  # rules written in either hold zero bytes: the label is wrong
-        return 200, body.decode(encoding, errors="replace")
+        text = body.decode(encoding, errors="replace")
+        if encoding.startswith(("utf-16", "utf-32")) and text.strip() and not re.search("[A-Za-z]", text):
+            raise RobotsUnreadable("robots.txt is not in the character set it is said to be in")  # its byte order, say
+        return 200, text
     return 200, resp.text or ""
 
 
@@ -505,21 +508,31 @@ def robots_rules(text: str) -> RobotFileParser:
     if len(text) > _ROBOTS_MAX_BYTES or "\0" in text or len(_ROBOTS_CONTROL.findall(text)) > 3 + len(text) // 50:
         raise RobotsUnreadable("robots.txt is not a text file of an accepted size")
     lines = text.removeprefix("\ufeff").removeprefix("\xef\xbb\xbf").splitlines()
-    names = group = held_rules = 0  # crawler names in the file, those of the group being read, a rule once per name
+    names = held_rules = 0  # crawler names in the file; its rules, one counted once for each name it is under
+    group: set[str] = set()  # the names of the group being read
     in_rules = False
+    kept = []
     for line in lines:
         field = line.partition("#")[0]
-        kind = field.partition(":")[0].strip().lower()
-        if kind not in ("user-agent", "allow", "disallow", "crawl-delay", "request-rate"):
-            continue  # not a rule: a page of HTML, a comment, a sitemap's address, of any length
+        kind, colon, value = field.partition(":")
+        kind = kind.strip().lower()
+        if not colon or kind not in ("user-agent", "allow", "disallow", "crawl-delay", "request-rate"):
+            kept.append(line)  # not a rule: a page of HTML, a comment, a sitemap's address, of any length
+            continue
         if len(field) > _ROBOTS_MAX_LINE:
             raise RobotsUnreadable("robots.txt has a rule longer than the app applies")
         if kind == "user-agent":
             names += 1
-            group = 1 if in_rules else group + 1
+            if in_rules:
+                group = set()
+            in_rules = False
+            if (name := value.strip().lower()) in group:
+                continue  # said twice of one group, a name may have the parser double its rules each time
+            group.add(name)
         else:
-            held_rules += group
-        in_rules = kind != "user-agent"
+            held_rules += len(group)
+            in_rules = True
+        kept.append(line)
     if (
         len(lines) > _ROBOTS_MAX_LINES
         or text.count("*") > _ROBOTS_MAX_WILDCARDS
@@ -528,7 +541,7 @@ def robots_rules(text: str) -> RobotFileParser:
     ):
         raise RobotsUnreadable("robots.txt has more rules than the app applies")
     rules = RobotFileParser()
-    rules.parse(lines)
+    rules.parse(kept)
     # the library's own holders of a group of rules, which differ between Python versions
     held = [*getattr(rules, "entries", []), *getattr(rules, "groups", {}).values(), getattr(rules, "default_entry", None)]
     for entry in held:

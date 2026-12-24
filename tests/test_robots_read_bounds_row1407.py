@@ -152,6 +152,20 @@ def test_a_page_of_html_in_place_of_the_rules_is_no_rules_whatever_its_line_leng
     assert fetcher.fetch(served.base + "/page", require_html=False).content == "hello"
 
 
+@pytest.mark.parametrize("between", ["", "Disallow\n", "\n", "Sitemap: /s\n"])
+def test_a_name_said_many_times_of_one_group_counts_once(between):
+    """Python's parser may join a group to itself for each repeat, which made one check of one address take a minute."""
+    rules = ingest.robots_rules(f"User-agent: *\n{between}USER-AGENT: *  # again\n{between}" * 400 + "Disallow: /a\n" * 900 + "\nUser-agent: *\nDisallow: /b\n")
+    held = [*getattr(rules, "groups", {}).values(), *rules.entries]
+    assert held and max(len(entry.rulelines) for entry in held) <= 901
+    assert [rules.can_fetch("x", p) for p in ("/a", "/b", "/c")] == [False, False, True]
+
+
+def test_rules_in_another_byte_order_than_declared_are_not_no_rules(site):
+    served, fetcher = site(lambda path: _http(_RULES.decode().encode("utf-16-le"), Content_Type="text/plain; charset=utf-16be"))
+    assert _refused(fetcher, served).cause == "unreadable"
+
+
 @pytest.mark.parametrize("charset", ["punycode", "idna", "undefined", "no-such-thing", "utf-16", "utf-32-le"])
 def test_a_character_set_that_is_not_one_of_text_is_not_used(site, charset):
     """Taken as declared, the first is slow without end and the next two raise what no caller expects."""
