@@ -156,7 +156,6 @@ def _refuse_unknown_folder(argv: list[str]) -> None:
     import os
 
     from src import launch_env, paths
-
     from src.safety.data_scope import owned_names
 
     settled = paths.LAUNCH
