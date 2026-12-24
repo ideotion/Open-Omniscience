@@ -1911,9 +1911,10 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
     kebijakan API Wikimedia meminta setiap alat menyebutkan namanya, jadi dalam mode terlindungi permintaan
     tersebut tetap membawa User-Agent milik alat itu sendiri, melalui proxy yang sama dan hanya lewat
     https. Apa pun lainnya yang diambil dari situs Wikimedia (artikel yang dikumpulkan seperti halaman
-    lainnya) mendapat User-Agent generik. Tiga hal tetap terhubung langsung bahkan dalam mode terlindungi, sebagaimana
-    disebutkan keterangan hover jendela persetujuan jaringan untuk masing-masing: penarikan kotak surat buletin,
-    penjangkaran OpenTimestamps, dan unduhan AI lokal.
+    lainnya) mendapat User-Agent generik. Dua hal tetap terhubung langsung bahkan dalam mode terlindungi, sebagaimana
+    disebutkan keterangan hover jendela persetujuan jaringan untuk masing-masing: penarikan kotak surat buletin
+    dan penjangkaran OpenTimestamps. Unduhan AI lokal juga tidak melewati proxy, sehingga aplikasi
+    menolak memulainya selama mode terlindungi aktif.
     Mode terlindungi **tidak dapat menjamin anonimitas** — Anda harus menjalankan dan memercayai proxy itu
     sendiri; mode ini menolak diaktifkan tanpa URL proxy. Proxy SOCKS seperti Tor tidak memerlukan
     pemasangan tambahan apa pun.

@@ -1913,9 +1913,10 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
     a política de API da Wikimedia pede que cada ferramenta se identifique, então, no modo protegido, essas
     requisições ainda levam o User-Agent próprio da ferramenta, pelo mesmo proxy e somente por
     https. Qualquer outra coisa obtida de um site da Wikimedia (um artigo coletado como qualquer outra
-    página) recebe o genérico. Três coisas se conectam diretamente mesmo no modo protegido, como
-    o texto ao passar o mouse na janela de consentimento de rede diz para cada uma: a extração da caixa de correio de boletins,
-    a ancoragem OpenTimestamps e os downloads da IA local.
+    página) recebe o genérico. Duas coisas se conectam diretamente mesmo no modo protegido, como
+    o texto ao passar o mouse na janela de consentimento de rede diz para cada uma: a extração da caixa de correio de boletins
+    e a ancoragem OpenTimestamps. Os downloads da IA local também não passam pelo proxy,
+    por isso o aplicativo se recusa a iniciá-los enquanto o modo protegido está ativado.
     O modo protegido **não pode garantir anonimato** — você precisa executar o proxy e confiar nele
     por conta própria; ele se recusa a ser ativado sem uma URL de proxy. Proxies SOCKS como o Tor não precisam
     de nada extra instalado.

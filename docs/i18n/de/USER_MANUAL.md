@@ -1921,9 +1921,10 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
     Die API-Richtlinie von Wikimedia verlangt, dass sich jedes Werkzeug zu erkennen gibt, daher tragen diese
     Anfragen im geschützten Modus weiterhin den eigenen User-Agent des Werkzeugs, über denselben Proxy und nur über
     https. Alles andere, was von einer Wikimedia-Seite abgerufen wird (ein Artikel, der wie jede andere
-    Seite gesammelt wird), erhält den generischen. Drei Dinge verbinden sich selbst im geschützten Modus direkt, wie
-    der Hover-Text im Netzwerk-Zustimmungsfenster für jedes davon sagt: der Abruf aus dem Newsletter-Postfach,
-    die OpenTimestamps-Verankerung und die Downloads für die lokale KI.
+    Seite gesammelt wird), erhält den generischen. Zwei Dinge verbinden sich selbst im geschützten Modus direkt, wie
+    der Hover-Text im Netzwerk-Zustimmungsfenster für jedes davon sagt: der Abruf aus dem Newsletter-Postfach
+    und die OpenTimestamps-Verankerung. Auch die Downloads für die lokale KI laufen nicht über den Proxy;
+    deshalb startet die App sie nicht, solange der geschützte Modus eingeschaltet ist.
     Der geschützte Modus **kann keine Anonymität garantieren** — Sie müssen den Proxy selbst betreiben und ihm
     vertrauen; ohne Proxy-URL lässt er sich nicht aktivieren. SOCKS-Proxys wie Tor brauchen
     keine zusätzliche Installation.

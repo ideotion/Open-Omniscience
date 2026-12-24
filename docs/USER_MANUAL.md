@@ -2001,9 +2001,10 @@ Official **figures** are not here at all — they are data, so they live under
     Wikimedia's API policy asks each tool to name itself, so in protected mode those
     requests still carry the tool's own User-Agent, through the same proxy and only over
     https. Anything else fetched from a Wikimedia site (an article collected like any other
-    page) gets the generic one. Three things connect directly even in protected mode, as
-    the network consent window's hover says for each: the newsletter mailbox pull,
-    OpenTimestamps anchoring and the local-AI downloads.
+    page) gets the generic one. Two things connect directly even in protected mode, as
+    the network consent window's hover says for each: the newsletter mailbox pull and
+    OpenTimestamps anchoring. The local-AI downloads do not go through the proxy either,
+    so the app refuses to start them while protected mode is on.
     Protected mode **cannot guarantee anonymity** — you must run and trust the proxy
     yourself; it refuses to enable without a proxy URL. SOCKS proxies such as Tor need
     nothing extra installed. In protected mode the proxy looks up the name of every site
