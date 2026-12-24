@@ -72,6 +72,11 @@ def test_no_private_file_is_ever_on_the_drive_and_both_folders_go(home, tmp_path
         seen.extend(_clear_text_on(dest))
         if mf.role in ("keys", "annotations", "state", "manifest"):
             assert home in mf.path.parents and mf.path.is_file()
+            assert sb.is_active_staging(mf.path.parent) and all(sb.is_active_staging(p) for p in dest.glob(".bak-build-*"))
+            if os.name != "nt":
+                assert [p.stat().st_mode & 0o777 for p in (*home.glob(".bak-build-*"), *dest.glob(".bak-build-*"))] == [0o700, 0o700]
+        if mf.role == "manifest":
+            assert not list(home.glob(".bak-build-*/keys/*"))  # each copy goes as soon as it is written
         return real(st, mf)
 
     monkeypatch.setattr(sb, "_emit_member", spy)
@@ -133,14 +138,107 @@ def test_what_is_not_provably_ours_stays_and_is_named(home, tmp_path, tagged):
     elsewhere = _dead(drive / "My photos" / ".bak-build-x")  # not an export's folder: not looked at
     named = {str(other), str(untagged), str(unmarked)}
     if os.name != "nt":
-        target = _dead(tmp_path / "target")
+        target = _dead(tmp_path / "t" / "target")
+        inside = _dead(target.parent / ".bak-build-in-a-linked-folder")
         (a / ".bak-build-link").symlink_to(target, target_is_directory=True)
         (drive / "202602020202_OpenOmniscience_Backup").symlink_to(target.parent, target_is_directory=True)
         named.add(str(a / ".bak-build-link"))
     with sb.active_staging(live):
         out = _export(tmp_path, drive / "202612240101_OpenOmniscience_Backup")
     assert set(out["leftover_build_folders"]) == named
-    assert all(p.exists() for p in (other, untagged, unmarked, live, elsewhere)) and (os.name == "nt" or (target / "evidence.pem").exists())
+    assert all(p.exists() for p in (other, untagged, unmarked, live, elsewhere)) and (os.name == "nt" or ((target / "evidence.pem").exists() and inside.exists()))
+
+
+def test_a_live_export_of_another_process_is_neither_removed_nor_named(tmp_path, tagged, monkeypatch):
+    p = _dead(tmp_path / "202601010101_OpenOmniscience_Backup" / ".bak-build-1")
+    monkeypatch.setattr(sb, "_owner_state", lambda _p: "alive")
+    assert sb.sweep_neighbour_exports(tmp_path / "202612240101_OpenOmniscience_Backup") == [] and p.exists()
+
+
+def test_a_leftover_of_another_boot_waits_until_nothing_in_it_changed_for_a_day(tmp_path, tagged, monkeypatch):
+    """Two computers made from one disk image share the host name and the machine tag: only the boot tells them apart."""
+    monkeypatch.setattr(sb, "_owner_state", lambda _p: "dead")
+    p = _dead(tmp_path / "202601010101_OpenOmniscience_Backup" / ".bak-build-1", boot_id="another-boot")
+    dest = tmp_path / "202612240101_OpenOmniscience_Backup"
+    assert sb.sweep_neighbour_exports(dest) == [str(p)] and p.exists()
+    for f in (*p.iterdir(), p):
+        os.utime(f, (1_000_000_000, 1_000_000_000))
+    assert sb.sweep_neighbour_exports(dest) == [] and not p.exists()
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="no numeric owners on this system")
+def test_a_folder_that_shows_as_another_users_is_named(tmp_path, tagged, monkeypatch):
+    p = _dead(tmp_path / "202601010101_OpenOmniscience_Backup" / ".bak-build-1")
+    me = os.getuid()
+    monkeypatch.setattr(os, "getuid", lambda: me + 1)
+    assert sb.sweep_neighbour_exports(tmp_path / "202612240101_OpenOmniscience_Backup") == [str(p)] and p.exists()
+
+
+def test_a_removal_that_fails_is_named(tmp_path, tagged, monkeypatch):
+    p = _dead(tmp_path / "202601010101_OpenOmniscience_Backup" / ".bak-build-1")
+    monkeypatch.setattr(sb, "_remove_staging_tree", lambda _p: False)
+    monkeypatch.setattr(sb, "_provably_our_leftover", lambda _p: True)
+    assert sb.sweep_neighbour_exports(tmp_path / "202612240101_OpenOmniscience_Backup") == [str(p)]
+
+
+@pytest.mark.parametrize("marker", ["[" * 200_000, '{"pid": 1e999, "started": 1}', '{"pid": 1, "started": 1' + "0" * 400 + "}", " " * 5000 + "{}", "[]", "pipe", "link"])
+def test_an_odd_marker_is_no_marker_and_never_stops_an_export(home, tmp_path, tagged, marker):
+    drive = tmp_path / "drive"
+    odd = _dead(drive / "202601010101_OpenOmniscience_Backup" / ".bak-build-odd")
+    (drive / "202601010101_OpenOmniscience_Backup_\u00b2").mkdir()  # a digit to str.isdigit, not to int
+    m = odd / ".owner.json"
+    if marker in ("pipe", "link"):
+        if os.name == "nt":
+            pytest.skip("no pipes in folders, and links need a right")
+        m.rename(tmp_path / "real.json")
+        os.mkfifo(m) if marker == "pipe" else m.symlink_to(tmp_path / "real.json")
+    else:
+        m.write_text(marker, encoding="utf-8")
+    out = _export(tmp_path, drive / "202612240101_OpenOmniscience_Backup")
+    assert out["leftover_build_folders"] == [str(odd)] and odd.exists()
+    sb.remember_snapshot_destination(odd.parent)
+    later = _dead(tmp_path / "later" / ".bak-build-1", machine=sb._process_owner.machine_tag())
+    sb.remember_snapshot_destination(later.parent)
+    assert sb.sweep_remembered_destinations() >= 0 and odd.exists()
+
+
+def test_one_drive_that_cannot_be_swept_does_not_keep_the_next_from_it(home, tmp_path, monkeypatch):
+    done, real = [], sb.sweep_stale_backup_temps
+    for n in ("b", "a"):
+        (tmp_path / n).mkdir()
+        sb.remember_snapshot_destination(tmp_path / n)
+
+    def sweep(root, **kw):
+        done.append(root.name)
+        if root.name == "a":
+            raise RecursionError
+        return real(root, **kw)
+
+    monkeypatch.setattr(sb, "sweep_stale_backup_temps", sweep)
+    sb.sweep_remembered_destinations()
+    assert done == ["a", "b"]
+
+
+def test_a_name_that_cannot_be_shown_is_escaped():
+    from pathlib import Path
+
+    shown = sb._shown_path(Path("/m/\udcff\n# `x`"))
+    assert shown.replace(os.sep, "/") == "/m/\\xdcff\\x0a# \\x60x\\x60" and shown.encode("utf-8")
+
+
+def test_a_stop_ends_the_look_at_the_neighbours(tmp_path, tagged):
+    p = _dead(tmp_path / "202601010101_OpenOmniscience_Backup" / ".bak-build-1")
+    assert sb.sweep_neighbour_exports(tmp_path / "202612240101_OpenOmniscience_Backup", should_stop=lambda: True) == [] and p.exists()
+
+
+def test_the_window_says_so_when_only_a_part_of_the_library_is_plain(home, monkeypatch):
+    from src.backup import inventory
+    from src.database import encrypt_segments
+    from src.versioned import store
+
+    monkeypatch.setattr(store, "_corpus_is_encrypted", lambda: True)
+    monkeypatch.setattr(encrypt_segments, "plaintext_parts", lambda main: ["corpus-seg-1"])
+    assert inventory.backup_inventory()["library_encrypted"] is False
 
 
 def test_an_export_that_made_no_dated_folder_looks_at_no_neighbour(tmp_path, tagged):
@@ -152,7 +250,7 @@ def test_the_room_is_checked_in_the_data_folder_before_anything_is_copied(home, 
     from src.backup.artifact import BackupSpaceError
 
     monkeypatch.setattr("src.backup.folder_backup.free_bytes", lambda p: 0 if home in p.parents else 10**12)
-    with pytest.raises(BackupSpaceError):
+    with pytest.raises(BackupSpaceError, match="the app's data folder"):
         _export(tmp_path, tmp_path / "drive")
     assert not list(home.glob(".bak-build-*"))
 

@@ -543,7 +543,7 @@ def render_summary_markdown(facts: dict[str, Any]) -> str:
     left = facts.get("leftover_build_folders") or []
     if left:
         out += ["", "## Temporary folders of earlier exports, not deleted", "",
-                "An earlier export left them. The app did not delete them because it cannot tell whether another computer still uses them. "
+                "An earlier export left them. The app could not delete them, or could not tell whether another computer still uses them. "
                 "They may hold unencrypted files, a signing key and annotations among them. If no export is running, delete them yourself.", ""]
         out += [f"- `{p}`" for p in left]
     notes = facts.get("notes") or []

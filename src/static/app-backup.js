@@ -330,7 +330,7 @@
             : "")) +
         // Row 1331: build folders of earlier exports that the app left alone, each named.
         ((facts.leftover_build_folders || []).length
-          ? `<div class="card-caveat" id="ux-export-left" style="margin-top:6px;overflow-wrap:anywhere">${esc(t("An earlier export left temporary files on this drive. The app did not delete them, because it cannot tell whether another computer is still using them. They may hold unencrypted files, your signing key and annotations among them. If no export is running, delete these folders yourself:"))}${facts.leftover_build_folders.map((p) => ` <code dir="ltr">${esc(p)}</code>`).join("")}</div>`
+          ? `<div class="card-caveat" id="ux-export-left" style="margin-top:6px;overflow-wrap:anywhere">${esc(t("An earlier export left temporary files on this drive. The app could not delete them, or could not tell whether another computer is still using them. They may hold unencrypted files, your signing key and annotations among them. If no export is running, delete these folders yourself:"))}${facts.leftover_build_folders.map((p) => ` <code dir="ltr">${esc(p)}</code>`).join("")}</div>`
           : "");
       // A listener, not an inline handler: the button is re-drawn on every repaint.
       const again = host.querySelector ? host.querySelector("[data-ux-complete]") : null;

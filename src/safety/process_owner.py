@@ -54,6 +54,11 @@ def _boot_id() -> str | None:
     return raw or None
 
 
+def boot_id() -> str | None:
+    """The current boot of this computer as a record names it, or ``None`` where the system does not tell."""
+    return _boot_id()
+
+
 def _pidns() -> int | None:
     """Inode of this process's pid namespace (Linux), or ``None``."""
     try:
@@ -103,7 +108,7 @@ def record_state(data: Any, *, machine: str | None = None) -> str:
         pid, started = int(data["pid"]), float(data["started"])
         host = data.get("host")
         theirs = data.get("machine")
-    except (KeyError, TypeError, ValueError, AttributeError):
+    except (KeyError, TypeError, ValueError, OverflowError, AttributeError):
         return "unknown"
     if host is not None and str(host) != platform.node():
         return "unknown"  # another machine's job on a shared drive (a matching machine tag does not override this: machine ids are copied with cloned images)

@@ -243,19 +243,27 @@ def _sweepable_restore_staging(p: Path) -> bool:
     never removed by this sweep) owned by the user the app runs as. On a system without numeric owners (Windows) the
     owner cannot be compared; the folder is then the app's own by its private ACL and its place in the data folder, and
     a reparse point is still never followed. Never raises."""
+    st = _real_folder(p)
+    if st is None:
+        return False
+    getuid = getattr(os, "getuid", None)
+    if getuid is not None and st.st_uid != getuid():
+        _LOG.warning("backup: a temporary folder owned by another user was left as it is")
+        return False
+    return True
+
+
+def _real_folder(p: Path) -> os.stat_result | None:
+    """``p``'s own record when it is a real folder, looked at without following a link; ``None`` for anything else. Never raises."""
     try:
         st = os.lstat(p)
     except OSError:
-        return False
+        return None
     if not stat.S_ISDIR(st.st_mode):
-        return False
+        return None
     if int(getattr(st, "st_reparse_tag", 0) or 0) & _NAME_SURROGATE:
-        return False  # a junction, a mount point or a link (Windows ``lstat`` reports a junction as a folder)
-    getuid = getattr(os, "getuid", None)
-    if getuid is not None and st.st_uid != getuid():
-        _LOG.warning("backup: a restore staging folder owned by another user was left as it is")
-        return False
-    return True
+        return None  # a junction, a mount point or a link (Windows ``lstat`` reports a junction as a folder)
+    return st
 
 
 def _remove_staging_tree(p: Path) -> bool:
@@ -320,11 +328,16 @@ def _owner_state(staging: Path) -> str:
     is told apart by the process start time recorded beside it, and that includes this process's own
     pid: a container or a service that is given the same pid at every start finds its dead
     predecessor's marker naming the same pid with another start time, and that is a dead owner."""
-    try:
-        data = json.loads((staging / _OWNER_MARKER).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return "unknown"
-    return _process_owner.record_state(data, machine=_machine_tag())
+    return _process_owner.record_state(_owner_marker(staging), machine=_machine_tag())
+
+
+def _owner_marker(staging: Path) -> dict[str, Any]:
+    """The owner marker of a staging folder, ``{}`` when there is none this app can have written. The folder may be on a drive that
+    anyone wrote to, so a link, a pipe, a file of more than 4 KB or a deeply nested one is not read as a marker (row 1331)."""
+    from src.backup.manifest_file import read_manifest_json
+
+    data = read_manifest_json(staging / _OWNER_MARKER, 4096)
+    return data if isinstance(data, dict) else {}
 
 
 def remember_snapshot_destination(dest: Path | str) -> None:
@@ -363,12 +376,13 @@ def sweep_remembered_destinations() -> int:
             continue  # an unmounted drive: kept, look again at the next boot
         with _DESTS_LOCK:
             seen_seq = _DESTS_SEQ.get(d, 0)
-        removed += sweep_stale_backup_temps(root)
         try:
+            removed += sweep_stale_backup_temps(root)
             left = any(
                 p.is_dir() and p.name.startswith(".bak-build-") for p in root.iterdir()
             )
-        except OSError:
+        except Exception as exc:  # noqa: BLE001 - one odd drive never keeps the ones after it from being swept (row 1331)
+            log_failure(_LOG, "backup: a remembered destination could not be swept", exc, level=logging.WARNING)
             left = True
         if not left:
             done[d] = seen_seq
@@ -391,31 +405,62 @@ def sweep_remembered_destinations() -> int:
     return removed
 
 
-def sweep_neighbour_exports(dest: Path | str) -> list[str]:
+def sweep_neighbour_exports(dest: Path | str, *, should_stop: Callable[[], bool] | None = None) -> list[str]:
     """Row 1331: the build folders that interrupted exports left in the OTHER dated export folders beside ``dest``. Up to 0.6.0 such a
     folder could hold the signing key and the annotations in clear, and nothing ever looked for it: each export makes its own dated folder.
 
-    One level deep, and only in folders that carry an export's own dated name. A build folder is removed only when its marker names a
-    dead process of THIS computer by its machine tag (the host name alone is not proof); nothing is followed through a link. Any other
-    one is left as it is and returned, to be named to the person, except one that a live export of this computer is using. Never raises."""
-    from src.backup.export_folder import is_export_folder_name
-
+    One level deep, and only in folders that carry an export's own dated name. A build folder is removed only when
+    :func:`_provably_our_leftover` says so; nothing is followed through a link. Any other one is left as it is and returned, to be named
+    to the person, except one that a live export of this computer is using. A Stop ends the look early. Never raises."""
     own = Path(dest).resolve()
-    if not is_export_folder_name(own.name):
-        return []
     left: list[str] = []
-    for folder in _entries(own.parent):
-        if folder == own or not is_export_folder_name(folder.name) or not _sweepable_restore_staging(folder):
-            continue
-        for p in _entries(folder):
-            if not p.name.startswith(".bak-build-") or is_active_staging(p):
+    try:
+        from src.backup.export_folder import is_export_folder_name
+
+        if not is_export_folder_name(own.name):
+            return []
+        for folder in _entries(own.parent):
+            if should_stop is not None and should_stop():
+                break
+            # the owner of the dated folder does not matter here: a mount can show everything as another user's
+            if folder == own or not is_export_folder_name(folder.name) or not _real_folder(folder):
                 continue
-            if _sweepable_restore_staging(p):
-                state = _owner_state(p)
-                if state == "alive" or (state == "dead" and _names_this_machine(p) and _remove_staging_tree(p)):
-                    continue
-            left.append(str(p))
+            left += [_shown_path(p) for p in _entries(folder) if p.name.startswith(".bak-build-") and _stays(p)]
+    except Exception as exc:  # noqa: BLE001 - a look at older exports never costs the person this one
+        log_failure(_LOG, "backup: the older exports on the drive could not be looked at", exc, level=logging.WARNING)
     return left
+
+
+def _stays(p: Path) -> bool:
+    """Whether a neighbour's build folder is still there and to be named: neither removed now nor in use by a live export of this computer."""
+    if is_active_staging(p):
+        return False
+    if not _sweepable_restore_staging(p):
+        return True
+    state = _owner_state(p)
+    return state != "alive" and not (state == "dead" and _provably_our_leftover(p) and _remove_staging_tree(p))
+
+
+def _provably_our_leftover(staging: Path) -> bool:
+    """Whether the marker of a dead owner names THIS computer by its machine tag (a host name alone is no proof). Two computers made from
+    one disk image share that tag too, and are told apart only by their boot: a marker of another boot counts as a leftover once nothing
+    in the folder has changed for a day."""
+    data, tag = _owner_marker(staging), _machine_tag()
+    if tag is None or data.get("machine") != tag:
+        return False
+    if data.get("boot_id") is not None and data.get("boot_id") == _process_owner.boot_id():
+        return True
+    try:
+        newest = max(p.lstat().st_mtime for p in (staging, *staging.rglob("*")))
+    except OSError:
+        return False
+    return newest < time.time() - 24 * 3600
+
+
+def _shown_path(p: Path) -> str:
+    """A path for the page and the summary file: a character that cannot be shown there, or that ends a code span, is written as its
+    escape, so that a name on somebody's drive neither breaks the file nor adds text of its own to it."""
+    return "".join(c if c.isprintable() and c != "`" else f"\\x{ord(c):02x}" for c in str(p))
 
 
 def _entries(folder: Path) -> list[Path]:
@@ -423,14 +468,6 @@ def _entries(folder: Path) -> list[Path]:
         return sorted(folder.iterdir())
     except OSError:
         return []
-
-
-def _names_this_machine(staging: Path) -> bool:
-    tag = _machine_tag()
-    try:
-        return tag is not None and json.loads((staging / _OWNER_MARKER).read_text(encoding="utf-8")).get("machine") == tag
-    except (OSError, ValueError, AttributeError):
-        return False
 
 
 _REMEMBERED_SWEEP_LOCK = threading.Lock()
@@ -1538,7 +1575,8 @@ def _drive_staging(dest: Path) -> Iterator[Path]:
     remember_snapshot_destination(dest)
     folder = dest / f".bak-build-{secrets.token_hex(6)}"
     try:
-        folder.mkdir(parents=True, exist_ok=True)
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        remember_snapshot_destination(dest)  # again: a sweep that looked in between found the drive empty and dropped it
         with active_staging(folder):
             write_owner_marker(folder)  # a crash's leftover is told from a live job's dir by its owner
             yield folder
@@ -1546,11 +1584,28 @@ def _drive_staging(dest: Path) -> Iterator[Path]:
         shutil.rmtree(folder, ignore_errors=True)
 
 
+def _staging_room(folder: Path, size: int) -> None:
+    """Refuse before anything is copied when the disk of the DATA folder lacks the room for ``size`` bytes of private copies, with some to
+    spare for the running app. The backup drive is not the one that is short, so the sentence says which disk is."""
+    from src.backup.artifact import BackupSpaceError
+    from src.backup.folder_backup import free_bytes, human_bytes
+
+    needed, free = size + min(size, 64 * 1024 * 1024), free_bytes(folder)
+    if needed > free:
+        raise BackupSpaceError(
+            sentence.said(
+                "Not enough free space on the disk of the app's data folder: the export needs about {needed} there while it runs, and "
+                "only {free} is free. Free up space on that disk. Another backup drive does not help.",
+                needed=sentence.judged(human_bytes(needed)), free=sentence.judged(human_bytes(free)),
+            )
+        )
+
+
 def _collect_side_members(tmp_dir: Path) -> list[MemberFile]:
     """Stage every non-corpus member into ``tmp_dir``, a :func:`_private_staging` folder (small copies, stable while
     they hash + encrypt). Custody is snapshotted PRESERVING its encryption state. Keys are always included (the
     volume backup is always encrypted; D2)."""
-    from src.backup.artifact import _ANNOTATIONS_DIR, _CUSTODY_DB, _KEYS_DIR, _store_bytes, annotation_files, preflight_free_space
+    from src.backup.artifact import _ANNOTATIONS_DIR, _CUSTODY_DB, _KEYS_DIR, _store_bytes, annotation_files
     from src.backup.artifact import _LOG_FILES as LOG_FILES
     from src.backup.artifact import _STATE_FILES as STATE_FILES
     from src.database.connect import snapshot_preserving
@@ -1560,8 +1615,7 @@ def _collect_side_members(tmp_dir: Path) -> list[MemberFile]:
     members: list[MemberFile] = []
     ann, keys = base / _ANNOTATIONS_DIR, base / _KEYS_DIR
     sources = [base / n for n in (*STATE_FILES, *LOG_FILES)] + (annotation_files(ann) if ann.is_dir() else [])  # never the held file (row 1079)
-    preflight_free_space(tmp_dir, _store_bytes(base / _CUSTODY_DB) + sum(p.stat().st_size for p in sources if p.exists()),
-                         what="volume backup", suggest_volume=False)
+    _staging_room(tmp_dir, _store_bytes(base / _CUSTODY_DB) + sum(p.stat().st_size for p in sources if p.exists()))
 
     custody_src = base / _CUSTODY_DB
     if custody_src.exists():
@@ -1989,7 +2043,7 @@ def write_stream_backup(
     notes.extend(pool_notes)
     resumed = bool(pool) and (dest / BUILDING_NAME).exists()
 
-    leftovers = sweep_neighbour_exports(dest)
+    leftovers = sweep_neighbour_exports(dest, should_stop=should_stop)
     gate_held_s = 0.0
     with _private_staging() as private_dir, _drive_staging(dest) as tmp_dir:
         try:
@@ -2163,6 +2217,8 @@ def write_stream_backup(
             for mf in side:
                 e = _emit_member(st, mf)
                 members_out.append(e)
+                if private_dir in mf.path.parents:
+                    mf.path.unlink(missing_ok=True)  # written: its copy need not take room for the hours the library may need
 
             _ms("stage_end", "export:side_members")
 
