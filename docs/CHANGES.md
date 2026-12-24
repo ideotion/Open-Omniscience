@@ -337,10 +337,11 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   reports success when it erased nothing or when the library is still there. If you ran that command on an install
   with a custom data folder, check that the folder is gone. No start opens another library than before: when the
   default folder already holds one, it keeps opening, and a notice in 12 languages names both folders. One exception,
-  as in 0.6.0: when both folders hold a library and the app was started with the `open-omniscience` command, the
-  restart after an update made inside the app can open the recorded one, without a message. Nothing is deleted; start
-  the app with the command again to open the other. The emergency wipe inside the app was not affected. Affected:
-  installs given a folder at install time, 0.2.0 to 0.6.0; folders chosen at first launch, 0.4.0 to 0.6.0.
+  as in 0.6.0: when both folders hold a library and the app was started on Linux or macOS with the `open-omniscience`
+  command, the restart after an update made inside the app can open the recorded one, without a message. Nothing is
+  deleted; close the app, then start it with the command again to open the other. The emergency wipe inside the app
+  was not affected. Affected: installs given a folder at install time, 0.2.0 to 0.6.0; folders chosen at first launch,
+  0.4.0 to 0.6.0.
 - **Countries missing after an import** (row 1401; #2797): importing a backup, a full re-index and the indexing of
   left-over articles did not store the country and city of each keyword's source. Figures by country left those
   articles out: Trends and top lists filtered by country, the country and city tables of the Insights map, the World
@@ -574,8 +575,9 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   post-quantum half, in the import report and on the Custody tab. Before, it refused the key as half of a pair. As
   with every restored signing key, nothing it signed is called this installation's own. In an install that is not
   encrypted, a custody key restored from an encrypted backup stays encrypted: new custody records wait until you set
-  `OO_KEY_PASSPHRASE` to the passphrase of the installation that made the backup and restart the app. The import
-  report says so; nothing is lost.
+  `OO_KEY_PASSPHRASE` to the passphrase of the installation that made the backup and restart the app. Keep it set at
+  every start, because the app then encrypts its other signing keys with it too. The import report names the keys;
+  nothing is lost.
 - **Backups whose tables cannot be read** (rows 1184, 1185, 1193 to 1196, 1200, 1207, 1208): a backup the app did not
   make, or a damaged one, whose tables cannot be read the way the app writes them is refused before anything is
   written, in words that name the table and, where it applies, the column; before, such a backup could stop the
