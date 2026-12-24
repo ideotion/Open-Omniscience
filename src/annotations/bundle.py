@@ -14,6 +14,7 @@ custody — mutualisation, not a second crypto stack.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
@@ -96,6 +97,9 @@ def build_signed_bundle(
     }
 
 
+_KEY_HEX = re.compile(r"[0-9a-f]{64}")
+
+
 def author_id(identity: dict) -> str:
     """A stable author id = the Ed25519 public key hex (the web-of-trust handle)."""
     return identity.get("ed25519_pub", "")
@@ -111,8 +115,15 @@ def verify_bundle(bundle: dict) -> tuple[bool, str, dict]:
     manifest = bundle.get("manifest")
     identity = bundle.get("identity") or {}
     signature = bundle.get("signature")
+    if not all(isinstance(x, dict) for x in (manifest, identity, signature)):
+        return False, "malformed bundle (missing manifest/identity/signature)", {}
     if not manifest or not signature or not identity.get("ed25519_pub"):
         return False, "malformed bundle (missing manifest/identity/signature)", identity
+    if not isinstance(signature.get("ed25519"), dict) or not isinstance(signature.get("ml_dsa") or {}, dict):
+        return False, "malformed bundle (its signature is not in the form a bundle is written with)", identity
+    # The key names the author, so it has one spelling, the one every bundle is written with.
+    if not isinstance(identity["ed25519_pub"], str) or not _KEY_HEX.fullmatch(identity["ed25519_pub"]):
+        return False, "malformed bundle (its key is not 64 lower-case hexadecimal digits)", identity
     pinned = PublicIdentity(
         ed25519_pub=identity.get("ed25519_pub", ""),
         ml_dsa_variant=identity.get("ml_dsa_variant"),

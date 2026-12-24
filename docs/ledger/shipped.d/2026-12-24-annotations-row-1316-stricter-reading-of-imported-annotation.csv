@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-24,annotations,row 1316 stricter reading of imported annotation records,shipped,PR #2791,src/annotations/store.py;src/annotations/bundle.py;src/static/app-home.js;tests/test_annotation_entries_strict_fields_row1316.py,Imported and restored annotation entries are read by the fields an annotation has and by no others; records already stored are read the same way and nothing is dropped. An author is a whole key in one spelling; the panel shows imported authors with it.
