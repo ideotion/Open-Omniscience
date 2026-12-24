@@ -119,16 +119,17 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   folder, the uninstall goes into it and deletes what is there; Secure mode also overwrites it. On Windows, Secure
   mode does the same with a junction or a mounted drive folder inside the data folder. Before uninstalling, unmount or
   remove anything mounted or linked inside those folders. Fixed in 0.6.0: anything inside those folders that is on
-  another disk or file system, a mount point, or on Windows a junction or volume mount point, is kept untouched, and
-  the preview and the uninstall log name it (in Secure mode your data folder and columnar store themselves are still
-  wiped wherever they are, as you chose them).
+  another disk or file system, a mount point, or on Windows a junction or volume mount point, is kept untouched (on
+  Windows, from reading the code and the Windows-only tests, which do not run on every change), and the preview and
+  the uninstall log name it (in Secure mode your data folder and columnar store themselves are still wiped wherever
+  they are, as you chose them).
 - **Key files read with a bound** (row 1293): in 0.2.0 to 0.5.0, a key file placed in the app's data folder could make
   an evidence export, a methods appendix with its bundle, or a custody signature take minutes before the app refused
   it (a large RSA key costs minutes of prime checks, and a password-protected key can name billions of derivation
   rounds); builds after 0.5.0, never a tagged release, could do the same while importing a backup that carried such a
   key file. A key file is now refused before it is parsed when it is over 2,048 bytes, is not in a form this app
-  writes, or names more than 1,000,000 derivation rounds, and a backup's carried key is checked once per backup and
-  left out with the reason.
+  writes, or names more than 100,000 derivation rounds, and a backup's carried key is checked once per backup and left
+  out with the reason.
 - **Turning on encryption while the app was saving** (#2682): in 0.2.0 to 0.5.0 on Linux and macOS, turning on
   encryption while the app had a store open could lose what the app saved to that store in the moments right after,
   and could stop the app at that moment. If you turned encryption on while the app was idle, there is nothing to do.
