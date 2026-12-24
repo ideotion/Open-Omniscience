@@ -116,11 +116,11 @@ def is_export_folder_name(name: str) -> bool:
     stamp, token, suffix = part[0], part[1], part[2]
     if token != BACKUP_FOLDER_TOKEN or suffix != BACKUP_FOLDER_SUFFIX:
         return False
-    if len(stamp) != 12 or not stamp.isdigit():  # YYYYMMDDHHMM
+    if len(stamp) != 12 or not (stamp.isascii() and stamp.isdigit()):  # YYYYMMDDHHMM
         return False
     if len(part) == 3:
         return True
-    return part[3].isdigit() and int(part[3]) >= 2
+    return len(part[3]) <= 6 and part[3].isascii() and part[3].isdigit() and int(part[3]) >= 2
 
 
 def allocate_export_folder(

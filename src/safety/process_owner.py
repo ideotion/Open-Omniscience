@@ -54,6 +54,11 @@ def _boot_id() -> str | None:
     return raw or None
 
 
+def boot_id() -> str | None:
+    """The current boot of this computer as a record names it, or ``None`` where the system does not tell."""
+    return _boot_id()
+
+
 def _pidns() -> int | None:
     """Inode of this process's pid namespace (Linux), or ``None``."""
     try:

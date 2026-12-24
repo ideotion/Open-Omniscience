@@ -2586,6 +2586,9 @@
     };
     const _OO_SIZE_RE = "([0-9]+(?:\\.[0-9]+)?) (B|KB|MB|GB|TB)";
     const _OO_SPACE_RES = [
+      // stream_backup.py: _staging_room (row 1331: the disk of the data folder, not the backup drive, is the one that is short)
+      [new RegExp("Not enough free space on the disk of the app's data folder: the export needs about " + _OO_SIZE_RE
+        + " there while it runs, and only " + _OO_SIZE_RE + " is free\\. Free up space on that disk\\. Another backup drive does not help\\."), "data_disk"],
       // artifact.py: preflight_free_space
       [new RegExp("Not enough free space for the (.+?): needs about " + _OO_SIZE_RE + ", only "
         + _OO_SIZE_RE + " free at (.+?)\\. Free up space or choose another location(, or use the "
@@ -2885,7 +2888,11 @@
       for (const [re, kind] of _OO_SPACE_RES) {
         const m = re.exec(s);
         if (!m) continue;
-        const out = kind === "memory_app"
+        const out = kind === "data_disk"
+          ? tf("Not enough free space on the disk of the app's data folder: the export needs about {needed} there while it runs, and only {free} is free. Free up space on that disk. Another backup drive does not help.", {
+              needed: size(m[1], m[2]), free: size(m[3], m[4]),
+            })
+          : kind === "memory_app"
           ? tf("Not enough free memory to merge into an encrypted corpus: needs about {needed}, only {free} available, and Open Omniscience itself holds {held} of this computer's memory. Restart the app and import again. Nothing was written to your corpus.", {
               needed: size(m[1], m[2]), free: size(m[3], m[4]), held: size(m[5], m[6]),
             })
