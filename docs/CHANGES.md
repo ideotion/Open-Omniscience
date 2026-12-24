@@ -199,6 +199,10 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   counted), and such a file is named
   `articles-capped.csv`; before, only the download's headers said so, and a browser drops them. Affected: all
   versions with the search cap.
+- **A capped CSV export with no article left in it** (row 1259): when the filters left nothing to list, only the file
+  name said the export was capped. Every CSV export answer now also carries the two cap values as headers
+  (`X-OO-Cap-Applied`, `X-OO-Matches-Total`), which a script can read; a browser download still has only the file name
+  to say so.
 - **The data-drive waiting page on IPv6** (rows 1176, 1177): with `OO_HOST` set to an IPv6 address, the waiting page
   now shows on it and the printed address is a URL with brackets. Affected: 0.5.0 and 0.6.0.
 - **Stated warnings** (rows 1062, 1068): the newsletter import says "known tracker parameters are stripped;
@@ -401,6 +405,9 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   collect from held over a kilobyte for every article at once (more than 1 GB at 1.9 million articles); it now holds
   about 210 bytes per article, with the same results, and takes about one and a half times as long. Affected: 0.3.0 to
   0.6.0.
+- **Quitting while the startup upkeep runs** (row 1285): the app now stops the upkeep between its steps and waits for
+  it, up to 10 seconds, before it closes your library. In 0.2.0 to 0.6.0 this could end in an error after the app had
+  already saved and closed its data. A step that cannot be stopped can use the whole 10 seconds.
 - **Re-analysis workers** (row 1067) end with the app.
 
 ### Imports
@@ -470,9 +477,11 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
 - **The user manual** (row 1165) describes the 0.7 changes, in all 12 languages; the 0.8 gate records the map, law
   and Wikipedia reach (row 1164); a design note plans published polls (row 1166); pull requests carry a gates table
   that a check reads (row 1182).
-- **Measures beside their bars** (rows 1156, 1157): Settings, Diagnostics shows each measure the app keeps beside
-  the target or bar it is judged against, with the method on hover; a bar still to be set from real runs reads "no
-  bar set yet", and a value no run has recorded reads "not measured yet".
+- **Measures beside their bars** (rows 1156, 1157): Settings, Diagnostics shows each measure the app keeps beside the
+  target or bar it is judged against, with the method on hover; a bar still to be set from real runs reads "no bar set
+  yet", and a value no run has recorded reads "not measured yet". The keyword-translation measure (K6) still shows how
+  many terms its last run counted when that run gave no value, and comparing two saved snapshots lists any bar that
+  moved, apart from the measures' own changes (row 1183 and follow-up).
 
 ### Fixed in 0.6.0, not repeated here
 
