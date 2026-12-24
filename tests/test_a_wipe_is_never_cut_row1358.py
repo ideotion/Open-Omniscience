@@ -165,6 +165,42 @@ def test_a_wipe_cut_while_it_overwrites_the_deleted_library_is_asked_about_and_n
 
 
 @pytest.mark.skipif(os.name == "nt", reason="as above")
+def test_from_the_deleted_library_to_the_end_of_its_overwrite_there_is_no_moment_that_leaves_nothing(tmp_path, monkeypatch):
+    """The logs' own overwrite, the walk over the other files, and what is closed and cleared between the erase and the overwrite: each can be long, or be where it ends."""
+    base, seen = _plain_library(tmp_path, monkeypatch), {}
+
+    def look(module, name):
+        real = getattr(module, name)
+
+        def looked(*a, **k):
+            seen.setdefault(name, wipe_marker.says_deleted(base))
+            return real(*a, **k)
+
+        monkeypatch.setattr(module, name, looked)
+
+    look(crypto_erase, "_take_record")  # just before the library's logs
+    look(crypto_erase, "_files_under")
+    look(panic, "_tidy_after_erase")
+    look(panic, "_dispose_after_erase")
+    report = panic.panic_wipe(base, confirm=True)
+    assert seen == {"_take_record": True, "_files_under": True, "_tidy_after_erase": True, "_dispose_after_erase": True}
+    assert report["plaintext_store"]["state"] == "overwritten" and not base.exists()
+
+
+@pytest.mark.parametrize("planted", ["link", "second name", "pipe"])
+def test_what_has_its_name_is_not_written_when_the_library_goes(tmp_path, planted):
+    mine = tmp_path / "mine.txt"
+    mine.write_text("a file of the person's")
+    p = tmp_path / NAME
+    try:
+        p.symlink_to(mine) if planted == "link" else os.link(mine, p) if planted == "second name" else os.mkfifo(p)
+    except (OSError, AttributeError):
+        pytest.skip("not here")
+    wipe_marker.library_deleted(tmp_path)
+    assert mine.read_text() == "a file of the person's"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="as above")
 def test_a_wipe_of_an_unencrypted_library_that_ends_leaves_nothing(tmp_path, monkeypatch):
     base = _plain_library(tmp_path, monkeypatch)
     report = panic.panic_wipe(base, confirm=True)

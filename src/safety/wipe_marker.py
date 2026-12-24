@@ -22,7 +22,6 @@ import json
 import os
 import stat
 import threading
-from collections.abc import Iterator
 from pathlib import Path
 
 MARKER_NAME = "oo-wipe-unfinished.json"
@@ -63,10 +62,25 @@ def says_deleted(base: Path) -> bool:
         return False
 
 
-@contextlib.contextmanager
-def while_overwriting(base: Path) -> Iterator[None]:
-    """Around the overwrite of a deleted library: the file is there again meanwhile, on the disk before the first byte, and the folder with it when the wipe had removed that.
-    Both are gone when the block ends by itself; left by an exception or a cut, they stay and the next start asks."""
+def library_deleted(folder: str | Path, dfd: int | None = None) -> None:
+    """The unencrypted library that was in ``folder`` has just lost its name there: the file, when this wipe left one beside it, says so from now on, in place. Never raises."""
+    try:
+        flags = os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+        fd = os.open(Path(folder) / MARKER_NAME, flags) if dfd is None else os.open(MARKER_NAME, flags, dir_fd=dfd)
+        try:
+            st = os.fstat(fd)
+            if stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_size <= _MAX_BYTES:  # anything else is not the one this wipe wrote
+                os.write(fd, _DELETED)
+                os.fsync(fd)
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
+
+
+def overwriting(base: Path) -> bool:
+    """A deleted library is still to be overwritten: the file is there again, on the disk before this returns, and the folder with it when the wipe had removed that (what
+    is returned, for :func:`overwritten`). Left by an exception or a cut, both stay and the next start asks."""
     made = False
     with contextlib.suppress(OSError):
         os.mkdir(base, 0o700)
@@ -79,7 +93,11 @@ def while_overwriting(base: Path) -> Iterator[None]:
                     os.fsync(fd)
                 finally:
                     os.close(fd)
-    yield
+    return made
+
+
+def overwritten(base: Path, made: bool) -> None:
+    """The other end of :func:`overwriting`."""
     remove(base)
     if made:
         with contextlib.suppress(OSError):

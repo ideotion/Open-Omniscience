@@ -94,6 +94,22 @@ def test_the_first_line_says_which_and_never_promises_the_disk_is_not_touched(pl
     assert seen[0].parent == places[1 if in_memory else 0] and not seen[0].exists() and out[-1] == "The temporary session was erased."
 
 
+def test_its_temporary_files_are_overwritten_with_the_rest(places, monkeypatch):
+    """A backup's working copy, a PDF's pages: made by the server, or by what it started, and left when that was killed."""
+    from src.safety import crypto_erase
+
+    root, _ = ephemeral._make()
+    env = ephemeral._environment(root)
+    code = "import os, tempfile; f, name = tempfile.mkstemp(prefix='oo-encbak-'); os.write(f, b'a private sentence' * 1000); print(name)"
+    left = Path(subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True).stdout.strip())
+    assert left.is_relative_to(root)
+    written, real = [], crypto_erase._rewrite_fd
+    monkeypatch.setattr(crypto_erase, "_rewrite_fd", lambda fd, **k: (written.append(os.fstat(fd).st_ino), real(fd, **k))[1])
+    ino = left.stat().st_ino
+    assert ephemeral.erase(root) == [] and not root.exists()
+    assert ino in written
+
+
 # -- what it reaches --------------------------------------------------------------------------------------------------
 
 
@@ -106,6 +122,7 @@ def test_nothing_in_the_environment_leads_it_to_the_library_of_the_person(places
     assert [k for k, v in env.items() if "/home/me" in v and k.startswith(("OO_", "DATABASE"))] == [] and "OO_DATA_VOLUME_ID" not in env
     assert env["OO_DATA_DIR"] == str(root / "data") and env["OO_AUDIT_DIR"] == env["OO_AUDIT_EARLIER_DIR"] == str(root / "logs")
     assert env["OO_PORT"] == "8123" and env["OO_EPHEMERAL"] == "0"
+    assert {env[k] for k in ("TMPDIR", "TEMP", "TMP", "SQLITE_TMPDIR")} == {str(root / "data" / ".oo_tmp")} and (root / "data" / ".oo_tmp").is_dir()
     if os.name != "nt":
         assert root.stat().st_mode & 0o077 == 0
 

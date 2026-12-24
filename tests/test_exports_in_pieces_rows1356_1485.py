@@ -371,3 +371,14 @@ def test_the_citation_graph_never_holds_every_link(factory):
 
 def test_the_export_says_the_same_number_in_both_forms(client):
     assert json.loads(client.get("/api/articles/export", params={"format": "json"}).content)["count"] == int(client.get("/api/articles/export").headers["X-OO-Matches-Total"])
+
+
+def test_a_domain_is_read_once_per_site_and_is_the_same_as_read_from_the_whole_address():
+    from src.api import link_analysis
+
+    addresses = ["https://www.Port.example/a?b#c", "https://port.example:8080/x", "http://u:p@port.example", "//port.example/a", "port.example/a", "", "https://", "http:///x",
+                 "https://port.example.?q", "ftp://port.example/a", " https://port.example/a ", "https://port.example\\a/b", "mailto:a@port.example", "https://port.example/http://other.example/"]
+    assert [link_analysis._cited_domain(a) for a in addresses] == [link_analysis.registrable_domain(a) for a in addresses]
+    link_analysis._domain_of.cache_clear()
+    assert {link_analysis._cited_domain(f"https://port.example/{i}") for i in range(50)} == {"port.example"}
+    assert link_analysis._domain_of.cache_info().misses == 1

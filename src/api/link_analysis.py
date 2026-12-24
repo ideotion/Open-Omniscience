@@ -18,9 +18,11 @@ are ingested.
 from __future__ import annotations
 
 import heapq
+import re
 from collections import Counter, defaultdict
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 from itertools import groupby
 from typing import Any, cast
 
@@ -666,6 +668,21 @@ def _citation_graph(db, *, min_citations: int = 1, max_nodes: int = 2000) -> dic
     ))
 
 
+@lru_cache(maxsize=65_536)
+def _domain_of(start: str) -> str | None:
+    return registrable_domain(start)
+
+
+#: The part of an address its domain is read from: up to the first ``/``, ``?``, ``#`` or ``\\`` after the ``//``.
+_ADDRESS_START = re.compile(r"https?://[^/?#\\\s\[\]]+(?=[/?#]|$)")
+
+
+def _cited_domain(url: str) -> str | None:
+    """:func:`registrable_domain`, read once per site instead of once per link: a large library has millions of links, to thousands of sites."""
+    start = _ADDRESS_START.match(url) if url else None
+    return _domain_of(start.group()) if start else registrable_domain(url)
+
+
 def _domains_by_article(db) -> Iterator[tuple[int, set[str]]]:
     """``(article, the domains it links to)``, by article id. The links are read in that order from the index on ``article_id``, a few thousand at a time."""
     q = (
@@ -675,7 +692,7 @@ def _domains_by_article(db) -> Iterator[tuple[int, set[str]]]:
         .yield_per(5000)
     )
     for aid, links in groupby(q, key=lambda r: r[0]):
-        cited = {d for d in (registrable_domain(url) for _a, url in links) if d}
+        cited = {d for d in (_cited_domain(url) for _a, url in links) if d}
         if cited:
             yield aid, cited
 

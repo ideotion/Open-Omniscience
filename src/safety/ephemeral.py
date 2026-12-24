@@ -52,6 +52,8 @@ _LOOK_EVERY_S = 1.0
 _SHM = Path("/dev/shm")  # nosec B108 - a memory file system, and a private folder is made in it
 #: Room for a session's data above the free space at which collection pauses.
 _ROOM_BYTES = 1024**3
+#: In the session's data folder, so that the erase overwrites it with the rest: the temporary files of the server and of what it starts (a backup's working copy, a PDF's pages).
+_TEMPORARY = ".oo_tmp"
 #: What would lead the session out of its own folder: another database, the drive the first-launch step marked, another place for the figures.
 _ELSEWHERE = ("DATABASE_URL", "OO_DATA_VOLUME_ID", "OO_COLUMNAR_DIR")
 
@@ -83,6 +85,7 @@ def _make() -> tuple[Path, bool]:
     memory = _memory_folder()
     root = Path(tempfile.mkdtemp(prefix=PREFIX, dir=memory))  # 0700
     (root / "data").mkdir(mode=0o700)
+    (root / "data" / _TEMPORARY).mkdir(mode=0o700)
     (root / "logs").mkdir(mode=0o700)
     (root / MARK).write_text(json.dumps({"v": 1, "launcher": owner_record()}), encoding="utf-8")
     return root, memory is not None
@@ -94,7 +97,8 @@ def _environment(root: Path) -> dict[str, str]:
     # a process that is this program again: the passphrases taken out of this environment at start are handed over by name
     env = {k: v for k, v in os.environ.items() if k not in _ELSEWHERE} | taken_environment()
     logs = str(root / "logs")
-    return env | {"OO_DATA_DIR": str(root / "data"), "OO_AUDIT_DIR": logs, "OO_AUDIT_EARLIER_DIR": logs, "OO_EPHEMERAL": "0", ENV_ROOT: str(root)}
+    temporary = dict.fromkeys(("TMPDIR", "TEMP", "TMP", "SQLITE_TMPDIR"), str(root / "data" / _TEMPORARY))
+    return env | temporary | {"OO_DATA_DIR": str(root / "data"), "OO_AUDIT_DIR": logs, "OO_AUDIT_EARLIER_DIR": logs, "OO_EPHEMERAL": "0", ENV_ROOT: str(root)}
 
 
 def _launcher_of(root: Path) -> Any:

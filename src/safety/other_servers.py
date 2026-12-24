@@ -12,7 +12,7 @@ Ended is only a process that has the number AND the start time of its record and
 write one: it never gets any other program killed. What cannot be ended (another user's, another machine's or container's on a shared folder, one that cannot be told) is
 named in the report, which then never says that the wipe was clean.
 
-A record also carries the identity of the folder it was written into. The copy of a folder made while the app ran on it holds the records too: a wipe of the copy leaves
+A record also carries the identity and the place of the folder it was written into. The copy of a folder made while the app ran on it holds the records too: a wipe of the copy leaves
 the server of the original alone.
 
 Not covered, said so: a server that starts in the moment of the wipe, before its record is there (it finds the wipe's own file, :mod:`src.safety.wipe_marker`, opens nothing and
@@ -23,10 +23,12 @@ folder open, and named otherwise. A record written before the computer's name wa
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import logging
 import os
 import re
+import stat
 import time
 from pathlib import Path
 from typing import Any
@@ -40,8 +42,32 @@ FOLDER = ".oo_servers"
 _MAX_BYTES = 4096
 #: How long the wipe waits, in all, for the ended ones to be gone. A killed process closes its files within milliseconds; the erase asks again whether anything holds the store.
 _GONE_WAIT_S = 1.0
-#: How this app's server is started: ``python -m src.api.main``, ``uvicorn src.api.main:app``, the installed ``open-omniscience`` command.
-_OURS = re.compile(r"(^|[\\/])open-omniscience(\.exe|-script\.pyw?)?$|(^|[\\/.])src[\\/.]api[\\/.]main(\.py|:app)?$")
+_COMMAND = re.compile(r"(^|[\\/])open-omniscience(\.exe|-script\.pyw?)?$")
+_SCRIPT = re.compile(r"(^|[\\/])src[\\/]api[\\/]main\.py$")
+_PYTHON = re.compile(r"(^|[\\/])(python|pypy)[\w.]*$", re.IGNORECASE)
+_UVICORN = re.compile(r"(^|[\\/])uvicorn(\.exe|-script\.pyw?)?$")
+
+
+def _started_as_this_app(argv: list[str]) -> bool:
+    """The three ways this app's server is started: ``python -m src.api.main``, ``uvicorn src.api.main:app``, the installed ``open-omniscience`` command (which the
+    system may run as ``python …/open-omniscience``). Read by position: an editor or a copy tool that was only GIVEN such a name is not one."""
+    if not argv:
+        return False
+    if _COMMAND.search(argv[0]):
+        return True
+    program, rest = argv[0], argv[1:]
+    if _PYTHON.search(program):
+        while rest and rest[0].startswith("-") and rest[0] not in ("-m", "-c", "-"):  # the interpreter's own options; two of them take a value
+            rest = rest[2 if rest[0] in ("-X", "-W") else 1:]
+        if rest[:1] == ["-m"]:
+            program, rest = (rest[1:2] or [""])[0], rest[2:]
+            if program == "src.api.main":
+                return True
+        elif rest:
+            program, rest = rest[0], rest[1:]
+            if _COMMAND.search(program) or _SCRIPT.search(program):
+                return True
+    return bool(_UVICORN.search(program)) and "src.api.main:app" in rest
 
 
 def _folder() -> Path | None:
@@ -58,6 +84,22 @@ def _identity(base: Path) -> list[int] | None:
     except OSError:
         return None
     return [st.st_dev, st.st_ino]
+
+
+def _place(base: Path) -> str:
+    """Where ``base`` is, as a hash: a record says nothing of the person's folder names. The same folder can come back with another device number (a network share, a remounted
+    drive); a copy has another place AND another identity."""
+    return hashlib.sha256(os.path.normcase(os.path.realpath(base)).encode("utf-8", "surrogatepass")).hexdigest()[:32]
+
+
+def _read(p: Path, limit: int) -> Any:
+    """The JSON of a regular file; ``None`` for anything else. Never waits: a pipe of that name would hold the wipe before its first erased byte."""
+    try:
+        fd = os.open(p, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0) | getattr(os, "O_BINARY", 0))
+        with os.fdopen(fd, "rb") as f:
+            return json.loads(f.read(limit)) if stat.S_ISREG(os.fstat(fd).st_mode) else None
+    except (OSError, ValueError, RecursionError):
+        return None
 
 
 def _write(p: Path, record: dict[str, Any]) -> None:
@@ -87,7 +129,7 @@ def register() -> None:
             if record_state(record, machine=machine) == "dead" or _names_nobody(record, p):
                 p.unlink(missing_ok=True)
         if mine := owner_record():  # {} where this process cannot be read: a record without it would stay "cannot be told" for ever
-            _write(folder / f"{os.getpid()}.json", mine | {"folder": _identity(folder.parent)})
+            _write(folder / f"{os.getpid()}.json", mine | {"folder": _identity(folder.parent), "place": _place(folder.parent)})
     except Exception as exc:  # noqa: BLE001 - never blocks a start
         _LOG.warning("this server could not be recorded in the data folder (%s): an emergency wipe from another copy of the app would not find it", type(exc).__name__)
 
@@ -110,14 +152,8 @@ def _records(folder: Path) -> list[tuple[Path, Any]]:
         return out
     for name in names:
         p = folder / name
-        if not name.endswith(".json") or p.is_symlink() or not p.is_file():
-            continue
-        try:
-            with p.open("rb") as f:
-                record = json.loads(f.read(_MAX_BYTES))
-        except (OSError, ValueError, RecursionError):
-            record = None
-        out.append((p, record))
+        if name.endswith(".json") and not p.is_symlink() and p.is_file():
+            out.append((p, _read(p, _MAX_BYTES)))
     return out
 
 
@@ -134,11 +170,8 @@ def _named(record: Any, p: Path) -> str:
 
 def _sentinel(base: Path) -> Any:
     """The mark of the server that holds the session records (row 1336): the one record a server of 0.7.0, which keeps none in :data:`FOLDER`, leaves."""
-    try:
-        with (base / "session_state.json").open("rb") as f:
-            return json.loads(f.read(1 << 20)).get("owner")
-    except (OSError, ValueError, RecursionError, AttributeError):
-        return None
+    got = _read(base / "session_state.json", 1 << 20)
+    return got.get("owner") if isinstance(got, dict) else None
 
 
 def left_sentence(report: dict[str, Any]) -> str:
@@ -194,13 +227,15 @@ def _of_another_folder(record: Any, base: Path) -> bool:
     if not isinstance(record, dict) or not isinstance(record.get("folder"), list):
         return False
     here = _identity(base)
-    return here is not None and record["folder"] != here and record_state(record, machine=machine_tag()) == "alive"
+    return here is not None and record["folder"] != here and record.get("place") != _place(base) and record_state(record, machine=machine_tag()) == "alive"
 
 
 def _uses(pid: int, base: Path) -> bool:
-    """Whether that process has a file of ``base`` open. Where it cannot be seen: no."""
+    """Whether that process has a file of ``base`` open. Where it cannot be seen: no; nor on Windows, where the question itself can hang."""
     import psutil
 
+    if os.name == "nt":
+        return False
     try:
         real = os.path.realpath(base)
         return any(os.path.realpath(f.path).startswith(real + os.sep) for f in psutil.Process(pid).open_files())
@@ -247,7 +282,7 @@ def _end(record: Any) -> tuple[list[Any], list[Any]]:
         raise PermissionError("it cannot be told whose process this is")
     try:
         server = psutil.Process(int(record["pid"]))
-        if not any(_OURS.search(arg) for arg in server.cmdline()[:8]):
+        if not _started_as_this_app(server.cmdline()):
             raise PermissionError("not started as this app")
         if record_state(record, machine=machine) != "alive":  # once more, with the process in hand: psutil refuses a number that has gone to a later process
             return [], []

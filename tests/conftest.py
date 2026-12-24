@@ -1410,6 +1410,18 @@ def _panic_hold_given_back():
 
 
 @pytest.fixture(autouse=True)
+def _no_wipe_left_unfinished():
+    """Row 1358: a panic wipe says in the data folder that it began, and its erase takes that away last. A test that puts a stand-in in the erase's place leaves it in the
+    folder this process shares, and every later test of the app would be asked about an unfinished wipe instead of answered."""
+    yield
+    from src.paths import data_dir_path
+    from src.safety import wipe_marker
+
+    wipe_marker.remove(data_dir_path())
+    wipe_marker._ASKED = None
+
+
+@pytest.fixture(autouse=True)
 def _panic_rescrub_drained():
     """A real panic wipe keeps descriptors on the files it unlinked and arms a 15 s late rewrite (``oo-panic-rescrub``).
     Neither may reach the tests after it: the timer is cancelled and the descriptors let go."""

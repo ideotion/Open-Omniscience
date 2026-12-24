@@ -78,6 +78,8 @@ APP_DIRS: frozenset[str] = frozenset({
     "vllm_failed_starts", "vllm_venv", "weather_context", "wiki_dumps", ".oo_scrub",
     # Row 1493: one small file per running server (src/safety/other_servers.py)
     ".oo_servers",
+    # Row 1392: a temporary session's own temporary files (src/safety/ephemeral.py)
+    ".oo_tmp",
 })
 
 #: The app's names an operator's own entry can also carry. In a SHARED folder these are left and named in the report, never

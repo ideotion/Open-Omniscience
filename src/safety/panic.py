@@ -97,9 +97,13 @@ def panic_wipe(data_dir: Path | None = None, *, confirm: bool = False, off_drive
 
             log_failure(_LOG, "panic wipe: the settings cache could not be cleared before the erase", exc, level=logging.WARNING)
         erased = False  # the late pass is armed here only when the wipe stops before its last use of the kept descriptors
+        overwriting: bool | None = None  # not None: an unencrypted library is deleted and its overwrite goes on
         try:
             report = quick_crypto_erase(confirm=True, data_dir=data_dir, hold_for_rescrub=True, hold_generation=generation,
                                         settle=False, off_drive_only=off_drive_only)
+            if body_rewrite_ahead(generation, 0):
+                with erase_owned():
+                    overwriting = wipe_marker.overwriting(base)  # at once: whatever ends this process from here on, the next start asks
             erased = True
         finally:
             # In a `finally` because a partial wipe still removed the store.
@@ -129,8 +133,9 @@ def panic_wipe(data_dir: Path | None = None, *, confirm: bool = False, off_drive
             report["other_servers"] = others  # read by the check below: one that could not be ended is never a clean erase
         with erase_owned():  # the wipe's own rewrite through the descriptors it kept
             # R818 (b): a plaintext store's body is rewritten only now, its own pool disposed; not confirmed closed, it is left.
-            with wipe_marker.while_overwriting(base) if body_rewrite_ahead(generation, own_open) else contextlib.nullcontext():
-                finish_plaintext_rewrite(report, generation, own_open)
+            finish_plaintext_rewrite(report, generation, own_open)
+            if overwriting is not None:
+                wipe_marker.overwritten(base, overwriting)
             if cut_before and not report.get("plaintext_store"):
                 report["plaintext_store"] = {"state": "first_page", "reason": "stopped", "other_names": 0, "deleted": True, "touched": True, "form": None}
             finish_holder_check(report, generation)

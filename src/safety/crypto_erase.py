@@ -1277,6 +1277,8 @@ def _open_and_unlink_plain_at(db: Path, pin: tuple[int, int, int, int, str] | st
                 deleted = False
                 _note_left(rec, st, name, dfd)  # rewritten through its handle; the walks of the folder only remove the name
                 _LOG.warning("crypto-erase: could not delete a file of an unencrypted store")
+            if suffix == "" and deleted and rec["form"] == "plain":
+                wipe_marker.library_deleted(folder, dfd)  # before its logs, whose overwrite can be long
         rec["deleted"] = deleted
         # R820 (3): the app's record beside the store, read once the main file's first page is destroyed (the key is gone), before
         # its logs (above), through the pinned folder's handle, no-follow, a regular file only, size-bounded; overwritten and
@@ -1402,6 +1404,8 @@ def _first_page_fallback(db: Path, pin: tuple[int, int, int, int, str]) -> dict:
             pass
         except OSError:
             deleted = False
+        if suffix == "" and deleted and rec["form"] == "plain":
+            wipe_marker.library_deleted(db.parent)
     rec["state"] = "first_page" if head_ok else "not_overwritten"
     rec["reason"] = None if head_ok and rec["reason"] is None else (rec["reason"] or "write_failed")
     rec["deleted"] = deleted
@@ -4249,6 +4253,8 @@ def _close_own_pool() -> int | None:
     pool on the store when that store is in the folder being erased (latched by now), before a byte is overwritten. Returns the
     connections still open after it (checked out by a thread: ``Engine.dispose`` cannot close those), ``None`` when that cannot be
     told, ``0`` when the store is elsewhere. Never raises."""
+    if "src.database.session" not in sys.modules:
+        return 0  # never loaded here (row 1392: the launcher of a temporary session), so no pool; loading it now is refused with the folder, and would read as "unknown"
     try:
         from src.database import session
         from src.paths import erased_folder_of

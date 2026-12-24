@@ -47,10 +47,16 @@ def _files(folder: Path) -> list[str]:
 
 
 def _program(tmp_path: Path, name: str) -> subprocess.Popen:
-    """A process that only waits, started from a script of that name."""
-    script = tmp_path / name
+    """A process that only waits, started from a script of that name, or as the module ``src.api.main`` of a folder of its own."""
+    if name == "src.api.main":
+        script = tmp_path / "its" / "src" / "api" / "main.py"
+        script.parent.mkdir(parents=True)
+        how = ["-m", name]
+    else:
+        script = tmp_path / name
+        how = [str(script)]
     script.write_text(_WAITS, encoding="utf-8")
-    p = subprocess.Popen([sys.executable, str(script)], stdout=subprocess.PIPE)
+    p = subprocess.Popen([sys.executable, *how], stdout=subprocess.PIPE, cwd=tmp_path / "its" if name == "src.api.main" else None)
     assert p.stdout is not None and p.stdout.readline().strip() == b"up"
     return p
 
@@ -129,6 +135,35 @@ def test_a_server_of_the_app_is_ended(tmp_path, program, name):
     assert p.wait(10) != 0
 
 
+@pytest.mark.parametrize(("argv", "ours"), [
+    (["/venv/bin/python", "-m", "src.api.main", "serve"], True), (["python3.13", "-X", "utf8", "-u", "-m", "src.api.main"], True), ([r"C:\\venv\\python.exe", "-m", "src.api.main"], True),
+    (["/venv/bin/uvicorn", "src.api.main:app", "--port", "8000"], True), (["python", "-m", "uvicorn", "--loop", "asyncio", "src.api.main:app"], True),
+    (["python", "/venv/bin/uvicorn", "src.api.main:app"], True), (["/venv/bin/open-omniscience"], True), (["/venv/bin/python", "/venv/bin/open-omniscience", "serve"], True),
+    ([r"C:\\venv\\python.exe", r"C:\\venv\\open-omniscience.exe"], True), (["python", "/app/src/api/main.py"], True),
+    (["code", "/home/me/open-omniscience"], False), (["python", "/usr/bin/meld", "/home/me/open-omniscience"], False), (["rsync", "-a", "/x/open-omniscience", "/y"], False),
+    (["vim", "/app/src/api/main.py"], False), (["python", "-m", "pytest", "src/api/main.py"], False), (["python", "-c", "x", "src.api.main"], False), (["grep", "src.api.main:app"], False),
+    ([""], False), ([], False), (["python"], False), (["python", "-m"], False)])
+def test_the_app_is_told_by_how_it_was_started_never_by_a_name_it_was_given(argv, ours):
+    assert other_servers._started_as_this_app(argv) is ours
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no pipes with a name here")
+def test_a_pipe_in_place_of_a_record_never_holds_the_wipe(tmp_path):
+    (tmp_path / other_servers.FOLDER).mkdir()
+    os.mkfifo(tmp_path / "session_state.json")
+    os.mkfifo(tmp_path / other_servers.FOLDER / "7.json")
+    began = time.monotonic()
+    assert other_servers.end_others(tmp_path) == {"ended": 0, "left": []} and time.monotonic() - began < 5
+    assert other_servers._read(tmp_path / "session_state.json", 100) is None
+
+
+def test_the_same_folder_with_another_device_number_is_still_the_same_folder(tmp_path, program):
+    """A network share or a drive that came back: a server that runs on it is not one of "another folder"."""
+    p = program("open-omniscience")
+    _put(tmp_path, _record_of(p.pid) | {"folder": [1, 2], "place": other_servers._place(tmp_path)})
+    assert other_servers.end_others(tmp_path) == {"ended": 1, "left": []}
+
+
 @pytest.mark.parametrize("uses_it", [True, False], ids=["a file of the folder open", "nothing shows it"])
 def test_the_running_session_of_the_version_before_is_ended_when_it_uses_the_folder_and_named_otherwise(tmp_path, program, monkeypatch, uses_it):
     p = program("open-omniscience")
@@ -153,7 +188,7 @@ def test_the_server_of_the_folder_a_copy_was_made_from_is_left_alone(tmp_path, p
     p = program("open-omniscience")
     first, copy = tmp_path / "library", tmp_path / "copy"
     first.mkdir()
-    _put(first, _record_of(p.pid) | {"folder": other_servers._identity(first)}, str(p.pid))
+    _put(first, _record_of(p.pid) | {"folder": other_servers._identity(first), "place": other_servers._place(first)}, str(p.pid))
     shutil.copytree(first, copy)
     assert other_servers.end_others(copy) == {"ended": 0, "left": []} and not other_servers.any_left(copy)
     assert p.poll() is None
