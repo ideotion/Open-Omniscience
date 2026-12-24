@@ -10683,8 +10683,8 @@ def _restore_key_members_now(staged: StagedArtifact, base: Path) -> dict:
     an export or a signer created while the restore ran is never overwritten (it used to be checked with
     ``exists()`` and then replaced with ``os.replace``, which lost a key created in between). A signer's two files
     are ONE identity, so a pair is placed whole or not at all, and not at all when this install has either half:
-    half of one grafted onto the other half would sign as neither install. A custody key made where the post-quantum
-    library was absent never had a second half (R1142, row 1304): it is placed, with its restored-key marker, and listed
+    half of one grafted onto the other half would sign as neither install. A custody key made with post-quantum
+    signing off (the default), or without its library, never had a second half (R1142, row 1304): it is placed, with its restored-key marker, and listed
     in ``no_post_quantum_half``; one the backup's log shows signing with both halves has LOST one, and is refused as before.
 
     A carried key is wrapped under the passphrase of the install that wrote the backup. Placed as it was, it blocked
@@ -10846,7 +10846,8 @@ def _restore_key_members_now(staged: StagedArtifact, base: Path) -> dict:
             _say_no_key_here(out, who, keys_dir)
             continue
         kinds = {kind for _name, _path, kind in halves}
-        # R1142 (row 1304): an install without the post-quantum library makes the Ed25519 key alone. That is its whole
+        # R1142 (row 1304): an install with post-quantum signing off (the default), or without its library, makes the
+        # Ed25519 key alone. That is its whole
         # identity, not half of one, so it is placed like a pair (marker first, under the lock) and marked in the report.
         # Not when the backup held the other half under a refused spelling, nor beside an ML-DSA file alone here.
         ml_dsa_file = f"{who}_ml_dsa_65.key"
@@ -11016,8 +11017,8 @@ def _say_no_key_here(out: dict, who: str, keys_dir: Path) -> None:
 
 
 def _custody_key_had_pq_half(staged: StagedArtifact, public: str | None) -> bool:
-    """R1142 (row 1304): whether the backup's custody log holds an entry this Ed25519 key signed together with an ML-DSA
-    key: then the key is half of an identity whose other half the backup lost. True too when the log was refused or
+    """R1142 (row 1304): whether the backup's custody log holds an entry, its own or imported, this Ed25519 key signed
+    together with an ML-DSA key: then the key is half of an identity whose other half the backup lost. True too when the log was refused or
     cannot be read: a key that may have lost its other half is not placed. A backup with no log, or an empty one, says
     nothing, and the key is taken as whole. The text is matched, not parsed: one pass, no row brought into memory. It
     decides only whether the key is placed, never whose it is (a placed key counts as another installation's, R816)."""
@@ -11033,12 +11034,17 @@ def _custody_key_had_pq_half(staged: StagedArtifact, public: str | None) -> bool
         src = open_staged(staged.custody_path)
         try:
             check_staged_schema(src)
-            if not src.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='custody_entries'").fetchone():
-                return False
-            return src.execute(
-                "SELECT 1 FROM custody_entries WHERE instr(signature_json, ?) > 0 AND instr(signature_json, '\"hybrid\"') > 0 LIMIT 1",
-                (public,),
-            ).fetchone() is not None
+            for table in ("custody_entries", "custody_imported_entries"):
+                # the second holds the key's older entries when the backup's install had itself restored the key
+                if not src.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name = ?", (table,)).fetchone():
+                    continue
+                if src.execute(
+                    f"SELECT 1 FROM {table} WHERE instr(signature_json, ?) > 0"  # noqa: S608  # nosec B608 # one of two literal names
+                    " AND instr(signature_json, '\"hybrid\"') > 0 LIMIT 1",
+                    (public,),
+                ).fetchone():
+                    return True
+            return False
         finally:
             src.close()
     except unreadable:

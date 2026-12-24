@@ -595,8 +595,8 @@ def render_import_report_markdown(report: dict[str, Any]) -> str:
         alone = keys.get("no_post_quantum_half")
         if isinstance(alone, list) and alone:
             lines.append(
-                "Placed with no post-quantum half, because the backup holds none. What it signs carries an Ed25519 "
-                "signature only, which is not quantum-resistant, until this installation adds a post-quantum half:"
+                "Restored without a post-quantum half, because the backup holds none. What it signs is signed without a "
+                "post-quantum half (Ed25519 only, not quantum-resistant) until this installation adds one:"
             )
             lines.append("")
             lines.extend(f"- {_md_code(name)}" for name in alone)

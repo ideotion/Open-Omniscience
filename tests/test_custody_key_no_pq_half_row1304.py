@@ -3,10 +3,11 @@
 Open Omniscience - Global Intelligence Platform for Investigative Journalism
 Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 
-An install without the optional post-quantum library makes ``keys/custody_ed25519.pem`` and no ML-DSA file. The restore
+An install with post-quantum signing off (the default), or without its optional library, makes
+``keys/custody_ed25519.pem`` and no ML-DSA file. The restore
 took that for half of a pair and never placed it. It is that install's whole identity, so it is placed now, with the
 restored-key marker written FIRST (R816: a placed key counts as another installation's) and a visible mark that it has no
-post-quantum half. A key whose log was last signed with both halves has lost one, and is still refused.
+post-quantum half. A key whose log shows it signing with both halves has lost one, and is still refused.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from src.backup import merge, staged_key
 from src.backup.import_reports import render_import_report_markdown
 from src.custody import signing
 from src.custody.log import CustodyLog, describe_export
+from src.custody.settings import CustodySettings
 from src.custody.signing import HybridSigner
 from src.reporting.evidence import (
     is_this_installations_key,
@@ -44,16 +46,23 @@ from tests.test_restore_key_rewrap import (
 ANNOTATIONS_ED = "keys/annotations_ed25519.pem"
 
 
-@pytest.fixture(autouse=True)
-def _no_pq(monkeypatch):
-    monkeypatch.setattr(signing, "PQC_AVAILABLE", False)
+@pytest.fixture(autouse=True, params=["library absent", "library here, signing off"])
+def _pq_library(request, monkeypatch):
+    """Every test runs in both cases an Ed25519-only key comes from; the second is the default settings (R1148)."""
+    here = request.param == "library here, signing off"
+    if here:
+        monkeypatch.setattr(signing, "_mldsa", _FakeMldsa)
+    monkeypatch.setattr(signing, "PQC_AVAILABLE", here)
+    return here
 
 
 def _log(tmp_path: Path, name: str = "source") -> tuple[Path, HybridSigner, dict]:
     """A custody log signed with an Ed25519 key alone, its signer, and its export."""
     folder = tmp_path / name
     folder.mkdir()
-    signer = HybridSigner(folder / "ed.pem", folder / "ml.key", use_pqc=False)
+    assert CustodySettings().pqc_enabled is False, "the default these tests stand for"
+    signer = HybridSigner(folder / "ed.pem", folder / "ml.key", use_pqc=CustodySettings().pqc_enabled)
+    assert not (folder / "ml.key").exists()
     with CustodyLog(db_path=folder / "custody_log.db", signer=signer) as log:
         log.record("article:1", "00" * 32, "ingest")
         bundle = log.export()
@@ -87,11 +96,7 @@ def _refused(staged, live) -> None:
     assert not (live / CUSTODY_ED).exists() and not restored_key_marker(live / CUSTODY_ED).exists()
 
 
-@pytest.mark.parametrize("library_here", [False, True])
-def test_the_key_is_placed_marked_and_the_marker_is_there_first(tmp_path, monkeypatch, library_here):
-    if library_here:
-        monkeypatch.setattr(signing, "_mldsa", _FakeMldsa)
-        monkeypatch.setattr(signing, "PQC_AVAILABLE", True)
+def test_the_key_is_placed_marked_and_the_marker_is_there_first(tmp_path, monkeypatch):
     _hold(monkeypatch, HERE)
     key = Ed25519PrivateKey.generate()
     staged, live = _stage(tmp_path, {CUSTODY_ED: _wrapped(key, SOURCE)}, SOURCE)
@@ -110,7 +115,7 @@ def test_the_key_is_placed_marked_and_the_marker_is_there_first(tmp_path, monkey
     assert is_this_installations_key(_pub(key).hex(), live / CUSTODY_ED, own=_pub(key).hex()) is False
     assert out["no_post_quantum_half"] == [CUSTODY_ED]
     md = render_import_report_markdown({"outcome": "ok", "side_files": {"keys": out}})
-    assert "Placed with no post-quantum half, because the backup holds none" in md
+    assert "Restored without a post-quantum half, because the backup holds none" in md
 
 
 def test_a_marker_that_cannot_be_written_places_no_key(tmp_path, monkeypatch):
@@ -152,6 +157,48 @@ def test_the_old_log_never_reads_as_this_installations_once_the_key_is_placed(tm
     assert api._restored_without_pq_half() is False
 
 
+def test_records_signed_after_the_restore_never_read_as_this_installations(tmp_path, monkeypatch, _pq_library):
+    """No false pass later either: the placed key signs here, then post-quantum signing is turned on."""
+    from src.api import custody as api
+
+    _db, _signer, _bundle = _log(tmp_path)
+    staged, live = _stage(tmp_path, {CUSTODY_ED: (tmp_path / "source" / "ed.pem").read_bytes()})
+    merge.merge_side_files(staged)
+    for use_pqc in (False, True) if _pq_library else (False,):
+        monkeypatch.setattr(api, "load_settings", lambda on=use_pqc: type("S", (), {"pqc_enabled": on, "store_unreadable": False})())
+        with CustodyLog(db_path=live / "custody_log.db", signer=HybridSigner(use_pqc=use_pqc)) as log:
+            log.record("article:9", "22" * 32, "ingest")
+            entries, bundle = log.all_entries(), log.export()
+        got = api.verify_bundle(api.VerifyBundleRequest(bundle=bundle, accept_unendorsed_rotation=True))
+        assert got["verified"] is True and got["verdict"] == "signatures-valid-signer-not-yours", got
+        assert api._chain_signer(entries, "article:9")["signed_by"] == "another-installation"
+        assert restored_key_marker(live / CUSTODY_ED).exists()
+        assert api._restored_without_pq_half() is not use_pqc
+
+
+@pytest.mark.parametrize("left", [False, True])
+def test_a_marker_left_beside_no_key_is_kept_and_its_record_brought_up_to_date(tmp_path, monkeypatch, left):
+    from src.api import custody as api
+
+    _hold(monkeypatch, HERE)
+    staged, live = _stage(tmp_path, {CUSTODY_ED: _wrapped(Ed25519PrivateKey.generate(), SOURCE)}, SOURCE)
+    mark_key_as_restored(live / CUSTODY_ED, no_pq_half=left)
+    assert merge.merge_side_files(staged)["keys"]["restored"] == [CUSTODY_ED]
+    assert api._restored_without_pq_half() is True
+    (live / CUSTODY_ED).unlink()
+    assert mark_key_as_restored(live / CUSTODY_ED) is None, "still not this call's marker, so never taken back"
+    assert restored_key_marker(live / CUSTODY_ED).exists() and api._restored_without_pq_half() is False
+
+
+def test_a_marker_beside_a_key_is_never_rewritten(tmp_path):
+    ed = tmp_path / "live" / CUSTODY_ED
+    mark_key_as_restored(ed)
+    ed.write_bytes(b"a key")
+    before = restored_key_marker(ed).read_bytes()
+    assert mark_key_as_restored(ed, no_pq_half=True) is None
+    assert restored_key_marker(ed).read_bytes() == before
+
+
 def test_the_tab_notice_needs_the_restore_to_have_recorded_it(tmp_path):
     """A whole pair restored, then its ML-DSA file lost: the notice would say the backup held none, which is false."""
     from src.api import custody as api
@@ -173,6 +220,16 @@ def test_a_key_that_signed_with_both_halves_is_still_refused(tmp_path, sealed):
     with CustodyLog(db_path=db, signer=signer) as log:
         log.record("article:2", "11" * 32, "ingest")
     _refused(*_staged_with_log(tmp_path, db, sealed=sealed))
+
+
+def test_both_halves_in_the_imported_entries_count_too(tmp_path):
+    """The backup's install had itself restored the key, so the entries it signed with both halves are imported ones."""
+    db, signer, _bundle = _log(tmp_path)
+    pub = signer.public_identity().ed25519_pub
+    both = json.dumps({"algorithm": "hybrid", "ed25519": {"pub": pub}, "ml_dsa": {"variant": "ML-DSA-65", "pub": "bb"}})
+    _sql(db, ("CREATE TABLE custody_imported_entries AS SELECT * FROM custody_entries",),
+         ("UPDATE custody_imported_entries SET signature_json = ?", (both,)))
+    _refused(*_staged_with_log(tmp_path, db))
 
 
 def test_an_older_key_that_signed_with_both_halves_does_not_hold_this_one_back(tmp_path):

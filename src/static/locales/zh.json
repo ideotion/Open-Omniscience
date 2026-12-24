@@ -9277,7 +9277,7 @@
   "{name} version {version} is older than version {held}, which is held. Nothing changed.": "{name} 版本 {version} 比当前持有的版本 {held} 更旧。没有任何更改。",
   "{name} version {version}: {events} events, {first} to {last}, in {countries} countries of today.": "{name} 版本 {version}：{events} 个事件，{first} 至 {last}，涉及 {countries} 个现今国家。",
   "{name} was not encrypted at this start: the app could not prove that nothing else in it had the file open, so it stays as it is": "{name} 未在本次启动时加密：应用无法证明其中没有其他东西打开了该文件，因此它保持原样",
-  "{name} was placed with no post-quantum half, because the backup holds none. What it signs carries an Ed25519 signature only, which is not quantum-resistant, until this installation adds a post-quantum half.": "{name} 已放置，但没有后量子部分，因为备份中没有。在本安装实例添加后量子部分之前，它签名的内容只带有 Ed25519 签名，无法抵御量子攻击。",
+  "{name} was restored without a post-quantum half, because the backup holds none. What it signs is signed without a post-quantum half (Ed25519 only, not quantum-resistant) until this installation adds one.": "{name} 已恢复，但没有后量子部分，因为备份中没有。在本安装实例添加后量子部分之前，它签名的内容都不含后量子部分（仅 Ed25519，无法抵御量子攻击）。",
   "{name}: a restore made version {version} the held release while the removal ran, so a release is held again.": "{name}：移除进行期间，一次恢复使版本 {version} 成为持有的版本，因此又有一个版本被持有。",
   "{name}: not loaded yet.": "{name}：尚未加载。",
   "{name}: {k} of {n} articles read": "{name}：已读取 {n} 篇中的 {k} 篇",

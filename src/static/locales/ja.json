@@ -9277,7 +9277,7 @@
   "{name} version {version} is older than version {held}, which is held. Nothing changed.": "{name} のバージョン {version} は保持しているバージョン {held} より古いものです。変更はありません。",
   "{name} version {version}: {events} events, {first} to {last}, in {countries} countries of today.": "{name} バージョン {version}：{events} 件のイベント、{first} から {last}、現在の {countries} か国。",
   "{name} was not encrypted at this start: the app could not prove that nothing else in it had the file open, so it stays as it is": "{name} はこの起動時に暗号化されませんでした。アプリ内のほかの何もそのファイルを開いていないことをアプリが証明できなかったため、元のままです",
-  "{name} was placed with no post-quantum half, because the backup holds none. What it signs carries an Ed25519 signature only, which is not quantum-resistant, until this installation adds a post-quantum half.": "{name} は、バックアップに耐量子の片方が含まれていないため、それなしで配置されました。このインストール環境が耐量子の片方を追加するまで、この鍵による署名は Ed25519 署名のみで、量子計算機への耐性はありません。",
+  "{name} was restored without a post-quantum half, because the backup holds none. What it signs is signed without a post-quantum half (Ed25519 only, not quantum-resistant) until this installation adds one.": "{name} は、バックアップに耐量子の片方が含まれていないため、それなしで復元されました。このインストール環境が耐量子の片方を追加するまで、この鍵による署名は耐量子の片方を含みません（Ed25519 のみで、量子計算機への耐性はありません）。",
   "{name}: a restore made version {version} the held release while the removal ran, so a release is held again.": "{name}：削除の途中で復元によりバージョン {version} が保持中のリリースになったため、再びリリースが保持されています。",
   "{name}: not loaded yet.": "{name}：まだ読み込まれていません。",
   "{name}: {k} of {n} articles read": "{name}：{n} 件中 {k} 件の記事を読み込み",

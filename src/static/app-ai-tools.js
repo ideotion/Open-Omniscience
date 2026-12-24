@@ -2868,8 +2868,8 @@
           ? `<div class="card-caveat" style="margin-top:4px">${esc(_custT(CUST_PQC_LIBRARY_MISSING))}</div>` : "");
     }
 
-    const CUST_NO_PQ_HALF = "{name} was placed with no post-quantum half, because the backup holds none. What it signs carries an " +
-      "Ed25519 signature only, which is not quantum-resistant, until this installation adds a post-quantum half.";
+    const CUST_NO_PQ_HALF = "{name} was restored without a post-quantum half, because the backup holds none. What it signs is " +
+      "signed without a post-quantum half (Ed25519 only, not quantum-resistant) until this installation adds one.";
     const CUST_PQC_LIBRARY_MISSING = "Post-quantum signing is on, but the post-quantum library is not installed here. A custody log " +
       "already signed with a post-quantum key signs nothing new until it is: new entries wait, and are signed, marked as late, once it is " +
       "installed (the 'pqc' extra). Nothing else in the app is held up. To stop using post-quantum signing, install the library " +
