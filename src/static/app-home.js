@@ -2683,10 +2683,14 @@
       try {
         const bundle = JSON.parse(await file.text());
         const r = await api("/api/annotations/import", {method:"POST", body: JSON.stringify({bundle})});
-        toast(`Imported ${r.annotations} annotation(s) from ${r.author_name}.`);
+        toast(`Imported ${r.annotations} annotation(s) from ${r.author_id} · ${r.author_name}`);
         loadAuthors();
       } catch (e) { toast(_failMsg("Import failed: {error}", e), "err"); }
       finally { input.value = ""; }
+    }
+    // An imported author: the whole of their key, then the name they gave themselves.
+    function _annoNamed(name, id) {
+      return `<code translate="no" dir="ltr" style="overflow-wrap:anywhere">${esc(id || "")}</code> · <bdi translate="no" style="overflow-wrap:anywhere">${esc(name || "")}</bdi>`;
     }
     // R800 / row 339: trust decisions that arrived in a backup another installation signed are withheld. One row per
     // signing key names the key and the count and asks; nothing is applied until the person clicks "Import them", and
@@ -2701,7 +2705,7 @@
         const ids = esc(JSON.stringify((g.authors || []).map(a => String(a.author_id))));
         return `<div class="draft-item withheld-trust" role="group"><div class="di-body">
           <p>${esc(tf("Trust decisions signed with a key this installation did not make were not applied (count: {count}). Import them too?", {count: n}))}</p>
-          <p translate="no" dir="auto">${esc((g.authors || []).map(a => String(a.author_name || a.author_id || "")).join(", "))}</p>
+          ${(g.authors || []).map(a => `<p>${_annoNamed(a.author_name, a.author_id)}</p>`).join("")}
           <p class="hint">${esc(t("Its signing key:"))} <code dir="ltr">${esc(key)}</code></p>
           <p class="hint">${esc(t("Its signature shows the backup is unchanged since it was signed, not who signed it. Import them only if you know that installation is yours or someone you trust."))}</p></div>
           <button class="ghost tiny" data-autofocus data-on-click="answerWithheldTrust(${sig}, ${n}, false, ${ids})">${esc(t("No"))}</button>
@@ -2727,8 +2731,8 @@
         try { withheld = _withheldTrustHtml((await api("/api/annotations/withheld-trust")).groups); } catch (_e) { withheld = ""; }
         if (!d.authors || !d.authors.length) { box.innerHTML = '<div class="muted">No imported authors yet.</div>'; return; }
         box.innerHTML = withheld + d.authors.map(a =>
-          `<div class="draft-item"><div class="di-body"><b>${esc(a.author_name||a.author_id.slice(0,12))}</b>
-            <span class="hint">· ${a.annotations} annotation(s) · ${esc(a.author_id.slice(0,16))}…</span></div>
+          `<div class="draft-item"><div class="di-body">${_annoNamed(a.author_name, a.author_id)}
+            <span class="hint">· ${a.annotations} annotation(s)</span></div>
             <label class="switch" style="margin-top:0"><input type="checkbox" ${a.trusted?"checked":""}
               data-on-change="trustAuthor(${esc(JSON.stringify(a.author_id))}, this.checked)"> trust</label>
             <button class="ghost tiny" data-on-click="removeAuthor(${esc(JSON.stringify(a.author_id))})">Remove</button></div>`).join("");
@@ -2746,6 +2750,11 @@
       try { await api("/api/annotations/authors/" + encodeURIComponent(id), {method:"DELETE"}); loadAuthors(); }
       catch (e) { toast(e.message, "err"); }
     }
+    // Who asserted a claim. Yours is the server's word (`yours`); an imported author is always shown with their key.
+    function _annoAsserter(a) {
+      if (a.yours === true) return esc((window.OOI18N && OOI18N.t) ? OOI18N.t("you") : "you");
+      return _annoNamed(a.author, a.author_id);
+    }
     async function lookupAnnotations() {
       const target = $("anno-lookup").value.trim(); if (!target) return;
       const box = $("anno-aggregate");
@@ -2753,9 +2762,9 @@
         const d = await api("/api/annotations/for?target=" + encodeURIComponent(target));
         if (!d.total_assertions) { box.innerHTML = '<div class="muted">No annotations for that source (from you or trusted authors).</div>'; return; }
         box.innerHTML = `<p class="hint">${ooSaidHtml(d, "caveat")}</p>` +
-          (d.dissent_kinds.length ? `<p class="hint"><b>Dissent on:</b> ${d.dissent_kinds.map(esc).join(", ")}</p>` : "") +
-          d.claims.map(c => `<div class="draft-item"><div class="di-body"><span class="chip">${esc(c.kind)}</span> <b>${esc(c.value)}</b>
-            <div class="hint">asserted by: ${c.asserted_by.map(a=>esc(a.author)).join(", ")}</div></div></div>`).join("");
+          (d.dissent_kinds.length ? `<p class="hint"><b>Dissent on:</b> ${d.dissent_kinds.map((k) => esc(k || "—")).join(", ")}</p>` : "") +
+          d.claims.map(c => `<div class="draft-item"><div class="di-body"><span class="chip">${esc(c.kind || "—")}</span> <b translate="no" style="overflow-wrap:anywhere">${esc(c.value || "—")}</b>
+            <div class="hint">asserted by: ${c.asserted_by.map((a) => "<div>" + _annoAsserter(a) + "</div>").join("")}</div></div></div>`).join("");
       } catch (e) { box.innerHTML = '<div class="muted">' + esc(e.message) + '</div>'; }
     }
 
