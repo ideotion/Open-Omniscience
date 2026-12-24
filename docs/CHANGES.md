@@ -147,6 +147,14 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   people are not concerned. Affected: 0.2.0 to 0.7.0.
 - **Folders on a network drive**: Opening a folder on a network drive makes your computer connect to it, even in
   airplane mode.
+- **An AI extractor in an imported backup**: an AI extractor that comes with an imported backup can be set to run
+  automatically on new articles. After an import, look at "Custom extractors" in Settings and turn that off where you
+  do not want it. The model runs on this computer, so nothing is sent anywhere. Fixed in 0.7.1.
+- **An old settings file**: if the data folder still holds a settings file from a version before 0.2.0 or from an
+  import, the app can in rare cases go back to the preferences and collection settings in that file. If a setting is
+  not what you chose, set it again. Fixed in 0.7.1.
+- **Check your connection settings after 0.2.0 to 0.4.0**: If you used version 0.2.0 to 0.4.0, check your connection
+  settings: in rare cases those versions could go back to an older saved choice, protected mode and proxy included.
 - **Windows shortcuts after an uninstall** (row 1296): On Windows, the app's own uninstall (from Settings, or by
   declining the legal terms at first launch) leaves the two shortcuts the installer made, Open Omniscience on the
   Desktop and in the Start menu. They point at the removed folder and can be deleted by hand; running install.ps1
@@ -699,10 +707,10 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   deletes the files at their real place. Up to 0.5.0 it also goes into another disk mounted there; 0.6.0 keeps another
   disk but not a folder of the same disk. Before a panic wipe, unmount anything mounted inside the data folder.
   Affected: 0.2.0 to 0.6.0. A fix is planned for 0.7.0.
-- **The release run can turn airplane mode off**: The release run (Settings, Diagnostics) goes online after its backup
-  and test restores, possibly hours after you start it, and turns airplane mode off if you turned it on in the
-  meantime. If you start the release run, do not rely on airplane mode until it has finished; press Cancel to stop the
-  run first. Affected: 0.4.0 to 0.6.0. A fix is planned for 0.7.0.
+- **The release run can turn airplane mode off** (row 1410): The release run (Settings, Diagnostics) goes online after
+  its backup and test restores, possibly hours after you start it, and turns airplane mode off if you turned it on in
+  the meantime. If you start the release run, do not rely on airplane mode until it has finished; press Cancel to stop
+  the run first. Affected: 0.4.0 to 0.6.0. A fix is planned for 0.7.0.
 - **A panic wipe can leave the data folder behind** (row 1352): After a panic wipe, the data folder can still be
   there. When your data is in the default place (the app folder's own `data` folder, or the app's folder in your home
   folder), the wipe erases the library and the keys but usually leaves the folder, says it is not the app's own, and
@@ -777,20 +785,20 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   your annotations unencrypted in a hidden folder on the backup drive. If an export was interrupted and none is
   running, look in the export's dated folder for a hidden folder whose name starts with `.bak-build-` and delete it.
   This is in 0.2.0 to 0.6.0.
-- **Airplane mode after pressing Update**: If you switch airplane mode on after pressing Update, the update still
-  downloads once the app closes. This is in 0.6.0, the first version with the Update button.
-- **Publication times lost on some pages**: an article whose web address contains a full date (such as /2026/12/20/)
-  is stored with that date at 00:00 UTC, even when its page states the exact time. The stored time can be from about
-  14 hours late to 36 hours early, and where the date in the address is not the publication day, the article is filed
-  under the wrong day. A page that gives its time only in JSON-LD or a `<time>` element also loses the time and keeps
-  the day. "Who was first" statements (the echoed-story card, a source's novelty, a claim's timeline) can therefore
-  name the wrong outlet: do not rely on them for articles of the same day. In 0.2.0 to 0.5.0 the publication time of
-  every web article is 00:00.
-- **Near-identical text is misjudged**: The app can say that articles carry near-identical text when they share only a
-  passage, and can miss real copies. In our test at the level the Latest list uses, it joined 3 % of pairs with an
-  overlap of 10 % and 32 % of pairs with an overlap of 50 %, and missed 11 % of pairs with an overlap of 90 % (the
-  overlap counts shared runs of five words). This affects: how the Latest list folds copies ("also reported by N
-  more"); the Home cards Echo chamber, One story N outlets, Lonely signal, Recycled claim, Disputed chronology,
+- **Airplane mode after pressing Update** (row 1411): If you switch airplane mode on after pressing Update, the update
+  still downloads once the app closes. This is in 0.6.0, the first version with the Update button.
+- **Publication times lost on some pages** (row 1406): an article whose web address contains a full date (such as
+  /2026/12/20/) is stored with that date at 00:00 UTC, even when its page states the exact time. The stored time can
+  be from about 14 hours late to 36 hours early, and where the date in the address is not the publication day, the
+  article is filed under the wrong day. A page that gives its time only in JSON-LD or a `<time>` element also loses
+  the time and keeps the day. "Who was first" statements (the echoed-story card, a source's novelty, a claim's
+  timeline) can therefore name the wrong outlet: do not rely on them for articles of the same day. In 0.2.0 to 0.5.0
+  the publication time of every web article is 00:00.
+- **Near-identical text is misjudged** (row 1402): The app can say that articles carry near-identical text when they
+  share only a passage, and can miss real copies. In our test at the level the Latest list uses, it joined 3 % of
+  pairs with an overlap of 10 % and 32 % of pairs with an overlap of 50 %, and missed 11 % of pairs with an overlap of
+  90 % (the overlap counts shared runs of five words). This affects: how the Latest list folds copies ("also reported
+  by N more"); the Home cards Echo chamber, One story N outlets, Lonely signal, Recycled claim, Disputed chronology,
   Copypasta and Model legislation, with any copy of them pinned to a draft or saved in a bulletin; the
   source-integrity desk, story prominence and the coordination line of a source profile; the near-identical groups in
   Explore; near-identical laws; and, in 0.5.0 and 0.6.0, the number of independent paths in Claims, including in a
@@ -798,12 +806,12 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   member's own website, not a shared one. Until you have the fix, open the articles before you rely on any of these.
   The "near-identical copies" note at the top of an article you open is affected in 0.2.0 to 0.5.0 and not in 0.6.0,
   which compares the texts exactly. Present in 0.2.0 to 0.6.0.
-- **The first-run guide goes online without the list of sites**: On a first run, the guide's last step, "Go online &
-  start collecting", goes online with one click without listing the sites the app will contact or saying whether they
-  see your address. It lists only this computer's local network addresses. The airplane button's own question shows
-  the full list: to read it first, choose "Stay offline" in the guide, then press the airplane button. This step is in
-  0.2.0 to 0.6.0; the button's full list exists from 0.4.0. Nothing is contacted before the click. A fix is planned
-  for 0.7.0.
+- **The first-run guide goes online without the list of sites** (row 1404): On a first run, the guide's last step, "Go
+  online & start collecting", goes online with one click without listing the sites the app will contact or saying
+  whether they see your address. It lists only this computer's local network addresses. The airplane button's own
+  question shows the full list: to read it first, choose "Stay offline" in the guide, then press the airplane button.
+  This step is in 0.2.0 to 0.6.0; the button's full list exists from 0.4.0. Nothing is contacted before the click. A
+  fix is planned for 0.7.0.
 - **A saved proxy password that never worked**: If you ever saved a proxy address with a password that never worked,
   change that password if you have shared a diagnostics file since. This is in 0.2.0 to 0.6.0.
 - **Importing a large analysed backup is slow** (row 1381): Importing a backup that carries its own analysis takes
@@ -866,6 +874,11 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   preferences. This can happen even when the import ends with an error. Turn airplane mode on before you import a
   backup, above all one someone else made, and keep it on until you have checked Settings, Safety and Custody.
   Affected: 0.2.0 to 0.6.0.
+- **The wipe command in a terminal** (row 1403): Use the emergency wipe inside the app; on installs with a custom data
+  folder the terminal command `open-omniscience panic` may not erase the library, and can report success. Affected:
+  0.2.0 to 0.6.0.
+- **Folders on a network drive**: Opening a folder on a network drive makes your computer connect to it, even in
+  airplane mode.
 - **Search text in a local log** (row 1237): searches and exports write the search text into the local log file
   `audit/api.log` in the app's own folder, which is not encrypted, with up to five older copies beside it (`api.log.1`
   to `api.log.5`). Other logs in that `audit` folder can hold words you typed in the sources list or in topic
