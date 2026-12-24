@@ -5693,7 +5693,11 @@ def _terms_cli() -> None:
 
     print(notice_text())
     status = consent_status()
-    if status["required"]:
+    if status["update"] and status["accepted_version"]:
+        old, new = status["accepted_version"], status["current_version"]
+        print(f"Statut : version {old} acceptée le {status['accepted_at']} ; version {new} pas encore acceptée. / "
+              f"Status: version {old} accepted; version {new} not accepted yet.")
+    elif status["required"]:
         print("Statut : NON accepté sur cette machine. / Status: NOT accepted on this machine.")
     else:
         print(

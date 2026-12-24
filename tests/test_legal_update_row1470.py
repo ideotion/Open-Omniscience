@@ -79,10 +79,22 @@ def test_a_fresh_installation_is_not_told_of_a_change(client, data):
     assert not (data / "legal_consent.json").exists()
 
 
-@pytest.mark.parametrize("left", ["", "{ not json", "[]"])
+@pytest.mark.parametrize("left", [b"", b"{ not json", b"[]", b'{"version":"1.0"}\x80', b"\xff\xfe{\x00", b"[" * 200_000])
 def test_a_record_that_no_longer_reads_is_asked_again(client, data, left):
-    (data / "legal_consent.json").write_text(left, encoding="utf-8")
+    (data / "legal_consent.json").write_bytes(left)
     assert client.get("/").status_code == 307
+    assert client.get("/api/legal/consent").json()["update"] is True
+    assert client.post("/api/legal/consent", json={"version": "1.1"}).json()["update"] is False
+    assert client.get("/").status_code == 200
+
+
+def test_the_terms_command_says_which_version_was_accepted(data, capsys):
+    from src.api.main import _terms_cli
+
+    _accept_1_0(data)
+    _terms_cli()
+    out = capsys.readouterr().out
+    assert "version 1.0 accepted" in out and "version 1.1 not accepted yet" in out and "NOT accepted" not in out
 
 
 def test_the_answers_touch_nothing_but_the_record(client, data):
@@ -124,11 +136,13 @@ def test_every_document_carries_the_version_asked_for():
 
 
 def test_the_policy_and_the_manual_name_what_is_sent():
-    receivers = ("Crossref", "DuckDuckGo", "Open-Meteo", "Wikidata", "OpenTimestamps", "SECURITY.md", "Tor")
+    receivers = ("Crossref", "DOI", "DuckDuckGo", "Open-Meteo", "Wikidata", "OpenTimestamps", "Hugging Face", "SECURITY.md", "Tor")
     for lang in UI_LANGS:
         docs = {d["id"]: d["markdown"] for d in documents_payload(lang)["documents"]}
         assert [r for r in receivers if r not in docs["confidentialite"]] == [], lang
-        assert "POLITIQUE_DE_CONFIDENTIALITE.md" in docs["mentions_legales"].split("## 6.")[-1] or lang in ("ar", "bn")
+        assert re.search(r"0[.,]1\D", docs["confidentialite"]), f"{lang}: how far the place is rounded"
+        notice = re.split(r"(?m)^## [6٦৬]\.", docs["mentions_legales"])
+        assert len(notice) == 2 and "](POLITIQUE_DE_CONFIDENTIALITE.md)" in re.split(r"(?m)^## ", notice[1])[0], lang
         manual = ROOT / "docs" / ("USER_MANUAL.md" if lang == "en" else f"i18n/{lang}/USER_MANUAL.md")
         first_page = manual.read_text(encoding="utf-8")[:6000]
         assert all(r in first_page for r in ("Crossref", "DuckDuckGo", "Wikidata", "`docs/SECURITY.md`")), lang

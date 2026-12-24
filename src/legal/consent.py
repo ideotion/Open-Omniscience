@@ -81,11 +81,14 @@ def load_consent() -> dict | None:
     path = consent_path()
     try:
         raw = path.read_text(encoding="utf-8")
-    except (FileNotFoundError, OSError):
+    except OSError:
+        return None
+    except ValueError:  # not text at all (a damaged file): the page asks again, it never fails
+        _LOG.warning("legal consent record is unreadable; treating as not accepted")
         return None
     try:
         data = json.loads(raw)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         _LOG.warning("legal consent record is unreadable; treating as not accepted")
         return None
     return data if isinstance(data, dict) else None

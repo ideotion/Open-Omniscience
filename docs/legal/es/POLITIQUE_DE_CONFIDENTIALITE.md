@@ -60,10 +60,12 @@ El diseño del Software garantiza, **por construcción**:
 - **algunas funciones que el Usuario inicia o activa envían algo más**: los
   identificadores (DOI) de los artículos médicos conservados a Crossref; un tema que el
   Usuario escribe a DuckDuckGo; un lugar, redondeado a 0,1 grados, y fechas a
-  Open-Meteo; palabras clave e identificadores de elementos a Wikidata; una huella
-  criptográfica a OpenTimestamps; las credenciales del Usuario a su propio servidor de
-  correo. Las demás descargas (mapas, clima, artículos médicos, datos de conflictos,
-  modelos de IA, actualizaciones) piden archivos públicos.
+  Open-Meteo; palabras clave, nombres de fuentes e identificadores de elementos a
+  Wikidata; una huella criptográfica a OpenTimestamps; las credenciales del Usuario a su
+  propio servidor de correo; el token de acceso de Hugging Face guardado en la máquina,
+  si lo hay, a Hugging Face cuando se descarga de allí un modelo de IA. Las demás
+  descargas (mapas, clima, artículos médicos, datos de conflictos, modelos de IA,
+  actualizaciones) piden archivos públicos.
 
 La ventana de consentimiento de red enumera estos sitios antes de que el Usuario acepte;
 [`SECURITY.md`](../../SECURITY.md) ofrece la lista completa, con lo que inicia cada

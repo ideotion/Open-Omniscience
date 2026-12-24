@@ -67,9 +67,11 @@ online zu gehen:**
 - **einige Funktionen, die die Nutzerin bzw. der Nutzer startet oder einschaltet, senden
   mehr**: die Kennungen (DOIs) aufbewahrter medizinischer Artikel an Crossref; ein
   eingegebenes Thema an DuckDuckGo; einen auf 0,1 Grad gerundeten Ort und Datumsangaben
-  an Open-Meteo; Schlüsselwörter und Objektkennungen an Wikidata; einen kryptografischen
-  Fingerabdruck an OpenTimestamps; die Zugangsdaten der Nutzerin bzw. des Nutzers an den
-  eigenen Mailserver. Die übrigen Downloads (Karten, Klima, medizinische Artikel,
+  an Open-Meteo; Schlüsselwörter, Namen von Quellen und Objektkennungen an Wikidata;
+  einen kryptografischen Fingerabdruck an OpenTimestamps; die Zugangsdaten der Nutzerin
+  bzw. des Nutzers an den eigenen Mailserver; das auf dem Rechner gespeicherte
+  Hugging-Face-Zugriffstoken, falls vorhanden, an Hugging Face, wenn dort ein KI-Modell
+  heruntergeladen wird. Die übrigen Downloads (Karten, Klima, medizinische Artikel,
   Konfliktdaten, KI-Modelle, Aktualisierungen) rufen öffentliche Dateien ab.
 
 Das Fenster zur Netzwerkzustimmung führt diese Websites auf, bevor die Nutzerin bzw. der

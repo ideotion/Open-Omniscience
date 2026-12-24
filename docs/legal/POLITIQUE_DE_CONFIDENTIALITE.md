@@ -56,11 +56,12 @@ La conception du Logiciel garantit, **par construction** :
 - **certaines fonctions que l'Utilisateur lance ou active envoient davantage** : les
   identifiants (DOI) des articles médicaux conservés à Crossref ; un sujet saisi par
   l'Utilisateur à DuckDuckGo ; un lieu, arrondi à 0,1 degré, et des dates à Open-Meteo ;
-  des mots-clés et des identifiants d'éléments à Wikidata ; une empreinte
-  cryptographique à OpenTimestamps ; les identifiants de connexion de l'Utilisateur à
-  son propre serveur de messagerie. Les autres téléchargements (cartes, climat, articles
-  médicaux, données de conflit, modèles d'IA, mises à jour) demandent des fichiers
-  publics.
+  des mots-clés, des noms de sources et des identifiants d'éléments à Wikidata ; une
+  empreinte cryptographique à OpenTimestamps ; les identifiants de connexion de
+  l'Utilisateur à son propre serveur de messagerie ; le jeton de connexion Hugging Face
+  enregistré sur la machine, s'il y en a un, à Hugging Face lorsqu'un modèle d'IA y est
+  téléchargé. Les autres téléchargements (cartes, climat, articles médicaux, données de
+  conflit, modèles d'IA, mises à jour) demandent des fichiers publics.
 
 La fenêtre de consentement réseau énumère ces sites avant que l'Utilisateur n'accepte ;
 [`SECURITY.md`](../SECURITY.md) en donne la liste complète, avec ce qui déclenche chaque

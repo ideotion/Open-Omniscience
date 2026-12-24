@@ -57,10 +57,12 @@ The design of the Software guarantees, **by construction**:
   used);
 - **some functions the User starts or switches on send something more**: the identifiers
   (DOIs) of kept medical papers to Crossref; a topic the User types to DuckDuckGo; a
-  place, rounded to 0.1 degree, and dates to Open-Meteo; keywords and item identifiers
-  to Wikidata; a cryptographic fingerprint to OpenTimestamps; the User's login details
-  to their own mail server. The other downloads (maps, climate, medical papers, conflict
-  data, AI models, updates) ask for public files.
+  place, rounded to 0.1 degree, and dates to Open-Meteo; keywords, names of sources and
+  item identifiers to Wikidata; a cryptographic fingerprint to OpenTimestamps; the
+  User's login details to their own mail server; the Hugging Face sign-in token saved on
+  the machine, if there is one, to Hugging Face when an AI model is downloaded there.
+  The other downloads (maps, climate, medical papers, conflict data, AI models, updates)
+  ask for public files.
 
 The network consent window lists these sites before the User agrees;
 [`SECURITY.md`](../../SECURITY.md) gives the complete list, with what starts each

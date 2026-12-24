@@ -56,10 +56,12 @@ Desain Perangkat Lunak menjamin, **secara konstruksi**:
   alamat proksi atau Tor, jika digunakan);
 - **beberapa fungsi yang dijalankan atau diaktifkan Pengguna mengirim lebih dari itu**:
   pengenal (DOI) makalah medis yang disimpan ke Crossref; topik yang diketik Pengguna ke
-  DuckDuckGo; tempat, dibulatkan ke 0,1 derajat, dan tanggal ke Open-Meteo; kata kunci
-  dan pengenal item ke Wikidata; sidik jari kriptografis ke OpenTimestamps; data masuk
-  Pengguna ke server surelnya sendiri. Unduhan lainnya (peta, iklim, makalah medis, data
-  konflik, model AI, pembaruan) meminta berkas publik.
+  DuckDuckGo; tempat, dibulatkan ke 0,1 derajat, dan tanggal ke Open-Meteo; kata kunci,
+  nama sumber, dan pengenal item ke Wikidata; sidik jari kriptografis ke OpenTimestamps;
+  data masuk Pengguna ke server surelnya sendiri; token masuk Hugging Face yang
+  tersimpan di mesin, jika ada, ke Hugging Face ketika model AI diunduh dari sana.
+  Unduhan lainnya (peta, iklim, makalah medis, data konflik, model AI, pembaruan)
+  meminta berkas publik.
 
 Jendela persetujuan jaringan mencantumkan situs-situs ini sebelum Pengguna setuju;
 [`SECURITY.md`](../../SECURITY.md) memuat daftar lengkapnya, beserta apa yang memicu
