@@ -229,7 +229,12 @@ def per_source_metrics(
     # ``stats`` lets a caller that has ALREADY scanned pass its rows in. Without it the
     # freeze below scanned the whole corpus TWICE -- once for the article-level cohort and
     # once here -- which the once-per-run statement count caught immediately: 2, not 1.
-    if stats is None:
+    if stats is None and source_ids is None and since is None and per_source_recent is None:
+        # The whole history (the Sources report): held as flat columns, never as one
+        # ArticleStat object per article (row 1291; the same read as frozen_cohort's, row 1115).
+        # A scoped or windowed read keeps the list, whose order its tie-breaks were built on.
+        stats = sq.collect_article_columns(session, should_pause=should_pause)
+    elif stats is None:
         stats = sq.collect_article_stats(
             session, source_ids=source_ids, should_pause=should_pause, since=since,
             per_source_recent=per_source_recent,
