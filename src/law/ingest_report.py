@@ -119,7 +119,10 @@ def law_ingest_report(session: Session) -> dict:
     """Counts + per-document facts, no score. See the module docstring for the caveats."""
     from src.database.country_form import order_key
 
-    docs = sorted(session.query(LawDocument).all(), key=lambda d: order_key(d.jurisdiction, d.id))  # see order_key
+    # The documents the tracker watches. A country's collected laws (row 1367) are counted beside them, not read here: thousands of
+    # full texts would not fit in the memory of a small machine, nor in this report.
+    docs = sorted(session.query(LawDocument).filter(LawDocument.watched.is_(True)), key=lambda d: order_key(d.jurisdiction, d.id))
+    not_watched = session.query(LawDocument.id).filter(LawDocument.watched.isnot(True)).count()
 
     # One query for the law corpus articles, keyed by canonical URL, rather than one per
     # document: the article rows carry full text, and pulling them one at a time is the
@@ -235,6 +238,7 @@ def law_ingest_report(session: Session) -> dict:
 
     return {
         "documents": len(docs),
+        "not_watched": not_watched,
         "never_checked": never_checked,
         "re_extracted": re_extracted,
         "last_status_mix": dict(sorted(verdicts.items())),
@@ -250,7 +254,8 @@ def law_ingest_report(session: Session) -> dict:
         "truncated": max(0, len(docs) - len(per_document)),
         "structured": _structured_section(),
         "method": (
-            "Read from stored data only -- no fetch. `re_extracted` is the tracker's own "
+            "Read from stored data only -- no fetch. Every figure is over the watched documents; `not_watched` counts the others "
+            "(collected from a publisher's list, or no longer tracked), whose texts are not read here. `re_extracted` is the tracker's own "
             "recorded status for a baseline it re-read through the strip stage, on the one "
             "poll that re-read it; `last_status_mix` classifies every document's last "
             "recorded status with the Law tab's own verdicts; `never_checked` counts "

@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from src.database.session import get_db
+from src.monitoring.secret_scrub import record_text
 
 router = APIRouter(prefix="/api/law/collections", tags=["law"])
 
@@ -36,10 +37,6 @@ def _known(key: str) -> None:
 
     if key not in COLLECTIONS:
         raise HTTPException(status_code=404, detail="This build has no reader for that publisher's list.")
-
-
-def _refused(exc: ValueError) -> HTTPException:
-    return HTTPException(status_code=409, detail=str(exc))
 
 
 @router.get("")
@@ -77,7 +74,7 @@ def start_law_collection(key: str, body: _StartBody, db: Session = Depends(get_d
     try:
         start(key, body.scope)
     except CollectError as exc:
-        raise _refused(exc) from None
+        raise HTTPException(status_code=409, detail=record_text(exc)) from None
     return report(db)
 
 
@@ -116,5 +113,5 @@ def pick_law(key: str, body: _PickBody) -> dict:
     try:
         pick(key, body.entry, body.picked)
     except CollectError as exc:
-        raise _refused(exc) from None
+        raise HTTPException(status_code=409, detail=record_text(exc)) from None
     return {"entry": body.entry, "picked": body.picked}

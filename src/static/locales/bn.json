@@ -1455,7 +1455,7 @@
   "Could not apply that:": "প্রয়োগ করা যায়নি:",
   "Could not arm:": "সক্রিয় করা গেল না:",
   "Could not be read": "পড়া যায়নি",
-  "Could not be read, and asked again after a day": "পড়া যায়নি, এক দিন পর আবার চাওয়া হবে",
+  "Could not be read, and asked again later": "পড়া যায়নি, পরে আবার চাওয়া হবে",
   "Could not bring the card back: {error}": "কার্ড ফেরত আনা যায়নি: {error}",
   "Could not bring the cards back: {error}": "কার্ডগুলো ফেরত আনা যায়নি: {error}",
   "Could not build the keyword files: {why}": "কীওয়ার্ড ফাইল তৈরি করা যায়নি: {why}",

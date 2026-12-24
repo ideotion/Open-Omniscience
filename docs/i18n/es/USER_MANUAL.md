@@ -3336,7 +3336,7 @@ Alemania, en `www.gesetze-im-internet.de`.
 
 El recuento muestra siempre dos números: las leyes guardadas aquí y las que el editor listaba el día
 en que se leyó la lista. Una ley que no se pudo leer aparece con el motivo y se pide de nuevo un día
-después. Una ley que sale de la lista se conserva, y la página no dice que haya sido derogada.
+después, y luego tras esperas cada vez más largas, de hasta un mes. Una ley que sale de la lista se conserva, y la página no dice que haya sido derogada.
 
 Los lectores de esta aplicación se probaron con copias de los archivos de este editor, nunca con su
 sitio real. Hasta que haya leído una primera ley, considérelo sin probar. Una biblioteca restaurada en

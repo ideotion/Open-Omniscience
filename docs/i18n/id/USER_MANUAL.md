@@ -3280,7 +3280,7 @@ federal Jerman, di `www.gesetze-im-internet.de`.
 
 Hitungan selalu menampilkan dua angka: undang-undang yang tersimpan di sini, dan yang didaftar penerbit
 pada hari daftar dibaca. Undang-undang yang tidak dapat dibaca ditampilkan dengan alasannya dan diminta
-lagi sehari kemudian. Undang-undang yang hilang dari daftar tetap disimpan, dan halaman tidak menyatakan
+lagi sehari kemudian, lalu setelah jeda yang makin lama, paling lama sebulan. Undang-undang yang hilang dari daftar tetap disimpan, dan halaman tidak menyatakan
 bahwa itu dicabut.
 
 Pembaca aplikasi ini diuji pada salinan berkas penerbit ini, belum pernah pada situs aslinya. Sampai Anda

@@ -26,6 +26,7 @@ import logging
 import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from urllib.parse import urlsplit
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -48,8 +49,10 @@ OUTCOMES: tuple[str, ...] = ("held", "robots", "no-answer", "not-the-law", "fail
 #: app has read, so the only way to see an amendment is to read the law again.
 LIST_EVERY = timedelta(days=7)
 REREAD_EVERY = timedelta(days=30)
-#: A law that could not be read waits a day; a publisher that refuses or does not answer is left alone for the pause.
+#: A law that could not be read waits a day, then two, four and so on up to a month; a publisher that refuses or does not answer is
+#: left alone for the pause.
 RETRY_AFTER = timedelta(days=1)
+RETRY_AT_MOST = timedelta(days=30)
 PAUSE_ROBOTS = timedelta(days=1)
 PAUSE_NO_ANSWER = timedelta(hours=1)
 #: Laws asked for in one pass, the seconds a pass may spend, and the failures in a row that end it.
@@ -97,7 +100,6 @@ def read_list(fetcher, key: str, *, now: datetime | None = None) -> dict:
     """
     from src.ingest import (
         CrawlDelayDeferred,
-        FetchError,
         RobotsDisallowed,
         RobotsUnavailable,
         kill_switch_active,
@@ -124,7 +126,7 @@ def read_list(fetcher, key: str, *, now: datetime | None = None) -> dict:
         return {"status": "deferred", "detail": record_text(exc)}  # the host asked us to wait: not a failure, nothing recorded
     except (RobotsDisallowed, RobotsUnavailable) as exc:
         return failed(record_text(exc, limit=250), pause=PAUSE_ROBOTS)
-    except FetchError as exc:
+    except Exception as exc:  # noqa: BLE001 - FetchError, a connection cut in the middle of the list, or anything else: recorded and paused
         if kill_switch_active():
             return {"status": "error", "offline": True, "detail": "airplane mode is on"}
         return failed(record_text(exc, limit=250), pause=PAUSE_NO_ANSWER)
@@ -133,7 +135,10 @@ def read_list(fetcher, key: str, *, now: datetime | None = None) -> dict:
     try:
         parsed = coll.parse(data)
     except ListRefusal as exc:
-        return failed(str(exc))
+        return failed(record_text(exc, limit=250))
+    except Exception as exc:  # noqa: BLE001 - a list no reader expected is a failed reading, recorded like one
+        log_failure(_LOG, f"law collection {key}: the list could not be read", exc, level=logging.WARNING)
+        return failed(record_text(exc, typed=True, limit=250))
     digest = hashlib.sha256("\n".join(sorted(law.key for law in parsed.laws)).encode()).hexdigest()
 
     with lane_session("law") as lane:
@@ -214,13 +219,18 @@ def _key_of(coll: Collection, url: str | None) -> str | None:
 
 
 def held_documents(session: Session, coll: Collection) -> dict[str, dict]:
-    """The laws of this publisher whose text is in the library, by the list's name for them. Reads no text."""
+    """The laws of this publisher whose text is in the library, by the list's name for them. Reads no text.
+
+    Held means the law itself: the publisher's data file, or its page carrying the whole law while that page is tracked. A page of one
+    section or a table of contents, tracked by hand, is not the law it belongs to."""
     out: dict[str, dict] = {}
     rows = session.query(
         LawDocument.id, LawDocument.url, LawDocument.watched, LawDocument.last_checked_at, LawDocument.last_size,
     ).filter(LawDocument.url.startswith(f"https://{coll.host}/", autoescape=True), LawDocument.baseline_text.isnot(None))
     for doc_id, url, watched, checked, size in rows:
         name = _key_of(coll, url)
+        if name and url != coll.law_url(name) and not (watched and coll.whole_page.fullmatch(urlsplit(url).path)):
+            continue
         if name and (name not in out or watched):
             out[name] = {"id": doc_id, "url": url, "watched": bool(watched), "checked_at": _aware(checked), "size": size}
     return out
@@ -236,39 +246,42 @@ def _in_scope(kind: str, picked: bool, scope: str) -> bool:
 def _outcome_of(res: dict) -> str:
     if res.get("status") in ("baseline", "changed", "unchanged", "reverted", "re-extracted", "moved", "duplicate"):
         return "held"
-    if res.get("robots"):
+    if res.get("robots") == "blocked":
         return "robots"
-    if res.get("no_answer"):
+    if res.get("no_answer") or res.get("robots"):  # "unread": the site gave no robots.txt, so nothing may be asked of it
         return "no-answer"
     return "not-the-law" if res.get("status") == "empty" else "failed"
 
 
 def _queue(session: Session, coll: Collection, row: LawCollection, entries: list[LawListEntry], now: datetime) -> list[tuple[str, str, str]]:
-    """``(entry_key, title, url)`` to ask for, in order: laws not held (picked first, then as listed), then held ones due again."""
+    """``(entry_key, title, url)`` to ask for, in order: laws never asked for (picked first, then as listed), held ones due again, and
+    last the ones whose last attempt failed, so a law nobody can read never keeps the others waiting."""
     held = held_documents(session, coll)
-    fresh: list[tuple[tuple, tuple[str, str, str]]] = []
-    again: list[tuple[tuple, tuple[str, str, str]]] = []
+    first = datetime.min.replace(tzinfo=UTC)
+    out: list[tuple[tuple, tuple[str, str, str]]] = []
     for e in entries:
         if e.unlisted_at is not None or not _in_scope(e.kind, e.picked, row.scope):
             continue
         item = (e.entry_key, e.title, e.url)
         have = held.get(e.entry_key)
         asked = _aware(e.asked_at)
-        if asked is not None and e.outcome != "held" and now - asked < RETRY_AFTER:
+        failed = asked is not None and e.outcome not in (None, "held")
+        if failed and now - asked < min(RETRY_AFTER * 2 ** min(max(e.failed_in_a_row - 1, 0), 10), RETRY_AT_MOST):  # type: ignore[operator]
             continue
         if have is None:
-            fresh.append(((asked is not None, not e.picked, e.id), item))
-        elif not have["watched"] and have["url"] == e.url and (have["checked_at"] is None or now - have["checked_at"] >= REREAD_EVERY):
-            again.append(((have["checked_at"] or datetime.min.replace(tzinfo=UTC),), item))
-    return [item for _order, item in sorted(fresh, key=lambda x: x[0]) + sorted(again, key=lambda x: x[0])]
+            out.append(((2, 0, asked) if failed else (0, int(not e.picked), first, e.id), item))
+        elif not have["watched"] and have["url"] == e.url and (failed or have["checked_at"] is None or now - have["checked_at"] >= REREAD_EVERY):
+            out.append(((2 if failed else 1, 0, asked if failed else have["checked_at"] or first), item))
+    return [item for _order, item in sorted(out, key=lambda x: x[0])]
 
 
 def _collect_one(session: Session, fetcher, coll: Collection, item: tuple[str, str, str], extractor) -> dict:
-    """Read one law through the tracker. A law that gave no text leaves no document behind."""
+    """Read one law through the tracker. A law that gave no text leaves no document behind; one that was there before stays."""
     from src.law.track import track_document
 
     entry_key, title, url = item
     doc = session.query(LawDocument).filter(LawDocument.url == url).first()
+    ours = doc is None or (not doc.watched and doc.last_checked_at is None)  # or left by a pass that a crash ended
     if doc is None:
         doc = LawDocument(
             jurisdiction=coll.jurisdiction, country=coll.country, language=coll.language, title=title, url=url,
@@ -282,7 +295,7 @@ def _collect_one(session: Session, fetcher, coll: Collection, item: tuple[str, s
     finally:
         session.rollback()  # whatever a failure left half done; a good read has committed already
         left = session.get(LawDocument, doc_id)
-        if left is not None and left.baseline_text is None and not left.watched:
+        if ours and left is not None and left.baseline_text is None:
             session.delete(left)
             session.commit()
 
@@ -292,6 +305,12 @@ def _record(key: str, entry_key: str, outcome: str, detail: str | None, now: dat
         entry = lane.execute(select(LawListEntry).where(LawListEntry.collection_key == key, LawListEntry.entry_key == entry_key)).scalar_one_or_none()
         if entry is not None:
             entry.asked_at, entry.outcome, entry.detail = now, outcome, (detail or None) and str(detail)[:255]
+            entry.failed_in_a_row = 0 if outcome == "held" else (entry.failed_in_a_row or 0) + 1
+
+
+def _still_on(key: str) -> bool:
+    with lane_session("law") as lane:
+        return bool(_row(lane, key).collecting)
 
 
 def _pause(key: str, wait: timedelta, reason: str, now: datetime) -> None:
@@ -324,7 +343,7 @@ def _collect(session: Session, fetcher, coll: Collection, *, limit: int, seconds
         queue = _queue(session, coll, row, entries, stamp)
     began, in_a_row = time.monotonic(), 0
     for item in queue[: max(0, limit)]:
-        if kill_switch_active() or time.monotonic() - began > seconds:
+        if kill_switch_active() or time.monotonic() - began > seconds or not _still_on(coll.key):  # Stop collecting, pressed meanwhile
             break
         try:
             res = _collect_one(session, fetcher, coll, item, extractor)
@@ -344,11 +363,12 @@ def _collect(session: Session, fetcher, coll: Collection, *, limit: int, seconds
             continue
         tally["failed"] += 1
         in_a_row += 1
-        if outcome in ("robots", "no-answer"):
-            _pause(coll.key, PAUSE_ROBOTS if outcome == "robots" else PAUSE_NO_ANSWER, str(res.get("detail") or outcome), now or _now())
+        if outcome == "no-answer":
+            _pause(coll.key, PAUSE_ROBOTS if res.get("robots") else PAUSE_NO_ANSWER, str(res.get("detail") or outcome), now or _now())
             break
         if in_a_row >= FAILURES_IN_A_ROW:
-            _pause(coll.key, PAUSE_NO_ANSWER, f"{in_a_row} laws in a row could not be read; the last one: {res.get('detail')}", now or _now())
+            wait = PAUSE_ROBOTS if outcome == "robots" else PAUSE_NO_ANSWER
+            _pause(coll.key, wait, f"{in_a_row} laws in a row could not be read; the last one: {res.get('detail')}", now or _now())
             break
     return tally
 
@@ -442,9 +462,9 @@ def report(session: Session) -> dict:
             k = kinds.setdefault(kind, {"listed": 0, "held": 0})
             k["listed"] += 1
             k["held"] += int(have)
-            if have or not _in_scope(kind, bool(picked), scope):
+            if not _in_scope(kind, bool(picked), scope):
                 continue
-            waiting += 1
+            waiting += int(not have)
             if outcome and outcome != "held":
                 failures[outcome] = failures.get(outcome, 0) + 1
         sizes = [d["size"] for d in held.values() if d["size"]]
@@ -470,7 +490,7 @@ def entries(session: Session, key: str, *, q: str = "", state: str = "all", limi
         for e in rows:
             have = held.get(e.entry_key)
             gone = e.unlisted_at is not None
-            failed = have is None and e.outcome is not None and e.outcome != "held"
+            failed = e.outcome is not None and e.outcome != "held"
             if gone != (state == "unlisted") or (state == "held" and not have) or (state == "missing" and have) or (state == "failed" and not failed):
                 continue
             hay = f"{e.title} {e.entry_key}".casefold()
@@ -483,7 +503,7 @@ def entries(session: Session, key: str, *, q: str = "", state: str = "all", limi
             })
     if words:  # a law whose title starts with what was typed comes before one that only mentions it
         first = q.strip().casefold()
-        found.sort(key=lambda x: not x["title"].casefold().startswith(first))
+        found.sort(key=lambda x: not str(x["title"]).casefold().startswith(first))
     return {"total": len(found), "entries": found[offset : offset + limit]}
 
 

@@ -647,18 +647,22 @@ def law_coverage_report(
     # Row 1367: every column this report reads, and of the text only WHETHER there is one. With thousands of laws collected,
     # reading each one's text to count it would take gigabytes. ``baseline_text`` stays the name the readers below test for None.
     held = {i for (i,) in session.query(LawDocument.id).filter(LawDocument.baseline_text.isnot(None))}
-    columns = ("id", "jurisdiction", "country", "language", "category", "url", "last_checked_at", "last_status")
+    columns = {
+        "id": LawDocument.id, "jurisdiction": LawDocument.jurisdiction, "country": LawDocument.country, "language": LawDocument.language,
+        "category": LawDocument.category, "url": LawDocument.url, "last_checked_at": LawDocument.last_checked_at,
+        "last_status": LawDocument.last_status,
+    }
     docs = sorted(
         (
             SimpleNamespace(**dict(zip(columns, row, strict=True)), baseline_text="" if row[0] in held else None)
-            for row in session.query(*(getattr(LawDocument, c) for c in columns))
+            for row in session.query(*columns.values())
         ),
         key=lambda d: order_key(d.jurisdiction, d.id),  # see order_key
     )
     from src.stats.population import load_population_table
 
     population = load_population_table()  # read once for the floor and the world blocks, so both order by the same table
-    by_jur: dict[str, list[LawDocument]] = {}
+    by_jur: dict[str, list[SimpleNamespace]] = {}
     for d in docs:
         by_jur.setdefault(d.jurisdiction, []).append(d)
 

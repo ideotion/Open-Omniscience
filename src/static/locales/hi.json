@@ -1455,7 +1455,7 @@
   "Could not apply that:": "लागू नहीं हो सका:",
   "Could not arm:": "सक्रिय नहीं कर सके:",
   "Could not be read": "पढ़ा नहीं जा सका",
-  "Could not be read, and asked again after a day": "पढ़े नहीं जा सके, एक दिन बाद फिर माँगे जाएँगे",
+  "Could not be read, and asked again later": "पढ़े नहीं जा सके, बाद में फिर माँगे जाएँगे",
   "Could not bring the card back: {error}": "कार्ड वापस नहीं लाया जा सका: {error}",
   "Could not bring the cards back: {error}": "कार्ड वापस नहीं लाए जा सके: {error}",
   "Could not build the keyword files: {why}": "कीवर्ड फ़ाइलें नहीं बनाई जा सकीं: {why}",

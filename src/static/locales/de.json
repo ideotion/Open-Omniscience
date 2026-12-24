@@ -1455,7 +1455,7 @@
   "Could not apply that:": "Konnte nicht angewendet werden:",
   "Could not arm:": "Scharfschalten fehlgeschlagen:",
   "Could not be read": "Konnte nicht gelesen werden",
-  "Could not be read, and asked again after a day": "Nicht lesbar, wird nach einem Tag erneut angefragt",
+  "Could not be read, and asked again later": "Nicht lesbar, wird später erneut angefragt",
   "Could not bring the card back: {error}": "Die Karte konnte nicht zurückgeholt werden: {error}",
   "Could not bring the cards back: {error}": "Die Karten konnten nicht zurückgeholt werden: {error}",
   "Could not build the keyword files: {why}": "Die Schlüsselwort-Dateien konnten nicht erstellt werden: {why}",

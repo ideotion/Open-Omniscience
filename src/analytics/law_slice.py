@@ -48,15 +48,21 @@ _CHUNK = 900
 #: From this many law texts on, a window's share is kept in memory for a while. Measured 2026-12-24 on 10,000 synthetic laws of 200
 #: words: 2.4 s a window, and one Home read asks for six; below it the read is not worth a cache that could be wrong.
 MEMO_FROM_TEXTS = 500
-_MEMO_WINDOWS = 6
-_MEMO_S = 600.0
+#: What is kept: the least recently read window goes first, past this many windows or this many words in all (about 150 bytes a
+#: word). Two minutes, because a re-analysis of the library rewrites the laws' words without saying so here.
+_MEMO_WINDOWS = 12
+_MEMO_WORDS = 400_000
+_MEMO_S = 120.0
 _MEMO: OrderedDict[tuple, tuple[float, dict[int, tuple[int, int]]]] = OrderedDict()
 _MEMO_LOCK = threading.Lock()
+_GENERATION = 0
 
 
 def forget_window_counts() -> None:
-    """A law text was just indexed: no kept share is current any more."""
+    """A law text was just indexed: no kept share is current any more, nor one a read that began before this is about to keep."""
+    global _GENERATION
     with _MEMO_LOCK:
+        _GENERATION += 1
         _MEMO.clear()
 
 
@@ -93,12 +99,15 @@ def law_window_counts(
     from src.database.derived_views import KeywordMentionRead
     from src.database.query import ReadBudgetExceeded
 
+    generation = _GENERATION
     ids = [int(i) for (i,) in session.execute(law_ids_select())]
     key = None
     if len(ids) >= MEMO_FROM_TEXTS:
         key = (str(session.get_bind().url), get_corpus_epoch(session), len(ids), max(ids), lo, hi, max_mention_id)
         with _MEMO_LOCK:
             kept = _MEMO.get(key)
+            if kept is not None:
+                _MEMO.move_to_end(key)
         if kept is not None and time.monotonic() - kept[0] < _MEMO_S:
             return kept[1]
     out: dict[int, tuple[int, int]] = {}
@@ -119,22 +128,33 @@ def law_window_counts(
             out[int(kid)] = (held[0] + int(mentions or 0), held[1] + int(articles or 0))
     if key is not None:
         with _MEMO_LOCK:
-            _MEMO[key] = (time.monotonic(), out)
-            while len(_MEMO) > _MEMO_WINDOWS:
+            if generation == _GENERATION:
+                _MEMO[key] = (time.monotonic(), out)
+            while len(_MEMO) > _MEMO_WINDOWS or (len(_MEMO) > 1 and sum(len(v[1]) for v in _MEMO.values()) > _MEMO_WORDS):
                 _MEMO.popitem(last=False)
     return out
 
 
-def law_texts_left_out(session, keyword_ids=None, *, country: str | None = None) -> int | None:
-    """How many tracked law texts a figure leaves out, for the line under it: the ones that use these keywords, or every one
-    the library holds when no keyword is named. ``None`` when it could not be counted (the page then says nothing of a number)."""
+def law_texts_left_out(
+    session, keyword_ids=None, *, country: str | None = None, since: date | None = None, placed: bool = False
+) -> int | None:
+    """How many tracked law texts a figure leaves out, for the line under it: the ones that use these keywords, or every one in the
+    figure's own reach when no keyword is named (read from ``since`` on; ``country``: of that country; ``placed``: of any, for a
+    map). ``None`` when it could not be counted (the page then says nothing of a number)."""
     from src.database.derived_views import KeywordMentionRead
     from src.database.maintenance import StatementTimeout
     from src.monitoring.secret_scrub import log_failure
 
     try:
         if keyword_ids is None:
-            return int(session.execute(select(func.count()).select_from(law_ids_select().subquery())).scalar() or 0)
+            found = select(func.count(Article.id)).where(Article.source_id.in_(law_sources_select()), not_counted(Article.id))
+            if since is not None:
+                found = found.where(func.date(func.coalesce(Article.published_at, Article.created_at)) >= since.isoformat())
+            if country:  # a mention carries its article's country, so this is the same filter
+                found = found.where(func.lower(Article.country) == country.lower())
+            elif placed:
+                found = found.where(Article.country.isnot(None))
+            return int(session.execute(found).scalar() or 0)
         seen: set[int] = set()
         ids = [int(i) for i in keyword_ids]
         for i in range(0, len(ids), _CHUNK):
@@ -152,6 +172,27 @@ def law_texts_left_out(session, keyword_ids=None, *, country: str | None = None)
     except Exception as exc:  # noqa: BLE001 - a line under a figure never breaks the figure
         log_failure(logger, "the count of law texts left out failed", exc, level=logging.WARNING)
         return None
+
+
+def law_mentions(session, keyword_ids, *, country: str | None = None) -> int:
+    """The mentions of these keywords in tracked law texts, which a word's TOTAL keeps while its timeline leaves them out."""
+    from src.database.derived_views import KeywordMentionRead
+
+    if session.execute(law_ids_select().limit(1)).first() is None:
+        return 0
+    n = 0
+    ids = [int(i) for i in keyword_ids]
+    for i in range(0, len(ids), _CHUNK):
+        q = session.query(func.sum(KeywordMentionRead.count)).filter(
+            KeywordMentionRead.keyword_id.in_(ids[i : i + _CHUNK]),
+            KeywordMentionRead.observed_on.isnot(None),
+            KeywordMentionRead.article_id.in_(law_ids_select()),
+            not_counted(KeywordMentionRead.article_id),
+        )
+        if country:
+            q = q.filter(KeywordMentionRead.country == country.lower())
+        n += int(q.scalar() or 0)
+    return n
 
 
 def law_texts_among(session, article_ids) -> int:

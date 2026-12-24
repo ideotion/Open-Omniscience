@@ -19,7 +19,7 @@ import os as _os
 import threading as _threading
 import time as _time
 from collections.abc import Callable
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -2667,7 +2667,9 @@ def insights_trending(
             limit=limit,
             target_lang=tl,
         ),
-        "law_texts_left_out": law_texts_left_out(db),  # R1179: said under the list
+        "law_texts_left_out": law_texts_left_out(  # R1179: said under the list
+            db, country=country, since=date.today() - timedelta(days=window_days + baseline_days)
+        ),
     })
 
 

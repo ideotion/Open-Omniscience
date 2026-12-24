@@ -1455,7 +1455,7 @@
   "Could not apply that:": "適用できませんでした：",
   "Could not arm:": "作動できませんでした：",
   "Could not be read": "読み取れませんでした",
-  "Could not be read, and asked again after a day": "読み取れず、1日後に再試行",
+  "Could not be read, and asked again later": "読み取れず、後で再試行",
   "Could not bring the card back: {error}": "カードを戻せませんでした: {error}",
   "Could not bring the cards back: {error}": "カードを戻せませんでした: {error}",
   "Could not build the keyword files: {why}": "キーワードファイルを作成できませんでした: {why}",

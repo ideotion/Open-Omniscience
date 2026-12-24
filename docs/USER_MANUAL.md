@@ -3433,7 +3433,7 @@ then collect the laws from it. In this version that is one publisher: Germany's 
 
 The count always shows two numbers: the laws held here, and the laws the publisher listed on the day
 the list was read. A law that could not be read is shown with the reason and is asked for again a day
-later. A law that leaves the list is kept, and the page does not say that it was repealed.
+later, then after longer and longer waits, up to a month. A law that leaves the list is kept, and the page does not say that it was repealed.
 
 This app's readers were tested on copies of this publisher's files, never on its live site. Until you
 have read a first law, treat this as untested. A library restored on another computer asks the

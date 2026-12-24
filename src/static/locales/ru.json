@@ -1455,7 +1455,7 @@
   "Could not apply that:": "Не удалось применить:",
   "Could not arm:": "Не удалось активировать:",
   "Could not be read": "Не удалось считать",
-  "Could not be read, and asked again after a day": "Не удалось прочитать, повторный запрос через день",
+  "Could not be read, and asked again later": "Не удалось прочитать, повторный запрос позже",
   "Could not bring the card back: {error}": "Не удалось вернуть карточку: {error}",
   "Could not bring the cards back: {error}": "Не удалось вернуть карточки: {error}",
   "Could not build the keyword files: {why}": "Не удалось собрать файлы ключевых слов: {why}",

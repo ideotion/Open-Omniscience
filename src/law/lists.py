@@ -51,6 +51,11 @@ class Collection:
     parse: Callable[[bytes], ParsedList]
     #: The publisher's own page for one law, from its key: what an outbound link opens.
     page_url: Callable[[str], str]
+    #: The publisher's web page that carries one whole law, matched on the path: a law tracked there by hand is held, and is never
+    #: given a second copy. A page of one section, or a table of contents, is not the law.
+    whole_page: re.Pattern[str]
+    #: The address of the publisher's data file of one law, from its key: the one a collection reads.
+    law_url: Callable[[str], str]
 
 
 #: How a German title says what it is: the FIRST of these words decides ("Verordnung zur Durchführung des ...gesetzes" is a
@@ -90,15 +95,19 @@ def parse_gii_toc(data: bytes) -> ParsedList:
 
     try:
         root = fromstring(data)
-    except (ParseError, DefusedXmlException, ValueError) as exc:
-        raise ListRefusal("the publisher's list could not be read as XML") from exc
+    except (ParseError, DefusedXmlException, ValueError, LookupError):  # LookupError: an encoding nobody knows
+        raise ListRefusal("the publisher's list could not be read as XML") from None
     if root.tag != "items":
         raise ListRefusal("the address did not answer with the publisher's list of laws")
     laws: dict[str, ListedLaw] = {}
     unreadable = 0
     for item in root:
         title = " ".join((item.findtext("title") or "").split())
-        parts = urlsplit((item.findtext("link") or "").strip())
+        try:
+            parts = urlsplit((item.findtext("link") or "").strip())
+        except ValueError:  # an address that is none, such as an unclosed bracket
+            unreadable += 1
+            continue
         m = _GII_PATH_RE.fullmatch(parts.path) if parts.scheme in ("http", "https") and parts.netloc == _GII_HOST else None
         if item.tag != "item" or not title or m is None or parts.query:
             unreadable += 1
@@ -114,6 +123,7 @@ COLLECTIONS: dict[str, Collection] = {
     "de-gii": Collection(
         key="de-gii", jurisdiction="de", country="de", language="de", publisher="Gesetze im Internet", host=_GII_HOST,
         list_url=f"https://{_GII_HOST}/gii-toc.xml", act_format="gii", parse=parse_gii_toc,
-        page_url=lambda key: f"https://{_GII_HOST}/{key}/",
+        page_url=lambda key: f"https://{_GII_HOST}/{key}/", whole_page=re.compile(r"/[^/]+/BJNR\d+\.html"),
+        law_url=lambda key: f"https://{_GII_HOST}/{key}/xml.zip",
     ),
 }

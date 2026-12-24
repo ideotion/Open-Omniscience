@@ -296,6 +296,8 @@ class LawListEntry(LaneBase):
     #: ``src.law.collect.OUTCOMES``; NULL = never asked.
     outcome: Mapped[str | None] = mapped_column(String(24))
     detail: Mapped[str | None] = mapped_column(String(255))
+    #: How many attempts in a row gave no law: each one doubles the wait before the next.
+    failed_in_a_row: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
     __table_args__ = (
         UniqueConstraint("collection_key", "entry_key", name="uq_law_list_entry"),

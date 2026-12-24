@@ -29,7 +29,7 @@ from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.selectable import Join
 
 from src.analytics import pmi_total
-from src.analytics.law_slice import dated_by_day, law_texts_left_out, not_a_law_text
+from src.analytics.law_slice import dated_by_day, law_mentions, law_texts_left_out, not_a_law_text
 from src.analytics.quarantine_scope import (
     deleting_ids_select,
     not_counted,
@@ -1122,7 +1122,7 @@ def trend(
                 else None
             ),
             "points": points,
-            "total": sum(p["count"] for p in points),
+            "total": sum(p["count"] for p in points) + law_mentions(session, ids, country=country),  # of the word, not of the days
             "articles": _distinct_articles(session, ids),
             "concept": concept_block(concept),
             "by_language": {
@@ -1163,7 +1163,7 @@ def trend(
             "language": kw.language,
         },
         "points": points,
-        "total": sum(p["count"] for p in points),
+        "total": sum(p["count"] for p in points) + law_mentions(session, [kw.id], country=country),  # of the word, not of the days
         "articles": int(articles),
     }
     if undated:
@@ -3352,7 +3352,10 @@ def annotate_trending_undated(session, out: dict, *, country: str | None = None)
             for kid in ids:
                 found |= by_kw.get(kid, set())
             t["undated"] = block_for_undated_set(session, KIND_COLLECTION, found)
-    out["law_texts_left_out"] = law_texts_left_out(session)  # R1179: said under the windows
+    # R1179: said under the windows, counted over the longest one's own days (its baseline too)
+    reach = max((int(w.get("window_days") or 0) + int(w.get("baseline_days") or 0) for w in out.get("windows") or []), default=0)
+    if reach:
+        out["law_texts_left_out"] = law_texts_left_out(session, country=country, since=date.today() - timedelta(days=reach))
     return out
 
 
@@ -4230,7 +4233,7 @@ def map_data(
         "countries": [{"code": c, "top": t} for c, t in sorted(countries.items())],
     }
     if days:  # R1179: the map over a period says what it leaves out
-        out["law_texts_left_out"] = law_texts_left_out(session)
+        out["law_texts_left_out"] = law_texts_left_out(session, since=date.today() - timedelta(days=days), placed=True)
     spent = time.monotonic() - started
     if budget_s and budget_s > 0 and spent >= budget_s:
         out.update({

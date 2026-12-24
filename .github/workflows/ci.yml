@@ -862,7 +862,7 @@ jobs:
             tests/test_rollup_shard_checkpoint.py tests/test_rollup_sharded_build.py \
             tests/test_rollup_store_kind.py tests/test_serve_change_gate.py \
             tests/test_serve_out_of_memory_goes_live.py tests/test_top_terms_pre_aggregate.py \
-            tests/test_wave7_poll_cache.py tests/test_external_freshness.py
+            tests/test_law_slice_r1179.py tests/test_wave7_poll_cache.py tests/test_external_freshness.py
 
       - name: D1 persisted-encrypted round trip (CI-only httpfs trust path)
         env:
@@ -908,7 +908,7 @@ jobs:
             tests/test_rollup_shard_checkpoint.py tests/test_rollup_sharded_build.py \
             tests/test_rollup_store_kind.py tests/test_serve_change_gate.py \
             tests/test_serve_out_of_memory_goes_live.py tests/test_top_terms_pre_aggregate.py \
-            tests/test_wave7_poll_cache.py tests/test_external_freshness.py
+            tests/test_law_slice_r1179.py tests/test_wave7_poll_cache.py tests/test_external_freshness.py
 
   # ----------------------------------------------------------------------- #
   # PORTABILITY OBSERVATION, macOS: THREE SHARDS, ON EVERY DISPATCH AND WEEKLY (R461, 2026-11-07; R743, 2026-11-18). Never part of a plain pull_request

@@ -41,7 +41,8 @@ from __future__ import annotations
 import hashlib
 import logging
 
-from sqlalchemy.orm import Session, object_session
+from sqlalchemy import or_
+from sqlalchemy.orm import Session, defer, object_session
 
 from src.database.models import Article, LawDocument, Source
 from src.database.source_lookup import source_for_domain
@@ -69,7 +70,11 @@ def law_canonical_url(doc: LawDocument) -> str:
     session = object_session(doc)
     if session is None:
         return official
-    shared = session.query(LawDocument.id).filter(LawDocument.official_url == doc.official_url, LawDocument.url != doc.url).first()
+    shared = (
+        session.query(LawDocument.id)
+        .filter(or_(LawDocument.official_url == doc.official_url, LawDocument.url == official), LawDocument.url != doc.url)
+        .first()
+    )
     return doc.url if shared is not None else official
 
 
@@ -77,6 +82,16 @@ def _library_copy(session: Session, doc: LawDocument, url: str) -> Article | Non
     """This law's own article, under its key; or, where the key moved off a shared official address, the article left there if
     it is this law's (its title), which then takes the new key. Nothing is indexed again for that: its words are the same."""
     art = session.query(Article).filter(Article.canonical_url == url).first()
+    if art is not None and url == doc.url and art.title != doc.title:
+        # The address this law is read at was another law's official one, and that law's article sits here: it moves to its own.
+        other = (
+            session.query(LawDocument).options(defer(LawDocument.baseline_text), defer(LawDocument.latest_text))
+            .filter(LawDocument.official_url == url, LawDocument.url != url, LawDocument.title == art.title).first()
+        )
+        if other is not None and session.query(Article.id).filter(Article.canonical_url == other.url).first() is None:
+            art.url = art.canonical_url = other.url
+            session.commit()
+            return None
     if art is not None or not doc.official_url or url == doc.official_url:
         return art
     left = (

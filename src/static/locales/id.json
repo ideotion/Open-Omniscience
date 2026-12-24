@@ -1455,7 +1455,7 @@
   "Could not apply that:": "Tidak dapat diterapkan:",
   "Could not arm:": "Tidak dapat mengaktifkan:",
   "Could not be read": "Tidak dapat dibaca",
-  "Could not be read, and asked again after a day": "Tidak dapat dibaca, diminta lagi setelah satu hari",
+  "Could not be read, and asked again later": "Tidak dapat dibaca, diminta lagi nanti",
   "Could not bring the card back: {error}": "Kartu tidak dapat dikembalikan: {error}",
   "Could not bring the cards back: {error}": "Kartu-kartu tidak dapat dikembalikan: {error}",
   "Could not build the keyword files: {why}": "Tidak dapat membuat berkas kata kunci: {why}",

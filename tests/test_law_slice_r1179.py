@@ -189,6 +189,7 @@ def test_a_timeline_leaves_the_laws_out_and_says_how_many(pair):
     assert mine["points"] == theirs["points"] and mine["points"]
     assert mine["law_texts_left_out"] == 5 and theirs["law_texts_left_out"] == 0
     assert mine["undated"]["n"] == theirs["undated"]["n"] == 0
+    assert mine["total"] > sum(p["count"] for p in mine["points"]) == theirs["total"], "the word's total is not about days either"
     assert mine["articles"] == theirs["articles"] + 5, "the article count of the word is not about days and keeps the laws"
     day = mine["points"][-1]["date"]
     ids = q.trend_range_article_ids(s, "trade", start=date.fromisoformat(day), end=date.fromisoformat(day))["article_ids"]
@@ -200,7 +201,9 @@ def test_the_map_leaves_them_out_over_a_period_and_keeps_them_over_all_time(pair
     (_, s), (_, bare) = pair
     # A law's mentions carry no country today, so nothing is on the map to leave out; stamp one, so the exclusion itself is tested.
     laws = [i for (i,) in s.execute(law_slice.law_ids_select())]
+    assert q.map_data(s, days=30)["law_texts_left_out"] == 0, "none was on the map, so none is said to be left out"
     s.query(KeywordMention).filter(KeywordMention.article_id.in_(laws)).update({"country": "fr", "city": "Paris"})
+    s.query(Article).filter(Article.id.in_(laws)).update({"country": "fr"})
     s.commit()
     mine, theirs = q.map_data(s, days=30), q.map_data(bare, days=30)
     assert mine["countries"] == theirs["countries"] and mine["cities"] == theirs["cities"]
@@ -247,3 +250,42 @@ def test_a_kept_share_is_dropped_when_a_law_is_read(pair, monkeypatch):
     _law(s, "more")
     assert sum(m for m, _ in law_slice.law_window_counts(s, lo=today, hi=today).values()) > sum(m for m, _ in first.values())
     law_slice.forget_window_counts()
+
+
+def test_the_number_said_is_what_the_window_left_out(pair):
+    (_, s), _ = pair
+    laws = [i for (i,) in s.execute(law_slice.law_ids_select())]
+    s.query(Article).filter(Article.id.in_(laws[:2])).update({"created_at": datetime.now(UTC) - timedelta(days=400)})
+    s.commit()
+    since = date.today() - timedelta(days=30)
+    assert law_slice.law_texts_left_out(s, since=since) == 3 and law_slice.law_texts_left_out(s) == 5
+    assert law_slice.law_texts_left_out(s, country="fr") == 0, "a law's words carry no country, so a country's list left none out"
+
+
+def test_a_law_read_while_the_day_counts_are_read_takes_nothing_off(pair, monkeypatch):
+    """The laws' share is read as far as the counts it is taken from, never further."""
+    (eng, s), _ = pair
+    assert day_counts.build(eng)["outcome"] == "built"
+    lo, hi = date.today() - timedelta(days=7), date.today()
+    before = _names(s, day_counts.windowed_counts(s, lo=lo, hi=hi))
+    real = law_slice.law_window_counts
+
+    def late(session, **kw):
+        monkeypatch.setattr(law_slice, "law_window_counts", real)
+        with sessionmaker(bind=eng)() as other:
+            _law(other, "arrives meanwhile")
+        return real(session, **kw)
+
+    s.info.pop("keyword_day_counts", None)
+    monkeypatch.setattr(law_slice, "law_window_counts", late)
+    assert _names(s, day_counts.windowed_counts(s, lo=lo, hi=hi)) == before
+
+
+def test_a_share_read_before_a_law_came_is_not_kept(pair, monkeypatch):
+    monkeypatch.setattr(law_slice, "MEMO_FROM_TEXTS", 1)
+    law_slice.forget_window_counts()
+    (_, s), _ = pair
+    real = law_slice.not_counted
+    monkeypatch.setattr(law_slice, "not_counted", lambda c: (law_slice.forget_window_counts(), real(c))[1])
+    law_slice.law_window_counts(s, lo=date.today(), hi=date.today())
+    assert not law_slice._MEMO

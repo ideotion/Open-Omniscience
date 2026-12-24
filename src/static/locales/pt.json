@@ -1455,7 +1455,7 @@
   "Could not apply that:": "Não foi possível aplicar:",
   "Could not arm:": "Não foi possível armar:",
   "Could not be read": "Não pôde ser lido",
-  "Could not be read, and asked again after a day": "Não puderam ser lidas; pedidas de novo após um dia",
+  "Could not be read, and asked again later": "Não puderam ser lidas; pedidas de novo mais tarde",
   "Could not bring the card back: {error}": "Não foi possível trazer o cartão de volta: {error}",
   "Could not bring the cards back: {error}": "Não foi possível trazer os cartões de volta: {error}",
   "Could not build the keyword files: {why}": "Não foi possível gerar os ficheiros de palavras-chave: {why}",

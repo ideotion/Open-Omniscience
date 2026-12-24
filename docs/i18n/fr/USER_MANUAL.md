@@ -3395,7 +3395,7 @@ lois fédérales allemandes, sur `www.gesetze-im-internet.de`.
 
 Le décompte montre toujours deux nombres : les lois conservées ici, et celles que l'éditeur listait le
 jour de la lecture. Une loi qui n'a pas pu être lue est affichée avec la raison et redemandée un jour
-plus tard. Une loi qui quitte la liste est conservée, et la page ne dit pas qu'elle a été abrogée.
+plus tard, puis après des attentes de plus en plus longues, jusqu'à un mois. Une loi qui quitte la liste est conservée, et la page ne dit pas qu'elle a été abrogée.
 
 Les lecteurs de cette application ont été testés sur des copies des fichiers de cet éditeur, jamais sur
 son site réel. Tant que vous n'avez pas lu une première loi, considérez cela comme non testé. Une

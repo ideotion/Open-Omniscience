@@ -1455,7 +1455,7 @@
   "Could not apply that:": "无法应用：",
   "Could not arm:": "无法启动：",
   "Could not be read": "无法读取",
-  "Could not be read, and asked again after a day": "无法读取，一天后再次请求",
+  "Could not be read, and asked again later": "无法读取，稍后再次请求",
   "Could not bring the card back: {error}": "无法恢复卡片：{error}",
   "Could not bring the cards back: {error}": "无法恢复这些卡片：{error}",
   "Could not build the keyword files: {why}": "无法构建关键词文件：{why}",

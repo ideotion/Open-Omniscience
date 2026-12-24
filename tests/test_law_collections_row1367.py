@@ -227,18 +227,19 @@ def test_a_web_page_is_never_stored_as_a_law_and_three_in_a_row_end_the_pass(db)
 
 
 @pytest.mark.parametrize(
-    ("exc", "outcome", "hours"),
+    ("exc", "outcome", "asked", "hours"),
     [
-        (RobotsDisallowed(f"robots.txt disallows {HOST}/x"), "robots", 24),
-        (FetchFailed(f"cannot resolve host for {HOST}/x: [Errno -3] Temporary failure in name resolution"), "no-answer", 1),
+        # A rule can name one address alone, so one refusal is that law's. Three in a row are the site's answer.
+        (RobotsDisallowed(f"robots.txt disallows {HOST}/x"), "robots", 3, 24),
+        (FetchFailed(f"cannot resolve host for {HOST}/x: [Errno -3] Temporary failure in name resolution"), "no-answer", 1, 1),
     ],
 )
-def test_a_refusal_or_silence_stops_the_pass_at_once(db, exc, outcome, hours):
+def test_a_refusal_or_silence_stops_the_pass(db, exc, outcome, asked, hours):
     site = _on(db, "acts")
     site.acts, site.other = {}, exc
-    assert collect.collect_due(db, site, now=T0)["asked"] == 1 and len(site.asked) == 1
+    assert collect.collect_due(db, site, now=T0)["asked"] == asked and len(site.asked) == asked
     block = _block(db)
-    assert block["failures"] == {outcome: 1}
+    assert block["failures"] == {outcome: asked}
     assert datetime.fromisoformat(block["paused_until"]) - T0 == timedelta(hours=hours)
 
 

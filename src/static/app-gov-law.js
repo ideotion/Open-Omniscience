@@ -1285,6 +1285,7 @@
     // request, behind ensureOnline) and turning collecting on (requests on every later pass, so a confirm() that says so, then
     // ensureOnline). The two counts, held and listed, stand side by side and are never divided.
     let _lawCollect = null;          // the last report
+    let _lawCollectSeq = 0;          // a report asked for earlier never draws over a later one
     let _lawListPage = null;         // {key, total, entries} of the list search on screen
     const _LAW_LIST_STEP = 50;
     function _lawKindWords(kind, t) {
@@ -1325,7 +1326,7 @@
       if (b.list_error) parts.push(`<p class="card-caveat">${ooLabelHtml(esc(tf("The last attempt to read the list, on {date}, gave none", { date: fmtDateTime(b.list_tried_at) })), text(b.list_error))}</p>`);
       if (b.no_longer_listed_held) parts.push(`<p class="hint">${esc(tf("{n} held laws are no longer on the list. They are kept, and this does not mean that they were repealed.", { n: n(b.no_longer_listed_held) }))}</p>`);
       const failed = Object.keys(b.failures || {});
-      if (failed.length) parts.push(`<p class="hint">${ooLabelHtml(esc(t("Could not be read, and asked again after a day")),
+      if (failed.length) parts.push(`<p class="hint">${ooLabelHtml(esc(t("Could not be read, and asked again later")),
         failed.map((k) => `${esc(_lawOutcomeWords(k, t))} <b>${esc(n(b.failures[k]))}</b>`).join(" · "))}</p>`);
       if (b.collecting) {
         const paused = b.paused_until && new Date(b.paused_until) > new Date();
@@ -1335,7 +1336,8 @@
         if (paused) parts.push(`<p class="card-caveat">${ooLabelHtml(esc(tf("Paused until {date}", { date: fmtDateTime(b.paused_until) })), text(b.pause_reason || ""))}</p>`);
       }
       if (read) {
-        const opt = (v, words) => `<option value="${v}"${b.scope === v ? " selected" : ""}>${esc(tf("{what} ({n})", { what: words, n: n(_lawScopeCount(b, v)) }))}</option>`;
+        const sel = $(`law-scope-${b.key}`), chosen = (sel && sel.value) || b.scope;   // a choice not sent yet outlives a redraw
+        const opt = (v, words) => `<option value="${v}"${chosen === v ? " selected" : ""}>${esc(tf("{what} ({n})", { what: words, n: n(_lawScopeCount(b, v)) }))}</option>`;
         parts.push(`<div class="row"><div style="flex:1;max-width:420px"><label for="law-scope-${esc(b.key)}">${esc(t("What to collect"))}</label>`
           + `<select id="law-scope-${esc(b.key)}">${opt("acts", t("Acts and codes, by their titles"))}${opt("all", t("Everything listed"))}${opt("picked", t("Only the laws I pick below"))}</select></div></div>`);
         parts.push(`<button data-on-click="lawCollectStart(${key}, this)" style="margin-top:0">${esc(b.collecting ? t("Change what is collected") : t("Start collecting"))}</button> `);
@@ -1357,8 +1359,11 @@
     async function loadLawCollect() {
       const box = $("law-collect");
       if (!box) return;
-      try { _lawCollect = await api("/api/law/collections"); _lawCollectDraw(); }
-      catch (e) { _lawCollect = null; ooLiveHtml(box, () => `<div class="muted">${esc(e.message)}</div>`); }
+      const seq = ++_lawCollectSeq;
+      try {
+        const d = await api("/api/law/collections");
+        if (seq === _lawCollectSeq) { _lawCollect = d; _lawCollectDraw(); }
+      } catch (e) { if (seq !== _lawCollectSeq) return; _lawCollect = null; ooLiveHtml(box, () => `<div class="muted">${esc(e.message)}</div>`); }
     }
     async function lawListRead(key, btn) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
@@ -1368,7 +1373,7 @@
       ooLive(msg, () => t("Reading the publisher's list…"));
       try {
         const d = await api(`/api/law/collections/${encodeURIComponent(key)}/list`, { method: "POST", body: JSON.stringify({ consent: true }) });
-        _lawCollect = d; _lawCollectDraw();
+        _lawCollectSeq++; _lawCollect = d; _lawCollectDraw();
         const r = d.result || {};
         ooLive(msg, () => r.status === "read"
           ? _govTf("The list was read: {n} laws, {added} of them new to this list.", { n: fmtNum(r.listed || 0, 0), added: fmtNum(r.added || 0, 0) })
@@ -1381,14 +1386,15 @@
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const b = ((_lawCollect || {}).collections || []).find((x) => x.key === key), sel = $(`law-scope-${key}`), msg = $("law-collect-msg");
       if (!b || !sel) return;
-      const scope = sel.value;
+      const scope = sel.value, what = sel.options[sel.selectedIndex].textContent;
       // The one moment to ask (#14f): from here on every pass sends requests with no further click.
-      if (!confirm(_govTf("Collect laws from {host}? While this stays on, every collection pass asks this site for up to {per} laws until the {n} you chose are held. Then each law is read again about once a month and the list every week. The site sees your address, or the proxy's, each time.",
+      if (!confirm(what + "\n\n" + _govTf("Collect laws from {host}? While this stays on, every collection pass asks this site for up to {per} laws until the {n} you chose are held. Then each law is read again about once a month and the list every week. The site sees your address, or the proxy's, each time.",
         { host: b.host, per: fmtNum(b.per_pass || 0, 0), n: fmtNum(_lawScopeCount(b, scope), 0) }))) return;
       if (!(await ensureOnline(t("Collect a country's laws")))) { ooLive(msg, () => t("Not started: this needs the network, and you stayed offline.")); return; }
       btn.disabled = true;
       try {
-        _lawCollect = await api(`/api/law/collections/${encodeURIComponent(key)}/start`, { method: "POST", body: JSON.stringify({ scope, consent: true }) });
+        const d = await api(`/api/law/collections/${encodeURIComponent(key)}/start`, { method: "POST", body: JSON.stringify({ scope, consent: true }) });
+        _lawCollectSeq++; _lawCollect = d;
         _lawCollectDraw();
         ooLive(msg, () => t("Collecting is on. The next collection pass reads the first laws."));
       } catch (e) { ooLive(msg, () => e.message); }
@@ -1398,7 +1404,8 @@
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const msg = $("law-collect-msg");
       try {
-        _lawCollect = await api(`/api/law/collections/${encodeURIComponent(key)}/stop`, { method: "POST" });
+        const d = await api(`/api/law/collections/${encodeURIComponent(key)}/stop`, { method: "POST" });
+        _lawCollectSeq++; _lawCollect = d;
         _lawCollectDraw();
         ooLive(msg, () => t("Collecting is off. The laws already held stay in the library."));
       } catch (e) { ooLive(msg, () => e.message); }
@@ -1428,12 +1435,13 @@
       const b = ((_lawCollect || {}).collections || []).find((x) => x.list_read_at != null), box = $("law-collect-entries");
       if (!b || !box) return;
       const seq = ++_lawListSeq;   // a slow answer never draws over a newer search
-      const had = more && _lawListPage ? _lawListPage.entries : [];
+      // "Show more" continues the search on screen, whatever the box says by now.
+      const on = more ? _lawListPage : null, had = on ? on.entries : [];
+      const q = on ? on.q : $("law-collect-q").value.trim(), state = on ? on.state : $("law-collect-state").value;
       try {
-        const d = await api(`/api/law/collections/${encodeURIComponent(b.key)}/entries?q=${encodeURIComponent($("law-collect-q").value.trim())}`
-          + `&state=${encodeURIComponent($("law-collect-state").value)}&limit=${_LAW_LIST_STEP}&offset=${had.length}`);
+        const d = await api(`/api/law/collections/${encodeURIComponent(b.key)}/entries?q=${encodeURIComponent(q)}&state=${encodeURIComponent(state)}&limit=${_LAW_LIST_STEP}&offset=${had.length}`);
         if (seq !== _lawListSeq) return;
-        _lawListPage = { key: b.key, lang: b.language, total: d.total, entries: had.concat(d.entries) };
+        _lawListPage = { key: b.key, q, state, lang: b.language, total: d.total, entries: had.concat(d.entries) };
         _lawListDraw();
       } catch (e) { if (seq === _lawListSeq) { _lawListPage = null; ooLiveHtml(box, () => `<div class="muted">${esc(e.message)}</div>`); } }
     }

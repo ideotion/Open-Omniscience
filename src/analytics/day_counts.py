@@ -640,7 +640,7 @@ def _windowed(
         # rebuild), so their share of the window is taken off here, before ``keep`` is asked, and a keyword only laws use leaves it.
         from src.analytics.law_slice import law_window_counts
 
-        laws = law_window_counts(session, lo=lo, hi=hi)
+        laws = law_window_counts(session, lo=lo, hi=hi, max_mention_id=m)  # as far as the counts above were read
         out: dict[int, int] = {}
         groups = 0
         seen_live: set[int] = set()

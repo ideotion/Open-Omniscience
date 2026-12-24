@@ -1949,9 +1949,12 @@ def model_legislation(session) -> list[Card]:
     from src.database.models import LawDocument
     from src.signals.near_dup import near_duplicate_clusters
 
-    docs = session.query(LawDocument).filter(LawDocument.baseline_text.isnot(None)).all()
+    # The laws tracked one by one: a country's collected laws are thousands of full texts, too many to hold and compare here.
+    docs = session.query(LawDocument).filter(LawDocument.baseline_text.isnot(None), LawDocument.watched.is_(True)).all()
     if len(docs) < 2:
         return []
+    left = session.query(LawDocument.id).filter(LawDocument.baseline_text.isnot(None), LawDocument.watched.isnot(True)).count()
+    scope = f" Compares the laws tracked one by one; {left} other stored laws are not compared." if left else ""
     texts = {str(d.id): (d.baseline_text or "") for d in docs if d.baseline_text}
     by_id = {str(d.id): d for d in docs}
     result = near_duplicate_clusters(texts, threshold=0.5)
@@ -1995,7 +1998,7 @@ def model_legislation(session) -> list[Card]:
                     "jurisdictions": jurs,
                     "avg_similarity": cluster.avg_similarity,
                 },
-                method=result.method,
+                method=result.method + scope,
                 caveat=(
                     "Shared *text* across jurisdictions — a measurable diffusion pattern, not proof of "
                     "coordinated lobbying. Common templates and treaties also share text. Read the sources."

@@ -19,7 +19,7 @@ import logging
 from pathlib import Path
 
 import yaml
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from src.catalog.countries import config_country
 from src.database.models import LawDocument
@@ -535,7 +535,13 @@ def register_documents(
     docs = registrable_documents(load_legal_catalog(path, generated_path))
     # Keyed through the same spelling the catalogue is read in: a row an older user catalogue registered as
     # ``gb`` or ``GB`` is the document the catalogue now calls ``uk``, not a second one.
-    existing_rows = {(law_jurisdiction(row.jurisdiction), row.url): row for row in session.query(LawDocument).all()}
+    # Only the catalogue's own addresses, and no text: a library can hold thousands of collected laws (row 1367), and this runs at start.
+    addresses = sorted({u for d in docs for u in (d["url"], *_previous_urls(d))})
+    existing_rows: dict[tuple[str, str], LawDocument] = {}
+    for i in range(0, len(addresses), 500):
+        rows = session.query(LawDocument).options(defer(LawDocument.baseline_text), defer(LawDocument.latest_text))
+        for known in rows.filter(LawDocument.url.in_(addresses[i : i + 500])):
+            existing_rows[(law_jurisdiction(known.jurisdiction), known.url)] = known
     created = 0
     healed = 0
     relanguaged: list = []  # the corpus articles whose language was just set: their mentions carry the old one until re-indexed

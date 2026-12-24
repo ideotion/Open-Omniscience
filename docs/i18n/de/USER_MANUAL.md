@@ -3293,7 +3293,7 @@ Bundesrecht auf `www.gesetze-im-internet.de`.
 
 Es stehen immer zwei Zahlen da: die hier vorhandenen Gesetze und die Gesetze, die der Herausgeber am
 Tag des Einlesens aufführte. Ein Gesetz, das nicht gelesen werden konnte, steht mit dem Grund da und
-wird einen Tag später erneut angefragt. Ein Gesetz, das von der Liste verschwindet, bleibt erhalten,
+wird einen Tag später erneut angefragt, danach nach immer längeren Pausen, bis zu einem Monat. Ein Gesetz, das von der Liste verschwindet, bleibt erhalten,
 und die Seite behauptet nicht, es sei aufgehoben.
 
 Die Leseprogramme dieser App wurden an Kopien der Dateien dieses Herausgebers getestet, nie an seiner

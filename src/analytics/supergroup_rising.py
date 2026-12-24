@@ -212,8 +212,8 @@ def find_rising_supergroups(
 
     from sqlalchemy import distinct, func
 
-    from src.analytics.managed import normalize_lang
     from src.analytics.law_slice import dated_by_day
+    from src.analytics.managed import normalize_lang
     from src.database.derived_views import KeywordMentionRead
     from src.database.outlet import OutletMap
     from src.database.stand_in import not_a_stand_in_article_id
@@ -320,6 +320,11 @@ def find_rising_supergroups(
         if len(items) >= max_items:
             break
 
+    from src.analytics.law_slice import law_texts_left_out
+
+    laws = law_texts_left_out(db, since=b_start)  # R1179: said where the card says how it counted
+    if laws:
+        method += f" Tracked law texts left out: {laws}, since the app dates a law by the day it read it."
     return {
         "items": items,
         "count": len(items),

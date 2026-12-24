@@ -32,7 +32,7 @@ function sandbox({ agree = true, online = true, answer = () => ({}) } = {}) {
     showTab() {}, govShowLaw() {},
   };
   const names = Object.keys(helpers);
-  const h = new Function(...names, src + "\nreturn { lawCollectHtml, lawListHtml, lawListRead, lawCollectStart, lawListSearch, lawListPick, set(v) { _lawCollect = v; } };")(
+  const h = new Function(...names, src + "\nreturn { lawCollectHtml, loadLawCollect, lawListHtml, lawListRead, lawCollectStart, lawListSearch, lawListPick, set(v) { _lawCollect = v; } };")(
     ...names.map((n) => helpers[n]));
   return { h, log, els, $ };
 }
@@ -72,11 +72,11 @@ const CAVEAT = "never on its live site";
   for (const [agree, online, asked, requests] of [[false, true, 1, 0], [true, false, 2, 0], [true, true, 2, 1]]) {
     const { h, log, $ } = sandbox({ agree, online, answer: () => ({ collections: [BLOCK] }) });
     h.set({ collections: [BLOCK] });
-    $("law-scope-de-gii").value = "all";
+    Object.assign($("law-scope-de-gii"), { value: "all", selectedIndex: 0, options: [{ textContent: "Everything listed (6155)" }] });
     await h.lawCollectStart("de-gii", {});
     assert.deepStrictEqual([log.asked.length, log.requests.length], [asked, requests], `agree=${agree} online=${online}`);
     assert.strictEqual(log.asked[0][0], "confirm");
-    for (const s of ["www.gesetze-im-internet.de", "every collection pass", "up to 25", "the 6155 you chose", "once a month"]) assert.ok(log.asked[0][1].includes(s), s);
+    for (const s of ["www.gesetze-im-internet.de", "every collection pass", "up to 25", "the 6155 you chose", "once a month", "Everything listed (6155)"]) assert.ok(log.asked[0][1].includes(s), s);
     if (requests) assert.deepStrictEqual(log.requests[0], ["/api/law/collections/de-gii/start", { scope: "all", consent: true }]);
   }
   for (const [result, words] of [[{ status: "read", listed: 9, added: 2 }, "9 laws, 2 of them new"], [{ status: "error", offline: true }, "Airplane mode is on"],
@@ -85,6 +85,21 @@ const CAVEAT = "never on its live site";
     await h.lawListRead("de-gii", {});
     assert.deepStrictEqual(log.requests[0], ["/api/law/collections/de-gii/list", { consent: true }]);
     assert.ok($("law-collect-msg").textContent.includes(words), $("law-collect-msg").textContent);
+  }
+  {   // a choice not sent yet is still chosen after a redraw (a pick, a language switch)
+    const { h, $ } = sandbox();
+    $("law-scope-de-gii").value = "picked";
+    assert.ok(h.lawCollectHtml(BLOCK, t, tf).includes(`<option value="picked" selected>`));
+  }
+  {   // the page's own slow report never draws over the answer to Start
+    const waiting = [];
+    const { h, $ } = sandbox({ answer: (url, o) => (o && o.method ? { collections: [{ ...BLOCK, collecting: true }] } : new Promise((r) => waiting.push(r))) });
+    h.set({ collections: [BLOCK] });
+    const page = h.loadLawCollect();
+    Object.assign($("law-scope-de-gii"), { value: "acts", selectedIndex: 0, options: [{ textContent: "x" }] });
+    await h.lawCollectStart("de-gii", {});
+    waiting[0]({ collections: [BLOCK] }); await page;
+    assert.ok($("law-collect").innerHTML.includes("Stop collecting"), "still collecting on screen");
   }
   // ---- the list search ----------------------------------------------------------------------------------------------------
   const entry = (o) => ({ key: "gg", title: "Grundgesetz", kind: "act", page: "https://www.gesetze-im-internet.de/gg/", picked: false, document_id: null, ...o });
@@ -107,7 +122,9 @@ const CAVEAT = "never on its live site";
     waiting[1][1]({ total: 1, entries: [entry({ title: "NEW" })] }); await b;
     waiting[0][1]({ total: 1, entries: [entry({ title: "OLD" })] }); await a; await tick();
     assert.ok($("law-collect-entries").innerHTML.includes("NEW") && !$("law-collect-entries").innerHTML.includes("OLD"));
+    $("law-collect-q").value = "typed, not searched";
     const c = h.lawListSearch(true);
+    assert.ok(waiting[2][0].includes("?q=new&"), waiting[2][0]);
     assert.ok(waiting[2][0].endsWith("&limit=50&offset=1"), waiting[2][0]);
     waiting[2][1]({ total: 2, entries: [entry({ key: "x", title: "MORE" })] }); await c;
     assert.ok(/NEW[^]*MORE/.test($("law-collect-entries").innerHTML), "the next page is added to the first");

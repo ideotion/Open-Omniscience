@@ -3282,7 +3282,8 @@ e coletar as leis a partir dela. Nesta versão há um só editor: as leis federa
    mantém as leis.
 
 A contagem mostra sempre dois números: as leis guardadas aqui e as que o editor listava no dia em que a
-lista foi lida. Uma lei que não pôde ser lida aparece com o motivo e é pedida de novo um dia depois. Uma
+lista foi lida. Uma lei que não pôde ser lida aparece com o motivo e é pedida de novo um dia depois,
+depois após esperas cada vez maiores, de até um mês. Uma
 lei que sai da lista é mantida, e a página não diz que foi revogada.
 
 Os leitores deste aplicativo foram testados com cópias dos arquivos deste editor, nunca com o site real.

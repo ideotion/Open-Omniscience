@@ -1455,7 +1455,7 @@
   "Could not apply that:": "Could not apply that:",
   "Could not arm:": "Could not arm:",
   "Could not be read": "Could not be read",
-  "Could not be read, and asked again after a day": "Could not be read, and asked again after a day",
+  "Could not be read, and asked again later": "Could not be read, and asked again later",
   "Could not bring the card back: {error}": "Could not bring the card back: {error}",
   "Could not bring the cards back: {error}": "Could not bring the cards back: {error}",
   "Could not build the keyword files: {why}": "Could not build the keyword files: {why}",

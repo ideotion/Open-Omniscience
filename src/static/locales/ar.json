@@ -1455,7 +1455,7 @@
   "Could not apply that:": "تعذّر التطبيق:",
   "Could not arm:": "تعذّر التفعيل:",
   "Could not be read": "تعذّرت قراءته",
-  "Could not be read, and asked again after a day": "تعذّرت قراءتها، وتُطلب مجددًا بعد يوم",
+  "Could not be read, and asked again later": "تعذّرت قراءتها، وتُطلب مجددًا لاحقًا",
   "Could not bring the card back: {error}": "تعذّرت إعادة البطاقة: {error}",
   "Could not bring the cards back: {error}": "تعذّرت إعادة البطاقات: {error}",
   "Could not build the keyword files: {why}": "تعذّر بناء ملفات الكلمات المفتاحية: {why}",
