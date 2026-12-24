@@ -547,6 +547,8 @@ def _check_restore(
         staged_bytes = sum(
             p.stat().st_size for p in staged.staging_dir.rglob("*") if p.is_file()
         )
+    from src.briefing.typed_text import plan_without_typed_text
+
     committed = bool(report.get("committed"))
     verification_ok = bool((report.get("verification") or {}).get("ok"))
     measurements = {
@@ -561,7 +563,7 @@ def _check_restore(
         "signed_by": report.get("signed_by"),
         "artifact_kind": report.get("artifact_kind"),
         "encrypted": report.get("encrypted"),
-        "plan": report.get("plan"),
+        "plan": plan_without_typed_text(report.get("plan")),   # row 1234: a watch's name and queries stay out of it
         "verification": report.get("verification"),
         "committed": committed,
     }
@@ -1050,6 +1052,8 @@ def _write_report_atomic(report: dict) -> Path:
 def last_p0_validation_report() -> dict:
     """The newest saved report (for the debug bundle / all-diagnostics), or an
     honest stub when none has been run — never fabricates a result."""
+    from src.briefing.typed_text import plan_without_typed_text
+
     try:
         out_dir = _report_dir()
         files = sorted(out_dir.glob("oo-p0-validation-*.json"))
@@ -1063,6 +1067,10 @@ def last_p0_validation_report() -> dict:
                 ),
             }
         report = json.loads(files[-1].read_text(encoding="utf-8"))
+        # A report saved before row 1234 holds the plan's differences in full, a watch's name and queries among them.
+        held = ((report.get("checks") or {}).get("p0_2_restore") or {}).get("measurements")
+        if isinstance(held, dict) and "plan" in held:
+            held["plan"] = plan_without_typed_text(held["plan"])
         report["available"] = True
         report["source_file"] = files[-1].name
         return report

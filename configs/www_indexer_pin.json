@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "digest": "2e90cebe06df547802844767b390ffe407da49f1746111fda5991deb968307d2",
+  "digest": "81bf20ef86ae40f0d65107da860d4c7ff11fd5085601906d6563ccbb6a593a89",
   "log": [
     {
       "version": 1,
@@ -91,6 +91,48 @@
       "digest": "2e90cebe06df547802844767b390ffe407da49f1746111fda5991deb968307d2",
       "kind": "same",
       "note": "row 1067 (#2695): reindex_parallel gains stop_forkserver(), a shutdown helper that stops the forkserver; no function an indexing pass calls changed, so no row index_article writes changed"
+    },
+    {
+      "version": 1,
+      "digest": "4214922b6bfadd714eb4b2067d72afb79269c2ec3fc7a4fbb1c7d38f3fb4b27f",
+      "kind": "same",
+      "note": "row 1329: which process ends when, and the list of workers a given-up pool terminates; what a worker computes for an article is untouched"
+    },
+    {
+      "version": 1,
+      "digest": "8199b333845d70a47e714a34ee398f215e967577609b6d51088a942d5cbec578",
+      "kind": "same",
+      "note": "row 1329: how a pool's worker processes are ended (one helper for the shutdown and for a given-up pool); what a worker computes for an article is untouched"
+    },
+    {
+      "version": 1,
+      "digest": "7626f247f49d53bb18e5e261894f0b577645036db29345b7a9ce940b5226bc1e",
+      "kind": "same",
+      "note": "row 1329: the list of a given-up pool's processes is taken after its shutdown, from the dict read before it; what a worker computes for an article is untouched"
+    },
+    {
+      "version": 1,
+      "digest": "99caa0193b31e9498b467b340ca443f9a99159f5f93c55d4be687a7a4f98b52c",
+      "kind": "same",
+      "note": "row 1329: the order in which a given-up pool's processes are ended and its result pipe is closed; what a worker computes for an article is untouched"
+    },
+    {
+      "version": 1,
+      "digest": "d57b5a267960d5e185f7a208d3967ee8fd160ba4344364e9495291f31ef07ce1",
+      "kind": "same",
+      "note": "row 1337: after an emergency wipe a pool's worker is not started or is ended (reindex_parallel); what a worker computes for an article is untouched"
+    },
+    {
+      "version": 1,
+      "digest": "f0772f8971fa7acc718573421e9509670a81677b91878a86ce6e07c57219d405",
+      "kind": "same",
+      "note": "entextract.py reads each run of joined words once instead of once per word start; the phrases, positions and snippets it returns are identical, pinned by tests/test_entity_runs.py and the golden output digest, so the rows index_article writes are identical"
+    },
+    {
+      "version": 1,
+      "digest": "81bf20ef86ae40f0d65107da860d4c7ff11fd5085601906d6563ccbb6a593a89",
+      "kind": "same",
+      "note": "the 0.7.0 changes to these files joined: the phrases, positions and snippets are identical (golden output digest unchanged)"
     }
   ]
 }

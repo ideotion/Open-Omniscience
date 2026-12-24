@@ -24,7 +24,9 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
+
+from src.api.cross_site import refuse_cross_site_get
 
 router = APIRouter(prefix="/api/fs", tags=["fs"])
 
@@ -79,7 +81,7 @@ def list_directory(path: str | None, *, show_hidden: bool = False) -> dict:
     }
 
 
-@router.get("/list")
+@router.get("/list", dependencies=[Depends(refuse_cross_site_get)])
 def fs_list(
     path: str | None = Query(None, description="Directory to list (default: home)"),
     show_hidden: bool = Query(False, description="Include dot-directories"),

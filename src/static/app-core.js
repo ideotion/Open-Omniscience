@@ -1069,7 +1069,7 @@
         ? i18n.tf
         : ((s, v) => s.replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null ? String(v[k]) : m)));
       const detail = (err && err.message) ? err.message : String(err == null ? "" : err);
-      return F(template, { error: detail });
+      return F(template, { error: typeof ooFetchModeWords === "function" ? ooFetchModeWords(detail) : detail });
     }
 
     function toast(msg, kind="ok", onClick=null) {
@@ -1571,7 +1571,7 @@
     // toggleNetwork's body by searching for the one literal
     // `api("/api/system/network"` call there (test_airplane_toggle_gives_instant_feedback).
     async function _resolveNetState() {
-      const nm = await api("/api/system/network");
+      const nm = await api("/api/system/network", {ooNow: true});  // behind a click: oo-token.js keeps a connection free for it (row 1337)
       _paintNetwork(nm.online);   // also confirms _netStateKnown
       return nm.online;
     }
@@ -2590,6 +2590,9 @@
     };
     const _OO_SIZE_RE = "([0-9]+(?:\\.[0-9]+)?) (B|KB|MB|GB|TB)";
     const _OO_SPACE_RES = [
+      // stream_backup.py: _staging_room (row 1331: the disk of the data folder, not the backup drive, is the one that is short)
+      [new RegExp("Not enough free space on the disk of the app's data folder: the export needs about " + _OO_SIZE_RE
+        + " there while it runs, and only " + _OO_SIZE_RE + " is free\\. Free up space on that disk\\. Another backup drive does not help\\."), "data_disk"],
       // artifact.py: preflight_free_space
       [new RegExp("Not enough free space for the (.+?): needs about " + _OO_SIZE_RE + ", only "
         + _OO_SIZE_RE + " free at (.+?)\\. Free up space or choose another location(, or use the "
@@ -2889,7 +2892,11 @@
       for (const [re, kind] of _OO_SPACE_RES) {
         const m = re.exec(s);
         if (!m) continue;
-        const out = kind === "memory_app"
+        const out = kind === "data_disk"
+          ? tf("Not enough free space on the disk of the app's data folder: the export needs about {needed} there while it runs, and only {free} is free. Free up space on that disk. Another backup drive does not help.", {
+              needed: size(m[1], m[2]), free: size(m[3], m[4]),
+            })
+          : kind === "memory_app"
           ? tf("Not enough free memory to merge into an encrypted corpus: needs about {needed}, only {free} available, and Open Omniscience itself holds {held} of this computer's memory. Restart the app and import again. Nothing was written to your corpus.", {
               needed: size(m[1], m[2]), free: size(m[3], m[4]), held: size(m[5], m[6]),
             })
@@ -3393,7 +3400,7 @@
       // it waits for memory or disk space.
       // Row 1110: any job paused for an import says so (its keyed "Paused while an import runs" line), whatever its kind.
       if (j.kind === "wiki-walk" || j.kind === "article-indexes" || j.kind === "repair-database" || j.kind === "keyword-day-counts"
-          || j.kind === "reindex-resume" || j.kind === "keyword-indexes" || (j.state === "paused" && String(j.detail_i18n || "").startsWith("Paused while an import runs; "))) {
+          || j.kind === "reindex-resume" || j.kind === "keyword-indexes" || j.kind === "mention-places" || (j.state === "paused" && String(j.detail_i18n || "").startsWith("Paused while an import runs; "))) {
         const line = j.detail ? _framedText(j.detail, j.detail_i18n, j.detail_vars, t) : "";
         return line ? `<div class="muted" style="font-size:11px">${esc(line)}</div>` : "";
       }
@@ -3527,7 +3534,7 @@
         // Local work the server lists actions for, drawn as listed (R600's second PR): the bulk
         // summary & translation queue (a waiting run's Cancel; the paused queue's Resume / Cancel)
         // and the Insights backlog drain (Cancel). Local model and DB work: a resume asks nothing.
-        if (j.kind === "llm-bulk-queue" || j.kind === "insights-backlog" || j.kind === "reindex-backlog") {
+        if (j.kind === "llm-bulk-queue" || j.kind === "insights-backlog" || j.kind === "mention-places" || j.kind === "reindex-backlog") {
           const a = Array.isArray(j.actions) ? j.actions : [];
           if (a.includes("resume"))
             acts.push(`<button class="tiny secondary" data-on-click="jobResume(${esc(JSON.stringify(j.id))}, true)">${esc(t("Resume"))}</button>`);
@@ -3749,6 +3756,16 @@
       const sb = $("sched-tm-body");
       if (sb && sb.childNodes.length) _renderSchedule();
     }
+    // What an answer marked `fetch_mode_changed` says (row 1349): a change of the fetch mode stopped the work, not airplane mode.
+    function ooFetchModeStopText() {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((x) => x);
+      return t("The fetch mode was changed, or the safety settings could not be read, so this stopped before its end. Start it again to fetch under the settings now in force.");
+    }
+    // The same, for an answer or an error that carries the fetcher's own refusal; anything else is returned as it came.
+    function ooFetchModeWords(text) {
+      return /the fetch mode was changed or the safety settings cannot be read/.test(String(text == null ? "" : text))
+        ? ooFetchModeStopText() : text;
+    }
     function _renderSchedule() {
       const el = $("sched-tm-body");
       if (!el) return;
@@ -3834,6 +3851,8 @@
         sect(t("Collection")) +
         `<div class="vr"><span>${esc(t("State"))}</span><b>${stateHtml}</b></div>` +
         _storageGuardHtml(a, t, tf) +
+        ((a.last_result && a.last_result.fetch_mode_changed && !a.active)
+          ? `<div class="vwarn">${esc(t("The last pass stopped before its end because the fetch mode was changed or the safety settings could not be read. The sources it had left go first in the next pass."))}</div>` : "") +
         pendingHtml +
         nowHtml +
         _concurrencyHtml(a.concurrency, pg, t, row, sect) +

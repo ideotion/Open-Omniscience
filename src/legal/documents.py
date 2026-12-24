@@ -54,6 +54,10 @@ LEGAL_UI_EN: dict[str, str] = {
     "decline_cancel_btn": "Cancel",
     "uninstalling": "Uninstalling — the app is stopping and its files are being removed. You can close this window.",
     "error": "Could not load the legal documents.",
+    "update_heading": "The legal documents have changed",
+    "update_what": "What changed: the privacy policy and the legal notice now say which sites the app contacts once you have agreed to go online, and what it sends them; version 1.0 named only your own sources.",
+    "update_same": "How the app connects has not changed, and your network choices are kept. Choose “Not now” to open the app without accepting; it asks again the next time it starts.",
+    "update_later_btn": "Not now",
     "decline_refused": "The app refused to uninstall from this request: it accepts that only from its own first-launch page. Reload this page and try again.",
 }
 LEGAL_UI_FR: dict[str, str] = {
@@ -72,6 +76,10 @@ LEGAL_UI_FR: dict[str, str] = {
     "decline_cancel_btn": "Annuler",
     "uninstalling": "Désinstallation — l'application s'arrête et ses fichiers sont supprimés. Vous pouvez fermer cette fenêtre.",
     "error": "Impossible de charger les documents juridiques.",
+    "update_heading": "Les documents juridiques ont changé",
+    "update_what": "Ce qui a changé : la politique de confidentialité et les mentions légales disent désormais quels sites l'application contacte une fois que vous avez accepté de passer en ligne, et ce qu'elle leur envoie ; la version 1.0 ne citait que vos sources.",
+    "update_same": "La façon dont l'application se connecte n'a pas changé et vos choix réseau sont conservés. Choisissez « Plus tard » pour ouvrir l'application sans accepter ; elle reposera la question à son prochain démarrage.",
+    "update_later_btn": "Plus tard",
     "decline_refused": "L'application a refusé de se désinstaller depuis cette requête : elle ne l'accepte que depuis sa propre page de premier lancement. Rechargez cette page et réessayez.",
 }
 

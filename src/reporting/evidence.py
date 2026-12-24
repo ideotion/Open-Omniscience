@@ -35,6 +35,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 
 from src.crypto.merkle_tree import compute_merkle_root
 from src.custody import keyfile, pem_bounds
+from src.utils.publish_day import shown_moment
 
 BUNDLE_VERSION = "oo-evidence-1"
 
@@ -215,7 +216,11 @@ def _wrap_in_place(
     )
 
 
-def load_or_create_signing_key(path: Path | None = None) -> Ed25519PrivateKey:
+class SigningKeyThere(Exception):
+    """A key was found where the caller asked for a new one only (``only_new``)."""
+
+
+def load_or_create_signing_key(path: Path | None = None, *, only_new: bool = False) -> Ed25519PrivateKey:
     """Load the persistent Ed25519 signing key, creating it on first use.
 
     On a store with a passphrase held the key file is WRAPPED under it (the custody signer's wrap
@@ -223,7 +228,8 @@ def load_or_create_signing_key(path: Path | None = None) -> Ed25519PrivateKey:
     does not let its holder sign as this install. A legacy
     plaintext key is wrapped in place on its first load under a passphrase. With no passphrase
     held the file is plaintext, as before. A wrapped key that cannot be opened raises
-    :class:`EvidenceKeyError`; nothing is ever regenerated over an existing file.
+    :class:`EvidenceKeyError`; nothing is ever regenerated over an existing file. ``only_new`` (row 1332): make the key or
+    raise :class:`SigningKeyThere`, for a save whose review said that none was there.
     """
     path = path or _default_key_path()
     passphrase = _wrap_passphrase()
@@ -246,6 +252,8 @@ def load_or_create_signing_key(path: Path | None = None) -> Ed25519PrivateKey:
             raw, seen = keyfile.read_settled(path)
         else:
             return key
+    if only_new:
+        raise SigningKeyThere
     key, legacy_plaintext = _parse_key(path, raw, passphrase)
     if legacy_plaintext and passphrase is not None:
         _wrap_in_place(path, key, passphrase, seen)
@@ -516,7 +524,7 @@ def _article_item(article) -> dict:
         "canonical_url": article.canonical_url,
         "source_id": article.source_id,
         "title": article.title,
-        "published_at": article.published_at.isoformat() if article.published_at else None,
+        "published_at": shown_moment(article.published_at),
         "stored_hash": article.hash,
         "content_sha256": content_sha256,
     }

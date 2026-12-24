@@ -1295,7 +1295,7 @@
         const r = job.result || {};
         _esStatus(() => tf("{fetched} fetched · {missing} no longer on Wikidata · {refused} refused · {pending} left", {
           fetched: r.fetched || 0, missing: r.missing_on_wikidata || 0, refused: r.refused || 0, pending: r.pending || 0})
-          + (r.stopped_by_airplane_mode ? " · " + t("stopped: airplane mode was turned on") : (r.stopped ? " · " + t("stopped early") : "")),
+          + (r.fetch_mode_changed ? " · " + ooFetchModeStopText() : r.stopped_by_airplane_mode ? " · " + t("stopped: airplane mode was turned on") : (r.stopped ? " · " + t("stopped early") : "")),
           () => ooSaidText(r, "method"));
         loadEntitySpine();
       } catch (e) {
@@ -1921,7 +1921,143 @@
         // the top-up decides from the indexer's own never_attempted, so it must not wait on a scan that may take minutes.
         if ((s.remaining == null || s.remaining > 0) && !_indexing) autoIndexInsights();
       } catch (e) { if (!_insStatusBuilt) $("ins-status").textContent = _failMsg("Status unavailable: {error}", e); }
+      loadMentionPlaces("insights");
       loadLandscape();
+    }
+
+    // THE MISSING COUNTRIES (audit R-COUNTRY): an import or a re-index of a version before 0.7.0 left the source's country off the
+    // keyword mentions, so every per-country figure leaves those articles out. The notice stands on the page whose figures are
+    // affected for as long as the server finds such mentions, and its one button starts the fill (or goes on with a stopped one).
+    // Pure: the lines, and the button's action, from the status payload. Null when there is nothing to say.
+    function ooMentionPlacesNote(s, refused, t, tf, n) {
+      if (!s) return null;
+      const walk = s.walk || {};
+      if (s.running) {
+        return {lines: [ooLabelText(t("Filling in missing countries"),
+          tf("Checked so far: {percent}%", {percent: n(walk.end > 0 ? Math.min(99, Math.floor(100 * walk.cursor / walk.end)) : 0)}))], action: "stop"};
+      }
+      if (!s.needed) {
+        const r = s.state === "done" && s.result && s.result.ended === "filled" ? s.result : null;
+        return r ? {lines: [tf("Keyword mentions given their country: {filled}. Still without one, because no usable country is stored for their source: {left}.",
+          {filled: n(r.countries), left: n(r.no_country)})], action: null} : null;
+      }
+      const lines = [t("Some keywords have no country although their source has one: an earlier version of the app left it out when it imported articles or indexed them again, or the source was given its country later. Until it is filled in, trends and maps by country leave those articles out or show too few mentions. The articles themselves are complete.")];
+      if (s.state === "error") lines.push(t("It stopped on an error; the log has the details. The button continues from where it stopped."));
+      else if (walk.cursor > 0 && !walk.finished_at) lines.push(t("Stopped part way. What was filled in is kept, and the button continues from there."));
+      if (refused) lines.push(t("Not started: an import, its analysis or another job is using the library. Try again when it has finished."));
+      return {lines, action: "start"};
+    }
+    // Drawn in three places: the Insights page (while anything is missing), Home (once: until dismissed on this device) and the
+    // finished import's own report. The last two only when the fill could start now (`offer`): never beside an unfinished import.
+    const _PLACES_HOSTS = {insights: "ins-places", home: "home-places", import: "ux-imp-places"};
+    const _PLACES_DISMISSED = "oo.places.dismissed";
+    const _placesAsked = new Set();
+    // `_placesWatched`: a fill ran or was started on this page. `_placesReload`: its end has not been drawn from yet (once per fill:
+    // the Insights page reads this status every few seconds).
+    let _placesLast = null, _placesRead = 0, _placesRefused = false, _placesWatched = false, _placesReload = false, _placesTimer = null;
+    // Pure: whether a place shows the notice at all. Insights always may; a dismissal on Home gives way only to a running fill.
+    function ooMentionPlacesShown(where, s, st) {
+      if (where === "insights" || s.running) return true;
+      if (where === "home" && st.dismissed) return false;
+      return !!(s.offer || st.watched || st.refused);
+    }
+    function _placesAgain(ms) { clearTimeout(_placesTimer); _placesTimer = setTimeout(() => loadMentionPlaces(), ms); }
+    async function loadMentionPlaces(where) {
+      if (where) _placesAsked.add(where);
+      const read = ++_placesRead;  // reads can overlap: only the newest one's answer is drawn
+      const offer = (_placesAsked.has("home") && !_placesDismissed()) || _placesAsked.has("import") || _placesRefused;
+      let s;
+      try { s = await api("/api/insights/mention-places" + (offer ? "?offer=true" : "")); }
+      catch (_e) {
+        if (read !== _placesRead) return;
+        // What is shown stays; a fill under way, or an import whose analysis is awaited, is asked about again.
+        if (_placesReload || (_placesLast && _placesLast.running)) _placesAgain(6000);
+        else if (_placesAsked.has("import")) _placesAgain(60000);
+        return;
+      }
+      if (read !== _placesRead) return;
+      if (s.checking && !s.running) { _placesAgain(3000); return; }  // another request is looking: not known yet, what is shown stays
+      _placesLast = s;
+      if (s.running) { _placesWatched = _placesReload = true; }
+      if (s.running || s.offer) _placesRefused = false;
+      mentionPlacesRepaint();
+      if (_placesReload && !s.running) {
+        _placesReload = false;  // filled while this page was open: draw again, once, what was read from the old values
+        if (_insLoaded.has("trends")) loadTrends();
+        if (_insLoaded.has("map")) loadMap();
+      }
+      if (s.running) _placesAgain(3000);
+      // An import ended but its analysis is still owed: ask again until the fill may start (or nothing is missing).
+      else if (s.needed && !s.offer && _placesAsked.has("import")) _placesAgain(60000);
+      else clearTimeout(_placesTimer);
+    }
+    // An import starts: the offer never stands beside one, and what was said about an earlier fill is not about this import.
+    function mentionPlacesImportStarts() {
+      _placesWatched = _placesRefused = false;
+      for (const where of ["home", "import"]) { _placesAsked.delete(where); _placesClear($(_PLACES_HOSTS[where])); }
+    }
+    function _placesClear(host) { if (host) { host.hidden = true; host.replaceChildren(); host.dataset.sig = ""; } }
+    // Also the language switch's (app-boot.js): from the status last read, never a fetch.
+    function mentionPlacesRepaint() {
+      if (_placesLast) for (const where of _placesAsked) _paintMentionPlaces(where, _placesLast);
+    }
+    function _paintMentionPlaces(where, s) {
+      const host = $(_PLACES_HOSTS[where]);
+      if (!host) return;
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((x) => x);
+      const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf
+        : ((x, v) => String(x).replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null ? String(v[k]) : m)));
+      const dismissed = _placesDismissed();
+      const note = ooMentionPlacesShown(where, s, {dismissed, watched: _placesWatched, refused: _placesRefused}) ? ooMentionPlacesNote(s, _placesRefused, t, tf, (v) => fmtNum(Number(v || 0), 0)) : null;
+      if (!note) { _placesClear(host); return; }
+      const how = note.action === "start"
+        ? t("Uses only what is already stored: each article's source and its country. No article is changed or indexed again, and nothing goes online. It took about 3 seconds per million keyword mentions on a fast disk, and takes longer on a slow one. You can stop it and continue later.") : "";
+      const buttons = [];
+      if (note.action === "start") buttons.push(["secondary", fillMentionPlaces, t("Fill in the missing countries")]);
+      if (note.action === "stop") buttons.push(["secondary", stopMentionPlaces, t("Stop")]);
+      if (where === "home" && note.action !== "stop") buttons.push(["ghost tiny", dismissMentionPlaces, t("Dismiss")]);
+      // The same words again leave the nodes alone: a poll must not take the focus off a button.
+      const sig = JSON.stringify([note.lines, how, buttons.map((b) => b[2])]);
+      if (host.dataset.sig === sig) return;
+      host.dataset.sig = sig;
+      const line = (txt, cls) => { const d = document.createElement("div"); d.className = cls; d.textContent = txt; return d; };
+      const nodes = note.lines.map((l) => line(l, ""));
+      if (how) nodes.push(line(how, "hint"));
+      if (buttons.length) {
+        const row = line("", "row");
+        row.style.marginTop = "4px";
+        for (const [cls, handler, label] of buttons) {
+          const b = document.createElement("button");
+          b.type = "button"; b.className = cls; b.textContent = label; b.addEventListener("click", () => handler());
+          row.appendChild(b);
+        }
+        nodes.push(row);
+      }
+      host.replaceChildren(...nodes);
+      host.hidden = false;
+    }
+    function _placesDismissed() {
+      try { return localStorage.getItem(_PLACES_DISMISSED) === "1"; } catch (_e) { return false; }  // no storage: offered
+    }
+    function dismissMentionPlaces() {
+      // The line about a finished fill is put away for now; the offer itself for good (on this device).
+      if (!_placesLast || _placesLast.needed) try { localStorage.setItem(_PLACES_DISMISSED, "1"); } catch (_e) { /* per device, best effort */ }
+      _placesAsked.delete("home");
+      _placesWatched = _placesRefused = false;
+      _placesClear($("home-places"));
+    }
+    async function fillMentionPlaces() {
+      try {
+        const r = await api("/api/insights/mention-places", {method: "POST"});
+        _placesRefused = !!(r && !r.started && r.reason !== "running");
+        if (r && r.started) _placesWatched = _placesReload = true;  // a small library is filled before the next read
+      } catch (e) { toast((e && e.message) || String(e), "err"); }
+      loadMentionPlaces();
+    }
+    async function stopMentionPlaces() {
+      try { await api("/api/jobs/mention-places/cancel", {method: "POST"}); }
+      catch (e) { toast((e && e.message) || String(e), "err"); }
+      loadMentionPlaces();
     }
 
     // Insights indexing follows ingest automatically (the index_article hook

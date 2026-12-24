@@ -477,6 +477,7 @@ def launch_helper(ref: str, sha: str, kind: str, *, root: Path | None = None, po
     from src.llm.model_store import child_env
 
     env = child_env()
+    env.pop("OO_LAUNCH_ENV_READ", None)  # the app it starts reads the recorded data folder for itself (src/launch_env.py)
     env.pop("OO_UPDATE_WATCH", None)  # for the one launcher a watched relaunch starts, never inherited by a later helper
     if env.get("OO_ARENA_MAX_DEFAULTED") == "1":  # launch.sh's malloc default (R114), never handed on as if the operator had chosen it
         env.pop("OO_ARENA_MAX_DEFAULTED", None)

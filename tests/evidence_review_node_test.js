@@ -40,7 +40,7 @@ function extract(name) {
   return SRC.slice(at, j);
 }
 
-const FNS = ["_evNum", "evidenceLeftOutHtml", "evidenceSaveBody", "_evListChanged", "evidenceMembersHtml", "evidenceDossierHtml", "evidenceReadingHtml", "evidenceFiltersHtml", "evidenceReviewHtml", "evidenceDoneHtml", "evidenceScopeRefusal"];
+const FNS = ["_evNum", "evidenceLeftOutHtml", "evidenceSaveBody", "_evListChanged", "_evChangedPart", "evidenceMembersHtml", "evidenceDossierHtml", "evidenceReadingHtml", "evidenceFiltersHtml", "evidenceReviewHtml", "evidenceDoneHtml", "evidenceScopeRefusal"];
 const src =
   "function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;'); }\n" +
   FNS.map(extract).join("\n") + "\n" +
@@ -210,6 +210,20 @@ const DG = "a".repeat(64);
 assert.strictEqual(R.evidenceSaveBody(LS, { articles: 2, ids_sha256: DG }).expected.ids_sha256, DG);
 assert.ok(!("ids_sha256" in R.evidenceSaveBody(LS, { articles: 2, ids_sha256: "<b>" }).expected));
 assert.ok(!("ids_sha256" in R.evidenceSaveBody(LS, { articles: 2 }).expected));
+// row 1314: so does the digest of how the search was read
+assert.strictEqual(R.evidenceSaveBody(SCOPE_Q, { articles: 14, reading_sha256: DG }).expected.reading_sha256, DG);
+assert.ok(!("reading_sha256" in R.evidenceSaveBody(SCOPE_Q, { articles: 14, reading_sha256: "<b>" }).expected));
+// row 1319: and the dossier's
+assert.strictEqual(R.evidenceSaveBody({ dossier_qid: "Q9" }, { articles: 4, dossier_sha256: DG }).expected.dossier_sha256, DG);
+assert.ok(!("dossier_sha256" in R.evidenceSaveBody({ dossier_qid: "Q9" }, { articles: 4, dossier_sha256: 7 }).expected));
+// the key the review named rides along: its public half, or that none was there yet
+assert.strictEqual(R.evidenceSaveBody(LS, { articles: 2, signer: { state: "ok", ed25519_pub: DG } }).expected.signer, DG);
+assert.strictEqual(R.evidenceSaveBody(LS, { articles: 2, signer: { state: "none", ed25519_pub: null } }).expected.signer, "none");
+assert.strictEqual(R.evidenceSaveBody(LS, { articles: 2, signer: { state: "unreadable", ed25519_pub: null } }).expected.signer, "unreadable");
+assert.ok(!("signer" in R.evidenceSaveBody(LS, { articles: 2, signer: { state: "<b>", ed25519_pub: "x" } }).expected));
+assert.ok(refusal(409, "refused: the evidence signing key changed since the review, so another key than the one shown would sign. Nothing was written; try again.").startsWith("The evidence signing key changed since the review"));
+// row 1321
+assert.ok(refusal(422, "refused: the search, the case name or the notes hold a character that cannot be written as text (half of a split emoji or symbol). Nothing was written; retype it and try again.").startsWith("The search, the case name or the notes hold"));
 // a dossier's save is checked against its review too
 const DS = { dossier_qid: "Q9", lang: "en" };
 assert.deepStrictEqual(R.evidenceSaveBody(DS, { articles: 4, left_out: { quarantined: 1, source_being_deleted: 2 } }).expected,
@@ -221,7 +235,7 @@ console.log("evidence review node test: all checks passed");
 // Row 1178: a save refused because the list changed reads the review again, so the next save sends the current
 // counts; a save of a closed review touches nothing. Run as real code with a stub page and server.
 (async () => {
-  const names = ["_evNum", "_evListChanged", "evidenceScopeRefusal", "evidenceSaveBody", "evidenceSave"];
+  const names = ["_evNum", "_evListChanged", "_evChangedPart", "evidenceScopeRefusal", "evidenceSaveBody", "evidenceSave"];
   const LC = "refused: the library changed while this was being made (a listed article was removed, set aside or brought back), so the file would not hold what the review showed. Nothing was written; try again.";
   const make = (replies) => {
     const els = { "evidence-status": { textContent: "" }, "evidence-save": { disabled: false, hidden: false } };
@@ -263,6 +277,20 @@ console.log("evidence review node test: all checks passed");
   assert.ok(k.els["evidence-status"].textContent.startsWith("Every listed article is set aside"), k.els["evidence-status"].textContent);
   assert.strictEqual(k.M.plan(), P1);
 
+  // row 1314: another reading of the search is named as that, and the review is read again so it shows the new one
+  k = make([err(409, "refused: how the search is read changed since the review (its NEAR distance, or the forms in other languages it adds), so the file would not say what the review showed. Nothing was written; try again."), P2]);
+  k.M.set({ query: "q" }, P1);
+  await k.M.save();
+  assert.ok(k.els["evidence-status"].textContent.startsWith("How the search is read changed since the review"), k.els["evidence-status"].textContent);
+  assert.ok(k.sent.length === 2 && k.M.plan() === P2 && k.env.painted === 1);
+
+  // row 1319: a dossier that changed is named as that, and its review is read again
+  k = make([err(409, "refused: the item's dossier changed since the review, so the file would not hold what the review showed. Nothing was written; try again."), P2]);
+  k.M.set({ dossier_qid: "Q9" }, P1);
+  await k.M.save();
+  assert.ok(k.els["evidence-status"].textContent.startsWith("The item's dossier changed since the review"), k.els["evidence-status"].textContent);
+  assert.ok(k.sent.length === 2 && k.M.plan() === P2);
+
   // a search refusal is not re-read
   k = make([err(409, "refused: the library changed while this was being made (an article of the search was removed)")]);
   k.M.set({ query: "q" }, P1);
@@ -294,15 +322,35 @@ const wide = rd({ expand: true, expanded_terms: [{ term: "climate", languages: {
   not_expanded_several_senses: ["bank"] });
 assert.ok(wide.includes("Also searched in other languages, as in Search: climate → de: klima; fr: climat"), wide);
 assert.ok(wide.includes("Not widened, because each has several meanings: bank"), wide);
-assert.ok(rd({ expand: true, expanded_terms: [] }).includes("No word of this search has forms in other languages"));
+assert.ok(rd({ expand: true, expanded_terms: [] }).includes("forms in other languages added nothing"));
 const missed = rd({ expand: true, expanded_terms: [], senses_not_applied: ["bank:Q1"] });
 assert.ok(missed.includes("bank: The sense you chose is not one this word belongs to, so it was ignored.") &&
-  missed.includes("No word of this search"), "a meaning Search ignored is named in the review, as Search names it");
+  missed.includes("forms in other languages added nothing"), "a meaning Search ignored is named in the review, as Search names it");
+// row 1315: the review states the NEAR distance the file will be signed with, expansion on or off
+assert.ok(rd({ expand: true, near: 10, near_in_query: [] }).includes("NEAR distance (words): 10 by default."));
+assert.ok(rd({ expand: false, near: 25, near_in_query: [3, 7] }).includes("NEAR distance (words): 25 by default; given in the search: 3, 7."));
+assert.ok(!rd({ expand: true, near: "<b>" }).includes("NEAR distance"), "a distance that is not a number is not shown");
+assert.ok(rd({ expand: true, near: 10, near_in_query: "junk" }).includes("NEAR distance (words): 10 by default."));
+// row 1322: the applied meaning, the limit on added forms and the exact mode are signed, so the review states them
+const pinned = rd({ expand: true, forms_per_term: 40, senses: ["bank:Q22687", "a:b:Q2"], expanded_terms: [{ term: "bank", concept: "financial bank", languages: { fr: ["banque"] } }] });
+assert.ok(pinned.includes("Read with the meaning you chose: bank (financial bank), a:b (Q2)") && pinned.includes("Forms searched per word, at most: 40."), pinned);
+assert.ok(rd({ expand: true, literal_cap: false, forms_per_term: null }).includes("Searching every form of the concept."));
+const exactR = rd({ expand: false, exact: true, near: 10, forms_per_term: 40 });
+assert.ok(exactR.includes("Accents and letter case must match exactly.") && !exactR.includes("Forms searched per word"), exactR);
+assert.ok(!R.evidenceReadingHtml({ reading: { expand: true, senses: ["<img src=x>:<b>"] } }, t, tf).includes("<img"));
 const letter = rd({ expand: true, expanded_terms: [], not_expanded_single_letter: ["d"] });
 assert.ok(letter.includes("Not widened, because each is a single letter (as in Search): d") &&
-  !letter.includes("No word of this search"), "a lone letter is named, never hidden behind silence or a false 'no forms'");
+  !letter.includes("forms in other languages added nothing"), "a lone letter is named, never hidden behind silence or a false 'no forms'");
+// rows 1256/1257: a phrase, a prefix and a NEAR group are never widened, so they are named as searched as typed and
+// "added nothing" is never said of them (the audit's NEAR(climate x, 3) case)
+const nearQ = rd({ expand: true, expanded_terms: [], not_widened: { phrases: ["sea level"], prefixes: ["climat*"], near_groups: ["climate x"], field_filters: ["author:climate"] } });
+assert.ok(nearQ.includes("Searched as typed: \u201csea level\u201d, climat*, NEAR(climate x), author:climate. Search widens a whole word or a whole quoted phrase, never the words inside a phrase, a prefix, a NEAR group or a filter such as author:name.") &&
+  !nearQ.includes("forms in other languages added nothing"), nearQ);
+assert.ok(rd({ expand: true, expanded_terms: [], not_widened: { phrases: [], prefixes: [], near_groups: [] } }).includes("forms in other languages added nothing"));
+assert.ok(rd({ expand: true, expanded_terms: [], not_widened: "junk" }).includes("forms in other languages added nothing"), "a malformed record shows nothing new");
+assert.ok(rd({ expand: true, expanded_terms: [], not_widened: { phrases: 5, prefixes: "ab", near_groups: null } }).includes("forms in other languages added nothing"), "a list that is not a list is empty");
 const onlySeveral = rd({ expand: true, expanded_terms: [], not_expanded_several_senses: ["bank"] });
-assert.ok(onlySeveral.includes("Not widened") && !onlySeveral.includes("No word of this search"),
+assert.ok(onlySeveral.includes("Not widened") && !onlySeveral.includes("forms in other languages added nothing"),
   "a word left as typed for its meanings has forms: the review never says no word has any");
 const rtl = R.evidenceReadingHtml({ reading: { expand: true, expanded_terms: [{ term: "x", languages: { ar: ["مناخ"] } }] } }, t, tf);
 assert.ok(rtl.includes("\u2068مناخ\u2069"), "a right-to-left form is isolated");

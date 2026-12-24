@@ -11,8 +11,8 @@
 > será revisto, adaptado nem validado por um profissional do direito** — trata-se de uma
 > escolha assumida, e não de uma etapa simplesmente adiada.
 
-**Versão:** 1.0
-**Data de entrada em vigor:** 2026-07-16
+**Versão:** 1.1
+**Data de entrada em vigor:** 2026-12-24
 **Contacto:** open-omniscience@ideotion.com
 
 ---

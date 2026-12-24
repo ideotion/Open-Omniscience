@@ -81,7 +81,8 @@ Web から作り直すことになります）。アプリはその後**オフ�
 ./install.sh --check        # health report: Python, data dir, database, LLM, launcher
 #   (same as: open-omniscience doctor)
 ./install.sh --uninstall    # remove the virtualenv + launcher; your data is kept
-                            #   (it asks separately, defaulting to NO, before deleting data)
+                            #   (it asks separately, defaulting to NO, before deleting data,
+                            #   and only offers it for a folder the app does not share with you)
 ```
 
 ---
@@ -127,7 +128,9 @@ open-omniscience                   # serve at http://127.0.0.1:8000
 ```
 
 便利な環境変数：`OO_DATA_DIR`（SQLite データベースとデータの保存場所）、`OO_HOST`/`OO_PORT`、
-`OO_FETCH_MIN_INTERVAL`（ホストごとの配慮のための待ち時間、秒）。
+`OO_FETCH_MIN_INTERVAL`（ホストごとの配慮のための待ち時間、秒）、`OO_AUDIT_DIR`（アプリのログフォルダー。既定ではアプリのフォルダー内の
+`audit/`。緊急消去は、そこにあるアプリのログファイルを消去し、アプリのフォルダー自身の `audit/` にあるものも消去します。
+git チェックアウトでは、その自身の `audit/` の最上位にあるすべてのファイルを消去します）。
 
 ### Tails の場合
 
@@ -249,8 +252,8 @@ Defender は `install.ps1` を見つけた瞬間に削除することがあり�
 | `-NoPython` | Git/Python を自動インストールしない。代わりに手順を示して失敗する |
 | `-NoLauncher` | デスクトップ / スタートメニューのショートカットを作らない |
 | `-Check` | 健全性レポート（`open-omniscience doctor` と同じ） |
-| `-Uninstall` | `.venv` とランチャーを削除。データは別途確認しない限り残す |
-| `-Yes` | 確認にすべて「はい」と答える（無人実行） |
+| `-Uninstall` | `.venv` とランチャーを削除。データは、キーボードで 2 回確認しない限り残す |
+| `-Yes` | 確認にすべて「はい」と答える（無人実行）。データの削除には決して適用されない |
 
 Windows で CI により証明されているのは `analysis` だけです。より充実した既定のセットのインストールに
 失敗した場合、スクリプトは黙って失敗したり、エクストラが入ったふりをしたりせずに、**`analysis` に切り替え、
@@ -331,7 +334,7 @@ cd $HOME\Open-Omniscience
   SHA-512 と照合して検証され、`%LOCALAPPDATA%\Open-Omniscience\python-x64` に展開されます。
   管理者権限への昇格も、PATH の変更も、レジストリへの登録も必要ありません。これは意図的にチェックアウトの
   **外**に置かれています：マシンのリソースなので、アプリのフォルダーを削除しても残り（そうしないと、
-  その上に作られた `.venv` が壊れてしまいます）、2 つ目の `-Path` のチェックアウトでも再利用されます。`-Uninstall` で削除されます。ハッシュが一致しない場合や、
+  その上に作られた `.venv` が壊れてしまいます）、2 つ目の `-Path` のチェックアウトでも再利用されます。`-Uninstall` はこれを残し、その場所を示します。ハッシュが一致しない場合や、
   nuget がハッシュを証明していないバージョンの場合は、**拒否**します。
 
   すべての手段が失敗した場合は、20 分かけた Rust のビルドの末に `linker link.exe not found` で
@@ -468,8 +471,12 @@ curl -X PUT -H "$H" http://127.0.0.1:8000/api/custody/settings \
 curl -X POST -H "$H" http://127.0.0.1:8000/api/custody/log -H 'Content-Type: application/json' \
   -d '{"item_id":"article:1","item_hash":"<sha256>","action":"ingest"}'
 curl -X POST -H "$H" 'http://127.0.0.1:8000/api/custody/export' > custody-bundle.json  # offline-verifiable
-python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified
+python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified (3 = older, weaker format)
 ```
+署名鍵が変わり、前の鍵がそれを保証できなかった場合（復元後や鍵フォルダーを失った後に鍵が作り直された、ポスト量子鍵が
+作り直された、または 0.5.1 より前にポスト量子署名が無効にされた）、`--accept-unendorsed-rotation` を付けるまで検証は拒否されます。
+付けた場合は 4 で終了し、その変更が承認されていなかったことを示します。それを受け入れても、誰がその変更を行ったかについては
+何も証明されないので、鍵が変わった理由と、どの鍵が後を継ぐかをほかの手段で知っている場合にだけ使ってください。
 完全なモデル、脅威モデル、プライバシーに関する注意点：[USER_MANUAL.md](USER_MANUAL.md)。
 
 ---

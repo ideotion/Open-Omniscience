@@ -290,7 +290,7 @@ def load_settings(*, strict: bool = False) -> AppSettings:
         theme = defaults.theme
     try:
         limit = int(raw.get("default_result_limit", defaults.default_result_limit))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         limit = defaults.default_result_limit
     limit = max(_MIN_LIMIT, min(_MAX_LIMIT, limit))
     raw_disabled = raw.get("recipes_disabled", [])
@@ -383,7 +383,7 @@ def load_settings(*, strict: bool = False) -> AppSettings:
     checkpoint_k = raw.get("import_checkpoint_k", defaults.import_checkpoint_k)
     try:
         checkpoint_k = int(checkpoint_k)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         checkpoint_k = defaults.import_checkpoint_k
     if not (1 <= checkpoint_k <= _CHECKPOINT_K_MAX):
         _LOG.warning("ignoring out-of-range stored import_checkpoint_k %r", checkpoint_k)
@@ -393,7 +393,7 @@ def load_settings(*, strict: bool = False) -> AppSettings:
     near_default = raw.get("search_near_default", defaults.search_near_default)
     try:
         near_default = int(near_default)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         near_default = defaults.search_near_default
     if not (_NEAR_MIN <= near_default <= _NEAR_MAX):
         near_default = defaults.search_near_default

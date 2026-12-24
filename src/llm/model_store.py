@@ -81,10 +81,15 @@ def child_env(base: dict | None = None) -> dict:
     run for a long time and can reach the network. An environment variable is in the memory of the process that holds it, in
     ``/proc/<pid>/environ`` and in anything a crash of it writes, and none of them can open the corpus or has a reason to try:
     the passphrase stays in the one process that opens it. The children the app starts that DO need it (the restore child and
-    the OSM reference run) are given it by name, and not by inheritance."""
+    the OSM reference run) are given it by name, and not by inheritance.
+
+    ``NETRC`` names an empty file (row 1534): pip, uv and the weights' downloader look in ``~/.netrc`` for a login for each host they
+    contact and send it. None of the three reads that file here. A package mirror that needs a login
+    takes it from the address in the person's own pip settings, or uv's for uv."""
     env = dict(base if base is not None else os.environ)
     for name in HELD_ENV_VARS:
         env.pop(name, None)
+    env["NETRC"] = os.devnull
     return env
 
 

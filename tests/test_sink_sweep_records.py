@@ -213,6 +213,7 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
                                      # filesystem that cannot lock (the run's own retry and the Delete's look); nothing of it is
                                      # kept, served or logged
                                      "the caught exception 'fault' is used outside a scrubbing call": 2},  # row 1048 (R1039): the same failure points as own_net's delete (opening the folder, the last look at the name, the unlink), said with ``strerror`` only, never the path
+    "src/api/control_lane.py": {"the caught exception 'exc' is used outside a scrubbing call": 1},  # row 1337: a control's own thread hands what the control raised to the request that waits for it (``Future.set_exception``), as anyio's shared threads do; read, stored and logged nowhere here
     "src/database/drive_pin.py": {"the caught exception 'exc' is used outside a scrubbing call": 2},  # row 390: reads whether a SQLite or DuckDB error says the connection is ALREADY closed (nothing left to close or delete) rather than not knowing (pinned); its words are stored and logged nowhere
     "src/safety/crypto_erase.py": {"the caught exception 'exc' is used outside a scrubbing call": 12},  # R798 (row 333): ``_absent`` reads the class and errno of a failed lstat or stat to tell "not there" from "could not be looked at", and ``_listing`` hands a failed listing to the R798 callback, which takes only its ``filename`` (the folder, for the report and a masked log line); its words are not used. Row 402: ``_copy_folder`` and ``_db_copies`` hand a copy folder that cannot be opened or listed through its handle to the same callback. Row 387: ``_listing`` (through the data folder's handle), ``_open_below`` and ``_fd_files`` hand a folder the walk cannot open or list to the same callback, rebuilt from its errno and path only. Row 378: ``_shaped_folder`` hands a shaped folder it cannot open or list to the same callback, rebuilt from its errno and path only. Row 380: ``_keys_walk_fd`` hands a keys folder it cannot list through its handle to the same callback, rebuilt from its errno and path only. Row 1238: ``_erase_audit_logs`` hands a log folder it cannot list through its handle to the same callback, rebuilt from its errno and path only
 }
@@ -922,7 +923,7 @@ _S5_CHAINED_RAISES: dict[str, int] = {
     "src/ai_layer/bench_batch.py": 2,
     "src/ai_layer/source_tags_job.py": 1,
     "src/ai_layer/triage_job.py": 1,
-    "src/analytics/ir_eval.py": 2,
+    "src/analytics/ir_eval.py": 3,
     "src/analytics/keyword_log_export.py": 3,
     "src/analytics/keyword_log_scan.py": 2,
     "src/analytics/watches.py": 1,

@@ -21,7 +21,7 @@
 > scale-recalibrated analytics, and the browser-verification burn-down — was **tagged
 > `v0.3.0`**, the `0.4` cycle, **living sources**, was **tagged `v0.4.0`**, the `0.5`
 > cycle, **the investigator's desk**, was **tagged `v0.5.0`**, the `0.6` cycle,
-> **elections and climate, plus breadth**, produced `0.6.0` (its tag commit is `cd65cb990` on its release line), and the `0.7`
+> **elections and climate, plus breadth**, produced `0.6.0` (its tag commit is `947bf20c6` on its release line), and the `0.7`
 > cycle, **medical papers, subnational law and the widening**, sets the version to `0.7.0`.
 > `0.7.0` is honest about every limit, not finished; beta and `1.0` still have to be
 > earned. Development cycles were historically named after the version they produce
@@ -41,7 +41,7 @@
 > steps that are named there. See `docs/CHANGES.md` 0.7.0.
 
 > **`0.6.0` — elections and climate, plus breadth** (version set 2026-12-10; the maintainer tags `v0.6.0` on
-> `cd65cb990`, the release line that carries its last fixes). The `0.6`
+> `947bf20c6`, the release line that carries its last fixes). The `0.6`
 > cycle added the published records a reader checks a story against: a **Climate** tab of six keyless datasets
 > and an **elections calendar** that states, for each of the 140 countries where one of the twelve interface
 > languages is spoken, where its next national election stands (122 still with no entry on the curated list); maps

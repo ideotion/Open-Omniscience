@@ -355,6 +355,7 @@ def changes_of_record(session, period: Period) -> dict:
     exact; the example lists are bounded and say so.
     """
     from src.database.models import LawDocument, LawRevision, WikiPage, WikiRevision
+    from src.law.track import REORDER_ONLY_DIFF, law_reorder_clause, law_reorder_kind
 
     lo, hi = _bounds(period)
     out: dict[str, Any] = {"section": "changes_of_record", "window": _window_of(period)}
@@ -364,12 +365,18 @@ def changes_of_record(session, period: Period) -> dict:
             LawRevision.observed_at >= lo, LawRevision.observed_at < hi
         )
         out["law_revisions"] = int(law_q.count())
-        out["law_revisions_flagged"] = int(law_q.filter(LawRevision.flagged.is_(True)).count())
+        # R1136: a text that was only reordered is flagged but not "large"; it is counted
+        # and named on its own, never folded into the large ones or shown as no change.
+        reorder = law_reorder_clause()
+        out["law_revisions_flagged"] = int(law_q.filter(LawRevision.flagged.is_(True), ~reorder).count())
+        out["law_revisions_reordered"] = int(law_q.filter(reorder).count())
         rows = (
             session.query(
                 LawRevision.observed_at,
                 LawRevision.delta_bytes,
                 LawRevision.flagged,
+                (func.coalesce(LawRevision.diff, "") == REORDER_ONLY_DIFF),
+                LawRevision.flag_reasons,
                 LawDocument.title,
                 LawDocument.jurisdiction,
             )
@@ -383,11 +390,13 @@ def changes_of_record(session, period: Period) -> dict:
             {
                 "observed_at": str(r[0]) if r[0] else None,
                 "delta_bytes": int(r[1]) if r[1] is not None else None,
-                "flagged": bool(r[2]),
-                "title": r[3],
-                "jurisdiction": r[4],
+                "flagged": bool(r[2]) and kind is None,
+                "reorder": kind,
+                "title": r[5],
+                "jurisdiction": r[6],
             }
             for r in rows
+            for kind in [law_reorder_kind(r[4], REORDER_ONLY_DIFF if r[3] else None)]
         ]
     except Exception as exc:  # noqa: BLE001
         log_failure(_LOG, "bulletin: law changes unreadable", exc, level=logging.WARNING)

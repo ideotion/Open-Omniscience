@@ -174,6 +174,23 @@ def _members(blobs: dict[str, dict]) -> list[dict]:
     return out
 
 
+def _library_encrypted() -> bool:
+    """Whether the library's file and every part file beside it are ciphertext on this computer's disk (header reads). A retired copy of a
+    part does not count: an export never carries one."""
+    from src.database.at_rest_state import SEGMENT_DIR
+    from src.database.connect import is_encrypted_file
+    from src.database.segment_open import SEGMENT_NAME_RE
+    from src.versioned.store import _corpus_is_encrypted, _corpus_path
+
+    if not _corpus_is_encrypted():
+        return False
+    parts = _corpus_path().parent / SEGMENT_DIR
+    try:
+        return not any(SEGMENT_NAME_RE.match(p.name) and is_encrypted_file(p) is not True for p in parts.iterdir())
+    except OSError:
+        return True  # no parts
+
+
 def backup_inventory(session=None) -> dict:
     """Return ``{corpus, models, maps, wiki}`` — each with what it holds + bytes.
 
@@ -232,7 +249,10 @@ def backup_inventory(session=None) -> dict:
             "dates": _count(ArticleMentionedDate),
             "keywords": _count(Keyword),
         }
+
     return {
+        # Row 1331: False = the export dialog says that a temporary copy of the library may lie in clear on the drive while it runs.
+        "library_encrypted": _library_encrypted(),
         "corpus": corpus,  # articles, sources, dates, agenda, law, markets, annotations, settings…
         "members": members,
         # The flat per-member keys stay beside the list. They are what every existing

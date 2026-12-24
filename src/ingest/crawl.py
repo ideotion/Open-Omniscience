@@ -44,6 +44,7 @@ from src.ingest import (
     FetchError,
     RobotsDisallowed,
     RobotsUnavailable,
+    TransportChanged,
     _carries_userinfo,
     _host_netloc,
 )
@@ -290,6 +291,9 @@ def crawl_source(
             except CrawlDelayDeferred:
                 tally[IngestResult.CRAWL_DELAY_DEFERRED.value] += 1
                 continue
+            except TransportChanged:
+                report.stopped_reason = "fetch_mode_changed"  # row 1349: the rest would be refused one by one
+                break
             except FetchError:
                 tally[IngestResult.FETCH_FAILED.value] += 1
                 continue

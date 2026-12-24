@@ -439,7 +439,7 @@ def _class_names(exc: BaseException) -> set[str]:
 def failure_reason(exc: BaseException) -> str:
     """The :data:`FAILURE_REASONS` token for a failed climate fetch. Reads the exception's TYPE and status code, and its text only to
     recognise our own kill-switch sentences (never a phrase a server wrote): nothing of the text is kept."""
-    from src.ingest import BlockedTarget, RobotsDisallowed, RobotsUnavailable
+    from src.ingest import BlockedTarget, RobotsDisallowed, RobotsUnavailable, TransportChanged
     from src.ingest.airplane import AirplaneModeError
     from src.ingest.fetch_verdict import NETWORK_REFUSED, is_kill_switch_refusal
     from src.safety.fetcher import ConnectTargetRefused, RedirectRefused
@@ -457,7 +457,7 @@ def failure_reason(exc: BaseException) -> str:
             return "robots_unreadable"
         if isinstance(e, (RedirectRefused, BlockedTarget, ConnectTargetRefused)):
             return "redirect_refused"
-        if isinstance(e, TransportStopped):
+        if isinstance(e, (TransportStopped, TransportChanged)):
             return "transport_stopped"
         if isinstance(e, BodyTooLarge):
             return "too_large"

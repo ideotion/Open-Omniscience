@@ -72,6 +72,7 @@ from src.analytics.split_gate import covers as _library_covers
 from src.analytics.upload_parts import UPLOAD_PART_BYTES, sha256_file
 from src.api.country_wire import CountryWireResponse as JSONResponse
 from src.api.export_slots import KEYWORDS, ExportSlot, StallGuarded, export_slot, ran_to_end
+from src.briefing.typed_text import theme_for_a_file
 from src.database.maintenance import (
     StatementTimeout,
     raise_if_memory_short,
@@ -885,11 +886,8 @@ def keyword_log(
             ]
 
             overrides = q.load_overrides(db)
-            supergroups = [
-                {
-                    "name": sg.name,
-                    "members": sorted(m.normalized_term for m in sg.members),
-                }
+            supergroups = [  # row 1234: a theme the person made, and a member they added, are counted and not named
+                theme_for_a_file(sg.name, [m.normalized_term for m in sg.members])
                 for sg in db.query(KeywordSuperGroup).order_by(KeywordSuperGroup.name).all()
             ]
             n_sources = int(db.query(func.count(Source.id)).scalar() or 0)
@@ -925,7 +923,7 @@ def keyword_log(
                 "stored language that disagrees with the signature's dominant one "
                 "(attribution-noise evidence, never a correction); families computed by the "
                 "live grouping logic incl. the user's merge/split overrides; super-groups "
-                "as curated. per_source_concentration lists boilerplate SUSPECTS — a "
+                "by the names the app ships (the person's own names and members are left out and counted). per_source_concentration lists boilerplate SUSPECTS — a "
                 "keyword whose articles sit ≥90% in one source, covering ≥25% of that "
                 "source's articles (both sides ≥10 articles), strongest first, capped at "
                 "200 — flagged with real counts, never auto-hidden. No scores, no inference."

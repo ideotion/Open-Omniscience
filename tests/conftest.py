@@ -307,8 +307,23 @@ def _clear_network_kill_switch():
     clear_kill_switch()
     _reset_crossed_online_for_tests()
     yield
-    clear_kill_switch()
-    _reset_crossed_online_for_tests()
+    # Row 1337: a wipe ends the child processes on a thread of its own, once more after its answer, and lets no new one start in this process:
+    # let the first finish here rather than in the next test, and take the second back.
+    lanes = sys.modules.get("src.api.control_lane")
+    if not hasattr(lanes, "_AT_ONCE"):  # another thread is importing it at this moment
+        lanes = None
+    try:
+        if lanes is not None:
+            deadline = time.monotonic() + 15
+            while lanes._AT_ONCE.busy() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert not lanes._AT_ONCE.busy(), "a control job of this test is still running"
+    finally:  # a job that never ends fails its own test, not every one after it
+        children = sys.modules.get("src.safety.children")
+        if children is not None:
+            children._NO_MORE.clear()
+        clear_kill_switch()
+        _reset_crossed_online_for_tests()
 
 
 def _open_serving_gate(main: object) -> None:
@@ -380,6 +395,17 @@ def _no_background_open(main: object) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_proxy_password_held_over():
+    """A proxy address one test gives the settings stays held for the life of the process, as it should in the app; the next test starts
+    with none, so what it reads as held is its own."""
+    yield
+    scrub = sys.modules.get("src.monitoring.secret_scrub")
+    if scrub is not None and scrub._PROXY_HELD:
+        scrub._PROXY_HELD = ()
+        scrub.forget_held()
+
+
+@pytest.fixture(autouse=True)
 def _no_feed_read_held_over():
     """Row 454: a feed read in one test (``pipeline._note_feed_read``) is the evidence that lets a no-answer failure in the NEXT test
     advance its back-off. Cleared per test, so each test says for itself whether the network was seen working."""
@@ -429,6 +455,9 @@ def _erase_latch_reset():
     from src import paths
 
     paths._reset_erased_for_tests()
+    reader = sys.modules.get("src.ingest.feed_reader")
+    if reader is not None:
+        reader._REFUSING = False  # a wipe that failed on the way leaves feeds refused until a restart
 
 
 @pytest.fixture(autouse=True)

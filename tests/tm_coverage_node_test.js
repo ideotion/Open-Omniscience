@@ -47,7 +47,7 @@ function page(answers) {
 }
 const COV = { fresh_window_hours: 24, crawl_sources: 3, method: "Counts only, no score.", caveat: "Not completion.",
   totals: { total: 1200, reached: 300, fresh: 120, reach_pct: 0.25, fresh_pct: 0.1, failed: 7, failed_by_reason: { http_4xx: 5, no_http_status: 2 } },
-  tags: [{ tag: "<b>law</b>", total: 10, reached: 0, fresh: 0, not_read: 10 }, { tag: "news", total: 1190, reached: 300, fresh: 120, failed: 7, failed_by_reason: { http_4xx: 5, no_http_status: 2 } }] };
+  tags: [{ tag: "<b>law</b>", total: 10, reached: 0, fresh: 0, not_read: 10 }, { tag: "news", total: 1190, reached: 300, fresh: 120, failed: 8, failed_by_reason: { http_4xx: 5, no_http_status: 2, not_parsed: 1 } }] };
 
 (async () => {
   {
@@ -64,6 +64,7 @@ const COV = { fresh_window_hours: 24, crawl_sources: 3, method: "Counts only, no
     assert.ok(html.includes("300/1\u202f200 · 25%"), html);
     assert.ok(html.includes("Fresh in the last 24 hours"), "the window's own hours, not the letter N");
     assert.ok(html.includes("5 HTTP 4xx · 0 HTTP 5xx · 2 no HTTP status"), "why the failed checks failed");
+    assert.strictEqual(html.split("1 answered but not read by the app").length, 2, "row 1341: named only where there is one");
     assert.ok(html.includes("Counts only, no score.") && html.includes("Not completion."), "the method and the caveat are on the page");
     assert.ok(html.includes("&lt;b&gt;law") && !html.includes("<b>law"), "a tag's name is text");
     assert.ok(html.indexOf("law") < html.indexOf(">news<"), "the server's order: least reached first");

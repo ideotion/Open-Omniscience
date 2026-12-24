@@ -50,6 +50,18 @@ _MAX_CONSECUTIVE_FAILURES = 5  # all-specs-failed countries in a row before an h
 _MAX_RECORDED_ERRORS = 30  # keep the newest N error strings in the state file
 
 
+_MODE_CHANGED = "the fetch mode changed or could not be read — progress is saved, start again to resume"
+
+
+def _stopped_words(epoch: int) -> str:
+    """Why the run paused, for a window in which a request was refused: the fetch mode, or airplane mode (row 1349)."""
+    from src.ingest import fetch_mode_changed_since
+
+    if fetch_mode_changed_since(epoch):
+        return _MODE_CHANGED
+    return "airplane mode engaged — progress is saved; start again to resume"
+
+
 def _default_state_path() -> Path:
     from src.paths import data_dir
 
@@ -183,7 +195,7 @@ def run_world_discovery(
         except RuntimeError as exc:
             # The kill switch raced the loop check, read by the switch and never by the words of the error (R617, R614).
             if kill_switch_engaged_since(epoch):
-                paused_reason = "airplane mode engaged — progress is saved; start again to resume"
+                paused_reason = _stopped_words(epoch)
                 break
             errors.append(f"{cc}: {record_text(exc)}"[:200])
             consecutive_failures += 1
@@ -196,7 +208,7 @@ def run_world_discovery(
             continue
         except Exception as exc:  # noqa: BLE001 - one country must never abort the world
             if kill_switch_engaged_since(epoch):  # a Stop in the country's window is not its failure (R617, R614)
-                paused_reason = "airplane mode engaged — progress is saved; start again to resume"
+                paused_reason = _stopped_words(epoch)
                 break
             errors.append(f"{cc}: {record_text(exc, typed=True)}"[:200])
             consecutive_failures += 1
@@ -218,7 +230,7 @@ def run_world_discovery(
             added_total += added
             added_this_run += added
             per_country[cc] = per_country.get(cc, 0) + added  # the resumed ask adds to it (sources are deduped by domain)
-            paused_reason = "airplane mode engaged — progress is saved; start again to resume"
+            paused_reason = _stopped_words(epoch)
             break
 
         for err in result.get("errors") or []:  # per-spec failures (stats spread top-level)
@@ -294,6 +306,8 @@ def run_world_discovery(
         summary["held_countries"] = held
     if paused_reason:
         summary["paused_reason"] = paused_reason
+        if paused_reason == _MODE_CHANGED:
+            summary["paused_reason_i18n"] = paused_reason  # a fixed sentence is its own frame: shown in the page's language
     return summary
 
 

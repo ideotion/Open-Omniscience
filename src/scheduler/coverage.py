@@ -34,6 +34,7 @@ from sqlalchemy.orm import Session
 from src.catalog.qualification import STATUS_QUALIFIED
 from src.database.models import FeedFetchState, Source
 from src.ingest import outcome_history
+from src.ingest.pipeline import FEED_STATUS_NOT_READ
 
 DEFAULT_FRESH_WINDOW_HOURS = 24
 _UNTAGGED = "·untagged"
@@ -67,6 +68,8 @@ def _failure_class(status: int | None) -> str:
         return "http_5xx"
     if status == 0:
         return "no_http_status"
+    if status == FEED_STATUS_NOT_READ:
+        return "not_parsed"
     return "other"
 
 
@@ -84,7 +87,7 @@ def _new_bucket() -> dict:
         "total": 0,  # enabled RSS sources carrying this tag
         "reached": 0,  # last check was READ: a 200 or a 304 (R848)
         "failed": 0,  # last check on record FAILED (an HTTP error, or no HTTP status)
-        "failed_by_reason": {"http_4xx": 0, "http_5xx": 0, "no_http_status": 0, "other": 0},
+        "failed_by_reason": {"http_4xx": 0, "http_5xx": 0, "no_http_status": 0, "not_parsed": 0, "other": 0},
         "fresh": 0,  # read within the window (a failed check is never fresh)
         "backed_off": 0,  # currently in de-churn backoff (not a failure)
         "deferred": 0,  # read, but its newest pass deferred entries to the site's Crawl-delay and stored nothing (row 532)
@@ -221,7 +224,7 @@ def tag_coverage(
         "fresh_window_hours": int(fresh_window_hours),
         "method": (
             "Reached = the last check was read (HTTP 200 or 304). Failed = the last check failed: an HTTP error, "
-            "a network error or a refusal. Not read = no check on record. Fresh = reached within the freshness "
+            "a network error, a refusal, or an answer the app could not read. Not read = no check on record. Fresh = reached within the freshness "
             "window. Deferred = read, but the wait the site asks for put its new articles off. A source counts "
             "under each of its tags. Counts only, no score. Every enabled source is counted, also those not "
             "qualified yet, so the totals are larger than what collection reads."

@@ -99,6 +99,9 @@
 
   "{n} bytes changed": "изменено {n} байт",
   "flagged as large": "отмечено как крупное",
+  "reordered; order not compared": "переупорядочено; порядок не сравнивался",
+  "{n} ({flagged} flagged as large, {reordered} with lines only moved or reordered)": "{n} (отмечено как крупные: {flagged}; со строками, только перемещёнными или переупорядоченными: {reordered})",
+  "lines moved; none added or removed": "строки перемещены; ни одна не добавлена и не удалена",
   "Which documents changed": "Какие документы изменились",
   "Law revisions": "Редакции правовых актов",
   "Wikipedia revisions": "Версии Википедии",
@@ -404,5 +407,8 @@
 
   "Among this country's places with metadata (objects kept as 'poi' by the OSM lane), the count carrying each tag. A tag counts when it, or its contact:* twin (contact:website, contact:email, contact:phone), has a non-empty value. The four keys are counted separately and never combined.": "Из мест этой страны с метаданными (объекты, которые линия OSM хранит как «poi») — число мест с каждым тегом. Тег засчитывается, если у него или у его пары contact:* (contact:website, contact:email, contact:phone) непустое значение. Четыре ключа считаются отдельно и никогда не объединяются.",
 
-  "A missing tag means OpenStreetMap does not record it, not that the place lacks it. Completeness varies with how actively a region is mapped. The figures describe the extract at its vintage.": "Отсутствие тега значит, что OpenStreetMap его не фиксирует, а не что у места его нет. Полнота зависит от того, насколько активно регион картографируется. Цифры описывают выгрузку на дату её выпуска."
+  "A missing tag means OpenStreetMap does not record it, not that the place lacks it. Completeness varies with how actively a region is mapped. The figures describe the extract at its vintage.": "Отсутствие тега значит, что OpenStreetMap его не фиксирует, а не что у места его нет. Полнота зависит от того, насколько активно регион картографируется. Цифры описывают выгрузку на дату её выпуска.",
+
+  "Built with the earlier near-identical text method, which could join articles that share only a passage and miss real copies. The text is kept as it was saved: check the sources.": "Создано прежним методом поиска почти одинаковых текстов, который мог объединять статьи с одним лишь общим отрывком и пропускать настоящие копии. Текст оставлен таким, каким был сохранён: проверьте источники.",
+  "The host it names as shared was one source's own website.": "Хост, названный общим, был собственным сайтом одного из источников."
 }

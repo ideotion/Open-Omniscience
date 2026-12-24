@@ -111,7 +111,7 @@ def main() -> int:
     args = ap.parse_args()
 
     try:
-        import requests
+        from src.ingest import NoSavedLoginSession
     except ImportError:
         print("This script needs `requests` (it is in core deps).", file=sys.stderr)
         return 2
@@ -131,7 +131,7 @@ def main() -> int:
         else sorted(ISO_3166_1_ALPHA2)
     )
 
-    session = requests.Session()
+    session = NoSavedLoginSession()
     session.headers.update({"User-Agent": _UA, "Accept": "application/sparql-results+json"})
 
     def run_query(cc: str, type_qids: list[str]) -> dict:

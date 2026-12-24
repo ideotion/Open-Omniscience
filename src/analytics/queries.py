@@ -2916,7 +2916,7 @@ def source_observed_ips(session, source_id: int) -> dict:
 
 
 _COORD_METHOD = (
-    "Near-duplicate clustering (MinHash + LSH, high-precision, Jaccard >= 0.7) within the "
+    "Near-duplicate clustering (MinHash + LSH, estimated Jaccard >= 0.7) within the "
     "matched set; independence is measured by DISTINCT SOURCES, never article count."
 )
 _COORD_CAVEAT = (
@@ -2931,7 +2931,7 @@ def corpus_coordination(
 ) -> dict:
     """Near-duplicate clusters WITHIN the matched set -- "N near-identical copies across M
     sources = effectively one voice" (the anti-false-triangulation surface, ruled ambient
-    in the analysis window). Reuses the high-precision MinHash+LSH clusterer; independence
+    in the analysis window). Reuses the MinHash+LSH clusterer; independence
     is the count of DISTINCT OUTLETS in a cluster (a single outlet repeating itself, through one feed or
     several, is one voice, flagged as such, not co-publication). Counts only, NO score; the honesty caveat
     travels with the data."""

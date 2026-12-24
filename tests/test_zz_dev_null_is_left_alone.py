@@ -59,6 +59,11 @@ _ALLOWED = {
     "tests/test_key_reads_bounded_row341.py": "``symlink_to(\"/dev/zero\")``: the TARGET of a link the test plants at a key name in a temporary folder to prove the key reader opens it read-only, sees a device and refuses it before reading; the device is never written or replaced",
     "tests/test_restore_key_member_reads_row384.py": "``os.symlink(\"/dev/zero\", ...)``: the TARGET of a link the test plants at a key name in a temporary backup folder to prove the restore's key read never follows a link and refuses a device before reading (in the suite and in a child process with a memory cap); the device is never written or replaced",
     "tests/test_stream_backup_destination_reads_r308.py": "``os.symlink(\"/dev/zero\", ...)``: the TARGET of links the test plants in a temporary export destination to prove the manifest reader and the reuse hash never follow a link; the device is never opened, written or replaced",
+    "src/llm/model_store.py": "``NETRC`` in the environment of a program that is started (row 1534): the text of an empty login file's path, which that program opens for reading; nothing is written or replaced",
+    "scripts/apply_update.py": "``NETRC`` in the environment of a program that is started (row 1534): the text of an empty login file's path, which that program opens for reading; nothing is written or replaced",
+    "scripts/analysis/run_stage_a.py": "``NETRC`` in the environment of a program that is started (row 1534): the text of an empty login file's path, which that program opens for reading; nothing is written or replaced",
+    "tests/test_child_env_passphrase.py": "``NETRC`` in the environment of a program that is started (row 1534): the text of an empty login file's path, which that program opens for reading; nothing is written or replaced (the value the test expects there)",
+    "tests/test_no_saved_login_row1534.py": "``NETRC`` in the environment of a program that is started (row 1534): the text of an empty login file's path, which that program opens for reading; nothing is written or replaced (the value the test expects there)",
 }
 #: The nodes the canary checks. ``/dev/full`` exists on Linux only.
 _NODES = ("/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom")

@@ -53,6 +53,7 @@ from src.database.models import (
     Source,
 )
 from src.monitoring.secret_scrub import log_failure
+from src.utils.publish_day import shown_moment
 
 _LOG = logging.getLogger(__name__)
 
@@ -262,7 +263,7 @@ def article_rows(
                 "url": a.url,
                 "source": sources.get(int(a.source_id or -1), {}),
                 "asserted": {
-                    "published_at": _iso(a.published_at),
+                    "published_at": shown_moment(a.published_at),
                     "author": a.author,
                     "language": a.language,
                 },

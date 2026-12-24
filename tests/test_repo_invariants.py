@@ -6761,7 +6761,8 @@ def test_home_card_click_diagnostics_and_download_all_wired():
     # The live hard-linking fix: cache version bumped so a pre-fix cached briefing
     # (cards without article_ids) is recomputed once. Bumped again to 3 when cards
     # gained keyed i18n frames (re-walk L-1); a v2 cache is served while it recomputes.
-    assert 'CACHE_VERSION = "oo-briefing-cache-3"' in svc
+    # To 4 when the near-identical-text detector was corrected (audit 2026-12-24).
+    assert 'CACHE_VERSION = "oo-briefing-cache-4"' in svc
 
 
 def test_http_error_responses_recorded_in_diagnostic_log():

@@ -9,6 +9,7 @@ Metadata is answered 403 BEFORE the handler runs, and that a request with none o
 from __future__ import annotations
 
 import ast
+import asyncio
 import importlib
 from pathlib import Path
 
@@ -29,6 +30,11 @@ GUARDED = [
     # row 1078: the two answers that carry the per-start action token are never served to another site's page
     ("src.api.legal", "/api/legal/action-token"),
     ("src.api.legal", "/api/legal/documents"),
+    ("src.api.diagnostics.evals", "/api/diagnostics/ir-eval"),
+    # the three that read a folder named in the request
+    ("src.api.files", "/api/fs/list"),
+    ("src.api.backup_v2", "/api/backup/import-scan"),
+    ("src.api.backup_v2", "/api/backup/export-summary"),
 ]
 
 # Routes that WERE guarded GETs and are POSTs since R694 (R278's proposals adopted): a GET there is answered 405 before any handler
@@ -147,7 +153,7 @@ def test_a_request_with_no_origin_still_reaches_the_handler() -> None:
     [{}, {"Sec-Fetch-Site": "none"}, {"Sec-Fetch-Site": "same-origin", "Origin": "http://127.0.0.1:8000"}, {"Referer": "http://127.0.0.1:8000/x"}],
 )
 def test_the_app_own_page_and_non_browser_callers_pass(headers: dict[str, str]) -> None:
-    assert refuse_cross_site_get(_request(headers)) is None
+    assert asyncio.run(refuse_cross_site_get(_request(headers))) is None
 
 
 @pytest.mark.parametrize(
@@ -161,8 +167,30 @@ def test_the_app_own_page_and_non_browser_callers_pass(headers: dict[str, str]) 
 )
 def test_other_ports_other_sites_and_foreign_hosts_are_refused(headers: dict[str, str]) -> None:
     with pytest.raises(HTTPException) as exc:
-        refuse_cross_site_get(_request(headers))
+        asyncio.run(refuse_cross_site_get(_request(headers)))
     assert exc.value.status_code == 403
+
+
+_FOLDER_READS = [("/api/fs/list", "path"), ("/api/backup/import-scan", "path"), ("/api/backup/export-summary", "dir")]
+
+
+@pytest.mark.parametrize(("path", "param"), _FOLDER_READS)
+def test_a_folder_read_is_served_to_the_own_page_and_to_a_script_only(path: str, param: str, tmp_path: Path) -> None:
+    """The folder picker, the import checklist and the export panel ask from the app's page (same-origin); a script sends no header."""
+    from src.api.main import app
+
+    served = [
+        {},
+        {"Sec-Fetch-Site": "same-origin"},
+        {"Sec-Fetch-Site": "same-origin", "Origin": "http://127.0.0.1:8000"},
+        {"Sec-Fetch-Site": "none"},  # a typed address
+    ]
+    refused = [{"Sec-Fetch-Site": "cross-site"}, {"Sec-Fetch-Site": "same-site"}, {"Referer": "https://evil.example/page"}]
+    with TestClient(app, base_url="http://127.0.0.1:8000") as client:
+        got = [client.get(path, params={param: str(tmp_path)}, headers=h).status_code for h in served]
+        not_got = [client.get(path, params={param: str(tmp_path)}, headers=h).status_code for h in refused]
+    assert got == [200] * len(served)
+    assert not_got == [403] * len(refused)
 
 
 class _Rows:
@@ -296,9 +324,9 @@ def test_a_proxy_that_names_the_default_port_in_host_is_the_same_server(monkeypa
     The raw string compare this replaced refused that pair on a GET while the POST middleware let it through.
     """
     monkeypatch.setenv("OO_ALLOWED_HOSTS", "oo.lan")
-    assert refuse_cross_site_get(_request_on("https", {"host": "oo.lan:443", "origin": "https://oo.lan"})) is None
-    assert refuse_cross_site_get(_request_on("https", {"host": "oo.lan", "origin": "https://oo.lan:443"})) is None
-    assert refuse_cross_site_get(_request_on("http", {"host": "oo.lan:80", "referer": "http://oo.lan/page"})) is None
+    assert asyncio.run(refuse_cross_site_get(_request_on("https", {"host": "oo.lan:443", "origin": "https://oo.lan"}))) is None
+    assert asyncio.run(refuse_cross_site_get(_request_on("https", {"host": "oo.lan", "origin": "https://oo.lan:443"}))) is None
+    assert asyncio.run(refuse_cross_site_get(_request_on("http", {"host": "oo.lan:80", "referer": "http://oo.lan/page"}))) is None
 
 
 @pytest.mark.parametrize(
@@ -315,7 +343,7 @@ def test_a_different_port_host_or_scheme_is_still_a_different_server(
 ) -> None:
     monkeypatch.setenv("OO_ALLOWED_HOSTS", "oo.lan")
     with pytest.raises(HTTPException) as exc:
-        refuse_cross_site_get(_request_on(scheme, headers))
+        asyncio.run(refuse_cross_site_get(_request_on(scheme, headers)))
     assert exc.value.status_code == 403
 
 

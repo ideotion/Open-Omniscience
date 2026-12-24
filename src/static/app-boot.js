@@ -78,6 +78,7 @@
       try { if (typeof conflictRepaint === "function") conflictRepaint(); } catch (_e) {}
       // Row 553: the library-change notice (Home and Diagnostics), from the payload it last read.
       try { if (typeof libraryChangeRepaint === "function") libraryChangeRepaint(); } catch (_e) {}
+      try { if (typeof mentionPlacesRepaint === "function") mentionPlacesRepaint(); } catch (_e) {}
       // S08-02 S2: the KPI bars (Settings > Diagnostics) redraw from the snapshot they were drawn from; never read again.
       try { if (typeof kpiBarsRepaint === "function") kpiBarsRepaint(); } catch (_e) {}
       // Row 364: every node drawn through ooLive/ooLiveHtml (app-core.js) redraws from the render it keeps; never fetches.
@@ -124,6 +125,7 @@
       // fetch; each returns at once if it has never been drawn.
       try { if (typeof _renderAtRest === "function") _renderAtRest(); } catch (_e) {}
       try { if (typeof _paintDiscoveryResult === "function") _paintDiscoveryResult(); } catch (_e) {}
+      try { if (typeof _paintProxyInUse === "function") _paintProxyInUse(); } catch (_e) {}
       // Settings → Advanced → Quality gates is the same class (click-through S3): its
       // headline, scope sentence, admission rows, floor notes and backlog line are t()
       // and tf() frames welded to measured numbers at render time, so after a switch
@@ -946,6 +948,12 @@
     (function _hydrateFloorCleared() {
       if (typeof floorClearedCheck !== "function") return;
       Promise.resolve(window.OOI18N && OOI18N.ready).then(floorClearedCheck, floorClearedCheck);
+    })();
+
+    // Row 1487: the one-time notice of settings an earlier import may have brought in from a backup, once the strings are in.
+    (function _hydrateAdoptedSettings() {
+      if (typeof adoptedSettingsCheck !== "function") return;
+      Promise.resolve(window.OOI18N && OOI18N.ready).then(adoptedSettingsCheck, adoptedSettingsCheck);
     })();
 
     // Q725's wizard, reached BOTH ways the ruling asks for. The Settings button is

@@ -391,6 +391,14 @@ test("Y9: a per-item free-space refusal is written from the keyed frame", () => 
   assert(!html.includes("Not enough free space for the restore"), html);
 });
 
+test("row 1331: the export's refusal for the data folder's disk is written from its keyed frame", () => {
+  const err = "Not enough free space on the disk of the app's data folder: the export needs about 1.5 GB there while it runs, "
+    + "and only 200.0 MB is free. Free up space on that disk. Another backup drive does not help.";
+  const html = render([ok("a", 10, 0), { title: "b", state: "error", error: err, elapsed_s: 1, plan: {} }],
+                      { state: "error", elapsed_s: 5, items_done: 1, items_total: 2 });
+  assert(html.includes("Not enough free space on the disk") && !html.includes("200.0 MB"), "the page's own sizes: " + html);
+});
+
 // ── the 2026-09-27 re-walk (B25) ─────────────────────────────────────────────
 // The persisted per-item reports of the re-walk's cumulative run (rep-5..8.json):
 // each item's "kept" is read against the corpus as that item found it, which the items

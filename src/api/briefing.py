@@ -318,7 +318,7 @@ def clear_dismissed() -> dict:
 @router.get("/draft")
 def get_draft() -> dict:
     """The current newsletter draft (pinned cards + notes)."""
-    return draft_store.load_draft()
+    return draft_store.draft_view()
 
 
 @router.post("/draft/add")

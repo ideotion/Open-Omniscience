@@ -168,6 +168,7 @@ DEFERRED_REASONS: frozenset[str] = frozenset({
     "robots_refused",         # declined on THIS path -- over Tor, frequently the exit
     "robots_server_error",    # the host is broken, and broken is not "no"
     "robots_unreachable",     # we never got an answer at all
+    "robots_unreadable",      # past the app's size or time limit for a robots.txt
     "robots_unavailable",     # the legacy label a pre-split run wrote
     "homepage_unreachable",   # the homepage did not answer on either scheme
     "crawl_delay_too_long",   # the host's declared Crawl-delay exceeds the probe budget
@@ -183,6 +184,7 @@ REASONS = (
     "robots_refused",         # 401/403 -- declined on THIS path; over Tor, often the exit
     "robots_server_error",    # 5xx or an unexpected status -- the host is broken
     "robots_unreachable",     # network failure, timeout, blocked redirect, redirect loop
+    "robots_unreadable",      # answered, past the app's size or time limit
     # ...and the legacy label, KEPT so `--retry robots_unavailable` still selects the 7,847
     # rows a pre-split run wrote. Nothing emits it any more; it is a retry key and a record.
     "robots_unavailable",
@@ -243,24 +245,21 @@ def extract_site_meta(html: str) -> tuple[str, str]:
     return title, desc
 
 
-def parse_feed(content: str | bytes) -> list[dict]:
+def parse_feed(content: str) -> list[dict]:
     """Entries as ``{title, link, date}`` (date an aware UTC datetime or None). PURE.
-    Anything feedparser cannot read yields an empty list, never an exception."""
-    import feedparser
+    Anything the feed reader cannot read yields an empty list, never an exception."""
+    from src.ingest.feed_reader import read_feed
 
-    try:
-        parsed = feedparser.parse(content)
-    except Exception:  # noqa: BLE001 - a broken feed is a verdict, not a crash
-        return []
-    if getattr(parsed, "bozo", False) and not getattr(parsed, "entries", None):
-        return []
+    parsed = read_feed(content, titles=True)
+    if parsed.not_read == "start":
+        raise RuntimeError("the feed reader could not be started on this computer")  # not the feed's doing
     out: list[dict] = []
-    for e in getattr(parsed, "entries", []) or []:
-        title = _WS_RE.sub(" ", str(getattr(e, "title", "") or "")).strip()
-        link = str(getattr(e, "link", "") or "").strip()
+    for e in parsed.entries:
+        title = _WS_RE.sub(" ", e["title"] or "").strip()
+        link = (e["link"] or "").strip()
         date = None
         for key in ("published_parsed", "updated_parsed", "created_parsed"):
-            t = getattr(e, key, None)
+            t = e[key]
             if t:
                 try:
                     date = datetime(*t[:6], tzinfo=UTC)

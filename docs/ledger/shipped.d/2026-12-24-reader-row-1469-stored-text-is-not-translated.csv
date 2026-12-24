@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-24,reader,row 1469 the reader leaves an article's own text untranslated,shipped,PR #2755,src/api/main.py;src/static/reader.js;tests/test_reader_stored_text_row1469.py,"In any language but English, the local reader replaced a keyword, title, source or author equal to an interface word with its translation. Stored text on that page is now left as stored; the interface around it is still translated. The stored article itself was never changed."

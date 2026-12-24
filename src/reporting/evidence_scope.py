@@ -103,6 +103,37 @@ SEARCH_CHANGED_SINCE_REVIEW = (
     "so the file would not hold what the review showed. Nothing was written; try again."
 )
 
+#: Row 1314: the same query, read another way than the review showed (a new NEAR default, other added forms).
+SEARCH_READING_CHANGED = (
+    "refused: how the search is read changed since the review (its NEAR distance, or the forms in other languages it "
+    "adds), so the file would not say what the review showed. Nothing was written; try again."
+)
+
+#: Row 1319: an item's dossier (its names, totals, places, map objects, pages) is signed too, not only its articles.
+DOSSIER_CHANGED = (
+    "refused: the item's dossier changed since the review, so the file would not hold what the review showed. "
+    "Nothing was written; try again."
+)
+
+#: The review names the key that will sign; a key put there since (a restore, a moved file) is not the one shown.
+SIGNER_CHANGED = (
+    "refused: the evidence signing key changed since the review, so another key than the one shown would sign. "
+    "Nothing was written; try again."
+)
+
+#: Row 1321: half of a surrogate pair is not text: it cannot be written as UTF-8, so it can be neither signed nor sent.
+NOT_TEXT = (
+    "refused: the search, the case name or the notes hold a character that cannot be written as text (half of a split "
+    "emoji or symbol). Nothing was written; retype it and try again."
+)
+
+
+def refuse_not_text(*values: object) -> None:
+    """Row 1321: a 422 naming the reason when any given text holds an unpaired surrogate, before anything is read."""
+    for value in values:
+        if isinstance(value, str) and any("\ud800" <= ch <= "\udfff" for ch in value):
+            raise HTTPException(status_code=422, detail=NOT_TEXT)
+
 
 def query_scope_ids(
     db: Session,
@@ -220,6 +251,20 @@ def explicit_ids(ids: Sequence[int], *, limit: int | None = None) -> list[int]:
 def ids_sha256(ids: Sequence[int]) -> str:
     """Row 1202: the digest of a selection's ids, ascending, comma-joined: what the review showed, as the save checks it."""
     return hashlib.sha256(",".join(str(int(i)) for i in sorted(ids)).encode("ascii")).hexdigest()
+
+
+def reading_sha256(query: str, reading: dict) -> str:
+    """Row 1314: the digest of a search scope's query and how it was read (the manifest's ``reading`` record: NEAR
+    distances, added forms, parts searched as typed), as the review showed it and as the save checks it."""
+    text = json.dumps({"query": query, "reading": reading}, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode("ascii")).hexdigest()
+
+
+def dossier_sha256(block: dict) -> str:
+    """Row 1319: the digest of a dossier's block as it is selected (before the manifest writes its country codes in their wire form),
+    taken the same way for the review and for the save, so the save signs the dossier reviewed."""
+    text = json.dumps(block, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode("ascii")).hexdigest()
 
 
 LISTED_ALL_LEFT_OUT = "listed_all_left_out"

@@ -1,6 +1,6 @@
 # Changelog
 
-> The repository’s **default branch is `main`** (permanently, since 2026-07-15 — the branch name and the version number are independent). Historically each cycle branch `0.0N` produced release `0.0.N`, the consolidated `0.09` cycle produced **`0.1.0`, the first alpha**, and since then each `0.N` cycle has closed with **`v0.N.0`** — the `0.2` cycle produced **`0.2.0`, data safety at scale** (tagged `v0.2.0` after the live-corpus P0 validation), the `0.3` cycle produced **`0.3.0`, measured & verified** (tagged `v0.3.0`), the `0.4` cycle produced **`0.4.0`, living sources** (tagged `v0.4.0`), the `0.5` cycle produced **`0.5.0`, the investigator's desk** (tagged `v0.5.0`), the `0.6` cycle produced **`0.6.0`, elections and climate, plus breadth** (its `v0.6.0` tag commit is `cd65cb990`, on its release line), and the `0.7` cycle produces **`0.7.0`, medical papers, subnational law and the widening** (see the README’s version note and CONTRIBUTING’s cycle↔version table).
+> The repository’s **default branch is `main`** (permanently, since 2026-07-15 — the branch name and the version number are independent). Historically each cycle branch `0.0N` produced release `0.0.N`, the consolidated `0.09` cycle produced **`0.1.0`, the first alpha**, and since then each `0.N` cycle has closed with **`v0.N.0`** — the `0.2` cycle produced **`0.2.0`, data safety at scale** (tagged `v0.2.0` after the live-corpus P0 validation), the `0.3` cycle produced **`0.3.0`, measured & verified** (tagged `v0.3.0`), the `0.4` cycle produced **`0.4.0`, living sources** (tagged `v0.4.0`), the `0.5` cycle produced **`0.5.0`, the investigator's desk** (tagged `v0.5.0`), the `0.6` cycle produced **`0.6.0`, elections and climate, plus breadth** (its `v0.6.0` tag commit is `947bf20c6`, on its release line), and the `0.7` cycle produces **`0.7.0`, medical papers, subnational law and the widening** (see the README’s version note and CONTRIBUTING’s cycle↔version table).
 
 ## 0.7.0 — medical papers, subnational law and the widening (the `0.7` cycle, version set 2026-12-19)
 
@@ -19,16 +19,17 @@ the street view's frame budget on the reference machine, and the live robots, te
 subnational law source with one regional law ingested end to end. No subnational jurisdiction is tracked or
 verified yet. Speed figures below come from synthetic libraries on build machines and say so beside each one.
 The translated text is written by AI and says so.
-**The two per-release checks ran on main's code `af8162445` (2026-12-19), in a sandbox:** the no-telemetry claim was
-re-checked (the socket-importer ratchet and the airplane socket guard pass, 84 tests, and pass again on main's code
-`be39ea94e` (2026-12-22), and are run again on the release commit; since 0.6.0 one module joined the ratchet's
-allowlist, `src/safety/data_volume.py`, for the IPv6 listening socket of the drive-waiting page, which never connects
-anywhere (row 1176); the two new hosts, `api.crossref.org` and `ucdp.uu.se`, are each reached only on a consented
-click), and the encrypted click-through walked two seeded encrypted states in through the real unlock screen, each
-measured encrypted at rest before and after; 173 of 176 coverage rows verified and 3 blocked, as at 0.6.0, none of
-them a failure: the AI pill's "starting" and "serving" states need a local AI backend the sandbox does not have, and
-the post-import content drill needs a prepared import artifact the run was not given. Nothing it found was caused by
-encryption.
+**The two per-release checks ran on this release's code (`d34ad38d2`, 2026-12-24), in a sandbox:** the no-telemetry
+claim was re-checked: the socket-importer ratchet and the airplane socket guard pass (84 tests). Since 0.6.0 three
+entries joined the ratchet's allowlist, and none lets the app reach a new place: `src/safety/data_volume.py`, for the
+IPv6 listening socket of the drive-waiting page, which never connects anywhere (row 1176); `src/ingest/pdf_child.py`,
+which imports the socket module only to refuse every connection (row 1276); and the app's own session class for its
+web requests (row 1534). The two new hosts, `api.crossref.org` and `ucdp.uu.se`, are each reached only on a consented
+click. The encrypted click-through walked two seeded encrypted states in through the real unlock screen, each measured
+encrypted at rest before and after; 173 of 176 coverage rows verified and 3 blocked, as at 0.6.0, none of them a
+failure: the AI pill's "starting" and "serving" states need a local AI backend the sandbox does not have, and the
+post-import content drill needs a prepared import artifact the run was not given. Nothing it found was a fault of the
+app.
 The per-item lines this section is drawn
 from are in `docs/process/release-notes-0.7.0-lines.md` (and `release-notes-0.8.0-lines.md` for most of the
 early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv` carry the PR numbers.
@@ -42,8 +43,136 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
 - **An AI model install after a forced stop** (row 1126): on Linux and macOS, stopping the app with its own Stop
   button, closing its terminal or logging out, and on any system a forced quit, can leave an install download
   running until a later fix. Ctrl-C ends it.
-
-### Updating from 0.6.0
+- **Typed text in the other local logs** (row 1241): the app's other logs write what you type or choose: source
+  searches, discovery topics, group and source names, tag patterns, tags and metadata
+  (`audit/source_management_api.log`, `audit/source_manager.log`), the discovery topic and the addresses it found
+  (`audit/duckduckgo.log`), the words of errors over text sent to the keyword tools (`audit/api.keyword.log`,
+  `audit/api.log`), and a tracked Wikipedia page's title and the data folder's path (`audit/api.log`). These files are
+  not encrypted. The panic wipe removes them from 0.7.0 on (row 1238), not before; to remove them yourself, close the
+  app and delete the log files in its `audit` folder. The words stay in the old logs until 0.8, which rewrites past
+  lines without them. Affected: 0.2.0 to 0.7.0.
+- **Changes in tracked laws that are not listed** (R1136): a change that keeps the size of a law's text (say, one year
+  replaced by another) is left out of the lists of changes, and a version recorded by an earlier release is not
+  recognised as having only moved text. Compare the two versions in the reader to see such a change.
+- **A Secure uninstall on Windows can leave your data without saying so on screen** (row 1323): On Windows, a Secure
+  uninstall can leave your data in place without telling you on screen, in one narrow case: the app runs on Python
+  3.12 or later, and the uninstall has to finish with an older Python on the computer. It then refuses the erase, and
+  only the file `.open-omniscience-uninstall.log` in your home folder says so. After a Secure uninstall on Windows,
+  read that file: if it says the erase may be incomplete, delete the data folder by hand. This comes from reading the
+  code, not from a test. Affected: 0.6.0 and 0.7.0. A fix is planned for 0.8.
+- **Annotations restored from a backup** (rows 1342, 1343): Treat the author shown for an annotation restored from a
+  backup as unverified, and if you restored a backup that was not yours, do not export annotations from that
+  installation until 0.8.
+- **Key file left by an earlier interrupted export** (row 1331): an export interrupted in 0.2.0 to 0.6.0 could leave
+  the signing key file and your annotations unencrypted in a hidden folder on the backup drive. This version no longer
+  does that. On Linux, an export removes such folders beside it when their record shows they are this computer's; on
+  Windows and macOS, and for any other, look in the old export's dated folder for a hidden folder whose name starts
+  with `.bak-build-` and delete it when no export is running.
+- **Airplane mode after pressing Update**: If you switch airplane mode on after pressing Update, the update still
+  downloads once the app closes. This is in 0.6.0 and 0.7.0. A fix is planned for 0.8.
+- **Publication times of articles already stored** (row 1406): new articles get the time their page states, but
+  articles stored by 0.2.0 to 0.6.0 keep the date they were given: where the web address contains a full date, that
+  date at 00:00 UTC, which can be the wrong day; in 0.2.0 to 0.5.0 every web article has 00:00. Cards and claim trails
+  no longer say which article of a day came first when only the day is known. Do not rely on an order within a day for
+  those older articles.
+- **Two spellings of one country in posted custody metadata** (row 1348): Metadata that a program posts to the custody
+  log keeps only one of two entries when a map called "jurisdictions" names one country in two spellings ("fr" and
+  "FRA") with values that are not numbers. The app's own custody entries carry no such map. This is new in 0.7.0.
+- **Reading a map extract with a mistyped passphrase** (row 1382): The developer script that reads a map extract
+  (`scripts/osm_ingest.py`) does not check the passphrase the first time. With a mistyped one it makes a map file the
+  app cannot open: delete `osm.db` in the data folder and run the script again; your library is untouched. If you
+  chose another folder for your data, set `OO_DATA_DIR` to it when you run the script.
+- **A press can be lost if the page closes at once** (row 1491): If you press airplane mode or confirm the emergency
+  wipe and close the page or the browser at that very moment while the app is busy, the press can be lost: the app
+  stays online, or nothing is erased. The airplane button changes at once, before the app has confirmed it. Keep the
+  page open until the message "Offline — every new network request is refused" appears, or until the result of the
+  wipe is shown. Stop collection is not affected. Affected: 0.2.0 to 0.7.0.
+- **Closing the app during an emergency wipe** (row 1358): An emergency wipe that takes longer than 30 seconds is cut
+  short if the app is closed meanwhile with the power button, or by logging out. Files can then be left, and a library
+  that is not encrypted can be left readable. Let the wipe finish before you close the app. Affected: 0.4.0 to 0.7.0.
+- **Temporary mode can leave its folder** (row 1392): `--ephemeral` keeps its data in a temporary folder, which is on
+  disk on most computers, not only in memory, and deletes it when you stop the app with Ctrl-C. Closing the terminal
+  window, or ending the launcher another way, leaves the folder behind (its name starts with oo-ephemeral-). Stop it
+  with Ctrl-C. Affected: 0.2.0 to 0.7.0.
+- **A signed file made while articles change** (row 1525): A signed evidence file, or a methods appendix, made from a
+  search while the app was updating articles (an import, or the Wikipedia or law updates, for example) can hold an
+  article whose text no longer matched the search when it was signed, because the matching list and the articles were
+  read one after the other. The file still verifies: what it holds is what the library held when each article was
+  read. Nothing in the library is affected. Until the fix, make a signed file when nothing is changing the library:
+  airplane mode on, and no import, re-index or other job running in the task manager. Present in 0.2.0 to 0.7.0 (read
+  in the code, not run, for 0.2.0 to 0.6.0); to be fixed in 0.7.1, where each file is read from one state of the
+  library and says which.
+- **Encrypting a database reached through a link** (row 1505): If you put a link (a symbolic link) in place of one of
+  the app's database files, or pointed `DATABASE_URL` at a link, encrypting that database leaves the old unencrypted
+  file where the link pointed. The link itself is replaced by the encrypted file, and the app does not name the old
+  file. This affects 0.2.0 to 0.7.0; a fix is planned for 0.7.1. A link to the whole data folder is not affected.
+  Before you encrypt, put the real file in place of the link, with the app closed. Move any files beside it with the
+  same name ending in `-wal` or `-shm` too. If you have already encrypted, look for the old file where the link
+  pointed. Delete it only when Settings shows that same database as encrypted and the app opens it with your
+  passphrase. Deleting a file does not always remove its contents from the disk.
+- **Unencrypted copies left after encrypting a library** (rows 1390, 1497): If you encrypted a library that already
+  had content, look in its data folder for older unencrypted copies: files named `pre-encrypt-….db` and
+  `pre-restore-….db`, and, if the library was repaired or rebuilt before you encrypted it,
+  `open_omniscience.damaged-….db` and `open_omniscience.pre-rebuild-….db` (delete those two only once your library
+  opens and works). The encryption panel now names these kinds of files and says that they are not encrypted; in 0.6.0
+  its "Every store is encrypted" said too much. The app does not look for them or remove them for you. Delete a
+  `pre-encrypt` file only when the panel shows the store it is a copy of as encrypted; its name ends with that store's
+  file name, `open_omniscience.db` for your library. If an attempt to encrypt reported a failure, keep the file that
+  attempt made. Keep every `pre-restore` file made since the last import that completed and whose check found no
+  problem; you can delete the older ones. The app itself removes older `pre-restore` files, so copy one elsewhere if
+  you may need it. Do not delete `anchors.db` or the `keys` folder: the app uses them, and they can also be
+  unencrypted. The files are left in 0.2.0 to 0.7.0.
+- **Installed between 22 December and this release** (row 1384): If you installed the app from the project page
+  between 22 December 2026 and this release, it says it is up to date when it is not. Run the installer again.
+- **An uninstall can delete a library placed in the app folder by hand** (row 1506): If you set `DATABASE_URL` by hand
+  so that your library is inside the app folder but outside its `data` folder, the Full uninstall, and Customize with
+  only "Also delete the app folder", now keep that library and name its folder; in 0.2.0 to 0.6.0 they deleted it with
+  the app folder, although the page said your data is kept. The Secure uninstall, and Customize with both boxes
+  ticked, still delete it with the app folder without naming it (see row 1499). If you put the library inside the
+  app's `.venv` folder, every uninstall mode deletes it, although the page can say it is kept. Before you uninstall,
+  close the app, move the library file and the `-wal` and `-shm` files beside it out of the app folder, and set
+  `DATABASE_URL` to the new place. The installer never sets this, so most people are not concerned. Affected: 0.2.0 to
+  0.7.0 as described (before 0.6.0, from reading the code). A fix for the rest is planned for 0.7.1.
+- **A library kept elsewhere by hand after a Secure uninstall** (row 1499): If you set `DATABASE_URL` by hand so that
+  your library is outside the data folder, the Secure uninstall does not erase it, and neither the page nor the
+  uninstall log mentions it. The library file stays on the disk; if it is inside the app folder, it is deleted with
+  that folder but not overwritten first (see row 1506). The panic wipe (Settings) does delete it; a library that is
+  not encrypted is overwritten in full only from 0.6.0, and not on Windows. The installer never sets this, so most
+  people are not concerned. Affected: 0.2.0 to 0.7.0.
+- **Folders on a network drive**: Opening a folder on a network drive makes your computer connect to it, even in
+  airplane mode.
+- **An AI extractor in an imported backup**: an AI extractor that comes with an imported backup can be set to run
+  automatically on new articles. After an import, look at "Custom extractors" in Settings and turn that off where you
+  do not want it. The model runs on this computer, so nothing is sent anywhere. A fix is planned for 0.7.1.
+- **An old settings file**: if the data folder still holds a settings file from a version before 0.2.0 or from an
+  import, the app can in rare cases go back to the preferences and collection settings in that file. If a setting is
+  not what you chose, set it again. A fix is planned for 0.7.1.
+- **Check your connection settings after 0.2.0 to 0.4.0**: If you used version 0.2.0 to 0.4.0, check your connection
+  settings: in rare cases those versions could go back to an older saved choice, protected mode and proxy included.
+- **Windows shortcuts after an uninstall** (row 1296): On Windows, the app's own uninstall (from Settings, or by
+  declining the legal terms at first launch) leaves the two shortcuts the installer made, Open Omniscience on the
+  Desktop and in the Start menu. They point at the removed folder and can be deleted by hand; running install.ps1
+  -Uninstall also removes them. Affected: 0.3.0 to 0.7.0.
+- **A log folder outside the install folder** (row 1298): Uninstalling does not erase the app's log folder when it is
+  outside the app's install folder: a folder set with OO_AUDIT_DIR, or, for a pip install, the audit folder next to
+  the installed package. Delete the app's log files there by hand (api.log and the other .log files, rotated copies
+  included), knowing a plain delete does not overwrite them. Affected: 0.7.0; for a pip install, 0.6.0 as well.
+- **PDF pages left out without a notice** (row 1311): a page that is only an image, inside a PDF that also has text,
+  is skipped without a notice, wherever the app reads PDFs (files you import, laws you track, the IPCC summaries).
+  When a scanned PDF you import is read with the optional OCR extra, only its first 50 pages are read by default
+  (`OO_PDF_OCR_MAX_PAGES`), and a page that fails is skipped; neither is reported. Notices are planned for 0.8. Until
+  then, compare a long or mixed PDF with its original. Affected: 0.2.0 to 0.7.0 (the IPCC summaries since 0.6.0).
+- **Annotations after a restore on a new machine** (row 1307): a restore places the key that signs your annotations
+  only when the backup holds both halves of its pair. The key has only one half if it was made without the optional
+  post-quantum library. Such a key is not placed and stays in the backup, so on a new machine your old annotations
+  read as signed by another installation. For the custody key this is fixed (row 1304, below), except where the
+  custody log shows a post-quantum half that the backup does not hold.
+- **Custody chain names in a backup** (row 1306): a backup can give its custody chains any name it likes; the name
+  proves nothing about who signed them.
+- **A crafted backup can carry wrong article hashes** (row 1313): after you restore a backup made to mislead, a
+  genuine text can be skipped as already stored (0.2.0 on), and "Record them, marked late" in the custody log can sign
+  a wrong hash (0.4.0 on). No verification passes falsely, and the methods appendix now computes its hashes from the
+  stored text and marks a kept hash that does not match. Restore only backups you trust.
 
 - **Scripts that call the app** (row 1078): every request that changes something must now carry the token the
   app makes at each start, in the `X-OO-Action-Token` header; the app's own pages send it for you. Read it again
@@ -101,17 +230,37 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   `audit/duckduckgo.log`). The `audit/` folder sits in the install folder, outside the data folder; since row 1238 the
   panic wipe overwrites and removes the app's log files in it, rotated ones included (every file, for a source
   checkout's own `audit/`), and names any file it could not remove or kept as not the app's.
+- **No saved login goes out with the app's web requests** (row 1534): the app sent logins saved in a `.netrc` file
+  (`_netrc` on Windows, where tools such as curl and git keep passwords) with its own web requests. It now sends none.
+  Affected: 0.2.0 to 0.6.0, only if you have such a file in your home folder or one named by the `NETRC` setting. A
+  site named in the file received the login saved for it when the app contacted that site; with a `default` entry,
+  every contacted site the file does not name received that one. Update first, on every computer where you use the
+  app. Then, if the file has a `default` entry, change that password wherever you use it; for each site the file
+  names, change the password if the app contacted it over plain http. In protected mode too, such a login could tell a
+  site who you are. If your package mirror's login is only in `.netrc`, put it in the mirror's address in your pip
+  settings, and in uv's own settings for the vLLM install.
+- **What going online contacts, in the legal documents and the manual** (row 1470; #2755): the privacy policy, the
+  legal notice and the manual now say which sites the app contacts once you agree to go online, and what some
+  functions send. In 0.2.0 to 0.6.0 they named only your own sources and local AI. The legal documents go from version
+  1.0 to 1.1, so the app shows them once more: accept them, or choose Not now and it asks again at the next start.
+  What the app connects to has not changed.
 - **The panic wipe erases the app's log folder** (row 1238): the panic wipe overwrote and removed the data folder
   only, so the app's log folder (`audit/`, in the install folder) kept its logs, which could hold what you typed into
   searches and exports, while the page said "Local data crypto-erased. Restart the app." It now also overwrites and
-  removes the app's log files there, rotated ones included (every file, for a source checkout's own `audit/`), and
-  the result names the log folder and any file it could not remove, removed without overwriting (a link, a hard
-  link, a failed write) or kept as not the app's (the first 20 of each on screen, with how many more). The same
-  limits as the rest of the wipe apply: an SSD or copy-on-write drive can keep old blocks, and copies of the logs and
-  lines printed to a terminal or service journal are out of its reach. Affected: 0.2.0 to 0.6.0. If you ran a panic
-  wipe with one of them, the logs are still in the `audit/` folder of the install folder (site-packages for a pip
-  install): delete it, knowing a plain delete does not overwrite, or run the 0.7.0 panic wipe, which overwrites it
-  but also erases your current data, corpus and keys included.
+  removes the app's log files there, rotated ones included (every file, for a source checkout's own `audit/`), and the
+  result names the log folder and any file it could not remove, removed without overwriting (a link, a hard link, a
+  failed write) or kept as not the app's (the first 20 of each on screen, with how many more). The same limits as the
+  rest of the wipe apply: an SSD or copy-on-write drive can keep old blocks, and copies of the logs and lines printed
+  to a terminal or service journal are out of its reach. Affected: 0.2.0 to 0.6.0. If you ran a panic wipe with one of
+  them, the logs are still in the `audit/` folder of the install folder (site-packages for a pip install): delete the
+  app's log files there (api.log, duckduckgo.log, source_management_api.log and the other .log files the app writes,
+  rotated copies such as api.log.1 included) rather than the whole folder, which another program may share, knowing a
+  plain delete does not overwrite; or run the 0.7.0 panic wipe, which overwrites them but also erases your current
+  data, corpus and keys included.
+- **The log clean-up runs only when the server starts** (row 1255): the one-time clean-up of old search text in
+  `audit/api.log` could also be run by background re-analysis workers and command-line commands, and when one ran it
+  beside a running app it could replace the live log file, so the app's later log lines were lost until a restart. It
+  now runs only when the app's server starts. Affected: builds after row 1237, none released.
 - **Changes need the app's own token** (rows 1078, 1034, 1120): every request that changes something must carry a
   token the app makes at each start; the panic wipe, the uninstall and declining the legal documents, which a plain
   request could trigger before, are accepted only from the app's own page, and the panic wipe and uninstall also work
@@ -128,6 +277,10 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
 - **Crafted files** (rows 1033, 1035, 1036): a trail bundle or a backup built to exhaust memory is refused with a
   plain reason, and each compressed text expands only to the size it declares; one declaring more than 256 MiB is
   refused, including one an older version stored.
+- **Imported annotations** (row 1316; also on the 0.6.0 release line): imported and restored annotation records are
+  read more strictly, records already stored included. The annotations panel shows an imported author with their whole
+  key, and says "you" for your own. In 0.2.0 to 0.5.0, treat who an imported annotation says it is from as unverified
+  until you update, then look at your imported authors.
 - **Going offline stops an AI model install** (row 1026): airplane mode, the kill switch or going offline used to
   leave an install download running while the app showed it was offline; now each stops it at once. An install you
   started while the AI download window was open keeps downloading past the window's deadline until it finishes, you
@@ -163,11 +316,189 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   counted), and such a file is named
   `articles-capped.csv`; before, only the download's headers said so, and a browser drops them. Affected: all
   versions with the search cap.
+- **A capped CSV export with no article left in it** (row 1259): when the filters left nothing to list, only the file
+  name said the export was capped. Every CSV export answer now also carries the two cap values as headers
+  (`X-OO-Cap-Applied`, `X-OO-Matches-Total`), which a script can read; a browser download still has only the file name
+  to say so.
 - **The data-drive waiting page on IPv6** (rows 1176, 1177): with `OO_HOST` set to an IPv6 address, the waiting page
   now shows on it and the printed address is a URL with brackets. Affected: 0.5.0 and 0.6.0.
 - **Stated warnings** (rows 1062, 1068): the newsletter import says "known tracker parameters are stripped;
   per-recipient tokens can remain", and the manual and startup log warn that `OO_HOST` set off loopback gives
   every device that can reach it full control.
+- **Reading feeds and checking pictures** (rows 1328, 1340): the feed fix that 0.6.0 ships for hostile or tampered
+  feeds (see its Security list) is in this release too. The image check now reads JPEG, PNG, GIF, BMP, TIFF, WebP,
+  JPEG 2000 and AVIF pictures, told apart by their content, and answers any other kind as not a readable image.
+  Before, in 0.2.0 to 0.6.0, checking an untrusted image could start another program on your computer.
+- **The wipe command and the recorded data folder** (row 1403; #2765): the app itself now reads the data folder
+  recorded for the install, the one chosen at first launch or given to the installer. Before, only `scripts/launch.sh`
+  read it, so commands typed in a terminal and every start on Windows used the default folder. On such an install
+  `open-omniscience panic` erased the default folder, said "Wiped" and left the real library untouched. Now it erases
+  the folder the app uses, asks which one when two folders hold a library (or erases both with `--both`), and never
+  reports success when it erased nothing or when the library is still there. If you ran that command on an install
+  with a custom data folder, check that the folder is gone. No start opens another library than before: when the
+  default folder already holds one, it keeps opening, and a notice in 12 languages names both folders. The emergency
+  wipe inside the app was not affected. Affected: installs given a folder at install time, 0.2.0 to 0.6.0; folders
+  chosen at first launch, 0.4.0 to 0.6.0.
+- **Countries missing after an import** (row 1401; #2797): importing a backup, a full re-index and the indexing of
+  left-over articles did not store the country and city of each keyword's source. Figures by country left those
+  articles out: Trends and top lists filtered by country, the country and city tables of the Insights map, the World
+  map's keyword mentions, the bulletin's coverage by country, and the place beside a text snippet. Article counts,
+  tone by country, unfiltered figures and search were right. Imports and re-indexes now keep both. A library that
+  already has such keywords shows a notice with one button, "Fill in the missing countries": it works offline from
+  what is stored, can be stopped and continued, and never starts by itself. It took about 3 seconds per million
+  keyword mentions on a fast disk (synthetic encrypted library); hard disks were not measured. Affected: 0.2.0 to
+  0.6.0.
+- **Collection follows a change of the fetch mode** (row 1349; #2787): when you change the fetch mode or the proxy
+  while something is being fetched, collection, downloads and checks stop and say why, no further request goes out
+  under the old setting, and what that request brings back is discarded (a map or Wikipedia dump download keeps the
+  part it already has). A request already waiting for a site can take up to about 30 seconds to end, or longer if the
+  site sends very slowly. No source is marked as failed, and the new setting is used from then on. A job made of
+  separate requests, such as Wikidata lookups, may go on with its next request under the new setting.
+- **Proxy settings** (rows 1327, 1400; #2787): in protected mode every SOCKS address leaves the looking up of site
+  names to the proxy, whether you typed `socks5://` or `socks5h://`; Settings keeps what you typed and shows the
+  address in use. An address the app cannot use is refused when you save it, with the reason in plain words, and one
+  saved earlier shows the same reason and is never used.
+- **Moved clauses in tracked laws** (R1136; #2787): a new version of a law that only moves lines around is now flagged
+  wherever law changes are listed or counted ("reordered; order not compared", or "lines moved; none added or
+  removed"), and is never shown as no change. Before, a clause moved from one list to another, for example from
+  "prohibited" to "permitted", went unnoticed.
+- **Comparing two versions** (row 1280; #2787): comparing two versions of a watched Wikipedia page or a tracked law is
+  bounded in time. Before, a crafted edit could hold the app for minutes (up to 197 s measured). A change past the
+  bound is shown as too large to compare, never approximated. A moved section may now be listed as removed in one
+  place and added in another.
+- **What an evidence review says about a search** (rows 1256, 1257; #2765): for a search with a quoted phrase, a
+  hyphenated word, a prefix, a NEAR group or a filter, the review and the methods appendix name those parts as
+  searched as typed, and list the distance each NEAR group set for itself. Only development builds of 0.7.0 said
+  otherwise; no release did.
+- **Airplane mode, Stop and the wipe act at once** (row 1337; #2793): airplane mode, Stop collection, the power button
+  and the emergency wipe no longer wait behind slow searches or exports, and going offline wins over an earlier
+  request to go online that is still waiting. With 60 large exports asked for at once, each control took about 31
+  seconds; now a second at most. The emergency wipe takes the app offline first, leaves it offline if the erase fails,
+  and ends the helper processes and the AI servers the app started. The app makes one article export at a time and
+  refuses a second until the first has finished. Affected: 0.2.0 to 0.6.0.
+- **Feeds read in a separate, limited process** (rows 1339, 1341; #2805): RSS and Atom feeds are read in a process of
+  their own, held to limits of time, memory and size, and ended at once by Stop, airplane mode, the panic wipe or
+  closing the app. A feed that could not be read is shown as such in Coverage and tried again later; it never counts
+  against its source. Feeds written in UTF-16, which used to look empty, now give their articles.
+- **robots.txt read within limits** (row 1407; #2805): a site's robots.txt is read within limits of size, time and
+  number of rules. When it cannot be read whole, the app fetches nothing from that site until it has asked again. An
+  address of more than 8,192 characters is not fetched.
+- **An import leaves your settings alone** (row 1487): importing a backup no longer changes this computer's settings.
+  Before, when you had never saved your own, an import could take over the backup's: the fetch mode and proxy, topic
+  discovery, custody anchoring, automatic collection, and preferences, AI settings included. They now stay in the
+  backup, and the report names the files left there. If the data folder still holds a settings file from such an
+  import, the app names once the areas where your settings are not the defaults: check that they are your own choice.
+  Affected: 0.2.0 to 0.6.0.
+- **An export keeps your key file off the drive** (row 1331): the signing key file, annotations, settings files, logs
+  and the custody log are prepared in the app's own data folder and no longer placed unencrypted on the backup drive
+  while an export runs. An export therefore needs some free space on the app's disk too, and says so when it is short.
+  If your library is not encrypted, the export window says that a temporary unencrypted copy may be on the drive while
+  it runs. Affected: 0.2.0 to 0.6.0.
+- **What the encryption panel covers** (row 1390): the panel no longer says "Every store is encrypted". It says which
+  stores are, and names what is not: older copies left from before the library was encrypted, and ordinary files such
+  as annotations, bulletins, word lists, logs and downloads. No further file is encrypted or removed by this change.
+  Affected: 0.6.0.
+- **Files made to be slow to read** (rows 1387 to 1389): a page, a Wikipedia text or an evaluation file made to be
+  hard to read no longer keeps the app busy: names, wiki headings and links are read once, in order, with the same
+  results.
+- **Requests that read a folder you choose** (row 1508): The three requests that read a folder you choose (the folder
+  picker, the import checklist and the backup panel) now answer only the app's own page and programs on this computer.
+- **Links ask before they open** (row 1330; #2792): the reader's "view this revision" link (0.4.0 to 0.6.0) and the
+  links of a bulletin opened from the app (0.3.0 to 0.6.0) opened the outside site without asking. Every link to
+  another site now asks in both.
+- **What you review is what is signed** (rows 1314, 1319, 1332): saving a signed evidence file is refused, with the
+  reason, and the review is shown again when the way the search is read, the dossier's own names, totals or places, or
+  the signing key changed since the review. In 0.6.0 a dossier that changed, and in 0.5.0 and 0.6.0 a replaced key,
+  signed unseen.
+- **The script uninstall finds your data, and deletes only the app's** (rows 1324, 1333; #2803): `./install.sh
+  --uninstall`, the "Uninstall Open Omniscience" icons and `install.ps1 -Uninstall` now find your data where the app
+  keeps it and name the folder before the first question. They offer to delete it only when every name at its top, and
+  inside the app's own folders there, is one the app uses. If they cannot tell where your data is, if its drive is not
+  connected, or if there are two libraries, they delete no data and name the places it may be. Before, a folder chosen
+  on the first-launch page or with `OO_DATA_DIR` could be missed while the script said the data was deleted, and a
+  chosen folder that also held your files could be deleted whole. Affected: install.sh from 0.2.0, install.ps1 from
+  0.3.0, both to 0.6.0.
+- **`install.ps1 -Uninstall -Yes` keeps your data** (row 1325; #2803; Windows): it deleted the app folder's `data`
+  folder, library and signing keys included, without asking (0.3.0 to 0.6.0). Deleting data now takes two answers
+  typed at the keyboard, and `-Path` stops when the app is not installed in the folder you name.
+- **The Windows script uninstall keeps the Python it installed** (row 1334; #2803): another copy of the app may use
+  it. The script names the folder, so that you can delete it if you have no other copy. Affected: 0.3.0 to 0.6.0.
+- **The panic wipe stays inside the data folder** (row 1326; #2803): a folder mounted inside the data folder from
+  another place is no longer emptied at its real place; it is named in the result, which then says the erase is not
+  complete. Only files known by the app's own names are still erased there. Affected: 0.2.0 to 0.6.0 (in 0.6.0 only
+  for a folder of the same disk).
+- **The panic wipe removes the default data folder again** (row 1352; #2803): in 0.6.0 it erased the library and the
+  keys but left the folder and, in it, a Hugging Face sign-in token if you had saved one. If you used the panic wipe
+  in 0.6.0, check that the folder is gone, delete what is left, and revoke the token in your Hugging Face account.
+- **A data folder set without a full path** (row 1391): the Secure uninstall now also erases a data folder set by hand
+  as, for example, `OO_DATA_DIR=mydata`. Before, that data stayed readable on the disk although the page said it would
+  be overwritten; in 0.2.0 to 0.5.0 a folder of that name in your home folder could be erased instead. The installer
+  always writes a full path. If you removed the app this way, look for that folder below the folder the app was
+  started in. Affected: 0.2.0 to 0.6.0.
+- **The release run leaves airplane mode on** (row 1410; #2803): the run (Settings, Diagnostics) asks to go online at
+  the start and goes online only after its backup and test restores, which can take hours. If you turn airplane mode
+  on in the meantime, it now stays offline, says so in its report and skips the parts that need the network. Before,
+  it turned airplane mode off again and started collecting (0.4.0 to 0.6.0; there, stop the run before you rely on
+  airplane mode).
+- **Your watches and themes stay out of the files you send** (row 1234; #2803): the diagnostics archive, the reports
+  in it that can be downloaded one by one, the Field data cards file and the Bulletin reports no longer carry the name
+  or the search text of a watch you saved, nor the keyword themes you made; they say so and keep the counts. Some
+  still list articles that matched, from which a reader may guess the subject, and a sentence beside the two buttons
+  says what the files still name. Files you already saved are not changed: check them before you share them. Affected:
+  0.2.0 to 0.6.0.
+- **Uninstall on a pip install** (row 1288; also on the 0.6.0 release line): the Full and Secure uninstall modes
+  deleted the whole Python packages folder the app was installed into when it was installed with pip from a wheel or
+  source archive on the Releases page. The app folder is now deleted only when it is the app's own install folder;
+  otherwise it is kept, and the preview, the confirmation and the result say so and why, with `pip uninstall
+  open-omniscience` on a pip install. Installs made with git and install.sh, or with the offline installer, were not
+  affected. Affected: 0.2.0 to 0.5.0 (wheels were published for each); fixed in 0.6.0.
+- **Uninstall and other disks** (row 1289; also on the 0.6.0 release line): the in-app uninstall (Settings, or
+  declining the legal terms) no longer goes into another disk or mount point found inside the folders it removes:
+  anything there on another disk or file system, a mount point, or on Windows a junction or volume mount point, is
+  kept untouched, and the preview and the uninstall log name it (in Secure mode your data folder and columnar store
+  are still wiped wherever they are, as you chose them). On Windows a OneDrive placeholder, a deduplicated or a
+  compressed file counts as an ordinary file: a Secure overwrite of a cloud-synced file may reach only the local copy.
+  Affected: 0.2.0 to 0.5.0 (on Windows, Secure mode only, with a junction or a mounted drive folder inside the data
+  folder; this rests on reading the code).
+- **The command-line uninstall and other disks** (row 1305; the 0.6.0 list names it as row 1301): `./install.sh
+  --uninstall`, also run by the uninstall icons on Linux and macOS, and `install.ps1 -Uninstall` no longer go into
+  another disk, a mount point or, on Windows, a junction found inside what they remove, which could delete what was
+  there. Anything like that, and anything whose identity cannot be read, is kept with the folders holding it; a link
+  is removed as a link and never followed; what you were asked about is checked again just before it is removed; and
+  the script lists what it kept and why. Affected: `install.sh` in 0.2.0 to 0.6.0, `install.ps1` in 0.3.0 to 0.6.0.
+- **Other Python environments in the app folder** (row 1302): the Full and Secure uninstall modes now keep the app
+  folder when it holds any Python environment other than the app's own `.venv`, and the preview and the result say
+  why. Before, only the environment the app was running from was recognised, so another one inside the app folder
+  would have been deleted with it. An environment inside your data folder or columnar store follows what you chose for
+  those.
+- **The Decline warning** (row 1290): the warning on the first-launch legal step no longer says that declining deletes
+  "all of its files and data on this machine". It now says, in all 12 languages, what the uninstall removes and what
+  it keeps, and tells a pip install to remove the program with pip. This change did not alter the legal documents; row
+  1470, above, did, so the app shows them once more.
+- **Key files read with a bound** (row 1293; also on the 0.6.0 release line): a key file placed in the app's data
+  folder could make an evidence export, a methods appendix with its bundle, or a custody signature take minutes before
+  the app refused it, and in builds after 0.5.0 a backup carrying such a key file could make its import take minutes.
+  The app now reads a key file only in the forms it writes itself, refuses any other first, and an import names the
+  reason a carried key was left out. Affected: 0.2.0 to 0.5.0; fixed in 0.6.0.
+- **An unusable evidence key is named** (row 1199): a methods appendix asked to include its signed evidence bundle,
+  and a signed evidence export, say in your language that the evidence signing key could not be used, so nothing was
+  signed and no new key was made, when the key file is damaged, of another kind, or uses an algorithm the app cannot
+  read. Before, the appendix with a bundle answered with a bare server error in every such case, and the export did so
+  for every such key before 0.5.0 and for a key using an unknown algorithm in 0.5.0.
+- **PDFs read in a separate, limited process** (rows 1275, 1276): pypdf is now 7.4.2, which fixes the case of the
+  pypdf advisory (CVE-2026-150312), and the text layer of every PDF (files you import, PDF pages of laws you track,
+  the IPCC summaries) is read in a separate process that holds no key, settings or network, is stopped after about two
+  minutes, and is capped at 1 GB of memory on Linux and Windows (on macOS the time limit is the only bound); at most
+  two are read at once. A PDF that earlier versions imported with some pages silently missing is now refused as a
+  whole, and the import report says why; for a law you track, the last good copy stays current and the law's status
+  says its latest fetch was not fully read. Costs: about 0.2 s more per PDF in one test on one machine; a scanned PDF
+  with such a page is not sent to OCR either. Stated limits: copies stored by earlier versions may be missing pages
+  and are not re-checked; with the optional OCR extra, an imported PDF with no text layer is still rendered in the
+  app's own process. Affected: see the 0.6.0 Known line (0.2.0 and 0.3.0 with the [pdf] extra, 0.4.0 to 0.6.0).
+- **No test reaches the internet** (rows 1281, 1294): the test suite now fails any test that opens a connection
+  outside the machine it runs on, naming the test and the address; one test had let the Wikipedia live lane connect to
+  stream.wikimedia.org during a test run. The tests that run page code through Node pass it as a file, so they run on
+  Windows too. The app itself is unchanged.
 
 ### Medical papers and patents (row A)
 
@@ -190,6 +521,11 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   3166-2), and the coverage report places 130 regions of five families, each in exactly one state. The vetting
   board lists 8 candidate sources; a source with no explicit licence enters only under R1007's conditions. No
   region is tracked or verified yet (operator step).
+- **Comparing two versions of a law** (row 1278): no longer holds the app for tens of seconds (crafted text: 26 s and
+  23 s before, under 0.5 s now; a few seconds for a million lines, which took 22 s). When a changed part is too large
+  to align quickly, the changed lines are found by counting, and the comparison starts with notes saying so; a version
+  that only reordered the text is not sent for an AI summary, and a removed line starting with "--" or an added line
+  starting with "++" is no longer dropped.
 
 ### Backups, restores and your data on disk
 
@@ -230,6 +566,22 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   program in the moment before the encryption takes its lock makes it refuse, and nothing is lost; on a drive that
   keeps file times only to the second or coarser (FAT), a change another program saves, with its write-ahead log
   emptied, within one tick between the end of the encryption and the swap is lost (row 1224 closes this).
+- **The custody key comes back from a backup at default settings** (row 1304): an import now restores the custody
+  signing key when post-quantum signing was never on, which is the default, and marks it as restored without a
+  post-quantum half, in the import report and on the Custody tab. Before, it refused the key as half of a pair. As
+  with every restored signing key, nothing it signed is called this installation's own.
+- **Backups whose tables cannot be read** (rows 1184, 1185, 1193 to 1196, 1200, 1207, 1208): a backup the app did not
+  make, or a damaged one, whose tables cannot be read the way the app writes them is refused before anything is
+  written, in words that name the table and, where it applies, the column; before, such a backup could stop the
+  restore part-way with a database message, or make it run far longer than its size. A backup whose custody log is
+  refused says so in the import summary, naming the custody log, while the rest is imported. Names a backup chooses
+  for its own columns and indexes are always read as names, never as part of the restore's own queries. Affected:
+  0.6.0 and the earlier releases that had these restore steps.
+- **Saving while another program holds the file on Windows** (row 1063): saving most of the app's state files no
+  longer fails at once when another program (a search indexer, an antivirus scan, a backup tool) briefly holds the
+  file open: the app tries the final step again for up to two seconds, then reports the error as before, with the old
+  file whole. The error log and the corpus lease keep a single try on purpose, and a few files are still saved by
+  older code (job progress, the custody queue, bulletins, calendar feeds, KPI records). Affected: 0.2.0 to 0.6.0.
 - **One unencrypted file, one engine at a time** (row 1019): while the app holds an unencrypted database file through
   its encryption library (merging a backup, sealing an import's staged copy), its own standard opens of that file
   are refused, and on Linux and macOS it first checks that nothing else of its own has the file open. A refused
@@ -260,6 +612,15 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
 - **Watches on broad searches** (rows 1138, 1146): a watch counts every matching article in its window, not only
   the first 20,000 matches, and "New since the watch last fired" counts only articles added since then; a watch over 5,000
   articles opens the 5,000 most recently added and says so. Affected: every release up to 0.6.0.
+- **What a watch counts as new** (row 1248; stated limit): once a watch has fired, an article updated in place (a
+  Wikipedia page, a law, a hazard or a statistics series that changed) is not counted as new, so a revision alone does
+  not fire it again; before its first firing, after its query or filters are edited, or when it came from a merged
+  backup, every match counts as new. The manual and a hover on that figure say so.
+- **Counts drawn from a broad search** (rows 1139, 1142, 1144): the daily article counts drawn against a commodity's
+  price (and the correlation computed from them), the framing comparison's total of matching articles and the Home
+  card click check in Diagnostics now count every article the search matched, not only the best 20,000; before, they
+  used the first 20,000 alone, with nothing saying so (the check's MISMATCH verdict for a broad search may change).
+  Affected: 0.2.0 to 0.6.0, only for searches with more than 20,000 matches.
 - **Exclusions and nested brackets** (rows 1121, 1122, 1124, 1198): exclusions inside brackets now apply ("(NOT a)
   climate", or "(-a) climate"), and a query whose OR alternative holds only exclusions ("climate OR NOT a") is refused
   with a reason in your language (a watch saved earlier with one stops firing until edited, and Watches says so); a
@@ -271,12 +632,39 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   read, or some parts of a split library were not.
 - **Per-source counts after collection** (row 1117): found through the date index instead of reading every article
   (it took 37 to 52 minutes on a large encrypted library); the counts are the same. Affected: 0.6.0.
+- **Top lists inside library parts** (row 1105 A): searching a library split into parts (the faster import, still
+  hidden) can use top lists in each part, and a page over every part stays exact, or the search ranks as before. On 1M
+  synthetic articles (4 cores, warm), one-word searches took 86 to 199 ms against 380 to 1,690 ms, with the same
+  results. Sealing a part of 333,000 articles takes about 30 seconds longer and the part grows by about 13 MB; a part
+  sealed by this version cannot be opened by an older 0.7 build.
 
 ### Memory on large libraries
 
 - **The convergence scan** behind the Home briefing and the alert strip (row 1113) keeps a compact list per place:
   on a synthetic 300,000-article library, 750 MiB to 112 MiB for the alert strip and 830 MiB to 295 MiB for the
   briefing, with the same results.
+- **Helper processes end with the app** (row 1329; #2793): when the app was stopped abruptly while it re-analysed your
+  library or an import, its helper processes stayed in memory, about 2 GB on a 4-core computer, until you restarted
+  the computer, and each restart of the app added more. They now stop with it. After updating, restart the computer
+  once if the app crashed before. Affected: 0.3.0 to 0.6.0.
+- **Starting the app twice** (row 1336; #2793): a second start on the same address says that the app is already
+  running, gives its address and stops. Before, it marked the running session as closed normally, so a later crash
+  went unreported and, since 0.5.0, the database check after a crash was skipped. A start right after closing waits up
+  to 50 seconds for the old one to finish. Affected: 0.2.0 to 0.6.0.
+- **Imports with carried analysis** (row 1381; #2804): the merge step no longer slows down out of proportion as the
+  backup grows: for 10,000 articles in 12 languages it took 81.5 s before and 18.6 s now (4 processors, an unencrypted
+  synthetic library), with the same rows written.
+- **Near-identical text** (row 1402; #2800): copies are found far more reliably. At the level the Latest list uses,
+  our test joined 3 % of pairs with an overlap of 10 % and missed 11 % of pairs with an overlap of 90 %; now none of
+  either. The overlap counts shared runs of five words, so a copy with one word in twenty changed is still usually not
+  joined. Groups, copy counts and independent-path counts can change after the update. A lead pinned to the draft, a
+  card in a saved bulletin and a collapse you applied are kept and marked. Affected: 0.2.0 to 0.6.0.
+- **Publication times** (row 1406; #2799): a new article is stored with the publication time its page states in its
+  publication tags or article data. Before, a date in the web address was used instead, at midnight, and could be the
+  wrong day. An article that gives a day but no time is shown as a day, and no card, claim trail or source profile
+  says which article of that day came first. Affected: 0.2.0 to 0.6.0.
+- **Comparing versions on a law's reader page** (row 1376; #2794): the comparison stayed on "Loading…" for any law
+  with a recorded change (0.5.0 and 0.6.0); it now works.
 - **Memory handed back** (rows 1114, 1119): after a briefing or alert refresh, a bulk qualification run or a
   diagnostics archive, freed memory goes back to the system on Linux with glibc; memory snapshots name the route a
   request served, by its template only.
@@ -285,10 +673,27 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   on a library of about 1.9 million articles. A source with more than 800 articles is now always sampled the same
   way, so its "site furniture" share can change once. Affected: 0.3.0 to 0.6.0 (not in the `v0.6.0` release
   commit; listed there as known).
+- **The Sources report** (row 1112): the Sources quality report and the diagnostics audit read one source's articles
+  at a time instead of every article at once, in the same order source qualification uses, so both draw the same
+  sample. A source with more than 800 articles can draw a different sample once, which can shift other sources'
+  furniture shares slightly once too. Affected: 0.2.0 to 0.6.0.
+- **The source report in the diagnostics files** (row 1291): making `source-audit.json` held about a kilobyte for
+  every article at once (more than 1 GB at 1.9 million articles); it now holds about 150 to 250 bytes per article,
+  with the same results, and can take up to about three times as long on a small library. Affected: 0.2.0 to 0.6.0.
+- **The whole-library source check** (row 1115): the check that decides which news sources are trustworthy enough to
+  collect from held over a kilobyte for every article at once (more than 1 GB at 1.9 million articles); it now holds
+  about 210 bytes per article, with the same results, and takes about one and a half times as long. Affected: 0.3.0 to
+  0.6.0.
+- **Quitting while the startup upkeep runs** (row 1285): the app now stops the upkeep between its steps and waits for
+  it, up to 10 seconds, before it closes your library. In 0.2.0 to 0.6.0 this could end in an error after the app had
+  already saved and closed its data. A step that cannot be stopped can use the whole 10 seconds.
 - **Re-analysis workers** (row 1067) end with the app.
 
 ### Imports
 
+- **Two watches with one name** (row 1408; #2803): a backup can be imported again when two of your watches have the
+  same name. Before, the import and its preview stopped with "UNIQUE constraint failed: map_watches.old". Nothing was
+  lost, and a backup you already have works. Affected: 0.3.0 to 0.6.0.
 - **Imports wait instead of failing, in most cases** (row 1110): five background jobs pause at a safe point while an
   import runs and start again after it (indexing for Insights then, or when Insights next opens if other work is
   still running; the language detection with the next collection pass); the import waits for other writers and says
@@ -309,6 +714,10 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   one whose passphrase does not open it is left out and named with the reason, nothing of it is read past its first
   volume, and the import ends "Import finished, some backups left out". Affected: every version with the import
   queue, up to 0.6.0.
+- **Backups an import left out stay named** (rows 1246, 1232, 1250): while an import runs, the task manager counts the
+  backups it left out because the passphrase does not open them or could not be checked; afterwards Settings, Import
+  history lists them as their own entry, with the reason, anything left out with them and a short report, which the
+  backup export carries; the Diagnostics and Field data files count them and never name them.
 
 ### Interface, accessibility and languages
 
@@ -320,7 +729,16 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   reduced motion is set.
 - **Contrast and colour** (rows 1043, 1044). **Languages** (rows 1039, 1040, 1045, 1069, 1070, 1127): labels, Lead
   titles, country names, counts, times of day and refusals that showed in English now follow your language.
+- **Stored text stays as stored in the reader** (row 1469; #2755): in any language but English, the article reader
+  replaced a keyword, title, source or author that equals one of the app's own words with its translation. The stored
+  articles were never changed. **Maps and laws, said plainly** (row 1409; #2755): the app and the manual now say that
+  downloading a map extract does not add it to the map by itself, and that the law screen follows a chosen set of
+  documents, not all the laws of a country.
 - **Documents** (rows 1056, 1058 to 1061, 1075): the manual, README and quick start match the app.
+- **Refusals in your language** (rows 1217, 1209): the refusal of an action sent without the app's own token, the
+  answers of the page shown while the app waits for its data drive, and the last restore refusals that showed in
+  English (a backup holding a trigger, view, generated column or virtual table the app does not make, a definition of
+  an unknown kind, a backup copy that could not be prepared, a staged copy open elsewhere) now show in your language.
 
 ### Also in this build: early 0.8 work
 
@@ -341,14 +759,16 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   in the form the app sends them, so a dossier whose places carry a country code verifies; a bundle saved from 0.6.0
   that fails only for that reason is named as that known fault, not as altered, and still does not verify. Custody
   entries recorded from 0.7.0 on are signed the same way; one recorded earlier with a country code in its metadata
-  (only possible through the custody API) still fails once exported, with the plain verdict. The dossier's Conflict events tab shows GED and Candidate each with its own count, never
-  their sum, on the page and in the signed file.
+  (only possible through the custody API) still fails once exported, with the plain verdict. The dossier's Conflict
+  events tab shows GED and Candidate each with its own count, never their sum, on the page and in the signed file.
 - **The user manual** (row 1165) describes the 0.7 changes, in all 12 languages; the 0.8 gate records the map, law
   and Wikipedia reach (row 1164); a design note plans published polls (row 1166); pull requests carry a gates table
   that a check reads (row 1182).
-- **Measures beside their bars** (rows 1156, 1157): Settings, Diagnostics shows each measure the app keeps beside
-  the target or bar it is judged against, with the method on hover; a bar still to be set from real runs reads "no
-  bar set yet", and a value no run has recorded reads "not measured yet".
+- **Measures beside their bars** (rows 1156, 1157): Settings, Diagnostics shows each measure the app keeps beside the
+  target or bar it is judged against, with the method on hover; a bar still to be set from real runs reads "no bar set
+  yet", and a value no run has recorded reads "not measured yet". The keyword-translation measure (K6) still shows how
+  many terms its last run counted when that run gave no value, and comparing two saved snapshots lists any bar that
+  moved, apart from the measures' own changes (row 1183 and follow-up).
 
 ### Fixed in 0.6.0, not repeated here
 
@@ -391,21 +811,24 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
 
 ### Known in this release
 
-- **A pypdf advisory: hostile PDFs can use a very large amount of memory** (row 1275; the advisory's case is fixed in 0.7.0): every pypdf
-  before 7.2.0 has an advisory (CVE-2026-150312, GHSA-vxwm-8m4v-3m2w), and a related flaw remained until pypdf 7.3.1.
-  A deliberately malformed PDF can make the app use a very large amount of memory, for a long time, while it reads
-  the PDF's text. In one test on one machine, a 24 KB file used about 290 MB and took 13 seconds, and a 70 KB file
-  used about 870 MB. The advisory reports memory exhaustion only. It reaches the app through PDFs you
-  import, through PDF pages of the laws you track, which are fetched from third-party servers without a click for
-  each page, and, in 0.6.0, through the four IPCC summary PDFs fetched when you click. This is in 0.2.0 and 0.3.0
-  when the optional [pdf] extra is installed, and in 0.4.0, 0.5.0 and 0.6.0. 0.7.0 requires pypdf 7.4.2, which fixes
-  the case the advisory describes, and reads every PDF's text layer in a separate process held to a time limit, and
-  to a memory limit on Linux and Windows (row 1276), so a crafted PDF is refused instead of exhausting the computer
-  (the optional OCR fallback for imported scans still runs in the app's own process). A PDF that earlier versions
-  imported with some pages silently missing is now refused as a whole, and the import report says why; copies
-  already stored by earlier versions may be missing pages and are not re-checked. Until you
-  update, import PDFs only from sources you trust, and pause tracking of law sources you do not trust; stop the job
-  or the app if it slows sharply.
+- **How to read this list after 0.7.0** (added after the release): this is the list as published with 0.6.0. Where it
+  says a fix is planned for 0.7.0, the 0.7.0 section above says whether it came. The 0.7.0 section's "Security and
+  privacy" list names the security faults fixed in 0.7.0, with the versions they affect where known; this list repeats
+  only some of them.
+- **Hostile PDFs can still use a lot of memory** (rows 1275, 1276): every pypdf before 7.2.0 has an advisory
+  (CVE-2026-150312, GHSA-vxwm-8m4v-3m2w), and a related flaw remained until pypdf 7.3.1: a deliberately malformed PDF
+  can make the app use a very large amount of memory, for a long time, while it reads the PDF's text (in one test on
+  one machine, a 24 KB file used about 290 MB and took 13 seconds, and a 70 KB file used about 870 MB). It reaches the
+  app through PDFs you import, through PDF pages of the laws you track, which are fetched from third-party servers
+  without a click for each page, and, in this release, through the four IPCC summary PDFs fetched when you click. It
+  is in 0.2.0 and 0.3.0 when the optional [pdf] extra is installed, and in 0.4.0 and 0.5.0. This release requires
+  pypdf 7.4.2, which fixes the case the advisory describes; a crafted PDF can still make the app use a lot of memory
+  and time in other ways, which 0.7.0 is planned to bound further (row 1276). Until then, import PDFs only from
+  sources you trust, and pause tracking of law sources you do not trust; stop the job or the app if it slows sharply.
+- **A Pillow advisory** (row 1242): Pillow 13.0.0, which this release ships, has an advisory (GHSA-rr9w-vmjp-9cg9) for
+  a crash in its ImageMath divide and modulo, with no fixed Pillow yet. The app and the libraries it installs to run
+  never use ImageMath, so the app is not affected; the dependency audit ignores this one advisory until 2027-01-21,
+  when it is checked again.
 - **Watches on very broad searches** (row 1138): a watch whose search matches more than 20,000 articles can count
   too few new matches, or never fire, when its recent matches rank outside the best 20,000. This is in 0.2.0 to
   0.6.0, and a fix is planned for a later release. Until then, narrow a broad watch so that it matches fewer than 20,000 articles.
@@ -444,6 +867,232 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
 - **Memory during the background source check** (row 1111 follow-up): on a very large library, the background check that
   qualifies sources can still use a lot of memory, because it loads the list of every article of every source it
   checks at once. This is in 0.3.0 to 0.6.0, and a fix is planned for a later release.
+- **The command-line and icon uninstall can still cross into another disk** (row 1301): `./install.sh --uninstall`,
+  which the desktop uninstall icon runs on Linux and macOS, and `install.ps1 -Uninstall` on Windows remove the
+  virtualenv and the app folder without the app's checks, so a folder or a disk mounted or linked inside them is
+  deleted too. Before uninstalling that way, unmount or remove anything mounted or linked inside those folders, or use
+  the in-app uninstall in Settings (which before 0.6.0 crosses into other disks too, so there unmount first in every
+  case). On 0.2.0 to 0.5.0, never choose Full, or "Also delete the app folder" under Customize, if your data is
+  anywhere inside the app folder (by default its `data` folder): it is deleted too, although the app says it is kept.
+  Choose Minimal, or first close the app, copy the whole data folder elsewhere, and start the app again to uninstall.
+- **The script uninstall can miss the data folder you chose** (row 1333): Until 0.7.0, uninstall only from inside the
+  app, not with `./install.sh --uninstall`, `install.ps1 -Uninstall` or the uninstall icon. On 0.2.0 to 0.5.0, never
+  choose Full, or "Also delete the app folder" under Customize, if your data is anywhere inside the app folder (by
+  default its `data` folder): it is deleted too, although the app says it is kept. Choose Minimal, or first close the
+  app, copy the whole data folder elsewhere, and start the app again to uninstall. `./install.sh --uninstall`, and the
+  uninstall icon that runs it, does not look for your data in the folder you chose (from 0.4.0 on the first-launch
+  page, or with OO_DATA_DIR when you installed). If you answer yes to deleting your data, it deletes the app folder's
+  own `data` folder and says "Deleted data directory", while your library and signing keys are still in the folder you
+  chose. On Windows, `install.ps1 -Uninstall` looks only in the app folder's `data` folder, so data put elsewhere with
+  OO_DATA_DIR stays there. To delete your data, open the folder you chose (the `oo.env` file in the app folder names
+  it on Linux and macOS), move out anything of yours, then delete it; or use the app's own uninstall in Secure mode
+  first, which before 0.6.0 deletes everything in that folder, your own files too. Affected: 0.2.0 to 0.6.0 (Windows:
+  0.3.0 to 0.6.0). A fix is planned for 0.7.0.
+- **The script uninstall can delete your own files** (row 1324): `./install.sh --uninstall`, and the uninstall icon
+  that runs it, can delete your own files: if OO_DATA_DIR is set when it runs and names a folder that also holds files
+  of yours, answering yes twice to deleting the data deletes the whole folder, not only the app's files. Answer no
+  there if the folder it names holds anything of yours. The app's own uninstall in Secure mode removes only the app's
+  files from such a folder in 0.6.0; before 0.6.0 it deletes everything there, your own files too. Affected: 0.2.0 to
+  0.6.0. A fix is planned for 0.7.0.
+- **`install.ps1 -Uninstall -Yes` deletes your library without asking** (row 1325): On Windows, `install.ps1
+  -Uninstall -Yes` deletes the app folder's `data` folder, your library and signing keys included, without asking. To
+  keep your data, run it without `-Yes`. Affected: 0.3.0 to 0.6.0. A fix is planned for 0.7.0.
+- **The panic wipe can delete files outside the data folder** (row 1326): The panic wipe can delete files outside the
+  data folder: if a folder is mounted inside the data folder (on Linux, a bind mount), the wipe goes into it and
+  deletes the files at their real place. Up to 0.5.0 it also goes into another disk mounted there; 0.6.0 keeps another
+  disk but not a folder of the same disk. Before a panic wipe, unmount anything mounted inside the data folder.
+  Affected: 0.2.0 to 0.6.0. A fix is planned for 0.7.0.
+- **The release run can turn airplane mode off** (row 1410): The release run (Settings, Diagnostics) goes online after
+  its backup and test restores, possibly hours after you start it, and turns airplane mode off if you turned it on in
+  the meantime. If you start the release run, do not rely on airplane mode until it has finished; press Cancel to stop
+  the run first. Affected: 0.4.0 to 0.6.0. A fix is planned for 0.7.0.
+- **A panic wipe can leave the data folder behind** (row 1352): After a panic wipe, the data folder can still be
+  there. When your data is in the default place (the app folder's own `data` folder, or the app's folder in your home
+  folder), the wipe erases the library and the keys but usually leaves the folder, says it is not the app's own, and
+  leaves a Hugging Face sign-in token in `cache/huggingface` if you saved one. After a panic wipe, check that the data
+  folder is gone, delete what is left by hand, and revoke the token in your Hugging Face account. Affected: 0.6.0. A
+  fix is planned for 0.7.0.
+- **The Windows script uninstall also removes the Python it installed** (row 1334): On Windows, `install.ps1
+  -Uninstall` also removes, without asking, the Python the installer downloaded for your account
+  (Open-Omniscience\python-x64 in your local app data). If another copy of the app uses it, that copy stops working
+  until you run its installer again. Affected: 0.3.0 to 0.6.0. A fix is planned for 0.7.0.
+- **A Secure uninstall on Windows can leave your data without saying so on screen** (row 1323): On Windows, a Secure
+  uninstall can leave your data in place without telling you on screen, in one narrow case: the app runs on Python
+  3.12 or later, and the uninstall has to finish with an older Python on the computer. It then refuses the erase, and
+  only the file `.open-omniscience-uninstall.log` in your home folder says so. After a Secure uninstall on Windows,
+  read that file: if it says the erase may be incomplete, delete the data folder by hand. This comes from reading the
+  code, not from a test. Affected: 0.6.0. A fix is planned for 0.8.
+- **PDF pages left out without a notice** (row 1311): a page that is only an image, inside a PDF that also has text,
+  is skipped without a notice, wherever the app reads PDFs (files you import, laws you track, the IPCC summaries).
+  When a scanned PDF you import is read with the optional OCR extra, only its first 50 pages are read by default
+  (`OO_PDF_OCR_MAX_PAGES`), and a page that fails is skipped; neither is reported. In this release a page whose text
+  cannot be read is also skipped without a notice in an ordinary PDF; 0.7.0 is planned to refuse such a PDF as a whole
+  and say why (row 1276). Notices are planned for 0.8. Until then, compare a long or mixed PDF with its original. This
+  is in 0.2.0 to 0.6.0 (the IPCC summaries since 0.6.0).
+- **Custody records and annotations after a restore on a new machine** (rows 1304, 1307): a restore places a signing
+  key only when the backup holds both halves of its pair. The custody key has only one half unless post-quantum
+  signing was turned on with the optional library installed (it is off by default); the annotation key has only one
+  half if it was made without that library. Such a key is not placed and stays in the backup, so on a new machine old
+  custody records or old annotations read as signed by another installation. For custody records it is a false alarm,
+  never a false pass.
+- **Custody chain names in a backup** (row 1306): a backup can give its custody chains any name it likes; the name
+  proves nothing about who signed them.
+- **Changing the fetch mode while collection runs** (row 1349): turn on protected mode before starting collection, or
+  stop collection first. A change of the fetch mode takes effect when collection next starts. Cancel running downloads
+  before you switch. In 0.2.0 and 0.3.0, adding a web address, market imports and natural-hazard fetches may ignore
+  protected mode, on an encrypted library even after a restart; in 0.2.0 to 0.4.0 the same goes for checking Wikipedia
+  pages by hand. Update, or use airplane mode. This is in 0.2.0 to 0.6.0. A fix is planned for 0.7.0.
+- **A crafted feed can freeze the app** (row 1339): 0.2.0 to 0.6.0: a crafted feed can make the app stop responding
+  for a long time. Nothing is lost or sent; close and restart the app. A fix is planned for 0.7.0.
+- **Checking an untrusted image can start another program** (row 1340): 0.2.0 to 0.6.0: checking an image from someone
+  you do not trust can hand it to another program on computers that have Ghostscript installed. A fix is planned for
+  0.7.0.
+- **Annotations restored from a backup** (rows 1342, 1343): Treat the author shown for an annotation restored from a
+  backup as unverified, and if you restored a backup that was not yours, do not export annotations from that
+  installation until 0.8.
+- **Two watches with the same name stop an import** (row 1507): A backup cannot be imported when two watches have the
+  same name, in the backup or in the library receiving it. The app has no way to rename a watch: in that library, note
+  one watch's settings, delete it (its history goes too), then add it again under another name (and make the backup
+  again if the pair is in the backup). Nothing is lost: the import stops before it changes anything. This is in 0.3.0
+  to 0.6.0. A fix is planned for 0.7.0.
+- **A crafted backup can carry wrong article hashes** (row 1313): after you restore a backup made to mislead, the
+  methods appendix can print a wrong "Content SHA-256", and a genuine text can be skipped as already stored (0.2.0
+  on). "Record them, marked late" in the custody log can then sign a wrong hash (0.4.0 on). No verification passes
+  falsely. Restore only backups you trust.
+- **A dossier's signed file can be newer than its review** (row 1319): when the signed evidence file of an item's
+  dossier is saved, only the number of its articles (and of those left out) is compared with the review. If the
+  dossier's own names, totals or places change between the review and the save, the file holds the newer ones. Nor
+  does the save notice a signing key that was replaced since the review (row 1332): the message after saving shows the
+  key that signed. Compare the file with the dossier page, and the key with the review, after saving. Affected: 0.6.0
+  only.
+- **Evidence bundles and methods appendices from a search, in other languages** (row 1222): in 0.4.0 to 0.6.0, a
+  methods appendix or evidence bundle made from a search reads the query's words literally, while Search also adds
+  forms in other languages, so the file can hold fewer articles than Search listed. A fix is planned for 0.7.0.
+- **Backups marked Verified** (row 1031): in 0.4.0, 0.5.0 and 0.6.0 a backup marked Verified may have been re-read
+  from this computer's own cache, so a drive that stored different bytes might not show; parity and the checksums a
+  restore reads still check the drive. 0.7.0 is planned to say Written and re-read where it cannot read past the
+  cache.
+- **The "Show" choice in an analysis's article list** (row 1350): in the list of articles of an analysis, the "Show"
+  choice did not always do what it says: "Cited sources" did not narrow a search at all and showed every article, and
+  "Web articles" also listed cited, legal and (from 0.3.0) natural-hazard sources. The number of articles given for
+  that list was wrong in the same way; the other views of the analysis were not affected. This affects 0.2.0 to 0.6.0.
+- **Key file left by an interrupted export** (row 1331): An interrupted export could leave the signing key file and
+  your annotations unencrypted in a hidden folder on the backup drive. If an export was interrupted and none is
+  running, look in the export's dated folder for a hidden folder whose name starts with `.bak-build-` and delete it.
+  This is in 0.2.0 to 0.6.0.
+- **Airplane mode after pressing Update** (row 1411): If you switch airplane mode on after pressing Update, the update
+  still downloads once the app closes. This is in 0.6.0, the first version with the Update button.
+- **Publication times lost on some pages** (row 1406): an article whose web address contains a full date (such as
+  /2026/12/20/) is stored with that date at 00:00 UTC, even when its page states the exact time. The stored time can
+  be from about 14 hours late to 36 hours early, and where the date in the address is not the publication day, the
+  article is filed under the wrong day. A page that gives its time only in JSON-LD or a `<time>` element also loses
+  the time and keeps the day. "Who was first" statements (the echoed-story card, a source's novelty, a claim's
+  timeline) can therefore name the wrong outlet: do not rely on them for articles of the same day. In 0.2.0 to 0.5.0
+  the publication time of every web article is 00:00.
+- **Near-identical text is misjudged** (row 1402): The app can say that articles carry near-identical text when they
+  share only a passage, and can miss real copies. In our test at the level the Latest list uses, it joined 3 % of
+  pairs with an overlap of 10 % and 32 % of pairs with an overlap of 50 %, and missed 11 % of pairs with an overlap of
+  90 % (the overlap counts shared runs of five words). This affects: how the Latest list folds copies ("also reported
+  by N more"); the Home cards Echo chamber, One story N outlets, Lonely signal, Recycled claim, Disputed chronology,
+  Copypasta and Model legislation, with any copy of them pinned to a draft or saved in a bulletin; the
+  source-integrity desk, story prominence and the coordination line of a source profile; the near-identical groups in
+  Explore; near-identical laws; and, in 0.5.0 and 0.6.0, the number of independent paths in Claims, including in a
+  signed trail bundle. The "sharing host X" words on the Echo chamber card and the desk are also wrong: X is one
+  member's own website, not a shared one. Until you have the fix, open the articles before you rely on any of these.
+  The "near-identical copies" note at the top of an article you open is affected in 0.2.0 to 0.5.0 and not in 0.6.0,
+  which compares the texts exactly. Present in 0.2.0 to 0.6.0.
+- **The first-run guide goes online without the list of sites** (row 1404): On a first run, the guide's last step, "Go
+  online & start collecting", goes online with one click without listing the sites the app will contact or saying
+  whether they see your address. It lists only this computer's local network addresses. The airplane button's own
+  question shows the full list: to read it first, choose "Stay offline" in the guide, then press the airplane button.
+  This step is in 0.2.0 to 0.6.0; the button's full list exists from 0.4.0. Nothing is contacted before the click. A
+  fix is planned for 0.7.0.
+- **A saved proxy password that never worked**: If you ever saved a proxy address with a password that never worked,
+  change that password if you have shared a diagnostics file since. This is in 0.2.0 to 0.6.0.
+- **Importing a large analysed backup is slow** (row 1381): Importing a backup that carries its own analysis takes
+  longer than it should, and more so the larger the backup: on synthetic unencrypted data, 30,000 articles took about
+  14 minutes where a corrected version takes about 2. The imported data is not affected. The fix is planned for 0.7.0.
+  Affected: 0.6.0; 0.4.0 and 0.5.0 have a smaller form, which grows with the number of acronyms and names in the
+  backup.
+- **Prepared pages can freeze or close the app** (rows 1387 to 1389): A specially prepared web page, article or
+  Wikipedia page can make the app stop answering for a while, or run out of memory and close. No stored data is lost.
+  If it happens, start the app again. A fix is planned for a later version. Affected: 0.5.0 and 0.6.0 were checked;
+  earlier versions may be affected too.
+- **A press can be lost if the page closes at once** (row 1491): If you press airplane mode or confirm the emergency
+  wipe and close the page or the browser at that very moment while the app is busy, the press can be lost: the app
+  stays online, or nothing is erased. The airplane button changes at once, before the app has confirmed it. Keep the
+  page open until the message "Offline — every new network request is refused" appears, or until the result of the
+  wipe is shown. Stop collection is not affected. Affected: 0.2.0 to 0.6.0.
+- **Closing the app during an emergency wipe** (row 1358): An emergency wipe that takes longer than 30 seconds is cut
+  short if the app is closed meanwhile with the power button, or by logging out. Files can then be left, and a library
+  that is not encrypted can be left readable. Let the wipe finish before you close the app. Affected: 0.4.0 to 0.6.0.
+- **Temporary mode can leave its folder** (row 1392): `--ephemeral` keeps its data in a temporary folder, which is on
+  disk on most computers, not only in memory, and deletes it when you stop the app with Ctrl-C. Closing the terminal
+  window, or ending the launcher another way, leaves the folder behind (its name starts with oo-ephemeral-). Stop it
+  with Ctrl-C. Affected: 0.2.0 to 0.6.0.
+- **Unencrypted copies left after encrypting a library** (rows 1390, 1497): If you encrypted a library that already
+  had content, look in its data folder for older unencrypted copies: files named `pre-encrypt-….db` and
+  `pre-restore-….db`, and, if the library was repaired or rebuilt before you encrypted it,
+  `open_omniscience.damaged-….db` and `open_omniscience.pre-rebuild-….db` (delete those two only once your library
+  opens and works). In this release the encryption panel's "Every store is encrypted" says too much: it covers the
+  app's own stores, not these copies, and it does not mention the `pre-restore` ones. Delete a `pre-encrypt` file only
+  when the panel shows the store it is a copy of as encrypted; its name ends with that store's file name,
+  `open_omniscience.db` for your library. If an attempt to encrypt reported a failure, keep the file that attempt
+  made. Keep every `pre-restore` file made since the last import that completed and whose check found no problem; you
+  can delete the older ones. The app itself removes older `pre-restore` files, so copy one elsewhere if you may need
+  it. Do not delete `anchors.db` or the `keys` folder: the app uses them, and they can also be unencrypted. The files
+  are left in 0.2.0 to 0.6.0.
+- **The Full uninstall can delete a library placed in the app folder by hand** (row 1506): If you set `DATABASE_URL`
+  by hand so that your library is inside the app folder but outside its `data` folder, do not use the Full uninstall,
+  or Customize with "Also delete the app folder": they delete the library with the app folder, although the page says
+  your data is kept. If you put the library inside the app's `.venv` folder, every uninstall mode deletes it. Before
+  you uninstall, close the app, move the library file and the `-wal` and `-shm` files beside it out of the app folder,
+  and set `DATABASE_URL` to the new place. The installer never sets this, so most people are not concerned. Affected:
+  0.2.0 to 0.6.0 (before 0.6.0, from reading the code).
+- **A library kept elsewhere by hand after a Secure uninstall** (row 1499): If you set `DATABASE_URL` by hand so that
+  your library is outside the data folder, the Secure uninstall does not erase it, and neither the page nor the
+  uninstall log mentions it. The library file stays on the disk; if it is inside the app folder, it is deleted with
+  that folder but not overwritten first (see row 1506). The panic wipe (Settings) does delete it; a library that is
+  not encrypted is overwritten in full only from 0.6.0, and not on Windows. The installer never sets this, so most
+  people are not concerned. Affected: 0.2.0 to 0.6.0.
+- **A data folder set without a full path after a Secure uninstall** (row 1391): If you set `OO_DATA_DIR` by hand
+  without a full path, the Secure uninstall does not erase your data folder, and the uninstall log does not say so. In
+  0.2.0 to 0.5.0 it can instead erase a folder of the same name in your home folder. Give it a full path, starting
+  with `/` or a drive letter, before you uninstall. The installer always writes a full path. Affected: 0.2.0 to 0.6.0.
+- **What the files made to be sent can hold** (row 1234): The files made to be sent (the diagnostics archive, the
+  files the "Field data" button saves, the Bulletin preview report) can hold the names and search text of your saved
+  watches, the keyword themes you made, newsletter senders and subjects, and folder paths with your computer's user
+  name. Check every one of these files before sharing it. Affected: 0.2.0 to 0.6.0 (the Bulletin preview from 0.3.0,
+  the "Field data" files in 0.6.0).
+- **An import can change settings you never saved** (row 1487): Importing a backup can change settings you never saved
+  yourself: network and proxy settings, topic discovery, custody anchoring, automatic collection, AI settings and
+  preferences. This can happen even when the import ends with an error. Turn airplane mode on before you import a
+  backup, above all one someone else made, and keep it on until you have checked Settings, Safety and Custody.
+  Affected: 0.2.0 to 0.6.0.
+- **The wipe command in a terminal** (row 1403): Use the emergency wipe inside the app; on installs with a custom data
+  folder the terminal command `open-omniscience panic` may not erase the library, and can report success. Affected:
+  0.2.0 to 0.6.0.
+- **Folders on a network drive**: Opening a folder on a network drive makes your computer connect to it, even in
+  airplane mode.
+- **Search text in a local log** (row 1237): searches and exports write the search text into the local log file
+  `audit/api.log` in the app's own folder, which is not encrypted, with up to five older copies beside it (`api.log.1`
+  to `api.log.5`). Other logs in that `audit` folder can hold words you typed in the sources list or in topic
+  discovery. A panic wipe does not remove any of them. To remove them, close the app and delete the log files in the
+  `audit` folder. A fix that also removes past lines is planned for 0.7.0. This is in 0.2.0 to 0.6.0.
+- **Offline checkers misled on screen** (rows 1227, 1228): the offline checkers can be misled on screen by a crafted
+  bundle. In 0.2.0 to 0.6.0 (`scripts/verify_custody.py`, `scripts/verify_evidence.py`) and in 0.5.0 and 0.6.0
+  (`scripts/verify_claim_trail.py`), a crafted bundle can make the output show a line that reads "VERIFIED : True",
+  even above the real verdict. The exit code still gave the checker's own result: 0 means verified (for
+  `scripts/verify_custody.py`, 3 and 4 also mean verified, with a stated weakness), and any other code means not
+  verified. A fix is planned for 0.7.0. Until then, trust the exit code, not the text on screen. Exit code 0 does not
+  say who made the bundle: compare the signer's key with the one you got from that person another way.
+- **An error after quitting** (row 1285): 0.2.0 to 0.6.0: quitting while the startup upkeep was still running could
+  end the app with an error after its clean shutdown (the app's error window; on macOS, 'Python quit unexpectedly').
+  The error came after the app had saved and closed its data; no data loss from it is known. A fix is planned for
+  0.7.0.
+- **Dossier evidence bundles that fail their own check** (row 1263): a dossier evidence bundle whose places carry a
+  country code fails its own signature check ("manifest altered"), although nothing was altered; the bundle is not
+  evidence of tampering by itself. This is in 0.6.0 only. A fix is planned for 0.7.0; export the bundle again there.
 
 ### Updating from 0.5.0
 
@@ -464,6 +1113,22 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
 
 ### Security
 
+- **Update before you collect again, above all if you use protected mode** (row 1328): in versions 0.2.0 to 0.5.0, a
+  feed on a hostile or tampered website could make the app read a file on your computer, stop working, or contact
+  another address directly, outside the Tor or proxy connection you had set. We know of no case where this was used.
+  Until you update, turn on airplane mode or stop collecting. Fixed in this version.
+- **Names looked up outside the proxy** (row 1327): in 0.2.0 to 0.5.0, website names could be looked up over your own
+  connection, outside the proxy, even in protected mode: in 0.2.0 with any proxy, and from 0.3.0 with one typed as
+  socks5://, socks4:// or http://. In protected mode the app now leaves every website name to the proxy. Until you
+  update: in 0.2.0 to 0.4.0, use airplane mode; in 0.5.0, for Tor, type socks5h://127.0.0.1:9050. Fixed in this
+  version.
+- **A proxy that needs a password** (row 1327 follow-up): if you are on 0.2.0 to 0.5.0 and your proxy needs a user
+  name and password, use airplane mode until you update, then change that proxy password, because others may have seen
+  it. Fixed in this version.
+- **Who an imported annotation is from** (row 1316): imported annotation records are read more strictly. In 0.2.0 to
+  0.5.0, treat who an imported annotation says it is from as unverified until you update. After updating, look at your
+  imported authors in the annotations panel, which now shows each one with their whole key, and remove any you do not
+  know. Fixed in this version.
 - **Restoring a backup someone else made, or one that was altered** (#2541): in 0.3.0, 0.4.0 and 0.5.0 such a backup
   could place a file that runs code the next time the optional vLLM server starts or is installed, and more broadly
   could write files into your data folder under names the app did not expect and add lines to existing files
@@ -504,6 +1169,37 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   A signed evidence bundle or methods appendix made from a search no longer signs an article that was set aside, or
   whose source's delete opened, while it was being made: it is left out and counted, or the save is refused (row
   1197; for a source being deleted, builds after 0.5.0 only).
+- **Your data stays when a Full uninstall removes the app folder** (row 524): in 0.2.0 to 0.5.0, the Full uninstall,
+  and "Also delete the app folder" under Customize, deleted the app folder with your data inside it, library and
+  signing keys included, although the app said your data was kept. Now a data folder or columnar store inside the app
+  folder is kept whole, and the preview names what is kept. If you still run 0.2.0 to 0.5.0 and your data is anywhere
+  inside the app folder (by default its `data` folder), choose Minimal, or first close the app, copy the whole data
+  folder elsewhere, and start the app again to uninstall.
+- **Uninstall on a pip install** (row 1288): in 0.2.0 to 0.5.0, if you installed the app with pip from a wheel or
+  source archive on the Releases page, rather than with git and install.sh, the Full and Secure uninstall modes
+  deleted the whole Python packages folder the app was installed into, with every other package in it. Now the app
+  folder is deleted only when it holds the app's own install files and is not, nor holds, a Python packages folder or
+  the Python environment the app is running from, nor sits inside that Python's installation folder, nor is or holds
+  your home folder or a drive's root; otherwise it is kept, and the preview, the confirmation and the result say so
+  and why. On a pip install they show the command that removes the app: `pip uninstall open-omniscience`. Installs
+  made with git and install.sh, or with the offline installer, were not affected. With 0.2.0 to 0.5.0, remove a pip
+  install with `pip uninstall open-omniscience` only, never with the app's Full or Secure mode.
+- **Uninstall and other disks** (row 1289): in 0.2.0 to 0.5.0: Uninstalling can delete files on another disk. On Linux
+  and macOS, if a folder or a disk is mounted inside the app folder, the app's virtualenv or (Secure mode) the data
+  folder, the uninstall goes into it and deletes what is there; Secure mode also overwrites it. On Windows, Secure
+  mode does the same with a junction or a mounted drive folder inside the data folder. Before uninstalling, unmount or
+  remove anything mounted or linked inside those folders. Fixed in 0.6.0 for the in-app uninstall (Settings, or
+  declining the legal terms): anything inside those folders that is on another disk or file system, a mount point, or
+  on Windows a junction or volume mount point, is kept untouched (on Windows, from reading the code and the
+  Windows-only tests, which do not run on every change), and the preview and the uninstall log name it (in Secure mode
+  your data folder and columnar store themselves are still wiped wherever they are, as you chose them).
+- **Key files read with a bound** (row 1293): in 0.2.0 to 0.5.0, a key file placed in the app's data folder could make
+  an evidence export, a methods appendix with its bundle, or a custody signature take minutes before the app refused
+  it (a large RSA key costs minutes of prime checks, and a password-protected key can name billions of derivation
+  rounds); builds after 0.5.0, never a tagged release, could do the same while importing a backup that carried such a
+  key file. A key file is now refused before it is parsed when it is over 2,048 bytes, is not in a form this app
+  writes, or names more than 100,000 derivation rounds, and a backup's carried key is checked once per backup and left
+  out with the reason.
 - **Turning on encryption while the app was saving** (#2682): in 0.2.0 to 0.5.0 on Linux and macOS, turning on
   encryption while the app had a store open could lose what the app saved to that store in the moments right after,
   and could stop the app at that moment. If you turned encryption on while the app was idle, there is nothing to do.

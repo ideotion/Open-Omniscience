@@ -153,6 +153,9 @@
     const when = v.valid_from || "—";
     let s = when + " · " + t(v.label || "a revision");
     if (v.delta_bytes != null) s += " · " + tf("{n} bytes", { n: ooLtrIsolate((v.delta_bytes > 0 ? "+" : "") + v.delta_bytes) });
+    // R1136: a law version that only reordered the text has a 0 delta; it never reads as no change.
+    if (v.reorder === "reordered") s += " · " + t("reordered; order not compared");
+    else if (v.reorder === "moved") s += " · " + t("lines moved; none added or removed");
     if (!v.has_text) s += " · " + t("text not stored");
     return s;
   }
@@ -251,7 +254,9 @@
         ? t("The two versions are identical.")
         : tf("Lines changed: {changed} · added: {added} · removed: {removed}", { changed: c.changed, added: c.added, removed: c.removed });
       const cut = c.truncated ? ` · ${_esc(tf("{n} more rows not shown", { n: c.omitted_rows }))}` : "";
-      return `<p class="ov-muted">${_esc(tally)}${cut}</p><div class="ov-grid" role="table">${head}${body}</div>`;
+      // Row 1280: blocks the time bound left unaligned are said to be so, never shown as an alignment.
+      const rough = c.unaligned_lines ? `<p class="ov-muted">${_esc(tf("{n} changed lines were not aligned line by line (the time bound was reached): they are paired by position, or shown removed and then added, so these counts are not exact.", { n: c.unaligned_lines }))}</p>` : "";
+      return `<p class="ov-muted">${_esc(tally)}${cut}</p>${rough}<div class="ov-grid" role="table">${head}${body}</div>`;
     }
 
     // «Add to corpus» (R52) for ONE version: what the add answered, or what the payload

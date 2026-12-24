@@ -53,7 +53,7 @@ METHOD = (
 CAVEAT = (
     "A larger or denser area has more places of every kind, so a count mostly shows size; the share of the area's own places is offered "
     "beside it. A missing tag means OpenStreetMap does not record it, not that the place has none. A country the lane does not hold is not "
-    "on this map, and that is a choice of what was downloaded, not a finding."
+    "on this map: that shows only what was read into the map data, and is not a finding."
 )
 
 

@@ -81,7 +81,8 @@ interfaces locales antes de que salga cualquier solicitud.
 ./install.sh --check        # health report: Python, data dir, database, LLM, launcher
 #   (same as: open-omniscience doctor)
 ./install.sh --uninstall    # remove the virtualenv + launcher; your data is kept
-                            #   (it asks separately, defaulting to NO, before deleting data)
+                            #   (it asks separately, defaulting to NO, before deleting data,
+                            #   and only offers it for a folder the app does not share with you)
 ```
 
 ---
@@ -127,7 +128,9 @@ open-omniscience                   # serve at http://127.0.0.1:8000
 ```
 
 Variables de entorno útiles: `OO_DATA_DIR` (dónde residen la base de datos SQLite + los datos), `OO_HOST`/`OO_PORT`,
-`OO_FETCH_MIN_INTERVAL` (pausa de cortesía por host, en segundos).
+`OO_FETCH_MIN_INTERVAL` (pausa de cortesía por host, en segundos), `OO_AUDIT_DIR` (la carpeta de registros de la aplicación,
+`audit/` en la carpeta de la aplicación por defecto; el borrado de emergencia borra allí los archivos de registro de la aplicación, y también en el propio `audit/` de la carpeta de la aplicación;
+en un checkout de git, cada archivo del nivel superior de ese `audit/` propio).
 
 ### En Tails
 
@@ -249,8 +252,8 @@ defecto** y **no hay recuperación** posible si pierde la frase de contraseña. 
 | `-NoPython` | Nunca instala Git/Python automáticamente; en su lugar falla con instrucciones |
 | `-NoLauncher` | Omite los accesos directos del Escritorio / menú Inicio |
 | `-Check` | Informe de estado (igual que `open-omniscience doctor`) |
-| `-Uninstall` | Elimina `.venv` + los lanzadores; los datos se conservan salvo confirmación aparte |
-| `-Yes` | Responde sí a las preguntas (modo desatendido) |
+| `-Uninstall` | Elimina `.venv` + los lanzadores; los datos se conservan salvo que usted confirme dos veces con el teclado |
+| `-Yes` | Responde sí a las preguntas (modo desatendido); nunca para borrar datos |
 
 Solo `analysis` está demostrado en Windows por la CI. Si el conjunto predeterminado más completo no se
 instala, el script **recurre a `analysis` y lo indica**, en lugar de fallar
@@ -333,7 +336,7 @@ cd $HOME\Open-Omniscience
   `%LOCALAPPDATA%\Open-Omniscience\python-x64`, sin necesidad de elevación de privilegios, ni de cambiar PATH,
   ni de ninguna entrada en el registro. Se ubica **fuera** del repositorio clonado a propósito: es un recurso de la
   máquina, por lo que sobrevive a la eliminación de la carpeta de la aplicación (de lo contrario, el `.venv` construido sobre él
-  dejaría de funcionar) y un segundo repositorio clonado con `-Path` lo reutiliza. `-Uninstall` lo elimina. Una discrepancia del hash, o una
+  dejaría de funcionar) y un segundo repositorio clonado con `-Path` lo reutiliza. `-Uninstall` lo deja y lo nombra. Una discrepancia del hash, o una
   versión para la que nuget no certifica ningún hash, provoca un **rechazo**.
 
   Si fallan todos los escalones, el proceso se detiene indicándole la solución con una sola descarga, no una compilación
@@ -472,8 +475,13 @@ curl -X PUT -H "$H" http://127.0.0.1:8000/api/custody/settings \
 curl -X POST -H "$H" http://127.0.0.1:8000/api/custody/log -H 'Content-Type: application/json' \
   -d '{"item_id":"article:1","item_hash":"<sha256>","action":"ingest"}'
 curl -X POST -H "$H" 'http://127.0.0.1:8000/api/custody/export' > custody-bundle.json  # offline-verifiable
-python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified
+python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified (3 = older, weaker format)
 ```
+Si la clave de firma cambió y la clave anterior no pudo responder por ella (claves vueltas a crear tras una
+restauración o una carpeta de claves perdida, una clave poscuántica vuelta a crear, o la firma poscuántica desactivada antes de la
+0.5.1), la comprobación se niega hasta que añada `--accept-unendorsed-rotation`. Entonces sale con 4 y dice que el
+cambio no estaba avalado: aceptarlo no demuestra nada sobre quién hizo ese cambio, así que úselo solo si
+sabe por otra vía por qué cambió la clave y qué clave la sigue.
 Modelo completo, modelo de amenazas y advertencias de privacidad: [USER_MANUAL.md](USER_MANUAL.md).
 
 ---

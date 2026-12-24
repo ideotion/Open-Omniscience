@@ -447,7 +447,9 @@
         : ((x, v) => x.replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null) ? String(v[k]) : m));
       const off = r.skipped_offline || 0;
       const offLine = off
-        ? `<div><span class="pill warn">offline</span> <span class="muted">${esc(tf("{n} not fetched (airplane mode)", {n: fmtNum(off, 0)}))}</span></div>`
+        ? (r.fetch_mode_changed
+          ? `<div><span class="muted">${esc(tf("{n} not fetched (the fetch mode changed or could not be read)", {n: fmtNum(off, 0)}))}</span></div>`
+          : `<div><span class="pill warn">offline</span> <span class="muted">${esc(tf("{n} not fetched (airplane mode)", {n: fmtNum(off, 0)}))}</span></div>`)
         : "";
       const fails = (r.results || []).filter(x => x.status !== "imported");
       if (!fails.length) return offLine;
@@ -475,6 +477,7 @@
           : ((x, v) => x.replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null) ? String(v[k]) : m));
         toast(tf("Retry finished — new points: {n} · still failing: {k}", {
           n: fmtNum(r.points_imported || 0, 0), k: fmtNum(r.failed || 0, 0) }));
+        if (r.fetch_mode_changed) toast(ooFetchModeStopText(), "warn");
         _renderFeedVerdicts(elId, r, category);
       } catch (e) { const msg = e.message; if (el) ooLive(el, () => msg); }
     }
@@ -495,7 +498,7 @@
               `${esc(x.key || x.symbol)} <span class="muted">(${esc(x.detail || x.status)})</span>`).join(" · ")
           : "";
         await loadIndicesBoard();
-        toast("Indices updated.");
+        if (r.fetch_mode_changed) toast(ooFetchModeStopText(), "warn"); else toast("Indices updated.");
       } catch (e) { st.textContent = ""; toast(_failMsg("Load failed: {error}", e), "err"); }
       finally { btn.disabled = false; }
     }
@@ -1710,7 +1713,7 @@
         for (const k in MKT_PRICES) delete MKT_PRICES[k];
         await loadDashboard();
         if (_mktConfigLoaded) loadFeeds();
-        toast("Market data loaded.");
+        if (r.fetch_mode_changed) toast(ooFetchModeStopText(), "warn"); else toast("Market data loaded.");
       } catch (e) { status.textContent = ""; toast(_failMsg("Load failed: {error}", e), "err"); }
       finally { btn.disabled = false; }
     }

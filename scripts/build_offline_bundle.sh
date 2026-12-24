@@ -114,6 +114,7 @@ PIP_TMP="$OUT_ROOT/.pip-build"
 mkdir -p "$PIP_TMP"
 export TMPDIR="$PIP_TMP"
 PIP_OPTS="--retries 5 --timeout 60"
+export NETRC=/dev/null   # pip would send a login saved in ~/.netrc
 
 # --------------------------------------------------------------------------- #
 # 1. The pip bootstrap trio.

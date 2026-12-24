@@ -334,7 +334,7 @@
       acts.push('<button class="tbtn" data-tm="resume" data-id="' + esc(j.id) + '">' + esc(t("Resume")) + "</button>");
     // The bulk summary & translation queue and the Insights backlog drain (R600's second PR):
     // the actions the server lists, drawn as listed; local work, so a resume asks nothing.
-    if (j.kind === "llm-bulk-queue" || j.kind === "insights-backlog" || j.kind === "reindex-backlog") {
+    if (j.kind === "llm-bulk-queue" || j.kind === "insights-backlog" || j.kind === "mention-places" || j.kind === "reindex-backlog") {
       var sa = Array.isArray(j.actions) ? j.actions : [];
       if (sa.indexOf("resume") >= 0)
         acts.push('<button class="tbtn" data-tm="resume" data-local="1" data-id="' + esc(j.id) + '">' + esc(t("Resume")) + "</button>");
@@ -748,8 +748,10 @@
   function covFailedHover(r) {
     // R848: a failed check shows its reason class (the HTTP status the record kept, or none), never an address.
     var v = r || {};
-    return tf("{http_4xx} HTTP 4xx \u00b7 {http_5xx} HTTP 5xx \u00b7 {none} no HTTP status (a network error or a refusal) \u00b7 {other} other",
+    var said = tf("{http_4xx} HTTP 4xx \u00b7 {http_5xx} HTTP 5xx \u00b7 {none} no HTTP status (a network error or a refusal) \u00b7 {other} other",
       { http_4xx: v.http_4xx || 0, http_5xx: v.http_5xx || 0, none: v.no_http_status || 0, other: v.other || 0 });
+    // Row 1341: named only when there is one, since most installs never see it.
+    return v.not_parsed ? said + " \u00b7 " + tf("{n} answered but not read by the app (unreadable, or past its own time, memory or size limit)", { n: v.not_parsed }) : said;
   }
   function covPct(part, total) { return total ? Math.round(100 * part / total) : 0; }
   function covBar(x) {

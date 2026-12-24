@@ -207,7 +207,7 @@ def test_with_nothing_pending_an_encrypted_library_is_refused_as_done(route, mon
     _pending(monkeypatch, [])
     with pytest.raises(HTTPException) as refused:
         unlock_mod.encrypt_db(_body())
-    assert refused.value.status_code == 409 and refused.value.detail == "every store is already encrypted"
+    assert refused.value.status_code == 409 and refused.value.detail == unlock_mod.NOTHING_LEFT
 
 
 def test_encrypted_is_true_only_when_every_store_is(route, monkeypatch):
@@ -461,12 +461,12 @@ def test_every_new_sentence_is_keyed_in_every_locale_and_the_page_uses_the_statu
         encrypt_tool.NOT_THIS_KEY,
         encrypt_tool.ALREADY_ENCRYPTED_IN_USE,
         unlock_mod.FINISH_NEEDS_THE_SAME_PASSPHRASE,
-        "every store is already encrypted",
-        "Every store is encrypted.",
+        unlock_mod.NOTHING_LEFT,
+        "Your library, its custody log and its source stores are encrypted.",
         "Source store ({kind})",
     ]
     js = (root / "app-backup.js").read_text(encoding="utf-8")
-    for k in ("Every store is encrypted.", "Source store ({kind})", "Not finished: {n} store(s)", "Plaintext pre-encrypt copies"):
+    for k in ("Your library, its custody log and its source stores are encrypted.", "Source store ({kind})", "Not finished: {n} store(s)", "Plaintext pre-encrypt copies"):
         assert k in js
     assert "if (r && r.encrypted)" in js, "the success toast says encrypted only when every store is"
     for loc in sorted((root / "locales").glob("*.json")):

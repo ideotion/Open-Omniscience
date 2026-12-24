@@ -414,11 +414,14 @@ def _kill_switch_active() -> bool:
 def _reraise_refusal(exc: BaseException) -> None:
     """Turn the guarded path's refusals into the named ones; any other failure returns to be counted."""
     from src.safety.fetcher import NetworkBlocked, TransportUnavailable
+    from src.safety.transport_watch import TransportStopped
 
     if isinstance(exc, NetworkBlocked):
         raise AirplaneRefusal(f"network refused: {record_text(exc)}") from None
     if isinstance(exc, TransportUnavailable):
         raise TransportRefusal(f"the operator's transport is unavailable: {record_text(exc)}") from None
+    if isinstance(exc, TransportStopped):  # row 1349: the setting changed during the build, not an answer of the server's
+        raise TransportRefusal(f"the fetch mode changed: {record_text(exc)}") from None
 
 
 def _asks_to_wait(res: GetResult) -> bool:

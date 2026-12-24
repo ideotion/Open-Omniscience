@@ -28,11 +28,12 @@ _ROOT = Path(__file__).resolve().parent.parent
 _STATIC = _ROOT / "src" / "static"
 #: Everything on the server that opens the network, by the function it sits in.
 _SERVER = {
-    ("src/api/system.py", "set_network_mode"), ("src/api/system.py", "unattended_start"),
+    ("src/api/system.py", "set_network_mode_route"), ("src/api/system.py", "set_network_mode"),
+    ("src/api/system.py", "unattended_start"), ("src/api/system.py", "go_online_unless_stopped_since"),
     ("src/api/scheduler.py", "_start_opening_the_network"), ("src/api/scheduler.py", "scheduler_start"),
     ("src/api/scheduler.py", "scheduler_run_now"), ("src/monitoring/release_run.py", "_arm_soak"),
 }
-_OPENERS = re.compile(r"clear_kill_switch\w*|_start_opening_the_network|set_network_mode|unattended_start")
+_OPENERS = re.compile(r"clear_kill_switch\w*|_start_opening_the_network|set_network_mode|unattended_start|go_online_unless_stopped_since")
 #: The addresses that reach them, and the AI-install window's (a question of its own, airplane mode stays on).
 _ADDRESS = re.compile(r"/api/(?:(system/network|system/unattended/start|scheduler/start|scheduler/run-now|system/egress-window)"
                       r"|diagnostics/(release-run(?:/resume)?))(?![\w/-])")
@@ -40,6 +41,7 @@ _ADDRESS = re.compile(r"/api/(?:(system/network|system/unattended/start|schedule
 #: step itself. "reads" / "goes offline": opens nothing, which its test below checks from the call's own options.
 _PAGE = {
     ("app-backup.js", "firstRun", "scheduler/run-now"): "asks",
+    ("app-backup.js", "panicWipe", "system/network"): "reads",
     ("app-sources.js", "schedulerStart", "scheduler/start"): "asks",
     ("app-sources.js", "schedulerRunNow", "scheduler/run-now"): "asks",
     ("app-diagnostics.js", "unattendedStart", "system/unattended/start"): "asks",
@@ -109,6 +111,8 @@ def _page_sites() -> dict[tuple[str, str, str], list[str]]:
     sites: dict[tuple[str, str, str], list[str]] = {}
     for rel, js in _scripts().items():
         for m in _ADDRESS.finditer(js):
+            if rel == "oo-token.js" and re.match(r"""["']: 1\b|["'] (?:&&|\?)""", js[m.end():]):
+                continue   # it passes on what another script asks for: the address is a table's key or a comparison there, never a call
             names = re.findall(r"function (\w+)\s*\(", js[: m.start()])
             sites.setdefault((rel, names[-1] if names else "?", m.group(1) or m.group(2)), []).append(js[m.start(): m.start() + 170])
     return sites
@@ -121,7 +125,7 @@ def test_every_page_function_that_reaches_the_network_switch_is_known():
         for call in sites[(rel, name, address)]:
             sends = re.match(r"""[^"']*["'],\s*\{\s*method\s*:""", call)
             if kind == "reads":
-                assert re.match(r"""[^"']*["'](?:\)|, \{ polled: true \}\))""", call), f"{name} names {address} with options of its own: {call}"
+                assert re.match(r"""[^"']*["'](?:\)|, \{ polled: true \}\)|, \{ooNow: true\}\))""", call), f"{name} names {address} with options of its own: {call}"
             else:
                 assert sends, f"{name}: the call's options are written where this test can read them: {call}"
                 opens = re.search(r"(?:online|open)\s*:\s*true", call)

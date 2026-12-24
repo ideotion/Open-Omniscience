@@ -130,30 +130,62 @@ def test_the_signing_keys_are_still_wrapped_by_the_taken_key_passphrase(taken):
     assert signing._passphrase() == KEY_PASS.encode("utf-8")
 
 
-def test_a_data_drive_restart_hands_the_new_process_what_was_taken_and_nothing_else(taken, monkeypatch):
-    """MUTATION TARGET: ``_restart_process`` going back to ``os.execv``, which hands the new process the environment as it is NOW:
-    one without the passphrase, so a scripted install would come back up locked."""
+class _Restarted(BaseException):
+    """What the stand-ins raise where the real call never comes back."""
+
+
+def _restart(monkeypatch, system: str) -> dict:
+    """``_restart_process`` as ``system`` runs it, on any machine, with what it would start seen instead of started: POSIX replaces
+    the process, Windows runs the app as a child of the waiting page and ends with its status."""
     from src.safety import data_volume
 
     seen: dict = {}
+
+    class Child:
+        def __init__(self, argv, env):
+            seen.update(exe=argv[0], argv=argv, env=env)
+
+        def wait(self):
+            return 7
+
+    def replace(exe, argv, env):
+        seen.update(exe=exe, argv=argv, env=env)
+        raise _Restarted
+
+    def leave(status):
+        seen["status"] = status
+        raise _Restarted
+
+    monkeypatch.setattr(subprocess, "Popen", Child)
+    scope_os(monkeypatch, data_volume, name=system, execve=replace, _exit=leave)
+    if system == "nt":
+        with pytest.raises(OSError, match="cannot replace a running process"):
+            data_volume._restart_process()  # a running app: its caller shuts it down, nothing is started
+        assert not seen
+    with pytest.raises(_Restarted):
+        data_volume._restart_process(wait=True)
+    assert seen["exe"] == sys.executable == seen["argv"][0] and seen.get("status") == (7 if system == "nt" else None)
+    return seen
+
+
+@pytest.mark.parametrize("system", ["posix", "nt"])
+def test_a_data_drive_restart_hands_the_new_process_what_was_taken_and_nothing_else(taken, monkeypatch, system):
+    """MUTATION TARGET: ``_restart_process`` going back to ``os.execv``, which hands the new process the environment as it is NOW:
+    one without the passphrase, so a scripted install would come back up locked."""
     monkeypatch.setenv("OO_TEST_KEEP", "kept")
-    scope_os(monkeypatch, data_volume, execve=lambda exe, argv, env: seen.update(exe=exe, argv=argv, env=env))
-    data_volume._restart_process()
+    seen = _restart(monkeypatch, system)
     assert seen["env"]["OO_DB_PASSPHRASE"] == PASS and seen["env"]["OO_KEY_PASSPHRASE"] == KEY_PASS and seen["env"]["OO_TEST_KEEP"] == "kept"
     import os
 
     assert "OO_DB_PASSPHRASE" not in os.environ, "this process's own environment is untouched"
 
 
-def test_a_key_typed_into_the_unlock_page_is_not_handed_to_the_restarted_process(monkeypatch):
-    from src.safety import data_volume
-
+@pytest.mark.parametrize("system", ["posix", "nt"])
+def test_a_key_typed_into_the_unlock_page_is_not_handed_to_the_restarted_process(monkeypatch, system):
     monkeypatch.setattr(S, "_TAKEN", {})
     monkeypatch.delenv("OO_DB_PASSPHRASE", raising=False)
     monkeypatch.setattr("src.database.connect._passphrase", "typed-into-the-page-91")
-    seen: dict = {}
-    scope_os(monkeypatch, data_volume, execve=lambda exe, argv, env: seen.update(env=env))
-    data_volume._restart_process()
+    seen = _restart(monkeypatch, system)
     assert "typed-into-the-page-91" not in repr(seen["env"]) and "OO_DB_PASSPHRASE" not in seen["env"]
 
 

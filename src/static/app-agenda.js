@@ -1180,11 +1180,12 @@
           : await api(`/api/events/feeds/${encodeURIComponent(id)}/verify`, {method: "POST"});
         if (r && r.skipped_offline) {
           // The kill switch refused the fetch: no verdict was stored and the feed was not checked, so no "Checked." (invariant #14e).
+          if (r.fetch_mode_changed) { toast(ooFetchModeStopText(), "warn"); return; }
           toast(_bulT("Airplane mode is on: nothing was fetched. Click the plane in the top bar to go online, then try again."), "warn");
           return;
         }
         toast(action === "import" ? "Imported." : "Checked.", "ok");
-      } catch (e) { toast(e.message, "err"); }
+      } catch (e) { toast(ooFetchModeWords(e.message), "err"); }
       loadFeedDir();
     }
     // NOTE: the "Verify next 25" button is gone (ruling 10/11, 2026-07-31) —
@@ -1225,7 +1226,7 @@
         toast(`${r.added} / ${r.events_in_file}`, "ok");
         $("ics-url").value = ""; $("ics-name").value = "";
         renderUserCalendars(); _agendaMaybeReload();
-      } catch (e) { toast(e.message, "err"); }
+      } catch (e) { toast(ooFetchModeWords(e.message), "err"); }
       finally { btn.disabled = false; }
     }
     async function renderUserCalendars() {
