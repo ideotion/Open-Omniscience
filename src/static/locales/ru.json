@@ -8470,7 +8470,7 @@
   "not fetched yet": "ещё не загружено",
   "not installed": "не установлено",
   "not installed, not contacted": "не установлено, без обращения к нему",
-  "not judged against this bar yet": "ещё не оценивается по этому порогу",
+  "not judged against this bar yet": "ещё не оценено по этому порогу",
   "not macOS (platform.system() = {system})": "не macOS (platform.system() = {system})",
   "not mapped": "не сопоставлено",
   "not measurable here": "здесь не измеряется",
