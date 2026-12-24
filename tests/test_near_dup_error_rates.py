@@ -147,10 +147,8 @@ def test_the_manifest_says_which_method(manifest, status):
     got = cb._near_identical(manifest)
     assert got["near_identical"] == status
     assert bool(got["notes"]) is (status != "this_version")
-    if status == "other":  # the signer's text never enters the app's sentence unless it is a plain identifier
-        name = manifest["near_identical_method"]
-        assert got["near_identical_name"] == ("a-later-one" if name == "a-later-one" else "unnamed")
-        assert f"({got['near_identical_name']})" in got["notes"][0]
+    if status == "other":  # the signer's text never enters the app's sentence
+        assert got == {"near_identical": "other", "notes": [cb.OTHER_NEAR_IDENTICAL]}
 
 
 def test_an_altered_bundle_says_nothing_about_its_method():
@@ -225,7 +223,7 @@ def test_the_card_types_are_every_producer_that_uses_the_detector():
     assert found == NEAR_IDENTICAL_CARD_TYPES
 
 
-def test_a_pinned_card_from_the_earlier_method_is_kept_marked_and_replaced_when_pinned_again(tmp_path, monkeypatch):
+def test_a_pinned_card_from_the_earlier_method_is_kept_and_marked(tmp_path, monkeypatch):
     monkeypatch.setenv("OO_DATA_DIR", str(tmp_path))
     old = _echo(**_OLD)
     draft_store.add_card(old, note="my note")
@@ -234,22 +232,13 @@ def test_a_pinned_card_from_the_earlier_method_is_kept_marked_and_replaced_when_
     md = draft_store.export_markdown()
     assert EARLIER_NEAR_IDENTICAL_CARD in md and EARLIER_SHARED_HOST in md and old["summary"] in md
 
+    # An Echo chamber card is named after its sources only, so the same id can be another story: the saved copy and its note stay.
+    draft_store.add_card(_echo(id=old["id"], title="Another story", article_ids=["5"]))
+    (item,) = draft_store.load_draft()["items"]
+    assert item["card"] == old and item["note"] == "my note"
+    draft_store.remove_card(old["id"])
     draft_store.add_card(_echo())
-    (item,) = draft_store.draft_view()["items"]
-    assert item["card"] == _echo(created_at=item["card"]["created_at"]) and item["note"] == "my note" and "notes" not in item
-    assert "earlier" not in draft_store.export_markdown()
-    draft_store.add_card(old)  # a page left open since before the update cannot bring the old text back
-    assert draft_store.load_draft()["items"][0]["card"] == item["card"]
-
-
-def test_a_pinned_card_is_replaced_only_by_the_same_kind_of_card_from_the_method_in_use(tmp_path, monkeypatch):
-    monkeypatch.setenv("OO_DATA_DIR", str(tmp_path))
-    old = _echo(**_OLD)
-    draft_store.add_card(old)
-    for posted in ({"type": "rising"}, {"type": "copypasta"}, {"type": ["echo_chamber"]}, {"near_identical_method": "made-up"},
-                   {"near_identical_method": 1}):
-        draft_store.add_card(_echo(id=old["id"], **posted))
-        assert draft_store.load_draft()["items"][0]["card"] == old, posted
+    assert "notes" not in draft_store.draft_view()["items"][0] and "earlier" not in draft_store.export_markdown()
 
 
 @pytest.mark.parametrize("item", [None, "x", {}, {"card": None}, {"card": []}, {"card": {"type": ["echo_chamber"]}},
@@ -280,6 +269,9 @@ def test_the_evidence_archive_of_a_saved_edition_says_which_cards_used_the_earli
     text = readme(new, rising, {"type": "echo_chamber", "cards": [_echo(**_OLD)] * 2})
     assert text.count(EARLIER_NEAR_IDENTICAL_CARD) == 1 == text.count(EARLIER_SHARED_HOST)
     assert "cannot be recomputed as they stand: echo chamber." in text
+    for damaged in (None, 3, {"type": "echo_chamber", "cards": 3}, {"cards": [None]}):  # a hand-edited edition still exports
+        assert "earlier" not in readme(damaged)
+    assert _readme({"sections": [{"types": 5}]}, period, 3)
 
 
 def test_a_saved_bulletin_with_a_type_that_is_not_text_still_prints():

@@ -2974,10 +2974,10 @@ con B, B con C) forman un solo grupo aunque A y C sean diferentes. Puede repetir
 `python scripts/near_dup_error_table.py`.
 
 Los cambios pequeños repartidos por un texto reducen deprisa el solapamiento: si cambia una palabra
-de cada veinte, queda alrededor del 60 %, así que esa copia no se une con 0,7. El chino y el japonés
-se escriben sin espacios, de modo que ahí una secuencia son cinco tramos de texto entre signos de
-puntuación, y una copia editada se pasa por alto más a menudo. En hindi y bengalí las palabras
-también se cortan en los signos vocálicos, así que las secuencias son más cortas.
+de cada veinte, queda alrededor del 60 %, así que esa copia normalmente no se une con 0,7. El chino
+y el japonés se escriben sin espacios, de modo que ahí una secuencia son cinco tramos de texto entre
+signos de puntuación, y una copia editada se pasa por alto más a menudo. En hindi y bengalí las
+palabras también se cortan en los signos vocálicos, así que las secuencias son más cortas.
 
 **Desde la versión 0.2.0 hasta esta corrección, la aplicación usaba un método anterior con errores
 mucho mayores.** En la misma prueba, con 0,7, unía el 3 % de los pares con un solapamiento de solo

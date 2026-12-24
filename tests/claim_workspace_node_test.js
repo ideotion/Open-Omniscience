@@ -286,8 +286,7 @@ assert.ok(ok.includes("all 9 files match") && ok.includes("only if that key matc
 assert.ok(!ok.includes("near-identical text joins"), ok);
 assert.ok(!visible(R.claimVerifyHtml({ verified: true, members: 9, near_identical: "this_version" }, t, tf)).includes("near-identical text joins"));
 assert.ok(visible(R.claimVerifyHtml({ verified: true, members: 9, near_identical: "earlier" }, t, tf)).includes("made with the earlier method"));
-const other = R.claimVerifyHtml({ verified: true, members: 9, near_identical: "other", near_identical_name: "<b>x" }, t, tf);
-assert.ok(other.includes("does not know") && !other.includes("<b>x"), other);
+assert.ok(visible(R.claimVerifyHtml({ verified: true, members: 9, near_identical: "other" }, t, tf)).includes("this version does not know"));
 const bad = visible(R.claimVerifyHtml({ verified: false, issues: ["member altered: trail.json"],
   problems: [{ code: "member_altered", member: "trail.json" }, { code: "merkle_mismatch" }] }, t, tf));
 assert.ok(bad.includes("Not verified") && bad.includes("Changed since it was signed: trail.json"), bad);

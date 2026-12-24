@@ -3081,9 +3081,9 @@ table as a guide. A few articles joined in a chain (A with B, B with C) form one
 and C differ. You can repeat the measurement with `python scripts/near_dup_error_table.py`.
 
 Small edits spread through a text lower the overlap quickly: with one word in twenty changed, about
-60 % is left, so such a copy is not joined at 0.7. Chinese and Japanese are written without spaces,
-so there a run is five stretches of text between punctuation marks, and an edited copy is missed
-more often. In Hindi and Bengali words are also cut at vowel signs, so the runs are shorter.
+60 % is left, so such a copy is usually not joined at 0.7. Chinese and Japanese are written without
+spaces, so there a run is five stretches of text between punctuation marks, and an edited copy is
+missed more often. In Hindi and Bengali words are also cut at vowel signs, so the runs are shorter.
 
 **From 0.2.0 until this correction, the app used a method with much larger errors.** In the same
 test, at 0.7, it joined 3 % of the pairs with an overlap of only 10 % and 32 % of those with 50 %,

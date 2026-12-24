@@ -20,7 +20,6 @@ from datetime import UTC, datetime
 from src.briefing.card import earlier_method_notes
 from src.monitoring.secret_scrub import log_failure
 from src.safety.file_lock import atomic_replace, holding
-from src.signals.near_dup import NEAR_DUP_METHOD
 
 _LOG = logging.getLogger(__name__)
 
@@ -67,8 +66,9 @@ def _save(draft: dict) -> dict:
 
 @holding(lambda: _draft_path())
 def add_card(card: dict, *, note: str = "") -> dict:
-    """Pin a card into the draft (idempotent by card id). Updates the note if re-added. A stored copy made with the
-    earlier near-identical method is replaced by a corrected one of the same id, and the person's note stays."""
+    """Pin a card into the draft (idempotent by card id). Updates the note if re-added. A stored copy is never replaced, one
+    made with the earlier near-identical method included: the same id can stand for another story (an Echo chamber card is
+    named after its sources only), and the person's note is about the copy they saved."""
     if not isinstance(card, dict) or not card.get("id"):
         raise ValueError("a card with an 'id' is required")
     draft = load_draft()
@@ -76,10 +76,6 @@ def add_card(card: dict, *, note: str = "") -> dict:
         if item["card"].get("id") == card["id"]:
             if note:
                 item["note"] = note
-            stored = item["card"]
-            corrected = card.get("type") == stored.get("type") and card.get("near_identical_method") == NEAR_DUP_METHOD
-            if corrected and earlier_method_notes(stored.get("type"), stored):
-                item["card"] = card
             return _save(draft)
     draft["items"].append({"card": card, "note": note, "added_at": datetime.now(UTC).isoformat()})
     return _save(draft)

@@ -2927,10 +2927,10 @@ terhubung berantai (A dengan B, B dengan C) membentuk satu kelompok walaupun A d
 dapat mengulang pengukuran dengan `python scripts/near_dup_error_table.py`.
 
 Suntingan kecil yang tersebar di seluruh teks cepat menurunkan tumpang tindih: bila satu dari dua
-puluh kata diubah, tersisa sekitar 60 %, sehingga salinan seperti itu tidak digabung pada 0,7.
-Bahasa Tionghoa dan Jepang ditulis tanpa spasi, sehingga di sana satu rangkaian adalah lima potongan
-teks di antara tanda baca, dan salinan yang disunting lebih sering terlewat. Dalam bahasa Hindi dan
-Bengali kata juga terpotong pada tanda vokal, sehingga rangkaiannya lebih pendek.
+puluh kata diubah, tersisa sekitar 60 %, sehingga salinan seperti itu biasanya tidak digabung pada
+0,7. Bahasa Tionghoa dan Jepang ditulis tanpa spasi, sehingga di sana satu rangkaian adalah lima
+potongan teks di antara tanda baca, dan salinan yang disunting lebih sering terlewat. Dalam bahasa
+Hindi dan Bengali kata juga terpotong pada tanda vokal, sehingga rangkaiannya lebih pendek.
 
 **Sejak versi 0.2.0 hingga koreksi ini, aplikasi memakai metode sebelumnya dengan galat yang jauh
 lebih besar.** Dalam pengujian yang sama, pada 0,7, metode itu menggabungkan 3 % pasangan dengan

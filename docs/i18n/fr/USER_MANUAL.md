@@ -3039,14 +3039,14 @@ ligne :
 Près du seuil lui-même, la réponse tient presque du pile ou face : une paire dont le recouvrement
 réel est de 70 % est réunie à 0,7 environ une fois sur deux. Les vrais articles varient en longueur
 et se répètent ; prenez donc ce tableau comme un repère. Des articles réunis en chaîne (A avec B, B
-avec C) forment un seul groupe même si A et C diffèrent. Vous pouvez refaire la mesure avec `python
-scripts/near_dup_error_table.py`.
+avec C) forment un seul groupe même si A et C diffèrent. Vous pouvez refaire la mesure avec
+`python scripts/near_dup_error_table.py`.
 
 De petites modifications réparties dans un texte font vite baisser le recouvrement : si un mot sur
-vingt change, il en reste environ 60 %, et une telle copie n'est donc pas réunie à 0,7. Le chinois
-et le japonais s'écrivent sans espaces ; une suite y est faite de cinq portions de texte entre
-signes de ponctuation, et une copie modifiée est plus souvent manquée. En hindi et en bengali, les
-mots sont aussi coupés aux signes de voyelle, et les suites sont donc plus courtes.
+vingt change, il en reste environ 60 %, et une telle copie n'est donc généralement pas réunie à 0,7.
+Le chinois et le japonais s'écrivent sans espaces ; une suite y est faite de cinq portions de texte
+entre signes de ponctuation, et une copie modifiée est plus souvent manquée. En hindi et en bengali,
+les mots sont aussi coupés aux signes de voyelle, et les suites sont donc plus courtes.
 
 **De la version 0.2.0 jusqu'à cette correction, l'application utilisait une ancienne méthode aux
 erreurs bien plus grandes.** Dans le même test, à 0,7, elle réunissait 3 % des paires au

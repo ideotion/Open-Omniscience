@@ -2942,10 +2942,10 @@ Kette verbundene Artikel (A mit B, B mit C) bilden eine Gruppe, auch wenn A und 
 unterscheiden. Sie können die Messung mit `python scripts/near_dup_error_table.py` wiederholen.
 
 Kleine, über den Text verteilte Änderungen senken die Überlappung schnell: Ist jedes zwanzigste Wort
-geändert, bleiben etwa 60 %, eine solche Kopie wird bei 0,7 also nicht verbunden. Chinesisch und
-Japanisch werden ohne Leerzeichen geschrieben; dort besteht eine Folge aus fünf Textstücken zwischen
-Satzzeichen, und eine bearbeitete Kopie wird öfter übersehen. In Hindi und Bengalisch werden Wörter
-auch an Vokalzeichen getrennt, die Folgen sind also kürzer.
+geändert, bleiben etwa 60 %, eine solche Kopie wird bei 0,7 also meist nicht verbunden. Chinesisch
+und Japanisch werden ohne Leerzeichen geschrieben; dort besteht eine Folge aus fünf Textstücken
+zwischen Satzzeichen, und eine bearbeitete Kopie wird öfter übersehen. In Hindi und Bengalisch
+werden Wörter auch an Vokalzeichen getrennt, die Folgen sind also kürzer.
 
 **Von Version 0.2.0 bis zu dieser Korrektur verwendete die App eine frühere Methode mit viel
 größeren Fehlern.** Im selben Test bei 0,7 verband sie 3 % der Paare mit nur 10 % Überlappung und 32

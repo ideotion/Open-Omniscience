@@ -52,7 +52,6 @@ import hashlib
 import io
 import json
 import lzma
-import re
 import struct
 import zipfile
 from collections.abc import Iterable
@@ -103,6 +102,11 @@ EARLIER_NEAR_IDENTICAL = (
     "Its near-identical text joins were made with the earlier method, which could join articles that share only a passage "
     "and miss real copies, so its path counts may be wrong. The signature shows only that the file has not changed. For a "
     "corrected trail, export it again."
+)
+#: Said of a bundle that verifies and names a method this version does not have (a later version's, or any text).
+OTHER_NEAR_IDENTICAL = (
+    "Its near-identical text joins were made with a method this version does not know, so its path counts may differ from "
+    "what this version would find."
 )
 
 
@@ -728,11 +732,8 @@ def _near_identical(manifest: dict) -> dict:
         return {"near_identical": "this_version", "notes": []}
     if name is None:
         return {"near_identical": "earlier", "notes": [EARLIER_NEAR_IDENTICAL]}
-    # The name is the signer's own text, shown inside this app's sentence: a plain identifier, or not at all.
-    shown = name if isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,80}", name) else "unnamed"
-    return {"near_identical": "other", "near_identical_name": shown, "notes": [
-        f"Its near-identical text joins were made with a method this version does not know ({shown}), so its path "
-        "counts may differ from what this version would find."]}
+    # The name is the signer's own text, so it is never shown inside this app's sentence.
+    return {"near_identical": "other", "notes": [OTHER_NEAR_IDENTICAL]}
 
 
 def _signed_with(sig: object) -> dict:

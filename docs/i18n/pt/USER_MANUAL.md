@@ -2930,13 +2930,13 @@ cada linha:
 Perto do próprio limite, o resultado é quase um cara ou coroa: um par com sobreposição real de 70 %
 é unido com 0,7 mais ou menos metade das vezes. Artigos reais variam em tamanho e se repetem, então
 use a tabela como orientação. Alguns artigos unidos em cadeia (A com B, B com C) formam um só grupo
-mesmo que A e C sejam diferentes. Você pode repetir a medição com `python
-scripts/near_dup_error_table.py`.
+mesmo que A e C sejam diferentes. Você pode repetir a medição com
+`python scripts/near_dup_error_table.py`.
 
 Pequenas edições espalhadas pelo texto reduzem depressa a sobreposição: com uma palavra em cada
-vinte alterada, restam cerca de 60 %, então uma cópia assim não é unida com 0,7. O chinês e o
-japonês são escritos sem espaços; neles, uma sequência são cinco trechos de texto entre sinais de
-pontuação, e uma cópia editada passa despercebida com mais frequência. Em hindi e bengali, as
+vinte alterada, restam cerca de 60 %, então uma cópia assim geralmente não é unida com 0,7. O chinês
+e o japonês são escritos sem espaços; neles, uma sequência são cinco trechos de texto entre sinais
+de pontuação, e uma cópia editada passa despercebida com mais frequência. Em hindi e bengali, as
 palavras também são cortadas nos sinais vocálicos, então as sequências são mais curtas.
 
 **Da versão 0.2.0 até esta correção, o app usava um método anterior com erros muito maiores.** No

@@ -227,10 +227,10 @@ def _earlier_method_lines(edition: dict) -> list[str]:
     said: dict[str, None] = {}
     kinds: list[str] = []
     for section in edition.get("sections") or []:
-        for entry in (section.get("types") or []) if isinstance(section, dict) else []:
-            if not isinstance(entry, dict):
-                continue
-            notes = [n for card in entry.get("cards") or [] for n in earlier_method_notes(entry.get("type"), card)]
+        types = section.get("types") if isinstance(section, dict) else None
+        for entry in types if isinstance(types, list) else []:
+            cards = entry.get("cards") if isinstance(entry, dict) else None
+            notes = [n for card in (cards if isinstance(cards, list) else []) for n in earlier_method_notes(entry.get("type"), card)]
             if notes:
                 kinds.append(str(entry["type"]).replace("_", " "))
                 said.update(dict.fromkeys(notes))

@@ -339,7 +339,7 @@
           + (res.near_identical === "earlier"
             ? `<p class="card-caveat">${esc(t("Its near-identical text joins were made with the earlier method, which could join articles that share only a passage and miss real copies, so its path counts may be wrong. The signature shows only that the file has not changed. For a corrected trail, export it again."))}</p>`
             : res.near_identical === "other"
-              ? `<p class="card-caveat">${esc(tf("Its near-identical text joins were made with a method this version does not know ({detail}), so its path counts may differ from what this version would find.", {detail: res.near_identical_name}))}</p>`
+              ? `<p class="card-caveat">${esc(t("Its near-identical text joins were made with a method this version does not know, so its path counts may differ from what this version would find."))}</p>`
               : "");
       }
       const probs = res.problems || (res.issues || []).map((i) => ({code: "", detail: i}));
