@@ -2861,11 +2861,15 @@
         (id.ml_dsa_pub ? ` · ${esc(id.ml_dsa_variant)} pub ${trunc(id.ml_dsa_pub)}` : "") + `</div>` +
         // An unreadable settings store is not an unset one: the switches below then show defaults, not the saved choice.
         (s.store_unreadable ? `<div class="card-caveat" style="margin-top:4px">${esc(_custT(CUST_STORE_UNREADABLE))}</div>` : "") +
+        // R1142 (row 1304): the mark on a custody key a restore placed without a post-quantum half.
+        (s.restored_without_pq_half ? `<div class="card-caveat" style="margin-top:4px">${esc(tf(CUST_NO_PQ_HALF, { name: "custody_ed25519.pem" }))}</div>` : "") +
         // R717: the reason nothing post-quantum is signed here, and the fix, in plain words beside the switch.
         (s.pqc_enabled && !s.pqc_available
           ? `<div class="card-caveat" style="margin-top:4px">${esc(_custT(CUST_PQC_LIBRARY_MISSING))}</div>` : "");
     }
 
+    const CUST_NO_PQ_HALF = "{name} was restored without a post-quantum half, because the backup holds none. What it signs is " +
+      "signed without a post-quantum half (Ed25519 only, not quantum-resistant) until this installation adds one.";
     const CUST_PQC_LIBRARY_MISSING = "Post-quantum signing is on, but the post-quantum library is not installed here. A custody log " +
       "already signed with a post-quantum key signs nothing new until it is: new entries wait, and are signed, marked as late, once it is " +
       "installed (the 'pqc' extra). Nothing else in the app is held up. To stop using post-quantum signing, install the library " +
