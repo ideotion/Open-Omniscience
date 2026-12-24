@@ -206,7 +206,7 @@ async def say_if_an_install_goes_on(out: dict, **also: object) -> dict:
 
 #: How long a request to go online waits, in seconds, to be told that its page has dropped it, and how many turns of the event loop it then still gives the message.
 #: A closed connection is noticed on the next turn, and the message takes a few more through each http middleware, so on a loop that is slow or has just stalled the time
-#: alone is over before the message is here. Six middlewares need 19 at most. Turns, not timers: a timer takes 15 ms on Windows.
+#: alone is over before the message is here. Six middlewares need up to 26 (about 4 each, after a stall). Turns, not timers: a timer takes 15 ms on Windows.
 _GONE_WAIT_S = 0.05
 _GONE_TURNS = 50
 
