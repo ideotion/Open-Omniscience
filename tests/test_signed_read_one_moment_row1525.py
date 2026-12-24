@@ -105,7 +105,7 @@ def _assert_old_state(manifest: dict, ids: list[int]) -> None:
         n = item["title"].rsplit(" ", 1)[1]
         assert item["url"].endswith(f"/{n}") and item["content_sha256"] == item["stored_hash"], "the title, address and text hash of one entry are of one state"
     read = manifest["library_read"]
-    assert read["one_state"] is True and read["library_as_of"].endswith("+00:00")
+    assert read["one_state"] is True and read["library_as_of"].endswith("+00:00") and read["library_as_of_within_s"] >= 1
 
 
 def _stored_title(article_id: int) -> str:
@@ -161,7 +161,8 @@ def test_the_appendix_and_its_bundle_agree(key_path, library, monkeypatch):
     for item in out["bundle"]["manifest"]["items"]:
         assert item["title"] in out["markdown"] and item["url"] in out["markdown"]
     as_of = out["bundle"]["manifest"]["library_read"]["library_as_of"]
-    assert f"- **Library read at:** {as_of}; every article and count here is as it was at that moment" in out["markdown"]
+    assert "every article and count here is from that one state of it" in out["markdown"]
+    assert f"- **Library read at:** {as_of} (to within " in out["markdown"]
 
 
 def test_a_dossier_file_holds_one_state_and_names_what_was_read_apart(key_path, library, monkeypatch):
@@ -173,7 +174,8 @@ def test_a_dossier_file_holds_one_state_and_names_what_was_read_apart(key_path, 
         assert read_snapshot.holds_snapshot(session.get_bind()), "the dossier's own reads use the same snapshot"
         sel = real(session, qid, lang)
         block = {**sel.block, "rails": [{"key": "wikipedia", "lane": {"pages": [{"title": "Q"}]}},
-                                         {"key": "map", "lane": {"objects": []}}]}
+                                         {"key": "map", "lane": {"available": False, "reason": "lane-never-run"}},
+                                         {"key": "elections", "events": []}, {"key": "news", "articles": 3}]}
         _rewrite(library[1])
         return dossier_evidence.DossierSelection(article_ids=list(library), block=block, left_out=None)
 
@@ -183,7 +185,10 @@ def test_a_dossier_file_holds_one_state_and_names_what_was_read_apart(key_path, 
     assert r.status_code == 200, r.text
     m = r.json()["manifest"]
     _assert_old_state(m, library)
-    assert m["library_read"]["read_separately"] == ["the Wikipedia pages listed (the Wikipedia lane's own store)"]
+    assert m["library_read"]["read_separately"] == [
+        "the Wikipedia pages listed, or that none are (the Wikipedia lane's own store)",
+        "the map objects listed, or that none are (the OpenStreetMap lane's own store)",
+        "the agenda and election dates (the app's event catalogue)"]
     assert ev.verify_bundle(r.json())[0]
 
 
@@ -211,7 +216,7 @@ def test_the_claim_trail_holds_one_state(library, monkeypatch):
     ("/api/claims/trail-bundle", {"claim": WORD, "query": WORD, "expand": False}),
 ])
 def test_past_the_limit_nothing_is_signed_and_the_snapshot_is_let_go(key_path, library, monkeypatch, path, body):
-    monkeypatch.setenv("OO_EVIDENCE_READ_LIMIT_S", "0.000001")
+    monkeypatch.setattr(signed_read, "read_limit_s", lambda: 0.000001)
     with TestClient(app) as client:
         r = client.post(path, json=body)
     assert r.status_code == 503 and r.json()["detail"] in (signed_read.READ_TIMEOUT, evidence_scope.SCOPE_COUNT_TIMEOUT), r.text
@@ -242,18 +247,139 @@ def test_an_error_or_a_refusal_lets_the_snapshot_go(key_path, library, monkeypat
     _assert_nothing_held()
 
 
-def test_the_limit_is_never_off(monkeypatch):
-    for bad in ("0", "-1", "nan", "inf", "x", ""):
+def test_the_limit_is_never_off_nor_useless(monkeypatch, caplog):
+    for bad in ("0", "-1", "nan", "inf", "x", "0.001", "9.9", "3601", "86400"):
+        caplog.clear()
         monkeypatch.setenv("OO_EVIDENCE_READ_LIMIT_S", bad)
         assert signed_read.read_limit_s() == 600.0
-    monkeypatch.setenv("OO_EVIDENCE_READ_LIMIT_S", "30")
-    assert signed_read.read_limit_s() == 30.0
+        assert "OO_EVIDENCE_READ_LIMIT_S" in caplog.text, bad
+    for value, want in (("", 600.0), ("10", 10.0), ("3600", 3600.0)):
+        monkeypatch.setenv("OO_EVIDENCE_READ_LIMIT_S", value)
+        assert signed_read.read_limit_s() == want
 
 
-def test_the_refusal_is_one_the_page_translates():
+def test_the_search_count_never_outlasts_the_whole_read(monkeypatch):
+    """The statement limit replaces the enclosing one while it runs, so it is given what is left of it."""
+    from src.database.maintenance import StatementTimeout, statement_deadline
+
+    init_db()
+    monkeypatch.setenv("OO_STATEMENT_TIMEOUT_S", "3600")
+    with SessionLocal() as db:
+        assert evidence_scope._count_limit_s(db) == 3600.0
+        with statement_deadline(db, seconds=20):
+            assert 0 < evidence_scope._count_limit_s(db) <= 20
+        monkeypatch.setenv("OO_STATEMENT_TIMEOUT_S", "0")
+        with statement_deadline(db, seconds=20):
+            assert evidence_scope._count_limit_s(db) == 0, "no inner block: the enclosing one stays in force"
+        monkeypatch.setenv("OO_STATEMENT_TIMEOUT_S", "5")
+        with statement_deadline(db, seconds=0.000001), pytest.raises(StatementTimeout):
+            evidence_scope._count_limit_s(db)
+
+
+def test_one_such_read_at_a_time(key_path, library, monkeypatch):
+    real, second = reporting._selection, []
+
+    def wrapped(req, db):
+        if not second:
+            second.append(None)
+            second[0] = client.post("/api/claims/trail-bundle", json={"claim": WORD, "query": WORD, "expand": False})
+        return real(req, db)
+
+    monkeypatch.setattr(reporting, "_selection", wrapped)
+    with TestClient(app) as client:
+        first = client.post("/api/reports/evidence", json={"query": WORD, "expand": False})
+        after = client.post("/api/reports/evidence", json={"query": WORD, "expand": False})
+    assert second[0].status_code == 429 and second[0].json()["detail"] == signed_read.ANOTHER_READ
+    assert first.status_code == 200 and after.status_code == 200, "the slot is given back"
+
+
+def test_a_wipe_sees_a_running_export_as_a_holder_of_the_library(library):
+    """The snapshot is in no pool, so the pool's own count said 0 while it held the store open and a panic wipe reported a
+    clean erase (``dispose_engine`` is where both erase paths ask)."""
+    from src.database import session as session_module
+
+    before = session_module._snapshots_out()
+    with SessionLocal() as db, signed_read.signed_read(db) as read:
+        assert read.db.get(Article, library[0]) is not None
+        assert session_module._snapshots_out() == before + 1
+        seen = session_module.dispose_engine()["checked_out"]
+        assert seen is None or seen >= 1, seen
+    assert session_module._snapshots_out() == before
+
+
+def test_a_snapshot_that_cannot_be_counted_is_unknown_never_none_open(monkeypatch):
+    from src.database import session as session_module
+
+    def broken():
+        raise RuntimeError("x")
+
+    monkeypatch.setattr(read_snapshot, "open_snapshots", broken)
+    assert session_module._snapshots_out() is None
+
+
+def test_a_refused_trail_leaves_no_new_custody_key(library, monkeypatch):
+    from src.analytics import claim_bundle
+    from src.custody import signing
+    from src.database.maintenance import StatementTimeout
+
+    monkeypatch.setattr(signing, "HybridSigner", lambda *a, **k: pytest.fail("a key was looked for"))
+
+    def late(*_a, **_k):
+        raise StatementTimeout("late")
+
+    monkeypatch.setattr(signed_read.SignedRead, "check", late)
+    monkeypatch.setattr(claim_bundle, "sample_checked_ids", lambda *_a: set())
+    with TestClient(app) as client:
+        r = client.post("/api/claims/trail-bundle", json={"claim": WORD, "query": WORD, "expand": False})
+    assert r.status_code == 503 and r.json()["detail"] == signed_read.READ_TIMEOUT, r.text
+
+
+@pytest.mark.parametrize("held_now", [True, False])
+def test_a_trail_says_one_thing_of_a_weather_slice(library, monkeypatch, held_now):
+    """The trail was built saying the opposite a moment before: the file carries what the one read for it found."""
+    from src.weather import openmeteo
+
+    real = claims.build_workspace
+
+    def built(*a, **k):
+        ws = real(*a, **k)
+        ws["corroboration"] = {**(ws.get("corroboration") or {}), "offers": [
+            {"kind": "weather", "coords_from": None, "request_url": "https://x.example/a", "cached": not held_now}]}
+        return ws
+
+    monkeypatch.setattr(claims, "build_workspace", built)
+    monkeypatch.setattr(openmeteo, "read_cached_slice", lambda _url: {"ok": True} if held_now else None)
+    with TestClient(app) as client:
+        r = client.post("/api/claims/trail-bundle", json={"claim": WORD, "query": WORD, "expand": False})
+    assert r.status_code == 200, r.text
+    with zipfile.ZipFile(io.BytesIO(base64.b64decode(r.json()["zip_base64"]))) as zf:
+        manifest, trail = json.loads(zf.read("manifest.json")), json.loads(zf.read("trail.json"))
+    assert trail["corroboration"]["offers"][0]["cached"] is held_now and manifest["weather_slices"] == int(held_now)
+    assert "weather slices" in manifest["library_read"]["read_separately"][0]
+
+
+def test_the_offline_check_prints_what_was_read_and_when(key_path, library, tmp_path):
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    with TestClient(app) as client:
+        bundle = client.post("/api/reports/evidence", json={"article_ids": library}).json()
+    path = tmp_path / "b.json"
+    path.write_text(json.dumps(bundle), encoding="utf-8")
+    script = Path(signed_read.__file__).resolve().parents[2] / "scripts" / "verify_evidence.py"
+    out = subprocess.run([sys.executable, str(script), str(path)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert out.returncode == 0 and bundle["manifest"]["library_read"]["library_as_of"] in out.stdout, out.stdout + out.stderr
+
+
+def test_the_refusals_are_ones_the_pages_translate():
     from pathlib import Path
 
     static = Path(signed_read.__file__).resolve().parents[1] / "static"
-    assert f'"{signed_read.READ_TIMEOUT}"' in (static / "app-core.js").read_text(encoding="utf-8")
-    for p in sorted((static / "locales").glob("*.json")):
-        assert signed_read.READ_TIMEOUT in json.loads(p.read_text(encoding="utf-8")), p.name
+    evidence_js = (static / "app-evidence.js").read_text(encoding="utf-8")
+    for said in (signed_read.READ_TIMEOUT, signed_read.ANOTHER_READ):
+        assert f'"{said}"' in (static / "app-core.js").read_text(encoding="utf-8") and f'"{said}"' in evidence_js
+        for p in sorted((static / "locales").glob("*.json")):
+            assert json.loads(p.read_text(encoding="utf-8")).get(said), p.name
+    claim_js = (static / "app-claim.js").read_text(encoding="utf-8")
+    assert 't("The bundle could not be written:") + " " + ooServerText(msg)' in claim_js, "the claim page has no refusal words of its own"

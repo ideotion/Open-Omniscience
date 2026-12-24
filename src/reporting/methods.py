@@ -19,6 +19,8 @@ import unicodedata
 from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError, version
 
+from src.reporting.signed_read import as_of_words
+
 METHODS_SCHEMA = "oo-methods-1"
 
 
@@ -287,8 +289,8 @@ def build_methods_markdown(
             lines.append(f"- **Left out:** {n_out} listed article(s), in neither the table nor the count: "
                          f"{lo.get('quarantined', 0)} set aside (quarantined), "
                          f"{lo.get('source_being_deleted', 0)} from a source being deleted.")
-    if library_read and library_read.get("one_state"):
-        lines.append(f"- **Library read at:** {library_read['library_as_of']}; every article and count here is as it was at that moment")
+    if (as_of := as_of_words(library_read)) is not None:
+        lines.append(f"- **Library read at:** {as_of}; every article and count here is from that one state of it")
     lines.append(f"- **Corpus at generation time:** {corpus_total} stored articles"
                  + (f", published {corpus_range[0]} → {corpus_range[1]}"
                     if corpus_range[0] else ""))

@@ -53,14 +53,19 @@ _LOG = logging.getLogger(__name__)
 
 SOURCE_QUALITY = "source-quality"
 KEYWORDS = "keywords"
+#: Row 1525: the evidence review and file, the methods appendix, a dossier file and the claim trail, one at a time between them:
+#: each holds a read snapshot (``src.reporting.signed_read``), which keeps the write-ahead log from being emptied. Claimed there
+#: (:func:`claim`), not as a dependency, so it is held exactly as long as the snapshot; never measured, so no ``Retry-After``.
+SIGNED_READ = "signed-read"
 #: The kinds, each with one slot: ``/api/diagnostics/source-quality`` and ``/api/diagnostics/keywords`` (every format).
-KINDS = (SOURCE_QUALITY, KEYWORDS)
+KINDS = (SOURCE_QUALITY, KEYWORDS, SIGNED_READ)
 
 #: The query parameters that change what an export of a kind costs: a measurement stands only for an export asked with
 #: the same ones (a 9 MB digest says nothing about every keyword of the corpus).
 _COST_PARAMS: dict[str, tuple[str, ...]] = {
     SOURCE_QUALITY: (),
     KEYWORDS: ("format", "digest", "per_lang", "page", "max_mb"),
+    SIGNED_READ: (),
 }
 
 _LOCK = threading.Lock()
@@ -133,8 +138,8 @@ def _retry_after_s(running: ExportSlot) -> int | None:
     return max(1, math.ceil(last - (time.monotonic() - running.started)))
 
 
-def claim(kind: str, variant: str = "") -> ExportSlot:
-    """Take ``kind``'s slot, or raise the 429 (with ``Retry-After`` when measured) if another export of it holds it."""
+def claim(kind: str, variant: str = "", *, busy: str = BUSY_DETAIL) -> ExportSlot:
+    """Take ``kind``'s slot, or raise the 429 saying ``busy`` (with ``Retry-After`` when measured) if another export of it holds it."""
     with _LOCK:
         running = _HELD.get(kind)
         if running is None:
@@ -143,7 +148,7 @@ def claim(kind: str, variant: str = "") -> ExportSlot:
             return slot
         wait = _retry_after_s(running)
     headers = {} if wait is None else {"Retry-After": str(wait)}
-    raise HTTPException(status_code=429, detail=BUSY_DETAIL, headers=headers)
+    raise HTTPException(status_code=429, detail=busy, headers=headers)
 
 
 def _variant(kind: str, request: Request) -> str:

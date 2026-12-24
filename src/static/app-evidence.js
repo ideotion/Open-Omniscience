@@ -311,6 +311,12 @@
     // Row 1179: the server's whole refusal when the search's count ran past the statement deadline (evidence_scope.SCOPE_COUNT_TIMEOUT).
     const _EV_COUNT_TIMEOUT = "Counting the articles this search matches took too long, so nothing was written. Narrow the search (more words, or source: for one source) and try again.";
 
+    // Row 1525: and the one when the whole read of the library ran past its limit (signed_read.READ_TIMEOUT).
+    const _EV_READ_TIMEOUT = "Reading the library for this file took too long, so nothing was written. Choose fewer articles or narrow the search, and try again.";
+
+    // Row 1525: and the one while another evidence file or appendix is being made (signed_read.ANOTHER_READ).
+    const _EV_ANOTHER_READ = "Another evidence file or appendix is being made from your library. Wait for it to finish, then try again. Nothing was written.";
+
     // Row 1135 (R1078): a search scope too large for one file is refused with its exact count, before anything is
     // read or written. Said in the reader's language; any other failure keeps its own message. ``opts.noReview``: the
     // methods appendix has no review step, so a changed list is said as the articles selected, not what a review showed.
@@ -341,7 +347,8 @@
       if (err && err.status === 409 && typeof d === "string" && d.indexOf(keyLead) === 0) {
         return tf("The evidence signing key could not be used, so nothing was signed and no new key was made. The reason: {reason}", {reason: d.slice(keyLead.length)});
       }
-      if (err && err.status === 503 && d === _EV_COUNT_TIMEOUT) return tf(_EV_COUNT_TIMEOUT, {});
+      if (err && err.status === 503 && (d === _EV_COUNT_TIMEOUT || d === _EV_READ_TIMEOUT)) return tf(d, {});
+      if (err && err.status === 429 && d === _EV_ANOTHER_READ) return tf(d, {});
       if (!err || err.status !== 413 || !d || d.reason !== "scope_too_large") return null;
       const vars = {n: _evNum(d.matching), max: _evNum(d.limit)};
       return d.kind === "ids"

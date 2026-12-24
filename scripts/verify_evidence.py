@@ -47,6 +47,9 @@ def _key(value: object) -> str:
 #: Row 1214: the most expanded terms printed from a bundle's reading (the rest are counted).
 _READING_TERMS_SHOWN = 50
 
+#: Row 1525: the most "read apart" lines printed (this app writes at most three).
+_READ_APART_SHOWN = 10
+
 def _say(line: object, *, file=None) -> None:
     """Every line goes out through console_safe: a bundle's own text can never draw a second verdict (row 199)."""
     print(console_safe(line), file=file if file is not None else sys.stdout)
@@ -150,6 +153,22 @@ def main(argv: list[str]) -> int:
                                  "made then held at most the 20,000 most relevant matches)",
                                  first="scope          : ", rest=" " * 17):
             _say(line)
+    # row 1525: when the signer's library was read, and what beside it; bundle text, so one value a line, cut
+    read = manifest.get("library_read")
+    if isinstance(read, dict):
+        _say("library read   : one state of it, as stated by the signer" if read.get("one_state") is True
+             else "library read   : not stated to be of one state")
+        _say(f"  at           : {_value(read.get('library_as_of'))}")
+        _say(f"  within (s)   : {_value(read.get('library_as_of_within_s'))}")
+        apart = read.get("read_separately")
+        if apart is not None and not isinstance(apart, list):
+            _say("  read apart   : present but malformed (not a list)")
+        for part in (apart if isinstance(apart, list) else [])[:_READ_APART_SHOWN]:
+            _say(f"  read apart   : {_value(part)}")
+        if isinstance(apart, list) and len(apart) > _READ_APART_SHOWN:
+            _say(f"  read apart   : ... and {len(apart) - _READ_APART_SHOWN} more, not shown")
+    elif "library_read" in manifest:
+        _say("library read   : present but malformed (not an object; not checked)")
     # row 1178: a bundle made from a list of ids or a dossier says how many articles it left out and why
     left_out = manifest.get("left_out")
     well_formed = (isinstance(left_out, dict) and set(left_out) == {"quarantined", "source_being_deleted"}

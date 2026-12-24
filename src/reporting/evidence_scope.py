@@ -42,7 +42,9 @@ from src.database.fts import (
 from src.database.maintenance import (
     MemoryShort,
     StatementTimeout,
+    _deadline_seconds,
     deadline_expired,
+    deadline_left_s,
     statement_deadline,
 )
 from src.database.models import Article
@@ -145,6 +147,17 @@ SCOPE_COUNT_TIMEOUT = (
 )
 
 
+def _count_limit_s(db: Session) -> float:
+    """The statement limit, but never past an enclosing one (row 1525: a file's whole read): the inner block replaces it while
+    it runs. 0 (the statement limit is off) leaves the enclosing one in force."""
+    own, left = _deadline_seconds(), deadline_left_s(db)
+    if left is None or own <= 0:
+        return own
+    if left <= 0:
+        raise StatementTimeout("the read of a signed file ran past its limit")
+    return min(own, left)
+
+
 def _scope_deadline_refusal(exc: StatementTimeout, said: str = SCOPE_COUNT_TIMEOUT) -> HTTPException:
     """Row 1179: a scope count stopped by the statement deadline (or the memory stop) is a 503 that says so; nothing is
     written, as for every other refusal before the key. ``said``: the sentence for the time limit (row 1525 has its own)."""
@@ -182,12 +195,12 @@ def query_scope_ids(
         raise search_query_http_error(exc, "Invalid query: ") from exc
     if fo is not None:
         try:
-            with statement_deadline(db):
+            with statement_deadline(db, seconds=_count_limit_s(db)):
                 return _field_only_scope_ids(db, fo, cap)
         except StatementTimeout as exc:
             raise _scope_deadline_refusal(exc) from exc
     try:
-        with statement_deadline(db):
+        with statement_deadline(db, seconds=_count_limit_s(db)):
             total = search_total(db, query, exclude_quarantined=True, expand=expand, near_default=near_default,
                                  exact=exact)
             if total is None:
@@ -204,7 +217,7 @@ def query_scope_ids(
     if len(ids) > cap:
         # articles were stored between the count and the read: count again, so the refusal names the exact number
         try:
-            with statement_deadline(db):
+            with statement_deadline(db, seconds=_count_limit_s(db)):
                 recount = search_total(db, query, exclude_quarantined=True, expand=expand, near_default=near_default,
                                        exact=exact)
         except SearchQueryError:  # pragma: no cover - the same query parsed a moment ago

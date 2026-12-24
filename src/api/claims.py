@@ -97,8 +97,7 @@ def claim_trail_bundle(req: TrailBundleRequest, db: Session = Depends(get_db)) -
             ws = build_workspace(read.db, req.claim, query=req.query, limit=req.limit,
                                  expand=req.expand, ui_lang=req.ui_lang)
             read.check()
-            data, report = build_trail_bundle(read.db, ws, full_text=req.full_text, library_read=read.record())
-            read.check()
+            data, report = build_trail_bundle(read.db, ws, full_text=req.full_text, library_read=read.record(), before_signing=read.check)
     except SearchQueryError as exc:  # row 1198 / row 1121, as above
         raise search_query_http_error(exc, "") from exc
     except ValueError as exc:  # an empty claim or trail, or a query the grammar rejects

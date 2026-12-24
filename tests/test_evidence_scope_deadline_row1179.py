@@ -156,7 +156,7 @@ def test_the_page_says_the_refusal_in_the_readers_language():
     js = (_ROOT / "src" / "static" / "app-evidence.js").read_text(encoding="utf-8")
     m = re.search(r'const _EV_COUNT_TIMEOUT = "([^"]+)";', js)
     assert m and m.group(1) == evidence_scope.SCOPE_COUNT_TIMEOUT
-    assert "err.status === 503 && d === _EV_COUNT_TIMEOUT" in js
+    assert "err.status === 503 && (d === _EV_COUNT_TIMEOUT || d === _EV_READ_TIMEOUT)" in js
     for loc in sorted((_ROOT / "src" / "static" / "locales").glob("*.json")):
         text = json.loads(loc.read_text(encoding="utf-8")).get(evidence_scope.SCOPE_COUNT_TIMEOUT)
         assert text and "source:" in text, loc.name

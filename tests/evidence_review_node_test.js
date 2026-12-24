@@ -43,6 +43,7 @@ function extract(name) {
 const FNS = ["_evNum", "evVisible", "evidenceLeftOutHtml", "evidenceSaveBody", "_evListChanged", "_evChangedPart", "evidenceMembersHtml", "evidenceDossierHtml", "evidenceReadingHtml", "evidenceReviewHtml", "evidenceDoneHtml", "evidenceScopeRefusal"];
 const src =
   "function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;'); }\n" +
+  ["_EV_COUNT_TIMEOUT", "_EV_READ_TIMEOUT", "_EV_ANOTHER_READ"].map((n) => SRC.match(new RegExp("const " + n + " = \"[^\"]+\";"))[0]).join("\n") + "\n" +
   FNS.map(extract).join("\n") + "\n" +
   "module.exports = {" + FNS.join(", ") + "};";
 const R = (() => {
@@ -174,6 +175,14 @@ assert.strictEqual(unusable, "The evidence signing key could not be used, so not
 assert.strictEqual(refusal(500, keyLead + "x"), null);
 assert.strictEqual(refusal(409, "x " + keyLead + "y"), null, "the lead counts only at the start");
 assert.strictEqual(R.evidenceScopeRefusal(null, tf), null);
+// Row 1525: the whole read past its limit, and a second read beside a running one, are said through the translator.
+const spoken = (status, detail) => R.evidenceScopeRefusal(Object.assign(new Error("x"), { status, detail }), (s) => "<" + s + ">");
+const readTooLong = "Reading the library for this file took too long, so nothing was written. Choose fewer articles or narrow the search, and try again.";
+const another = "Another evidence file or appendix is being made from your library. Wait for it to finish, then try again. Nothing was written.";
+assert.strictEqual(spoken(503, readTooLong), "<" + readTooLong + ">");
+assert.strictEqual(spoken(429, another), "<" + another + ">");
+assert.strictEqual(spoken(500, readTooLong), null);
+assert.strictEqual(spoken(429, "another refusal"), null);
 const completeLine = "Every article the search matched is in the file, with the query read as Search reads it; none is left out for relevance. Filters such as dates, sources or languages are not applied: the file follows the query alone.";
 assert.ok(visible(R.evidenceReviewHtml(Object.assign({}, PLAN, { scope_complete: true }), t, tf, null)).includes(completeLine));
 assert.ok(!visible(R.evidenceReviewHtml(PLAN, t, tf, null)).includes(completeLine), "an id list makes no such claim");
