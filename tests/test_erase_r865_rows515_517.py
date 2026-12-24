@@ -423,7 +423,8 @@ def test_the_watcher_command_line_holds_neither_the_key_nor_the_mac(monkeypatch,
             seen["stdin"] = self.stdin
 
     monkeypatch.setattr(uninstall.subprocess, "Popen", _Proc)
-    plan = {"launchers": [], "venv": None, "app_folder": None, "wipe_data_dir": "/x/data", "wipe_store_dir": None,
+    data = os.path.abspath("/x/data")  # a full path on Windows too, where one without a drive is refused (row 1391)
+    plan = {"launchers": [], "venv": None, "app_folder": None, "wipe_data_dir": data, "wipe_store_dir": None,
             "passes": None, "data_scope": None, "audit_log": None}
     uninstall._default_spawn(plan, 12345)
     argv = " ".join(seen["argv"])
@@ -431,7 +432,7 @@ def test_the_watcher_command_line_holds_neither_the_key_nor_the_mac(monkeypatch,
     assert seen["kw"]["stdin"] is uninstall.subprocess.PIPE and seen.get("closed")
     sent = json.loads(seen["stdin"].buf.split(b"\n")[0])
     assert sent["db_evidence"]["bind_key"] == key and sent["db_evidence"]["mac"] == mac
-    assert sent["wipe_data_dir"] == "/x/data" and seen["argv"][-1] == "12345", "the plan rides on stdin, the pid last in argv"
+    assert sent["wipe_data_dir"] == data and seen["argv"][-1] == "12345", "the plan rides on stdin, the pid last in argv"
 
 
 @posix_only

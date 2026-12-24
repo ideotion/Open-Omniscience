@@ -227,7 +227,7 @@ def test_a_name_that_cannot_be_shown_is_escaped():
     from pathlib import Path
 
     shown = sb._shown_path(Path("/m/\udcff\n# `x`"))
-    assert shown.replace(os.sep, "/") == "/m/\\xdcff\\x0a# \\x60x\\x60" and shown.encode("utf-8")
+    assert shown == f"{os.sep}m{os.sep}" + "\\xdcff\\x0a# \\x60x\\x60" and shown.encode("utf-8")
 
 
 def test_a_stop_ends_the_look_at_the_neighbours(tmp_path, tagged):

@@ -412,7 +412,8 @@ def _read_within(fetcher, resp, *, max_bytes: int, seconds: float) -> bytes:
     The size is held as it arrives. The time, a Stop and a changed mode are held by a second thread that shuts the connection's reading side:
     a read waits for more than the next byte (a chunk's size line, a trailer), so looking at the clock between reads is not enough.
     The headers have already come by then; the request's timeout, per read, is all that bounds those, and any read made through a
-    proxy that is itself spoken to over TLS, whose connection cannot be shut from outside."""
+    proxy that is itself spoken to over TLS, whose connection cannot be shut from outside. On Windows a read that waits for a silent
+    host is not woken by the shut-down either: it ends at that timeout too, and is then refused like the others."""
     if _declared_over(resp.headers, max_bytes):
         raise _BodyOverLimit
     until = time.monotonic() + seconds
