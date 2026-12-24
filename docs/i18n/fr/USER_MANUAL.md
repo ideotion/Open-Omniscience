@@ -147,9 +147,9 @@ Une fois entré, une **configuration guidée (guided setup)** unique dans l'appl
 boîte de dialogue par étapes) peut vous accompagner dans vos premiers choix : elle s'ouvre
 sur une étape **Langue** et se termine sur une étape **Terminer** qui indique que
 l'application **démarre hors ligne** et propose un bouton *« Passer en ligne et lancer la
-collecte »*. Passer en ligne passe toujours par la fenêtre de consentement réseau
-(ci-dessous) — le guide se contente de vous y inviter ; il ne se connecte jamais de
-lui-même. Vous pouvez le relancer à tout moment depuis **Paramètres → Général →
+collecte »*. Cette étape affiche la même liste de ce que l'application va contacter que la
+fenêtre de consentement réseau (ci-dessous), et appuyer sur le bouton vaut consentement ; le guide ne se
+connecte jamais de lui-même. Vous pouvez le relancer à tout moment depuis **Paramètres → Général →
 « Relancer le guide de premier lancement. »**
 
 Ensuite, l'application s'ouvre sur **Accueil**, qui commence par votre **Briefing** — un

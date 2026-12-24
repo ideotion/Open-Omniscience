@@ -378,7 +378,7 @@ finding things, or it finds so much that every answer is the same answer).
    imports, so it was blind to `opentimestamps.calendar` — and equally to imaplib,
    poplib, http.client and bare `socket`. It now covers 16 socket-capable libraries,
    every allowlisted module carrying a written reason. Measured, not assumed: a new
-   `import imaplib` PASSES the old ratchet and FAILS the new one.
+   `import imaplib` PASSES the old ratchet and FAILS the new one. **EXTENDED #14g (audit A13a-4, 2026-12-24): EVERY WAY OF GOING ONLINE SHOWS THE ONE DISCLOSURE** (`#net-disclosure`, drawn by `_netDisclose`: lanes and hosts, transport, local addresses, both caveats) before the click. The first-launch guide's last step went online under a shorter text of its own, without the hosts; it now BORROWS the popup's element, and `ensureOnline` skips the popup only where the complete disclosure is visible on the caller's screen (`shownIn`, checked, never taken on trust). Enforced by tests/test_go_online_one_disclosure.py, which fails on a new route or page action that skips it.
    **REFINED #14c (UI_SHELL §3, SHIPPED #133):** the transition flash is now
    DIRECTION-AWARE — go-on = live accent, go-off = calm/grounded (never the old
    single red wash that conflated both meanings); consent/semantics unchanged.

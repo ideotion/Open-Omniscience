@@ -135,8 +135,8 @@ passo que falhou.
 Depois de entrar, uma **configuração guiada (guided setup)** única dentro do aplicativo (uma caixa de diálogo em etapas) pode acompanhá-lo
 nas primeiras escolhas: ela abre em uma etapa **Idioma** e termina em uma etapa **Concluir**
 que informa que o aplicativo **inicia offline** e oferece um botão *"Ficar online e começar a
-recolher"*. Ficar online sempre passa pela janela de consentimento de rede (abaixo) —
-o guia apenas convida; ele nunca se conecta por conta própria. Você pode executá-lo de novo quando quiser
+recolher"*. Essa etapa mostra a mesma lista do que o aplicativo vai contatar que a
+janela de consentimento de rede (abaixo), e pressionar o botão é o seu consentimento; o guia nunca se conecta por conta própria. Você pode executá-lo de novo quando quiser
 em **Configurações → Geral → "Executar novamente o guia de primeira execução."**
 
 Depois disso, o aplicativo abre em **Início**, que começa pelo seu **Briefing** — um fluxo de

@@ -6164,7 +6164,7 @@
   "The app reads this file and shows what it holds as its own, though this app did not write it. Moving it out of the data folder removes that from the app.": "应用会读取此文件，并把其内容当作自己的内容显示，尽管它不是本应用写入的。把它移出数据文件夹后，这些内容会从应用中消失。",
   "The app reads this file, and what it holds was not written by this app. Moving it out of the data folder returns what it sets to the defaults.": "应用会读取此文件，但其内容不是本应用写入的。把它移出数据文件夹后，它所设置的内容会恢复为默认值。",
   "The app repairs a damaged library file by itself at its next start: it copies every row it can still read into a new file, checks it, and switches to it. The damaged file is kept beside it, and the app removes it 30 days after the new file first reads clean, unless the drive itself could not read it (it then stays until you remove it); you can remove it sooner. Until the repair, collection will not write to the damaged file.": "应用会在下次启动时自行修复损坏的资料库文件：把仍能读取的每一行复制到新文件中，检查后切换到新文件。损坏的文件会保留在旁边，应用在新文件首次读取无误 30 天后将其移除，除非驱动器本身无法读取它（那样它会一直保留，直到你自行移除）；你也可以提前自行移除。在修复之前，采集不会向损坏的文件写入。",
-  "The app starts offline. Nothing connects until you choose to go online — and you confirm before anything connects.": "应用以离线方式启动。在您选择联网之前，不会建立任何连接——而且任何连接前都需要您确认。",
+  "The app starts offline. Nothing connects until you choose to go online here.": "应用以离线方式启动。在您选择在此联网之前，不会建立任何连接。",
   "The app stopped answering": "应用已停止响应",
   "The app stopped answering. It may be busy, stopping, or the computer slept; the panel keeps trying.": "应用停止响应了。它可能正忙、正在停止，或电脑已休眠；面板会继续尝试。",
   "The app stopped itself last time because memory stayed exhausted. Your saved data was not touched, and work that was in progress then was not finished. Start collection again when you are ready.": "上次应用因内存持续耗尽而自行停止。您已保存的数据没有被改动，当时正在进行的工作没有完成。准备好后请重新开始采集。",
