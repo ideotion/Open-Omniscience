@@ -68,10 +68,12 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   When a scanned PDF you import is read with the optional OCR extra, only its first 50 pages are read by default
   (`OO_PDF_OCR_MAX_PAGES`), and a page that fails is skipped; neither is reported. Notices are planned for 0.8. Until
   then, compare a long or mixed PDF with its original. Affected: 0.2.0 to 0.7.0 (the IPCC summaries since 0.6.0).
-- **Custody records and annotations after a restore without the optional post-quantum library** (rows 1304, 1307):
-  without that library, a restore places neither the backup's custody signing key nor its annotation signing key, so
-  on a new machine old custody records and old annotations read as signed by another installation. For custody records
-  it is a false alarm, never a false pass. The keys stay in the backup.
+- **Custody records and annotations after a restore on a new machine** (rows 1304, 1307): a restore places a signing
+  key only when the backup holds both halves of its pair. The custody key has only one half unless post-quantum
+  signing was turned on with the optional library installed (it is off by default); the annotation key has only one
+  half if it was made without that library. Such a key is not placed and stays in the backup, so on a new machine old
+  custody records or old annotations read as signed by another installation. For custody records it is a false alarm,
+  never a false pass.
 - **Custody chain names in a backup** (row 1306): a backup can give its custody chains any name it likes; the name
   proves nothing about who signed them.
 
@@ -537,10 +539,12 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   cannot be read is also skipped without a notice in an ordinary PDF; 0.7.0 refuses such a PDF as a whole and says why
   (row 1276). Notices are planned for 0.8. Until then, compare a long or mixed PDF with its original. Affected: 0.2.0
   to 0.7.0 (the IPCC summaries since 0.6.0).
-- **Custody records and annotations after a restore without the optional post-quantum library** (rows 1304, 1307):
-  without that library, a restore places neither the backup's custody signing key nor its annotation signing key, so
-  on a new machine old custody records and old annotations read as signed by another installation. For custody records
-  it is a false alarm, never a false pass. The keys stay in the backup.
+- **Custody records and annotations after a restore on a new machine** (rows 1304, 1307): a restore places a signing
+  key only when the backup holds both halves of its pair. The custody key has only one half unless post-quantum
+  signing was turned on with the optional library installed (it is off by default); the annotation key has only one
+  half if it was made without that library. Such a key is not placed and stays in the backup, so on a new machine old
+  custody records or old annotations read as signed by another installation. For custody records it is a false alarm,
+  never a false pass.
 - **Custody chain names in a backup** (row 1306): a backup can give its custody chains any name it likes; the name
   proves nothing about who signed them.
 - **Other security faults found later** (added after the release commit): the 0.7.0 section's "Security and privacy"
