@@ -11044,6 +11044,18 @@ def _say_no_key_here(out: dict, who: str, keys_dir: Path) -> None:
             out.setdefault("notes", []).append(said("note", _KEY_NONE_HERE, name=f"{who}_ed25519.pem"))
 
 
+def _hybrid_entry_of(src, table: str, public: str) -> bool:
+    """Whether ``table`` of a staged custody log is there and holds an entry ``public`` signed together with an ML-DSA key."""
+    if not src.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name = ?", (table,)).fetchone():
+        return False
+    found = src.execute(
+        f"SELECT 1 FROM {table} WHERE instr(signature_json, ?) > 0"  # noqa: S608  # nosec B608 # one of two literal names
+        " AND instr(signature_json, '\"hybrid\"') > 0 LIMIT 1",
+        (public,),
+    ).fetchone()
+    return found is not None
+
+
 def _custody_key_had_pq_half(staged: StagedArtifact, public: str | None) -> bool:
     """R1142 (row 1304): whether the backup's custody log holds an entry, its own or imported, this Ed25519 key signed
     together with an ML-DSA key: then the key is half of an identity whose other half the backup lost. True too when the log was refused or
@@ -11062,17 +11074,8 @@ def _custody_key_had_pq_half(staged: StagedArtifact, public: str | None) -> bool
         src = open_staged(staged.custody_path)
         try:
             check_staged_schema(src)
-            for table in ("custody_entries", "custody_imported_entries"):
-                # the second holds the key's older entries when the backup's install had itself restored the key
-                if not src.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name = ?", (table,)).fetchone():
-                    continue
-                if src.execute(
-                    f"SELECT 1 FROM {table} WHERE instr(signature_json, ?) > 0"  # noqa: S608  # nosec B608 # one of two literal names
-                    " AND instr(signature_json, '\"hybrid\"') > 0 LIMIT 1",
-                    (public,),
-                ).fetchone():
-                    return True
-            return False
+            # the second holds the key's older entries when the backup's install had itself restored the key
+            return any(_hybrid_entry_of(src, table, public) for table in ("custody_entries", "custody_imported_entries"))
         finally:
             src.close()
     except unreadable:
