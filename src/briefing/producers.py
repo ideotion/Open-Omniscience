@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
 
 from sqlalchemy import func, true
@@ -224,8 +225,28 @@ def corpus_tier(session, *, article_count: int | None = None) -> dict:
 # stay generic or translation breaks.
 
 
-def _trigger(plain: str, math_rows: list[tuple[str, str]]) -> dict:
-    return {"plain": plain, "math": [{"label": lb, "value": v} for lb, v in math_rows]}
+def _trigger(plain: str, math_rows: Sequence[tuple[str, ...]]) -> dict:
+    """A card's "Why am I seeing this?" trail. A math row is ``(label, value)``, or ``(label, value, hint)`` where ``hint`` is a
+    constant sentence (translated like the label) shown as the label's hover: what the figure counts and what it leaves out."""
+    rows = []
+    for row in math_rows:
+        if len(row) not in (2, 3):
+            raise ValueError(f"a math row is (label, value) or (label, value, hint), got {len(row)} items")
+        lb, v, *rest = row
+        rows.append({"label": lb, "value": v, **({"hint": rest[0]} if rest else {})})
+    return {"plain": plain, "math": rows}
+
+
+#: Row 1248 (R1117): the hover on a watch card's "New since the watch last fired". Since row 1146 "new" means added to the library
+#: after the watch last fired; an article revised in place keeps its place, so a revision alone does not fire it again. A watch with
+#: no mark (never fired, its query or filters edited, or merged in from a backup, which keeps its firing history) counts every
+#: match as new (watches.py ``_evaluate_each``).
+WATCH_NEW_HINT = (
+    "Counts articles added to your library since the watch last fired. Once it has fired, an article updated in place (a "
+    "Wikipedia page, a law, a hazard or a statistics series that changed) keeps its place and is not counted as new, so a "
+    "revision alone does not fire it again. Before its first firing, after its query or filters are edited, or when it came "
+    "from a merged backup, every match counts as new."
+)
 
 
 def _articles_for_term(
@@ -2522,7 +2543,7 @@ def watch_matches(session) -> list[Card]:
         ids = list(f.get("article_ids", []))
         rows = [
             ("Articles matching the watch in its window", str(n)),
-            ("New since the watch last fired", str(new)),
+            ("New since the watch last fired", str(new), WATCH_NEW_HINT),
         ]
         # Row 1138: n counts every match in the window; a firing keeps the latest-ingested 5,000 (_MAX_FIRING_IDS) ids, so past that the
         # card opens fewer than it counts, and says so. Only that cap is excused: any other gap between n and the ids

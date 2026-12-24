@@ -73,6 +73,7 @@ from __future__ import annotations
 from sqlalchemy.orm import Session
 
 from src.database.models import Article, LawDocument, LawRevision
+from src.law.track import COUNTED_DIFF_NOTE, COUNTED_NOTES
 from src.monitoring.secret_scrub import record_text
 from src.services.boilerplate import BOILERPLATE_STRIP_VERSION
 
@@ -200,12 +201,15 @@ def law_ingest_report(session: Session) -> dict:
                     .first()
                 )
                 if newest is not None:
-                    diff_text = newest.diff or ""
+                    # A counted diff's notes (row 1278) are the app's words, not the change.
+                    diff_text = "\n".join(ln for ln in (newest.diff or "").splitlines() if ln not in COUNTED_NOTES)
                     latest_small_diff = {
                         "delta_bytes": newest.delta_bytes,
                         "observed_at": newest.observed_at.isoformat() if newest.observed_at else None,
                         "diff_excerpt": diff_text[:_SMALL_DIFF_EXCERPT_CHARS],
                         "diff_truncated": len(diff_text) > _SMALL_DIFF_EXCERPT_CHARS,
+                        # Counted rather than aligned (row 1278): the excerpt lacks the notes.
+                        "diff_counted": (newest.diff or "").startswith(COUNTED_DIFF_NOTE),
                     }
             per_document.append(
                 {
@@ -263,7 +267,9 @@ def law_ingest_report(session: Session) -> dict:
             "those measured against the previous revision whose length moved by at most "
             "`small_revision_chars` characters (a first capture is never one), and "
             "`latest_small_revision` quotes the newest one's stored diff (capped) so a "
-            "reader can see what changed without fetching the page."
+            "reader can see what changed without fetching the page; `diff_counted` says the "
+            "diff was counted rather than aligned, and its notes are left out of the excerpt, "
+            "so an empty excerpt with `diff_counted` means the text was only reordered."
         ),
         "caveat": (
             "Chrome residue is NOT evidence that the strip stage did not run: the strip "

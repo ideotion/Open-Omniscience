@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from tests._app_install import mark_app_install, with_app_ident
 from tests._watcher_script import watcher_file
 from tests.js_source_helper import function_source, read_static
 
@@ -28,6 +29,7 @@ def _checkout(tmp_path: Path) -> tuple[Path, Path, Path]:
     (app / "src" / "pkg").mkdir(parents=True)
     (app / "src" / "pkg" / "mod.py").write_text("x = 1\n", encoding="utf-8")
     (app / "README.md").write_text("readme\n", encoding="utf-8")
+    mark_app_install(app)
     data = app / "data"
     (data / "keys").mkdir(parents=True)
     (data / "open_omniscience.db").write_bytes(b"SQLite format 3\x00" + os.urandom(8176))
@@ -52,8 +54,8 @@ def _watch(tmp_path: Path, plan: dict, prelude: str = "") -> str:
     dead.wait()
     home = tmp_path / "home"
     home.mkdir(exist_ok=True)
-    plan = {"files": [], "venv": None, "audit_log": str(tmp_path / "audit.log"), **plan}
-    subprocess.run([sys.executable, watcher_file(prelude + _WATCHER_SRC), str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), timeout=120, check=True,
+    plan = with_app_ident({"files": [], "venv": None, "audit_log": str(tmp_path / "audit.log"), **plan})
+    subprocess.run([sys.executable, watcher_file(prelude + _WATCHER_SRC), str(dead.pid)], input=(json.dumps(with_app_ident(plan)) + "\n").encode("ascii"), timeout=120, check=True,
                    env={**os.environ, "HOME": str(home), "USERPROFILE": str(home)})
     return (tmp_path / "audit.log").read_text(encoding="utf-8")
 
@@ -356,7 +358,7 @@ def test_the_watcher_runs_to_its_log_on_an_older_system_python(tmp_path, python)
     home.mkdir()
     plan = {"files": [], "venv": None, "audit_log": str(tmp_path / "audit.log"), "app_folder": str(app),
             "wipe_data_dir": str(wiped), "keep_dirs": _keep(wiped, store)}
-    subprocess.run([python, "-I", watcher_file(_WATCHER_SRC), str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), timeout=120, check=True,
+    subprocess.run([python, "-I", watcher_file(_WATCHER_SRC), str(dead.pid)], input=(json.dumps(with_app_ident(plan)) + "\n").encode("ascii"), timeout=120, check=True,
                    env={"PATH": os.environ.get("PATH", ""), "HOME": str(home)})
     text = (tmp_path / "audit.log").read_text(encoding="utf-8")
     assert "uninstall watcher done" in text, text
@@ -435,7 +437,7 @@ def test_a_secure_wipe_on_an_older_system_python_overwrites_the_keys(tmp_path, p
     home = tmp_path / "home"
     home.mkdir()
     plan = {"files": [], "venv": None, "audit_log": str(tmp_path / "audit.log"), **_secure_plan(tmp_path, data)}
-    subprocess.run([python, "-I", watcher_file(_WATCHER_SRC), str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), timeout=120, check=True,
+    subprocess.run([python, "-I", watcher_file(_WATCHER_SRC), str(dead.pid)], input=(json.dumps(with_app_ident(plan)) + "\n").encode("ascii"), timeout=120, check=True,
                    env={"PATH": os.environ.get("PATH", ""), "HOME": str(home)})
     text = (tmp_path / "audit.log").read_text(encoding="utf-8")
     assert _overwritten(held, key) and not data.exists(), text

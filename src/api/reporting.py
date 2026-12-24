@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Annotated
 
+from cryptography.exceptions import UnsupportedAlgorithm
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import func
@@ -449,16 +450,21 @@ def _count_articles_and_sources(db, ids: list[int]) -> tuple[int, int]:
     return total, len(sources)
 
 
+#: Row 1199: the lead of the 409 an unusable evidence key answers with. Fixed words, so the page can put them in the reader's
+#: language (app-evidence.js ``evidenceScopeRefusal``); the cause that follows is the key loader's own sentence.
+KEY_UNUSABLE = "refused: the evidence signing key could not be used, so nothing was signed and no new key was made: "
+
+
 def _signing_key():
-    """This install's evidence key, or a 409 naming why it cannot be used (never a bare 500)."""
+    """This install's evidence key, or a 409 naming why it cannot be used (never a bare 500).
+
+    Raised before anything is signed or written, and the loader never makes a key over a file that is there (row 1199)."""
     try:
         return load_or_create_signing_key()
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, UnsupportedAlgorithm) as exc:
         # a key file that is there but unusable: say so, instead of a bare 500 (the review
         # screen names this state before the person gets here)
-        raise HTTPException(
-            status_code=409, detail=http_detail(exc, "The evidence signing key cannot be used: ")
-        ) from exc
+        raise HTTPException(status_code=409, detail=http_detail(exc, KEY_UNUSABLE)) from exc
 
 
 def _signed_scope(db, ids: list[int], scope: dict | None, key, case_name: str | None, *, listed: dict | None = None) -> dict:

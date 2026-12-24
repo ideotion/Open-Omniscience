@@ -26,6 +26,7 @@ from src.api.main import app, get_db, limiter
 from src.database.models import Base
 from tests._app_engine import app_sqlite_engine
 from tests.js_source_helper import function_source, read_static
+from tests.node_program import node_file
 
 KEY = "{n} of {m} corpus files could not be searched."
 
@@ -143,7 +144,7 @@ def _unread_text(d: dict) -> str:
         + "\nconst tf = (s, v) => s.replace(/\\{(\\w+)\\}/g, (m, k) => (v && v[k] != null ? String(v[k]) : m));\n"
         + f"process.stdout.write(JSON.stringify(_segUnreadText({json.dumps(d)}, tf)));\n"
     )
-    return json.loads(subprocess.run([node, "-e", prog], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
+    return json.loads(subprocess.run([node, node_file(prog)], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
 
 
 def test_the_unread_line_counts_the_main_file_too():

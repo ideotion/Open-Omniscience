@@ -291,6 +291,12 @@
       if (err && err.status === 409 && typeof d === "string" && d.indexOf("refused: the library changed") === 0) {
         return tf("The library changed while this was being made, so it would not hold every article the search matched. Nothing was written; try again.", {});
       }
+      // Row 1199: an evidence key file that is there but cannot be used (src/api/reporting.py KEY_UNUSABLE). The cause after the
+      // lead is the key loader's own sentence and stays as it was written.
+      const keyLead = "refused: the evidence signing key could not be used, so nothing was signed and no new key was made: ";
+      if (err && err.status === 409 && typeof d === "string" && d.indexOf(keyLead) === 0) {
+        return tf("The evidence signing key could not be used, so nothing was signed and no new key was made. The reason: {reason}", {reason: d.slice(keyLead.length)});
+      }
       if (!err || err.status !== 413 || !d || d.reason !== "scope_too_large") return null;
       const vars = {n: _evNum(d.matching), max: _evNum(d.limit)};
       return d.kind === "ids"

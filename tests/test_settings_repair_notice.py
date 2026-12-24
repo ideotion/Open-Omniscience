@@ -21,6 +21,7 @@ from fastapi import HTTPException
 import src.config.kv_store as kv_store
 from src.scheduler import settings as S
 from tests.js_source_helper import function_body, function_source, object_literal
+from tests.node_program import node_file
 
 _ROOT = Path(__file__).resolve().parents[1]
 _STATIC = _ROOT / "src" / "static"
@@ -164,7 +165,7 @@ show({reset: ["wiki_lane_editions", "wiki_lane_budget_gb", "export_dir", "select
       written_off: ["continuous", "crawl_supplement", "wiki_lane_state"]});
 show({reset: ["export_dir"], written_off: []});
 """
-    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True).stdout.splitlines()
+    out = subprocess.run(["node", node_file(script)], capture_output=True, text=True, encoding="utf-8", check=True).stdout.splitlines()
     assert json.loads(out[0]) == []
     full = json.loads(out[1])
     assert full[0].startswith("Your collection settings could not be read")

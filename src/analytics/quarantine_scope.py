@@ -450,6 +450,22 @@ def any_pending(session: Session) -> bool:
         return False
 
 
+def count_not_screened(session: Session, id_sql: str, params: dict) -> tuple[int, int]:
+    """``(counted, n)`` for a search-fed figure over an id SELECT run in SQL (``fts.matches_sql``), as
+    :func:`split_not_screened` gives them for a list: how many of the ids are counted and how many are still queued for
+    screening. One aggregate statement; no id is held in Python (rows 1142/1144)."""
+    from sqlalchemy import text
+
+    if not any_pending(session):
+        row = session.execute(text(f"SELECT COUNT(*) FROM ({id_sql})"), params).one()  # nosec B608 # id_sql from fts.matches_sql: literals and bound params only
+        return int(row[0]), 0
+    row = session.execute(text(
+        f"SELECT COUNT(*), COUNT(sp.article_id) FROM ({id_sql}) m"  # nosec B608 # as above
+        " LEFT JOIN screening_pending sp ON sp.article_id = m.id"
+    ), params).one()
+    return int(row[0]) - int(row[1]), int(row[1])
+
+
 def split_not_screened(session: Session, ids: list[int]) -> tuple[list[int], int]:
     """``(counted, n)`` for a search-fed aggregate (R830 group D): the ids an aggregate counts, in their order, and how
     many of ``ids`` are still queued for screening. The list of results keeps every id; only the figure built over
