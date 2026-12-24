@@ -27,6 +27,7 @@ from sqlalchemy.orm import sessionmaker
 
 from src.backup.merge import merge_corpus
 from src.database.models import Article, Base, Source
+from src.utils.url_utils import generate_content_hash
 from tests._app_engine import app_sqlite_engine
 
 _BATCH_META = {
@@ -99,7 +100,7 @@ def test_fk_remap_source_id_by_domain(tmp_path):
         staged,
         [{"domain": "filler.example"}, {"domain": "wire.example", "name": "Wire B"}],
         [{"url": "https://wire.example/x", "source_domain": "wire.example",
-          "hash": "hWIRE", "content": "incoming body"}],
+          "hash": generate_content_hash("incoming body"), "content": "incoming body"}],
     )
 
     counts, batch_id = merge_corpus(staged, working, _BATCH_META)
@@ -110,7 +111,7 @@ def test_fk_remap_source_id_by_domain(tmp_path):
     assert counts["articles"]["new"] == 1
     # The merged article points at the LOCAL wire.example source id, not the
     # incoming id (which was 2 in the staged DB).
-    merged = [a for a in _article_rows(working) if a["hash"] == "hWIRE"]
+    merged = [a for a in _article_rows(working) if a["content"] == "incoming body"]
     assert len(merged) == 1
     assert merged[0]["source_id"] == local_ids["source:wire.example"], (
         "FK remap failed: article kept the incoming source_id instead of the local one"
@@ -169,19 +170,19 @@ def test_bit_level_dedup_identical_article(tmp_path):
 
 
 def test_conflict_same_hash_diff_content_keeps_local_reports_both(tmp_path):
-    """Same hash, different content = conflict: the LOCAL row is kept and BOTH
+    """Same hash, both of them their own text's, different bytes (a layout difference) = conflict: the LOCAL row is kept and BOTH
     values are surfaced (never averaged, never overwritten)."""
     working = tmp_path / "working.db"
     staged = tmp_path / "staged.db"
     _build_corpus(
         working, [{"domain": "s.example"}],
-        [{"url": "https://s.example/a", "source_domain": "s.example", "hash": "hX",
-          "title": "Local", "content": "LOCAL CONTENT"}],
+        [{"url": "https://s.example/a", "source_domain": "s.example", "hash": generate_content_hash("One same text"),
+          "title": "Local", "content": "One same text"}],
     )
     _build_corpus(
         staged, [{"domain": "s.example"}],
-        [{"url": "https://s.example/a", "source_domain": "s.example", "hash": "hX",
-          "title": "Incoming", "content": "INCOMING CONTENT"}],
+        [{"url": "https://s.example/a", "source_domain": "s.example", "hash": generate_content_hash("One same text"),
+          "title": "Incoming", "content": "One\nsame  text"}],
     )
 
     counts, _ = merge_corpus(staged, working, _BATCH_META)
@@ -191,12 +192,12 @@ def test_conflict_same_hash_diff_content_keeps_local_reports_both(tmp_path):
     assert counts["articles"]["duplicate"] == 0
     # Both values reported; local kept.
     conflicts = counts["articles"]["conflicts"]
-    assert conflicts and conflicts[0]["hash"] == "hX"
+    assert conflicts and conflicts[0]["hash"] == generate_content_hash("One same text")
     assert conflicts[0]["incoming_title"] == "Incoming"
     assert conflicts[0]["kept"] == "local"
     # The working copy still holds the LOCAL content (never overwritten).
     rows = _article_rows(working)
-    assert len(rows) == 1 and rows[0]["content"] == "LOCAL CONTENT"
+    assert len(rows) == 1 and rows[0]["content"] == "One same text"
 
 
 def test_new_rows_recorded_in_merged_rows_provenance(tmp_path):

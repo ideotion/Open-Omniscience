@@ -94,6 +94,7 @@ from typing import Any
 from src.ingest.feed_entry_date import feed_date_fields
 from src.monitoring.secret_scrub import log_failure
 from src.paths import diagnostics_dir as _report_dir
+from src.utils.article_hash import UNMATCHED_NOTE, is_unmatched
 from src.utils.url_utils import fetched_host_fields
 
 _LOG = logging.getLogger(__name__)
@@ -1040,6 +1041,8 @@ def _resolve_articles(session, ids: list[int], *, depth: str, excerpt_chars: int
                 "detected_language": r.detected_language,
                 "word_count": r.word_count,
                 "content_hash": r.hash,
+                # Row 1313: the text is not read here, so only a neutral key (its form says it) is told apart.
+                **({"content_hash_note": UNMATCHED_NOTE} if is_unmatched(r.hash) else {}),
                 "quarantined": bool(r.quarantined) if r.quarantined is not None else None,
                 "quarantine_reason": r.quarantine_reason,
                 "quarantine_criteria_version": r.quarantine_criteria_version,

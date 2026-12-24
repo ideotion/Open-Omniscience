@@ -45,19 +45,24 @@ def test_each_kind_is_counted_and_the_totals_stay_what_they_were(tmp_path):
 
     counts, _ = merge_corpus(staged, working, _BATCH_META)
 
-    assert counts["articles"]["conflict"] == 4
+    # Row 1313: a side whose text is not its hash's text is another article, never a conflict of the same one.
+    assert counts["articles"]["conflict"] == 1
     assert counts["articles"]["duplicate"] == 1
-    assert counts["articles"]["new"] == 1
+    assert counts["articles"]["new"] == 4
+    held = counts["_article_hashes"]
+    assert (held["unmatched_added"], held["local_rekeyed"], held["unmatched_already_held"]) == (2, 1, 0)
     kinds = counts["_article_conflicts"]
     assert set(kinds) == set(ARTICLE_CONFLICT_KINDS)
-    assert kinds == {"whitespace_only": 1, "local_changed": 1, "incoming_changed": 1,
-                     "both_changed": 1, "unclassified": 0}
+    assert kinds == {"whitespace_only": 1, "local_changed": 0, "incoming_changed": 0,
+                     "both_changed": 0, "unclassified": 0}
     assert sum(kinds.values()) == counts["articles"]["conflict"]
     # the sample is still taken, and the local rows are untouched
-    assert {c["hash"] for c in counts["articles"]["conflicts"]} == {h[0], h[1], h[2], h[3]}
+    assert {c["hash"] for c in counts["articles"]["conflicts"]} == {h[0]}
     by_hash = {r["hash"]: r["content"] for r in _article_rows(working)}
-    assert by_hash[h[1]] == "one two three EDITED" and by_hash[h[0]] == "alpha beta gamma"
-
+    assert by_hash[h[0]] == "alpha beta gamma" and by_hash[h[1]] == "one two three" and by_hash[h[2]] == "red green blue"
+    # Every text of both sides is held: a row under another text's hash is told apart, never dropped.
+    texts = sorted(r["content"] for r in _article_rows(working))
+    assert texts == sorted({a["content"] for a in local} | {a["content"] for a in incoming if a is not incoming[0]})
 
 
 def test_a_body_that_is_not_text_is_counted_and_never_aborts_the_merge(tmp_path):
@@ -78,5 +83,4 @@ def test_a_body_that_is_not_text_is_counted_and_never_aborts_the_merge(tmp_path)
 
     counts, _ = merge_corpus(staged, working, _BATCH_META)
 
-    assert counts["articles"]["conflict"] == 2
-    assert sum(counts["_article_conflicts"].values()) == 2
+    assert counts["articles"]["conflict"] == 0 and counts["_article_hashes"]["unmatched_added"] == 2

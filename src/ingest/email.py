@@ -46,6 +46,7 @@ from sqlalchemy.orm import Session
 from src.database.models import Article, Source
 from src.database.stand_in import is_a_stand_in_source
 from src.database.write import is_locked_error, run_write_with_retry
+from src.ingest.held_text import held_article_id, release_hash
 from src.ingest.newsletter_source import parse_list_id
 from src.monitoring.secret_scrub import log_failure, record_text
 from src.privacy.link_sanitizer import SanitizedLink, SanitizeStats, sanitize_text_links
@@ -1388,12 +1389,9 @@ def ingest_emails(
     pending_canon: set[str] = set()
 
     def _exists(content_hash: str, canonical: str) -> bool:
-        return (
-            session.query(Article.id)
-            .filter((Article.hash == content_hash) | (Article.canonical_url == canonical))
-            .first()
-            is not None
-        )
+        if session.query(Article.id).filter(Article.canonical_url == canonical).first() is not None:
+            return True
+        return held_article_id(session, content_hash) is not None  # row 1313: only when that row holds this text
 
     def _commit_one(parsed: ParsedEmail, content_hash: str, canonical: str) -> None:
         # The safe per-message path used on a batch-commit collision: re-check (the batch
@@ -1414,6 +1412,7 @@ def ingest_emails(
             # rest of the retry rather than created once per message.
             target, via = _place(parsed)
             a = _email_article(target, parsed, content_hash, canonical, attached_via=via)
+            release_hash(session, content_hash)
             session.add(a)
             session.commit()
             holder["article"] = a
@@ -1485,6 +1484,7 @@ def ingest_emails(
             continue
         target, via = _place(parsed)
         article = _email_article(target, parsed, content_hash, canonical, attached_via=via)
+        release_hash(session, content_hash)
         session.add(article)
         pending.append((article, parsed, content_hash, canonical))
         pending_hashes.add(content_hash)

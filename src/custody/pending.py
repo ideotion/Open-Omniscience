@@ -344,6 +344,7 @@ def _columns_for(ids: list[int], session_factory: Any = None) -> dict[int, dict[
     from sqlalchemy import select
 
     from src.database.models import Article
+    from src.utils.article_hash import hash_note, stored_text, text_hash
 
     if session_factory is None:
         from src.database.session import session_scope as session_factory
@@ -352,11 +353,18 @@ def _columns_for(ids: list[int], session_factory: Any = None) -> dict[int, dict[
         for i in range(0, len(ids), _READ_CHUNK):
             chunk = ids[i:i + _READ_CHUNK]
             for row in db.execute(
-                select(Article.id, Article.hash, Article.url, Article.canonical_url, Article.source_id)
+                select(Article.id, Article.hash, Article.url, Article.canonical_url, Article.source_id, Article.content,
+                       Article.compressed_content, Article.quarantine_reason)
                 .where(Article.id.in_(chunk))
+                .execution_options(yield_per=50)  # the texts of a chunk are never all held at once
             ):
                 out[int(row[0])] = {"item_hash": row[1], "url": row[2], "canonical_url": row[3],
                                     "source_id": row[4]}
+                note = hash_note(row[1], row[5], row[6], row[2], row[7])
+                if note is not None:
+                    # Row 1313: what is signed is the hash of the stored text, never a recorded value that is not.
+                    out[int(row[0])].update(item_hash=text_hash(stored_text(row[5], row[6])),
+                                            stored_hash=row[1], stored_hash_note=note)
     return out
 
 
@@ -470,7 +478,7 @@ def drain(*, limit: int = 50, session_factory: Any = None, log_factory: Any = No
                             other_hash_at_id = True
                         # No hash to compare: the read failed (the entry stays queued, below, whoever is at the id) or
                         # the article is gone (counted gone, below), never "present".
-                    cols = {k: it.get(k) for k in ("item_hash", "url", "canonical_url", "source_id")}
+                    cols: dict[str, Any] = {k: it.get(k) for k in ("item_hash", "url", "canonical_url", "source_id")}
                     if not cols.get("item_hash"):
                         if read is None:
                             continue  # stays queued: its columns could not be read
@@ -492,6 +500,8 @@ def drain(*, limit: int = 50, session_factory: Any = None, log_factory: Any = No
                             "late_reason": it.get("error") or it.get("found_by"),
                             "found_by": it.get("found_by"),
                             **({"earlier_ingest_other_hash": True} if other_hash_at_id else {}),
+                            **({"item_hash_is": "SHA-256 of the stored text, computed now", "stored_hash": cols["stored_hash"],
+                                "stored_hash_note": cols["stored_hash_note"]} if cols.get("stored_hash_note") else {}),
                         },
                     )
                     recorded += 1

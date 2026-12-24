@@ -29,6 +29,7 @@ Plaintext stores throughout: the point is how many logs a flush opens, which the
 
 from __future__ import annotations
 
+import hashlib
 import inspect
 import re
 import uuid
@@ -106,8 +107,8 @@ def _stored(db, n: int) -> list[Article]:
             canonical_url=f"https://c.example/{tag}/{i}",
             source_id=src.id,
             title=f"t{i}",
-            content=f"body {i}",
-            hash=f"hash-{tag}-{i}",
+            content=f"body {tag} {i}",
+            hash=hashlib.sha256(f"body {tag} {i}".encode()).hexdigest(),
         )
         db.add(a)
         arts.append(a)

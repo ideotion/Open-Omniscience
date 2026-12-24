@@ -10,6 +10,7 @@ import io
 import pytest
 from sqlalchemy.orm import sessionmaker
 
+from src.utils.url_utils import generate_content_hash
 from tests._app_engine import app_sqlite_engine
 
 
@@ -38,8 +39,8 @@ def client(tmp_path, monkeypatch):
         s.flush()
         for i in range(7):
             s.add(Article(source_id=src.id, title=f"harbour news {i}", content="harbour " * (i + 1), url=f"https://port.example/{i}", canonical_url=f"https://port.example/{i}",
-                          hash=f"h{i:04d}", language="en"))
-        s.add(Article(source_id=src.id, title="weather", content="rain", url="https://port.example/w", canonical_url="https://port.example/w", hash="hw", language="en"))
+                          hash=generate_content_hash("harbour " * (i + 1)), language="en"))
+        s.add(Article(source_id=src.id, title="weather", content="rain", url="https://port.example/w", canonical_url="https://port.example/w", hash=generate_content_hash("rain"), language="en"))
         s.commit()
     monkeypatch.setattr(m, "_MAX_FTS_CANDIDATES", 3)
     monkeypatch.setattr(fts, "_MAX_CANDIDATES", 3)
@@ -69,16 +70,16 @@ def _rows(r) -> list[list[str]]:
 def test_a_capped_csv_says_so_on_every_row_with_the_exact_total_and_in_its_name(client):
     r = client.get("/api/articles/export", params={"query": "harbour", "format": "csv"})
     rows = _rows(r)
-    assert rows[0][-2:] == ["Cap Applied", "Matches Total"]
+    assert rows[0][-3:] == ["Cap Applied", "Matches Total", "Hash Note"]
     assert len(rows) - 1 == 3  # the cap: the most relevant three
-    assert {(row[-2], row[-1]) for row in rows[1:]} == {("true", "7")}  # all seven counted, uncapped
+    assert {(row[-3], row[-2]) for row in rows[1:]} == {("true", "7")}  # all seven counted, uncapped
     assert "articles-capped.csv" in r.headers["Content-Disposition"]
 
 
 def test_an_uncapped_csv_says_the_cap_did_not_apply_and_holds_every_match(client):
     r = client.get("/api/articles/export", params={"query": "weather", "format": "csv"})
     rows = _rows(r)
-    assert [(row[-2], row[-1]) for row in rows[1:]] == [("false", "1")]
+    assert [(row[-3], row[-2]) for row in rows[1:]] == [("false", "1")]
     assert "filename=articles.csv" in r.headers["Content-Disposition"]
 
 
@@ -87,7 +88,7 @@ def test_a_capped_csv_whose_count_cannot_be_made_leaves_the_total_empty(client, 
 
     monkeypatch.setattr(m, "_export_exact_total", lambda db, **kw: None)
     rows = _rows(client.get("/api/articles/export", params={"query": "harbour", "format": "csv"}))
-    assert {(row[-2], row[-1]) for row in rows[1:]} == {("true", "")}  # never a guess
+    assert {(row[-3], row[-2]) for row in rows[1:]} == {("true", "")}  # never a guess
 
 
 def test_the_exact_count_gives_up_quietly_on_a_deadline(client, monkeypatch):
@@ -102,24 +103,24 @@ def test_the_exact_count_gives_up_quietly_on_a_deadline(client, monkeypatch):
     real = m._query_articles
     monkeypatch.setattr(m, "_query_articles", slow)
     rows = _rows(client.get("/api/articles/export", params={"query": "harbour", "format": "csv"}))
-    assert {(row[-2], row[-1]) for row in rows[1:]} == {("true", "")}
+    assert {(row[-3], row[-2]) for row in rows[1:]} == {("true", "")}
 
 
 def test_an_id_set_past_the_bound_says_the_cap_applied_and_states_no_total(client):
     ids = ",".join(str(i) for i in range(1, 1201))  # more than the export's bound of 1000
     r = client.get("/api/articles/export", params={"ids": ids, "format": "csv"})
     rows = _rows(r)
-    assert rows[1:] and {(row[-2], row[-1]) for row in rows[1:]} == {("true", "")}
+    assert rows[1:] and {(row[-3], row[-2]) for row in rows[1:]} == {("true", "")}
     assert "articles-capped.csv" in r.headers["Content-Disposition"]
     rows = _rows(client.get("/api/articles/export", params={"ids": "1,2,2,3", "format": "csv"}))
     # The same parse and cut as /api/articles: a repeated id stays, so the file holds the rows the list showed; the
     # total counts articles, so the repeat counts once.
-    assert [(row[0], row[-2], row[-1]) for row in rows[1:]] == [("1", "false", "3"), ("2", "false", "3"), ("2", "false", "3"), ("3", "false", "3")]
+    assert [(row[0], row[-3], row[-2]) for row in rows[1:]] == [("1", "false", "3"), ("2", "false", "3"), ("2", "false", "3"), ("3", "false", "3")]
     # 1,001 entries are cut like the list cuts them; when every entry past the bound repeats one already in, nothing of
     # the set is missing, so no cap applied.
     r = client.get("/api/articles/export", params={"ids": ",".join(["1"] * 1001), "format": "csv"})
     rows = _rows(r)
-    assert len(rows) - 1 == 1000 and {(row[-2], row[-1]) for row in rows[1:]} == {("false", "1")}
+    assert len(rows) - 1 == 1000 and {(row[-3], row[-2]) for row in rows[1:]} == {("false", "1")}
     assert "filename=articles.csv" in r.headers["Content-Disposition"]
 
 
@@ -137,10 +138,10 @@ def test_segment_files_leave_the_total_empty_without_claiming_a_cap(client, monk
     else:
         monkeypatch.setattr(cf, "read_missed_segments", lambda before: True)
     rows = _rows(client.get("/api/articles/export", params={"ids": "1,2", "format": "csv"}))
-    assert {(row[-2], row[-1]) for row in rows[1:]} == {("false", "")}
+    assert {(row[-3], row[-2]) for row in rows[1:]} == {("false", "")}
     if where == "missed":  # the uncapped search path checks the same thing
         rows = _rows(client.get("/api/articles/export", params={"query": "weather", "format": "csv"}))
-        assert [(row[-2], row[-1]) for row in rows[1:]] == [("false", "")]
+        assert [(row[-3], row[-2]) for row in rows[1:]] == [("false", "")]
 
 
 def test_a_capped_json_export_does_not_wait_for_a_count_it_does_not_carry(client, monkeypatch):
@@ -214,7 +215,7 @@ def test_a_capped_search_is_never_called_whole_from_its_count(client, monkeypatc
     monkeypatch.setattr(m, "_export_exact_total", lambda db, **kw: 3)  # as many as the rows the cap keeps
     r = client.get("/api/articles/export", params={"query": "harbour", "format": "csv"})
     rows = _rows(r)
-    assert len(rows) - 1 == 3 and {(row[-2], row[-1]) for row in rows[1:]} == {("true", "3")}
+    assert len(rows) - 1 == 3 and {(row[-3], row[-2]) for row in rows[1:]} == {("true", "3")}
     assert "articles-capped.csv" in r.headers["Content-Disposition"] and r.headers.get("X-OO-Candidate-Cap")
 
 

@@ -43,6 +43,7 @@ BOUNDED WORK -- neither claims the other's property.
 
 from __future__ import annotations
 
+import hashlib
 import shutil
 from datetime import UTC, datetime
 from pathlib import Path
@@ -80,7 +81,8 @@ def _corpus(path: Path, *, articles: int, first_hash: int = 0) -> None:
         for i in range(first_hash, first_hash + articles):
             s.add(Article(
                 url=f"https://wire.example/{i}", canonical_url=f"https://wire.example/{i}",
-                source_id=src.id, title=f"t{i}", content=f"body {i}", hash=f"h{i:08d}",
+                source_id=src.id, title=f"t{i}", content=f"body {i}",
+                hash=hashlib.sha256(f"body {i}".encode()).hexdigest(),
                 language="en", created_at=now,
             ))
         s.commit()
@@ -117,7 +119,7 @@ def _hashes(path: Path) -> set[str]:
     engine = app_sqlite_engine(path, future=True)
     try:
         with engine.connect() as c:
-            return {r[0] for r in c.execute(text("SELECT hash FROM articles")).all()}
+            return {f"h{int(r[0].rsplit('/', 1)[1]):08d}" for r in c.execute(text("SELECT url FROM articles")).all()}
     finally:
         engine.dispose()
 
@@ -365,7 +367,7 @@ def test_negative_source_ids_are_not_skipped(tmp_path, monkeypatch) -> None:
 
     engine = app_sqlite_engine(staged, future=True)
     with engine.begin() as c:
-        c.execute(text("UPDATE articles SET id = -50 WHERE hash = :h"), {"h": "h00000700"})
+        c.execute(text("UPDATE articles SET id = -50 WHERE url = :u"), {"u": "https://wire.example/700"})
     engine.dispose()
 
     merge_corpus(staged, working, _BATCH_META)

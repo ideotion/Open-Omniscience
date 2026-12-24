@@ -50,6 +50,7 @@ from src.backup.merge import _BACKLOG_SQL, _STATUS_MERGED, _STATUS_REINDEXED, me
 from src.database.fts import _FTS_DDL
 from src.database.fts_norm import register as _register_fts_functions
 from src.database.models import Article, ArticleIndexStamp, ArticleWwwStamp, Base, Keyword, Source
+from src.utils.url_utils import generate_content_hash
 from tests._app_engine import app_sqlite_engine
 
 
@@ -158,7 +159,7 @@ def _backup(path: Path) -> None:
         for i, (src, lang, title, body, compressed) in enumerate(_ARTICLES):
             a = Article(
                 url=f"https://{src[1]}/{i}", canonical_url=f"https://{src[1]}/{i}",
-                source_id=sources[src].id, title=title, content=body, hash=f"h{i:04d}",
+                source_id=sources[src].id, title=title, content=body, hash=generate_content_hash(body),
                 language=lang, country="de" if src == _DAILY else "es",
                 published_at=datetime(2024, 3, 12, 9, 0, tzinfo=UTC),
                 created_at=datetime(2024, 3, 12, 10, 0, tzinfo=UTC),
@@ -208,7 +209,7 @@ def _populated_target(path: Path, backup: Path) -> dict:
         ).fetchone()[0]
         dup = src_con.execute(
             "SELECT url, canonical_url, title, content, hash FROM articles"
-            " WHERE hash = 'h0005'"
+            " WHERE url LIKE '%/5'"
         ).fetchone()
     finally:
         src_con.close()
@@ -382,7 +383,7 @@ def test_a_merge_into_a_populated_corpus_matches_a_re_index(backup, tmp_path, mo
     # Not h0000: that one carries the acronyms the entity scenario needs, and an input
     # refusal would pre-empt it (the first draft edited it, and the entity guard went
     # silent -- the scenario assertions below are what said so).
-    con.execute("UPDATE articles SET title = 'Climate finance talks resume' WHERE hash = 'h0003'")
+    con.execute("UPDATE articles SET title = 'Climate finance talks resume' WHERE url LIKE '%/3'")
     con.commit()
     con.close()
     backup = edited
@@ -516,7 +517,7 @@ def test_an_article_edited_after_it_was_indexed_is_refused(backup, tmp_path, mon
     edited = tmp_path / "edited.db"
     shutil.copyfile(backup, edited)
     con = _writer(edited)
-    con.execute("UPDATE articles SET title = title || ' (updated)' WHERE hash = 'h0000'")
+    con.execute("UPDATE articles SET title = title || ' (updated)' WHERE url LIKE '%/0'")
     con.commit()
     con.close()
     target = tmp_path / "t.db"
@@ -537,7 +538,7 @@ def test_a_forged_collision_is_refused_not_fatal(backup, tmp_path, monkeypatch):
     forged = tmp_path / "forged.db"
     shutil.copyfile(backup, forged)
     con = sqlite3.connect(forged)
-    aid = con.execute("SELECT id FROM articles WHERE hash = 'h0001'").fetchone()[0]
+    aid = con.execute("SELECT id FROM articles WHERE url LIKE '%/1'").fetchone()[0]
     con.execute(
         "INSERT INTO keywords (term, normalized_term, language, frequency, is_ngram,"
         " ngram_size, is_entity, mention_count, article_count)"
@@ -1150,7 +1151,7 @@ def test_a_www_stamp_whose_inputs_changed_is_refused_for_the_places_only(backup,
 def test_a_title_edit_refuses_the_keywords_and_keeps_the_places_and_entities(backup, tmp_path, monkeypatch):
     """The point of the split: the title is an input of the keyword rows and of no places-and-entities row, so the edit costs the keywords a
     re-extraction and leaves the places and entities carried -- and they still equal what a re-index writes (the differential)."""
-    variant = _variant(backup, tmp_path, "t.db", "UPDATE articles SET title = 'Climate finance talks resume' WHERE hash = 'h0003'")
+    variant = _variant(backup, tmp_path, "t.db", "UPDATE articles SET title = 'Climate finance talks resume' WHERE url LIKE '%/3'")
     carried = _restore_both_ways(variant, tmp_path, monkeypatch)
     plan = carried["counts"]["_derived_carry"]
     assert plan["refused"]["inputs_changed"] == 1 and plan["refused"]["www_inputs_changed"] == 0, plan
@@ -1159,7 +1160,7 @@ def test_a_title_edit_refuses_the_keywords_and_keeps_the_places_and_entities(bac
 
 
 def test_a_body_edit_refuses_both_halves(backup, tmp_path, monkeypatch):
-    variant = _variant(backup, tmp_path, "b.db", "UPDATE articles SET content = content || ' Added in Madrid on 4 July 2024.' WHERE hash = 'h0003'")
+    variant = _variant(backup, tmp_path, "b.db", "UPDATE articles SET content = content || ' Added in Madrid on 4 July 2024.' WHERE url LIKE '%/3'")
     carried = _restore_both_ways(variant, tmp_path, monkeypatch)
     plan = carried["counts"]["_derived_carry"]
     assert plan["refused"]["inputs_changed"] == 1 and plan["refused"]["www_inputs_changed"] == 1, plan
@@ -1167,7 +1168,7 @@ def test_a_body_edit_refuses_both_halves(backup, tmp_path, monkeypatch):
 
 
 def test_a_country_edit_refuses_both_halves(backup, tmp_path, monkeypatch):
-    variant = _variant(backup, tmp_path, "c.db", "UPDATE articles SET country = 'it' WHERE hash = 'h0003'")
+    variant = _variant(backup, tmp_path, "c.db", "UPDATE articles SET country = 'it' WHERE url LIKE '%/3'")
     carried = _restore_both_ways(variant, tmp_path, monkeypatch)
     plan = carried["counts"]["_derived_carry"]
     assert plan["refused"]["inputs_changed"] == 1 and plan["refused"]["www_inputs_changed"] == 1, plan
@@ -1232,9 +1233,9 @@ def test_the_two_stamp_tables_are_walked_together_in_small_chunks(backup, tmp_pa
     done = plan["carried"]
     assert plan["candidates"] == _N, "every article holding either stamp is one candidate, whichever table it came from"
     assert done["keyword_articles"] == _N - 2 and done["www_articles"] == _N - 2 and done["articles"] == _N - 4, done
-    # Which articles are still owed, by hash (the ids a fresh install hands out are not the test's business).
-    owed = {_scalar(tmp_path / "carry.db", "SELECT hash FROM articles WHERE id = ?", aid) for aid in carried["reindexed"]}
-    assert owed == {"h0000", "h0001", "h0002", "h0003"}, f"only the four half-stamped articles are still owed: {owed}"
+    # Which articles are still owed, by page (the ids a fresh install hands out are not the test's business).
+    owed = {_scalar(tmp_path / "carry.db", "SELECT url FROM articles WHERE id = ?", aid).rsplit("/", 1)[1] for aid in carried["reindexed"]}
+    assert owed == {"0", "1", "2", "3"}, f"only the four half-stamped articles are still owed: {owed}"
 
 
 @pytest.mark.parametrize("mismatch", ["none", "www", "keyword"])
@@ -1359,7 +1360,7 @@ def test_a_carried_top_keyword_never_holds_a_hidden_word(backup, tmp_path, monke
     shutil.copyfile(backup, planted)
     con = sqlite3.connect(planted)
     try:
-        aid, lang = con.execute("SELECT id, language FROM articles WHERE hash = 'h0001'").fetchone()
+        aid, lang = con.execute("SELECT id, language FROM articles WHERE url LIKE '%/1'").fetchone()
         top = con.execute(
             "SELECT MAX(count) FROM keyword_mentions WHERE article_id = ? AND count > 0", (aid,)
         ).fetchone()[0]
@@ -1389,15 +1390,15 @@ def test_a_carried_top_keyword_never_holds_a_hidden_word(backup, tmp_path, monke
     try:
         hidden_id = con.execute("SELECT id FROM keywords WHERE normalized_term = 'the'").fetchone()[0]
         row = con.execute(
-            "SELECT top_keyword_id, top_keyword_count, top_keyword_tied_n FROM articles WHERE hash = 'h0001'"
+            "SELECT top_keyword_id, top_keyword_count, top_keyword_tied_n FROM articles WHERE url LIKE '%/1'"
         ).fetchone()
         expected = con.execute(
             "SELECT MIN(m.keyword_id) FROM keyword_mentions m JOIN articles a ON a.id = m.article_id"
-            " WHERE a.hash = 'h0001' AND m.count = ? AND m.keyword_id != ?", (top, hidden_id)
+            " WHERE a.url LIKE '%/1' AND m.count = ? AND m.keyword_id != ?", (top, hidden_id)
         ).fetchone()[0]
         carried_hidden = con.execute(
             "SELECT m.count FROM keyword_mentions m JOIN articles a ON a.id = m.article_id"
-            " WHERE a.hash = 'h0001' AND m.keyword_id = ?", (hidden_id,)
+            " WHERE a.url LIKE '%/1' AND m.keyword_id = ?", (hidden_id,)
         ).fetchone()
     finally:
         con.close()

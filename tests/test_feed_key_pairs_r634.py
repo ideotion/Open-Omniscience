@@ -20,6 +20,7 @@ leaves the process. The credentials are fakes.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
@@ -322,7 +323,8 @@ def _corpus(path: Path, rows) -> dict[str, int]:
             n = len(s.query(Article).all())
             page = f"https://{_DOMAIN}/{path.stem}/{n}"
             s.add(Article(title=f"from {path.stem} {sid}", url=page, canonical_url=page, source_id=sid,
-                          content=f"an article of {url} in {path.stem}", hash=f"{path.stem[:1]}{n}".ljust(64, "0")))
+                          content=f"an article of {url} in {path.stem}",
+                          hash=hashlib.sha256(f"an article of {url} in {path.stem}".encode()).hexdigest()))
         s.commit()
         out = {u: sid for sid, (u, _k) in zip(ids, rows, strict=True)}
     engine.dispose()

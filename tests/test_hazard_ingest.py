@@ -306,7 +306,7 @@ def test_ingest_never_disturbs_pre_existing_non_hazard_sources_and_articles(db, 
     assert db.query(Source).count() == pre_source_count + 2
 
 
-def test_article_hash_collision_degrades_to_duplicate_content_never_raises(db, extractor):
+def test_article_hash_collision_degrades_to_duplicate_content_never_raises(db, extractor, monkeypatch):
     """Article.hash is GLOBALLY unique (src/database/models.py). Since the hash now
     embeds the per-event url (the HIGH fix above), a genuine collision on a BRAND
     NEW event (art is None) can now only occur via a real race -- two commits of
@@ -332,6 +332,9 @@ def test_article_hash_collision_degrades_to_duplicate_content_never_raises(db, e
     db.add(winner)
     db.commit()
 
+    # The race itself: the winner commits after this writer looked at who holds the hash (a holder that is there before, on a
+    # text that is not the hash's, gives the hash up: row 1313, tests/test_article_hash_row1313.py).
+    monkeypatch.setattr("src.hazards.ingest.release_hash", lambda *_: False)
     res = ingest_hazard_record(db, rec, extractor=extractor)
     assert res["status"] == "duplicate-content"
     assert res["article_id"] == winner.id

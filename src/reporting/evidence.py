@@ -544,7 +544,13 @@ def build_manifest(
     of listed articles the gate kept, which must be the number written (else refused, as for a scope), and
     ``left_out`` is recorded as ``manifest.left_out`` when any listed article was left out (quarantined, or from a
     source being deleted), so the file itself says what it does not hold and why."""
-    items = [_article_item(a) for a in articles]
+    from src.utils.article_hash import article_hash_note
+
+    items, unmatched = [], []
+    for a in articles:
+        items.append(_article_item(a))
+        if article_hash_note(a) is not None:
+            unmatched.append(a.id)
     if listed is not None and not _same_count(listed.get("count"), len(items)):
         raise ScopeIncomplete("refused: an evidence bundle holds exactly the listed articles the review showed")
     if scope is not None:
@@ -570,6 +576,11 @@ def build_manifest(
         "merkle_root": merkle_root,
         "items": items,
     }
+    # Row 1313: present ONLY when an article's recorded value is not a hash of its text (``content_sha256`` always is).
+    if unmatched:
+        manifest["stored_hash_not_of_the_text"] = {
+            "ids": unmatched, "note": "for these articles stored_hash is not a hash of the stored text; content_sha256 is",
+        }
     if dossier is not None:
         manifest["dossier"] = dossier
     if scope is not None:

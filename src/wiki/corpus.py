@@ -40,6 +40,7 @@ from sqlalchemy.orm import Session
 
 from src.database.models import Article, Source, WikiPage, WikiRevision
 from src.database.source_lookup import source_for_domain
+from src.ingest.held_text import release_hash
 from src.monitoring.secret_scrub import log_failure
 from src.utils.markup_blocks import (
     Resync,
@@ -503,6 +504,7 @@ def upsert_wiki_corpus_article(
     if not plain:
         return {"page": title, "status": "skipped-empty-after-strip"}
     content_hash = hashlib.sha256(plain.encode()).hexdigest()
+    release_hash(session, content_hash)  # row 1313: a row holding another text under this hash gives it up
     url = wiki_article_url(wiki, title)
 
     # The version anchor travels WITH the text, in the same transaction, because it is
@@ -608,6 +610,7 @@ def add_wiki_version_article(
     if existing is not None:
         return {"status": "exists", "article_id": existing[0], "title": existing[1], "revid": rev}
     content_hash = hashlib.sha256(plain.encode()).hexdigest()
+    release_hash(session, content_hash)  # row 1313: a row holding another text under this hash gives it up
     same = session.query(Article.id, Article.title).filter(Article.hash == content_hash).first()
     if same is not None:
         return {"status": "same_text", "article_id": same[0], "title": same[1], "revid": rev}

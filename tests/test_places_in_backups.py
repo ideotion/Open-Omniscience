@@ -13,6 +13,7 @@ every row as a duplicate and never reaches the interesting branch.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import UTC, datetime
 from pathlib import Path
@@ -221,7 +222,8 @@ def test_a_places_body_article_is_remapped_or_left_empty_never_foreign(tmp_path)
         s.add(src)
         s.flush()
         art = Article(url="https://s.example/p", canonical_url="https://s.example/p",
-                      source_id=src.id, title="Paris", content="c", hash="h-body")
+                      source_id=src.id, title="Paris", content="c",
+                      hash=hashlib.sha256(b"c").hexdigest())
         s.add(art)
         s.flush()
         s.add(_place(article_id=art.id))
@@ -233,11 +235,11 @@ def test_a_places_body_article_is_remapped_or_left_empty_never_foreign(tmp_path)
         s.flush()
         for n in range(3):  # shift the local ids so a copied id would be wrong
             s.add(Article(url=f"https://o.example/{n}", canonical_url=f"https://o.example/{n}",
-                          source_id=src.id, title="x", content="c", hash=f"h-loc-{n}"))
+                          source_id=src.id, title="x", content=f"l{n}", hash=hashlib.sha256(f"l{n}".encode()).hexdigest()))
 
     _, _, live, _ = _two(tmp_path, inc, loc)
     with _corpus(live)() as s:
-        body = s.query(Article).filter_by(hash="h-body").one()
+        body = s.query(Article).filter_by(url="https://s.example/p").one()
         assert s.get(Place, _PARIS).article_id == body.id
         assert s.get(Place, "node/2").article_id is None
 

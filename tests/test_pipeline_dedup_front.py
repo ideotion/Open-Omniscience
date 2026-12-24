@@ -19,6 +19,7 @@ Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 
 from __future__ import annotations
 
+import hashlib
 from datetime import UTC, datetime
 
 import pytest
@@ -29,6 +30,10 @@ from src.ingest.batch import ArticleBatch
 from src.ingest.dedup_front import seen_canonical_url, seen_content_hash
 from src.ingest.pipeline import IngestResult, _exists, store_fetched
 from tests._app_engine import app_sqlite_engine
+
+
+def _hash(letter: str) -> str:
+    return hashlib.sha256((letter * 200).encode()).hexdigest()
 
 
 @pytest.fixture()
@@ -82,14 +87,14 @@ def test_a_genuine_db_row_is_found_even_on_a_cold_front(session, source):
     check must still fall through to the DB and find a genuinely stored row."""
     a = Article(
         url="https://test.example/a", canonical_url="https://test.example/a",
-        source_id=source.id, title="A", content="x" * 200, hash="hash-a",
+        source_id=source.id, title="A", content="a" * 200, hash=_hash("a"),
         created_at=datetime.now(UTC), updated_at=datetime.now(UTC),
     )
     session.add(a)
     session.commit()
     assert len(seen_canonical_url()) == 0 and len(seen_content_hash()) == 0  # cold front
     assert _exists(session, canonical_url="https://test.example/a") is True
-    assert _exists(session, hash="hash-a") is True
+    assert _exists(session, hash=_hash("a")) is True
 
 
 def test_a_genuinely_new_key_never_false_positives(session, source):
@@ -103,17 +108,17 @@ def test_a_genuinely_new_key_never_false_positives(session, source):
 def test_a_confirmed_db_hit_warms_the_front_for_the_next_check(session, source):
     a = Article(
         url="https://test.example/b", canonical_url="https://test.example/b",
-        source_id=source.id, title="B", content="x" * 200, hash="hash-b",
+        source_id=source.id, title="B", content="b" * 200, hash=_hash("b"),
         created_at=datetime.now(UTC), updated_at=datetime.now(UTC),
     )
     session.add(a)
     session.commit()
     assert _exists(session, canonical_url="https://test.example/b") is True  # first check: DB
     assert "https://test.example/b" in seen_canonical_url()  # now warmed
-    assert "hash-b" not in seen_content_hash()  # ONLY the checked keyspace warms
+    assert _hash("b") not in seen_content_hash()  # ONLY the checked keyspace warms
 
-    assert _exists(session, hash="hash-b") is True  # warms the hash front too
-    assert "hash-b" in seen_content_hash()
+    assert _exists(session, hash=_hash("b")) is True  # warms the hash front too
+    assert _hash("b") in seen_content_hash()
 
 
 def test_a_front_hit_skips_the_db_query_entirely(session, source, monkeypatch):
@@ -134,7 +139,7 @@ def test_eviction_never_causes_a_false_negative_end_to_end(session, source, monk
     observable effect as an evicted key)."""
     a = Article(
         url="https://test.example/d", canonical_url="https://test.example/d",
-        source_id=source.id, title="D", content="x" * 200, hash="hash-d",
+        source_id=source.id, title="D", content="d" * 200, hash=_hash("d"),
         created_at=datetime.now(UTC), updated_at=datetime.now(UTC),
     )
     session.add(a)
@@ -143,7 +148,7 @@ def test_eviction_never_causes_a_false_negative_end_to_end(session, source, monk
 
     monkeypatch.setattr(BoundedSeenSet, "__contains__", lambda self, key: False)  # force-evicted
     assert _exists(session, canonical_url="https://test.example/d") is True  # still found via DB
-    assert _exists(session, hash="hash-d") is True
+    assert _exists(session, hash=_hash("d")) is True
 
 
 def test_an_unrecognised_filter_shape_bypasses_the_front_and_is_unaffected(session, source):
@@ -152,7 +157,7 @@ def test_an_unrecognised_filter_shape_bypasses_the_front_and_is_unaffected(sessi
     as the pre-C12 code did -- straight to the real query, no front lookup."""
     a = Article(
         url="https://test.example/e", canonical_url="https://test.example/e",
-        source_id=source.id, title="E", content="x" * 200, hash="hash-e",
+        source_id=source.id, title="E", content="e" * 200, hash=_hash("e"),
         created_at=datetime.now(UTC), updated_at=datetime.now(UTC),
     )
     session.add(a)

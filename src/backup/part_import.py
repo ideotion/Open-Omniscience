@@ -198,6 +198,7 @@ def plan_library_part(con: Any, batch_id: int, results: dict) -> None:
         main = live_db_path()
     except Exception:  # noqa: BLE001 - no main file to read: refused, and the merge goes on the normal way
         main = None
+    m._ensure_identity_tables(con)
     # Row 1109 (R1070): asked before any article is bound for a part.
     refused = parts_refusal(main) if main is not None else NOT_ENCRYPTED
     if refused is not None:
@@ -217,7 +218,9 @@ def plan_library_part(con: Any, batch_id: int, results: dict) -> None:
     # A row the part's NOT NULL or UNIQUE constraints would refuse sends its article to the main file, where the merge
     # refuses it before the swap exactly as before; the part path never meets it after the commit.
     clauses += ["i.hash IS NOT NULL", "i.url IS NOT NULL", "i.content IS NOT NULL", "i.canonical_url IS NOT NULL"]
-    clauses.append("NOT EXISTS (SELECT 1 FROM main.articles a WHERE a.hash = i.hash)")
+    # Row 1313: neither an article held here (its checked pair) nor one stored under a neutral key goes to a part.
+    clauses.append("i.id NOT IN (SELECT old FROM temp.article_twin)")
+    clauses.append("i.id NOT IN (SELECT old FROM temp.article_key)")
     # Every exclusion below is UNCORRELATED (``i.id NOT IN (SELECT ...)``): SQLite builds each list once, so a backup that
     # ships a table without its article_id index costs one scan, never one scan per article.
     clauses.append("i.hash NOT IN (SELECT hash FROM inc.articles WHERE hash IS NOT NULL GROUP BY hash HAVING count(*) > 1)")
@@ -363,7 +366,8 @@ def _hashes_in_parts(con: Any) -> list[int] | None:
     # EVERY incoming article the main file does not hold, part-bound or not: one a part holds is a duplicate either way.
     rows = con.execute(
         "SELECT i.id, i.hash FROM inc.articles i WHERE i.hash IS NOT NULL"
-        " AND NOT EXISTS (SELECT 1 FROM main.articles a WHERE a.hash = i.hash) ORDER BY i.id"
+        # Row 1313: only a hash that is its own text's may say a part holds the article already.
+        " AND i.id NOT IN (SELECT old FROM temp.article_twin) AND i.id NOT IN (SELECT old FROM temp.article_key) ORDER BY i.id"
     ).fetchall()
     by_hash = _ids_by_hash(rows)
     hashes = list(by_hash)
@@ -771,6 +775,8 @@ def _reader(main: Path, staged_corpus: Path, plan: dict, batch_id: int, key: str
 
         plan_staged_country_codes(con, schema="inc")
         results: dict[str, Any] = {}
+        # Empty here: every article bound for a part was judged new, with a hash of its own text, before the swap (row 1313).
+        m._ensure_identity_tables(con)
         m._plan_derived_carry(con, batch_id, results)
         carry = results.get("_derived_carry") or {}
         plan = {**plan, "_carry": carry, "_batch_id": int(batch_id)}

@@ -25,6 +25,7 @@ What is pinned here:
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 import re
@@ -466,11 +467,12 @@ def test_the_migration_is_one_add_column_and_goes_down_without_rebuilding_the_ar
 def _side(path, own, feed, h="H1"):
     engine = app_sqlite_engine(path, future=True)
     Base.metadata.create_all(engine)
+    body = f"Wire story {h}."
     with sessionmaker(bind=engine, future=True)() as s:
         s.add(Source(name="Good News", domain="goodnews.org"))
         s.flush()
-        s.add(Article(url=f"{G}/{h}", canonical_url=f"{G}/{h}", source_id=1, title="T", content=f"Wire story {h}.",
-                      hash=h, published_at=own, feed_entry_published_at=feed))
+        s.add(Article(url=f"{G}/{h}", canonical_url=f"{G}/{h}", source_id=1, title="T", content=body,
+                      hash=hashlib.sha256(body.encode()).hexdigest(), published_at=own, feed_entry_published_at=feed))
         s.commit()
     engine.dispose()
 
@@ -484,7 +486,7 @@ def _merge(staged, working):
     engine = app_sqlite_engine(working, future=True)
     try:
         with sessionmaker(bind=engine, future=True)() as s:
-            return counts, {a.hash: (a.published_at, a.feed_entry_published_at) for a in s.query(Article).all()}
+            return counts, {a.url.rsplit("/", 1)[1]: (a.published_at, a.feed_entry_published_at) for a in s.query(Article).all()}
     finally:
         engine.dispose()
 

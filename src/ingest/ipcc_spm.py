@@ -43,6 +43,7 @@ from src.database.models import Article, Source
 from src.database.source_lookup import source_for_domain
 from src.ingest import DEFAULT_USER_AGENT, kill_switch_active
 from src.ingest.fetch_verdict import NETWORK_REFUSED
+from src.ingest.held_text import release_hash
 from src.monitoring.secret_scrub import log_failure
 from src.safety.fetcher import guarded_session
 
@@ -254,6 +255,7 @@ def ingest_spm(
         return {"status": "skipped", "key": key, "reason": reason}
 
     content_hash = hashlib.sha256(text.encode()).hexdigest()
+    release_hash(session, content_hash)  # row 1313: a row holding another text under this hash gives it up
     dup = session.query(Article).filter_by(hash=content_hash).first()
     if dup is not None:
         return {

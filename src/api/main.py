@@ -102,6 +102,7 @@ from src.safety.state_file import StateFileUnavailable
 
 # Configure logging using shared config
 from src.utils.access_log import install_access_line_filter
+from src.utils.article_hash import article_hash_note
 from src.utils.log_query_scrub import query_shape
 from src.utils.logging_config import setup_logging, uvicorn_log_config
 from src.utils.url_utils import fetched_host_fields, off_the_source_site
@@ -2378,6 +2379,7 @@ def _article_row(
         if a.content and len(a.content) > 500
         else (a.content or ""),
         "hash": a.hash,
+        **({"hash_note": note} if (note := article_hash_note(a)) else {}),
         # Q615's table column: the stored count, null when never measured.
         "word_count": a.word_count,
         # Queue item 61: where the page was fetched from, after its redirects (null when not recorded), and whether that host
@@ -4128,6 +4130,8 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
                 # counted, empty otherwise.
                 "Cap Applied",
                 "Matches Total",
+                # Row 1313, last for the same reason: filled only when "Hash" is not a hash of the text in "Content".
+                "Hash Note",
             ]
         )
         cap_applied = "true" if file_capped else "false"
@@ -4148,6 +4152,7 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
                     (feed_date_fields(a.published_at, a.feed_entry_published_at)["feed_entry_published_at"] or ""),
                     cap_applied,
                     matches_total,
+                    article_hash_note(a) or "",
                 ]
             )
         from src.utils.export_envelope import envelope_headers
@@ -4187,6 +4192,8 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             "language": a.language,
             "content": a.content,
             "hash": a.hash,
+            # Row 1313: only when the recorded value is not a hash of the text beside it.
+            **({"hash_note": note} if (note := article_hash_note(a)) else {}),
             # Queue item 61: where the page was fetched from, after its redirects (null when not recorded).
             "fetched_host": a.fetched_host,
         }
@@ -4283,6 +4290,11 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
         )
     captured = a.created_at.date().isoformat() if a.created_at else None
     hash_short = (a.hash[:12] + "…") if a.hash else None
+    # Row 1313: shown beside the value, never left for the reader to find out.
+    hash_warning = (
+        "<div class='mnote'><span>The recorded hash is not a hash of this stored text.</span></div>"
+        if hash_short and article_hash_note(a) else ""
+    )
     safe_src = safe_href(a.url)
 
     # TWO metadata classes, clearly differentiated (maintainer-ruled 2026-06-11):
@@ -4484,7 +4496,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
             _row("Server IP (app-observed)", _ip_val),
             *deduced_extra,
             _row(
-                "Content hash", f"<code>{_html.escape(hash_short)}</code>" if hash_short else None
+                "Content hash", f"<code>{_html.escape(hash_short)}</code>{hash_warning}" if hash_short else None
             ),
         ]
     )

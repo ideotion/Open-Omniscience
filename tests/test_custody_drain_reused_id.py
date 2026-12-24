@@ -18,6 +18,7 @@ These tests drive the real ``drain`` against a real :class:`CustodyLog` in a tem
 
 from __future__ import annotations
 
+import hashlib
 from contextlib import contextmanager
 from datetime import UTC, datetime
 
@@ -62,6 +63,11 @@ def custody(monkeypatch, tmp_path, db):
     return tmp_path / "data"
 
 
+def _h(text: str) -> str:
+    """The hash of a test text: a row's hash is its own text's (row 1313)."""
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
 def _article(db, n: int, article_hash: str) -> Article:
     src = db.query(Source).filter_by(domain="c.example").first()
     if src is None:
@@ -69,7 +75,7 @@ def _article(db, n: int, article_hash: str) -> Article:
         db.add(src)
         db.flush()
     a = Article(url=f"https://c.example/{n}", canonical_url=f"https://c.example/{n}", source_id=src.id, title="t",
-                content=f"body {n}", hash=article_hash, language="en", published_at=datetime.now(UTC),
+                content=article_hash, hash=_h(article_hash), language="en", published_at=datetime.now(UTC),
                 created_at=datetime.now(UTC))
     db.add(a)
     db.commit()
@@ -78,7 +84,7 @@ def _article(db, n: int, article_hash: str) -> Article:
 
 def _log_ingest(article_id: int, item_hash: str) -> None:
     with CustodyLog() as log:
-        log.record(f"article:{article_id}", item_hash, CustodyAction.INGEST, actor="ingest-pipeline",
+        log.record(f"article:{article_id}", _h(item_hash), CustodyAction.INGEST, actor="ingest-pipeline",
                    metadata={"url": f"https://old.example/{article_id}"})
 
 
@@ -98,7 +104,7 @@ def test_an_owed_entry_for_a_reused_id_is_written_and_says_another_hash_was_logg
     assert res["recorded"] == 1 and res["already_present"] == 0, res
     assert pending.read_pending() == []
     got = _ingests(a.id)
-    assert [e.item_hash for e in got] == ["hash-of-the-discarded-article", "hash-of-the-new-article"]
+    assert [e.item_hash for e in got] == [_h("hash-of-the-discarded-article"), _h("hash-of-the-new-article")]
     meta = got[1].metadata
     assert meta["late"] is True
     assert meta["earlier_ingest_other_hash"] is True, "the late entry says an entry for other content already sat at this id"
@@ -123,10 +129,10 @@ def test_the_hash_the_failed_write_carried_is_compared_not_only_the_stored_row(c
 
     a = _article(db, 1, "hash-now-stored")
     _log_ingest(a.id, "hash-of-the-discarded-article")
-    pending.note_failed(a.id, item_hash="hash-of-the-queued-write", error="TimeoutError: pool")
+    pending.note_failed(a.id, item_hash=_h("hash-of-the-queued-write"), error="TimeoutError: pool")
     res = pending.drain()
     assert res["recorded"] == 1 and res["already_present"] == 0, res
-    assert [e.item_hash for e in _ingests(a.id)][-1] == "hash-of-the-queued-write"
+    assert [e.item_hash for e in _ingests(a.id)][-1] == _h("hash-of-the-queued-write")
 
 
 def test_the_queued_records_hash_wins_over_the_stored_rows_when_they_differ(custody, db):
@@ -136,7 +142,7 @@ def test_the_queued_records_hash_wins_over_the_stored_rows_when_they_differ(cust
 
     a = _article(db, 1, "hash-rewritten-in-place-later")
     _log_ingest(a.id, "hash-of-the-queued-write")
-    pending.note_failed(a.id, item_hash="hash-of-the-queued-write", error="TimeoutError: pool")
+    pending.note_failed(a.id, item_hash=_h("hash-of-the-queued-write"), error="TimeoutError: pool")
     res = pending.drain()
     assert res["recorded"] == 0 and res["already_present"] == 1, res
     assert len(_ingests(a.id)) == 1 and pending.read_pending() == []
@@ -187,12 +193,12 @@ def test_a_record_with_a_hash_is_judged_by_that_hash_even_when_a_hashless_record
 
     a = _article(db, 1, "hB")
     _log_ingest(a.id, "hB")
-    pending.note_failed(a.id, item_hash="hA", error="TimeoutError: pool")
+    pending.note_failed(a.id, item_hash=_h("hA"), error="TimeoutError: pool")
     pending.note_failed(a.id, error="TimeoutError: pool")
     res = pending.drain()
     assert res["recorded"] == 1 and res["already_present"] == 1, res
     got = _ingests(a.id)
-    assert [e.item_hash for e in got] == ["hB", "hA"]
+    assert [e.item_hash for e in got] == [_h("hB"), _h("hA")]
     assert got[1].metadata["earlier_ingest_other_hash"] is True
 
 
@@ -217,11 +223,11 @@ def test_only_an_ingest_entry_counts_as_the_articles_entry(custody, db):
     a = _article(db, 1, "mine")
     _log_ingest(a.id, "earlier-holder")
     with CustodyLog() as log:
-        log.record(f"article:{a.id}", "mine", CustodyAction.ACCESS, actor="operator")
+        log.record(f"article:{a.id}", _h("mine"), CustodyAction.ACCESS, actor="operator")
     pending.note_failed(a.id, error="TimeoutError: pool")
     res = pending.drain()
     assert res["recorded"] == 1 and res["already_present"] == 0, res
-    assert [e.item_hash for e in _ingests(a.id)] == ["earlier-holder", "mine"]
+    assert [e.item_hash for e in _ingests(a.id)] == [_h("earlier-holder"), _h("mine")]
 
 
 def test_the_mark_is_on_the_entry_that_found_another_hash_at_its_id_and_on_no_other(custody, db):

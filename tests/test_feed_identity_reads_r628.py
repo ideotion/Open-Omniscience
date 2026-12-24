@@ -21,6 +21,7 @@ The credentials are fakes; nothing leaves the process (every fetch is a stand-in
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import logging
 import sqlite3
 from pathlib import Path
@@ -279,8 +280,10 @@ def _corpus(path: Path, rows) -> None:
         ids = _plant(s, rows)
         for n, (sid, (url, _key)) in enumerate(zip(ids, rows, strict=True)):
             page = f"https://{_DOMAIN}/{path.stem}/{n}"
+            # Two rows of one feed URL in the store are two articles, so their texts differ (a hash is its text's, row 1313).
+            body = f"an article of {url} in {path.stem}" + ("" if path.stem == "staged" else f" {n}")
             s.add(Article(title=f"from {path.stem} {sid}", url=page, canonical_url=page, source_id=sid,
-                          content=f"an article of {url} in {path.stem}", hash=f"{path.stem[:1]}{n}".ljust(64, "0")))
+                          content=body, hash=hashlib.sha256(body.encode()).hexdigest()))
         s.commit()
     engine.dispose()
 

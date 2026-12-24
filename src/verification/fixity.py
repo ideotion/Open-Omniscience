@@ -36,15 +36,13 @@ Design notes / honesty:
 
 from __future__ import annotations
 
-import hashlib
-from collections.abc import Callable
 from datetime import UTC, datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from src.database.models import Article, Source
-from src.utils.url_utils import generate_content_hash
+from src.utils.article_hash import HASH_KINDS, claimed_value, is_unmatched
 
 # THE HASH KINDS (FIX-1, field round 2026-09-24). Four ingest paths write
 # ``Article.hash``, with three different formulas -- and the audit used to re-hash
@@ -60,11 +58,7 @@ from src.utils.url_utils import generate_content_hash
 #                  src/stats/series_corpus.py);
 #   url+content -- hazards: SHA-256 of "<url>\n<body>", so two events with identical
 #                  prose cannot collide on the hash's unique index (src/hazards/ingest.py).
-HASH_KINDS: dict[str, Callable[[str, str], str]] = {
-    "normalised": lambda url, content: generate_content_hash(content),
-    "raw": lambda url, content: hashlib.sha256(content.encode()).hexdigest(),
-    "url+content": lambda url, content: hashlib.sha256(f"{url}\n{content}".encode()).hexdigest(),
-}
+# The formulas themselves live in src/utils/article_hash.py (HASH_KINDS), shared with the restore and the fetch (row 1313).
 
 
 def expected_hash_kind(url: str | None, domain: str | None) -> str:
@@ -156,6 +150,7 @@ def audit_fixity(session: Session, limit: int | None = None) -> dict:
             Article.content,
             Article.hash,
             Source.domain,
+            Article.content_multihash,
         )
         .outerjoin(Source, Source.id == Article.source_id)
         .order_by(Article.id)
@@ -167,7 +162,7 @@ def audit_fixity(session: Session, limit: int | None = None) -> dict:
     # Stream in batches so a large corpus is never fully materialised in memory.
     for row in session.execute(stmt.execution_options(yield_per=_BATCH)):
         checked += 1
-        art_id, url, title, content, stored, domain = row
+        art_id, url, title, content, stored, domain, multihash = row
         kind = expected_hash_kind(url, domain)
         text = content or ""
 
@@ -215,6 +210,8 @@ def audit_fixity(session: Session, limit: int | None = None) -> dict:
                 "computed_hash": computed,
                 "hash_kind": kind,
                 "reason": "stored content matches its capture-time hash under no known ingest formula",
+                # Row 1313: a row already given a neutral key; the value it arrived with was never checked.
+                **({"neutral_key": True, "claimed_hash_unchecked": claimed_value(multihash)} if is_unmatched(stored_hash) else {}),
             }
         )
 

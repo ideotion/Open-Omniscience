@@ -23,6 +23,7 @@ What is pinned here:
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 import re
@@ -413,7 +414,7 @@ def test_the_boot_self_heal_adds_the_column_with_nothing_backfilled():
 
 
 def _merged(tmp_path, local_host, incoming_host, *, same_hash=True):
-    """One article on each side of a merge (the same hash, so a duplicate, unless told otherwise); returns {hash: fetched_host}
+    """One article on each side of a merge (the same hash, so a duplicate, unless told otherwise); returns {page: fetched_host}
     of the working store after it."""
     from src.backup.merge import merge_corpus
 
@@ -428,7 +429,7 @@ def _merged(tmp_path, local_host, incoming_host, *, same_hash=True):
             s.add(Source(name="Good News", domain=SITE))
             s.flush()
             s.add(Article(url=f"https://{SITE}/{h}", canonical_url=f"https://{SITE}/{h}", source_id=1, title="T", content=body,
-                          hash=h, fetched_host=host))
+                          hash=hashlib.sha256(body.encode()).hexdigest(), fetched_host=host))
             s.commit()
         engine.dispose()
     counts, _ = merge_corpus(staged, working, meta)
@@ -436,7 +437,7 @@ def _merged(tmp_path, local_host, incoming_host, *, same_hash=True):
     engine = app_sqlite_engine(working, future=True)
     try:
         with sessionmaker(bind=engine, future=True)() as s:
-            return {a.hash: a.fetched_host for a in s.query(Article).all()}
+            return {a.url.rsplit("/", 1)[1]: a.fetched_host for a in s.query(Article).all()}
     finally:
         engine.dispose()
 
