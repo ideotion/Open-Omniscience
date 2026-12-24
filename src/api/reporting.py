@@ -364,14 +364,19 @@ def _shown_kind(req) -> str | None:
 
 
 def _keep_shown_kind(db, ids: list[int], kind: str) -> list[int]:
-    """The ids of ``ids`` whose source is of the class ``kind``, read in chunks with Search's own condition."""
-    from src.api.main import _provenance_filter
+    """The ids of ``ids`` that are stored articles whose source is of the class ``kind`` (Search's own classes).
 
-    cond = _provenance_filter(db, kind)
+    Compared here rather than in SQL: with no planner statistics yet, SQLite looked every source up for every id
+    (100 s for 100,000 ids over 10,000 cited sources)."""
+    from src.api.main import _provenance_sources
+    from src.catalog.provenance import WEB
+
+    sources = set(_provenance_sources(db, kind))
     out: list[int] = []
     for start in range(0, len(ids), CHUNK):
         part = ids[start : start + CHUNK]
-        out.extend(r[0] for r in db.query(Article.id).filter(Article.id.in_(part), cond))
+        rows = db.query(Article.id, Article.source_id).filter(Article.id.in_(part))
+        out.extend(aid for aid, sid in rows if (sid in sources) != (kind == WEB))
     return sorted(out)
 
 

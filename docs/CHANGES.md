@@ -142,7 +142,7 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   Wikipedia, newsletters, statistics, cited sources) now narrows every file exported from that window (CSV, JSON,
   methods appendix, signed evidence), and the choice is named beside the export buttons, in the signed file and in the
   appendix. "Cited sources" now shows only cited sources for a search; before, it showed every article, and "Web
-  articles" also counted cited, law and hazard sources. Affected: 0.2.0 to 0.6.0.
+  articles" also counted cited, law and (from 0.3.0) hazard sources. Affected: 0.2.0 to 0.6.0.
 - **Collection settings** (row 1312): "Start automatically on launch" is gone. It was saved and did nothing: the app
   always starts in airplane mode with collection off. "Interval (minutes)" appears only when continuous collection is
   turned off in the saved settings, the only case in which it is used.

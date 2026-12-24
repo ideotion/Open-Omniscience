@@ -2062,14 +2062,33 @@ def _validate_date(value: str | None, field_name: str) -> None:
             ) from None
 
 
+def _provenance_sources(session, provenance: str) -> list[int]:
+    """The sources that decide the class ``provenance``: those of it, or for ``web`` those of every OTHER class.
+
+    ``provenance_of`` classifies, as it does for the label each listed article carries, so the filter and the label
+    cannot disagree (row 1335: "Cited sources", law and hazard matched no branch here, so the filter was dropped and
+    the list showed every article). The query only leaves out rows that are plainly web; it is wider than the classes
+    on purpose (any ``.local`` name, any type containing a class word, any character outside plain ASCII).
+    """
+    from sqlalchemy import or_
+
+    from src.catalog.provenance import WEB
+
+    maybe = or_(
+        Source.domain.ilike("%wikipedia.org%"), Source.domain.ilike("%.local%"),
+        *(Source.source_type.ilike(f"%{word}%") for word in ("statistics", "cited", "law", "legal", "ip", "hazard")),
+        Source.domain.op("GLOB")("*[^ -~]*"), Source.source_type.op("GLOB")("*[^ -~]*"),
+    )
+    classes = ((sid, provenance_of(domain, kind))
+               for sid, domain, kind in session.query(Source.id, Source.domain, Source.source_type).filter(maybe))
+    return [sid for sid, cls in classes if (cls != WEB if provenance == WEB else cls == provenance)]
+
+
 def _provenance_filter(session, provenance: str):
     """A SQLAlchemy condition on Article for one content-provenance class.
 
-    Provenance is derived from the SOURCE (domain + type), so this is a source-level filter: it never reads the
-    encrypted article rows (no codec-column-order decrypt trap). The class is ``provenance_of``'s own answer, the one
-    each listed article carries, so the filter and the label cannot disagree (row 1335: "Cited sources", law and hazard
-    matched no branch here, so the filter was dropped and the list showed every article). The query below only leaves
-    out sources that are plainly web; ``web`` is every source that is none of the others, plus source-less articles.
+    A source-level filter: it never reads the encrypted article rows (no codec-column-order decrypt trap). ``web`` is
+    every source that is none of the other classes, plus source-less articles (``provenance_of(None) == "web"``).
     """
     import json
 
@@ -2077,17 +2096,8 @@ def _provenance_filter(session, provenance: str):
 
     from src.catalog.provenance import WEB
 
-    st = func.lower(func.trim(Source.source_type))
-    maybe = or_(
-        Source.domain.ilike("%wikipedia.org%"), Source.domain.ilike("%.import.local%"),
-        Source.domain.ilike("%law.%.local%"), Source.domain.ilike("%hazard.%.local%"),
-        st.in_(["statistics", "cited", "law", "legal", "ip", "hazard"]),
-    )
-    special = {sid: provenance_of(domain, kind)
-               for sid, domain, kind in session.query(Source.id, Source.domain, Source.source_type).filter(maybe)}
-    want = [sid for sid, cls in special.items() if (cls != WEB if provenance == WEB else cls == provenance)]
     # one bound JSON value, not one bind per source: the cited class alone can pass SQLite's bind limit
-    ids = select(func.json_each(json.dumps(want)).table_valued("value").c.value)
+    ids = select(func.json_each(json.dumps(_provenance_sources(session, provenance))).table_valued("value").c.value)
     if provenance == WEB:
         return or_(Article.source_id.is_(None), Article.source_id.notin_(ids))
     return Article.source_id.in_(ids)

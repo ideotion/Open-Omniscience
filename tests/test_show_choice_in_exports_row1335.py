@@ -43,6 +43,8 @@ def corpus(tmp_path, monkeypatch):
         (f"{tag}.wikipedia.org", "wiki"), (f"news-{tag}.example", None), (f"stat-{tag}.example", " Statistics "),
         (f"cited-{tag}.example", "cited"), (f"court-{tag}.example", "legal"), (f"patent-{tag}.example", "ip"),
         (f"law.{tag}.local", "gov"), (f"hazard.{tag}.local", None), (f"wikipedia.org.{tag}.example", "news"),
+        (f"act-{tag}.example", "law"), (f"quake-{tag}.example", "hazard"), (f"late-{tag}.example", "cited\n"),
+        (f"{tag}.wi\u212aipedia.org", "news"), (f"ship-{tag}.example", "shipping"),
     ]
     made: dict[int, str] = {}
     sids: list[int] = []
@@ -110,6 +112,24 @@ def test_every_file_holds_what_the_list_shows(corpus, kind):
             assert verify_bundle(bundle)[0] is True
             md = client.post(_ROUTES[2], json=body).json()
             assert md["article_count"] == len(want) and f"kind of source shown: `{kind}`" in md["markdown"]
+
+
+def test_the_filter_and_the_label_name_the_same_class(corpus):
+    """Every source, however its domain or type is written, is in the one class its label names."""
+    from src.api.main import _provenance_sources
+
+    odd = [("law.local", "news"), ("HAZARD.LOCAL.", None), ("Wikipedia.ORG", None), ("a.local", "ip "), ("b.local", "\tlegal"),
+           ("c.example", "\u00a0Statistics"), ("d.example", "not-cited"), ("mailbox.import.local", "news")]
+    with session_scope() as s:
+        have = {d for (d,) in s.query(Source.domain)}
+        new = [Source(name=f"Odd {d}", domain=d, source_type=k, feed_key=uuid.uuid4().hex) for d, k in odd if d not in have]
+        s.add_all(new)
+        s.flush()
+        label = {i: provenance_of(d, k) for i, d, k in s.query(Source.id, Source.domain, Source.source_type)}
+        for kind in PROVENANCE_CLASSES:
+            got = set(_provenance_sources(s, kind))
+            assert got == {i for i, c in label.items() if (c != "web" if kind == "web" else c == kind)}, kind
+        s.rollback()
 
 
 def test_a_listed_appendix_says_what_the_choice_left_out(corpus):

@@ -158,10 +158,10 @@ def main(argv: list[str]) -> int:
                                  "made then held at most the 20,000 most relevant matches)",
                                  first="scope          : ", rest=" " * 17):
             _say(line)
-    # row 1178: a bundle made from a list of ids or a dossier says how many articles it left out and why
     if "filters" in manifest:  # row 1335: a listed set the "Show" choice narrowed
         _say("listed set     : narrowed before signing, as stated by the signer")
         _say_filters(manifest["filters"])
+    # row 1178: a bundle made from a list of ids or a dossier says how many articles it left out and why
     left_out = manifest.get("left_out")
     well_formed = (isinstance(left_out, dict) and set(left_out) == {"quarantined", "source_being_deleted"}
                    and all(type(v) is int and v >= 0 for v in left_out.values()))

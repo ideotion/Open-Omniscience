@@ -141,6 +141,13 @@ assert.deepStrictEqual(build({})(new URLSearchParams("query=x&provenance=wikiped
     "\nreturn anExportParams().toString();")();
   assert.strictEqual(run("cited"), "query=x&langs=fr&provenance=cited");
   assert.strictEqual(run(""), "query=x&langs=fr", "All adds nothing");
+  // the choice is named beside the buttons, hidden under All, and drawn through ooLive so a language switch redraws it
+  const paint = (kind) => new Function("const _anProvenance = " + JSON.stringify(kind) + ", el = {}, window = {};\n" +
+    "function $(id) { return id === 'an-export-show' ? el : null; }\n" +
+    "function ooLive(e, render) { e.live = render; }\nfunction ooLabelText(l, v) { return l + ': ' + v; }\n" +
+    extract("_anShowKinds") + "\n" + extract("_anPaintExportShow") + "\n_anPaintExportShow(); return el;")();
+  assert.deepStrictEqual([paint("cited").hidden, paint("cited").live()], [false, "Show: Cited sources"]);
+  assert.deepStrictEqual([paint("").hidden, paint("").live()], [true, ""]);
 }
 
 // --- the keys sent are every filter the analysis window's builder can set (read o1): a filter added there later and
