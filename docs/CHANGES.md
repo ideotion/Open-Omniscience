@@ -306,6 +306,48 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   feeds (see its Security list) is in this release too. The image check now reads JPEG, PNG, GIF, BMP, TIFF, WebP,
   JPEG 2000 and AVIF pictures, told apart by their content, and answers any other kind as not a readable image.
   Before, in 0.2.0 to 0.6.0, checking an untrusted image could start another program on your computer.
+- **The wipe command and the recorded data folder** (row 1403; #2765): the app itself now reads the data folder
+  recorded for the install, the one chosen at first launch or given to the installer. Before, only `scripts/launch.sh`
+  read it, so commands typed in a terminal and every start on Windows used the default folder. On such an install
+  `open-omniscience panic` erased the default folder, said "Wiped" and left the real library untouched. Now it erases
+  the folder the app uses, asks which one when two folders hold a library (or erases both with `--both`), and never
+  reports success when it erased nothing or when the library is still there. If you ran that command on an install
+  with a custom data folder, check that the folder is gone. No start opens another library than before: when the
+  default folder already holds one, it keeps opening, and a notice in 12 languages names both folders. The emergency
+  wipe inside the app was not affected. Affected: installs given a folder at install time, 0.2.0 to 0.6.0; folders
+  chosen at first launch, 0.4.0 to 0.6.0.
+- **Countries missing after an import** (row 1401; #2797): importing a backup, a full re-index and the indexing of
+  left-over articles did not store the country and city of each keyword's source. Figures by country left those
+  articles out: Trends and top lists filtered by country, the country and city tables of the Insights map, the World
+  map's keyword mentions, the bulletin's coverage by country, and the place beside a text snippet. Article counts,
+  tone by country, unfiltered figures and search were right. Imports and re-indexes now keep both. A library that
+  already has such keywords shows a notice with one button, "Fill in the missing countries": it works offline from
+  what is stored, can be stopped and continued, and never starts by itself. It took about 3 seconds per million
+  keyword mentions on a fast disk (synthetic encrypted library); hard disks were not measured. Affected: 0.2.0 to
+  0.6.0.
+- **The first-run guide shows the sites it will contact** (rows 1404, 1405; #2798): the guide's last step, "Go online
+  & start collecting", now shows the same list as the airplane button's question (each part of the app that connects,
+  its sites, and whether they see your address) and goes online only beside the complete list. Before, it listed only
+  this computer's local addresses. The airplane button no longer shows "online" for the first seconds of an offline
+  app, and airplane mode switched on while "Run now" is still asking about other jobs is no longer undone. Affected:
+  the guide in 0.4.0 to 0.6.0, where the button had the list and the guide did not; the other two in 0.6.0 and
+  earlier.
+- **Collection follows the fetch mode at once** (row 1349; #2787): when you change the fetch mode or the proxy while
+  something is being fetched, that request is cut off, collection, downloads and checks stop and say why, no source is
+  marked as failed, and the new setting is used from then on. A job made of separate requests, such as Wikidata
+  lookups, may go on with its next request under the new setting.
+- **Proxy settings** (rows 1327, 1400; #2787): in protected mode every SOCKS address leaves the looking up of site
+  names to the proxy, whether you typed `socks5://` or `socks5h://`; Settings keeps what you typed and shows the
+  address in use. An address the app cannot use is refused when you save it, with the reason in plain words, and one
+  saved earlier shows the same reason and is never used.
+- **Comparing two versions** (row 1280; #2787): comparing two versions of a watched Wikipedia page or a tracked law is
+  bounded in time. Before, a crafted edit could hold the app for minutes (up to 197 s measured). A change past the
+  bound is shown as too large to compare, never approximated. A moved section may now be listed as removed in one
+  place and added in another.
+- **What an evidence review says about a search** (rows 1256, 1257; #2765): for a search with a quoted phrase, a
+  hyphenated word, a prefix, a NEAR group or a filter, the review and the methods appendix name those parts as
+  searched as typed, and list the distance each NEAR group set for itself. Only development builds of 0.7.0 said
+  otherwise; no release did.
 - **Uninstall on a pip install** (row 1288; also on the 0.6.0 release line): the Full and Secure uninstall modes
   deleted the whole Python packages folder the app was installed into when it was installed with pip from a wheel or
   source archive on the Releases page. The app folder is now deleted only when it is the app's own install folder;
