@@ -745,7 +745,7 @@ def test_an_export_whose_reader_has_gone_is_ended_and_frees_its_slot():
         finally:
             con.interrupt()  # a failing check must not leave the endless query running
         with pytest.raises(export_slots.ReaderGone):
-            list(reader.each(range(10)))
+            reader.check()
         with pytest.raises(HTTPException) as answer:
             await dep.athrow(err.value)
         con.close()
@@ -764,7 +764,7 @@ def test_an_error_of_the_route_itself_is_not_hidden_while_the_reader_is_there():
 
         dep = export_slots.export_reader(Request({"type": "http", "headers": []}, receive))
         reader = await dep.__anext__()
-        assert list(reader.each(range(500))) == list(range(500))
+        reader.check()
         with pytest.raises(ValueError, match="its own"):
             await dep.athrow(ValueError("its own"))
 

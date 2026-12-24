@@ -40,4 +40,5 @@ def test_the_caps_the_caveat_names_are_the_servers():
     # "the 2,000 most-cited sites and at most 2,000 of their articles" must stay true.
     sig = re.search(r"def _citation_graph_compute\(db, \*, min_citations: int = 1, max_nodes: int = (\d+)\)", _LINKS)
     assert sig and sig.group(1) == "2000", "the default cap moved: update the caveat"
-    assert _LINKS.count("[:max_nodes]") >= 2
+    body = _LINKS.split("def _citation_graph_compute(")[1].split("\n@router")[0]
+    assert "heapq.nsmallest(\n        max_nodes," in body and "if len(article_ids) >= max_nodes:" in body
