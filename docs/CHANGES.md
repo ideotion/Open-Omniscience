@@ -213,10 +213,10 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   had content, look in its data folder for older unencrypted copies: files named `pre-encrypt-….db` and
   `pre-restore-….db`. In this release the encryption panel's "Every store is encrypted" says too much: it covers the
   app's own stores, not these copies, and it does not mention the `pre-restore` ones. Delete a `pre-encrypt` file only
-  once your library opens with its passphrase and the panel shows every store as encrypted. Delete a `pre-restore`
-  file only if your last import finished and its check found no problem; otherwise keep the newest one. Do not delete
-  `anchors.db` or the `keys` folder: the app uses them, and they can also be unencrypted. The files are left in 0.2.0
-  to 0.6.0.
+  when the panel shows the store it is a copy of as encrypted; its name ends with that store's file name,
+  `open_omniscience.db` for your library. Keep every `pre-restore` file made since the last import that completed and
+  whose check found no problem; you can delete the older ones. Do not delete `anchors.db` or the `keys` folder: the
+  app uses them, and they can also be unencrypted. The files are left in 0.2.0 to 0.6.0.
 - **A library kept elsewhere by hand after a Secure uninstall** (row 1499): If you set `DATABASE_URL` by hand so that
   your library is outside the data folder, the Secure uninstall does not erase it, and neither the page nor the
   uninstall log mentions it. The library file stays on the disk; if it is inside the app folder, it is deleted with
