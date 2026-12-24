@@ -4983,7 +4983,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
 
     # Inline "1 voice" near-dup badge (maintainer-ruled): flag when THIS article is
     # one of several NEAR-IDENTICAL copies in the corpus (= effectively one voice, not
-    # independent confirmation). Bounded + honest: a high-precision MinHash check over
+    # independent confirmation). Bounded + honest: an exact comparison over
     # this article's most keyword-related neighbours (near-dups share many keywords),
     # never a corpus-wide scan here. The ≈N pill is a number (language-neutral); the
     # caption is a keyed string so i18n.js translates it to the UI language.
@@ -4993,7 +4993,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
     # block above). The ranking/candidate step is an id+count-only projection over
     # keyword_mentions (no Article join, so no per-candidate row decrypt just to count
     # shared keywords); only the resulting short-list of candidates is then resolved to
-    # full Article rows for the MinHash comparison, which -- unlike the ranking step --
+    # full Article rows for the text comparison, which -- unlike the ranking step --
     # genuinely needs body text and cannot be done as counts alone. The candidate cap is
     # 12 (down from an earlier 40): a true near-duplicate shares nearly ALL of an
     # article's extracted keywords, so it is reliably within the top handful by shared-

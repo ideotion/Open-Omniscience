@@ -1686,7 +1686,7 @@ bake in bias and silence small, foreign, new or dissident sources. Full guide:
 
 - **Anti-amplification (propose → you dispose):** *Scan for coordination* finds
   near-duplicate floods published in lockstep across many sources, with their evidence
-  (shared text, timing, host). By default they are only **annotated** — never silently
+  (shared text, timing). By default they are only **annotated** — never silently
   collapsed. **Apply collapse** to count a network as **one voice** (in any count that
   measures consensus); it stays flagged, **Expand (revert)** restores the raw equal view
   exactly. Nothing is ever collapsed without your action. Echo-chamber Leads on Home
@@ -2911,7 +2911,7 @@ why** (loud degradation); it never fabricates a card.
 | **Price ↔ narrative** | context | honest scipy correlation (coef + p + n) | now¹ |
 | **Stale data** | data integrity | market extraction-rule `last_run_at` / `last_status` | now |
 | **Diet self-audit** | context | `signals.concentration` (Gini + top-3 share over your sources) | now |
-| **Echo chamber** | overtold | `signals.coordination` actor graph (near-dup + timing + host) | new |
+| **Echo chamber** | overtold | `signals.coordination` actor graph (near-dup + timing) | new |
 | **Lonely signal** | undertold | single-source near-dup cluster that did not echo | new |
 | **Capacity implausible** | investigate | articles/day vs corpus median | new |
 | **Emotion profile** | context | emotion lexicon over a keyword's context windows | new² |
@@ -3059,10 +3059,47 @@ We live strictly in the **allowed** half of the §6 distinction:
 |---|---|---|
 | `concentration` | Gini + top-N share | ownership/diet concentration, prominence |
 | `near_dup` | MinHash + LSH near-duplicate clusters | echo / syndication detection |
-| `coordination` | actor graph from near-dup + lockstep timing + shared host | actor-collapse |
+| `coordination` | actor graph from near-dup + lockstep timing | actor-collapse |
 | `novelty` | share of word-shingles new to the corpus | originates-vs-echoes weighting |
 
 All four are **pure** (no DB, no network), property-tested, and carry method + caveat.
+
+#### How near-identical text is found, and how often it is wrong
+
+Each article is cut into runs of five words. The overlap of two articles is the number of runs they
+share, divided by the number of different runs in the two articles taken together. The app estimates
+this overlap from 128 hash values per article, so every figure has an error. Two articles are joined
+when the estimate reaches 0.5, 0.6 or 0.7, depending on the view. The error was measured on 3,000
+pairs of invented 600-word texts for each line:
+
+| True overlap | 19 estimates in 20 were within | Joined at 0.5 (%) | Joined at 0.6 (%) | Joined at 0.7 (%) |
+|---|---|---|---|---|
+| 0 % | 0.00 | 0 | 0 | 0 |
+| 10 % | 0.05 | 0 | 0 | 0 |
+| 30 % | 0.08 | 0 | 0 | 0 |
+| 50 % | 0.09 | 49 | 1 | 0 |
+| 70 % | 0.08 | 100 | >99 | 54 |
+| 80 % | 0.07 | 100 | 100 | >99 |
+| 90 % | 0.05 | 100 | 100 | 100 |
+| 100 % | 0.00 | 100 | 100 | 100 |
+
+Near the level itself the answer is close to a coin toss: a pair with a true overlap of 70 % is
+joined at 0.7 about half the time. Real articles vary in length and repeat themselves, so take the
+table as a guide. A few articles joined in a chain (A with B, B with C) form one group even when A
+and C differ. You can repeat the measurement with `python scripts/near_dup_error_table.py`.
+
+Small edits spread through a text lower the overlap quickly: with one word in twenty changed, about
+60 % is left, so such a copy is usually not joined at 0.7. Chinese and Japanese are written without
+spaces, so there a run is five stretches of text between punctuation marks, and an edited copy is
+missed more often. In Hindi and Bengali words are also cut at vowel signs, so the runs are shorter.
+
+**From 0.2.0 until this correction, the app used a method with much larger errors.** In the same
+test, at 0.7, it joined 3 % of the pairs with an overlap of only 10 % and 32 % of those with 50 %,
+and it missed 11 % of the pairs with 90 %. Groups found now can therefore differ from those shown
+before. A collapse you applied earlier is kept and marked on the desk, and never undone for you. A
+Lead pinned to the draft and a saved bulletin keep their text, with a mark beside it. A claim trail
+bundle exported by an earlier version still verifies, because the file is what was signed, but the
+check says that it was made with the earlier method.
 
 ### Anti-amplification is **user-guided** (propose → you dispose)
 
@@ -3080,7 +3117,7 @@ Anti-amplification is **never** a silent transform the app performs and you mere
 
 This is the **source-integrity desk** (Settings → Advanced → Safety → "Open the source-integrity
 desk"): *Scan for coordination* lists proposed actors with their evidence (shared text,
-lockstep timing, shared host); *Apply collapse* / *Expand (revert)* are yours to choose.
+lockstep timing); *Apply collapse* / *Expand (revert)* are yours to choose.
 The echo-chamber Leads on Home carry the same *Collapse to one actor* action.
 
 ### The source profile — measured dimensions, **no composite score**
@@ -3124,8 +3161,8 @@ raw equal view always one click away.
 
 - **Arms race / Goodhart** — every published signal is an optimisation target; this is
   defence-in-depth, never a claim of completeness.
-- **False merges hurt the innocent** — detection is high-precision, biased to
-  *under*-merge, always evidence-shown, always reversible.
+- **False merges hurt the innocent** — the overlap is an estimate and a group can be
+  wrong (see the error table above), so the evidence is always shown and a collapse is always reversible.
 - **Capture** — we ship *mechanisms, not verdicts*; the default is the transparent
   equal view; you override everything.
 - **The goal** is not "detect all garbage" (impossible, and claiming it would be the

@@ -2147,7 +2147,7 @@
       if (c.type === "echo_chamber" && sig.signature) {
         collapseBtn = sig.collapse_applied
           ? `<button class="secondary tiny" data-on-click="cardCollapse(${esc(JSON.stringify(sig.signature))}, false)">Expand (revert)</button>`
-          : `<button class="secondary tiny" data-on-click="cardCollapse(${esc(JSON.stringify(sig.signature))}, true)" title="Count this coordinated network as one voice (reversible, stays flagged)">Collapse to one actor</button>`;
+          : `<button class="secondary tiny" data-on-click="cardCollapse(${esc(JSON.stringify(sig.signature))}, true, ${esc(JSON.stringify(c.near_identical_method || ""))})" title="Count this coordinated network as one voice (reversible, stays flagged)">Collapse to one actor</button>`;
       }
       // Weather-corroboration cards (if-this-then-SUGGEST, 2026-06-12): the
       // bounded Open-Meteo fetch happens ONLY from this button, behind the one
@@ -2575,6 +2575,7 @@
             <div class="di-body">
               <div class="di-title">${esc(cardTitle(c))}</div>
               <div class="hint" style="margin-top:2px">${esc(cardText(c, "summary"))}</div>
+              ${(it.notes || []).map(s => `<div class="card-caveat">${esc(s)}</div>`).join("")}
               <textarea placeholder="Your note (ships in the export)…" data-on-change="saveDraftItemNote(${esc(JSON.stringify(c.id))}, this.value)">${esc(it.note||"")}</textarea>
             </div>
             <button class="ghost tiny" data-on-click="removeDraftItem(${esc(JSON.stringify(c.id))})">Remove</button>
@@ -2613,10 +2614,10 @@
     // ===================================================================== //
     //  SOURCE INTEGRITY & ANTI-AMPLIFICATION (§6) — propose → you dispose     //
     // ===================================================================== //
-    async function cardCollapse(signature, apply) {
+    async function cardCollapse(signature, apply, method) {
       try {
         await api("/api/integrity/collapse/" + (apply ? "apply" : "revert"),
-          {method:"POST", body: JSON.stringify({signature})});
+          {method:"POST", body: JSON.stringify({signature, near_identical_method: method})});
         toast(apply ? "Collapsed to one actor (reversible)." : "Expanded — raw equal view restored.");
         await refreshBriefing();            // counts that measure consensus now reflect the choice
       } catch (e) { toast(_failMsg("Could not update collapse: {error}", e), "err"); }
@@ -2629,27 +2630,38 @@
       box.innerHTML = '<div class="muted">Scanning recent corpus for coordination…</div>';
       try {
         const d = await api("/api/integrity/actors");
+        const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((s, v) => s.replace("{n}", () => v.n));
+        // Collapses kept from the earlier near-identical method that no group found now matches.
+        const sayKept = () => {
+          const old = d.applied_earlier_unmatched;
+          if (!old) return;
+          const p = document.createElement("p");
+          p.className = "hint";
+          box.firstElementChild.after(p);
+          ooLive(p, () => tf("Collapses applied with the earlier method that match no group found now: {n}. They are kept, and change no count unless such a group is found again. “Reset all” removes them, and every other collapse too.", {n: old}));
+        };
         if (!d.actors || !d.actors.length) {
-          box.innerHTML = '<div class="muted">No coordinated near-duplicate clusters found in the recent window.</div>'; return;
+          box.innerHTML = '<div class="muted">No coordinated near-duplicate clusters found in the recent window.</div>'; sayKept(); return;
         }
         box.innerHTML = `<p class="hint">${ooSaidHtml(d, "caveat")}</p>` + d.actors.map(a => {
           const members = a.sources.map(esc).join(", ");
           const btn = a.applied
             ? `<button class="secondary tiny" data-on-click="collapseAction(${esc(JSON.stringify(a.signature))}, false)">Expand (revert)</button>`
-            : `<button class="secondary tiny" data-on-click="collapseAction(${esc(JSON.stringify(a.signature))}, true)">Apply collapse</button>`;
+            : `<button class="secondary tiny" data-on-click="collapseAction(${esc(JSON.stringify(a.signature))}, true, ${esc(JSON.stringify(d.near_identical_method))})">Apply collapse</button>`;
           const flag = a.applied ? '<span class="pill ok">collapsed</span> ' : '<span class="pill warn">annotated only</span> ';
           return `<div class="panel" style="background:var(--panel2); margin-top:8px">
             ${flag}<b>${a.size} sources</b> · ${a.shared_stories} shared story(ies)
-            ${a.shared_hosts && a.shared_hosts.length ? "· host "+esc(a.shared_hosts[0]) : ""}
             ${a.median_span_hours!=null ? "· ~"+a.median_span_hours+"h span" : ""}
             <div class="hint" style="margin-top:4px">${members}</div>
+            ${a.applied_earlier_method ? `<div class="hint" style="margin-top:4px">${esc(d.earlier_method_note)}</div>` : ""}
             ${a.order_note ? `<div class="hint" style="margin-top:4px">${esc(_orderNoteText(a.order_note))}</div>` : ""}
             <div class="acts" style="margin-top:6px">${btn}</div></div>`;
         }).join("");
+        sayKept();
       } catch (e) { box.innerHTML = '<div class="muted">Could not scan: ' + esc(e.message) + '</div>'; }
     }
-    async function collapseAction(sig, apply) {
-      try { await api("/api/integrity/collapse/" + (apply?"apply":"revert"), {method:"POST", body: JSON.stringify({signature: sig})});
+    async function collapseAction(sig, apply, method) {
+      try { await api("/api/integrity/collapse/" + (apply?"apply":"revert"), {method:"POST", body: JSON.stringify({signature: sig, near_identical_method: method})});
         loadActors(); } catch (e) { toast(e.message, "err"); }
     }
     async function revertAllCollapse() {

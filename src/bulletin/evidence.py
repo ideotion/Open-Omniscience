@@ -49,6 +49,7 @@ from src.backup.attribution import (
     card_signals_from_edition,
     signals_from_sources,
 )
+from src.briefing.card import earlier_method_notes
 from src.bulletin.period import Period
 from src.catalog.countries import country_payload
 from src.database.models import Article, Source
@@ -220,6 +221,24 @@ def _toc(edition: dict) -> str:
     return "\n".join(lines)
 
 
+def _earlier_method_lines(edition: dict) -> list[str]:
+    """For a saved edition with cards of the earlier near-identical method: which kinds, and what that means. ``edition.json``
+    itself is kept as it was saved."""
+    said: dict[str, None] = {}
+    kinds: list[str] = []
+    for section in edition.get("sections") or []:
+        types = section.get("types") if isinstance(section, dict) else None
+        for entry in types if isinstance(types, list) else []:
+            cards = entry.get("cards") if isinstance(entry, dict) else None
+            notes = [n for card in (cards if isinstance(cards, list) else []) for n in earlier_method_notes(entry.get("type"), card)]
+            if notes:
+                kinds.append(str(entry["type"]).replace("_", " "))
+                said.update(dict.fromkeys(notes))
+    if not kinds:
+        return []
+    return [f"> These cards in the edition cannot be recomputed as they stand: {', '.join(kinds)}. {' '.join(said)}", ""]
+
+
 def _readme(edition: dict, period: Period, article_count: int) -> str:
     m = edition.get("masthead") or {}
     return "\n".join(
@@ -232,6 +251,7 @@ def _readme(edition: dict, period: Period, article_count: int) -> str:
             "**all of them**, not a sample. That is the point: the counts in the edition can",
             "be recomputed from what is here. A sampled archive could not do that.",
             "",
+            *_earlier_method_lines(edition),
             f"- Period: `{period.start}` to `{period.end}` (end exclusive), {period.days} days",
             f"- Cadence: {period.cadence}",
             f"- Articles: {article_count:,}",

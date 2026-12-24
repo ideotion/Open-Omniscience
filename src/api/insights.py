@@ -2494,7 +2494,7 @@ def insights_corpus_coordination(
     """Near-duplicate / coordination clusters within the analysis corpus (an explicit
     article-id set or the search) -- the ambient "N near-identical copies across M sources
     = one voice" surface that lets the user BRANCH a cluster into a new corpus. Structural
-    near-duplication only (MinHash+LSH, high-precision); independence = distinct sources;
+    near-duplication only (MinHash+LSH, estimated); independence = distinct sources;
     counts only, NO score. Bounded to ``cap`` (disclosed) because clustering reads full
     article text."""
     key = _ckey("corpus-coordination", **_akey(adv), **_xkey(expand, ui_lang, sense, literal_cap),

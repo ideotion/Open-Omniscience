@@ -65,8 +65,8 @@ MAX_TRAIL = 200
 #: The most words a derived query carries. More words OR-ed together widen the related set
 #: faster than they sharpen its order.
 MAX_TERMS = 8
-#: The near-identical threshold, the one ``queries.corpus_coordination`` uses (high
-#: precision, biased toward under-merging).
+#: The near-identical threshold, the one ``queries.corpus_coordination`` uses. The
+#: overlap is an estimate: USER_MANUAL.md has its measured error.
 NEAR_DUP_THRESHOLD = 0.7
 #: A said-what sentence is cut at this many characters (never mid-claim silently: the cut
 #: is marked with an ellipsis).
@@ -503,7 +503,7 @@ def build_workspace(session, claim: str, *, query: str | None = None,
     from src.database.fts import search_ids
     from src.database.models import Article, ArticleLink, Source
     from src.signals.lineage import detect_wire_attribution
-    from src.signals.near_dup import near_duplicate_clusters
+    from src.signals.near_dup import NEAR_DUP_METHOD, near_duplicate_clusters
 
     claim = (claim or "").strip()
     if not claim:
@@ -652,7 +652,8 @@ def build_workspace(session, claim: str, *, query: str | None = None,
                 for a in trail
             ],
         },
-        "independence": independence,
+        # The way near-identical text was found, so a signed copy of this trail says which one it used.
+        "independence": {**independence, "near_identical_method": NEAR_DUP_METHOD},
         "timeline": timeline_rows,
         "timeline_order_note": order_note([(a.published_at, (a.url, a.canonical_url)) for a, _s in by_id.values()]),
         "corroboration": corroboration_offers(session, [a["id"] for a in trail]),

@@ -1655,7 +1655,7 @@ incorporaría sesgos y silenciaría a las fuentes pequeñas, extranjeras, nuevas
 
 - **Antiamplificación (se propone → usted decide):** *Buscar coordinación* encuentra
   avalanchas de casi duplicados publicados de forma sincronizada en muchas fuentes, con sus pruebas
-  (texto compartido, sincronía, servidor). Por defecto solo se **anotan**: nunca se agrupan
+  (texto compartido, sincronía). Por defecto solo se **anotan**: nunca se agrupan
   en silencio. **Aplicar agrupación** cuenta una red como **una sola voz** (en cualquier recuento que
   mida el consenso); sigue marcada, y **Expandir (revertir)** restaura exactamente la vista original en igualdad
   de condiciones. Nunca se agrupa nada sin su intervención. Las Pistas de cámara de eco en Inicio
@@ -2793,7 +2793,7 @@ motivo** (degradación visible); nunca fabrica una tarjeta.
 | **Precio ↔ relato (Price ↔ narrative)** | contexto | correlación honesta con scipy (coef. + p + n) | ya¹ |
 | **Datos obsoletos** | integridad de datos | `last_run_at` / `last_status` de la regla de extracción de mercados | ya |
 | **Autoauditoría de la dieta informativa (Diet self-audit)** | contexto | `signals.concentration` (Gini + proporción de las 3 primeras sobre sus fuentes) | ya |
-| **Cámara de eco** | sobrecontado | grafo de actores de `signals.coordination` (casi duplicados + sincronía + host) | nuevo |
+| **Cámara de eco** | sobrecontado | grafo de actores de `signals.coordination` (casi duplicados + sincronía) | nuevo |
 | **Señal aislada** | infracontado | grupo de casi duplicados de una sola fuente que no tuvo eco | nuevo |
 | **Capacidad inverosímil (Capacity implausible)** | investigar | artículos/día frente a la mediana del corpus | nuevo |
 | **Perfil emocional** | contexto | léxico de emociones sobre las ventanas de contexto de una palabra clave | nuevo² |
@@ -2946,12 +2946,53 @@ Nos situamos estrictamente en la mitad **permitida** de la distinción del §6:
 |---|---|---|
 | `concentration` | Gini + proporción de las N primeras | concentración de la propiedad/de la dieta informativa, prominencia |
 | `near_dup` | grupos de casi duplicados con MinHash + LSH | detección de eco / sindicación |
-| `coordination` | grafo de actores a partir de casi duplicados + sincronía al unísono + host compartido | agrupación de actores |
+| `coordination` | grafo de actores a partir de casi duplicados + sincronía al unísono | agrupación de actores |
 | `novelty` | proporción de secuencias de palabras nuevas para el corpus | ponderación de quién origina frente a quién hace eco |
 
 Las cuatro son **puras** (sin BD, sin red), están probadas con pruebas de propiedades y llevan
 método + advertencia.
 
+#### Cómo se encuentra el texto casi idéntico y con qué frecuencia falla
+
+Cada artículo se corta en secuencias de cinco palabras. El solapamiento de dos artículos es el
+número de secuencias que comparten, dividido por el número total de secuencias distintas de los dos
+artículos juntos. La aplicación estima ese solapamiento a partir de 128 valores hash por artículo,
+así que cada cifra tiene un error. Dos artículos se unen cuando la estimación llega a 0,5, 0,6 o
+0,7, según la vista. El error se midió con 3000 pares de textos inventados de 600 palabras en cada
+fila:
+
+| Solapamiento real | 19 de cada 20 estimaciones se apartaron como máximo | Unidos con 0,5 (%) | Unidos con 0,6 (%) | Unidos con 0,7 (%) |
+|---|---|---|---|---|
+| 0 % | 0,00 | 0 | 0 | 0 |
+| 10 % | 0,05 | 0 | 0 | 0 |
+| 30 % | 0,08 | 0 | 0 | 0 |
+| 50 % | 0,09 | 49 | 1 | 0 |
+| 70 % | 0,08 | 100 | >99 | 54 |
+| 80 % | 0,07 | 100 | 100 | >99 |
+| 90 % | 0,05 | 100 | 100 | 100 |
+| 100 % | 0,00 | 100 | 100 | 100 |
+
+Cerca del propio umbral, el resultado es casi como lanzar una moneda: un par con un solapamiento
+real del 70 % se une con 0,7 más o menos la mitad de las veces. Los artículos reales varían en
+longitud y se repiten, así que tome la tabla como orientación. Varios artículos unidos en cadena (A
+con B, B con C) forman un solo grupo aunque A y C sean diferentes. Puede repetir la medición con
+`python scripts/near_dup_error_table.py`.
+
+Los cambios pequeños repartidos por un texto reducen deprisa el solapamiento: si cambia una palabra
+de cada veinte, queda alrededor del 60 %, así que esa copia normalmente no se une con 0,7. El chino
+y el japonés se escriben sin espacios, de modo que ahí una secuencia son cinco tramos de texto entre
+signos de puntuación, y una copia editada se pasa por alto más a menudo. En hindi y bengalí las
+palabras también se cortan en los signos vocálicos, así que las secuencias son más cortas.
+
+**Desde la versión 0.2.0 hasta esta corrección, la aplicación usaba un método anterior con errores
+mucho mayores.** En la misma prueba, con 0,7, unía el 3 % de los pares con un solapamiento de solo
+el 10 % y el 32 % de los pares con el 50 %, y pasaba por alto el 11 % de los pares con el 90 %. Por
+eso los grupos que se encuentran ahora pueden diferir de los mostrados antes. Una agrupación que
+usted aplicó antes se conserva y se señala en el panel; nunca se deshace automáticamente. Una pista
+fijada en el borrador y un boletín guardado conservan su texto, con una señal al lado. Un paquete
+con el rastro de una afirmación exportado por una versión anterior sigue superando la verificación,
+porque ese archivo es el que se firmó, pero la comprobación indica que se hizo con el método
+anterior.
 ### La antiamplificación está **guiada por el usuario** (propone → usted dispone)
 
 La antiamplificación **nunca** es una transformación silenciosa que la aplicación realiza y que
@@ -2969,7 +3010,7 @@ usted se limita a *deshacer*: eso convertiría a la aplicación en el árbitro q
 
 Este es el **panel de integridad de fuentes** (Ajustes → Avanzado → Seguridad → «Abrir el panel de
 integridad de fuentes»): *Buscar coordinación* enumera los actores propuestos con su evidencia
-(texto compartido, sincronía al unísono, host compartido); *Aplicar agrupación* / *Expandir
+(texto compartido, sincronía al unísono); *Aplicar agrupación* / *Expandir
 (revertir)* son decisión suya. Las Pistas de cámara de eco de Inicio incluyen la misma acción
 *Agrupar en un solo actor*.
 
@@ -3016,8 +3057,8 @@ vista igualitaria bruta siempre a un clic.
 
 - **Carrera armamentística / Goodhart**: toda señal publicada es un objetivo de optimización; esto
   es defensa en profundidad, nunca una pretensión de exhaustividad.
-- **Las fusiones erróneas perjudican a inocentes**: la detección es de alta precisión, sesgada
-  hacia agrupar *de menos*, siempre muestra la evidencia y siempre es reversible.
+- **Las fusiones erróneas perjudican a inocentes**: el solapamiento es una estimación y un grupo
+  puede ser erróneo (vea la tabla de errores más arriba), así que la evidencia siempre se muestra y una agrupación siempre es reversible.
 - **Captura**: publicamos *mecanismos, no veredictos*; lo predeterminado es la vista igualitaria
   transparente; usted puede anularlo todo.
 - **El objetivo** no es «detectar toda la basura» (imposible, y afirmarlo sería lo deshonesto),

@@ -27,6 +27,7 @@ router = APIRouter(prefix="/api/integrity", tags=["integrity"])
 
 class SignatureBody(BaseModel):
     signature: str
+    near_identical_method: str | None = None
 
 
 @router.get("/profile")
@@ -85,10 +86,11 @@ def get_prominence(
 
 @router.post("/collapse/apply")
 def apply_collapse(body: SignatureBody) -> dict:
-    """Apply a proposed collapse (an explicit user action; reversible, stays flagged)."""
+    """Apply a proposed collapse (an explicit user action; reversible, stays flagged). Send ``near_identical_method`` as the
+    proposal gave it: without it the collapse is marked as applied to a group of the earlier method."""
     if not body.signature:
         raise HTTPException(status_code=400, detail="signature is required")
-    return {"applied": sorted(collapse_mod.apply_collapse(body.signature))}
+    return {"applied": sorted(collapse_mod.apply_collapse(body.signature, method=body.near_identical_method))}
 
 
 @router.post("/collapse/revert")

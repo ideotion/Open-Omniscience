@@ -1635,7 +1635,7 @@ Voreingenommenheit festschreiben und kleine, ausländische, neue oder dissidente
 
 - **Anti-Verstärkung (vorschlagen → Sie entscheiden):** *Nach Koordination suchen* findet
   Fluten nahezu identischer Inhalte, die im Gleichschritt über viele Quellen veröffentlicht werden, mit ihren Belegen
-  (gemeinsamer Text, Zeitpunkt, Host). Standardmäßig werden sie nur **annotiert** — nie stillschweigend
+  (gemeinsamer Text, Zeitpunkt). Standardmäßig werden sie nur **annotiert** — nie stillschweigend
   zusammengefasst. **Zusammenfassung anwenden** zählt ein Netzwerk als **eine Stimme** (in jeder Zählung, die
   Konsens misst); es bleibt markiert, und **Aufklappen (rückgängig)** stellt die ursprüngliche, gleichgewichtete Ansicht
   exakt wieder her. Ohne Ihr Zutun wird nie etwas zusammengefasst. Echokammer-Spuren auf der Startseite
@@ -2769,7 +2769,7 @@ warum** (lautes Herabstufen); er erfindet niemals eine Karte.
 | **Preis ↔ Narrativ (Price ↔ narrative)** | Kontext | ehrliche scipy-Korrelation (Koeffizient + p + n) | jetzt¹ |
 | **Veraltete Daten** | Datenintegrität | `last_run_at` / `last_status` der Marktextraktionsregeln | jetzt |
 | **Selbstprüfung der Lesediät (Diet self-audit)** | Kontext | `signals.concentration` (Gini + Top-3-Anteil über Ihre Quellen) | jetzt |
-| **Echokammer** | Überbelichtet | Akteursgraph aus `signals.coordination` (Beinahe-Duplikate + Zeitpunkte + Host) | neu |
+| **Echokammer** | Überbelichtet | Akteursgraph aus `signals.coordination` (Beinahe-Duplikate + Zeitpunkte) | neu |
 | **Einsames Signal** | Unterbelichtet | Beinahe-Duplikat-Cluster aus einer einzigen Quelle, das kein Echo fand | neu |
 | **Unplausible Kapazität (Capacity implausible)** | Untersuchenswert | Artikel/Tag im Vergleich zum Median des Korpus | neu |
 | **Emotionsprofil** | Kontext | Emotionslexikon über die Kontextfenster eines Schlagworts | neu² |
@@ -2917,11 +2917,51 @@ Wir bewegen uns strikt in der **erlaubten** Hälfte der Unterscheidung aus §6:
 |---|---|---|
 | `concentration` | Gini + Top-N-Anteil | Konzentration von Eigentum/Lesediät, Prominenz |
 | `near_dup` | Beinahe-Duplikat-Cluster per MinHash + LSH | Erkennung von Echos / Syndizierung |
-| `coordination` | Akteursgraph aus Beinahe-Duplikaten + Gleichschritt-Zeitpunkten + gemeinsamem Host | Zusammenfassen von Akteuren |
+| `coordination` | Akteursgraph aus Beinahe-Duplikaten + Gleichschritt-Zeitpunkten | Zusammenfassen von Akteuren |
 | `novelty` | Anteil der Wort-Schindeln, die für den Korpus neu sind | Gewichtung Hervorbringen-oder-Echo |
 
 Alle vier sind **rein** (keine Datenbank, kein Netzwerk), eigenschaftsbasiert getestet und tragen Methode + Vorbehalt.
 
+#### Wie nahezu identischer Text gefunden wird und wie oft das falsch ist
+
+Jeder Artikel wird in Folgen von fünf Wörtern zerlegt. Die Überlappung zweier Artikel ist die Zahl
+der gemeinsamen Folgen, geteilt durch die Zahl der verschiedenen Folgen in beiden Artikeln zusammen.
+Die App schätzt diese Überlappung aus 128 Hashwerten je Artikel, deshalb hat jede Zahl einen Fehler.
+Zwei Artikel werden verbunden, wenn die Schätzung je nach Ansicht 0,5, 0,6 oder 0,7 erreicht. Der
+Fehler wurde für jede Zeile an 3.000 Paaren erfundener Texte mit 600 Wörtern gemessen:
+
+| Wahre Überlappung | 19 von 20 Schätzungen höchstens daneben um | Verbunden bei 0,5 (%) | Verbunden bei 0,6 (%) | Verbunden bei 0,7 (%) |
+|---|---|---|---|---|
+| 0 % | 0,00 | 0 | 0 | 0 |
+| 10 % | 0,05 | 0 | 0 | 0 |
+| 30 % | 0,08 | 0 | 0 | 0 |
+| 50 % | 0,09 | 49 | 1 | 0 |
+| 70 % | 0,08 | 100 | >99 | 54 |
+| 80 % | 0,07 | 100 | 100 | >99 |
+| 90 % | 0,05 | 100 | 100 | 100 |
+| 100 % | 0,00 | 100 | 100 | 100 |
+
+Nahe an der Schwelle selbst gleicht das Ergebnis einem Münzwurf: Ein Paar mit einer wahren
+Überlappung von 70 % wird bei 0,7 etwa in der Hälfte der Fälle verbunden. Echte Artikel sind
+unterschiedlich lang und wiederholen sich, nehmen Sie die Tabelle daher als Anhaltspunkt. In einer
+Kette verbundene Artikel (A mit B, B mit C) bilden eine Gruppe, auch wenn A und C sich
+unterscheiden. Sie können die Messung mit `python scripts/near_dup_error_table.py` wiederholen.
+
+Kleine, über den Text verteilte Änderungen senken die Überlappung schnell: Ist jedes zwanzigste Wort
+geändert, bleiben etwa 60 %, eine solche Kopie wird bei 0,7 also meist nicht verbunden. Chinesisch
+und Japanisch werden ohne Leerzeichen geschrieben; dort besteht eine Folge aus fünf Textstücken
+zwischen Satzzeichen, und eine bearbeitete Kopie wird öfter übersehen. In Hindi und Bengalisch
+werden Wörter auch an Vokalzeichen getrennt, die Folgen sind also kürzer.
+
+**Von Version 0.2.0 bis zu dieser Korrektur verwendete die App eine frühere Methode mit viel
+größeren Fehlern.** Im selben Test bei 0,7 verband sie 3 % der Paare mit nur 10 % Überlappung und 32
+% der Paare mit 50 %, und übersah 11 % der Paare mit 90 %. Die jetzt gefundenen Gruppen können daher
+von früher angezeigten abweichen. Eine Zusammenfassung, die Sie früher angewendet haben, bleibt
+erhalten und wird auf dem Desk gekennzeichnet; sie wird nie für Sie rückgängig gemacht. Eine an den
+Entwurf angeheftete Spur und ein gespeichertes Bulletin behalten ihren Text, mit einem Hinweis
+daneben. Ein Paket mit der Belegkette einer Behauptung aus einer früheren Version besteht die
+Prüfung weiterhin, denn genau diese Datei wurde signiert, aber die Prüfung sagt, dass es mit der
+früheren Methode erstellt wurde.
 ### Anti-Verstärkung ist **nutzergesteuert** (Vorschlag → Sie entscheiden)
 
 Anti-Verstärkung ist **niemals** eine stille Umwandlung, die die App vornimmt und die Sie lediglich
@@ -2938,7 +2978,7 @@ Anti-Verstärkung ist **niemals** eine stille Umwandlung, die die App vornimmt u
 
 Das ist der **Quellenintegritäts-Desk** (Einstellungen → Erweitert → Sicherheit → „Quellenintegritäts-Desk
 öffnen“): *Nach Koordination suchen* listet vorgeschlagene Akteure mit ihren Belegen auf (gemeinsamer Text,
-Gleichschritt-Zeitpunkte, gemeinsamer Host); *Zusammenfassung anwenden* / *Aufklappen (rückgängig)* liegen in Ihrer Wahl.
+Gleichschritt-Zeitpunkte); *Zusammenfassung anwenden* / *Aufklappen (rückgängig)* liegen in Ihrer Wahl.
 Die Echokammer-Spuren auf der Startseite tragen dieselbe Aktion *Auf einen Akteur zusammenfassen*.
 
 ### Das Quellenprofil — gemessene Dimensionen, **kein zusammengesetzter Wert**
@@ -2982,8 +3022,8 @@ ungefilterte gleiche Ansicht immer nur einen Klick entfernt.
 
 - **Wettrüsten / Goodhart** — jedes veröffentlichte Signal ist ein Optimierungsziel; dies ist
   gestaffelte Verteidigung, niemals ein Anspruch auf Vollständigkeit.
-- **Falsche Zusammenführungen schaden Unschuldigen** — die Erkennung ist auf hohe Präzision ausgelegt, neigt dazu,
-  *zu wenig* zusammenzuführen, zeigt immer die Belege und ist immer umkehrbar.
+- **Falsche Zusammenführungen schaden Unschuldigen** — die Überlappung ist eine Schätzung, und eine Gruppe
+  kann falsch sein (siehe die Fehlertabelle oben); deshalb werden die Belege immer gezeigt, und eine Zusammenfassung ist immer umkehrbar.
 - **Vereinnahmung** — wir liefern *Mechanismen, keine Urteile*; der Standard ist die transparente
   gleiche Ansicht; Sie können alles übersteuern.
 - **Das Ziel** ist nicht, „allen Müll zu erkennen“ (unmöglich, und es zu behaupten wäre der
