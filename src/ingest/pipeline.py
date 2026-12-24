@@ -27,7 +27,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from src.database.models import Article, FeedFetchState, Source
-from src.ingest.dedup_front import mark_stored, seen_canonical_url, seen_content_hash
+from src.ingest.dedup_front import answered_today, mark_stored, note_answered, seen_canonical_url, seen_content_hash
 from src.monitoring.secret_scrub import log_failure, record_text
 
 if TYPE_CHECKING:
@@ -186,6 +186,8 @@ def ingest_url(
         batch is not None and batch.has_canonical(canonical)
     ):
         return IngestOutcome(url, IngestResult.DUPLICATE, detail="canonical url already stored")
+    if answered_today(canonical):
+        return IngestOutcome(url, IngestResult.DUPLICATE, detail="this address led to a stored article earlier today")
 
     try:
         fetched = fetcher.fetch(url, require_html=True)
@@ -346,6 +348,7 @@ def store_fetched(
             fetched.requested_url, IngestResult.DUPLICATE, detail="content hash already staged"
         )
     if _exists(session, hash=content_hash):
+        note_answered(canonicalize_url(fetched.requested_url))
         return IngestOutcome(
             fetched.requested_url, IngestResult.DUPLICATE, detail="content hash already stored"
         )
@@ -399,6 +402,7 @@ def store_fetched(
     # near-future re-check of the same URL/hash (the field-measured
     # re-served-feed-item case) becomes an instant front hit.
     mark_stored(canonical_url=canonical_final, content_hash=content_hash)
+    note_answered(canonicalize_url(fetched.requested_url))
     _maybe_record_custody(article)
     _maybe_index_keywords(session, article, source)
     _maybe_index_links(session, article, fetched.content, fetched.final_url)

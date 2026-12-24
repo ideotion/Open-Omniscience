@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 from collections import OrderedDict
 
 
@@ -106,6 +107,27 @@ _seen_canonical_url = BoundedSeenSet(maxsize=_front_size())
 _seen_content_hash = BoundedSeenSet(maxsize=_front_size())
 
 
+# Row 1458: the addresses asked for that a stored article answered under ANOTHER address (its link redirects, or its page names a
+# different canonical address), each with the UTC day it was learnt on. The check before a fetch knew only the stored address, so such
+# a page was downloaded on every pass that read its feed. For the day, not for good: one link can lead to a new article tomorrow.
+_answered_today = BoundedSeenSet(maxsize=_front_size())
+
+
+def _today(asked_for: str) -> str:
+    return f"{int(time.time() // 86400)} {asked_for}"
+
+
+def answered_today(asked_for: str) -> bool:
+    """Whether a page asked for at ``asked_for`` (in canonical form) was found today to be an article already stored."""
+    return _today(asked_for) in _answered_today
+
+
+def note_answered(asked_for: str) -> None:
+    """A page asked for at ``asked_for`` (in canonical form) IS stored, confirmed as for :func:`mark_stored`."""
+    if asked_for not in _seen_canonical_url:
+        _answered_today.add(_today(asked_for))
+
+
 def seen_canonical_url() -> BoundedSeenSet:
     return _seen_canonical_url
 
@@ -129,3 +151,4 @@ def _reset_for_tests() -> None:
     otherwise leak seen-keys across tests."""
     _seen_canonical_url._data.clear()
     _seen_content_hash._data.clear()
+    _answered_today._data.clear()
