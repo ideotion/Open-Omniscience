@@ -105,12 +105,11 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   When a scanned PDF you import is read with the optional OCR extra, only its first 50 pages are read by default
   (`OO_PDF_OCR_MAX_PAGES`), and a page that fails is skipped; neither is reported. Notices are planned for 0.8. Until
   then, compare a long or mixed PDF with its original. Affected: 0.2.0 to 0.7.0 (the IPCC summaries since 0.6.0).
-- **Custody records and annotations after a restore on a new machine** (rows 1304, 1307): a restore places a signing
-  key only when the backup holds both halves of its pair. The custody key has only one half unless post-quantum
-  signing was turned on with the optional library installed (it is off by default); the annotation key has only one
-  half if it was made without that library. Such a key is not placed and stays in the backup, so on a new machine old
-  custody records or old annotations read as signed by another installation. For custody records it is a false alarm,
-  never a false pass.
+- **Annotations after a restore on a new machine** (row 1307): a restore places the key that signs your annotations
+  only when the backup holds both halves of its pair. The key has only one half if it was made without the optional
+  post-quantum library. Such a key is not placed and stays in the backup, so on a new machine your old annotations
+  read as signed by another installation. For the custody key this is fixed (row 1304, below), except where the
+  custody log shows a post-quantum half that the backup does not hold.
 - **Custody chain names in a backup** (row 1306): a backup can give its custody chains any name it likes; the name
   proves nothing about who signed them.
 - **A crafted backup can carry wrong article hashes** (row 1313): a restore accepts any text as an article's stored
@@ -205,6 +204,10 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
 - **Crafted files** (rows 1033, 1035, 1036): a trail bundle or a backup built to exhaust memory is refused with a
   plain reason, and each compressed text expands only to the size it declares; one declaring more than 256 MiB is
   refused, including one an older version stored.
+- **Imported annotations** (row 1316; also on the 0.6.0 release line): imported and restored annotation records are
+  read more strictly, records already stored included. The annotations panel shows an imported author with their whole
+  key, and says "you" for your own. In 0.2.0 to 0.5.0, treat who an imported annotation says it is from as unverified
+  until you update, then look at your imported authors.
 - **Going offline stops an AI model install** (row 1026): airplane mode, the kill switch or going offline used to
   leave an install download running while the app showed it was offline; now each stops it at once. An install you
   started while the AI download window was open keeps downloading past the window's deadline until it finishes, you
@@ -341,6 +344,10 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   program in the moment before the encryption takes its lock makes it refuse, and nothing is lost; on a drive that
   keeps file times only to the second or coarser (FAT), a change another program saves, with its write-ahead log
   emptied, within one tick between the end of the encryption and the swap is lost (row 1224 closes this).
+- **The custody key comes back from a backup at default settings** (row 1304): an import now restores the custody
+  signing key when post-quantum signing was never on, which is the default, and marks it as restored without a
+  post-quantum half, in the import report and on the Custody tab. Before, it refused the key as half of a pair. As
+  with every restored signing key, nothing it signed is called this installation's own.
 - **Backups whose tables cannot be read** (rows 1184, 1185, 1193 to 1196, 1200, 1207, 1208): a backup the app did not
   make, or a damaged one, whose tables cannot be read the way the app writes them is refused before anything is
   written, in words that name the table and, where it applies, the column; before, such a backup could stop the
@@ -614,7 +621,7 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   signing was turned on with the optional library installed (it is off by default); the annotation key has only one
   half if it was made without that library. Such a key is not placed and stays in the backup, so on a new machine old
   custody records or old annotations read as signed by another installation. For custody records it is a false alarm,
-  never a false pass.
+  never a false pass. For the custody key this is fixed in 0.7.0 (row 1304).
 - **Custody chain names in a backup** (row 1306): a backup can give its custody chains any name it likes; the name
   proves nothing about who signed them.
 - **Dossier evidence bundles that fail their own check** (row 1263; added after the release commit): a dossier
