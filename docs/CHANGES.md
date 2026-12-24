@@ -61,6 +61,9 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   only the file `.open-omniscience-uninstall.log` in your home folder says so. After a Secure uninstall on Windows,
   read that file: if it says the erase may be incomplete, delete the data folder by hand. This comes from reading the
   code, not from a test. Affected: 0.6.0 and 0.7.0. A fix is planned for 0.8.
+- **Annotations restored from a backup** (rows 1342, 1343): Treat the author shown for an annotation restored from a
+  backup as unverified, and if you restored a backup that was not yours, do not export annotations from that
+  installation until 0.8.
 - **Windows shortcuts after an uninstall** (row 1296): On Windows, the app's own uninstall (from Settings, or by
   declining the legal terms at first launch) leaves the two shortcuts the installer made, Open Omniscience on the
   Desktop and in the Start menu. They point at the removed folder and can be deleted by hand; running install.ps1
