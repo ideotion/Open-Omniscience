@@ -656,7 +656,7 @@ def test_the_planner_names_another_device_and_a_folder_holding_the_wiped_data_as
     for d in (other, data):
         d.mkdir(parents=True)
     (other / "f.txt").write_text("x", encoding="utf-8")
-    moved = {str(other), str(holds)}
+    moved = {str(other), str(holds), str(other / "f.txt")}
     real_lstat, real_stat = os.lstat, os.stat
 
     def shifted(real):

@@ -371,20 +371,43 @@ def _marker_present(marker: Path) -> bool:
     return True
 
 
-def mark_key_as_restored(path: Path | None = None, *, backup_key: object = None) -> Path | None:
+def mark_key_as_restored(
+    path: Path | None = None, *, backup_key: object = None, no_pq_half: bool = False
+) -> Path | None:
     """Write the R801 marker for the evidence key at ``path``; returns it when THIS call created it, else None.
 
     Called by a restore BEFORE it places the key, so there is never a restored key without its marker. Never replaces
     a marker that is there (any one, whatever it holds). ``OSError`` other than "already there" leaves, so the restore
-    fails before it places a key it could not mark."""
+    fails before it places a key it could not mark. ``no_pq_half`` (R1142) records that the backup held no post-quantum
+    half for the key, which nothing beside the key could show later (:func:`restored_without_pq_half`). A marker left
+    beside no key describes a key that is gone: it stays, so nothing here is ever unmarked, and only that record is
+    brought up to date (a failure to do so costs a notice, never the marker)."""
     marker = restored_key_marker(path)
-    body = {"placed_by": "a restore", "backup_signing_key": str(backup_key) if backup_key else None}
+    body: dict[str, object] = {"placed_by": "a restore", "backup_signing_key": str(backup_key) if backup_key else None}
+    if no_pq_half:
+        body["no_post_quantum_half"] = True
     marker.parent.mkdir(parents=True, exist_ok=True)
     try:
         keyfile.create_new(marker, (json.dumps(body) + "\n").encode("utf-8"))
     except FileExistsError:
+        key = path or _default_key_path()
+        if not os.path.lexists(key) and restored_without_pq_half(key) is not no_pq_half:
+            keyfile.replace_in_place(
+                marker, lambda: (json.dumps(body) + "\n").encode("utf-8"), lambda _sealed: None, None, "restored-key marker"
+            )
         return None
     return marker
+
+
+def restored_without_pq_half(path: Path) -> bool:
+    """R1142 (row 1304): whether the marker beside the key at ``path`` records a restore that placed it alone because the
+    backup held no post-quantum half. False when there is no marker, or it cannot be read: only a notice hangs on this,
+    never whose the key is (that asks whether the marker is there, whatever it holds)."""
+    try:
+        body = json.loads(keyfile.read_settled(restored_key_marker(path))[0])
+    except (OSError, ValueError, RecursionError):
+        return False
+    return isinstance(body, dict) and body.get("no_post_quantum_half") is True
 
 
 def _drop_restored_marker(path: Path) -> None:

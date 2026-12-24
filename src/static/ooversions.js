@@ -142,6 +142,13 @@
     "text-not-held": "This version's text was not stored on this machine, so it cannot be added.",
   };
 
+  // app-core.js's helper of the same name, which the standalone law reader page does not
+  // load (row 1376): without a copy here, a law with two versions stayed on "Loading…".
+  function ooLtrIsolate(s) {
+    const v = String(s == null ? "" : s);
+    return (v && document.documentElement.dir === "rtl") ? "\u2068" + v + "\u2069" : v;
+  }
+
   function versionOption(v, t, tf) {
     const when = v.valid_from || "—";
     let s = when + " · " + t(v.label || "a revision");
@@ -161,15 +168,18 @@
     if (!host) return null;
     _style();
     opts = opts || {};
-    const st = { base, d: null, cmp: null, from: null, to: null, part: null, err: null, cmpErr: null, seq: 0,
+    const st = { base, d: null, cmp: null, from: null, to: null, about: null, part: null, err: null, cmpErr: null, seq: 0,
       added: {}, addBusy: {}, addErr: {} };
     host.classList.add("ov");
     host.setAttribute("data-i18n-dyn", "");
 
     function byId(id) { return (st.d && st.d.versions || []).find((v) => String(v.id) === String(id)) || null; }
 
+    // The version the facts and the summary describe: the To end, or the one the page was opened on while it is the From end.
+    function subject() { return byId(st.about != null ? st.about : st.to); }
+
     function paintFacts(t, tf) {
-      const d = st.d, to = byId(st.to);
+      const d = st.d, to = subject();
       const rows = [];
       const row = (label, html) => rows.push(`<dt>${_esc(t(label))}</dt><dd>${html}</dd>`);
       if (to) row("Showing", `${_esc(span(to, t, tf))} <span class="ov-muted">(${_esc(datingWords(to, t))})</span>`);
@@ -198,7 +208,7 @@
     }
 
     function paintAi(t) {
-      const to = byId(st.to);
+      const to = subject();
       if (!to || !to.summary) return "";  // absent, never an empty ≈ box (Q920)
       return `<div class="ov-ai"><span class="ov-ai-label">${_esc(t(to.summary.label))}</span> `
         + `“${_esc(to.summary.text)}” <span class="ov-muted">— ${_esc(to.summary.model)}</span></div>`;
@@ -354,7 +364,7 @@
     async function load(base) {
       if (base) st.base = base;
       st.added = {}; st.addBusy = {}; st.addErr = {};
-      st.d = null; st.err = null; st.cmp = null; st.part = null; paint();
+      st.d = null; st.err = null; st.cmp = null; st.part = null; st.about = null; paint();
       try {
         st.d = await _get(`${st.base}/versions`);
       } catch (e) { st.err = e && e.message ? e.message : String(e); paint(); return; }
@@ -372,6 +382,10 @@
         const i = st.d.versions.findIndex((v) => v === pinned);
         const older = st.d.versions.slice(i + 1).find((v) => v.has_text) || st.d.versions[i + 1];
         if (older) st.from = older.id;
+        else if (i > 0) {   // the oldest held: compare it with the version that followed, never with itself
+          st.from = st.about = pinned.id;
+          st.to = (st.d.versions.slice(0, i).reverse().find((v) => v.has_text) || st.d.versions[i - 1]).id;
+        }
       }
       if (st.d.versions.length < 2) { paint(); return; }
       compare();
@@ -383,7 +397,7 @@
       const picked = byId(e.target.value);
       if (!picked) return;
       st[which] = picked.id;
-      st.part = null;
+      st.part = null; st.about = null;
       compare();
     });
     host.addEventListener("click", (e) => {
@@ -391,7 +405,7 @@
       if (!el || !host.contains(el)) return;
       if (el.hasAttribute("data-ov-add")) { addToCorpus(el.getAttribute("data-ov-add")); return; }
       if (el.getAttribute("data-ov") === "swap") {
-        const f = st.from; st.from = st.to; st.to = f; st.part = null; compare(); return;
+        const f = st.from; st.from = st.to; st.to = f; st.part = null; st.about = null; compare(); return;
       }
       if (el.hasAttribute("data-ov-part")) { st.part = el.getAttribute("data-ov-part") || null; compare(); return; }
       if (el.hasAttribute("data-ov-lang")) {
