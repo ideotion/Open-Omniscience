@@ -292,7 +292,9 @@ def test_the_conflict_rail_keeps_ged_and_candidate_apart_and_deaths_as_ranges(db
     _event(db, "candidate", "26.0.10", 9, "FR", low=5, best=6, high=9)
     db.commit()
     r = _rail(DO.qid_dossier(db, LAND, "en"), "conflict")
-    assert r["joined"] and r["count"] == 3 and r["licence"] == "CC BY 4.0"
+    # Row 1264: each dataset's own count, never a total over both.
+    assert r["joined"] and r["events_by_dataset"] == {"ged": 2, "candidate": 1} and r["licence"] == "CC BY 4.0"
+    assert "count" not in r
     ged, cand = r["datasets"]
     assert (ged["dataset"], ged["status"], ged["version"], ged["events"]) == ("ged", "final", "26.1", 2)
     assert ged["deaths"] == {"low": 1, "best": 2, "high": 3, "events_without": 1}
@@ -305,7 +307,7 @@ def test_the_conflict_rail_keeps_ged_and_candidate_apart_and_deaths_as_ranges(db
 
 def test_the_conflict_rail_says_a_dataset_is_not_held(db, country, lanes):
     r = _rail(DO.qid_dossier(db, LAND, "en"), "conflict")
-    assert r["count"] == 0 and [b["held"] for b in r["datasets"]] == [False, False]
+    assert r["events_by_dataset"] == {} and [b["held"] for b in r["datasets"]] == [False, False]
 
 
 def test_a_dossier_export_carrying_conflict_events_carries_ucdps_licence_line(db, country, lanes):

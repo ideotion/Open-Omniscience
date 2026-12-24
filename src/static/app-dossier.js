@@ -144,7 +144,12 @@
         const k = ((r.lane || {}).objects || []).length;
         return k ? tf("{n} objects", {n: k}) : null;
       }
-      if (r.key === "conflict") return r.count ? tf("{n} events", {n: r.count}) : null;
+      if (r.key === "conflict") {
+        // Row 1264: GED (final) and Candidate (preliminary) each with its own count, never added together.
+        const nm = (ds) => ds === "candidate" ? t("Candidate (preliminary)") : t("GED (final)");
+        const parts = Object.entries(r.events_by_dataset || {}).filter(([, n]) => n).map(([ds, n]) => nm(ds) + ": " + tf("{n} events", {n}));
+        return parts.length ? parts.join(" · ") : null;
+      }
       return r.count ? tf("{n} rows", {n: r.count}) : null;
     }
 
