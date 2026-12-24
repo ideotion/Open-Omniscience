@@ -6341,6 +6341,7 @@
   "The events catalogue on this install could not be read, so its events are not shown.": "O catálogo de eventos desta instalação não pôde ser lido, por isso os seus eventos não são mostrados.",
   "The events catalogue on this install was read and holds no events.": "O catálogo de eventos desta instalação foi lido e não contém eventos.",
   "The everyday tasks: leads, reading, search, the world and the numbers. Notes on method and limits sit behind ⓘ.": "As tarefas do dia a dia: pistas, leitura, pesquisa, o mundo e os números. As notas sobre o método e os limites ficam atrás de ⓘ.",
+  "The evidence signing key changed since the review, so another key than the one shown would sign. Nothing was written; try again.": "A chave de assinatura de evidência mudou desde a revisão, então outra chave que não a mostrada assinaria. Nada foi gravado; tente novamente.",
   "The evidence signing key could not be used, so nothing was signed and no new key was made. The reason: {reason}": "Não foi possível usar a chave de assinatura de evidência, por isso nada foi assinado e nenhuma chave nova foi criada. O motivo: {reason}",
   "The exact day is not yet set — only the legal window is known. Confirm at the official source.": "O dia exato ainda não está fixado — apenas o prazo legal é conhecido. Confirme na fonte oficial.",
   "The exact folders cannot be listed while the app is locked.": "As pastas exatas não podem ser listadas enquanto o app está bloqueado.",

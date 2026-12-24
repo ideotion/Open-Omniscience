@@ -6341,6 +6341,7 @@
   "The events catalogue on this install could not be read, so its events are not shown.": "এই ইনস্টলের ইভেন্ট ক্যাটালগ পড়া যায়নি, তাই এর ইভেন্টগুলো দেখানো হচ্ছে না।",
   "The events catalogue on this install was read and holds no events.": "এই ইনস্টলের ইভেন্ট ক্যাটালগ পড়া হয়েছে এবং এতে কোনো ইভেন্ট নেই।",
   "The everyday tasks: leads, reading, search, the world and the numbers. Notes on method and limits sit behind ⓘ.": "প্রতিদিনের কাজ: সূত্র, পড়া, অনুসন্ধান, বিশ্ব আর সংখ্যা। পদ্ধতি ও সীমা নিয়ে নোট ⓘ-এর পেছনে থাকে।",
+  "The evidence signing key changed since the review, so another key than the one shown would sign. Nothing was written; try again.": "পর্যালোচনার পর প্রমাণ স্বাক্ষরের কী বদলেছে, তাই দেখানো কী-টির বদলে অন্য একটি কী স্বাক্ষর করত। কিছুই লেখা হয়নি; আবার চেষ্টা করুন।",
   "The evidence signing key could not be used, so nothing was signed and no new key was made. The reason: {reason}": "প্রমাণ স্বাক্ষরের কী ব্যবহার করা যায়নি, তাই কিছুই স্বাক্ষরিত হয়নি এবং কোনো নতুন কী তৈরি হয়নি। কারণ: {reason}",
   "The exact day is not yet set — only the legal window is known. Confirm at the official source.": "সঠিক দিন এখনও নির্ধারিত হয়নি — কেবল আইনি সময়সীমা জানা আছে। সরকারি উৎসে যাচাই করুন।",
   "The exact folders cannot be listed while the app is locked.": "অ্যাপ লক থাকা অবস্থায় সঠিক ফোল্ডারগুলোর তালিকা দেখানো যায় না।",

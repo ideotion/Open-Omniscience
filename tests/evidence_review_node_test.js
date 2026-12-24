@@ -216,6 +216,11 @@ assert.ok(!("reading_sha256" in R.evidenceSaveBody(SCOPE_Q, { articles: 14, read
 // row 1319: and the dossier's
 assert.strictEqual(R.evidenceSaveBody({ dossier_qid: "Q9" }, { articles: 4, dossier_sha256: DG }).expected.dossier_sha256, DG);
 assert.ok(!("dossier_sha256" in R.evidenceSaveBody({ dossier_qid: "Q9" }, { articles: 4, dossier_sha256: 7 }).expected));
+// the key the review named rides along: its public half, or that none was there yet
+assert.strictEqual(R.evidenceSaveBody(LS, { articles: 2, signer: { state: "ok", ed25519_pub: DG } }).expected.signer, DG);
+assert.strictEqual(R.evidenceSaveBody(LS, { articles: 2, signer: { state: "none", ed25519_pub: null } }).expected.signer, "none");
+assert.ok(!("signer" in R.evidenceSaveBody(LS, { articles: 2, signer: { state: "unreadable", ed25519_pub: null } }).expected));
+assert.ok(refusal(409, "refused: the evidence signing key changed since the review, so another key than the one shown would sign. Nothing was written; try again.").startsWith("The evidence signing key changed since the review"));
 // row 1321
 assert.ok(refusal(422, "refused: the search, the case name or the notes hold a character that cannot be written as text (half of a split emoji or symbol). Nothing was written; retype it and try again.").startsWith("The search, the case name or the notes hold"));
 // a dossier's save is checked against its review too

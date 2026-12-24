@@ -27,6 +27,7 @@ from src.reporting.evidence import (
     ScopeIncomplete,
     build_manifest,
     load_or_create_signing_key,
+    public_key_hex,
     sign_manifest,
     signing_key_state,
     verify_bundle,
@@ -38,6 +39,7 @@ from src.reporting.evidence_scope import (
     SCOPE_CHANGED,
     SEARCH_CHANGED_SINCE_REVIEW,
     SEARCH_READING_CHANGED,
+    SIGNER_CHANGED,
     any_stored,
     dossier_sha256,
     explicit_ids,
@@ -78,6 +80,8 @@ class EvidenceExpected(BaseModel):
     reading_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     # row 1319: the SHA-256 of an item's dossier block (``dossier_sha256`` of the plan), which is signed beside its articles
     dossier_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    # the key the review said would sign: its public half, or "none" when it said one would be made at the save
+    signer: str | None = Field(default=None, pattern=r"^(none|[0-9a-f]{64})$")
 
 
 
@@ -154,10 +158,10 @@ def export_evidence(req: EvidenceRequest, db: Session = Depends(get_db)) -> dict
         listed = {"count": len(dossier.article_ids), "left_out": dossier.left_out or {}}
         try:
             return _sign(iter_articles(db, dossier.article_ids, regate=True), case_name=req.case_name,
-                         dossier=dossier.block, listed=listed)
+                         dossier=dossier.block, listed=listed, expected=req.expected)
         except ScopeIncomplete as exc:
             raise HTTPException(status_code=409, detail=LIST_CHANGED) from exc
-    return _signed_scope(db, ids, scope, req.case_name, listed=listed)
+    return _signed_scope(db, ids, scope, req.case_name, listed=listed, expected=req.expected)
 
 
 @router.post("/evidence/plan")
@@ -409,16 +413,20 @@ def _refuse_not_text(req, *more) -> None:
 
 
 def _sign(articles, *, case_name: str | None, dossier: dict | None = None, scope: dict | None = None,
-          listed: dict | None = None) -> dict:
-    """The signed bundle. Row 1320: the articles are read, and checked a last time, before an install's FIRST key is made,
+          listed: dict | None = None, expected: EvidenceExpected | None = None) -> dict:
+    """The signed bundle, by the key the review named (``expected.signer``) or not at all. Row 1320: the articles are read, and checked a last time, before an install's FIRST key is made,
     so a save refused there leaves no key file; a key file that is there is loaded first, so an unusable one is named
     before a large scope is read."""
     key = _signing_key() if signing_key_state()[0] != "none" else None
+    named = expected.signer if expected is not None else None
+    if named is not None and named != ("none" if key is None else public_key_hex(key)):
+        raise HTTPException(status_code=409, detail=SIGNER_CHANGED)
     manifest = build_manifest(articles, case_name=case_name, dossier=dossier, scope=scope, listed=listed)
     return sign_manifest(manifest, key if key is not None else _signing_key())
 
 
-def _signed_scope(db, ids: list[int], scope: dict | None, case_name: str | None, *, listed: dict | None = None) -> dict:
+def _signed_scope(db, ids: list[int], scope: dict | None, case_name: str | None, *, listed: dict | None = None,
+                  expected: EvidenceExpected | None = None) -> dict:
     """Sign the selection, read in chunks: each article's text is hashed and let go before the next chunk is read.
 
     For a search, ``scope.match_count`` is the number of ids the search matched; an article removed or set aside
@@ -428,11 +436,11 @@ def _signed_scope(db, ids: list[int], scope: dict | None, case_name: str | None,
         # row 1178: the listed articles the gate kept, each gated again as it is read; one set aside or leaving since
         # the review would leave the file short of what it showed, so that is refused (409), never signed
         try:
-            return _sign(articles, case_name=case_name, listed=listed)
+            return _sign(articles, case_name=case_name, listed=listed, expected=expected)
         except ScopeIncomplete as exc:
             raise HTTPException(status_code=409, detail=LIST_CHANGED) from exc
     try:
-        return _sign(articles, case_name=case_name, scope=scope)
+        return _sign(articles, case_name=case_name, scope=scope, expected=expected)
     except ScopeIncomplete as exc:  # only the scope's own check: any other error stays what it is
         raise HTTPException(status_code=409, detail=SCOPE_CHANGED) from exc
 
@@ -501,5 +509,5 @@ def export_methods(req: MethodsRequest, db: Session = Depends(get_db)) -> dict:
         "markdown": markdown,
     }
     if req.include_bundle:
-        out["bundle"] = _signed_scope(db, ids, scope, req.case_name, listed=listed)
+        out["bundle"] = _signed_scope(db, ids, scope, req.case_name, listed=listed, expected=req.expected)
     return out

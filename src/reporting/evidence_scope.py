@@ -112,6 +112,12 @@ DOSSIER_CHANGED = (
     "Nothing was written; try again."
 )
 
+#: The review names the key that will sign; a key put there since (a restore, a moved file) is not the one shown.
+SIGNER_CHANGED = (
+    "refused: the evidence signing key changed since the review, so another key than the one shown would sign. "
+    "Nothing was written; try again."
+)
+
 #: Row 1321: half of a surrogate pair is not text: it cannot be written as UTF-8, so it can be neither signed nor sent.
 NOT_TEXT = (
     "refused: the search, the case name or the notes hold a character that cannot be written as text (half of a split "

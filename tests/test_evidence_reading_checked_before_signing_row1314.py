@@ -147,3 +147,34 @@ def test_half_a_surrogate_pair_is_refused_by_name_row1321(key_path, url, field):
 
 def test_a_whole_emoji_is_not_refused_row1321():
     evidence_scope.refuse_not_text("\U0001f600 climate", None, 5)
+
+
+def test_only_the_key_the_review_named_signs(key_path):  # noqa: F811
+    """The review shows the key that will sign, or says one will be made; a key put there since (a restore, a moved file)
+    signed unseen. Now refused, and the fresh review, which names it, saves."""
+    from src.reporting import evidence as ev
+
+    marker = "sg" + uuid.uuid4().hex[:10]
+    _seed(marker, _WORDS)
+    body = {"query": marker}
+
+    def named(p: dict) -> dict:
+        return {**_expected(p), "signer": p["signer"]["ed25519_pub"] or p["signer"]["state"]}
+
+    with TestClient(app) as client:
+        plan = client.post("/api/reports/evidence/plan", json=body).json()
+        assert named(plan)["signer"] == "none"
+        first = client.post("/api/reports/evidence", json={**body, "expected": named(plan)})
+        assert first.status_code == 200, "none was there, so this save made it"
+        late = client.post("/api/reports/evidence", json={**body, "expected": named(plan)})
+        assert late.status_code == 409 and late.json()["detail"] == evidence_scope.SIGNER_CHANGED
+        with_key = client.post("/api/reports/evidence/plan", json=body).json()
+        assert named(with_key)["signer"] == first.json()["public_key"]
+        key_path.unlink()
+        ev.load_or_create_signing_key()
+        for url, more in (("/api/reports/evidence", {}), ("/api/reports/methods", {"include_bundle": True})):
+            r = client.post(url, json={**body, **more, "expected": named(with_key)})
+            assert r.status_code == 409 and r.json()["detail"] == evidence_scope.SIGNER_CHANGED, r.text
+        fresh = client.post("/api/reports/evidence/plan", json=body).json()
+        ok = client.post("/api/reports/evidence", json={**body, "expected": named(fresh)})
+        assert ok.status_code == 200 and ok.json()["public_key"] == fresh["signer"]["ed25519_pub"]

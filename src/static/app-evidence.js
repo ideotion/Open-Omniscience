@@ -97,6 +97,10 @@
       if (typeof plan.reading_sha256 === "string" && /^[0-9a-f]{64}$/.test(plan.reading_sha256)) expected.reading_sha256 = plan.reading_sha256;
       // row 1319: and the dossier's own part of the file (its names, totals, places)
       if (typeof plan.dossier_sha256 === "string" && /^[0-9a-f]{64}$/.test(plan.dossier_sha256)) expected.dossier_sha256 = plan.dossier_sha256;
+      // and the key the review named, or that it said one would be made
+      const signer = plan.signer || {};
+      if (signer.state === "none") expected.signer = "none";
+      else if (typeof signer.ed25519_pub === "string" && /^[0-9a-f]{64}$/.test(signer.ed25519_pub)) expected.signer = signer.ed25519_pub;
       return Object.assign({}, scope, {expected});
     }
 
@@ -267,10 +271,11 @@
     }
 
     // What else changed since the review: "reading" (row 1314: the search is read another way, a new NEAR default or other
-    // added forms), "dossier" (row 1319: the item's names, totals or places), or "".
+    // added forms), "dossier" (row 1319: the item's names, totals or places), "signer" (another key is there), or "".
     function _evChangedPart(err) {
       const d = err && err.status === 409 && typeof err.detail === "string" ? err.detail : "";
       if (d.indexOf("refused: how the search is read changed since the review") === 0) return "reading";
+      if (d.indexOf("refused: the evidence signing key changed since the review") === 0) return "signer";
       return d.indexOf("refused: the item's dossier changed since the review") === 0 ? "dossier" : "";
     }
 
@@ -285,6 +290,7 @@
       if (err && err.status === 422 && typeof d === "string" && d.indexOf("refused: the search, the case name or the notes hold") === 0) {
         return tf("The search, the case name or the notes hold a character that cannot be written as text (half of a split emoji or symbol). Nothing was written; retype it and try again.", {});
       }
+      if (part === "signer") return tf("The evidence signing key changed since the review, so another key than the one shown would sign. Nothing was written; try again.", {});
       if (part === "reading") return tf("How the search is read changed since the review (its NEAR distance, or the forms in other languages it adds), so the file would not say what the review showed. Nothing was written; try again.", {});
       if (_evListChanged(err)) {
         return (opts && opts.noReview)

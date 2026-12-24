@@ -6341,6 +6341,7 @@
   "The events catalogue on this install could not be read, so its events are not shown.": "इस इंस्टॉल का इवेंट कैटलॉग पढ़ा नहीं जा सका, इसलिए उसके इवेंट नहीं दिखाए गए हैं।",
   "The events catalogue on this install was read and holds no events.": "इस इंस्टॉल का इवेंट कैटलॉग पढ़ा गया और उसमें कोई इवेंट नहीं है।",
   "The everyday tasks: leads, reading, search, the world and the numbers. Notes on method and limits sit behind ⓘ.": "रोज़ के काम: सुराग, पढ़ना, खोज, दुनिया और आँकड़े। तरीके और सीमाओं के नोट ⓘ के पीछे हैं।",
+  "The evidence signing key changed since the review, so another key than the one shown would sign. Nothing was written; try again.": "समीक्षा के बाद साक्ष्य हस्ताक्षर कुंजी बदल गई है, इसलिए दिखाई गई कुंजी के बजाय कोई और कुंजी हस्ताक्षर करती। कुछ नहीं लिखा गया; फिर से कोशिश करें।",
   "The evidence signing key could not be used, so nothing was signed and no new key was made. The reason: {reason}": "साक्ष्य हस्ताक्षर कुंजी का उपयोग नहीं हो सका, इसलिए कुछ भी हस्ताक्षरित नहीं हुआ और कोई नई कुंजी नहीं बनाई गई। कारण: {reason}",
   "The exact day is not yet set — only the legal window is known. Confirm at the official source.": "सटीक दिन अभी तय नहीं है — केवल कानूनी अवधि ज्ञात है। आधिकारिक स्रोत पर पुष्टि करें।",
   "The exact folders cannot be listed while the app is locked.": "ऐप लॉक रहने पर सटीक फ़ोल्डरों की सूची नहीं दिखाई जा सकती।",

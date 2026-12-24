@@ -6341,6 +6341,7 @@
   "The events catalogue on this install could not be read, so its events are not shown.": "Katalog peristiwa di instalasi ini tidak dapat dibaca, jadi peristiwanya tidak ditampilkan.",
   "The events catalogue on this install was read and holds no events.": "Katalog peristiwa di instalasi ini telah dibaca dan tidak berisi peristiwa apa pun.",
   "The everyday tasks: leads, reading, search, the world and the numbers. Notes on method and limits sit behind ⓘ.": "Tugas sehari-hari: petunjuk, membaca, pencarian, dunia, dan angka. Catatan tentang metode dan batasan ada di balik ⓘ.",
+  "The evidence signing key changed since the review, so another key than the one shown would sign. Nothing was written; try again.": "Kunci penandatanganan bukti berubah sejak tinjauan, jadi kunci lain, bukan yang ditampilkan, yang akan menandatangani. Tidak ada yang ditulis; coba lagi.",
   "The evidence signing key could not be used, so nothing was signed and no new key was made. The reason: {reason}": "Kunci penandatanganan bukti tidak dapat digunakan, sehingga tidak ada yang ditandatangani dan tidak ada kunci baru yang dibuat. Alasannya: {reason}",
   "The exact day is not yet set — only the legal window is known. Confirm at the official source.": "Hari pastinya belum ditetapkan — hanya rentang hukumnya yang diketahui. Periksa pada sumber resmi.",
   "The exact folders cannot be listed while the app is locked.": "Folder yang tepat tidak dapat dicantumkan selama aplikasi terkunci.",
