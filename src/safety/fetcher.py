@@ -34,7 +34,12 @@ from src.ingest import (
     kill_switch_active,
 )
 from src.ingest.fetch_verdict import KILL_SWITCH_REFUSAL
-from src.ingest.ssrf_guard import BlockedConnectTarget, connect_scope, names_at_proxy, refuse_local_through_proxy
+from src.ingest.ssrf_guard import (
+    BlockedConnectTarget,
+    connect_scope,
+    names_at_proxy,
+    refuse_local_through_proxy,
+)
 from src.monitoring.secret_scrub import record_text
 from src.safety.settings import GENERIC_USER_AGENT, SafetySettings, load_settings
 from src.safety.transport_watch import TransportStopped, TransportWatch, current_run  # noqa: F401 - TransportStopped re-exported for the downloads
