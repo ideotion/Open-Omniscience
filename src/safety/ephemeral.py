@@ -270,7 +270,8 @@ def _launcher_gone(root: Path) -> bool:
 
 def hold_the_session() -> None:
     """The server's first step, before a log or a library is made. Its record is in the session's folder from here on, so no later session takes that for a dead one's. When
-    one already did (the launcher was killed before this server had come this far), it ends: it would make the folder again, unmarked, and nothing would ever erase it."""
+    one already did (the launcher was killed before this server had come this far), it ends: it would make the folder again, unmarked, and nothing would ever erase it. Not
+    covered: the milliseconds in which a later session is erasing the folder and has already looked for servers."""
     from src.safety import other_servers
 
     root = Path(os.environ.get(ENV_ROOT, ""))

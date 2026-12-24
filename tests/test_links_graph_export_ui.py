@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from tests.js_source_helper import function_body
+from tests.js_source_helper import function_body, python_function_source
 
 _ROOT = Path(__file__).resolve().parents[1]
 _AN = (_ROOT / "src" / "static" / "app-analysis.js").read_text(encoding="utf-8")
@@ -40,5 +40,5 @@ def test_the_caps_the_caveat_names_are_the_servers():
     # "the 2,000 most-cited sites and at most 2,000 of their articles" must stay true.
     sig = re.search(r"def _citation_graph_compute\(db, \*, min_citations: int = 1, max_nodes: int = (\d+)\)", _LINKS)
     assert sig and sig.group(1) == "2000", "the default cap moved: update the caveat"
-    body = _LINKS.split("def _citation_graph_compute(")[1].split("\n@router")[0]
+    body = python_function_source(_LINKS, "_citation_graph_compute")
     assert "heapq.nsmallest(\n        max_nodes," in body and "if len(article_ids) >= max_nodes:" in body

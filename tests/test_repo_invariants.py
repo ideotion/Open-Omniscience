@@ -1917,7 +1917,7 @@ def test_airplane_toggle_gives_instant_feedback():
     )
     assert "_paintNetwork(false)" not in body and "_paintNetwork(true)" not in body, "a state the app has not confirmed is never painted"
     assert "confirmed(r.online)" in body[post:] and "asked();" in body[post:], "both ends of the POST end the asking"
-    assert "_flashNet(false)" in body.split("const confirmed", 1)[1].split("};", 1)[0], "the flash comes with the app's answer"
+    assert re.search(r"confirmed = \(online\) => \{[^\n]*\s*asked\(\);\s*_paintNetwork\(online\);[^\n]*\s*[^\n]*_flashNet\(false\)", body), "the flash comes with the app's answer"
     assert "#net-toggle.asking" in css
 
 

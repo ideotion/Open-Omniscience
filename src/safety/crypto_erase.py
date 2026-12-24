@@ -1404,8 +1404,8 @@ def _first_page_fallback(db: Path, pin: tuple[int, int, int, int, str]) -> dict:
             pass
         except OSError:
             deleted = False
-        if suffix == "" and deleted and rec["form"] == "plain":
-            wipe_marker.library_deleted(db.parent)
+        if suffix == "" and deleted:  # this path reads no evidence of the body, so every form but a plain one is "could not be determined"
+            wipe_marker.library_deleted(db.parent, unknown=rec["form"] != "plain")
     rec["state"] = "first_page" if head_ok else "not_overwritten"
     rec["reason"] = None if head_ok and rec["reason"] is None else (rec["reason"] or "write_failed")
     rec["deleted"] = deleted

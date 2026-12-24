@@ -56,7 +56,7 @@ def _started_as_this_app(argv: list[str]) -> bool:
         return False
     if _COMMAND.search(argv[0]):
         return True
-    program, rest = argv[0], argv[1:]
+    program, rest = argv[0], [part for arg in argv[1:] for part in (("-m", arg[2:]) if arg.startswith("-m") and arg != "-m" else (arg,))]
     if _PYTHON.search(program):
         while rest and rest[0].startswith("-") and not _LAST_OPTION.match(rest[0]):  # the interpreter's own options; three of them take a value
             rest = rest[2 if rest[0] in ("-X", "-W", "--check-hash-based-pycs") else 1:]
