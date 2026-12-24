@@ -36,7 +36,7 @@ from array import array
 from bisect import bisect_left
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from functools import lru_cache
 from typing import Any
@@ -106,7 +106,8 @@ class Tallies:
     def must_cover(self, today: date, **asked: int) -> None:
         """Refuse a page that asks for another day, window or floor than the one counted: its answer would be a wrong one."""
         counted = self.utc_today if "propagation_days" in asked else self.today
-        other = {k: v for k, v in asked.items() if getattr(self.windows, k) != v}
+        windows = asdict(self.windows)
+        other = {k: v for k, v in asked.items() if windows[k] != v}
         if today != counted or other:
             raise ValueError(f"these counts are of {counted} and {self.windows}, not of {today} with {other}")
 

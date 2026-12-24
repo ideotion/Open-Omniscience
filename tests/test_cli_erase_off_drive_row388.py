@@ -253,7 +253,7 @@ def test_the_wipe_s_file_goes_only_into_a_folder_the_erase_took(tmp_path, first,
     """Row 1358: the drive comes or goes between the wipe's first look and the erase's own. While the unencrypted library beside it is overwritten, the file that
     says a wipe is under way is in the data folder when the erase took that folder, and never in one it left alone."""
     env, data, _on_drive, _outside = _layout(tmp_path, "mismatch")
-    env.update({"OO_NO_SCHEDULER": "1", "OO_AUDIT_DIR": str(tmp_path / "audit")})
+    env["OO_NO_SCHEDULER"] = "1"
     child = textwrap.dedent(f"""
         import json, pathlib
         import src.ingest; src.ingest.activate_kill_switch()
