@@ -10,7 +10,8 @@ kill switch is engaged") never matches. The fix for such a word is a closed map 
 unknown word exactly as the server sent it (``_maintStateLabel``, ``_wxVerdictLabel``, ``kwKindLabel``).
 
 THE RATCHET. Each file's count of ``esc(x.state)`` / ``esc(x.status)`` / ``esc(x.kind)`` must EQUAL its pin (zero
-slack, the shape of ``test_raw_number_ratchet.py``). A new raw print fails here and forces a decision: key it, or
+slack, the shape of ``test_raw_number_ratchet.py``). A print with a text fallback (``esc(x.kind || "—")``) is the same raw print
+and is counted too (row 1316's read). A new raw print fails here and forces a decision: key it, or
 move the pin AND say below which kind it is. What the pinned remainder is (read, not browser-measured):
 
 * STANDING ALONE in its own node, so the walker translates it when the key exists: app-map.js (dump status pill),
@@ -27,6 +28,8 @@ move the pin AND say below which kind it is. What the pinned remainder is (read,
 * THE "SHOWN AS SENT" BRANCH OF A CLOSED MAP: app-ai-tools.js ``custodyEntryTimeHtml`` (row 326) words an unconfirmed
   OpenTimestamps proof and prints any other ``ts.kind`` as code, exactly as the server sent it.
 * OTHER LANES' FILES, NOT CLASSIFIED HERE: app-backup.js, app-settings.js, taskmanager.js. They are pinned so that they cannot grow, not declared correct.
+* COUNTED ONLY SINCE THE PRINTS WITH A FALLBACK ARE (row 1316): app-diagnostics.js ``j.state`` (the last migration's state) and
+  app-settings.js ``active.status``. Not classified yet either.
 """
 
 from __future__ import annotations
@@ -39,11 +42,11 @@ from pathlib import Path
 _ROOT = Path(__file__).resolve().parents[1]
 _STATIC = _ROOT / "src" / "static"
 
-_RAW = re.compile(r"""esc\(\s*[A-Za-z_][\w.]*\.(?:state|status|kind)\s*\)""")
+_RAW = re.compile(r"""esc\(\s*[A-Za-z_][\w.]*\.(?:state|status|kind)\s*(?:\|\|\s*(?:"[^"]*"|'[^']*')\s*)?\)""")
 
 _PINS = {
-    "app-ai-tools.js": 1, "app-backup.js": 1, "app-diagnostics.js": 1, "app-home.js": 1, "app-insights.js": 2, "app-map.js": 2,
-    "app-settings.js": 1, "ooversions.js": 1, "reader.js": 1,
+    "app-ai-tools.js": 1, "app-backup.js": 1, "app-diagnostics.js": 2, "app-home.js": 2, "app-insights.js": 2, "app-map.js": 2,
+    "app-settings.js": 2, "ooversions.js": 1, "reader.js": 1,
     "taskmanager.js": 2,
 }
 
@@ -71,7 +74,7 @@ def test_every_raw_enum_print_is_accounted_for_and_nothing_holds_room():
 
 
 def test_the_pattern_finds_what_it_is_meant_to_find():
-    for hit in ("esc(st.state)", "${esc(e.status)}", "esc( r.kind )", "esc(a.b.kind)"):
+    for hit in ("esc(st.state)", "${esc(e.status)}", "esc( r.kind )", "esc(a.b.kind)", "esc(c.kind || \"—\")"):
         assert _RAW.search(hit), hit
     for miss in ("esc(_maintStateLabel(st.state, t))", "esc(kwKindLabel(p.kind))", "esc(x.stated)", "esc(t(x.kind))"):
         assert not _RAW.search(miss), miss
