@@ -103,9 +103,9 @@ def extract_on_disk(alpha2: str) -> tuple[str, Path] | None:
 #  the choices, kept in the settings
 # --------------------------------------------------------------------------- #
 def _in_list(setting: str, cc: str) -> bool:
-    from src.config.app_settings import load_settings
+    from src.config.app_settings import osm_countries_in
 
-    return cc in (getattr(load_settings(), setting) or [])
+    return cc in osm_countries_in(setting)
 
 
 def _set_in_list(setting: str, cc: str, on: bool) -> None:

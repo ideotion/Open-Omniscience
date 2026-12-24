@@ -92,40 +92,43 @@ class NotInOrder(pbf.PbfError):
 # --------------------------------------------------------------------------- #
 def walk(path: str, on_progress=None) -> array:
     """``offset, end`` of every data record, reading only the record headers. A file cut short raises."""
+    with open(path, "rb") as fh:
+        return _walk(fh, os.path.getsize(path), on_progress)
+
+
+def _walk(fh, size: int, on_progress) -> array:
     out = array("q")
-    size = os.path.getsize(path)
     pos = 0
     said = time.monotonic()
-    with open(path, "rb") as fh:
-        while pos < size:
-            fh.seek(pos)
-            head = fh.read(4)
-            if len(head) < 4:
-                raise pbf.TruncatedExtract("the file ends inside a record length")
-            (hlen,) = struct.unpack(">i", head)
-            if hlen <= 0 or hlen > pbf._MAX_HEADER:
-                raise pbf.PbfError(f"a BlobHeader of {hlen} bytes is not a valid .osm.pbf")
-            hbuf = fh.read(hlen)
-            if len(hbuf) < hlen:
-                raise pbf.TruncatedExtract("the file ends inside a BlobHeader")
-            btype, datasize = b"", 0
-            for f, _w, v in pbf._fields(hbuf):
-                if f == 1:
-                    btype = pbf._bytes(v)
-                elif f == 3:
-                    datasize = int(v)  # type: ignore[arg-type]
-            if datasize <= 0 or datasize > pbf._MAX_BLOB:
-                raise pbf.PbfError(f"a Blob of {datasize} bytes is not a valid .osm.pbf")
-            end = pos + 4 + hlen + datasize
-            if end > size:
-                raise pbf.TruncatedExtract("the file ends inside a Blob")
-            if btype == b"OSMData":
-                out.append(pos)
-                out.append(end)
-            pos = end
-            if on_progress is not None and time.monotonic() - said > 1.0:
-                said = time.monotonic()
-                on_progress(pos, size)
+    while pos < size:
+        fh.seek(pos)
+        head = fh.read(4)
+        if len(head) < 4:
+            raise pbf.TruncatedExtract("the file ends inside a record length")
+        (hlen,) = struct.unpack(">i", head)
+        if hlen <= 0 or hlen > pbf._MAX_HEADER:
+            raise pbf.PbfError(f"a BlobHeader of {hlen} bytes is not a valid .osm.pbf")
+        hbuf = fh.read(hlen)
+        if len(hbuf) < hlen:
+            raise pbf.TruncatedExtract("the file ends inside a BlobHeader")
+        btype, datasize = b"", 0
+        for f, _w, v in pbf._fields(hbuf):
+            if f == 1:
+                btype = pbf._bytes(v)
+            elif f == 3:
+                datasize = int(v)  # type: ignore[arg-type]
+        if datasize <= 0 or datasize > pbf._MAX_BLOB:
+            raise pbf.PbfError(f"a Blob of {datasize} bytes is not a valid .osm.pbf")
+        end = pos + 4 + hlen + datasize
+        if end > size:
+            raise pbf.TruncatedExtract("the file ends inside a Blob")
+        if btype == b"OSMData":
+            out.append(pos)
+            out.append(end)
+        pos = end
+        if on_progress is not None and time.monotonic() - said > 1.0:
+            said = time.monotonic()
+            on_progress(pos, size)
     return out
 
 
@@ -249,55 +252,59 @@ def _is_country(t: dict[str, str], alpha2: str) -> bool:
 
 def border(idx: Index, alpha2: str) -> dict[str, Any]:
     """The country's own relation, and its border as closed rings. The same choice and the same facts as ``ingest.build_border``."""
-    found = []
     with open(idx.path, "rb") as fh:
-        a, b = idx.part(RELATION)
-        for i in range(a, b):
-            for blk in _blocks(fh, idx.spans[2 * i], idx.spans[2 * i + 1]):
-                if "ISO3166-1:alpha2" not in blk.strings and "ISO3166-1" not in blk.strings:
-                    continue  # no object of this block can carry the key
-                for kind, msg, _d in _items(blk):
-                    if kind == RELATION:
-                        r = pbf._relation(blk, msg)
-                        if _is_country(r.tags, alpha2):
-                            found.append(r)
-        if not found:
-            if a == b:
-                # Every published extract gives each kind blocks of its own; one that mixes them cannot be cut into pieces.
-                raise NotInOrder("this file has no block that begins with a relation")
-            return {"missing": True}
-        rel = min(found, key=lambda r: r.id)
-        want_ways = {m.ref for m in rel.members if m.type == "w" and m.role in ("outer", "inner", "")}
-        if len(want_ways) > BORDER_WAYS:
-            raise pbf.PbfError("the country's border has far more parts than any country's")
-        ways: dict[int, tuple[int, ...]] = {}
-        for i, ids in idx.holding(WAY, list(want_ways)).items():
-            wanted = set(ids)
-            for blk in _blocks(fh, idx.spans[2 * i], idx.spans[2 * i + 1]):
-                for kind, msg, _d in _items(blk):
-                    if kind == WAY and _first_field(msg, 1) in wanted:
-                        w = pbf._way(blk, msg)
-                        ways[w.id] = w.refs
-        coords: dict[int, tuple[float, float]] = {}
-        for i, ids in idx.holding(NODE, list({n for refs in ways.values() for n in refs})).items():
-            wanted = set(ids)
-            for blk in _blocks(fh, idx.spans[2 * i], idx.spans[2 * i + 1]):
-                for kind, msg, dense in _items(blk):
-                    if kind != NODE:
-                        continue
-                    if not dense:
-                        n = pbf._node(blk, msg)
-                        if n.id in wanted:
-                            coords[n.id] = (n.lat, n.lon)
-                        continue
-                    # The three number runs only: building an object per node made this the slowest step of a long border.
-                    part = {f: v for f, _w, v in pbf._fields(msg)}
-                    places = [k for k, i in enumerate(accumulate(_signed(part.get(1)))) if i in wanted]
-                    if places:
-                        ids_ = list(accumulate(_signed(part[1])))
-                        lats, lons = list(accumulate(_signed(part[8]))), list(accumulate(_signed(part[9])))
-                        for k in places:
-                            coords[ids_[k]] = (blk.lat(lats[k]), blk.lon(lons[k]))
+        return _border(fh, idx, alpha2)
+
+
+def _border(fh, idx: Index, alpha2: str) -> dict[str, Any]:
+    found = []
+    a, b = idx.part(RELATION)
+    for i in range(a, b):
+        for blk in _blocks(fh, idx.spans[2 * i], idx.spans[2 * i + 1]):
+            if "ISO3166-1:alpha2" not in blk.strings and "ISO3166-1" not in blk.strings:
+                continue  # no object of this block can carry the key
+            for kind, msg, _d in _items(blk):
+                if kind == RELATION:
+                    r = pbf._relation(blk, msg)
+                    if _is_country(r.tags, alpha2):
+                        found.append(r)
+    if not found:
+        if a == b:
+            # Every published extract gives each kind blocks of its own; one that mixes them cannot be cut into pieces.
+            raise NotInOrder("this file has no block that begins with a relation")
+        return {"missing": True}
+    rel = min(found, key=lambda r: r.id)
+    want_ways = {m.ref for m in rel.members if m.type == "w" and m.role in ("outer", "inner", "")}
+    if len(want_ways) > BORDER_WAYS:
+        raise pbf.PbfError("the country's border has far more parts than any country's")
+    ways: dict[int, tuple[int, ...]] = {}
+    for i, ids in idx.holding(WAY, list(want_ways)).items():
+        wanted = set(ids)
+        for blk in _blocks(fh, idx.spans[2 * i], idx.spans[2 * i + 1]):
+            for kind, msg, _d in _items(blk):
+                if kind == WAY and _first_field(msg, 1) in wanted:
+                    w = pbf._way(blk, msg)
+                    ways[w.id] = w.refs
+    coords: dict[int, tuple[float, float]] = {}
+    for i, ids in idx.holding(NODE, list({n for refs in ways.values() for n in refs})).items():
+        wanted = set(ids)
+        for blk in _blocks(fh, idx.spans[2 * i], idx.spans[2 * i + 1]):
+            for kind, msg, dense in _items(blk):
+                if kind != NODE:
+                    continue
+                if not dense:
+                    n = pbf._node(blk, msg)
+                    if n.id in wanted:
+                        coords[n.id] = (n.lat, n.lon)
+                    continue
+                # The three number runs only: building an object per node made this the slowest step of a long border.
+                part = {f: v for f, _w, v in pbf._fields(msg)}
+                places = [k for k, i in enumerate(accumulate(_signed(part.get(1)))) if i in wanted]
+                if places:
+                    ids_ = list(accumulate(_signed(part[1])))
+                    lats, lons = list(accumulate(_signed(part[8]))), list(accumulate(_signed(part[9])))
+                    for k in places:
+                        coords[ids_[k]] = (blk.lat(lats[k]), blk.lon(lons[k]))
     rings_ids, dropped = stitch(ways[w] for w in sorted(ways))
     rings = []
     missing = 0

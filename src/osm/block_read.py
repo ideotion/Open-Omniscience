@@ -920,10 +920,11 @@ def read_country(
     except ReadStopped:
         raise
     except Exception as exc:
-        report.status, report.error = "failed", record_text(exc, typed=True)
-        _LOG.warning("reading %s out of %s stopped: %s", alpha3, path.name, report.error)
+        said = record_text(exc, typed=True)
+        report.status, report.error = "failed", said
+        _LOG.warning("reading %s out of %s stopped: %s", alpha3, path.name, said)
         useless = isinstance(exc, pbf.PbfError | FileChanged | BorderError)
-        _record_failure(alpha3, state, report.error, useless=useless)
+        _record_failure(alpha3, state, said, useless=useless)
         if useless:
             work.remove()
         raise
@@ -1054,7 +1055,7 @@ def _finish(state: dict[str, Any], alpha3: str, path: Path, hdr, rings: bytes, r
             row.name = report.name
 
 
-def _record_failure(alpha3: str, state: dict[str, Any], error: str | None, *, useless: bool) -> None:
+def _record_failure(alpha3: str, state: dict[str, Any], said: str | None, *, useless: bool) -> None:
     """A first read that failed says so on its row; a country already read stays as it was. What was committed can be gone on from,
     unless the file is ``useless``: then a first read forgets its place, and a second one keeps it as the mark that it is half done."""
     from src.osm.lane_models import OsmCountry
@@ -1064,7 +1065,7 @@ def _record_failure(alpha3: str, state: dict[str, Any], error: str | None, *, us
         with store.lane_session("osm") as s:
             row = s.query(OsmCountry).filter_by(alpha3=alpha3).one_or_none()
             if row is not None and not state["renewal"]:
-                row.status, row.error = "failed", error
+                row.status, row.error = "failed", said
                 if useless:
                     row.blob_json = None
     except Exception as exc:  # noqa: BLE001 - the read's own failure is the one to raise

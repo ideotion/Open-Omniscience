@@ -437,10 +437,15 @@ def load_settings(*, strict: bool = False) -> AppSettings:
 _SAVING = threading.RLock()
 
 
+def osm_countries_in(setting: str) -> list[str]:
+    """The countries in one of the map data's lists, by the list's name."""
+    return list(asdict(load_settings())[setting] or [])
+
+
 def set_osm_country(setting: str, cc: str, on: bool) -> None:
     """Put one country into, or take it out of, one of the map data's lists, whatever another save does at the same moment."""
     with _SAVING:
-        now = list(getattr(load_settings(), setting) or [])
+        now = osm_countries_in(setting)
         if (cc in now) != on:
             save_settings({setting: [c for c in now if c != cc] + ([cc] if on else [])})
 
