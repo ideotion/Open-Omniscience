@@ -340,9 +340,11 @@ def test_an_import_brings_no_dismissal():
 
 
 def test_the_notice_is_wired_and_every_area_has_its_words():
+    from tests.js_source_helper import function_source
+
     js = (_STATIC / "app-sources.js").read_text(encoding="utf-8")
     html = (_STATIC / "index.html").read_text(encoding="utf-8")
-    fn = js.split("async function adoptedSettingsCheck()", 1)[1].split("async function", 1)[0]
+    fn = function_source(js, "adoptedSettingsCheck")
     for area in A.AREAS:
         assert f"{area}: () => t(" in fn
     assert "_adoptedSettingsFiles = d.files;" in fn and "JSON.stringify({files: _adoptedSettingsFiles})" in js
