@@ -969,8 +969,11 @@ imply a protection we cannot deliver.
   sidecar that is itself a link is NOT destroyed: its link is removed and it is named in `overwrite_failures`); a hard-linked
   file shares its bytes with its other names, and a folder or file mounted under the data dir from another place, on
   the same disk or another, is neither entered by the walks nor removed, and is named in the result, which is then never a clean one (row 1326; until then a folder of the same disk mounted there was
-  erased at its real place). On Windows such a mount shows as a junction and is taken as the link it is: what is on the mounted drive
-  stays, the link is removed (one named `keys` or `corpus` is kept), and the result does not name it. The steps that erase by the app's own file names (the databases and their logs, the key files, the caches) still do, a file mounted at such a name or in a mounted `keys` or `corpus` folder included. A transaction already under way can still commit into the
+  erased at its real place). The steps that erase by the app's own file names (the databases and their logs, the key files, the caches) still do, a file mounted at such a name or in a mounted `keys` or `corpus` folder included.
+  On Windows such a mount shows as a junction and is taken as the link it is: no step goes through it, what is on the mounted drive
+  stays, the app's own files there too, and the result names no mount. The link is removed, except one named `keys` (its keys are not destroyed,
+  and the result says so), one inside a folder such as `models`, and one in a shared folder that the app does not know by name; when a
+  junction named `corpus` that holds only library parts is removed, the result does not say that the parts are still on that drive. A transaction already under way can still commit into the
   unlinked files; the wipe keeps a descriptor on each and rewrites them once the pool is closed and again 15 s later, and
   a commit later than that is the window left, each wipe's own (a second wipe within the 15 s never shortens the first
   one's late pass). **Another process holding the store (R792).** A second copy of the app or a database tool that has the
