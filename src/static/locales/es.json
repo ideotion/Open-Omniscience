@@ -1,7 +1,4 @@
 {
-  "Counted only in the articles analysed here ({n}).": "Contado solo en los artículos analizados aquí ({n}).",
-  "This analysis could not be charted on its own articles (too many, or too slow to list): the chart counts the whole library, over all dates.": "No se pudo hacer un gráfico solo con los artículos de este análisis (son demasiados o se tarda demasiado en listarlos): el gráfico cuenta toda la biblioteca, en todas las fechas.",
-  "Weeks that start on these dates are only partly counted (still running, or cut by the chosen dates), so a lower figure there is not a fall: {weeks}": "Las semanas que empiezan en estas fechas solo están contadas en parte (siguen en curso o las cortan las fechas elegidas), así que una cifra más baja ahí no es una caída: {weeks}",
   "_meta": {
     "name": "Spanish",
     "native": "Español",
@@ -1604,6 +1601,7 @@
   "Counted from the qualification records: found sites whose first check, whatever its result, fell in the window, divided by the days the records cover (at most the window). A site already checked that gave nothing to judge yet is not counted as waiting: it is checked again later. The time assumes the pace stays as it was.": "Contado a partir de los registros de cualificación: sitios encontrados cuya primera comprobación, sea cual sea su resultado, cayó en el periodo, dividido por los días que cubren los registros (como mucho el periodo). Un sitio ya comprobado que aún no dio nada que juzgar no cuenta como en espera: se vuelve a comprobar más tarde. El tiempo supone que el ritmo se mantiene.",
   "Counted now": "Contado ahora",
   "Counted only among the {n} articles this analysis read, so each count is a lower bound.": "Contado solo entre los {n} artículos que leyó este análisis, por lo que cada cifra es un límite inferior.",
+  "Counted only in the articles analysed here ({n}).": "Contado solo en los artículos analizados aquí ({n}).",
   "Counted only: its text was not stored.": "Solo contado: su texto no se guardó.",
   "Counted over the articles this view was computed on. Countries are the countries of the articles' sources, as the source catalogue records them; languages are each article's language tag, else the detected language; the date span runs from the earliest to the latest publication date. Articles missing any of these are counted apart, never dropped.": "Contado sobre los artículos con los que se calculó esta vista. Los países son los de las fuentes de los artículos, tal como los registra el catálogo de fuentes; los idiomas son la etiqueta de idioma de cada artículo o, si no la tiene, el idioma detectado; el intervalo de fechas va de la fecha de publicación más antigua a la más reciente. Los artículos a los que les falta alguno de estos datos se cuentan aparte, nunca se descartan.",
   "Counted, not aligned (the changed part is too large to align quickly): a passage that only moved is not shown.": "Contado, no alineado (la parte modificada es demasiado grande para alinearla rápidamente): un pasaje que solo se movió no se muestra.",
@@ -6802,6 +6800,7 @@
   "This action is accepted only from the app's own page; reload the page and try again.": "Esta acción solo se acepta desde la propia página de la aplicación; recargue la página e inténtelo de nuevo.",
   "This action needs the network:": "Esta acción necesita la red:",
   "This analyses every article again, not only those analysed with the earlier versions. It runs in the background and can be paused from the task manager; collection keeps running beside it, and both are slower while they share the database.": "Esto vuelve a analizar todos los artículos, no solo los analizados con las versiones anteriores. Se ejecuta en segundo plano y se puede pausar desde el administrador de tareas; la recopilación sigue a su lado, y ambas van más lentas mientras comparten la base de datos.",
+  "This analysis could not be charted on its own articles (too many, or too slow to list): the chart counts the whole library, over all dates.": "No se pudo hacer un gráfico solo con los artículos de este análisis (son demasiados o se tarda demasiado en listarlos): el gráfico cuenta toda la biblioteca, en todas las fechas.",
   "This app can follow the edit stream of the twelve Wikipedia editions it speaks, and keep the full text of the pages your work already touches. Nothing starts until you go online, and you are asked before that separately.": "Esta aplicación puede seguir el flujo de edición de las doce ediciones de Wikipedia que habla, y conservar el texto completo de las páginas que tu trabajo ya toca. Nada se inicia hasta que te conectas, y se te pregunta por separado antes de eso.",
   "This app cannot write in that folder.": "Esta aplicación no puede escribir en esa carpeta.",
   "This app never gives medical advice. A paper listed here is one your articles link to, not a recommendation.": "Esta aplicación nunca da consejo médico. Un artículo científico listado aquí es un enlace presente en sus artículos, no una recomendación.",
@@ -7384,6 +7383,7 @@
   "Week": "Semana",
   "Weekly": "Semanal",
   "Weeks": "Semanas",
+  "Weeks that start on these dates are only partly counted (still running, or cut by the chosen dates), so a lower figure there is not a fall: {weeks}": "Las semanas que empiezan en estas fechas solo están contadas en parte (siguen en curso o las cortan las fechas elegidas), así que una cifra más baja ahí no es una caída: {weeks}",
   "Weighting / adjustments": "Ponderación / ajustes",
   "Weights: source not stated. Covers {covered} of {total} members.": "Ponderación: fuente no indicada. Cubre {covered} de {total} miembros.",
   "Weights: {source}, as of {as_of}. Covers {covered} of {total} members.": "Ponderación: {source}, a {as_of}. Cubre {covered} de {total} miembros.",

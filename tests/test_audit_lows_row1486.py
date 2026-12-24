@@ -35,3 +35,16 @@ def test_the_place_named_for_collecting_exists_in_every_language():
         named = [k for k in d if "Settings → Advanced → Collection" in k]
         assert len(named) >= 3 and all(place in d[k] for k in named), (loc.stem, place)
         assert not any("Settings → Collect." in k or "head to Collect" in k for k in d), loc.stem
+
+
+def test_a_refused_update_is_forgotten_once_that_version_runs(tmp_path, monkeypatch):
+    from src.maintenance import self_update
+
+    monkeypatch.setattr("src.paths.data_dir", lambda: tmp_path)
+    for status, ref, running, kept in (
+        ("dependencies_changed", "v0.8.0", "0.7.0", True), ("dependencies_changed", "v0.8.0", "0.8.0", False),
+        ("dependencies_changed", "v0.8.0", "0.10.0", False), ("dependencies_changed", None, "0.8.0", True),
+        ("updated", "v0.8.0", "0.8.0", True)):
+        (tmp_path / self_update.RESULT_FILE).write_text(json.dumps({"status": status, "ref": ref}), encoding="utf-8")
+        monkeypatch.setattr(self_update, "current_version", lambda v=running: v)
+        assert (self_update.last_result() is not None) is kept, (status, ref, running)

@@ -150,7 +150,7 @@ def install_status(root: Path | None = None) -> dict[str, Any]:
     manual = [
         f"git clone {REPO_URL_HTTPS}.git   (or open your install folder)",
         "git checkout main && git fetch --tags origin",
-        "git merge --ff-only vX.Y.Z   (the newest release tag, shown as Latest above; never main's tip: releases only, R760)",
+        "git merge --ff-only vX.Y.Z   (the newest release tag: Check for update shows it as Newest version; never main's tip: releases only, R760)",
         "re-run ./install.sh (Windows: install.ps1) so dependencies match, then start the app again",
     ]
     out: dict[str, Any] = {"kind": "other", "can_apply": False, "reason": "", "manual_steps": manual, "root": None}
@@ -500,4 +500,12 @@ def last_result() -> dict[str, Any] | None:
         data = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    return data if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        return None
+    # A version refused for its changed dependencies and since installed by hand is no longer the last word (row 1486): the
+    # package version moves only when the installer has run again.
+    if data.get("status") == "dependencies_changed":
+        wanted, have = _vtuple(str(data.get("ref") or "")), _vtuple(current_version())
+        if wanted and have and have >= wanted:
+            return None
+    return data

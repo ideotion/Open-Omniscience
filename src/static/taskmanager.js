@@ -1019,7 +1019,7 @@
     var cur = _langCur();
     menu.innerHTML = TM_LANGS.map(function (l) {
       var on = l[0] === cur;
-      return '<div role="menuitem" tabindex="-1" data-lang="' + l[0] + '"' + (on ? ' aria-current="true"' : "") +
+      return '<div role="menuitem" tabindex="0" data-lang="' + l[0] + '"' + (on ? ' aria-current="true"' : "") +
         ' style="display:flex;align-items:center;gap:9px;padding:7px 12px;border-radius:7px;cursor:pointer' + (on ? ";font-weight:700" : "") + '"' +
         ">" +
         '<span aria-hidden="true">' + l[1] + "</span><span>" + esc(l[2]) + "</span>" +

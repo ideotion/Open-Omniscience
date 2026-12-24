@@ -1,7 +1,4 @@
 {
-  "Counted only in the articles analysed here ({n}).": "Compté uniquement dans les articles analysés ici ({n}).",
-  "This analysis could not be charted on its own articles (too many, or too slow to list): the chart counts the whole library, over all dates.": "Cette analyse n'a pas pu avoir un graphique de ses seuls articles (trop nombreux, ou trop longs à lister) : il compte toute la bibliothèque, à toutes les dates.",
-  "Weeks that start on these dates are only partly counted (still running, or cut by the chosen dates), so a lower figure there is not a fall: {weeks}": "Les semaines qui commencent à ces dates ne sont comptées qu'en partie (encore en cours, ou coupées par les dates choisies) ; un chiffre plus bas n'y est donc pas une baisse : {weeks}",
   "_meta": {
     "name": "French",
     "native": "Français",
@@ -1604,6 +1601,7 @@
   "Counted from the qualification records: found sites whose first check, whatever its result, fell in the window, divided by the days the records cover (at most the window). A site already checked that gave nothing to judge yet is not counted as waiting: it is checked again later. The time assumes the pace stays as it was.": "Compté à partir des relevés de qualification : les sites trouvés dont la première vérification, quel qu'en soit le résultat, tombe dans la période, divisés par le nombre de jours que couvrent les relevés (au plus la période). Un site déjà vérifié qui n'a encore rien donné à juger n'est pas compté comme en attente : il est revérifié plus tard. La durée suppose que le rythme reste le même.",
   "Counted now": "Compté maintenant",
   "Counted only among the {n} articles this analysis read, so each count is a lower bound.": "Compté seulement parmi les {n} articles lus par cette analyse : chaque nombre est donc une borne inférieure.",
+  "Counted only in the articles analysed here ({n}).": "Compté uniquement dans les articles analysés ici ({n}).",
   "Counted only: its text was not stored.": "Compté seulement : son texte n'a pas été stocké.",
   "Counted over the articles this view was computed on. Countries are the countries of the articles' sources, as the source catalogue records them; languages are each article's language tag, else the detected language; the date span runs from the earliest to the latest publication date. Articles missing any of these are counted apart, never dropped.": "Compté sur les articles à partir desquels cette vue a été calculée. Les pays sont ceux des sources des articles, tels que le catalogue des sources les enregistre ; les langues sont l’étiquette de langue de chaque article, sinon la langue détectée ; la période va de la date de publication la plus ancienne à la plus récente. Les articles auxquels il manque l’une de ces données sont comptés à part, jamais écartés.",
   "Counted, not aligned (the changed part is too large to align quickly): a passage that only moved is not shown.": "Compté, non aligné (la partie modifiée est trop grande pour être alignée rapidement) : un passage seulement déplacé n'est pas affiché.",
@@ -6802,6 +6800,7 @@
   "This action is accepted only from the app's own page; reload the page and try again.": "Cette action n'est acceptée que depuis la page de l'application elle-même ; rechargez la page et réessayez.",
   "This action needs the network:": "Cette action nécessite le réseau :",
   "This analyses every article again, not only those analysed with the earlier versions. It runs in the background and can be paused from the task manager; collection keeps running beside it, and both are slower while they share the database.": "Tous les articles sont analysés à nouveau, pas seulement ceux analysés avec les versions précédentes. L’opération tourne en arrière-plan et peut être mise en pause depuis le gestionnaire de tâches ; la collecte continue à côté, et les deux sont plus lentes tant qu’elles partagent la base de données.",
+  "This analysis could not be charted on its own articles (too many, or too slow to list): the chart counts the whole library, over all dates.": "Impossible de tracer un graphique à partir des seuls articles de cette analyse (trop nombreux, ou trop longs à lister) : le graphique compte toute la bibliothèque, à toutes les dates.",
   "This app can follow the edit stream of the twelve Wikipedia editions it speaks, and keep the full text of the pages your work already touches. Nothing starts until you go online, and you are asked before that separately.": "Cette application peut suivre le flux d'édition des douze éditions de Wikipédia qu'elle parle, et conserver le texte intégral des pages déjà touchées par votre travail. Rien ne démarre avant que vous ne passiez en ligne, et on vous le demande séparément avant cela.",
   "This app cannot write in that folder.": "Cette application ne peut pas écrire dans ce dossier.",
   "This app never gives medical advice. A paper listed here is one your articles link to, not a recommendation.": "Cette application ne donne jamais de conseil médical. Un article scientifique listé ici est un lien présent dans vos articles, pas une recommandation.",
@@ -7384,6 +7383,7 @@
   "Week": "Semaine",
   "Weekly": "Hebdomadaire",
   "Weeks": "Semaines",
+  "Weeks that start on these dates are only partly counted (still running, or cut by the chosen dates), so a lower figure there is not a fall: {weeks}": "Les semaines qui commencent à ces dates ne sont comptées qu'en partie (encore en cours, ou coupées par les dates choisies) ; un chiffre plus bas n'y est donc pas une baisse : {weeks}",
   "Weighting / adjustments": "Pondération / ajustements",
   "Weights: source not stated. Covers {covered} of {total} members.": "Pondération : source non indiquée. Couvre {covered} membres sur {total}.",
   "Weights: {source}, as of {as_of}. Covers {covered} of {total} members.": "Pondération : {source}, au {as_of}. Couvre {covered} membres sur {total}.",

@@ -1,7 +1,4 @@
 {
-  "Counted only in the articles analysed here ({n}).": "ここで分析した記事だけで集計しています（{n}）。",
-  "This analysis could not be charted on its own articles (too many, or too slow to list): the chart counts the whole library, over all dates.": "この分析の記事だけではグラフにできませんでした（記事が多すぎるか、一覧の作成に時間がかかりすぎます）。グラフはライブラリ全体を全期間で集計しています。",
-  "Weeks that start on these dates are only partly counted (still running, or cut by the chosen dates), so a lower figure there is not a fall: {weeks}": "これらの日付から始まる週は一部しか集計されていません（まだ途中か、選択した日付で区切られています）。そのため、そこで数値が低くても減少ではありません：{weeks}",
   "_meta": {
     "name": "Japanese",
     "native": "日本語",
@@ -1604,6 +1601,7 @@
   "Counted from the qualification records: found sites whose first check, whatever its result, fell in the window, divided by the days the records cover (at most the window). A site already checked that gave nothing to judge yet is not counted as waiting: it is checked again later. The time assumes the pace stays as it was.": "資格判定の記録から集計：最初の確認（結果を問わず）が期間内にあった見つかったサイトを、記録が対象とする日数（最大で期間）で割ったもの。すでに確認されたがまだ判定材料がないサイトは待ちに数えません。後で再確認されます。所要時間はペースが変わらないことを前提としています。",
   "Counted now": "現在の集計",
   "Counted only among the {n} articles this analysis read, so each count is a lower bound.": "この分析が読んだ {n} 件の記事の中だけで数えているため、各数値は下限です。",
+  "Counted only in the articles analysed here ({n}).": "ここで分析した記事だけで集計しています（{n}）。",
   "Counted only: its text was not stored.": "カウントのみ: テキストは保存されていません。",
   "Counted over the articles this view was computed on. Countries are the countries of the articles' sources, as the source catalogue records them; languages are each article's language tag, else the detected language; the date span runs from the earliest to the latest publication date. Articles missing any of these are counted apart, never dropped.": "このビューの計算対象となった記事について数えています。国は記事の情報源の国で、情報源カタログの記録に従います。言語は各記事の言語タグ、なければ検出された言語です。期間は最も古い公開日から最も新しい公開日までです。これらのいずれかを欠く記事は別に数え、除外はしません。",
   "Counted, not aligned (the changed part is too large to align quickly): a passage that only moved is not shown.": "整列ではなく計数による表示です（変更部分が大きすぎて素早く整列できません）。移動しただけの箇所は表示されません。",
@@ -6802,6 +6800,7 @@
   "This action is accepted only from the app's own page; reload the page and try again.": "この操作はアプリ自身のページからのみ受け付けます。ページを再読み込みして、もう一度お試しください。",
   "This action needs the network:": "この操作にはネットワークが必要です:",
   "This analyses every article again, not only those analysed with the earlier versions. It runs in the background and can be paused from the task manager; collection keeps running beside it, and both are slower while they share the database.": "以前のバージョンで解析された記事だけでなく、すべての記事を解析し直します。バックグラウンドで実行され、タスクマネージャーから一時停止できます。収集はその横で続き、データベースを共有している間はどちらも遅くなります。",
+  "This analysis could not be charted on its own articles (too many, or too slow to list): the chart counts the whole library, over all dates.": "この分析の記事だけではグラフにできませんでした（記事が多すぎるか、一覧の作成に時間がかかりすぎます）。グラフはライブラリ全体を全期間で集計しています。",
   "This app can follow the edit stream of the twelve Wikipedia editions it speaks, and keep the full text of the pages your work already touches. Nothing starts until you go online, and you are asked before that separately.": "このアプリは、話せる12のWikipedia版の編集ストリームをフォローし、作業がすでに触れているページの全文を保持できます。オンラインになるまで何も始まらず、その前に別途確認が求められます。",
   "This app cannot write in that folder.": "このアプリはそのフォルダーに書き込めません。",
   "This app never gives medical advice. A paper listed here is one your articles link to, not a recommendation.": "このアプリが医療上の助言をすることはありません。ここに挙げた論文はあなたの記事がリンクしているものであり、推奨ではありません。",
@@ -7384,6 +7383,7 @@
   "Week": "週",
   "Weekly": "毎週",
   "Weeks": "週",
+  "Weeks that start on these dates are only partly counted (still running, or cut by the chosen dates), so a lower figure there is not a fall: {weeks}": "これらの日付から始まる週は一部しか集計されていません（まだ途中か、選択した日付で区切られています）。そのため、そこで数値が低くても減少ではありません：{weeks}",
   "Weighting / adjustments": "重み付け / 調整",
   "Weights: source not stated. Covers {covered} of {total} members.": "重み: 出典の記載なし。{total} 件中 {covered} 件のメンバーを対象とします。",
   "Weights: {source}, as of {as_of}. Covers {covered} of {total} members.": "重み: {source}、{as_of} 時点。{total} 件中 {covered} 件のメンバーを対象とします。",

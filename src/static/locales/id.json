@@ -1,7 +1,4 @@
 {
-  "Counted only in the articles analysed here ({n}).": "Hanya dihitung dalam artikel yang dianalisis di sini ({n}).",
-  "This analysis could not be charted on its own articles (too many, or too slow to list): the chart counts the whole library, over all dates.": "Grafik dari artikel analisis ini saja tidak dapat dibuat (terlalu banyak, atau terlalu lama didaftar): grafik menghitung seluruh perpustakaan, di semua tanggal.",
-  "Weeks that start on these dates are only partly counted (still running, or cut by the chosen dates), so a lower figure there is not a fall: {weeks}": "Minggu yang dimulai pada tanggal-tanggal ini baru dihitung sebagian (masih berjalan, atau terpotong oleh tanggal yang dipilih), jadi angka yang lebih rendah di sana bukan penurunan: {weeks}",
   "_meta": {
     "name": "Indonesian",
     "native": "Bahasa Indonesia",
@@ -1604,6 +1601,7 @@
   "Counted from the qualification records: found sites whose first check, whatever its result, fell in the window, divided by the days the records cover (at most the window). A site already checked that gave nothing to judge yet is not counted as waiting: it is checked again later. The time assumes the pace stays as it was.": "Dihitung dari catatan kualifikasi: situs yang ditemukan yang pemeriksaan pertamanya, apa pun hasilnya, jatuh dalam rentang waktu, dibagi jumlah hari yang dicakup catatan (paling banyak rentang waktu itu). Situs yang sudah diperiksa tetapi belum memberi apa pun untuk dinilai tidak dihitung sebagai menunggu: situs itu diperiksa lagi nanti. Waktunya mengandaikan kecepatannya tetap.",
   "Counted now": "Dihitung sekarang",
   "Counted only among the {n} articles this analysis read, so each count is a lower bound.": "Dihitung hanya di antara {n} artikel yang dibaca analisis ini, sehingga setiap angka adalah batas bawah.",
+  "Counted only in the articles analysed here ({n}).": "Hanya dihitung dalam artikel yang dianalisis di sini ({n}).",
   "Counted only: its text was not stored.": "Hanya dihitung: teksnya tidak disimpan.",
   "Counted over the articles this view was computed on. Countries are the countries of the articles' sources, as the source catalogue records them; languages are each article's language tag, else the detected language; the date span runs from the earliest to the latest publication date. Articles missing any of these are counted apart, never dropped.": "Dihitung atas artikel yang menjadi dasar tampilan ini. Negara adalah negara sumber artikel, sebagaimana tercatat di katalog sumber; bahasa adalah tag bahasa tiap artikel, atau bahasa yang terdeteksi; rentang tanggal berjalan dari tanggal terbit paling awal hingga paling akhir. Artikel yang tidak memiliki salah satunya dihitung terpisah, tidak pernah dibuang.",
   "Counted, not aligned (the changed part is too large to align quickly): a passage that only moved is not shown.": "Dihitung, tidak diselaraskan (bagian yang berubah terlalu besar untuk diselaraskan dengan cepat): bagian yang hanya berpindah tidak ditampilkan.",
@@ -6802,6 +6800,7 @@
   "This action is accepted only from the app's own page; reload the page and try again.": "Tindakan ini hanya diterima dari halaman aplikasi itu sendiri; muat ulang halaman dan coba lagi.",
   "This action needs the network:": "Tindakan ini membutuhkan jaringan:",
   "This analyses every article again, not only those analysed with the earlier versions. It runs in the background and can be paused from the task manager; collection keeps running beside it, and both are slower while they share the database.": "Ini menganalisis ulang semua artikel, bukan hanya yang dianalisis dengan versi sebelumnya. Berjalan di latar belakang dan dapat dijeda dari pengelola tugas; pengumpulan tetap berjalan di sampingnya, dan keduanya lebih lambat selama berbagi basis data.",
+  "This analysis could not be charted on its own articles (too many, or too slow to list): the chart counts the whole library, over all dates.": "Grafik dari artikel analisis ini saja tidak dapat dibuat (terlalu banyak, atau terlalu lama didaftar): grafik menghitung seluruh pustaka, di semua tanggal.",
   "This app can follow the edit stream of the twelve Wikipedia editions it speaks, and keep the full text of the pages your work already touches. Nothing starts until you go online, and you are asked before that separately.": "Aplikasi ini dapat mengikuti aliran suntingan dari dua belas edisi Wikipedia yang digunakannya, dan menyimpan teks lengkap halaman yang sudah tersentuh pekerjaan Anda. Tidak ada yang dimulai sampai Anda daring, dan sebelum itu Anda akan ditanya secara terpisah.",
   "This app cannot write in that folder.": "Aplikasi ini tidak dapat menulis di folder tersebut.",
   "This app never gives medical advice. A paper listed here is one your articles link to, not a recommendation.": "Aplikasi ini tidak pernah memberi saran medis. Makalah yang tercantum di sini adalah tautan dari artikel Anda, bukan rekomendasi.",
@@ -7384,6 +7383,7 @@
   "Week": "Minggu",
   "Weekly": "Mingguan",
   "Weeks": "Minggu",
+  "Weeks that start on these dates are only partly counted (still running, or cut by the chosen dates), so a lower figure there is not a fall: {weeks}": "Minggu yang dimulai pada tanggal-tanggal ini baru dihitung sebagian (masih berjalan, atau terpotong oleh tanggal yang dipilih), jadi angka yang lebih rendah di sana bukan penurunan: {weeks}",
   "Weighting / adjustments": "Pembobotan / penyesuaian",
   "Weights: source not stated. Covers {covered} of {total} members.": "Bobot: sumber tidak dinyatakan. Mencakup {covered} dari {total} anggota.",
   "Weights: {source}, as of {as_of}. Covers {covered} of {total} members.": "Bobot: {source}, per {as_of}. Mencakup {covered} dari {total} anggota.",

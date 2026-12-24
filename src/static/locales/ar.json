@@ -1,7 +1,4 @@
 {
-  "Counted only in the articles analysed here ({n}).": "محسوب فقط في المقالات المحللة هنا ({n}).",
-  "This analysis could not be charted on its own articles (too many, or too slow to list): the chart counts the whole library, over all dates.": "تعذّر رسم مخطط لمقالات هذا التحليل وحدها (عددها كبير جدًا أو يستغرق سردها وقتًا طويلًا): يحسب المخطط المكتبة كلها في جميع التواريخ.",
-  "Weeks that start on these dates are only partly counted (still running, or cut by the chosen dates), so a lower figure there is not a fall: {weeks}": "الأسابيع التي تبدأ في هذه التواريخ محسوبة جزئيًا فقط (ما زالت جارية أو تقطعها التواريخ المختارة)، لذا فإن انخفاض الرقم فيها ليس تراجعًا: {weeks}",
   "_meta": {
     "name": "Arabic",
     "native": "العربية",
@@ -1604,6 +1601,7 @@
   "Counted from the qualification records: found sites whose first check, whatever its result, fell in the window, divided by the days the records cover (at most the window). A site already checked that gave nothing to judge yet is not counted as waiting: it is checked again later. The time assumes the pace stays as it was.": "محسوب من سجلات التأهيل: المواقع التي عُثر عليها ووقع فحصها الأول، أيًّا كانت نتيجته، ضمن الفترة، مقسومة على عدد الأيام التي تغطيها السجلات (الفترة على الأكثر). الموقع الذي فُحص ولم يقدّم بعد ما يُحكم عليه لا يُحسب منتظرًا: يُفحص مجددًا لاحقًا. ويفترض الوقت أن الوتيرة تبقى كما هي.",
   "Counted now": "محسوب الآن",
   "Counted only among the {n} articles this analysis read, so each count is a lower bound.": "عُدّت فقط بين {n} مقالة قرأها هذا التحليل، لذا فكل عدد حدٌّ أدنى.",
+  "Counted only in the articles analysed here ({n}).": "محسوب فقط في المقالات المحللة هنا ({n}).",
   "Counted only: its text was not stored.": "معدود فقط: لم يُخزَّن نصه.",
   "Counted over the articles this view was computed on. Countries are the countries of the articles' sources, as the source catalogue records them; languages are each article's language tag, else the detected language; the date span runs from the earliest to the latest publication date. Articles missing any of these are counted apart, never dropped.": "عُدّت على المقالات التي حُسب عليها هذا العرض. الدول هي دول مصادر المقالات كما يسجّلها فهرس المصادر؛ واللغات هي وسم لغة كل مقالة، وإلا فاللغة المكتشفة؛ ويمتد النطاق الزمني من أقدم تاريخ نشر إلى أحدثه. المقالات التي ينقصها أيٌّ من ذلك تُعدّ على حدة، ولا تُسقط أبدًا.",
   "Counted, not aligned (the changed part is too large to align quickly): a passage that only moved is not shown.": "محسوب لا مُحاذى (الجزء المتغيّر أكبر من أن يُحاذى بسرعة): لا يظهر المقطع الذي نُقل فقط.",
@@ -6802,6 +6800,7 @@
   "This action is accepted only from the app's own page; reload the page and try again.": "لا يُقبل هذا الإجراء إلا من صفحة التطبيق نفسه؛ أعد تحميل الصفحة وحاول مجددًا.",
   "This action needs the network:": "هذا الإجراء يحتاج إلى الشبكة:",
   "This analyses every article again, not only those analysed with the earlier versions. It runs in the background and can be paused from the task manager; collection keeps running beside it, and both are slower while they share the database.": "يُعاد بذلك تحليل كل المقالات، لا تلك التي حُلِّلت بالإصدارات السابقة فقط. يعمل في الخلفية ويمكن إيقافه مؤقتًا من مدير المهام؛ ويستمر الجمع إلى جانبه، ويكون كلاهما أبطأ ما داما يتشاركان قاعدة البيانات.",
+  "This analysis could not be charted on its own articles (too many, or too slow to list): the chart counts the whole library, over all dates.": "تعذّر رسم مخطط لمقالات هذا التحليل وحدها (عددها كبير جدًا أو يستغرق سردها وقتًا طويلًا): يحسب المخطط المكتبة كلها في جميع التواريخ.",
   "This app can follow the edit stream of the twelve Wikipedia editions it speaks, and keep the full text of the pages your work already touches. Nothing starts until you go online, and you are asked before that separately.": "يمكن لهذا التطبيق متابعة تدفق تعديلات النسخ الاثنتي عشرة من ويكيبيديا التي يتحدث بها، والاحتفاظ بالنص الكامل للصفحات التي يلامسها عملك بالفعل. لا يبدأ شيء حتى تتصل بالإنترنت، وتُسأل بشأن ذلك بشكل منفصل قبله.",
   "This app cannot write in that folder.": "لا يستطيع هذا التطبيق الكتابة في ذلك المجلد.",
   "This app never gives medical advice. A paper listed here is one your articles link to, not a recommendation.": "هذا التطبيق لا يقدم نصيحة طبية أبدًا. الورقة المدرجة هنا رابط موجود في مقالاتك، وليست توصية.",
@@ -7384,6 +7383,7 @@
   "Week": "أسبوع",
   "Weekly": "أسبوعي",
   "Weeks": "أسابيع",
+  "Weeks that start on these dates are only partly counted (still running, or cut by the chosen dates), so a lower figure there is not a fall: {weeks}": "الأسابيع التي تبدأ في هذه التواريخ محسوبة جزئيًا فقط (ما زالت جارية أو تقطعها التواريخ المختارة)، لذا فإن انخفاض الرقم فيها ليس تراجعًا: {weeks}",
   "Weighting / adjustments": "الترجيح / التعديلات",
   "Weights: source not stated. Covers {covered} of {total} members.": "الأوزان: المصدر غير مذكور. تشمل {covered} من أصل {total} عضوًا.",
   "Weights: {source}, as of {as_of}. Covers {covered} of {total} members.": "الأوزان: {source}، حتى {as_of}. تشمل {covered} من أصل {total} عضوًا.",

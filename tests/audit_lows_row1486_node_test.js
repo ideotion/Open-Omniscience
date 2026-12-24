@@ -9,8 +9,8 @@ const APP = require("./app_source.js").appJs();
 const read = (f) => fs.readFileSync(path.join(__dirname, "..", "src", "static", f), "utf-8");
 
 // Every function of the shipped modules starts a line, and ends at the first line that closes at its own indent.
-function extract(name) {
-  const m = APP.match(new RegExp("^([ \\t]*)(?:async )?function " + name + "\\([\\s\\S]*?\\n\\1\\}", "m"));
+function extract(name, from) {
+  const m = (from || APP).match(new RegExp("^([ \\t]*)(?:async )?function " + name + "\\([\\s\\S]*?\\n\\1\\}", "m"));
   assert.ok(m, name + " not found: was it renamed?");
   return m[0];
 }
@@ -88,6 +88,36 @@ const OUT = "https://example.org/x", IN = "http://127.0.0.1:8000/api/x";
     assert.ok(menu.hidden && doc.activeElement === button, key + " closes and gives the focus back");
   }
   open(); assert.ok(!press("a").prevented && !menu.hidden, "another key is left alone");
+}
+
+// Both pages' own menu, over the shipped helper: the keyboard state follows the menu however it is opened and closed.
+for (const [page, from] of [["the app", APP], ["the task manager", read("taskmanager.js")]]) {
+  const calls = [], on = [];
+  const child = () => ({ getAttribute: () => "fr", addEventListener() {}, focus() { calls.push("focus"); } });
+  const menu = { hidden: true, style: {}, children: [child()], innerHTML: "", contains: (n) => n === "in the menu" };
+  const button = { attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, focus() {}, contains: (n) => n === "the button",
+    getBoundingClientRect: () => ({ bottom: 0, left: 0, right: 0 }) };
+  const get = (id) => (id === "lang-menu" ? menu : button);
+  const document = { getElementById: get, documentElement: { dir: "ltr" }, activeElement: null,
+    addEventListener: (_t, fn) => on.push(fn), removeEventListener: (_t, fn) => { on.splice(on.indexOf(fn), 1); } };
+  const window = { innerWidth: 100 }, i18n = read("i18n.js");
+  new Function("window", "document", i18n.slice(i18n.indexOf("window.ooLangMenuKeys = ")))(window, document);
+  const list = [["en", "E", "English"], ["fr", "F", "Français"]];
+  const env = { window, document, $: get, esc: String, ooLangMenuKeys: window.ooLangMenuKeys, LANGS_12: list, TM_LANGS: list,
+    _langCur: () => "fr", pickLang() {} };
+  const toggle = new Function(...Object.keys(env), extract("toggleLangMenu", from) + "\nreturn toggleLangMenu;")(...Object.values(env));
+  const press = () => toggle({ stopPropagation() {}, currentTarget: button });
+  const click = (target) => on.slice().forEach((fn) => fn({ target }));   // what the page's own listeners see first
+  const state = () => [menu.hidden, button.attrs["aria-expanded"], on.length];
+  press();
+  assert.deepStrictEqual([state(), calls], [[false, "true", 1], ["focus"]], page + ": opened, said and focused");
+  assert.strictEqual((menu.innerHTML.match(/aria-current="true"/g) || []).length, 1, page);
+  if (from === APP) assert.strictEqual((menu.innerHTML.match(/data-on-key="Enter Space" data-on-keydown="pickLang/g) || []).length, 2);
+  click("in the menu"); assert.ok(!menu.hidden, page);
+  click("the button"); press();
+  assert.deepStrictEqual(state().slice(0, 2), [true, "false"], page + ": the button closes its own menu");
+  press(); click("elsewhere");
+  assert.deepStrictEqual(state(), [true, "false", 0], page + ": a click elsewhere closes it, and no listener is left");
 }
 
 // ------------------------------------------------------------------ A13a-19 and A13b-14

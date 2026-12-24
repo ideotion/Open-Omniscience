@@ -321,7 +321,7 @@ window.ooLangMenuKeys = function (menu, button, open) {
     const at = items.indexOf(document.activeElement), n = items.length;
     const to = { ArrowDown: (at + 1) % n, ArrowUp: (at + n - 1) % n, Home: 0, End: n - 1 }[e.key];
     if (to !== undefined) items[to].focus();
-    else if (e.key === "Enter" || e.key === " ") { 
+    else if (e.key === "Enter" || e.key === " ") {
       // An entry with its own key binding has been picked by it already: oo-on.js takes the person's own key, never a script's click.
       if (at >= 0 && !items[at].getAttribute("data-on-keydown")) { items[at].click(); shut(); }
     }

@@ -1,7 +1,4 @@
 {
-  "Counted only in the articles analysed here ({n}).": "Подсчитано только в проанализированных здесь статьях ({n}).",
-  "This analysis could not be charted on its own articles (too many, or too slow to list): the chart counts the whole library, over all dates.": "График только по статьям этого анализа построить не удалось (их слишком много или их список составляется слишком долго): график учитывает всю библиотеку за все даты.",
-  "Weeks that start on these dates are only partly counted (still running, or cut by the chosen dates), so a lower figure there is not a fall: {weeks}": "Недели, начинающиеся в эти даты, подсчитаны лишь частично (они ещё не закончились или обрезаны выбранными датами), поэтому более низкое значение там не означает спад: {weeks}",
   "_meta": {
     "name": "Russian",
     "native": "Русский",
@@ -1604,6 +1601,7 @@
   "Counted from the qualification records: found sites whose first check, whatever its result, fell in the window, divided by the days the records cover (at most the window). A site already checked that gave nothing to judge yet is not counted as waiting: it is checked again later. The time assumes the pace stays as it was.": "Подсчитано по записям квалификации: найденные сайты, первая проверка которых, с любым результатом, пришлась на этот период, делённые на число дней, которые охватывают записи (не больше периода). Уже проверенный сайт, который пока не дал ничего для оценки, не считается ожидающим: его проверят снова позже. Срок предполагает, что темп не изменится.",
   "Counted now": "Подсчитано сейчас",
   "Counted only among the {n} articles this analysis read, so each count is a lower bound.": "Подсчитано только среди {n} статей, прочитанных этим анализом, поэтому каждое число — нижняя граница.",
+  "Counted only in the articles analysed here ({n}).": "Подсчитано только в проанализированных здесь статьях ({n}).",
   "Counted only: its text was not stored.": "Только подсчитано: текст не сохранён.",
   "Counted over the articles this view was computed on. Countries are the countries of the articles' sources, as the source catalogue records them; languages are each article's language tag, else the detected language; the date span runs from the earliest to the latest publication date. Articles missing any of these are counted apart, never dropped.": "Подсчитано по статьям, на которых построено это представление. Страны — это страны источников статей по данным каталога источников; языки — языковая метка каждой статьи, а при её отсутствии определённый язык; период — от самой ранней до самой поздней даты публикации. Статьи, у которых чего-то из этого нет, считаются отдельно и никогда не отбрасываются.",
   "Counted, not aligned (the changed part is too large to align quickly): a passage that only moved is not shown.": "Подсчитано, а не сопоставлено (изменённая часть слишком велика для быстрого сопоставления): фрагмент, который только переместился, не показан.",
@@ -6802,6 +6800,7 @@
   "This action is accepted only from the app's own page; reload the page and try again.": "Это действие принимается только со страницы самого приложения; перезагрузите страницу и попробуйте снова.",
   "This action needs the network:": "Для этого действия нужна сеть:",
   "This analyses every article again, not only those analysed with the earlier versions. It runs in the background and can be paused from the task manager; collection keeps running beside it, and both are slower while they share the database.": "Заново анализируются все статьи, а не только проанализированные прежними версиями. Работа идёт в фоне и может быть приостановлена в диспетчере задач; сбор продолжается рядом, и оба процесса идут медленнее, пока делят базу данных.",
+  "This analysis could not be charted on its own articles (too many, or too slow to list): the chart counts the whole library, over all dates.": "График только по статьям этого анализа построить не удалось (их слишком много или их список составляется слишком долго): график учитывает всю библиотеку за все даты.",
   "This app can follow the edit stream of the twelve Wikipedia editions it speaks, and keep the full text of the pages your work already touches. Nothing starts until you go online, and you are asked before that separately.": "Это приложение может следить за потоком правок двенадцати изданий Википедии, на которых оно говорит, и хранить полный текст страниц, которых уже касается ваша работа. Ничего не запускается, пока вы не выйдете в сеть, а об этом спрашивают отдельно заранее.",
   "This app cannot write in that folder.": "Приложение не может писать в эту папку.",
   "This app never gives medical advice. A paper listed here is one your articles link to, not a recommendation.": "Это приложение никогда не даёт медицинских советов. Научная статья в этом списке — ссылка из ваших статей, а не рекомендация.",
@@ -7384,6 +7383,7 @@
   "Week": "Неделя",
   "Weekly": "Еженедельно",
   "Weeks": "Недели",
+  "Weeks that start on these dates are only partly counted (still running, or cut by the chosen dates), so a lower figure there is not a fall: {weeks}": "Недели, начинающиеся в эти даты, подсчитаны лишь частично (они ещё не закончились или обрезаны выбранными датами), поэтому более низкое значение там не означает спад: {weeks}",
   "Weighting / adjustments": "Взвешивание / корректировки",
   "Weights: source not stated. Covers {covered} of {total} members.": "Веса: источник не указан. Охватывает {covered} из {total} участников.",
   "Weights: {source}, as of {as_of}. Covers {covered} of {total} members.": "Веса: {source}, по состоянию на {as_of}. Охватывает {covered} из {total} участников.",

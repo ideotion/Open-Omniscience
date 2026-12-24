@@ -175,3 +175,26 @@ def test_a_bad_date_or_id_is_refused_or_left_out(store):
     assert _trend(c, article_ids=f"{'9' * 5000},{ids[0]}")["set_size"] == 1
     r = c.get("/api/articles", params={"ids": f"{'9' * 5000},{ids[0]}"})
     assert r.status_code == 200 and r.json()["total"] == 1
+
+
+def test_the_country_is_read_only_when_it_is_asked_for(store):
+    """Without it the covering index answers alone; with it every mention row is read, slow over a large set."""
+    from sqlalchemy import event
+    from sqlalchemy.engine import Engine
+
+    c, ids = store
+    seen: list[str] = []
+
+    def _keep(_conn, _cur, sql, *_a):
+        if sql.startswith("SELECT") and "observed_on" in sql.split("FROM")[0]:
+            seen.append(sql.split("FROM")[0])
+
+    event.listen(Engine, "before_cursor_execute", _keep)
+    try:
+        _trend(c, article_ids=",".join(map(str, ids)))
+        assert seen and not any("country" in s for s in seen), seen
+        seen.clear()
+        _trend(c, article_ids=",".join(map(str, ids)), country="fr")
+        assert any("country" in s for s in seen), seen
+    finally:
+        event.remove(Engine, "before_cursor_execute", _keep)

@@ -1211,7 +1211,7 @@
       if (!menu.hidden) { ooLangMenuKeys(menu, button, false); menu.hidden = true; return; }
       const cur = (window.OOI18N && OOI18N.current()) || "en";
       menu.innerHTML = LANGS_12.map(([code, flag, native]) =>
-        `<div role="menuitem" tabindex="-1" data-lang="${code}"${code === cur ? ' aria-current="true"' : ""}
+        `<div role="menuitem" tabindex="0" data-lang="${code}"${code === cur ? ' aria-current="true"' : ""}
               style="display:flex;align-items:center;gap:9px;padding:7px 12px;border-radius:7px;cursor:pointer${code === cur ? ";font-weight:700" : ""}"
               data-on-click="pickLang('${code}')" data-on-key="Enter Space" data-on-keydown="pickLang('${code}')">
            <span aria-hidden="true">${flag}</span><span>${esc(native)}</span>

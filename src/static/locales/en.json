@@ -1,7 +1,4 @@
 {
-  "Counted only in the articles analysed here ({n}).": "Counted only in the articles analysed here ({n}).",
-  "This analysis could not be charted on its own articles (too many, or too slow to list): the chart counts the whole library, over all dates.": "This analysis could not be charted on its own articles (too many, or too slow to list): the chart counts the whole library, over all dates.",
-  "Weeks that start on these dates are only partly counted (still running, or cut by the chosen dates), so a lower figure there is not a fall: {weeks}": "Weeks that start on these dates are only partly counted (still running, or cut by the chosen dates), so a lower figure there is not a fall: {weeks}",
   "_meta": {
     "name": "English",
     "native": "English",
@@ -1604,6 +1601,7 @@
   "Counted from the qualification records: found sites whose first check, whatever its result, fell in the window, divided by the days the records cover (at most the window). A site already checked that gave nothing to judge yet is not counted as waiting: it is checked again later. The time assumes the pace stays as it was.": "Counted from the qualification records: found sites whose first check, whatever its result, fell in the window, divided by the days the records cover (at most the window). A site already checked that gave nothing to judge yet is not counted as waiting: it is checked again later. The time assumes the pace stays as it was.",
   "Counted now": "Counted now",
   "Counted only among the {n} articles this analysis read, so each count is a lower bound.": "Counted only among the {n} articles this analysis read, so each count is a lower bound.",
+  "Counted only in the articles analysed here ({n}).": "Counted only in the articles analysed here ({n}).",
   "Counted only: its text was not stored.": "Counted only: its text was not stored.",
   "Counted over the articles this view was computed on. Countries are the countries of the articles' sources, as the source catalogue records them; languages are each article's language tag, else the detected language; the date span runs from the earliest to the latest publication date. Articles missing any of these are counted apart, never dropped.": "Counted over the articles this view was computed on. Countries are the countries of the articles' sources, as the source catalogue records them; languages are each article's language tag, else the detected language; the date span runs from the earliest to the latest publication date. Articles missing any of these are counted apart, never dropped.",
   "Counted, not aligned (the changed part is too large to align quickly): a passage that only moved is not shown.": "Counted, not aligned (the changed part is too large to align quickly): a passage that only moved is not shown.",
@@ -6802,6 +6800,7 @@
   "This action is accepted only from the app's own page; reload the page and try again.": "This action is accepted only from the app's own page; reload the page and try again.",
   "This action needs the network:": "This action needs the network:",
   "This analyses every article again, not only those analysed with the earlier versions. It runs in the background and can be paused from the task manager; collection keeps running beside it, and both are slower while they share the database.": "This analyses every article again, not only those analysed with the earlier versions. It runs in the background and can be paused from the task manager; collection keeps running beside it, and both are slower while they share the database.",
+  "This analysis could not be charted on its own articles (too many, or too slow to list): the chart counts the whole library, over all dates.": "This analysis could not be charted on its own articles (too many, or too slow to list): the chart counts the whole library, over all dates.",
   "This app can follow the edit stream of the twelve Wikipedia editions it speaks, and keep the full text of the pages your work already touches. Nothing starts until you go online, and you are asked before that separately.": "This app can follow the edit stream of the twelve Wikipedia editions it speaks, and keep the full text of the pages your work already touches. Nothing starts until you go online, and you are asked before that separately.",
   "This app cannot write in that folder.": "This app cannot write in that folder.",
   "This app never gives medical advice. A paper listed here is one your articles link to, not a recommendation.": "This app never gives medical advice. A paper listed here is one your articles link to, not a recommendation.",
@@ -7384,6 +7383,7 @@
   "Week": "Week",
   "Weekly": "Weekly",
   "Weeks": "Weeks",
+  "Weeks that start on these dates are only partly counted (still running, or cut by the chosen dates), so a lower figure there is not a fall: {weeks}": "Weeks that start on these dates are only partly counted (still running, or cut by the chosen dates), so a lower figure there is not a fall: {weeks}",
   "Weighting / adjustments": "Weighting / adjustments",
   "Weights: source not stated. Covers {covered} of {total} members.": "Weights: source not stated. Covers {covered} of {total} members.",
   "Weights: {source}, as of {as_of}. Covers {covered} of {total} members.": "Weights: {source}, as of {as_of}. Covers {covered} of {total} members.",
