@@ -112,4 +112,9 @@ assert.ok(!xss.includes("<img>") && !xss.includes("<v>"), "every value is escape
 const hid = R.imageCheckHtml({ format: "JPEG", width: 1, height: 1, has_exif: true, exif: { Make: "A\u202eB\0\0", "K\u200b": ["v\u2066"] }, gps: {} }, t, tf);
 assert.ok(!/[\u202e\u200b\u2066]/.test(hid) && visible(hid).includes("Camera: A<U+202E>B "), hid);
 
+const t0 = Date.now();
+assert.ok(R.imageCheckHtml({ format: "PNG", width: 1, height: 1, has_exif: true, exif: { Make: "\0".repeat(300000) + "x" }, gps: {} }, t, tf));
+assert.ok(Date.now() - t0 < 5000, "a long run of NULs in a chosen file must not freeze the page");
+assert.ok(visible(R.imageCheckHtml({ format: "PNG", width: 1, height: 1, has_exif: true, exif: { DateTime: "\0\0" }, gps: {} }, t, tf)).includes("No date in the file."));
+
 console.log("file check: all checks passed");

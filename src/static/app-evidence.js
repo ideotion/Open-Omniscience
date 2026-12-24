@@ -420,15 +420,21 @@
 
     function imageCheckHtml(meta, t, tf) {
       // row 1261: a file's own text, with its invisible characters shown; the NUL padding cameras write at the end is dropped
-      const shown = (v) => evVisible(String(v).replace(/\0+$/, ""));
+      // (counted back from the end: a pattern would rescan a long run of them that something follows)
+      const shown = (v) => {
+        const s = String(v == null ? "" : v);
+        let n = s.length;
+        while (n && s.charCodeAt(n - 1) === 0) n--;
+        return evVisible(s.slice(0, n));
+      };
       const exif = (meta && meta.exif) || {}, gps = (meta && meta.gps) || {};
       const lines = [];
       lines.push(`<b>${esc(shown(meta.format || "?"))}</b> · ${esc(tf("{w} × {h} px", {w: meta.width, h: meta.height}))}`);
-      const taken = exif.DateTimeOriginal || exif.DateTimeDigitized || exif.DateTime;
-      lines.push(esc(taken ? tf("Date in the file: {d}", {d: shown(taken)}) : t("No date in the file.")));
-      const cam = [exif.Make, exif.Model].filter(Boolean).map(shown).join(" ").trim();
+      const taken = shown(exif.DateTimeOriginal) || shown(exif.DateTimeDigitized) || shown(exif.DateTime);
+      lines.push(esc(taken ? tf("Date in the file: {d}", {d: taken}) : t("No date in the file.")));
+      const cam = [exif.Make, exif.Model].map(shown).filter(Boolean).join(" ").trim();
       if (cam) lines.push(esc(tf("Camera: {c}", {c: cam})));
-      if (exif.Software) lines.push(esc(tf("Software: {s}", {s: shown(exif.Software)})));
+      if (shown(exif.Software)) lines.push(esc(tf("Software: {s}", {s: shown(exif.Software)})));
       const lat = gpsDecimal(gps.GPSLatitude, gps.GPSLatitudeRef), lon = gpsDecimal(gps.GPSLongitude, gps.GPSLongitudeRef);
       if (lat != null && lon != null) {
         lines.push(esc(tf("Location in the file: {lat}, {lon}", {lat: lat.toFixed(5), lon: lon.toFixed(5)})));
