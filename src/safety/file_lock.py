@@ -382,9 +382,9 @@ _REPLACE_RETRY_S = 2.0
 _REPLACE_RETRY_WINERRORS = (5, 32)
 
 
-def _replace_with_retry(tmp: Path, path: Path) -> None:
-    """``os.replace(tmp, path)``, tried again on Windows while the target is held (see :data:`_REPLACE_RETRY_S`)."""
-    deadline = time.monotonic() + _REPLACE_RETRY_S
+def _replace_with_retry(tmp: Path, path: Path, retry_s: float) -> None:
+    """``os.replace(tmp, path)``, tried again on Windows for up to ``retry_s`` while the target is held (see :data:`_REPLACE_RETRY_S`)."""
+    deadline = time.monotonic() + retry_s
     delay = 0.02
     while True:
         try:
@@ -406,6 +406,7 @@ def atomic_replace(
     fsync: bool = True,
     sweep_every_s: float = 0.0,
     drive: bool = True,
+    replace_retry_s: float | None = None,
 ) -> None:
     """Write ``data`` to a unique temp beside ``path``, flush it, move it over ``path`` and flush the folder. The caller holds :func:`file_lock` when the new
     content depends on the old. A failure before the move leaves the old file whole and removes the temp; one of the folder's flush, after the move, is raised
@@ -414,7 +415,8 @@ def atomic_replace(
     every replace). ``drive=False`` keeps the ``fsync`` but skips macOS's drive-cache flush (row 1074), for a small record written per batch that
     is rebuilt or swept anyway, where the flush (tens of ms on an external drive) would buy nothing. On Windows the move may wait up to
     :data:`_REPLACE_RETRY_S` while another program holds the target (row 1063), and any lock the caller holds is held that long too; a refusal that
-    never clears (a read-only file, a denied permission) is raised after that wait."""
+    never clears (a read-only file, a denied permission) is raised after that wait. ``replace_retry_s`` overrides that wait for a caller that bounds its
+    own retries under a lock (0: one try)."""
     from src.paths import refuse_if_erased
 
     refuse_if_erased(path)  # R802: never a temp, or a file, in a folder an erase in this process has started on
@@ -436,7 +438,7 @@ def atomic_replace(
                     # NOT on disk, and renaming it over the good file would replace it with something that may read back empty.
                     if not _fsync_unsupported(fault):
                         raise
-        _replace_with_retry(tmp, path)
+        _replace_with_retry(tmp, path, _REPLACE_RETRY_S if replace_retry_s is None else replace_retry_s)
         swap_s = time.perf_counter() - began
         if fsync:
             _flush_directory(path, drive=drive)

@@ -107,3 +107,21 @@ def test_the_retry_is_bounded(tmp_path, monkeypatch):
     assert time.monotonic() - t0 < 1.0 and 1 < len(calls) < 50
     assert target.read_text(encoding="utf-8") == "old"
     assert [p.name for p in tmp_path.iterdir()] == ["s.json"]
+
+
+def test_a_caller_with_its_own_bound_gets_one_try(tmp_path, monkeypatch):
+    replace, calls = _refusing(10**6, 32)
+    scope_os(monkeypatch, fl, replace=replace)
+    target = tmp_path / "s.json"
+    target.write_text("old", encoding="utf-8")
+    with pytest.raises(PermissionError):
+        fl.atomic_replace(target, "new", fsync=False, replace_retry_s=0.0)
+    assert len(calls) == 1 and target.read_text(encoding="utf-8") == "old"
+
+
+def test_the_segment_claim_keeps_its_own_short_bound_under_the_registry_lock():
+    """Its five tries (0.37 s of waiting) are the bound under _REGISTRY_LOCK; a 2 s wait inside each would make it ~10 s."""
+    from pathlib import Path
+
+    src = (Path(__file__).resolve().parents[1] / "src" / "database" / "segment_write.py").read_text(encoding="utf-8")
+    assert "_retrying(atomic_replace, path, json.dumps(record), fsync=True, replace_retry_s=0.0)" in src
