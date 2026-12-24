@@ -15,6 +15,8 @@ corpus or in the request.
 from __future__ import annotations
 
 import re
+import unicodedata
+import urllib.parse
 from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError, version
 
@@ -131,6 +133,74 @@ def _reading_lines(reading: dict | None) -> list[str]:
     return out
 
 
+#: Row 1181: the characters a table cell escapes (CommonMark lets a backslash escape any ASCII punctuation): ``|`` would
+#: split the cell; the rest would make scraped text a link, an image, raw HTML, an entity or emphasis instead of the text.
+_CELL_ESCAPED = frozenset("\\`*_[]()!<>#|~&")
+
+
+#: Row 1181: bidirectional embedding, override and isolate controls, and the bidirectional marks (LRM, RLM, ALM). In a cell
+#: they could reorder the rest of the row in a plain-text view of the appendix (the source, date, address and hash columns),
+#: so a cell leaves them out.
+_BIDI_CONTROLS = frozenset("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\u200e\u200f\u061c")
+
+
+def _cell(text: str) -> str:
+    """Row 1181: a value printed into one table cell, shown as written: on one line (a line break would end the row and
+    start a broken one), without bidirectional controls, and with Markdown's active characters escaped, so a title or
+    source name from a scraped page is never rendered as a link, an image, raw HTML or a second column. (A GFM viewer may
+    still link a bare web address in the text; the link shows its own address.)"""
+    return "".join(
+        "\\" + ch if ch in _CELL_ESCAPED else ch for ch in _one_line(text) if ch not in _BIDI_CONTROLS
+    )
+
+
+_WEB_ADDRESS = re.compile(r"https?://[^\s<>\\\x00-\x1f\x7f]+", re.IGNORECASE)
+_ENTITY = re.compile(r"&[#A-Za-z0-9]+;")
+
+
+def _no_hidden(text: str) -> bool:
+    """No control or invisible format (Cf, e.g. a bidirectional override or a zero-width) character, no line or paragraph
+    separator and no space other than the plain one (a no-break space or a separator would show as nothing or a break)."""
+    return not any(unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") or (unicodedata.category(ch) == "Zs" and ch != " ")
+                   for ch in text)
+
+
+def _code_cell(text: str) -> str:
+    """Row 1181: a value printed into one table cell as a code span: shown as stored, on one line and without
+    bidirectional controls or marks, never read as Markdown and never turned into a link, even by a viewer that links
+    bare web addresses; ``|`` is escaped for the table (GFM removes that backslash before it reads the span). An empty or
+    all-space value is an empty cell (an empty span would show its two backticks)."""
+    body = "".join(ch for ch in _one_line(text) if ch not in _BIDI_CONTROLS)
+    if not body.strip():
+        return ""
+    return _code_span(body).replace("|", "\\|")
+
+
+def _url_cell(url: str) -> str:
+    """Row 1181: the article's address as one link whose target and text are exactly the stored address (``<…>``, with
+    ``|`` escaped for the table). An address a renderer could read differently (a line break, a backslash, an entity, an
+    invisible format character such as a bidirectional control or an invisible space, raw or percent-encoded) is shown as
+    code instead (``_code_cell``), so no viewer can link it to another address. Some renderers show the link text
+    percent-decoded or an internationalised host in Unicode; the target is the stored address either way."""
+    one = str(url)
+    if (_WEB_ADDRESS.fullmatch(one) and not _ENTITY.search(one) and _no_hidden(one)
+            and _no_hidden(urllib.parse.unquote(one))):  # a renderer may show the link text percent-decoded
+        return "<" + one.replace("|", "\\|") + ">"
+    return _code_cell(url)
+
+
+def _fenced(text: str) -> list[str]:
+    """Row 1181: free text (the analyst's notes) as a fenced code block that shows it exactly as written, line breaks kept:
+    inside the fence no line can become a heading, a list item or a count line of the appendix. The fence is one backtick
+    longer than the longest run of backticks in the text, and at least three."""
+    longest = run = 0
+    for ch in text:
+        run = run + 1 if ch == "`" else 0
+        longest = max(longest, run)
+    fence = "`" * max(3, longest + 1)
+    return [fence, *str(text).splitlines(), fence]
+
+
 def build_methods_markdown(
     articles,
     *,
@@ -158,9 +228,9 @@ def build_methods_markdown(
     rows: list[str] = []
     for i, a in enumerate(articles, 1):
         pub = a.published_at.date().isoformat() if a.published_at else ""
-        src = (getattr(a.source, "name", "") or "").replace("|", "\\|")
-        title = (a.title or "(untitled)").replace("|", "\\|")
-        url = a.url.replace("|", "\\|")
+        src = _cell(getattr(a.source, "name", "") or "")
+        title = _cell(a.title or "(untitled)")
+        url = _url_cell(a.url)
         rows.append(f"| {i} | {title} | {src} | {pub} | {url} | `{a.hash}` |")
     n = len(rows)
     lines: list[str] = []
@@ -194,7 +264,9 @@ def build_methods_markdown(
                  + (f", published {corpus_range[0]} → {corpus_range[1]}"
                     if corpus_range[0] else ""))
     if notes:
-        lines.append(f"- **Analyst notes:** {notes}")
+        lines.append("- **Analyst notes** (as written):")
+        lines.append("")
+        lines.extend(_fenced(notes))
     lines.append("")
     lines.append("## Articles (provenance)")
     lines.append("")
