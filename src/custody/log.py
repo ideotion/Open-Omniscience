@@ -365,7 +365,12 @@ class CustodyLog:
             # keys of the caller's choosing, and every later export of the log would be refused for good.
             raise ValueError("key-rotation records are written by the custody log itself, never through record()")
         self._refuse_on_unread_prefs()
-        meta = metadata or {}
+        # Row 1263 (R1119 sweep): every JSON the app sends rewrites country codes to their wire form (alpha-3,
+        # src/api/country_wire.py), and an entry is returned and exported as JSON. A code in ``metadata`` signed in its
+        # inside form ("fr") would leave as "FRA" and fail its own check, so it is signed in the form it is sent in.
+        from src.api.country_wire import to_wire
+
+        meta = to_wire(metadata or {})
         # Serialise the whole READ-CHAIN-INSERT so concurrent ingest workers can never
         # read the same tail, compute the same seq, and collide / fork the chain.
         with _APPEND_LOCK:
