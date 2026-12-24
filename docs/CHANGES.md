@@ -312,6 +312,12 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   release held. A restore's report names each reason it noted for conflict events it left behind, once each, instead
   of only the last. Stated limits: the counts are reports coded by one project, not a full count; a backup taken
   before a removal still carries the release.
+- **Dossier evidence bundles verify** (rows 1263, 1264): a signed evidence bundle is now signed with its country codes
+  in the form the app sends them, so a dossier whose places carry a country code verifies; a bundle saved from 0.6.0
+  that fails only for that reason is named as that known fault, not as altered, and still does not verify. Custody
+  entries recorded from 0.7.0 on are signed the same way; one recorded earlier with a country code in its metadata
+  (only possible through the custody API) still fails once exported, with the plain verdict. The dossier's Conflict events tab shows GED and Candidate each with its own count, never
+  their sum, on the page and in the signed file.
 - **The user manual** (row 1165) describes the 0.7 changes, in all 12 languages; the 0.8 gate records the map, law
   and Wikipedia reach (row 1164); a design note plans published polls (row 1166); pull requests carry a gates table
   that a check reads (row 1182).
@@ -405,6 +411,10 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   means not verified. Fixed in 0.7.0 (#2763 and row 1214): every checker prints bundle text escaped, and cut or
   wrapped with an indent, shows the keys the signature was checked with, and ends every check of a bundle with a
   RESULT line built from its exit code alone.
+- **Dossier evidence bundles that fail their own check** (row 1263; added after the release commit): a dossier
+  evidence bundle whose places carry a country code fails its own signature check ("manifest altered"), although
+  nothing was altered; the bundle is not evidence of tampering by itself; re-export and verify on 0.7.0. Fixed in
+  0.7.0 (row 1263).
 - **Other security faults found later** (added after the release commit): the 0.7.0 section's "Security and privacy"
   list names the security faults fixed in 0.7.0, with the versions they affect where known; this list repeats only
   some of them.
