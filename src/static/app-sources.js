@@ -944,7 +944,7 @@
       const cut = (t && t.stopped_unwalked) || 0;
       if (!(cut > 0)) return counts || tr("nothing new");
       if (t.fetch_mode_changed) {   // the fetch mode, not the Stop button (row 1349)
-        const said = tf("{n} not fetched (the fetch mode was changed)", {n: cut});
+        const said = tf("{n} not fetched (the fetch mode changed or could not be read)", {n: cut});
         return counts ? counts + " · " + said : said;
       }
       return counts
@@ -972,7 +972,7 @@
       el.title = allOff ? "" : tallyHover(r.aggregate);
       const changed = !!(r.aggregate && r.aggregate.fetch_mode_changed);
       return allOff ? (changed ? ooFetchModeStopText() : _srcAirplaneNothing())
-        : tf("Done: {fetched} of {requested} fetched", {fetched: r.ingested - off, requested: r.requested}) + (off ? ` · ${changed ? tf("{n} not fetched (the fetch mode was changed)", {n: off}) : tf("{n} not fetched (airplane mode)", {n: off})}` : "") + ` · ${tally(r.aggregate)}`;
+        : tf("Done: {fetched} of {requested} fetched", {fetched: r.ingested - off, requested: r.requested}) + (off ? ` · ${changed ? tf("{n} not fetched (the fetch mode changed or could not be read)", {n: off}) : tf("{n} not fetched (airplane mode)", {n: off})}` : "") + ` · ${tally(r.aggregate)}`;
     }
     // A refusal by airplane mode, in the words of the moment (a held line calls it again at each draw).
     function _srcAirplaneNothing() {
@@ -1180,7 +1180,7 @@
           r.results.map(x => { const hov = (x.status === "ok" && x.tally && !x.tally.skipped_offline) ? tallyHover(x.tally) : "";
             return `<tr><td>${esc(x.source || ("#" + x.source_id))}</td>` +
             `<td${hov ? ` title="${esc(hov)}"` : ""}>${x.status === "ok"
-              ? ((x.tally && x.tally.skipped_offline) ? `<span class="pill warn">${esc(x.tally.fetch_mode_changed ? t("Not fetched (the fetch mode was changed)") : t("Not fetched (airplane mode)"))}</span>` : esc(tally(x.tally)))
+              ? ((x.tally && x.tally.skipped_offline) ? `<span class="pill warn">${esc(x.tally.fetch_mode_changed ? t("Not fetched (the fetch mode changed or could not be read)") : t("Not fetched (airplane mode)"))}</span>` : esc(tally(x.tally)))
               : `<span class="pill warn">${esc(batchIngestStatusWords(x.status, t))}</span>${x.detail ? " " + ooLabelHtml(esc(t("Error")), `<code dir="ltr">${esc(x.detail)}</code>`) : ""}`}</td></tr>`; }).join("") +
           `</table>`);
         if (allOff) { toast(r.aggregate.fetch_mode_changed ? ooFetchModeStopText() : _srcAirplaneNothing(), "warn"); return; }

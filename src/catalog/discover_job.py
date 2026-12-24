@@ -50,7 +50,7 @@ _MAX_CONSECUTIVE_FAILURES = 5  # all-specs-failed countries in a row before an h
 _MAX_RECORDED_ERRORS = 30  # keep the newest N error strings in the state file
 
 
-_MODE_CHANGED = "the fetch mode was changed — progress is saved, start again to resume"
+_MODE_CHANGED = "the fetch mode changed or could not be read — progress is saved, start again to resume"
 
 
 def _stopped_words(epoch: int) -> str:

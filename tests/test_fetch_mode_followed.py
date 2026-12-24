@@ -412,18 +412,18 @@ def test_a_source_search_by_country_pauses_and_says_why(mode, monkeypatch, tmp_p
         SimpleNamespace(stopping=False, set_progress=lambda **_k: None), countries=["FR", "DE"], run_query=lambda *a, **k: [],
         session_factory=lambda: nullcontext(None), state_path=tmp_path / "state.json", sleep_s=0.0)
     assert out["countries_done"] == 0 and out["errors"] == []
-    assert out["paused_reason"] == out["paused_reason_i18n"] == "the fetch mode was changed — progress is saved, start again to resume"
+    assert out["paused_reason"] == out["paused_reason_i18n"] == "the fetch mode changed or could not be read — progress is saved, start again to resume"
 
 
 def test_every_language_has_the_words():
     keys = (
         "The fetch mode was changed, or the safety settings could not be read, so this stopped before its end. Start it again to "
         "fetch under the settings now in force.",
-        "{n} not fetched (the fetch mode was changed)",
-        "Not fetched (the fetch mode was changed)",
+        "{n} not fetched (the fetch mode changed or could not be read)",
+        "Not fetched (the fetch mode changed or could not be read)",
         "The last pass stopped before its end because the fetch mode was changed or the safety settings could not be read. The "
         "sources it had left go first in the next pass.",
-        "the fetch mode was changed — progress is saved, start again to resume",
+        "the fetch mode changed or could not be read — progress is saved, start again to resume",
     )
     files = sorted(_LOCALES.glob("*.json"))
     assert len(files) == 12

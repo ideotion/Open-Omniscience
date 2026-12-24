@@ -1254,7 +1254,7 @@
           // Row 283: a robots refusal still sits inside `errors` (like `skipped_offline`, the old field is unchanged); it is
           // taken out here and named, because nothing was requested and nothing failed.
           const rb = r.robots_blocked || 0, ru = r.robots_unread || 0;
-          const extra = [off ? (modeChanged ? _govTf("{n} not fetched (the fetch mode was changed)", {n: off}) : _govTf("{n} not fetched (airplane mode)", {n: off})) : "",
+          const extra = [off ? (modeChanged ? _govTf("{n} not fetched (the fetch mode changed or could not be read)", {n: off}) : _govTf("{n} not fetched (airplane mode)", {n: off})) : "",
             rb ? _govTf("{n} blocked by the site's robots.txt", {n: rb}) : "",
             ru ? _govTf("{n} not fetched: the site's robots.txt could not be read", {n: ru}) : "",
             dfrClause].filter(Boolean).join(", ");

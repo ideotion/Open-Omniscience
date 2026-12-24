@@ -229,7 +229,7 @@ def test_pauses_when_the_fetch_mode_changed_and_names_it(db, scope, monkeypatch)
     tw.bump()
     out = run_bulk_qualification(_Ctx(), batch_size=5, fetcher=fetcher, session_factory=scope, sleep_s=0.0)
     assert out["complete"] is False and out["batches_run"] == 0
-    assert out["paused_reason"] == "the fetch mode was changed — progress is saved, start again to resume"
+    assert out["paused_reason"] == "the fetch mode changed or could not be read — progress is saved, start again to resume"
 
 
 def test_pauses_under_the_memory_guard(db, scope, monkeypatch):

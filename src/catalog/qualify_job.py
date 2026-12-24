@@ -161,7 +161,7 @@ def run_bulk_qualification(
             paused_reason = _fixed("airplane mode engaged — progress is saved, start again to resume")
             break
         if transport_stopped(fetcher):
-            paused_reason = _fixed("the fetch mode was changed — progress is saved, start again to resume")
+            paused_reason = _fixed("the fetch mode changed or could not be read — progress is saved, start again to resume")
             break
         if memguard.memory_guard.poll():
             paused_reason = _memory_paused(memguard.memory_guard.state().get("reason") or "memory pressure")
@@ -224,7 +224,7 @@ def run_bulk_qualification(
             break
 
         if result.get("skipped") == "fetch mode changed":  # row 1349: the same, for a change of the fetch mode
-            paused_reason = _fixed("the fetch mode was changed — progress is saved, start again to resume")
+            paused_reason = _fixed("the fetch mode changed or could not be read — progress is saved, start again to resume")
             break
 
         evaluated = int(result.get("evaluated", 0))

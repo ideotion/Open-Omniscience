@@ -448,7 +448,7 @@
       const off = r.skipped_offline || 0;
       const offLine = off
         ? (r.fetch_mode_changed
-          ? `<div><span class="muted">${esc(tf("{n} not fetched (the fetch mode was changed)", {n: fmtNum(off, 0)}))}</span></div>`
+          ? `<div><span class="muted">${esc(tf("{n} not fetched (the fetch mode changed or could not be read)", {n: fmtNum(off, 0)}))}</span></div>`
           : `<div><span class="pill warn">offline</span> <span class="muted">${esc(tf("{n} not fetched (airplane mode)", {n: fmtNum(off, 0)}))}</span></div>`)
         : "";
       const fails = (r.results || []).filter(x => x.status !== "imported");

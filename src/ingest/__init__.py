@@ -1935,7 +1935,7 @@ class EthicalFetcher:
                 refuse_local_through_proxy(host)
             except BlockedConnectTarget as exc:
                 raise BlockedTarget(record_text(exc, typed=False)) from None
-            return  # the proxy looks the name up, never this computer
+            return  # the proxy looks the name up, never the app
         infos = self._resolve_cached(host)
         for info in infos:
             ip = ipaddress.ip_address(info[4][0])

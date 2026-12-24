@@ -1327,7 +1327,7 @@ imply a protection we cannot deliver.
   yourself. Refuses to enable without a proxy URL. HTTP/HTTPS proxies work out of the box;
   **SOCKS** proxies (e.g. `socks5h://127.0.0.1:9050` for Tor) use **PySocks**, which the app
   installs as a core dependency (R656; it was a separate `pip install pysocks` before).
-  Names are looked up by the proxy, never by this computer: `socks5://` is used as `socks5h://`
+  Names are looked up by the proxy, never by the app itself: `socks5://` is used as `socks5h://`
   and `socks4://` as `socks4a://`, and an HTTP proxy is handed the name (row 1327). A SOCKS4
   proxy that cannot look names up fails, and the app does not look them up in its place. The
   proxy's own address is the exception: give it as an IP address, or this computer looks up

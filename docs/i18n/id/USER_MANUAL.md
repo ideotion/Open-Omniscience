@@ -1972,8 +1972,7 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
     Mode terlindungi **tidak dapat menjamin anonimitas** — Anda harus menjalankan dan memercayai proxy itu
     sendiri; mode ini menolak diaktifkan tanpa URL proxy. Proxy SOCKS seperti Tor tidak memerlukan
     pemasangan tambahan apa pun.
-    Dalam mode terlindungi, proxy yang mencari nama setiap situs yang dicapai melaluinya,
-    tidak pernah komputer ini: alamat `socks5://` digunakan sebagai `socks5h://`, dan alamat
+    Dalam mode terlindungi, proxylah yang mencari nama setiap situs yang dicapai melaluinya; aplikasi ini sendiri tidak pernah melakukannya: alamat `socks5://` digunakan sebagai `socks5h://`, dan alamat
     `socks4://` sebagai `socks4a://`. Dalam mode transparan, proxy tidak digunakan dan
     komputer ini mencari nama sendiri.
   Dua tindakan yang **tidak dapat dibatalkan** berada satu bagian lebih ke bawah, di **Lanjutan →
