@@ -2111,6 +2111,11 @@ Official **figures** are not here at all — they are data, so they live under
     installed the app with pip from a wheel or source archive on the Releases page, remove it with
     `pip uninstall open-omniscience` (0.7, row 1288; earlier releases deleted the whole packages
     folder there).
+    The uninstall never crosses into another disk: anything inside a folder it removes that is on another disk or file system,
+    a mount point, or on Windows a junction or volume mount point, is kept untouched, and the preview and the uninstall log name it (0.7, row 1289).
+    Your data folder and columnar store themselves are wiped in Secure mode wherever they are, even on another disk, as you chose them.
+    On Windows a OneDrive placeholder, a deduplicated or a compressed file counts as an ordinary file: a Secure overwrite of a
+    cloud-synced file may reach only the local copy, and copies already synced to the cloud are not touched.
     If you choose a mode that also wipes your data, that erase runs after the app has stopped and records what it did in `.open-omniscience-uninstall.log` in your home folder. It too is complete only when no other program has the database open: the log says when another program still had it open, or when the erase could not check (it never can on Windows). A program that has the database open but holds no lock on it at that moment cannot be seen, so the check can miss it.
 
   **Both also work while the app is locked, without the passphrase** (0.7, R1032): the
