@@ -29,7 +29,7 @@ def test_the_time_follows_the_file_and_the_country_and_the_disk_only_the_country
 def test_more_readers_take_less_time_and_this_computers_own_speed_corrects_it():
     n = 6 * 1024**3
     assert C.estimate("at", n, readers=3, speed=None)["seconds"] < C.estimate("at", n, readers=1, speed=None)["seconds"]
-    assert C.estimate("at", n, readers=2, speed=2.0)["seconds"] == 2 * C.estimate("at", n, readers=2, speed=1.0)["seconds"]
+    assert C.estimate("at", n, readers=2, speed=2.0)["seconds"] == round(2 * (C._seconds(n, C.own_bytes("at"), 2) + C.own_bytes("at") * C.INDEX_SECONDS_PER_BYTE))
 
 
 def test_what_is_not_known_is_none_never_a_zero():
@@ -62,7 +62,8 @@ def test_the_speed_of_this_computer_comes_from_its_finished_reads_alone(osm_lane
     assert C.speed_here(2) is None and not store.lane_exists("osm"), "asking never makes the file"
     store.create_lane("osm")
     size = C.own_bytes("lu") * 3
-    usual = C.estimate("lu", size, readers=2, speed=None)["seconds"]
+    usual = C._seconds(size, C.own_bytes("lu"), 2)  # a row keeps the read's own time, taken before the search and the map are prepared
+    assert C.estimate("lu", size, readers=2, speed=None)["seconds"] > usual
     now = datetime.now(UTC)
     with store.lane_session("osm") as s:
         for a2, a3, status, reader, seconds in (("LU", "LUX", "complete", READER_NAME, usual * 3), ("AT", "AUT", "ingesting", READER_NAME, 1),

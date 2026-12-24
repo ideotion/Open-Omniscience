@@ -21,9 +21,11 @@ PLANET_BYTES = 96_463_946_993
 
 #: Bytes of a file gone through in a second by one reader (test computer: 6.3 GB of France and its neighbours, 2 readers).
 SKIP_PER_READER = 3_100_000
-#: Seconds and stored bytes for one byte of the country's own data (test computer: Luxembourg and Austria).
-READ_SECONDS_PER_BYTE = 0.0
-STORED_PER_BYTE = 0.0
+#: Seconds for one byte of the country's own data (test computer, Luxembourg and Austria): to decode, place and store it, then to prepare
+#: its search and its map; and the most disk it takes at any moment of the read, the work files included.
+READ_SECONDS_PER_BYTE = 1.4e-6
+INDEX_SECONDS_PER_BYTE = 1.7e-6
+STORED_PER_BYTE = 8.0
 
 METHOD = (
     "Estimated from reads on a test computer (4 processor cores, 15 GB of memory, solid-state disk) and from how much OpenStreetMap "
@@ -63,6 +65,7 @@ def own_bytes(cc: str) -> int | None:
 
 
 def _seconds(file_bytes: int, own: int, readers: int) -> float:
+    """The read alone, without the search and the map: what a country's row keeps as its own time (``ingest_seconds``)."""
     return file_bytes / (SKIP_PER_READER * max(1, readers)) + own * READ_SECONDS_PER_BYTE
 
 
@@ -95,7 +98,7 @@ def estimate(cc: str, file_bytes: int | None, *, readers: int, speed: float | No
         return None
     own = min(own, file_bytes)
     return {
-        "seconds": round(_seconds(file_bytes, own, readers) * (speed or 1.0)),
+        "seconds": round((_seconds(file_bytes, own, readers) + own * INDEX_SECONDS_PER_BYTE) * (speed or 1.0)),
         "disk_bytes": round(own * STORED_PER_BYTE),
         "method": METHOD,
     }
