@@ -124,13 +124,15 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   unencrypted. The files are left in 0.2.0 to 0.7.0.
 - **Installed between 22 December and this release** (row 1384): If you installed the app from the project page
   between 22 December 2026 and this release, it says it is up to date when it is not. Run the installer again.
-- **The Full uninstall can delete a library placed in the app folder by hand** (row 1506): If you set `DATABASE_URL`
-  by hand so that your library is inside the app folder but outside its `data` folder, do not use the Full uninstall,
-  or Customize with "Also delete the app folder": they delete the library with the app folder, although the page says
-  your data is kept. If you put the library inside the app's `.venv` folder, every uninstall mode deletes it. Before
-  you uninstall, close the app, move the library file and the `-wal` and `-shm` files beside it out of the app folder,
-  and set `DATABASE_URL` to the new place. The installer never sets this, so most people are not concerned. Affected:
-  0.2.0 to 0.7.0 (before 0.6.0, from reading the code). A fix is planned for 0.7.1.
+- **An uninstall can delete a library placed in the app folder by hand** (row 1506): If you set `DATABASE_URL` by hand
+  so that your library is inside the app folder but outside its `data` folder, the Full uninstall, and Customize with
+  only "Also delete the app folder", now keep that library and name its folder; in 0.2.0 to 0.6.0 they deleted it with
+  the app folder, although the page said your data is kept. The Secure uninstall, and Customize with both boxes
+  ticked, still delete it with the app folder without naming it (see row 1499). If you put the library inside the
+  app's `.venv` folder, every uninstall mode deletes it, although the page can say it is kept. Before you uninstall,
+  close the app, move the library file and the `-wal` and `-shm` files beside it out of the app folder, and set
+  `DATABASE_URL` to the new place. The installer never sets this, so most people are not concerned. Affected: 0.2.0 to
+  0.7.0 as described (before 0.6.0, from reading the code). A fix for the rest is planned for 0.7.1.
 - **A library kept elsewhere by hand after a Secure uninstall** (row 1499): If you set `DATABASE_URL` by hand so that
   your library is outside the data folder, the Secure uninstall does not erase it, and neither the page nor the
   uninstall log mentions it. The library file stays on the disk; if it is inside the app folder, it is deleted with
@@ -141,10 +143,10 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   airplane mode.
 - **An AI extractor in an imported backup**: an AI extractor that comes with an imported backup can be set to run
   automatically on new articles. After an import, look at "Custom extractors" in Settings and turn that off where you
-  do not want it. The model runs on this computer, so nothing is sent anywhere. Fixed in 0.7.1.
+  do not want it. The model runs on this computer, so nothing is sent anywhere. A fix is planned for 0.7.1.
 - **An old settings file**: if the data folder still holds a settings file from a version before 0.2.0 or from an
   import, the app can in rare cases go back to the preferences and collection settings in that file. If a setting is
-  not what you chose, set it again. Fixed in 0.7.1.
+  not what you chose, set it again. A fix is planned for 0.7.1.
 - **Check your connection settings after 0.2.0 to 0.4.0**: If you used version 0.2.0 to 0.4.0, check your connection
   settings: in rare cases those versions could go back to an older saved choice, protected mode and proxy included.
 - **Windows shortcuts after an uninstall** (row 1296): On Windows, the app's own uninstall (from Settings, or by
@@ -154,7 +156,7 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
 - **A log folder outside the install folder** (row 1298): Uninstalling does not erase the app's log folder when it is
   outside the app's install folder: a folder set with OO_AUDIT_DIR, or, for a pip install, the audit folder next to
   the installed package. Delete the app's log files there by hand (api.log and the other .log files, rotated copies
-  included), knowing a plain delete does not overwrite them. Affected: 0.7.0.
+  included), knowing a plain delete does not overwrite them. Affected: 0.7.0; for a pip install, 0.6.0 as well.
 - **PDF pages left out without a notice** (row 1311): a page that is only an image, inside a PDF that also has text,
   is skipped without a notice, wherever the app reads PDFs (files you import, laws you track, the IPCC summaries).
   When a scanned PDF you import is read with the optional OCR extra, only its first 50 pages are read by default
@@ -245,14 +247,16 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
 - **The panic wipe erases the app's log folder** (row 1238): the panic wipe overwrote and removed the data folder
   only, so the app's log folder (`audit/`, in the install folder) kept its logs, which could hold what you typed into
   searches and exports, while the page said "Local data crypto-erased. Restart the app." It now also overwrites and
-  removes the app's log files there, rotated ones included (every file, for a source checkout's own `audit/`), and
-  the result names the log folder and any file it could not remove, removed without overwriting (a link, a hard
-  link, a failed write) or kept as not the app's (the first 20 of each on screen, with how many more). The same
-  limits as the rest of the wipe apply: an SSD or copy-on-write drive can keep old blocks, and copies of the logs and
-  lines printed to a terminal or service journal are out of its reach. Affected: 0.2.0 to 0.6.0. If you ran a panic
-  wipe with one of them, the logs are still in the `audit/` folder of the install folder (site-packages for a pip
-  install): delete it, knowing a plain delete does not overwrite, or run the 0.7.0 panic wipe, which overwrites it
-  but also erases your current data, corpus and keys included.
+  removes the app's log files there, rotated ones included (every file, for a source checkout's own `audit/`), and the
+  result names the log folder and any file it could not remove, removed without overwriting (a link, a hard link, a
+  failed write) or kept as not the app's (the first 20 of each on screen, with how many more). The same limits as the
+  rest of the wipe apply: an SSD or copy-on-write drive can keep old blocks, and copies of the logs and lines printed
+  to a terminal or service journal are out of its reach. Affected: 0.2.0 to 0.6.0. If you ran a panic wipe with one of
+  them, the logs are still in the `audit/` folder of the install folder (site-packages for a pip install): delete the
+  app's log files there (api.log, duckduckgo.log, source_management_api.log and the other .log files the app writes,
+  rotated copies such as api.log.1 included) rather than the whole folder, which another program may share, knowing a
+  plain delete does not overwrite; or run the 0.7.0 panic wipe, which overwrites them but also erases your current
+  data, corpus and keys included.
 - **The log clean-up runs only when the server starts** (row 1255): the one-time clean-up of old search text in
   `audit/api.log` could also be run by background re-analysis workers and command-line commands, and when one ran it
   beside a running app it could replace the live log file, so the app's later log lines were lost until a restart. It
@@ -467,8 +471,8 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   those.
 - **The Decline warning** (row 1290): the warning on the first-launch legal step no longer says that declining deletes
   "all of its files and data on this machine". It now says, in all 12 languages, what the uninstall removes and what
-  it keeps, and tells a pip install to remove the program with pip. The legal documents did not change, so nobody is
-  asked to accept them again.
+  it keeps, and tells a pip install to remove the program with pip. This change did not alter the legal documents; row
+  1470, above, did, so the app shows them once more.
 - **Key files read with a bound** (row 1293; also on the 0.6.0 release line): a key file placed in the app's data
   folder could make an evidence export, a methods appendix with its bundle, or a custody signature take minutes before
   the app refused it, and in builds after 0.5.0 a backup carrying such a key file could make its import take minutes.
