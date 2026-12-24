@@ -9842,5 +9842,11 @@
   "The map data already stands at a later date than this file. Download the file again to read a newer one.": "The map data already stands at a later date than this file. Download the file again to read a newer one.",
   "This country is being read from its file. Update it when that has ended.": "This country is being read from its file. Update it when that has ended.",
   "There is nothing unfinished to remove for this country.": "There is nothing unfinished to remove for this country.",
-  "Estimated from reads on a test computer (4 processor cores, 15 GB of memory, solid-state disk) and from how much OpenStreetMap data each country holds, sampled from the planet file of December 2026. Corrected by this computer's own reads once there are some.": "Estimated from reads on a test computer (4 processor cores, 15 GB of memory, solid-state disk) and from how much OpenStreetMap data each country holds, sampled from the planet file of December 2026. Corrected by this computer's own reads once there are some."
+  "Estimated from reads on a test computer (4 processor cores, 15 GB of memory, solid-state disk) and from how much OpenStreetMap data each country holds, sampled from the planet file of December 2026. Corrected by this computer's own reads once there are some.": "Estimated from reads on a test computer (4 processor cores, 15 GB of memory, solid-state disk) and from how much OpenStreetMap data each country holds, sampled from the planet file of December 2026. Corrected by this computer's own reads once there are some.",
+  "Prepare the search and the map": "Prepare the search and the map",
+  "This country is read. Its search and its map are still to be prepared from it.": "This country is read. Its search and its map are still to be prepared from it.",
+  "The reading of this country did not finish. Continue the reading, then update.": "The reading of this country did not finish. Continue the reading, then update.",
+  "There is not enough free disk to read this country. Free some space, then read it.": "There is not enough free disk to read this country. Free some space, then read it.",
+  "The search and the map of this country are ready.": "The search and the map of this country are ready.",
+  "Preparing the search and the map of {country}": "Preparing the search and the map of {country}"
 }

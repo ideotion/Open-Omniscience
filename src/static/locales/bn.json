@@ -9842,5 +9842,11 @@
   "The map data already stands at a later date than this file. Download the file again to read a newer one.": "মানচিত্রের ডেটা এই ফাইলের চেয়ে নতুন। আরও নতুন ফাইল পড়তে আবার ডাউনলোড করুন।",
   "This country is being read from its file. Update it when that has ended.": "এই দেশটি তার ফাইল থেকে পড়া হচ্ছে। সেটি শেষ হলে হালনাগাদ করুন।",
   "There is nothing unfinished to remove for this country.": "এই দেশের জন্য মুছে ফেলার মতো অসমাপ্ত কিছু নেই।",
-  "Estimated from reads on a test computer (4 processor cores, 15 GB of memory, solid-state disk) and from how much OpenStreetMap data each country holds, sampled from the planet file of December 2026. Corrected by this computer's own reads once there are some.": "একটি পরীক্ষামূলক কম্পিউটারে (৪টি প্রসেসর কোর, ১৫ GB মেমরি, SSD) পড়ার সময় এবং ডিসেম্বর ২০২৬-এর পুরো বিশ্বের ফাইল থেকে নেওয়া নমুনায় প্রতিটি দেশের OpenStreetMap ডেটার পরিমাণ থেকে আনুমানিক। এই কম্পিউটারের নিজের পড়া হলে তা দিয়ে সংশোধন করা হয়।"
+  "Estimated from reads on a test computer (4 processor cores, 15 GB of memory, solid-state disk) and from how much OpenStreetMap data each country holds, sampled from the planet file of December 2026. Corrected by this computer's own reads once there are some.": "একটি পরীক্ষামূলক কম্পিউটারে (৪টি প্রসেসর কোর, ১৫ GB মেমরি, SSD) পড়ার সময় এবং ডিসেম্বর ২০২৬-এর পুরো বিশ্বের ফাইল থেকে নেওয়া নমুনায় প্রতিটি দেশের OpenStreetMap ডেটার পরিমাণ থেকে আনুমানিক। এই কম্পিউটারের নিজের পড়া হলে তা দিয়ে সংশোধন করা হয়।",
+  "Prepare the search and the map": "অনুসন্ধান ও মানচিত্র প্রস্তুত করুন",
+  "This country is read. Its search and its map are still to be prepared from it.": "এই দেশটি পড়া হয়েছে। এর অনুসন্ধান ও মানচিত্র প্রস্তুত করা এখনও বাকি।",
+  "The reading of this country did not finish. Continue the reading, then update.": "এই দেশটি পড়া শেষ হয়নি। আগে পড়া চালিয়ে যান, তারপর হালনাগাদ করুন।",
+  "There is not enough free disk to read this country. Free some space, then read it.": "এই দেশটি পড়ার জন্য ডিস্কে যথেষ্ট খালি জায়গা নেই। কিছু জায়গা খালি করে তারপর পড়ুন।",
+  "The search and the map of this country are ready.": "এই দেশের অনুসন্ধান ও মানচিত্র প্রস্তুত আছে।",
+  "Preparing the search and the map of {country}": "{country}: অনুসন্ধান ও মানচিত্র প্রস্তুত হচ্ছে"
 }

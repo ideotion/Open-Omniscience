@@ -9842,5 +9842,11 @@
   "The map data already stands at a later date than this file. Download the file again to read a newer one.": "मानचित्र डेटा पहले से ही इस फ़ाइल से नया है। नई फ़ाइल पढ़ने के लिए इसे फिर से डाउनलोड करें।",
   "This country is being read from its file. Update it when that has ended.": "इस देश को उसकी फ़ाइल से पढ़ा जा रहा है। उसके पूरा होने पर इसे अपडेट करें।",
   "There is nothing unfinished to remove for this country.": "इस देश के लिए हटाने लायक कुछ अधूरा नहीं है।",
-  "Estimated from reads on a test computer (4 processor cores, 15 GB of memory, solid-state disk) and from how much OpenStreetMap data each country holds, sampled from the planet file of December 2026. Corrected by this computer's own reads once there are some.": "एक परीक्षण कंप्यूटर (4 प्रोसेसर कोर, 15 GB मेमोरी, SSD) पर हुई पढ़ाई और दिसंबर 2026 की पूरी दुनिया की फ़ाइल से लिए नमूने के अनुसार हर देश के OpenStreetMap डेटा की मात्रा से अनुमानित। इस कंप्यूटर की अपनी पढ़ाई होने पर उसी से सुधारा जाता है।"
+  "Estimated from reads on a test computer (4 processor cores, 15 GB of memory, solid-state disk) and from how much OpenStreetMap data each country holds, sampled from the planet file of December 2026. Corrected by this computer's own reads once there are some.": "एक परीक्षण कंप्यूटर (4 प्रोसेसर कोर, 15 GB मेमोरी, SSD) पर हुई पढ़ाई और दिसंबर 2026 की पूरी दुनिया की फ़ाइल से लिए नमूने के अनुसार हर देश के OpenStreetMap डेटा की मात्रा से अनुमानित। इस कंप्यूटर की अपनी पढ़ाई होने पर उसी से सुधारा जाता है।",
+  "Prepare the search and the map": "खोज और मानचित्र तैयार करें",
+  "This country is read. Its search and its map are still to be prepared from it.": "यह देश पढ़ा जा चुका है। इसकी खोज और इसका मानचित्र तैयार करना अभी बाकी है।",
+  "The reading of this country did not finish. Continue the reading, then update.": "इस देश को पढ़ना पूरा नहीं हुआ। पहले पढ़ना जारी रखें, फिर अपडेट करें।",
+  "There is not enough free disk to read this country. Free some space, then read it.": "इस देश को पढ़ने के लिए डिस्क में पर्याप्त खाली जगह नहीं है। कुछ जगह खाली करें, फिर इसे पढ़ें।",
+  "The search and the map of this country are ready.": "इस देश की खोज और इसका मानचित्र तैयार हैं।",
+  "Preparing the search and the map of {country}": "{country} की खोज और मानचित्र तैयार हो रहे हैं"
 }

@@ -9842,5 +9842,11 @@
   "The map data already stands at a later date than this file. Download the file again to read a newer one.": "Данные карты уже новее этого файла. Скачайте файл заново, чтобы прочитать более новый.",
   "This country is being read from its file. Update it when that has ended.": "Эта страна сейчас читается из файла. Обновите её, когда чтение закончится.",
   "There is nothing unfinished to remove for this country.": "Для этой страны нет ничего незаконченного, что можно удалить.",
-  "Estimated from reads on a test computer (4 processor cores, 15 GB of memory, solid-state disk) and from how much OpenStreetMap data each country holds, sampled from the planet file of December 2026. Corrected by this computer's own reads once there are some.": "Оценено по чтениям на тестовом компьютере (4 ядра, 15 ГБ памяти, твердотельный диск) и по объёму данных OpenStreetMap каждой страны, взятому выборкой из файла планеты за декабрь 2026 года. Уточняется по чтениям на этом компьютере, когда они появятся."
+  "Estimated from reads on a test computer (4 processor cores, 15 GB of memory, solid-state disk) and from how much OpenStreetMap data each country holds, sampled from the planet file of December 2026. Corrected by this computer's own reads once there are some.": "Оценено по чтениям на тестовом компьютере (4 ядра, 15 ГБ памяти, твердотельный диск) и по объёму данных OpenStreetMap каждой страны, взятому выборкой из файла планеты за декабрь 2026 года. Уточняется по чтениям на этом компьютере, когда они появятся.",
+  "Prepare the search and the map": "Подготовить поиск и карту",
+  "This country is read. Its search and its map are still to be prepared from it.": "Эта страна прочитана. Осталось подготовить её поиск и карту.",
+  "The reading of this country did not finish. Continue the reading, then update.": "Чтение этой страны не завершено. Продолжите чтение, а затем обновите её.",
+  "There is not enough free disk to read this country. Free some space, then read it.": "На диске недостаточно свободного места, чтобы прочитать эту страну. Освободите место, а затем прочитайте её.",
+  "The search and the map of this country are ready.": "Поиск и карта этой страны готовы.",
+  "Preparing the search and the map of {country}": "Подготовка поиска и карты: {country}"
 }

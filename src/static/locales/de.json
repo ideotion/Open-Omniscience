@@ -9842,5 +9842,11 @@
   "The map data already stands at a later date than this file. Download the file again to read a newer one.": "Die Kartendaten sind bereits neuer als diese Datei. Laden Sie die Datei erneut herunter, um eine neuere einzulesen.",
   "This country is being read from its file. Update it when that has ended.": "Dieses Land wird gerade aus seiner Datei eingelesen. Aktualisieren Sie es, wenn das beendet ist.",
   "There is nothing unfinished to remove for this country.": "Für dieses Land gibt es nichts Unvollständiges zu entfernen.",
-  "Estimated from reads on a test computer (4 processor cores, 15 GB of memory, solid-state disk) and from how much OpenStreetMap data each country holds, sampled from the planet file of December 2026. Corrected by this computer's own reads once there are some.": "Geschätzt nach Einlesevorgängen auf einem Testcomputer (4 Prozessorkerne, 15 GB Arbeitsspeicher, SSD) und danach, wie viele OpenStreetMap-Daten jedes Land hat, als Stichprobe aus der Planet-Datei vom Dezember 2026. Wird durch die eigenen Einlesevorgänge dieses Computers korrigiert, sobald es welche gibt."
+  "Estimated from reads on a test computer (4 processor cores, 15 GB of memory, solid-state disk) and from how much OpenStreetMap data each country holds, sampled from the planet file of December 2026. Corrected by this computer's own reads once there are some.": "Geschätzt nach Einlesevorgängen auf einem Testcomputer (4 Prozessorkerne, 15 GB Arbeitsspeicher, SSD) und danach, wie viele OpenStreetMap-Daten jedes Land hat, als Stichprobe aus der Planet-Datei vom Dezember 2026. Wird durch die eigenen Einlesevorgänge dieses Computers korrigiert, sobald es welche gibt.",
+  "Prepare the search and the map": "Suche und Karte vorbereiten",
+  "This country is read. Its search and its map are still to be prepared from it.": "Dieses Land ist eingelesen. Seine Suche und seine Karte müssen noch vorbereitet werden.",
+  "The reading of this country did not finish. Continue the reading, then update.": "Das Einlesen dieses Landes wurde nicht abgeschlossen. Setzen Sie das Einlesen fort und aktualisieren Sie dann.",
+  "There is not enough free disk to read this country. Free some space, then read it.": "Der freie Speicherplatz reicht nicht, um dieses Land einzulesen. Geben Sie Speicherplatz frei und lesen Sie es dann ein.",
+  "The search and the map of this country are ready.": "Die Suche und die Karte dieses Landes sind bereit.",
+  "Preparing the search and the map of {country}": "Suche und Karte werden vorbereitet: {country}"
 }

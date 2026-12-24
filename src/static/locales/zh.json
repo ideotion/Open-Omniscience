@@ -9842,5 +9842,11 @@
   "The map data already stands at a later date than this file. Download the file again to read a newer one.": "地图数据已经比该文件更新。请重新下载文件以读取更新的版本。",
   "This country is being read from its file. Update it when that has ended.": "该国家/地区正在从文件读取。请在读取结束后再更新。",
   "There is nothing unfinished to remove for this country.": "该国家/地区没有可删除的未完成内容。",
-  "Estimated from reads on a test computer (4 processor cores, 15 GB of memory, solid-state disk) and from how much OpenStreetMap data each country holds, sampled from the planet file of December 2026. Corrected by this computer's own reads once there are some.": "根据一台测试计算机（4 个处理器核心、15 GB 内存、固态硬盘）上的读取情况，以及从 2026 年 12 月全球文件中抽样得出的各国家/地区 OpenStreetMap 数据量估计。这台计算机有了自己的读取记录后会据此修正。"
+  "Estimated from reads on a test computer (4 processor cores, 15 GB of memory, solid-state disk) and from how much OpenStreetMap data each country holds, sampled from the planet file of December 2026. Corrected by this computer's own reads once there are some.": "根据一台测试计算机（4 个处理器核心、15 GB 内存、固态硬盘）上的读取情况，以及从 2026 年 12 月全球文件中抽样得出的各国家/地区 OpenStreetMap 数据量估计。这台计算机有了自己的读取记录后会据此修正。",
+  "Prepare the search and the map": "准备搜索和地图",
+  "This country is read. Its search and its map are still to be prepared from it.": "该国家/地区已读取，但其搜索和地图尚未准备好。",
+  "The reading of this country did not finish. Continue the reading, then update.": "该国家/地区的读取尚未完成。请先继续读取，再更新。",
+  "There is not enough free disk to read this country. Free some space, then read it.": "磁盘可用空间不足，无法读取该国家/地区。请先释放空间，再读取。",
+  "The search and the map of this country are ready.": "该国家/地区的搜索和地图已准备好。",
+  "Preparing the search and the map of {country}": "正在准备{country}的搜索和地图"
 }

@@ -153,6 +153,13 @@ def _fields(buf: bytes) -> Iterator[tuple[int, int, int | bytes]]:
             raise PbfError(f"unsupported protobuf wire type {wire}")
 
 
+def _bytes(value: int | bytes) -> bytes:
+    """A field's bytes. A number there means a damaged file: ``bytes(number)`` would answer that many zeros, as large as the file asks."""
+    if isinstance(value, int):
+        raise PbfError("a number where text or a message belongs")
+    return bytes(value)
+
+
 def _packed(buf: bytes) -> list[int]:
     out: list[int] = []
     pos = 0
@@ -211,7 +218,7 @@ def _records(path: Path) -> Iterator[tuple[str, bytes]]:
             datasize = 0
             for f, _w, v in _fields(hbuf):
                 if f == 1:
-                    btype = bytes(v).decode("ascii", "replace")  # type: ignore[arg-type]
+                    btype = _bytes(v).decode("ascii", "replace")
                 elif f == 3:
                     datasize = int(v)  # type: ignore[arg-type]
             if datasize <= 0 or datasize > _MAX_BLOB:
@@ -228,11 +235,11 @@ def _inflate(blob: bytes) -> bytes:
     raw_size = None
     for f, _w, v in _fields(blob):
         if f == 1:
-            raw = bytes(v)  # type: ignore[arg-type]
+            raw = _bytes(v)
         elif f == 2:
             raw_size = int(v)  # type: ignore[arg-type]
         elif f == 3:
-            zdata = bytes(v)  # type: ignore[arg-type]
+            zdata = _bytes(v)
         elif f == 4:
             raise UnsupportedCompression("an LZMA-compressed blob; install the [geo] extra")
         elif f in (5, 6, 7):
@@ -244,7 +251,10 @@ def _inflate(blob: bytes) -> bytes:
         # inflate to gigabytes stop at the cap plus one byte and are refused, never held whole in memory.
         limit = _MAX_BLOB if raw_size is None else min(raw_size, _MAX_BLOB)
         inflater = zlib.decompressobj()
-        out = inflater.decompress(zdata, limit + 1)
+        try:
+            out = inflater.decompress(zdata, limit + 1)
+        except zlib.error:
+            raise PbfError("a zlib blob does not unpack: the file is damaged") from None
         if len(out) > limit or inflater.unconsumed_tail:
             raise PbfError(f"a zlib blob inflates past {limit} bytes, more than it declared or the format's 32 MiB cap")
         if not inflater.eof:   # zlib.decompress refused a cut stream; the bounded inflater returns what it has, so say it here
@@ -255,8 +265,21 @@ def _inflate(blob: bytes) -> bytes:
     raise PbfError("a Blob with no data")
 
 
+#: What decoding bytes that are not a valid file raises, beside :class:`PbfError`.
+DAMAGE = (IndexError, struct.error, OverflowError, TypeError, ValueError)
+
+
 def read_header(path: str | Path) -> Header:
     """The first ``OSMHeader`` block's facts. Reads no data block."""
+    try:
+        return _read_header(path)
+    except PbfError:
+        raise
+    except DAMAGE as exc:
+        raise PbfError(f"the header of the file could not be read ({type(exc).__name__})") from None
+
+
+def _read_header(path: str | Path) -> Header:
     hdr = Header()
     for btype, block in _records(Path(path)):
         if btype != "OSMHeader":
@@ -267,13 +290,13 @@ def read_header(path: str | Path) -> Header:
                 if len(box) == 4:
                     hdr.bbox = (box[1] / 1e9, box[4] / 1e9, box[2] / 1e9, box[3] / 1e9)
             elif f == 4:
-                hdr.required_features.append(bytes(v).decode("utf-8", "replace"))  # type: ignore[arg-type]
+                hdr.required_features.append(_bytes(v).decode("utf-8", "replace"))
             elif f == 5:
-                hdr.optional_features.append(bytes(v).decode("utf-8", "replace"))  # type: ignore[arg-type]
+                hdr.optional_features.append(_bytes(v).decode("utf-8", "replace"))
             elif f == 16:
-                hdr.writing_program = bytes(v).decode("utf-8", "replace")  # type: ignore[arg-type]
+                hdr.writing_program = _bytes(v).decode("utf-8", "replace")
             elif f == 17:
-                hdr.source = bytes(v).decode("utf-8", "replace")  # type: ignore[arg-type]
+                hdr.source = _bytes(v).decode("utf-8", "replace")
             elif f == 32:
                 hdr.replication_timestamp = _ts(_signed64(int(v)))  # type: ignore[arg-type]
             elif f == 33:
@@ -296,7 +319,7 @@ class _Block:
         for f, _w, v in _fields(block):
             if f == 1:
                 self.strings = [
-                    bytes(s).decode("utf-8", "replace")  # type: ignore[arg-type]
+                    _bytes(s).decode("utf-8", "replace")
                     for ff, _ww, s in _fields(v)  # type: ignore[arg-type]
                     if ff == 1
                 ]

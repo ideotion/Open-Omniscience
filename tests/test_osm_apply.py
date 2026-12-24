@@ -394,6 +394,50 @@ def test_a_country_cut_again_by_hand_after_an_update_publishes_a_budget_gap_on_t
 
 
 # --- the gates ---------------------------------------------------------------------------------------------------------------------
+def _half_read(monkeypatch, tmp_path, stop_at: int) -> Path:
+    """A second read of a newer extract that stopped after ``stop_at`` pieces."""
+    from src.osm import block_read as B
+
+    monkeypatch.setattr(B, "PIECE_BYTES", 1)
+    newer = tmp_path / "newer" / "europe-latest.osm.pbf"
+    newer.parent.mkdir()
+    newer.write_bytes(generator().build_in_blocks(replication=(int(T0.timestamp()) + 86400 * 5, SEQ0 + 5)))
+    seen = [0]
+
+    def progress(phase, *a):
+        seen[0] += phase == "read"
+
+    with pytest.raises(B.ReadStopped):
+        B.read_country(newer, "ZZ", readers=1, stopping=lambda: seen[0] >= stop_at, on_progress=progress)
+    return newer
+
+
+def test_an_update_waits_for_a_second_read_that_stopped_half_way_and_changes_nothing(cut, osm_lane_dir, monkeypatch):
+    from src.osm import block_read as B
+    from src.osm.update_job import OUTCOME_SENTENCES
+
+    _half_read(monkeypatch, osm_lane_dir, 3)
+    before = _snapshot()
+    m = Mirror(101, {101: DAY1})
+    r = A.update_country("ZZ", m, workdir=osm_lane_dir / "w", kill_switch=lambda: False)
+    assert m.calls == [] and r.outcome == "read-unfinished" and r.outcome in OUTCOME_SENTENCES
+    assert _snapshot() == before and _country().diff_sequence is None
+    assert B.unfinished(_country())["at"] > 0, "the update dropped the place the read had reached"
+
+
+def test_a_rebaseline_whose_indexes_do_not_fit_on_the_disk_is_still_published(cut, osm_lane_dir, monkeypatch):
+    from src.osm import block_read as B
+
+    newer = osm_lane_dir / "newer" / "europe-latest.osm.pbf"
+    newer.parent.mkdir()
+    newer.write_bytes(generator().build_in_blocks(replication=(int(T0.timestamp()) + 86400 * 5, SEQ0 + 5)))
+    monkeypatch.setattr(B, "watch_disk", lambda stopping, free: (lambda: True, lambda: B.DiskFull(B.DISK_FULL)))
+    out = A.rebaseline("ZZ", newer, reason="test")
+    assert out["to_sequence"] == SEQ0 + 5 and _country().extract_sequence == SEQ0 + 5
+    with store.lane_session("osm") as s:
+        assert [(g.reason, g.from_token, g.to_token) for g in open_gaps(s, A.feed_name("ZZZ"))] == [("retention", str(SEQ0), str(SEQ0 + 5))]
+
+
 def test_airplane_mode_stops_the_update_before_one_request_and_says_so_by_name(cut, osm_lane_dir):
     m = Mirror(101, {101: DAY1})
     rep = A.update_country("ZZ", m, workdir=osm_lane_dir / "w", kill_switch=lambda: True)

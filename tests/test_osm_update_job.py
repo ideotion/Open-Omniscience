@@ -535,6 +535,29 @@ def test_a_re_cut_that_cannot_start_changes_nothing_and_says_so(cut, osm_lane_di
     assert _snapshot() == snap and _country().status == "complete" and _gaps() == []
 
 
+def test_a_re_cut_that_stops_among_the_objects_says_its_reading_did_not_finish(cut, osm_lane_dir, monkeypatch):
+    """The country keeps its old date and stays readable, but some objects are the new file's: "nothing was changed" would be untrue."""
+    from src.osm import block_read as B
+
+    monkeypatch.setattr(B, "PIECE_BYTES", 1)
+    fresh = _fresh(osm_lane_dir)
+    fresh.write_bytes(_osm_lane_helpers.generator().build_in_blocks(replication=(int(LATER.timestamp()), FAR)))
+    real, n = B._commit_piece, [0]
+
+    def third_fails(*a, **kw):
+        n[0] += 1
+        if n[0] == 3:
+            raise B.DiskFull(B.DISK_FULL)
+        real(*a, **kw)
+
+    monkeypatch.setattr(B, "_commit_piece", third_fails)
+    U.request_update("ZZ", consent=True, source_for=_mirror_for(_past_retention()), kill_switch=_off, extract_for=_extract_for(fresh))
+    assert U.wait_idle(HANG_GUARD_S)
+    (job,) = U.jobs()
+    assert job["outcome"] == "read-unfinished" and job["sentence"] == U.OUTCOME_SENTENCES["read-unfinished"]
+    assert _country().status == "complete" and _country().extract_sequence == SEQ0
+
+
 def test_a_re_cut_that_breaks_inside_the_cut_says_the_map_data_cannot_be_used(cut, osm_lane_dir, monkeypatch):
     from src.osm import ingest as ingest_mod
 

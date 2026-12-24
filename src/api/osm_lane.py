@@ -197,10 +197,11 @@ def update_country_route(code: str, req: UpdateConsent) -> dict:
 
 class ReadOptions(BaseModel):
     """``buildings``: the tick beside the country (None leaves the choice as it is). ``after_download``: note the wish, and read when the
-    download the page has just started ends."""
+    download the page has just started ends. ``indexes_only``: the country is read, and only its search and map were not finished."""
 
     buildings: bool | None = None
     after_download: bool = False
+    indexes_only: bool = False
 
 
 class BuildingsChoice(BaseModel):
@@ -222,8 +223,10 @@ def _read_answer(act, *args, **kwargs) -> dict:
 def read_country_route(code: str, req: ReadOptions) -> dict:
     """Row 1365: read a country from the extract already on this computer into the map data, as a job. Local work, no request: a download is
     ``/api/geo/downloads``, behind the online consent, and ``after_download`` only notes that the read follows it."""
-    from src.osm.read_job import request_after_download, request_read
+    from src.osm.read_job import request_after_download, request_indexes, request_read
 
+    if req.indexes_only:
+        return _read_answer(request_indexes, code)
     return _read_answer(request_after_download if req.after_download else request_read, code, buildings=req.buildings)
 
 

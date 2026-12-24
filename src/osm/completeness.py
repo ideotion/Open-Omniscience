@@ -403,15 +403,26 @@ def admin1_state(alpha3: str, *, path: Path | None = None) -> dict:
 def countries() -> list[dict]:
     """Every country the lane holds, with its recorded measurements. ``[]`` when the lane is absent."""
     from src.osm.block_read import STATE_KEY, left_out, missing, percent_read, unfinished
-    from src.osm.lane_models import OsmCountry, country_data_date
+    from src.osm.lane_models import (
+        OsmCountry,
+        OsmSearchIndex,
+        OsmViewIndex,
+        country_basis,
+        country_data_date,
+    )
     from src.versioned import store
 
     if not store.lane_exists("osm"):
         return []
     out = []
     with store.lane_session("osm") as s:
-        if not sa.inspect(s.connection()).has_table(OsmCountry.__tablename__):
+        there = sa.inspect(s.connection())
+        if not there.has_table(OsmCountry.__tablename__):
             return []  # row 1365: a first read has just made the file and is still laying its tables
+        built = [
+            dict(s.execute(sa.select(m.alpha3, m.basis_ingest)).all()) if there.has_table(m.__tablename__) else {}
+            for m in (OsmSearchIndex, OsmViewIndex)
+        ]
         for r in s.query(OsmCountry).order_by(OsmCountry.alpha3):
             out.append(
                 {
@@ -435,6 +446,8 @@ def countries() -> list[dict]:
                     "percent_read": percent_read(unfinished(r)),
                     "left_out": list(left_out(r)),
                     "missing": missing(r),
+                    # The search or the map is not built from the objects as they stand: a stop, or a full disk, while they were built.
+                    "indexes_missing": r.status == "complete" and any(b.get(r.alpha3, "-") != country_basis(r) for b in built),
                     "border": json.loads(r.border_json) if r.border_json else None,
                     "error": r.error,
                     "extract_sequence": r.extract_sequence,

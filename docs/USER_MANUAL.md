@@ -1817,6 +1817,9 @@ Official **figures** are not here at all — they are data, so they live under
   - Untick **Buildings** for smaller map data without building outlines or the addresses kept on buildings.
   - An object that crosses a border is stored once, with the country read first; the other country's row says how many.
   - Reading a country again from a newer download changes only what differs, and its map stays usable meanwhile.
+    If that second reading is stopped part way, finish it before the country's next daily update.
+  - Reading does not start, or stops, when the disk has too little free space. If the search and the map were not
+    finished, **Prepare the search and the map** finishes them without reading the file again.
 - **Newsletters:** import newsletters as articles — **anonymised at ingest** (the
   recipient is never stored, recipient echoes are redacted, known tracker parameters are
   stripped (per-recipient tokens can remain in a link) and server-side tracker wrappers are flagged; **nothing is ever fetched**, so importing

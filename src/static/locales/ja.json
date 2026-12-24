@@ -9842,5 +9842,11 @@
   "The map data already stands at a later date than this file. Download the file again to read a newer one.": "地図データはすでにこのファイルより新しいものです。新しいものを読み込むには、もう一度ダウンロードしてください。",
   "This country is being read from its file. Update it when that has ended.": "この国はファイルから読み込み中です。終わってから更新してください。",
   "There is nothing unfinished to remove for this country.": "この国に、削除できる未完了のものはありません。",
-  "Estimated from reads on a test computer (4 processor cores, 15 GB of memory, solid-state disk) and from how much OpenStreetMap data each country holds, sampled from the planet file of December 2026. Corrected by this computer's own reads once there are some.": "テスト用コンピューター（4コア、メモリ15 GB、SSD）での読み込みと、2026年12月の全世界ファイルから抽出した各国の OpenStreetMap データ量による推定です。このコンピューターでの読み込みがあれば、それで補正されます。"
+  "Estimated from reads on a test computer (4 processor cores, 15 GB of memory, solid-state disk) and from how much OpenStreetMap data each country holds, sampled from the planet file of December 2026. Corrected by this computer's own reads once there are some.": "テスト用コンピューター（4コア、メモリ15 GB、SSD）での読み込みと、2026年12月の全世界ファイルから抽出した各国の OpenStreetMap データ量による推定です。このコンピューターでの読み込みがあれば、それで補正されます。",
+  "Prepare the search and the map": "検索と地図を準備する",
+  "This country is read. Its search and its map are still to be prepared from it.": "この国は読み込み済みです。検索と地図の準備がまだ残っています。",
+  "The reading of this country did not finish. Continue the reading, then update.": "この国の読み込みは完了していません。読み込みを続けてから更新してください。",
+  "There is not enough free disk to read this country. Free some space, then read it.": "この国を読み込むにはディスクの空きが足りません。空きを作ってから読み込んでください。",
+  "The search and the map of this country are ready.": "この国の検索と地図は準備できています。",
+  "Preparing the search and the map of {country}": "{country} の検索と地図を準備中"
 }

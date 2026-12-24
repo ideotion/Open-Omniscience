@@ -40,15 +40,15 @@ from collections.abc import Callable, Iterable
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import suppress
 from datetime import UTC, datetime
-from operator import itemgetter
+from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from src.monitoring.secret_scrub import log_failure, record_text
 from src.osm import pbf
 from src.osm import tags as T
-from src.osm.block_child import NODE, RELATION, STRUCTURAL, WAY
-from src.osm.geometry import BorderError
+from src.osm.block_child import ANSWER_LIMIT, NODE, RELATION, STRUCTURAL, WAY
+from src.osm.geometry import Border, BorderError, decode_rings
 from src.osm.ingest import TAG_COLUMNS, IngestReport, country_codes
 from src.osm.lane_work import LaneStopped, lane_work
 from src.osm.machine import machine_kind
@@ -68,10 +68,12 @@ READER_MEMORY = 1024 * 1024 * 1024
 #: What a reader is counted at when deciding how many to start.
 READER_ROOM = 400 * 1024 * 1024
 MAX_READERS = 3
+#: The most one answer may weigh, counted as it arrives: the child keeps to a lower figure, so this is met only by one that went wrong.
+ANSWER_BYTES = 2 * ANSWER_LIMIT
 #: Free disk below this stops the read, named, before the disk is full.
 KEEP_FREE = 1024 * 1024 * 1024
 COLUMNS: tuple[str, ...] = (*STRUCTURAL, *TAG_COLUMNS)
-_ID, _KIND, _GEOM = (STRUCTURAL.index(c) for c in ("osm_id", "kind", "geom"))
+_ID, _KIND, _GEOM, _LAT, _LON = (STRUCTURAL.index(c) for c in ("osm_id", "kind", "geom", "lat", "lon"))
 _TYPES = "nwr"
 #: Kinds a person may leave out of a country (the coordinator's ruling E of 2026-12-24); everything is kept unless they say so.
 OPTIONAL_KINDS = ("building",)
@@ -83,6 +85,9 @@ class ReadStopped(Exception):  # noqa: N818 - an ending, not a fault
 
 class ReadRefused(ValueError):
     """The read cannot start or go on; ``str(exc)`` is the sentence to show."""
+
+
+DISK_FULL = "the disk is almost full; free some space, then continue"
 
 
 class DiskFull(ReadRefused):
@@ -133,6 +138,8 @@ class Reader:
         )
         self._child_job = child_job
         self._job = child_job.limit_child_memory(self._proc.pid, READER_MEMORY)
+        if self._job is None and os.name == "nt":
+            _LOG.warning("the map reader runs without a memory limit: Windows refused one")
         with _LIVE_LOCK:
             _LIVE.add(self)
 
@@ -153,8 +160,13 @@ class Reader:
         except (OSError, ValueError):
             raise ReaderFailed("the map reader ended before it was asked") from None
         frames: list[tuple[bytes, bytes]] = []
+        weight = 0
         while True:
             tag, size = struct.unpack(">cI", self._read(5))
+            weight += size if tag != b"S" else 0
+            if max(weight, size) > ANSWER_BYTES:
+                self.kill()
+                raise pbf.PbfError("a stretch of this file stands for far more objects than a map file's does")
             payload = self._read(size)
             if tag == b"S":
                 if on_progress is not None:
@@ -209,7 +221,7 @@ def readers_for(room_bytes: int | None, cpus: int | None) -> int:
 class _Pool:
     """Readers answering in the order asked, a bounded number of answers ahead."""
 
-    def __init__(self, n: int, workdir: Path, begin: dict[str, Any]) -> None:
+    def __init__(self, n: int, workdir: Path, begin: dict[str, Any], stopping: Callable[[], bool]) -> None:
         self.n = n
         self._idle: queue.SimpleQueue[Reader] = queue.SimpleQueue()
         self._all: list[Reader] = []
@@ -218,7 +230,7 @@ class _Pool:
             for _ in range(n):
                 r = Reader(workdir)
                 self._all.append(r)
-                r.ask({"op": "begin", **begin})
+                _ask_stoppable(r, {"op": "begin", **begin}, stopping, None)
                 self._idle.put(r)
         except BaseException:
             self.close()
@@ -278,6 +290,8 @@ class _Work:
         """Cut each file back to the entries the last commit counted. False when one is shorter: it cannot be gone on from."""
         self.close()
         for k, p in self.paths.items():
+            if p.is_symlink():  # never written through: what it points at is not ours
+                p.unlink()
             want = counts.get(k, 0) * 8
             have = p.stat().st_size if p.is_file() else 0
             if have < want:
@@ -327,21 +341,48 @@ _UPDATE = f"UPDATE osm_objects SET {', '.join(f'{c} = ?' for c in COLUMNS)} WHER
 _IN = 500
 
 
-def _rows_of(frames: list[tuple[bytes, bytes]]) -> list[list[Any]]:
-    """The rows of one answer, each shape put back in its place. A row of another width is refused: it was not written by our reader."""
-    rows: list[list[Any]] = []
-    fresh: list[list[Any]] = []
+class Row(NamedTuple):
+    """One object as its reader answered it: the columns it fills, and their values in that order."""
+
+    osm_id: int
+    kind: str
+    filled: tuple[int, ...]
+    values: list[Any]
+
+    def whole(self) -> tuple[Any, ...]:
+        """Every column of the table, the empty ones as None."""
+        out: list[Any] = [None] * len(COLUMNS)
+        for k, v in zip(self.filled, self.values, strict=True):
+            out[k] = v
+        return tuple(out)
+
+
+def _rows_of(frames: list[tuple[bytes, bytes]]) -> list[Row]:
+    """The rows of one answer, each geometry put back in its place. A row of another width is refused: it was not written by our reader."""
+    rows: list[Row] = []
+    fresh: list[Row] = []
     for tag, payload in frames:
         if tag == b"R":
-            fresh = json.loads(payload)
-            if any(len(r) != len(COLUMNS) for r in fresh):
-                raise ReaderFailed("the map reader's answer does not have this table's columns")
+            shapes, said = json.loads(payload)
+            alike = []
+            for shape in shapes:
+                filled = tuple(shape)
+                if list(filled) != sorted(set(filled)) or not {_ID, _KIND} <= set(filled) or not 0 <= filled[0] <= filled[-1] < len(COLUMNS):
+                    raise ReaderFailed("the map reader's answer does not have this table's columns")
+                alike.append((filled, filled.index(_ID) + 1, filled.index(_KIND) + 1, len(filled) + 1))
+            fresh = []
+            for one in said:
+                filled, at_id, at_kind, width = alike[one[0]]
+                if len(one) != width:
+                    raise ReaderFailed("the map reader's answer does not have this table's columns")
+                fresh.append(Row(one[at_id], one[at_kind], filled, one[1:]))
         elif tag == b"G":
             at = 0
             for r in fresh:
-                n = r[_GEOM]
-                if n is not None:
-                    r[_GEOM] = payload[at : at + n]
+                if _GEOM in r.filled:
+                    k = r.filled.index(_GEOM)
+                    n = r.values[k]
+                    r.values[k] = payload[at : at + n]
                     at += n
             if at != len(payload):
                 raise ReaderFailed("the map reader's shapes do not match its rows")
@@ -363,31 +404,31 @@ def _shared_with_others(sql, osm_type: str, ids: list[int], alpha3: str) -> dict
     return out
 
 
-def _insert(sql, rows: list[list[Any]]) -> int:
+def _insert(sql, rows: list[Row]) -> int:
     """Insert rows, those another country holds left out, and answer how many went in. An object fills about ten of the table's 130 columns,
     so rows filling the same ones go in together, naming only those: binding 120 empty values a row took over half of a read's time."""
-    alike: dict[tuple[int, ...], list[list[Any]]] = {}
+    alike: dict[tuple[int, ...], list[tuple[Any, ...]]] = {}
     for r in rows:
-        alike.setdefault(tuple([k for k, v in enumerate(r) if v is not None]), []).append(r)
+        alike.setdefault(r.filled, []).append(tuple(r.values))
     done = 0
     for filled, group in alike.items():
         names, marks = ", ".join([COLUMNS[k] for k in filled]), ", ".join("?" * len(filled))
         done += sql(
             f"INSERT OR IGNORE INTO osm_objects ({names}) VALUES ({marks})",  # noqa: S608  # nosec B608 # the table's own column names
-            list(map(itemgetter(*filled), group)),
+            group,
         ).rowcount
     return done
 
 
-def _put(state: dict[str, Any], sql, kind: int, rows: list[list[Any]], alpha3: str) -> None:
+def _put(state: dict[str, Any], sql, kind: int, rows: list[Row], alpha3: str) -> None:
     """Insert new rows; the ones another country holds are counted for it instead."""
     if not rows:
         return
     counts = state["counts"]
     for r in rows:
-        counts[r[_KIND]] = counts.get(r[_KIND], 0) + 1
+        counts[r.kind] = counts.get(r.kind, 0) + 1
     if _insert(sql, rows) != len(rows):
-        count_shared(sql, _TYPES[kind], {r[_ID]: r[_KIND] for r in rows}, alpha3, counts, state["shared"])
+        count_shared(sql, _TYPES[kind], {r.osm_id: r.kind for r in rows}, alpha3, counts, state["shared"])
 
 
 def count_shared(sql, osm_type: str, kinds: dict[int, str], alpha3: str, counts: dict[str, int], shared: dict[str, Any]) -> None:
@@ -401,6 +442,49 @@ def count_shared(sql, osm_type: str, kinds: dict[int, str], alpha3: str, counts:
             entry[osm_type] += 1
 
 
+@lru_cache(maxsize=4)
+def _border(rings: bytes) -> Border:
+    return Border(decode_rings(rings))
+
+
+def _take_shared(counts: dict[str, Any], lost_key: str, holder: str, gone: dict[str, set[int]], points, rings: bytes | None) -> bool:
+    """Move what ``holder`` gave up from ``counts["shared"]`` to ``counts[lost_key]``. True when something moved.
+
+    Relations are kept by id. Of nodes and ways only the number is kept, so those that lie inside this country's border are counted."""
+    entry = (counts.get("shared") or {}).get(holder)
+    if not entry:
+        return False
+    relations = gone["r"] & set(entry["r"])
+    entry["r"] = [i for i in entry["r"] if i not in relations]
+    lost = len(relations)
+    for t in "nw":
+        if entry[t] and points[t] and rings:
+            inside = _border(rings)
+            n = min(entry[t], sum(inside.contains(lat, lon) for lat, lon in points[t]))
+            entry[t] -= n
+            lost += n
+    counts[lost_key] = counts.get(lost_key, 0) + lost
+    return lost > 0
+
+
+def _tell_the_others(s, alpha3: str, gone: list[tuple[str, int, float | None, float | None]]) -> None:
+    """Objects this country no longer holds, which another country may count as stored here: that country now misses them, and its row says
+    so. Both its own counts and those of a read of it that is not finished are corrected."""
+    from src.osm.lane_models import OsmCountry
+
+    ids: dict[str, set[int]] = {t: {i for typ, i, _a, _o in gone if typ == t} for t in _TYPES}
+    points = {t: [(a, o) for typ, _i, a, o in gone if typ == t and a is not None and o is not None] for t in "nw"}
+    for other in s.query(OsmCountry).filter(OsmCountry.alpha3 != alpha3):
+        counts, blob = _loads(other.counts_json), _loads(other.blob_json)
+        if _take_shared(counts, "missing", alpha3, ids, points, other.border_rings):
+            other.counts_json = json.dumps(counts, sort_keys=True)
+        state = blob.get(STATE_KEY)
+        if isinstance(state, dict) and state.get("border"):
+            rings = bytes.fromhex(state["border"]["rings_hex"])
+            if _take_shared(state, "lost", alpha3, ids, points, rings):
+                other.blob_json = json.dumps(blob, sort_keys=True)
+
+
 def _drop(sql, ids: list[int]) -> None:
     """Delete objects by row id, with their boxes on the map."""
     if not ids:
@@ -411,8 +495,9 @@ def _drop(sql, ids: list[int]) -> None:
     sql("DELETE FROM osm_objects WHERE id = ?", values)
 
 
-def _renew(state: dict[str, Any], sql, kind: int, rows: list[list[Any]], alpha3: str, last: int | None) -> None:
+def _renew(state: dict[str, Any], s, kind: int, rows: list[Row], alpha3: str, last: int | None) -> None:
     """Bring the stored objects of one stretch of ids (above the last piece's, up to ``last``; None = to the end) to this file's rows."""
+    sql = runner(s)
     osm_type = _TYPES[kind]
     after = state["compared"][osm_type]
     if last is None:
@@ -430,18 +515,19 @@ def _renew(state: dict[str, Any], sql, kind: int, rows: list[list[Any]], alpha3:
     }
     changes = state["changes"]
     held = state["held"]  # what each kind gains or loses here, so the country's own counts stay true while the read runs (a backup compares them)
-    new: list[list[Any]] = []
+    new: list[Row] = []
     changed: list[tuple[Any, ...]] = []
     for row in rows:
-        old = stored.pop(row[_ID], None)
+        old = stored.pop(row.osm_id, None)
         if old is None:
             new.append(row)
             continue
-        state["counts"][row[_KIND]] = state["counts"].get(row[_KIND], 0) + 1
-        if tuple(old[1:]) != tuple(row):
-            changed.append((*row, old[0]))
+        state["counts"][row.kind] = state["counts"].get(row.kind, 0) + 1
+        now = row.whole()
+        if tuple(old[1:]) != now:
+            changed.append((*now, old[0]))
             held[old[1 + _KIND]] = held.get(old[1 + _KIND], 0) - 1
-            held[row[_KIND]] = held.get(row[_KIND], 0) + 1
+            held[row.kind] = held.get(row.kind, 0) + 1
     if changed:
         sql(_UPDATE, changed)
     gone = [r[0] for r in stored.values()]
@@ -451,6 +537,7 @@ def _renew(state: dict[str, Any], sql, kind: int, rows: list[list[Any]], alpha3:
         top = sql("SELECT max(id) FROM osm_objects").scalar()
         if top in gone:
             state["delete_last"].append(top)
+        _tell_the_others(s, alpha3, [(osm_type, r[1 + _ID], r[1 + _LAT], r[1 + _LON]) for r in stored.values()])
         for r in stored.values():
             if r[0] != top:
                 held[r[1 + _KIND]] = held.get(r[1 + _KIND], 0) - 1
@@ -523,6 +610,15 @@ def forget(alpha3: str) -> None:
     _Work(data_dir() / "osm_work", alpha3).remove()
 
 
+def _all_lost(counts: dict[str, Any], lost_key: str, holder: str) -> bool:
+    """Everything ``counts`` says is stored with ``holder`` is going: counted as lost. True when there was an entry."""
+    entry = (counts.get("shared") or {}).pop(holder, None)
+    if entry is None:
+        return False
+    counts[lost_key] = counts.get(lost_key, 0) + entry["n"] + entry["w"] + len(entry["r"])
+    return True
+
+
 def clear(alpha3: str, *, stopping: Callable[[], bool] = lambda: False) -> int:
     """Remove a first read that did not finish: its objects, its row and its work files. Returns how many objects went.
 
@@ -539,12 +635,16 @@ def clear(alpha3: str, *, stopping: Callable[[], bool] = lambda: False) -> int:
         if row.status == "complete":
             raise ReadRefused("this country is read; only a read that did not finish can be removed here")
         _clear_derived(s, alpha3)
+        # The place reached goes with the first of them: a removal that stops half way must not leave a read that seems to go on.
+        blob = _loads(row.blob_json)
+        blob.pop(STATE_KEY, None)
+        row.blob_json = json.dumps(blob, sort_keys=True) if blob else None
         for other in s.query(OsmCountry).filter(OsmCountry.alpha3 != alpha3):
-            counts = _loads(other.counts_json)
-            lost = (counts.get("shared") or {}).pop(alpha3, None)
-            if lost is not None:
-                counts["missing"] = counts.get("missing", 0) + lost["n"] + lost["w"] + len(lost["r"])
+            counts, blob = _loads(other.counts_json), _loads(other.blob_json)
+            if _all_lost(counts, "missing", alpha3):
                 other.counts_json = json.dumps(counts, sort_keys=True)
+            if isinstance(blob.get(STATE_KEY), dict) and _all_lost(blob[STATE_KEY], "lost", alpha3):
+                other.blob_json = json.dumps(blob, sort_keys=True)
     removed = 0
     while True:
         if stopping():
@@ -596,12 +696,14 @@ def read_country(
     stopping: Callable[[], bool] = lambda: False,
     on_progress: Callable[[str, int, int, int], None] | None = None,
     free_disk: Callable[[Path], int] = lambda p: shutil.disk_usage(p).free,
+    on_complete: Callable[[IngestReport], None] | None = None,
 ) -> IngestReport:
     """Read ``country`` out of ``extract_path`` into ``osm.db``, or go on with a read of the same file that stopped.
 
     ``on_progress(phase, done, total, kept)``: ``look`` (finding the pieces), ``read`` (bytes of the file gone through) and
     ``index``. Raises :class:`ReadStopped` when ``stopping`` says so: everything committed stays, and the next call goes on.
     A read of a country already complete compares and keeps it readable; a first read shows nothing until it ends.
+    ``on_complete(report)`` is called once the objects stand, before the indexes: those can be stopped, and the read is then still done.
     """
     from src.osm.lane_models import OsmCountry, osm_objects_table
     from src.osm.reader import memory_room
@@ -725,33 +827,40 @@ def read_country(
                 pool = _Pool(min(n, len(requests)), work_dir, {
                     "path": str(path), "alpha3": alpha3, "leave_out": out_kinds, "rings_hex": facts["rings_hex"],
                     "relation_id": facts["relation_id"], "tag_columns": list(TAG_COLUMNS), "work": work.config(),
-                })
+                }, stopping)
                 for req, frames in pool.answers(requests, stopping):
-                    if free_disk(work_dir) < KEEP_FREE:
-                        raise DiskFull("the disk is almost full; free some space, then continue")
+                    if free_disk(work_dir) < KEEP_FREE + 2 * sum(len(p) for _t, p in frames):
+                        raise DiskFull(DISK_FULL)
                     _commit_piece(state, kind, req["end"], frames, alpha3, work, save)
                     tell("read", req["end"], file["bytes"], sum(state["counts"].get(k, 0) for k in T.KINDS))
             # The kind is finished: in a second read, what is stored past the last id of this file is gone.
             with lane_work(), store.lane_session("osm") as s:
                 if state["renewal"]:
-                    _renew(state, runner(s), kind, [], alpha3, None)
+                    _renew(state, s, kind, [], alpha3, None)
                 state["kind"], state["last_id"] = kind + 1, None
                 save(s.query(OsmCountry).filter_by(alpha3=alpha3).one())
+        if _file_facts(path, hdr.replication_sequence) != file:
+            raise FileChanged("the file changed while it was being read; read it again")
         _finish(state, alpha3, path, hdr, rings, report, spent())
     except ReadStopped:
         raise
     except Exception as exc:
         report.status, report.error = "failed", record_text(exc, typed=True)
         _LOG.warning("reading %s out of %s stopped: %s", alpha3, path.name, report.error)
-        _record_failure(alpha3, state, report.error)
+        useless = isinstance(exc, pbf.PbfError | FileChanged | BorderError)
+        _record_failure(alpha3, state, report.error, useless=useless)
+        if useless:
+            work.remove()
         raise
     finally:
         if pool is not None:
             pool.close()
         work.close()
     work.remove()
+    if on_complete is not None:
+        on_complete(report)
     tell("index", file["bytes"], file["bytes"], sum(state["counts"].get(k, 0) for k in T.KINDS))
-    _build_indexes(alpha3, report, stopping)
+    _build_indexes(alpha3, report, stopping, lambda: free_disk(work_dir))
     return report
 
 
@@ -801,7 +910,7 @@ def _commit_piece(state: dict[str, Any], kind: int, end: int, frames, alpha3: st
     first, last = said["first"], said["last"]
     if first is not None and state["last_id"] is not None and first <= state["last_id"]:
         raise NotInOrder("this file does not list its objects by ascending id")
-    kept = array("q", (r[_ID] for r in rows))
+    kept = array("q", (r.osm_id for r in rows))
     for tag, payload in frames:
         if tag == b"I":
             work.add("ids", payload)
@@ -813,12 +922,11 @@ def _commit_piece(state: dict[str, Any], kind: int, end: int, frames, alpha3: st
         work.add("kept_nodes" if kind == NODE else "kept_ways", array("q", sorted(kept)).tobytes())
     work.flush()
     with lane_work(), store.lane_session("osm") as s:
-        sql = runner(s)
         if state["renewal"]:
             if last is not None:
-                _renew(state, sql, kind, rows, alpha3, last)
+                _renew(state, s, kind, rows, alpha3, last)
         else:
-            _put(state, sql, kind, rows, alpha3)
+            _put(state, runner(s), kind, rows, alpha3)
         for k, v in said["counts"].items():
             if k not in T.KINDS:
                 state["counts"][k] = state["counts"].get(k, 0) + v
@@ -838,6 +946,8 @@ def _finish(state: dict[str, Any], alpha3: str, path: Path, hdr, rings: bytes, r
         counts["shared"] = state["shared"]
     if state["leave_out"]:
         counts["left_out_kinds"] = state["leave_out"]
+    if state.get("lost"):  # the country holding them gave them up while this one was being read
+        counts["missing"] = state["lost"]
     facts = {k: v for k, v in state["border"].items() if k != "rings_hex"}
     report.counts, report.border, report.status, report.seconds = counts, facts, "complete", seconds
     report.blob = {"objects": sum(counts.get(k, 0) for k in T.KINDS), "extended_bytes": state["counts"].get("extended_bytes", 0)}
@@ -865,8 +975,9 @@ def _finish(state: dict[str, Any], alpha3: str, path: Path, hdr, rings: bytes, r
             row.name = report.name
 
 
-def _record_failure(alpha3: str, state: dict[str, Any], error: str | None) -> None:
-    """A first read that failed says so on its row; a country already read stays as it was. What was committed can be gone on from."""
+def _record_failure(alpha3: str, state: dict[str, Any], error: str | None, *, useless: bool) -> None:
+    """A first read that failed says so on its row; a country already read stays as it was. What was committed can be gone on from,
+    unless the file is ``useless``: then a first read forgets its place, and a second one keeps it as the mark that it is half done."""
     from src.osm.lane_models import OsmCountry
     from src.versioned import store
 
@@ -875,22 +986,44 @@ def _record_failure(alpha3: str, state: dict[str, Any], error: str | None) -> No
             row = s.query(OsmCountry).filter_by(alpha3=alpha3).one_or_none()
             if row is not None and not state["renewal"]:
                 row.status, row.error = "failed", error
+                if useless:
+                    row.blob_json = None
     except Exception as exc:  # noqa: BLE001 - the read's own failure is the one to raise
         log_failure(_LOG, f"the {alpha3} read's failure was not recorded", exc, level=logging.WARNING)
 
 
-def _build_indexes(alpha3: str, report: IngestReport, stopping: Callable[[], bool]) -> None:
+def watch_disk(stopping: Callable[[], bool], free: Callable[[], int]) -> tuple[Callable[[], bool], Callable[[], Exception]]:
+    """``stopping`` that also stops when the disk is almost full, and what to raise after it did: :class:`DiskFull`, or the stop asked for."""
+    full = False
+
+    def check() -> bool:
+        nonlocal full
+        full = full or free() < KEEP_FREE
+        return full or stopping()
+
+    return check, lambda: DiskFull(DISK_FULL) if full else ReadStopped()
+
+
+def free_where_the_map_is() -> int:
+    """Free bytes on the disk that holds the map data."""
+    from src.paths import data_dir
+
+    return shutil.disk_usage(data_dir()).free
+
+
+def _build_indexes(alpha3: str, report: IngestReport, stopping: Callable[[], bool], free: Callable[[], int]) -> None:
     """The indexes the search, the geocoder and the map read, as the cut and the daily update build them. Stopped or failed, the read
     stands and the indexes read as not built (``places.refresh_indexes`` builds what is missing)."""
     from src.osm.places import build_search_index
     from src.osm.places_summary import build_quietly
     from src.osm.view import build_view_index
 
+    check, ending = watch_disk(stopping, free)
     for what, build in (("search_index", build_search_index), ("view_index", build_view_index)):
         try:
-            setattr(report, what, build(alpha3, stopping=stopping))
+            setattr(report, what, build(alpha3, stopping=check))
         except LaneStopped:
-            raise ReadStopped from None
+            raise ending() from None
         except Exception as exc:  # noqa: BLE001 - the read is complete; only its index is missing
             log_failure(_LOG, f"the {alpha3} {what} was not built", exc, level=logging.WARNING)
     build_quietly(alpha3)

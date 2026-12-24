@@ -9842,5 +9842,11 @@
   "The map data already stands at a later date than this file. Download the file again to read a newer one.": "Os dados do mapa já são mais recentes do que este arquivo. Baixe-o de novo para ler um mais recente.",
   "This country is being read from its file. Update it when that has ended.": "Este país está sendo lido do seu arquivo. Atualize-o quando isso terminar.",
   "There is nothing unfinished to remove for this country.": "Não há nada inacabado para remover deste país.",
-  "Estimated from reads on a test computer (4 processor cores, 15 GB of memory, solid-state disk) and from how much OpenStreetMap data each country holds, sampled from the planet file of December 2026. Corrected by this computer's own reads once there are some.": "Estimado a partir de leituras em um computador de teste (4 núcleos, 15 GB de memória, disco SSD) e da quantidade de dados OpenStreetMap de cada país, amostrada do arquivo do planeta de dezembro de 2026. É corrigido pelas leituras deste computador assim que existirem."
+  "Estimated from reads on a test computer (4 processor cores, 15 GB of memory, solid-state disk) and from how much OpenStreetMap data each country holds, sampled from the planet file of December 2026. Corrected by this computer's own reads once there are some.": "Estimado a partir de leituras em um computador de teste (4 núcleos, 15 GB de memória, disco SSD) e da quantidade de dados OpenStreetMap de cada país, amostrada do arquivo do planeta de dezembro de 2026. É corrigido pelas leituras deste computador assim que existirem.",
+  "Prepare the search and the map": "Preparar a busca e o mapa",
+  "This country is read. Its search and its map are still to be prepared from it.": "Este país já foi lido. Falta preparar a busca e o mapa dele.",
+  "The reading of this country did not finish. Continue the reading, then update.": "A leitura deste país não terminou. Continue a leitura e depois atualize-o.",
+  "There is not enough free disk to read this country. Free some space, then read it.": "Não há espaço livre suficiente no disco para ler este país. Libere espaço e depois leia-o.",
+  "The search and the map of this country are ready.": "A busca e o mapa deste país estão prontos.",
+  "Preparing the search and the map of {country}": "Preparando a busca e o mapa: {country}"
 }

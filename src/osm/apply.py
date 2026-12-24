@@ -58,7 +58,7 @@ from sqlalchemy.orm import Session
 
 from src.monitoring.secret_scrub import log_failure, record_text
 from src.osm import tags as T
-from src.osm.block_read import can_read, forget, left_out, read_country, unfinished
+from src.osm.block_read import DiskFull, can_read, forget, left_out, read_country, unfinished
 from src.osm.changes import OscChange, parse_osc, tag_changes
 from src.osm.geometry import (
     Border,
@@ -166,8 +166,10 @@ class UpdateReport:
 #: :func:`rebaseline`; the download is the caller's, under its consent). ``refused``: a gate stopped it, named in ``reason``.
 #: ``superseded``: the country was cut or updated by something else mid-run, so the file was not applied. ``unavailable``: the network or the mirror failed. ``stopped``: the budget the caller gave ran out. ``failed``: a change file would
 #: not parse (the transaction was rolled back). ``not-ready``: this country cannot be updated as it is (see ``reason``).
+#: ``read-unfinished``: a second reading of its extract stopped part way, and has to end first.
 OUTCOMES = (
     "current", "applied", "rebaseline_needed", "refused", "unavailable", "stopped", "failed", "not-ready", "mirror-unreadable", "superseded",
+    "read-unfinished",
 )
 
 
@@ -625,6 +627,11 @@ def update_country(
         if row is None or row.status != "complete":
             report.outcome, report.reason = "not-ready", "this country has no finished cut to update"
             return report
+        begun = unfinished(row)
+        if begun is not None and begun["at"]:
+            # Its objects stand at two dates. A daily file on top would give it a position that only half of them have.
+            report.outcome, report.reason = "read-unfinished", "a second reading of this country's extract stopped part way"
+            return report
         region = region_of(row.extract_name)
         pos, pos_ts = _position(row)
         rings, relation_id = row.border_rings, row.relation_id
@@ -677,9 +684,8 @@ def update_country(
     with store.lane_session("osm") as s:
         country_row = s.query(OsmCountry).filter_by(alpha3=alpha3).one()
         _sync_cursor(s, alpha3, country_row)
-        half_read = unfinished(country_row) is not None
-    if half_read:
-        # A second read of the extract stopped part way. The objects are about to move, so what it had compared no longer stands.
+    if begun:
+        # A second read that had not reached its first piece: nothing of it stands, and the objects are about to move under it.
         forget(alpha3)
     border = Border(decode_rings(rings))
     work.mkdir(parents=True, exist_ok=True)
@@ -789,7 +795,8 @@ class RebaselineRefused(ValueError):
 
 
 def rebaseline(
-    country: str, extract_path: str | Path, *, reason: str, reader: str | None = None, cut: Callable[[], IngestReport] | None = None
+    country: str, extract_path: str | Path, *, reason: str, reader: str | None = None,
+    cut: Callable[[Callable[[IngestReport], None]], IngestReport] | None = None,
 ) -> dict:
     """Cut ``country`` again from a fresh extract and PUBLISH that the change files between the old position and the new one were not applied.
 
@@ -800,7 +807,8 @@ def rebaseline(
 
     The cut reads the file piece by piece (``block_read.read_country``: the country stays readable meanwhile) with the kinds this country
     is read without left out again; a file that cannot be read that way, or a ``reader`` asked for by name, is cut whole. ``cut`` replaces
-    it for a caller with its own stop and progress.
+    it for a caller with its own stop and progress; it is given what to call once the objects stand (``read_country``'s ``on_complete``),
+    so the gap is published even when the indexes after it are stopped.
 
     Returns ``{"alpha3", "from_sequence", "to_sequence", "reason", "report"}``; ``report`` is the cut's own :class:`IngestReport` dict.
     """
@@ -826,22 +834,34 @@ def rebaseline(
                 kinds_out = left_out(row)
     if old_pos is not None and hdr.replication_sequence <= old_pos:
         raise RebaselineRefused("this extract is not newer than the data already applied, so cutting it again would move the country back")
+    new_pos = str(hdr.replication_sequence)
+    cut_done: list[IngestReport] = []
+
+    def publish(report: IngestReport) -> None:
+        with store.lane_session("osm") as s:
+            feed = feed_name(alpha3)
+            stored = feedmod.stored_token(s, feed)
+            gap = None
+            if old_pos is not None:
+                gap = GapReport(
+                    reason="retention", from_token=str(old_pos), to_token=new_pos, from_time=old_ts, to_time=hdr.replication_timestamp
+                )
+            feedmod.record_batch(s, ChangeBatch(feed=feed, next_token=new_pos, resumed_from=stored, gap=gap))
+        cut_done.append(report)
+
     if cut is not None:
-        rep = cut()
+        rep = cut(publish)
     elif reader is None and can_read(Path(extract_path)):
-        rep = read_country(extract_path, alpha3, leave_out=kinds_out)
+        try:
+            rep = read_country(extract_path, alpha3, leave_out=kinds_out, on_complete=publish)
+        except DiskFull as exc:
+            if not cut_done:
+                raise
+            rep = cut_done[0]  # the country is cut and published; its indexes read as not built, and the page offers to build them
+            log_failure(_LOG, f"the {alpha3} indexes were not built", exc, level=logging.WARNING)
     else:
         rep = ingest_country(extract_path, alpha3, reader=reader)
-    with store.lane_session("osm") as s:
-        feed = feed_name(alpha3)
-        stored = feedmod.stored_token(s, feed)
-        new_pos = str(hdr.replication_sequence)
-        gap = None
-        if old_pos is not None:
-            gap = GapReport(
-                reason="retention", from_token=str(old_pos), to_token=new_pos, from_time=old_ts, to_time=hdr.replication_timestamp
-            )
-        feedmod.record_batch(s, ChangeBatch(feed=feed, next_token=new_pos, resumed_from=stored, gap=gap))
+        publish(rep)
     _LOG.info("%s re-baselined from a fresh extract (%s)", alpha3, reason)
     return {
         "alpha3": alpha3,

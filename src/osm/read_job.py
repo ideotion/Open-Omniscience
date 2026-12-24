@@ -52,6 +52,8 @@ REFUSALS = {
     "updating": "This country is being updated with the daily files. Read it when that has ended.",
     "older": "The map data already stands at a later date than this file. Download the file again to read a newer one.",
     "reading": "This country is being read from its file. Update it when that has ended.",
+    "no-room": "There is not enough free disk to read this country. Free some space, then read it.",
+    "ready": "The search and the map of this country are ready.",
     "nothing": "There is nothing unfinished to remove for this country.",
 }
 
@@ -161,6 +163,8 @@ def request_read(country: str, *, buildings: bool | None = None) -> dict[str, An
     if buildings is not None:
         set_buildings(cc, buildings)
     leave_out = () if buildings_wanted(cc) else ("building",)
+    if not _has_room(cc, alpha3, found[1]):
+        raise ReadNotStarted("no-room")
     try:
         if found[1].stat().st_size == 0:
             raise ReadNotStarted("file-damaged")
@@ -187,6 +191,40 @@ def request_after_download(country: str, *, buildings: bool | None = None) -> di
     if extract_on_disk(cc) is not None:
         return request_read(country)
     return {"alpha2": alpha2, "state": "waiting", "started": False}
+
+
+def _has_room(cc: str, alpha3: str, path: Path) -> bool:
+    """False when the disk cannot hold what a first read is estimated to need. A country begun or read already holds most of it, so only
+    the floor that stops a running read counts for it; so does a country with no estimate."""
+    from src.osm import block_read, read_cost
+    from src.osm.lane_models import OsmCountry
+    from src.versioned import store
+
+    held = None
+    if store.lane_exists("osm"):
+        with store.lane_session("osm") as s:
+            held = s.query(OsmCountry.status).filter_by(alpha3=alpha3).scalar()
+    try:
+        est = None if held is not None else read_cost.estimate(cc, path.stat().st_size, readers=1, speed=None)
+        return block_read.free_where_the_map_is() >= block_read.KEEP_FREE + (est["disk_bytes"] if est else 0)
+    except OSError:
+        return True  # neither size can be asked: the read's own checks say what is wrong
+
+
+def request_indexes(country: str) -> dict[str, Any]:
+    """Build the search and the map of a country that is read and whose indexes are not (a stop, or a full disk, while they were built).
+    The extract is not needed, so it may be gone."""
+    from src.osm.completeness import countries
+    from src.osm.ingest import country_codes
+
+    alpha2, alpha3 = country_codes(country)
+    if is_reading(alpha3):
+        return {**_public(alpha3), "started": False}
+    if not any(c["alpha3"] == alpha3 and c["indexes_missing"] for c in countries()):
+        raise ReadNotStarted("ready")
+    if _being_updated(alpha3):
+        raise ReadNotStarted("updating")
+    return _enqueue(alpha2, alpha3, "index")
 
 
 def request_clear(country: str) -> dict[str, Any]:
@@ -244,9 +282,25 @@ def note_download_done(code: str) -> list[str]:
             started.append(cc)
         except ReadNotStarted as exc:
             _LOG.info("osm: %s was not read after its download: %s", cc.upper(), exc.kind)
+            _note_refusal(cc, exc.kind)
         except Exception as exc:  # noqa: BLE001 - one country must not keep the others from starting
             log_failure(_LOG, f"osm: {cc.upper()} could not be read after its download", exc, level=logging.WARNING)
     return started
+
+
+def _note_refusal(cc: str, kind: str) -> None:
+    """The read asked for with a download did not start: the wish ends, and the page says why where the button is."""
+    from src.osm.ingest import country_codes
+
+    alpha2, alpha3 = country_codes(cc)
+    _set_in_list("osm_read_after_download", cc, False)
+    with _LOCK:
+        if (_JOBS.get(alpha3) or {}).get("state") not in ("queued", "running"):
+            now = _now()
+            _JOBS[alpha3] = {
+                "alpha2": alpha2, "alpha3": alpha3, "what": "read", "state": "done", "queued_at": now, "started_at": None,
+                "finished_at": now, "phase": None, "done": 0, "total": None, "kept": 0, "outcome": kind, "_args": {},
+            }
 
 
 def _file_is_older(alpha3: str, sequence: int | None, leave_out: tuple[str, ...]) -> bool:
@@ -366,6 +420,9 @@ def _one(ctx: JobContext, job: dict[str, Any]) -> str:
                 job["phase"] = "clear"
             block_read.clear(alpha3, stopping=stopping)
             return "removed"
+        if job["what"] == "index":
+            _build_missing_indexes(stopping, progress)
+            return "read"
         _read(job, stopping, progress)
         return "read"
     except (block_read.ReadStopped, LaneStopped):
@@ -387,10 +444,22 @@ def _one(ctx: JobContext, job: dict[str, Any]) -> str:
         return "failed"
 
 
+def _build_missing_indexes(stopping, progress) -> None:
+    from src.osm import block_read
+    from src.osm.lane_work import LaneStopped
+    from src.osm.places import refresh_indexes
+
+    progress("index", 0, 0, 0)
+    check, ending = block_read.watch_disk(stopping, block_read.free_where_the_map_is)
+    try:
+        refresh_indexes(stopping=check)
+    except LaneStopped:
+        raise ending() from None
+
+
 def _read(job: dict[str, Any], stopping, progress) -> None:
     from src.osm import apply, block_read, pbf
     from src.osm.lane_models import OsmCountry
-    from src.osm.places import refresh_indexes
     from src.versioned import store
 
     alpha3, path = job["alpha3"], job["_args"]["path"]
@@ -409,13 +478,14 @@ def _read(job: dict[str, Any], stopping, progress) -> None:
                 position = row.diff_sequence if row.diff_sequence is not None else row.extract_sequence
                 stands = (position, same, row.finished_at is not None)
 
-    def cut():
-        return block_read.read_country(path, alpha3, leave_out=leave_out, stopping=stopping, on_progress=progress)
+    def cut(on_complete=None):
+        return block_read.read_country(
+            path, alpha3, leave_out=leave_out, stopping=stopping, on_progress=progress, on_complete=on_complete
+        )
 
     if stands is not None and stands[1]:
         # Read already, whole: only the indexes can be missing (the read was stopped while it built them).
-        progress("index", 0, 0, 0)
-        refresh_indexes(stopping=stopping)
+        _build_missing_indexes(stopping, progress)
     elif stands is not None and stands[0] is not None and sequence is not None and sequence > stands[0]:
         # The days between were not seen as changes, and that is published with the cut (row 783).
         apply.rebaseline(alpha3, path, reason="read again from a newer file", cut=cut)
@@ -431,7 +501,7 @@ def _public(alpha3: str) -> dict[str, Any]:
         job = dict(_JOBS[alpha3])
     out = {k: v for k, v in job.items() if not k.startswith("_")}
     if out["outcome"]:
-        out["sentence"] = OUTCOME_SENTENCES[out["outcome"]]
+        out["sentence"] = OUTCOME_SENTENCES.get(out["outcome"]) or REFUSALS[out["outcome"]]
     if out["phase"] == "read" and out["total"]:
         out["percent"] = round(100.0 * out["done"] / out["total"], 1)
     return out

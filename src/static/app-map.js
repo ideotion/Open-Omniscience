@@ -3570,7 +3570,8 @@
     // Two buttons, and nothing starts by itself: "Read into the map" for a file that is here, "Download and read"
     // for one that is not (the region download above, behind the one online consent, with the wish to read it noted
     // beside it). The time and the disk are shown before either is pressed, as the estimates they are. A read stops
-    // on its own button and goes on from there; an unfinished first read can be removed.
+    // on its own button and goes on from there; an unfinished first read can be removed. A read that ended before its
+    // search and map were built offers to build them, with or without the file.
     let _osmReads = {}, _osmReadTimer = null;
     function _osmReadLive(j) { return !!j && (j.state === "running" || j.state === "queued"); }
     async function _osmLoadReads() {
@@ -3637,10 +3638,11 @@
       const same = c && !first && !unfinished && !c.missing && c.extract_bytes === r.file_bytes
         && (c.left_out || []).includes("building") === (r.buildings === false);
       if (r.on_disk && !same) out.push(btn(unfinished ? "Continue reading" : c && !first ? "Read again" : "Read into the map", "osmReadStart", c && !first && !unfinished ? " secondary" : ""));
-      else if (!r.on_disk && r.extract && !(c && !first)) {
+      else if (!r.on_disk && r.extract && (!c || first || unfinished)) {
         const d = _osmDlByCode()[r.extract.code];
         if (!d || d.status !== "error") out.push(btn("Download and read", "osmDownloadAndRead", ""));
       }
+      if (c && !unfinished && c.indexes_missing) out.push(btn("Prepare the search and the map", "osmReadIndexes", "", "This country is read. Its search and its map are still to be prepared from it."));
       if (first) out.push(btn("Remove what was read", "osmReadClear", " secondary", "Removes the unfinished read of this country and frees the disk it uses."));
       return out.join(" ");
     }
@@ -3672,6 +3674,7 @@
       loadOsmPicker();
     }
     function osmReadStart(cc, btn) { return _osmReadAct(btn, `/api/osm/countries/${encodeURIComponent(cc)}/read`); }
+    function osmReadIndexes(cc, btn) { return _osmReadAct(btn, `/api/osm/countries/${encodeURIComponent(cc)}/read`, { indexes_only: true }); }
     function osmReadStop(cc, btn) { return _osmReadAct(btn, `/api/osm/countries/${encodeURIComponent(cc)}/read/stop`); }
     function osmReadClear(cc, btn) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);

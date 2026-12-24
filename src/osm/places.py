@@ -289,7 +289,7 @@ def search_names(q: str, limit: int = 8) -> dict:
         # search: BM25 favours the SHORTEST document, and a town carrying its name in five languages is a long one, so on a
         # real extract (Liechtenstein, 2013) a post office called "Vaduz" outranked the capital, which came 16th of 16.
         ids = [r[0] for r in s.execute(
-            text("SELECT osm_names.object_id FROM osm_names JOIN osm_objects o ON o.id = osm_names.object_id "  # nosec B608 # sc is placeholders built by _scope_sql; values are bound
+            text("SELECT osm_names.object_id FROM osm_names JOIN osm_objects o ON o.id = osm_names.object_id AND o.country_alpha3 = osm_names.alpha3 "  # nosec B608 # sc is placeholders built by _scope_sql; values are bound
                  f"WHERE osm_names MATCH :m AND osm_names.{sc} ORDER BY o.notable DESC, osm_names.rank LIMIT :n"),
             {"m": m, "n": int(limit), **sp},
         )]

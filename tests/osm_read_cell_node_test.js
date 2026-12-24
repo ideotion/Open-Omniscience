@@ -33,7 +33,7 @@ function extract(name) {
 }
 
 const NAMES = ["_osmReadLive", "_osmDuration", "_osmReadEstimate", "_osmReadPill", "_osmReadButtons", "_osmReadNotes", "_osmPickLaneCell",
-  "_osmReadAct", "osmReadStart", "osmReadStop", "osmReadClear", "osmDownloadAndRead"];
+  "_osmReadAct", "osmReadStart", "osmReadStop", "osmReadClear", "osmReadIndexes", "osmDownloadAndRead"];
 
 function build(lang, { lane = {}, reads = {}, downloads = {}, online = true, confirmed = true } = {}) {
   const loc = LOCALE(lang);
@@ -96,6 +96,21 @@ const buttons = (html) => [...html.matchAll(/data-on-click="(\w+)\(/g)].map((m) 
     assert(buttons(cell({ left_out: ["building"] }, { buildings: false })).length === 0, "that choice, read");
     const gone = cell({ missing: 12 }, {});
     assert(buttons(gone).join() === "osmReadStart" && gone.includes("12 objects went with a country that was removed"), gone);
+  });
+
+  await test("a second read that stopped can go on, and with its file deleted the file is offered again", () => {
+    const lane = { AUT: { alpha3: "AUT", status: "complete", unfinished: true, percent_read: 40, extract_bytes: 100, counts: {} } };
+    assert(buttons(build("en", { lane })._osmPickLaneCell({ ...ROW, on_disk: true })).join() === "osmReadStart", "goes on");
+    assert(buttons(build("en", { lane })._osmPickLaneCell(ROW)).join() === "osmDownloadAndRead", "no way out without the file");
+  });
+
+  await test("a country whose search and map were not finished offers to prepare them, file or no file", async () => {
+    const lane = { AUT: { alpha3: "AUT", status: "complete", extract_bytes: 100, indexes_missing: true, counts: {} } };
+    assert(buttons(build("en", { lane })._osmPickLaneCell(ROW)).join() === "osmReadIndexes", "no file");
+    const b = build("en", { lane });
+    assert(buttons(b._osmPickLaneCell({ ...ROW, on_disk: true })).join() === "osmReadIndexes", "the same file");
+    await b.osmReadIndexes("at", {});
+    assert(b.asked.length === 0 && JSON.stringify(b.calls) === JSON.stringify([["POST", "/api/osm/countries/at/read", { indexes_only: true }]]), JSON.stringify(b.calls));
   });
 
   await test("objects stored with a neighbour are said, with the neighbour's name escaped", () => {

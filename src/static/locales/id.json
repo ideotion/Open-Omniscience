@@ -9842,5 +9842,11 @@
   "The map data already stands at a later date than this file. Download the file again to read a newer one.": "Data peta sudah lebih baru daripada berkas ini. Unduh lagi berkasnya untuk membaca yang lebih baru.",
   "This country is being read from its file. Update it when that has ended.": "Negara ini sedang dibaca dari berkasnya. Perbarui setelah itu selesai.",
   "There is nothing unfinished to remove for this country.": "Tidak ada yang belum selesai untuk dihapus dari negara ini.",
-  "Estimated from reads on a test computer (4 processor cores, 15 GB of memory, solid-state disk) and from how much OpenStreetMap data each country holds, sampled from the planet file of December 2026. Corrected by this computer's own reads once there are some.": "Diperkirakan dari pembacaan di komputer uji (4 inti prosesor, memori 15 GB, disk SSD) dan dari banyaknya data OpenStreetMap tiap negara, disampel dari berkas planet Desember 2026. Dikoreksi oleh pembacaan komputer ini sendiri setelah ada."
+  "Estimated from reads on a test computer (4 processor cores, 15 GB of memory, solid-state disk) and from how much OpenStreetMap data each country holds, sampled from the planet file of December 2026. Corrected by this computer's own reads once there are some.": "Diperkirakan dari pembacaan di komputer uji (4 inti prosesor, memori 15 GB, disk SSD) dan dari banyaknya data OpenStreetMap tiap negara, disampel dari berkas planet Desember 2026. Dikoreksi oleh pembacaan komputer ini sendiri setelah ada.",
+  "Prepare the search and the map": "Siapkan pencarian dan peta",
+  "This country is read. Its search and its map are still to be prepared from it.": "Negara ini sudah dibaca. Pencarian dan petanya masih harus disiapkan.",
+  "The reading of this country did not finish. Continue the reading, then update.": "Pembacaan negara ini belum selesai. Lanjutkan membaca, lalu perbarui.",
+  "There is not enough free disk to read this country. Free some space, then read it.": "Ruang disk yang kosong tidak cukup untuk membaca negara ini. Kosongkan ruang, lalu baca.",
+  "The search and the map of this country are ready.": "Pencarian dan peta negara ini sudah siap.",
+  "Preparing the search and the map of {country}": "Menyiapkan pencarian dan peta {country}"
 }

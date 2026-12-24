@@ -64,6 +64,7 @@ OUTCOME_SENTENCES = {
     "rebaseline_unrecorded": "This country was cut again from the downloaded extract, but the days between could not be recorded as not observed; the map may call that stretch a re-cut by hand.",
     "superseded": "Something else cut or updated this country meanwhile, so the file was not applied.",
     "failed": "A change file did not apply and was rolled back. The country stands at the last good file.",
+    "read-unfinished": "The reading of this country did not finish. Continue the reading, then update.",
     "not-ready": "This country cannot be updated as it is: it needs a finished cut with a recorded position.",
 }
 
@@ -295,17 +296,20 @@ def _rebaseline_from_download(alpha3: str, reason: str, args: dict[str, Any], jo
     """Row 783: cut the country again from its finished map download and publish the gap as a re-baseline. Returns the fields that
     replace the run's own on the job record; an empty dict leaves ``rebaseline_needed`` as the run ended it (no finished download)."""
     from src.osm.apply import RebaselineRefused, rebaseline
+    from src.osm.block_read import unfinished
     from src.osm.lane_models import OsmCountry
     from src.osm.replication import region_of
     from src.versioned import store
 
-    def standing() -> tuple[str | None, int | None, str | None]:
+    def standing() -> tuple[str | None, int | None, str | None, bool]:
         with store.lane_session("osm") as s:
             row = s.query(OsmCountry).filter_by(alpha3=alpha3).one_or_none()
-            return (None, None, None) if row is None else (row.status, row.extract_sequence, row.extract_name)
+            if row is None:
+                return None, None, None, False
+            return row.status, row.extract_sequence, row.extract_name, bool((unfinished(row) or {}).get("at"))
 
     try:
-        _status, before_seq, name = standing()
+        _status, before_seq, name, _half = standing()
         region = region_of(name)
         path = args["extract_for"](region) if region is not None else None
     except Exception as exc:  # noqa: BLE001 - the lookup failed: nothing was cut, and the run's own ending (download again) stays true
@@ -326,10 +330,12 @@ def _rebaseline_from_download(alpha3: str, reason: str, args: dict[str, Any], jo
         # file, a locked store) changed nothing; one inside the cut leaves the row failed, which every reader refuses; one after a
         # finished cut (the gap and cursor not written) leaves the new cut in place with the stretch unrecorded.
         try:
-            status, after_seq, _name = standing()
+            status, after_seq, _name, half = standing()
         except Exception:  # noqa: BLE001 - the row cannot be read either: the cut's state is unknown, said as not finished
-            status, after_seq = None, None
-        if status == "complete" and after_seq == before_seq:
+            status, after_seq, half = None, None, False
+        if status == "complete" and half:
+            outcome = "read-unfinished"  # some of the objects are the new file's already
+        elif status == "complete" and after_seq == before_seq:
             outcome = "rebaseline_not_started"
         elif status == "complete":
             outcome = "rebaseline_unrecorded"

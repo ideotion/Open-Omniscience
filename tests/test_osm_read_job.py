@@ -336,6 +336,75 @@ def test_a_full_disk_stops_it_and_keeps_the_place(lane, monkeypatch):
     assert _wait()["outcome"] == "read" and _n() == 10
 
 
+def test_a_disk_without_the_room_a_read_needs_refuses_it_before_it_starts(lane, monkeypatch):
+    from src.osm import read_cost
+
+    monkeypatch.setattr(read_cost, "estimate", lambda cc, size, **kw: {"disk_bytes": 1000})
+    monkeypatch.setattr(B, "free_where_the_map_is", lambda: B.KEEP_FREE + 999)
+    with pytest.raises(J.ReadNotStarted) as exc:
+        J.request_read("ZZ")
+    assert exc.value.kind == "no-room" and J.jobs() == []
+    monkeypatch.setattr(B, "free_where_the_map_is", lambda: B.KEEP_FREE + 1000)
+    J.request_read("ZZ")
+    assert _wait()["outcome"] == "read"
+    # What is read already holds its room: only the floor counts for a second read.
+    monkeypatch.setattr(B, "free_where_the_map_is", lambda: B.KEEP_FREE)
+    J.request_read("ZZ", buildings=False)
+    assert _wait()["outcome"] == "read"
+
+
+def test_a_read_refused_after_its_download_says_why_and_the_wish_ends(lane, monkeypatch):
+    path = lane.pop("fixture")
+    J.request_after_download("ZZ")
+    lane["fixture"] = path
+    monkeypatch.setattr(B, "free_where_the_map_is", lambda: 5)
+    assert J.note_download_done("fixture") == [] and not J.waits_for_download("zz")
+    (rec,) = J.jobs()
+    assert (rec["state"], rec["outcome"], rec["sentence"]) == ("done", "no-room", J.REFUSALS["no-room"])
+
+
+def test_a_country_read_whose_indexes_are_missing_gets_them_without_its_file(lane, monkeypatch):
+    from src.osm.completeness import countries
+    from src.osm.places import search_names
+
+    monkeypatch.setattr(B, "free_where_the_map_is", lambda: 1 << 40)
+    J.request_read("ZZ")
+    _wait()
+    with pytest.raises(J.ReadNotStarted) as exc:
+        J.request_indexes("ZZ")
+    assert exc.value.kind == "ready"
+    with store.lane_session("osm") as s:
+        s.execute(sa.text("DELETE FROM osm_search_indexes"))
+    assert countries()[0]["indexes_missing"] is True
+    lane.pop("fixture").unlink()
+    monkeypatch.setattr(B, "free_where_the_map_is", lambda: 5)
+    J.request_indexes("ZZ")
+    assert _wait()["outcome"] == "disk-full" and countries()[0]["indexes_missing"] is True
+    monkeypatch.setattr(B, "free_where_the_map_is", lambda: 1 << 40)
+    J.request_indexes("ZZ")
+    assert _wait()["outcome"] == "read" and countries()[0]["indexes_missing"] is False
+    assert search_names("Fixtureville")["total"] == 1
+
+
+def test_the_days_between_are_published_even_when_the_indexes_are_stopped(lane, monkeypatch):
+    from src.osm import places
+    from src.osm.lane_work import LaneStopped
+
+    J.request_read("ZZ")
+    _wait()
+    lane["fixture"].write_bytes(G.build_in_blocks(replication=(SEQ[0] + 86400 * 5, SEQ[1] + 5)))
+
+    def stopped(*a, **kw):
+        raise LaneStopped
+
+    monkeypatch.setattr(places, "build_search_index", stopped)
+    J.request_read("ZZ")
+    assert _wait()["outcome"] == "stopped" and _row().extract_sequence == SEQ[1] + 5
+    with store.lane_session("osm") as s:
+        gaps = s.execute(sa.text("SELECT reason, from_token, to_token FROM versioned_gaps")).fetchall()
+    assert [tuple(g) for g in gaps] == [("retention", "100", "105")]
+
+
 # --------------------------------------------------------------------------- #
 #  the routes and the task manager
 # --------------------------------------------------------------------------- #

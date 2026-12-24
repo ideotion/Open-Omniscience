@@ -11,8 +11,10 @@ country, and leave alone what another country holds.
 from __future__ import annotations
 
 import json
+import struct
 import subprocess
 import sys
+import zlib
 from pathlib import Path
 
 import pytest
@@ -432,3 +434,213 @@ def test_the_number_of_readers_follows_the_machine(room, cpus, want):
 def test_the_columns_the_readers_send_are_the_tables_own():
     names = {c.name for c in OsmObject.__table__.columns}
     assert set(B.COLUMNS) == names - {"id"}
+
+
+# --------------------------------------------------------------------------- #
+#  a removal or a second read that stops, and what another country then misses
+# --------------------------------------------------------------------------- #
+def _border_hex() -> str:
+    return _country()["border_rings"].hex()
+
+
+def _other(state: dict | None = None, **shared) -> None:
+    """Another country, read, with ``shared`` counted as stored here, and with an unfinished read of its own when ``state`` is given."""
+    counts = {"poi": 1, "shared": {"ZZZ": {"n": 0, "w": 0, "r": [], **shared}}}
+    blob = None if state is None else json.dumps({B.STATE_KEY: {"v": 1, "border": {"rings_hex": _border_hex()}, "shared": counts["shared"], **state}})
+    rings = _country()["border_rings"]
+    with store.lane_session("osm") as s:
+        s.add(OsmCountry(alpha2="YY", alpha3="YYY", status="complete", counts_json=json.dumps(counts), blob_json=blob, border_rings=rings))
+
+
+def _of_other() -> tuple[dict, dict]:
+    row = _country("YYY")
+    return json.loads(row["counts_json"]), json.loads(row["blob_json"] or "{}").get(B.STATE_KEY, {})
+
+
+def test_a_removal_that_stops_half_way_is_not_gone_on_from_as_a_read(osm_lane_dir, small_pieces, monkeypatch):
+    path = _file(osm_lane_dir, size=2)
+    B.read_country(path, "ZZ", readers=1)
+    want = _rows()
+    _clear()
+    stopping, progress = _stop_after(6)
+    with pytest.raises(B.ReadStopped):
+        B.read_country(path, "ZZ", readers=1, stopping=stopping, on_progress=progress)
+    asked = iter([False, True])
+    with pytest.raises(B.ReadStopped):
+        B.clear("ZZZ", stopping=lambda: next(asked))
+    with store.lane_session("osm") as s:
+        assert B.unfinished(s.query(OsmCountry).one()) is None, "the place reached outlived the objects it stood for"
+    assert B.read_country(path, "ZZ", readers=1).status == "complete"
+    assert _rows() == want
+
+
+def test_a_removal_is_counted_in_an_unfinished_read_of_the_other_country_too(osm_lane_dir, small_pieces):
+    B.read_country(_file(osm_lane_dir), "ZZ")
+    _other({}, w=2, r=[101])
+    with store.lane_session("osm") as s:
+        s.execute(sa.text("UPDATE osm_countries SET status = 'failed' WHERE alpha3 = 'ZZZ'"))
+    B.clear("ZZZ")
+    counts, state = _of_other()
+    assert counts["missing"] == 3 and state["lost"] == 3 and counts["shared"] == state["shared"] == {}
+
+
+def test_what_a_second_read_gives_up_is_missing_from_the_country_that_shared_it(osm_lane_dir, small_pieces):
+    B.read_country(_file(osm_lane_dir), "ZZ")
+    _other({}, n=2, r=[100, 101])
+    B.read_country(_file(osm_lane_dir, "new.osm.pbf", **_newer()), "ZZ")
+    assert {i for t, i in _rows() if t == "r"} == {100}, "the newer file does not drop what this test is about"
+    counts, state = _of_other()
+    for said, key in ((counts, "missing"), (state, "lost")):
+        # The bakery (node 6), inside the other country's border, and relation 101; relation 100 is still held here.
+        assert said[key] == 2 and said["shared"]["ZZZ"] == {"n": 1, "w": 0, "r": [100]}
+
+
+def test_what_was_lost_while_a_country_was_being_read_is_on_its_row_when_it_ends(osm_lane_dir, small_pieces):
+    path = _file(osm_lane_dir, size=2)
+    stopping, progress = _stop_after(4)
+    with pytest.raises(B.ReadStopped):
+        B.read_country(path, "ZZ", readers=1, stopping=stopping, on_progress=progress)
+    with store.lane_session("osm") as s:
+        row = s.query(OsmCountry).one()
+        blob = json.loads(row.blob_json)
+        blob[B.STATE_KEY]["lost"] = 4
+        row.blob_json = json.dumps(blob)
+    assert B.read_country(path, "ZZ", readers=1).counts["missing"] == 4
+    with store.lane_session("osm") as s:
+        assert B.missing(s.query(OsmCountry).one()) == 4
+
+
+def test_the_objects_are_published_before_the_indexes_so_a_stop_there_loses_nothing(osm_lane_dir, small_pieces, monkeypatch):
+    told, ended = [], [False]
+
+    def done(report):
+        told.append((report.status, _country()["status"]))
+        ended[0] = True
+
+    with pytest.raises(B.ReadStopped):
+        B.read_country(_file(osm_lane_dir), "ZZ", on_complete=done, stopping=lambda: ended[0])
+    assert told == [("complete", "complete")]
+
+
+# --------------------------------------------------------------------------- #
+#  a file that is damaged, or made to do harm
+# --------------------------------------------------------------------------- #
+def test_a_file_that_changes_during_the_last_piece_does_not_end_as_read(osm_lane_dir, small_pieces, monkeypatch):
+    path = _file(osm_lane_dir)
+    real = B._commit_piece
+
+    def then_change(state, kind, end, *a, **kw):
+        real(state, kind, end, *a, **kw)
+        if end == path.stat().st_size:
+            path.write_bytes(path.read_bytes() + b"x")
+
+    monkeypatch.setattr(B, "_commit_piece", then_change)
+    with pytest.raises(B.FileChanged):
+        B.read_country(path, "ZZ")
+    row = _country()
+    assert row["status"] == "failed" and row["blob_json"] is None, "a read of a file that is gone keeps a place in it"
+    assert list((osm_lane_dir / "osm_work").iterdir()) == []
+
+
+def _crafted(tmp_path, blob: bytes) -> Path:
+    """The fixture's file with one more block of ways, made of ``blob`` (a whole Blob message)."""
+    good = G.build_in_blocks()
+    at = good.index(G._fileblock("OSMData", G._primitive_block(relations=[G.RELATION, *G.LANE_RELATIONS])))
+    head = G._len(1, b"OSMData") + G._uint(3, len(blob))
+    p = tmp_path / "crafted.osm.pbf"
+    p.write_bytes(good[:at] + struct.pack(">i", len(head)) + head + blob + good[at:])
+    return p
+
+
+def _zipped(block: bytes) -> bytes:
+    return G._uint(2, len(block)) + G._len(3, zlib.compress(block))
+
+
+WAY_9000 = G._primitive_block(all_ways=[(9000, [1, 2], {"highway": "service"})])
+
+
+@pytest.mark.parametrize(
+    "blob",
+    [
+        pytest.param(G._uint(2, 10) + G._len(3, b"not zlib at all"), id="does not unpack"),
+        pytest.param(_zipped(WAY_9000 + G._len(2, G._len(3, G._uint(1, 9001) + G._packed(2, [9999], signed=False) + G._packed(3, [1], signed=False) + G._packed(8, G._deltas([1, 2]), signed=True)))), id="a word that is not in the table"),
+        pytest.param(G._uint(1, 1 << 40), id="a number where the block belongs"),
+        pytest.param(_zipped(WAY_9000 + G._len(2, G._uint(3, 1 << 40))), id="a number where a way belongs"),
+    ],
+)
+def test_a_damaged_block_is_a_damaged_file_and_nothing_else(osm_lane_dir, small_pieces, blob):
+    with pytest.raises(pbf.PbfError):
+        B.read_country(_crafted(osm_lane_dir, blob), "ZZ", readers=1)
+    with store.lane_session("osm") as s:
+        row = s.query(OsmCountry).one_or_none()  # none when the file did not get past the look at its blocks
+        assert row is None or (row.status, row.blob_json) == ("failed", None)
+    assert list((osm_lane_dir / "osm_work").iterdir()) == []
+
+
+@pytest.mark.parametrize("header", [G._uint(1, 1 << 40), G._len(1, b"OSMHeader") + G._uint(3, 5), G._len(5, b"xx"), b"\xff" * 12])
+def test_a_damaged_header_is_a_damaged_file(tmp_path, header):
+    p = tmp_path / "h.osm.pbf"
+    p.write_bytes(struct.pack(">i", len(header)) + header + b"\x08\x01\x1a\x01\x00")
+    with pytest.raises(pbf.PbfError):
+        pbf.read_header(p)
+
+
+def test_a_number_is_never_taken_for_that_many_bytes():
+    with pytest.raises(pbf.PbfError):
+        pbf._bytes(1 << 50)
+
+
+def test_a_small_block_that_stands_for_far_too_much_is_refused(osm_lane_dir, small_pieces, monkeypatch):
+    """What one piece may unpack to and what its answer may weigh are both bounded, in the reader and in the app."""
+    from src.osm import block_child
+
+    text = {"name": "x" * 2_000_000}
+    piece = object.__new__(block_child.Piece)
+    piece.where = {c: i for i, c in enumerate(B.COLUMNS)}
+    piece.alpha3 = "ZZZ"
+    piece.begin()
+    with pytest.raises(pbf.PbfError):
+        for i in range(1000):
+            piece._row("w", i, 1, None, text, ("poi", "shop", "yes", False))
+    assert piece.weight < 2 * block_child.ANSWER_LIMIT
+    monkeypatch.setattr(block_child, "UNPACKED_LIMIT", 100)
+    path = _file(osm_lane_dir, size=100)
+    spans = block_child.walk(str(path))
+    with open(path, "rb") as fh, pytest.raises(pbf.PbfError):
+        list(block_child._blocks(fh, spans[0], spans[-1]))
+    monkeypatch.setattr(B, "ANSWER_BYTES", 40)
+    with pytest.raises(pbf.PbfError):
+        B.read_country(path, "ZZ", readers=1)
+    assert set() == B._LIVE, "the reader that answered too much was left running"
+
+
+def test_a_link_in_the_work_folder_is_replaced_and_never_written_through(osm_lane_dir, small_pieces):
+    mine = osm_lane_dir / "mine.txt"
+    mine.write_text("keep")
+    work = osm_lane_dir / "osm_work"
+    work.mkdir()
+    try:
+        (work / "ZZZ-nodes.ids").symlink_to(mine)
+    except OSError:
+        pytest.skip("this system does not let the test make a link")
+    B.read_country(_file(osm_lane_dir), "ZZ")
+    assert mine.read_text() == "keep"
+
+
+# --------------------------------------------------------------------------- #
+#  the disk
+# --------------------------------------------------------------------------- #
+def test_the_indexes_stop_before_the_disk_is_full_and_the_read_stands(osm_lane_dir, small_pieces):
+    from src.osm.completeness import countries
+
+    ended = [False]
+    with pytest.raises(B.DiskFull):
+        B.read_country(
+            _file(osm_lane_dir), "ZZ", on_complete=lambda r: ended.__setitem__(0, True), free_disk=lambda p: 5 if ended[0] else 1 << 40
+        )
+    assert _country()["status"] == "complete" and [c["indexes_missing"] for c in countries()] == [True]
+
+
+def test_a_large_answer_needs_its_own_room_on_the_disk(osm_lane_dir, small_pieces):
+    with pytest.raises(B.DiskFull):
+        B.read_country(_file(osm_lane_dir), "ZZ", free_disk=lambda p: B.KEEP_FREE + 10)

@@ -294,9 +294,10 @@ def _osm_read_jobs() -> list[dict]:
         if j["state"] == "done" and ended_well:
             continue
         name = country_display_name(j["alpha2"])
-        removing = j["what"] == "clear"
-        frame = "Removing the unfinished read of {country}" if removing else "Reading {country} into the map data"
-        plain = "Removing an unfinished map read" if removing else "Reading a country into the map data"
+        frame, plain = {
+            "clear": ("Removing the unfinished read of {country}", "Removing an unfinished map read"),
+            "index": ("Preparing the search and the map of {country}", "Preparing the search and the map…"),
+        }.get(j["what"], ("Reading {country} into the map data", "Reading a country into the map data"))
         row = {
             "id": f"osm-read:{j['alpha3']}",
             "kind": "osm-read",

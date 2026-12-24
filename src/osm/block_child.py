@@ -41,6 +41,7 @@ if __package__:
     from src.osm import tags as T
     from src.osm.geometry import (
         Border,
+        BorderError,
         decode_rings,
         encode_coords,
         encode_rings,
@@ -53,6 +54,7 @@ else:  # the script: this folder's own modules only, after the standard library 
     import tags as T  # type: ignore[no-redef]
     from geometry import (  # type: ignore[no-redef]
         Border,
+        BorderError,
         decode_rings,
         encode_coords,
         encode_rings,
@@ -69,6 +71,12 @@ STRUCTURAL = (
 _GEOM = STRUCTURAL.index("geom")
 #: Rows in one answer frame: small, so the app reads each without holding its other threads up.
 FRAME_ROWS = 2000
+#: What one piece may unpack to, and what one answer may weigh. A piece of real data is 8 MB, unpacks to about 25 MB and answers with up to
+#: about 100 MB; a few crafted kilobytes can stand for gigabytes of either, and the app holds an answer in its own memory.
+UNPACKED_LIMIT = 512 * 1024 * 1024
+ANSWER_LIMIT = 128 * 1024 * 1024
+#: The parts a border may have: joining them takes longer with the square of their number.
+BORDER_WAYS = 100_000
 #: What the kept-id and location files are searched through: one id in this many is held in memory.
 FENCE = 512
 
@@ -101,7 +109,7 @@ def walk(path: str, on_progress=None) -> array:
             btype, datasize = b"", 0
             for f, _w, v in pbf._fields(hbuf):
                 if f == 1:
-                    btype = bytes(v)  # type: ignore[arg-type]
+                    btype = pbf._bytes(v)
                 elif f == 3:
                     datasize = int(v)  # type: ignore[arg-type]
             if datasize <= 0 or datasize > pbf._MAX_BLOB:
@@ -123,12 +131,13 @@ def _blocks(fh, start: int, end: int):
     """The data blocks between two offsets that both stand at a record's edge."""
     fh.seek(start)
     pos = start
+    unpacked = 0
     while pos < end:
         (hlen,) = struct.unpack(">i", fh.read(4))
         btype, datasize = b"", 0
         for f, _w, v in pbf._fields(fh.read(hlen)):
             if f == 1:
-                btype = bytes(v)  # type: ignore[arg-type]
+                btype = pbf._bytes(v)
             elif f == 3:
                 datasize = int(v)  # type: ignore[arg-type]
         blob = fh.read(datasize)
@@ -136,7 +145,11 @@ def _blocks(fh, start: int, end: int):
             raise pbf.TruncatedExtract("the file ends inside a Blob")
         pos += 4 + hlen + datasize
         if btype == b"OSMData":
-            yield pbf._Block(pbf._inflate(blob))
+            block = pbf._inflate(blob)
+            unpacked += len(block)
+            if unpacked > UNPACKED_LIMIT:
+                raise pbf.PbfError("a stretch of this file unpacks to far more than a map file's does")
+            yield pbf._Block(block)
 
 
 def _items(blk):
@@ -253,6 +266,8 @@ def border(idx: Index, alpha2: str) -> dict[str, Any]:
             return {"missing": True}
         rel = min(found, key=lambda r: r.id)
         want_ways = {m.ref for m in rel.members if m.type == "w" and m.role in ("outer", "inner", "")}
+        if len(want_ways) > BORDER_WAYS:
+            raise pbf.PbfError("the country's border has far more parts than any country's")
         ways: dict[int, tuple[int, ...]] = {}
         for i, ids in idx.holding(WAY, list(want_ways)).items():
             wanted = set(ids)
@@ -395,7 +410,6 @@ class Piece:
         self.border = Border(decode_rings(bytes.fromhex(cfg["rings_hex"])))
         self.relation_id = cfg["relation_id"]
         cols = [*STRUCTURAL, *cfg["tag_columns"]]
-        self.width = len(cols)
         self.where = {c: i for i, c in enumerate(cols)}
         self.work = cfg["work"]
         self.located: Located | None = None
@@ -405,7 +419,8 @@ class Piece:
         self.fh = open(self.path, "rb")  # noqa: SIM115 - kept for the child's life
 
     def begin(self) -> None:
-        self.rows: list[list[Any]] = []
+        self.rows: list[tuple[tuple[int, ...], list[Any]]] = []  # the columns an object fills, and their values
+        self.weight = 0
         self.geoms: list[bytes] = []
         self.counts: dict[str, int] = {}
         self.ids = array("q")
@@ -434,19 +449,29 @@ class Piece:
 
     def _row(self, osm_type, osm_id, version, when, tags, cls, *, lat=None, lon=None, geom=None, n=None, members=None) -> None:
         kind, pkey, pval, notable = cls
-        row: list[Any] = [None] * self.width
-        row[: len(STRUCTURAL)] = [
-            osm_type, osm_id, version, _stamp(when), self.alpha3, kind, 1 if notable else 0, pkey, pval, lat, lon,
-            None if geom is None else len(geom), n, members,
-        ]
+        row: dict[int, Any] = {
+            k: v for k, v in enumerate((
+                osm_type, osm_id, version, _stamp(when), self.alpha3, kind, 1 if notable else 0, pkey, pval, lat, lon,
+                None if geom is None else len(geom), n, members,
+            )) if v is not None
+        }
+        where = self.where
         for col, val in T.tag_columns(tags).items():
-            row[self.where[col]] = val
+            if val is not None:
+                row[where[col]] = val
+                self.weight += len(val)
         if geom is not None:
             self.geoms.append(geom)
-        self.rows.append(row)
+            self.weight += len(geom)
+        filled = tuple(sorted(row))
+        self.rows.append((filled, [row[k] for k in filled]))
+        self.weight += 200 + len(members or "")
+        if self.weight > ANSWER_LIMIT:
+            raise pbf.PbfError("the objects of a stretch of this file are far larger than a map file's are")
         self._count(kind)
-        if row[self.where["other_tags"]]:
-            self.counts["extended_bytes"] = self.counts.get("extended_bytes", 0) + len(row[self.where["other_tags"]].encode())
+        extended = row.get(where["other_tags"])
+        if extended:
+            self.counts["extended_bytes"] = self.counts.get("extended_bytes", 0) + len(extended.encode())
 
     # -- nodes ----------------------------------------------------------- #
     def nodes(self, start: int, end: int) -> None:
@@ -688,13 +713,17 @@ def _frame(stream, tag: bytes, payload: bytes) -> None:
 
 
 def _answer(out, piece: Piece) -> None:
+    """Rows go out as ``[shapes, rows]``: a shape is the columns filled, and a row is its shape's place followed by its values."""
     g = 0
     for i in range(0, len(piece.rows), FRAME_ROWS):
-        rows = piece.rows[i : i + FRAME_ROWS]
-        shapes = sum(1 for r in rows if r[_GEOM] is not None)
-        _frame(out, b"R", json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "replace"))
-        _frame(out, b"G", b"".join(piece.geoms[g : g + shapes]))
-        g += shapes
+        shapes: dict[tuple[int, ...], int] = {}
+        rows, drawn = [], 0
+        for filled, values in piece.rows[i : i + FRAME_ROWS]:
+            rows.append([shapes.setdefault(filled, len(shapes)), *values])
+            drawn += _GEOM in filled
+        _frame(out, b"R", json.dumps([list(shapes), rows], ensure_ascii=False, separators=(",", ":")).encode("utf-8", "replace"))
+        _frame(out, b"G", b"".join(piece.geoms[g : g + drawn]))
+        g += drawn
     if piece.ids:
         _frame(out, b"I", piece.ids.tobytes())
         _frame(out, b"P", piece.pos.tobytes())
@@ -736,8 +765,12 @@ def main() -> int:
             piece = None
             _frame(out, b"X", json.dumps({"class": "MemoryError", "text": "the map reader ran out of the memory it may use"}).encode())
         except Exception as exc:  # noqa: BLE001 - said to the parent, which decides
-            known = isinstance(exc, pbf.PbfError | ValueError)
-            _frame(out, b"X", json.dumps({"class": type(exc).__name__, "text": str(exc)[:300] if known else ""}).encode())
+            name, text = type(exc).__name__, str(exc)[:300]
+            if not isinstance(exc, pbf.PbfError | BorderError) and isinstance(exc, pbf.DAMAGE):
+                name, text = "PbfError", f"the file could not be decoded ({name})"
+            elif not isinstance(exc, pbf.PbfError | ValueError):
+                text = ""
+            _frame(out, b"X", json.dumps({"class": name, "text": text}).encode())
         out.flush()
 
 

@@ -9842,5 +9842,11 @@
   "The map data already stands at a later date than this file. Download the file again to read a newer one.": "بيانات الخريطة أحدث من هذا الملف بالفعل. نزّل الملف من جديد لقراءة نسخة أحدث.",
   "This country is being read from its file. Update it when that has ended.": "تجري قراءة هذا البلد من ملفه. حدّثه بعد انتهاء ذلك.",
   "There is nothing unfinished to remove for this country.": "لا يوجد شيء غير مكتمل لإزالته لهذا البلد.",
-  "Estimated from reads on a test computer (4 processor cores, 15 GB of memory, solid-state disk) and from how much OpenStreetMap data each country holds, sampled from the planet file of December 2026. Corrected by this computer's own reads once there are some.": "مُقدَّر من قراءات على حاسوب اختبار (4 أنوية معالج، و15 غيغابايت من الذاكرة، وقرص SSD) ومن حجم بيانات OpenStreetMap لكل بلد وفق عيّنة من ملف الكوكب لشهر ديسمبر 2026. يُصحَّح بقراءات هذا الحاسوب نفسه حين تتوفر."
+  "Estimated from reads on a test computer (4 processor cores, 15 GB of memory, solid-state disk) and from how much OpenStreetMap data each country holds, sampled from the planet file of December 2026. Corrected by this computer's own reads once there are some.": "مُقدَّر من قراءات على حاسوب اختبار (4 أنوية معالج، و15 غيغابايت من الذاكرة، وقرص SSD) ومن حجم بيانات OpenStreetMap لكل بلد وفق عيّنة من ملف الكوكب لشهر ديسمبر 2026. يُصحَّح بقراءات هذا الحاسوب نفسه حين تتوفر.",
+  "Prepare the search and the map": "تجهيز البحث والخريطة",
+  "This country is read. Its search and its map are still to be prepared from it.": "تمت قراءة هذا البلد. ولا يزال تجهيز البحث والخريطة الخاصين به مطلوبًا.",
+  "The reading of this country did not finish. Continue the reading, then update.": "لم تكتمل قراءة هذا البلد. تابع القراءة أولًا، ثم حدّثه.",
+  "There is not enough free disk to read this country. Free some space, then read it.": "لا توجد مساحة خالية كافية على القرص لقراءة هذا البلد. حرّر بعض المساحة، ثم اقرأه.",
+  "The search and the map of this country are ready.": "البحث والخريطة لهذا البلد جاهزان.",
+  "Preparing the search and the map of {country}": "يجري تجهيز البحث والخريطة: {country}"
 }
