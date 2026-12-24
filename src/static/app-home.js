@@ -2629,7 +2629,7 @@
       box.innerHTML = '<div class="muted">Scanning recent corpus for coordination…</div>';
       try {
         const d = await api("/api/integrity/actors");
-        const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((s, v) => s.replace("{n}", v.n));
+        const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((s, v) => s.replace("{n}", () => v.n));
         // Collapses kept from the earlier near-identical method that no group found now matches.
         const old = d.applied_earlier_unmatched, kept = old ? '<p class="hint" id="actors-kept"></p>' : "";
         const sayKept = () => old && ooLive($("actors-kept"), () => tf("Collapses applied with the earlier method that match no group found now: {n}. They are kept, and change no count unless such a group is found again. “Reset all” removes them, and every other collapse too.", {n: old}));
