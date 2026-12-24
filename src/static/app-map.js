@@ -3389,7 +3389,8 @@
     function _osmDlLive() { return _osmDownloads.some((d) => d.status === "downloading" || d.status === "queued"); }
     function _osmReadWaits() { return ((_osmPicker || {}).selected || []).some((r) => r.read_after_download); }
     function _osmPoll() {
-      if (_osmPollTimer) { clearInterval(_osmPollTimer); _osmPollTimer = null; }
+      if (_osmPollTimer) clearInterval(_osmPollTimer);
+      _osmPollTimer = null;
       _osmPollStart();
       loadOsmMap();
     }
