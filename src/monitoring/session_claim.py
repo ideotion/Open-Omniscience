@@ -82,12 +82,11 @@ def _described(state: dict[str, Any]) -> dict[str, Any]:
     return {"pid": state["owner"]["pid"], "host": state.get("host"), "port": state.get("port"), "started_at": state.get("started_at")}
 
 
-def _is_address(host: str) -> bool:
+def _address(text: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
     try:
-        ipaddress.ip_address(host)
+        return ipaddress.ip_address(text)
     except ValueError:
-        return False
-    return True
+        return None  # a name
 
 
 def _listens(pid: int, host: str, port: int) -> bool:
@@ -106,10 +105,14 @@ def _listens(pid: int, host: str, port: int) -> bool:
             found = getattr(process, "net_connections", None) or process.connections  # the name before psutil 6
             open_ports = found(kind="tcp")
         except psutil.AccessDenied:
-            here = {host, "0.0.0.0", "::"} if _is_address(host) else None  # noqa: S104 - compared, never bound  # nosec B104
-            open_ports = [c for c in psutil.net_connections(kind="tcp") if c.pid in (None, pid) and c.laddr and (here is None or c.laddr.ip in here)]
+            wanted = _address(host)
+            open_ports = [
+                c
+                for c in psutil.net_connections(kind="tcp")
+                if c.pid in (None, pid) and c.laddr and (wanted is None or (at := _address(c.laddr.ip)) is None or at == wanted or at.is_unspecified)
+            ]
         return any(c.status == psutil.CONN_LISTEN and c.laddr and c.laddr.port == port for c in open_ports)
-    except (psutil.Error, OSError, RuntimeError):  # RuntimeError: a system table psutil cannot parse
+    except (psutil.Error, OSError, RuntimeError, ValueError, TypeError):  # a system table psutil cannot parse, a mark whose pid is no number
         return False
 
 
