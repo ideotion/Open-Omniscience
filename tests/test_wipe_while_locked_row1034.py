@@ -24,6 +24,7 @@ from src.api.unlock import allowed_while_locked
 from src.database.connect import have_driver
 from tests._app_install import mark_app_install
 from tests.js_source_helper import function_body, function_source
+from tests.node_program import node_file
 
 _ROOT = Path(__file__).resolve().parents[1]
 _HERE = "http://127.0.0.1:8000"
@@ -252,7 +253,7 @@ def _lines_for(report: dict) -> list:
         "const tfl = (s, v) => s.replace(/\\{(\\w+)\\}/g, (m, k) => (v && v[k] != null) ? String(v[k]) : m);\n"
         + body + "\nprocess.stdout.write(JSON.stringify(_lockPanicLines(JSON.parse(process.argv[1]))));\n"
     )
-    out = subprocess.run(["node", "-e", prog, json.dumps(report)], capture_output=True, text=True, timeout=60, check=True)
+    out = subprocess.run(["node", node_file(prog), json.dumps(report)], capture_output=True, text=True, timeout=60, check=True)
     return json.loads(out.stdout)
 
 

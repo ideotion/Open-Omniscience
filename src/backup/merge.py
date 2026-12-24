@@ -10459,6 +10459,19 @@ _KEY_KINDS: dict[str, frozenset[str]] = {
 _KEY_UNREADABLE = (
     "not a regular file, or larger than any key file, so it was not read; it is not written and stays in the backup"
 )
+#: Row 1293: a carried Ed25519 key file refused before it is parsed (src/custody/pem_bounds.py), once per backup, since
+#: no passphrase changes the answer
+_KEY_TOO_LARGE_TO_PARSE = (
+    "larger than any Ed25519 key file this app reads, so it was not read; it is not written and stays in the backup"
+)
+_KEY_KDF_REFUSED = (
+    "a password-protected key that asks for more key-derivation work than this app ever writes, so it was not read; it "
+    "is not written and stays in the backup"
+)
+_KEY_NOT_A_FORM_WRITTEN = (
+    "not one Ed25519 private key in a form this app writes (another kind of key, several in one file, a password "
+    "protection this app never used, or a damaged file), so it was not read; it is not written and stays in the backup"
+)
 _KEY_PAIR_LONE = "only one half of this key pair was in the backup; it is not written and stays in the backup"
 #: R811 (a security read of row 386): a manifest may list one name twice; no copy of it is placed, nor the rest of its pair
 _KEY_LISTED_TWICE = "the backup lists this key file more than once; no copy is written, and it stays in the backup"
@@ -10522,6 +10535,21 @@ def _reseal_key(
 
     if kind == "ml_dsa" and not signing.PQC_AVAILABLE:
         return _move_wrapped_mldsa(raw, candidates, held)
+    if kind == "ed25519":
+        from src.custody import pem_bounds
+
+        # row 1293: the refusals no passphrase changes are made once, before any parse; and a PEM that is not
+        # password-protected reads the same under every candidate, so it is parsed once
+        try:
+            pem_bounds.check_before_any_parse(raw)
+        except pem_bounds.KeyTooLarge:
+            return _KEY_TOO_LARGE_TO_PARSE
+        except pem_bounds.KdfRefused:
+            return _KEY_KDF_REFUSED
+        except pem_bounds.Refused:  # another algorithm, several blocks, a scheme this app never wrote, or damaged
+            return _KEY_NOT_A_FORM_WRITTEN
+        if signing._PEM_START in raw and not pem_bounds.needs_a_passphrase(raw):
+            candidates = candidates[:1]
     for i, cand in enumerate(candidates):
         try:
             if kind == "ed25519":
@@ -10530,6 +10558,8 @@ def _reseal_key(
             else:
                 pk, sk, form = signing.parse_mldsa_key(local, raw, cand)
                 public = None
+        except signing.NotEd25519KeyError:  # row 1293: opened, and of another algorithm (never "no passphrase opened it")
+            return _KEY_NOT_A_FORM_WRITTEN
         except Exception:  # noqa: BLE001 - SigningError, and what the library raises for a file it cannot read: not this passphrase
             continue
         if kind == "ml_dsa" and not _mldsa_halves_match(pk, sk):

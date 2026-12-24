@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-23,evidence,row 1199 unusable evidence key refused by name,shipped,PR #2785,src/api/reporting.py;src/reporting/evidence.py;src/static/app-evidence.js;tests/test_evidence_key_unusable_row1199.py,"A key file using an algorithm the library cannot read raised UnsupportedAlgorithm past every handler (bare 500); the loader now calls it unreadable and the export and the methods appendix with a bundle answer 409 with a fixed lead translated x12; nothing signed, no key made."
