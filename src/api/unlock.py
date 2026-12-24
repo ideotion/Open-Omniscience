@@ -99,7 +99,6 @@ def app_lock_state() -> str:
     ``invalidate_header_cache``.
     """
     from src.database.connect import main_header_state, state_for_header
-
     from src.safety import wipe_marker
 
     if wipe_marker.asked():  # row 1358: the last wipe was cut; nothing is opened before the page's answer, whatever is left of the store
@@ -1321,6 +1320,15 @@ def unlock_progress() -> dict:
     return get_recovery()
 
 
+def _refuse_before_the_answer() -> None:
+    """Nothing opens beside a start page whose question is not answered yet: a lock page left open in another tab can still send its passphrase."""
+    state = app_lock_state()
+    if state == "encrypt-at-start":  # row 1021
+        raise HTTPException(status_code=409, detail="the library is being encrypted at this start, or waits for the answer on this page")
+    if state == "wipe-unfinished":  # row 1358
+        raise HTTPException(status_code=409, detail="An emergency wipe did not finish. Finish it?")
+
+
 @router.post("/unlock")
 def unlock(body: PassphraseBody) -> dict:
     """Unlock an existing encrypted store. Loud on a wrong passphrase;
@@ -1329,8 +1337,7 @@ def unlock(body: PassphraseBody) -> dict:
     from src.database.connect import is_encrypted_file
 
     p = main_db_path()
-    if app_lock_state() == "encrypt-at-start":  # row 1021: the start page's answer is awaited or running; nothing opens beside it
-        raise HTTPException(status_code=409, detail="the library is being encrypted at this start, or waits for the answer on this page")
+    _refuse_before_the_answer()
     if p is None or is_encrypted_file(p) is not True:
         raise HTTPException(status_code=409, detail="this store is not locked")
     if not body.passphrase:
@@ -1342,6 +1349,7 @@ def unlock(body: PassphraseBody) -> dict:
     # as an estimate), and ran ``_finish_unlock`` beside it. Serialised, it starts after the
     # first has written the log back, reads an honest (empty) log and measures nothing.
     with _UNLOCK_ONE_AT_A_TIME:
+        _refuse_before_the_answer()
         # Re-asked INSIDE the lock: an attempt that queued behind one that succeeded finds the app
         # already open. Run again, it would dispose the live engine, mark the app unqueryable for the
         # whole verify and start a second start-up upkeep thread beside the first, to prove a

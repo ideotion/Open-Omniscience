@@ -139,6 +139,17 @@ def erase(root: Path) -> list[str]:
                     short.append(f"{words}: {report[key]}")
             if report.get("other_holder") == "held":
                 short.append("another program had its database open")
+            store = report.get("plaintext_store")
+            if store and (store.get("state") != "overwritten" or store.get("deleted") is not True):
+                short.append("its unencrypted database was deleted without being overwritten in full" if store.get("deleted") else "its unencrypted database could not be deleted")
+            segments = report.get("corpus_segments") or {}
+            others = sum(sum((report.get(k) or {}).values()) for k in ("copies_partially_overwritten", "copies_not_overwritten"))
+            others += sum(segments.get(k) or 0 for k in ("partially_overwritten", "not_overwritten", "left"))
+            if others:
+                short.append(f"database files not overwritten in full: {others}")
+            logs = report.get("audit_logs") or {}
+            if logs.get("removed_not_overwritten") or logs.get("left"):
+                short.append("log files not overwritten or not deleted")
     except Exception as exc:  # noqa: BLE001 - the folder is removed all the same, and what is said is that
         _LOG.warning("the temporary session's erase stopped (%s)", type(exc).__name__)
         short.append("the overwrite stopped on an error")

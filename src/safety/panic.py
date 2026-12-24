@@ -54,6 +54,7 @@ def panic_wipe(data_dir: Path | None = None, *, confirm: bool = False, off_drive
         _drive_state,
         _latch,
         _pin_drive,
+        body_rewrite_ahead,
         finish_holder_check,
         finish_plaintext_rewrite,
         new_hold_generation,
@@ -67,11 +68,14 @@ def panic_wipe(data_dir: Path | None = None, *, confirm: bool = False, off_drive
     # erase then takes the drive's identity and re-checks it before each of its own close points; a swap between this read and
     # that one is the window left for this close.
     others: dict | None = None
+    cut_before = wipe_marker.says_deleted(base)  # an earlier wipe was cut while it overwrote the deleted library: nothing can reach that file any more
     if data_dir is None and _drive_state(base) in ("absent", "unidentified"):
         _pin_drive(base)
     elif not off_drive_only:
         with erase_owned():  # the latch refuses every other write from here on
-            wipe_marker.write(base)  # row 1358: a wipe cut before its end is asked about at the next start; the erase removes the file last
+            # Row 1358: a wipe cut before its end is asked about at the next start; the erase removes the file last.
+            if not wipe_marker.write(base, deleted=cut_before) and base.is_dir():
+                _LOG.warning("the file that says a wipe is under way could not be written: if this one is cut, the next start does not ask about it")
         # Row 1493: the other servers on this folder end here, before any key is destroyed: what refuses every write from now on is in this process only, and
         # theirs would write the database's first page, key material included, back. A server that starts from here on finds the file above and opens nothing.
         others = other_servers.end_others(base)
@@ -125,7 +129,10 @@ def panic_wipe(data_dir: Path | None = None, *, confirm: bool = False, off_drive
             report["other_servers"] = others  # read by the check below: one that could not be ended is never a clean erase
         with erase_owned():  # the wipe's own rewrite through the descriptors it kept
             # R818 (b): a plaintext store's body is rewritten only now, its own pool disposed; not confirmed closed, it is left.
-            finish_plaintext_rewrite(report, generation, own_open)
+            with wipe_marker.while_overwriting(base) if body_rewrite_ahead(generation, own_open) else contextlib.nullcontext():
+                finish_plaintext_rewrite(report, generation, own_open)
+            if cut_before and not report.get("plaintext_store"):
+                report["plaintext_store"] = {"state": "first_page", "reason": "stopped", "other_names": 0, "deleted": True, "touched": True, "form": None}
             finish_holder_check(report, generation)
     except BaseException:
         # no report is returned: the names its own handles kept are still removed, and the entry not left behind (row 590)

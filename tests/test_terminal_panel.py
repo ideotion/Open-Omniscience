@@ -210,6 +210,19 @@ def test_pause_posts_the_scheduler_stop_and_says_how_to_resume():
     assert "open the UI" in st.notice and "asks before going online" in st.notice
 
 
+def test_pause_whose_answer_does_not_come_says_whether_the_app_is_offline():
+    """Row 1495: a collector that will not stop is answered after 15 s; the panel waits 3. The press counted at once."""
+    for online, said in ((False, "has not finished stopping yet"), (True, "did not go through")):
+        st, calls = P.PanelState(), []
+
+        def fetch(_port, method, path, body=None, *, online=online, calls=calls):
+            calls.append((method, path))
+            return {"online": online} if method == "GET" else None
+
+        P.do_action("pause", st, _snap(), 8000, "u", 0.0, fetch=fetch)
+        assert calls == [("POST", "/api/scheduler/stop"), ("GET", "/api/system/network")] and said in st.notice
+
+
 def test_pause_is_offered_only_while_there_is_something_to_pause():
     on = {b.action for b in P.buttons_for(_snap(), windows=False)}
     off = {b.action for b in P.buttons_for(_snap(online=False, collecting=False), windows=False)}

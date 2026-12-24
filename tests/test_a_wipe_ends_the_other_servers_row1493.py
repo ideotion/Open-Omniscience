@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import re
 import subprocess
 import sys
@@ -128,12 +129,62 @@ def test_a_server_of_the_app_is_ended(tmp_path, program, name):
     assert p.wait(10) != 0
 
 
-def test_the_running_session_of_the_version_before_is_ended_too(tmp_path, program):
+@pytest.mark.parametrize("uses_it", [True, False], ids=["a file of the folder open", "nothing shows it"])
+def test_the_running_session_of_the_version_before_is_ended_when_it_uses_the_folder_and_named_otherwise(tmp_path, program, monkeypatch, uses_it):
     p = program("open-omniscience")
     mark = {k: v for k, v in _record_of(p.pid).items() if k not in ("host", "machine")}
     (tmp_path / "session_state.json").write_text(json.dumps({"state": "running", "owner": mark}))
-    assert other_servers.end_others(tmp_path) == {"ended": 1, "left": []}
-    assert p.wait(10) != 0
+    monkeypatch.setattr(other_servers, "_uses", lambda pid, base: uses_it and pid == p.pid and base == tmp_path)
+    assert other_servers.end_others(tmp_path) == ({"ended": 1, "left": []} if uses_it else {"ended": 0, "left": [str(p.pid)]})
+    assert (p.poll() is None) is not uses_it
+
+
+def test_a_process_uses_a_folder_when_it_has_a_file_of_it_open(tmp_path):
+    held = tmp_path / "a" / "b"
+    held.parent.mkdir()
+    with held.open("w"):
+        assert other_servers._uses(os.getpid(), tmp_path / "a")
+        assert not other_servers._uses(os.getpid(), tmp_path / "ab")
+    assert not other_servers._uses(os.getpid(), tmp_path / "a")
+
+
+def test_the_server_of_the_folder_a_copy_was_made_from_is_left_alone(tmp_path, program):
+    """The person copies the data folder while the app runs, then wipes the copy: the records came along."""
+    p = program("open-omniscience")
+    first, copy = tmp_path / "library", tmp_path / "copy"
+    first.mkdir()
+    _put(first, _record_of(p.pid) | {"folder": other_servers._identity(first)}, str(p.pid))
+    shutil.copytree(first, copy)
+    assert other_servers.end_others(copy) == {"ended": 0, "left": []} and not other_servers.any_left(copy)
+    assert p.poll() is None
+    assert other_servers.any_left(first) and other_servers.end_others(first) == {"ended": 1, "left": []}
+
+
+@pytest.mark.parametrize("second_name", [False, True], ids=["link", "second name"])
+def test_a_start_never_writes_its_record_through_what_has_the_name(tmp_path, monkeypatch, second_name):
+    monkeypatch.setenv("OO_DATA_DIR", str(tmp_path / "data"))
+    mine = tmp_path / "mine.txt"
+    mine.write_text("a file of the person's")
+    folder = tmp_path / "data" / other_servers.FOLDER
+    folder.mkdir(parents=True)
+    try:
+        os.link(mine, folder / f"{os.getpid()}.json") if second_name else (folder / f"{os.getpid()}.json").symlink_to(mine)
+    except OSError:
+        pytest.skip("no links here")
+    other_servers.register()
+    assert mine.read_text() == "a file of the person's"
+    record = json.loads((folder / f"{os.getpid()}.json").read_text())
+    assert record["pid"] == os.getpid() and record["folder"] == other_servers._identity(tmp_path / "data")
+
+
+def test_an_empty_record_of_nobody_goes_at_the_next_start(tmp_path, monkeypatch):
+    monkeypatch.setenv("OO_DATA_DIR", str(tmp_path))
+    folder = tmp_path / other_servers.FOLDER
+    folder.mkdir()
+    (folder / "999999999.json").write_bytes(b"")
+    (folder / "1.json").write_bytes(b"")  # a process has that number: it may be about to write
+    other_servers.register()
+    assert sorted(p.stem for p in folder.iterdir()) == sorted(["1", str(os.getpid())])
 
 
 def test_a_record_never_gets_another_program_ended(tmp_path, program):

@@ -1308,7 +1308,8 @@ imply a protection we cannot deliver.
   the database's first page back. Only a process that matches its record and was started as this app is ended. One that
   cannot be ended or told (another user's, another computer's or container's) is named in the result, which is then never
   a clean one. **A wipe that was cut** (a power cut, a hard kill) leaves one small file that says so; the next start opens
-  nothing and asks whether to finish it (row 1358). An airplane press whose answer never came is kept in the browser as a
+  nothing and asks whether to finish it (row 1358). Cut while an unencrypted library, already deleted, was being
+  overwritten, it is asked about too, and its end then says that the library was not overwritten in full. An airplane press whose answer never came is kept in the browser as a
   time only, and the app goes offline when it is next opened (row 1491); nothing of the kind is kept for a wipe.
 - **Protected fetch mode** (`src/safety/settings.py`, `fetcher.py`): routes the app's web
   fetches through a proxy you run (the newsletter mailbox pull, OpenTimestamps anchoring and the

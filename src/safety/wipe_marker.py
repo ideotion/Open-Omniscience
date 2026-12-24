@@ -18,13 +18,16 @@ file systems its creation goes with them.
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import stat
 import threading
+from collections.abc import Iterator
 from pathlib import Path
 
 MARKER_NAME = "oo-wipe-unfinished.json"
 _CONTENT = b'{"v": 1}'
+_DELETED = b'{"v": 1, "deleted": true}'
 #: Anything larger is not one of ours.
 _MAX_BYTES = 256
 
@@ -32,22 +35,55 @@ _LOCK = threading.Lock()
 _ASKED: bool | None = None  # read once per process, at the first look (the boot's own lock-state read)
 
 
-def write(base: Path) -> bool:
-    """Say in ``base`` that a wipe of it begins; whether the file is there. Only into a folder that is there, never through a link. Never raises."""
-    flags = os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+def write(base: Path, *, deleted: bool = False) -> bool:
+    """Say in ``base`` that a wipe of it begins, or (``deleted``) that the library is deleted and its overwrite goes on; whether the file is there. Only into a folder that
+    is there, and always a new file: what has the name already, a link or a file with a second name, is never written through. Never raises."""
     p = base / MARKER_NAME
     try:
-        if not base.is_dir() or p.is_symlink():
+        if not base.is_dir():
             return False
-        fd = os.open(p, flags, 0o600)
+        p.unlink(missing_ok=True)
+        fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0), 0o600)
         try:
-            if stat.S_ISREG(os.fstat(fd).st_mode):
-                os.write(fd, _CONTENT)
+            os.write(fd, _DELETED if deleted else _CONTENT)
         finally:
             os.close(fd)
     except OSError:
         return False
     return True
+
+
+def says_deleted(base: Path) -> bool:
+    """Whether the file in ``base`` was left by a wipe that had deleted an unencrypted library and was still overwriting it."""
+    if not on_disk(base):
+        return False
+    try:
+        return json.loads((base / MARKER_NAME).read_bytes()[:_MAX_BYTES]).get("deleted") is True
+    except (OSError, ValueError, RecursionError, AttributeError):
+        return False
+
+
+@contextlib.contextmanager
+def while_overwriting(base: Path) -> Iterator[None]:
+    """Around the overwrite of a deleted library: the file is there again meanwhile, on the disk before the first byte, and the folder with it when the wipe had removed that.
+    Both are gone when the block ends by itself; left by an exception or a cut, they stay and the next start asks."""
+    made = False
+    with contextlib.suppress(OSError):
+        os.mkdir(base, 0o700)
+        made = True
+    if write(base, deleted=True) and os.name != "nt":
+        for folder in (base, base.parent):
+            with contextlib.suppress(OSError):
+                fd = os.open(folder, os.O_RDONLY)
+                try:
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+    yield
+    remove(base)
+    if made:
+        with contextlib.suppress(OSError):
+            os.rmdir(base)
 
 
 def remove(base: Path, dfd: int | None = None) -> bool:

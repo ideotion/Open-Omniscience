@@ -160,6 +160,21 @@ def test_what_the_erase_fell_short_of_is_said(places, monkeypatch, capsys):
     monkeypatch.undo()
 
 
+@pytest.mark.parametrize(("report", "words"), [
+    ({"plaintext_store": {"state": "first_page", "reason": "disk_reserve", "deleted": True}}, "its unencrypted database was deleted without being overwritten in full"),
+    ({"plaintext_store": {"state": "overwritten", "deleted": False}}, "its unencrypted database could not be deleted"),
+    ({"copies_not_overwritten": {"backup": 2}, "corpus_segments": {"left": 1}}, "database files not overwritten in full: 3"),
+    ({"audit_logs": {"left": ["x.log"]}}, "log files not overwritten or not deleted"),
+    ({"plaintext_store": {"state": "overwritten", "deleted": True}, "corpus_segments": {"left": 0}, "audit_logs": {"left": [], "overwritten": 2}}, None),
+])
+def test_a_database_that_was_not_overwritten_is_said(places, monkeypatch, report, words):
+    from src.safety import crypto_erase
+
+    root = _session(places[0], "s", _DEAD | {"host": owner_record()["host"]})
+    monkeypatch.setattr(crypto_erase, "quick_crypto_erase", lambda **_k: report)
+    assert ephemeral.erase(root) == ([words] if words else [])
+
+
 def test_the_variable_alone_never_makes_a_server_erase_anything(places, monkeypatch, tmp_path):
     root = _session(places[0], "s", _DEAD | {"host": owner_record()["host"]})
     monkeypatch.setenv("OO_DATA_DIR", str(tmp_path / "library"))

@@ -53,8 +53,7 @@ def test_a_link_a_folder_or_a_large_file_of_that_name_is_not_one(tmp_path):
         (tmp_path / NAME).symlink_to(other)
     except OSError:
         pytest.skip("no links here")
-    assert not wipe_marker.on_disk(tmp_path) and not wipe_marker.write(tmp_path)
-    assert other.read_text() == "mine"
+    assert not wipe_marker.on_disk(tmp_path)
     assert wipe_marker.remove(tmp_path) and other.read_text() == "mine"
     (tmp_path / NAME).mkdir()
     assert not wipe_marker.on_disk(tmp_path)
@@ -106,6 +105,66 @@ def test_the_wipe_says_it_began_before_anything_and_takes_that_away_last(tmp_pat
         assert [p.name for p in base.iterdir()] == ["my thesis.odt"]
         assert not report.get("not_removed")
     assert report["files_wiped"] == report["files_seen"], "the file is not one of those the report counts"
+
+
+@pytest.mark.parametrize("planted", ["link", "second name", "large"])
+def test_what_has_its_name_already_is_replaced_and_never_written_through(tmp_path, planted):
+    base, other = tmp_path / "data", tmp_path / "other"
+    base.mkdir()
+    other.write_text("mine")
+    try:
+        {"link": lambda: (base / NAME).symlink_to(other), "second name": lambda: os.link(other, base / NAME), "large": lambda: (base / NAME).write_bytes(b"x" * 300)}[planted]()
+    except OSError:
+        pytest.skip("no links here")
+    assert wipe_marker.write(base) and wipe_marker.on_disk(base)
+    assert other.read_text() == "mine" and (base / NAME).read_bytes() == b'{"v": 1}'
+
+
+def _plain_library(tmp_path: Path, monkeypatch) -> Path:
+    import sqlite3
+
+    base = tmp_path / "data"
+    base.mkdir()
+    db = base / "open_omniscience.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE t(x)")
+    con.executemany("INSERT INTO t VALUES(?)", [("a private sentence " * 50,)] * 200)
+    con.commit()
+    con.close()
+    monkeypatch.setenv("OO_DATA_DIR", str(base))
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db}")
+    return base
+
+
+@pytest.mark.skipif(os.name == "nt", reason="no body overwrite there: only the first page is written")
+def test_a_wipe_cut_while_it_overwrites_the_deleted_library_is_asked_about_and_never_called_clean(tmp_path, monkeypatch):
+    """The longest part, minutes on a large library: the folder is gone by then, and so was the file that says a wipe did not finish."""
+    base = _plain_library(tmp_path, monkeypatch)
+    real, seen = crypto_erase._rewrite_plain, []
+
+    def cut(rec, **k):
+        seen.append(([p.name for p in base.iterdir()], wipe_marker.says_deleted(base)))
+        raise SystemExit  # the process ends here
+
+    monkeypatch.setattr(crypto_erase, "_rewrite_plain", cut)
+    with pytest.raises(SystemExit):
+        panic.panic_wipe(base, confirm=True)
+    assert seen == [([NAME], True)]
+    assert wipe_marker.on_disk(base) and wipe_marker.says_deleted(base)
+
+    monkeypatch.setattr(crypto_erase, "_rewrite_plain", real)
+    report = panic.panic_wipe(base, confirm=True)  # "Finish the wipe"
+    assert (report["plaintext_store"]["state"], report["plaintext_store"]["deleted"]) == ("first_page", True)
+    assert any("not overwritten" in line for line in crypto_erase.plaintext_store_sentences(report))
+    assert not base.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="as above")
+def test_a_wipe_of_an_unencrypted_library_that_ends_leaves_nothing(tmp_path, monkeypatch):
+    base = _plain_library(tmp_path, monkeypatch)
+    report = panic.panic_wipe(base, confirm=True)
+    assert report["plaintext_store"]["state"] == "overwritten" and report["removed"] is True and not report.get("folder_back")
+    assert not base.exists()
 
 
 @pytest.mark.parametrize("shared", [False, True], ids=["its own folder", "a shared folder"])
@@ -165,6 +224,9 @@ with TestClient(app, base_url=B) as c:
     keep = "/api/system/wipe-unfinished/keep"
     out["refused"] = [c.post(keep, headers={"Origin": B}).status_code, c.post(keep, headers={**here, "Origin": "http://elsewhere.example"}).status_code]
     out["still"] = (data / wipe_marker.MARKER_NAME).exists()
+    if action == "unlock":
+        r = c.post("/api/system/unlock", headers=here, json={"passphrase": os.environ["TRIED"]})
+        out["answer"], out["after"] = r.status_code, state()
     if action == "keep":
         r = c.post(keep, headers=here)
         out["answer"], out["after"] = r.status_code, state()
@@ -222,6 +284,8 @@ def test_a_locked_library_is_asked_about_first_and_then_locked_as_before(tmp_pat
     (tmp_path / "data").mkdir()
     assert _start(tmp_path, "look", OO_DB_PASSPHRASE="a long enough one")["state"] == "unlocked-encrypted"
     wipe_marker.write(tmp_path / "data")
+    tried = _start(tmp_path, "unlock", TRIED="a long enough one")  # a lock page left open from before the start
+    assert (tried["state"], tried["answer"], tried["after"]) == ("wipe-unfinished", 409, "wipe-unfinished")
     kept = _start(tmp_path, "keep")
     assert (kept["state"], kept["answer"], kept["after"], kept["articles_after"]) == ("wipe-unfinished", 200, "locked", 503)
     wipe_marker.write(tmp_path / "data")

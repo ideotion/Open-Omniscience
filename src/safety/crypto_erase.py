@@ -1595,6 +1595,12 @@ def _is_head(entry: list) -> bool:
     return entry[1] == "head"
 
 
+def body_rewrite_ahead(generation: int, own_open: int | None) -> bool:
+    """Whether :func:`finish_plaintext_rewrite` is about to overwrite a deleted library of this wipe (row 1358: what a cut would then leave)."""
+    pending = _PLAIN_PENDING.get(generation)
+    return pending is not None and pending[0]["state"] is None and pending[1] and bool(pending[0].get("deleted")) and own_open == 0
+
+
 def finish_plaintext_rewrite(report: dict, generation: int, own_open: int | None) -> None:
     """R817 (2) / R818 (b): rewrite the body of this wipe's plaintext store, only once the app's own pool on it is closed
     (``own_open == 0``); otherwise, or when that cannot be told, the body is left: "had its first page overwritten", "the rest was
