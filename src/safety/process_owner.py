@@ -97,6 +97,21 @@ def owner_record() -> dict[str, Any]:
         return {}
 
 
+_MARK_KEYS = ("pid", "started", "ticks", "boot_id", "pidns")
+
+
+def own_mark() -> dict[str, Any]:
+    """:func:`owner_record` without the host name and the machine tag, for a record a diagnostics bundle may carry. Enough for :func:`is_alive`, which only ever
+    says yes for a process it can see; it cannot tell "dead" from "another machine's"."""
+    return {k: v for k, v in owner_record().items() if k in _MARK_KEYS}
+
+
+def is_alive(mark: Any) -> bool:
+    """Whether ``mark`` (from :func:`own_mark` or :func:`owner_record`) names ANOTHER process of this machine that is running now. Every doubt, and this process
+    itself, is ``False``."""
+    return record_state(mark, machine=machine_tag()) == "alive"
+
+
 def record_state(data: Any, *, machine: str | None = None) -> str:
     """``alive`` / ``dead`` / ``unknown`` for a record from :func:`owner_record`. ``machine`` is this machine's tag (default: :func:`machine_tag`)."""
     try:

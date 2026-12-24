@@ -118,6 +118,7 @@ from src.monitoring.secret_scrub import (
     scrubbed_value,
 )
 from src.monitoring.sentence import spans_of, within
+from src.safety.process_owner import is_alive, own_mark
 
 _LOG = logging.getLogger(__name__)
 
@@ -852,7 +853,7 @@ def begin(kind: str, *, label: str = "", dest: str | None = None, **header: Any)
         except Exception as exc:  # noqa: BLE001 - cross-machine comparison is a bonus
             hw = f"unavailable: {type(exc).__name__}"
         rl._start({"run_id": rl.run_id, "kind": kind, "label": label, "dest": dest,
-                   "pid": os.getpid(), "hardware": hw, **header})
+                   "pid": os.getpid(), "owner": own_mark(), "hardware": hw, **header})
         return rl
     except Exception as exc:  # noqa: BLE001
         log_failure(_LOG, "run journal could not start; continuing unjournalled", exc, level=logging.WARNING)
@@ -1491,7 +1492,11 @@ def promote_incomplete_runs(*, max_runs: int = 50) -> list[dict]:
             continue
         # Only that the file holds at least one parseable record: `next` stops
         # at the first one, so an empty or unreadable journal costs nothing.
-        if next(_iter_jsonl(p, raw=True), None) is None:
+        first = next(_iter_jsonl(p, raw=True), None)
+        if first is None:
+            continue
+        # Row 1336: another server on this folder can be in the middle of this run. Its journal is still being written.
+        if is_alive(first.get("owner")):
             continue
         run_id = p.stem
         try:

@@ -5811,6 +5811,18 @@ def _serve() -> None:
     except Exception as exc:  # noqa: BLE001 - a guard that cannot be engaged never blocks startup; the boot record says so
         log_failure(logger, "could not engage the core-dump guard", exc, level=logging.DEBUG)
 
+    # Row 1336: whose session this folder's records belong to, before anything below writes to it. uvicorn runs the whole start before it tries the port, so a second
+    # launch used to close the running session's records, find the port taken and stamp them "clean", which hid a later crash. The same address again is the
+    # double-click: say so and end, status 0 (the launcher opens the browser on the running one). Another address is a second server, which R176 allows.
+    host = os.getenv("OO_HOST", "127.0.0.1")
+    port = int(os.getenv("OO_PORT", "8000"))
+    from src.monitoring.forensics import claim_session
+
+    running = claim_session(host, port)
+    if running is not None and (running["host"], running["port"]) == (host, port):
+        print(f"Open Omniscience is already running at http://{host}:{port} (process {running['pid']}). Nothing was started.")
+        return
+
     # The boot reading of the -wal, before anything opens the store (since row 1076 the lifespan's background open does, after the server
     # starts): that connection makes a new -wal or deletes the leftover one, so a later reading would describe this process and not the
     # previous end.
@@ -5872,8 +5884,6 @@ def _serve() -> None:
     global _BOOT_IN_BACKGROUND
     _BOOT_IN_BACKGROUND = True
 
-    host = os.getenv("OO_HOST", "127.0.0.1")
-    port = int(os.getenv("OO_PORT", "8000"))
     if host not in ("127.0.0.1", "localhost", "::1"):
         # Row 1068 (R1029): said plainly. The API never checks who is asking, so a bind beyond loopback hands the whole app to the network.
         logger.warning(

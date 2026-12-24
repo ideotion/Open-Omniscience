@@ -585,7 +585,7 @@ def run_journal_record_projected(rec: Any, counts: dict[str, int], deny: frozens
 
 #: Row 831: the run_begin fields that are the app's own (everything else on that line, a label, a destination, a source's name,
 #: is the user's and feeds the deny-list).
-_RJ_BEGIN_APP_KEYS = frozenset({"ev", "t", "el_s", "run_id", "kind", "pid", "hardware"})
+_RJ_BEGIN_APP_KEYS = frozenset({"ev", "t", "el_s", "run_id", "kind", "pid", "hardware", "owner"})
 
 
 def run_journal_private_words(summary: Any, raw: Any) -> frozenset[str]:

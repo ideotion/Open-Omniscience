@@ -75,9 +75,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from src.monitoring import session_claim
 from src.monitoring.secret_scrub import log_failure, scrubbed_name
 from src.paths import data_dir
 from src.safety.file_lock import atomic_replace, file_lock, locked_append
+from src.safety.process_owner import is_alive
 
 _LOG = logging.getLogger(__name__)
 
@@ -579,6 +581,8 @@ def _close_previous(prev_state: dict[str, Any] | None, liveness: dict[str, Any] 
     clean end) or the liveness file (the last minute it was seen); a session with
     neither gets an end with NO time, which is the honest record. When the ledger holds
     no boot at all, the previous session is SEEDED from the sentinel instead (RR-11)."""
+    if is_alive((prev_state or {}).get("owner")):
+        return None  # row 1336: that session is still closing, and writes its own end line
     records = read_records()
     last_boot = next((r for r in reversed(records) if r.get("kind") == "boot"), None)
     if last_boot is None:
@@ -815,7 +819,9 @@ def record_end(*, clean: bool = True, reason: str | None = None) -> dict[str, An
 
 def record_event(event: str, **fields: Any) -> dict[str, Any] | None:
     """A timeline event from the code that does the thing (the network toggle, the
-    release run). Never raises; returns the record or None when no session is open."""
+    release run). Never raises; returns the record, or None when the ledger is another running server's (row 1336)."""
+    if session_claim.other_session() is not None:
+        return None
     rec: dict[str, Any] = {"kind": "event", "event": str(event), "session_id": _SESSION_ID, "at": _now_iso()}
     if _STARTED_MONO is not None:
         # Where on the session's own clock this happened, so a reader can place it even

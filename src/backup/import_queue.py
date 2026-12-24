@@ -50,6 +50,7 @@ from src.backup import collector_exit, restore_marker, swap_wait, writer_wait
 from src.monitoring import sentence
 from src.monitoring.secret_scrub import holding, log_failure, record_text, scrubbed, scrubbed_value
 from src.paths import data_dir
+from src.safety.process_owner import is_alive, own_mark
 
 _LOG = logging.getLogger(__name__)
 
@@ -697,6 +698,8 @@ class ImportQueueManager:
                 "safety_copies": self._safety_copies,
                 "run_id": self._run_id,
                 "left_out": self._left_out,
+                # Whose run it is (row 1336): another server starting on this folder leaves a live one's queue alone
+                "owner": own_mark(),
             }
             p = self._path()
             p.parent.mkdir(parents=True, exist_ok=True)
@@ -715,6 +718,10 @@ class ImportQueueManager:
             return
         items = raw.get("items")
         if not isinstance(items, list):
+            return
+        if raw.get("state") == "running" and is_alive(raw.get("owner")):
+            # Row 1336: another server on this folder is running that import now. It did not "die mid-run", and its journals are not to be marked.
+            _LOG.warning("another running server is importing on this data folder; its queue is left alone")
             return
         self._items = items
         self._cursor = int(raw.get("cursor", -1) or -1)

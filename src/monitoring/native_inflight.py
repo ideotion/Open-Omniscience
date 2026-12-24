@@ -36,6 +36,8 @@ from struct import (
 )
 from typing import Any
 
+from src.monitoring import session_claim
+
 #: Slot names, by position. A slot is added by appending, never by reordering (the file is read by the next build). ``None`` is a
 #: reserved slot. Four are wired today by their owners; the rest are spare.
 SLOTS: tuple[str | None, ...] = ("dns", "connect", "lxml", "duckdb", None, None, None, None)
@@ -90,6 +92,9 @@ def _capture_previous(path: str) -> None:
 def _open_locked() -> mmap.mmap | None:
     if _STATE["map"] is not None or _STATE["failed"]:
         return _STATE["map"]
+    if session_claim.other_session() is not None:
+        _STATE["failed"] = True  # row 1336: the file is another running server's, mapped in it
+        return None
     try:
         path = _path()
         os.makedirs(os.path.dirname(path), exist_ok=True)
