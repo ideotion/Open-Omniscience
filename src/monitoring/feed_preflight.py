@@ -29,9 +29,16 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlparse
-from urllib.robotparser import RobotFileParser
 
-from src.ingest import EthicalFetcher, _host_netloc, kill_switch_engaged_since, kill_switch_epoch
+from src.ingest import (
+    EthicalFetcher,
+    RobotsUnreadable,
+    _host_netloc,
+    kill_switch_engaged_since,
+    kill_switch_epoch,
+    robots_get,
+    robots_rules,
+)
 from src.ingest.fetch_verdict import is_kill_switch_refusal
 from src.monitoring.secret_scrub import log_failure, record_text
 from src.paths import data_dir
@@ -87,11 +94,9 @@ def _check_host_robots(fetcher, host: str) -> dict:
     try:
         EthicalFetcher._refuse_parser_mismatch(f"https://{host}")  # before the guard looks the host up (R622)
         fetcher._guard_target(urlparse(f"https://{host}").hostname)
-        resp, _final = fetcher._guarded_redirect_get(f"https://{host}/robots.txt")
-        code = resp.status_code
+        code, text = robots_get(fetcher, f"https://{host}/robots.txt")
         if code == 200:
-            rp = RobotFileParser()
-            rp.parse(resp.text.splitlines())
+            rp = robots_rules(text)
             rec["robots"] = (
                 "allowed" if rp.can_fetch(fetcher.user_agent, f"https://{host}/") else "disallowed"
             )
@@ -107,6 +112,9 @@ def _check_host_robots(fetcher, host: str) -> dict:
             rec["robots"] = "blocked"
         else:
             rec["robots"] = f"http_{code}"
+    except RobotsUnreadable as exc:
+        rec["robots"] = "unreadable"
+        rec["error"] = record_text(exc, limit=200, typed=False)
     except Exception as exc:  # noqa: BLE001 - one host must not stop the sweep
         if is_kill_switch_refusal(record_text(exc)) or kill_switch_engaged_since(epoch):  # our sentence on the WHOLE scrubbed text (R298), or a Stop in the window (R614)
             # Never asked: not "unreachable". The sweep stops on it and logs nothing (run_feed_preflight).

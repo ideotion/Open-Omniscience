@@ -168,6 +168,7 @@ DEFERRED_REASONS: frozenset[str] = frozenset({
     "robots_refused",         # declined on THIS path -- over Tor, frequently the exit
     "robots_server_error",    # the host is broken, and broken is not "no"
     "robots_unreachable",     # we never got an answer at all
+    "robots_unreadable",      # past the app's size or time limit for a robots.txt
     "robots_unavailable",     # the legacy label a pre-split run wrote
     "homepage_unreachable",   # the homepage did not answer on either scheme
     "crawl_delay_too_long",   # the host's declared Crawl-delay exceeds the probe budget
@@ -183,6 +184,7 @@ REASONS = (
     "robots_refused",         # 401/403 -- declined on THIS path; over Tor, often the exit
     "robots_server_error",    # 5xx or an unexpected status -- the host is broken
     "robots_unreachable",     # network failure, timeout, blocked redirect, redirect loop
+    "robots_unreadable",      # answered, past the app's size or time limit
     # ...and the legacy label, KEPT so `--retry robots_unavailable` still selects the 7,847
     # rows a pre-split run wrote. Nothing emits it any more; it is a retry key and a record.
     "robots_unavailable",

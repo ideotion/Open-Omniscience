@@ -27,14 +27,16 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
-from urllib.robotparser import RobotFileParser
 
 from src.ingest import (
     EthicalFetcher,
     RobotsDisallowed,
     RobotsUnavailable,
+    RobotsUnreadable,
     kill_switch_engaged_since,
     kill_switch_epoch,
+    robots_get,
+    robots_rules,
 )
 from src.ingest.fetch_verdict import is_kill_switch_refusal
 from src.monitoring.secret_scrub import record_text
@@ -126,11 +128,9 @@ def _check_one(fetcher, source) -> dict:
     # robots.txt -- the contract that governs everything else
     crawl_delay = None
     try:
-        resp, _final = fetcher._guarded_redirect_get(f"{base}/robots.txt")
-        code = resp.status_code
+        code, text = robots_get(fetcher, f"{base}/robots.txt")
         if code == 200:
-            rp = RobotFileParser()
-            rp.parse(resp.text.splitlines())
+            rp = robots_rules(text)
             allowed = rp.can_fetch(fetcher.user_agent, base + "/")
             rec["robots"] = "allowed" if allowed else "disallowed"
             try:
@@ -146,6 +146,9 @@ def _check_one(fetcher, source) -> dict:
             rec["robots"] = "blocked"
         else:
             rec["robots"] = f"http_{code}"
+    except RobotsUnreadable as exc:
+        rec["robots"] = "unreadable"  # the host answered, with nothing this app can apply: off-limits, as any other unread answer
+        rec["robots_error"] = record_text(exc, limit=200, typed=False)
     except Exception as exc:  # noqa: BLE001 - per-source problems must not stop the sweep
         if is_kill_switch_refusal(record_text(exc)) or kill_switch_engaged_since(epoch):  # our sentence on the WHOLE scrubbed text (R298), or a Stop in the check (R614)
             return _skipped_offline(rec, record_text(exc, limit=200, typed=False))
@@ -163,7 +166,9 @@ def _check_one(fetcher, source) -> dict:
         rec["homepage_skipped"] = _PING_SKIPPED_DISALLOWED if rec["robots"] == "disallowed" else _PING_SKIPPED_UNREADABLE
     else:
         try:
-            resp, _final = fetcher._guarded_redirect_get(base + "/", hop_robots=True)
+            resp, _final = fetcher._guarded_redirect_get(base + "/", hop_robots=True, stream=True)
+            if hasattr(resp, "close"):
+                resp.close()  # unread: the status is all this asks for
             rec["homepage_status"] = resp.status_code
             rec["reachable"] = 200 <= resp.status_code < 400
         except Exception as exc:  # noqa: BLE001

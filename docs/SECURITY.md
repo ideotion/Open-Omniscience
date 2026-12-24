@@ -684,7 +684,10 @@ down is a RECORD of that date and carries its own disposition table.)*
 - **The fetch path.** Robots fail-closed, per-host rate limits, an honest bot User-Agent,
   bounded redirects re-validated per hop on the page *and* robots fetches, a declared
   `Content-Length` refused up front, and the streamed body aborted mid-read once it exceeds
-  the cap (so a gzip bomb never materialises). SSRF is checked twice: the target is resolved
+  the cap (so a gzip bomb never materialises). A robots.txt is read up to 1 MiB, inflated, and for at most 60 seconds
+  once the host has answered; one past either, damaged, cut short, holding what no text file holds, or with more rules than the app applies is
+  not used in part: nothing on that host is fetched until it is asked again, with the ordinary back-off. The time a host
+  takes over its response headers is bounded per read by the request timeout, not as a whole. SSRF is checked twice: the target is resolved
   and validated before the fetch, and — since 2026-09-07 — every address the request actually
   resolves or connects to is validated as it happens, closing the DNS-rebinding window
   between the two (`src/ingest/ssrf_guard.py`).
