@@ -155,6 +155,12 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
     # ``connection_invalidated`` flag to decide whether the session must be rolled back; nothing else of the exception is
     # stored, served or said (its log line goes through ``engine_text``)
     "src/database/fts_top_parts.py": {"the caught exception 'exc' is used outside a scrubbing call": 2},
+    # Row 1105 B: the join reads ``MergeRefused.code`` (one of the module's own fixed words), a class name and SQLite's fixed "FOREIGN
+    # KEY" words to choose between two such codes, keeps an exception to raise it again unchanged (``_Sticky``, forgotten at the end)
+    # or chains it to ``MergeUnfinished``, whose words are fixed; the job reads that code and ``SegmentUnavailable.reason``. Nothing
+    # of a driver's words is stored, served or said (every log line goes through ``log_failure``)
+    "src/database/segment_merge.py": {"the caught exception 'exc' is used outside a scrubbing call": 5},
+    "src/jobs/part_merge.py": {"the caught exception 'exc' is used outside a scrubbing call": 2},
     # row 1023: ``_held_by_another(exc)`` reads SQLite's own error name (else its fixed message) to choose between two of the tool's
     # fixed sentences; nothing of the exception is stored, served or said (the log line goes through ``log_failure``). Row 1021
     # (R1104): _settle_library_at_start reads the same, and SQLite's error name and result code, to choose among the fixed

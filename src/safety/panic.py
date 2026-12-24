@@ -244,6 +244,14 @@ def _close_database_now() -> None:
         BUILDER.stop()  # row 1093: refused above, and never tries again
     except Exception:  # noqa: BLE001 - never stops the wipe  # nosec B110
         pass
+    try:
+        from src.database.segment_merge import halt
+        from src.jobs import part_merge
+
+        part_merge.stop()
+        halt()  # row 1105 B: asked to stop above; the erase never lists the parts between two renames of a join (at most 2 s)
+    except Exception:  # noqa: BLE001 - never stops the wipe  # nosec B110
+        pass
 
 
 #: How many collection holds the wipe has taken in this process (never released; read by the test suite's isolation).

@@ -218,8 +218,9 @@ def test_only_the_export_path_switches_trusted_schema_on():
 
 
 def test_no_import_or_restore_module_turns_trusted_schema_on():
-    """Repo-wide: only the export filter and the segment writer (which checks the exact schema it made) turn it on.
-    Any other module doing so, the import, restore, merge and staged-copy code among them, fails here."""
+    """Repo-wide: only the export filter, the segment writer (which checks the exact schema it made) and the join of two
+    parts (row 1105 B: on the new file it has just made with that same schema, never on a part it reads) turn it on.
+    Any other module doing so, the import, restore, backup merge and staged-copy code among them, fails here."""
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1] / "src"
@@ -229,4 +230,4 @@ def test_no_import_or_restore_module_turns_trusted_schema_on():
         n = len(pat.findall(f.read_text(encoding="utf-8")))
         if n:
             hits[f.relative_to(root).as_posix()] = n
-    assert hits == {"backup/artifact.py": 1, "database/segment_write.py": 2}, hits
+    assert hits == {"backup/artifact.py": 1, "database/segment_merge.py": 1, "database/segment_write.py": 2}, hits

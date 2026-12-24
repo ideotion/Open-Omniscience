@@ -629,7 +629,7 @@ def test_every_holder_label_is_a_job_label_keyed_in_all_twelve_locales_and_shown
     shown_elsewhere = "".join(
         p.read_text(encoding="utf-8")
         for p in [*(_REPO / "src" / "static").glob("*.js"), _REPO / "src" / "static" / "index.html", *(_REPO / "src" / "api").glob("*.py"),
-                  _REPO / "src" / "analytics" / "bulk_build.py"]
+                  _REPO / "src" / "analytics" / "bulk_build.py", _REPO / "src" / "jobs" / "part_merge.py"]
     )
     for lang in ("ar", "bn", "de", "en", "es", "fr", "hi", "id", "ja", "pt", "ru", "zh"):
         data = json.loads((_REPO / "src" / "static" / "locales" / f"{lang}.json").read_text(encoding="utf-8"))

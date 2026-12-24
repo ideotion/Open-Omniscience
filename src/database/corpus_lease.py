@@ -167,6 +167,11 @@ def _foreign_leases() -> list[str]:
     return sorted({name for name, _f, _r, _s in _scan()})
 
 
+def held_by_a_live_neighbour(name: str) -> bool:
+    """Whether another process that is alive holds lease ``name`` on this data folder now (row 1105 B)."""
+    return any(n == name and state != "unknown" for n, _f, _r, state in _scan())
+
+
 def foreign_note(held: list[str]) -> str:
     """A sentence for a refusal whose holders include another server's lease file: it names the file and prints the lease's own owner fields unchanged, so the operator
     can tell a real neighbour from a lease that only looks foreign (a renamed host after a crash). ``""`` when every holder is this process's."""
@@ -267,6 +272,17 @@ def active_leases() -> list[str]:
     return sorted(own | set(_foreign_leases()))
 
 
+#: Row 1105 B: how many threads of this process wait in :func:`wait_for_quiescence` now.
+_WAITERS = [0]
+_WAITERS_LOCK = threading.Lock()
+
+
+def someone_waits() -> bool:
+    """Whether an operation of this process waits for the leases to drop. A long, purely optional lease holder (the join of
+    library parts) reads it and gives its lease up at once."""
+    return _WAITERS[0] > 0
+
+
 def wait_for_quiescence(
     timeout: float = DEFAULT_WAIT_S,
     *,
@@ -287,12 +303,21 @@ def wait_for_quiescence(
     a stop rather than as "another job is writing", which would name the wrong cause.
     """
     deadline = time.monotonic() + max(0.0, timeout)
-    while True:
-        held = active_leases()
-        if not held:
-            return []
-        if should_stop is not None and should_stop():
-            return held
-        if time.monotonic() >= deadline:
-            return held
-        time.sleep(poll)
+    counted = False
+    try:
+        with _WAITERS_LOCK:
+            _WAITERS[0] += 1
+            counted = True
+        while True:
+            held = active_leases()
+            if not held:
+                return []
+            if should_stop is not None and should_stop():
+                return held
+            if time.monotonic() >= deadline:
+                return held
+            time.sleep(poll)
+    finally:
+        if counted:
+            with _WAITERS_LOCK:
+                _WAITERS[0] -= 1

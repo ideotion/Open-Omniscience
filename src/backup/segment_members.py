@@ -72,6 +72,7 @@ class SegmentFile:
     seg_no: int
     path: Path
     entry: dict[str, Any]
+    ident: tuple[int, int] | None = None  # (device, inode) of the very file that was opened, checked and counted
 
 
 @dataclass
@@ -113,7 +114,7 @@ class Inventory:
             what = f"{n} article(s)" if isinstance(n, int) else "its articles could not be counted"
             out.append(f"corpus segment {m['seg_no']} is not in this backup ({m['reason']}); {what}")
         if self.not_corpus:
-            out.append("segment numbers reserved or abandoned, holding no corpus: " + ", ".join(map(str, self.not_corpus)))
+            out.append("segment numbers reserved, abandoned or joined into another part, holding no corpus: " + ", ".join(map(str, self.not_corpus)))
         if self.pending_deletes:
             out.append(
                 f"{len(self.pending_deletes)} source deletion(s) were pending; a restore leaves out their articles in the"
@@ -243,6 +244,10 @@ def _article_count(seg_no: int, newsletter_sources: list[int] | None = None) -> 
             return None, "unreadable"
 
 
+#: How long the list of parts waits for parts that are being opened.
+PARTS_OPEN_WAIT_S = 30.0
+
+
 def take_inventory(*, include_newsletters: bool = True, session: Any = OWN_SESSION) -> Inventory | None:
     """The live corpus's segments, taken inside :func:`segment_open.frozen_files`. None when no segment file is registered
     and the registry was read (every corpus before the segment switch): the backup is then exactly as before.
@@ -259,6 +264,9 @@ def take_inventory(*, include_newsletters: bool = True, session: Any = OWN_SESSI
         return Inventory(registry_unread=True, pending_deletes=open_intents(session))
     if not rows:
         return None
+    # A join of two parts, or an encrypt, may have ended a moment ago: its parts are being opened again. Bounded: this may run
+    # with the app's write gate held.
+    segment_open.wait_opened(PARTS_OPEN_WAIT_S)
     inv = Inventory(pending_deletes=open_intents(session))
     nl_sources: list[int] | None = None
     nl_unread = False
@@ -312,8 +320,15 @@ def take_inventory(*, include_newsletters: bool = True, session: Any = OWN_SESSI
             "identity": [n, lo, hi],
             "encrypted": enc,
             "articles": articles,
-        }))
+        }, _opened_from(n)))
     return inv
+
+
+def _opened_from(seg_no: int) -> tuple[int, int] | None:
+    from src.database import segment_open
+
+    cur = segment_open.current_set()
+    return None if cur is None else cur.opened_from(seg_no)
 
 
 def estimated_sizes() -> list[int]:
@@ -367,6 +382,14 @@ class CopyStopped(Exception):  # noqa: N818 - named for what happened, like Volu
     """The person stopped the backup while the segment files were copied."""
 
 
+def _named_now(path: Path) -> tuple[int, int] | None:
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return None
+    return int(st.st_dev), int(st.st_ino)
+
+
 def copy_files(inv: Inventory, into: Path, should_stop: Any = None) -> int:
     """Copy each listed segment file into the private folder ``into`` (owner only, 0700; each copy 0600, created new,
     never through a link), read through the descriptor kept for a file SQLite may hold (R789), and point the inventory at
@@ -383,7 +406,13 @@ def copy_files(inv: Inventory, into: Path, should_stop: Any = None) -> int:
     kept: list[SegmentFile] = []
     for f in inv.files:
         dst = into / f.entry["member"]
+        # Another server on this data folder can replace a part between the list and the end of its copy (a join of two parts, an
+        # encrypt), and then overwrites the old file in place: what is at the name must be the file that was counted, before
+        # and after the copy, or the part is not backed up.
+        was = f.ident or _named_now(f.path)
         try:
+            if was is None or _named_now(f.path) != was:
+                raise OSError("the part was replaced after it was listed")
             with connect.store_file(f.path) as src, create_new(dst, mode=0o600) as out:
                 src.seek(0)
                 while True:
@@ -394,6 +423,8 @@ def copy_files(inv: Inventory, into: Path, should_stop: Any = None) -> int:
                         break
                     out.write(b)
                     total += len(b)
+                if _named_now(f.path) != was:
+                    raise OSError("the part was replaced while it was copied")
         except OSError as exc:
             log_failure(_LOG, "backup: a corpus segment could not be copied", exc, level=logging.WARNING)
             with suppress(OSError):

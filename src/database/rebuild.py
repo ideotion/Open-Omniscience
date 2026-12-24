@@ -397,7 +397,9 @@ def _others_running() -> list[str]:
     from src.jobs.background import all_job_statuses
     from src.scheduler.runner import exclusive_window_open
 
-    busy = [str(s.get("label") or s.get("kind")) for s in all_job_statuses() if s.get("state") == "running" and s.get("kind") != JOB_KIND]
+    # The join of library parts is not named: it ends by itself when the rebuild waits for the corpus leases (row 1105 B).
+    busy = [str(s.get("label") or s.get("kind")) for s in all_job_statuses()
+            if s.get("state") == "running" and s.get("kind") not in (JOB_KIND, "part-merge")]
     if exclusive_window_open():
         busy.append("an import or restore")
     # The folder backup and the volume backup/restore keep their own managers rather than registry jobs. The volume set reads the

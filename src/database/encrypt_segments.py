@@ -387,6 +387,8 @@ def _one(part: Part, key: str, main: Path) -> dict:
     if _digest(path, pin.ident) != (pin.size, pin.sha256):
         # The plaintext changed while it was copied: the copy is not of the pinned content. Left for the leftover sweep.
         raise RuntimeError("the part changed while it was copied")
+    # A join or an earlier encrypt may have ended a moment ago: its plaintext copies go while this file still vouches for them.
+    segment_open.erase_copies_replaced_by(seg.file_name, pin.ident)
     try:
         retired = segment_open.replace_segment(rw, key=key, retire=True)
         recorded = True
@@ -406,6 +408,8 @@ def _one(part: Part, key: str, main: Path) -> dict:
                            "overwritten, a name still there" if done == "overwritten" else "still there, pending"}
     if done != "removed":
         out["pending"] = True  # its pin stays: the finish overwrites the copy and drops it
+    elif segment_open.earlier_copies_of(seg.file_name):
+        out.update(pending=True, earlier_copy=True)  # one no record vouches for: the person's to delete, and said
     if not recorded:
         out["record"] = "not written"
     return out

@@ -122,6 +122,8 @@ _MAY_IMPORT_THE_WRITER = frozenset({
     "part_import.py",
     # Row 1081/1084 (security read on #2700): remove-imported-newsletters reads whether a part is being loaded (refuses then).
     "email.py",
+    # Row 1105 B (R1069): a join of two parts fills its new file as a seal does (the search lists' step); it opens no writer.
+    "segment_merge.py",
 })
 
 

@@ -518,6 +518,12 @@ def _stop_database_check() -> None:
     except Exception as exc:  # noqa: BLE001 - best-effort shutdown
         logger.debug("could not stop the search top-list builder (%s)", type(exc).__name__)
     try:
+        from src.jobs import part_merge
+
+        part_merge.stop()  # row 1105 B: no new join; a running one is stopped with every other job below
+    except Exception as exc:  # noqa: BLE001 - best-effort shutdown
+        logger.debug("could not stop the join of library parts (%s)", type(exc).__name__)
+    try:
         from src.database import repair
 
         repair.stop()  # the copy in hand ends at its next batch; the attempt is given back like the index build's
@@ -671,6 +677,15 @@ def _run_startup_upkeep() -> None:
         _top_lists.start()
     except Exception as exc:  # noqa: BLE001 - the lists are never needed: every search can rank every match
         log_failure(logger, "search top lists not started", exc, level=logging.WARNING)
+
+    # Row 1105 B (R1069): small library parts are joined while the machine is idle. Nothing happens for a library in one file.
+    _upkeep_gate()
+    try:
+        from src.jobs import part_merge as _part_merge
+
+        _part_merge.start()
+    except Exception as exc:  # noqa: BLE001 - joining parts is never needed: every search reads them all
+        log_failure(logger, "the join of small library parts was not scheduled", exc, level=logging.WARNING)
 
     # R827 R7(a) / R830 stop rule (3): an import activation checked only on the tables it wrote, whose whole-file
     # check never ran (the process stopped first), is checked once here, read-only, in the background. A failure

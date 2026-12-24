@@ -34,7 +34,7 @@ _HOLDER: str | None = None
 #: Row 833: the corpus lease names the code itself gives (a lease file of another server or machine can carry any name).
 #: ``tests/test_swap_waits_until_stop_row833.py`` checks this list against src.
 FIXED_LEASES = frozenset({
-    "keyword-fold", "keyword-indexes", "newsletter-import", "offline-maintenance", "quarantine", "reindex", "reindex-resume",
+    "keyword-fold", "keyword-indexes", "newsletter-import", "offline-maintenance", "part-merge", "quarantine", "reindex", "reindex-resume",
     "rollup-benchmark", "sample-confirm", "screening", "search-reindex", "source-coverage-benchmark", "storage-guard-drain", "wiki-lane-drain",
 })
 #: Row 833 (wording approved 2026-12-09): the dialog says "It is waiting for: {holder}." only with a job label the app ALREADY
@@ -49,6 +49,7 @@ HOLDER_LABELS: dict[str, str] = {
     "search-reindex": "Re-indexing search for Arabic, Chinese and Japanese",  # the jobs list
     "keyword-fold": "Folding keyword forms into their base form",  # the jobs list
     "keyword-indexes": "Rebuilding the keyword indexes",  # the jobs list (bulk_build.HEAL_LABEL)
+    "part-merge": "Joining small library parts",  # the jobs list
     "quarantine": "Quarantining flagged non-article junk",  # the jobs list
 }
 

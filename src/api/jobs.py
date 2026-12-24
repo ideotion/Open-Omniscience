@@ -1133,6 +1133,27 @@ def _keyword_index_rows() -> list[dict]:
     }]
 
 
+def _part_merge_waiting_rows() -> list[dict]:
+    """Row 1105 B: a join of small library parts that is due and waits for power, memory or disk space, as one waiting row
+    saying which. While it runs it is its own row (with Cancel). Reads two values in memory."""
+    from src.jobs.part_merge import KIND, LABEL, waiting_line
+
+    line = waiting_line()
+    if line is None:
+        return []
+    return [{
+        "id": f"{KIND}:waiting",
+        "kind": KIND,
+        "label": LABEL,
+        "state": "paused",
+        "progress": None,
+        "detail": str(line),
+        "detail_i18n": line.i18n,
+        "detail_vars": dict(line.vars),
+        "actions": [],
+    }]
+
+
 def _llm_queue_jobs() -> list[dict]:
     """The server-side bulk summarize/translate queue (R600's second PR): each run waiting its turn (Cancel), or the queue a
     restart paused (Resume / Cancel). The running run is the ``llm`` task row. Local work: a resume opens no connection."""
@@ -1294,6 +1315,7 @@ def list_jobs() -> dict:
     jobs.extend(_llm_queue_jobs())
     jobs.extend(_reindex_backlog_rows())
     jobs.extend(_keyword_index_rows())
+    jobs.extend(_part_merge_waiting_rows())
     f = _live_fetch()
     if f:
         jobs.append(f)

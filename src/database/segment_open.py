@@ -1454,12 +1454,16 @@ class SegmentSet:
             return sorted(self._cons, reverse=True)
 
     @contextlib.contextmanager
-    def borrow(self, seg_no: int):
+    def borrow(self, seg_no: int, *, background: bool = False):
         """The connection to segment ``seg_no`` for one reader, or None when it is not open (closed, unavailable, still
         opening). Held for the block: no close, rollover or eviction closes it meanwhile, and no other reader uses it at the
-        same time."""
+        same time. ``background``: the app's own upkeep, not somebody reading (:func:`seconds_since_read`)."""
         con = None
+        reading = False
         try:
+            if not background:
+                reading = True  # before the count: the finally gives back what may have been taken
+                _reading(1)
             with self._lock:
                 found = None if self._closed else self._cons.get(seg_no)
                 if found is not None:
@@ -1476,6 +1480,8 @@ class SegmentSet:
                     gone = self._closed or id(con) in self._retired
                 yield None if gone else con
         finally:
+            if reading:
+                _reading(-1)
             if con is not None:
                 self._give_back(con)
 
@@ -1609,6 +1615,32 @@ def _interrupt_quietly(con: Any) -> None:
         log_failure(_LOG, "a held corpus segment could not be interrupted", exc, level=logging.DEBUG)
 
 
+#: When a reader last asked for a part (``time.monotonic``); 0 before the first. The join of parts waits while they are read.
+_READ_AT: list[float] = [0.0]
+_READING = [0]
+_READING_LOCK = threading.Lock()
+
+
+def _reading(change: int) -> None:
+    with _READING_LOCK:
+        _READING[0] = max(0, _READING[0] + change)
+        _READ_AT[0] = time.monotonic()
+
+
+def reading() -> bool:
+    """Whether a reader holds a library part in this process now."""
+    with _READING_LOCK:
+        return _READING[0] > 0
+
+
+def seconds_since_read() -> float:
+    """Seconds since a reader (a search, a count, a page) last held a library part in this process; 0 while one does."""
+    with _READING_LOCK:
+        if _READING[0]:
+            return 0.0
+        return time.monotonic() - _READ_AT[0] if _READ_AT[0] else float("inf")
+
+
 _CURRENT: SegmentSet | None = None
 _CURRENT_LOCK = threading.Lock()
 #: Bumped by every :func:`close_all` (each disposal: lock, erase, restore): a set built from a registry read that a disposal
@@ -1659,6 +1691,22 @@ def starting() -> bool:
         return _STARTS > 0
 
 
+def files_in_use() -> bool:
+    """True while a start or a sweep works on the part files here: it may be overwriting an old copy for minutes, and file work
+    would wait for it with the app's write gate held."""
+    return starting() or _REWRITE_SWEEP_LOCK.locked()
+
+
+def wait_opened(timeout: float) -> None:
+    """Wait at most ``timeout`` seconds for the start and for the parts it opens, so that a list of the parts made now (a
+    backup's) does not call one that is a moment from open "not open". Returns either way."""
+    until = time.monotonic() + timeout
+    if wait_started(timeout):
+        cur = current_set()
+        if cur is not None:
+            cur._done.wait(max(0.0, until - time.monotonic()))
+
+
 def wait_started(timeout: float | None = None) -> bool:
     """Wait until no start is running; False if one still runs after ``timeout`` seconds. Never waits inside a start's own
     thread (a disposal or file work it reaches would otherwise wait on itself)."""
@@ -1680,14 +1728,29 @@ def wait_started(timeout: float | None = None) -> bool:
 def start_in_background(shared_con_factory: Any = None) -> None:
     """:func:`start_background_open` in its own thread (row 1084), so the unlock request never waits on a sweep. Marked as
     started BEFORE this returns, so a reader or an import that comes after the unlock already sees the start running."""
-    global _STARTS
-    with _STARTS_LOCK:
-        _STARTS += 1
+    announce_start()
     try:
         threading.Thread(target=_run_start, args=(shared_con_factory,), name="oo-segment-start", daemon=True).start()
     except BaseException:
         _start_ended()
         raise
+
+
+def announce_start() -> None:
+    """Count a start before it runs: from here on everyone who waits for the parts waits for it. The caller ends it with
+    :func:`run_announced_start`, whatever happens."""
+    global _STARTS
+    with _STARTS_LOCK:
+        _STARTS += 1
+
+
+def run_announced_start() -> None:
+    """Run, on this thread, the start :func:`announce_start` counted."""
+    before = getattr(_IN_START, "on", False)
+    try:
+        _run_start(None)
+    finally:
+        _IN_START.on = before
 
 
 _IN_START = threading.local()
@@ -1810,6 +1873,7 @@ def start_background_open(shared_con_factory: Any = None) -> SegmentSet | None:
     try:
         con = shared_con_factory() if shared_con_factory is not None else _shared_read_only()
         try:
+            _settle_part_merge(con)  # row 1105 B: a join of two parts a crash interrupted is undone or finished first
             rows = registry(con)
             segs = SegmentSet.wanted(rows)
         finally:
@@ -1844,6 +1908,26 @@ def start_background_open(shared_con_factory: Any = None) -> SegmentSet | None:
         return None
     threading.Thread(target=new.open_all, name="oo-segment-opener", daemon=True).start()
     return new
+
+
+def _settle_part_merge(con: Any) -> None:
+    """``segment_merge.settle`` on the start's own connection to the shared file, before the registry is read (row 1105 B):
+    one small read when no join was interrupted. Never raises: what could not be settled is tried at the next start, and the
+    part it left reads unavailable meanwhile."""
+    from src.database.segment_merge import settle
+
+    try:
+        raw: Any = con._raw.driver_connection if isinstance(con, _PooledShared) else con
+        before = raw.isolation_level
+        raw.isolation_level = None  # settle writes its own short transactions
+        try:
+            undone = settle(raw) == "rolled_back"
+        finally:
+            raw.isolation_level = before
+        if undone:
+            sweep_rewrite_leftovers()  # the new file, back under its working name after this start's sweep of them
+    except Exception as exc:  # noqa: BLE001
+        log_failure(_LOG, "an interrupted join of library parts could not be settled", exc, level=logging.WARNING)
 
 
 def close_all() -> None:
@@ -2466,6 +2550,58 @@ def _sync_folder(dfd: int | None, folder: Path) -> None:
             os.close(fd)
 
 
+#: Rewrites a running job of this process is still writing (row 1105 B's join, which holds no exclusive_files while it
+#: builds): never a leftover of a crash, so the sweep leaves them alone.
+_WORKING_REWRITES: set[str] = set()
+_WORKING_LOCK = threading.Lock()
+
+
+@contextlib.contextmanager
+def working_rewrite(name: str):
+    """``name`` is being written by this process for the length of the block (see :data:`_WORKING_REWRITES`)."""
+    added = False
+    try:
+        with _WORKING_LOCK:
+            added = name not in _WORKING_REWRITES
+            _WORKING_REWRITES.add(name)
+        yield
+    finally:
+        if added:
+            with _WORKING_LOCK:
+                _WORKING_REWRITES.discard(name)
+
+
+def _is_working(name: str) -> bool:
+    with _WORKING_LOCK:
+        return name.removesuffix("-journal") in _WORKING_REWRITES
+
+
+def _joined_elsewhere() -> bool:
+    """Another server on this data folder is joining two parts now (row 1105 B): the rewrite in the folder is its."""
+    try:
+        from src.database.corpus_lease import held_by_a_live_neighbour
+
+        return held_by_a_live_neighbour("part-merge")
+    except Exception:  # noqa: BLE001 - unknown: the leftover waits for the next start
+        return True
+
+
+def _set_aside_by_a_join(name: str) -> bool:
+    """Whether the record of an unfinished join names this copy (it may be the only good one). A shared file that cannot be
+    asked answers no: the question "it may be the only copy" is then still put to the person, as before (R1042)."""
+    from src.database.segment_merge import INTENT_KEY
+
+    try:
+        con = _shared_read_only()
+        try:
+            row = con.execute("SELECT value FROM derived_meta WHERE key = ?", (INTENT_KEY,)).fetchone()
+        finally:
+            con.close()
+        return row is not None and name in str(row[0])
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def sweep_rewrite_leftovers() -> int:
     """R871: a ``seg-<n>.db.rw-<16 hex>`` (and its ``-journal``) that an interrupted rewrite left, overwritten in full and
     removed at unlock (it may hold plaintext pages), but only while ``seg-<n>.db`` itself is a regular single-named file:
@@ -2473,7 +2609,7 @@ def sweep_rewrite_leftovers() -> int:
     recovery's to use. A ``.old-`` name is never touched here (the encrypt's recovery overwrites it in full). Not while
     :func:`exclusive_files` is held, and an :func:`exclusive_files` that starts during the walk waits for it to end, so it
     never runs beside a rewrite; readers are never held by it. Makes nothing; returns how many rewrites were removed."""
-    if _FILES_LOCK.locked() or not _REWRITE_SWEEP_LOCK.acquire(blocking=False):
+    if _FILES_LOCK.locked() or _joined_elsewhere() or not _REWRITE_SWEEP_LOCK.acquire(blocking=False):
         return 0
     try:
         return _sweep_rewrites_locked()
@@ -2498,13 +2634,13 @@ def _sweep_rewrites_locked() -> int:
         names = os.listdir(dfd) if dfd is not None and os.listdir in os.supports_fd else os.listdir(folder)
         for n in sorted(names):
             m = REWRITE_RE.match(n)
-            if m is None or n.endswith("-journal") or _plain_at(m.group(1), dfd, folder) is None:
+            if m is None or n.endswith("-journal") or _is_working(n) or _plain_at(m.group(1), dfd, folder) is None:
                 continue
             removed += int(_discard_rewrite(folder, n, None, dfd))
         for n in sorted(names):
             m = REWRITE_RE.match(n)
             # A journal whose rewrite is gone (a crash after the rewrite's removal), beside its segment: overwritten and removed.
-            if m is None or not n.endswith("-journal") or _plain_at(m.group(1), dfd, folder) is None:
+            if m is None or not n.endswith("-journal") or _is_working(n) or _plain_at(m.group(1), dfd, folder) is None:
                 continue
             if not os.path.lexists(folder / n) or os.path.lexists(folder / n[: -len("-journal")]):
                 continue
@@ -2545,6 +2681,9 @@ def _note_retired(path: Path, replacement: tuple[int, int] | None) -> bool:
 #: What the last start removed, told to the person once (the Storage panel shows it until it is dismissed); the log has it too.
 _REMOVED_COPIES: list[dict[str, Any]] = []
 _REMOVED_LOCK = threading.Lock()
+#: Copies the app's own join of two parts retired in this process (row 1105 B): removed like any other, logged, not announced
+#: (the person asked for no copy and lost none).
+_UNANNOUNCED: set[str] = set()
 
 
 def _copy_size(name: str, folder: Path) -> int:
@@ -2777,7 +2916,28 @@ def _drop_pin_of(main: Path, part: str, ident: tuple[int, int]) -> None:
         drop_pins(main, part)
 
 
+def _announce_removed(name: str, part: int, size: int) -> None:
+    with _REMOVED_LOCK:
+        if name in _UNANNOUNCED:
+            _UNANNOUNCED.discard(name)
+            return
+        _REMOVED_COPIES.append({"part": part, "bytes": size, "verdict": "overwritten and removed"})
+
+
+def erase_copies_replaced_by(part: str, ident: tuple[int, int]) -> int:
+    """Inside :func:`exclusive_files`, before the file ``ident`` at ``part``'s name is itself replaced, and after it was opened with
+    every reader check: the recorded retired copies it replaced (two, after a join) are overwritten and removed now, since
+    afterwards nothing would tell which file replaced them. Returns how many went."""
+    _require_exclusive()
+    return _sweep_retired_beside({part: ident})
+
+
 def _sweep_retired_locked(seg_set: SegmentSet) -> int:
+    return _sweep_retired_beside(_attached_from(seg_set))
+
+
+def _sweep_retired_beside(attached: dict[str, tuple[int, int]]) -> int:
+    """``attached``: each part's name -> the file open and checked there."""
     from src.database.at_rest_state import drop_retired, retired_entry_names, retired_names
 
     main = _main_path()
@@ -2786,7 +2946,6 @@ def _sweep_retired_locked(seg_set: SegmentSet) -> int:
     recorded = retired_entry_names(main)
     if not recorded:
         return 0
-    attached = _attached_from(seg_set)
     folder = corpus_folder()
     try:
         dfd = _folder_fd(folder)
@@ -2822,9 +2981,7 @@ def _sweep_retired_locked(seg_set: SegmentSet) -> int:
             removed += 1
             _LOG.warning("a retired copy of part %s was overwritten and removed (%d bytes returned)",
                          m.group(1).split(".")[0].split("-")[1], size)
-            with _REMOVED_LOCK:
-                _REMOVED_COPIES.append({"part": int(m.group(1).split(".")[0].split("-")[1]), "bytes": size,
-                                        "verdict": "overwritten and removed"})
+            _announce_removed(name, int(m.group(1).split(".")[0].split("-")[1]), size)
     finally:
         if dfd is not None:
             os.close(dfd)
@@ -2932,6 +3089,8 @@ def delete_earlier_copy(name: str, *, alone_acknowledged: bool = False) -> dict[
             ident = _plain_at(name, dfd, folder)
             if ident is None:
                 return {"removed": False, "reason": "not_a_plain_file"}
+            if _set_aside_by_a_join(name):
+                return {"removed": False, "reason": "busy"}
             if not alone_acknowledged and not _replacement_checked(folder, m.group(1), dfd):
                 return {"removed": False, "reason": "confirm_alone"}
             size = _copy_size(name, folder)
