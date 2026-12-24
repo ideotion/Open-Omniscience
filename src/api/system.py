@@ -28,6 +28,7 @@ import time
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from src.api import control_lane
 from src.api.cross_site import refuse_cross_site_get
 from src.monitoring.activity import activity_monitor
 from src.monitoring.secret_scrub import http_detail, log_failure
@@ -48,6 +49,11 @@ class EgressWindowBody(BaseModel):
 
 
 @router.post("/shutdown")
+async def system_shutdown_route(body: ShutdownBody) -> dict:
+    """The power button. On its own thread, so it never waits behind slow reads (row 1337, :mod:`src.api.control_lane`)."""
+    return await control_lane.at_once(lambda: system_shutdown(body))
+
+
 def system_shutdown(body: ShutdownBody) -> dict:
     """Stop the app from the GUI (a power button + confirm) — the equivalent of Ctrl-C.
 
@@ -261,7 +267,7 @@ def system_vitals() -> dict:
 
 
 @router.get("/network")
-def network_mode() -> dict:
+async def network_mode() -> dict:
     """The app-wide network mode (the kill switch, surfaced as online/offline)."""
     from src.ingest import kill_switch_active
 
@@ -309,29 +315,51 @@ def local_interfaces() -> dict:
 
 
 @router.post("/network")
-def set_network_mode(payload: dict) -> dict:
+async def set_network_mode_route(payload: dict) -> dict:
+    """Flip the network mode without ever waiting behind another request (row 1337): going offline, the switch is set here, before this function waits for anything.
+    What it ends is ended at once, on a thread; the collector's start and stop run one after the other, in the order they were asked for."""
+    from src.ingest import end_what_the_switch_stops, engage_kill_switch
+
+    if payload.get("online"):
+        return await control_lane.in_order(lambda: set_network_mode(payload))
+    engage_kill_switch()
+    ended = control_lane.at_once(end_what_the_switch_stops)
+    done = control_lane.in_order(lambda: set_network_mode(payload, engaged=True))
+    await ended
+    return await done
+
+
+def set_network_mode(payload: dict, *, engaged: bool = False) -> dict:
     """Flip the app-wide network mode (maintainer-ruled 2026-06-11: a first-
     class top-bar play/pause, not a control buried in a sub-tab).
 
     Offline = the global kill switch: every NEW fetch on every path is refused
     immediately; one already-in-flight HTTP request may still complete (an
     open socket cannot be honestly un-sent) — the UI says so.
+
+    ``engaged``: the route has set the switch already. Setting it again here, later, would undo a press to go online made in between.
+
+    Offline always wins over an EARLIER press to go online that was still waiting for its turn (row 1337): such a press opens nothing and
+    starts nothing, and its answer says ``online: false``.
     """
     from src.ingest import (
         activate_kill_switch,
-        clear_kill_switch,
+        arrival_epoch,
+        clear_kill_switch_unless_engaged_since,
         kill_switch_active,
         note_operator_crossed_online,
     )
 
     online = bool(payload.get("online"))
     if online:
-        clear_kill_switch()
-        # THE decision, recorded here rather than inside clear_kill_switch: a slow
+        if not clear_kill_switch_unless_engaged_since(arrival_epoch()):
+            _LOG.warning("a request to go online was dropped: the app was sent offline after it")
+            return {"online": not kill_switch_active()}
+        # THE decision, recorded here rather than inside the clearing: a slow
         # background boot upkeep must not re-engage airplane over it (field report
         # 2026-08-02, "sometimes the app remains in airplane mode with no explanation").
         note_operator_crossed_online()
-    else:
+    elif not engaged:
         activate_kill_switch()
     # Online ⟺ collecting (maintainer 2026-06-18): crossing online immediately
     # starts the continuous background collector (articles + markets/indices +
@@ -441,15 +469,20 @@ def set_egress_window(body: EgressWindowBody) -> dict:
     is not a variant of ``set_network_mode``. Opening starts, queues and schedules
     nothing; it only stops the AI-install gates from refusing.
     """
+    from src.ingest import arrival_epoch, kill_switch_epoch
     from src.ingest import egress_window as ew
 
     if body.open:
         try:
-            return ew.open_window(ew.PURPOSE_AI_INSTALL, ttl_s=body.ttl_s) | {
-                "collector_running": ew.collector_running()
-            }
+            opened = ew.open_window(ew.PURPOSE_AI_INSTALL, ttl_s=body.ttl_s)
         except ew.EgressWindowError as exc:
             raise HTTPException(status_code=400, detail=http_detail(exc)) from exc
+        if kill_switch_epoch() != arrival_epoch():
+            # Row 1337: the app was sent offline after this was asked for, and that wins. Looked at AFTER the opening, so a press in between is seen here or
+            # closes the window itself. The answer is the closed window's own status, which is what the page reads.
+            ew.close_window()
+            opened = ew.status(with_collector=True)
+        return opened | {"collector_running": ew.collector_running()}
     ew.close_window()
     # Row 1026 (R1023): closing the window while airplane mode is on ends what it allowed, as going offline does.
     from src.ingest import kill_switch_active
@@ -497,13 +530,21 @@ def unattended_start(payload: dict | None = None) -> dict:
     note = str(payload.get("note") or "")[:200]
 
     from src.database.session import session_scope
-    from src.ingest import clear_kill_switch, kill_switch_active, note_operator_crossed_online
+    from src.ingest import (
+        arrival_epoch,
+        clear_kill_switch_unless_engaged_since,
+        kill_switch_active,
+        note_operator_crossed_online,
+    )
     from src.monitoring import expedition
 
     # 1. Online. Same two calls the top-bar toggle makes, in the same order, so the
     #    consent semantics and the crossed-online record are identical -- this button
     #    is a composition of the ruled path, never a second way in.
-    clear_kill_switch()
+    if not clear_kill_switch_unless_engaged_since(arrival_epoch()):
+        from src.api.scheduler import _STOP_KEPT, _STOPPED_DURING_START, _refusal
+
+        raise _refusal(_STOPPED_DURING_START, True, _STOP_KEPT)  # sent offline after this was pressed: nothing is armed (row 1337)
     note_operator_crossed_online()
 
     # 2. Collection. Idempotent; gated exactly like the network toggle.
@@ -515,6 +556,8 @@ def unattended_start(payload: dict | None = None) -> dict:
 
             damage.retry_for_collection_start("the unattended start")  # the operator trying again
             get_scheduler().start()
+            if kill_switch_active():
+                get_scheduler().stop()  # sent offline while this was starting: the Stop is kept (row 1337)
             collecting = get_scheduler().is_running()
         except Exception as exc:  # noqa: BLE001 - a scheduler hiccup must not lose the arming
             log_failure(_LOG, "unattended start: scheduler start failed", exc, level=logging.WARNING)

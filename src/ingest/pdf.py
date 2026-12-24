@@ -28,6 +28,7 @@ import re
 import tempfile
 import threading
 from contextlib import suppress
+from typing import Any
 
 from src.monitoring.secret_scrub import log_failure
 
@@ -86,7 +87,7 @@ def _looks_like_real_text(text: str) -> bool:
 
 
 def extract_pdf_text(
-    data: bytes | None, *, min_chars: int = _MIN_CHARS, ocr: bool = False
+    data: bytes | None, *, min_chars: int = _MIN_CHARS, ocr: bool = False, fetched: bool = True
 ) -> tuple[str | None, str]:
     """Extract a PDF's visible text, returning ``(text, "ok")`` or ``(None, reason)``.
 
@@ -96,6 +97,8 @@ def extract_pdf_text(
     binary), it falls back to OCR — returning ``(text, "ocr")`` so the caller can
     label the LOWER-TRUST provenance (OCR can mis-read; it is never the
     text-layer's exactness).
+
+    ``fetched``: whether the document came from the network. Going offline ends the reader of one that did (row 1337).
 
     ``reason`` is recorded as the caller's status so every failure mode degrades
     loudly and NEVER stores a fabricated body:
@@ -118,7 +121,7 @@ def extract_pdf_text(
         # knob that is already on.
         return None, "pdf extractor not installed (pypdf is missing from this install)"
 
-    result = _read_in_child(data)
+    result = _read_in_child(data, fetched=fetched)
     refusal = _refusal_reason(result)
     if refusal is not None:
         return None, refusal
@@ -229,7 +232,23 @@ _CHILDREN = threading.BoundedSemaphore(2)
 _CPU_SIGNAL = 24  # SIGXCPU: the child's own CPU-time limit
 
 
-def _read_in_child(data: bytes) -> dict:
+#: The readers running now, each with whether its document was fetched (a law, a report) or is a file of the person's own.
+_LIVE: dict[Any, bool] = {}
+_LIVE_LOCK = threading.Lock()
+
+
+def end_children(*, fetched_only: bool = False) -> None:
+    """Kill the readers running now, without waiting: every one for the emergency wipe, those of fetched documents when the app goes offline (row 1337).
+    Each reads as a reader that ended (``REASON_READER_ENDED``): nothing is stored from it."""
+    with _LIVE_LOCK:
+        live = list(_LIVE.items())
+    for child, fetched in live:
+        if fetched or not fetched_only:
+            with suppress(OSError):
+                child.kill()  # the process only: it may start none, and ``Popen`` never signals a number it has reaped
+
+
+def _read_in_child(data: bytes, *, fetched: bool = True) -> dict:
     """Run ``pdf_child.py`` on ``data`` under the budgets. Returns its report, or a parent verdict."""
     import json
     import subprocess
@@ -267,7 +286,13 @@ def _read_in_child(data: bytes) -> dict:
             except OSError as exc:
                 log_failure(_LOG, "pdf reader process did not start", exc, level=logging.WARNING)
                 return {"parent": "start"}
-            return _run_child(child, child_job, data, header, limits, max_output)
+            with _LIVE_LOCK:
+                _LIVE[child] = fetched
+            try:
+                return _run_child(child, child_job, data, header, limits, max_output)
+            finally:
+                with _LIVE_LOCK:
+                    _LIVE.pop(child, None)
     except Exception as exc:  # noqa: BLE001 - never an exception to the caller, always a reason
         log_failure(_LOG, "pdf reader could not be run", exc, level=logging.WARNING)
         return {"parent": "start"}

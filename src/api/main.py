@@ -55,7 +55,6 @@ from fastapi.responses import (
     HTMLResponse,
     PlainTextResponse,
     RedirectResponse,
-    StreamingResponse,
 )
 from fastapi.staticfiles import StaticFiles
 from prometheus_client import Counter, Gauge, Histogram, make_asgi_app
@@ -925,7 +924,11 @@ def _run_startup_upkeep() -> None:
     # manage the kill switch themselves, are untouched.
     if os.getenv("OO_NO_SCHEDULER", "0") != "1":
         try:
-            from src.ingest import activate_kill_switch, crossed_online_since_boot, kill_switch_active
+            from src.ingest import (
+                activate_kill_switch,
+                crossed_online_since_boot,
+                kill_switch_active,
+            )
 
             if kill_switch_active():
                 # Row 1026 (R1050): already engaged (the unlock path engages it synchronously before this upkeep). Engaging it
@@ -1447,7 +1450,15 @@ metrics_app = make_asgi_app()
 app.mount("/metrics", metrics_app)
 
 # Rate limiter setup
-from src.api.export_slots import ExportCutLayer  # row 798, registered with the middlewares below
+from src.api.export_slots import (
+    ARTICLES,
+    ExportCutLayer,
+    ExportSlot,
+    HeldFile,
+    Reader,
+    export_reader,
+    export_slot,
+)  # row 798, registered with the middlewares below
 from src.api.ratelimit import limiter
 
 app.state.limiter = limiter
@@ -1657,6 +1668,9 @@ async def csrf_and_security_headers(request: Request, call_next):
     # same port as the Host header), refuse. Requests with no Origin/Referer (CLI,
     # same-origin server-side) pass this first check, and then need the per-start token like every other (row 1078).
     if request.method in _STATE_CHANGING:
+        from src.ingest import note_request_arrival
+
+        note_request_arrival()  # row 1337: a request to go online that then waits loses to an airplane press made meanwhile
         # A header that is PRESENT but names no host is a browser telling us it will not say where the request came
         # from: ``Origin: null`` (a sandboxed iframe, a ``file://`` page, a redirect across origins) parses to no
         # hostname, and the old test (``host is not None``) read that as "no Origin sent" and let it through. Only an
@@ -4071,7 +4085,10 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
     sense: list[str] | None = Query(None),
     literal_cap: bool = True,
     adv: AdvancedSearch = Depends(advanced_search_params),
+    # Row 1337: one at a time, claimed BEFORE the session (a refused request never takes a connection), and ended when its reader has gone.
+    slot: ExportSlot = Depends(export_slot(ARTICLES)),
     db: Session = Depends(get_db),
+    reader: Reader = Depends(export_reader),
 ):
     """
     Export articles in CSV or JSON format with advanced filters.
@@ -4136,6 +4153,7 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
     export_capped: dict = {}  # R864: filled when more articles match than the search ranks
     export_cov: dict = {}  # R1044: filled when segment files were searched
     export_exact_total: int | None = None  # row 1137 (R1080): the "Matches Total" column, empty when not known
+    reader.reads_from(db.connection().connection.driver_connection)
     ids_cut = False  # row 1137: an explicit id set longer than the export's bound
 
     if ids:
@@ -4270,7 +4288,7 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
         )
         cap_applied = "true" if file_capped else "false"
         matches_total = "" if export_exact_total is None else str(export_exact_total)
-        for a in articles:
+        for a in reader.each(articles):
             writer.writerow(
                 [
                     a.id,
@@ -4290,8 +4308,8 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             )
         from src.utils.export_envelope import envelope_headers
 
-        return StreamingResponse(
-            iter([stream.getvalue()]),
+        return HeldFile(
+            stream.getvalue().encode("utf-8"),
             media_type="text/csv",
             headers={
                 # R1080: a capped file says so in its name too.
@@ -4332,14 +4350,14 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             # Queue item 61: where the page was fetched from, after its redirects (null when not recorded).
             "fetched_host": a.fetched_host,
         }
-        for a in articles
+        for a in reader.each(articles)
     ]
     body = envelope(kind="articles", query=envelope_query, count=len(rows), payload=rows)
     body["ordering"] = ordering
     if cap_note:
         body["candidate_cap"] = export_capped["cap"]
         body["cap_note"] = cap_note
-    return JSONResponse(content=body)
+    return HeldFile(bytes(JSONResponse(content=body).body), media_type="application/json")
 
 
 @app.get("/api/articles/{article_id}/view", response_class=HTMLResponse)

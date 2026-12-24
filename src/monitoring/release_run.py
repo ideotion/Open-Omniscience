@@ -134,6 +134,16 @@ _TICK_S = 5.0
 #: The restore child is waited for in turns of this length, and the wait READS its pipes (see
 #: ``_fresh_install_restore``): each turn is also where a cancel lands and the progress line is renewed.
 _RESTORE_POLL_S = 2.0
+#: The restore children running now: each holds the passphrase in its environment, so the emergency wipe ends them (row 1337).
+_RESTORE_CHILDREN: set[subprocess.Popen] = set()
+
+
+def end_children() -> None:
+    from src.safety.children import kill_tree
+
+    for proc in list(_RESTORE_CHILDREN):
+        kill_tree(proc)
+
 
 #: A suspend or a wall-clock change is recorded past this bound between two ticks: the
 #: session ledger's own threshold, so the run and the chronology agree on what one is.
@@ -1245,6 +1255,7 @@ def _fresh_install_restore(
         # Raised outside the handler, so that the error has no context: the scrubbing writers withhold any exception that has a
         # ``UnicodeError`` in its chain, and would replace this reason with their fixed note.
         raise RuntimeError(spawn_refused)
+    _RESTORE_CHILDREN.add(proc)
     try:
         said: tuple[bytes, bytes] | None = None
         while proc.poll() is None:
@@ -1307,6 +1318,7 @@ def _fresh_install_restore(
                 raise _PhaseError(failure, partial=result)
         return result
     finally:
+        _RESTORE_CHILDREN.discard(proc)
         if proc.poll() is None:
             # An exception got here with the child still running (the progress callback failed, a pipe
             # was held open): it must not go on writing into a directory that is about to be removed or

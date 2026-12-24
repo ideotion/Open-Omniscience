@@ -36,31 +36,38 @@ No network, no database access of its own, no score.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import logging
 import math
 import os
 import threading
 import time
-from collections.abc import AsyncIterator, Callable
-from typing import Any
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator
+from typing import Any, TypeVar
 
 import anyio
 from fastapi import HTTPException, Request
+from fastapi.responses import StreamingResponse
 
 from src.api.heavy import BUSY_DETAIL
 
 _LOG = logging.getLogger(__name__)
+T = TypeVar("T")
 
 SOURCE_QUALITY = "source-quality"
 KEYWORDS = "keywords"
-#: The kinds, each with one slot: ``/api/diagnostics/source-quality`` and ``/api/diagnostics/keywords`` (every format).
-KINDS = (SOURCE_QUALITY, KEYWORDS)
+ARTICLES = "articles"
+#: The kinds, each with one slot: ``/api/diagnostics/source-quality``, ``/api/diagnostics/keywords`` (every format) and ``/api/articles/export`` (row 1337: it builds every
+#: matching row in memory, and sixty at once took a server to 3 to 4 GiB).
+KINDS = (SOURCE_QUALITY, KEYWORDS, ARTICLES)
 
 #: The query parameters that change what an export of a kind costs: a measurement stands only for an export asked with
 #: the same ones (a 9 MB digest says nothing about every keyword of the corpus).
 _COST_PARAMS: dict[str, tuple[str, ...]] = {
     SOURCE_QUALITY: (),
     KEYWORDS: ("format", "digest", "per_lang", "page", "max_mb"),
+    ARTICLES: (),  # what it costs follows the whole filter, so nothing is measured and no Retry-After is sent
 }
 
 _LOCK = threading.Lock()
@@ -236,6 +243,21 @@ class StallGuarded:
             _LOG.info("export response cut: a send waited more than %g s for the reader", stall_after_s())
 
 
+#: One piece of a file already made: each send waits for the piece before it to leave, so a reader that has stopped is noticed.
+_PIECE_BYTES = 1 << 20
+
+
+class HeldFile(StallGuarded, StreamingResponse):
+    """A whole export already in memory, sent in pieces, so its slot stays held until the reader has it (or has stopped reading)."""
+
+    def __init__(self, data: bytes, *, media_type: str, headers: dict[str, str] | None = None) -> None:
+        async def pieces() -> AsyncIterator[bytes]:
+            for at in range(0, len(data), _PIECE_BYTES):
+                yield data[at : at + _PIECE_BYTES]
+
+        super().__init__(pieces(), media_type=media_type, headers=headers)
+
+
 class _Cut(Exception):
     """Raised by :class:`ExportCutLayer`'s send to stop the layers below it from finishing a cut answer."""
 
@@ -273,3 +295,70 @@ class ExportCutLayer:
             await self.inner(scope, receive, guarded)
         except* _Cut:  # a cut, alone or in a task group's group; anything else goes on as it was raised
             _LOG.info("export response cut: the connection is closed without the end of the body")
+
+
+# --------------------------------------------------------------------------- #
+# A reader that has gone (row 1337)
+# --------------------------------------------------------------------------- #
+
+#: Once the reader has gone: how often the statement running for them is interrupted again, in seconds, until the export has ended.
+_GONE_POLL_S = 0.25
+#: Rows between two looks at the answer while the file is written: a row is microseconds, so this is well under a poll.
+_GONE_EVERY_ROWS = 200
+
+
+class ReaderGone(Exception):
+    """The reader closed the connection while the export was being made."""
+
+
+class Reader:
+    """Whether the reader of the export being made is still connected. A plain ``def`` route is never told, and used to build the whole file for nobody."""
+
+    def __init__(self) -> None:
+        self._gone = threading.Event()
+        self._raw: Any = None
+
+    def reads_from(self, raw: Any) -> None:
+        """``raw``: the driver connection whose statement is interrupted once the reader has gone."""
+        self._raw = raw
+
+    def gone(self) -> bool:
+        return self._gone.is_set()
+
+    def each(self, rows: Iterable[T]) -> Iterator[T]:
+        """``rows``, ending with :class:`ReaderGone` once the reader has left."""
+        for n, row in enumerate(rows):
+            if n % _GONE_EVERY_ROWS == 0 and self._gone.is_set():
+                raise ReaderGone
+            yield row
+
+    async def _watch(self, request: Request) -> None:
+        while True:
+            if not self._gone.is_set():
+                # Waiting for it, not polling: ``is_disconnected`` cancels its own read, and under the app's http middlewares that loses the message.
+                if (await request.receive()).get("type") == "http.disconnect":
+                    self._gone.set()
+                continue
+            if self._raw is not None:
+                # At every look, not once: the next statement of the same export is ended too. With none running it does nothing.
+                with contextlib.suppress(Exception):
+                    self._raw.interrupt()
+            await anyio.sleep(_GONE_POLL_S)
+
+
+async def export_reader(request: Request) -> AsyncIterator[Reader]:
+    """The FastAPI dependency: a :class:`Reader` watched for as long as the route's function runs and its answer is sent."""
+    reader = Reader()
+    task = asyncio.create_task(reader._watch(request))
+    try:
+        yield reader
+    except Exception as exc:
+        # The route's own error, or the interrupted statement's: nobody is there to read it, so it is neither an app error nor a file.
+        if reader.gone():
+            raise HTTPException(status_code=499, detail="The reader closed the connection.") from exc
+        raise
+    finally:
+        reader.reads_from(None)
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await task

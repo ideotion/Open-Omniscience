@@ -12,6 +12,14 @@
  * once more; that refusal comes before any route runs, so nothing is done twice. A body that can be read only once (a
  * stream, or a Request object) is not sent again: the refusal is returned as it came.
  *
+ * Row 1337: a browser keeps six connections to one address, shared by every tab, and a request past the sixth waits INSIDE the
+ * browser: six slow reads held the airplane button for as long as they ran. So for the four controls in PRESS (and the token read that
+ * goes with one) every tab drops the reads it is still waiting for, the control goes out on a free connection, and the dropped
+ * reads are sent again as soon as it has answered, or after HOLD_MS. The code that asked for a read sees none of this: it gets
+ * the second answer. (A dropped read may still be running on the server, which can then call itself busy to the second one: api() in
+ * app-core.js tries again, as it does for any busy answer.) Only a GET or HEAD whose answer has not begun is dropped; a write never is, nor the few exports the server makes one
+ * at a time (KEPT).
+ *
  * The token is kept in this closure only: never in a URL, storage, the console or the DOM.
  */
 (function () {
@@ -23,9 +31,75 @@
   var plain = window.fetch.bind(window);
   var pending = null;
 
+  var PRESS = { "/api/system/network": 1, "/api/scheduler/stop": 1, "/api/system/shutdown": 1, "/api/safety/panic": 1 };
+  var TOKEN_PATH = "/api/legal/action-token";
+  // The server runs one of each at a time and refuses the next at once, so in all tabs together they cannot take all six.
+  var KEPT = { "/api/articles/export": 1, "/api/diagnostics/source-quality": 1, "/api/diagnostics/keywords": 1 };
+  var HOLD_MS = 1500;
+  var waiting = new Set();   // the reads whose answer has not begun
+  var presses = 0;           // the controls this tab is waiting on
+  var hold = null;           // while reads stay off the connections: {over, end, timer}
+  var tabs = null;
+  try {
+    tabs = new BroadcastChannel("oo-make-room");
+    tabs.onmessage = function (e) { if (e.data === "press") makeRoom(); else if (!presses) goOn(); };
+  } catch (_e) { /* no such channel in this browser: this tab's own reads still make room */ }
+
+  function tell(what) { try { if (tabs) tabs.postMessage(what); } catch (_e) { /* the control goes out all the same */ } }
+
+  function makeRoom() {
+    if (hold) clearTimeout(hold.timer);
+    else { hold = {}; hold.over = new Promise(function (end) { hold.end = end; }); }
+    hold.timer = setTimeout(goOn, HOLD_MS);
+    Array.from(waiting).forEach(function (r) { r.drop(); });
+  }
+
+  function goOn() {
+    if (!hold) return;
+    var h = hold;
+    hold = null;
+    clearTimeout(h.timer);
+    h.end();
+  }
+
+  function press(send) {
+    presses++;
+    makeRoom();
+    tell("press");
+    function settled() { if (--presses === 0) { goOn(); tell("done"); } }
+    var p;
+    try { p = send(); } catch (e) { settled(); throw e; }
+    p.then(settled, settled);
+    return p;
+  }
+
+  function read(input, init, signal) {
+    function left() { return new Promise(function (go) { if (signal) signal.addEventListener("abort", go, { once: true }); }); }
+    function go() {
+      if (signal && signal.aborted) return plain(input, init);  // refused by fetch itself, in its own words
+      if (hold) return Promise.race([hold.over, left()]).then(go);
+      var own = new AbortController(), dropped = false;
+      var mine = { drop: function () { dropped = true; own.abort(); } };
+      if (signal) signal.addEventListener("abort", function () { own.abort(signal.reason); }, { once: true });
+      var next = {};
+      if (init) for (var k in init) next[k] = init[k];
+      next.signal = own.signal;
+      waiting.add(mine);
+      return plain(input, next).then(function (res) {
+        waiting.delete(mine);
+        return res;
+      }, function (e) {
+        waiting.delete(mine);
+        if (!dropped || (signal && signal.aborted)) throw e;
+        return go();
+      });
+    }
+    return go();
+  }
+
   function readToken(again) {
     if (again || !pending) {
-      var p = plain("/api/legal/action-token", { cache: "no-store", credentials: "same-origin" })
+      var p = plain(TOKEN_PATH, { cache: "no-store", credentials: "same-origin" })
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (d) { return (d && typeof d.token === "string") ? d.token : ""; })
         .catch(function () { return ""; });
@@ -48,7 +122,19 @@
     var isRequest = typeof Request !== "undefined" && input instanceof Request;
     var method = String((init && init.method) || (isRequest ? input.method : "GET")).toUpperCase();
     var url = isRequest ? input.url : String(input);
-    if (SAFE[method] || !sameOrigin(url)) return plain(input, init);
+    if (!sameOrigin(url)) return plain(input, init);
+    var path = new URL(url, window.location.href).pathname;
+    if (SAFE[method]) {
+      if (typeof AbortController === "undefined" || method === "OPTIONS" || KEPT[path]) return plain(input, init);
+      // The token read by a page is the first half of a wipe; ooNow marks the state read behind a click on the airplane button.
+      if (path === TOKEN_PATH || (init && init.ooNow)) return press(function () { return plain(input, init); });
+      return read(input, init, (init && init.signal) || (isRequest ? input.signal : null));
+    }
+    if (PRESS[path] && typeof AbortController !== "undefined") return press(function () { return write(input, init, isRequest); });
+    return write(input, init, isRequest);
+  }
+
+  function write(input, init, isRequest) {
     var headers = new Headers((init && init.headers) || (isRequest ? input.headers : undefined));
     if (headers.has(HEADER)) return plain(input, init);
     var body = init && init.body;

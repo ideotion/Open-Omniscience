@@ -1,0 +1,405 @@
+"""Row 1337: airplane, Stop, the power button and the emergency wipe never wait behind other requests.
+
+A plain ``def`` route runs on one of 40 threads that all requests share. With every one of them taken by a slow read, the four controls waited 31 s in a measured run, while the
+app could still fetch. Here the 40 threads are really taken, for as long as the test wants, and each control must answer all the same; the kill switch must be set
+before anything the control waits for. The other half (a press to go online that was still waiting loses to a later press to go offline, in both orders) and the one-at-a-time
+article export are driven the same way. The browser's own six-connection limit is tests/oo_make_room_node_test.js.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+import anyio
+import anyio.to_thread
+import httpx
+import pytest
+
+import src.ingest as ingest
+from src.api import action_token, control_lane, export_slots
+from src.api.main import app
+
+_ROOT = Path(__file__).resolve().parent.parent
+_BASE = "http://127.0.0.1:8000"
+_WAIT_S = 20.0  # far above what a control needs on a loaded machine; a control that waits for a thread never answers at all
+
+
+@pytest.fixture(autouse=True)
+def _quiet_app(monkeypatch):
+    """No scheduler and no Wikipedia lane; the switch is left as it was found."""
+    monkeypatch.setenv("OO_NO_SCHEDULER", "1")
+    was = ingest.kill_switch_active()
+    ingest.clear_kill_switch()
+    yield
+    if was:
+        ingest.activate_kill_switch()
+    else:
+        ingest.clear_kill_switch()
+
+
+def _client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 1)),
+        base_url=_BASE,
+        headers={"Origin": _BASE, action_token.ACTION_TOKEN_HEADER: action_token.token()},
+        timeout=None,
+    )
+
+
+class _EveryThreadTaken:
+    """Every shared request thread blocked until the end of the block."""
+
+    async def __aenter__(self):
+        limiter = anyio.to_thread.current_default_thread_limiter()
+        self._free = threading.Event()
+        taken = threading.Semaphore(0)
+
+        def hold() -> None:
+            taken.release()
+            self._free.wait(60)
+
+        self._jobs = [asyncio.create_task(anyio.to_thread.run_sync(hold)) for _ in range(int(limiter.total_tokens))]
+        while limiter.available_tokens:
+            await asyncio.sleep(0.01)
+        return self
+
+    async def __aexit__(self, *exc):
+        self._free.set()
+        await asyncio.gather(*self._jobs)
+
+
+async def _with_every_thread_taken(path: str, body: dict | None = None) -> httpx.Response:
+    async with _EveryThreadTaken(), _client() as c:
+        call = c.get(path) if body is None else c.post(path, json=body)
+        return await asyncio.wait_for(call, _WAIT_S)
+
+
+def test_the_harness_really_takes_every_thread():
+    """Control: a plain route does wait, so an answer below means the control needed none of the shared threads."""
+
+    async def run() -> None:
+        async with _EveryThreadTaken(), _client() as c:
+            call = asyncio.ensure_future(c.get("/api/jobs"))
+            await asyncio.sleep(0.5)
+            assert not call.done()
+            call.cancel()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(("path", "body"), [("/api/system/network", {"online": False}), ("/api/scheduler/stop", {})])
+def test_going_offline_answers_with_every_thread_taken(path, body):
+    r = asyncio.run(_with_every_thread_taken(path, body))
+    assert r.status_code == 200, r.text
+    assert ingest.kill_switch_active()
+
+
+def test_going_online_the_state_and_the_token_answer_with_every_thread_taken():
+    ingest.activate_kill_switch()
+    r = asyncio.run(_with_every_thread_taken("/api/system/network", {"online": True}))
+    assert r.json()["online"] is True and not ingest.kill_switch_active()
+    assert asyncio.run(_with_every_thread_taken("/api/system/network")).json()["online"] is True
+    assert asyncio.run(_with_every_thread_taken("/api/legal/action-token")).json()["token"] == action_token.token()
+
+
+def test_the_power_button_answers_with_every_thread_taken(monkeypatch):
+    import src.safety.shutdown as shutdown
+
+    asked = []
+    monkeypatch.setattr(shutdown, "request_shutdown", lambda *, confirm: asked.append(confirm) or {"stopping": True})
+    r = asyncio.run(_with_every_thread_taken("/api/system/shutdown", {"confirm": True}))
+    assert r.json() == {"stopping": True} and asked == [True]
+
+
+@pytest.fixture
+def _wipe(monkeypatch):
+    """The erase itself replaced by one that records what was true when it began. No file is touched."""
+    import src.safety as safety
+    import src.safety.children as children
+
+    seen: dict = {"ended": threading.Event()}
+
+    def fake(*, confirm: bool) -> dict:
+        seen["offline_at_start"] = ingest.kill_switch_active()
+        if seen.get("fail"):
+            raise RuntimeError("the erase failed")
+        return {"files_wiped": 0}
+
+    monkeypatch.setattr(safety, "panic_wipe", fake)
+    monkeypatch.setattr(children, "end_every_child", seen["ended"].set)
+    import src.api.safety as api
+
+    yield seen
+    api._PANIC_DONE.clear()
+
+
+def test_the_wipe_answers_with_every_thread_taken_and_is_offline_before_the_erase(_wipe):
+    r = asyncio.run(_with_every_thread_taken("/api/safety/panic", {"confirm": True}))
+    assert r.status_code == 200 and r.json()["offline"] is True
+    assert _wipe["offline_at_start"] is True
+    assert _wipe["ended"].wait(_WAIT_S), "the wipe ends every child"
+
+
+def test_a_wipe_that_fails_leaves_the_app_offline(_wipe):
+    _wipe["fail"] = True
+
+    async def run() -> httpx.Response:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, raise_app_exceptions=False), base_url=_BASE,
+            headers={"Origin": _BASE, action_token.ACTION_TOKEN_HEADER: action_token.token()},
+        ) as c:
+            return await c.post("/api/safety/panic", json={"confirm": True})
+
+    assert asyncio.run(run()).status_code == 500  # what the locked page reads as "accepted, then failed"
+    assert ingest.kill_switch_active()
+
+
+@pytest.mark.parametrize(
+    ("headers", "body"),
+    [({"Origin": "http://elsewhere.example"}, {"confirm": True}), ({action_token.ACTION_TOKEN_HEADER: "wrong"}, {"confirm": True}), ({}, {"confirm": False}), ({}, {})],
+)
+def test_a_refused_wipe_does_not_touch_the_network(_wipe, headers, body):
+    async def run() -> httpx.Response:
+        async with _client() as c:
+            return await c.post("/api/safety/panic", json=body, headers=headers)
+
+    assert asyncio.run(run()).status_code in (400, 403)
+    assert not ingest.kill_switch_active() and "offline_at_start" not in _wipe
+
+
+# -- offline wins over an online asked for before it ------------------------------------------------------------------
+
+
+def _lane_held(monkeypatch):
+    """The control lane busy, so an online press waits for its turn. Returns the release."""
+    lane = control_lane._Lane("test-lane", 1)
+    monkeypatch.setattr(control_lane, "_IN_ORDER", lane)
+    free = threading.Event()
+    lane.submit(lambda: free.wait(60))
+    return free
+
+
+def test_an_offline_press_beats_an_online_press_still_waiting(monkeypatch):
+    ingest.activate_kill_switch()
+    free = _lane_held(monkeypatch)
+
+    async def run():
+        async with _client() as c:
+            online = asyncio.ensure_future(c.post("/api/system/network", json={"online": True}))
+            await asyncio.sleep(0.2)
+            offline = asyncio.ensure_future(c.post("/api/system/network", json={"online": False}))
+            await asyncio.sleep(0.2)
+            assert ingest.kill_switch_active()
+            free.set()
+            return (await online).json(), (await offline).json()
+
+    first, second = asyncio.run(run())
+    assert first["online"] is False and second["online"] is False
+    assert ingest.kill_switch_active()
+
+
+def test_an_online_press_made_after_an_offline_one_wins(monkeypatch):
+    """The other order: the offline press's own late work must not take a later, deliberate press back."""
+    free = _lane_held(monkeypatch)
+
+    async def run():
+        async with _client() as c:
+            offline = asyncio.ensure_future(c.post("/api/system/network", json={"online": False}))
+            await asyncio.sleep(0.2)
+            assert ingest.kill_switch_active()
+            online = asyncio.ensure_future(c.post("/api/system/network", json={"online": True}))
+            await asyncio.sleep(0.2)
+            free.set()
+            await offline
+            return (await online).json()
+
+    assert asyncio.run(run())["online"] is True
+    assert not ingest.kill_switch_active()
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [("/api/system/unattended/start", {}), ("/api/scheduler/start", {}), ("/api/scheduler/run-now", {}), ("/api/system/egress-window", {"open": True})],
+)
+def test_every_other_way_online_loses_to_an_airplane_press_made_while_it_waited(path, body, monkeypatch):
+    """These are plain routes: they wait for a shared thread, and the airplane press comes meanwhile."""
+    from src.ingest import egress_window
+
+    ingest.activate_kill_switch()
+
+    async def run() -> None:
+        async with _client() as c:
+            async with _EveryThreadTaken():
+                waiting = asyncio.ensure_future(c.post(path, json=body))
+                await asyncio.sleep(0.3)
+                assert not waiting.done()
+                r = await asyncio.wait_for(c.post("/api/system/network", json={"online": False}), _WAIT_S)
+                assert r.json()["online"] is False
+            await asyncio.wait_for(waiting, _WAIT_S)
+
+    try:
+        asyncio.run(run())
+        assert ingest.kill_switch_active()
+        assert not egress_window.status()["open"]
+    finally:
+        egress_window.close_window()
+
+
+def test_the_late_half_of_going_offline_never_engages_the_switch():
+    ingest.engage_kill_switch()
+    ingest.clear_kill_switch()
+    ingest.end_what_the_switch_stops()
+    assert not ingest.kill_switch_active()
+
+
+# -- the children -----------------------------------------------------------------------------------------------------
+
+
+def _sleeper() -> subprocess.Popen:
+    import sys
+
+    return subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+
+
+def test_airplane_ends_the_readers_of_fetched_documents_and_the_wipe_ends_them_all(monkeypatch):
+    from src.ingest import pdf
+    from src.safety import children
+
+    fetched, own, workers = _sleeper(), _sleeper(), []
+    monkeypatch.setattr(pdf, "_LIVE", {fetched: True, own: False})
+    import src.analytics.reindex_parallel as rp
+
+    monkeypatch.setattr(rp, "terminate_live_pools", lambda: workers.append("ended") or 0)
+    monkeypatch.setattr(rp, "stop_forkserver", lambda: False)
+    try:
+        ingest.activate_kill_switch()
+        assert fetched.wait(_WAIT_S) != 0
+        time.sleep(0.2)
+        assert own.poll() is None, "a person's own file is not fetched content"
+        assert workers == [], "the re-index workers go on: they fetch nothing"
+        children.end_every_child()
+        assert own.wait(_WAIT_S) != 0 and workers == ["ended"]
+        children.end_every_child()  # twice is fine
+    finally:
+        for p in (fetched, own):
+            p.kill()
+            p.wait()
+
+
+def test_a_child_and_what_it_started_are_killed_together():
+    import sys
+
+    import psutil
+
+    from src.safety.children import kill_tree
+
+    parent = subprocess.Popen(
+        [sys.executable, "-c", "import subprocess,sys,time; print(subprocess.Popen([sys.executable,'-c','import time; time.sleep(120)']).pid, flush=True); time.sleep(120)"],
+        stdout=subprocess.PIPE, text=True,
+    )
+    assert parent.stdout is not None
+    below = psutil.Process(int(parent.stdout.readline()))
+    kill_tree(parent)
+    parent.wait(_WAIT_S)
+    gone, alive = psutil.wait_procs([below], timeout=_WAIT_S)
+    assert not alive or alive[0].status() == psutil.STATUS_ZOMBIE
+    parent.stdout.close()
+    kill_tree(parent)  # already gone: nothing is signalled, nothing raised
+    kill_tree(None)
+
+
+# -- one article export at a time, ended when its reader has gone -------------------------------------------------------
+
+
+def test_a_second_article_export_is_refused_as_busy_and_the_slot_comes_back():
+    from src.database.session import init_db
+
+    init_db()
+    slot = export_slots.claim(export_slots.ARTICLES)
+    try:
+
+        async def run() -> list[int]:
+            async with _client() as c:
+                busy = await c.get("/api/articles/export", params={"format": "json"})
+                assert busy.json()["detail"] == export_slots.BUSY_DETAIL
+                slot.release()
+                return [busy.status_code, (await c.get("/api/articles/export", params={"format": "json"})).status_code, (await c.get("/api/articles/export")).status_code]
+
+        assert asyncio.run(run()) == [429, 200, 200]
+        assert not export_slots.held(export_slots.ARTICLES)
+    finally:
+        slot.release()
+
+
+def test_an_export_whose_reader_has_gone_is_ended_and_frees_its_slot():
+    """The dependency as FastAPI drives it, with a statement that would run for minutes: the disconnect interrupts it."""
+    import sqlite3
+
+    from fastapi import HTTPException, Request
+
+    async def run() -> int:
+        gone = asyncio.Event()
+
+        async def receive() -> dict:
+            await gone.wait()
+            return {"type": "http.disconnect"}
+
+        dep = export_slots.export_reader(Request({"type": "http", "headers": []}, receive))
+        reader = await dep.__anext__()
+        con = sqlite3.connect(":memory:", check_same_thread=False)
+        reader.reads_from(con)
+        endless = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n) SELECT count(*) FROM n"
+        query = asyncio.create_task(anyio.to_thread.run_sync(lambda: con.execute(endless).fetchone()))
+        await asyncio.sleep(0.2)
+        assert not query.done()
+        gone.set()
+        try:
+            with pytest.raises(sqlite3.OperationalError) as err:
+                await asyncio.wait_for(asyncio.shield(query), _WAIT_S)
+        finally:
+            con.interrupt()  # a failing check must not leave the endless query running
+        with pytest.raises(export_slots.ReaderGone):
+            list(reader.each(range(10)))
+        with pytest.raises(HTTPException) as answer:
+            await dep.athrow(err.value)
+        con.close()
+        return answer.value.status_code
+
+    assert asyncio.run(run()) == 499
+
+
+def test_an_error_of_the_route_itself_is_not_hidden_while_the_reader_is_there():
+    from fastapi import Request
+
+    async def run() -> None:
+        async def receive() -> dict:
+            await asyncio.Event().wait()
+            return {}
+
+        dep = export_slots.export_reader(Request({"type": "http", "headers": []}, receive))
+        reader = await dep.__anext__()
+        assert list(reader.each(range(500))) == list(range(500))
+        with pytest.raises(ValueError, match="its own"):
+            await dep.athrow(ValueError("its own"))
+
+    asyncio.run(run())
+
+
+# -- the page ---------------------------------------------------------------------------------------------------------
+
+
+def test_the_page_keeps_a_connection_free_for_a_control():
+    out = subprocess.run(["node", str(_ROOT / "tests" / "oo_make_room_node_test.js")], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert "8 groups passed" in out.stdout
+
+
+def test_both_pages_say_the_app_stayed_offline_after_a_wipe_that_did_not_end_clean():
+    line = "Offline — every new network request is refused. One in-flight request may finish."
+    unlock = (_ROOT / "src/static/unlock.js").read_text(encoding="utf-8")
+    page = (_ROOT / "src/static/app-backup.js").read_text(encoding="utf-8")
+    assert unlock.count(line) == 2 and page.count(line) == 2

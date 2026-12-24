@@ -88,7 +88,7 @@ def ingest_pdf_bytes(
     # OCR-fallback ON: a born-digital PDF uses its exact text layer; a SCANNED one
     # falls back to OCR when the [ocr] extra + tesseract are present (else an honest
     # skip). reason == "ocr" flags the LOWER-TRUST, OCR-derived provenance.
-    text, reason = extract_pdf_text(data, ocr=True)
+    text, reason = extract_pdf_text(data, ocr=True, fetched=False)
     if not text or len(text) < _MIN_TEXT:
         return {
             "status": "skipped",

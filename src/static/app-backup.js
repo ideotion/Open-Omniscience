@@ -5715,6 +5715,8 @@
             : t("The main database could not be confirmed as encrypted, so this erase cannot promise it is unreadable: old pages of it may remain on the disk after the overwrite and delete. Full-disk encryption is the remedy."))}</div>` : "") +
           (clean ? `${esc(t("The corpus key is destroyed — the encrypted store is now permanently unrecoverable."))} ` : "") +
           `<span class="muted">${esc(r.limit)}</span>` +
+          // Row 1337: the app went offline when the wipe was asked for, and stays so whatever the erase answered.
+          (r.offline === true && !clean ? `<div class="hint">${esc(t("Offline — every new network request is refused. One in-flight request may finish."))}</div>` : "") +
           (holder === "none" ? "" : `<div class="card-caveat">${esc(holderNote())}</div>`) +
           // R806 (4): one of two outcomes for the folder, a count and never the names of what was kept.
           (keptForeign
@@ -5775,7 +5777,15 @@
         toast(clean ? t("Local data crypto-erased. Restart the app.")
           : driveAbsent ? t("The erase failed. Read the notice under the wipe button.")  // R809: a failure, never "may be incomplete"
           : t("The erase may be incomplete. Read the notice under the wipe button."), clean ? "warn" : "err");
-      } catch (e) { toast(_failMsg("Panic wipe failed: {error}", e), "err"); }
+      } catch (e) {
+        toast(_failMsg("Panic wipe failed: {error}", e), "err");
+        // Row 1337: a wipe that failed after it was accepted leaves the app offline; one refused before that changed nothing. Read, never assumed.
+        try {
+          const nm = await api("/api/system/network");
+          _paintNetwork(nm.online);
+          if (nm.online === false) toast(t("Offline — every new network request is refused. One in-flight request may finish."), "err");
+        } catch (_e) { /* the server does not answer: nothing is claimed about it */ }
+      }
     }
 
     // The panic wipe's result and the free-space overwrites run under it (row 366(c)): one render, kept for a language switch.

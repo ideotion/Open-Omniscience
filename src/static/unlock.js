@@ -342,6 +342,7 @@
       const clean = _eraseClean(r);
       const driveAbsent = r.drive_absent === true;
       const lines = [t(driveAbsent ? "erase failed" : clean ? "crypto-erased" : "erase may be incomplete")];
+      if (r.offline === true && !clean) lines.push(t("Offline — every new network request is refused. One in-flight request may finish."));
       if (driveAbsent) {
         lines.push(t(r.drive_unidentified === true
           ? "The data drive could not be identified. Nothing on it was checked or erased. The data on that drive still exists."
@@ -438,7 +439,11 @@
         const lines = _lockPanicLines(r);
         const box = $("lw-result"); box.textContent = "";
         for (const l of lines) { const p = document.createElement("p"); p.textContent = l; box.appendChild(p); }
-      } catch (e) { _lockWipeFailed("Panic wipe failed: {error}", e); btn.disabled = false; }
+      } catch (e) {
+        _lockWipeFailed("Panic wipe failed: {error}", e); btn.disabled = false;
+        // Row 1337: 500 is an erase that failed after it was accepted, and the app went offline before it began; a refusal (4xx) changed nothing.
+        if (e && e.status === 500) $("lw-msg").textContent += " " + t("Offline — every new network request is refused. One in-flight request may finish.");
+      }
     }
     async function lockUninstall(btn) {
       const mode = ($("lw-mode") || {}).value || "minimal";

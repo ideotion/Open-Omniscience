@@ -163,7 +163,7 @@ _EXEMPT_GROUPS: dict[str, tuple[str, ...]] = {
         "diagnostics.p0.p0_validation_cancel", "diagnostics.perception.perception_extract_cancel",
         "diagnostics.release_run.release_run_cancel", "diagnostics.source_tags.source_tags_cancel",
         "geo.osm_download_pause", "jobs.cancel_job", "llm.bulk_queue_cancel", "llm.llm_pull_cancel", "llm.ollama_stop", "llm.vllm_install_cancel",
-        "llm.vllm_stop", "quarantine.quarantine_action", "scheduler.scheduler_stop",
+        "llm.vllm_stop", "quarantine.quarantine_action", "scheduler.scheduler_stop_route",
         "source_management.qualify_sources_bulk_cancel", "system.unattended_stop", "wiki.dumps_index_cancel",
         "wiki.dumps_pause",
     ),

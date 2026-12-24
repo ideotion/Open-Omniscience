@@ -70,6 +70,13 @@ _PROBE_CONNECT_S = 0.5
 _proc: subprocess.Popen | None = None
 
 
+def end_children() -> None:
+    """The emergency wipe: kill the daemon THIS process started, without waiting (row 1337). Any other daemon is not ours to stop."""
+    from src.safety.children import kill_tree
+
+    kill_tree(_proc)
+
+
 class OllamaLifecycleError(RuntimeError):
     """A launch could not even be attempted (not installed / already running is NOT
     this -- that is a normal, reported outcome)."""

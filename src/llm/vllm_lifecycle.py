@@ -944,6 +944,13 @@ def install_history_bounds() -> dict:
 _proc: subprocess.Popen | None = None
 
 
+def end_children() -> None:
+    """The emergency wipe: kill the server THIS process started, engine workers included, without waiting (row 1337)."""
+    from src.safety.children import kill_tree
+
+    kill_tree(_proc)
+
+
 def base_url() -> str:
     """The address the app talks to vLLM at, read when asked (row 247): ``OO_VLLM_URL``, else ``default_vllm_url()`` --
     the client's own rule. The import-time ``DEFAULT_VLLM_URL`` it used froze ``OO_PORT`` / ``OO_VLLM_PORT`` as they were
