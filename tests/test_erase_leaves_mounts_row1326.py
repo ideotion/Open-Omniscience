@@ -129,6 +129,29 @@ def test_a_mounted_keys_folder_is_named_and_a_strange_name_can_be_answered(base,
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the removal goes by path there")
+@pytest.mark.parametrize("known", [True, False])
+def test_a_folder_judged_by_what_it_holds_is_left_whole_when_it_is_the_mount(base, monkeypatch, known):
+    """``models/ollama`` is the app's by its shape, but nothing in a mounted ``models`` is taken, the mount's id known or not."""
+    blob = base / "models" / "ollama" / "blobs" / "sha256-1"
+    blob.parent.mkdir(parents=True)
+    blob.write_bytes(b"mine")
+    _mounted(monkeypatch, base / "models")
+    if not known:
+        monkeypatch.setattr(crypto_erase, "_mount_id", lambda fd: None)
+    report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=base)
+    assert blob.read_bytes() == b"mine" and report["mounts_left"] == [str(base / "models")]
+    assert report["removed"] is False
+
+
+def test_the_mount_filter_names_the_mount_an_entry_is_in(base, monkeypatch):
+    _mounted(monkeypatch, base / "attached")
+    named = []
+    mounted = crypto_erase._mount_filter(base, lambda e: named.append(e.filename))
+    assert mounted(base / "attached" / "sub" / "photo.bin") and not mounted(base / "annotations")
+    assert named == [str(base / "attached")]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the removal goes by path there")
 def test_without_a_mount_id_the_table_still_keeps_the_mount(base, monkeypatch):
     _mounted(monkeypatch, base / "annotations")
     monkeypatch.setattr(crypto_erase, "_mount_id", lambda fd: None)

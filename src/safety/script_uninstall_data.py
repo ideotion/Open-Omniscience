@@ -207,6 +207,18 @@ def _only_holds(folder: Path, name: str) -> bool:
         return False
 
 
+def _led_to(main: Path) -> list[Path]:
+    """Where the links at the top of the data folder that carry one of the app's names lead: a link goes as a link, so a library kept
+    on another disk behind one stays, and is named."""
+    from src.safety.data_scope import is_app_owned, owned_spec
+
+    spec = owned_spec()
+    try:
+        return [Path(os.path.realpath(main / n)) for n in sorted(os.listdir(main)) if (main / n).is_symlink() and is_app_owned(n, spec=spec)]
+    except OSError:
+        return []
+
+
 def _elsewhere(main: Path | None, given: list[str | None]) -> list[str]:
     """Every other place that may hold the app's data and is there now, once each, none of them inside ``main``."""
     from src import paths
@@ -224,6 +236,8 @@ def _elsewhere(main: Path | None, given: list[str | None]) -> list[str]:
     top = Path(os.path.realpath(main)) if main is not None else None
     seen = [top] if top is not None else []
     out: list[str] = []
+    if main is not None:
+        places += _led_to(main)
     for p in places:
         real = Path(os.path.realpath(p))
         if any(real == s or real.is_relative_to(s) for s in seen) or not _exists_with_content(p):

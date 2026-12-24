@@ -3346,6 +3346,8 @@ def _shaped_folder(base: Path, dfd: int | None, folder: str, *, shared: bool, un
     unchecked = False
     fd: int | None = None
     try:
+        if p in _mounts_below(base):  # row 1326: by the mount table too, where the system does not say which mount a handle is on
+            raise OSError(errno.EXDEV, "")
         if dfd is not None:
             fd, err = _open_below(dfd, (folder,))
             if fd is None:
@@ -3645,14 +3647,15 @@ def _fd_files(base_fd: int, base: Path, start: tuple[str, ...], skips: set[Path]
 
 
 def _mount_filter(base: Path, onerror):
-    """Row 1326: a test of whether an entry below ``base`` is a mount point, which hands each one to ``onerror`` (``EXDEV``) so that
+    """Row 1326: a test of whether an entry below ``base`` is a mount point or in one, which hands each mount point to ``onerror`` (``EXDEV``) so that
     it is named as left alone. A mounted FILE is known by this only: it has no folder to open."""
     mounts = _mounts_below(base)
 
     def mounted(p: Path) -> bool:
-        if p not in mounts:
+        at = next((m for m in mounts if m == p or m in p.parents), None)
+        if at is None:
             return False
-        onerror(OSError(errno.EXDEV, "", str(p)))
+        onerror(OSError(errno.EXDEV, "", str(at)))
         return True
 
     return mounted

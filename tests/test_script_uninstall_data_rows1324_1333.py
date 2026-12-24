@@ -138,6 +138,18 @@ def test_a_file_of_the_operators_inside_the_apps_folders_makes_it_shared(app, en
     assert got["state"] == "shared" and f"its {entry.split('/')[0]} folder" in got["why"]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a link needs a right most Windows accounts lack")
+def test_a_library_behind_a_link_in_the_data_folder_is_named(app, tmp_path):
+    """The link goes as a link; the library it leads to stays on its disk, and the scripts say where."""
+    data = _library(app / "data")
+    kept = tmp_path / "big" / "lib.db"
+    kept.parent.mkdir()
+    (data / "open_omniscience.db").rename(kept)
+    (data / "open_omniscience.db").symlink_to(kept)
+    got = sud.answer(reads_env_file=True)
+    assert (got["state"], got["also"]) == ("own", [str(kept)])
+
+
 def test_the_folder_around_the_data_folder_is_named_only_when_it_holds_more(app):
     chosen = _library(app / "data" / "OOS data")
     _choose(app, chosen)
