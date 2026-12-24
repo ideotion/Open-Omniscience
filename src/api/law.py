@@ -510,8 +510,15 @@ def summarize_law_revision(revision_id: int, db: Session = Depends(get_db)) -> d
 
 def _diff_to_html(diff: str | None, _esc) -> str:
     """Colourise a stored unified diff (+ added / - removed) for the reader."""
+    from src.law.track import COUNTED_NOTES
+
     rows = []
     for ln in (diff or "").splitlines():
+        if ln in COUNTED_NOTES:
+            # The app's own note on a counted diff (row 1278): this page is English, and the note
+            # is marked as such so a screen reader reads it in English (the Law tab translates it).
+            rows.append(f"<div class='dl note' lang='en' dir='ltr'>{_esc(ln[2:])}</div>")
+            continue
         cls = "add" if ln[:1] == "+" else ("del" if ln[:1] == "-" else "ctx")
         rows.append(f"<div class='dl {cls}'>{_esc(ln)}</div>")
     return "".join(rows) or "<div class='muted'>(no textual diff recorded)</div>"
@@ -1407,6 +1414,7 @@ def view_law_document(
   .dl.add {{ background:color-mix(in srgb,var(--add) 16%,transparent); }}
   .dl.del {{ background:color-mix(in srgb,var(--del) 16%,transparent); }}
   .dl.ctx {{ color:var(--mut); }}
+  .dl.note {{ color:var(--mut); font-style:italic; }}
   a {{ color:var(--accent); }}
   footer {{ margin-top:34px; padding-top:18px; border-top:1px solid var(--line);
     font:13px/1.6 system-ui,sans-serif; color:var(--mut); }}
