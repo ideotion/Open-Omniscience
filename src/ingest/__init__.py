@@ -41,7 +41,7 @@ from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _pkg_version
 from pathlib import Path
 from typing import Any
-from urllib.parse import ParseResult, quote, urljoin, urlparse, urlsplit, urlunsplit
+from urllib.parse import ParseResult, quote, unquote, urljoin, urlparse, urlsplit, urlunsplit
 from urllib.robotparser import RobotFileParser
 from zlib import decompressobj
 from zlib import error as ZlibError
@@ -351,7 +351,7 @@ _ROBOTS_MAX_LINE = 4096
 _ROBOTS_MAX_WILDCARDS = 50_000
 #: ... and each rule once for every name it is written under, since the parser may keep such a list for each name.
 _ROBOTS_MAX_NAMED_RULES = 1_000_000
-#: One check of one address costs up to the length of a crawler's rules with a wildcard times the address's: both are held.
+#: One check of one address costs up to the length of a crawler's rules with a wildcard, more for each wildcard, times the address's.
 _ROBOTS_MAX_WILDCARD_CHARS = 131_072
 _ROBOTS_MAX_ADDRESS = 8192
 #: A declared Crawl-delay past this (thirty years) is read as this, so it stays a number the fetcher can wait for, or defer.
@@ -551,7 +551,8 @@ def robots_rules(text: str) -> RobotFileParser:
     # the library's own holders of a group of rules, which differ between Python versions
     held = [*getattr(rules, "entries", []), *getattr(rules, "groups", {}).values(), getattr(rules, "default_entry", None)]
     for entry in held:
-        if entry is not None and sum(len(rule.path) for rule in entry.rulelines if getattr(rule, "matcher", None)) > _ROBOTS_MAX_WILDCARD_CHARS:
+        wild = [rule.path for rule in entry.rulelines if getattr(rule, "matcher", None)] if entry is not None else []
+        if sum(len(path) + 8 * path.count("*") for path in wild) > _ROBOTS_MAX_WILDCARD_CHARS:
             raise RobotsUnreadable("robots.txt has more rules than the app applies")
         if entry is not None and entry.delay:
             entry.delay = min(entry.delay, _ROBOTS_MAX_DELAY_S)
@@ -2660,8 +2661,9 @@ class EthicalFetcher:
         """Refuse ``url`` unless its host's robots.txt allows it. ``hop``: ``url`` is a redirect hop's (R629), and the refusal
         ends with fixed words saying so, since the caller records it against the address it asked for."""
         via = f" ({_REDIRECT_HOP_NOTE})" if hop else ""
-        if len(quote(url, safe="/?&=%:;,@+", errors="replace")) > _ROBOTS_MAX_ADDRESS:  # as the parser writes it out
-            raise FetchFailed("the address, or one it led to, is longer than the app checks against a site's robots.txt")
+        written = quote(unquote(url, errors="surrogateescape"), safe="/?", errors="surrogateescape")  # as the parser writes it, or longer
+        if len(written) > _ROBOTS_MAX_ADDRESS:
+            raise FetchFailed("the address, or one it led to, is longer than the app checks against a site's rules")
         parser = self._get_robots(host_key, parsed)
         if parser is None:
             # "unknown", never a plausible default: a sidecar entry written before the

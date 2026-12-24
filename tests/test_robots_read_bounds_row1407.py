@@ -183,14 +183,17 @@ def test_long_rules_with_awildcard_and_long_addresses_are_both_held(site):
     assert time.monotonic() - began < 20
     with pytest.raises(ingest.FetchFailed, match="longer than the app checks"):
         fetcher.fetch(served.base + "/" + "a" * 8200, require_html=False)
-    with pytest.raises(ingest.FetchFailed, match="longer than the app checks"):
-        fetcher.fetch(served.base + "/" + "é" * 1400, require_html=False)
+    for letter in "é:":  # what the parser writes out as six and as three characters
+        with pytest.raises(ingest.FetchFailed, match="longer than the app checks"):
+            fetcher.fetch(served.base + "/" + letter * 2800, require_html=False)
     assert len(served.asked) == 2
     held = ingest.robots_rules("User-agent: *\nDisallow: /*a")
     wild = getattr(held, "default_entry", None) or held.entries[-1]
     if any(getattr(r, "matcher", None) for r in wild.rulelines):
         with pytest.raises(ingest.RobotsUnreadable):
             ingest.robots_rules("User-agent: *\n" + rule.decode() * 40)
+        with pytest.raises(ingest.RobotsUnreadable):  # short ones cost more for their length
+            ingest.robots_rules("User-agent: *\n" + "Disallow: *b*\n" * 10_000)
 
 
 def test_rules_in_another_byte_order_than_declared_are_not_no_rules(site):
