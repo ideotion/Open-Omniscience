@@ -155,6 +155,34 @@ def test_a_planted_view_under_a_known_name_is_dropped(tmp_path):
     assert _names(inc, "view") == set() and _names(inc, "trigger") == set()
 
 
+@pytest.mark.parametrize("sealed", [False, True], ids=["plain", "sealed"])
+def test_the_backups_planner_statistics_go_and_the_backup_file_is_not_written(tmp_path, sealed):
+    """Row 1500: a backup's own claims about its row counts steer no statement of the import; only our copy of it is written."""
+    from src.backup.artifact import read_artifact
+
+    if sealed:
+        pytest.importorskip("sqlcipher3")
+    backup = tmp_path / "backup.db"
+    _build(backup, 3, None)
+    _plant(backup, "ANALYZE", "UPDATE sqlite_stat1 SET stat = '9000000 9000000' WHERE idx IS NOT NULL")
+    assert _rows(backup, "SELECT count(*) FROM sqlite_stat1")[0][0] > 0
+    before = backup.read_bytes()
+    if sealed:
+        staged = read_artifact(before, staging_root=tmp_path / "staging").corpus_path  # seals and disarms its copy
+        assert staged_key.is_keyed(staged)
+    else:
+        staged = tmp_path / "copy.db"
+        staged.write_bytes(before)
+        staged_key.disarm_staged(staged)
+    con = staged_key.open_staged(staged)
+    try:
+        assert con.execute("SELECT count(*) FROM sqlite_master WHERE name LIKE 'sqlite_stat%'").fetchone()[0] == 0
+        assert con.execute("SELECT count(*) FROM articles").fetchone()[0] == 3
+    finally:
+        con.close()
+    assert backup.read_bytes() == before
+
+
 def test_an_unknown_name_is_still_refused_and_nothing_is_dropped(tmp_path):
     inc = tmp_path / "inc.db"
     _build(inc, 1, None)

@@ -231,6 +231,22 @@ def test_the_law_L0_dates_and_diff_basis_survive_the_merge(tmp_path):
         assert second.diff_base_revision_id is not None
 
 
+def test_the_revision_map_is_asked_by_an_index_when_the_pointers_are_remapped(tmp_path, monkeypatch):
+    """Row 1502: the remap asks the map by its local id once per revision of the library; read whole each time, 100,000 took minutes."""
+    from src.backup import merge as merge_mod
+
+    plans: list[str] = []
+    real = merge_mod._merge_law_format_changes
+
+    def spy(con, batch_id):
+        plans.extend(r[3] for r in con.execute("EXPLAIN QUERY PLAN SELECT old FROM temp.map_law_rev WHERE new = 1"))
+        return real(con, batch_id)
+
+    monkeypatch.setattr(merge_mod, "_merge_law_format_changes", spy)
+    _merged(tmp_path, lambda s: s.add(LawDocument(jurisdiction="uk", title="Act", url="https://example.uk/act")))
+    assert len(plans) == 1 and "SEARCH" in plans[0] and "INDEX" in plans[0], plans
+
+
 # --------------------------------------------------------------------------- #
 #  provenance columns
 # --------------------------------------------------------------------------- #

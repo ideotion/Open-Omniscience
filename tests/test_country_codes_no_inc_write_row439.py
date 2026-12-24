@@ -25,7 +25,7 @@ import pytest
 pytest.importorskip("sqlalchemy")
 
 from src.backup import merge as merge_mod  # noqa: E402
-from src.backup.country_codes import normalise_staged_country_codes  # noqa: E402
+from src.backup.country_codes import COUNTRY_COLUMNS, normalise_staged_country_codes  # noqa: E402
 from src.backup.merge import merge_corpus  # noqa: E402
 from src.database import country_form as cf  # noqa: E402
 from src.database.models import Base  # noqa: E402
@@ -254,6 +254,60 @@ def test_a_collision_on_jurisdiction_and_url_is_reported_and_kept_as_before(monk
         ]
     finally:
         con.close()
+
+
+#: Row 1369: values that are not text: a letter and a byte that is none (twice, two values), the same as a blob, and a code as a blob.
+_DAMAGED = {"CAST(X'66FF' AS TEXT)": "f\\xff", "CAST(X'66FE' AS TEXT)": "f\\xfe", "X'66FD'": "f\\xfd", "X'6672'": "FRA"}
+
+
+@pytest.mark.parametrize("column", [f"{t}.{c}" for t, cs in sorted(COUNTRY_COLUMNS.items()) for c in cs])
+def test_a_country_that_is_not_text_does_not_stop_the_import(monkeypatch, tmp_path, template, column):
+    """Every registered column, one at a time: the import ends, every row is there and can be read, and the report lists what was written."""
+    table, col = column.split(".")
+    src, tgt = tmp_path / "src.db", tmp_path / "tgt.db"
+    shutil.copy(template, src)
+    shutil.copy(template, tgt)
+    _fill(src, random.Random(3), "alpha2", n=24, tag="B")
+    con = sqlite3.connect(tgt)
+    cf.write_form(con, "alpha3", by="test")
+    con.commit()
+    con.close()
+    con = sqlite3.connect(src)
+    if table == "article_mentioned_places":
+        aid = con.execute("SELECT min(id) FROM articles").fetchone()[0]
+        for k in range(8):
+            con.execute("INSERT INTO article_mentioned_places (article_id, name, country, mentions) VALUES (?, ?, 'fr', 1)", (aid, f"p{k}"))
+    if table == "keyword_mentions":
+        aid, sid = con.execute("SELECT id, source_id FROM articles ORDER BY id LIMIT 1").fetchone()
+        for k in range(8):
+            kid = con.execute("INSERT INTO keywords (term, normalized_term, language) VALUES (?, ?, 'en')", (f"w{k}", f"w{k}")).lastrowid
+            con.execute("INSERT INTO keyword_mentions (keyword_id, article_id, source_id, country, count) VALUES (?, ?, ?, 'fr', 1)", (kid, aid, sid))
+    rows = [r[0] for r in con.execute(f'SELECT rowid FROM "{table}" ORDER BY rowid')]
+    assert len(rows) >= len(_DAMAGED)
+    for rid, value in zip(rows, _DAMAGED, strict=False):
+        con.execute(f'UPDATE "{table}" SET "{col}" = {value} WHERE rowid = ?', (rid,))
+    con.commit()
+    con.close()
+    before = _digest(src)
+    src_old, tgt_old = tmp_path / "src-old.db", tmp_path / "tgt-old.db"
+    shutil.copy(src, src_old)
+    shutil.copy(tgt, tgt_old)
+
+    counts, _ = merge_corpus(src, tgt, _META)
+    assert _digest(src) == before
+    assert counts["_country_codes"]["unreadable_written_as_text"] == {column: sorted(set(_DAMAGED.values()) - {"FRA"} | {"fr"})}
+    assert counts["_country_codes"]["converted"][column] >= len(_DAMAGED)
+    dumped = _dump(tgt)  # reads every row: a value that is not text would raise here
+    if table not in ("keyword_mentions", "article_mentioned_places"):  # those are made again by the re-index
+        got = {v for row in dumped[table] for v in row if isinstance(v, str)}
+        assert set(_DAMAGED.values()) <= got | ({"FRA"} if "\\x66\\x72" in got else set())  # beside another "fr" on one url, byte by byte
+        con = sqlite3.connect(tgt)
+        assert not con.execute(f'SELECT count(*) FROM "{table}" WHERE typeof("{col}") NOT IN (\'text\', \'null\')').fetchone()[0]
+        con.close()
+
+    monkeypatch.setattr(merge_mod, "_normalise_country_codes", _old_step)
+    old_counts, _ = merge_corpus(src_old, tgt_old, _META)
+    assert _dump(tgt_old) == dumped and _report(old_counts) == _report(counts)
 
 
 def test_a_step_run_without_the_plan_reads_the_column_as_stored(tmp_path, template):

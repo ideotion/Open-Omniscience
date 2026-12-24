@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-24,backup,row 1502 the law revision map has an index on its local id,shipped,PR pending,src/backup/merge.py;tests/test_merge_carries_every_column.py,"The remap of each law revision's comparison base read the whole temporary map once per revision of the library. With an index the time grows with their number, not its square."

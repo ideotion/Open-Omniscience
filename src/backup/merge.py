@@ -8302,6 +8302,8 @@ def _merge_law(con, batch_id, results) -> None:
         " JOIN temp.map_law ml ON ml.old = i.document_id"
         " JOIN law_revisions t ON t.document_id = ml.new AND t.content_hash = i.content_hash",
     )
+    # Row 1502: the update below asks the map by its LOCAL id, once per revision of the library; without this it read the whole map each time.
+    con.execute("CREATE INDEX temp.map_law_rev_new ON map_law_rev (new)")
     # `diff_base_revision_id` is a self-reference within this table, so it is remapped
     # here rather than copied -- the same shape as `keyword_categories.parent_id`, and for
     # the same reason: an incoming local id names whatever row happens to hold it locally.
