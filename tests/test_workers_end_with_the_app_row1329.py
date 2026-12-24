@@ -11,6 +11,7 @@ Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 from __future__ import annotations
 
 import ast
+import contextlib
 import json
 import multiprocessing
 import os
@@ -102,12 +103,24 @@ def _start(script: str, method: str) -> subprocess.Popen:
     return subprocess.Popen([sys.executable, "-c", script, method], cwd=ROOT, env=env, stdout=subprocess.PIPE, text=True)
 
 
+def _kill_all(proc: subprocess.Popen) -> None:
+    """The stand-in server and everything it started: a worker left alive would hold the pipe this test reads, and keep it waiting."""
+    try:
+        family = psutil.Process(proc.pid).children(recursive=True)
+    except psutil.NoSuchProcess:
+        family = []
+    proc.kill()
+    for p in family:
+        with contextlib.suppress(psutil.NoSuchProcess):
+            p.kill()
+
+
 def _lines(proc: subprocess.Popen, starts: tuple[str, ...], *, wait_s: float = 120) -> dict[str, str]:
     """The first output line for each of ``starts``, in whichever order they come (a worker and its server write to one pipe).
     A child that hangs is killed, which ends the read."""
     assert proc.stdout is not None
     got: dict[str, str] = {}
-    guard = threading.Timer(wait_s, proc.kill)
+    guard = threading.Timer(wait_s, _kill_all, (proc,))
     guard.start()
     try:
         for ln in proc.stdout:
@@ -219,9 +232,7 @@ def test_a_worker_that_outlives_sigterm_cannot_hold_up_the_shutdown(method):
     try:
         assert _lines(proc, ("LEFT ",), wait_s=40) == {"LEFT ": "LEFT [false, false]\n"}
     finally:
-        for p in psutil.Process(proc.pid).children(recursive=True) if proc.poll() is None else []:
-            p.kill()
-        proc.kill()
+        _kill_all(proc)
         proc.communicate()
 
 
