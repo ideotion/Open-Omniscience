@@ -15,18 +15,23 @@ from __future__ import annotations
 
 import logging
 import sys
+from collections.abc import Callable
 from typing import Any
+
+from src.monitoring.secret_scrub import log_failure
 
 _LOG = logging.getLogger(__name__)
 
-#: (module, function) of every kind of child. Each may be called twice.
-_ENDERS: tuple[tuple[str, str], ...] = (
-    ("src.analytics.reindex_parallel", "terminate_live_pools"),  # re-index and import-analysis workers
-    ("src.ingest.pdf", "end_children"),  # the PDF readers, a person's own files included
-    ("src.monitoring.release_run", "end_children"),  # a backup check's restore into a fresh folder
-    ("src.llm.vllm_lifecycle", "end_children"),  # the model servers this app started: they hold article text
-    ("src.llm.ollama_lifecycle", "end_children"),
-    ("src.analytics.reindex_parallel", "stop_forkserver"),  # the workers' parent: last, as it is asked to stop and waited for up to 5 s
+_WORDS = "a child process could not be ended"
+
+#: (module, how it ends its children) of every kind of child. Each may be called twice.
+_ENDERS: tuple[tuple[str, Callable[[Any], object]], ...] = (
+    ("src.analytics.reindex_parallel", lambda module: module.terminate_live_pools()),  # re-index and import-analysis workers
+    ("src.ingest.pdf", lambda module: module.end_children()),  # the PDF readers, a person's own files included
+    ("src.monitoring.release_run", lambda module: module.end_children()),  # a backup check's restore into a fresh folder
+    ("src.llm.vllm_lifecycle", lambda module: module.end_children()),  # the model servers this app started: they hold article text
+    ("src.llm.ollama_lifecycle", lambda module: module.end_children()),
+    ("src.analytics.reindex_parallel", lambda module: module.stop_forkserver()),  # the workers' parent: last, as it is asked to stop and waited for up to 5 s
 )
 #: Programs a library starts for us, known by name only: the OCR engine.
 _BY_NAME = ("tesseract",)
@@ -47,32 +52,26 @@ def kill_tree(proc: Any) -> None:
         for child in below:
             _kill_quietly(child)
     except Exception as exc:  # noqa: BLE001 - one child must not keep the others alive
-        _said(exc)
+        log_failure(_LOG, _WORDS, exc, level=logging.DEBUG)
 
 
 def _kill_quietly(child: Any) -> None:
     try:
         child.kill()  # psutil checks that the number is still the process it listed
     except Exception as exc:  # noqa: BLE001 - as above
-        _said(exc)
-
-
-def _said(exc: BaseException) -> None:
-    from src.monitoring.secret_scrub import log_failure
-
-    log_failure(_LOG, "a child process could not be ended", exc, level=logging.DEBUG)
+        log_failure(_LOG, _WORDS, exc, level=logging.DEBUG)
 
 
 def end_every_child() -> None:
     """End every child process the app started. Never raises."""
-    for module, name in _ENDERS:
+    for module, end in _ENDERS:
         loaded = sys.modules.get(module)
         if loaded is None:
             continue
         try:
-            getattr(loaded, name)()
+            end(loaded)
         except Exception as exc:  # noqa: BLE001 - the next kind is ended all the same
-            _said(exc)
+            log_failure(_LOG, _WORDS, exc, level=logging.DEBUG)
     try:
         import psutil
 
@@ -80,4 +79,4 @@ def end_every_child() -> None:
             if child.name().lower().startswith(_BY_NAME):
                 _kill_quietly(child)
     except Exception as exc:  # noqa: BLE001 - a process that ended while it was looked at
-        _said(exc)
+        log_failure(_LOG, _WORDS, exc, level=logging.DEBUG)

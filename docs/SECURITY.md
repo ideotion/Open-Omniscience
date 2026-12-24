@@ -470,6 +470,17 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   Python raises for it names the character and holds the whole text. A failed unlock,
   a failed create and the crypto-erase also close the columnar cache's open connections, which keep their key inside the engine
   until they are closed (one in use at that moment is left open and named in the log).
+- **The controls do not wait behind slow requests (row 1337; 0.7).** Airplane mode, Stop collection, the power button and the panic
+  wipe run on threads of their own (`src/api/control_lane.py`), not on the 40 shared ones that slow searches and exports can all hold:
+  with 60 whole-library exports asked for at once they used to wait 31 s. The kill switch is set as soon as a press has passed the
+  Origin, token and confirmation checks, before anything that can take time. Going offline wins over every request to go online that
+  reached the server earlier, however late that one is carried out; going online stays a later, deliberate act. A panic wipe sets the
+  same switch first and never sets it back: if the erase fails or is refused, the app stays offline and says so. The wipe also ends
+  every child process the app started (`src/safety/children.py`), because they hold article text; airplane mode ends the ones that
+  fetch or read fetched content and leaves an analysis of the library running. The browser has a limit too, six connections to one
+  address, so while one of these presses is on its way every open page of the app drops its own unfinished reads and asks for them
+  again after (`src/static/oo-token.js`); a write or an export under way is never dropped. Limits: six exports or writes that all
+  stall still hold the browser's connections, and a computer that is out of memory or whose drive does not answer can still delay a press.
 - **Airplane mode is a socket-level kill switch, not just a per-call convention.** When
   offline is engaged, `src/ingest/airplane.py` installs a process-wide guard over
   `socket.getaddrinfo` / `create_connection` / `socket.connect(_ex)` — and, since
