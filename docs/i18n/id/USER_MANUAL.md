@@ -134,8 +134,8 @@ mengatakannya dan meminta Anda memulai ulang aplikasi; log diagnostik menyebut l
 Setelah Anda masuk, **penyiapan terpandu** satu kali di dalam aplikasi (dialog bertahap) dapat memandu Anda
 melalui pilihan pertama Anda: dimulai dengan langkah **Bahasa** dan diakhiri dengan langkah **Selesai**
 yang menyatakan bahwa aplikasi **dimulai dalam keadaan offline** dan menawarkan tombol *"Online dan mulai
-mengumpulkan"*. Beralih online selalu melewati popup persetujuan jaringan (di bawah) —
-panduan hanya mengajak Anda; ia tidak pernah tersambung dengan sendirinya. Anda dapat menjalankannya ulang kapan saja
+mengumpulkan"*. Langkah itu menampilkan daftar yang sama dengan popup persetujuan jaringan (di bawah)
+tentang apa saja yang akan dihubungi aplikasi, dan menekan tombolnya adalah persetujuan Anda; panduan tidak pernah tersambung dengan sendirinya. Anda dapat menjalankannya ulang kapan saja
 dari **Pengaturan → Umum → "Jalankan kembali panduan peluncuran pertama."**
 
 Setelah itu, aplikasi terbuka di **Beranda**, yang diawali dengan **Ringkasan** Anda — umpan berisi

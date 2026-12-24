@@ -135,8 +135,8 @@ Diagnoseprotokoll nennt den Schritt, der fehlschlug.
 Sobald Sie drin sind, kann Sie eine einmalige **geführte Einrichtung** in der App (ein Dialog in Schritten) durch
 Ihre ersten Entscheidungen führen: Sie beginnt mit einem Schritt **Sprache** und endet mit einem Schritt **Fertig**,
 der erklärt, dass die App **offline startet**, und eine Schaltfläche *„Online gehen und mit dem Sammeln
-beginnen“* anbietet. Online gehen führt immer über das Netzwerk-Zustimmungsfenster (siehe unten) —
-die Anleitung lädt Sie nur ein; sie verbindet sich nie von selbst. Sie können sie jederzeit erneut ausführen,
+beginnen“* anbietet. Dieser Schritt zeigt dieselbe Liste der Ziele, mit denen sich die App verbinden wird, wie das
+Netzwerk-Zustimmungsfenster (siehe unten), und der Klick auf die Schaltfläche ist Ihre Zustimmung; die Anleitung verbindet sich nie von selbst. Sie können sie jederzeit erneut ausführen,
 über **Einstellungen → Allgemein → „Erststart-Anleitung erneut ausführen“.**
 
 Danach öffnet sich die App auf **Start**, wo Ihr **Briefing** an erster Stelle steht — ein Feed

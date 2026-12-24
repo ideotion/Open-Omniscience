@@ -132,8 +132,8 @@ you to restart the app; the diagnostics log names the step that failed.
 Once you're in, a one-time in-app **guided setup** (a stepped dialog) can walk you
 through your first choices: it opens on a **Language** step and ends on a **Finish**
 step that states the app **boots offline** and offers a *"Go online & start
-collecting"* button. Going online always passes the network-consent popup (below) —
-the guide only invites you; it never connects on its own. You can re-run it any time
+collecting"* button. That step shows the same list of what the app will contact as the
+network-consent popup (below), and pressing the button is your consent; the guide never connects on its own. You can re-run it any time
 from **Settings → General → "Re-run the first-launch guide."**
 
 After that, the app opens on **Home**, which leads with your **Briefing** — a feed of

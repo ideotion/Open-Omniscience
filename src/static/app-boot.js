@@ -422,8 +422,10 @@
       try { if (typeof repaintOoMapDetailFromCache === "function") repaintOoMapDetailFromCache(); } catch (_e) {}
       try { if (typeof repaintStatAgenciesFromCache === "function") repaintStatAgenciesFromCache(); } catch (_e) {}
       try { if (typeof repaintFeedDirFromCache === "function") repaintFeedDirFromCache(); } catch (_e) {}
-      // Re-translate the airplane button's JS-managed (data-i18n-dyn) title.
-      try { if (_netOnline !== null && typeof _paintNetwork === "function") _paintNetwork(_netOnline); } catch (_e) {}
+      // Re-translate the airplane button's JS-managed (data-i18n-dyn) title. Only once the server has said which state it is:
+      // before that _netOnline is the page's starting value, and painting it said "online" over an app that starts offline.
+      try { if (_netStateKnown && typeof _paintNetwork === "function") _paintNetwork(_netOnline); } catch (_e) {}
+      try { if (!_netStateKnown && typeof _askFirstNetState === "function") _askFirstNetState(); } catch (_e) {}
       // Re-render the AI prompt editor (remark 13): its labels are auto-translated by the
       // DOM walker, but re-running loadLlmPrompts refreshes the JS-built bits + the
       // effective-prompt placeholders if the panel is open.

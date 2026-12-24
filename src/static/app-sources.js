@@ -2212,8 +2212,9 @@
     }
     async function schedulerRunNow() {
       const t9 = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
-      if (!await ensureOnline(t9("Start a collection pass (RSS, crawl, markets, watched Wikipedia pages)"))) return;
+      // The network question is last: a yes, or an app already online, must still hold when the request below is sent.
       if (!await arbitrate(t9("Start a collection pass (RSS, crawl, markets, watched Wikipedia pages)"))) return;
+      if (!await ensureOnline(t9("Start a collection pass (RSS, crawl, markets, watched Wikipedia pages)"))) return;
       try {
         const st = await api("/api/scheduler/run-now", {method: "POST"});
         renderSchedStatus(st);

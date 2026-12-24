@@ -2230,6 +2230,13 @@
     #guide-wizard .gw-dot.on { background: var(--accent); }
     #guide-wizard .gw-dot.cur { transform: scale(1.35); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 26%, transparent); }
     #guide-wizard .gw-step { animation: gwFade .18s ease; }
+    /* The go-online buttons stay in view while the disclosure scrolls; the scroll padding keeps a focused line clear of them. */
+    #guide-wizard .gw-go-row { margin-top: 12px; padding: 10px 0; position: sticky; bottom: -16px; background: var(--panel); }
+    #guide-wizard #gw-body { scroll-padding-bottom: 84px; }
+    @media (max-height: 600px), (max-width: 700px) {
+      #guide-wizard .gw-go-row { position: static; }
+      #guide-wizard #gw-body { scroll-padding-bottom: 0; }
+    }
     #guide-wizard .gw-intro { margin:0 0 14px; padding-block:10px; padding-inline:28px 12px; border-radius:10px;
       background:var(--panel2); border:1px solid var(--border); display:flex; flex-direction:column; gap:4px; }
     #guide-wizard .gw-intro:focus { outline:none; }
