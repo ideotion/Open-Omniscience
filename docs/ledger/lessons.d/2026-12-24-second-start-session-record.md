@@ -1,0 +1,13 @@
+## 2026-12-24 — a start that has not yet proved it is the only one must not write "how the last session ended"
+
+Row 1336 (audit A9-1). The session record was stamped long before the port was bound, so a second launch closed the live session, put its own
+pid in the record and stamped it "clean" on its way out; a later crash then read as a clean end and every check after a crash was skipped.
+
+- A file that says how a session ended needs an OWNER that can be checked (pid + start time, `src/safety/process_owner.py`), taken under the
+  file's own lock before anything else is written. A pid alone is not one: it is reused.
+- The owner has to stop holding it once its state is past `running`: the ordinary restart starts while the old process is still closing, and
+  a strict "alive means refuse" rule would leave the new session without a record.
+- Two processes on one folder are allowed (R176), so refuse by ADDRESS (same host and port), never by folder.
+- Any "it was running, so it died" reading of a file on disk (an import queue, a run journal) has the same fault: check the owner is dead first.
+
+THE RULE: test a second start with two REAL processes and a kill of the first; a single-process test cannot see either half.
