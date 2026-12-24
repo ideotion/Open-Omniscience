@@ -179,6 +179,16 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   Windows a OneDrive placeholder, a deduplicated or a compressed file counts as an ordinary file: a Secure overwrite
   of a cloud-synced file may reach only the local copy. Affected: 0.2.0 to 0.5.0 (on Windows, Secure mode only, with a
   junction or a mounted drive folder inside the data folder; this rests on reading the code).
+- **Key files read with a bound** (row 1293; also on the 0.6.0 release line): a key file placed in the app's data
+  folder could make an evidence export, a methods appendix with its bundle, or a custody signature take minutes before
+  the app refused it, and in builds after 0.5.0 a backup carrying such a key file could make its import take minutes.
+  The app now reads a key file only in the forms it writes itself, refuses any other first, and an import names the
+  reason a carried key was left out. Affected: 0.2.0 to 0.5.0.
+- **An unusable evidence key is named** (row 1199): a methods appendix asked to include its signed evidence bundle,
+  and a signed evidence export, say in your language that the evidence signing key could not be used, so nothing was
+  signed and no new key was made, when the key file is damaged, of another kind, or uses an algorithm the app cannot
+  read. Before, the appendix with a bundle answered with a bare server error in every such case, and the export did so
+  for every such key before 0.5.0 and for a key using an unknown algorithm in 0.5.0.
 - **PDFs read in a separate, limited process** (rows 1275, 1276): pypdf is now 7.4.2, which fixes the case of the
   pypdf advisory (CVE-2026-150312), and the text layer of every PDF (files you import, PDF pages of laws you track,
   the IPCC summaries) is read in a separate process that holds no key, settings or network, is stopped after about two
@@ -189,9 +199,10 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   with such a page is not sent to OCR either. Stated limits: copies stored by earlier versions may be missing pages
   and are not re-checked; with the optional OCR extra, an imported PDF with no text layer is still rendered in the
   app's own process. Affected: see the 0.6.0 Known line (0.2.0 and 0.3.0 with the [pdf] extra, 0.4.0 to 0.6.0).
-- **No test reaches the internet** (row 1281): the test suite now fails any test that opens a connection outside the
-  machine it runs on, naming the test and the address; one test had let the Wikipedia live lane connect to
-  stream.wikimedia.org during a test run. The app itself is unchanged.
+- **No test reaches the internet** (rows 1281, 1294): the test suite now fails any test that opens a connection
+  outside the machine it runs on, naming the test and the address; one test had let the Wikipedia live lane connect to
+  stream.wikimedia.org during a test run. The tests that run page code through Node pass it as a file, so they run on
+  Windows too. The app itself is unchanged.
 
 ### Medical papers and patents (row A)
 
