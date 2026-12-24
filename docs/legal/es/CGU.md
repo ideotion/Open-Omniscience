@@ -11,8 +11,8 @@
 > documento **no será revisado, adaptado ni validado por un profesional del derecho**
 > — se trata de una decisión asumida, y no de una etapa simplemente aplazada.
 
-**Versión:** 1.0
-**Fecha de entrada en vigor:** 2026-07-16
+**Versión:** 1.1
+**Fecha de entrada en vigor:** 2026-12-24
 **Contacto:** open-omniscience@ideotion.com
 
 ---

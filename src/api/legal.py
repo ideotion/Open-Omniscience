@@ -22,6 +22,7 @@ from src.api.cross_site import refuse_cross_site_get
 from src.legal.consent import (
     CONSENT_DOC_VERSION,
     consent_status,
+    put_off_update,
     record_consent,
 )
 from src.legal.documents import (
@@ -72,6 +73,16 @@ def post_consent(body: AcceptBody) -> dict:
             ),
         )
     record_consent(body.version, actor="web")
+    return consent_status()
+
+
+@router.post("/consent/later")
+def post_consent_later() -> dict:
+    """"Not now" on the page that says the documents changed (row 1470): the app opens and asks again at its next start.
+
+    Records no acceptance and changes no other setting. It does nothing for a first launch, whose documents stay required.
+    """
+    put_off_update()
     return consent_status()
 
 

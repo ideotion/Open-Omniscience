@@ -4430,6 +4430,16 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
     )
 
     title = _html.escape(a.title or "(untitled)")
+    # Row 1469: stored text is DATA. The page's translator (i18n.js) looks every text node up among the interface's words, so a
+    # headline, a name or a marked keyword equal to one ("confirmed", "World") was shown translated inside the article.
+    # data-i18n-dyn keeps the translator out and, unlike translate="no", leaves a browser's own page translation alone.
+    # The placeholders ("(untitled)", "(no stored body)") are the app's words and stay translatable.
+    _title_attr = " data-i18n-dyn" if a.title else ""
+    _body_attr = " data-i18n-dyn" if content.strip() else ""
+
+    def _stored(value: str) -> str:
+        return f"<span data-i18n-dyn>{_html.escape(value)}</span>"
+
     lang = _html.escape(a.language or "en")
 
     def _row(label: str, value: str | None) -> str:
@@ -4442,7 +4452,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
         (
             f"<span title='{_html.escape(a.source.name)}'>{_html.escape(a.source.domain)}</span>"
             if _looks_like_bare_qid(a.source.name) and a.source.domain
-            else _html.escape(a.source.name)
+            else _stored(a.source.name)
         )
         if a.source
         else None
@@ -4555,7 +4565,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
         [
             _row("Source", src_name),
             _row("Published", published),
-            _row("Author", _html.escape(a.author) if a.author else None),
+            _row("Author", _stored(a.author) if a.author else None),
             _row("Language", lang if a.language else None),
             version_row,
         ]
@@ -4609,7 +4619,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
                 _row(
                     "Places in text",
                     " · ".join(
-                        f"{_html.escape(loc['name'])}"
+                        _stored(loc["name"])
                         + (f" <span class='muted'>({_html.escape(loc.get('country') or '')})</span>" if loc.get("country") else "")
                         for loc in locs
                     ),
@@ -4633,7 +4643,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
                 _row(
                     "People in text",
                     " · ".join(
-                        f"{_html.escape(p['name'])}"
+                        _stored(p["name"])
                         + (f" <span class='muted'>×{p['mentions']}</span>" if p["mentions"] > 1 else "")
                         for p in ents["people"]
                     ),
@@ -4644,7 +4654,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
                 _row(
                     "Organizations in text",
                     " · ".join(
-                        f"{_html.escape(o['name'])}"
+                        _stored(o["name"])
                         + (f" <span class='muted'>×{o['mentions']}</span>" if o["mentions"] > 1 else "")
                         for o in ents["organizations"]
                     ),
@@ -4715,7 +4725,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
         for _r in _ai_store.keywords_for_article(db, a.id):
             _ai_by_kind.setdefault(_r.kind or "keyword", []).append(_r.term)
         _ai_rows = "".join(
-            _row(_html.escape(k), ", ".join(_html.escape(x) for x in v))
+            _row(_html.escape(k), ", ".join(_stored(x) for x in v))
             for k, v in _ai_by_kind.items()
             if v
         )
@@ -4787,7 +4797,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
             else "<span class='muted'>only here</span>"
         )
         cite_items.append(
-            f"<li><a class='ext' href='{_html.escape(safe_ln)}' rel='noopener noreferrer'>{label}</a>"
+            f"<li><a class='ext' href='{_html.escape(safe_ln)}' rel='noopener noreferrer' data-i18n-dyn>{label}</a>"
             f"<span class='muted'> · {host}</span> {shared}"
             + (marks_html(paper_marks[pos]) if pos in paper_marks else "")
             + "</li>"
@@ -4841,12 +4851,12 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
         ) or None
         source_profile_rows = "".join(
             [
-                _row("Name", _html.escape(src.name) if src.name else None),
+                _row("Name", _stored(src.name) if src.name else None),
                 _row("Domain", f"<code>{_html.escape(src.domain)}</code>" if src.domain else None),
                 _row("Place", _place),
                 _row("Type", _html.escape(src.source_type) if src.source_type else None),
                 _row("Language", _html.escape(src.language) if src.language else None),
-                _row("Tags", _html.escape(src.tags) if src.tags else None),
+                _row("Tags", _stored(src.tags) if src.tags else None),
                 _row("In your corpus", f"{src_footprint:,} article(s) collected from this source"),
             ]
         )
@@ -4877,7 +4887,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
             f"<b>{_html.escape(t['date'])}</b> <span class='muted'>· {_html.escape(t['precision'])}</span> "
             f"<span style='color:{col};font-weight:600'>· {_html.escape(t['status'])}</span>"
             + (
-                f"<div class='muted' style='font-size:13px;margin-top:2px'>“…{snip}…”</div>"
+                f"<div class='muted' style='font-size:13px;margin-top:2px' data-i18n-dyn>“…{snip}…”</div>"
                 if snip
                 else ""
             )
@@ -4968,7 +4978,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
                 }
                 items = "".join(
                     f'<li><a href="/api/articles/{rid}/view">'
-                    f'{_html.escape(_rel_titles.get(rid) or "(untitled)")}</a>'
+                    f'{_stored(_rel_titles[rid]) if _rel_titles.get(rid) else "(untitled)"}</a>'
                     f' <span class="muted">— {shared} shared keyword{"s" if shared != 1 else ""}</span></li>'
                     for rid, shared in ranked
                 )
@@ -5051,7 +5061,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
             source_of = {str(a.id): a.source_id}
             for c in db.query(Article).filter(Article.id.in_(_cand)).all():
                 docs[str(c.id)] = (c.title or "") + "\n" + strip_known(c.get_content() or "")
-                titles[str(c.id)] = c.title or "(untitled)"
+                titles[str(c.id)] = c.title or ""
                 source_of[str(c.id)] = c.source_id
             # Field test 2026-11-14 row 67: text a source repeats on half or more of its recent pages is its
             # template, and twelve unrelated pages of one site read as copies of each other on it. Each PAIR is
@@ -5072,7 +5082,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
             if mine:
                 others = [m for m in mine.members if m != str(a.id)][:8]
                 lis = "".join(
-                    f'<li><a href="/api/articles/{m}/view">{_html.escape(titles.get(m, "(untitled)"))}</a></li>'
+                    f'<li><a href="/api/articles/{m}/view">{_stored(titles[m]) if titles.get(m) else "(untitled)"}</a></li>'
                     for m in others
                 )
                 dup_badge = (
@@ -5196,7 +5206,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
        main region, and the footer is the page's contentinfo, so every part sits in a landmark. -->
   <header><div class="crumb"><span class="dot"></span> Open Omniscience · offline stored copy</div></header>
   <main>
-  <h1>{title}</h1>
+  <h1{_title_attr}>{title}</h1>
   <nav class="rtabs" role="tablist" aria-label="Article views">
     <button class="rtab active" data-rtab="read" role="tab" aria-selected="true" tabindex="0">Read</button>
     <button class="rtab" data-rtab="summary" role="tab" aria-selected="false" tabindex="-1">Summary</button>
@@ -5213,7 +5223,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
     <div class="meta">{meta_rows}</div>
     {dup_badge}
     {licence_block}
-    <article>{paras}</article>
+    <article{_body_attr}>{paras}</article>
     {dates_section}
   </section>
   <section class="rpane" id="rp-summary" role="tabpanel" aria-label="Summary" data-lazy="summary" hidden></section>
@@ -5480,7 +5490,18 @@ async def get_doc(slug: str, lang: str | None = None) -> PlainTextResponse:
 
 # Root endpoint to serve index.html
 @app.get("/", response_class=HTMLResponse)
-async def read_root():
+async def read_root(request: Request):
+    # Row 1470: the legal documents changed since this installation accepted them. The page that shows them (/unlock) says what
+    # changed first, then comes back here with the query kept; "Not now" there ends the asking until the next start.
+    from src.legal.consent import update_pending
+
+    if update_pending():
+        query = request.url.query
+        return RedirectResponse(url="/unlock" + (f"?{query}" if query else ""), status_code=307, headers=_NO_STORE)
+    return _index_page()
+
+
+def _index_page() -> HTMLResponse:
     index_path = Path(__file__).parent.parent / "static" / "index.html"
     if index_path.exists():
         with open(index_path, encoding="utf-8") as f:
@@ -5508,7 +5529,7 @@ async def read_investigate():
     page = Path(__file__).parent.parent / "static" / "investigate.html"
     if page.exists():
         return HTMLResponse(content=page.read_text(encoding="utf-8"), status_code=200)
-    return await read_root()
+    return _index_page()
 
 
 # The Task Manager opens in its OWN browser tab (top-bar #tm-open), so it can stay
@@ -5520,7 +5541,7 @@ async def read_tasks():
     page = Path(__file__).parent.parent / "static" / "taskmanager.html"
     if page.exists():
         return HTMLResponse(content=page.read_text(encoding="utf-8"), status_code=200)
-    return await read_root()
+    return _index_page()
 
 
 def install_signal_handlers() -> list[str]:
@@ -5839,7 +5860,11 @@ def _terms_cli() -> None:
 
     print(notice_text())
     status = consent_status()
-    if status["required"]:
+    if status["update"] and status["accepted_version"]:
+        old, new = status["accepted_version"], status["current_version"]
+        print(f"Statut : version {old} acceptée le {status['accepted_at']} ; version {new} pas encore acceptée. / "
+              f"Status: version {old} accepted; version {new} not accepted yet.")
+    elif status["required"]:
         print("Statut : NON accepté sur cette machine. / Status: NOT accepted on this machine.")
     else:
         print(

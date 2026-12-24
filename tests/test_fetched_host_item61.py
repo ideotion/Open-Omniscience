@@ -298,7 +298,7 @@ def client(tmp_path):
 
 def test_the_reader_says_beside_the_source_that_the_page_came_from_another_site(client):
     body = client.get("/api/articles/1/view").text
-    assert "Good News <span class='muted'>· <span>Fetched from another site</span> <code>othersite.net</code></span>" in body
+    assert "<span data-i18n-dyn>Good News</span> <span class='muted'>· <span>Fetched from another site</span> <code>othersite.net</code></span>" in body
     assert "Fetched from (app-observed, after redirects)" in body
     assert "<code>othersite.net</code> <span class='muted'>· <span>Not the source's site</span> (<code>goodnews.org</code>)</span>" in body
 

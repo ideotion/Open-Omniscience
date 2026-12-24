@@ -15,9 +15,14 @@ HTTP API) and troubleshooting.
 **Design promises that shape everything below:**
 
 - **Local-first & private.** Everything runs on `127.0.0.1` (loopback only). No
-  accounts, no telemetry, nothing leaves your machine — the only outbound traffic
-  is the ethical scraper fetching the sources you point it at (and, if you opt in,
-  Wikipedia/OpenTimestamps/Ollama).
+  accounts, no telemetry, and your library is never uploaded. Nothing connects until you
+  agree to go online (or, to install a local AI model, agree in the window provided for
+  that). The app then fetches the sources you have enabled and, by default, public data
+  services (Wikidata, Wikipedia, statistics, markets, calendars, hazard alerts, legal
+  texts). A few functions that you start or switch on also send something, such as a
+  topic you type (DuckDuckGo) or the DOIs of the medical papers you keep (Crossref). The
+  network consent window lists every kind of site, and `docs/SECURITY.md` gives the
+  complete list.
 - **Honest numbers only.** Every figure is a real `COUNT(*)`, a real on-disk byte
   size, or a real statistical aggregate with its sample size and caveat. The app
   would rather show an error than invent a value. (Several earlier "AI detection"
@@ -304,7 +309,7 @@ The core loop is:
 
 1. **Settings → Advanced → Sources** — a worldwide catalog is already seeded; add your own if you like.
 2. **Settings → Advanced → Collection** — fetch a source's RSS feed or paste a single article URL.
-   Or let the **scheduler** do it automatically on an interval. Collecting needs the
+   Or let the **scheduler** do it by itself, pass after pass, while you are online. Collecting needs the
    network: the airplane button in the top bar must be off, and turning it off asks you
    first.
 3. **Home** and **Feed** — read what came in: Home as measured signals (Leads), Feed as
@@ -661,8 +666,7 @@ exports hold only that kind; the local-model runs still cover the whole set.
 
 **What it's for:** getting articles into the corpus — automatically or manually.
 
-**A. Automatic ingestion (the scheduler).** A background worker that ingests on a
-timer. Controls:
+**A. Automatic ingestion (the scheduler).** A background worker that collects while you are online, by default one pass after another. Controls:
 
 - **Start / Stop / Scrape now** — run continuously, halt, or run a single pass
   immediately. The status pill shows `running` / `running — scrape in progress` /
@@ -675,16 +679,21 @@ timer. Controls:
   starved.)*
 - **Interval (minutes)** — the wait between two passes. Shown only while continuous collection is
   turned off in the saved settings; by default passes follow one another and it does not apply.
-- **Mode:** *RSS feeds*, *Recursive crawl*, *Markets (price rules)*, or *Wikipedia
-  (watched pages)*. Choosing **crawl** reveals **Crawl depth** and **Max pages /
-  source** (the crawler stays inside each source's own domain, honours robots.txt
+- **No mode to choose:** feeds, a bounded crawl, markets, laws and Wikipedia run side by side. **Crawl depth** and
+  **Max pages / source** cap the crawl, which never goes past depth 2 or 20 pages per source whatever you enter (the crawler stays inside each source's own domain, honours robots.txt
   fail-closed, is rate-limited, and is hard-bounded — it *discovers* articles, it
   does not mirror sites).
 - **Targeting:** **Languages**, **Source types**, and **Tags/keywords (match any)**
-  narrow which sources a run touches. **Preview targets** shows exactly how many
-  sources match (with a breakdown by language and type) *before* you run.
+  narrow which sources a run touches. **Preview targets** shows how many
+  sources match the saved settings (with a breakdown by language and type) *before* you run.
 - **Save schedule** keeps these settings. The app always starts in airplane mode, with collection
   stopped: go online to start it.
+- **Re-check the laws I watch on every pass** (on by default). While collection runs, the law documents you watch
+  are fetched again from their publishers' servers when due, at most once a day each and 5 to 25 per pass, with no
+  click for each page. If a local AI model is running, changes to laws in one of the app's languages are then
+  summarised, up to five per pass. This only happens once you are online (the one consent
+  popup), never in airplane mode, and through the same robots-respecting fetcher as everything else. Untick it to
+  stop the background check; **Track changes now** in Governments → Law still works.
 
 **B. Manual ingest.**
 
@@ -1097,16 +1106,17 @@ zoom ＋/－, wheel-zoom, drag-pan, ⛶ enlarge, and the layer/measure pickers.
   proxy, not the server).
 - **Coastlines & borders are bundled:** the country/coastline geometry ships with the app
   (Natural Earth, coarsened) — nothing to build, no borders invented.
-- **OpenStreetMap data and streets, with published limits:** once you have downloaded a
-  country's OpenStreetMap data (in Settings), its objects appear on this map, drawn on this
+- **OpenStreetMap data and streets, with published limits:** once a country's OpenStreetMap
+  extract has been **read into the app's map data** (downloading it is not enough: see
+  **OpenStreetMap** in Settings), its objects appear on this map, drawn on this
   computer from that data — no tile server, no other host. How much one view draws is capped,
   and the caps are stated, not hidden:
   - up to **8,000 objects** in one view are drawn one by one; more are drawn as **clusters**
     on a 40 by 40 grid, each with its exact count;
   - shapes are thinned to about one screen pixel, and above **60,000 vertices** in one view
     every shape is drawn as its point;
-  - zoomed in to a view **0.2 degrees wide or less**, the map draws **streets** from the
-    downloaded roads under the same two caps (8,000 roads, 60,000 vertices). Above either,
+  - zoomed in to a view **0.2 degrees wide or less**, the map draws **streets** from the roads
+    read into the map data under the same two caps (8,000 roads, 60,000 vertices). Above either,
     the least important road classes are left out one whole class at a time (paths first,
     motorways last), and the map's status line names each class left out.
 
@@ -1531,16 +1541,28 @@ changes. It has six subtabs:
     that plainly instead of showing a figure.
 - **Map** — an **ooMap choropleth** of a selectable indicator with a year/history
   selector; click a country to open its detail in the Countries subtab.
-- **Law** — tracking the **law** (statutes, gazettes, IP records) from official sources
-  worldwide, watching how it changes over time (the *changes are the data*). A **research
+- **Law** — follows a **chosen set of official legal documents** (statutes, gazettes, IP
+  records) and records how each one changes over time (the *changes are the data*). A **research
   mirror**, never the authoritative source and **not legal advice** — every record links
   back to its official gazette. A worldwide catalog of real official sources
   (`legislation.gov.uk`, EUR-Lex, Légifrance, govinfo, WIPO Lex, USPTO, EPO, …) is seeded
-  by default. **Track changes now** fetches the tracked documents through the ethical
+  by default.
+  A source in that catalog is not a law that is followed: only the documents in the list are,
+  except those marked "not tracked". The screen states, from the stored counts, how many
+  documents the list holds (stopped ones included) and for which jurisdictions. The app does not
+  yet collect all the laws of a country.
+  **Track changes now** fetches the tracked documents through the ethical
   fetcher, storing a baseline then honest **diffs** with a large-change flag; **Flagged
   legal changes** lists them (jurisdiction · title · Δ bytes · reasons) with the diff and
   a link to the official source. The briefing also surfaces a **model-legislation** Lead
   when near-identical text appears across jurisdictions.
+  The text of a law published as a PDF is read the same way as an imported PDF (see **PDF documents** in
+  Settings), with the same limits, and never by OCR: in a PDF that has text, a page that is only an image is
+  missing without a notice, and a wholly scanned PDF is refused with the status "no usable text". When a fetch is refused, nothing from it is stored: the last good copy stays current and no new
+  version or change is recorded. If a limit stopped the reading, a page could not be read or the reader stopped
+  unexpectedly, the law's status reads "latest fetch not fully read; last good copy kept" with when that fetch was
+  made ("latest fetch not fully read; nothing stored yet" when there is no earlier copy); hover it for the reason. An encrypted or damaged PDF reads "other". The four IPCC summaries
+  (Settings → Advanced → **IPCC reports**) are read the same way, also without OCR.
 - **Statistics** — the producer directory and the raw vintaged figures behind the other
   subtabs, plus **Add series to the corpus** (below).
 
@@ -1813,6 +1835,18 @@ Official **figures** are not here at all — they are data, so they live under
   transport and is refused under airplane mode.
 - **OpenStreetMap:** pick a map region (with a dated `~GB` estimate) and download
   it as a resumable, pausable task-manager job (gated by the one network-consent popup).
+  **Downloading an extract does not add it to the app's map data.** The app cannot read a
+  country for the first time yet; this is planned for a later version. Until a first country is
+  read, the download can only give a rough preview on the world map. Today the first read is a
+  manual developer step, not a supported feature: with the app stopped, from the app's folder
+  and with its Python environment active,
+  `python scripts/osm_ingest.py --extract PATH --country FR`
+  (downloads are in the `osm_regions` folder of the app's data folder; an encrypted library also
+  needs the passphrase in `OO_DB_PASSPHRASE`). On a first read the script does not check the
+  passphrase: with a mistyped one it writes map data the app cannot open. In that case, delete
+  `osm.db` in the app's data folder and run the command again; your library is untouched. If you
+  chose another folder for your data, set `OO_DATA_DIR` to it for this command too. Once a
+  country has been read, its places, roads and buildings can be shown on the map.
 - **Newsletters:** import newsletters as articles — **anonymised at ingest** (the
   recipient is never stored, recipient echoes are redacted, known tracker parameters are
   stripped (per-recipient tokens can remain in a link) and server-side tracker wrappers are flagged; **nothing is ever fetched**, so importing
@@ -1841,6 +1875,31 @@ Official **figures** are not here at all — they are data, so they live under
     mailbox) from the live corpus, for replacing a faulty set with a clean re-import
     (restore is additive, so leaving newsletters out of a backup never removes them — this
     does).
+- **PDF documents:** **Import documents (PDF)** brings your own PDF files into your corpus, as their own source
+  ("Imported PDFs"). Pick files and press **Import PDFs**, or give a folder on this machine and press
+  **Import folder**. Nothing is fetched: each file is read on this machine. Importing the same document again is
+  skipped.
+  - **Each PDF is read in a separate process with limits.** The app reads a PDF's text in a separate program that
+    holds no key, no setting and no network, and may start no other program. It is stopped after about two
+    minutes. Its memory is capped at 1 GB on Linux, and on Windows when the system allows the cap; on macOS
+    memory is not capped, and the time, page and text limits still apply. At most
+    two PDFs are read at once; others wait their turn.
+  - **A PDF whose reading fails on any page is refused whole.** If a limit stops the reading, or if any page cannot be read, the
+    whole file is refused and nothing from it is stored. The result says how many files were
+    "refused by a safety limit, not imported" and how many were "with pages that could not be read, not imported",
+    and gives the reason for each of the first eight files skipped, for example
+    "Refused by a safety limit: time", "Refused by a safety limit: memory", "Refused by a safety limit: text size",
+    "Refused by a safety limit: page count", "Refused by a safety limit: PDF structure",
+    "Refused by a safety limit: a reader limit on a page", "{n} of {m} pages could not be read; not stored", or
+    "The PDF reader stopped unexpectedly (code {code}); not stored". Such a file is not sent to OCR either.
+  - **Scanned PDFs.** A PDF with no text layer is read by OCR only when the optional `[ocr]` extra and the Tesseract
+    program are installed; the result is marked as read from a scan. OCR runs in the app's own process and
+    in Tesseract, outside the limits above. It reads the first 50 pages at most and skips a page it cannot read, and
+    the result does not say so.
+  - **Pages that are only an image.** In a PDF that has text, a page that is only an image counts as read: its
+    content is missing from the stored text, and the result does not say so.
+  - **Copies stored by earlier versions are not re-checked.** Before 0.7, a PDF with some unreadable pages could be
+    imported with those pages missing, without a word. Such copies stay as they are.
 - **Data & backup — the unified Export / Import:** one place to back up everything, at
   **any database size**. **Export / Back up…** opens a dialog: pick a **destination folder
   or drive**, tick what to include (corpus, imported newsletters, local LLM models,
@@ -1906,8 +1965,19 @@ Official **figures** are not here at all — they are data, so they live under
     itself rides your **next** encrypted backup, so it travels with the corpus. It is
     downloadable via `GET /api/backup/import-reports` (list) and
     `GET /api/backup/import-reports/{filename}` (as JSON, or `?format=md` for a
-    readable Markdown rendering) — there is not yet a dedicated in-app screen for it,
-    so use those endpoints (or the browser) to read one.
+    readable Markdown rendering) — or read them in **Settings → Data & backup → Import history**, newest first,
+    each with an **open report** link.
+  - **Backups an import left out.** When an import holds several backups and the passphrase given does not open
+    one of them (or a backup's first volume does not open and its list of volumes could not be checked), that
+    backup is left out: nothing from it is imported, the other backups do not wait for it, and the large data in
+    its folder and the Hugging Face models it carries are left out with it. While the import runs, the task
+    manager shows how many were left out (**Left out**: N). Afterwards they stay named:
+    **Settings → Data & backup → Import history** lists them as their own entry, with the reason, what was left
+    out with each, and an **open report** link to a short report; the **Last import** line in the **Import**
+    window counts them. That report travels in your backups like every other import report. The Diagnostics and
+    Field data files count left-out backups but never name them. To bring one in, import it again with the right
+    passphrase; if its list of volumes could not be checked, the backup itself may have changed, and the passphrase
+    may not be enough. If no backup would be left to import, nothing starts and the message says why.
   - **Non-article screening.** Every restore-merge and folder newsletter import
     automatically screens the articles it just brought in and **quarantines** — kept,
     never deleted, and reversible — any that match the same extraction-validity
@@ -2105,29 +2175,63 @@ Official **figures** are not here at all — they are data, so they live under
     (RAM-only data, wiped on exit).
     **The erase is complete only when no other program has the database open.** A program that still has it open (a second copy of the app, a database tool) can write the database's key material back to the disk while the erase runs. On Linux and macOS the erase looks for one, keeps overwriting for up to two seconds while it is there, and if it is still there at the end the result says the erase may be incomplete. A program that has the database open but holds no lock on it at that moment cannot be seen, so the check can miss it. On Windows, and wherever that check fails, the erase cannot tell, and the result says so.
   - **Uninstall the app** — removes the app's **virtualenv** and **desktop launchers**,
-    then stops the server (type-confirmed). Your **data is kept** (use Panic wipe first to
-    destroy it); the app folder is left in place to delete manually. Equivalent to
+    then stops the server (type-confirmed). In the default **Minimal** mode your **data is kept** (use Panic wipe first to
+    destroy it) and the app folder is left in place to delete manually. Similar to
     `./install.sh --uninstall` or the **“Uninstall Open Omniscience”** desktop icon the
     installer creates next to the two app launchers. Those (and `install.ps1 -Uninstall` on Windows) name the folder your data is in
     first, and offer to delete it only when nothing in it looks like yours by its name (a file you put inside one of the app's own folders, such as `annotations`, would go with it).
-    The modes that delete the app folder delete it only when it is the app's own install folder
-    (it holds the app's `install.sh`, its code and a `pyproject.toml` naming `open-omniscience`, and is
-    not, nor holds, a Python packages folder or another Python environment, nor sits inside a Python
-    installation's folder, nor is or holds your home folder or a drive's root). Otherwise the folder is
-    kept (and the virtualenv in it too, unless the folder holds the app's own files, holds no installed
-    package's `.dist-info` at its top, is not and does not sit in a Python packages folder, does not hold the
-    packages folder of the Python running the app (outside the app's own `.venv`), and is not and does not
-    hold your home folder or a drive's root: the app's own virtualenv goes when the folder is kept only for
-    another environment in it that the app is not running from; one inside your data folder or columnar store
-    does not count, and is kept or wiped with them), and the preview and the result say why (while the app is
-    locked there is no preview: the result says it). A `.venv` that is a link goes only with the app folder, as a link: the virtualenv it points to is never removed through it,
-    and keeps the app folder (and the link) when it is inside it. If you
+    The modes that delete the app folder delete it only when it is the app's own install folder: it holds the
+    app's `install.sh`, its code and a `pyproject.toml` naming `open-omniscience`. Even then it is kept when any of
+    these is true: it is, or sits inside, a Python packages folder; it holds an installed package's `.dist-info` at
+    its top; it holds a Python packages folder or another Python environment; it sits inside the installation folder
+    of the Python running the app; it is, or holds, your home folder or a drive's root. The app's own `.venv`, and
+    the Python its installer put in the folder for it, do not count in these checks. Neither does an environment
+    inside your data folder or columnar store: it stays or goes as that folder does.
+    Files of yours in the app folder are deleted with it: move them out first.
+    The preview and the result say why a folder is kept (while the app is locked there is no preview: the result says
+    it).
+    The app's own virtualenv is deleted in every mode, also when the app folder is kept, except when that folder does
+    not hold the app's own files; is, or sits inside, a Python packages folder; holds an installed package's
+    `.dist-info` at its top; holds the packages folder of the Python running the app (its own `.venv` and its
+    installer's Python aside); or is, or holds, your home folder or a drive's root.
+    A `.venv` that is a link goes only with the app folder, as a link. The virtualenv it points to is never removed
+    through it; when that virtualenv is inside the app folder, and not in your data folder or columnar store, the app
+    folder and the link are both kept.
+    If your data folder or columnar store is inside the app folder and stays, even after a wipe, the rest of the app folder is
+    deleted around it; on Windows the whole app folder is then kept, except the virtualenv. If you
     installed the app with pip from a wheel or source archive on the Releases page, remove it with
     `pip uninstall open-omniscience` (0.7, row 1288; earlier releases deleted the whole packages
     folder there).
     The uninstall never crosses into another disk: anything inside a folder it removes that is on another disk or file system,
     a mount point, or on Windows a junction or volume mount point, is kept untouched, and the preview and the uninstall log name it (0.7, row 1289).
-    Your data folder and columnar store themselves are wiped in Secure mode wherever they are, even on another disk, as you chose them.
+    The installers' own uninstall (`./install.sh --uninstall`, the **“Uninstall Open Omniscience”** icon and
+    `install.ps1 -Uninstall`) never deletes the app folder. After one question it removes the virtualenv and the
+    launchers. The Python that `install.ps1` downloaded for your account stays, and the script names it, because
+    another copy of the app may use it. It offers to delete the data folder only in the case described above, and
+    that takes two more answers, both yes (`install.ps1 -Yes` never gives them). Everything in that folder is then
+    deleted, and nothing is overwritten first. The script never deletes any other data folder, nor a columnar store
+    kept outside it: to wipe that data, use the app's own uninstall in Secure mode instead. If the script cannot
+    tell where your data is, or its drive is not connected, it deletes no data.
+    Anything inside the folders it removes that is on another disk, a mount point, on Windows a junction or volume
+    mount point, or whose identity cannot be read, is kept, with the folders holding it. A link is removed as a link,
+    never followed; a data folder that is itself a link is kept, with what it points to. At the end the script lists
+    what it kept and why (0.7, row 1305).
+    On macOS neither the app nor the script recognises a mount of the same disk.
+    The app's data in your data folder and columnar store is wiped in Secure mode, and in Customize when you tick
+    **Also wipe my data and keys**, wherever they are, even on another disk, since you chose those places. If the data
+    folder is the default one, is named `OOS data`, or holds nothing but files and folders with the
+    app's names (`cache`, `keys`, `leases`, `models` and `runtime` do not count as such), everything in it is wiped,
+    files of yours included, except items the app does not recognise inside a few of its own folders (such as `keys` and `models`), which are left and counted. Any other
+    folder that also holds files the app did not write, and in every case a drive's root, a mount point, your home
+    folder, a folder above it or one of its standard folders (such as Documents), and a folder the app cannot list, loses only the files
+    and folders that carry the app's names (some of these folders, for example `diagnostics`, go with all they hold). In a columnar store
+    kept outside the data folder, only the app's own files are wiped.
+    A default data folder that is a link to a folder elsewhere is the exception: it too loses only the files and
+    folders that carry the app's names. If this install has a second data folder with a library in it, an erase
+    inside the app reaches only the folder in use, with everything of the app inside it. To erase both, quit the
+    app, open a terminal in the app's folder and run `.venv/bin/open-omniscience panic --both` (on Windows,
+    `.venv\Scripts\open-omniscience panic --both`). It starts at once, without asking you to confirm, and cannot be
+    undone; without `--both`, it asks which folder to erase.
     On Windows a OneDrive placeholder, a deduplicated or a compressed file counts as an ordinary file: a Secure overwrite of a
     cloud-synced file may reach only the local copy, and copies already synced to the cloud are not touched.
     If you choose a mode that also wipes your data, that erase runs after the app has stopped and records what it did in `.open-omniscience-uninstall.log` in your home folder. It too is complete only when no other program has the database open: the log says when another program still had it open, or when the erase could not check (it never can on Windows). A program that has the database open but holds no lock on it at that moment cannot be seen, so the check can miss it.
@@ -2186,14 +2290,14 @@ raw API schema is at `/openapi.json`.
 
 **Gather news on a topic and search it**
 1. **Settings → Advanced → Sources** → confirm relevant sources are enabled (filter by country/tag).
-2. **Settings → Advanced → Collection** → either click **Fetch feed** per source, or set the
-   **scheduler** to RSS mode with your **Tags/keywords** and **Start** (or just go online
-   — collection runs automatically).
+2. **Settings → Advanced → Collection** → just go online: collection runs by itself. To narrow it, open
+   **Advanced (legacy)**, set your **Tags / keywords (match any)** and press **Save schedule**. To read one source now, use
+   **Fetch feed** under **Legacy: manual ingest**.
 3. Search from the **omnibar** → Boolean query → **Export CSV/JSON** if needed.
 
 **Continuously monitor a beat in the background**
-1. **Settings → Advanced → Collection** → scheduler **Mode: RSS feeds**, set **Languages**/**Tags**,
-   **Preview targets**, **Save**.
+1. **Settings → Advanced → Collection** → open **Advanced (legacy)**, set **Languages** and
+   **Tags / keywords (match any)**, and press **Save schedule**: the page then shows how many sources match.
 2. Go online: collection runs until you stop it or go offline. After a restart, go online again.
 3. Optionally enable **Evidence & custody → Auto-log on ingest** so each capture is
    signed as it lands.
@@ -2780,6 +2884,18 @@ sweep"). None is a bug; each shapes how to read a result.
   genuine Open Omniscience backup, and **Apply** stays disabled if the staged
   verification fails. Your current corpus is untouched either way; restore only ever
   *adds*, never replaces.
+- **An import stopped before reading a backup.** The import first copies the backup's library to a private staging
+  file and works on that copy. If the copy cannot be used, that backup is not imported and nothing from it reaches
+  your library. In an import of several backups the next ones go on, but backups merged just before it and not yet
+  saved are dropped too: the list says which, and importing them again is safe. The message gives the reason; three
+  of the possible ones are:
+  - "The staged copy of the backup was open elsewhere in this app, so nothing was read from it.": another part of
+    the app still had the copy open. It may let go in a moment, or only when the app restarts. The app does not
+    retry by itself.
+  - "Another program is using the staged copy of the backup.": another program holds the copy. Close it, then
+    import again.
+  - "The backup's copy could not be prepared for the import, so nothing was read from it.": the app could not make
+    the copy ready, for example because this system gives it no way to check which files it has open.
 - **Wikipedia dump is huge.** `enwiki` is tens of GB. Use **Estimate size** first;
   most editions are far smaller, and you don't need a dump for change-tracking.
 
@@ -3398,7 +3514,7 @@ diff + provenance (revid, editor, timestamp), which plugs into the existing
 - **Done:** schema (`wiki_pages`, `wiki_revisions`; migration `d4e5f6a7b8c9`);
   the MediaWiki API parser + live client (`mediawiki.py`, `client.py`); the
   edit-flagging logic (`flagging.py`); ORES client (`ores.py`); the tracking
-  orchestrator (`track.py`, baseline + delta storage); the scheduler `wiki` mode;
+  orchestrator (`track.py`, baseline + delta storage); the Wikipedia lane beside feed collection;
   the **API** (`/api/wiki/*`) and **Settings → Wikipedia** (watchlist, track now,
   flagged-changes feed, diff viewer); the **offline baseline downloader**
   (`dumps.py` — per-language, resumable, size probe) now driven by a **language
@@ -3419,11 +3535,12 @@ revision data; nothing is fetched until tracking runs.
 
 ## World law — change-tracking for statutes, gazettes & IP
 
-> **Status:** `0.06` Phase E — shipped. The §5 vertical: a "Wikipedia for the law."
+> **Status:** `0.06` Phase E. Change tracking for a chosen set of documents is shipped;
+> collecting all the laws of a country is not built yet (see below).
 > Reuses the change-tracking engine (`src/wiki`) and the shared `src/signals/` engines.
 
-Aggregate the **law** — statutes, legislation, official gazettes, IP records — from
-official sources worldwide, and **track how it changes over time**. Law is public in
+Follow a chosen set of **official legal documents** — statutes, legislation, official gazettes,
+IP records — and **track how each one changes over time**. Law is public in
 many countries and changes by amendment, so the data *is the diff*: what changed, when.
 
 ### On by default — a worldwide catalog of real official sources
@@ -3455,8 +3572,8 @@ For each tracked document, the first successful fetch is the immutable **baselin
 ("the law as it stood on date X"). Every later fetch whose *normalised visible text*
 differs records a revision carrying the byte delta, a capped unified **diff** against the
 baseline, and an honest **large-change flag** (reusing the wiki flagging thresholds).
-Run it from the **Governments tab → Law subtab** ("Track changes now") or on the
-background scheduler (`law` mode). All fetching is through the **ethical,
+Run it from the **Governments tab → Law subtab** ("Track changes now") or in the
+background while collection runs (Settings → Advanced → Collection → **Re-check the laws I watch on every pass**). All fetching is through the **ethical,
 robots-fail-closed** path.
 
 ### Reading a law from the publisher's own XML (structured sources)

@@ -51,6 +51,9 @@
 
     // ---- First-launch legal step (chrome strings come from the endpoint) ---- //
     let _legalLang = "en", _legalVersion = "", _legalWord = "UNINSTALL", _legalDeclineToken = "", _legalRefused = "";
+    // Row 1470: true while the page asks an installation that accepted an EARLIER version of the documents. It then says what
+    // changed, offers "Not now", and never the first launch's decline: that one erases the library, and here there is one.
+    let _legalUpdate = false;
     function escHtml(s) {
       return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
     }
@@ -106,8 +109,18 @@
       flushPara(); closeList(); closeQuote();
       return html;
     }
-    async function showLegalStep(code) {
+    async function legalUpdatePending() {
+      try { return !!(await (await fetch("/api/legal/consent")).json()).update; } catch (e) { return false; }
+    }
+    function legalUpdateDone() {
+      const card = document.querySelector(".card"); if (card) card.classList.remove("wide");
+      $("view-legal").classList.add("hidden");
+      _legalUpdate = false;
+      boot(true);
+    }
+    async function showLegalStep(code, update) {
       _legalLang = code;
+      _legalUpdate = !!update;
       try {
         const data = await (await fetch("/api/legal/documents?lang=" + encodeURIComponent(code))).json();
         _legalVersion = data.version || "";
@@ -117,6 +130,14 @@
         _legalRefused = ui.decline_refused || "";
         $("lg-heading").textContent = ui.heading || "Legal documents";
         $("lg-intro").textContent = ui.intro || "";
+        if (_legalUpdate) {
+          $("lg-heading").textContent = ui.update_heading || "The legal documents have changed";
+          $("lg-intro").textContent = "";
+          $("lg-update-what").textContent = ui.update_what || "";
+          $("lg-update-same").textContent = ui.update_same || "";
+          $("lg-update").classList.remove("hidden");
+        }
+        if (ui.update_later_btn) $("lg-later").textContent = ui.update_later_btn;  // else the page's own words stay
         $("lg-draft").textContent = ui.draft_note || "";
         const trans = $("lg-trans");
         if (data.is_translation) { trans.textContent = ui.translation_note || ""; trans.classList.remove("hidden"); }
@@ -136,8 +157,10 @@
         $("lg-msg").textContent = (e && e.message) || "Could not load the legal documents.";
       }
       const card = document.querySelector(".card"); if (card) card.classList.add("wide");
+      $("lg-later").classList.toggle("hidden", !_legalUpdate);
+      $("lg-decline").classList.toggle("hidden", _legalUpdate);
       $("view-legal").classList.remove("hidden");
-      $("lg-docs").focus();
+      (_legalUpdate ? $("lg-update") : $("lg-docs")).focus();  // a screen reader starts at what changed, not past it
     }
     function legalToPassphrase() {
       const card = document.querySelector(".card"); if (card) card.classList.remove("wide");
@@ -522,10 +545,16 @@
       } catch (_e) { /* nothing to add */ }
     }
 
-    async function boot() {
+    async function boot(legalAnswered) {
       try {
         const s = await (await fetch("/api/system/lock-state")).json();
         if (s.state === "fresh") { showLanguageStep(); return; }  // first launch: language first
+        // Row 1470: the documents changed since they were accepted here. Asked before the library opens, except while an
+        // encryption already runs (that one is waited for, and "/" asks afterwards).
+        if (!legalAnswered && !s.encrypting && await legalUpdatePending()) {
+          await showLegalStep((window.OOI18N && OOI18N.current) ? OOI18N.current() : "en", true);
+          return;
+        }
         // Row 1021 (R1062): a plaintext library this start was asked to encrypt; nothing is open until the answer
         if (s.state === "encrypt-at-start" && s.encrypting) { await _afterAtStartFailure(""); return; }  // the run goes on: wait it out
         if (s.state === "encrypt-at-start") { $("view-at-start").classList.remove("hidden"); $("as-pw1").focus(); return; }
@@ -535,6 +564,7 @@
           let st = null;
           try { st = await (await fetch("/api/system/startup-status")).json(); } catch (e) { st = null; }
           if (st && !st.queryable && (st.state === "running" || st.state === "error")) { waitReadyThenEnter(false, true); return; }
+          if (legalAnswered) { location.replace("/" + location.search); return; }  // it is open already, and "/" sent us here
         }
         const view = s.state === "locked" ? "view-unlock" : "view-open";
         // R821: "encrypted" only on this installation's record naming this very file; a header alone only looks encrypted
@@ -865,7 +895,13 @@
       if (id === "lg-accept") {
         const b = ev.target; b.disabled = true; $("lg-msg").textContent = "";
         post("/api/legal/consent", { version: _legalVersion })
-          .then(() => legalToHistory())
+          .then(() => { if (_legalUpdate) legalUpdateDone(); else legalToHistory(); })
+          .catch((e) => { $("lg-msg").textContent = e.message; b.disabled = false; });
+      }
+      if (id === "lg-later") {
+        const b = ev.target; b.disabled = true; $("lg-msg").textContent = "";
+        post("/api/legal/consent/later", {})
+          .then(() => legalUpdateDone())
           .catch((e) => { $("lg-msg").textContent = e.message; b.disabled = false; });
       }
       if (id === "lg-decline") { $("lg-decline-panel").classList.remove("hidden"); $("lg-decline-input").focus(); }

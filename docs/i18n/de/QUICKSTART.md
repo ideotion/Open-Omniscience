@@ -54,8 +54,8 @@ Tab **Einstellungen → KI** der App statt (siehe §E). Die installierte Auswahl
 Umgebungsvariablen `OO_COMPONENTS="…"` (z. B. `OO_COMPONENTS="analysis,nlp"`); ein erneuter Aufruf von
 `./install.sh` ist idempotent und installiert nur, was fehlt.
 
-**Danach startet sie automatisch.** Der Installer legt einen **Open Omniscience**-Starter an (Anwendungsmenü
-+ Schreibtisch) und öffnet die App in Ihrem Browser. Um sie später wieder zu starten:
+**Danach startet sie automatisch.** Der Installer legt einen **Open Omniscience**-Starter an
+(Anwendungsmenü + Schreibtisch) und öffnet die App in Ihrem Browser. Um sie später wieder zu starten:
 
 - öffnen Sie Ihr Anwendungsmenü und suchen Sie nach **Open Omniscience**, **oder**
 - doppelklicken Sie auf das Symbol **Open Omniscience** auf Ihrem **Schreibtisch**.
@@ -81,7 +81,8 @@ Lieber im Terminal? `cd ~/open-omniscience && ./scripts/launch.sh` bewirkt dasse
 ./install.sh --check        # health report: Python, data dir, database, LLM, launcher
 #   (same as: open-omniscience doctor)
 ./install.sh --uninstall    # remove the virtualenv + launcher; your data is kept
-                            #   (it asks separately, defaulting to NO, before deleting data)
+                            #   (it asks separately, defaulting to NO, before deleting data,
+                            #   and only offers it for a folder the app does not share with you)
 ```
 
 ---
@@ -127,7 +128,9 @@ open-omniscience                   # serve at http://127.0.0.1:8000
 ```
 
 Nützliche Umgebungsvariablen: `OO_DATA_DIR` (wo die SQLite-Datenbank + die Daten liegen), `OO_HOST`/`OO_PORT`,
-`OO_FETCH_MIN_INTERVAL` (Höflichkeitsverzögerung pro Host, in Sekunden).
+`OO_FETCH_MIN_INTERVAL` (Höflichkeitsverzögerung pro Host, in Sekunden), `OO_AUDIT_DIR` (der Protokollordner der App,
+standardmäßig `audit/` im Ordner der App; die Notfall-Löschung löscht die Protokolldateien der App dort, und auch im eigenen `audit/` des App-Ordners;
+in einem Git-Checkout jede Datei auf der obersten Ebene dieses eigenen `audit/`).
 
 ### Unter Tails
 
@@ -249,8 +252,8 @@ verschlüsselt**, und es gibt **keine Wiederherstellung** einer verlorenen Passp
 | `-NoPython` | Git/Python niemals automatisch installieren; stattdessen mit Anleitung abbrechen |
 | `-NoLauncher` | Die Verknüpfungen auf dem Desktop / im Startmenü überspringen |
 | `-Check` | Zustandsbericht (wie `open-omniscience doctor`) |
-| `-Uninstall` | `.venv` + Starter entfernen; Daten bleiben erhalten, sofern nicht gesondert bestätigt |
-| `-Yes` | Bei Rückfragen „Ja“ annehmen (unbeaufsichtigt) |
+| `-Uninstall` | `.venv` + Starter entfernen; Daten bleiben erhalten, sofern Sie nicht zweimal an der Tastatur bestätigen |
+| `-Yes` | Bei Rückfragen „Ja“ annehmen (unbeaufsichtigt); nie für das Löschen von Daten |
 
 Nur `analysis` ist unter Windows durch die CI belegt. Wenn sich die umfangreichere Standardauswahl nicht
 installieren lässt, **fällt das Skript auf `analysis` zurück und sagt das auch**, statt
@@ -333,7 +336,7 @@ cd $HOME\Open-Omniscience
   `%LOCALAPPDATA%\Open-Omniscience\python-x64`, ohne Rechteerhöhung, ohne PATH-Änderung
   und ohne Registry-Eintrag. Er liegt bewusst **außerhalb** des Checkouts: Er ist eine Ressource des
   Rechners, überlebt also das Löschen des App-Ordners (die darauf aufgebaute `.venv` würde
-  sonst kaputtgehen), und ein zweiter Checkout mit `-Path` verwendet ihn wieder. `-Uninstall` entfernt ihn. Ein abweichender Hash oder eine
+  sonst kaputtgehen), und ein zweiter Checkout mit `-Path` verwendet ihn wieder. `-Uninstall` lässt ihn stehen und nennt ihn. Ein abweichender Hash oder eine
   Version, für die nuget keinen Hash bestätigt, wird **abgelehnt**.
 
   Wenn jede Stufe scheitert, erhalten Sie einen Abbruch mit der Lösung per einem einzigen Download, nicht einen zwanzigminütigen
@@ -472,8 +475,13 @@ curl -X PUT -H "$H" http://127.0.0.1:8000/api/custody/settings \
 curl -X POST -H "$H" http://127.0.0.1:8000/api/custody/log -H 'Content-Type: application/json' \
   -d '{"item_id":"article:1","item_hash":"<sha256>","action":"ingest"}'
 curl -X POST -H "$H" 'http://127.0.0.1:8000/api/custody/export' > custody-bundle.json  # offline-verifiable
-python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified
+python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified (3 = older, weaker format)
 ```
+Hat sich der Signaturschlüssel geändert und konnte der vorherige Schlüssel ihn nicht bestätigen (Schlüssel nach einer
+Wiederherstellung oder einem verlorenen Schlüsselordner neu angelegt, ein Post-Quanten-Schlüssel neu angelegt oder die Post-Quanten-Signierung vor
+0.5.1 ausgeschaltet), lehnt die Prüfung ab, bis Sie `--accept-unendorsed-rotation` hinzufügen. Sie endet dann mit 4 und sagt, dass der
+Wechsel unbestätigt war: Ihn zu akzeptieren beweist nichts darüber, wer diesen Wechsel vorgenommen hat; verwenden Sie es daher nur, wenn Sie
+aus anderer Quelle wissen, warum sich der Schlüssel geändert hat und welcher Schlüssel folgt.
 Vollständiges Modell, Bedrohungsmodell und Datenschutz-Vorbehalte: [USER_MANUAL.md](USER_MANUAL.md).
 
 ---

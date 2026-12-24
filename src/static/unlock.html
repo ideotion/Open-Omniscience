@@ -110,11 +110,14 @@
   <div id="view-legal" class="hidden">
     <h1 id="lg-heading"></h1>
     <p id="lg-intro"></p>
+    <!-- Row 1470: only when an installation that accepted an earlier version is asked again: what changed, in one sentence. -->
+    <div id="lg-update" class="note hidden" tabindex="-1"><p id="lg-update-what"></p><p id="lg-update-same"></p></div>
     <div class="note"><p id="lg-draft"></p><p id="lg-trans" class="hidden"></p></div>
     <div id="lg-docs" class="legal-docs" tabindex="0"></div>
     <button type="button" id="lg-download" class="secondary"></button>
     <label class="accept-row"><input type="checkbox" id="lg-check"><span id="lg-accept-label"></span></label>
     <button id="lg-accept" disabled></button>
+    <button type="button" id="lg-later" class="ghost hidden">Not now</button>
     <button type="button" id="lg-decline" class="ghost"></button>
     <div class="err" id="lg-msg"></div>
     <!-- Decline -> typed-confirm sub-panel (an accidental click can never uninstall). -->

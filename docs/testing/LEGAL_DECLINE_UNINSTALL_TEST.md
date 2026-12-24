@@ -60,7 +60,7 @@ and **Accept**. Consent is recorded (`CONSENT_DOC_VERSION`) and the flow advance
 to the create-passphrase step — the app installs normally, nothing is removed.
 
 ## Outstanding (not blocking the test)
-- Versions are finalized (`Version : 1.0` / `Date d'entrée en vigueur : 2026-07-16` in
+- Versions are finalized (`Version : 1.1` / `Date d'entrée en vigueur : 2026-12-24` in
   every document, French + all 11 translations), matching `CONSENT_DOC_VERSION` in
   `src/legal/consent.py`. No remaining `[À COMPLÉTER]`/`[À VÉRIFIER]` bracket markers —
   the meta-explanatory sentence about that bracket convention, and a dangling

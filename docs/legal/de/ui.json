@@ -14,5 +14,9 @@
   "decline_cancel_btn": "Abbrechen",
   "uninstalling": "Wird deinstalliert — die App wird beendet und ihre Dateien werden entfernt. Sie können dieses Fenster schließen.",
   "error": "Die Rechtsdokumente konnten nicht geladen werden.",
-  "decline_refused": "Die App hat die Deinstallation über diese Anfrage abgelehnt: Sie nimmt sie nur von ihrer eigenen Startseite für den ersten Start an. Laden Sie diese Seite neu und versuchen Sie es erneut."
+  "decline_refused": "Die App hat die Deinstallation über diese Anfrage abgelehnt: Sie nimmt sie nur von ihrer eigenen Startseite für den ersten Start an. Laden Sie diese Seite neu und versuchen Sie es erneut.",
+  "update_heading": "Die Rechtsdokumente haben sich geändert",
+  "update_what": "Was sich geändert hat: Die Datenschutzerklärung und das Impressum nennen jetzt, welche Websites die App kontaktiert, sobald Sie zugestimmt haben, online zu gehen, und was sie ihnen sendet; Version 1.0 nannte nur Ihre eigenen Quellen.",
+  "update_same": "Wie sich die App verbindet, hat sich nicht geändert, und Ihre Netzwerkeinstellungen bleiben erhalten. Wählen Sie „Nicht jetzt“, um die App zu öffnen, ohne die Dokumente zu akzeptieren; sie fragt beim nächsten Start erneut.",
+  "update_later_btn": "Nicht jetzt"
 }

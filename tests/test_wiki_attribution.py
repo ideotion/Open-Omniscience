@@ -107,7 +107,7 @@ def test_the_licence_block_is_rendered_BEFORE_the_article_and_is_not_hidden():
     assert "{licence_block}" in src
     at = src.index("{licence_block}")
     after = src[at : at + 200]
-    assert "<article>{paras}</article>" in after, "it sits directly above the text it covers"
+    assert "<article{_body_attr}>{paras}</article>" in after, "it sits directly above the text it covers"
     block = src[src.index('licence_block = (') : src.index('licence_block = (') + 1400]
     assert "hidden" not in block and "<details" not in block, (
         "a licence obligation must not be behind a disclosure widget"

@@ -1037,7 +1037,7 @@
     }
     function lawFloorStateWhy(state, t) {
       if (state === "tracked") return t("This install holds at least one law document that states this country.");
-      if (state === "verified-not-yet-tracked") return t("A law source is listed for this country and a researcher or this app recorded a check of it, but no document is tracked yet.");
+      if (state === "verified-not-yet-tracked") return t("A law source is listed for this country and a researcher or this app recorded a check of it, but no copy of a law that states this country is stored yet.");
       if (state === "unverified") return t("A law source is listed for this country and nothing recorded a check of it.");
       if (state === "no-eligible-source") return t("The catalogue lists no law source for this country yet: research to do, not a statement that none exists.");
       if (state === "unchecked") return t("The law catalogue could not be read, so this country was not looked up.");
@@ -1150,7 +1150,9 @@
         : t("Each country is in exactly one state. Only law sources count: an IP office or a court-decision site does not. Within a state the countries are listed by code; ordering by population reached waits for a dated population table. These are counts of countries, never a share of anything."))}</p>`
         + (many ? `<p class="hint">${esc(tf("{n} sources that serve many countries at once are credited to no single country.", { n: String(many) }))}</p>` : "")
         + (unplaced ? `<p class="hint">${esc(tf("{n} tracked documents state no country and are credited to none.", { n: String(unplaced) }))}</p>` : "");
-      return caveat + unchecked + head + tally + rows.map(langRow).join("") + zhNote + notes;
+      // "Tracked here" needs a stored copy that states its country, so a listed law may not show here; the add form sends none.
+      const gap = `<p class="card-caveat">${esc(t("A country that is not marked “Tracked here” may still have a law in the list: it is marked only once a copy of a law that states this country is stored on this computer. A law you add by its URL in Governments → Law is followed, but it is not counted for a country here."))}</p>`;
+      return caveat + gap + unchecked + head + tally + rows.map(langRow).join("") + zhNote + notes;
     }
     let _lawFloorLast = null;
     function renderLawFloor() {

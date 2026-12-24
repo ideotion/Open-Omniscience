@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-24,docs,row 1282 Help x12 describes 0.7.0 as it is,shipped,PR #2755,docs/USER_MANUAL.md docs/QUICKSTART.md docs/ARCHITECTURE.md docs/i18n/*/USER_MANUAL.md docs/i18n/*/QUICKSTART.md docs/i18n/*/ARCHITECTURE.md,"The user manual, quick start and architecture page follow the code of 0.7.0: collection (no mode to choose; starts when you go online; re-checks the watched laws), what each uninstall and wipe removes and keeps, what an export holds. Same text in the 11 translations, AI-written (R721). Text only."

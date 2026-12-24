@@ -3569,7 +3569,7 @@
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const osmTf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((s, v) => s.replace(/\{(\w+)\}/g, (m, k) => (v[k] == null ? m : v[k])));
       const c = _osmLaneByA3()[r.alpha3];
-      if (!c) return `<span class="muted" title="${esc(t("The continent extract is downloaded first, then read into the map data."))}">${esc(t("Not read yet"))}</span>`;
+      if (!c) return `<span class="muted" title="${esc(t("The app cannot read a country for the first time yet; this is planned. Today it is a manual developer step, described in the User Manual."))}">${esc(t("Not read yet"))}</span>`;
       if (c.status === "complete") {
         // Row 286: once a daily change file was applied the extract's date is named as the extract's, never as the data's.
         const read = !c.vintage ? t("Read · the extract states no date")

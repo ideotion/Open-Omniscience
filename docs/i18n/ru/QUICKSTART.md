@@ -81,7 +81,8 @@ IP-адреса интерфейсов до того, как будет отпр
 ./install.sh --check        # health report: Python, data dir, database, LLM, launcher
 #   (same as: open-omniscience doctor)
 ./install.sh --uninstall    # remove the virtualenv + launcher; your data is kept
-                            #   (it asks separately, defaulting to NO, before deleting data)
+                            #   (it asks separately, defaulting to NO, before deleting data,
+                            #   and only offers it for a folder the app does not share with you)
 ```
 
 ---
@@ -127,7 +128,9 @@ open-omniscience                   # serve at http://127.0.0.1:8000
 ```
 
 Полезные переменные окружения: `OO_DATA_DIR` (где хранятся база SQLite и данные), `OO_HOST`/`OO_PORT`,
-`OO_FETCH_MIN_INTERVAL` (вежливая задержка для каждого хоста, в секундах).
+`OO_FETCH_MIN_INTERVAL` (вежливая задержка для каждого хоста, в секундах), `OO_AUDIT_DIR` (папка журналов приложения, по умолчанию `audit/` в
+папке приложения; экстренное стирание удаляет там файлы журналов приложения, а также в собственной папке `audit/` папки приложения;
+в git-checkout — каждый файл на верхнем уровне этой собственной папки `audit/`).
 
 ### В Tails
 
@@ -250,8 +253,8 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 | `-NoPython` | Никогда не устанавливать Git/Python автоматически; вместо этого завершиться с инструкциями |
 | `-NoLauncher` | Не создавать ярлыки на Рабочем столе / в меню «Пуск» |
 | `-Check` | Отчёт о состоянии (то же, что `open-omniscience doctor`) |
-| `-Uninstall` | Удалить `.venv` и ярлыки; данные сохраняются, если их удаление не подтверждено отдельно |
-| `-Yes` | Отвечать «да» на все вопросы (автоматический режим) |
+| `-Uninstall` | Удалить `.venv` и ярлыки; данные сохраняются, если вы не подтвердите удаление дважды с клавиатуры |
+| `-Yes` | Отвечать «да» на вопросы (автоматический режим), но никогда — на вопросы об удалении данных |
 
 В Windows CI подтверждает только `analysis`. Если более полный набор по умолчанию не удаётся
 установить, скрипт **возвращается к `analysis` и сообщает об этом**, а не завершается
@@ -334,7 +337,7 @@ cd $HOME\Open-Omniscience
   `%LOCALAPPDATA%\Open-Omniscience\python-x64`, без повышения прав, без изменения PATH
   и без записи в реестре. Он намеренно находится **вне** рабочей копии: это ресурс
   компьютера, поэтому он переживает удаление папки приложения (иначе построенный на нём `.venv`
-  сломался бы), а вторая рабочая копия с `-Path` использует его повторно. `-Uninstall` удаляет его. При несовпадении
+  сломался бы), а вторая рабочая копия с `-Path` использует его повторно. `-Uninstall` оставляет его и называет. При несовпадении
   хеша или версии, для которой nuget не удостоверяет хеш, установщик **отказывается** продолжать.
 
   Если не срабатывает ни одна ступень, вы получите остановку с решением в виде одной загрузки, а не двадцатиминутную
@@ -473,8 +476,13 @@ curl -X PUT -H "$H" http://127.0.0.1:8000/api/custody/settings \
 curl -X POST -H "$H" http://127.0.0.1:8000/api/custody/log -H 'Content-Type: application/json' \
   -d '{"item_id":"article:1","item_hash":"<sha256>","action":"ingest"}'
 curl -X POST -H "$H" 'http://127.0.0.1:8000/api/custody/export' > custody-bundle.json  # offline-verifiable
-python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified
+python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified (3 = older, weaker format)
 ```
+Если ключ подписи сменился, а прежний ключ не смог за него поручиться (ключи созданы заново после
+восстановления или потери папки ключей, заново создан постквантовый ключ или постквантовая подпись выключена до
+0.5.1), проверка отказывает, пока вы не добавите `--accept-unendorsed-rotation`. Тогда она завершается с кодом 4 и сообщает, что
+смена не была заверена: принятие такой смены ничего не доказывает о том, кто её сделал, поэтому используйте этот флаг, только если
+вы знаете из другого источника, почему сменился ключ и какой ключ идёт следующим.
 Полная модель, модель угроз и оговорки о конфиденциальности: [USER_MANUAL.md](USER_MANUAL.md).
 
 ---

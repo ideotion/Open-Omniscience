@@ -77,8 +77,8 @@ ouvertes en conflit après chaque fusion. Ajoutez plutôt UN nouveau fichier :
 Cela écrit `docs/ledger/shipped.d/<date>-<slug>.csv` (l'en-tête du registre plus une ligne). Aucune
 autre PR ne peut entrer en conflit avec un fichier qu'elle ne touche pas.
 `python scripts/ledger_shipped.py check` vérifie chaque fragment ; les notes de version et les
-tests d'invariants du dépôt lisent d'abord `shipped.csv`, puis les fragments. `ledger_shipped.py
-fold` ajoute les fragments à `shipped.csv` en binaire et les supprime ; il est réservé au mainteneur
+tests d'invariants du dépôt lisent d'abord `shipped.csv`, puis les fragments.
+`ledger_shipped.py fold` ajoute les fragments à `shipped.csv` en binaire et les supprime ; il est réservé au mainteneur
 ou à une publication, jamais à une PR de fonctionnalité. `refs` doit être le vrai numéro de PR, pas
 `PR pending` (un test échoue sinon).
 

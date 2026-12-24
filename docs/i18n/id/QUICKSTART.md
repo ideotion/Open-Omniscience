@@ -81,7 +81,8 @@ Lebih suka terminal? `cd ~/open-omniscience && ./scripts/launch.sh` melakukan ha
 ./install.sh --check        # health report: Python, data dir, database, LLM, launcher
 #   (same as: open-omniscience doctor)
 ./install.sh --uninstall    # remove the virtualenv + launcher; your data is kept
-                            #   (it asks separately, defaulting to NO, before deleting data)
+                            #   (it asks separately, defaulting to NO, before deleting data,
+                            #   and only offers it for a folder the app does not share with you)
 ```
 
 ---
@@ -127,7 +128,9 @@ open-omniscience                   # serve at http://127.0.0.1:8000
 ```
 
 Variabel lingkungan yang berguna: `OO_DATA_DIR` (lokasi DB SQLite + data), `OO_HOST`/`OO_PORT`,
-`OO_FETCH_MIN_INTERVAL` (jeda kesopanan per host, dalam detik).
+`OO_FETCH_MIN_INTERVAL` (jeda kesopanan per host, dalam detik), `OO_AUDIT_DIR` (folder log aplikasi, secara bawaan `audit/` di
+folder aplikasi; hapus darurat menghapus file log aplikasi di sana, dan juga di `audit/` milik folder aplikasi itu sendiri;
+dalam checkout git, setiap file di tingkat teratas `audit/` milik folder itu sendiri).
 
 ### Di Tails
 
@@ -249,8 +252,8 @@ bawaan** dan **tidak ada pemulihan** untuk frasa sandi yang hilang. Aplikasi kem
 | `-NoPython` | Jangan pernah memasang Git/Python secara otomatis; gagal disertai petunjuk |
 | `-NoLauncher` | Lewati pintasan Desktop / menu Start |
 | `-Check` | Laporan kesehatan (sama dengan `open-omniscience doctor`) |
-| `-Uninstall` | Hapus `.venv` + peluncur; data tetap disimpan kecuali dikonfirmasi secara terpisah |
-| `-Yes` | Anggap jawaban "ya" pada setiap pertanyaan (tanpa pengawasan) |
+| `-Uninstall` | Hapus `.venv` + peluncur; data tetap disimpan kecuali Anda mengonfirmasi dua kali lewat papan ketik |
+| `-Yes` | Anggap jawaban "ya" pada setiap pertanyaan (tanpa pengawasan); tidak pernah untuk menghapus data |
 
 Hanya `analysis` yang dibuktikan oleh CI di Windows. Jika kumpulan bawaan yang lebih lengkap gagal
 dipasang, skrip **kembali ke `analysis` dan memberitahukannya** alih-alih gagal
@@ -333,7 +336,7 @@ cd $HOME\Open-Omniscience
   `%LOCALAPPDATA%\Open-Omniscience\python-x64`, tanpa perlu hak elevasi, tanpa perubahan PATH
   dan tanpa entri registri. Lokasinya sengaja **di luar** salinan repositori: ini adalah sumber daya
   mesin, sehingga tetap ada saat folder aplikasi dihapus (jika tidak, `.venv` yang dibangun di atasnya
-  akan rusak) dan salinan `-Path` kedua memakainya kembali. `-Uninstall` menghapusnya. Hash yang tidak cocok, atau
+  akan rusak) dan salinan `-Path` kedua memakainya kembali. `-Uninstall` membiarkannya dan menyebutkannya. Hash yang tidak cocok, atau
   versi yang tidak memiliki hash yang dijamin nuget, akan **ditolak**.
 
   Jika semua tahapan gagal, Anda mendapat penghentian disertai perbaikan berupa satu unduhan, bukan build
@@ -472,8 +475,13 @@ curl -X PUT -H "$H" http://127.0.0.1:8000/api/custody/settings \
 curl -X POST -H "$H" http://127.0.0.1:8000/api/custody/log -H 'Content-Type: application/json' \
   -d '{"item_id":"article:1","item_hash":"<sha256>","action":"ingest"}'
 curl -X POST -H "$H" 'http://127.0.0.1:8000/api/custody/export' > custody-bundle.json  # offline-verifiable
-python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified
+python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified (3 = older, weaker format)
 ```
+Jika kunci penandatangan berubah dan kunci sebelumnya tidak dapat menjaminnya (kunci dibuat ulang setelah
+pemulihan atau folder kunci yang hilang, kunci pasca-kuantum dibuat ulang, atau penandatanganan pasca-kuantum dimatikan sebelum
+0.5.1), pemeriksaan menolak sampai Anda menambahkan `--accept-unendorsed-rotation`. Pemeriksaan lalu keluar dengan 4 dan menyatakan bahwa
+perubahan itu tidak didukung: menerimanya tidak membuktikan apa pun tentang siapa yang membuat perubahan itu, jadi gunakan hanya jika Anda
+tahu dari sumber lain mengapa kunci berubah dan kunci mana yang menyusul.
 Model lengkap, model ancaman, dan catatan privasi: [USER_MANUAL.md](USER_MANUAL.md).
 
 ---

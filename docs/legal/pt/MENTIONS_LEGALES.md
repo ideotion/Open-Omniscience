@@ -12,8 +12,8 @@
 > profissional do direito** — trata-se de uma escolha assumida, e não de uma etapa
 > simplesmente adiada.
 
-**Versão:** 1.0
-**Data de entrada em vigor:** 2026-07-16
+**Versão:** 1.1
+**Data de entrada em vigor:** 2026-12-24
 
 ---
 
@@ -91,8 +91,12 @@ Em conformidade com a conceção **«local-first»** do Software:
 
 - nem **conta**, nem **registo**, nem **servidor central**;
 - **sem telemetria** nem **rastreio**; nenhum dado de utilização é transmitido ao Editor;
-- as únicas ligações de rede são as que **o próprio Utilizador desencadeia** (recolha de
-  fontes), através do componente de obtenção «ética» do Software.
+- nenhuma ligação é estabelecida antes de **o Utilizador aceitar ficar online** (ou,
+  para instalar um modelo de IA local, o aceitar na janela prevista para isso); o
+  Software contacta então as fontes que o Utilizador ativou e os serviços públicos de
+  informação descritos na secção 2 da
+  [Política de Privacidade](POLITIQUE_DE_CONFIDENTIALITE.md), que indica também o que
+  algumas funções lhes enviam.
 
 ## 7. Contacto
 
