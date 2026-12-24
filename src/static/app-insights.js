@@ -1282,7 +1282,7 @@
         const r = job.result || {};
         _esStatus(() => tf("{fetched} fetched · {missing} no longer on Wikidata · {refused} refused · {pending} left", {
           fetched: r.fetched || 0, missing: r.missing_on_wikidata || 0, refused: r.refused || 0, pending: r.pending || 0})
-          + (r.stopped_by_airplane_mode ? " · " + t("stopped: airplane mode was turned on") : (r.stopped ? " · " + t("stopped early") : "")),
+          + (r.fetch_mode_changed ? " · " + ooFetchModeStopText() : r.stopped_by_airplane_mode ? " · " + t("stopped: airplane mode was turned on") : (r.stopped ? " · " + t("stopped early") : "")),
           () => ooSaidText(r, "method"));
         loadEntitySpine();
       } catch (e) {

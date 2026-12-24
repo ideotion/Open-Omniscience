@@ -304,17 +304,19 @@ class TransportWatch:
         with self._lock:
             if self._reason is not None:
                 return self._reason
-            now = time.monotonic()
-            if generation() == self._gen and now - self._checked < RECHECK_S:
+            gen = generation()
+            if gen == self._gen and time.monotonic() - self._checked < RECHECK_S:
                 return None
-            self._gen = generation()
-            self._checked = now
+        # Read outside the lock, and recorded as checked only once the answer is known: another thread asking meanwhile reads for itself
+        # rather than going on under an answer nobody has yet.
         reason = change_reason(self.started_id, _id_now())
-        if reason is not None:
-            with self._lock:
+        with self._lock:
+            if reason is not None:
                 self._reason = self._reason or reason
-                return self._reason
-        return None
+            elif gen >= self._gen:
+                self._gen = gen
+                self._checked = time.monotonic()
+            return self._reason
 
     def check(self) -> None:
         """Raise :class:`TransportStopped` when the download must stop."""

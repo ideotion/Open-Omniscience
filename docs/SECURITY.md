@@ -628,7 +628,7 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   whatever proxy address was typed, so the only address this process resolves or connects to
   is the proxy's own. What is judged here is the host's text, before anything is sent: a
   non-public address, an address in a legacy numeric spelling (`127.1`, `2130706433`) and a
-  local-only name (`localhost`, `*.local`, `*.localdomain`, `*.internal`, `*.home.arpa`,
+  local-only name (`localhost`, `*.local`, `*.localdomain` (4 and 6 too), `*.internal`, `*.home.arpa`,
   `*.lan`, `*.home`, `*.corp`, `*.intranet`, `*.private`, `fritz.box`, a name with no dot) are
   refused. That list holds common local names, not every name a network can use. A public-looking name that ANSWERS with a private address is
   not caught here, because learning that would take the lookup protected mode must not make:

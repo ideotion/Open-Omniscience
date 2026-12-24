@@ -300,15 +300,16 @@ def save_settings(updates: dict) -> SafetySettings:
 
         kv_set_json(_KV_KEY, payload)
     current.stopped_ai_installs = []  # type: ignore[attr-defined]
-    if not was_protected and _effective_protected():  # the mode in force, which an OO_FETCH_MODE override decides
-        # R765: protected mode is written first, THEN any AI install still downloading over a direct connection is stopped.
-        current.stopped_ai_installs = _stop_ai_installs()  # type: ignore[attr-defined]
-    elif was_transport != _effective_transport():
-        # R772: switched OFF, or another proxy while protected mode stays on. Every download approved under the old transport sees
-        # it at its next boundary and is held; none goes on over another transport without the operator's click.
+    turned_on = not was_protected and _effective_protected()
+    if turned_on or was_transport != _effective_transport():
+        # R772, row 1349: the mode or the proxy changed. Every job and download running under the old one sees it at its next boundary,
+        # and none goes on over another transport without the operator's click.
         from src.safety.transport_watch import bump
 
         bump()
+    if turned_on:  # the mode in force, which an OO_FETCH_MODE override decides
+        # R765: protected mode is written first, THEN any AI install still downloading over a direct connection is stopped.
+        current.stopped_ai_installs = _stop_ai_installs()  # type: ignore[attr-defined]
     return current
 
 

@@ -18,7 +18,7 @@ from src.api.ingestion import get_fetcher
 from src.database.models import Source
 from src.database.session import get_db
 from src.ingest import EthicalFetcher, kill_switch_engaged_since, kill_switch_epoch
-from src.ingest.fetch_verdict import KILL_SWITCH_REFUSAL, is_kill_switch_refusal
+from src.ingest.fetch_verdict import KILL_SWITCH_REFUSAL, is_kill_switch_refusal, is_transport_change_refusal
 from src.monitoring.anomaly import volume_anomalies
 from src.monitoring.health import check_source
 
@@ -58,10 +58,14 @@ def sources_health(
     def _refused(detail: str | None) -> bool:
         return detail is not None and (detail.startswith(KILL_SWITCH_REFUSAL) or (stopped and is_kill_switch_refusal(detail)))
 
-    summary = Counter(
-        "refused_by_kill_switch" if r["status"] == "down" and _refused(r.get("detail")) else r["status"]
-        for r in results
-    )
+    def _counted_as(status: str, detail: str | None) -> str:
+        if status != "down":
+            return status
+        if is_transport_change_refusal(detail):
+            return "refused_by_fetch_mode_change"  # row 1349: the same, for a change of the fetch mode
+        return "refused_by_kill_switch" if _refused(detail) else status
+
+    summary = Counter(_counted_as(r["status"], r.get("detail")) for r in results)
     return {"checked": len(results), "limit": limit, "summary": dict(summary), "sources": results}
 
 

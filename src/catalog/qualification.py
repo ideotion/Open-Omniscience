@@ -2280,11 +2280,14 @@ def run_qualification_pass(
             # This candidate's trial window (R614), from before its first request to the read below: a Stop pressed and cleared
             # again anywhere inside it is a Stop, as when the switch is still engaged.
             epoch = kill_switch_epoch()
-            if kill_switch_active() or transport_stopped(fetcher):
+            if kill_switch_active():
                 # R617 (R614): the loop's own check, AFTER the window opened. The callers' checks run before the cohort plan and the
                 # selection queries, so a Stop landing in between would otherwise reach the first trial with a window opened after
                 # it; refused by name and cleared before the read below, it would be judged as the candidate's failure. Deferred.
                 stopped = True
+                break
+            if transport_stopped(fetcher):
+                stopped = True  # row 1349: this fetcher sends nothing more; deferred the same way
                 break
             # The first candidate is always tried; after that a pass gives up on the rest when
             # its wall-clock budget is spent or the memory guard says stop.

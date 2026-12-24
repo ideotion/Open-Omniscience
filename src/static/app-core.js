@@ -3727,6 +3727,11 @@
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((x) => x);
       return t("The fetch mode was changed, or the safety settings could not be read, so this stopped before its end. Start it again to fetch under the settings now in force.");
     }
+    // The same, for an answer or an error that carries the fetcher's own refusal; anything else is returned as it came.
+    function ooFetchModeWords(text) {
+      return /the fetch mode was changed or the safety settings cannot be read/.test(String(text == null ? "" : text))
+        ? ooFetchModeStopText() : text;
+    }
     function _renderSchedule() {
       const el = $("sched-tm-body");
       if (!el) return;

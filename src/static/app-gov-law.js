@@ -1192,6 +1192,7 @@
         const rtag = r.track_result && r.track_result.robots;
         // Held, and the robots words are put into words at each draw, so the whole line follows a switch.
         ooLive(msg, () => {
+          if (r.track_result && r.track_result.fetch_mode_changed) return `${t("Added.")} ${ooFetchModeStopText()}`;
           const robotsWords = rtag === "blocked" ? lawVerdictLabel("robots_blocked", r.robots_host)
             : rtag === "unread" ? lawVerdictLabel("robots_unread", r.robots_host) : "";
           return `${t("Added.")} ${t("Status:")} ${robotsWords || r.last_status || r.track_result.status}`;

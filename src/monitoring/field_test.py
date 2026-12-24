@@ -67,7 +67,7 @@ def _step_done(step: str) -> bool:
 
 
 def _run_step(step: str, fn) -> None:
-    from src.ingest import kill_switch_active, kill_switch_engaged_since, kill_switch_epoch
+    from src.ingest import fetch_mode_changed_since, kill_switch_active, kill_switch_engaged_since, kill_switch_epoch
 
     rec: dict[str, Any] = {"step": step, "at": datetime.now(UTC).isoformat(timespec="seconds")}
     epoch = kill_switch_epoch()  # the step's window (R617, R614): a Stop pressed, or pressed and cleared again, inside it
@@ -84,7 +84,10 @@ def _run_step(step: str, fn) -> None:
         # R617: a step a Stop cut is not done. ``_step_done`` reads ``ok``, and a one-time step recorded done would never run again with
         # the feeds or pages the Stop kept from being asked. Its result is kept, verbatim, and says it was stopped; the step runs again.
         rec["ok"] = False
-        rec["stopped"] = "the network kill switch was engaged during this step; it runs again"
+        rec["stopped"] = (
+            "the fetch mode was changed during this step; it runs again" if fetch_mode_changed_since(epoch)
+            else "the network kill switch was engaged during this step; it runs again"
+        )
     _append(rec)
     _LOG.info("field-test step %s: ok=%s", step, rec["ok"])
 

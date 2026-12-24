@@ -915,11 +915,16 @@ _KILL = threading.Event()
 #: one a reader captured. The window a reader asks about is everything between its capture and its question,
 #: waits included (a host lock, a Crawl-delay, a retry back-off), not only the bytes on the wire.
 _KILL_EPOCH = 0
-#: The count's value at the last engagement and at the last request refused because the fetch mode changed (row 1349). A recorder must
-#: store nothing in either case, so both move the one count; a caller that has to NAME the cause, or that asks about the switch alone
-#: (:func:`clear_kill_switch_unless_engaged_since`), compares with these.
+#: The count's value at the last engagement (every thread's) and at the last request refused because the fetch mode changed (row 1349:
+#: THIS thread's, since a request and the record of it share a thread, and another job's refusal says nothing about this one).
 _LAST_ENGAGED = 0
-_LAST_TRANSPORT = 0
+
+
+class _TransportRefusals(threading.local):
+    last = 0
+
+
+_TRANSPORT_REFUSALS = _TransportRefusals()
 # Re-entrant, so a future signal handler that engages the switch cannot deadlock a thread holding it.
 _KILL_EPOCH_LOCK = threading.RLock()
 
@@ -1025,11 +1030,11 @@ def _shut_mailbox_sockets() -> int:
 
 
 def note_transport_refusal() -> None:
-    """Count a request refused because the fetch mode changed (row 1349), so no recorder stores it as the target's failure."""
-    global _KILL_EPOCH, _LAST_TRANSPORT
+    """Count a request of this thread refused because the fetch mode changed (row 1349), so its recorder stores no failure of the target."""
+    global _KILL_EPOCH
     with _KILL_EPOCH_LOCK:
         _KILL_EPOCH += 1
-        _LAST_TRANSPORT = _KILL_EPOCH
+        _TRANSPORT_REFUSALS.last = _KILL_EPOCH
 
 
 def activate_kill_switch() -> None:
@@ -1124,10 +1129,10 @@ def kill_switch_engaged_since(epoch: int) -> bool:
     conservative: a real failure that happens to share its window with a Stop (waits included) is asked
     again next time.
 
-    Also true when a request was refused in that time because the fetch mode changed (row 1349): that too is the person's setting and
-    not an answer about the target. :func:`fetch_mode_changed_since` tells the two apart where the cause is said.
+    Also true when a request of this thread was refused in that time because the fetch mode changed (row 1349): that too is the
+    person's setting and not an answer about the target. :func:`fetch_mode_changed_since` tells the two apart where the cause is said.
     """
-    return kill_switch_active() or epoch != _KILL_EPOCH
+    return _switch_itself_engaged_since(epoch) or _TRANSPORT_REFUSALS.last > epoch
 
 
 def _switch_itself_engaged_since(epoch: int) -> bool:
@@ -1137,7 +1142,7 @@ def _switch_itself_engaged_since(epoch: int) -> bool:
 
 def fetch_mode_changed_since(epoch: int) -> bool:
     """True when what stopped the work since ``epoch`` was a change of the fetch mode and not the switch (row 1349): for the words only."""
-    return _LAST_TRANSPORT > epoch and not _switch_itself_engaged_since(epoch)
+    return _TRANSPORT_REFUSALS.last > epoch and not _switch_itself_engaged_since(epoch)
 
 
 def transport_stopped(fetcher: object) -> bool:
@@ -1271,6 +1276,9 @@ class EthicalFetcher:
     timeout=...)`` returning a requests-like Response).
     """
 
+    #: The fetch mode this fetcher was built under (row 1349), set by ``src.safety.fetcher``. ``None`` for a fetcher built by hand.
+    transport_watch: Any = None
+
     def __init__(
         self,
         *,
@@ -1319,8 +1327,6 @@ class EthicalFetcher:
             self._proxy_pool = [names_at_proxy(p) for p in proxy_pool]
         self.session = session or requests.Session()
         self.session.headers.update({"User-Agent": user_agent})
-        #: The fetch mode this fetcher was built under (row 1349), set by ``src.safety.fetcher``. ``None`` for a fetcher built by hand.
-        self.transport_watch: Any = None
         if isinstance(self.session, requests.Session):
             _register_fetcher_session(self.session)  # its pool is closed on a Stop (R638)
             _watch_bodies(self)
@@ -2578,7 +2584,9 @@ class EthicalFetcher:
                 # in flight: the epoch says a Stop happened, whatever the switch reads now (R614).
                 if isinstance(exc, FetchError):
                     raise
-                raise FetchFailed(KILL_SWITCH_REFUSAL if _switch_itself_engaged_since(epoch) else TRANSPORT_CHANGE_REFUSAL) from None
+                if fetch_mode_changed_since(epoch):
+                    self.refuse_changed_transport()  # raises under its own name (row 1349)
+                raise FetchFailed(KILL_SWITCH_REFUSAL) from None
             # network/timeout, an SSRF-blocked redirect target, a redirect to an
             # unsupported scheme, or too many redirects -> cannot safely determine
             # robots -> fail closed.

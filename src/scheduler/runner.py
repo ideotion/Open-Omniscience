@@ -1313,7 +1313,7 @@ def run_scrape_once(
         out["deferred_next_pass"] = len(deferred_sources)
         if pool_deferred:
             out["pool_timeout_deferred"] = len(pool_deferred)
-    if transport_stopped(fetcher):
+    if (deferred_sources or agg.get("fetch_mode_changed")) and transport_stopped(fetcher):
         out["fetch_mode_changed"] = True  # the Schedule tab says why the pass stopped before its end (row 1349)
     if extraction_lock is not None:
         out["extraction_lock"] = extraction_lock
@@ -1834,7 +1834,7 @@ def run_housekeeping_lane(session, fetcher, settings: SchedulerSettings) -> dict
             out["_paused"] = {"reason": f"storage ({_storage})", "remaining": order[i:]}
             break
         if transport_stopped(fetcher):
-            out["_paused"] = {"reason": "fetch mode changed", "remaining": order[i:]}  # row 1349: the next lane has its own fetcher
+            out["_paused"] = {"reason": "fetch_mode_changed", "remaining": order[i:]}  # row 1349: the next lane has its own fetcher
             break
         step = _LANE_STEPS.get(kind)
         if step is None:

@@ -1016,7 +1016,7 @@
         const r = await api("/api/ingest", {method: "POST",
           body: JSON.stringify({source_id: Number(id), url})});
         $("ingest-result").innerHTML = `Result: <span class="pill ${r.result==='stored'?'ok':'warn'}">${esc(r.result)}</span>` +
-          (r.detail ? ` — ${esc(r.detail)}` : "");
+          (r.detail ? ` — ${esc(ooFetchModeWords(r.detail))}` : "");
         if (r.result === "stored") { urlBox.value = ""; doSearch({refresh: true}); }
       } catch (e) { $("ingest-result").textContent = ""; toast(_failMsg("Ingest failed: {error}", e), "err"); }
     }

@@ -602,6 +602,8 @@ def track_document(session, fetcher, doc: LawDocument, *, extractor=None, move_t
         session.commit()
         out = {"document_id": doc.id, "status": "error", "detail": record_text(exc)}
         if offline:
+            if mode_changed:
+                out["fetch_mode_changed"] = True  # the form that added the law says why it was not read (row 1349)
             out["offline"] = True  # the kill switch refused it: not the document's failure (the tallies count it apart)
         elif isinstance(exc, RobotsDisallowed):
             # Row 283 (row 72): the site's own robots.txt forbids this address, so nothing was requested. A label over the
