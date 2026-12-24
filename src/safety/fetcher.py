@@ -375,6 +375,14 @@ class GuardedSession(requests.Session):
     #: switched on, and nothing goes on once the settings cannot be read. ``None`` on a session built without a snapshot.
     transport_watch: TransportWatch | None = None
 
+    def rebuild_proxies(self, prepared_request, proxies):
+        """The library's, called for each redirect hop: its ``Proxy-Authorization`` header stays only where an HTTP proxy reads it."""
+        rebuilt = super().rebuild_proxies(prepared_request, proxies)
+        used = requests.utils.select_proxy(prepared_request.url, rebuilt) or ""
+        if not used.lower().startswith(("http://", "https://")):
+            prepared_request.headers.pop("Proxy-Authorization", None)
+        return rebuilt
+
     def request(self, method, url, *args, **kwargs) -> requests.Response:  # type: ignore[override]
         # NOTE for anyone writing a test here: this reads the MODULE-LEVEL
         # ``kill_switch_active`` imported at the top of this file, while
