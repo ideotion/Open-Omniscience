@@ -44,6 +44,7 @@ stop the run before anything is sent, because a protected-mode install must neve
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import re
 import sys
@@ -209,8 +210,8 @@ def feed_entries(body: str) -> int | None:
     """Entries of an RSS/Atom body, or None when it is not a feed."""
     import feedparser
 
-    # BYTES, never the str: feedparser fetches a string that looks like a URL, outside the one fetch path (security read 2).
-    parsed = feedparser.parse(body.encode("utf-8"))
+    # Row 1328: the parser takes the body as an in-memory stream.
+    parsed = feedparser.parse(io.BytesIO(body.encode("utf-8")))
     if not getattr(parsed, "version", ""):
         return None
     return sum(1 for e in parsed.entries if e.get("title") and e.get("link"))

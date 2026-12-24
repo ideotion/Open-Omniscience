@@ -13,6 +13,7 @@ no raw-requests bypass, and no silently-stored junk.
 from __future__ import annotations
 
 import contextlib
+import io
 import logging
 import os
 import re
@@ -861,7 +862,8 @@ def ingest_source(
         _commit_feed_bookkeeping(session)
         return tally
 
-    parsed = feedparser.parse(feed_resp.content)
+    # Row 1328: the parser takes the body as an in-memory stream.
+    parsed = feedparser.parse(io.BytesIO(feed_resp.content.encode("utf-8")))
     links = [e.link for e in parsed.entries if getattr(e, "link", None)]
     # Each item's own date in the feed (row 457, R847), by link; the first entry wins when a feed lists a link twice, as
     # the first is the one the walk below reaches. Kept only for a page that turns out to have no date of its own.
