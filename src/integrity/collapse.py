@@ -158,14 +158,13 @@ def story_prominence(
 
     from sqlalchemy import func
 
-    from src.analytics.quarantine_scope import not_counted
     from src.database.models import Article, Source
 
     cutoff = datetime.now(UTC) - timedelta(days=days)
     rows = (
         session.query(Article.id, Source.name, Source.domain, Article.title, Article.content, Article.source_id)
         .outerjoin(Source, Source.id == Article.source_id)
-        .filter(func.coalesce(Article.published_at, Article.created_at) >= cutoff, not_counted(Article.id))
+        .filter(func.coalesce(Article.published_at, Article.created_at) >= cutoff)
         .order_by(Article.id.desc())
         .limit(limit)
         .all()

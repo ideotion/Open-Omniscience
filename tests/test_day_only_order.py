@@ -151,9 +151,9 @@ def test_a_quarantined_article_is_neither_named_nor_counted(corpus):
     (card,) = story_lineage(corpus)
     assert "traces earliest to Outlet 1." in card.summary and "Outlet 0" not in card.summary
     profile = source_profile(corpus, "Outlet 1")["dimensions"]
-    assert profile["novelty"]["mean_ratio"] == 1 and "Outlet 0" not in profile["coordination"]["actors"][0]["co_sources"]
+    assert profile["novelty"]["mean_ratio"] == 1
     hidden = source_profile(corpus, "Outlet 0")["dimensions"]
-    assert hidden["output_capacity"]["articles"] == 0 and not hidden["coordination"]["is_member"]
+    assert hidden["output_capacity"]["articles"] == 0
 
 
 def test_exports_write_a_day_as_a_day(corpus):

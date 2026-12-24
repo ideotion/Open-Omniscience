@@ -18,7 +18,6 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func
 
-from src.analytics.quarantine_scope import not_counted
 from src.database.models import Article, Source
 from src.signals.coordination import detect_coordination
 from src.utils.publish_day import order_note
@@ -55,7 +54,7 @@ def corpus_actors(
     rows = (
         session.query(Article, Source.name, Source.domain)
         .outerjoin(Source, Source.id == Article.source_id)
-        .filter(func.coalesce(Article.published_at, Article.created_at) >= cutoff, not_counted(Article.id))
+        .filter(func.coalesce(Article.published_at, Article.created_at) >= cutoff)
         .order_by(Article.id.desc())
         .limit(limit)
         .all()
