@@ -29,6 +29,7 @@ from tests.test_search_relevance_one_order_row1089 import _build, _open_set, _ru
 @pytest.fixture(autouse=True)
 def _closed():
     fts_top.STATS.clear()
+    gr._CAND.clear()  # keyed by the open set's id(), which a later set may be given again
     yield
     segment_open.close_all()
 
@@ -221,6 +222,7 @@ def test_a_refused_read_leaves_the_order_over_parts_as_it_was_and_says_so(tmp_pa
     def refuse(*_a, **_k):
         raise gr.UnusableValue("a forged size")
 
+    gr._CAND.clear()  # the second run must read: its set may get the first one's id()
     monkeypatch.setattr(gr, "_read_candidates", refuse)
     (ids, total2, exact, _across), = _run(split, monkeypatch, cases, with_segments=True)
     assert len(ids) == 5 and total2 == total and not exact
@@ -245,6 +247,25 @@ def test_an_article_past_the_bound_is_neither_fetched_nor_folded(tmp_path, monke
     assert by_id[ids[1]][2] and by_id[ids[1]][3]
 
 
+@pytest.mark.parametrize("version", [(3, 40), (3, 53)])
+def test_a_text_with_a_nul_is_measured_whole_on_any_sqlite(tmp_path, monkeypatch, version):
+    con, phrases, ids, totals, hits = _one_file(tmp_path, monkeypatch)
+    con.execute("UPDATE articles SET content = ? WHERE id = ?", ("x\0" + "harbour " * 1000, ids[0]))
+    seen: list[tuple] = []
+    monkeypatch.setattr(gr, "_sqlite_version", lambda _c: version)
+    monkeypatch.setattr(gr, "_fill_scratch", lambda _sc, got, *_a: seen.extend(got) or 0)
+    gr._scratch_counts(con, phrases, ids, from_text=False, go_on=None)
+    assert {r[0]: r[1] for r in seen}[ids[0]] > 8000
+
+
+def test_a_text_longer_than_its_stated_size_is_measured_as_it_came(monkeypatch):
+    monkeypatch.setattr(gr, "_SCRATCH_ARTICLE_MAX", 100)
+    with contextlib.closing(gr._Scratch("tokenize='unicode61'")) as sc:
+        assert gr._fill_scratch(sc, [(1, 8, "t", "short")], 0, None) == 8
+        with pytest.raises(gr._TooMuch):  # a table with two rows for one article can state one size and hand over the other
+            gr._fill_scratch(sc, [(2, 8, "t", "word " * 50)], 0, None)
+
+
 class _Asked(Exception):
     pass
 
@@ -262,7 +283,7 @@ def _stop_on(n: int):
 
 def test_every_python_loop_asks_the_deadline(tmp_path, monkeypatch):
     """The hits loop asks once a phrase, the in-memory index once an article and once a word of a phrase (and inside a word's
-    instances), the score once a row: counted, so a loop that stops asking is seen."""
+    instances), the score once a counted word of a row: counted, so a loop that stops asking is seen."""
     con, phrases, ids, totals, hits = _one_file(tmp_path, monkeypatch)
     monkeypatch.setattr(gr, "_SCRATCH_COST", 0)
     go_on, left = _stop_on(10**9)

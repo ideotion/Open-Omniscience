@@ -90,7 +90,7 @@ _RECORDS_SQL = (
 #: The most scoring steps one :func:`_freq` may take when the weights are not whole numbers (one step a counted word, about
 #: 25 ns): about half a second. No article holds a phrase this often.
 _FREQ_STEPS_MAX = 1 << 24
-#: The same over one page's scoring (:func:`scoring_budget`): about a second.
+#: The same over the scoring of one page from the lists (:func:`scoring_budget`): about a second.
 _PAGE_STEPS_MAX = 1 << 25
 #: The most text (bytes) of one article, and of one call together, :func:`_read_candidates` puts through its in-memory index,
 #: and the most phrase instances it reads back. One article is indexed inside one step no deadline can stop: about two
@@ -581,8 +581,6 @@ def score_rows(
     the others carry a term. ``go_on`` as in :func:`file_counts`."""
     out: dict[int, float] = {}
     for rid in ids:
-        if go_on is not None:
-            go_on()
         present = {p.index for p in phrases if rid in fc.counts[p.index]}
         live: set[int] = set()
         _live(tree, present, live)
@@ -591,6 +589,8 @@ def score_rows(
         for p in phrases:
             if p.index not in live or p.index not in shared.idf:
                 continue  # aFreq 0: FTS5 adds 0.0, which changes no sum
+            if go_on is not None:
+                go_on()  # before each count: with weights that round, one may take half a second
             t, b_ = fc.counts[p.index][rid]
             a = _freq(t, b_, weights)
             score += shared.idf[p.index] * ((a * (K1 + 1.0)) / (a + K1 * (1 - B + B * d / shared.avgdl)))
@@ -1071,10 +1071,12 @@ def _sqlite_version(con: Any) -> tuple[int, ...]:
 
 
 def _fill_scratch(sc: _Scratch, got: Iterable[Any], taken: int, go_on: Callable[[], None] | None) -> int:
-    """Index each article of ``got`` (id, stored bytes, title, content); the bytes taken so far, ``taken`` included."""
+    """Index each article of ``got`` (id, stored bytes, title, content); the bytes taken so far, ``taken`` included. The text is
+    measured again as it came: a file with a table no build makes could give another size than the text it hands over."""
     for rid, size, title, content in got:
-        taken += int(size)
-        if int(size) > _SCRATCH_ARTICLE_MAX or taken > _SCRATCH_TEXT_MAX:
+        size = max(int(size), len(title or "") + len(content or ""))
+        taken += size
+        if size > _SCRATCH_ARTICLE_MAX or taken > _SCRATCH_TEXT_MAX:
             raise _TooMuch
         if go_on is not None:
             go_on()
@@ -1090,10 +1092,11 @@ def _scratch_counts(
 
     counts: dict[str, dict[int, tuple[int, int]]] = {}
     # An article past the bound is not fetched, nor folded: its stored size is looked at first. ``octet_length`` (SQLite 3.43)
-    # reads no content; an older library counts characters.
-    of = "octet_length" if _sqlite_version(con) >= (3, 43) else "length"
-    size = (f"(coalesce({of}(a.title), 0) + coalesce({of}(a.content), 0) + coalesce((SELECT coalesce({of}(s.title), 0)"  # nosec B608 # one of two function names
-            f" + coalesce({of}(s.content), 0) FROM article_fts_norm s WHERE s.article_id = a.id), 0))")
+    # reads no content; an older library reads the text to count its bytes (length() of a text stops at a NUL).
+    new = _sqlite_version(con) >= (3, 43)
+    at, ac, st, sc_ = (f"coalesce({f'octet_length({c})' if new else f'length(CAST({c} AS BLOB))'}, 0)"
+                       for c in ("a.title", "a.content", "s.title", "s.content"))
+    size = f"({at} + {ac} + coalesce((SELECT {st} + {sc_} FROM article_fts_norm s WHERE s.article_id = a.id), 0))"  # nosec B608 # the column names above
     sc = _Scratch(_tokenizer_of(con))
     try:
         taken = 0
