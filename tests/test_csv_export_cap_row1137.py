@@ -255,7 +255,7 @@ def test_every_way_an_article_is_shown_says_when_its_hash_is_not_its_texts(clien
     db = next(gen)
     art = db.query(Article).filter_by(title="weather").one()
     article_id = art.id
-    reader = "/api/articles/%d/view" % article_id
+    reader = f"/api/articles/{article_id}/view"
     clean = client.get(reader).text
     art.hash = generate_content_hash("another text")
     db.commit()
