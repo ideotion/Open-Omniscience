@@ -63,21 +63,23 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   which the desktop uninstall icon runs on Linux and macOS, and `install.ps1 -Uninstall` on Windows remove the
   virtualenv and the app folder without the app's checks, so a folder or a disk mounted or linked inside them is
   deleted too. Before uninstalling that way, unmount or remove anything mounted or linked inside those folders, or use
-  the in-app uninstall in Settings. On 0.2.0 to 0.5.0, never choose Full, or "Also delete the app folder" under
-  Customize, if your data is in the app folder's own `data` folder: it is deleted too, although the app says it is
-  kept. Choose Minimal, or copy the data folder elsewhere first.
+  the in-app uninstall in Settings (which before 0.6.0 crosses into other disks too, so there unmount first in every
+  case). On 0.2.0 to 0.5.0, never choose Full, or "Also delete the app folder" under Customize, if your data is
+  anywhere inside the app folder: it is deleted too, although the app says it is kept. Choose Minimal, or first close
+  the app, copy the whole data folder elsewhere, and start the app again to uninstall.
 - **The script uninstall can miss the data folder you chose** (row 1333): Until 0.7.0, uninstall only from inside the
   app, not with `./install.sh --uninstall`, `install.ps1 -Uninstall` or the uninstall icon. On 0.2.0 to 0.5.0, never
-  choose Full, or "Also delete the app folder" under Customize, if your data is in the app folder's own `data` folder:
-  it is deleted too, although the app says it is kept. Choose Minimal, or copy the data folder elsewhere first.
-  `./install.sh --uninstall`, and the uninstall icon that runs it, does not look for your data in the folder you chose
-  (from 0.4.0 on the first-launch page, or with OO_DATA_DIR when you installed). If you answer yes to deleting your
-  data, it deletes the app folder's own `data` folder and says "Deleted data directory", while your library and
-  signing keys are still in the folder you chose. On Windows, `install.ps1 -Uninstall` looks only in the app folder's
-  `data` folder, so data put elsewhere with OO_DATA_DIR stays there. To delete your data, open the folder you chose
-  (the `oo.env` file in the app folder names it on Linux and macOS), move out anything of yours, then delete it; or
-  use the app's own uninstall in Secure mode first, which before 0.6.0 deletes everything in that folder, your own
-  files too. Affected: 0.2.0 to 0.6.0 (Windows: 0.3.0 to 0.6.0). A fix is planned for 0.7.0.
+  choose Full, or "Also delete the app folder" under Customize, if your data is anywhere inside the app folder: it is
+  deleted too, although the app says it is kept. Choose Minimal, or first close the app, copy the whole data folder
+  elsewhere, and start the app again to uninstall. `./install.sh --uninstall`, and the uninstall icon that runs it,
+  does not look for your data in the folder you chose (from 0.4.0 on the first-launch page, or with OO_DATA_DIR when
+  you installed). If you answer yes to deleting your data, it deletes the app folder's own `data` folder and says
+  "Deleted data directory", while your library and signing keys are still in the folder you chose. On Windows,
+  `install.ps1 -Uninstall` looks only in the app folder's `data` folder, so data put elsewhere with OO_DATA_DIR stays
+  there. To delete your data, open the folder you chose (the `oo.env` file in the app folder names it on Linux and
+  macOS), move out anything of yours, then delete it; or use the app's own uninstall in Secure mode first, which
+  before 0.6.0 deletes everything in that folder, your own files too. Affected: 0.2.0 to 0.6.0 (Windows: 0.3.0 to
+  0.6.0). A fix is planned for 0.7.0.
 - **The script uninstall can delete your own files** (row 1324): `./install.sh --uninstall`, and the uninstall icon
   that runs it, can delete your own files: if OO_DATA_DIR is set when it runs and names a folder that also holds files
   of yours, answering yes twice to deleting the data deletes the whole folder, not only the app's files. Answer no
@@ -232,9 +234,10 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   your library is outside the data folder, the Secure uninstall does not erase it, and neither the page nor the
   uninstall log mentions it. The library file stays on the disk; if it is inside the app folder, it is deleted with
   that folder but not overwritten first, and the Full uninstall deletes it too, although it says your data is kept:
-  move the library out of the app folder before you uninstall. The panic wipe (Settings) does delete it; a library
-  that is not encrypted is overwritten in full only from 0.6.0, and not on Windows. The installer never sets this, so
-  most people are not concerned. Affected: 0.2.0 to 0.6.0.
+  before you uninstall, close the app, move the library and its `-wal` and `-shm` files out of the app folder, and set
+  `DATABASE_URL` to the new place. The panic wipe (Settings) does delete it; a library that is not encrypted is
+  overwritten in full only from 0.6.0, and not on Windows. The installer never sets this, so most people are not
+  concerned. Affected: 0.2.0 to 0.6.0.
 - **A data folder set without a full path after a Secure uninstall** (row 1391): If you set `OO_DATA_DIR` by hand
   without a full path, the Secure uninstall does not erase your data folder, and the uninstall log does not say so. In
   0.2.0 to 0.5.0 it can instead erase a folder of the same name in your home folder. Give it a full path, starting
@@ -344,11 +347,11 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   whose source's delete opened, while it was being made: it is left out and counted, or the save is refused (row
   1197; for a source being deleted, builds after 0.5.0 only).
 - **Your data stays when a Full uninstall removes the app folder** (row 524): in 0.2.0 to 0.5.0, the Full uninstall,
-  and "Also delete the app folder" under Customize, deleted the app folder with its own `data` folder inside, library
-  and signing keys included, although the app said your data was kept. Now a data folder, columnar store or `keys`
-  folder inside the app folder is kept whole, the rest is removed around them, and the preview names what is kept. If
-  you still run 0.2.0 to 0.5.0 and your data is in the app folder's own `data` folder, choose Minimal, or copy the
-  data folder elsewhere first.
+  and "Also delete the app folder" under Customize, deleted the app folder with your data inside it, library and
+  signing keys included, although the app said your data was kept. Now a data folder or columnar store inside the app
+  folder is kept whole, and the preview names what is kept. If you still run 0.2.0 to 0.5.0 and your data is anywhere
+  inside the app folder, choose Minimal, or first close the app, copy the whole data folder elsewhere, and start the
+  app again to uninstall.
 - **Uninstall on a pip install** (row 1288): in 0.2.0 to 0.5.0, if you installed the app with pip from a wheel or
   source archive on the Releases page, rather than with git and install.sh, the Full and Secure uninstall modes
   deleted the whole Python packages folder the app was installed into, with every other package in it. Now the app
