@@ -133,6 +133,11 @@ async function atest(name, fn) { await fn(); passed += 1; console.log("ok  - " +
     await now; await old;
     assert(p.words(p.home).includes("Checked so far: 40%") && p.timers.join() === "3000", p.words(p.home) + p.timers);
   });
+  await atest("an answer that is not known yet changes nothing and is asked for again", async () => {
+    const p = page(); p.w.status = Object.assign({}, NEEDED, {needed: false, offer: false, checking: true}); await p.loadMentionPlaces("home");
+    assert(p.home.hidden && p.timers.join() === "3000", "asked again: " + p.timers);
+    p.w.status = NEEDED; await p.loadMentionPlaces(); assert(!p.home.hidden, "then offered");
+  });
   await atest("putting away the line about a finished fill does not put away a later offer", async () => {
     const p = page(); p.w.status = DONE; await p.loadMentionPlaces("home"); await p.fillMentionPlaces();
     assert(!p.home.hidden, "said on Home too"); p.dismissMentionPlaces(); assert(p.home.hidden, "put away");

@@ -68,7 +68,8 @@ _STATE: dict = {
     "last_skip": None,
     # Raised by ``places_changed``: a build that began before it read the old countries and must not settle the change.
     "places": 0,
-    # Set by it while a build made from the old countries is still the one held: the live query answers until the next is in.
+    # Set by it until a build that read the new countries is in. The old one serves meanwhile and says so (``basis``: ``stale``), as
+    # for any newer state: the live query can take minutes on a large library, and an import can hold the build back for hours.
     "old_places": False,
 }
 
@@ -208,12 +209,17 @@ def _build_and_swap() -> None:
                 _STATE["rows"] = int(rows)
                 _STATE["bind"] = built_bind
                 settled = _STATE["places"] == places
+                filled_in = settled and _STATE["old_places"]
                 _STATE["token"] = token if settled else None
                 _STATE["pending"] = _STATE["old_places"] = not settled
                 served = True
                 again = not settled
                 if old is not None:
                     rollup_serve._close_con(old, old_spill)  # safe: serves hold _LOCK, so none is mid-query here
+            if filled_in:
+                from src.api import insights
+
+                insights.forget_read_answers()  # the map's answer read from the build before
             rollup_serve._remove_spill(old_spill)  # the retired connection's folder, closed above; deleted outside the lock
         finally:
             if not served:  # a failed or empty build: this connection is never served, so neither it nor its folder may leak
@@ -347,7 +353,7 @@ def map_coverage(session: Session) -> dict | None:
     try:
         with _LOCK:
             con = _STATE["con"]
-            if con is None or _STATE["old_places"]:
+            if con is None:
                 return None
             rows = columnar.source_coverage_rows(con)
     except Exception as exc:  # noqa: BLE001 - any serve failure -> live fallback

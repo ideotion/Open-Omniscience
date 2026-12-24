@@ -497,7 +497,7 @@ def test_a_map_build_that_read_the_old_countries_does_not_settle_the_change(monk
     from types import SimpleNamespace
 
     from src.analytics import columnar, map_serve, rollup_serve, serve_gate
-    from src.api import boot_sequence
+    from src.api import boot_sequence, insights
     from src.database import session as db_session
 
     con = SimpleNamespace(execute=lambda _q: SimpleNamespace(fetchone=lambda: (1,)), close=lambda: None)
@@ -524,12 +524,16 @@ def test_a_map_build_that_read_the_old_countries_does_not_settle_the_change(monk
     monkeypatch.setattr(map_serve, "_same_bind", lambda _s, _b: True)
     monkeypatch.setattr(map_serve, "_maybe_refresh", lambda _s: None)
     monkeypatch.setattr(map_serve, "_assemble", lambda _s, rows: rows)
-    assert map_serve.map_coverage(None) is None, "the live query answers until the next build is in"
+    monkeypatch.setattr(insights, "forget_read_answers", lambda: asked.append("forget"))
+    assert map_serve.map_coverage(None) and map_serve.basis()["stale"], "served meanwhile, and says that a newer state exists"
     build(lambda: None)
+    assert asked.pop() == "forget", "the answer read from the build before goes when the new one is in"
+    build(lambda: None)
+    assert "forget" not in asked, "once per fill"
     assert map_serve._STATE["token"] == "now" and not map_serve._STATE["pending"] and asked == [1]
-    assert map_serve.map_coverage(None) == [{"old": True}]
+    assert not map_serve.basis()["stale"]
     map_serve.places_changed()
-    assert map_serve.map_coverage(None) is None and asked == [1, 1]
+    assert map_serve.basis()["stale"] and asked == [1, 1]
 
 
 def test_a_library_whose_sources_have_no_city_is_not_read_again_and_again(tmp_path, monkeypatch):
@@ -562,6 +566,145 @@ def test_the_walk_keeps_its_place_when_an_import_begins_in_the_middle(tmp_path, 
     assert out["ended"] == "import_running" and out["cursor"] == 14 and not out["finished_at"]
     monkeypatch.setattr(mp, "_taken", lambda: None)
     assert _fill(path)["ended"] == "filled" and _rows(path) == want
+
+
+def test_the_figures_read_before_a_fill_are_not_served_after_it(tmp_path, monkeypatch):
+    """Through the screens' own routes, whose answers are kept for two minutes."""
+    monkeypatch.undo()
+    from src.analytics import map_serve
+    from src.api import insights
+    from src.utils.cache import SimpleCache
+
+    path = tmp_path / "lib.db"
+    _library(path)
+    _erase(path)
+    monkeypatch.setattr(mp, "_taken", lambda: None)
+    monkeypatch.setattr(insights, "_CACHE_TTL_S", 120)
+    monkeypatch.setattr(insights, "_read_cache", SimpleCache(max_size=16, default_ttl=120))
+    monkeypatch.setattr(map_serve, "serve_enabled", lambda: False)
+    engine, s = dc._session(path)
+
+    def panel() -> int:
+        out = insights.insights_map_coverage(db=s)
+        s.rollback()
+        return sum(c["keywords"] for c in out["by_country"])
+
+    try:
+        assert panel() == 0 and panel() == 0
+        assert mp.fill_missing_places(engine)["ended"] == "filled"
+        assert panel() > 0
+        # A read that began before the fill ended keeps nothing.
+        out = insights._cached("k", lambda: (insights.forget_read_answers(), {"v": 1})[1])
+        assert out["v"] == 1 and insights._read_cache.get("k") is None
+    finally:
+        s.close()
+        engine.dispose()
+
+
+def test_while_another_request_looks_the_answer_is_not_known_yet_and_not_no(tmp_path):
+    path = tmp_path / "lib.db"
+    _library(path)
+    _erase(path)
+    engine, s = dc._session(path)
+    try:
+        with mp._checking:
+            st = mp.status(s.connection())
+        assert st["checking"] and not st["needed"]
+        st = mp.status(s.connection())
+        assert st["needed"] and not st["checking"]
+        mp._checked["at"] -= 10_000
+        with mp._checking:
+            st = mp.status(s.connection())
+        assert st["needed"] and not st["checking"], "an earlier answer stands meanwhile"
+    finally:
+        s.close()
+        engine.dispose()
+
+
+def test_a_local_country_that_is_not_utf8_does_not_stop_an_import(tmp_path, monkeypatch):
+    _library(tmp_path / "backup.db")
+    _library(tmp_path / "local.db", per_source=0)
+    con = sqlite3.connect(tmp_path / "local.db")
+    con.execute("UPDATE sources SET country = CAST(x'4cff41' AS TEXT) WHERE id = 1")
+    con.execute("UPDATE source_metadata SET city = CAST(x'4cff41' AS TEXT)")
+    con.commit()
+    con.close()
+    r = dc._restore(tmp_path / "backup.db", tmp_path / "local.db", tmp_path / "in.db", carry=True, monkeypatch=monkeypatch)
+    assert not r["reindexed"] and {c for (c,) in _rows(tmp_path / "in.db", "country")} == {None, "de"}
+
+
+def test_each_window_runs_under_a_lease_and_the_write_gate_and_the_question_is_asked_under_the_lease(tmp_path, monkeypatch):
+    from src.database.corpus_lease import active_leases
+    from src.database.writer import write_gate
+
+    path = tmp_path / "lib.db"
+    _library(path)
+    _erase(path)
+    held = []
+    monkeypatch.setattr(mp, "_taken", lambda: held.append(("asked", "mention-places" in active_leases())))
+    real = mp._window
+    monkeypatch.setattr(mp, "_window", lambda *a: (held.append(("window", "mention-places" in active_leases() and write_gate.held_by_current_thread())), real(*a))[1])
+    assert _fill(path)["ended"] == "filled"
+    assert held == [("asked", True), ("window", True)] and "mention-places" not in active_leases()
+
+
+def test_a_library_replaced_between_two_windows_ends_the_walk_without_an_error(tmp_path, monkeypatch):
+    from src.database.library_generation import StaleLibraryError
+
+    path = tmp_path / "lib.db"
+    _library(path)
+    _erase(path)
+    for name in ("FIRST_WINDOW", "MIN_WINDOW", "MAX_WINDOW"):
+        monkeypatch.setattr(mp, name, 7)
+    real, n = mp._window, []
+
+    def window(*a):
+        n.append(1)
+        if len(n) == 3:
+            raise StaleLibraryError("replaced")
+        return real(*a)
+
+    monkeypatch.setattr(mp, "_window", window)
+    out = _fill(path)
+    assert out["ended"] == "library_replaced" and out["cursor"] == 14 and not out["finished_at"]
+
+
+def test_a_gap_in_the_numbers_is_crossed_in_one_step(tmp_path, monkeypatch):
+    path = tmp_path / "lib.db"
+    _library(path)
+    want = _rows(path, "country, city")
+    _erase(path)
+    con = sqlite3.connect(path)
+    con.execute("UPDATE keyword_mentions SET id = id + 1099511627776 WHERE id > 100")
+    con.execute("UPDATE keyword_mentions SET id = 4611686018427387904 + 5 WHERE id = (SELECT max(id) FROM keyword_mentions)")
+    con.execute("UPDATE keyword_mentions SET id = -5 WHERE id = 1")
+    con.commit()
+    con.close()
+    calls = []
+    real = mp._window
+    monkeypatch.setattr(mp, "_window", lambda *a: (calls.append(1), real(*a))[1])
+    out = _fill(path)
+    assert out["ended"] == "filled" and len(calls) < 6 and out["end"] == mp._MAX_ID
+    got = _rows(path, "country, city")
+    assert got[1:-1] == want[1:-1] and not _needed(path), "numbers no library gives are left, and not offered for ever"
+
+
+def test_more_imports_than_are_read_are_sampled_from_the_newest_and_across_the_others(tmp_path, monkeypatch):
+    path = tmp_path / "lib.db"
+    dc._schema(path)
+    con = sqlite3.connect(path)
+    con.executemany("INSERT INTO merge_batches (id, artifact_kind, origin_fingerprint, status) VALUES (?, 'x', 'unsigned', 'merged')", [(i,) for i in range(1, 101)])
+    con.executemany("INSERT INTO merged_rows (batch_id, table_name, row_id) VALUES (?, 'articles', ?)", [(i, i) for i in range(1, 101)])
+    con.commit()
+    con.close()
+    monkeypatch.setattr(mp, "_CHECK_BATCHES", 20)
+    engine, s = dc._session(path)
+    try:
+        got = sorted(set(mp._import_samples(s.connection())))
+    finally:
+        s.close()
+        engine.dispose()
+    assert got[-10:] == list(range(91, 101)) and len(got) == 20 and got[0] < 10 and max(b - a for a, b in zip(got, got[1:], strict=False)) <= 10
 
 
 def test_a_fill_makes_the_last_answer_of_the_check_old(tmp_path):
@@ -621,7 +764,7 @@ def test_filling_drops_the_answers_computed_before_and_not_the_epoch(tmp_path, m
     monkeypatch.setitem(map_serve._STATE, "pending", False)
     monkeypatch.setattr(corpus_epoch, "bump_corpus_epoch", lambda *a, **k: calls.append("epoch"))
     _fill(path)
-    assert calls == ["cache", "map"] and map_serve._STATE["token"] is None and map_serve._STATE["pending"]
+    assert calls == ["map", "cache"] and map_serve._STATE["token"] is None and map_serve._STATE["pending"]
     calls.clear()
     _fill(path)
     assert calls == [], "a run that filled nothing drops nothing"

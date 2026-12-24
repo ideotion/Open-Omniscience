@@ -1963,6 +1963,7 @@
         return;
       }
       if (read !== _placesRead) return;
+      if (s.checking && !s.running) { _placesAgain(3000); return; }  // another request is looking: not known yet, what is shown stays
       _placesLast = s;
       if (s.running) { _placesWatched = _placesReload = true; }
       if (s.running || s.offer) _placesRefused = false;
