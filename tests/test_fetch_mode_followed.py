@@ -290,11 +290,10 @@ def test_a_lane_pauses_before_its_next_kind(mode, monkeypatch):
 
 
 def _engine():
-    from sqlalchemy import create_engine
-
     from src.database.models import Base
+    from tests._app_engine import app_sqlite_engine
 
-    eng = create_engine("sqlite://")
+    eng = app_sqlite_engine()
     Base.metadata.create_all(eng)
     return eng
 
