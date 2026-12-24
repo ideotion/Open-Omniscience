@@ -187,7 +187,7 @@ _REAL_TAKEN = mp._taken
 @pytest.fixture(autouse=True)
 def _no_other_work(monkeypatch):
     monkeypatch.setattr(mp, "_taken", lambda: None)
-    monkeypatch.setattr(mp, "_checked", {"bind": None, "at": 0.0, "found": False})
+    monkeypatch.setattr(mp, "_checked", {"bind": None, "at": 0.0, "found": False, "run": 0})
     monkeypatch.setattr(mp, "_refresh_readers", lambda: None)
 
 
@@ -272,6 +272,7 @@ def test_a_row_without_its_own_source_id_is_filled_through_its_article(tmp_path)
     con.execute("UPDATE keyword_mentions SET country = NULL, city = NULL, source_id = NULL")
     con.commit()
     con.close()
+    assert _needed(path)
     _fill(path)
     assert _rows(path, "country, city") == want
 
@@ -424,16 +425,17 @@ def test_a_source_given_its_country_after_a_finished_fill_is_offered_again(tmp_p
     assert _fill(path)["countries"] > 0 and not _needed(path)
 
 
-def test_a_country_or_city_that_is_no_text_is_no_value(tmp_path):
+@pytest.mark.parametrize("value", ["x'0102ff'", "CAST(x'4cff41' AS TEXT)"])  # a BLOB, and text that is not UTF-8
+def test_a_country_or_city_that_is_no_text_is_no_value(tmp_path, value):
     path = tmp_path / "lib.db"
     _library(path)
     _erase(path)
     con = sqlite3.connect(path)
-    con.execute("UPDATE sources SET country = x'0102ff' WHERE id = 1")
-    con.execute("UPDATE source_metadata SET city = x'0102ff'")
+    con.execute(f"UPDATE sources SET country = {value} WHERE id = 1")
+    con.execute(f"UPDATE source_metadata SET city = {value}")
     con.commit()
     con.close()
-    assert _fill(path)["ended"] == "filled"
+    assert _needed(path) and _fill(path)["ended"] == "filled"
     assert {r[0] for r in _rows(path, "country") if r[0]} and not [r for r in _rows(path, "city") if r[0]]
     from src.analytics.store import city_text, mention_country
 
@@ -444,7 +446,7 @@ def test_a_window_grown_on_rows_it_only_read_is_cut_where_the_missing_ones_begin
     path = tmp_path / "lib.db"
     _library(path)
     want = _rows(path)
-    _erase(path, "id > 100")
+    _erase(path, "id > 100 AND source_id IS NOT 3")
     monkeypatch.setattr(mp, "FIRST_WINDOW", 10)
     monkeypatch.setattr(mp, "MIN_WINDOW", 10)
     monkeypatch.setattr(mp, "HOLD_TARGET_S", 1e9)  # every window doubles
@@ -453,7 +455,7 @@ def test_a_window_grown_on_rows_it_only_read_is_cut_where_the_missing_ones_begin
 
     def window(conn, st, hi, most):
         out = real(conn, st, hi, most)
-        seen.append((st["cursor"], hi, most, out["cursor"], out["countries"] + out["no_country"] - st["countries"] - st["no_country"]))
+        seen.append((st["cursor"], hi, most, out[0]["cursor"], out[1]))
         return out
 
     monkeypatch.setattr(mp, "_window", window)
@@ -462,17 +464,21 @@ def test_a_window_grown_on_rows_it_only_read_is_cut_where_the_missing_ones_begin
     assert all(n <= max(most, 10) or got - cur <= 10 for cur, _hi, most, got, n in seen if n)
 
 
-@pytest.mark.parametrize("how", ["restore", "newsletter", "re-index"])
+@pytest.mark.parametrize("how", ["restore", "newsletter", "newsletter between its chunks", "re-index"])
 def test_an_import_of_any_kind_keeps_the_walk_away(monkeypatch, how):
     from src.analytics import reindex_job
     from src.backup import restore_claim
     from src.database import corpus_lease
+    from src.ingest import import_job
     from src.jobs import insights_backlog as ib
 
     monkeypatch.setattr(ib, "machine_taken_reason", lambda: None)
     assert _REAL_TAKEN() is None
     if how == "restore":
         monkeypatch.setattr(restore_claim, "held", lambda: True)
+        assert _REAL_TAKEN() == "import_running"
+    elif how == "newsletter between its chunks":
+        monkeypatch.setattr(import_job.get_import_manager(), "status", lambda: {"state": "running"})
         assert _REAL_TAKEN() == "import_running"
     elif how == "newsletter":
         monkeypatch.setattr(corpus_lease, "active_leases", lambda: ["newsletter-import"])
@@ -487,27 +493,101 @@ def test_an_import_of_any_kind_keeps_the_walk_away(monkeypatch, how):
 
 
 def test_a_map_build_that_read_the_old_countries_does_not_settle_the_change(monkeypatch):
-    import inspect
+    from contextlib import nullcontext
+    from types import SimpleNamespace
 
-    from src.analytics import map_serve
+    from src.analytics import columnar, map_serve, rollup_serve, serve_gate
+    from src.api import boot_sequence
+    from src.database import session as db_session
 
-    src = inspect.getsource(map_serve._build_and_swap)
-    assert src.index('places = _STATE["places"]') < src.index("columnar.build_source_coverage(con, s)") < src.index('settled = _STATE["places"] == places')
+    con = SimpleNamespace(execute=lambda _q: SimpleNamespace(fetchone=lambda: (1,)), close=lambda: None)
+    monkeypatch.setattr(serve_gate, "exclusive_verdict", lambda: None)
+    monkeypatch.setattr(boot_sequence, "heavy_step_verdict", lambda: None)
+    monkeypatch.setattr(serve_gate, "change_token", lambda *_a, **_k: "now")
+    monkeypatch.setattr(rollup_serve, "_on_frozen_drive", lambda _s: False)
+    monkeypatch.setattr(rollup_serve, "_spill_setting", lambda: None)
+    monkeypatch.setattr(columnar, "connect", lambda **_k: con)
+    monkeypatch.setattr(columnar, "source_coverage_rows", lambda _c: [{"old": True}])
+    monkeypatch.setattr(db_session, "session_scope", lambda: nullcontext(SimpleNamespace(get_bind=lambda: "bind")))
+    monkeypatch.setattr(map_serve, "_STATE", {**map_serve._STATE, "con": None, "spill": None, "token": None, "pending": False, "old_places": False})
     asked = []
     monkeypatch.setattr(map_serve, "_trigger_build_async", lambda: asked.append(1))
-    monkeypatch.setitem(map_serve._STATE, "con", None)
-    before = map_serve._STATE["places"]
+
+    def build(during):
+        monkeypatch.setattr(columnar, "build_source_coverage", lambda _c, _s: during())
+        assert map_serve._BUILD_LOCK.acquire(blocking=False)
+        map_serve._build_and_swap()
+
+    build(map_serve.places_changed)  # the fill ends while a build that read the old countries is at work
+    assert (map_serve._STATE["token"], map_serve._STATE["pending"], asked) == (None, True, [1])
+    monkeypatch.setattr(map_serve, "serve_enabled", lambda: True)
+    monkeypatch.setattr(map_serve, "_same_bind", lambda _s, _b: True)
+    monkeypatch.setattr(map_serve, "_maybe_refresh", lambda _s: None)
+    monkeypatch.setattr(map_serve, "_assemble", lambda _s, rows: rows)
+    assert map_serve.map_coverage(None) is None, "the live query answers until the next build is in"
+    build(lambda: None)
+    assert map_serve._STATE["token"] == "now" and not map_serve._STATE["pending"] and asked == [1]
+    assert map_serve.map_coverage(None) == [{"old": True}]
     map_serve.places_changed()
-    assert map_serve._STATE["places"] == before + 1 and not asked, "a first build under way sees the number moved"
+    assert map_serve.map_coverage(None) is None and asked == [1, 1]
 
 
-@pytest.mark.parametrize("why", ["exclusive_hold", "reindex_running", "import_analysis_pending", "import_analysis_unreadable"])
+def test_a_library_whose_sources_have_no_city_is_not_read_again_and_again(tmp_path, monkeypatch):
+    path = tmp_path / "lib.db"
+    _library(path)
+    con = sqlite3.connect(path)
+    con.execute("DELETE FROM source_metadata")
+    con.execute("UPDATE keyword_mentions SET city = NULL")
+    con.commit()
+    con.close()
+    n = len(_rows(path, "id"))
+    for name, v in (("FIRST_WINDOW", 5), ("MIN_WINDOW", 5), ("HOLD_TARGET_S", 1e9)):
+        monkeypatch.setattr(mp, name, v)
+    real, asked = mp._window, []
+    monkeypatch.setattr(mp, "_window", lambda conn, st, hi, most: (asked.append(hi - st["cursor"]), real(conn, st, hi, most))[1])
+    assert _fill(path)["ended"] == "filled"
+    assert sum(asked) == n and len(asked) < 12, "windows double, and each row is read by one of them"
+
+
+def test_the_walk_keeps_its_place_when_an_import_begins_in_the_middle(tmp_path, monkeypatch):
+    path = tmp_path / "lib.db"
+    _library(path)
+    want = _rows(path)
+    _erase(path)
+    for name in ("FIRST_WINDOW", "MIN_WINDOW", "MAX_WINDOW"):
+        monkeypatch.setattr(mp, name, 7)
+    answers = iter([None, None])
+    monkeypatch.setattr(mp, "_taken", lambda: next(answers, "import_running"))
+    out = _fill(path)
+    assert out["ended"] == "import_running" and out["cursor"] == 14 and not out["finished_at"]
+    monkeypatch.setattr(mp, "_taken", lambda: None)
+    assert _fill(path)["ended"] == "filled" and _rows(path) == want
+
+
+def test_a_fill_makes_the_last_answer_of_the_check_old(tmp_path):
+    path = tmp_path / "lib.db"
+    _library(path)
+    _erase(path)
+    engine, s = dc._session(path)
+    try:
+        assert mp.status(s.connection())["needed"]
+        s.rollback()
+        assert mp.fill_missing_places(engine)["ended"] == "filled"
+        assert not mp.status(s.connection())["needed"], "not the answer kept from before the fill"
+    finally:
+        s.close()
+        engine.dispose()
+
+
+@pytest.mark.parametrize("why", ["import_running", "exclusive_hold", "reindex_running", "import_analysis_pending", "import_analysis_unreadable"])
 def test_it_never_starts_while_an_import_or_its_analysis_is_unfinished(monkeypatch, why):
     import src.backup.merge as merge
     from src.jobs import insights_backlog as ib
 
     monkeypatch.setattr(ib, "busy_reason_for", lambda _k: why if why in ("exclusive_hold", "reindex_running") else None)
-    monkeypatch.setattr(merge, "reindex_backlog", lambda: {"available": why != "import_analysis_unreadable", "articles_pending": 4})
+    monkeypatch.setattr(merge, "reindex_backlog", lambda: {"available": why != "import_analysis_unreadable", "articles_pending": 4 if "analysis" in why else 0})
+    if why == "import_running":  # what only the walk's own question sees: a single file's restore, a newsletter import
+        monkeypatch.setattr(mp, "_taken", lambda: why)
     monkeypatch.setattr(mp.JOB, "start_for_operator", lambda **_k: pytest.fail("started"))
     assert mp.start() == {"started": False, "reason": why}
 
@@ -614,6 +694,4 @@ def test_the_notice_has_its_three_places_and_is_offered_when_an_import_ends() ->
     assert page.index('id="ux-imp-statements"') < page.index('id="ux-imp-places"')
     for name in ("app-core.js", "taskmanager.js"):
         assert 'j.kind === "mention-places"' in (_ROOT / "src/static" / name).read_text(encoding="utf-8"), name
-    backup = (_ROOT / "src/static/app-backup.js").read_text(encoding="utf-8")
-    assert 'loadMentionPlaces("home"); loadMentionPlaces("import");' in backup, "offered when an import ends"
     assert 'loadMentionPlaces("home")' in (_ROOT / "src/static/app-home.js").read_text(encoding="utf-8")

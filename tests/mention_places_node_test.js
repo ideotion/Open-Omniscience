@@ -124,7 +124,19 @@ async function atest(name, fn) { await fn(); passed += 1; console.log("ok  - " +
   await atest("a failed read keeps what is shown and is tried again", async () => {
     const p = page(); p.w.status = RUNNING; await p.loadMentionPlaces("home"); const was = p.words(p.home);
     p.w.status = null; await p.loadMentionPlaces();
-    assert(p.words(p.home) === was && p.timers.length === 1, was + " / " + p.timers);
+    assert(p.words(p.home) === was && p.timers.join() === "6000", was + " / " + p.timers);
+    const q = page(); q.w.status = NEEDED; await q.loadMentionPlaces("home"); q.w.status = null; await q.fillMentionPlaces();
+    assert(q.timers.join() === "6000", "also right after the press: " + q.timers);
+  });
+  await atest("an answer older than the newest question is not drawn", async () => {
+    const p = page(); p.w.status = NEEDED; const old = p.loadMentionPlaces("home"); p.w.status = RUNNING; const now = p.loadMentionPlaces("home");
+    await now; await old;
+    assert(p.words(p.home).includes("Checked so far: 40%") && p.timers.join() === "3000", p.words(p.home) + p.timers);
+  });
+  await atest("putting away the line about a finished fill does not put away a later offer", async () => {
+    const p = page(); p.w.status = DONE; await p.loadMentionPlaces("home"); await p.fillMentionPlaces();
+    assert(!p.home.hidden, "said on Home too"); p.dismissMentionPlaces(); assert(p.home.hidden, "put away");
+    p.w.status = NEEDED; await p.loadMentionPlaces("home"); assert(!p.home.hidden, "a new need is offered");
   });
   await atest("a refusal is said until the fill could start", async () => {
     const p = page(); p.w.status = {...NEEDED, offer: false}; p.w.post = {started: false, reason: "import_running"};

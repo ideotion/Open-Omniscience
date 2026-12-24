@@ -1941,7 +1941,7 @@
     const _placesAsked = new Set();
     // `_placesWatched`: a fill ran or was started on this page. `_placesReload`: its end has not been drawn from yet (once per fill:
     // the Insights page reads this status every few seconds).
-    let _placesLast = null, _placesRefused = false, _placesWatched = false, _placesReload = false, _placesTimer = null;
+    let _placesLast = null, _placesRead = 0, _placesRefused = false, _placesWatched = false, _placesReload = false, _placesTimer = null;
     // Pure: whether a place shows the notice at all. Insights always may; a dismissal on Home gives way only to a running fill.
     function ooMentionPlacesShown(where, s, st) {
       if (where === "insights" || s.running) return true;
@@ -1951,15 +1951,18 @@
     function _placesAgain(ms) { clearTimeout(_placesTimer); _placesTimer = setTimeout(() => loadMentionPlaces(), ms); }
     async function loadMentionPlaces(where) {
       if (where) _placesAsked.add(where);
-      const offer = _placesAsked.has("home") || _placesAsked.has("import") || _placesRefused;
+      const read = ++_placesRead;  // reads can overlap: only the newest one's answer is drawn
+      const offer = (_placesAsked.has("home") && !_placesDismissed()) || _placesAsked.has("import") || _placesRefused;
       let s;
       try { s = await api("/api/insights/mention-places" + (offer ? "?offer=true" : "")); }
       catch (_e) {
+        if (read !== _placesRead) return;
         // What is shown stays; a fill under way, or an import whose analysis is awaited, is asked about again.
-        if (_placesLast && _placesLast.running) _placesAgain(6000);
+        if (_placesReload || (_placesLast && _placesLast.running)) _placesAgain(6000);
         else if (_placesAsked.has("import")) _placesAgain(60000);
         return;
       }
+      if (read !== _placesRead) return;
       _placesLast = s;
       if (s.running) { _placesWatched = _placesReload = true; }
       if (s.running || s.offer) _placesRefused = false;
@@ -1990,8 +1993,7 @@
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((x) => x);
       const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf
         : ((x, v) => String(x).replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null ? String(v[k]) : m)));
-      let dismissed = false;
-      try { dismissed = localStorage.getItem(_PLACES_DISMISSED) === "1"; } catch (_e) { /* no storage: offered */ }
+      const dismissed = _placesDismissed();
       const note = ooMentionPlacesShown(where, s, {dismissed, watched: _placesWatched, refused: _placesRefused}) ? ooMentionPlacesNote(s, _placesRefused, t, tf, (v) => fmtNum(Number(v || 0), 0)) : null;
       if (!note) { _placesClear(host); return; }
       const how = note.action === "start"
@@ -2020,9 +2022,14 @@
       host.replaceChildren(...nodes);
       host.hidden = false;
     }
+    function _placesDismissed() {
+      try { return localStorage.getItem(_PLACES_DISMISSED) === "1"; } catch (_e) { return false; }  // no storage: offered
+    }
     function dismissMentionPlaces() {
-      try { localStorage.setItem(_PLACES_DISMISSED, "1"); } catch (_e) { /* per device, best effort */ }
+      // The line about a finished fill is put away for now; the offer itself for good (on this device).
+      if (!_placesLast || _placesLast.needed) try { localStorage.setItem(_PLACES_DISMISSED, "1"); } catch (_e) { /* per device, best effort */ }
       _placesAsked.delete("home");
+      _placesWatched = _placesRefused = false;
       _placesClear($("home-places"));
     }
     async function fillMentionPlaces() {

@@ -68,6 +68,8 @@ _STATE: dict = {
     "last_skip": None,
     # Raised by ``places_changed``: a build that began before it read the old countries and must not settle the change.
     "places": 0,
+    # Set by it while a build made from the old countries is still the one held: the live query answers until the next is in.
+    "old_places": False,
 }
 
 # P1.10: the old TTL is now the MINIMUM interval between rebuilds (bounds churn while the
@@ -207,7 +209,7 @@ def _build_and_swap() -> None:
                 _STATE["bind"] = built_bind
                 settled = _STATE["places"] == places
                 _STATE["token"] = token if settled else None
-                _STATE["pending"] = not settled
+                _STATE["pending"] = _STATE["old_places"] = not settled
                 served = True
                 again = not settled
                 if old is not None:
@@ -301,7 +303,7 @@ def places_changed() -> None:
         if _STATE["con"] is None:
             return  # nothing is served from the old values; a first build under way sees the number moved
         _STATE["token"] = None
-        _STATE["pending"] = True
+        _STATE["pending"] = _STATE["old_places"] = True
     _trigger_build_async()
 
 
@@ -345,7 +347,7 @@ def map_coverage(session: Session) -> dict | None:
     try:
         with _LOCK:
             con = _STATE["con"]
-            if con is None:
+            if con is None or _STATE["old_places"]:
                 return None
             rows = columnar.source_coverage_rows(con)
     except Exception as exc:  # noqa: BLE001 - any serve failure -> live fallback

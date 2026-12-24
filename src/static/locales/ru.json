@@ -3095,7 +3095,7 @@
   "Keyword filter saved.": "Фильтр ключевых слов сохранён.",
   "Keyword filtering": "Фильтрация ключевых слов",
   "Keyword mentions": "Упоминания ключевых слов",
-  "Keyword mentions given their country: {filled}. Still without one, because no usable country is stored for their source: {left}.": "Упоминаний ключевых слов, для которых указана страна: {filled}. Остались без страны, потому что для их источника не сохранена пригодная страна: {left}.",
+  "Keyword mentions given their country: {filled}. Still without one, because no usable country is stored for their source: {left}.": "Страна добавлена для упоминаний ключевых слов: {filled}. Остались без страны, потому что для их источника не сохранена пригодная страна: {left}.",
   "Keyword mentions in articles from sources in each country — counts only, no score.": "Упоминания ключевых слов в статьях из источников каждой страны — только подсчёты, без оценки.",
   "Keyword mindmap for this article": "Интеллект-карта ключевых слов для этой статьи",
   "Keyword noise (generic-term-candidate share of top terms)": "Шум ключевых слов (доля кандидатов в общие термины среди топ-терминов)",

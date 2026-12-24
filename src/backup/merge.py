@@ -6991,13 +6991,15 @@ def _plan_derived_carry(con, batch_id, results) -> None:
             smarks = ",".join("?" * len(src_ids))
             for old, new, name, domain, src_country, city in _q(
                 con,
-                "SELECT ms.old, m.id, m.name, m.domain, m.country,"  # noqa: S608  # nosec B608 # only placeholders are interpolated
-                " (SELECT sm.city FROM main.source_metadata sm WHERE sm.source_id = m.id)"
+                # The country and the city as bytes: a stored value that is not UTF-8 would stop the whole import where it is read.
+                "SELECT ms.old, m.id, m.name, m.domain,"  # noqa: S608  # nosec B608 # only placeholders are interpolated
+                " CASE WHEN typeof(m.country) = 'text' THEN CAST(m.country AS BLOB) END,"
+                " (SELECT CAST(sm.city AS BLOB) FROM main.source_metadata sm WHERE sm.source_id = m.id AND typeof(sm.city) = 'text')"
                 " FROM temp.map_sources ms"
                 f" JOIN main.sources m ON m.id = ms.new WHERE ms.old IN ({smarks})",
                 src_ids,
             ):
-                local_src[int(old)] = (int(new), name, domain, src_country if isinstance(src_country, str) else None, city_text(city))
+                local_src[int(old)] = (int(new), name, domain, _utf8_or_none(src_country), city_text(_utf8_or_none(city)))
         planned = []
         for (aid, kw_inputs, www_inputs, sid, title, content, compressed, lang, detected,
              published, created, country, ahash) in rows:

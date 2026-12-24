@@ -24,6 +24,7 @@ a re-index or another writer job is using the library, and it stops at the next 
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import threading
@@ -34,6 +35,8 @@ from typing import Any
 
 from sqlalchemy.engine import Connection, Engine
 
+from src.database.corpus_lease import corpus_lease
+from src.database.library_generation import StaleLibraryError
 from src.database.writer import write_lock
 from src.jobs.background import BackgroundJob, Framed, JobContext, register_job
 from src.monitoring.secret_scrub import log_failure
@@ -93,20 +96,33 @@ def _write_state(conn: Connection, st: dict[str, Any]) -> None:
 # ------------------------------------------------------------------------------------------------------------- the walk
 
 
+def _text(value: bytes | None) -> str | None:
+    try:
+        return value.decode("utf-8") if value else None
+    except UnicodeDecodeError:
+        return None
+
+
 def _source_places(conn: Connection) -> list[tuple[int, str | None, str | None]]:
     """Each source that has a country or a city to give: by the writers' own rule, in the country form this store keeps."""
     from src.analytics.store import city_text, mention_country
     from src.database.country_form import CountryCode
 
     kind = CountryCode()
+    codes: dict[bytes | None, str | None] = {None: None}
     rows = []
+    # As bytes: one stored value that is not UTF-8 (a damaged or forged backup) must not stop the walk or the check.
     for sid, country, city in conn.exec_driver_sql(
-        "SELECT s.id, s.country, m.city FROM sources s LEFT JOIN source_metadata m ON m.source_id = s.id"
-    ):
-        known = kind.process_result_value(country, conn.dialect) if isinstance(country, str) else None
-        code = kind.process_bind_param(mention_country(known, None), conn.dialect)
-        if code or city_text(city):
-            rows.append((int(sid), code, city_text(city)))
+        "SELECT s.id, CASE WHEN typeof(s.country) = 'text' THEN CAST(s.country AS BLOB) END,"
+        " CASE WHEN typeof(m.city) = 'text' THEN CAST(m.city AS BLOB) END"
+        " FROM sources s LEFT JOIN source_metadata m ON m.source_id = s.id"
+    ).fetchall():
+        if country not in codes:
+            known = kind.process_result_value(_text(country), conn.dialect)
+            codes[country] = kind.process_bind_param(mention_country(known, None), conn.dialect)
+        town = city_text(_text(city))
+        if codes[country] or town:
+            rows.append((int(sid), codes[country], town))
     return rows
 
 
@@ -123,36 +139,41 @@ def _load_places(conn: Connection) -> None:
 #: The mention's source: its own copy, or its article's for a row written before the mention carried one.
 _SOURCE = "COALESCE(source_id, (SELECT a.source_id FROM articles a WHERE a.id = article_id))"
 
+#: A mention the fill has something for. A city only beside its own source's country: a source that moved country since must not
+#: give an old mention its new city.
+_HAS = "(m.country IS NULL OR p.country = m.country)"
+_FILLABLE = (
+    f"EXISTS (SELECT 1 FROM {_PLACE} p WHERE p.id = {_SOURCE}"  # nosec B608 # module constants only
+    f" AND ((m.country IS NULL AND p.country IS NOT NULL) OR (m.city IS NULL AND p.city IS NOT NULL AND {_HAS})))"
+)
+
 _MISSING_SQL = (
-    "SELECT COALESCE(SUM(country IS NULL), 0), COALESCE(SUM(city IS NULL), 0) FROM keyword_mentions_all WHERE id > ? AND id <= ?"
+    "SELECT COALESCE(SUM(m.country IS NULL), 0), COALESCE(SUM(m.city IS NULL), 0),"  # nosec B608 # module constants only
+    f" COALESCE(SUM(CASE WHEN m.country IS NULL OR m.city IS NULL THEN {_FILLABLE} ELSE 0 END), 0)"
+    " FROM keyword_mentions_all m WHERE m.id > ? AND m.id <= ?"
 )
 
 _FILL_SQL = (
     "UPDATE keyword_mentions AS m SET"  # nosec B608 # module constants only
     f" country = COALESCE(country, (SELECT p.country FROM {_PLACE} p WHERE p.id = {_SOURCE})),"
-    # A city only beside its own source's country: a source that moved country since must not give an old mention its new city.
-    f" city = COALESCE(city, (SELECT p.city FROM {_PLACE} p WHERE p.id = {_SOURCE}"
-    " AND (m.country IS NULL OR p.country = m.country)))"
-    " WHERE id > ? AND id <= ? AND (country IS NULL OR city IS NULL)"
-    f" AND EXISTS (SELECT 1 FROM {_PLACE} p WHERE p.id = {_SOURCE}"
-    " AND ((m.country IS NULL AND p.country IS NOT NULL) OR (m.city IS NULL AND p.city IS NOT NULL"
-    " AND (m.country IS NULL OR p.country = m.country))))"
+    f" city = COALESCE(city, (SELECT p.city FROM {_PLACE} p WHERE p.id = {_SOURCE} AND {_HAS}))"
+    f" WHERE id > ? AND id <= ? AND (country IS NULL OR city IS NULL) AND {_FILLABLE}"
 )
 
 
-def _window(conn: Connection, st: dict[str, Any], hi: int, most: int) -> dict[str, Any]:
-    """One window ``(cursor, hi]``: fill it and store the new position, in one transaction the caller opened. Cut shorter when
-    more than ``most`` values are missing in it: the walk leaves a filled stretch with a window grown on rows it only read."""
-    span = (int(st["cursor"]), hi)
-    before = conn.exec_driver_sql(_MISSING_SQL, span).one()
-    if max(before) > most and hi - span[0] > MIN_WINDOW:
-        hi = span[0] + max(MIN_WINDOW, (hi - span[0]) * most // max(before))
-        span = (span[0], hi)
-        before = conn.exec_driver_sql(_MISSING_SQL, span).one()
+def _window(conn: Connection, st: dict[str, Any], hi: int, most: int) -> tuple[dict[str, Any], int]:
+    """One window ``(cursor, hi]``: fill it and store the new position, in one transaction the caller opened. Cut shorter while more
+    than ``most`` mentions in it can be filled: the walk leaves a stretch with nothing to fill with a window grown on rows it only
+    read. Returns the new state and how many mentions were filled."""
+    lo = int(st["cursor"])
+    before = conn.exec_driver_sql(_MISSING_SQL, (lo, hi)).one()
+    while before[2] > most and hi - lo > MIN_WINDOW:
+        hi = lo + max(MIN_WINDOW, min((hi - lo) // 2, (hi - lo) * most // int(before[2])))
+        before = conn.exec_driver_sql(_MISSING_SQL, (lo, hi)).one()
     after = before
-    if before[0] or before[1]:
-        conn.exec_driver_sql(_FILL_SQL, span)
-        after = conn.exec_driver_sql(_MISSING_SQL, span).one()
+    if before[2]:
+        conn.exec_driver_sql(_FILL_SQL, (lo, hi))
+        after = conn.exec_driver_sql(_MISSING_SQL, (lo, hi)).one()
     out = {
         **st, "cursor": hi,
         "countries": st["countries"] + int(before[0]) - int(after[0]),
@@ -162,7 +183,7 @@ def _window(conn: Connection, st: dict[str, Any], hi: int, most: int) -> dict[st
     if hi >= st["end"]:
         out["finished_at"] = datetime.now(UTC).isoformat(timespec="seconds")
     _write_state(conn, out)
-    return out
+    return out, int(before[2]) - int(after[2])
 
 
 def _end_read(conn: Connection) -> None:
@@ -185,6 +206,14 @@ def _taken() -> str | None:
         return why
     if an_import_holds():
         return "import_running"
+    try:
+        from src.ingest.import_job import get_import_manager
+
+        # The newsletter import holds a lease only around each chunk it writes, and its closing work holds none.
+        if (get_import_manager().status() or {}).get("state") == "running":
+            return "import_running"
+    except Exception:  # noqa: BLE001 - cannot tell
+        return "import_unreadable"
     try:
         from src.analytics.reindex_job import get_reindex_manager
         from src.database.corpus_lease import active_leases
@@ -215,31 +244,36 @@ def fill_missing_places(engine: Engine, ctx: JobContext | None = None) -> dict[s
                 if ctx is not None and ctx.stopping:
                     ended = "stopping"
                     break
-                taken = _taken()
-                if taken:
-                    ended = taken
-                    break
-                hi, was = min(st["end"], int(st["cursor"]) + size), st
-                with write_lock(), conn.begin():
-                    t0 = time.monotonic()
-                    st = _window(conn, st, hi, most)
-                took = time.monotonic() - t0
-                filled = max(st["countries"] - was["countries"], st["cities"] - was["cities"])
+                lo = int(st["cursor"])
+                # The lease before the question: what swaps the library's file (an encryption, a repair) waits for it, and whatever
+                # began before it is seen by the question.
+                with corpus_lease("mention-places"):
+                    taken = _taken()
+                    if taken:
+                        ended = taken
+                        break
+                    with write_lock(), conn.begin():
+                        t0 = time.monotonic()
+                        st, filled = _window(conn, st, min(st["end"], lo + size), most)
+                    took = time.monotonic() - t0
+                pace, span = HOLD_TARGET_S / max(took, 1e-3), int(st["cursor"]) - lo
                 if filled:
-                    most = max(MIN_WINDOW, min(MAX_WINDOW, 2 * most, max(most // 2, int(filled * HOLD_TARGET_S / max(took, 1e-3)))))
+                    most = max(MIN_WINDOW, min(MAX_WINDOW, 2 * most, max(most // 2, int(filled * pace))))
                 if ctx is not None:
                     share = 100 if st["finished_at"] else min(99, 100 * int(st["cursor"]) // max(1, int(st["end"])))
                     ctx.set_progress(done=share, total=100, detail=Framed(FRAME_CHECKED.format(percent=share), FRAME_CHECKED, percent=share))
-                # At most twice the last window, so one served from the cache cannot open the next one far past the target.
-                size = max(MIN_WINDOW, min(MAX_WINDOW, 2 * size, int(size * HOLD_TARGET_S / max(took, 1e-3))))
+                # At most twice what the last window walked, so one served from the cache cannot open the next far past the target,
+                # and one that was cut does not have its rows read again and again.
+                size = max(MIN_WINDOW, min(MAX_WINDOW, 2 * span, int(span * pace)))
                 if not st["finished_at"]:
                     time.sleep(min(took, HOLD_TARGET_S) * _REST)
         finally:
-            _end_read(conn)
-            conn.exec_driver_sql(f"DROP TABLE IF EXISTS {_PLACE}")
-            _end_read(conn)
+            with contextlib.suppress(StaleLibraryError):  # the file was swapped: the connection, and the table in it, are gone
+                _end_read(conn)
+                conn.exec_driver_sql(f"DROP TABLE IF EXISTS {_PLACE}")
+                _end_read(conn)
             with _check_lock:
-                _checked["bind"] = None  # what was missing before this run says nothing about now
+                _checked.update(bind=None, run=_checked["run"] + 1)  # what was missing before this run says nothing about now
             if st["countries"] + st["cities"] != filled_before:
                 _refresh_readers()
     return {"ended": ended, **st}
@@ -271,11 +305,11 @@ _CHECK_RUN_ROWS = 200
 #: The index is NAMED: with few distinct countries the planner prefers a scan, and on a library with nothing missing a scan reads
 #: every mention before it can say so. The table itself, because a view takes no index hint.
 FIRST_MISSING_SQL = (
-    "SELECT DISTINCT source_id FROM"
-    " (SELECT source_id FROM keyword_mentions INDEXED BY ix_mention_country WHERE country IS NULL LIMIT ?)"
+    f"SELECT DISTINCT source_id FROM (SELECT {_SOURCE} AS source_id"  # nosec B608 # module constants only
+    " FROM keyword_mentions INDEXED BY ix_mention_country WHERE country IS NULL LIMIT ?)"
 )
-_OF_ARTICLE_SQL = "SELECT DISTINCT source_id FROM keyword_mentions_all WHERE article_id = ? AND country IS NULL"
-_RUN_SQL = "SELECT DISTINCT source_id FROM keyword_mentions_all WHERE id > ? AND id <= ? AND country IS NULL"
+_OF_ARTICLE_SQL = f"SELECT DISTINCT {_SOURCE} FROM keyword_mentions_all WHERE article_id = ? AND country IS NULL"  # nosec B608 # constants
+_RUN_SQL = f"SELECT DISTINCT {_SOURCE} FROM keyword_mentions_all WHERE id > ? AND id <= ? AND country IS NULL"  # nosec B608 # constants
 
 
 def _has_index(conn: Connection, name: str) -> bool:
@@ -284,9 +318,14 @@ def _has_index(conn: Connection, name: str) -> bool:
 
 
 def _import_samples(conn: Connection) -> Iterator[int]:
-    """The first, a middle and the last article of each of the newest imports, by the record each import keeps of its rows."""
+    """The first, a middle and the last article of each import, by the record each keeps of its rows: of every import, or of the
+    newest and an even spread of the others when they are very many."""
     edge = "SELECT row_id FROM merged_rows WHERE batch_id = ? AND table_name = 'articles' AND row_id >= ? ORDER BY row_id {} LIMIT 1"
-    for (batch,) in conn.exec_driver_sql("SELECT id FROM merge_batches ORDER BY id DESC LIMIT ?", (_CHECK_BATCHES,)).fetchall():
+    batches = [int(b) for (b,) in conn.exec_driver_sql("SELECT id FROM merge_batches ORDER BY id DESC").fetchall()]
+    if len(batches) > _CHECK_BATCHES:
+        newest, rest, n = batches[: _CHECK_BATCHES // 2], batches[_CHECK_BATCHES // 2 :], _CHECK_BATCHES // 2
+        batches = newest + [rest[i * len(rest) // n] for i in range(n)]
+    for batch in batches:
         first = conn.exec_driver_sql(edge.format("ASC"), (batch, 0)).scalar()
         if first is None:
             continue
@@ -297,8 +336,8 @@ def _import_samples(conn: Connection) -> Iterator[int]:
 
 def missing_found(conn: Connection) -> bool:
     """Whether a mention without a country, of a source that has one, turns up in a bounded read (tens of thousands of rows
-    whatever the library's size). It can miss a small stretch left by a re-index that was cut short; an import is met by its own
-    record."""
+    whatever the library's size). An import is met by its own record (a small old one among more than 400 can be missed), and so
+    can a small stretch left by a re-index that was cut short."""
     placed = {sid for sid, country, _city in _source_places(conn) if country}
     if not placed:
         return False
@@ -316,7 +355,8 @@ def missing_found(conn: Connection) -> bool:
 
 _CHECK_TTL_S = 600.0
 _check_lock = threading.Lock()
-_checked: dict[str, Any] = {"bind": None, "at": 0.0, "found": False}
+_checking = threading.Lock()
+_checked: dict[str, Any] = {"bind": None, "at": 0.0, "found": False, "run": 0}
 
 
 def _needed(conn: Connection, st: dict[str, Any] | None) -> bool:
@@ -324,11 +364,18 @@ def _needed(conn: Connection, st: dict[str, Any] | None) -> bool:
         return True  # begun and not finished: offered until it is
     now = time.monotonic()
     with _check_lock:
+        run, found = _checked["run"], _checked["bind"] is conn.engine and bool(_checked["found"])
         if _checked["bind"] is conn.engine and now - _checked["at"] < _CHECK_TTL_S:
-            return bool(_checked["found"])
-    found = missing_found(conn)
+            return found
+    if not _checking.acquire(blocking=False):
+        return found  # another request is looking: the last answer until it has one
+    try:
+        found = missing_found(conn)
+    finally:
+        _checking.release()
     with _check_lock:
-        _checked.update(bind=conn.engine, at=now, found=found)
+        if _checked["run"] == run:  # a fill that ended meanwhile made this answer old
+            _checked.update(bind=conn.engine, at=now, found=found)
     return found
 
 
