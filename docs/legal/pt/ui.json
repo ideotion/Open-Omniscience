@@ -16,7 +16,7 @@
   "error": "Não foi possível carregar os documentos jurídicos.",
   "decline_refused": "O aplicativo recusou desinstalar a partir desta solicitação: ele só aceita isso a partir da sua própria página de primeira execução. Recarregue esta página e tente de novo.",
   "update_heading": "Os documentos jurídicos mudaram",
-  "update_what": "O que mudou: a política de privacidade e as menções legais indicam agora que sítios a aplicação contacta depois de aceitar ficar online, e o que lhes envia; a versão 1.0 referia apenas as suas próprias fontes.",
+  "update_what": "O que mudou: a política de privacidade e as menções legais indicam agora que sítios a aplicação contacta depois de o utilizador aceitar ficar online, e o que lhes envia; a versão 1.0 referia apenas as suas próprias fontes.",
   "update_same": "A forma como a aplicação se liga não mudou e as suas escolhas de rede mantêm-se. Escolha “Agora não” para abrir a aplicação sem aceitar; ela voltará a perguntar no próximo arranque.",
   "update_later_btn": "Agora não"
 }
