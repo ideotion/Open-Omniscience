@@ -28,9 +28,8 @@ _ROOT = Path(__file__).resolve().parent.parent
 _STATIC = _ROOT / "src" / "static"
 #: Everything on the server that opens the network, by the function it sits in.
 _SERVER = {
-    ("src/api/system.py", "set_network_mode"), ("src/api/system.py", "unattended_start"),
-    ("src/api/system.py", "set_network_mode_route"),   # row 1337: the same address, which hands on to set_network_mode
-    ("src/api/system.py", "go_online_unless_stopped_since"),   # row 1410: the release run, refused once airplane mode was asked for
+    ("src/api/system.py", "set_network_mode_route"), ("src/api/system.py", "set_network_mode"),
+    ("src/api/system.py", "unattended_start"), ("src/api/system.py", "go_online_unless_stopped_since"),
     ("src/api/scheduler.py", "_start_opening_the_network"), ("src/api/scheduler.py", "scheduler_start"),
     ("src/api/scheduler.py", "scheduler_run_now"), ("src/monitoring/release_run.py", "_arm_soak"),
 }
@@ -39,8 +38,7 @@ _OPENERS = re.compile(r"clear_kill_switch\w*|_start_opening_the_network|set_netw
 _ADDRESS = re.compile(r"/api/(?:(system/network|system/unattended/start|scheduler/start|scheduler/run-now|system/egress-window)"
                       r"|diagnostics/(release-run(?:/resume)?))(?![\w/-])")
 #: Every page function that names one. "asks": awaits ensureOnline and stops on anything but a yes. "step": inside the consent
-#: step itself. "reads" / "goes offline": opens nothing, which its test below checks from the call's own options. "names": a table
-#: or a comparison of addresses, never a call (row 1337: oo-token.js looks at the requests the pages send).
+#: step itself. "reads" / "goes offline": opens nothing, which its test below checks from the call's own options.
 _PAGE = {
     ("app-backup.js", "firstRun", "scheduler/run-now"): "asks",
     ("app-backup.js", "panicWipe", "system/network"): "reads",
@@ -66,10 +64,6 @@ _PAGE = {
     ("simple/simple.js", "goOnline", "system/network"): "reads",
     ("taskmanager.js", "postResumeAll", "system/network"): "reads",
     ("taskmanager.js", "loadEgress", "system/egress-window"): "reads",
-    **{("oo-token.js", "?", address): "names" for address in (
-        "system/network", "system/unattended/start", "scheduler/start", "scheduler/run-now", "system/egress-window", "release-run",
-        "release-run/resume")},
-    ("oo-token.js", "wrap", "system/network"): "names",
 }
 
 
@@ -130,10 +124,8 @@ def test_every_page_function_that_reaches_the_network_switch_is_known():
     for (rel, name, address), kind in _PAGE.items():
         for call in sites[(rel, name, address)]:
             sends = re.match(r"""[^"']*["'],\s*\{\s*method\s*:""", call)
-            if kind == "names":
-                assert re.match(r"""[^"']*["'](?:: 1\b| &&| \?)""", call), f"{rel} calls {address}: {call}"
-            elif kind == "reads":
-                assert re.match(r"""[^"']*["'](?:\)|, \{ ?(?:polled|ooNow): true ?\}\))""", call), f"{name} names {address} with options of its own: {call}"
+            if kind == "reads":
+                assert re.match(r"""[^"']*["'](?:\)|, \{ polled: true \}\)|, \{ooNow: true\}\))""", call), f"{name} names {address} with options of its own: {call}"
             else:
                 assert sends, f"{name}: the call's options are written where this test can read them: {call}"
                 opens = re.search(r"(?:online|open)\s*:\s*true", call)
