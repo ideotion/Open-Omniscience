@@ -22,6 +22,7 @@ import pytest
 
 from src.law import track
 from tests.js_source_helper import function_source
+from tests.node_program import node_file
 
 ROOT = Path(__file__).resolve().parents[1]
 QUICK = 1.5  # seconds of CPU; the slowest shape found within the bounds took 0.44 s
@@ -213,7 +214,7 @@ def _node_render(fn_file: str, fn_name: str, diff: str) -> str:
         + function_source(js, fn_name) + "\n"
         f"console.log(JSON.stringify({fn_name}(process.argv[1])));"
     )
-    out = subprocess.run(["node", "-e", script, diff], capture_output=True, text=True, encoding="utf-8", timeout=60, check=True)
+    out = subprocess.run(["node", node_file(script), diff], capture_output=True, text=True, encoding="utf-8", timeout=60, check=True)
     return json.loads(out.stdout)
 
 

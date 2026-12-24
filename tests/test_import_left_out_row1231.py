@@ -18,6 +18,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.node_program import node_file
+
 _ROOT = Path(__file__).resolve().parents[1]
 _APP = _ROOT / "src" / "static" / "app-backup.js"
 WRONG = (
@@ -65,7 +67,7 @@ console.log(JSON.stringify(out));
 def drawn() -> dict:
     if not shutil.which("node"):
         pytest.skip("node is not installed")
-    proc = subprocess.run(["node", "-e", _NODE, str(_APP)], capture_output=True, text=True, timeout=60, check=True)
+    proc = subprocess.run(["node", node_file(_NODE), str(_APP)], capture_output=True, text=True, timeout=60, check=True)
     got = json.loads(proc.stdout)
     assert "error" not in got, got
     return got

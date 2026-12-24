@@ -24,6 +24,7 @@ from src.database.models import Base, LawDocument
 from src.law import track as law_track
 from tests._app_engine import app_sqlite_engine
 from tests.js_source_helper import function_source, read_static
+from tests.node_program import node_file
 
 _LOCALES = Path(__file__).resolve().parents[1] / "src" / "static" / "locales"
 _KEYS = (
@@ -111,7 +112,7 @@ def test_no_robots_verdict_is_labelled_a_failure():
         + function_source(js, "lawVerdictLabel")
         + "\nconsole.log(JSON.stringify([lawVerdictLabel('robots_blocked'), lawVerdictLabel('robots_unread')]));"
     )
-    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True).stdout  # noqa: S607
+    out = subprocess.run(["node", node_file(script)], capture_output=True, text=True, encoding="utf-8", check=True).stdout  # noqa: S607
     blocked, unread = json.loads(out)
     assert blocked == "blocked by the site's robots.txt"
     assert unread == "robots.txt not readable"
