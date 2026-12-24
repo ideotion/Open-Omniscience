@@ -70,6 +70,13 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   This is in 0.2.0 to 0.7.0.
 - **Airplane mode after pressing Update**: If you switch airplane mode on after pressing Update, the update still
   downloads once the app closes. This is in 0.6.0 and 0.7.0. A fix is planned for 0.8.
+- **Publication times lost on some pages**: an article whose web address contains a full date (such as /2026/12/20/)
+  is stored with that date at 00:00 UTC, even when its page states the exact time. The stored time can be from about
+  14 hours late to 36 hours early, and where the date in the address is not the publication day, the article is filed
+  under the wrong day. A page that gives its time only in JSON-LD or a `<time>` element also loses the time and keeps
+  the day. "Who was first" statements (the echoed-story card, a source's novelty, a claim's timeline) can therefore
+  name the wrong outlet: do not rely on them for articles of the same day. In 0.2.0 to 0.5.0 every publication time is
+  00:00.
 - **Windows shortcuts after an uninstall** (row 1296): On Windows, the app's own uninstall (from Settings, or by
   declining the legal terms at first launch) leaves the two shortcuts the installer made, Open Omniscience on the
   Desktop and in the Start menu. They point at the removed folder and can be deleted by hand; running install.ps1
