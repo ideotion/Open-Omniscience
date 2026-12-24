@@ -600,7 +600,8 @@ class _Reader:
 
     Every read starts at the chunk's own ids (``temp.part_chunk``, ``CROSS JOIN``: SQLite keeps that order) and looks each one up (row
     1501). Left to choose, SQLite read the backup's whole table for every chunk, and the ``+`` keeps it from starting at the list of
-    first rows instead."""
+    first rows instead. It counts on the staged copy holding no planner statistics (``staged_key.disarm_staged``, row 1500): with false
+    ones a pinned lookup of ``inc.articles`` could still be a scan."""
 
     def __init__(self, con: Any, plan: dict, www: bool) -> None:
         self.con = con

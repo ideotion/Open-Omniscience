@@ -212,6 +212,35 @@ def test_every_read_of_a_chunk_starts_at_the_chunk_and_scans_no_table_of_the_bac
     for sql, plan in plans.items():
         scans = [step for step in plan if step.startswith("SCAN")]
         assert scans[0].startswith("SCAN pc") and set(scans[1:]) <= {"SCAN q"}, (sql, plan)
+        # Each article's rows by the article alone: with the list of first rows in the lookup too, every one of them is tried per article.
+        assert not [step for step in plan if step.startswith("SEARCH x") and "rowid=?" in step], (sql, plan)
+
+
+def test_the_first_of_two_equal_links_and_dates_is_kept_in_the_backups_order():
+    from src.database.models import Base
+
+    con = sqlite3.connect(":memory:")
+    con.execute("ATTACH DATABASE ':memory:' AS inc")
+    for table in ("article_links", "article_mentioned_dates"):
+        cols = ", ".join(c.name for c in Base.metadata.tables[table].columns if c.name != "id")
+        con.execute(f"CREATE TABLE inc.{table} (id INTEGER PRIMARY KEY, {cols})")
+        con.execute(f"CREATE INDEX inc.ix_{table} ON {table} (article_id)")
+    con.executemany(
+        "INSERT INTO inc.article_links (id, article_id, url, position, link_text) VALUES (?, ?, ?, ?, ?)",
+        [(9, 2, "u", 1, "later twin"), (4, 2, "u", 1, "first"), (7, 2, "u", 2, "other place"), (3, 5, "v", None, "no place"), (2, 8, "w", 1, "not asked")],
+    )
+    con.executemany(
+        "INSERT INTO inc.article_mentioned_dates (id, article_id, mentioned_on, precision, snippet) VALUES (?, ?, ?, ?, ?)",
+        [(6, 5, "2026-01-01", "day", "later twin"), (1, 5, "2026-01-01", "day", "first"), (8, 2, "2026-01-01", "day", "other article")],
+    )
+    reader = part_import._Reader(con, {}, True)
+    reader._ids_table([5, 2])
+    new_of = {2: 20, 5: 50}
+    links = reader.rows("article_links", [5, 2], new_of, "now")
+    assert [(r["article_id"], r["link_text"]) for r in links] == [(20, "first"), (20, "other place"), (50, "no place")]
+    dates = reader.rows("article_mentioned_dates", [5, 2], new_of, "now")
+    assert [(r["article_id"], r["snippet"]) for r in dates] == [(20, "other article"), (50, "first")]
+    con.close()
 
 
 @posix_only
