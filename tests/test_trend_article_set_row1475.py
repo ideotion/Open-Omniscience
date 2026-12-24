@@ -116,10 +116,10 @@ def test_the_running_week_is_partly_counted():
     monday = date(2025, 1, 6)
     points = [{"date": "2025-W01", "count": 1}, {"date": "2025-W02", "count": 1}]
     for d in range(7):
-        assert q.part_counted_buckets(points, bucket="week", today=monday + timedelta(days=d)) == ["2025-W02"]
-    assert q.part_counted_buckets(points, bucket="week", today=monday + timedelta(days=7)) == []
-    assert q.part_counted_buckets([{"date": "2025-01", "count": 1}], bucket="month", today=monday) == ["2025-01"]
-    assert q.part_counted_buckets([{"date": "2025-01-06", "count": 1}], bucket="day", today=monday) == []
+        assert q.part_counted_buckets(points, bucket="week", today=[monday + timedelta(days=d)]) == ["2025-W02"]
+    assert q.part_counted_buckets(points, bucket="week", today=[monday + timedelta(days=7)]) == []
+    assert q.part_counted_buckets([{"date": "2025-01", "count": 1}], bucket="month", today=[monday]) == ["2025-01"]
+    assert q.part_counted_buckets([{"date": "2025-01-06", "count": 1}], bucket="day", today=[monday]) == []
 
 
 def test_a_concept_in_several_languages_is_kept_to_the_set(store, monkeypatch):
@@ -140,3 +140,34 @@ def test_a_concept_in_several_languages_is_kept_to_the_set(store, monkeypatch):
     assert {k: (v["articles"], sum(p["count"] for p in v["points"])) for k, v in two["by_language"].items()} == {
         "en": (2, 5), "fr": (1, 5)}
     assert none["points"] == [] and none["articles"] == 0
+
+
+def test_a_large_set_gives_the_figures_a_small_one_gives(store, monkeypatch):
+    c, ids = store
+    small = [_trend(c, query="strike"), _trend(c, article_ids=f"{ids[0]},{ids[2]}", bucket="day")]
+    monkeypatch.setattr(q, "_SET_LOOKUP_MAX", 0)
+    assert [_trend(c, query="strike"), _trend(c, article_ids=f"{ids[0]},{ids[2]}", bucket="day")] == small
+
+
+def test_every_article_named_gives_the_library_figures(store):
+    c, ids = store
+    whole, named = _trend(c), _trend(c, article_ids=",".join(map(str, ids)))
+    assert {k: named[k] for k in whole} == whole
+
+
+def test_set_aside_articles_are_not_in_the_number(store):
+    c, ids = store
+    db = next(app.dependency_overrides[get_db]())
+    db.get(Article, ids[3]).quarantined = True
+    db.commit()
+    db.close()
+    out = _trend(c, query="harbour", include_quarantined=True)
+    assert (out["set_size"], out["articles"], out["total"]) == (3, 3, 1 + 2 + 3)
+
+
+def test_a_bad_date_or_id_is_refused_or_left_out(store):
+    c, ids = store
+    assert c.get("/api/insights/trend", params={"term": "harbour", "query": "x", "start_date": "2025-13-01"}).status_code == 400
+    assert _trend(c, article_ids=f"{'9' * 5000},{ids[0]}")["set_size"] == 1
+    r = c.get("/api/articles", params={"ids": f"{'9' * 5000},{ids[0]}"})
+    assert r.status_code == 200 and r.json()["total"] == 1

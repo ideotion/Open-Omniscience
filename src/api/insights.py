@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import dataclasses
 import logging
 import os as _os
 import threading as _threading
@@ -2941,17 +2942,27 @@ def _trend_set(
     literal_cap: int | None, adv: AdvancedSearch,
 ) -> tuple[str | None, list[int] | None]:
     """Row 1475: the article set a trend is asked for: ``("set", ids)``, ``("library", None)`` when the set cannot be
-    listed (more than ``_TREND_SET_MAX`` articles, or not within the exact count's time), or ``(None, None)`` when the
+    listed (more than ``_TREND_SET_MAX`` articles, or not within the exact count's time and memory), or ``(None, None)`` when the
     request names no set at all. EVERY match, not the best-ranked few the other lenses read: a chart over the newest or
     most relevant articles alone would draw a rise or a fall nobody measured."""
     if article_ids:
-        ids = {int(t) for t in article_ids.split(",") if t.strip().isdecimal()}
+        ids = {int(t) for t in article_ids.split(",") if t.strip().isdecimal() and len(t.strip()) < 20}
         return ("set", sorted(ids)) if len(ids) <= _TREND_SET_MAX else ("library", None)
     # How words are read is not a filter: on its own it names no set.
     if not (any((query, source, start_date, end_date, language))
             or set(adv.to_dict()) - {"exact", "near", "lang_basis", "include_quarantined"}):
         return None, None
-    from src.api.main import _query_articles, _query_expander, _search_count_deadline_s
+    from src.api.main import (
+        _query_articles,
+        _query_expander,
+        _search_count_deadline_s,
+        _validate_date,
+    )
+
+    _validate_date(start_date, "start_date")
+    _validate_date(end_date, "end_date")
+    # Set-aside articles are in no trend, so they are not in the number the page gives either.
+    adv = dataclasses.replace(adv, include_quarantined=False)
 
     def resolve():
         expander = _query_expander(query, enabled=expand and not adv.exact, ui_lang=ui_lang, senses=sense, cap=literal_cap)
@@ -3042,7 +3053,7 @@ def insights_trend(
     )
     ranged = scope == "set" and not article_ids
     out["part_counted"] = q.part_counted_buckets(
-        out["points"], bucket=bucket, today=date.today(),
+        out["points"], bucket=bucket, today={date.today(), datetime.now(UTC).date()},
         start=_day_or_none(start_date) if ranged else None, end=_day_or_none(end_date) if ranged else None,
     )
     if scope is not None:

@@ -279,8 +279,16 @@ GROUPS.trendset = async () => {
   assert.ok(/whole library/.test(M._anTrendScopeText({ scope: "library" })));
   assert.strictEqual(M._anTrendScopeText({}), "");
   // the coverage bars beside a price: a week key ("2026-W51") has its place on the axis
-  const bars = (vol) => (M.commodityOverlaySvg(PRICES, vol, "USD/kg").match(/fill="var\(--muted\)" fill-opacity/g) || []).length;
-  assert.strictEqual(bars([{ date: "2025-W02", count: 3 }, { date: "2025-W03", count: 1 }]), 2);
+  const bars = (vol) => (M.commodityOverlaySvg(PRICES, vol, "USD/kg").match(/fill="var\(--muted\)" fill-opacity="[^"]*"/g) || []).map((m) => m.slice(-5, -1));
+  assert.deepStrictEqual(bars([{ date: "2025-W02", count: 3 }, { date: "2025-W03", count: 1, part: true }]), ["0.30", "0.12"]);
+  // a set the server could not list for the term is not asked for again for each related word
+  trendHosts();
+  H.respond = (u) => Promise.resolve(u.startsWith("/api/insights/trend")
+    ? { resolved: true, points: [{ date: "2026-W51", count: 9 }], articles: 7, scope: "library" } : { nodes: [{ id: "ice" }] });
+  M.state()._anTrend.key = null; H.api = [];
+  await M.renderAnTrend(new URLSearchParams("query=climate&langs=fr&expand=false"));
+  const last = new URLSearchParams(H.api.filter((u) => u.startsWith("/api/insights/trend")).pop().split("?")[1]);
+  assert.deepStrictEqual([last.get("term"), last.get("query"), last.get("langs"), last.get("expand")], ["ice", null, null, "false"]);
 };
 
 // U-6. Under rtl an svg inherits the page direction, and every text-anchor flips: the

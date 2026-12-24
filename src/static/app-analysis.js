@@ -620,7 +620,7 @@
         ]);
         if (stale()) return;
         const prices = (pd && pd.prices) || [];
-        const vol = (td && td.resolved) ? (td.points || []) : [];
+        const vol = (td && td.resolved) ? ooTrendPoints(td).map((p) => ({ date: p.t, count: p.v, part: p.part })) : [];
         const scope = td ? { scope: td.scope, set_size: td.set_size } : null;
         const unit = c.unit || (prices[0] ? `${prices[0].currency}/${prices[0].unit}` : "");
         _anPriceLast = {symbol: c.symbol, name: c.name || c.symbol, prices, vol, unit,
@@ -665,7 +665,7 @@
       const t9 = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const P = (prices || []).map(p => ({t: Date.parse(p.observed_on), v: +p.price}))
         .filter(p => isFinite(p.t) && isFinite(p.v)).sort((a, b) => a.t - b.t);
-      const V = (vol || []).map(p => ({t: _trendBucketMs(p.date), v: +p.count}))  /* row 1475: a week key ("2026-W52") is no date to Date.parse */
+      const V = (vol || []).map(p => ({t: _trendBucketMs(p.date), v: +p.count, part: !!p.part}))  /* row 1475: a week key ("2026-W52") is no date to Date.parse */
         .filter(p => isFinite(p.t) && isFinite(p.v)).sort((a, b) => a.t - b.t);
       if (!P.length && !V.length) return `<div class="muted">${esc(t9("no data points yet"))}</div>`;
       const W = 660, H = 230, padL = 54, padR = 50, padT = 16, padB = 28;
@@ -685,7 +685,7 @@
       const bw = Math.max(2, Math.min(slot * 0.6, 16));
       const bars = V.map(p => {
         const cx = X(p.t), by = Yv(p.v), x0 = Math.max(padL, cx - bw / 2);
-        return `<rect x="${x0.toFixed(1)}" y="${by.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(0, baseY - by).toFixed(1)}" fill="var(--muted)" fill-opacity="0.30"></rect>`;
+        return `<rect x="${x0.toFixed(1)}" y="${by.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(0, baseY - by).toFixed(1)}" fill="var(--muted)" fill-opacity="${p.part ? "0.12" : "0.30"}"></rect>`;
       }).join("");
       // Price series (LEFT axis). RC08.6 / register L5 (2026-09-15) brings this
       // renderer under the SAME sparse rule the rest of the app already uses:
@@ -798,7 +798,7 @@
     function _anTrendScopeText(d) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((s2, v) => s2.replace(/\{(\w+)\}/g, (_m, k) => v[k]));
-      if (d && d.scope === "library") return t("This analysis holds too many articles to chart on their own: the chart counts the whole library, over all dates.");
+      if (d && d.scope === "library") return t("This analysis could not be charted on its own articles (too many, or too slow to list): the chart counts the whole library, over all dates.");
       return d && d.scope === "set" ? tf("Counted only in the articles analysed here ({n}).", {n: fmtNum(d.set_size, 0)}) : "";
     }
     async function renderAnTrend(p, now) {
@@ -837,8 +837,10 @@
         const rel = ((assoc && assoc.nodes) || []).map(n => n.label || n.id)
           .filter(x => x && x.toLowerCase() !== term.toLowerCase()).slice(0, 4);
         const palette = ["var(--ok)", "var(--warn)", "#6ea8fe", "#c084fc"];
+        // A set that could not be listed for the term is not asked for again: every line then counts the library.
+        const relSet = main && main.scope === "library" ? lens : set;
         const relTrends = await Promise.all(rel.map(rt =>
-          api(kwP("/api/insights/trend?bucket=week&term=" + encodeURIComponent(rt) + set)).catch((e) => { if (e && e.notRead) throw e; return null; })));
+          api(kwP("/api/insights/trend?bucket=week&term=" + encodeURIComponent(rt) + relSet)).catch((e) => { if (e && e.notRead) throw e; return null; })));
         if (_anTrend.key !== key) return;
         relTrends.forEach((rd, i) => {
           if (rd && rd.resolved && (rd.points || []).length)
@@ -989,7 +991,7 @@
       // none claims a comparison it cannot draw (its "no data points yet" is the note above).
       if (priced.length && counts.length) {
         const c = _anTrend.picked[priced[0]];
-        const cov = (counts[0].points || []).map(p => ({ date: p.t, count: p.v }));
+        const cov = (counts[0].points || []).map(p => ({ date: p.t, count: p.v, part: p.part }));
         dual.innerHTML = `<div class="hint"><b>${esc(t("Dual-axis"))}</b> — ${esc(priced[0])} · ${esc(t("Price × coverage"))} `
           + `<span class="muted">${esc(t("each on its own real-unit scale"))}</span></div>` + commodityOverlaySvg(c.prices, cov, c.unit);
       } else dual.innerHTML = "";

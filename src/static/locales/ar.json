@@ -1,6 +1,6 @@
 {
   "Counted only in the articles analysed here ({n}).": "محسوب فقط في المقالات المحللة هنا ({n}).",
-  "This analysis holds too many articles to chart on their own: the chart counts the whole library, over all dates.": "يضم هذا التحليل مقالات أكثر من أن يُرسم لها مخطط خاص بها: يحسب المخطط المكتبة كلها في جميع التواريخ.",
+  "This analysis could not be charted on its own articles (too many, or too slow to list): the chart counts the whole library, over all dates.": "تعذّر رسم مخطط لمقالات هذا التحليل وحدها (عددها كبير جدًا أو يستغرق سردها وقتًا طويلًا): يحسب المخطط المكتبة كلها في جميع التواريخ.",
   "Weeks that start on these dates are only partly counted (still running, or cut by the chosen dates), so a lower figure there is not a fall: {weeks}": "الأسابيع التي تبدأ في هذه التواريخ محسوبة جزئيًا فقط (ما زالت جارية أو تقطعها التواريخ المختارة)، لذا فإن انخفاض الرقم فيها ليس تراجعًا: {weeks}",
   "_meta": {
     "name": "Arabic",

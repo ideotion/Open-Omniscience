@@ -774,7 +774,7 @@
         '<span class="muted">\u2192 ' + Math.round(100 * (target[l] || 0)) + "%</span>" +
         (pace != null && pace < 1 ? ' <span class="muted" title="' + esc(t("Re-check cadence multiplier (1 = full speed)")) + '">\u00b7 ' + esc(t("pace")) + " " + fmtNum(pace, 2) + "</span>" : "") +
         "</b></div>";
-    }).join("") + '<div class="vnote">' + esc(t("Corpus share \u2192 target; over-represented languages are re-checked less often (pace < 1). A cadence nudge, never an exclusion \u2014 set in Settings.")) + "</div>";
+    }).join("") + '<div class="vnote">' + esc(t("Corpus share → target; over-represented languages are re-checked less often (pace < 1). A cadence nudge, never an exclusion — set in Settings.")) + "</div>";
   }
   function paintCoverage() {
     var el = $("cov-body");
@@ -782,7 +782,7 @@
     if (!_cov) {
       el.innerHTML = '<div class="muted">' + (_covState === "failed"
         ? esc(t("Coverage is unavailable right now.")) + ' <button class="tbtn" data-cov-read>' + esc(t("Retry")) + "</button>"
-        : esc(t("Loading coverage\u2026"))) + "</div>";
+        : esc(t("Loading coverage…"))) + "</div>";
       return;
     }
     var d = _cov, tot = d.totals || {}, tags = d.tags || [];

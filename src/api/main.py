@@ -2645,7 +2645,7 @@ def _article_id_set(
     (row 480). Reads the shared file only (an article in a library part is not in it; the callers say so)."""
     from src.api.fts_resolve import resolve_rows
 
-    asked = list(dict.fromkeys(int(x) for x in ids.split(",") if x.strip().isdecimal()))
+    asked = list(dict.fromkeys(int(x) for x in ids.split(",") if x.strip().isdecimal() and len(x.strip()) < 20))
     kept = asked[:_ID_SET_MAX]
     column = sort_by if sort_by == "source" or sort_by in _SORT_COLUMNS else None
     filters = _structured_filters(

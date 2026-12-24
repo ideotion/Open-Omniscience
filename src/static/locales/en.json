@@ -1,6 +1,6 @@
 {
   "Counted only in the articles analysed here ({n}).": "Counted only in the articles analysed here ({n}).",
-  "This analysis holds too many articles to chart on their own: the chart counts the whole library, over all dates.": "This analysis holds too many articles to chart on their own: the chart counts the whole library, over all dates.",
+  "This analysis could not be charted on its own articles (too many, or too slow to list): the chart counts the whole library, over all dates.": "This analysis could not be charted on its own articles (too many, or too slow to list): the chart counts the whole library, over all dates.",
   "Weeks that start on these dates are only partly counted (still running, or cut by the chosen dates), so a lower figure there is not a fall: {weeks}": "Weeks that start on these dates are only partly counted (still running, or cut by the chosen dates), so a lower figure there is not a fall: {weeks}",
   "_meta": {
     "name": "English",

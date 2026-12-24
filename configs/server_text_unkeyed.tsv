@@ -228,7 +228,6 @@ src/safety/data_location.py	7
 src/safety/data_volume.py	2
 src/safety/file_lock.py	3
 src/scheduler/capacity.py	2
-src/scheduler/coverage.py	2
 src/scheduler/memguard.py	1
 src/scheduler/memstop.py	2
 src/scheduler/pass_journal.py	1

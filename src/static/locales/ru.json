@@ -1,6 +1,6 @@
 {
   "Counted only in the articles analysed here ({n}).": "Подсчитано только в проанализированных здесь статьях ({n}).",
-  "This analysis holds too many articles to chart on their own: the chart counts the whole library, over all dates.": "В этом анализе слишком много статей для отдельного графика: график учитывает всю библиотеку за все даты.",
+  "This analysis could not be charted on its own articles (too many, or too slow to list): the chart counts the whole library, over all dates.": "График только по статьям этого анализа построить не удалось (их слишком много или их список составляется слишком долго): график учитывает всю библиотеку за все даты.",
   "Weeks that start on these dates are only partly counted (still running, or cut by the chosen dates), so a lower figure there is not a fall: {weeks}": "Недели, начинающиеся в эти даты, подсчитаны лишь частично (они ещё не закончились или обрезаны выбранными датами), поэтому более низкое значение там не означает спад: {weeks}",
   "_meta": {
     "name": "Russian",

@@ -1,6 +1,6 @@
 {
   "Counted only in the articles analysed here ({n}).": "ここで分析した記事だけで集計しています（{n}）。",
-  "This analysis holds too many articles to chart on their own: the chart counts the whole library, over all dates.": "この分析は記事が多すぎるため、単独のグラフにできません。グラフはライブラリ全体を全期間で集計しています。",
+  "This analysis could not be charted on its own articles (too many, or too slow to list): the chart counts the whole library, over all dates.": "この分析の記事だけではグラフにできませんでした（記事が多すぎるか、一覧の作成に時間がかかりすぎます）。グラフはライブラリ全体を全期間で集計しています。",
   "Weeks that start on these dates are only partly counted (still running, or cut by the chosen dates), so a lower figure there is not a fall: {weeks}": "これらの日付から始まる週は一部しか集計されていません（まだ途中か、選択した日付で区切られています）。そのため、そこで数値が低くても減少ではありません：{weeks}",
   "_meta": {
     "name": "Japanese",

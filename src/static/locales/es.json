@@ -1,6 +1,6 @@
 {
   "Counted only in the articles analysed here ({n}).": "Contado solo en los artículos analizados aquí ({n}).",
-  "This analysis holds too many articles to chart on their own: the chart counts the whole library, over all dates.": "Este análisis contiene demasiados artículos para un gráfico propio: el gráfico cuenta toda la biblioteca, en todas las fechas.",
+  "This analysis could not be charted on its own articles (too many, or too slow to list): the chart counts the whole library, over all dates.": "No se pudo hacer un gráfico solo con los artículos de este análisis (son demasiados o se tarda demasiado en listarlos): el gráfico cuenta toda la biblioteca, en todas las fechas.",
   "Weeks that start on these dates are only partly counted (still running, or cut by the chosen dates), so a lower figure there is not a fall: {weeks}": "Las semanas que empiezan en estas fechas solo están contadas en parte (siguen en curso o las cortan las fechas elegidas), así que una cifra más baja ahí no es una caída: {weeks}",
   "_meta": {
     "name": "Spanish",

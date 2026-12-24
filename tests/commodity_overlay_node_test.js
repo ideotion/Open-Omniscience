@@ -47,7 +47,7 @@ const overlay = new Function(
   + ' c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\\"":"&quot;","\'":"&#39;"}[c])));\n'
   + "const fmtNum = (x) => String(x);\n"
   + "const _SPARSE_BAR_MAX = " + THRESH + ";\n"
-  + extract("function commodityOverlaySvg(")
+  + extract("function _trendBucketMs(") + "\n" + extract("function commodityOverlaySvg(")
   + "\nreturn commodityOverlaySvg;"
 )({});
 

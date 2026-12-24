@@ -1,6 +1,6 @@
 {
   "Counted only in the articles analysed here ({n}).": "Hanya dihitung dalam artikel yang dianalisis di sini ({n}).",
-  "This analysis holds too many articles to chart on their own: the chart counts the whole library, over all dates.": "Analisis ini berisi terlalu banyak artikel untuk dibuatkan grafik sendiri: grafik menghitung seluruh perpustakaan, di semua tanggal.",
+  "This analysis could not be charted on its own articles (too many, or too slow to list): the chart counts the whole library, over all dates.": "Grafik dari artikel analisis ini saja tidak dapat dibuat (terlalu banyak, atau terlalu lama didaftar): grafik menghitung seluruh perpustakaan, di semua tanggal.",
   "Weeks that start on these dates are only partly counted (still running, or cut by the chosen dates), so a lower figure there is not a fall: {weeks}": "Minggu yang dimulai pada tanggal-tanggal ini baru dihitung sebagian (masih berjalan, atau terpotong oleh tanggal yang dipilih), jadi angka yang lebih rendah di sana bukan penurunan: {weeks}",
   "_meta": {
     "name": "Indonesian",

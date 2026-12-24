@@ -1,6 +1,6 @@
 {
   "Counted only in the articles analysed here ({n}).": "仅在此处分析的文章中统计（{n}）。",
-  "This analysis holds too many articles to chart on their own: the chart counts the whole library, over all dates.": "此分析包含的文章太多，无法单独绘制图表：图表统计的是整个资料库的所有日期。",
+  "This analysis could not be charted on its own articles (too many, or too slow to list): the chart counts the whole library, over all dates.": "无法仅用此分析的文章绘制图表（文章太多，或列出它们太慢）：图表统计的是整个资料库的所有日期。",
   "Weeks that start on these dates are only partly counted (still running, or cut by the chosen dates), so a lower figure there is not a fall: {weeks}": "从这些日期开始的周只统计了一部分（仍在进行，或被所选日期截断），因此那里的数值较低并不代表下降：{weeks}",
   "_meta": {
     "name": "Chinese (Mandarin)",

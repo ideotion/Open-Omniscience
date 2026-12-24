@@ -21,7 +21,8 @@ import logging
 import math
 import os
 import time
-from collections.abc import Callable, Sequence
+from collections import Counter
+from collections.abc import Callable, Iterable, Sequence
 from datetime import date, timedelta
 from typing import Any
 
@@ -1013,15 +1014,53 @@ def _bucket_span(d: date, bucket: str) -> tuple[date, date]:
     return monday, monday + timedelta(days=6)
 
 
+#: Row 1475: past this many articles, a keyword's own rows are read and tested against the set; under it the planner may look
+#: each article up instead (with a concept of many forms that is one lookup per form per article: 2.7 s for 100,000).
+_SET_LOOKUP_MAX = 2000
+
+
 def _only_articles(article_ids) -> tuple:
     """Row 1475: the condition that keeps a trend to one article set (one bound value whatever its size); none for ``None``."""
     if article_ids is None:
         return ()
     each = func.json_each(json.dumps([int(i) for i in article_ids])).table_valued("value")
-    return (KeywordMentionRead.article_id.in_(select(each.c.value)),)
+    col = KeywordMentionRead.article_id
+    return ((col if len(article_ids) <= _SET_LOOKUP_MAX else col + 0).in_(select(each.c.value)),)
 
 
-def _mention_series(session, ids, *, bucket: str, country: str | None, only: tuple = ()) -> list[dict]:
+class _SetMentions:
+    """Row 1475: the mentions of ``ids`` in one article set, read once, then summed per language in memory: the same figures
+    as :func:`_mention_series` and :func:`_distinct_articles` give for the whole library, for the set alone."""
+
+    def __init__(self, session, ids, *, country: str | None, only: tuple) -> None:
+        self._country = country.lower() if country else None
+        self._rows: list = []
+        m = KeywordMentionRead
+        for i in range(0, len(ids), _IN_CHUNK):
+            self._rows.extend(
+                session.query(m.keyword_id, m.article_id, m.observed_on, m.count, m.country)
+                .filter(m.keyword_id.in_(ids[i : i + _IN_CHUNK]), not_a_stand_in_article_id(m.article_id),
+                        not_counted(m.article_id), *only)
+                .all()
+            )
+
+    def series(self, ids, bucket: str) -> list[dict]:
+        wanted, days = set(ids), Counter[date]()
+        for kid, _aid, day, n, country in self._rows:
+            if kid in wanted and day is not None and (self._country is None or country == self._country):
+                days[day] += int(n or 0)
+        buckets: dict[str, int] = {}
+        for day, n in days.items():
+            k = _bucket_key(day, bucket)
+            buckets[k] = buckets.get(k, 0) + n
+        return [{"date": k, "count": v} for k, v in sorted(buckets.items())]
+
+    def articles(self, ids) -> int:
+        wanted = set(ids)
+        return len({aid for kid, aid, *_rest in self._rows if kid in wanted})
+
+
+def _mention_series(session, ids, *, bucket: str, country: str | None) -> list[dict]:
     """``[{date, count}]`` over a set of keyword ids — the shared trend arithmetic.
 
     Chunked at ``_IN_CHUNK`` because a ring can carry more forms than SQLite's historical
@@ -1035,7 +1074,6 @@ def _mention_series(session, ids, *, bucket: str, country: str | None, only: tup
             KeywordMentionRead.keyword_id.in_(chunk),
             KeywordMentionRead.observed_on.isnot(None),
             not_counted(KeywordMentionRead.article_id),  # R101
-            *only,
         )
         if country:
             q = q.filter(KeywordMentionRead.country == country.lower())
@@ -1045,7 +1083,7 @@ def _mention_series(session, ids, *, bucket: str, country: str | None, only: tup
     return [{"date": k, "count": v} for k, v in sorted(buckets.items())]
 
 
-def _distinct_articles(session, ids, *, only: tuple = ()) -> int:
+def _distinct_articles(session, ids) -> int:
     """DISTINCT articles across a set of keyword ids — one article counted ONCE.
 
     This is the "single total" Q509's note asks for, and it is why the per-language
@@ -1068,7 +1106,6 @@ def _distinct_articles(session, ids, *, only: tuple = ()) -> int:
                 KeywordMentionRead.keyword_id.in_(ids),
                 not_a_stand_in_article_id(KeywordMentionRead.article_id),
                 not_counted(KeywordMentionRead.article_id),  # R101
-                *only,
             )
             .scalar()
             or 0
@@ -1082,7 +1119,6 @@ def _distinct_articles(session, ids, *, only: tuple = ()) -> int:
                 KeywordMentionRead.keyword_id.in_(chunk),
                 not_a_stand_in_article_id(KeywordMentionRead.article_id),
                 not_counted(KeywordMentionRead.article_id),  # R101
-                *only,
             )
             .distinct()
             .all()
@@ -1116,13 +1152,23 @@ def trend(
     otherwise this is byte-identical to the single-keyword behaviour that preceded it.
     """
     only = _only_articles(article_ids)
+
+    def figures(ids):
+        """``(points of some keywords, distinct articles of some keywords)`` over the library or the set."""
+        if article_ids is None:
+            return (lambda k: _mention_series(session, k, bucket=bucket, country=country)), (
+                lambda k: _distinct_articles(session, k))
+        read = _SetMentions(session, ids, country=country, only=only)
+        return (lambda k: read.series(k, bucket)), read.articles
+
     # EXACT ONLY (audit §4.1, P0, 2026-09-08): this is a chart/hover LABEL surface --
     # "resolved" is rendered as the answer, not a candidate. See resolve_keyword's
     # exact= docstring for why the fuzzy LIKE fallback must never reach here. The ring
     # path is exact by construction: every form is matched on normalized_term equality.
     if concept is not None and concept.is_ring:
         ids = concept.ids
-        points = _mention_series(session, ids, bucket=bucket, country=country, only=only)
+        series, distinct = figures(ids)
+        points = series(ids)
         primary = concept.primary
         out = {
             "term": term,
@@ -1139,12 +1185,12 @@ def trend(
             ),
             "points": points,
             "total": sum(p["count"] for p in points),
-            "articles": _distinct_articles(session, ids, only=only),
+            "articles": distinct(ids),
             "concept": concept_block(concept),
             "by_language": {
                 lang: {
-                    "points": _mention_series(session, kids, bucket=bucket, country=country, only=only),
-                    "articles": _distinct_articles(session, kids, only=only),
+                    "points": series(kids),
+                    "articles": distinct(kids),
                 }
                 for lang, kids in sorted(concept.by_language.items())
             },
@@ -1155,20 +1201,9 @@ def trend(
     kw = resolve_keyword(session, term, exact=True)
     if kw is None:
         return {"term": term, "resolved": None, "points": [], "total": 0, "articles": 0}
-    q = session.query(KeywordMentionRead.observed_on, func.sum(KeywordMentionRead.count)).filter(
-        KeywordMentionRead.keyword_id == kw.id,
-        KeywordMentionRead.observed_on.isnot(None),
-        not_counted(KeywordMentionRead.article_id),  # R101
-        *only,
-    )
-    if country:
-        q = q.filter(KeywordMentionRead.country == country.lower())
-    rows = q.group_by(KeywordMentionRead.observed_on).all()
-    buckets: dict[str, int] = {}
-    for d, c in rows:
-        buckets[_bucket_key(d, bucket)] = buckets.get(_bucket_key(d, bucket), 0) + int(c or 0)
-    points = [{"date": k, "count": v} for k, v in sorted(buckets.items())]
-    articles = _distinct_articles(session, [kw.id], only=only)
+    series, distinct = figures([kw.id])
+    points = series([kw.id])
+    articles = distinct([kw.id])
     single: dict[str, Any] = {
         "term": term,
         "bucket": bucket,
@@ -1187,13 +1222,14 @@ def trend(
     return single
 
 
-def part_counted_buckets(points: list[dict], *, bucket: str, today: date, start: date | None = None,
+def part_counted_buckets(points: list[dict], *, bucket: str, today: Iterable[date], start: date | None = None,
                          end: date | None = None) -> list[str]:
-    """Row 1475: the drawn weeks or months only part of which is counted: the one ``today`` falls in, and those a chosen
+    """Row 1475: the drawn weeks or months only part of which is counted: the one ``today`` falls in (the reader's day
+    and the UTC day, which are not always the same), and those a chosen
     range (``start``/``end``, inclusive) cuts. A lower figure there is not a fall. A day is its own whole bucket."""
     if bucket == "day":
         return []
-    cut = {_bucket_key(today, bucket)}
+    cut = {_bucket_key(d, bucket) for d in today}
     if start is not None and start > _bucket_span(start, bucket)[0]:
         cut.add(_bucket_key(start, bucket))
     if end is not None and end < _bucket_span(end, bucket)[1]:

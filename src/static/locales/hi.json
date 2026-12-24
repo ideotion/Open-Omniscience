@@ -1,6 +1,6 @@
 {
   "Counted only in the articles analysed here ({n}).": "केवल यहाँ विश्लेषित लेखों में गिना गया ({n})।",
-  "This analysis holds too many articles to chart on their own: the chart counts the whole library, over all dates.": "इस विश्लेषण में इतने अधिक लेख हैं कि उनका अलग चार्ट नहीं बन सकता: चार्ट सभी तारीखों पर पूरी लाइब्रेरी को गिनता है।",
+  "This analysis could not be charted on its own articles (too many, or too slow to list): the chart counts the whole library, over all dates.": "इस विश्लेषण के केवल अपने लेखों का चार्ट नहीं बन सका (लेख बहुत अधिक हैं, या उनकी सूची बनाने में बहुत समय लगता है): चार्ट सभी तारीखों पर पूरी लाइब्रेरी को गिनता है।",
   "Weeks that start on these dates are only partly counted (still running, or cut by the chosen dates), so a lower figure there is not a fall: {weeks}": "इन तारीखों से शुरू होने वाले सप्ताह केवल आंशिक रूप से गिने गए हैं (अभी चल रहे हैं, या चुनी गई तारीखों से कटे हैं), इसलिए वहाँ कम संख्या गिरावट नहीं है: {weeks}",
   "_meta": {
     "name": "Hindi",

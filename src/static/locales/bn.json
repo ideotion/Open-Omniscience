@@ -1,6 +1,6 @@
 {
   "Counted only in the articles analysed here ({n}).": "শুধু এখানে বিশ্লেষিত নিবন্ধগুলিতে গণনা করা হয়েছে ({n})।",
-  "This analysis holds too many articles to chart on their own: the chart counts the whole library, over all dates.": "এই বিশ্লেষণে এত বেশি নিবন্ধ আছে যে সেগুলির আলাদা চার্ট করা যায় না: চার্টটি সব তারিখ জুড়ে পুরো লাইব্রেরি গণনা করে।",
+  "This analysis could not be charted on its own articles (too many, or too slow to list): the chart counts the whole library, over all dates.": "শুধু এই বিশ্লেষণের নিবন্ধগুলি দিয়ে চার্ট করা যায়নি (সংখ্যায় খুব বেশি, বা তালিকা করতে খুব বেশি সময় লাগে): চার্টটি সব তারিখ জুড়ে পুরো লাইব্রেরি গণনা করে।",
   "Weeks that start on these dates are only partly counted (still running, or cut by the chosen dates), so a lower figure there is not a fall: {weeks}": "এই তারিখগুলিতে শুরু হওয়া সপ্তাহগুলি কেবল আংশিক গণনা করা হয়েছে (এখনও চলছে, বা বেছে নেওয়া তারিখে কাটা পড়েছে), তাই সেখানে কম সংখ্যা মানে পতন নয়: {weeks}",
   "_meta": {
     "name": "Bengali",
