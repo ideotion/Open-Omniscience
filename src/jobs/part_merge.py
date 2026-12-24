@@ -161,6 +161,10 @@ def waiting_line() -> Framed | None:
 # --- the pair ----------------------------------------------------------------------------------------------------------
 
 
+class _Reading(Exception):  # noqa: N818 - named for what happened, like MergeStopped
+    """A reader holds a part, so the parts are not counted now."""
+
+
 def _due(later: frozenset[tuple[int, int]] = frozenset()) -> tuple[Any, Any, int] | None:
     """The next pair and how many articles it holds, from the parts open now (each counted once while its file is the same).
     None without parts, or while something holds every join back. ``later``: pairs this run does not try again."""
@@ -176,8 +180,8 @@ def _due(later: frozenset[tuple[int, int]] = frozenset()) -> tuple[Any, Any, int
         if ident[1] is None:
             continue
         if ident not in _counts:
-            if segment_open.seconds_since_read() <= 0:
-                return None  # somebody holds a part: its connection is not waited for here
+            if segment_open.reading():
+                raise _Reading  # somebody holds a part: its connection is not waited for here
             with cur.borrow(s.seg_no, background=True) as con:
                 if con is None:
                     continue
@@ -244,13 +248,14 @@ class _Pace:
                 _waiting[0] = why
                 raise MergeStopped("the join of two library parts waits; nothing was changed")
 
-    def _wait_for(self, quiet_s: float, give_up_s: float) -> None:
+    def _wait_for(self, quiet_s: float, give_up_s: float, *, files: bool = False) -> None:
+        """``files``: also for a start or a sweep that works on the part files, which the last step would refuse."""
         from src.database.segment_merge import MergeStopped
-        from src.database.segment_open import seconds_since_read
+        from src.database.segment_open import files_in_use, seconds_since_read
 
         self._ask()
         until = time.monotonic() + give_up_s
-        while _collecting() or seconds_since_read() < quiet_s:
+        while _collecting() or seconds_since_read() < quiet_s or (files and files_in_use()):
             if time.monotonic() >= until:
                 raise MergeStopped("the join of two library parts gave way; nothing was changed")
             time.sleep(_WAIT_S)
@@ -267,7 +272,11 @@ class _Pace:
         self._looked = time.monotonic()
 
     def quiet(self) -> None:
-        self._wait_for(QUIET_BEFORE_SWAP_S, GIVE_UP_BEFORE_SWAP_S)
+        self._wait_for(QUIET_BEFORE_SWAP_S, GIVE_UP_BEFORE_SWAP_S, files=True)
+
+    def between(self) -> None:
+        """Before the next pair is picked: a search that runs between two joins does not end the run."""
+        self._wait_for(QUIET_S, GIVE_UP_S, files=True)
 
 
 def _work(ctx: JobContext) -> dict[str, Any]:
@@ -287,8 +296,13 @@ def _work(ctx: JobContext) -> dict[str, Any]:
         if _taken():
             ended = "gave_way"
             break
+        pace = _Pace(ctx)
         try:
+            pace.between()
             pair = _due(frozenset(later))
+        except (MergeStopped, _Reading):
+            ended = "gave_way"
+            break
         except Exception as exc:  # noqa: BLE001 - the shared file is busy, or the parts were closed meanwhile: another look
             log_failure(_LOG, "library parts: the parts to join could not be read", exc, level=logging.WARNING)
             ended = "busy"
@@ -306,7 +320,6 @@ def _work(ctx: JobContext) -> dict[str, Any]:
         if _waiting[0] is not None:
             ended = "waiting"
             break
-        pace = _Pace(ctx)
         ctx.set_progress(done=0, total=articles_due,
                          detail=Framed(f"Joining part {b.seg_no} into part {a.seg_no}", "Joining part {b} into part {a}",
                                        a=a.seg_no, b=b.seg_no))
@@ -410,7 +423,7 @@ def look() -> bool:
         if pair is None or _waiting[0] is not None:
             return False
         return start_unless_restore_held(_JOB, stop_seq=asked) == "started"
-    except (StartHeldForRestore, RuntimeError):
+    except (StartHeldForRestore, _Reading, RuntimeError):
         return False  # held for an import, or it started a moment ago
     except Exception as exc:  # noqa: BLE001 - joining parts is never needed: every search reads them all as they are
         log_failure(_LOG, "library parts: the look for parts to join failed", exc, level=logging.WARNING)

@@ -51,6 +51,7 @@ import logging
 import os
 import shutil
 import threading
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -626,8 +627,10 @@ def _registry_joined(con: Any, rec: dict[str, Any]) -> bool | None:
     return None
 
 
-def _join_in_registry(con: Any, rec: dict[str, Any], generation: int) -> None:
-    """Step 4, one shared-file transaction. ``b`` keeps its row (its number is never given out again), with an empty range."""
+def _join_in_registry(con: Any, rec: dict[str, Any], generation: int, same: Callable[[], bool] = lambda: True) -> None:
+    """Step 4, one shared-file transaction. ``b`` keeps its row (its number is never given out again), with an empty range.
+    ``same``: whether both old files still hold what was joined. A delete by another server commits in the parts before it drops
+    its record in the shared file, so inside this transaction one of the two shows it."""
     from src.database.segment_delete import deleting_source_ids
     from src.database.segments import _now
 
@@ -636,6 +639,8 @@ def _join_in_registry(con: Any, rec: dict[str, Any], generation: int) -> None:
     def change() -> None:
         if deleting_source_ids(con):  # another server's, recorded since step 1: it reaches a and b, never the joined part
             raise MergeRefused("delete_pending")
+        if not same():
+            raise MergeRefused("changed")
         n = con.execute(
             "UPDATE corpus_segments SET id_hi = ?, generation = ?, state_at = ?"
             " WHERE seg_no = ? AND state = 'closed' AND id_lo = ? AND id_hi = ?",
@@ -677,6 +682,25 @@ def halt(wait_s: float = 2.0) -> None:
         _RENAMES.release()
 
 
+#: Windows refuses to rename a file another program (an antivirus scan, a search indexer) has open: tried again this long.
+_RENAME_AGAIN_S = 2.0
+
+#: How long settling an interrupted join waits, with the write gate held, for a sweep that overwrites old copies.
+_SWEEP_WAIT_S = 5.0
+
+
+@contextlib.contextmanager
+def _no_sweep() -> Iterator[None]:
+    from src.database.segment_open import _REWRITE_SWEEP_LOCK
+
+    if not _REWRITE_SWEEP_LOCK.acquire(timeout=_SWEEP_WAIT_S):
+        raise MergeRefused("busy")
+    try:
+        yield
+    finally:
+        _REWRITE_SWEEP_LOCK.release()
+
+
 @contextlib.contextmanager
 def _renaming() -> Iterator[None]:
     with _RENAMES:
@@ -692,35 +716,41 @@ def _side_files(path: Path) -> bool:
 @contextlib.contextmanager
 def _swap_hold() -> Iterator[None]:
     """The write gate, a write section and the part files, each for a bounded wait: whatever else holds one of them is let
-    go first, and the join is tried again later."""
+    go first, and the join is tried again later. ``MergeRefused("reading")`` when a reader began while the gate was waited for:
+    the files would be closed under it."""
     from src.database.segment_open import (
+        announce_start,
         exclusive_files,
-        start_background_open,
-        starting,
+        files_in_use,
+        reading,
+        run_announced_start,
         write_section,
     )
     from src.database.writer import WriteGateBusy, write_lock
 
-    inside = False
-    if starting():
-        raise MergeRefused("busy")  # its sweeps may take minutes; they are not waited for with the write gate held
+    inside = announced = False
+    if files_in_use():
+        raise MergeRefused("busy")  # a sweep may take minutes; it is not waited for with the write gate held
     try:
         with write_lock(timeout=SWAP_GATE_WAIT_S), write_section():
-            if starting():
+            if files_in_use():
                 raise MergeRefused("busy")
+            if reading():
+                raise MergeRefused("reading")
             with exclusive_files(reopen=False):
                 inside = True
+                # Counted while everything is still held, run once the gate is let go (it takes a pooled connection, which a writer
+                # in the queue may hold): a backup next in the queue waits for the parts and does not list them as not open.
+                announce_start()
+                announced = True
                 yield
     except (WriteGateBusy, SegmentError) as exc:
         if inside or isinstance(exc, (MergeRefused, MergeStopped)):
             raise
         raise MergeRefused("busy") from None
     finally:
-        if inside:
-            try:
-                start_background_open()  # after the gate: it takes a pooled connection, which a writer in the queue may hold
-            except Exception as exc:  # noqa: BLE001 - as exclusive_files does: the next start opens them
-                log_failure(_LOG, "the library parts could not be opened again", exc, level=logging.WARNING)
+        if announced:
+            run_announced_start()
 
 
 def _busy_error(exc: BaseException) -> bool:
@@ -784,7 +814,8 @@ def _swap(con: Any, built: _Built, key: str | None, stopping: Callable[[], bool]
                 _move(rec["new"], mine, folder)
                 # Opened under its own name with every reader check while the join can still be undone.
                 open_segment(Segment(a.seg_no, mine, "closed", a.id_lo, b.id_hi, generation=built.identity["generation"]), key=key).close()
-                _join_in_registry(con, rec, built.identity["generation"])
+                _join_in_registry(con, rec, built.identity["generation"], lambda: (
+                    look_at(folder / rec["old_a"]) == built.seen_a and look_at(folder / str(b.file_name)) == built.seen_b))
             except BaseException as exc:
                 # A commit that raised yet landed is finished here, not reported as a join that did not happen.
                 how = _settled(con, rec, key)
@@ -800,10 +831,18 @@ def _swap(con: Any, built: _Built, key: str | None, stopping: Callable[[], bool]
 def _move(old: str, new: str, folder: Path) -> None:
     from src.database.segment_open import _folder_fd, _rename, _sync_folder
 
-    _refuse_if_halted()
     dfd = _folder_fd(folder)
     try:
-        _rename(old, new, dfd, folder)
+        until = time.monotonic() + _RENAME_AGAIN_S
+        while True:
+            _refuse_if_halted()
+            try:
+                _rename(old, new, dfd, folder)
+                break
+            except PermissionError:
+                if os.name != "nt" or time.monotonic() >= until:
+                    raise
+            time.sleep(0.05)
         _sync_folder(dfd, folder)
     finally:
         if dfd is not None:
@@ -829,7 +868,6 @@ def settle(con: Any, *, key: str | None = None) -> str | None:
     from src.database.corpus_lease import corpus_lease, held_by_a_live_neighbour
     from src.database.segment_open import (
         _FILES_LOCK,
-        _REWRITE_SWEEP_LOCK,
         FilesFrozen,
         write_section,
         writes_enabled,
@@ -842,7 +880,7 @@ def settle(con: Any, *, key: str | None = None) -> str | None:
     # the caller logs it and the reopen after that file work settles instead.
     try:
         # The lease first, then the look for a neighbour's: of two servers that start together, at most one settles.
-        with corpus_lease("part-merge"), write_lock(timeout=SETTLE_GATE_WAIT_S), write_section(wait=False), _REWRITE_SWEEP_LOCK, _renaming():
+        with corpus_lease("part-merge"), write_lock(timeout=SETTLE_GATE_WAIT_S), write_section(wait=False), _no_sweep(), _renaming():
             if held_by_a_live_neighbour("part-merge"):
                 return "left"
             if con.execute("SELECT 1 FROM derived_meta WHERE key = ?", (INTENT_KEY,)).fetchone() is None:
@@ -955,7 +993,7 @@ def _finish(con: Any, rec: dict[str, Any], key: str | None, *, fresh: bool) -> s
     """Steps 5 and 6: the joined part opens with every reader check first; then ``b``'s file takes its retired name and both
     copies are recorded as replaced by the joined part's file (which may have changed since: a delete reaches it once it is in
     the registry). A file at ``a``'s retired name that is not ``a``'s own is never recorded, so nothing removes it by itself."""
-    from src.database.at_rest_state import forget_segment
+    from src.database.at_rest_state import forget_segment, record_present
     from src.database.segment_open import (
         _identity_of_name,
         _note_retired,
@@ -974,12 +1012,18 @@ def _finish(con: Any, rec: dict[str, Any], key: str | None, *, fresh: bool) -> s
         return "left"
     ident = _identity_of_name(path)
     # The at-rest record names the joined part before any old copy is listed for removal: until then a's copy, which the record
-    # still names, is what tells an erase in a shared folder that this part is the app's.
+    # still names, is what tells an erase in a shared folder that this part is the app's. With no record at all (a data folder
+    # copied without it) no copy names anything, a later try would find the same, and the old copies must not stay for that.
+    encrypted = _shared_is_encrypted()
+    if encrypted is None:
+        return "left"
     try:
-        if _shared_is_encrypted():
+        if not encrypted:
+            forget_segment(path)
+        elif record_present(folder.parent):
             record_keyed(seg, path, key)  # in place of a's entry, in one write
         else:
-            forget_segment(path)
+            _LOG.warning("there is no at-rest record to name the joined library part %d in", a["no"])
     except Exception as exc:  # noqa: BLE001 - tried again at the next start
         log_failure(_LOG, "a joined library part could not be named in the at-rest record", exc, level=logging.WARNING)
         return "left"
@@ -1005,12 +1049,15 @@ def _finish(con: Any, rec: dict[str, Any], key: str | None, *, fresh: bool) -> s
 # --- one join ----------------------------------------------------------------------------------------------------------
 
 
+_SWAP_TRIES = 5
+
+
 def merge_pair(con: Any, a: Segment, b: Segment, *, key: str | None = None, step: Callable[[int], None] = lambda _n: None,
                stopping: Callable[[], bool] = lambda: False, quiet: Callable[[], None] = lambda: None) -> Merged:
     """Join ``b`` into ``a`` (module text). ``con``: a DB-API connection to the shared file in autocommit mode, used only for
     short reads and the swap. ``step(n)`` is called often while the new file is built, with the articles copied since the
-    last call; it may wait, and it raises :class:`MergeStopped` to stop. ``quiet()`` is called once before the swap and may
-    wait for a moment nobody is searching. Raises :class:`MergeRefused` with nothing changed when the pair cannot be joined."""
+    last call; it may wait, and it raises :class:`MergeStopped` to stop. ``quiet()`` is called before the swap and may
+    wait for a moment nobody is searching; again (at most :data:`_SWAP_TRIES` times) when somebody began to read meanwhile. Raises :class:`MergeRefused` with nothing changed when the pair cannot be joined."""
     from src.database.corpus_lease import corpus_lease
     from src.database.segment_open import (
         _discard_rewrite,
@@ -1046,8 +1093,16 @@ def merge_pair(con: Any, a: Segment, b: Segment, *, key: str | None = None, step
         placed = False
         try:
             with working_rewrite(built.name):
-                quiet()
-                _swap(con, built, key, stopping)
+                for left in range(_SWAP_TRIES - 1, -1, -1):
+                    quiet()
+                    try:
+                        _swap(con, built, key, stopping)
+                        break
+                    except MergeRefused as exc:
+                        if exc.code != "reading":
+                            raise
+                        if not left:
+                            raise MergeRefused("busy") from None
             placed = True
         finally:
             if not placed and not _discard_rewrite(folder, built.name, built.ident):

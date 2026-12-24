@@ -1627,6 +1627,12 @@ def _reading(change: int) -> None:
         _READ_AT[0] = time.monotonic()
 
 
+def reading() -> bool:
+    """Whether a reader holds a library part in this process now."""
+    with _READING_LOCK:
+        return _READING[0] > 0
+
+
 def seconds_since_read() -> float:
     """Seconds since a reader (a search, a count, a page) last held a library part in this process; 0 while one does."""
     with _READING_LOCK:
@@ -1685,6 +1691,22 @@ def starting() -> bool:
         return _STARTS > 0
 
 
+def files_in_use() -> bool:
+    """True while a start or a sweep works on the part files here: it may be overwriting an old copy for minutes, and file work
+    would wait for it with the app's write gate held."""
+    return starting() or _REWRITE_SWEEP_LOCK.locked()
+
+
+def wait_opened(timeout: float) -> None:
+    """Wait at most ``timeout`` seconds for the start and for the parts it opens, so that a list of the parts made now (a
+    backup's) does not call one that is a moment from open "not open". Returns either way."""
+    until = time.monotonic() + timeout
+    if wait_started(timeout):
+        cur = current_set()
+        if cur is not None:
+            cur._done.wait(max(0.0, until - time.monotonic()))
+
+
 def wait_started(timeout: float | None = None) -> bool:
     """Wait until no start is running; False if one still runs after ``timeout`` seconds. Never waits inside a start's own
     thread (a disposal or file work it reaches would otherwise wait on itself)."""
@@ -1706,14 +1728,29 @@ def wait_started(timeout: float | None = None) -> bool:
 def start_in_background(shared_con_factory: Any = None) -> None:
     """:func:`start_background_open` in its own thread (row 1084), so the unlock request never waits on a sweep. Marked as
     started BEFORE this returns, so a reader or an import that comes after the unlock already sees the start running."""
-    global _STARTS
-    with _STARTS_LOCK:
-        _STARTS += 1
+    announce_start()
     try:
         threading.Thread(target=_run_start, args=(shared_con_factory,), name="oo-segment-start", daemon=True).start()
     except BaseException:
         _start_ended()
         raise
+
+
+def announce_start() -> None:
+    """Count a start before it runs: from here on everyone who waits for the parts waits for it. The caller ends it with
+    :func:`run_announced_start`, whatever happens."""
+    global _STARTS
+    with _STARTS_LOCK:
+        _STARTS += 1
+
+
+def run_announced_start() -> None:
+    """Run, on this thread, the start :func:`announce_start` counted."""
+    before = getattr(_IN_START, "on", False)
+    try:
+        _run_start(None)
+    finally:
+        _IN_START.on = before
 
 
 _IN_START = threading.local()

@@ -1086,6 +1086,11 @@ def record_names_identity(raw: bytes | None, ident: tuple[int, int], head: bytes
     return entry_names(entry, (int(ident[0]), int(ident[1]), bytes(head[:16])), doc)
 
 
+def record_present(data_folder: Path) -> bool:
+    """Whether anything has the record's name in ``data_folder``. Nothing of it is read."""
+    return os.path.lexists(data_folder / RECORD_NAME)
+
+
 def recorded_identity(raw: bytes | None, name: str) -> tuple[int, int] | None:
     """The (device, inode) the record's bytes ``raw`` give for store ``name``, or None. A hint only (which file is worth a look):
     never evidence, which is :func:`record_names_identity`'s to give."""

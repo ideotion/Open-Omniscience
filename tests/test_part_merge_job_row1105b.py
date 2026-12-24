@@ -118,10 +118,8 @@ def test_it_waits_for_disk_space_and_says_how_much(tmp_path, monkeypatch):
 def test_an_operation_that_waits_for_the_leases_ends_a_running_join(tmp_path, monkeypatch):
     """A restore, an encrypt or a repair waits for the leases: the join gives its lease up at once, and nothing is left of it."""
     con = _library(tmp_path, monkeypatch)
-    collecting = threading.Event()
-    collecting.set()
-    monkeypatch.setattr(pm, "_collecting", collecting.is_set)
-    # Collection stops the look, so the job is started directly; it then waits in place.
+    # A collection pass begins once the join has begun; it then waits in place.
+    monkeypatch.setattr(pm, "_collecting", lambda: "part-merge" in corpus_lease.active_leases())
     pm._JOB.start()
     deadline = time.monotonic() + 20
     while "part-merge" not in corpus_lease.active_leases() and time.monotonic() < deadline:
@@ -415,3 +413,74 @@ def test_a_rebuild_is_not_refused_because_of_a_join(monkeypatch):
 
     monkeypatch.setattr(background, "all_job_statuses", lambda: [{"kind": "part-merge", "state": "running", "label": pm.LABEL}])
     assert pm.LABEL not in rebuild._others_running()
+
+
+def test_a_search_that_begins_while_the_swap_waits_for_the_gate_is_not_interrupted(tmp_path, monkeypatch):
+    from src.database import segment_merge
+    from src.database.writer import write_lock
+
+    con = _library(tmp_path, monkeypatch)
+    monkeypatch.setattr(pm, "QUIET_BEFORE_SWAP_S", 0.05)
+    at_the_gate, real = threading.Event(), segment_merge._swap
+
+    def swap(*a):
+        at_the_gate.set()
+        return real(*a)
+
+    monkeypatch.setattr(segment_merge, "_swap", swap)
+    with write_lock():
+        pm._JOB.start()
+        assert at_the_gate.wait(30)
+        time.sleep(0.2)
+        lent = segment_open.current_set().borrow(2)
+        part = lent.__enter__()
+    try:
+        time.sleep(0.5)
+        assert part.execute("SELECT count(*) FROM articles").fetchone()[0] == m._PER_PART and _numbers(con) == [1, 2]
+    finally:
+        lent.__exit__(None, None, None)
+    assert pm._JOB.join(60) and _numbers(con) == [1], "the file that was built is kept and put in place"
+
+
+def test_a_search_between_two_joins_does_not_end_the_run(tmp_path, monkeypatch):
+    con = _library(tmp_path, monkeypatch, parts=3)
+    monkeypatch.setattr(pm, "QUIET_S", 0.05)
+    real, began = pm._wait_until_open, []
+
+    def then_a_search(*a, **k):
+        got = real(*a, **k)
+        if not began:
+            began.append(1)
+            lent = segment_open.current_set().borrow(1)
+            lent.__enter__()
+            threading.Timer(0.5, lambda: lent.__exit__(None, None, None)).start()
+        return got
+
+    monkeypatch.setattr(pm, "_wait_until_open", then_a_search)
+    pm._JOB.start()
+    assert pm._JOB.join(60) and _numbers(con) == [1]
+
+
+def test_a_join_that_can_never_be_settled_is_tried_three_times(monkeypatch):
+    opened = []
+    monkeypatch.setattr(pm, "_shared", lambda: SimpleNamespace(close=lambda: None))
+    monkeypatch.setattr(m.sm, "read_intent", lambda _c: {"v": 1})
+    monkeypatch.setattr(segment_open, "start_in_background", lambda: opened.append(1))
+    for _ in range(5):
+        pm._settle_again()
+    assert len(opened) == pm._SETTLES == 3
+
+
+def test_a_locked_library_is_not_the_pairs_own_trouble(tmp_path, monkeypatch):
+    from src.database import segment_merge
+
+    _library(tmp_path, monkeypatch)
+
+    def locked(*_a, **_k):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(segment_merge, "merge_pair", locked)
+    for _ in range(3):
+        pm._JOB.start()
+        assert pm._JOB.join(30)
+    assert not pm._failed and not pm._skip and pm._JOB.status()["state"] == "done"
