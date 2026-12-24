@@ -64,10 +64,10 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   virtualenv and the app folder without the app's checks, so a folder or a disk mounted or linked inside them is
   deleted too. Before uninstalling that way, unmount or remove anything mounted or linked inside those folders, or use
   the in-app uninstall in Settings.
-- **Custody records after a restore without the optional post-quantum library** (row 1304): without that library, a
-  restore does not place the backup's custody signing key, so on the new machine the old custody records read as
-  signed by another installation. It is a false alarm, never a false pass: the records themselves are unchanged and
-  the key stays in the backup.
+- **Custody records and annotations after a restore without the optional post-quantum library** (rows 1304, 1307):
+  without that library, a restore places neither the backup's custody signing key nor its annotation signing key, so
+  on a new machine old custody records and old annotations read as signed by another installation. For custody records
+  it is a false alarm, never a false pass. The keys stay in the backup.
 - **Custody chain names in a backup** (row 1306): a backup can give its custody chains any name it likes; the name
   proves nothing about who signed them.
 
