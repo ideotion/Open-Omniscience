@@ -3825,8 +3825,9 @@
       const ids = (p.get("article_ids") || "").split(",").map(Number).filter((n) => n);
       if (ids.length) return { article_ids: ids };
       const query = (p.get("query") || "").trim(), filters = _reportFilters(p);
-      // Two of them choose no article by themselves: which language fact is read, and showing set-aside items too.
-      const chooses = Object.keys(filters || {}).some((k) => k !== "lang_basis" && k !== "include_quarantined");
+      // Three choose no article by themselves: which language fact is read, showing set-aside items too, "at least 0 words".
+      const chooses = Object.entries(filters || {}).some(([k, v]) =>
+        k !== "lang_basis" && k !== "include_quarantined" && !(k === "words_min" && v === 0));
       if (!query && !chooses) return null;
       return Object.assign(query ? { query } : {}, { scope: Object.assign(_reportReading(p), filters ? { filters } : {}) });
     }

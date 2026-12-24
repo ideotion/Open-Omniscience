@@ -546,12 +546,7 @@ def run_custom_prompt(
 # --------------------------------------------------------------------------- #
 from src.ai_layer.langdetect_llm import detect_for_articles, unknown_language_work  # noqa: E402
 from src.database.session import session_scope  # noqa: E402
-from src.jobs.background import (  # noqa: E402
-    PAUSED_UNTIL_NEXT_PASS,
-    BackgroundJob,
-    StartHeldForRestore,
-    register_job,
-)
+from src.jobs.background import PAUSED_UNTIL_NEXT_PASS, BackgroundJob, StartHeldForRestore, register_job  # noqa: E402
 
 _LANGDETECT_LIMIT = 500  # per-BATCH bound (an internal chunk size, not a run cap — see below)
 

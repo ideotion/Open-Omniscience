@@ -22,8 +22,9 @@ from src.api.ai import AiExtractRequest, AiPromptRunRequest, _resolve_work
 from src.api.llm import BulkLLMRequest, prepare_bulk_run
 from src.api.main import app
 from src.api.run_selection import check_run_scope, scoped_search
-from src.database.models import Article
+from src.database.models import AiCustomPrompt, Article
 from src.database.session import SessionLocal, session_scope
+from src.monitoring import tasks
 from tests.test_export_filters_row1223 import _listed, _seed
 
 _ROOT = Path(__file__).resolve().parent.parent
@@ -38,8 +39,9 @@ def _taken(body: dict) -> list[set[int]]:
     """The articles each kind of run takes for ``body``: the summaries, the AI keywords, a custom extractor."""
     out = []
     with SessionLocal() as db:
-        _tok, gen, ids = prepare_bulk_run(BulkLLMRequest(op="summarize", model="m", **body), db, ("ollama", _Fake()))
+        tok, gen, ids = prepare_bulk_run(BulkLLMRequest(op="summarize", model="m", **body), db, ("ollama", _Fake()))
         gen.close()
+        tasks.finish(tok)  # a stream that never started has no end of its own to do it
         out.append(set(ids))
         for model in (AiExtractRequest, AiPromptRunRequest):
             req = model(**body)
@@ -112,10 +114,31 @@ def test_the_words_are_read_as_the_search_read_them(monkeypatch):
                 assert kw["expand"].prefer_language == "fr" and kw["expand"].pinned
 
 
+def _a_prompt() -> int:
+    with session_scope() as s:
+        p = AiCustomPrompt(label=f"p {uuid.uuid4().hex[:8]}", prompt_text="list the names", output_kind="names", enabled=True)
+        s.add(p)
+        s.flush()
+        return p.id
+
+
+def test_a_waiting_run_keeps_the_near_distance_it_was_asked_with(monkeypatch):
+    from src.api import search_filters
+
+    req = BulkLLMRequest(op="summarize", query="harbour NEAR fire", scope={})
+    monkeypatch.setattr(search_filters, "_near_preference", lambda: 5)
+    check_run_scope(req)
+    monkeypatch.setattr(search_filters, "_near_preference", lambda: 50)
+    assert scoped_search(req)["adv"].near == 5
+
+
 @pytest.mark.parametrize("body", [
     {"scope": {}}, {"scope": {"filters": {}}}, {"scope": {"filters": {"lang_basis": "asserted"}}},
     {"scope": {"filters": {"include_quarantined": True}}}, {"scope": {"filters": {"provenance": "all", "langs": " , "}}},
-    {"query": "  ", "scope": {"expand": True}},
+    {"query": "  ", "scope": {"expand": True}}, {"scope": {"filters": {"words_min": 0}}},
+    {"scope": {"filters": {"langs": ",\t,", "countries": "\n", "source": "\u00a0"}}},
+    {"query": "harbour", "scope": {"filters": {"end_date": "9999-12-31"}}},
+    {"query": "harbour", "scope": {"filters": {"collected_to": "9999-12-31"}}},
     {"query": "harbour", "language": "fr", "scope": {}}, {"article_ids": [1], "scope": {"filters": {"words_min": 1}}},
     {"query": "harbour", "scope": {"filters": {"sources": "abc"}}},
     {"query": "harbour", "scope": {"filters": {"start_date": "not a day"}}},
@@ -127,6 +150,9 @@ def test_a_scope_that_chooses_nothing_or_cannot_be_applied_is_refused_at_once(bo
     assert e.value.status_code == 400
     with TestClient(app) as client:
         assert client.post("/api/llm/bulk/queue", json={"op": "summarize", **body}).status_code == 400
+        assert client.post("/api/llm/bulk", json={"op": "summarize", **body}).status_code == 400
+        assert client.post("/api/ai/keywords/extract", json=body).status_code == 400
+        assert client.post(f"/api/ai/prompts/{_a_prompt()}/run", json=body).status_code == 400
         assert client.post("/api/llm/bulk/queue", json={"op": "summarize", "query": "x", "scope": {"filters": {"nw": 1}}}).status_code == 422
 
 

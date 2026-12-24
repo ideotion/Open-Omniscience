@@ -36,7 +36,7 @@ assert.deepStrictEqual(Object.keys(sent).sort(), ["query", "scope"], "a filter b
 // Filters alone choose articles; two of them alone, or nothing, do not.
 assert.deepStrictEqual(select({ langs: "fr" }).scope.filters, { langs: "fr" });
 assert.ok(!("query" in select({ langs: "fr" })));
-for (const none of [{}, { query: "  " }, { lang_basis: "asserted" }, { include_quarantined: "true" }, { sort_by: "words" }]) {
+for (const none of [{}, { query: "  " }, { lang_basis: "asserted" }, { include_quarantined: "true" }, { words_min: "0" }, { sort_by: "words" }]) {
   assert.strictEqual(select(none), null, JSON.stringify(none));
 }
 // A listed set goes as its ids and nothing else.

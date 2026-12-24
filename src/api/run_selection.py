@@ -13,44 +13,59 @@ what ``_query_articles`` takes, so the run asks the question the list asked.
 
 from __future__ import annotations
 
+from datetime import date, timedelta
+
 from fastapi import HTTPException
 
-from src.api.reporting import ScopeFilters, SearchReading, _search_reading, _shown_kind, advanced_from_filters, filter_dates_and_text
-
-#: Filters that restrict nothing by themselves: a basis without languages, and the two that only widen or say "all".
-_NOT_A_FILTER = frozenset({"lang_basis", "include_quarantined"})
+from src.api.reporting import (
+    ScopeFilters,
+    SearchReading,
+    _search_reading,
+    _shown_kind,
+    advanced_from_filters,
+    filter_dates_and_text,
+)
+from src.database.fts import NEAR_MIN
 
 NOTHING_SELECTED = "Provide article_ids or a query/filter."
 TWO_FORMS = "Send the filters inside scope, or beside the query, not both."
+#: What an ``AdvancedSearch`` says beside its filters: how words are read, which language fact counts, and set-aside items too.
+_NOT_A_FILTER = frozenset({"exact", "near", "lang_basis", "include_quarantined"})
 
 
-def narrows(filters: dict | None) -> bool:
-    """Whether a scope's filters choose articles at all; a run without a query or one of these would take the whole library."""
-    for k, v in (filters or {}).items():
-        if k in _NOT_A_FILTER or v is None or not str(v).strip(" ,"):
-            continue
-        if k == "provenance" and str(v).strip().lower() == "all":
-            continue
+def chooses(query: str | None, scope: SearchReading) -> bool:
+    """Whether ``query`` and ``scope`` choose articles at all, asked of the filters as the search applies them (a blank one is
+    none, and "at least 0 words" holds for every article): a run without one would take the whole library."""
+    if (query or "").strip():
         return True
-    return False
-
-
-def scope_selects(query: str | None, scope: dict | None) -> bool:
-    """Whether ``query`` and ``scope`` (its stored form) choose articles."""
-    return bool((query or "").strip()) or narrows((scope or {}).get("filters"))
+    f = scope.filters
+    if f is None:
+        return False
+    adv = advanced_from_filters(f, exact=False, near=NEAR_MIN).to_dict()
+    if not adv.get("words_min"):
+        adv.pop("words_min", None)
+    return bool(any(filter_dates_and_text(f).values()) or _shown_kind(scope) or set(adv) - _NOT_A_FILTER)
 
 
 def check_run_scope(req) -> None:
-    """Refuse (400) a request whose ``scope`` chooses nothing, or that also carries filters beside it: one of the two would be
-    applied and the other not, unsaid. An explicit id list takes no scope for the same reason."""
+    """Refuse (400) a request whose ``scope`` chooses nothing or cannot be read, before a run is queued or started; or that also
+    carries filters beside it: one of the two would be applied and the other not, unsaid. An explicit id list takes no scope for
+    the same reason. The reader's own NEAR distance is written into the scope, so a run that waits is not changed by Settings."""
     scope = getattr(req, "scope", None)
     if scope is None:
         return
     if req.article_ids or any((req.source, req.language, req.start_date, req.end_date)):
         raise HTTPException(status_code=400, detail=TWO_FORMS)
-    if not scope_selects(req.query, scope.model_dump()):
+    if not chooses(req.query, scope):
         raise HTTPException(status_code=400, detail=NOTHING_SELECTED)
-    scoped_search(req)  # a filter that cannot be read is refused now, not when a queued run starts
+    search = scoped_search(req)
+    try:
+        for bound in (search["end_date"], search["adv"].collected_to):
+            if bound:
+                date.fromisoformat(bound[:10]) + timedelta(days=1)   # the searches stop before the day after
+    except OverflowError as exc:
+        raise HTTPException(status_code=400, detail="a filter date is out of range") from exc
+    scope.near = search["adv"].near
 
 
 class _Reading(SearchReading):

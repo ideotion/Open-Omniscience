@@ -289,9 +289,7 @@ class LlmBulkQueue:
         if op not in _OPS:
             raise ValueError("op must be 'summarize' or 'translate'.")
         clean["op"] = op
-        from src.api.run_selection import scope_selects
-
-        if not (scope_selects(clean.get("query"), clean["scope"]) if "scope" in clean else any(k in clean for k in _SELECTION)):
+        if not any(k in clean for k in _SELECTION):
             raise ValueError("Provide article_ids or a query/filter.")
         if not self._load():
             raise QueueUnavailable("the queue is stored in the corpus, which is not open yet")
