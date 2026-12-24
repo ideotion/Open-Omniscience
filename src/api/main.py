@@ -4897,8 +4897,8 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
     # visible anyway. The HISTORY link is the attribution: a wiki article has no
     # byline, and its authors ARE its edit history.
     #
-    # Both links carry ``class="ext"``, which is what puts them through this page's
-    # own external-link confirm (invariant #7). Their SHAPE under invariant #6 (a
+    # Both links carry ``class="ext"``. This page's own external-link confirm (invariant
+    # #7) asks for every link to another host, with the class or without. Their SHAPE under invariant #6 (a
     # local preview page first) is explicitly NOT this slice's to decide -- the
     # brief's section 6 lists it among what this slice may not settle -- so they match
     # the "view this revision" link the reader already had.

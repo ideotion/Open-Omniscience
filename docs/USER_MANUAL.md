@@ -576,7 +576,8 @@ storage are removed. Simple view then keeps only the view, the sort order and th
 
 **A link to an outside site asks first.** A click on it, with the left or the middle
 button, first asks *Open this external link in your browser?* and shows the full address;
-the article and law readers ask the same way before any live request.
+the article and law readers, and a bulletin you open from the app, ask the same way before
+any live request.
 
 ### 3.1a Analysis — the corpora window
 

@@ -36,19 +36,24 @@ def test_the_guard_asks_for_every_link_to_another_host():
 def test_every_outside_link_of_a_wikipedia_article_carries_the_class_too():
     init_db()
     with session_scope() as s:
-        src = s.query(Source).filter_by(domain="en.wikipedia.org").first()
-        if src is None:
-            src = Source(name="Wikipedia (en)", domain="en.wikipedia.org")
-            s.add(src)
-            s.flush()
-        url = "https://en.wikipedia.org/wiki/Row_1330"
+        # An edition no other test inserts, and both rows removed below: the database is shared by the whole run.
+        src = Source(name="Row 1330 wiki", domain="ksh.wikipedia.org")
+        s.add(src)
+        s.flush()
+        url = "https://ksh.wikipedia.org/wiki/Row_1330"
         a = Article(url=url, canonical_url=url, source_id=src.id, title="Row 1330", content="Body of the page.",
                     hash="row1330" + "0" * 57, language="en", source_revision="123456789")
         s.add(a)
         s.flush()
-        aid = a.id
-    with TestClient(app) as client:
-        page = client.get(f"/api/articles/{aid}/view").text
+        aid, sid = a.id, src.id
+    try:
+        with TestClient(app) as client:
+            page = client.get(f"/api/articles/{aid}/view").text
+    finally:
+        with session_scope() as s:
+            s.delete(s.get(Article, aid))
+            s.flush()
+            s.delete(s.get(Source, sid))
     outside = re.findall(r"<a [^>]*href=[\"']https?://[^>]*>", page)
     assert any("oldid=123456789" in x for x in outside), outside
     assert all(re.search(r"class=[\"']ext\b", x) for x in outside), outside
@@ -95,10 +100,23 @@ def test_the_language_code_never_leaves_the_locale_folder(monkeypatch):
 
     read: list[str] = []
     real = Path.read_text
-    monkeypatch.setattr(Path, "read_text", lambda self, *a, **k: (read.append(str(self)), real(self, *a, **k))[1])
+
+    def spy(self, *a, **k):
+        if self.suffix == ".json":
+            read.append(str(self))
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "read_text", spy)
     for lang in ("../../../x", "/etc/passwd", "f/r", "fr"):
         assert "data-ext-question" in _ask_before_links("<head></head><body>", lang)
     assert [Path(p).name for p in read] == ["fr.json"], read
+
+
+def test_a_sentence_with_a_quote_in_it_stays_inside_its_attribute(monkeypatch):
+    from src.api.bulletin import _ask_before_links
+
+    monkeypatch.setattr(json, "loads", lambda _s: {_QUESTION: '"><b>x'})
+    assert 'data-ext-question="&quot;&gt;&lt;b&gt;x"' in _ask_before_links("<head></head><body>", "fr")
 
 
 def test_a_link_with_no_preview_to_show_asks_too():
