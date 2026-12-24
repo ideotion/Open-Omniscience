@@ -33,7 +33,7 @@ import sys
 import threading
 import time
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -1120,6 +1120,16 @@ def arrival_epoch() -> int:
     """The engagement count to test a request to go online against: as it was when the request arrived, or now where there is none."""
     epoch = _ARRIVAL_EPOCH.get()
     return _KILL_EPOCH if epoch is None else epoch
+
+
+@contextlib.contextmanager
+def decided_at(epoch: int) -> Iterator[None]:
+    """For a job that goes online on a consent given earlier: inside, :func:`arrival_epoch` answers ``epoch``, the count when that consent reached the server."""
+    before = _ARRIVAL_EPOCH.set(epoch)
+    try:
+        yield
+    finally:
+        _ARRIVAL_EPOCH.reset(before)
 
 
 def kill_switch_epoch() -> int:

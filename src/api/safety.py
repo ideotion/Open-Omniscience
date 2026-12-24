@@ -182,7 +182,10 @@ async def panic_route(body: PanicBody) -> dict:
 
     engage_kill_switch()
     control_lane.at_once(_end_everything_running)
-    return await control_lane.wipe(lambda: panic(body))
+    try:
+        return await control_lane.wipe(lambda: panic(body))
+    finally:
+        control_lane.at_once(_end_everything_running)  # once more: a re-index can have started new workers before the wipe stopped it
 
 
 def _end_everything_running() -> None:

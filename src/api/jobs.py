@@ -25,10 +25,11 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
+import anyio
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from src.api import served_cache
+from src.api import control_lane, served_cache
 from src.monitoring.secret_scrub import http_detail, log_failure
 
 _LOG = logging.getLogger(__name__)
@@ -1400,8 +1401,21 @@ def reorder_osm(body: ReorderBody) -> dict:
 
 
 @router.post("/{job_id}/cancel")
-def cancel_job(job_id: str) -> dict:
-    """Cancel/stop a job via its OWNING system, honestly named per kind."""
+async def cancel_job_route(job_id: str) -> dict:
+    """Cancel a job. The collection's is the task manager's Stop, which waits behind no other request (row 1337), as ``POST /api/scheduler/stop`` does not."""
+    if job_id != "collect:current":
+        return await anyio.to_thread.run_sync(cancel_job, job_id)
+    from src.ingest import end_what_the_switch_stops, engage_kill_switch
+
+    engage_kill_switch()
+    ended = control_lane.at_once(end_what_the_switch_stops)
+    done = control_lane.in_order(lambda: cancel_job(job_id, engaged=True))
+    await ended
+    return await done
+
+
+def cancel_job(job_id: str, *, engaged: bool = False) -> dict:
+    """Cancel/stop a job via its OWNING system, honestly named per kind. ``engaged``: the route has set the kill switch already."""
     if job_id.startswith("dump:"):
         from src.wiki.dumps import get_manager
 
@@ -1522,7 +1536,8 @@ def cancel_job(job_id: str) -> dict:
         # The Stop-button semantics exactly (§0.5): refuse every further fetch
         # FIRST, then stop the loop — and SAY so (informed consent: stopping
         # collection takes the app offline; the airplane toggle will show it).
-        activate_kill_switch()
+        if not engaged:
+            activate_kill_switch()
         stopped = get_scheduler().stop()
         # Row 1026 (R1023): the answer that says offline waits for the AI install it stopped, and says so when one is still going
         from src.llm.install_transport import AI_INSTALL_STILL_RUNNING, offline_answer_wait

@@ -163,6 +163,11 @@ _NOT_FULLY_READ = re.compile(
 )
 
 
+def reader_ended(reason: str) -> bool:
+    """Whether ``reason`` says that the reader process ended before it answered: also what an airplane press, which ends the readers of fetched documents, leaves."""
+    return reason.startswith(REASON_READER_ENDED)
+
+
 def is_not_fully_read(status: str) -> bool:
     """Whether a lower-cased status line is one of this reader's refusals."""
     return _NOT_FULLY_READ.fullmatch(status) is not None

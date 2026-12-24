@@ -112,6 +112,14 @@ const within = (p, ms) => Promise.race([p, tick(ms).then(() => { throw new Error
     await assert.rejects(within(second, 100), /moved on/);
     b.letGo(); await press;
     assert.strictEqual(b.sent.filter((s) => s === "GET /api/slow").length, 2, "an aborted read is not sent again");
+    // a reason that is no Error arrives as it is, also when the page leaves in the same moment as a press
+    const three = new AbortController();
+    const third = tab.fetch("/api/slow", { signal: three.signal });
+    await tick(5);
+    const again = offline(tab);
+    three.abort("the page's own reason");
+    await assert.rejects(within(third, 100), (e) => e === "the page's own reason");
+    await tick(5); b.letGo(); await within(again, 300);
   }
   // 6. a control that never answers does not hold the reads for good
   {
@@ -157,6 +165,14 @@ const within = (p, ms) => Promise.race([p, tick(ms).then(() => { throw new Error
     b.slow = {}; b.letGo();
     await Promise.all(reads.concat(poll));
   }
-  console.log("oo-make-room node suite: 8 groups passed");
+  // 9. the task manager's Stop is a control too, in both spellings of its address
+  for (const id of ["collect:current", encodeURIComponent("collect:current")]) {
+    const b = makeBrowser(); b.slow["/api/slow"] = 1;
+    const tab = b.tab();
+    SIX.forEach(() => tab.fetch("/api/slow"));
+    await tick(5);
+    assert.strictEqual((await within(tab.fetch("/api/jobs/" + id + "/cancel", { method: "POST" }), 300)).status, 200);
+  }
+  console.log("oo-make-room node suite: 9 groups passed");
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

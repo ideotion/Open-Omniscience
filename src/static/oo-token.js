@@ -13,7 +13,7 @@
  * stream, or a Request object) is not sent again: the refusal is returned as it came.
  *
  * Row 1337: a browser keeps six connections to one address, shared by every tab, and a request past the sixth waits INSIDE the
- * browser: six slow reads held the airplane button for as long as they ran. So for the four controls in PRESS (and the token read that
+ * browser: six slow reads held the airplane button for as long as they ran. So for the controls in PRESS (and the token read that
  * goes with one) every tab drops the reads it is still waiting for, the control goes out on a free connection, and the dropped
  * reads are sent again as soon as it has answered, or after HOLD_MS. The code that asked for a read sees none of this: it gets
  * the second answer. (A dropped read may still be running on the server, which can then call itself busy to the second one: api() in
@@ -31,7 +31,8 @@
   var plain = window.fetch.bind(window);
   var pending = null;
 
-  var PRESS = { "/api/system/network": 1, "/api/scheduler/stop": 1, "/api/system/shutdown": 1, "/api/safety/panic": 1 };
+  // the task manager's Stop is the job "collect:current", whose colon encodeURIComponent writes as %3A
+  var PRESS = { "/api/jobs/collect:current/cancel": 1, "/api/jobs/collect%3Acurrent/cancel": 1, "/api/system/network": 1, "/api/scheduler/stop": 1, "/api/system/shutdown": 1, "/api/safety/panic": 1 };
   var TOKEN_PATH = "/api/legal/action-token";
   // The server runs one of each at a time and refuses the next at once, so in all tabs together they cannot take all six.
   var KEPT = { "/api/articles/export": 1, "/api/diagnostics/source-quality": 1, "/api/diagnostics/keywords": 1 };
@@ -76,7 +77,7 @@
   function read(input, init, signal) {
     function left() { return new Promise(function (go) { if (signal) signal.addEventListener("abort", go, { once: true }); }); }
     function go() {
-      if (signal && signal.aborted) return plain(input, init);  // refused by fetch itself, in its own words
+      if (signal && signal.aborted) return Promise.reject(signal.reason);
       if (hold) return Promise.race([hold.over, left()]).then(go);
       var own = new AbortController(), dropped = false;
       var mine = { drop: function () { dropped = true; own.abort(); } };
@@ -90,7 +91,8 @@
         return res;
       }, function (e) {
         waiting.delete(mine);
-        if (!dropped || (signal && signal.aborted)) throw e;
+        if (signal && signal.aborted) throw signal.reason;
+        if (!dropped) throw e;
         return go();
       });
     }

@@ -1450,6 +1450,7 @@ metrics_app = make_asgi_app()
 app.mount("/metrics", metrics_app)
 
 # Rate limiter setup
+from src.api.cross_site import refuse_cross_site_get
 from src.api.export_slots import (
     ARTICLES,
     ExportCutLayer,
@@ -4085,6 +4086,8 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
     sense: list[str] | None = Query(None),
     literal_cap: bool = True,
     adv: AdvancedSearch = Depends(advanced_search_params),
+    # Row 1337: with one slot, another site's page could keep the person's own export out.
+    _here: None = Depends(refuse_cross_site_get),
     # Row 1337: one at a time, claimed BEFORE the session (a refused request never takes a connection), and ended when its reader has gone.
     slot: ExportSlot = Depends(export_slot(ARTICLES)),
     db: Session = Depends(get_db),

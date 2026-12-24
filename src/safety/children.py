@@ -76,7 +76,10 @@ def end_every_child() -> None:
         import psutil
 
         for child in psutil.Process().children():
-            if child.name().lower().startswith(_BY_NAME):
-                _kill_quietly(child)
+            try:
+                if child.name().lower().startswith(_BY_NAME):
+                    child.kill()
+            except psutil.NoSuchProcess:
+                continue  # it ended meanwhile, as those ended above do
     except Exception as exc:  # noqa: BLE001 - a process that ended while it was looked at
         log_failure(_LOG, _WORDS, exc, level=logging.DEBUG)

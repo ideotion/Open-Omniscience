@@ -476,10 +476,11 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   Origin, token and confirmation checks, before anything that can take time. Going offline wins over every request to go online that
   reached the server earlier, however late that one is carried out; going online stays a later, deliberate act. A panic wipe sets the
   same switch first and never sets it back: if the erase fails or is refused, the app stays offline and says so. The wipe also ends
-  every child process the app started (`src/safety/children.py`), because they hold article text; airplane mode ends the ones that
+  the child processes the app started (`src/safety/children.py`), because they hold article text (not an update's helper, nor the uninstaller's
+  watcher); airplane mode ends the ones that
   fetch or read fetched content and leaves an analysis of the library running. The browser has a limit too, six connections to one
   address, so while one of these presses is on its way every open page of the app drops its own unfinished reads and asks for them
-  again after (`src/static/oo-token.js`); a write or an export under way is never dropped. Limits: six exports or writes that all
+  again after (`src/static/oo-token.js`); a write is never dropped, nor one of the three exports the server makes one at a time. Limits: six exports or writes that all
   stall still hold the browser's connections, and a computer that is out of memory or whose drive does not answer can still delay a press.
 - **Airplane mode is a socket-level kill switch, not just a per-call convention.** When
   offline is engaged, `src/ingest/airplane.py` installs a process-wide guard over

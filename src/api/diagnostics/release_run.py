@@ -25,6 +25,7 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
 from src.api.country_wire import CountryWireResponse as JSONResponse
+from src.ingest import arrival_epoch
 from src.jobs.background import BackgroundJob, register_job
 from src.monitoring.secret_scrub import UNREADABLE_TEXT, http_detail, passphrase_bytes
 
@@ -92,7 +93,7 @@ def release_run_start(body: ReleaseRunBody) -> JSONResponse:
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=http_detail(exc, "", body.passphrase, withheld=UNREADABLE_TEXT)) from None
     try:
-        job = _RELEASE_RUN_JOB.start(**body.model_dump())
+        job = _RELEASE_RUN_JOB.start(consent_epoch=arrival_epoch(), **body.model_dump())
         return JSONResponse({"started": True, "job": _p0_scrub(job)})
     except RuntimeError:
         return JSONResponse({"started": False, "job": _p0_scrub(_RELEASE_RUN_JOB.status())})
@@ -184,7 +185,7 @@ def release_run_resume(body: ResumeBody | None = None) -> JSONResponse:
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=http_detail(exc, "", passphrase, withheld=UNREADABLE_TEXT)) from None
     try:
-        job = _RELEASE_RUN_JOB.start(resume=True, passphrase=passphrase)
+        job = _RELEASE_RUN_JOB.start(resume=True, passphrase=passphrase, consent_epoch=arrival_epoch())
         return JSONResponse({"started": True, "resume": _p0_scrub(plan), "job": _p0_scrub(job)})
     except RuntimeError:
         return JSONResponse({"started": False, "job": _p0_scrub(_RELEASE_RUN_JOB.status())})

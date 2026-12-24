@@ -311,6 +311,8 @@ class _Run:
     a job thread writing and a status route reading the file it persists."""
 
     def __init__(self, params: RunParams) -> None:
+        from src.ingest import kill_switch_epoch
+
         self.params = params
         self.started_at = _now_iso()
         self.run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
@@ -329,6 +331,8 @@ class _Run:
         self.sessions: list[dict[str, Any]] = [{"pid": os.getpid(), "started_at": self.started_at, "kind": "start"}]
         self.soak_stretches: list[dict[str, Any]] = []
         self.resumed = 0
+        #: How often the app had been sent offline when the person agreed to this run going online (row 1337).
+        self.consent_epoch = kill_switch_epoch()
         # RR-4: what the clocks did during the run -- a wall-clock change beside a phase,
         # a suspend inside the soak. Every duration is monotonic; these explain why a
         # wall stamp pair may disagree with it.
@@ -1350,9 +1354,14 @@ def _arm_soak(run: _Run) -> dict[str, Any]:
     the unattended kit (the measured drain decision + the expedition log). Never a
     second way to go online."""
     from src.api.system import set_network_mode, unattended_start
+    from src.ingest import decided_at, kill_switch_epoch
 
-    net = set_network_mode({"online": True})
-    armed = unattended_start({"note": run.params.note or f"0.4 release run ({run.params.profile})"})
+    # The consent was given when the run was started, hours ago perhaps: an airplane press, a Stop or a wipe since then wins over it (row 1337).
+    if kill_switch_epoch() != run.consent_epoch:
+        raise _PhaseError("the app was sent offline after this run was started, and stays offline; start a run again to go online", partial={}, status="refused")
+    with decided_at(run.consent_epoch):
+        net = set_network_mode({"online": True})
+        armed = unattended_start({"note": run.params.note or f"0.4 release run ({run.params.profile})"})
     return {"network": net, "unattended": armed, "after": _network_state()}
 
 
@@ -2501,6 +2510,7 @@ def run_release_run(ctx: Any, **kwargs: Any) -> dict:  # noqa: C901 - the sequen
     """BackgroundJob worker. Returns ``{path, filename, report}``; the passphrase never
     lands in the returned dict."""
     resume = bool(kwargs.pop("resume", False))
+    consent_epoch = kwargs.pop("consent_epoch", None)
     _COLLECT_NOW.clear()
     if resume:
         plan = resume_preflight(str(kwargs.get("passphrase") or ""))  # ValueError -> the job records it
@@ -2512,6 +2522,8 @@ def run_release_run(ctx: Any, **kwargs: Any) -> dict:  # noqa: C901 - the sequen
         params.validate()
         run = _Run(params)
         _ledger_event("release-run", action="start", run_id=run.run_id, profile=params.profile)
+    if consent_epoch is not None:
+        run.consent_epoch = int(consent_epoch)
     params = run.params
     run.persist()
     total_phases = 8

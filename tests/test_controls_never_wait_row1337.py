@@ -9,6 +9,7 @@ article export are driven the same way. The browser's own six-connection limit i
 from __future__ import annotations
 
 import asyncio
+import shutil
 import subprocess
 import threading
 import time
@@ -91,7 +92,7 @@ def test_the_harness_really_takes_every_thread():
     asyncio.run(run())
 
 
-@pytest.mark.parametrize(("path", "body"), [("/api/system/network", {"online": False}), ("/api/scheduler/stop", {})])
+@pytest.mark.parametrize(("path", "body"), [("/api/system/network", {"online": False}), ("/api/scheduler/stop", {}), ("/api/jobs/collect%3Acurrent/cancel", {})])
 def test_going_offline_answers_with_every_thread_taken(path, body):
     r = asyncio.run(_with_every_thread_taken(path, body))
     assert r.status_code == 200, r.text
@@ -249,6 +250,41 @@ def test_every_other_way_online_loses_to_an_airplane_press_made_while_it_waited(
         egress_window.close_window()
 
 
+def test_a_consent_given_hours_ago_loses_to_an_airplane_press_made_since(monkeypatch, tmp_path):
+    """The release run asks to go online when it is started and does so after its backup and restore, on a thread of its own."""
+    from src.monitoring import release_run as rr
+
+    ingest.activate_kill_switch()
+    run = rr._Run(rr.RunParams(str(tmp_path), "p"))
+    ingest.activate_kill_switch()  # the airplane press during phase 1
+    with pytest.raises(rr._PhaseError) as refused:
+        rr._arm_soak(run)
+    assert refused.value.status == "refused" and ingest.kill_switch_active()
+
+    run.consent_epoch = ingest.kill_switch_epoch()  # no press since
+    monkeypatch.setattr("src.api.system.unattended_start", lambda _p: ingest.arrival_epoch())
+    assert rr._arm_soak(run)["unattended"] == run.consent_epoch
+    assert not ingest.kill_switch_active()
+
+
+def test_a_release_run_is_told_the_count_when_its_request_arrived(monkeypatch, tmp_path):
+    import importlib
+
+    from src.monitoring import release_run as rr
+
+    told: list = []
+    route = importlib.import_module("src.api.diagnostics.release_run")
+    monkeypatch.setattr(route._RELEASE_RUN_JOB, "start", lambda **kw: told.append(kw["consent_epoch"]) or {})
+    monkeypatch.setattr("src.monitoring.p0_validation.validate_dest_dir", lambda _d: None)
+    with ingest.decided_at(41):
+        route.release_run_start(route.ReleaseRunBody(dest_dir=str(tmp_path), passphrase="p"))
+    monkeypatch.setattr(rr, "resume_preflight", lambda *a, **k: {})
+    with ingest.decided_at(42):
+        route.release_run_resume(route.ResumeBody(passphrase="p"))
+    assert told == [41, 42]
+    assert ingest.arrival_epoch() == ingest.kill_switch_epoch(), "outside, there is no earlier decision"
+
+
 def test_the_late_half_of_going_offline_never_engages_the_switch():
     ingest.engage_kill_switch()
     ingest.clear_kill_switch()
@@ -288,6 +324,42 @@ def test_airplane_ends_the_readers_of_fetched_documents_and_the_wipe_ends_them_a
         for p in (fetched, own):
             p.kill()
             p.wait()
+
+
+def test_a_child_that_just_ended_does_not_save_the_ones_after_it(monkeypatch):
+    import psutil
+
+    from src.safety import children
+
+    killed: list[str] = []
+
+    class Child:
+        def __init__(self, name: str | None) -> None:
+            self._name = name
+
+        def name(self) -> str:
+            if self._name is None:
+                raise psutil.NoSuchProcess(1)
+            return self._name
+
+        def kill(self) -> None:
+            killed.append(self._name or "")
+
+    monkeypatch.setattr(children, "_ENDERS", ())
+    monkeypatch.setattr(psutil.Process, "children", lambda self, recursive=False: [Child(None), Child("firefox"), Child("tesseract")])
+    children.end_every_child()
+    assert killed == ["tesseract"]
+
+
+def test_an_ipcc_report_whose_reader_airplane_mode_ended_is_not_called_broken(monkeypatch):
+    from src.ingest import ipcc_spm, pdf
+    from src.ingest.fetch_verdict import NETWORK_REFUSED
+
+    ended = f"{pdf.REASON_READER_ENDED} (code -9)"
+    monkeypatch.setattr(pdf, "extract_pdf_text", lambda *a, **k: ("", ended))
+    assert ipcc_spm.ingest_spm(None, "wg3", b"%PDF")["reason"] == ended  # by itself: the file's own failure
+    monkeypatch.setattr(pdf, "extract_pdf_text", lambda *a, **k: ingest.activate_kill_switch() or ("", ended))
+    assert ipcc_spm.ingest_spm(None, "wg3", b"%PDF")["reason"] == NETWORK_REFUSED
 
 
 def test_a_child_and_what_it_started_are_killed_together():
@@ -395,7 +467,7 @@ def test_an_error_of_the_route_itself_is_not_hidden_while_the_reader_is_there():
 def test_the_page_keeps_a_connection_free_for_a_control():
     out = subprocess.run(["node", str(_ROOT / "tests" / "oo_make_room_node_test.js")], capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert out.returncode == 0, out.stdout + out.stderr
-    assert "8 groups passed" in out.stdout
+    assert "9 groups passed" in out.stdout
 
 
 def test_both_pages_say_the_app_stayed_offline_after_a_wipe_that_did_not_end_clean():
@@ -403,3 +475,30 @@ def test_both_pages_say_the_app_stayed_offline_after_a_wipe_that_did_not_end_cle
     unlock = (_ROOT / "src/static/unlock.js").read_text(encoding="utf-8")
     page = (_ROOT / "src/static/app-backup.js").read_text(encoding="utf-8")
     assert unlock.count(line) == 2 and page.count(line) == 2
+
+
+def test_another_sites_page_cannot_hold_the_one_export_slot():
+    async def run() -> httpx.Response:
+        async with _client() as c:
+            return await c.get("/api/articles/export", headers={"Origin": "", "Sec-Fetch-Site": "cross-site"})
+
+    assert asyncio.run(run()).status_code == 403
+    assert not export_slots.held(export_slots.ARTICLES)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node")
+def test_a_collection_button_that_says_on_turns_off_without_asking_first():
+    source = (_ROOT / "src" / "static" / "app-sources.js").read_text(encoding="utf-8")
+    body = source[source.index("async function collectToggle()") :]
+    body = body[: body.index("\n    }\n") + 7]
+    script = """
+const did = [];
+let state = "on";
+const $ = () => ({ getAttribute: () => state });
+const api = async (p) => { did.push(p); return { running: false }; };
+const schedulerStop = async () => did.push("stop"), schedulerStart = async () => did.push("start"), loadScheduler = () => {};
+""" + body + """
+(async () => { await collectToggle(); state = "off"; await collectToggle(); console.log(did.join(" ")); })();
+"""
+    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
+    assert out.stdout.strip() == "stop /api/scheduler/status start", out.stderr
