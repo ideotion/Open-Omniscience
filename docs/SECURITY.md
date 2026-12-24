@@ -379,11 +379,11 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   this corpus" also does not touch **older copies made while the library was unencrypted**: the `pre-encrypt-*.db` files it keeps
   on purpose, a restore's safety copy (`pre-restore-*.db`: the three newest are kept, and from 0.3.0 one older than a week is
   normally removed), and copies a repair or a rebuild left. A backup or restore cut short can leave one too, there or in the
-  backup's folder; up to 0.5.0 a restore onto an encrypted library also wrote the backup's content unencrypted into its working
-  folder (`.restore-*`) while it ran, so there a crash could leave one beside a library that was always encrypted (a later start
-  normally removes it). A pre-encrypt file may be the only readable copy of a store that does not open with the passphrase, and
-  the newest pre-restore file the state to return to after an import whose check found a problem or did not finish, so the
-  panel says when each may be deleted. The local anchor book (`anchors.db`) and a signing key in `keys/` made before the encryption are in use and can be unencrypted too: neither is to be
+  backup's folder; a restore works in a folder `.restore-*`, where the backup's content was written unencrypted up to 0.5.0, and still is
+  for a moment, until it is sealed, when the backup was made from an unencrypted library; so a crash there could leave one beside a
+  library that was always encrypted (a later start normally removes it). A pre-encrypt file may be the only readable copy of a store that does not open with the passphrase, and
+  a pre-restore file made since the last import that completed and was checked the state to return to, so the panel
+  says when each may be deleted. The local anchor book (`anchors.db`) and a signing key in `keys/` made before the encryption are in use and can be unencrypted too: neither is to be
   deleted. The panel says all this for every encrypted library; except for the pre-encrypt copies and the unfinished `.enc-*`
   ones, it does **not look for them** or name the ones it has. Only full-disk encryption protects these files. **Version 0.6.0
   showed "Every store is encrypted" without saying this.**

@@ -260,7 +260,7 @@ def doctor() -> dict:
     from src.versioned.lanes import all_lanes
 
     # R742: the per-lane lines read the SAME files the at-rest status (and ``encrypt_all``) reads, so the panel can never show
-    # "every store is encrypted" above a lane line that says otherwise. Without a SQLite corpus there is no list: the registry's
+    # "encrypted" above a lane line that says otherwise. Without a SQLite corpus there is no list: the registry's
     # names under the data folder, as before.
     rows = dict(at_rest_state.stores())
     at_rest = at_rest_state.status()

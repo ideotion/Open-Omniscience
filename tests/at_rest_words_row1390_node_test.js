@@ -25,7 +25,7 @@ function draw(corpus, atRest) {
 }
 const HEAD = "Your library, its custody log and its source stores are encrypted.";
 const COPIES = "files named pre-encrypt-….db and pre-restore-….db";
-const WHEN = "only when every store listed above is shown as encrypted";
+const WHEN = "only when the store it is a copy of is shown above as encrypted";
 const KEEP = "Keep anchors.db and the keys folder";
 const FILES = "Not encrypted: ordinary files";
 const has = (html) => [HEAD, COPIES, KEEP, FILES].map((s) => html.includes(s));
@@ -34,7 +34,7 @@ assert.deepStrictEqual(has(draw("encrypted", { complete: true })), [true, true, 
 { // the condition for deleting points at the lines above it, so it must come after them
   const html = draw("encrypted", { not_this_key: ["custody"], plaintext_snapshots: ["pre-encrypt-x-custody_log.db"] });
   assert.ok(html.indexOf(WHEN) > html.indexOf("Custody log: "), "the store lines come first");
-  assert.ok(html.includes("after an import whose check found a problem or did not finish, the newest one may still be needed"));
+  assert.ok(html.includes("keep every one made since the last import that completed and whose check found no problem"));
 }
 // what is outside is said for every library that is not plaintext, finished or not, checked or not
 for (const s of ["encrypted", "looks_encrypted", "busy", "unreadable", "not_this_key"]) {

@@ -26,5 +26,5 @@ def test_the_overstating_words_are_gone_and_the_file_names_survive_every_transla
         assert "Every store is encrypted." not in words and "every store is already encrypted" not in words, loc.name
         assert words[unlock.NOTHING_LEFT], loc.name
         copies = next(v for k, v in words.items() if k.startswith("The app does not look for every older copy."))
-        for name in ("pre-encrypt-….db", "pre-restore-….db", "anchors.db", "keys"):
+        for name in ("pre-encrypt-….db", "pre-restore-….db", "open_omniscience.db", "anchors.db", "keys"):
             assert name in copies, f"{loc.name}: {name}"
