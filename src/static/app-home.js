@@ -2370,14 +2370,16 @@
         + `title="Opens the local preview first — what your database knows about this link">`
         + `${esc(label)}</a>`;
     }
+    // No preview to show: the plain confirm, never an unasked opening (#7, row 1330).
+    function _openAfterConfirm(url) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((x) => x);
+      if (confirm(t("Open this external link in your browser?") + "\n\n" + url + "\n\n"
+        + t("This leaves the app and contacts an outside server."))) window.open(url, "_blank", "noopener");
+    }
     async function openLinkPreview(url) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((x) => x);
       const dlg = $("link-preview"), body = $("lp-body"), out = $("lp-out");
-      if (!dlg) {   // no preview to show: the plain confirm, never an unasked opening (#7, row 1330)
-        if (confirm(t("Open this external link in your browser?") + "\n\n" + url + "\n\n"
-          + t("This leaves the app and contacts an outside server."))) window.open(url, "_blank", "noopener");
-        return false;
-      }
+      if (!dlg) { _openAfterConfirm(url); return false; }
       // Held (row 367): every line below is drawn again in the new language if it changes while the preview is open.
       ooLive(body, () => t("Loading…")); out.innerHTML = "";
       dlg.showModal();

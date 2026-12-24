@@ -653,6 +653,8 @@ coexistem como **abas nomeadas** em uma faixa no topo; cada uma tem como título
 A linha de ações traz **Apêndice de métodos**, **Exportar evidência assinada**, **Sintetizar
 resultados** (a janela de seleção de membros) e as execuções do modelo local em fila **Resumir tudo / Traduzir tudo / Executar
 extrator** — o mesmo conjunto da pesquisa acima.
+Se você escolher um tipo de fonte em **Mostrar**, na aba Artigos, os arquivos que esta linha
+exporta contêm só esse tipo; as execuções do modelo local continuam abrangendo todo o conjunto.
 
 ### 3.2 Coletar *(em Configurações → Avançado → Coleta)*
 

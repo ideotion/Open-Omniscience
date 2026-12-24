@@ -660,6 +660,8 @@ bestehen nebeneinander als **benannte Tabs** in einem Streifen oben; jede ist na
 Die Aktionszeile enthält **Methodenanhang**, **Signierte Belege exportieren**, **Ergebnisse
 synthetisieren** (das Fenster zur Auswahl der Elemente) und die in die Warteschlange gestellten Läufe des lokalen Modells **Alle zusammenfassen / Alle übersetzen / Extraktor
 ausführen** — derselbe Satz wie bei der Suche darüber.
+Wenn Sie im Tab Artikel unter **Anzeigen** eine Art von Quelle wählen, enthalten die Dateien,
+die diese Zeile exportiert, nur diese Art; die Läufe des lokalen Modells umfassen weiterhin die ganze Menge.
 
 ### 3.2 Sammeln *(unter Einstellungen → Erweitert → Erfassung)*
 

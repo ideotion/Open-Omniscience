@@ -651,6 +651,8 @@ dapat berdampingan sebagai **tab bernama** dalam sebuah strip di atas; masing-ma
 Baris tindakan memuat **Lampiran metode**, **Ekspor bukti bertanda tangan**, **Sintesis
 hasil** (jendela pemilihan anggota), dan proses model lokal yang diantrekan **Ringkas semua / Terjemahkan semua / Jalankan
 ekstraktor** — set yang sama dengan pencarian di atasnya.
+Jika Anda memilih satu jenis sumber di bawah **Tampilkan** pada tab Artikel, berkas yang diekspor
+baris ini hanya memuat jenis itu; proses model lokal tetap mencakup seluruh set.
 
 ### 3.2 Kumpulkan *(di Pengaturan → Lanjutan → Pengumpulan)*
 

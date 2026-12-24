@@ -651,6 +651,8 @@ coexist as **named tabs** in a strip at the top; each is titled by its query and
 The action row carries **Methods appendix**, **Export signed evidence**, **Synthesize
 results** (the member-selection window), and queued **Summarize all / Translate all / Run
 extractor** local-model runs — the same set as the search above it.
+When you choose one kind of source under **Show** in the Articles tab, the files this row
+exports hold only that kind; the local-model runs still cover the whole set.
 
 ### 3.2 Collect *(in Settings → Advanced → Collection)*
 

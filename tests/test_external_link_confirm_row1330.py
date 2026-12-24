@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient
 from src.api.main import app
 from src.database.models import Article, Source
 from src.database.session import init_db, session_scope
+from tests.js_source_helper import function_source
 
 _ROOT = Path(__file__).resolve().parent.parent
 _QUESTION = "Open an EXTERNAL site on the public web?"
@@ -121,5 +122,7 @@ def test_a_sentence_with_a_quote_in_it_stays_inside_its_attribute(monkeypatch):
 
 def test_a_link_with_no_preview_to_show_asks_too():
     src = (_ROOT / "src" / "static" / "app-home.js").read_text(encoding="utf-8")
-    fallback = src[src.index("async function openLinkPreview("):].split("return false;", 1)[0]
-    assert re.search(r"if \(confirm\(.*?\)\) window\.open\(url,", fallback, re.S), fallback
+    assert "if (!dlg) { _openAfterConfirm(url); return false; }" in function_source(src, "openLinkPreview")
+    ask = function_source(src, "_openAfterConfirm")
+    assert re.search(r"if \(confirm\(.*?\)\) window\.open\(url,", ask, re.S), ask
+    assert ask.count("window.open(") == 1

@@ -144,6 +144,19 @@ def test_a_listed_appendix_says_what_the_choice_left_out(corpus):
     assert "narrowed" not in whole and "Not shown" not in whole
 
 
+def test_a_quarantined_article_of_the_kind_is_not_counted_as_another_kind(corpus):
+    """The two reasons an id is missing are counted apart: not of the kind shown, or of it and left out."""
+    _marker, made = corpus
+    want = _of(made, "cited")
+    with session_scope() as s:
+        s.get(Article, min(want)).quarantined = True
+    with TestClient(app) as client:
+        r = client.post(_ROUTES[2], json={"article_ids": list(made), "filters": {"provenance": "cited"}}).json()
+    assert r["article_count"] == len(want) - 1 >= 1, r
+    assert f"{len(made) - len(want)} of the listed ids are of another kind, or name no stored article." in r["markdown"]
+    assert "quarantined" in r["markdown"]
+
+
 @pytest.mark.parametrize("filters, status", [
     ({"provenance": "blog"}, 400), ({"provenance": "x" * 21}, 422), ({"provenance": "cited", "language": "fr"}, 400),
     ({"provenance": "cited", "include_quarantined": True}, 400), ({"language": "fr"}, 400),

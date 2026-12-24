@@ -761,6 +761,9 @@ La ligne d'actions comporte **Annexe méthodologique**, **Exporter des preuves s
 **Synthétiser les résultats** (la fenêtre de sélection des éléments), et les exécutions
 du modèle local mises en file d'attente **Tout résumer / Tout traduire / Lancer
 l'extracteur** — le même ensemble que pour la recherche au-dessus.
+Si vous choisissez un type de source sous **Afficher**, dans l'onglet Articles, les fichiers
+exportés par cette ligne ne contiennent que ce type ; les exécutions du modèle local portent
+toujours sur tout l'ensemble.
 
 ### 3.2 Collecter *(dans Paramètres → Avancé → Collecte)*
 

@@ -681,6 +681,8 @@ y muestra el **número de artículos** sobre el que se calculó. Las subpestaña
 La fila de acciones contiene **Apéndice de métodos**, **Exportar evidencia firmada**, **Sintetizar
 resultados** (la ventana de selección de miembros) y las ejecuciones del modelo local en cola
 **Resumir todo / Traducir todo / Ejecutar extractor**: el mismo conjunto que la búsqueda de arriba.
+Si elige un tipo de fuente en **Mostrar**, en la pestaña Artículos, los archivos que exporta
+esta fila contienen solo ese tipo; las ejecuciones del modelo local siguen abarcando todo el conjunto.
 
 ### 3.2 Recopilar *(en Ajustes → Avanzado → Recopilación)*
 
