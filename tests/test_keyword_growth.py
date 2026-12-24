@@ -104,3 +104,79 @@ def test_empty_corpus_is_honest():
     r = keyword_growth_curve(s)
     assert r["totals"]["keywords"] == 0 and r["series"] == []
     assert r["heaps"]["beta"] is None  # no fabricated curve on no data
+
+
+def _slow_curve(monkeypatch, started, let_go):
+    """Put a curve that waits for ``let_go`` in the real one's place, and count its runs."""
+    import src.analytics.keyword_growth as kg
+
+    runs: list[int] = []
+
+    def curve(_db):
+        runs.append(1)
+        started.set()
+        assert let_go.wait(10)
+        return {"kind": "keyword-growth-curve"}
+
+    monkeypatch.setattr(kg, "keyword_growth_curve", curve)
+    return runs
+
+
+def test_a_second_press_shares_the_running_read(monkeypatch):
+    """Row 1535: one scan of every mention, however many windows ask for it at once."""
+    import threading
+
+    import src.api.heavy as heavy
+    from src.api.diagnostics.corpus import keyword_growth
+
+    started, let_go = threading.Event(), threading.Event()
+    runs = _slow_curve(monkeypatch, started, let_go)
+    follower_waits = threading.Event()
+    patience = heavy._follower_wait_s
+
+    def waiting():
+        follower_waits.set()
+        return patience()
+
+    monkeypatch.setattr(heavy, "_follower_wait_s", waiting)
+    first = _sess()
+    each_its_own = (first, sessionmaker(bind=first.get_bind(), future=True)())  # as two requests have
+    got: list = []
+    threads = [
+        threading.Thread(target=lambda db=db: got.append(keyword_growth(download=False, db=db).status_code), daemon=True)
+        for db in each_its_own
+    ]
+    threads[0].start()
+    assert started.wait(10)
+    threads[1].start()
+    assert follower_waits.wait(10)
+    let_go.set()
+    for t in threads:
+        t.join(10)
+    assert got == [200, 200] and len(runs) == 1
+
+
+def test_the_button_s_read_ends_by_itself_and_the_bundle_keeps_its_own_deadline(monkeypatch):
+    import src.analytics.keyword_growth as kg
+    from src.api import heavy
+    from src.api.diagnostics import corpus
+    from src.database.maintenance import deadline_left_s, statement_deadline
+
+    left: list[float] = []
+
+    def curve(db):
+        left.append(deadline_left_s(db))
+        return {"kind": "keyword-growth-curve"}
+
+    monkeypatch.setattr(kg, "keyword_growth_curve", curve)
+    s = _sess()
+    corpus.keyword_growth(download=False, db=s)
+    assert 0 < left[0] <= corpus.KEYWORD_GROWTH_DEADLINE_S and left[0] > corpus.KEYWORD_GROWTH_DEADLINE_S - 30
+
+    def never(*_a, **_k):
+        raise AssertionError("the bundle's member went through the shared read: it could be refused as busy")
+
+    monkeypatch.setattr(heavy, "guarded_read", never)
+    with statement_deadline(s, 7.0):
+        corpus.keyword_growth(download=False, db=s)
+    assert 0 < left[1] <= 7.0

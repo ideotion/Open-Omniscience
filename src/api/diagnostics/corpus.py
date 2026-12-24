@@ -303,6 +303,10 @@ def criteria_calibration(
     return JSONResponse(report, headers=headers)
 
 
+#: How long the button's own read may run: what a browser waits for an answer at all, and what the bundle gives its member.
+KEYWORD_GROWTH_DEADLINE_S = 300.0
+
+
 @router.get("/keyword-growth")
 def keyword_growth(download: bool = Query(False), db: Session = Depends(get_db)) -> JSONResponse:
     """The vocabulary-growth curve: cumulative distinct keywords vs cumulative words
@@ -313,10 +317,22 @@ def keyword_growth(download: bool = Query(False), db: Session = Depends(get_db))
     new keywords are still minted for almost every word added (markup/code/unsegmented
     junk). Read DECRYPT-FREE from keyword_mentions (the denormalised observed_on +
     covering index) — no article decrypt. Counts only, NO score. With ``download=1`` it
-    returns as a dated attachment to send back for the keyword-reduction loop."""
-    from src.analytics.keyword_growth import keyword_growth_curve
+    returns as a dated attachment to send back for the keyword-reduction loop.
 
-    curve = keyword_growth_curve(db)
+    Pressed twice, or from two windows, it is read ONCE (row 1535): this is a scan of every mention, and a reader who
+    closed the page did not end it, so each press held one more shared thread until its own scan was over. The read
+    also ends by itself (:data:`KEYWORD_GROWTH_DEADLINE_S`). The diagnostics bundle calls this function inside a
+    deadline of its own; it keeps that one and is never refused as busy."""
+    from src.analytics.keyword_growth import keyword_growth_curve
+    from src.api.heavy import guarded_read
+    from src.database.maintenance import deadline_left_s
+
+    if deadline_left_s(db) is not None:
+        curve = keyword_growth_curve(db)
+    else:
+        curve = guarded_read(
+            db, "keyword-growth", lambda: keyword_growth_curve(db), deadline_s=KEYWORD_GROWTH_DEADLINE_S
+        )
     headers = {}
     if download:
         fname = f"oo-keyword-growth-{datetime.now().strftime('%Y%m%d')}.json"
