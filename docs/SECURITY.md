@@ -751,7 +751,15 @@ down is a RECORD of that date and carries its own disposition table.)*
   the cap (so a gzip bomb never materialises). A robots.txt is read up to 1 MiB, inflated, and for at most 60 seconds
   once the host has answered; one past either, damaged, cut short, holding what no text file holds, or with more rules than the app applies is
   not used in part: nothing on that host is fetched until it is asked again, with the ordinary back-off. An address of more
-  than 8,192 characters, written out in full, is not checked against the rules, and not fetched. The time a host
+  than 8,192 characters, written out in full, is not checked against the rules, and not fetched. A site's robots.txt may be
+  served from another host: at most five redirects are followed, each through the proxy the app is set to use and under the
+  same offline and address checks as any request, so never to a private or local address, and each host they lead to sees a
+  request. Two more kinds are not followed, and the host they name is asked nothing. One goes from https down to http, for
+  any fetch: the site's robots.txt then counts as unreachable, and is asked again after the ordinary back-off. The other
+  leaves the site, where the fetch is kept to it (a crawl kept to its site, a sitemap search, the home page read for feed
+  links when a source is judged, a check held to named hosts): nothing is fetched, and the refusal is not kept as the
+  site's answer for other fetches; only where it led is remembered, for fetches kept to a site: for an
+  hour, or as long as an answer for the site is kept. The time a host
   takes over its response headers is bounded per read by the request timeout, not as a whole; so is the whole answer through a
   proxy that is itself reached over TLS. On Windows a host that goes silent during its answer can add one such timeout (30
   seconds by default) to the 60 seconds, and to a Stop. SSRF is checked twice: the target is resolved

@@ -915,6 +915,14 @@ def _host_held_fetcher(hosts: tuple[str, ...]) -> EthicalFetcher:
         real_guard(host)
 
     fetcher._guard_target = _guard  # type: ignore[method-assign]
+
+    # A robots.txt that leads off the list is refused as this caller's own limit, before the guard above, so it is not written to
+    # the robots cache as the host's answer for every other caller (row 1522).
+    def _listed(url: str) -> bool:
+        refuse_unlisted_host(url, hosts)  # raises for one that is not, which refuses it
+        return True
+
+    fetcher._kept_to = _listed
     return fetcher
 
 
