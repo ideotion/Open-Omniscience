@@ -63,21 +63,27 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   which the desktop uninstall icon runs on Linux and macOS, and `install.ps1 -Uninstall` on Windows remove the
   virtualenv and the app folder without the app's checks, so a folder or a disk mounted or linked inside them is
   deleted too. Before uninstalling that way, unmount or remove anything mounted or linked inside those folders, or use
-  the in-app uninstall in Settings.
+  the in-app uninstall in Settings. On 0.2.0 to 0.5.0, never choose Full, or "Also delete the app folder" under
+  Customize, if your data is in the app folder's own `data` folder: it is deleted too, although the app says it is
+  kept. Choose Minimal, or copy the data folder elsewhere first.
 - **The script uninstall can miss the data folder you chose** (row 1333): Until 0.7.0, uninstall only from inside the
-  app, not with `./install.sh --uninstall`, `install.ps1 -Uninstall` or the uninstall icon. `./install.sh
-  --uninstall`, and the uninstall icon that runs it, does not look for your data in the folder you chose (from 0.4.0
-  on the first-launch page, or with OO_DATA_DIR when you installed). If you answer yes to deleting your data, it
-  deletes the app folder's own `data` folder and says "Deleted data directory", while your library and signing keys
-  are still in the folder you chose. On Windows, `install.ps1 -Uninstall` looks only in the app folder's `data`
-  folder, so data put elsewhere with OO_DATA_DIR stays there. To delete your data, open the folder you chose and
-  delete it yourself (the `oo.env` file in the app folder names it on Linux and macOS), or use the app's own uninstall
-  in Secure mode first. Affected: 0.2.0 to 0.6.0 (Windows: 0.3.0 to 0.6.0). A fix is planned for 0.7.0.
+  app, not with `./install.sh --uninstall`, `install.ps1 -Uninstall` or the uninstall icon. On 0.2.0 to 0.5.0, never
+  choose Full, or "Also delete the app folder" under Customize, if your data is in the app folder's own `data` folder:
+  it is deleted too, although the app says it is kept. Choose Minimal, or copy the data folder elsewhere first.
+  `./install.sh --uninstall`, and the uninstall icon that runs it, does not look for your data in the folder you chose
+  (from 0.4.0 on the first-launch page, or with OO_DATA_DIR when you installed). If you answer yes to deleting your
+  data, it deletes the app folder's own `data` folder and says "Deleted data directory", while your library and
+  signing keys are still in the folder you chose. On Windows, `install.ps1 -Uninstall` looks only in the app folder's
+  `data` folder, so data put elsewhere with OO_DATA_DIR stays there. To delete your data, open the folder you chose
+  (the `oo.env` file in the app folder names it on Linux and macOS), move out anything of yours, then delete it; or
+  use the app's own uninstall in Secure mode first, which before 0.6.0 deletes everything in that folder, your own
+  files too. Affected: 0.2.0 to 0.6.0 (Windows: 0.3.0 to 0.6.0). A fix is planned for 0.7.0.
 - **The script uninstall can delete your own files** (row 1324): `./install.sh --uninstall`, and the uninstall icon
   that runs it, can delete your own files: if OO_DATA_DIR is set when it runs and names a folder that also holds files
   of yours, answering yes twice to deleting the data deletes the whole folder, not only the app's files. Answer no
-  there if the folder it names holds anything of yours. In 0.6.0 the app's own uninstall in Secure mode removes only
-  the app's files from such a folder. Affected: 0.2.0 to 0.6.0. A fix is planned for 0.7.0.
+  there if the folder it names holds anything of yours. The app's own uninstall in Secure mode removes only the app's
+  files from such a folder in 0.6.0; before 0.6.0 it deletes everything there, your own files too. Affected: 0.2.0 to
+  0.6.0. A fix is planned for 0.7.0.
 - **`install.ps1 -Uninstall -Yes` deletes your library without asking** (row 1325): On Windows, `install.ps1
   -Uninstall -Yes` deletes the app folder's `data` folder, your library and signing keys included, without asking. To
   keep your data, run it without `-Yes`. Affected: 0.3.0 to 0.6.0. A fix is planned for 0.7.0.
@@ -105,7 +111,7 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   3.12 or later, and the uninstall has to finish with an older Python on the computer. It then refuses the erase, and
   only the file `.open-omniscience-uninstall.log` in your home folder says so. After a Secure uninstall on Windows,
   read that file: if it says the erase may be incomplete, delete the data folder by hand. This comes from reading the
-  code, not from a test. A fix is planned for 0.8.
+  code, not from a test. Affected: 0.6.0. A fix is planned for 0.8.
 - **PDF pages left out without a notice** (row 1311): a page that is only an image, inside a PDF that also has text,
   is skipped without a notice, wherever the app reads PDFs (files you import, laws you track, the IPCC summaries).
   When a scanned PDF you import is read with the optional OCR extra, only its first 50 pages are read by default
@@ -138,8 +144,8 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   fix is planned for 0.7.0.
 - **A crafted backup can carry wrong article hashes** (row 1313): after you restore a backup made to mislead, the
   methods appendix can print a wrong "Content SHA-256", and a genuine text can be skipped as already stored (0.2.0
-  on). "Record gaps" in the custody log can then sign a wrong hash (0.4.0 on). No verification passes falsely. Restore
-  only backups you trust.
+  on). "Record them, marked late" in the custody log can then sign a wrong hash (0.4.0 on). No verification passes
+  falsely. Restore only backups you trust.
 - **A dossier's signed file can be newer than its review** (row 1319): when the signed evidence file of an item's
   dossier is saved, only its articles are compared with the review. If the dossier's own names, totals or places
   change between the review and the save, the file holds the newer ones. Nor does the save notice a signing key that
@@ -225,13 +231,14 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
 - **A library kept elsewhere by hand after a Secure uninstall** (row 1499): If you set `DATABASE_URL` by hand so that
   your library is outside the data folder, the Secure uninstall does not erase it, and neither the page nor the
   uninstall log mentions it. The library file stays on the disk; if it is inside the app folder, it is deleted with
-  that folder but not overwritten first. The panic wipe (Settings) does delete it; a library that is not encrypted is
-  overwritten in full only from 0.6.0, and not on Windows. The installer never sets this, so most people are not
-  concerned. Affected: 0.2.0 to 0.6.0.
+  that folder but not overwritten first, and the Full uninstall deletes it too, although it says your data is kept:
+  move the library out of the app folder before you uninstall. The panic wipe (Settings) does delete it; a library
+  that is not encrypted is overwritten in full only from 0.6.0, and not on Windows. The installer never sets this, so
+  most people are not concerned. Affected: 0.2.0 to 0.6.0.
 - **A data folder set without a full path after a Secure uninstall** (row 1391): If you set `OO_DATA_DIR` by hand
-  without a full path, the Secure uninstall does not erase your data folder, and the uninstall log does not say so.
-  Give it a full path, starting with `/` or a drive letter, before you uninstall. The installer always writes a full
-  path. Affected: 0.2.0 to 0.6.0.
+  without a full path, the Secure uninstall does not erase your data folder, and the uninstall log does not say so. In
+  0.2.0 to 0.5.0 it can instead erase a folder of the same name in your home folder. Give it a full path, starting
+  with `/` or a drive letter, before you uninstall. The installer always writes a full path. Affected: 0.2.0 to 0.6.0.
 - **What the files made to be sent can hold** (row 1234): The files made to be sent (the diagnostics archive, the
   Field data cards file, the Bulletin preview report) can hold the names and search text of your saved watches, the
   keyword themes you made, newsletter senders and subjects, and folder paths with your computer's user name. Check
@@ -252,7 +259,8 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   (`scripts/verify_claim_trail.py`), a crafted bundle can make the output show a line that reads "VERIFIED : True",
   even above the real verdict. The exit code still gave the checker's own result: 0 means verified (for
   `scripts/verify_custody.py`, 3 and 4 also mean verified, with a stated weakness), and any other code means not
-  verified. A fix is planned for 0.7.0. Until then, trust the exit code, not the text on screen.
+  verified. A fix is planned for 0.7.0. Until then, trust the exit code, not the text on screen. Exit code 0 does not
+  say who made the bundle: compare the signer's key with the one you got from that person another way.
 - **An error after quitting** (row 1285): 0.2.0 to 0.6.0: quitting while the startup upkeep was still running could
   end the app with an error after its clean shutdown (the app's error window; on macOS, 'Python quit unexpectedly').
   The error came after the app had saved and closed its data; no data loss from it is known. A fix is planned for
@@ -335,6 +343,12 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   A signed evidence bundle or methods appendix made from a search no longer signs an article that was set aside, or
   whose source's delete opened, while it was being made: it is left out and counted, or the save is refused (row
   1197; for a source being deleted, builds after 0.5.0 only).
+- **Your data stays when a Full uninstall removes the app folder** (row 524): in 0.2.0 to 0.5.0, the Full uninstall,
+  and "Also delete the app folder" under Customize, deleted the app folder with its own `data` folder inside, library
+  and signing keys included, although the app said your data was kept. Now a data folder, columnar store or `keys`
+  folder inside the app folder is kept whole, the rest is removed around them, and the preview names what is kept. If
+  you still run 0.2.0 to 0.5.0 and your data is in the app folder's own `data` folder, choose Minimal, or copy the
+  data folder elsewhere first.
 - **Uninstall on a pip install** (row 1288): in 0.2.0 to 0.5.0, if you installed the app with pip from a wheel or
   source archive on the Releases page, rather than with git and install.sh, the Full and Secure uninstall modes
   deleted the whole Python packages folder the app was installed into, with every other package in it. Now the app
