@@ -145,6 +145,8 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   that folder but not overwritten first (see row 1506). The panic wipe (Settings) does delete it; a library that is
   not encrypted is overwritten in full only from 0.6.0, and not on Windows. The installer never sets this, so most
   people are not concerned. Affected: 0.2.0 to 0.7.0.
+- **Folders on a network drive**: Opening a folder on a network drive makes your computer connect to it, even in
+  airplane mode.
 - **Windows shortcuts after an uninstall** (row 1296): On Windows, the app's own uninstall (from Settings, or by
   declining the legal terms at first launch) leaves the two shortcuts the installer made, Open Omniscience on the
   Desktop and in the Start menu. They point at the removed folder and can be deleted by hand; running install.ps1
