@@ -133,12 +133,12 @@ def _session(parent: Path, name: str, launcher: object, *, servers: object = Non
     (root / "logs").mkdir()
     root.chmod(0o700)
     (root / "data" / "open_omniscience.db").write_bytes(b"S" * 9000)
-    (root / "logs" / "api.log").write_text("a line")
+    (root / "logs" / "api.log").write_text("a line", encoding="utf-8")
     if launcher is not None:
-        (root / ephemeral.MARK).write_text(json.dumps({"v": 1, "launcher": launcher}))
+        (root / ephemeral.MARK).write_text(json.dumps({"v": 1, "launcher": launcher}), encoding="utf-8")
     if servers is not None:
         (root / "data" / other_servers.FOLDER).mkdir()
-        (root / "data" / other_servers.FOLDER / "1.json").write_text(json.dumps(servers))
+        (root / "data" / other_servers.FOLDER / "1.json").write_text(json.dumps(servers), encoding="utf-8")
     return root
 
 

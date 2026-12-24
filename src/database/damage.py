@@ -99,7 +99,6 @@ from pathlib import Path
 from typing import Any
 
 from src.monitoring.secret_scrub import scrubbed_name
-from src.safety.process_owner import own_mark
 from src.utils.drive_flush import drive_flush
 
 _LOG = logging.getLogger(__name__)
@@ -205,6 +204,13 @@ _MISSING_CAPABILITY = re.compile(r" - no such (?:function|module|collation)\b")
 _STRING_LITERAL = re.compile(r"'(?:[^']|'')*'")
 _NUMBER = re.compile(r"(?<![\w\"])-?\d+(?:\.\d+)?(?![\w\"])")
 _PLACEHOLDER_RUN = re.compile(r"\?(?:\s*,\s*\?)+")
+
+
+def own_mark() -> dict[str, Any]:
+    """This process's mark (``src.safety.process_owner``), looked up at the call: that package loads the network guards, which reading this module must not."""
+    from src.safety import process_owner
+
+    return process_owner.own_mark()
 
 
 def switch_on() -> bool:

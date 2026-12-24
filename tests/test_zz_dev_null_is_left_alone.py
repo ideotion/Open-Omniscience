@@ -47,6 +47,8 @@ _ROOT = Path(__file__).resolve().parents[1]
 _SCANNED = ("tests", "src", "scripts")
 #: Files that name a device and are safe, each with why. Keyed by the repository path with forward slashes.
 _ALLOWED = {
+    "src/safety/ephemeral.py": "``Path(\"/dev/shm\")`` (row 1392): Linux's memory file system, a FOLDER; a private folder is made in it with mkdtemp and removed at the end, and no device node is opened, written or replaced",
+    "tests/test_a_temporary_session_is_erased_row1392.py": "``Path(\"/dev/shm\")``: the folder above, listed before and after a session; nothing in it but the session's own folder is touched",
     "src/backup/past_cache.py": "``source.startswith(\"/dev/disk\")`` (row 1031): a PREFIX test on the device name fstatfs reports, before it is handed to ``diskutil info`` as an argument; nothing is opened, written or replaced",
     "tests/test_ci_installed_versions_step.py": "the text of a mutated shell step (``rewrite(_SUMMARY, \"/dev/null\")``); nothing opens the path",
     "scripts/osm_reference_run.py": "``os.open(os.devnull, os.O_WRONLY)``: opens the null device to write to it and replaces nothing",

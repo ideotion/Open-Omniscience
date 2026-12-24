@@ -169,7 +169,7 @@ def test_the_same_folder_with_another_device_number_is_still_the_same_folder(tmp
 def test_the_running_session_of_the_version_before_is_ended_when_it_uses_the_folder_and_named_otherwise(tmp_path, program, monkeypatch, uses_it):
     p = program("open-omniscience")
     mark = {k: v for k, v in _record_of(p.pid).items() if k not in ("host", "machine")}
-    (tmp_path / "session_state.json").write_text(json.dumps({"state": "running", "owner": mark}))
+    (tmp_path / "session_state.json").write_text(json.dumps({"state": "running", "owner": mark}), encoding="utf-8")
     monkeypatch.setattr(other_servers, "_uses", lambda pid, base: uses_it and pid == p.pid and base == tmp_path)
     assert other_servers.end_others(tmp_path) == ({"ended": 1, "left": []} if uses_it else {"ended": 0, "left": [str(p.pid)]})
     assert (p.poll() is None) is not uses_it
@@ -200,7 +200,7 @@ def test_the_server_of_the_folder_a_copy_was_made_from_is_left_alone(tmp_path, p
 def test_a_start_never_writes_its_record_through_what_has_the_name(tmp_path, monkeypatch, second_name):
     monkeypatch.setenv("OO_DATA_DIR", str(tmp_path / "data"))
     mine = tmp_path / "mine.txt"
-    mine.write_text("a file of the person's")
+    mine.write_text("a file of the person's", encoding="utf-8")
     folder = tmp_path / "data" / other_servers.FOLDER
     folder.mkdir(parents=True)
     try:
@@ -208,8 +208,8 @@ def test_a_start_never_writes_its_record_through_what_has_the_name(tmp_path, mon
     except OSError:
         pytest.skip("no links here")
     other_servers.register()
-    assert mine.read_text() == "a file of the person's"
-    record = json.loads((folder / f"{os.getpid()}.json").read_text())
+    assert mine.read_text(encoding="utf-8") == "a file of the person's"
+    record = json.loads((folder / f"{os.getpid()}.json").read_text(encoding="utf-8"))
     assert record["pid"] == os.getpid() and record["folder"] == other_servers._identity(tmp_path / "data")
 
 
@@ -274,7 +274,7 @@ def test_one_that_may_not_be_ended_is_named(tmp_path, program, monkeypatch):
 
 def test_this_process_is_never_ended_nor_named(tmp_path):
     _put(tmp_path, owner_record(), str(os.getpid()))
-    (tmp_path / "session_state.json").write_text(json.dumps({"owner": owner_record()}))
+    (tmp_path / "session_state.json").write_text(json.dumps({"owner": owner_record()}), encoding="utf-8")
     assert other_servers.end_others(tmp_path) == {"ended": 0, "left": []}
 
 
@@ -313,7 +313,7 @@ def test_a_record_is_never_written_through_a_link_nor_into_a_folder_that_is_not_
 def _wiped(tmp_path: Path) -> dict:
     base = tmp_path / "data"
     base.mkdir(exist_ok=True)
-    (base / "session_hwm.json").write_text("{}")
+    (base / "session_hwm.json").write_text("{}", encoding="utf-8")
     return panic.panic_wipe(base, confirm=True)
 
 

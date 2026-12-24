@@ -15,6 +15,7 @@ import pytest
 from src import paths
 from src.paths import DataFolderErased, erase_owned, latch_erased
 from src.safety import file_lock as fl
+from tests.os_scope import scope_os
 
 
 @pytest.fixture(autouse=True)
@@ -38,7 +39,7 @@ def _erase_between(monkeypatch, folder: Path, *, content: bytes = b"") -> None:
         t.join()
         return fd
 
-    monkeypatch.setattr(fl.os, "open", opened)
+    scope_os(monkeypatch, fl, open=opened)
 
 
 @pytest.mark.parametrize("removed", [False, True], ids=["the folder still there", "the folder gone, and made by the lock"])
@@ -59,7 +60,7 @@ def test_nothing_is_left_and_the_writer_is_refused(tmp_path, monkeypatch, remove
 def test_what_is_not_the_empty_file_just_made_stays(tmp_path, monkeypatch):
     folder = tmp_path / "data"
     folder.mkdir()
-    (folder / "mine.txt").write_text("mine")
+    (folder / "mine.txt").write_text("mine", encoding="utf-8")
     _erase_between(monkeypatch, folder, content=b"not ours")
     with pytest.raises(DataFolderErased), fl.file_lock(folder / "keys"):
         pass

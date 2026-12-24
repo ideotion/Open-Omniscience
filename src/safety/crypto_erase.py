@@ -1151,6 +1151,13 @@ def _open_and_unlink_plain(db: Path, pin: tuple[int, int, int, int, str] | str, 
     return rec
 
 
+def _say_deleted(suffix: str, deleted: bool, rec: dict, folder: str, dfd: int) -> None:
+    """Row 1358: the main file of a library not known to be encrypted has just lost its name. A function of its own: a condition at the end of a loop's body leaves the
+    jump back outside the ``finally`` around it (``src/utils/interrupts.py``), and a temporary session's erase runs on the main thread."""
+    if suffix == "" and deleted and not rec["body_keyed"]:
+        wipe_marker.library_deleted(folder, dfd, unknown=rec["form"] != "plain")
+
+
 def _open_and_unlink_plain_at(db: Path, pin: tuple[int, int, int, int, str] | str, generation: int, missed: list[str],
                               taken: dict) -> dict:
     """R817 (1): a main database KNOWN to be plaintext. Its folder is opened no-follow and checked against ``pin`` (read before the
@@ -1277,8 +1284,7 @@ def _open_and_unlink_plain_at(db: Path, pin: tuple[int, int, int, int, str] | st
                 deleted = False
                 _note_left(rec, st, name, dfd)  # rewritten through its handle; the walks of the folder only remove the name
                 _LOG.warning("crypto-erase: could not delete a file of an unencrypted store")
-            if suffix == "" and deleted and not rec["body_keyed"]:
-                wipe_marker.library_deleted(folder, dfd, unknown=rec["form"] != "plain")  # before its logs, whose overwrite can be long
+            _say_deleted(suffix, deleted, rec, folder, dfd)  # before its logs, whose overwrite can be long
         rec["deleted"] = deleted
         # R820 (3): the app's record beside the store, read once the main file's first page is destroyed (the key is gone), before
         # its logs (above), through the pinned folder's handle, no-follow, a regular file only, size-bounded; overwritten and

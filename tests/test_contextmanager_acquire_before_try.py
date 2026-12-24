@@ -40,6 +40,7 @@ _DURABLE = "durable by design: what the gap leaves is the record that makes the 
 
 # (path under src/, function) -> why a statement before the try is allowed to stay. Every entry was read, not pattern-matched.
 _ALLOWED: dict[tuple[str, str], str] = {
+    ("api/control_lane.py", "while_asked"): "an async one: it runs on the event loop only, where uvicorn takes the interrupt (R165) and a cancellation lands at an await; there is none between the task's start and the try that ends it",
     ("database/segment_open.py", "exclusive_files"): "row 1084: wait_started only WAITS for the parts' start to end; it takes nothing, so an interrupt there leaves nothing to give back",
     ("analytics/bulk_build.py", "bulk_index_window"): _DURABLE + ": open_state writes the marker BEFORE the indexes are dropped, so a gap leaves a marker and no drop",
     ("ingest/loopback_scope.py", "loopback_only"): (

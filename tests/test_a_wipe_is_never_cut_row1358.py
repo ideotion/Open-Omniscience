@@ -39,7 +39,7 @@ NAME = wipe_marker.MARKER_NAME
 def test_the_file_says_nothing_but_that_a_wipe_began(tmp_path):
     assert not wipe_marker.on_disk(tmp_path)
     assert wipe_marker.write(tmp_path) and wipe_marker.write(tmp_path)
-    assert json.loads((tmp_path / NAME).read_text()) == {"v": 1} and [p.name for p in tmp_path.iterdir()] == [NAME]
+    assert json.loads((tmp_path / NAME).read_text(encoding="utf-8")) == {"v": 1} and [p.name for p in tmp_path.iterdir()] == [NAME]
     assert wipe_marker.on_disk(tmp_path)
     (tmp_path / NAME).write_bytes(b"")  # cut while it was written
     assert wipe_marker.on_disk(tmp_path)
@@ -53,13 +53,13 @@ def test_it_is_never_written_where_there_is_no_folder(tmp_path):
 
 def test_a_link_a_folder_or_a_large_file_of_that_name_is_not_one(tmp_path):
     other = tmp_path / "other"
-    other.write_text("mine")
+    other.write_text("mine", encoding="utf-8")
     try:
         (tmp_path / NAME).symlink_to(other)
     except OSError:
         pytest.skip("no links here")
     assert not wipe_marker.on_disk(tmp_path)
-    assert wipe_marker.remove(tmp_path) and other.read_text() == "mine"
+    assert wipe_marker.remove(tmp_path) and other.read_text(encoding="utf-8") == "mine"
     (tmp_path / NAME).mkdir()
     assert not wipe_marker.on_disk(tmp_path)
     (tmp_path / NAME).rmdir()
@@ -80,9 +80,9 @@ def _folder(tmp_path: Path, *, shared: bool) -> Path:
     base = tmp_path / "data"
     (base / "bulletin").mkdir(parents=True)
     (base / "bulletin" / "a.bin").write_bytes(b"c" * 5000)
-    (base / "session_state.json").write_text("{}")
+    (base / "session_state.json").write_text("{}", encoding="utf-8")
     if shared:
-        (base / "my thesis.odt").write_text("mine")
+        (base / "my thesis.odt").write_text("mine", encoding="utf-8")
     return base
 
 
@@ -116,13 +116,13 @@ def test_the_wipe_says_it_began_before_anything_and_takes_that_away_last(tmp_pat
 def test_what_has_its_name_already_is_replaced_and_never_written_through(tmp_path, planted):
     base, other = tmp_path / "data", tmp_path / "other"
     base.mkdir()
-    other.write_text("mine")
+    other.write_text("mine", encoding="utf-8")
     try:
         {"link": lambda: (base / NAME).symlink_to(other), "second name": lambda: os.link(other, base / NAME), "large": lambda: (base / NAME).write_bytes(b"x" * 300)}[planted]()
     except OSError:
         pytest.skip("no links here")
     assert wipe_marker.write(base) and wipe_marker.on_disk(base)
-    assert other.read_text() == "mine" and (base / NAME).read_bytes() == b'{"v": 1}'
+    assert other.read_text(encoding="utf-8") == "mine" and (base / NAME).read_bytes() == b'{"v": 1}'
 
 
 def _plain_library(tmp_path: Path, monkeypatch) -> Path:
@@ -213,14 +213,14 @@ def test_a_library_whose_encryption_cannot_be_told_is_asked_about_too_and_never_
 @pytest.mark.parametrize("planted", ["link", "second name", "pipe"])
 def test_what_has_its_name_is_not_written_when_the_library_goes(tmp_path, planted):
     mine = tmp_path / "mine.txt"
-    mine.write_text("a file of the person's")
+    mine.write_text("a file of the person's", encoding="utf-8")
     p = tmp_path / NAME
     try:
         p.symlink_to(mine) if planted == "link" else os.link(mine, p) if planted == "second name" else os.mkfifo(p)
     except (OSError, AttributeError):
         pytest.skip("not here")
     wipe_marker.library_deleted(tmp_path)
-    assert mine.read_text() == "a file of the person's"
+    assert mine.read_text(encoding="utf-8") == "a file of the person's"
 
 
 @pytest.mark.skipif(os.name == "nt", reason="as above")
@@ -368,7 +368,7 @@ from src.ingest import activate_kill_switch
 activate_kill_switch()
 port, said, lasts = int(sys.argv[1]), sys.argv[2], float(sys.argv[3])
 def say(x):
-    with open(said, "a") as f:
+    with open(said, "a", encoding="utf-8") as f:
         f.write(x + "\\n")
 def stand_in(*, confirm):
     say("began"); time.sleep(lasts); say("ended")
@@ -401,7 +401,7 @@ class _Server:
                 self.token = json.loads(self.ask("GET", "/api/legal/action-token")[1])["token"]
                 return
             except OSError:
-                assert self.process.poll() is None and time.monotonic() < deadline, (tmp_path / "out.txt").read_text()[-3000:]
+                assert self.process.poll() is None and time.monotonic() < deadline, (tmp_path / "out.txt").read_text(encoding="utf-8")[-3000:]
                 time.sleep(0.2)
 
     def ask(self, method: str, path: str, body: dict | None = None) -> tuple[int, bytes]:
@@ -416,7 +416,7 @@ class _Server:
 
     def began(self) -> None:
         deadline = time.monotonic() + 30
-        while "began" not in self.said.read_text():
+        while "began" not in self.said.read_text(encoding="utf-8"):
             assert time.monotonic() < deadline
             time.sleep(0.05)
 
@@ -445,7 +445,7 @@ def test_a_stop_signal_waits_for_the_wipe(tmp_path):
         server.process.send_signal(signal.SIGTERM)
         server.process.wait(60)
         asker.join(30)
-        assert server.said.read_text().split() == ["began", "ended"]
+        assert server.said.read_text(encoding="utf-8").split() == ["began", "ended"]
         assert "The emergency wipe is still erasing." in (tmp_path / "out.txt").read_text(encoding="utf-8")
     finally:
         server.close()
@@ -466,7 +466,7 @@ def test_the_power_button_pressed_during_a_wipe_stops_the_app_after_it_and_the_w
         asker.join(60)
         assert got == [200]
         server.process.wait(60)
-        assert server.said.read_text().split() == ["began", "ended"]
+        assert server.said.read_text(encoding="utf-8").split() == ["began", "ended"]
     finally:
         server.close()
 

@@ -47,15 +47,15 @@ async def app(scope, receive, send):
         while True:
             m = await receive()
             if m["type"] == "lifespan.startup":
-                (D / "ready").write_text("1")
+                (D / "ready").write_text("1", encoding="utf-8")
                 await send({"type": "lifespan.startup.complete"})
             elif m["type"] == "lifespan.shutdown":
-                (D / "teardown").write_text("1")
+                (D / "teardown").write_text("1", encoding="utf-8")
                 await send({"type": "lifespan.shutdown.complete"})
                 return
     elif scope["type"] == "http":
         await receive()
-        (D / "request.started").write_text("1")
+        (D / "request.started").write_text("1", encoding="utf-8")
         await asyncio.sleep(float(os.environ.get("OO_TEST_HOLD_S", "4")))  # the stop has a window while this runs
         await send({"type": "http.response.start", "status": 200, "headers": []})
         await send({"type": "http.response.body", "body": b"ok"})
@@ -242,7 +242,7 @@ import os, pathlib, signal, time
 
 D = pathlib.Path(os.environ["OO_TEST_DIR"])
 (D / "sigint").write_text("ignored" if signal.getsignal(signal.SIGINT) is signal.SIG_IGN else "heard")
-(D / "ready").write_text("1")
+(D / "ready").write_text("1", encoding="utf-8")
 time.sleep(60)
 '''
 
@@ -270,7 +270,7 @@ def test_a_ctrl_c_is_heard_while_the_server_has_not_taken_the_signals_yet(tmp_pa
     try:
         assert _wait(work / "ready", 30)
         server_pid = int((tmp_path / "server.pid").read_text(encoding="utf-8").strip())
-        assert (work / "sigint").read_text() == "ignored", "what this test is about: bash starts it with SIGINT ignored"
+        assert (work / "sigint").read_text(encoding="utf-8") == "ignored", "what this test is about: bash starts it with SIGINT ignored"
         os.killpg(proc.pid, signal.SIGINT)  # the terminal's Ctrl-C: to the whole group, at once
         assert proc.wait(timeout=10) in (130, 143, 0)
         with contextlib.suppress(ProcessLookupError):  # the launcher waits for the server's end, so it is gone by now

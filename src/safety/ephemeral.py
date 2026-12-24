@@ -49,7 +49,7 @@ MARK = "oo-ephemeral.json"
 #: Tells the server which session it is; its value is the session's folder.
 ENV_ROOT = "OO_EPHEMERAL_ROOT"
 _LOOK_EVERY_S = 1.0
-_SHM = Path("/dev/shm")  # nosec B108 - a memory file system, and a private folder is made in it
+_SHM = Path("/dev/shm")  # nosec B108 # a memory file system, and a private folder is made in it
 #: Room for a session's data above the free space at which collection pauses.
 _ROOM_BYTES = 1024**3
 #: In the session's data folder, so that the erase overwrites it with the rest: the temporary files of the server and of what it starts (a backup's working copy, a PDF's pages).

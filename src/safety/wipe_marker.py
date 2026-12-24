@@ -24,6 +24,8 @@ import stat
 import threading
 from pathlib import Path
 
+from src.utils.drive_flush import drive_flush
+
 MARKER_NAME = "oo-wipe-unfinished.json"
 _CONTENT = b'{"v": 1}'
 _DELETED = b'{"v": 1, "deleted": true}'
@@ -77,6 +79,7 @@ def library_deleted(folder: str | Path, dfd: int | None = None, *, unknown: bool
                 os.write(fd, _DELETED_UNKNOWN if unknown else _DELETED)
                 os.ftruncate(fd, len(_DELETED_UNKNOWN if unknown else _DELETED))
                 os.fsync(fd)
+                drive_flush(fd)
         finally:
             os.close(fd)
     except OSError:
@@ -94,9 +97,10 @@ def overwriting(base: Path, *, unknown: bool = False) -> bool:
     if write(base, deleted=True, unknown=unknown) and os.name != "nt":
         for folder in (base, base.parent):
             with contextlib.suppress(OSError):
-                fd = os.open(folder, os.O_RDONLY)
+                fd = os.open(folder, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
                 try:
                     os.fsync(fd)
+                    drive_flush(fd)
                 finally:
                     os.close(fd)
     return made

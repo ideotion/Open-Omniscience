@@ -681,7 +681,7 @@ def keep_what_the_wipe_left() -> dict:
 
     with _AT_START_ONE_AT_A_TIME:
         if app_lock_state() != "wipe-unfinished" or control_lane.wiping():
-            raise HTTPException(status_code=409, detail="no unfinished wipe is waiting for an answer")
+            raise HTTPException(status_code=409, detail="No unfinished wipe is waiting for an answer.")
         before = app_main._boot_open_state
         app_main._boot_open_state = "opening"  # as in the skip above: no request of another tab reaches a data route in between
         if not wipe_marker.keep_what_is_left():
