@@ -11,6 +11,8 @@ standalone scripts/verify_custody.py.
 
 from __future__ import annotations
 
+import os
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
@@ -184,10 +186,22 @@ def _settings_status(*, count_late: bool = True) -> dict:
         "log_exists": log_exists,
         "key_protection": "unreadable" if unreadable else (signer.key_protection if signer else None),
         "signer": signer.public_identity().to_dict() if signer else None,
+        # R1142 (row 1304): a restore placed this key without a post-quantum half and none was made since; said beside it
+        "restored_without_pq_half": signer is not None and _restored_without_pq_half(),
         # CUST-1 (2026-09-24): ingest entries a failure left owed, and those written late.
         # Shown beside the chain's own status, because a gap nobody reports is the defect.
         "late": _late_block(count_late=count_late),
     }
+
+
+def _restored_without_pq_half() -> bool:
+    """R1142 (row 1304): the custody key here was placed by a restore (its marker is beside it) and has no ML-DSA key file
+    beside it. A look at names only; no key is opened."""
+    from src.paths import data_dir
+    from src.reporting.evidence import restored_key_marker
+
+    keys = data_dir() / "keys"
+    return os.path.lexists(restored_key_marker(keys / "custody_ed25519.pem")) and not os.path.lexists(keys / "custody_ml_dsa_65.key")
 
 
 def _late_block(*, count_late: bool = True) -> dict:

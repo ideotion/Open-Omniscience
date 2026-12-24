@@ -591,6 +591,11 @@ def render_import_report_markdown(report: dict[str, Any]) -> str:
             if isinstance(entry, dict):
                 lines.append(f"- {_md_code(entry.get('name'))}: Ed25519 public key {_md_code(entry.get('ed25519_public_key'))}")
         lines.append("")
+        # R1142 (row 1304): the visible mark on a custody key that has no post-quantum half
+        marks = [str(m["mark"]) for m in keys.get("no_post_quantum_half") or () if isinstance(m, dict) and isinstance(m.get("mark"), str)]
+        if marks:
+            lines.extend(marks)
+            lines.append("")
 
     return "\n".join(lines)
 

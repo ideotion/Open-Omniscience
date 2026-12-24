@@ -10481,6 +10481,19 @@ _KEY_NONE_HERE = (
     'This installation has no key named {name}, and the one in the backup was not placed, so records signed by it '
     'will show as "Signed by another installation".'
 )
+#: R1142 (row 1304): the same note for the custody key. What is unknown is whose the records are: no key was restored to
+#: compare them with, so the sentence never says another installation signed them.
+_CUSTODY_KEY_NONE_HERE = (
+    "This installation has no key named {name}, and the one in the backup was not placed. Whether custody records signed "
+    "by it are your own cannot be checked here: key not restored."
+)
+#: R1142 (row 1304): the visible mark on a custody key placed without a post-quantum half
+_KEY_NO_PQ_HALF = (
+    "{name} was placed with no post-quantum half, because the backup holds none. What it signs carries an Ed25519 "
+    "signature only, which is not quantum-resistant, until this installation adds a post-quantum half."
+)
+#: The signers whose Ed25519 key a restore places alone when the backup's install never had the other half (R1142).
+_ED25519_ALONE_OK = frozenset({"custody"})
 #: One restore of key files at a time in this process (R801): two at once could let one take back the marker the
 #: other relies on before it places a key.
 _KEY_RESTORE_LOCK = threading.Lock()
@@ -10675,7 +10688,9 @@ def _restore_key_members_now(staged: StagedArtifact, base: Path) -> dict:
     an export or a signer created while the restore ran is never overwritten (it used to be checked with
     ``exists()`` and then replaced with ``os.replace``, which lost a key created in between). A signer's two files
     are ONE identity, so a pair is placed whole or not at all, and not at all when this install has either half:
-    half of one grafted onto the other half would sign as neither install.
+    half of one grafted onto the other half would sign as neither install. A custody key made where the post-quantum
+    library was absent never had a second half (R1142, row 1304): it is placed, with its restored-key marker, and listed
+    in ``no_post_quantum_half``; one whose log was last signed with both halves has LOST one, and is refused as before.
 
     A carried key is wrapped under the passphrase of the install that wrote the backup. Placed as it was, it blocked
     every export and backup here until someone moved it aside. So each one is opened with the passphrases this
@@ -10710,11 +10725,13 @@ def _restore_key_members_now(staged: StagedArtifact, base: Path) -> dict:
         "resealed": [],
         "still_encrypted": [],
         "identities": [],
+        "no_post_quantum_half": [],
         "kept_local": [],
         "not_placed": [],
         "written_as": "",
         "method": (
-            "a key this install has is kept, and a signer's key pair is placed whole or not at all; a carried key is "
+            "a key this install has is kept, and a signer's key pair is placed whole or not at all (a custody key made "
+            "without a post-quantum half is whole on its own, and no_post_quantum_half names it); a carried key is "
             "opened with the passphrases this restore has and written the way this install writes its own; resealed "
             "names the ones written in another form than they were carried; still_encrypted names the ones placed "
             "exactly as carried, still encrypted, because this install holds no passphrase to wrap them under, with "
@@ -10830,7 +10847,11 @@ def _restore_key_members_now(staged: StagedArtifact, base: Path) -> dict:
                 out["not_placed"].append({"name": name, **said("reason", why)} if why == _KEY_LISTED_TWICE else {"name": name, "reason": why})
             _say_no_key_here(out, who, keys_dir)
             continue
-        if {kind for _name, _path, kind in halves} != _KEY_KINDS[who]:
+        kinds = {kind for _name, _path, kind in halves}
+        # R1142 (row 1304): an install without the post-quantum library makes the Ed25519 key alone. That is its whole
+        # identity, not half of one, so it is placed like a pair (marker first, under the lock) and marked in the report.
+        ed25519_alone = who in _ED25519_ALONE_OK and kinds == {"ed25519"} and _custody_log_never_needed_pq(staged)
+        if kinds != _KEY_KINDS[who] and not ed25519_alone:
             # R811: one half of a signer's pair is never placed on its own (the existing key here, if any, is untouched)
             lone += len(names)
             for name in names:
@@ -10936,6 +10957,8 @@ def _restore_key_members_now(staged: StagedArtifact, base: Path) -> dict:
                 out["still_encrypted"].append({"name": name, "opened_with": roles[opener]})
             if public is not None:
                 out["identities"].append({"name": name, "ed25519_public_key": public})
+            if ed25519_alone:
+                out["no_post_quantum_half"].append({"name": name, **said("mark", _KEY_NO_PQ_HALF, name=Path(name).name)})
     out["lone_halves"] = lone
     out["not_app_keys"] = {"count": not_app, "listed": min(not_app, _KEY_NOT_APP_LISTED)}
     _settle_restore_marker(keys_dir / _EVIDENCE_KEY_FILE, made_marker, bool(placed_names))
@@ -10975,7 +10998,39 @@ def _say_no_key_here(out: dict, who: str, keys_dir: Path) -> None:
     from src.shared_text import said
 
     if not os.path.lexists(keys_dir / f"{who}_ed25519.pem"):
-        out.setdefault("notes", []).append(said("note", _KEY_NONE_HERE, name=f"{who}_ed25519.pem"))
+        if who == "custody":
+            out.setdefault("notes", []).append(said("note", _CUSTODY_KEY_NONE_HERE, name=f"{who}_ed25519.pem"))
+        else:
+            out.setdefault("notes", []).append(said("note", _KEY_NONE_HERE, name=f"{who}_ed25519.pem"))
+
+
+def _custody_log_never_needed_pq(staged: StagedArtifact) -> bool:
+    """R1142 (row 1304): whether the backup's custody key is whole without an ML-DSA half: the backup has no custody log,
+    or its newest entry was not signed with both halves. False when that cannot be read (a log refused for its schema, a
+    damaged entry): a key that may have lost its other half is not placed. Decides only whether the key is placed, never
+    whose it is: a placed key counts as another installation's while its marker exists (R816)."""
+    from src.backup.staged_key import StagedKeyError, check_staged_schema, open_staged
+    from src.custody.log import _sig_ml_dsa
+
+    if getattr(staged, "custody_refused", None):
+        return False
+    if staged.custody_path is None:
+        return True
+    try:
+        src = open_staged(staged.custody_path)
+        try:
+            check_staged_schema(src)
+            if not src.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='custody_entries'").fetchone():
+                return True
+            row = src.execute("SELECT signature_json FROM custody_entries ORDER BY seq DESC LIMIT 1").fetchone()
+        finally:
+            src.close()
+        if row is None:
+            return True
+        signature = json.loads(row[0])
+        return signature.get("algorithm") == "ed25519" and not _sig_ml_dsa(signature)[1]
+    except (StagedKeyError, sqlite3.Error, OSError, ValueError, TypeError, AttributeError, RecursionError):
+        return False
 
 
 def _settle_restore_marker(
