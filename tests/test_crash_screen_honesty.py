@@ -25,6 +25,7 @@ import subprocess
 import pytest
 
 from tests.js_source_helper import assert_absent, function_body, read_static, strip_comments
+from tests.node_program import node_file
 
 NODE = shutil.which("node")
 pytestmark = pytest.mark.skipif(NODE is None, reason="node is required to drive app.js logic")
@@ -72,7 +73,7 @@ def _harness() -> str:
 
 
 def _run(snippet: str) -> dict:
-    proc = subprocess.run([NODE, "-e", _harness() + "\n" + snippet],
+    proc = subprocess.run([NODE, node_file(_harness() + "\n" + snippet)],
                           capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert proc.returncode == 0, proc.stderr
     return json.loads(proc.stdout)

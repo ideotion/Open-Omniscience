@@ -958,7 +958,11 @@ def test_a_forged_id_column_the_windows_never_reach_leaves_no_empty_pointer(tmp_
     _load(_corpus(inc), _csv(3), "GEDEvent_v26_1.csv")
     con = sqlite3.connect(inc)
     sql = con.execute("SELECT sql FROM sqlite_master WHERE name = 'conflict_events'").fetchone()[0]
-    forged = sql.replace("id INTEGER NOT NULL", "id INTEGER", 1).replace("PRIMARY KEY (id)", "UNIQUE (dataset, version, event_id, id)")
+    # the id keeps an index of its own: a window key with none is refused before the merge (row 1195), whereas this
+    # test is about the NULL ids the windows never reach
+    forged = sql.replace("id INTEGER NOT NULL", "id INTEGER", 1).replace(
+        "PRIMARY KEY (id)", "UNIQUE (dataset, version, event_id, id), UNIQUE (id)"
+    )
     assert forged != sql
     con.execute("ALTER TABLE conflict_events RENAME TO ce_old")
     con.execute(forged)

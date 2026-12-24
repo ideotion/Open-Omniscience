@@ -42,6 +42,7 @@ from src.backup.merge import (  # noqa: E402
 )
 from src.database.models import Article, Base, Source  # noqa: E402
 from tests._app_engine import app_sqlite_engine  # noqa: E402
+from tests.node_program import node_file  # noqa: E402
 
 _META = {
     "artifact_kind": "oo-backup-2", "origin_fingerprint": "test", "app_version": "0.5.0",
@@ -712,7 +713,7 @@ def test_the_refusal_sentence_is_read_back_by_the_page() -> None:
         "process.stdout.write(JSON.stringify([" + json.dumps(str(err.value)) + ", 'unrelated']"
         ".map(ooServerText)));",
     ])
-    proc = subprocess.run(["node", "-e", prog], capture_output=True, text=True, encoding="utf-8", check=False)
+    proc = subprocess.run(["node", node_file(prog)], capture_output=True, text=True, encoding="utf-8", check=False)
     assert proc.returncode == 0, proc.stderr
     out, other = json.loads(proc.stdout)
     assert other == "unrelated", "a sentence the page does not know comes back unchanged"

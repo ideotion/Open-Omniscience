@@ -188,12 +188,25 @@ def test_the_parity_fixture_really_disqualifies_one_and_qualifies_the_other():
     assert s.get(Source, good_id).status == STATUS_QUALIFIED
 
 
-def test_the_whole_corpus_group_by_runs_once_per_run_not_once_per_batch():
+def test_the_whole_corpus_group_by_runs_once_per_run_not_once_per_batch(monkeypatch):
     """The measured defect: the mention GROUP BY (the expensive half) ran per batch.
 
     Counted from the statements the REAL path emits, over a fixture needing three
     batches. The unscoped GROUP BY is the one with no ``article_id IN`` filter -- the
-    scoped per-batch one is a different, bounded statement and is expected to recur."""
+    scoped per-batch one is a different, bounded statement and is expected to recur.
+
+    Since row 1115 the whole-corpus cohort is read as a stream (``collect_article_columns``),
+    whose mention counts are read a page of articles at a time, so the unscoped GROUP BY is
+    never emitted at all: the once-per-run claim is now counted on the streamed pass, and the
+    unscoped statement must not come back (it held one dict entry per article of the corpus)."""
+    scans: list[int] = []
+    real_columns = sq.collect_article_columns
+
+    def _spy(session, **kw):
+        scans.append(1)
+        return real_columns(session, **kw)
+
+    monkeypatch.setattr(sq, "collect_article_columns", _spy)
     s, bad_id, good_id = _mixed_corpus()
     extra = [
         _add_candidate_with_articles(
@@ -230,9 +243,9 @@ def test_the_whole_corpus_group_by_runs_once_per_run_not_once_per_batch():
         event.remove(eng, "before_cursor_execute", _listen)
 
     assert len(all_ids) == 6
-    assert len(whole_corpus_group_bys) == 1, (
-        f"the whole-corpus mention GROUP BY ran {len(whole_corpus_group_bys)} times for one "
-        "run of three batches"
+    assert len(scans) == 1, f"the whole-corpus cohort was read {len(scans)} times for one run of three batches"
+    assert whole_corpus_group_bys == [], (
+        "the unscoped mention GROUP BY is back: it holds one entry per article of the corpus"
     )
 
 
@@ -379,7 +392,8 @@ def test_a_scoped_read_touches_only_the_scoped_sources_articles():
         f"a scoped read answered about {sorted(set(per))}, not the scope {[bad_id]}"
     )
     assert article_selects, "no article SELECT was observed -- the guard would pass vacuously"
-    unbounded = [q for q in article_selects if "source_id in" not in q]
+    # bounded in SQL = scoped by an IN list, or (row 1112) one source's ids read per source by equality
+    unbounded = [q for q in article_selects if "source_id in" not in q and "where articles.source_id = ?" not in q]
     assert unbounded == [], (
         f"{len(unbounded)} of {len(article_selects)} article SELECTs walked the whole corpus "
         "instead of being bounded by the scope in SQL"
@@ -843,3 +857,22 @@ def test_a_source_at_or_under_the_cap_shows_exactly_the_figure_it_showed_before(
         k: v["furniture_share"] for k, v in before["per_source"].items()
     }
     assert any(v["furniture_share"] > 0 for v in now["per_source"].values())  # anti-vacuity
+
+
+def test_the_report_path_reads_one_sources_ids_at_a_time_in_the_cohorts_order(monkeypatch):
+    """Row 1112: ``audit_sources`` (the diagnostics audit, the bundle export) read every article id of every source in
+    one IN(...) read with no order. It now reads per source, ascending -- the cohort cut's order (#2715) -- so the
+    report and qualification draw the same sample for the same source."""
+    monkeypatch.setattr(sq, "FINGERPRINT_SAMPLE_CAP", 2)
+    s, _bad, _good = _mixed_corpus()
+    _inject_shared_term(s, "readmore", ["bad.example"] + [f"healthy{i}.example" for i in range(5)])
+    old_map = sa.sq_source_to_articles(s, source_ids=None)
+    calls: list = []
+    real = sa.sq_source_to_articles
+    monkeypatch.setattr(sa, "sq_source_to_articles", lambda *a, **k: calls.append(k) or real(*a, **k))
+    per = sa.per_source_metrics(s)
+    now = sa._furniture_share_by_source(s, list(per))  # noqa: SLF001
+    assert calls == [], "the report read every source's article ids at once"
+    monkeypatch.setattr(sa, "_source_article_ids", lambda _s, sid: list(old_map.get(int(sid), [])))
+    assert sa._furniture_share_by_source(s, list(per)) == now  # noqa: SLF001
+    assert any(v > 0 for v in now.values()), "anti-vacuity: some share must be non-zero"

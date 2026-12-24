@@ -22,7 +22,7 @@ Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -174,7 +174,7 @@ class SourceAudit:
 # Per-source count-only metric aggregation (reuses the source_quality collectors)
 # --------------------------------------------------------------------------- #
 
-def cohort_from_stats(stats: list) -> dict:
+def cohort_from_stats(stats: Iterable[sq.ArticleStat]) -> dict:
     """The two ARTICLE-level cohort statistics ``per_source_metrics`` judges against, split out
     so they can be computed once over the whole corpus and reused (S5.1). PURE.
 
@@ -197,7 +197,7 @@ def cohort_from_stats(stats: list) -> dict:
 def per_source_metrics(
     session: Session, *, source_ids: set[int] | None = None,
     cohort: dict | None = None,
-    stats: list | None = None,
+    stats: Iterable[sq.ArticleStat] | None = None,
     should_pause: Callable[[], bool] | None = None,
     since: datetime | None = None,
     article_scope: set[int] | None = None,
@@ -229,7 +229,12 @@ def per_source_metrics(
     # ``stats`` lets a caller that has ALREADY scanned pass its rows in. Without it the
     # freeze below scanned the whole corpus TWICE -- once for the article-level cohort and
     # once here -- which the once-per-run statement count caught immediately: 2, not 1.
-    if stats is None:
+    if stats is None and source_ids is None and since is None and per_source_recent is None:
+        # The whole history (the Sources report): held as flat columns, never as one
+        # ArticleStat object per article (row 1291; the same read as frozen_cohort's, row 1115).
+        # A scoped or windowed read keeps the list, whose order its tie-breaks were built on.
+        stats = sq.collect_article_columns(session, should_pause=should_pause)
+    elif stats is None:
         stats = sq.collect_article_stats(
             session, source_ids=source_ids, should_pause=should_pause, since=since,
             per_source_recent=per_source_recent,
@@ -250,9 +255,14 @@ def per_source_metrics(
         cohort = cohort_from_stats(stats)
     baselines = cohort["baselines"]
     lang_short_cut = cohort["lang_short_cut"]
-    outliers = sq.flag_outliers(stats, baselines, floor=COHORT_ARTICLE_FLOOR)
-    outlier_ids = {o["article_id"] for o in outliers}
-    pathology_ids = {o["article_id"] for o in outliers if o.get("pathology_furniture_repetition")}
+    # Only the two id sets are kept, never the list of outlier records (one dict each, for every
+    # outlier of the corpus when the cohort is whole; row 1115).
+    outlier_ids: set[int] = set()
+    pathology_ids: set[int] = set()
+    for o in sq.iter_outliers(stats, baselines, floor=COHORT_ARTICLE_FLOOR):
+        outlier_ids.add(o["article_id"])
+        if o.get("pathology_furniture_repetition"):
+            pathology_ids.add(o["article_id"])
     # B6's second extraction-failure signal. Scoped with the scan for the same reason the
     # source metadata below is: this runs per batch, and reading every link row in the corpus
     # each time is the same defect one table over. It is a COUNT query on article_links plus a
@@ -378,10 +388,20 @@ def frozen_cohort(
     from src.analytics import serve_gate
 
     sampled = sample_articles is not None
-    stats = sq.collect_article_stats(
-        session, should_pause=should_pause, since=since,
-        recent_limit=int(sample_articles) if sample_articles is not None else None,
-    )
+    # The whole history is held as flat columns, 52 bytes an article, not as a list of ArticleStat at
+    # about 640 (row 1115: over 1 GB at the 1.88 M articles of the 2026-12-16 field diagnostics). Same
+    # stats, same order (both walk the table in id order); only their URL is not kept, and no cohort
+    # statistic reads it. The bounded sample and a ``since`` window keep the list: the window's
+    # statement returns rows in created_at order, which decides per-source language ties (read B on
+    # #2717), and its only caller is the on-demand paired report.
+    stats: Iterable[sq.ArticleStat]
+    if sample_articles is None and since is None:
+        stats = sq.collect_article_columns(session, should_pause=should_pause)
+    else:
+        stats = sq.collect_article_stats(
+            session, should_pause=should_pause, since=since,
+            recent_limit=int(sample_articles) if sample_articles is not None else None,
+        )
     cohort = cohort_from_stats(stats)
     per = per_source_metrics(
         session, cohort=cohort, stats=stats, should_pause=should_pause, since=since,
@@ -503,12 +523,21 @@ def _furniture_share_by_source(
     top-12 is its own metric; the DF is the cohort's."""
     import random
 
-    source_to_articles = sq_source_to_articles(
-        session, source_ids=set(source_ids), per_source_recent=per_source_recent,
+    # Row 1112: with no ``per_source_recent`` this was one IN(...) read of EVERY article id of every listed source
+    # (the whole corpus from ``audit_sources``: the diagnostics audit and the bundle export), held at once and in no
+    # fixed order. It is now read one source at a time, ascending by id -- the order the cohort cut uses (#2715), so
+    # the report's furniture share and qualification's cannot draw different samples. The candidates' bounded read
+    # (``per_source_recent``, a batch of about 20 sources, already ascending) keeps its one call.
+    source_to_articles = (
+        sq_source_to_articles(session, source_ids=set(source_ids), per_source_recent=per_source_recent)
+        if per_source_recent is not None else None
     )
     per_top: dict[int, list[str]] = {}
     for sid in source_ids:
-        ids = source_to_articles.get(sid, [])
+        if source_to_articles is not None:
+            ids = source_to_articles.get(sid, [])
+        else:
+            ids = _source_article_ids(session, sid)
         if not ids:
             per_top[sid] = []
             continue

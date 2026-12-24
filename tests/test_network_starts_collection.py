@@ -32,6 +32,13 @@ def test_going_online_starts_then_airplane_stops_the_collector(monkeypatch):
     import src.scheduler.runner as runner
 
     monkeypatch.setattr(runner, "get_scheduler", lambda: fake)
+    # Row 1281: going online also starts the Wikipedia live lane, a real connection to stream.wikimedia.org from a
+    # thread of its own; this test once made it. Stubbed, and its calls asserted like the scheduler's.
+    import src.wiki.service as wiki_service
+
+    lane: list[str] = []
+    monkeypatch.setattr(wiki_service, "start_wiki_lane", lambda *a, **k: lane.append("start") or True)
+    monkeypatch.setattr(wiki_service, "stop_wiki_lane", lambda *a, **k: lane.append("stop") or True)
 
     from src.api.system import set_network_mode
     from src.ingest import clear_kill_switch, kill_switch_active
@@ -40,10 +47,12 @@ def test_going_online_starts_then_airplane_stops_the_collector(monkeypatch):
         out = set_network_mode({"online": True})
         assert out["online"] is True  # kill switch cleared (online)
         assert fake.calls == ["start"], "crossing online must start the collector at once"
+        assert lane == ["start"], "crossing online starts the Wikipedia live lane"
 
         out = set_network_mode({"online": False})
         assert out["online"] is False  # airplane engaged
         assert fake.calls == ["start", "stop"], "airplane mode must stop the collector"
+        assert lane == ["start", "stop"], "airplane mode stops the Wikipedia live lane"
     finally:
         clear_kill_switch()
         assert not kill_switch_active()
