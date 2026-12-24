@@ -84,10 +84,10 @@ def test_a_pair_kept_because_one_is_here_gets_no_marker(tmp_path):
 def test_a_marker_that_cannot_be_written_places_no_pair(tmp_path, monkeypatch):
     real = ev.mark_key_as_restored
 
-    def refuse(path=None, *, backup_key=None):
+    def refuse(path=None, **kw):
         if path is not None and path.name == "custody_ed25519.pem":
             raise PermissionError("no write")
-        return real(path, backup_key=backup_key)
+        return real(path, **kw)
 
     monkeypatch.setattr(ev, "mark_key_as_restored", refuse)
     members = _pair("custody")
