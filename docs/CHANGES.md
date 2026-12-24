@@ -132,8 +132,8 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
 - **Changing the fetch mode while collection runs** (row 1349): turn on protected mode before starting collection, or
   stop collection first. A change of the fetch mode takes effect when collection next starts. Cancel running downloads
   before you switch. In 0.2.0 and 0.3.0, adding a web address, market imports and natural-hazard fetches may ignore
-  protected mode, on an encrypted library even after a restart: update, or use airplane mode. This is in 0.2.0 to
-  0.6.0. A fix is planned for 0.7.0.
+  protected mode, on an encrypted library even after a restart; in 0.2.0 to 0.4.0 the same goes for checking Wikipedia
+  pages by hand. Update, or use airplane mode. This is in 0.2.0 to 0.6.0. A fix is planned for 0.7.0.
 - **A crafted feed can freeze the app** (row 1339): 0.2.0 to 0.6.0: a crafted feed can make the app stop responding
   for a long time. Nothing is lost or sent; close and restart the app. A fix is planned for 0.7.0.
 - **Checking an untrusted image can start another program** (row 1340): 0.2.0 to 0.6.0: checking an image from someone
@@ -142,20 +142,21 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
 - **Annotations restored from a backup** (rows 1342, 1343): Treat the author shown for an annotation restored from a
   backup as unverified, and if you restored a backup that was not yours, do not export annotations from that
   installation until 0.8.
-- **Two watches with the same name stop an import**: A backup cannot be imported when two watches have the same name,
-  in the backup or in the library receiving it. A watch cannot be renamed: in that library, note one watch's settings,
-  delete it (its history goes too), then add it again under another name (and make the backup again if the pair is in
-  the backup). Nothing is lost: the import stops before it changes anything. This is in 0.3.0 to 0.6.0. A fix is
-  planned for 0.7.0.
+- **Two watches with the same name stop an import** (row 1507): A backup cannot be imported when two watches have the
+  same name, in the backup or in the library receiving it. The app has no way to rename a watch: in that library, note
+  one watch's settings, delete it (its history goes too), then add it again under another name (and make the backup
+  again if the pair is in the backup). Nothing is lost: the import stops before it changes anything. This is in 0.3.0
+  to 0.6.0. A fix is planned for 0.7.0.
 - **A crafted backup can carry wrong article hashes** (row 1313): after you restore a backup made to mislead, the
   methods appendix can print a wrong "Content SHA-256", and a genuine text can be skipped as already stored (0.2.0
   on). "Record them, marked late" in the custody log can then sign a wrong hash (0.4.0 on). No verification passes
   falsely. Restore only backups you trust.
 - **A dossier's signed file can be newer than its review** (row 1319): when the signed evidence file of an item's
-  dossier is saved, only its articles are compared with the review. If the dossier's own names, totals or places
-  change between the review and the save, the file holds the newer ones. Nor does the save notice a signing key that
-  was replaced since the review (row 1332): the message after saving shows the key that signed. Compare the file with
-  the dossier page, and the key with the review, after saving. Affected: 0.6.0 only.
+  dossier is saved, only the number of its articles (and of those left out) is compared with the review. If the
+  dossier's own names, totals or places change between the review and the save, the file holds the newer ones. Nor
+  does the save notice a signing key that was replaced since the review (row 1332): the message after saving shows the
+  key that signed. Compare the file with the dossier page, and the key with the review, after saving. Affected: 0.6.0
+  only.
 - **Evidence bundles and methods appendices from a search, in other languages** (row 1222): in 0.4.0 to 0.6.0, a
   methods appendix or evidence bundle made from a search reads the query's words literally, while Search also adds
   forms in other languages, so the file can hold fewer articles than Search listed. A fix is planned for 0.7.0.
@@ -166,8 +167,7 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
 - **The "Show" choice in an analysis's article list** (row 1350): in the list of articles of an analysis, the "Show"
   choice did not always do what it says: "Cited sources" did not narrow a search at all and showed every article, and
   "Web articles" also listed cited, legal and (from 0.3.0) natural-hazard sources. The number of articles given for
-  that list was wrong in the same way; the other views of the analysis were not affected. This affects 0.2.0 to 0.6.0
-  ("Cited sources" from 0.3.0).
+  that list was wrong in the same way; the other views of the analysis were not affected. This affects 0.2.0 to 0.6.0.
 - **Key file left by an interrupted export** (row 1331): An interrupted export could leave the signing key file and
   your annotations unencrypted in a hidden folder on the backup drive. If an export was interrupted and none is
   running, look in the export's dated folder for a hidden folder whose name starts with `.bak-build-` and delete it.
@@ -234,14 +234,19 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   can delete the older ones. The app itself removes older `pre-restore` files, so copy one elsewhere if you may need
   it. Do not delete `anchors.db` or the `keys` folder: the app uses them, and they can also be unencrypted. The files
   are left in 0.2.0 to 0.6.0.
+- **The Full uninstall can delete a library placed in the app folder by hand** (row 1506): If you set `DATABASE_URL`
+  by hand so that your library is inside the app folder but outside its `data` folder, do not use the Full uninstall,
+  or Customize with "Also delete the app folder": they delete the library with the app folder, although the page says
+  your data is kept. If you put the library inside the app's `.venv` folder, every uninstall mode deletes it. Before
+  you uninstall, close the app, move the library file and the `-wal` and `-shm` files beside it out of the app folder,
+  and set `DATABASE_URL` to the new place. The installer never sets this, so most people are not concerned. Affected:
+  0.2.0 to 0.6.0 (before 0.6.0, from reading the code).
 - **A library kept elsewhere by hand after a Secure uninstall** (row 1499): If you set `DATABASE_URL` by hand so that
   your library is outside the data folder, the Secure uninstall does not erase it, and neither the page nor the
   uninstall log mentions it. The library file stays on the disk; if it is inside the app folder, it is deleted with
-  that folder but not overwritten first, and the Full uninstall deletes it too, although it says your data is kept:
-  before you uninstall, close the app, move the library and its `-wal` and `-shm` files out of the app folder, and set
-  `DATABASE_URL` to the new place. The panic wipe (Settings) does delete it; a library that is not encrypted is
-  overwritten in full only from 0.6.0, and not on Windows. The installer never sets this, so most people are not
-  concerned. Affected: 0.2.0 to 0.6.0.
+  that folder but not overwritten first (see row 1506). The panic wipe (Settings) does delete it; a library that is
+  not encrypted is overwritten in full only from 0.6.0, and not on Windows. The installer never sets this, so most
+  people are not concerned. Affected: 0.2.0 to 0.6.0.
 - **A data folder set without a full path after a Secure uninstall** (row 1391): If you set `OO_DATA_DIR` by hand
   without a full path, the Secure uninstall does not erase your data folder, and the uninstall log does not say so. In
   0.2.0 to 0.5.0 it can instead erase a folder of the same name in your home folder. Give it a full path, starting
@@ -302,8 +307,8 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
 - **Names looked up outside the proxy** (row 1327): in 0.2.0 to 0.5.0, website names could be looked up over your own
   connection, outside the proxy, even in protected mode: in 0.2.0 with any proxy, and from 0.3.0 with one typed as
   socks5://, socks4:// or http://. In protected mode the app now leaves every website name to the proxy. Until you
-  update: from 0.3.0, for Tor, type socks5h://127.0.0.1:9050; in 0.2.0, turn on airplane mode or stop collecting.
-  Fixed in this version.
+  update: in 0.2.0 and 0.3.0, use airplane mode; in 0.4.0 and 0.5.0, for Tor, type socks5h://127.0.0.1:9050. Fixed in
+  this version.
 - **A proxy that needs a password** (row 1327 follow-up): if you are on 0.2.0 to 0.5.0 and your proxy needs a user
   name and password, use airplane mode until you update, then change that proxy password, because others may have seen
   it. Fixed in this version.
