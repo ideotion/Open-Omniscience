@@ -93,7 +93,12 @@ def test_every_page_says_the_same_from_the_pass(db, monkeypatch, seed, at_once):
     monkeypatch.setattr(window_pass, "RANGES_AT_ONCE", 3)
     monkeypatch.setattr(window_pass, "ARTICLES_AT_ONCE", 97)
     _library(db, seed)
+    if seed % 2:  # the form of every library the app creates now; the one above is an older library's
+        for two, three in (("fr", "FRA"), ("us", "USA"), ("de", "DEU")):
+            db.execute(sa.text("UPDATE keyword_mentions SET country=:n WHERE country=:o"), {"n": three, "o": two})
+        db.commit()
     own = _answers(db)
+    assert {c["code"] for c in own["map"]["countries"]} == {"de", "fr", "us"}
     # ... and every page had something to compare, or an equality would prove nothing
     assert own["bury"]["items"] and own["flood"]["items"] and own["emergence"]["items"] and own["propagation"]["items"]
     assert len(own["map"]["countries"]) == 3 and len(own["map"]["cities"]) == 5

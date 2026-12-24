@@ -14,6 +14,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+import textwrap
 from pathlib import Path
 
 import pytest
@@ -245,3 +246,38 @@ def test_main_db_path_keeps_its_error_for_every_other_caller(monkeypatch, tmp_pa
     monkeypatch.setattr(builtins, "__import__", _no_session)
     with pytest.raises(DataVolumeMissing):
         unlock.main_db_path()
+
+
+@pytest.mark.parametrize(("first", "then"), [("ok", "absent"), ("absent", "ok")])
+def test_the_wipe_s_file_goes_only_into_a_folder_the_erase_took(tmp_path, first, then):
+    """Row 1358: the drive comes or goes between the wipe's first look and the erase's own. While the unencrypted library beside it is overwritten, the file that
+    says a wipe is under way is in the data folder when the erase took that folder, and never in one it left alone."""
+    env, data, _on_drive, _outside = _layout(tmp_path, "mismatch")
+    env.update({"OO_NO_SCHEDULER": "1", "OO_AUDIT_DIR": str(tmp_path / "audit")})
+    child = textwrap.dedent(f"""
+        import json, pathlib
+        import src.ingest; src.ingest.activate_kill_switch()
+        from src.safety import crypto_erase, data_volume, panic, wipe_marker
+        data_volume.forget_volume_id = lambda *a, **k: None
+        base = pathlib.Path({str(data)!r})
+        if {then!r} == "ok":
+            (base / data_volume.MARKER_NAME).write_text(json.dumps({{"id": "a1b2c3d4e5f60718"}}), encoding="utf-8")
+        states, real, rewrite, seen = [{first!r}], crypto_erase._drive_state, crypto_erase._rewrite_plain, []
+        def state(b):
+            if states:
+                return states.pop()
+            if {then!r} == "absent" and not (base.parent / "unplugged").exists():
+                base.rename(base.parent / "unplugged")
+                base.mkdir()  # another drive, mounted at its place
+            return {then!r} if {then!r} == "absent" else real(b)
+        crypto_erase._drive_state = state
+        def look(rec, **k):
+            seen.append(wipe_marker.says_deleted(base))
+            return rewrite(rec, **k)
+        crypto_erase._rewrite_plain = look
+        panic.panic_wipe(confirm=True)
+        print(json.dumps([seen, wipe_marker.on_disk(base)]))
+    """)
+    done = subprocess.run([sys.executable, "-c", child], env=env, capture_output=True, text=True, timeout=120, check=True)
+    seen, left = json.loads(done.stdout.strip().splitlines()[-1])
+    assert seen and set(seen) == {None if then == "absent" else "plain"} and left is False

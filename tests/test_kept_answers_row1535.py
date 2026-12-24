@@ -6,6 +6,9 @@ Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 
 from __future__ import annotations
 
+import dataclasses
+from datetime import timedelta
+
 import pytest
 import sqlalchemy as sa
 from fastapi.testclient import TestClient
@@ -80,6 +83,34 @@ def test_a_change_of_the_library_or_of_the_filters_voids_every_answer(big, monke
     assert all(kept_answers.answer(big, name) is None for name in LIVE)
 
 
+def test_a_source_whose_deletion_has_begun_is_not_shown(big):
+    from src.database.models import DerivedMeta
+    from src.database.segment_delete import INTENT_PREFIX
+
+    big.add(DerivedMeta(key=INTENT_PREFIX + "1", value="{}"))  # before the epoch moves
+    big.commit()
+    assert all(kept_answers.answer(big, name) is None for name in LIVE)
+
+
+def test_a_library_closed_wiped_or_replaced_takes_the_answers_with_it(big, monkeypatch):
+    from src.api import insights, served_cache  # noqa: F401 - the wipe and the restore's swap call invalidate
+    from src.database.session import dispose_engine
+
+    for gone in (dispose_engine, served_cache.invalidate):
+        assert kept_answers.refresh(big)["kept"]
+        gone()
+        assert kept_answers._kept is None, gone
+    real = kept_answers.read_window
+
+    def wiped_meanwhile(session, **kw):
+        out = real(session, **kw)
+        served_cache.invalidate()
+        return out
+
+    monkeypatch.setattr(kept_answers, "read_window", wiped_meanwhile)
+    assert not kept_answers.refresh(big)["kept"] and kept_answers._kept is None
+
+
 def test_what_cannot_be_checked_is_not_shown(big, monkeypatch):
     from src.analytics import filters
 
@@ -106,6 +137,10 @@ def test_a_change_while_it_reads_keeps_nothing_and_a_stop_keeps_what_was(big, mo
 def test_a_small_library_and_an_old_answer_are_read_live(big, monkeypatch):
     monkeypatch.setattr(kept_answers, "KEPT_FOR_S", -1.0)
     assert kept_answers.answer(big, "map") is None
+    monkeypatch.setattr(kept_answers, "KEPT_FOR_S", 3600.0)
+    slept = dataclasses.replace(kept_answers._kept, computed_at=kept_answers._kept.computed_at - timedelta(days=3))
+    monkeypatch.setattr(kept_answers, "_kept", slept)
+    assert kept_answers.answer(big, "map") is None, "the monotonic clock stood still while the computer slept"
     monkeypatch.undo()
     assert kept_answers.answer(big, "map") is None, "this library is read in well under the real threshold"
     assert kept_answers.for_a_card(big, "flood", items=12) is None, "outside Home's refresh a card reads for itself"

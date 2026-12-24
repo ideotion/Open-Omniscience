@@ -26,6 +26,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from src.analytics import kept_answers
 from src.analytics import queries as q
 from src.analytics import readmodel as rm
 from src.analytics.convergence import find_convergences
@@ -634,6 +635,7 @@ def _ids_memo_clear() -> None:
 
 
 served_cache.on_invalidate(_ids_memo_clear)
+served_cache.on_invalidate(kept_answers.forget)  # row 1535
 
 
 def _ids_memo_clear_on_dispose(_engine) -> None:
@@ -3299,7 +3301,6 @@ def insights_map(
     # runtime, so re-parsing its YAML on every request bought nothing (17 s at
     # 50,000 cities -- an endpoint-level freeze, since a `def` handler holds a
     # threadpool slot for the whole time).
-    from src.analytics import kept_answers
     from src.catalog.cities import cached_index, lookup
 
     def _placed(data: dict) -> dict:
@@ -4074,7 +4075,6 @@ def insights_manufactured_emergence(
     anchor (manipulation-pattern card #3). Names the STRUCTURE, never intent: born-wide
     independence is distinct SOURCES, the anchor gate suppresses genuine breaking news,
     and the false-negative caveat is stated. No score."""
-    from src.analytics import kept_answers
     from src.analytics.emergence import find_manufactured_emergence
 
     if (kept := kept_answers.answer(db, "emergence", items=limit, recent_days=recent_days, min_sources=min_sources)) is not None:
@@ -4099,7 +4099,6 @@ def insights_flooded_topics(
     A two-proportion z-test of the source's recent share vs its prior share — names the
     STRUCTURE, never intent; the innocent twin (volume isn't importance) is stated; no
     score. Reads the denormalised source_id, so it covers re-indexed articles."""
-    from src.analytics import kept_answers
     from src.analytics.concentration import find_flooded_topics
 
     if (kept := kept_answers.answer(db, "flood", items=limit, recent_days=recent_days, z_min=z_min)) is not None:

@@ -101,8 +101,10 @@ def panic_wipe(data_dir: Path | None = None, *, confirm: bool = False, off_drive
         try:
             report = quick_crypto_erase(confirm=True, data_dir=data_dir, hold_for_rescrub=True, hold_generation=generation,
                                         settle=False, off_drive_only=off_drive_only)
-            # never into a drive's folder that was left alone above (absent, another drive's, or off_drive_only): the store overwritten is then outside it
-            if others is not None and (ahead := body_rewrite_ahead(generation)):
+            # Never into a drive's folder this erase left alone (absent, another drive's, gone meanwhile, or off_drive_only): the store overwritten is then
+            # outside it. What the ERASE found decides, not the look before the first close: a drive can come or go between the two.
+            left_alone = off_drive_only or report.get("drive_absent") or report.get("drive_lost")
+            if not left_alone and (ahead := body_rewrite_ahead(generation)):
                 with erase_owned():
                     overwriting = wipe_marker.overwriting(base, unknown=ahead == "unknown")  # at once: whatever ends this process from here on, the next start asks
             erased = True

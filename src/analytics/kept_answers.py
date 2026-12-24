@@ -15,7 +15,7 @@ void at once. New articles do not: the answer says when it was computed, and the
 read live again.
 
 WHERE. In this process's memory and nowhere else: no table, no file, nothing for a backup, an export or a wipe to look after. After a
-start the pages read live until Home's first refresh.
+start the pages read live until Home's first refresh. A library that is closed, wiped or replaced takes them with it (:func:`forget`).
 """
 
 from __future__ import annotations
@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from src.analytics.window_pass import Stopped, Tallies, read_window
@@ -50,7 +51,7 @@ MOST_ITEMS = 100
 @dataclass(frozen=True)
 class _Kept:
     library: Any  # the engine itself: an id could be given again to another
-    epoch: int
+    corpus: tuple[str, ...]
     filters: str
     asked: dict[str, dict[str, Any]]
     answers: dict[str, dict[str, Any]]
@@ -58,9 +59,16 @@ class _Kept:
     since: float
     took_s: float
 
+    def is_fresh(self) -> bool:
+        """By both clocks: the first stands still while a computer sleeps, the second can be set back."""
+        return time.monotonic() - self.since <= KEPT_FOR_S and (datetime.now(UTC) - self.computed_at).total_seconds() <= KEPT_FOR_S
+
 
 _kept: _Kept | None = None
 _refreshing = threading.Lock()
+_keeping = threading.Lock()
+#: Moved by :func:`forget`: a refresh that began before it keeps nothing.
+_era = 0
 #: Set while Home's cards are made right after a refresh: they take its answers whatever the library's size.
 _making_cards: ContextVar[bool] = ContextVar("oo_kept_answers_for_cards", default=False)
 
@@ -98,15 +106,20 @@ def _question(name: str, asked: dict[str, Any]) -> dict[str, Any]:
     return {k: asked.get(k, p.default) for k, p in known.items() if k not in ("session", "tallies", "max_items", "budget_s")} | asked
 
 
-def _state(session: Session) -> tuple[Any, int, str]:
-    """The library, its epoch (0 before the first change) and the word filters. Raises when one cannot be read: nothing is kept or shown then."""
+def _state(session: Session) -> tuple[Any, tuple[str, ...], str]:
+    """The library, its epoch with the source deletions still open, and the word filters. Raises when one cannot be read: nothing is
+    kept or shown then."""
     from src.analytics.corpus_epoch import CORPUS_EPOCH_KEY
     from src.analytics.filters import settings_fingerprint
     from src.database.models import DerivedMeta
+    from src.database.segment_delete import INTENT_PREFIX
 
-    # the column, never ``session.get``: its identity map would hide another connection's change
-    epoch = session.query(DerivedMeta.value).filter(DerivedMeta.key == CORPUS_EPOCH_KEY).scalar()
-    return session.get_bind(), int(epoch or 0), settings_fingerprint()
+    # The columns, never ``session.get``: its identity map would hide another connection's change. A source whose deletion has begun leaves
+    # every live read at once, before the epoch moves.
+    rows = session.query(DerivedMeta.key, DerivedMeta.value).filter(
+        or_(DerivedMeta.key == CORPUS_EPOCH_KEY, DerivedMeta.key.startswith(INTENT_PREFIX, autoescape=True)))
+    corpus = tuple(sorted(f"{key}={value}" if key == CORPUS_EPOCH_KEY else str(key) for key, value in rows))
+    return session.get_bind(), corpus, settings_fingerprint()
 
 
 def refresh(session: Session, *, should_stop: Callable[[], bool] | None = None) -> dict[str, Any]:
@@ -115,7 +128,7 @@ def refresh(session: Session, *, should_stop: Callable[[], bool] | None = None) 
     global _kept
     if not _refreshing.acquire(blocking=False):
         return {"kept": False, "why": "another refresh is running"}
-    began = time.monotonic()
+    began, era = time.monotonic(), _era
     computed_at = datetime.now(UTC)
     try:
         state = _state(session)
@@ -126,7 +139,11 @@ def refresh(session: Session, *, should_stop: Callable[[], bool] | None = None) 
         if _state(session) != state:
             return {"kept": False, "why": "the library or the word filters changed meanwhile"}
         took = time.monotonic() - began
-        _kept = _Kept(*state, asked, {n: a for n, a in answers.items() if a is not None}, computed_at, time.monotonic(), took)
+        new = _Kept(*state, asked, {n: a for n, a in answers.items() if a is not None}, computed_at, began, took)
+        with _keeping:
+            if era != _era:
+                return {"kept": False, "why": "the library was closed or replaced meanwhile"}
+            _kept = new
         return {"kept": True, "seconds": round(took, 1), "mentions": tallies.rows}
     except Stopped:
         return {"kept": False, "why": "stopped"}
@@ -157,7 +174,7 @@ def for_a_card(session: Session, name: str, *, items: int, **asked: Any) -> dict
 def answer(session: Session, name: str, *, items: int | None = None, **asked: Any) -> dict[str, Any] | None:
     """The kept answer to exactly this question, with ``computed_at`` and ``kept``, or ``None``: the page then reads live."""
     kept = _kept
-    if kept is None or kept.took_s < WORTH_KEEPING_S or time.monotonic() - kept.since > KEPT_FOR_S:
+    if kept is None or kept.took_s < WORTH_KEEPING_S or not kept.is_fresh():
         return None
     return _answered(session, name, items, asked)
 
@@ -169,7 +186,7 @@ def _answered(session: Session, name: str, items: int | None, asked: dict[str, A
     if _question(name, asked) != kept.asked[name]:
         return None
     try:
-        if _state(session) != (kept.library, kept.epoch, kept.filters):
+        if _state(session) != (kept.library, kept.corpus, kept.filters):
             return None
     except Exception as exc:  # noqa: BLE001 - what cannot be checked is not shown; the caller reads live
         log_failure(_LOG, "could not check the kept answers against the library", exc, level=logging.WARNING)
@@ -184,5 +201,8 @@ def _answered(session: Session, name: str, items: int | None, asked: dict[str, A
 
 
 def forget() -> None:
-    global _kept
-    _kept = None
+    """The library is closed, wiped or replaced by another file: nothing read before this is shown or stays in memory after it."""
+    global _kept, _era
+    with _keeping:
+        _era += 1
+        _kept = None

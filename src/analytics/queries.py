@@ -36,6 +36,7 @@ from src.analytics.quarantine_scope import (
     pending_keyword_contributions,
 )
 from src.analytics.source_article_counts import unquarantined_counts_by_source
+from src.database.country_form import CountryCode
 from src.database.derived_views import KeywordMentionRead
 from src.database.models import (
     Article,
@@ -4162,14 +4163,17 @@ def _map_from_tallies(
     def _top(counted: list[tuple[int, int]]) -> list[dict]:
         return [{"term": words[kid][0], "kind": words[kid][1], "mentions": n} for kid, n in counted if kid in words]
 
+    # The counts speak the file's own country codes, which this read did not convert; every page speaks the app's.
+    code = CountryCode().process_result_value
     # The live read lists the cities by their heaviest word before it sorts them by name, which decides between two of one name.
     by_weight = sorted(tallies.cities.items(), key=lambda kv: (-kv[1][0][1], kv[1][0][0], kv[0][1] or ""))
     return {
         "days": days,
         "kind": kind,
-        "countries": [{"code": c, "top": _top(t)} for c, t in sorted(tallies.countries.items())],
+        "countries": [{"code": c, "top": _top(t)}
+                      for c, t in sorted(((code(c, None), t) for c, t in tallies.countries.items()), key=lambda ct: ct[0])],
         "cities": sorted(
-            ({"name": city, "country": country, "top": _top(t)} for (city, country), t in by_weight),
+            ({"name": city, "country": code(country, None), "top": _top(t)} for (city, country), t in by_weight),
             key=lambda c: c["name"] or "",
         ),
     }
