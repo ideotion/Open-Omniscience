@@ -272,7 +272,7 @@ def test_one_past_the_size_is_not_read_and_nothing_is_fetched(site, tmp_path, sh
     error = _refused(fetcher, served)
     assert error.cause == "unreadable" and "(unreadable)" in str(error)
     assert served.sent < 20 * 1024 * 1024, "reading stops at the limit, not at the end"
-    (entry,) = json.loads((tmp_path / "robots_cache.json").read_text()).values()
+    (entry,) = json.loads((tmp_path / "robots_cache.json").read_text(encoding="utf-8")).values()
     assert (entry["kind"], entry["body"], entry["cause"], entry["fails"]) == ("disallow_all", None, "unreadable", 1)
     _refused(fetcher, served)
     assert served.asked == ["/robots.txt"], "the answer is kept, not asked for again on every page"
