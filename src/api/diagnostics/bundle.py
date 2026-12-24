@@ -36,6 +36,7 @@ from src.api import diagnostics_slots as _slots
 from src.api.country_wire import CountryWireResponse as JSONResponse
 from src.api.country_wire import to_wire
 from src.api.cross_site import refuse_cross_site_get
+from src.briefing.typed_text import FILES_STILL_NAME
 from src.database.country_form import order_key
 from src.database.derived_views import KeywordMentionRead
 from src.database.maintenance import (
@@ -3126,6 +3127,7 @@ def _all_diagnostics_manifest(
             "Deliberate exclusions are listed in 'excluded' with reasons. "
             "Generated only on click; nothing is transmitted by the app."
         ),
+        "still_names": FILES_STILL_NAME,
     }
 
 

@@ -5588,6 +5588,8 @@
         const holder = r.other_holder || "unknown";
         // R798: a folder the erase could not list holds files it never checked, so that result is never clean either.
         const unlisted = Number(r.unlisted_folders) || 0;
+        // Row 1326: what is mounted inside the data folder from another place is left alone and named, so that result is never clean.
+        const mountsLeft = Array.isArray(r.mounts_left) ? r.mounts_left.map(String) : [];
         // R797 (row 332): a file whose rewrite stopped short (to keep free disk space, or on an error) was only partially overwritten.
         const partial = Number(r.partially_overwritten) || 0;
         // Row 332, Revision 3: a file it could not overwrite at all (a read-only key file), counted once, apart from the two above.
@@ -5644,7 +5646,7 @@
         // Security reads (row 402): a corpus folder that could not be reached counts too (the server says "not_overwritten" with no file)
         const segShort = Math.max((Number(seg.partially_overwritten) || 0) + (Number(seg.not_overwritten) || 0) + (Number(seg.left) || 0),
           (seg.corpus === "not_overwritten" || seg.corpus === "partially_overwritten") ? 1 : 0);
-        const clean = holder === "none" && unlisted === 0 && partial === 0 && failed === 0 && !back && !notRemoved && !keysLink && !leftOver && !shapedN && !hfTokenLeft.length && !linkedLeft && !linkedRefused && !linkedKeys && !driveAbsent && !driveLost && !plaintext && !keyLeft && !recordLeft && !copiesShort && !segShort && !auditLeft.length && !auditUnwritten.length;
+        const clean = holder === "none" && unlisted === 0 && partial === 0 && failed === 0 && !back && !notRemoved && !keysLink && !leftOver && !shapedN && !hfTokenLeft.length && !mountsLeft.length && !linkedLeft && !linkedRefused && !linkedKeys && !driveAbsent && !driveLost && !plaintext && !keyLeft && !recordLeft && !copiesShort && !segShort && !auditLeft.length && !auditUnwritten.length;
         // R815 (2)/(4): the plaintext main database kept outside the data folder, said apart from the file count, never in it.
         const tfwNow = (window.OOI18N && OOI18N.tf)
           ? OOI18N.tf
@@ -5785,6 +5787,7 @@
           (failed ? `<div class="card-caveat">${esc(tfw("Some files could not be overwritten before they were deleted (files: {n}; the app log names them), so the erase may be incomplete. Make them writable, then run the wipe again and a full overwrite of free disk space below.", { n: fmtNum(failed, 0) }))}</div>` : "") +
           (partial ? `<div class="card-caveat">${esc(tfw("Some files were only partially overwritten before they were deleted (files: {n}; {done} of {known}): the rewrite stopped to keep free disk space, or on an error, so the erase may be incomplete. Free some disk space, then run a full overwrite of free disk space below.", { n: fmtNum(partial, 0), done: humanBytes(Number(r.partial_bytes_done) || 0), known: humanBytes(Number(r.partial_bytes_known) || 0) }))}</div>` : "") +
           (unlisted ? `<div class="card-caveat">${esc(tfw("The erase could not list {n} of the folders it was to erase, so it could not check the files in them: the erase may be incomplete. Make those folders readable (the app log names them), then run the wipe again and a full overwrite of free disk space below.", { n: fmtNum(unlisted, 0) }))}</div>` : "") +
+          (mountsLeft.length ? `<div class="card-caveat">${esc(t("These are mounted inside the data folder from another place, so the erase did not remove them. It erased in them only files it knows by the app’s own names: check them by hand."))} <bdi translate="no" dir="ltr">${auditNames(mountsLeft)}</bdi></div>` : "") +
           // R711: in a folder the app does not own, only its files went; the folder and the rest stayed, and the names are in the report.
           (r.scope === "app-only"
             ? `<div class="card-caveat" title="${esc(leftUntouched.join(", "))}">${esc(tfw("Your data folder is not the app’s own: only the app’s files were removed, and {n} other entries were left untouched.", { n: fmtNum(leftUntouched.length, 0) }))}</div>` +
@@ -6095,6 +6098,8 @@
         }
         st.textContent = "Importing market data (official price feeds)…";
         await api("/api/markets/feeds/import-all", {method: "POST"}).catch(() => null);
+        // The import above can take long, and run-now opens the network: airplane mode turned on meanwhile is asked about again.
+        if (!await ensureOnline(t9("Start a collection pass (RSS, crawl, markets, watched Wikipedia pages)"))) { if (btn) btn.disabled = false; return; }
         st.textContent = "Running a first news ingestion (bounded; may take a moment)…";
         // Asked again after the seed and the import: the app may have been sent offline since (row 1337). Online still, it asks nothing.
         if (!await ensureOnline(t9("Start a collection pass (RSS, crawl, markets, watched Wikipedia pages)"))) { st.textContent = ""; if (btn) btn.disabled = false; return; }

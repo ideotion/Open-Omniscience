@@ -2102,7 +2102,8 @@ Official **figures** are not here at all — they are data, so they live under
     then stops the server (type-confirmed). Your **data is kept** (use Panic wipe first to
     destroy it); the app folder is left in place to delete manually. Equivalent to
     `./install.sh --uninstall` or the **“Uninstall Open Omniscience”** desktop icon the
-    installer creates next to the two app launchers.
+    installer creates next to the two app launchers. Those (and `install.ps1 -Uninstall` on Windows) name the folder your data is in
+    first, and offer to delete it only when nothing in it looks like yours by its name (a file you put inside one of the app's own folders, such as `annotations`, would go with it).
     The modes that delete the app folder delete it only when it is the app's own install folder
     (it holds the app's `install.sh`, its code and a `pyproject.toml` naming `open-omniscience`, and is
     not, nor holds, a Python packages folder or another Python environment, nor sits inside a Python

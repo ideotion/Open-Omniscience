@@ -21,6 +21,7 @@ from sqlalchemy.orm import sessionmaker
 
 from src.analytics.extract import BaselineExtractor
 from src.analytics.store import index_article
+from src.briefing.typed_text import NAME_LEFT_OUT
 from src.database.models import Article, Base, Source
 from tests._app_engine import app_sqlite_engine
 
@@ -162,9 +163,9 @@ def test_keyword_log_envelope_and_content(client):
     mine = [k for k in data["keywords"] if k["normalized"] == "zanzibar-diag"]
     assert mine and mine[0]["mentions"] == 3 and mine[0]["hidden"] is False
     assert data["corpus"]["keywords_exported"] >= 1
-    # The curated super-group appears with its member key.
-    sg_mine = [g for g in data["supergroups"] if g["name"] == "Diag supergroup"]
-    assert sg_mine and "zanzibar-diag" in sg_mine[0]["members"]
+    # The person's own super-group is counted, and its name and members are left out (row 1234).
+    assert {"name": NAME_LEFT_OUT, "members": [], "members_left_out": 1} in data["supergroups"]
+    assert "Diag supergroup" not in r.text
     # No composite scores anywhere in a keyword row (honesty by construction).
     assert all("score" not in k for k in data["keywords"])
 

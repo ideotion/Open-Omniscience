@@ -667,21 +667,27 @@ def test_windows_restarts_as_a_child_of_the_waiting_page_and_never_under_a_runni
 def test_the_other_commands_and_the_probe_the_installers_use_answer_the_recorded_folder(install):
     install.chosen.mkdir(parents=True)
     install.record(install.chosen)
-    probe = "from src.safety.data_scope import uninstall_probe; print(uninstall_probe())"
-    assert install.py("-c", probe).stdout.splitlines()[:2] == ["own", str(install.chosen)]
+    def asked() -> dict:
+        return json.loads(install.py("-m", "src.safety.script_uninstall_data", "--json").stdout)
+
+    got = asked()
+    assert (got["state"], got["path"]) == ("own", str(install.chosen))
     (install.chosen.parent / "holiday.jpg").write_bytes(b"x")
     install.record(install.chosen.parent)
-    assert install.py("-c", probe).stdout.splitlines()[:3] == ["shared", str(install.chosen.parent), "shared_folder"]
-    install.record(install.default / "OOS data")
-    (install.default / "OOS data").mkdir(parents=True)
-    assert install.py("-c", probe).stdout.splitlines() == ["own", str(install.default / "OOS data"), "", "inside-default"]
-    assert "'inside-default'" in (REPO / "install.ps1").read_text(encoding="utf-8")
+    got = asked()
+    assert (got["state"], got["path"]) == ("shared", str(install.chosen.parent)) and "holds entries" in got["why"]
+    inside = install.default / "OOS data"
+    install.record(inside)
+    inside.mkdir(parents=True)
+    got = asked()
+    assert (got["state"], got["path"]) == ("own", str(inside))  # only that one is ever deleted, never the default folder around it
     install.library(install.default)
-    install.library(install.default / "OOS data")
-    assert install.py("-c", probe).stdout.splitlines()[0] == "unknown"
+    install.library(inside)
+    got = asked()
+    assert got["state"] == "unresolved" and str(inside) in got["also"]
     shutil.rmtree(install.default)
     install.record(install.tmp / "unplugged")
-    assert install.py("-c", probe).stdout.splitlines()[0] == "missing" and not (install.tmp / "unplugged").exists()
+    assert asked()["state"] == "missing" and not (install.tmp / "unplugged").exists()
     url = "from src.database.session import DATABASE_URL; print(DATABASE_URL)"
     install.record(install.chosen)
     assert "OOS data" in install.py("-c", url).stdout
@@ -708,7 +714,7 @@ def test_the_uninstall_deletes_only_a_folder_of_the_apps_own(install, shared):
     assert r.returncode == 0, r.stdout + r.stderr
     assert db.exists() is shared and str(folder) in r.stdout + r.stderr
     if shared:
-        assert (folder / "holiday.jpg").exists() and "kept whole" in r.stdout + r.stderr
+        assert (folder / "holiday.jpg").exists() and "which this script never deletes" in r.stdout + r.stderr
 
 
 # --- which library a start opens, on every platform: the table in the pull request ------------------------------------------------

@@ -325,7 +325,7 @@ DIRF = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0
 def _mount_points():
     out = set()
     try:
-        with open("/proc/self/mountinfo", encoding="utf-8", errors="surrogateescape") as f_:
+        with open("/proc/self/mountinfo", encoding="utf-8", errors="surrogateescape", newline="\n") as f_:
             for ln in f_:
                 parts_ = ln.split(" ")
                 if len(parts_) > 4:
@@ -1898,15 +1898,16 @@ _BOUNDARY_MAX_SECONDS = 2.0
 def _mount_points() -> set[str]:
     """Row 1289: the system's mount points from /proc/self/mountinfo (none where it is not there); a mount of the same disk shows no
     other device, so it is found here only."""
-    out: set[str] = set()
     try:
-        with open("/proc/self/mountinfo", encoding="utf-8", errors="surrogateescape") as f:
-            for line in f:
-                parts = line.split(" ")
-                if len(parts) > 4:
-                    out.add(re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), parts[4]))
+        with open("/proc/self/mountinfo", encoding="utf-8", errors="surrogateescape", newline="\n") as f:
+            text = f.read()
     except OSError:
-        pass
+        return set()
+    out: set[str] = set()
+    for line in text.split("\n"):
+        parts = line.split(" ")
+        if len(parts) > 4:
+            out.add(re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), parts[4]))
     out.discard("/")
     return out
 

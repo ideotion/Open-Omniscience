@@ -1028,7 +1028,13 @@ imply a protection we cannot deliver.
   junction is entered (the app's own databases, if linked into place, are erased where they really are, and so is a
   data, keys or cache folder that is itself a link; a key file, `anchors.db`, a cache file or a
   sidecar that is itself a link is NOT destroyed: its link is removed and it is named in `overwrite_failures`); a hard-linked
-  file shares its bytes with its other names, and a mount point under the data dir is walked like any folder. A transaction already under way can still commit into the
+  file shares its bytes with its other names, and a folder or file mounted under the data dir from another place, on
+  the same disk or another, is neither entered by the walks nor removed, and is named in the result, which is then never a clean one (row 1326; until then a folder of the same disk mounted there was
+  erased at its real place). The steps that erase by the app's own file names (the databases and their logs, the key files, the caches) still do, a file mounted at such a name or in a mounted `keys` or `corpus` folder included.
+  On Windows such a mount shows as a junction and is taken as the link it is: no step goes through it, what is on the mounted drive
+  stays, the app's own files there too, and the result names no mount. The link is removed, except one named `keys` (its keys are not destroyed,
+  and the result says so), one inside a folder such as `models`, and one in a shared folder that the app does not know by name; when a
+  junction named `corpus` that holds only library parts is removed, the result does not say that the parts are still on that drive. A transaction already under way can still commit into the
   unlinked files; the wipe keeps a descriptor on each and rewrites them once the pool is closed and again 15 s later, and
   a commit later than that is the window left, each wipe's own (a second wipe within the 15 s never shortens the first
   one's late pass). **Another process holding the store (R792).** A second copy of the app or a database tool that has the
@@ -1268,8 +1274,8 @@ imply a protection we cannot deliver.
   not see the library swapped away and back within the probe; on Windows the record read cannot refuse a link (no
   `O_NOFOLLOW`), though the size and regular-file checks hold.
   **A data folder the app does not own (R711).** Ownership is where the app put the
-  folder, never what is in it (the app writes its own files at every start): the default location and the first-launch
-  `OOS data` folder are the app's; a folder set by hand in `OO_DATA_DIR` is shared when it is, on the path it leads to, the
+  folder, never what is in it (the app writes its own files at every start): the default location (unless it is a link to a
+  folder elsewhere, or a mount point, one of the same disk included: row 1352) and the first-launch `OOS data` folder are the app's; a folder set by hand in `OO_DATA_DIR` is shared when it is, on the path it leads to, the
   home folder, a folder above it or one of its standard folders such as Documents, a drive root or a mount point, or when it
   holds any entry the app does not own (system clutter such as `.DS_Store` aside; the check stops at the first such entry).
   There every step above still runs by name, and the rest reaches only the app's own entries (`src/safety/data_scope.py`:

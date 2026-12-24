@@ -402,21 +402,22 @@ def test_a_consent_given_hours_ago_loses_to_an_airplane_press_made_since(monkeyp
         rr._arm_soak(run)
     assert refused.value.status == "refused" and ingest.kill_switch_active()
 
-    run.consent_epoch = ingest.kill_switch_epoch()  # no press since
-    monkeypatch.setattr("src.api.system.unattended_start", lambda _p: ingest.arrival_epoch())
-    assert rr._arm_soak(run)["unattended"] == run.consent_epoch
+    run.press_epoch = ingest.kill_switch_epoch()  # no press since
+    monkeypatch.setattr("src.api.system.arm_unattended", lambda _p, *, epoch: epoch)
+    assert rr._arm_soak(run)["unattended"] == run.press_epoch
     assert not ingest.kill_switch_active()
 
     ingest.activate_kill_switch()
-    ingest.clear_kill_switch()  # offline, then online again by the person's own newer press: the run goes on
-    assert ingest.kill_switch_epoch() != run.consent_epoch
-    assert rr._arm_soak(run)["unattended"] == ingest.kill_switch_epoch()
-    assert not ingest.kill_switch_active()
+    ingest.clear_kill_switch()  # offline, then online again: the run still stays offline (row 1410), and the network as the person left it
+    assert ingest.kill_switch_epoch() != run.press_epoch
+    with pytest.raises(rr._PhaseError) as refused:
+        rr._arm_soak(run)
+    assert refused.value.status == "refused" and not ingest.kill_switch_active()
 
     ingest.activate_kill_switch()  # airplane mode is on when the next consent is given, and a changed fetch mode moves the count (row 1349): no press since
-    run.consent_epoch = ingest.kill_switch_epoch()
+    run.press_epoch = ingest.kill_switch_epoch()
     ingest.note_transport_refusal()
-    assert rr._arm_soak(run)["unattended"] == ingest.kill_switch_epoch()
+    assert rr._arm_soak(run)["unattended"] == run.press_epoch
 
 
 def test_a_press_while_the_release_run_is_going_online_is_a_refusal_not_an_error(monkeypatch, tmp_path):
@@ -425,14 +426,14 @@ def test_a_press_while_the_release_run_is_going_online_is_a_refusal_not_an_error
 
     ingest.activate_kill_switch()
     run = rr._Run(rr.RunParams(str(tmp_path), "p"))
-    goes_online = system.set_network_mode
+    goes_online = system.go_online_unless_stopped_since
 
-    def pressed_right_after(payload):
-        out = goes_online(payload)
+    def pressed_right_after(epoch):
+        out = goes_online(epoch)
         ingest.activate_kill_switch()
         return out
 
-    monkeypatch.setattr(system, "set_network_mode", pressed_right_after)
+    monkeypatch.setattr(system, "go_online_unless_stopped_since", pressed_right_after)
     with pytest.raises(rr._PhaseError) as refused:
         rr._arm_soak(run)
     assert refused.value.status == "refused" and ingest.kill_switch_active()
@@ -445,8 +446,9 @@ def test_a_release_run_is_told_the_count_when_its_request_arrived(monkeypatch, t
 
     told: list = []
     route = importlib.import_module("src.api.diagnostics.release_run")
-    monkeypatch.setattr(route._RELEASE_RUN_JOB, "start", lambda **kw: told.append(kw["consent_epoch"]) or {})
+    monkeypatch.setattr(route._RELEASE_RUN_JOB, "start", lambda **kw: told.append(kw["press_epoch"]) or {})
     monkeypatch.setattr("src.monitoring.p0_validation.validate_dest_dir", lambda _d: None)
+    ingest.clear_kill_switch()  # the page goes online before it asks: with airplane mode on, both answer 409 (row 1410)
     with ingest.decided_at(41):
         route.release_run_start(route.ReleaseRunBody(dest_dir=str(tmp_path), passphrase="p"))
     monkeypatch.setattr(rr, "resume_preflight", lambda *a, **k: {})

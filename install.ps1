@@ -48,10 +48,10 @@
     Run the health check (open-omniscience doctor) against an existing install and exit.
 
 .PARAMETER Uninstall
-    Remove .venv and the launchers. Your data is KEPT unless you separately confirm.
+    Remove .venv and the launchers. Your data is KEPT unless you separately confirm at the keyboard.
 
 .PARAMETER Yes
-    Assume yes for prompts (unattended).
+    Assume yes for prompts (unattended). Never for deleting data: that always takes an answer typed at the keyboard.
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File install.ps1
@@ -110,6 +110,15 @@ function Confirm-Action {
     if ($DefaultYes) { $suffix = '[Y/n]' } else { $suffix = '[y/N]' }
     $answer = Read-Host "$Question $suffix"
     if ([string]::IsNullOrWhiteSpace($answer)) { return $DefaultYes }
+    return ($answer.Trim().ToLowerInvariant() -in @('y', 'yes'))
+}
+
+# Row 1325: deleting data takes a yes typed at the keyboard. -Yes and a redirected input both mean no.
+function Confirm-DataDeletion {
+    param([string] $Question)
+    if ([Console]::IsInputRedirected) { return $false }
+    $answer = Read-Host "$Question [y/N]"
+    if ([string]::IsNullOrWhiteSpace($answer)) { return $false }
     return ($answer.Trim().ToLowerInvariant() -in @('y', 'yes'))
 }
 
@@ -565,7 +574,8 @@ function New-Shortcut {
 
 function Get-ShortcutPaths {
     $desktop   = [Environment]::GetFolderPath('Desktop')
-    $startMenu = Join-Path ([Environment]::GetFolderPath('StartMenu')) 'Programs'
+    $startMenu = [Environment]::GetFolderPath('StartMenu')
+    if ($startMenu) { $startMenu = Join-Path $startMenu 'Programs' }
     $paths = @()
     if ($desktop)   { $paths += (Join-Path $desktop   "$AppName.lnk") }
     if ($startMenu) { $paths += (Join-Path $startMenu "$AppName.lnk") }
@@ -824,31 +834,93 @@ if ($Path) {
 # --------------------------------------------------------------------------- #
 # --Uninstall
 # --------------------------------------------------------------------------- #
-if ($Uninstall) {
-    Write-Step "Uninstalling from $target"
-    Initialize-OoFs
-    $venvPath = Join-Path $target '.venv'
-    # Asked before the app is removed: a data folder recorded elsewhere is named below, never deleted here.
-    $probe = @()
-    $probeId = ''
-    $probePython = Join-Path $venvPath 'Scripts\python.exe'
-    if (Test-Path -LiteralPath $probePython) {
-        Push-Location -LiteralPath $target
-        $oldEncoding = [Console]::OutputEncoding
-        try {
-            # UTF-8 both ways, or a folder with an accent in its name comes back as another name
-            [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
-            $probe = @(& $probePython -X utf8 -c 'from src.safety.data_scope import uninstall_probe; print(uninstall_probe())' 2>$null)
-        } catch { $probe = @() } finally {
-            try { [Console]::OutputEncoding = $oldEncoding } catch { }
-            Pop-Location
-        }
-        if ($probe.Count -ge 2 -and $probe[1]) { $probeId = Get-OoAskId $probe[1] }
+# Row 1325: -Path may name any folder, and what is removed below is the app's only in the app's own folder: the installer's
+# scripts, the app's code and its project file together say it is one.
+function Test-OoAppFolder {
+    param([string] $Folder)
+    foreach ($f in @('install.ps1', 'install.sh', 'src/safety/uninstall.py', 'pyproject.toml')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $Folder $f) -PathType Leaf)) { return $false }
     }
-    # The app keeps its data in one folder only when it says so: with a second one, or a folder it could not name, nothing is deleted.
-    $probeUnknown = ($probe.Count -ge 3 -and $probe[0] -eq 'unknown')
-    # The data folder in use is inside target\data: deleting that one would delete it.
-    $probeInside = ($probe.Count -ge 4 -and $probe[3] -eq 'inside-default')
+    return [bool](Select-String -LiteralPath (Join-Path $Folder 'pyproject.toml') -Pattern '^name = "open-omniscience"\s*$' -Quiet)
+}
+
+# Rows 1324, 1333: which folder holds the data, answered by the app's own Python before anything is removed
+# (src/safety/script_uninstall_data.py): state own | shared | link | missing | unresolved, path, why, and also (the other places that
+# may hold the app's data). No answer, or one that cannot be read, is "unresolved": nothing is deleted.
+function Get-OoDataFolder {
+    param([string] $Folder)
+    $none = [pscustomobject]@{ state = 'unresolved'; path = ''; why = "the app's own Python could not say"; also = @() }
+    $py = Join-Path $Folder '.venv\Scripts\python.exe'
+    $data = Join-Path $Folder 'data'
+    if (Test-Path -LiteralPath $data) { $none.also = @($data) }
+    if ($env:OO_DATA_DIR) { $none.also = @($none.also) + $env:OO_DATA_DIR }
+    $envFile = Join-Path $Folder 'oo.env'
+    if (Test-Path -LiteralPath $envFile) { $none.also = @($none.also) + "the folder named in $envFile, if it names one" }
+    if (-not (Test-Path -LiteralPath $py)) { return $none }
+    $old = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'   # Windows PowerShell turns a native stderr line into an error record
+    Push-Location -LiteralPath $Folder
+    try {
+        $global:LASTEXITCODE = 0
+        $out = @(& $py '-m' 'src.safety.script_uninstall_data' '--json' 2>$null)
+        if ($LASTEXITCODE -ne 0 -or $out.Count -lt 1) { return $none }
+        $got = $out[-1] | ConvertFrom-Json
+        if ($got.state -notin @('own', 'shared', 'link', 'missing', 'unresolved')) { return $none }
+        return $got
+    } catch {
+        return $none
+    } finally {
+        Pop-Location
+        $ErrorActionPreference = $old
+    }
+}
+
+function Write-OoDataFolder {   # where the data is and what this script will do about it, in words that claim no deletion
+    param($Data)
+    $where = $Data.path -replace '\p{Cc}', '?'   # for display: a character a terminal could act on is a "?"
+    switch ($Data.state) {
+        'own' {
+            Write-Caution "Your corpus, signing keys and settings are in: $where"
+            Write-Caution 'They are kept unless you type yes twice when asked at the end.'
+        }
+        'shared' {
+            Write-Caution "Your data is in $where, which this script never deletes: $($Data.why)."
+            Write-Caution "To remove only the app's files from it, stop here and use the uninstall inside the app, in Secure mode."
+        }
+        'link' {
+            Write-Caution "Your data folder $where is a link or junction. The uninstall never follows it:"
+            Write-Caution 'the folder it points to is kept; delete it yourself if you mean to.'
+        }
+        'missing' {
+            $why = if ($Data.why) { " ($($Data.why))" } else { '' }
+            Write-Caution "The data folder $where was not found$why. Nothing there will be deleted."
+            Write-Caution 'If it is on a drive that is not connected, your data is still on that drive.'
+        }
+        default { Write-Caution "Where your data is could not be worked out ($($Data.why)), so no data will be deleted." }
+    }
+    if (@($Data.also).Count -gt 0) {
+        Write-Caution 'These places may also hold data of the app. They are not deleted:'
+        foreach ($p in @($Data.also)) { Write-Host "        $($p -replace '\p{Cc}', '?')" }
+    }
+}
+
+if ($Uninstall) {
+    $target = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($target)
+    Write-Step "Uninstalling from $target"
+    if (-not (Test-OoAppFolder $target)) {
+        Stop-WithError "$target is not a folder Open Omniscience was installed in. Nothing was removed." @(
+            'Give the folder that holds install.ps1 and the src folder with -Path.'
+        )
+    }
+    Initialize-OoFs
+    $data = Get-OoDataFolder $target
+    $dataWant = if ($data.state -eq 'own') { Get-OoAskId $data.path } else { 'absent' }   # which folder it is now, before any question
+    Write-OoDataFolder $data
+    if (-not (Confirm-Action -Question 'Remove the .venv and the shortcuts?' -DefaultYes $true)) {
+        Write-Ok 'Stopped. Nothing was removed.'
+        exit 0
+    }
+    $venvPath = Join-Path $target '.venv'
     $venvWant = Get-OoAskId $venvPath
     if ($venvWant -eq 'absent') {
         Write-Note 'No .venv to remove.'
@@ -863,50 +935,31 @@ if ($Uninstall) {
             Write-Ok "Removed shortcut $lnk"
         }
     }
-    # The bundled x64 interpreter lives outside the checkout, so removing the app
-    # folder never reclaims it. It is ours and nothing else uses it.
+    # The bundled x64 interpreter lives outside the checkout and any other copy of the app on this account uses the same one, so
+    # nothing here can show that it is this copy's to remove (row 1334): it is left, and named.
     $vendoredRoot = Get-VendoredRoot
-    $vendoredWant = Get-OoAskId $vendoredRoot
-    if ($vendoredWant -ne 'absent') {
-        if (Remove-OoBounded -Path $vendoredRoot -Want $vendoredWant) {
-            Write-Ok "Removed the bundled interpreter at $vendoredRoot"
-        } else {
-            Write-Caution "The bundled interpreter at $vendoredRoot was not removed whole: what was kept is listed below."
-        }
+    if ((Get-OoAskId $vendoredRoot) -ne 'absent') {
+        Write-Note "Left in place, because another copy of the app may use it: the Python the installer downloaded, at $vendoredRoot"
+        Write-Note 'If you have no other copy of the app, you can delete that folder yourself.'
     }
-    $dataPath = Join-Path $target 'data'
-    $dataWant = Get-OoAskId $dataPath
-    if ($dataWant -eq 'link' -or $dataWant -eq 'reparse') {
+    if ($data.state -eq 'own' -and $dataWant -notin @('absent', 'link', 'reparse')) {
+        $shown = $data.path -replace '\p{Cc}', '?'
         Write-Host ''
-        Write-Caution "Your data folder $dataPath is a link or junction. The uninstall never follows it:"
-        Write-Caution 'the folder it points to is kept; delete it yourself if you mean to.'
-    } elseif ($dataWant -ne 'absent' -and $probeUnknown) {
-        Write-Host ''
-        Write-Caution "Nothing in $dataPath was deleted: $($probe[2])"
-    } elseif ($dataWant -ne 'absent' -and $probeInside) {
-        Write-Host ''
-        Write-Caution "Nothing in $dataPath was deleted: your data folder is inside it."
-    } elseif ($dataWant -ne 'absent') {
-        Write-Host ''
-        Write-Caution "Your corpus, signing keys and settings are in: $dataPath"
+        Write-Caution "Your corpus, signing keys and settings are in: $shown"
         Write-Caution 'Deleting it is IRREVERSIBLE and there is no passphrase recovery.'
-        if (Confirm-Action -Question 'Delete that data folder too?' -DefaultYes $false) {
-            if (Remove-OoBounded -Path $dataPath -OwnTop -Want $dataWant) {
-                Write-Ok 'Data deleted.'
+        if ((Confirm-DataDeletion 'Delete that data folder too?') -and
+            (Confirm-DataDeletion "Are you sure? Permanently delete $shown ?")) {
+            if (Remove-OoBounded -Path $data.path -OwnTop -Want $dataWant) {
+                Write-Ok "Data deleted: $shown"
             } else {
                 Write-Caution 'The data folder was not deleted whole: what was kept is listed below.'
             }
         } else {
-            Write-Ok "Data kept at $dataPath"
+            Write-Ok "Data kept at $shown"
+            if ($Yes) { Write-Note '-Yes never deletes data. Run -Uninstall without it to be asked, or delete the folder yourself.' }
         }
-    }
-    if ($probeUnknown) {
-        if ($dataWant -eq 'absent') { Write-Caution $probe[2] }
-    } elseif ($probe.Count -ge 2 -and $probe[1] -and ($probe[1] -ne $dataPath) -and ($probeId -ne $dataWant -or $probeId -in @('absent', 'link', 'reparse', 'unreadable'))) {
-        Write-Caution "Your data is kept in: $($probe[1])"
-        Write-Caution 'This script does not delete it. Remove that folder yourself if you no longer want it.'
-    } elseif ($probe.Count -eq 0 -and (Test-Path -LiteralPath (Join-Path $target 'oo.env'))) {
-        Write-Caution "Another data folder may be recorded in $(Join-Path $target 'oo.env'). Nothing there was removed."
+    } else {
+        Write-Caution 'No data was deleted. See above for where it is.'
     }
     Write-OoKept
     Write-Host ''

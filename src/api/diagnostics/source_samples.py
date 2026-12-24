@@ -49,6 +49,7 @@ from sqlalchemy import func, inspect, select
 from sqlalchemy.orm import Session
 
 from src.api.cross_site import refuse_cross_site_get
+from src.briefing.typed_text import FILES_STILL_NAME
 from src.database.models import Article, FeedFetchState, Source, SourceQualificationAttempt
 from src.database.session import get_db
 
@@ -503,6 +504,7 @@ def build_sample_zip(
             "last_source_id": last,
             "sources_in_this_zip": len(manifest) + len(empty),
             "sources_in_set": total,
+            "still_names": FILES_STILL_NAME,
             "sources": manifest,
             "language_check": _lang_check_tally(manifest),
             "sources_without_article": {

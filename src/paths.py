@@ -81,7 +81,7 @@ def _default_dir(xdg: str | None) -> Path:
 
 
 #: What the recorded folder came to, settled before anything asks for the data folder.
-if "panic" in getattr(sys, "orig_argv", [])[1:]:
+if {"panic", "src.safety.script_uninstall_data"} & set(getattr(sys, "orig_argv", [])[1:]):
     os.environ.pop(launch_env.READ_MARK, None)  # an erase takes nobody's word for which folder: it reads the file
 LAUNCH = launch_env.settle(_REPO_ROOT / launch_env.ENV_FILE, _default_dir,
                            command=launch_env.own_command(list(getattr(sys, "orig_argv", []))))
