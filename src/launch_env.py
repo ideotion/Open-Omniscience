@@ -185,6 +185,8 @@ def _place(name: str, value: str, folder: Path) -> str:
         if head != "sqlite:///" or not rest or rest.startswith((":memory:", "file:")) or Path(rest).is_absolute():
             return value
         return head + str(folder / rest)
+    if os.name == "nt" and value.startswith("~") and value[1:2] not in ("", "/", "\\"):
+        raise _NotPlain  # Python answers a folder beside this account's own for any name there, without knowing that account
     try:
         path = Path(value).expanduser()
     except RuntimeError:

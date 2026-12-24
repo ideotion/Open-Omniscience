@@ -27,6 +27,7 @@ import pytest
 
 from src import launch_env
 from src.launch_env import DATA_DIR, READ_MARK, holds_library, read, refusal, settle
+from tests.os_scope import scope_os
 
 REPO = Path(__file__).resolve().parents[1]
 posix_only = pytest.mark.skipif(os.name == "nt", reason="a POSIX shell's file")
@@ -55,7 +56,19 @@ def _file(folder: Path, body: str | bytes) -> Path:
     ("", None),
 ])
 def test_plain_lines_are_read_as_the_shell_reads_them(tmp_path, line, want):
+    if want is not None:
+        want = str(tmp_path / want)  # the path itself on POSIX; on Windows "/x" is meant from the drive the file is on
     assert read(_file(tmp_path, line + "\n")).get(DATA_DIR) == want
+
+
+@pytest.mark.parametrize("value", ["~root/x", "~nosuchuser0", "~nosuchuser0\\x"])
+def test_windows_never_makes_up_the_home_of_a_named_account(tmp_path, monkeypatch, value):
+    """There Python answers a folder beside this account's own for any ``~name``, so an erase could have followed it. Run on every
+    system: the refusal comes before Python is asked."""
+    scope_os(monkeypatch, launch_env, name="nt")
+    with pytest.raises(ValueError):
+        launch_env._place(DATA_DIR, value, tmp_path)
+    assert launch_env._place(DATA_DIR, "~", tmp_path) == str(Path("~").expanduser())
 
 
 @posix_only
@@ -489,7 +502,8 @@ def test_a_library_or_store_in_use_that_is_not_there_is_no_success(install, both
         with (install.app / "oo.env").open("a", encoding="utf-8") as f:
             f.write(f"export {name}={shlex.quote(value)}\n")
     r = install.panic(*(["--both"] if both else []), **({} if by_file else {name: value}))
-    assert r.returncode == 3 and f"{place.as_posix()}, was not there when this erase started" in r.stdout, r.stdout + r.stderr
+    said = r.stdout.replace("\\", "/")  # on Windows a place read from the file is shown with that system's separators
+    assert r.returncode == 3 and f"{place.as_posix()}, was not there when this erase started" in said, r.stdout + r.stderr
     assert r.stdout.count("was not there when") == 1
 
 
@@ -631,7 +645,6 @@ def test_a_default_install_erases_its_folder_and_succeeds(install):
 def test_windows_restarts_as_a_child_of_the_waiting_page_and_never_under_a_running_app(monkeypatch):
     """``os.execve`` on Windows splits a path with a space and ends the process the launcher's window watches."""
     from src.safety import data_volume as dv
-    from tests.os_scope import scope_os
 
     ended: list = []
 
