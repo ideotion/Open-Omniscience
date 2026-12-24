@@ -235,6 +235,22 @@ def stats() -> dict[str, dict[str, float]]:
         return {k: dict(v) for k, v in _STATS.items()}
 
 
+def _take_back(sidecar: Path, fd: int, *, folder: bool) -> int | None:
+    """Row 1359: an erase of the folder began while the sidecar was being made, and may have listed the folder before the file was in it: take the file away again, and
+    with ``folder`` the folder too when it is empty (this lock had just made it: its ``mkdir`` crossed the end of the erase). Only the very file just opened, and only an empty one. The descriptor is closed; ``None``."""
+    from src.paths import erase_owned
+
+    with contextlib.suppress(OSError), erase_owned():
+        mine = os.fstat(fd)
+        os.close(fd)  # before the unlink: Windows removes no open file
+        found = os.lstat(sidecar)
+        if (found.st_dev, found.st_ino, found.st_size) == (mine.st_dev, mine.st_ino, 0):
+            os.unlink(sidecar)
+            if folder:
+                os.rmdir(sidecar.parent)  # refused by the system while anything is in it
+    return None
+
+
 @contextlib.contextmanager
 def file_lock(path: Path, *, shared: bool = False, create_folder: bool = True) -> Iterator[Held]:
     """Hold ``<path>.lock`` for the body: exclusive by default, shared with ``shared=True`` (appends). Not re-entrant: taking it again in the same thread raises
@@ -248,7 +264,7 @@ def file_lock(path: Path, *, shared: bool = False, create_folder: bool = True) -
 
     R802: a file in a folder an erase in this process has started on is refused (``DataFolderErased``) before anything is taken or made, and
     ``create_folder=False`` (the error journal's) never makes a missing folder for the sidecar: the lock is then not taken and the caller's own open fails."""
-    from src.paths import refuse_if_erased
+    from src.paths import DataFolderErased, erased_folder_of, refuse_if_erased
 
     refuse_if_erased(path)
     path = Path(path)
@@ -277,13 +293,23 @@ def file_lock(path: Path, *, shared: bool = False, create_folder: bool = True) -
                 loc.reader_threads.add(me)
             else:
                 loc.writer = me
+        made = False
         try:
             if create_folder:
+                made = not path.parent.is_dir()
                 path.parent.mkdir(parents=True, exist_ok=True)
             fd = os.open(sidecar, os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o600)  # not inheritable (PEP 446)
+        except DataFolderErased:
+            raise  # an erase that began since the look above (row 1359): refused as there, never run without the lock
         except OSError as fault:
             held = Held(locked=False, reason=f"the lock file could not be opened ({type(fault).__name__})")
             _warn_unlocked(path, held.reason or "")
+        if fd is not None and erased_folder_of(path):
+            try:
+                refuse_if_erased(path)  # row 1359: once more, now that the sidecar is there. The erase says it began BEFORE it lists the folder, so it or this sees the file.
+            except DataFolderErased:
+                fd = _take_back(sidecar, fd, folder=made)
+                raise
         if fd is not None:
             while True:
                 try:
