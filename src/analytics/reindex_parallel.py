@@ -86,6 +86,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from src.analytics.extract import ExtractedTerm
+from src.monitoring.parent_watch import end_with_parent
 from src.monitoring.secret_scrub import log_failure, record_text
 
 _LOG = logging.getLogger(__name__)
@@ -266,7 +267,8 @@ def _probe_context(method: str) -> Any:
             ctx.set_forkserver_preload([_FORKSERVER_PRELOAD])
     probe: ProcessPoolExecutor | None = None
     try:
-        probe = ProcessPoolExecutor(max_workers=1, mp_context=ctx)
+        # The probe's worker watches the app too: a server killed during the probe would leave it, and so the forkserver, behind.
+        probe = ProcessPoolExecutor(max_workers=1, mp_context=ctx, initializer=end_with_parent)
         _register_pool(probe)
         if probe.submit(_noop_probe).result(timeout=_PROBE_TIMEOUT_S) is True:
             _unregister_pool(probe)
@@ -613,6 +615,8 @@ def _worker_init(extractor_name: str, gazetteer: dict[str, str] | None) -> None:
     from src.monitoring import core_guard
 
     core_guard.engage()
+    # Then, before anything that takes time or memory: a worker whose server is killed ends too (row 1329).
+    end_with_parent()
     from src.analytics.extract import get_extractor
 
     _worker_extractor = get_extractor(extractor_name, gazetteer=gazetteer)

@@ -1,0 +1,196 @@
+"""Row 1329 (audit A9-2): a KILLED server takes its re-index and import-analysis worker processes with it.
+
+Row 1067 covers an orderly shutdown. Nothing runs on a SIGKILL (the kernel's out-of-memory killer), and the pool's workers wait on
+queues whose ends they all hold, so they stayed for good: about 2.1 GiB per kill, and another set at each restart that resumed the
+work. Each test starts a stand-in server (a child process with the app's own pools), kills it and looks for what is left.
+
+Open Omniscience - Global Intelligence Platform for Investigative Journalism
+Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import multiprocessing
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import psutil
+import pytest
+
+from src.monitoring import parent_watch
+
+ROOT = Path(__file__).resolve().parents[1]
+_METHODS = [m for m in ("forkserver", "spawn") if m in multiprocessing.get_all_start_methods()]
+_LINUX = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the kernel's signal on the parent's pipe is Linux's")
+
+
+# Run in the workers, so they are importable names of this module.
+def arm_at_once() -> None:
+    parent_watch._ARM_AFTER_S = 0.1
+    parent_watch.end_with_parent()
+
+
+def hold_the_interpreter_lock() -> None:
+    """One regular expression that never comes back: the C call keeps the lock, so no thread of the worker runs again."""
+    time.sleep(1.0)  # past the arming
+    print("STUCK", flush=True)
+    re.match(r"(a+)+$", "a" * 64 + "b")
+
+
+_HEAD = """
+import json, multiprocessing, sys, threading, time
+from concurrent.futures import ProcessPoolExecutor
+from src.analytics import reindex_parallel as rp
+from src.analytics.extract import get_extractor
+from tests import test_workers_end_with_the_app_row1329 as T
+
+METHOD = sys.argv[1]
+rp._POOL_CTX, rp._POOL_CTX_RESOLVED = multiprocessing.get_context(METHOD), True
+TASKS = [(i, "The council of Geneva met on 3 May 2026 to vote the budget. " * 4, "Budget", "en", "en") for i in range(1, 33)]
+
+def report(pool):
+    print("PIDS " + json.dumps(sorted(pool._processes)), flush=True)
+"""
+# The kept pool of a re-index (Settings) and of an import's analysis: a finished window, its workers waiting for the next one.
+_KEPT = _HEAD + """
+kept = rp.DrainPool()
+stats = {}
+rp.precompute_batch(TASKS, extractor=get_extractor("baseline"), workers=2, stats=stats, drain_pool=kept)
+assert stats["by_path"] == {"pool": 1}, stats
+report(kept._pool)
+time.sleep(120)
+"""
+# A pool built for one window, killed while that window runs.
+_ONE_WINDOW = _HEAD + """
+threading.Thread(target=rp.precompute_batch, args=([(*t[:1], t[1] * 400, *t[2:]) for t in TASKS],),
+                 kwargs={"extractor": get_extractor("baseline"), "workers": 2}, daemon=True).start()
+while not (rp._LIVE_POOLS and len(next(iter(rp._LIVE_POOLS))._processes or ()) == 2):
+    time.sleep(0.02)
+report(next(iter(rp._LIVE_POOLS)))
+time.sleep(120)
+"""
+_BUSY = _HEAD + """
+pool = ProcessPoolExecutor(max_workers=1, mp_context=rp._POOL_CTX, initializer=T.arm_at_once)
+pool.submit(T.hold_the_interpreter_lock)
+report(pool)
+time.sleep(120)
+"""
+
+
+def _start(script: str, method: str) -> subprocess.Popen:
+    env = {**os.environ, "PYTHONPATH": str(ROOT), "PYTHONUNBUFFERED": "1", "OO_REINDEX_WORKERS": "2"}
+    return subprocess.Popen([sys.executable, "-c", script, method], cwd=ROOT, env=env, stdout=subprocess.PIPE, text=True)
+
+
+def _line(proc: subprocess.Popen, start: str) -> str:
+    """The first output line that begins with ``start``; a child that hangs is killed, which ends the read."""
+    assert proc.stdout is not None
+    guard = threading.Timer(120, proc.kill)
+    guard.start()
+    try:
+        return next((ln for ln in proc.stdout if ln.startswith(start)), "")
+    finally:
+        guard.cancel()
+
+
+def _left(family: list[psutil.Process]) -> list[int]:
+    out = []
+    for p in family:
+        try:
+            if p.is_running() and p.status() != psutil.STATUS_ZOMBIE:
+                out.append(p.pid)
+        except psutil.NoSuchProcess:
+            pass
+    return out
+
+
+def _kill_and_look(proc: subprocess.Popen, workers: int, *, wait_for: str | None = None) -> None:
+    """Kill the stand-in server; every process it had started, the forkserver and the resource tracker included, must end."""
+    family: list[psutil.Process] = []
+    try:
+        line = _line(proc, "PIDS ")
+        assert line, "the stand-in server ended before it had a pool"
+        pids = json.loads(line[5:])
+        assert len(pids) == workers
+        if wait_for:
+            assert _line(proc, wait_for)
+        family = psutil.Process(proc.pid).children(recursive=True)
+        assert set(pids) <= {p.pid for p in family}
+        proc.kill()
+        proc.wait(30)
+        deadline = time.monotonic() + 30
+        while _left(family) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert _left(family) == [], "processes of the killed server are still running"
+    finally:
+        proc.kill()
+        for p in family:
+            if p.is_running():
+                p.kill()
+        proc.communicate()
+
+
+@pytest.mark.parametrize("method", _METHODS)
+def test_the_kept_pools_idle_workers_end_when_the_server_is_killed(method):
+    """MUTATION TARGET: ``end_with_parent()`` taken out of ``_worker_init``."""
+    _kill_and_look(_start(_KEPT, method), 2)
+
+
+@pytest.mark.parametrize("method", _METHODS)
+def test_a_window_in_flight_ends_when_the_server_is_killed(method):
+    _kill_and_look(_start(_ONE_WINDOW, method), 2)
+
+
+@_LINUX
+def test_a_worker_stuck_in_one_regular_expression_ends_when_the_server_is_killed():
+    """The watching thread cannot run while the expression holds the interpreter lock; the kernel's signal ends the process.
+    MUTATION TARGET: ``_arm_kernel_signal`` not called."""
+    _kill_and_look(_start(_BUSY, "forkserver"), 1, wait_for="STUCK")
+
+
+@pytest.mark.parametrize("method", _METHODS)
+def test_a_watched_worker_goes_on_working_and_ends_normally_while_its_server_lives(method):
+    """The watch must never end a healthy worker: past the arming it still answers, is the same process, and leaves with code 0."""
+    from concurrent.futures import ProcessPoolExecutor
+
+    pool = ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context(method), initializer=arm_at_once)
+    first = pool.submit(os.getpid).result(60)
+    worker = pool._processes[first]
+    for _ in range(5):
+        time.sleep(0.2)
+        assert pool.submit(os.getpid).result(60) == first
+    pool.shutdown(wait=True)
+    assert worker.exitcode == 0
+
+
+def test_the_app_itself_is_never_watched():
+    """The serial path runs in the server: there is no parent to watch, and nothing may end it."""
+    before = {t.name for t in threading.enumerate()}
+    assert parent_watch.end_with_parent() is False
+    assert "oo-parent-watch" not in {t.name for t in threading.enumerate()} - before
+
+
+def test_every_worker_pool_of_the_app_watches_its_server():
+    """A pool added without the watch would bring the leftover processes back. ``_worker_init`` and ``end_with_parent`` have it."""
+    seen = []
+    for path in sorted((ROOT / "src").rglob("*.py")):
+        text = path.read_text("utf-8")
+        if "ProcessPoolExecutor" not in text and "multiprocessing" not in text:
+            continue
+        for node in ast.walk(ast.parse(text)):
+            if not isinstance(node, ast.Call):
+                continue
+            called = ast.unparse(node.func).rsplit(".", 1)[-1]
+            if called in ("Process", "Pool") and "psutil" not in ast.unparse(node.func):
+                raise AssertionError(f"{path.name}:{node.lineno}: a worker process started here needs end_with_parent() too")
+            if called == "ProcessPoolExecutor":
+                given = {k.arg: ast.unparse(k.value) for k in node.keywords}
+                seen.append(given.get("initializer"))
+    assert sorted(map(str, seen)) == ["_worker_init", "_worker_init", "end_with_parent"], seen
