@@ -329,7 +329,25 @@ def _record(key: str, entry_key: str, outcome: str, detail: str | None, now: dat
         entry = lane.execute(select(LawListEntry).where(LawListEntry.collection_key == key, LawListEntry.entry_key == entry_key)).scalar_one_or_none()
         if entry is not None:
             entry.asked_at, entry.outcome, entry.detail = now, outcome, (detail or None) and str(detail)[:255]
-            entry.failed_in_a_row = 0 if outcome == "held" else (entry.failed_in_a_row or 0) + 1
+            if outcome == "held":  # a failure was counted when the attempt was opened
+                entry.failed_in_a_row = 0
+
+
+def _open_attempt(key: str, entry_key: str, now: datetime) -> tuple:
+    """Say the law was tried BEFORE it is asked for: a file that ends the app then waits its day like any other failure, and is not the
+    first one asked for at every start. What the entry said before is returned, for an attempt that turns out not to be one."""
+    with lane_session("law") as lane:
+        entry = lane.execute(select(LawListEntry).where(LawListEntry.collection_key == key, LawListEntry.entry_key == entry_key)).scalar_one()
+        before = (entry.asked_at, entry.outcome, entry.detail, entry.failed_in_a_row or 0)
+        entry.asked_at, entry.outcome, entry.detail = now, "failed", "the app was closed while this law was being read"
+        entry.failed_in_a_row = before[3] + 1
+        return before
+
+
+def _close_attempt(key: str, entry_key: str, before: tuple) -> None:
+    with lane_session("law") as lane:
+        entry = lane.execute(select(LawListEntry).where(LawListEntry.collection_key == key, LawListEntry.entry_key == entry_key)).scalar_one()
+        entry.asked_at, entry.outcome, entry.detail, entry.failed_in_a_row = before
 
 
 def _still_on(key: str) -> bool:
@@ -369,6 +387,7 @@ def _collect(session: Session, fetcher, coll: Collection, *, limit: int, seconds
     for item in queue[: max(0, limit)]:
         if kill_switch_active() or time.monotonic() - began > seconds or not _still_on(coll.key):  # Stop collecting, pressed meanwhile
             break
+        before = _open_attempt(coll.key, item[0], now or _now())
         try:
             res = _collect_one(session, fetcher, coll, item, extractor)
         except Exception as exc:  # noqa: BLE001 - one bad law must not end the pass, and it waits its day like any other failure
@@ -376,6 +395,7 @@ def _collect(session: Session, fetcher, coll: Collection, *, limit: int, seconds
             session.rollback()
             res = {"status": "error", "detail": record_text(exc, typed=True)}
         if res.get("offline") or res.get("status") == "deferred" or (res.get("status") == "error" and kill_switch_active()):
+            _close_attempt(coll.key, item[0], before)
             break  # nothing was asked, or the host asked us to wait: neither is this law's failure
         outcome = _outcome_of(res)
         tally["asked"] += 1

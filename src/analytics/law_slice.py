@@ -37,7 +37,7 @@ from typing import Any
 from sqlalchemy import Date, func, select
 
 from src.analytics.quarantine_scope import not_counted
-from src.database.models import Article, Source
+from src.database.models import Article, LawRevision, Source
 
 logger = logging.getLogger(__name__)
 
@@ -89,10 +89,11 @@ def dated_by_day(article_id_column: Any):
     return not_counted(article_id_column) & not_a_law_text(article_id_column)
 
 
-def _newest_law_mention(session, base: tuple, ids: list[int]) -> int:
+def _newest_law_mention(session, base: tuple, ids: list[int], deadline: float | None) -> int:
     """The newest mention id of the law texts, kept as long as the windows are. A store built past it holds every law mention, so its
     share is the same whatever ordinary articles arrive afterwards."""
     from src.database.derived_views import KeywordMentionRead
+    from src.database.query import ReadBudgetExceeded
 
     generation = _GENERATION
     with _MEMO_LOCK:
@@ -101,6 +102,8 @@ def _newest_law_mention(session, base: tuple, ids: list[int]) -> int:
         return kept[1]
     top = 0
     for i in range(0, len(ids), _CHUNK):
+        if deadline is not None and time.monotonic() >= deadline:
+            raise ReadBudgetExceeded("the newest law mention was not read inside the budget")
         found = session.query(func.max(KeywordMentionRead.id)).filter(KeywordMentionRead.article_id.in_(ids[i : i + _CHUNK])).scalar()
         top = max(top, int(found or 0))
     with _MEMO_LOCK:
@@ -126,8 +129,8 @@ def law_window_counts(
     ids = [int(i) for (i,) in session.execute(law_ids_select())]
     key = None
     if len(ids) >= MEMO_FROM_TEXTS:
-        base = (str(session.get_bind().url), get_corpus_epoch(session), len(ids), max(ids))
-        if max_mention_id is not None and max_mention_id >= _newest_law_mention(session, base, ids):
+        base = (str(session.get_bind().url), get_corpus_epoch(session), len(ids), max(ids), session.execute(select(func.max(LawRevision.id))).scalar())
+        if max_mention_id is not None and max_mention_id >= _newest_law_mention(session, base, ids, deadline):
             max_mention_id = None  # nothing to leave out
         key = (*base, lo, hi, max_mention_id)
         with _MEMO_LOCK:

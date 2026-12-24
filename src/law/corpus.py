@@ -44,7 +44,7 @@ import logging
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, defer, object_session
 
-from src.database.models import Article, LawDocument, LawRevision, Source
+from src.database.models import Article, LawDocument, LawFormatChange, LawRevision, Source
 from src.database.source_lookup import source_for_domain
 from src.database.write import is_integrity_error
 from src.monitoring.secret_scrub import log_failure
@@ -81,6 +81,7 @@ def law_canonical_url(doc: LawDocument) -> str:
 def _own_hashes(session: Session, doc: LawDocument) -> set[str]:
     """The hashes of every text this law was ever read with: how an article is known to be this law's."""
     seen = {h for (h,) in session.query(LawRevision.content_hash).filter(LawRevision.document_id == doc.id)}
+    seen |= {h for (h,) in session.query(LawFormatChange.from_hash).filter(LawFormatChange.document_id == doc.id)}
     return {h for h in seen | {doc.baseline_hash, doc.last_hash} if h}
 
 
@@ -108,9 +109,25 @@ def law_article_key(session: Session, doc: LawDocument) -> str:
     return key
 
 
+def _earlier_keys(session: Session, doc: LawDocument) -> list[str]:
+    """Where this law's copy may still lie when its key has moved: its official address, and the addresses it was read at before."""
+    moved = session.query(LawFormatChange.from_url).filter(LawFormatChange.document_id == doc.id)
+    return [u for u in ((doc.official_url or "").strip(), *(u for (u,) in moved)) if u]
+
+
+def library_copy_is_behind(session: Session, doc: LawDocument) -> bool:
+    """Is the law's article missing, older than the text held, or filed under a web source? Reads no text. Not when the same text is
+    another article's already: the library keeps one copy of a text (see :func:`upsert_law_corpus_article`)."""
+    at_key = _article_at(session, law_article_key(session, doc))
+    if at_key is not None and at_key[0].hash == doc.last_hash:
+        return not at_key[1]
+    same = session.query(Article.canonical_url).filter(Article.hash == doc.last_hash).first()
+    return same is None or same[0] in _earlier_keys(session, doc)
+
+
 def _library_copy(session: Session, doc: LawDocument, url: str) -> Article | None:
-    """This law's own article, under its key; or, where the key moved off a shared official address, the article left there if
-    it holds this law's text, which then takes the new key. Nothing is indexed again for that: its words are the same."""
+    """This law's own article, under its key; or, where the key moved (off a shared official address, or with the address the app
+    reads), the article left at an earlier one if it holds this law's text, which then takes the new key. Nothing is indexed again for that: its words are the same."""
     found = _article_at(session, url)
     if found is not None and found[1] and url == doc.url and found[0].hash not in _own_hashes(session, doc):
         # The address this law is read at was another law's official one, and that law's article sits here: it moves to its own.
@@ -120,15 +137,15 @@ def _library_copy(session: Session, doc: LawDocument, url: str) -> Article | Non
                 found[0].url = found[0].canonical_url = other.url
                 session.commit()
                 return None
-    official = (doc.official_url or "").strip()
-    if found is not None or not official or url == official:
-        return found[0] if found is not None else None
-    left = _article_at(session, official)
-    if left is None or not left[1] or left[0].hash not in _own_hashes(session, doc):
-        return None
-    left[0].url = left[0].canonical_url = url
-    session.commit()
-    return left[0]
+    if found is not None:
+        return found[0]
+    for earlier in _earlier_keys(session, doc):
+        left = _article_at(session, earlier) if earlier != url else None
+        if left is not None and left[1] and left[0].hash in _own_hashes(session, doc):
+            left[0].url = left[0].canonical_url = url
+            session.commit()
+            return left[0]
+    return None
 
 
 def ensure_law_source(session: Session, jurisdiction: str) -> Source:
@@ -237,6 +254,10 @@ def upsert_law_corpus_article(
         healed = False
         if doc.language and art.language != doc.language:
             art.language = doc.language
+            healed = True
+        law_source = ensure_law_source(session, doc.jurisdiction).id
+        if art.source_id != law_source:
+            art.source_id = law_source  # a saved page an earlier version filled with the law and left under its web source
             healed = True
         if art.published_at is not None:
             art.published_at = None  # clear a poll date previously stored as a pub date

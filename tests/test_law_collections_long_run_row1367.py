@@ -323,3 +323,147 @@ def test_the_near_identical_laws_card_and_the_ingest_report_leave_collected_laws
     db.query(LawDocument).update({"watched": True})
     db.commit()
     assert len(model_legislation(db)) == 1
+
+
+# ---------------------------------------------------------------- the third review
+
+
+def _daily(db, site, doc, n=1):  # noqa: F811
+    from src.law.track import track_document
+
+    return [track_document(db, site, doc) for _ in range(n)][-1]
+
+
+def _broken_copy(monkeypatch):
+    m = monkeypatch.context()
+    broken = m.__enter__()
+    broken.setattr("src.law.corpus.sync_law_to_corpus", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("database is locked")))
+    return m
+
+
+def test_an_amendment_whose_library_copy_failed_reaches_it_at_the_next_reading(db, monkeypatch):  # noqa: F811
+    from tests.test_law_page_screen_row1372 import ACT
+    from tests.test_law_page_screen_row1372 import _Site as _Page
+
+    doc = LawDocument(jurisdiction="fr", title="Act", url="https://gov.test/act", watched=True)
+    db.add(doc)
+    db.commit()
+    _daily(db, _Page(ACT), doc)
+    new = _Page(ACT + " Article 60. This article is new.")
+    m = _broken_copy(monkeypatch)
+    assert _daily(db, new, doc)["status"] == "changed"
+    m.__exit__(None, None, None)
+    assert "Article 60" not in db.query(Article).one().content
+    assert _daily(db, new, doc)["status"] == "unchanged"
+    assert "Article 60" in db.query(Article).one().content
+
+
+def test_a_page_whose_date_moves_daily_gets_its_missing_copy_too(db, monkeypatch):  # noqa: F811
+    from tests.test_law_page_screen_row1372 import ACT
+    from tests.test_law_page_screen_row1372 import _Site as _Page
+
+    line = " This Act is up to date with all changes known to be in force on or before {} December 2026. "
+    doc = LawDocument(jurisdiction="uk", title="Act", url="https://gov.test/act", watched=True)
+    db.add(doc)
+    db.commit()
+    m = _broken_copy(monkeypatch)
+    _daily(db, _Page(line.format("01") + ACT), doc)
+    m.__exit__(None, None, None)
+    assert db.query(Article).count() == 0
+    assert _daily(db, _Page(line.format("02") + ACT), doc).get("dated_furniture_only") is True
+    assert "Article 1." in db.query(Article).one().content
+
+
+def test_a_copy_follows_its_law_to_a_new_address_and_leaves_none_behind(db):  # noqa: F811
+    from src.database.models import LawFormatChange
+
+    text, later = "Alte Fassung. " * 40, "Neue Fassung. " * 40
+    sha = lambda t: hashlib.sha256(t.encode()).hexdigest()  # noqa: E731
+    web = Source(name="Site", domain="www.gesetze-im-internet.de")
+    db.add(web)
+    db.flush()
+    db.add(Article(url=f"{HOST}/gg/", canonical_url=f"{HOST}/gg/", source_id=web.id, title="My page", content="kept", hash="mine"))
+    old = f"{HOST}/gg/BJNR000010949.html"
+    doc = LawDocument(jurisdiction="de", title="Grundgesetz", url=old, official_url=f"{HOST}/gg/", watched=True,
+                      baseline_text=text, latest_text=text, baseline_hash=sha(text), last_hash=sha(text))
+    db.add(doc)
+    db.commit()
+    sync_law_to_corpus(db, doc)
+    assert db.query(Article).filter_by(title="Grundgesetz").one().canonical_url == old
+    db.add(LawFormatChange(document_id=doc.id, from_url=old, to_url=_law("gg"), from_format="html", to_format="gii", from_hash=sha(text), to_hash=sha(later)))
+    doc.url, doc.baseline_text, doc.latest_text, doc.baseline_hash, doc.last_hash = _law("gg"), later, later, sha(later), sha(later)
+    db.commit()
+    sync_law_to_corpus(db, doc)
+    laws = db.query(Article).filter_by(title="Grundgesetz").all()
+    assert [(a.canonical_url, a.content) for a in laws] == [(_law("gg"), later)] and db.query(Article).count() == 2
+
+
+def test_two_laws_with_one_text_try_no_second_copy_at_every_reading(db):  # noqa: F811
+    from src.law.corpus import library_copy_is_behind
+    from tests.test_law_page_screen_row1372 import ACT
+    from tests.test_law_page_screen_row1372 import _Site as _Page
+
+    docs = [LawDocument(jurisdiction=j, title=f"Act {j}", url=f"https://{j}.test/act", watched=True) for j in ("fr", "de")]
+    db.add_all(docs)
+    db.commit()
+    for d in docs:
+        _daily(db, _Page(ACT), d, 2)
+    assert db.query(Article).count() == 1 and not any(library_copy_is_behind(db, d) for d in docs)
+
+
+def test_a_saved_page_an_earlier_version_filled_with_the_law_becomes_a_law_text(db):  # noqa: F811
+    from tests.test_law_page_screen_row1372 import ACT
+    from tests.test_law_page_screen_row1372 import _Site as _Page
+
+    doc = LawDocument(jurisdiction="fr", title="Act", url="https://gov.test/act", watched=True)
+    web = Source(name="Gov", domain="gov.test")
+    db.add_all([doc, web])
+    db.commit()
+    _daily(db, _Page(ACT), doc)
+    db.query(Article).update({"source_id": web.id})
+    db.commit()
+    _daily(db, _Page(ACT), doc)
+    assert db.query(Article).one().source.domain == "law.fr.local"
+
+
+def test_a_law_that_ends_the_app_is_not_the_first_one_asked_for_at_every_start(db):  # noqa: F811
+    site = _on(db, "all")
+
+    class _Killed(BaseException):
+        pass
+
+    real = site.fetch
+    site.fetch = lambda url, **kw: (_ for _ in ()).throw(_Killed()) if not real(url, **kw) or True else None
+    with pytest.raises(_Killed):
+        collect.collect_due(db, site, now=T0)
+    db.rollback()
+    first = site.asked[-1]
+    site.fetch = real
+    site.asked.clear()
+    collect.collect_due(db, site, now=T0 + timedelta(minutes=5))
+    assert site.asked and first not in site.asked
+    row = [e for e in collect.entries(db, KEY)["entries"] if collect.COLLECTIONS[KEY].law_url(e["key"]) == first]
+    assert row[0]["outcome"] == "failed" and "closed" in row[0]["detail"]
+
+
+def test_an_archive_of_millions_of_empty_tags_is_refused_before_it_is_parsed():
+    import io
+    import time
+    import zipfile
+
+    from src.law.adapters import AdapterRefusal
+    from src.law.adapters.gii import parse_gii
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("a.xml", b"<dokumente>" + b"<P/>" * 7_000_000 + b"</dokumente>")
+    began = time.monotonic()
+    with pytest.raises(AdapterRefusal):
+        parse_gii(buf.getvalue())
+    assert time.monotonic() - began < 5
+
+
+def test_a_title_that_shows_nothing_is_counted_as_unreadable():
+    item = "<item><title>{}</title><link>" + HOST + "/{}/xml.zip</link></item>"
+    parsed = parse_gii_toc(("<items>" + item.format("\u3164\u115f\u2800\ufe0f", "a") + item.format("Gesetz \u3164B", "b") + "</items>").encode())
+    assert [(x.key, x.title) for x in parsed.laws] == [("b", "Gesetz B")] and parsed.unreadable == 1

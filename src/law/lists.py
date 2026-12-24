@@ -18,11 +18,15 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
+_BLANK = "\u115f\u1160\u2800\u3164\uffa0"
+
 
 def _plain(text: str) -> str:
-    """One line of visible text, at most 512 characters: no control or direction character a file could hide in a title."""
+    """One line of text, at most 512 characters, without the control and direction characters a file could hide in a title. Empty when
+    nothing in it shows (:data:`_BLANK` are letters that draw nothing)."""
     line = " ".join(text.split())[:2048]
-    return "".join(c for c in line if unicodedata.category(c) not in ("Cc", "Cf"))[:512].strip()
+    line = "".join(c for c in line if unicodedata.category(c) not in ("Cc", "Cf") and c not in _BLANK)[:512].strip()
+    return line if any(c.isalnum() for c in line) else ""
 
 
 class ListRefusal(ValueError):

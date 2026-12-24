@@ -26,7 +26,7 @@ from urllib.parse import urlsplit
 
 from sqlalchemy import inspect as sa_inspect
 
-from src.database.models import Article, LawDocument, LawRevision
+from src.database.models import LawDocument, LawRevision
 from src.database.write import is_integrity_error
 from src.law.model import mint_lane_key
 from src.law.page_screen import lost_most_of, notice_kind
@@ -480,13 +480,13 @@ def _ingest_to_corpus(session, doc: LawDocument, extractor) -> None:
         log_failure(_LOG, f"law corpus ingest failed for doc {doc.id}", exc, level=logging.WARNING)
 
 
-def _lost_its_copy(session, doc: LawDocument) -> bool:
-    """Has this law's key no article? Another law with the same official address took it over (row 1373), or the text was stored and
-    the library copy failed or the app was closed in between. Then this unchanged poll gives the law its article back."""
-    from src.law.corpus import law_article_key
+def _repair_library_copy(session, doc: LawDocument, extractor) -> None:
+    """An unchanged reading gives the law its library article back where that article is missing or holds an older text: another law took
+    it over (row 1373), or the text was stored and the copy then failed, or the app was closed in between."""
+    from src.law.corpus import library_copy_is_behind
 
-    key = law_article_key(session, doc)
-    return session.query(Article.id).filter(Article.canonical_url == key).first() is None
+    if library_copy_is_behind(session, doc):
+        _ingest_to_corpus(session, doc, extractor)
 
 
 def _record_lane(doc: LawDocument, revision: LawRevision | None, parsed: object | None) -> str:
@@ -764,8 +764,10 @@ def track_document(
                 .scalar()
             )
         session.commit()
-        if backfilled or _lost_its_copy(session, doc):
+        if backfilled:
             _ingest_to_corpus(session, doc, extractor)
+        else:
+            _repair_library_copy(session, doc, extractor)
         # An UNCHANGED document still gets its lane row. This is the path that carries
         # the 23 documents a fresh install already tracks into the model: they change
         # rarely, and a metadata model that only reached a law on the day it was amended
@@ -833,6 +835,7 @@ def track_document(
     ):
         doc.last_status = "unchanged"
         session.commit()
+        _repair_library_copy(session, doc, extractor)
         _record_lane(doc, None, parsed)
         return {"document_id": doc.id, "status": "unchanged", "dated_furniture_only": True}
 

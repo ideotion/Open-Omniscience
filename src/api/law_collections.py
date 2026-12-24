@@ -5,6 +5,7 @@ Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 
 Two routes lead to a request to the publisher, and both refuse without ``consent: true``: reading its list (which happens at once) and
 turning collecting on (which makes every later collection pass ask for a few laws). Airplane mode refuses the first by name.
+Picking a law asks for nothing itself; while collecting is on, a later pass reads it under the consent given for this publisher.
 """
 
 from __future__ import annotations
@@ -106,7 +107,8 @@ def law_list_entries(
 
 @router.post("/{key}/pick")
 def pick_law(key: str, body: _PickBody) -> dict:
-    """Pick one listed law, or take the pick back. Local: it is read by a later pass, once collecting is on."""
+    """Pick one listed law, or take the pick back. Local: it is read by a later pass, once collecting is on (or already on: that consent named this publisher
+    and the laws picked)."""
     from src.law.collect import CollectError, pick
 
     _known(key)
