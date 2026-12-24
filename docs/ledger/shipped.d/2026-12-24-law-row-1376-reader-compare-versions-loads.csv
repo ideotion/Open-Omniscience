@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-24,law,row 1376 Compare versions loads on the law reader page,shipped,PR #2794,src/static/ooversions.js;tests/version_reader_standalone_node_test.js,"The standalone law reader page loads the version reader without app-core.js, whose helper it called, so a law with a recorded change stayed on Loading. The component now carries its own copy, and a test runs the shipped file with nothing of the main page defined."

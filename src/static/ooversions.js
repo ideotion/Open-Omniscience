@@ -142,6 +142,13 @@
     "text-not-held": "This version's text was not stored on this machine, so it cannot be added.",
   };
 
+  // app-core.js's helper of the same name, which the standalone law reader page does not
+  // load (row 1376): without a copy here, a law with two versions stayed on "Loading…".
+  function ooLtrIsolate(s) {
+    const v = String(s == null ? "" : s);
+    return (v && document.documentElement.dir === "rtl") ? "\u2068" + v + "\u2069" : v;
+  }
+
   function versionOption(v, t, tf) {
     const when = v.valid_from || "—";
     let s = when + " · " + t(v.label || "a revision");
