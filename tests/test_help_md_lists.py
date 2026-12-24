@@ -24,6 +24,7 @@ from pathlib import Path
 import pytest
 
 from tests.js_source_helper import arrow_const_source, function_source, read_static
+from tests.node_program import node_file
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
 
@@ -47,7 +48,7 @@ def _render(md: str) -> str:
         doc = Path(tmp) / "doc.md"
         doc.write_text(md, encoding="utf-8", newline="\n")
         r = subprocess.run(
-            ["node", "-e", harness, str(doc)],
+            ["node", node_file(harness), str(doc)],
             stdin=subprocess.DEVNULL,
             capture_output=True,
             encoding="utf-8",
