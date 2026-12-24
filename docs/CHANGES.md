@@ -110,9 +110,11 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
 - **Unencrypted copies left after encrypting a library** (rows 1390, 1497): If you encrypted a library that already
   had content, look in its data folder for older unencrypted copies: files named `pre-encrypt-….db` and
   `pre-restore-….db`. In 0.6.0 and 0.7.0 the encryption panel's "Every store is encrypted" says too much: it covers
-  the app's own stores, not these copies, and it does not mention the `pre-restore` ones. Delete them once your
-  library opens with its passphrase. Do not delete `anchors.db` or the `keys` folder: the app uses them, and they can
-  also be unencrypted. The files are left in 0.2.0 to 0.7.0.
+  the app's own stores, not these copies, and it does not mention the `pre-restore` ones. Delete a `pre-encrypt` file
+  only once your library opens with its passphrase and the panel shows every store as encrypted. Delete a
+  `pre-restore` file only if your last import finished and its check found no problem; otherwise keep the newest one.
+  Do not delete `anchors.db` or the `keys` folder: the app uses them, and they can also be unencrypted. The files are
+  left in 0.2.0 to 0.7.0.
 - **Installed between 22 December and this release** (row 1384): If you installed the app from the project page
   between 22 December 2026 and this release, it says it is up to date when it is not. Run the installer again.
 - **A library kept elsewhere by hand after a Secure uninstall** (row 1499): If you set `DATABASE_URL` by hand so that
