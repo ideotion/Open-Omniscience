@@ -34,6 +34,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from src.analytics.quarantine_scope import deleting_ids_select
+from src.api.reporting import SearchReading
+from src.api.run_selection import check_run_scope, scoped_search
 from src.api.search_refusal import search_query_http_error
 from src.database.fts import MAX_CANDIDATES, SearchQueryError, search_ids
 from src.database.models import Article, ArticleAnalysis
@@ -2753,6 +2755,8 @@ class BulkLLMRequest(BaseModel):
     language: str | None = None
     start_date: str | None = None
     end_date: str | None = None
+    # Row 1364: how the search read the query and every filter it applied; the run then takes the articles the search lists.
+    scope: SearchReading | None = None
     target_language: str = "English"
     output_language: str | None = None  # v2 language pin for the summarize op
     ui_lang: str | None = None  # UI language CODE -> native output directive (2026-06-21)
@@ -2815,6 +2819,7 @@ def bulk_queue_add(req: BulkLLMRequest) -> dict:
     It starts at once when nothing runs ahead of it, unless a restart paused the queue (then the queue's Resume starts it)."""
     from src.jobs.llm_bulk_queue import QueueUnavailable
 
+    check_run_scope(req)
     try:
         return _bulk_queue().enqueue(req.model_dump())
     except ValueError as exc:
@@ -2970,6 +2975,7 @@ def prepare_bulk_run(
     # broader search takes those, and says so (row 1140, R1065: ``cut`` on the start and done lines, the queue entry, the page).
     cap = req.limit if (req.limit and req.limit > 0) else None
 
+    check_run_scope(req)
     # Resolve the article set (the analysis window's own selection logic).
     left_out_deleting = 0
     cut: dict | None = None  # row 1140: set when a search's best matches only were taken
@@ -2990,14 +2996,15 @@ def prepare_bulk_run(
                           .filter(Article.id.not_in(deleting_ids_select())).all()})
             left_out_deleting += _count_deleting(db, chunk)
         articles = [by_id[i] for i in ids if i in by_id]
-    elif any([req.query, req.source, req.language, req.start_date, req.end_date]):
+    elif any([req.query, req.source, req.language, req.start_date, req.end_date, req.scope]):
         from src.api.selection_cut import resolve_search
 
         # Row 1140 (R1065): a search past the text-search cap runs over every match when they fit, else says what it took.
-        articles, total, cut = resolve_search(
-            db, cap=cap, query=req.query, source=req.source, start_date=req.start_date, end_date=req.end_date,
-            language=req.language,
-        )
+        search = scoped_search(req) if req.scope is not None else {
+            "query": req.query, "source": req.source, "start_date": req.start_date, "end_date": req.end_date,
+            "language": req.language,
+        }
+        articles, total, cut = resolve_search(db, cap=cap, **search)
         requested = total
     else:
         raise HTTPException(status_code=400, detail="Provide article_ids or a query/filter.")

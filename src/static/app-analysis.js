@@ -3817,6 +3817,19 @@
       return _LANG_EN[_uiLangCode()] || "English";
     }
     function _bulkParams(ctx) { return ctx === "an" ? anParams() : searchParams(); }
+    // Row 1364: what a local-model run is asked to cover, null when nothing chooses articles. A listed set goes as its ids. A
+    // search goes with how it was read and EVERY filter beside it, in the form the exports send (_reportReading,
+    // _reportFilters), so a run takes the articles the search lists; it used to send one source, one language and the dates.
+    function _bulkSelection(ctx) {
+      const p = _bulkParams(ctx);
+      const ids = (p.get("article_ids") || "").split(",").map(Number).filter((n) => n);
+      if (ids.length) return { article_ids: ids };
+      const query = (p.get("query") || "").trim(), filters = _reportFilters(p);
+      // Two of them choose no article by themselves: which language fact is read, and showing set-aside items too.
+      const chooses = Object.keys(filters || {}).some((k) => k !== "lang_basis" && k !== "include_quarantined");
+      if (!query && !chooses) return null;
+      return Object.assign(query ? { query } : {}, { scope: Object.assign(_reportReading(p), filters ? { filters } : {}) });
+    }
     // --- Bulk summarize / translate QUEUE (maintainer 2026-06-21) -------------- //
     // Several batch runs can be QUEUED: start a long translation, keep searching, and
     // queue more from new results — they run ONE AT A TIME (a single local CPU model
@@ -3850,10 +3863,7 @@
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const mount = $(ctx === "an" ? "bulk-llm-an" : "bulk-llm-search");
       if (!mount) return;
-      const p = _bulkParams(ctx);
-      const hasSel = p.get("article_ids") || p.get("query") || p.get("source")
-        || p.get("language") || p.get("start_date") || p.get("end_date");
-      if (!hasSel) { toast(t("Run a search first."), "err"); return; }
+      if (!_bulkSelection(ctx)) { toast(t("Run a search first."), "err"); return; }
       mount.style.display = "";
       // Row 361: drawn through ooLiveHtml, so a language switch redraws the panel from this render;
       // the reader's own entries (the target language, the skip box) are read back from the panel
@@ -3907,20 +3917,10 @@
     // Add a bulk run to the SERVER's queue (snapshot the current selection).
     async function bulkLlmRun(op, ctx) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
-      const p = _bulkParams(ctx);
       const skipEl = $("bulk-skip-" + ctx);
-      const body = { op, skip_existing: !!(skipEl && skipEl.checked) };
-      const ids = p.get("article_ids");
-      if (ids) { body.article_ids = ids.split(",").map(Number).filter((n) => n); }
-      else {
-        if (p.get("query")) body.query = p.get("query");
-        if (p.get("source")) body.source = p.get("source");
-        if (p.get("language")) body.language = p.get("language");
-        if (p.get("start_date")) body.start_date = p.get("start_date");
-        if (p.get("end_date")) body.end_date = p.get("end_date");
-      }
-      const hasSel = body.article_ids || body.query || body.source || body.language || body.start_date || body.end_date;
-      if (!hasSel) { toast(t("Run a search first."), "err"); return; }
+      const sel = _bulkSelection(ctx);
+      const body = Object.assign({ op, skip_existing: !!(skipEl && skipEl.checked) }, sel || {});
+      if (!sel) { toast(t("Run a search first."), "err"); return; }
       // `ui_lang` goes on BOTH ops now (ruling 14, 2026-07-31): it no longer only
       // pins the OUTPUT language of a summary, it also selects which language the
       // built-in prompt BODY is written in — which a translation run needs too.
@@ -4049,10 +4049,7 @@
       ctx = ctx || "an";
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const mount = $(ctx === "an" ? "bulk-llm-an" : "bulk-llm-search"); if (!mount) return;
-      const p = _bulkParams(ctx);
-      const hasSel = p.get("article_ids") || p.get("query") || p.get("source")
-        || p.get("language") || p.get("start_date") || p.get("end_date");
-      if (!hasSel) { toast(t("Run a search first."), "err"); return; }
+      if (!_bulkSelection(ctx)) { toast(t("Run a search first."), "err"); return; }
       let prompts = [];
       try { const d = await api("/api/ai/prompts"); prompts = (d && d.prompts) || []; }
       catch (e) { toast(t("Could not load your extractors."), "err"); return; }
@@ -4123,18 +4120,10 @@
       const pick = $("ai-run-pick-" + ctx), startBtn = $("ai-run-start-" + ctx);
       const id = pick && pick.value;
       if (!id) return;
-      const p = _bulkParams(ctx);
       const skipEl = $("ai-run-skip-" + ctx);
-      const body = { skip_existing: !!(skipEl && skipEl.checked) };
-      const ids = p.get("article_ids");
-      if (ids) { body.article_ids = ids.split(",").map(Number).filter((n) => n); }
-      else {
-        if (p.get("query")) body.query = p.get("query");
-        if (p.get("source")) body.source = p.get("source");
-        if (p.get("language")) body.language = p.get("language");
-        if (p.get("start_date")) body.start_date = p.get("start_date");
-        if (p.get("end_date")) body.end_date = p.get("end_date");
-      }
+      const sel = _bulkSelection(ctx);
+      if (!sel) { toast(t("Run a search first."), "err"); return; }   // the search was cleared since the panel opened
+      const body = Object.assign({ skip_existing: !!(skipEl && skipEl.checked) }, sel);
       // One run per panel: a Cancel ends a run only once the server has finished the article in flight, and a reopened
       // panel's fresh Start must not launch a second model run beside it.
       if (_aiRuns[ctx]) { const busy = _aiRuns[ctx].stopping; _aiProgSet(ctx, () => esc(t(busy ? "Stopping…" : "Running"))); return; }

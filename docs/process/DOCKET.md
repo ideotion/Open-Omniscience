@@ -1624,3 +1624,9 @@ Rows already in this docket: the newest owner/status Plan's working log and GitH
 | Row | What | Lane | State |
 |---|---|---|---|
 | 1330 | CONSENT UI (audit A3-7, invariant #7): the readers' guard (`ext-confirm.js`) acted only on `a.ext`, and the reader's revision link had no class, so it opened wikipedia.org unasked; a bulletin opened from the app (`/render?fmt=html`) had no guard. Fix: the guard asks for every http(s) link to another host; the opened bulletin (`ask_links=true`) carries it with its two sentences in the document's language, the app's downloads never do; `openLinkPreview`'s no-dialog fallback asks. Limit: the browser's own link menu. Affected: revision link v0.4.0 to v0.6.0, bulletin v0.3.0 to v0.6.0. | lane F3 | #2792 |
+
+## 2026-12-24 (web lane F3, for 0.8): row 1364
+
+| Row | What | Lane | State |
+|---|---|---|---|
+| 1364 | LOCAL-MODEL RUNS DROPPED THE FILTERS: `bulkLlmRun` and `aiRunPromptStart` sent the query, one source, one language and the publication dates; every advanced filter and the search's reading (expansion, senses, exact, NEAR) was lost, so a run took other articles than the list. Now `_bulkSelection` sends both as `scope`, in the exports' own form (`SearchReading` + `ScopeFilters`, unknown filter refused); `src/api/run_selection.py` hands them to `_query_articles`, for the queue, the streamed run, the AI keywords and custom extractors. A scope that chooses nothing is refused, never the whole library. Affected 0.5.0 to 0.7.0 (filters), 0.4.0 to 0.7.0 (forms in other languages). | lane F3 | built, waits for 0.7.0 |

@@ -31,6 +31,8 @@ from src.ai_layer import store as ai_store
 from src.ai_layer.jobs import ArticleWork, extract_for_articles
 from src.api.detached_stream import detached
 from src.api.llm import _label_model, active_model, get_llm_client
+from src.api.reporting import SearchReading
+from src.api.run_selection import check_run_scope, scoped_search
 from src.database.models import AiCustomPrompt, Article
 from src.database.session import get_db
 from src.database.stand_in import (
@@ -67,10 +69,12 @@ def _resolve_work(
     start_date: str | None,
     end_date: str | None,
     cap: int | None,
+    search: dict | None = None,
     cut_out: dict | None = None,
 ) -> list[ArticleWork]:
     """Shared article selection (mirrors the analysis window): an explicit ``article_ids``
-    set wins, else the search filters resolve the set. Returns ArticleWork snapshots for
+    set wins, else the search filters resolve the set (``search``, row 1364: the whole search a
+    request's ``scope`` describes, instead of the plain ones). Returns ArticleWork snapshots for
     articles WITH content; raises 400/404 like the endpoints expect."""
     if article_ids:
         seen: set[int] = set()
@@ -83,12 +87,13 @@ def _resolve_work(
             ids = ids[:cap]
         by_id = {a.id: a for a in db.query(Article).filter(Article.id.in_(ids)).filter(not_a_stand_in_article()).all()}
         articles = [by_id[i] for i in ids if i in by_id]
-    elif any([query, source, language, start_date, end_date]):
+    elif search is not None or any([query, source, language, start_date, end_date]):
         from src.api.selection_cut import resolve_search
 
         # Row 1141 (R1065): a search past the text-search cap runs over every match when they fit, else says what it took.
         arts, _total, _cut = resolve_search(
-            db, cap=cap, query=query, source=source, start_date=start_date, end_date=end_date, language=language,
+            db, cap=cap, **(search if search is not None else {
+                "query": query, "source": source, "start_date": start_date, "end_date": end_date, "language": language}),
         )
         articles = list(arts)
         if _cut is not None and cut_out is not None:
@@ -117,6 +122,7 @@ class AiExtractRequest(BaseModel):
     language: str | None = None
     start_date: str | None = None
     end_date: str | None = None
+    scope: SearchReading | None = None  # row 1364: as BulkLLMRequest's
     kind: str = "keyword"
     max_terms: int = 20
     model: str | None = None
@@ -140,9 +146,11 @@ def extract_keywords(
     set. Streams NDJSON honest progress (invariant #20)."""
     cap = req.limit if (req.limit and req.limit > 0) else None  # no explicit bound by default (2026-06-20)
     cut: dict = {}  # row 1141: filled when a search's best matches only are taken (said on the start and done lines)
+    check_run_scope(req)
     work = _resolve_work(
         db, article_ids=req.article_ids, query=req.query, source=req.source,
         language=req.language, start_date=req.start_date, end_date=req.end_date, cap=cap, cut_out=cut,
+        search=scoped_search(req) if req.scope is not None else None,
     )
     model = req.model or active_model()
     max_terms = max(1, min(req.max_terms or 20, 100))
@@ -465,6 +473,7 @@ class AiPromptRunRequest(BaseModel):
     language: str | None = None
     start_date: str | None = None
     end_date: str | None = None
+    scope: SearchReading | None = None  # row 1364: as BulkLLMRequest's
     model: str | None = None
     max_terms: int = 20
     skip_existing: bool = True
@@ -487,9 +496,11 @@ def run_custom_prompt(
         raise HTTPException(status_code=404, detail=f"Custom prompt {prompt_id} not found.")
     cap = req.limit if (req.limit and req.limit > 0) else None  # no explicit bound by default (2026-06-20)
     cut: dict = {}  # row 1141: filled when a search's best matches only are taken (said on the start and done lines)
+    check_run_scope(req)
     work = _resolve_work(
         db, article_ids=req.article_ids, query=req.query, source=req.source,
         language=req.language, start_date=req.start_date, end_date=req.end_date, cap=cap, cut_out=cut,
+        search=scoped_search(req) if req.scope is not None else None,
     )
     model = req.model or active_model()
     max_terms = max(1, min(req.max_terms or 20, 100))
@@ -535,7 +546,12 @@ def run_custom_prompt(
 # --------------------------------------------------------------------------- #
 from src.ai_layer.langdetect_llm import detect_for_articles, unknown_language_work  # noqa: E402
 from src.database.session import session_scope  # noqa: E402
-from src.jobs.background import PAUSED_UNTIL_NEXT_PASS, BackgroundJob, StartHeldForRestore, register_job  # noqa: E402
+from src.jobs.background import (  # noqa: E402
+    PAUSED_UNTIL_NEXT_PASS,
+    BackgroundJob,
+    StartHeldForRestore,
+    register_job,
+)
 
 _LANGDETECT_LIMIT = 500  # per-BATCH bound (an internal chunk size, not a run cap — see below)
 

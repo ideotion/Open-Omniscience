@@ -68,7 +68,7 @@ STAND_ASIDE_POLL_S = 5.0
 _FRAME_RESTORE_WAIT = "Waiting: a restore is using the machine; the run carries on after it"
 
 _OPS = ("summarize", "translate")
-_SELECTION = ("article_ids", "query", "source", "language", "start_date", "end_date")
+_SELECTION = ("article_ids", "query", "source", "language", "start_date", "end_date", "scope")
 _BODY_KEYS = _SELECTION + ("op", "target_language", "output_language", "ui_lang", "model", "skip_existing")
 _PENDING = ("queued", "running", "paused")
 #: What a run that ended forgets: the selection, and the languages typed for it (free text too).
@@ -289,7 +289,9 @@ class LlmBulkQueue:
         if op not in _OPS:
             raise ValueError("op must be 'summarize' or 'translate'.")
         clean["op"] = op
-        if not any(k in clean for k in _SELECTION):
+        from src.api.run_selection import scope_selects
+
+        if not (scope_selects(clean.get("query"), clean["scope"]) if "scope" in clean else any(k in clean for k in _SELECTION)):
             raise ValueError("Provide article_ids or a query/filter.")
         if not self._load():
             raise QueueUnavailable("the queue is stored in the corpus, which is not open yet")
