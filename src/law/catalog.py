@@ -472,6 +472,28 @@ def format_move_targets(catalog: dict | None) -> dict[tuple[str, str], str]:
     return out
 
 
+def catalogue_document_countries(catalog: dict | None = None) -> dict[tuple[str, str], str]:
+    """``(jurisdiction, url) -> country`` for every shipped document that states one, under its current address and every
+    address it used to have, so a row registered at an old address is still recognised as the catalogue's.
+
+    An unreadable catalogue answers empty: nothing is known to be shipped, and no document is claimed to be."""
+    if catalog is None:
+        try:
+            catalog = load_legal_catalog()
+        except Exception as exc:  # noqa: BLE001 - a list of tracked laws must still load when the catalogue file is broken
+            _LOG.warning("law catalogue unreadable; no document recognised as shipped (%s)", type(exc).__name__)
+            return {}
+    out: dict[tuple[str, str], str] = {}
+    for d in (catalog or {}).get("documents") or ():
+        country, url = d.get("country"), d.get("url")
+        if not country or not isinstance(url, str) or not url.strip():
+            continue
+        juris = law_jurisdiction(d.get("jurisdiction"))
+        for address in (url.strip(), *_previous_urls(dict(d))):
+            out.setdefault((juris, address), country)
+    return out
+
+
 def register_documents(
     session: Session, path: Path | None = None, generated_path: Path | None = None
 ) -> dict[str, int]:

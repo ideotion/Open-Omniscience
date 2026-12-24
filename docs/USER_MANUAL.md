@@ -3399,6 +3399,19 @@ Canadian provinces, Swiss cantons and Indian states), 130 jurisdictions, each in
 verified: the candidate sources' robots and licences have not been read yet, and a
 candidate is never counted as verified. This section has no screen of its own yet.
 
+### Adding a law yourself, and the country it counts for
+
+**Governments → Law → Track a document by URL** asks whose law it is. Pick the country, or
+the European Union or International for a law that is no single country's own (those count
+for no country). That choice is what the coverage counts in **Living sources → Law** use: a
+law that states no country is counted for none. In that list, a country with nothing tracked
+has an **add a law** link that opens the form with the country already chosen.
+
+Laws added before version 0.8 may show **country not stated**, because the form did not ask.
+Use **set country** beside them in the list of tracked laws. Nothing is fetched, and nothing
+is guessed from the address. **change country** corrects a wrong pick. A law that ships with
+the app has its country from the catalogue, so it offers neither.
+
 ### How tracking works (reuses the Wikipedia engine)
 
 For each tracked document, the first successful fetch is the immutable **baseline**
@@ -3487,6 +3500,7 @@ keyword analytics work over it like any other source.
 | `GET /api/law/documents` | tracked documents (optionally `?jurisdiction=`) |
 | `GET /api/law/documents/{id}` | one document with its change history (diffs) |
 | `GET /api/law/changes` | recent (flagged) legal changes, newest first |
+| `PUT /api/law/documents/{id}/country` | state which country a law you added is from (nothing is fetched) |
 | `POST /api/law/track` | fetch all watched documents now (ethical fetcher) |
 | `POST /api/law/seed` | (re)seed the worldwide catalog + register documents |
 

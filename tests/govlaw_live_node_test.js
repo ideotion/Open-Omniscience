@@ -84,7 +84,7 @@ const FNS = ["_govTf", "loadGovCountries", "loadGovCountry", "renderGovCompare",
   "govLoadStandard", "_lawPointerLine", "loadLawPointer", "_lawFailedText", "lawSummarize", "lawVerdictLabel", "lawAddDocument"];
 const IDS = ["gov-country", "gov-country-data", "gov-law-pointer", "gov-cmp-a", "gov-cmp-b", "gov-cmp-body", "gov-agg-body",
   "gov-grp-pick", "gov-grp-ind", "gov-grp-year", "gov-grp-body", "gov-map-ind", "gov-map-year", "gov-map-host",
-  "gov-map-caveat", "law-add-msg", "law-add-jur", "law-add-title", "law-add-url", "law-add-official"];
+  "gov-map-caveat", "law-add-msg", "law-add-country", "law-add-lang", "law-add-title", "law-add-url", "law-add-official"];
 
 function harness(answers, extra) {
   const map = Object.assign({}, locale("en"));
@@ -92,8 +92,9 @@ function harness(answers, extra) {
   const OOI18N = engine(map, () => lang);
   const nodes = {};
   for (const id of IDS) nodes[id] = new El(id.endsWith("-year") || id === "gov-country" || id.endsWith("-ind") ? "SELECT" : "DIV");
-  const held = [], calls = [];
+  const held = [], calls = [], bodies = [];
   const api = (url, o) => {
+    if (o && o.body) bodies.push(JSON.parse(o.body));
     const key = ((o && o.method) || "GET") + " " + url;
     calls.push(key);
     const a = answers[key];
@@ -122,7 +123,7 @@ function harness(answers, extra) {
   }, extra || {});
   const out = new Function(...Object.keys(env), src)(...Object.values(env));
   return {
-    fns: out.fns, mapLast: out.mapLast, nodes, held, calls, $: (id) => nodes[id],
+    fns: out.fns, mapLast: out.mapLast, nodes, held, calls, bodies, $: (id) => nodes[id],
     switchTo(l) {
       lang = l; for (const k of Object.keys(map)) delete map[k]; Object.assign(map, locale(l));
       out.fns.ooLiveRepaint();   // app-boot's ONE oo:langchange listener
@@ -274,15 +275,18 @@ const button = (label) => { const b = new El("BUTTON"); b.textContent = label; r
     const h = harness({ "POST /api/law/documents": "hold" });
     await h.fns.lawAddDocument(button("Add & track"));
     h.switchTo("fr");
-    assert.strictEqual(h.$("law-add-msg").textContent, FR["Jurisdiction, title and URL are all required."],
+    assert.strictEqual(h.$("law-add-msg").textContent, FR["Country, title and URL are all required."],
       "the required line follows a switch");
     assert.ok(!h.calls.includes("consent"), "nothing is asked before the form is complete");
     h.switchTo("en");
-    h.$("law-add-jur").value = "FR"; h.$("law-add-title").value = "Code"; h.$("law-add-url").value = "https://e.org/a";
+    h.$("law-add-country").value = "FRA"; h.$("law-add-lang").value = "fr"; h.$("law-add-title").value = "Code"; h.$("law-add-url").value = "https://e.org/a";
     const btn = button("Add & track");
     const p = h.fns.lawAddDocument(btn);
     await tick();
     assert.deepStrictEqual(h.calls.slice(0, 2), ["consent", "POST /api/law/documents"], "the consent comes before the request");
+    // Row 1366: the picked country is sent AS the country. The jurisdiction alone credited the law to no country.
+    assert.deepStrictEqual(h.bodies[0], { jurisdiction: "FRA", country: "FRA", language: "fr", title: "Code",
+      url: "https://e.org/a", official_url: null }, "the form sends the country and the language it asked for");
     h.switchTo("fr");
     assert.strictEqual(btn.textContent, FR["Adding & tracking…"], "the busy word follows a switch");
     h.held[0].resolve({ track_result: { robots: "blocked", status: "x" } }); await p;
@@ -292,9 +296,21 @@ const button = (label) => { const b = new El("BUTTON"); b.textContent = label; r
       `${DE["Added."]} ${DE["Status:"]} ${DE["blocked by the site's robots.txt"]}`, "the result line follows a switch");
   }
 
+  // 8. Row 1366: "Stay offline" in the consent popup says the law was not added, and sends nothing.
+  {
+    const h = harness({}, { ensureOnline: async () => false });
+    h.$("law-add-country").value = "FRA"; h.$("law-add-title").value = "Code"; h.$("law-add-url").value = "https://e.org/a";
+    const btn = button("Add & track");
+    await h.fns.lawAddDocument(btn);
+    h.switchTo("fr");
+    assert.strictEqual(h.$("law-add-msg").textContent, FR["Not added: this needs the network, and you stayed offline."]);
+    assert.strictEqual(h.calls.length, 0, "nothing was sent");
+    assert.strictEqual(btn.disabled, false);
+  }
+
   const own = (loc, name, keys) => keys.forEach((k) => assert.ok(loc[k] && loc[k] !== k, name + " has its own words for " + k));
   own(FR, "fr", ["Could not load these countries.", "Could not load this aggregate.", "Could not compute this group.",
-    "Latest available", "Summarizing locally…", "Adding & tracking…", "Jurisdiction, title and URL are all required."]);
+    "Latest available", "Summarizing locally…", "Adding & tracking…", "Country, title and URL are all required.", "Not added: this needs the network, and you stayed offline."]);
   own(DE, "de", ["Loading… {done} of {total}", "Added.", "blocked by the site's robots.txt",
     "Country data loads automatically in the background when online — the map fills in once it lands."]);
   console.log("govlaw_live_node_test.js: OK");

@@ -23,7 +23,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from src.backup.country_codes import LAW_JURISDICTION_CODE, law_jurisdiction_key
-from src.catalog.countries import config_country, country_query_forms
+from src.catalog.countries import config_country, country_query_forms, normalize_country
 from src.database.country_form import order_key
 from src.database.models import LawDocument, LawRevision, LawRevisionSummary
 from src.database.session import get_db
@@ -192,6 +192,14 @@ def _doc_dict(doc: LawDocument, *, revisions: int = 0, flagged: int = 0) -> dict
     }
 
 
+def _catalogue_country(doc: LawDocument) -> str | None:
+    """The country the shipped catalogue states for this document, or None (a document the user added). Matched the way
+    ``register_documents`` matches: the jurisdiction in the catalogue's spelling, and the address or one it used to have."""
+    from src.law.catalog import catalogue_document_countries
+
+    return catalogue_document_countries().get((law_jurisdiction_key(doc.jurisdiction), doc.url))
+
+
 @router.get("/status")
 def law_status(db: Session = Depends(get_db)) -> dict:
     """Coverage overview: documents per jurisdiction + change/flag totals."""
@@ -248,10 +256,17 @@ def law_documents(
         .group_by(LawRevision.document_id)
         .all()
     }
+    from src.law.catalog import catalogue_document_countries
+
+    shipped = catalogue_document_countries()
     return {
         "caveat": _CAVEAT,
         "documents": [
-            _doc_dict(d, revisions=rev_counts.get(d.id, 0), flagged=flag_counts.get(d.id, 0))
+            {
+                **_doc_dict(d, revisions=rev_counts.get(d.id, 0), flagged=flag_counts.get(d.id, 0)),
+                # Row 1366: may the reader say which country this law belongs to? Not where the shipped catalogue already does.
+                "country_editable": (law_jurisdiction_key(d.jurisdiction), d.url) not in shipped,
+            }
             for d in docs
         ],
     }
@@ -351,6 +366,38 @@ class _AddDocumentBody(BaseModel):
         return v
 
 
+def _document_country(value: str | None) -> str | None:
+    """A typed country in the form the rows hold; a code nothing can place, or a word, stays as typed."""
+    return config_country(value) if LAW_JURISDICTION_CODE.fullmatch((value or "").strip()) else value
+
+
+class _DocumentCountryBody(BaseModel):
+    """Which country a tracked law belongs to, as the reader states it (row 1366). Never derived from the jurisdiction."""
+
+    country: str = Field(..., min_length=2, max_length=8)
+
+
+@router.put("/documents/{document_id}/country")
+def set_law_document_country(document_id: int, body: _DocumentCountryBody, db: Session = Depends(get_db)) -> dict:
+    """State which country a tracked law belongs to, so the coverage counts can credit it. Local only: nothing is fetched.
+
+    A document that states no country is counted for none, and the add form did not ask for one before row 1366. A code this
+    app cannot place is refused (422) rather than stored, because it would count for no country while reading as settled. A
+    document whose country the shipped catalogue states is refused (409): the catalogue is the record for it."""
+    doc = db.query(LawDocument).filter_by(id=document_id).first()
+    if doc is None:
+        raise HTTPException(status_code=404, detail="Document not found.")
+    typed = body.country.strip()
+    code = normalize_country(typed) if LAW_JURISDICTION_CODE.fullmatch(typed) else None  # a code only: a name is never guessed into one
+    if code is None:
+        raise HTTPException(status_code=422, detail="This is not a recognised country code.")
+    if _catalogue_country(doc) is not None:
+        raise HTTPException(status_code=409, detail="The law catalogue already states this document's country.")
+    doc.country = code
+    db.commit()
+    return _doc_dict(doc)
+
+
 @router.post("/documents")
 def add_law_document(body: _AddDocumentBody, db: Session = Depends(get_db)) -> dict:
     """Track a new document by pasting its URL (S3): deduped on
@@ -382,6 +429,12 @@ def add_law_document(body: _AddDocumentBody, db: Session = Depends(get_db)) -> d
         # Previously unwatched (via DELETE below) -- re-adding the same URL
         # reactivates it rather than erroring or creating a second row.
         dup.watched = True
+        # Row 1366: a row stored before the form asked for a country is credited to none, so the answer given now is
+        # kept. Only what is missing is filled: a re-add never replaces a country or a language already stated.
+        if not (dup.country or "").strip() and (body.country or "").strip():
+            dup.country = _document_country(body.country)
+        if not (dup.language or "").strip() and (body.language or "").strip():
+            dup.language = body.language
         db.commit()
         doc = dup
     else:
@@ -394,7 +447,7 @@ def add_law_document(body: _AddDocumentBody, db: Session = Depends(get_db)) -> d
             consolidated=False,
             watched=True,
             language=body.language,
-            country=config_country(body.country) if LAW_JURISDICTION_CODE.fullmatch((body.country or "").strip()) else body.country,
+            country=_document_country(body.country),
         )
         db.add(doc)
         db.commit()

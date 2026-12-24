@@ -170,6 +170,7 @@
       _govPaintIndOptions($("gov-grp-ind"));
       _govPaintIndOptions($("gov-map-ind"));
       _govRepaintCountryPickers();
+      _lawFillAddPickers();
       if (_govMapLast) {
         const host = $("gov-map-host");
         if (host && host.innerHTML) _govMapDraw(host, _govMapLast.meta, _govMapLast.data);
@@ -955,7 +956,7 @@
           `<div class="stat"><div class="n">${s.flagged}</div><div class="k">flagged</div></div>` +
           `<div class="stat"><div class="n">${jur.length}</div><div class="k">jurisdictions</div></div>`;
       } catch (e) { _lawStatus = null; $("law-status").innerHTML = '<div class="muted">Status unavailable.</div>'; }
-      loadLawChanges(); loadLawDocs();
+      _lawFillAddPickers(); loadLawChanges(); loadLawDocs();
     }
     // Field report 2026-07-17 (S2c): the law tracker is 2 clicks deep from the
     // Governments tab's default (Countries) view -- a small always-visible chip
@@ -1141,6 +1142,66 @@
       const hover = said ? esc(said) : (x.last_status ? esc(x.last_status) : tr("Never fetched yet."));
       return `<span class="pill ${cls}" title="${hover}">${esc(label)}</span>`;
     }
+    // Row 1366: whose law a document is, as an <option> list: the two bodies whose law is no single country's first (their
+    // documents are credited to no country, which the coverage counts say), then every country by its localised name.
+    function _lawFillCountries(sel, selected) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const all = Object.keys(OO_ISO2_TO_ISO3).map(ooCountryCode).sort(ooCountryCompare);
+      _lawFillOptions(sel, [["", t("Choose a country…")]].concat(["EUU", "INT"].concat(all).map((c) => [c, _govPickLabel(c)])), selected);
+    }
+    // [value, words] pairs as <option> nodes, so no name is ever read as markup.
+    function _lawFillOptions(sel, pairs, selected) {
+      sel.replaceChildren(...pairs.map(([value, words]) => {
+        const o = document.createElement("option");
+        o.value = value; o.textContent = words;
+        return o;
+      }));
+      sel.value = selected || "";
+    }
+    // Drawn when the Law view opens and again on a language switch (names AND order are the reader's language's), keeping the pick.
+    function _lawFillAddPickers() {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const cs = $("law-add-country"), ls = $("law-add-lang");
+      if (cs) _lawFillCountries(cs, cs.value);
+      if (ls) {
+        const name = (c) => ooLangDisplayName(c, "") || ooLangCode(c);
+        const lc = (window.OOI18N && OOI18N.current && OOI18N.current()) || "en";
+        const codes = Object.keys(OO_LANG1_TO_3).sort((a, b) => name(a).localeCompare(name(b), lc));
+        _lawFillOptions(ls, [["", t("not stated")]].concat(codes.map((c) => [c, `${name(c)} (${ooLangCode(c)})`])), ls.value);
+      }
+    }
+    // The coverage list's "add a law for this country": the Law view's own form, with the country already chosen.
+    function lawAddFor(code) {
+      showTab("law"); govShowLaw(); _lawFillAddPickers();
+      const cs = $("law-add-country"), title = $("law-add-title");
+      if (cs) cs.value = ooCountryCode(code);
+      if (title) { title.scrollIntoView({ block: "center" }); title.focus(); }
+    }
+    // A tracked law's country, where it is missing or the reader stated it: the link becomes a picker, and a pick is saved.
+    function lawPickCountry(id, link) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const x = _lawDocsById[id]; if (!x) return;
+      const sel = document.createElement("select");
+      sel.setAttribute("aria-label", t("Which country is this law from?"));
+      _lawFillCountries(sel, x.country ? ooCountryCode(x.country) : "");
+      sel.addEventListener("change", () => { if (sel.value) lawSaveCountry(id, sel.value); });
+      link.replaceWith(sel); sel.focus();
+    }
+    async function lawSaveCountry(id, country) {
+      try { await api(`/api/law/documents/${id}/country`, { method: "PUT", body: JSON.stringify({ country }) }); }
+      catch (e) { toast(e.message, "err"); }
+      loadLawDocs();
+    }
+    // The cell: whose law it is (the jurisdiction), then the country it counts for when that is missing or differs.
+    function _lawWhoseCell(x) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const same = x.country && ooCountryCode(x.country) === ooCountryCode(x.jurisdiction);
+      const said = x.country ? (same ? "" : `<div class="muted">${esc(_govTf("counted for {country}", {country: ooCountryCode(x.country)}))}</div>`)
+        : `<div><span class="pill warn" title="${esc(t("The coverage counts credit this law to no country until its country is stated."))}">${esc(t("country not stated"))}</span></div>`;
+      const act = x.country_editable
+        ? `<div><a href="#" data-on-click="lawPickCountry(${x.id}, this); return false">${esc(x.country ? t("change country") : t("set country"))}</a></div>` : "";
+      return ooCountryCell(x.jurisdiction) + said + act;
+    }
     let _lawDocsById = {};
     async function loadLawDocs() {
       const tr = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
@@ -1156,7 +1217,7 @@
         const th = (k) => `<th>${esc(tr(k))}</th>`;
         tbl.innerHTML = `<thead><tr>${th("Jurisdiction")}${th("Title")}${th("Category")}${th("Status")}${th("Changes")}<th><span class="sr-only">${esc(tr("Actions"))}</span></th></tr></thead><tbody>` +
           d.documents.map(x =>
-            `<tr${x.watched?'':' style="opacity:.55"'}><td>${ooCountryCell(x.jurisdiction)}</td><td>${esc(x.title)}</td><td>${_lawCodeLabel(_LAW_CATEGORY_LABEL, x.category)}</td>
+            `<tr${x.watched?'':' style="opacity:.55"'}><td>${_lawWhoseCell(x)}</td><td>${esc(x.title)}</td><td>${_lawCodeLabel(_LAW_CATEGORY_LABEL, x.category)}</td>
               <td>${lawVerdictBadge(x)}${x.watched?'':' <span class="pill">'+esc(tr("not tracked"))+'</span>'}</td>
               <td>${esc(fmtNum(x.revisions || 0, 0))}${x.flagged?` ${esc(_govTf("({n} flagged)", {n: fmtNum(x.flagged, 0)}))}`:''}</td>
               <td><a href="/api/law/documents/${x.id}/view" target="_blank" rel="noopener" title="offline stored copy + history">${esc(tr("reader"))}</a>
@@ -1168,22 +1229,25 @@
     async function lawAddDocument(btn) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const msg = $("law-add-msg");
-      const jurisdiction = $("law-add-jur").value.trim();
+      const country = $("law-add-country").value;
+      const language = $("law-add-lang").value || null;
       const title = $("law-add-title").value.trim();
       const url = $("law-add-url").value.trim();
       const official_url = $("law-add-official").value.trim() || null;
-      if (!jurisdiction || !title || !url) {
-        ooLive(msg, () => t("Jurisdiction, title and URL are all required."));
+      if (!country || !title || !url) {
+        ooLive(msg, () => t("Country, title and URL are all required."));
         return;
       }
       const online = await ensureOnline(t("Track a document now"));
-      if (!online) return;
+      if (!online) { ooLive(msg, () => t("Not added: this needs the network, and you stayed offline.")); return; }
       btn.disabled = true;
       ooLive(btn, () => t("Adding & tracking…"));
       try {
         const r = await api("/api/law/documents", {
           method: "POST",
-          body: JSON.stringify({ jurisdiction, title, url, official_url }),
+          // Row 1366: the picked country is sent as the country too. Until now only the jurisdiction was, so the law
+          // counted for no country at all.
+          body: JSON.stringify({ jurisdiction: country, country, language, title, url, official_url }),
         });
         // A robots refusal reads as the stored "fetch error: robots.txt disallows ..." text; its own words say what it is.
         // Keyed on the tracker's exact tag (the exception it caught), never the text-parsed verdict, whose catch-all would
@@ -1195,7 +1259,7 @@
             : rtag === "unread" ? lawVerdictLabel("robots_unread", r.robots_host) : "";
           return `${t("Added.")} ${t("Status:")} ${robotsWords || r.last_status || r.track_result.status}`;
         });
-        $("law-add-jur").value = ""; $("law-add-title").value = "";
+        $("law-add-country").value = ""; $("law-add-lang").value = ""; $("law-add-title").value = "";
         $("law-add-url").value = ""; $("law-add-official").value = "";
         loadLaw();
       } catch (e) {
@@ -1220,6 +1284,8 @@
             body: JSON.stringify({
               jurisdiction: x.jurisdiction, title: x.title, url: x.url,
               official_url: x.official_url || null,
+              // Said again, not guessed: the server fills them in only where the stored row states none.
+              country: x.country || null, language: x.language || null,
             }),
           });
         } else {
