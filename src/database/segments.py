@@ -46,7 +46,9 @@ DEFAULT_SEGMENT_SIZE = 500_000
 MAX_SEGMENT_FILES = 64
 SEGMENTS_PER_DOUBLING = 16
 
-STATES = frozenset({"reserved", "open", "closed", "abandoned"})
+#: ``merged`` (row 1105 B): the part's articles are in the neighbour it was joined into (``segment_merge``); its row stays, with
+#: an empty range, so its number is never given out again, and no reader, delete, backup or encrypt looks for its file.
+STATES = frozenset({"reserved", "open", "closed", "abandoned", "merged"})
 
 
 class SegmentError(RuntimeError):
@@ -129,8 +131,9 @@ def file_manifest(con: Any) -> list[dict[str, Any]]:
 
 def next_segment_size(segments: list[Segment]) -> int:
     """The size of the next segment file (R826 Q4): it doubles every :data:`SEGMENTS_PER_DOUBLING` files. Refused at
-    :data:`MAX_SEGMENT_FILES` files (abandoned reservations made no file and are not counted)."""
-    files = sum(1 for s in segments if not s.implicit and s.seg_no >= 1 and s.state != "abandoned")
+    :data:`MAX_SEGMENT_FILES` files (abandoned reservations made no file, and parts joined into a neighbour have none: neither
+    is counted)."""
+    files = sum(1 for s in segments if not s.implicit and s.seg_no >= 1 and s.state not in ("abandoned", "merged"))
     if files >= MAX_SEGMENT_FILES:
         raise SegmentError("the corpus has reached its limit of segment files")
     return DEFAULT_SEGMENT_SIZE * 2 ** (files // SEGMENTS_PER_DOUBLING)
@@ -423,6 +426,8 @@ def ranges_overlap(segments: list[Segment]) -> list[tuple[int, int]]:
         for b in segments[i + 1 :]:
             a_hi = a.id_hi if a.id_hi is not None else float("inf")
             b_hi = b.id_hi if b.id_hi is not None else float("inf")
+            if a_hi < a.id_lo or b_hi < b.id_lo:
+                continue  # an empty range (an empty segment 0, a part joined into its neighbour) overlaps nothing
             if a.id_lo <= b_hi and b.id_lo <= a_hi:
                 out.append((a.seg_no, b.seg_no))
     return out

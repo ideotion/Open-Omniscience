@@ -282,9 +282,11 @@ def test_only_the_segment_modules_reach_the_corpus_folder_and_they_build_only_th
         "src/backup/segment_members.py",  # R873: a backup lists and reads each registered file; it makes none, writes none
         "src/database/at_rest_state.py",  # SEGMENT_DIR itself, and the record's entries (never a file made there)
         "src/database/encrypt_segments.py",  # R872: lists and reads the parts; every file it makes is segment_open's
+        "src/database/segment_merge.py",  # row 1105 B: its new file is segment_open's _take_rewrite_name; it renames by known names
         "src/database/segment_open.py",  # every file made in the corpus folder is made here
         "src/database/segment_write.py",  # through segment_open's creators only (a failed load frees its name)
         "src/database/segments.py",  # the names, and the manifest
+        "src/jobs/part_merge.py",  # row 1105 B: reads the folder's free space only
     }, "a new module reaching the corpus folder: make its files through segment_open, or list it here with the reason"
     # Every name the segment modules build that starts "seg-" is one of the known shapes.
     known = {
@@ -294,7 +296,8 @@ def test_only_the_segment_modules_reach_the_corpus_folder_and_they_build_only_th
         ("", ".old-"),  # replace_segment's retired name, built on the segment's name
     }
     found = set()
-    for rel in ("src/database/segment_open.py", "src/database/segments.py", "src/database/segment_write.py"):
+    for rel in ("src/database/segment_open.py", "src/database/segments.py", "src/database/segment_write.py",
+                "src/database/segment_merge.py"):
         tree = ast.parse(modules[rel])
         for node in ast.walk(tree):
             if not isinstance(node, ast.JoinedStr):

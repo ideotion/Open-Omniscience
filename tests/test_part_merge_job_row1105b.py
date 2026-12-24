@@ -1,0 +1,192 @@
+"""Row 1105 B, when parts are joined (R1069 Q4): by itself, idle only, giving way, asking for room, stoppable, and doing
+nothing at all for a library in one file."""
+
+from __future__ import annotations
+
+import sqlite3
+import threading
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+import tests.test_segment_merge_row1105b as m
+from src.database import corpus_lease, segment_open, segments
+from src.jobs import part_merge as pm
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture(autouse=True)
+def _clean(monkeypatch):
+    monkeypatch.setattr(pm, "QUIET_S", 0.0)
+    monkeypatch.setattr(pm, "QUIET_BEFORE_SWAP_S", 0.0)
+    monkeypatch.setattr(pm, "_WAIT_S", 0.02)
+    monkeypatch.setattr(pm, "_LOOK_ROOM_EVERY_S", 0.0)
+    monkeypatch.setattr(pm, "_LOOK_EVERY_S", 0.0)
+    monkeypatch.setattr(pm, "_taken", corpus_lease.someone_waits)
+    monkeypatch.setattr(pm, "_collecting", lambda: False)
+    monkeypatch.setattr(pm, "_on_battery", lambda: False)
+    monkeypatch.setattr(pm, "MIN_FREE_MB", 0.0)
+    pm._skip.clear()
+    pm._counts.clear()
+    pm._waiting[0] = None
+    yield
+    pm._JOB.cancel()
+    pm._JOB.join(20)
+    pm._JOB._state = "idle"
+    pm._JOB._stop.clear()
+    m.sm._HALTED.clear()
+    segment_open.close_all()
+    segment_open._UNANNOUNCED.clear()
+
+
+def _library(tmp_path, monkeypatch, **kw):
+    reopen = segment_open.start_background_open
+    con = m._library(tmp_path, monkeypatch, **kw)
+    path = tmp_path / "lib" / "open_omniscience.db"
+    monkeypatch.setattr(segment_open, "start_background_open",
+                        lambda *_a: reopen(lambda: sqlite3.connect(path, check_same_thread=False)))
+    segment_open.start_background_open()
+    assert segment_open.current_set()._done.wait(30)
+    return con
+
+
+def _numbers(con) -> list[int]:
+    return [s.seg_no for s in m._parts(con)]
+
+
+def test_small_parts_are_joined_until_none_is_left_to_join(tmp_path, monkeypatch):
+    con = _library(tmp_path, monkeypatch, parts=4)
+    before = m._rows(con, None)
+    assert pm.look() is True
+    assert pm._JOB.join(60)
+    st = pm._JOB.status()
+    assert st["state"] == "done", st
+    assert st["result"] == {"joined": 3, "articles": st["result"]["articles"], "ended": "none_due"}
+    assert _numbers(con) == [1] and m._rows(con, None) == before
+    deadline = time.monotonic() + 20
+    while m._folder(tmp_path) != ["seg-1.db"] and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert m._folder(tmp_path) == ["seg-1.db"], "every old copy is gone while the app runs"
+    assert pm.look() is False, "nothing is due any more"
+
+
+def test_a_library_in_one_file_reads_nothing(monkeypatch):
+    monkeypatch.setattr(segment_open, "SEGMENT_WRITES_ENABLED", True)
+    monkeypatch.setattr(segment_open, "current_set", lambda: None)
+    monkeypatch.setattr(pm, "_shared", lambda: pytest.fail("the library was opened"))
+    assert pm.look() is False
+
+
+def test_nothing_starts_while_this_build_does_not_write_parts(tmp_path, monkeypatch):
+    con = _library(tmp_path, monkeypatch)
+    monkeypatch.setattr(segment_open, "SEGMENT_WRITES_ENABLED", False)
+    assert pm.look() is False and _numbers(con) == [1, 2]
+
+
+@pytest.mark.parametrize(("name", "value", "says"), [
+    ("_on_battery", lambda: True, "plugged in"), ("MIN_FREE_MB", 1e12, "free memory"),
+])
+def test_it_waits_for_power_and_memory_and_says_why(tmp_path, monkeypatch, name, value, says):
+    from src.api.jobs import _part_merge_waiting_rows
+
+    con = _library(tmp_path, monkeypatch)
+    with monkeypatch.context() as k:
+        k.setattr(pm, name, value)
+        assert pm.look() is False
+        (row,) = _part_merge_waiting_rows()
+        assert row["state"] == "paused" and says in row["detail"] and row["detail_i18n"]
+    assert _numbers(con) == [1, 2]
+    assert pm.look() is True and pm._JOB.join(60)
+    assert _part_merge_waiting_rows() == [] and _numbers(con) == [1]
+
+
+def test_it_waits_for_disk_space_and_says_how_much(tmp_path, monkeypatch):
+    con = _library(tmp_path, monkeypatch)
+    monkeypatch.setattr(m.sm, "_SPARE_BYTES", 1 << 60)
+    assert pm.look() is False
+    assert "free disk space" in pm.waiting_line() and pm.waiting_line().vars["need"] > 1e9
+    assert _numbers(con) == [1, 2]
+
+
+def test_an_operation_that_waits_for_the_leases_ends_a_running_join(tmp_path, monkeypatch):
+    """A restore, an encrypt or a repair waits for the leases: the join gives its lease up at once, and nothing is left of it."""
+    con = _library(tmp_path, monkeypatch)
+    collecting = threading.Event()
+    collecting.set()
+    monkeypatch.setattr(pm, "_collecting", collecting.is_set)
+    # Collection stops the look, so the job is started directly; it then waits in place.
+    pm._JOB.start()
+    deadline = time.monotonic() + 20
+    while "part-merge" not in corpus_lease.active_leases() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert "part-merge" in corpus_lease.active_leases()
+    time.sleep(0.2)
+    assert _numbers(con) == [1, 2], "it waits while a collection pass runs"
+    assert corpus_lease.wait_for_quiescence(20) == []
+    assert not corpus_lease.someone_waits()
+    assert pm._JOB.join(20) and pm._JOB.status()["result"]["ended"] == "gave_way"
+    assert m._folder(tmp_path) == ["seg-1.db", "seg-2.db"]
+
+
+def test_somebody_reading_a_part_holds_the_join_back(tmp_path, monkeypatch):
+    con = _library(tmp_path, monkeypatch)
+    monkeypatch.setattr(pm, "QUIET_S", 30.0)
+    with segment_open.current_set().borrow(1) as c:
+        assert c is not None
+    assert segment_open.seconds_since_read() < 5
+    pm._JOB.start()
+    time.sleep(0.5)
+    assert _numbers(con) == [1, 2] and pm._JOB.status()["running"]
+    monkeypatch.setattr(pm, "QUIET_S", 0.0)
+    pm._JOB.cancel()
+    assert pm._JOB.join(20)
+
+
+def test_a_cancel_is_not_undone_by_the_next_look(tmp_path, monkeypatch):
+    con = _library(tmp_path, monkeypatch)
+    monkeypatch.setattr(pm, "_collecting", lambda: True)
+    pm._JOB.start()
+    pm._JOB.cancel()
+    assert pm._JOB.join(20) and pm._JOB.status()["state"] == "cancelled"
+    monkeypatch.setattr(pm, "_collecting", lambda: False)
+    assert pm.look() is False and _numbers(con) == [1, 2]
+    assert m._folder(tmp_path) == ["seg-1.db", "seg-2.db"]
+
+
+def test_a_pair_that_can_never_be_joined_is_tried_once(tmp_path, monkeypatch):
+    con = _library(tmp_path, monkeypatch, parts=3, screened=("nav-soup-v1", "nav-soup-v2", "nav-soup-v2"))
+    assert pm.look() is True and pm._JOB.join(60)
+    assert _numbers(con) == [1, 2], "parts 2 and 3 are joined; part 1 was screened with other rules"
+    assert pm._skip == {(1, 2)}
+    assert pm.look() is False
+
+
+def test_the_import_pause_and_the_restore_know_the_job():
+    from src.backup import swap_wait
+    from src.jobs.background import get_job
+
+    job = get_job(pm.KIND)
+    assert job.is_writer and job.cancellable and job.pauses_for_import
+    assert swap_wait.holder_labels("part-merge") == [pm.LABEL]
+
+
+def test_no_battery_reading_is_a_plugged_in_computer(monkeypatch):
+    import psutil
+
+    monkeypatch.undo()
+    monkeypatch.setattr(psutil, "sensors_battery", lambda: None, raising=False)
+    assert pm._on_battery() is False
+    monkeypatch.setattr(psutil, "sensors_battery", lambda: SimpleNamespace(power_plugged=False), raising=False)
+    assert pm._on_battery() is True
+
+
+def test_the_app_starts_it_stops_it_and_an_erase_waits_for_its_renames():
+    main = (ROOT / "src/api/main.py").read_text(encoding="utf-8")
+    assert "_part_merge.start()" in main and "part_merge.stop()" in main
+    panic = (ROOT / "src/safety/panic.py").read_text(encoding="utf-8")
+    body = panic[panic.index("def _close_database_now"):panic.index("_HOLDS_TAKEN = 0")]
+    assert body.index("stop_jobs_and_close(0.0)") < body.index("halt()")
+    assert "merged" in segments.STATES

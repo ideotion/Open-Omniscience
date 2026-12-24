@@ -136,11 +136,11 @@ class _SessionCon:
 
 
 def segments_to_reach(session: Any) -> list[Segment]:
-    """The registered segment files a delete must reach: every row but segment 0 and the abandoned ones (whose files were
-    never complete and hold no row anyone reads)."""
+    """The registered segment files a delete must reach: every row but segment 0, the abandoned ones (whose files were
+    never complete and hold no row anyone reads) and the merged ones (their rows are in the part they were joined into)."""
     from src.database.segments import registry
 
-    return [s for s in registry(_SessionCon(session)) if not s.implicit and s.seg_no >= 1 and s.state != "abandoned"]
+    return [s for s in registry(_SessionCon(session)) if not s.implicit and s.seg_no >= 1 and s.state not in ("abandoned", "merged")]
 
 
 def _open_for_delete(seg: Segment, key: str | None) -> Any:

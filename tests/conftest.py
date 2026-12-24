@@ -109,6 +109,7 @@ os.environ.setdefault("OO_OFFLINE_MAINTENANCE", "0")
 # Row 1093: the search top-list builder thread is not started by a test's lifespan or deferred startup (tests call
 # fts_top.Builder directly), for the same reason.
 os.environ.setdefault("OO_SEARCH_TOP_AUTOSTART", "0")
+os.environ.setdefault("OO_PART_MERGE_AUTOSTART", "0")  # row 1105 B: no timer thread outlives a test
 # Never START a real Ollama/vLLM server during tests. A sweep's failure path now asks
 # the activation layer to bring its backend back up (field report 2026-08-04), which is
 # right in production and would spawn a daemon here on any machine that HAS one
@@ -1383,6 +1384,9 @@ def _panic_hold_given_back():
 
     before = panic._HOLDS_TAKEN
     yield
+    merge = sys.modules.get("src.database.segment_merge")
+    if merge is not None:
+        merge._HALTED.clear()  # row 1105 B: a wipe ends the joining of library parts for good in its process
     taken = panic._HOLDS_TAKEN - before
     if taken <= 0:
         return
