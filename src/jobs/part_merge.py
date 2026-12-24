@@ -9,8 +9,9 @@ library in one file (no part is open: it returns at once). With two small neighb
 
 * IT GIVES WAY. While a collection pass runs, or somebody reads a part (a search, a page), it waits in place, holding no lock.
   An import, a restore, an encrypt, a repair or anything else that takes the machine or waits for the corpus leases ends it at
-  its next safe point (a fraction of a second); the unfinished file is overwritten and removed, and the join is tried again
-  later. A shutdown and an erase end it the same way.
+  its next safe point (its work stops in a fraction of a second; overwriting and removing the unfinished file can take some
+  seconds more), and the join is tried again later. A shutdown and an erase end it the same way. So does a wait that lasts
+  (:data:`GIVE_UP_S`): while the join holds its lease, the index backlog and the offline upkeep hold back.
 * IT ASKS FOR ROOM: not while the computer runs on its battery, nor with less free memory than :func:`memory_needed_mb`, nor without
   the free space ``segment_merge.space_needed`` names. When a join is due and one of these is in the way, the task manager
   shows one waiting line with the reason (:func:`waiting_line`).
@@ -27,7 +28,15 @@ import threading
 import time
 from typing import Any
 
-from src.jobs.background import BackgroundJob, Framed, JobContext, StartHeldForRestore, register_job
+from src.jobs.background import (
+    BackgroundJob,
+    Framed,
+    JobContext,
+    StartHeldForRestore,
+    register_job,
+    start_unless_restore_held,
+    stop_all_count,
+)
 from src.monitoring.secret_scrub import log_failure
 
 _LOG = logging.getLogger("jobs.part_merge")
@@ -49,11 +58,20 @@ QUIET_BEFORE_SWAP_S = 15.0
 _LOOK_EVERY_S = 0.1
 _LOOK_ROOM_EVERY_S = 5.0
 _WAIT_S = 0.25
+#: How long a join waits in place for a collection pass or a reader before it ends, while it copies and before its last step
+#: (longer there: the new file is done, and ending throws it away).
+GIVE_UP_S = 60.0
+GIVE_UP_BEFORE_SWAP_S = 300.0
 
 #: Pairs that will be refused again for the same reason: not tried twice in one run of the app.
-_LASTING = frozenset({"corpus_identity", "screening", "same_article", "schema", "identity",
+_LASTING = frozenset({"corpus_identity", "screening", "same_article", "orphan_rows", "schema", "identity",
                       "verify_identity", "verify_rows", "verify_index", "verify_check"})
+#: These concern the whole library, not one pair: the run ends, and a later look tries again.
+_WHOLE = frozenset({"unfinished", "delete_pending", "encrypt_pending", "space", "busy", "registry"})
 _skip: set[tuple[int, int]] = set()
+#: Pairs whose join ended in an error, and how often: after the second one the pair is skipped as above.
+_failed: dict[tuple[int, int], int] = {}
+_FAILURES = 2
 _counts: dict[tuple[int, Any, int | None], int] = {}
 _waiting: list[Framed | None] = [None]
 
@@ -140,11 +158,11 @@ def waiting_line() -> Framed | None:
 # --- the pair ----------------------------------------------------------------------------------------------------------
 
 
-def _due() -> tuple[Any, Any, int] | None:
+def _due(later: frozenset[tuple[int, int]] = frozenset()) -> tuple[Any, Any, int] | None:
     """The next pair and how many articles it holds, from the parts open now (each counted once while its file is the same).
-    None without parts."""
+    None without parts, or while something holds every join back. ``later``: pairs this run does not try again."""
     from src.database import segment_open
-    from src.database.segment_merge import pick_pair
+    from src.database.segment_merge import _blocked, pick_pair
 
     cur = segment_open.current_set()
     if cur is None or len(cur.segments) < 2 or not cur._done.is_set():
@@ -164,10 +182,12 @@ def _due() -> tuple[Any, Any, int] | None:
     try:
         from src.database.segments import registry
 
+        if _blocked(shared) is not None:
+            return None
         rows = registry(shared)
     finally:
         shared.close()
-    pair = pick_pair(rows, counts, skip=frozenset(_skip))
+    pair = pick_pair(rows, counts, skip=frozenset(_skip) | later)
     return None if pair is None else (*pair, counts[pair[0].seg_no] + counts[pair[1].seg_no])
 
 
@@ -210,11 +230,15 @@ class _Pace:
                 _waiting[0] = why
                 raise MergeStopped("the join of two library parts waits; nothing was changed")
 
-    def _wait_for(self, quiet_s: float) -> None:
+    def _wait_for(self, quiet_s: float, give_up_s: float) -> None:
+        from src.database.segment_merge import MergeStopped
         from src.database.segment_open import seconds_since_read
 
         self._ask()
+        until = time.monotonic() + give_up_s
         while _collecting() or seconds_since_read() < quiet_s:
+            if time.monotonic() >= until:
+                raise MergeStopped("the join of two library parts gave way; nothing was changed")
             time.sleep(_WAIT_S)
             self._ask()
 
@@ -225,27 +249,30 @@ class _Pace:
         now = time.monotonic()
         if now - self._looked < _LOOK_EVERY_S:
             return
-        self._wait_for(QUIET_S)
+        self._wait_for(QUIET_S, GIVE_UP_S)
         self._looked = time.monotonic()
 
     def quiet(self) -> None:
-        self._wait_for(QUIET_BEFORE_SWAP_S)
+        self._wait_for(QUIET_BEFORE_SWAP_S, GIVE_UP_BEFORE_SWAP_S)
 
 
 def _work(ctx: JobContext) -> dict[str, Any]:
     """Join pairs until none is due or something else needs the machine. Counts only."""
-    from src.database.segment_merge import MergeRefused, MergeStopped, merge_pair
+    from src.database.segment_merge import MergeRefused, MergeStopped, MergeUnfinished, merge_pair
 
     joined = articles = 0
     ended = "none_due"
+    later: set[tuple[int, int]] = set()
     while not ctx.stopping:
         if _taken():
             ended = "gave_way"
             break
-        pair = _due()
+        pair = _due(frozenset(later))
         if pair is None:
+            _waiting[0] = None
             break
         a, b, articles_due = pair
+        both = (a.seg_no, b.seg_no)
         _waiting[0] = _in_the_way(a, b)
         if _waiting[0] is not None:
             ended = "waiting"
@@ -262,27 +289,42 @@ def _work(ctx: JobContext) -> dict[str, Any]:
             break
         except MergeRefused as exc:
             _LOG.info("library parts %d and %d were not joined (%s)", a.seg_no, b.seg_no, exc.code)
-            if exc.code not in _LASTING:
-                ended = exc.code  # a delete landed, one is pending, the room went: the next look tries again
+            if exc.code in _WHOLE:
+                ended = exc.code
                 break
-            _skip.add((a.seg_no, b.seg_no))
+            (_skip if exc.code in _LASTING else later).add(both)  # a delete landed, an old copy is still there: another look
+            continue
+        except MergeUnfinished as exc:
+            log_failure(_LOG, "library parts: a join was left for the next start", exc, level=logging.WARNING)
+            ended = "unfinished"
+            break
+        except Exception as exc:  # noqa: BLE001 - this pair's own trouble (a damaged page): the other pairs are still joined
+            log_failure(_LOG, "library parts: two parts could not be joined", exc, level=logging.WARNING)
+            later.add(both)
+            _failed[both] = _failed.get(both, 0) + 1
+            if _failed[both] >= _FAILURES:
+                _skip.add(both)
             continue
         finally:
             con.close()
         joined += 1
         articles += got.articles
         _LOG.info("library part %d was joined into part %d (%d articles)", got.absorbed, got.seg_no, got.articles)
-        _wait_until_open()
+        _wait_until_open(str(a.file_name))
     return {"joined": joined, "articles": articles, "ended": ended}
 
 
-def _wait_until_open() -> None:
-    """The parts are opened again in the background after a join; the next pair is picked from them."""
+def _wait_until_open(part: str, wait_s: float = 60.0) -> None:
+    """The parts are opened again in the background after a join, and then the two old copies are removed; the next pair is
+    picked from the open parts, and one beside an old copy is not joined."""
     from src.database import segment_open
 
+    until = time.monotonic() + wait_s
     cur = segment_open.current_set()
     if cur is not None:
-        cur._done.wait(60.0)
+        cur._done.wait(wait_s)
+    while segment_open.earlier_copies_of(part) and time.monotonic() < until and not _taken():
+        time.sleep(_WAIT_S)
 
 
 # A writer (its last step changes the shared file's list of parts), cooperative, started only by the app: an import pauses it
@@ -297,18 +339,20 @@ def look() -> bool:
     try:
         from src.database import segment_open
 
-        if not segment_open.writes_enabled() or segment_open.current_set() is None:
-            _waiting[0] = None
-            return False
+        asked = stop_all_count()  # row 1285: a shutdown that begins during this look is not followed by a start
         status = _JOB.status()
-        if status.get("running") or status.get("state") == "cancelled" or _taken() or _collecting():
+        if status.get("running"):
+            return False
+        _waiting[0] = None
+        if not segment_open.writes_enabled() or segment_open.current_set() is None or status.get("state") == "cancelled":
+            return False
+        if _taken() or _collecting() or segment_open.seconds_since_read() < QUIET_S:
             return False
         pair = _due()
         _waiting[0] = None if pair is None else _in_the_way(pair[0], pair[1])
         if pair is None or _waiting[0] is not None:
             return False
-        _JOB.start()
-        return True
+        return start_unless_restore_held(_JOB, stop_seq=asked) == "started"
     except (StartHeldForRestore, RuntimeError):
         return False  # held for an import, or it started a moment ago
     except Exception as exc:  # noqa: BLE001 - joining parts is never needed: every search reads them all as they are
@@ -323,24 +367,24 @@ _STOP = threading.Event()
 _LOCK = threading.Lock()
 
 
-def _part_merge_loop() -> None:
-    if _STOP.wait(START_DELAY_S):
+def _part_merge_loop(stop: threading.Event) -> None:
+    if stop.wait(START_DELAY_S):
         return
-    while not _STOP.is_set():
+    while not stop.is_set():
         look()
-        _STOP.wait(PERIOD_S)
+        stop.wait(PERIOD_S)
 
 
 def start() -> bool:
     """Start the timer once per process; False when declined or already up."""
-    global _THREAD
+    global _STOP, _THREAD
     if os.environ.get("OO_PART_MERGE_AUTOSTART", "1").strip() == "0":
         return False
     with _LOCK:
-        if _THREAD is not None and _THREAD.is_alive():
+        if _THREAD is not None and _THREAD.is_alive() and not _STOP.is_set():
             return False
-        _STOP.clear()
-        _THREAD = threading.Thread(target=_part_merge_loop, name="oo-part-merge", daemon=True)
+        _STOP = threading.Event()  # each timer has its own, so one still ending is not woken again
+        _THREAD = threading.Thread(target=_part_merge_loop, args=(_STOP,), name="oo-part-merge", daemon=True)
         _THREAD.start()
         return True
 

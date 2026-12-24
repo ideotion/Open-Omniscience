@@ -3,6 +3,7 @@ nothing at all for a library in one file."""
 
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 import threading
 import time
@@ -12,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 import tests.test_segment_merge_row1105b as m
-from src.database import corpus_lease, segment_open, segments
+from src.database import corpus_lease, segment_open, segment_write, segments
 from src.jobs import part_merge as pm
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -30,6 +31,7 @@ def _clean(monkeypatch):
     monkeypatch.setattr(pm, "_on_battery", lambda: False)
     monkeypatch.setattr(pm, "MIN_FREE_MB", 0.0)
     pm._skip.clear()
+    pm._failed.clear()
     pm._counts.clear()
     pm._waiting[0] = None
     yield
@@ -37,6 +39,7 @@ def _clean(monkeypatch):
     pm._JOB.join(20)
     pm._JOB._state = "idle"
     pm._JOB._stop.clear()
+    pm._STOP.set()
     m.sm._HALTED.clear()
     segment_open.close_all()
     segment_open._UNANNOUNCED.clear()
@@ -190,3 +193,149 @@ def test_the_app_starts_it_stops_it_and_an_erase_waits_for_its_renames():
     body = panic[panic.index("def _close_database_now"):panic.index("_HOLDS_TAKEN = 0")]
     assert body.index("stop_jobs_and_close(0.0)") < body.index("halt()")
     assert "merged" in segments.STATES
+
+
+def test_a_moment_short_of_memory_ends_the_join_and_keeps_its_reason(tmp_path, monkeypatch):
+    """With the shipped intervals: the reason seen inside a long statement is not looked at again for five seconds."""
+    con = _library(tmp_path, monkeypatch)
+    monkeypatch.setattr(pm, "_LOOK_ROOM_EVERY_S", 5.0)
+    real, looks = pm._power_or_memory, []
+
+    def short_once(need):
+        import sys
+
+        f = sys._getframe()
+        while f is not None and f.f_code.co_name != "tick":
+            f = f.f_back
+        if f is None or looks:
+            return real(need)
+        looks.append(1)
+        return pm.Framed("Waiting for free memory: 9 GB needed, 1 GB free.", "x")
+
+    monkeypatch.setattr(pm, "_power_or_memory", short_once)
+    ask = pm._Pace._ask
+
+    def due_inside(self):
+        self._looked_at_room = 0.0 if not looks else self._looked_at_room
+        ask(self)
+
+    monkeypatch.setattr(pm._Pace, "_ask", due_inside)
+    lists = segment_write._part_lists
+
+    def long_lists(dest):
+        lists(dest)
+        with contextlib.suppress(sqlite3.OperationalError):  # interrupted: a seal takes it as "no lists"
+            dest.execute("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200000) SELECT max(i) FROM n").fetchall()
+
+    monkeypatch.setattr(segment_write, "_part_lists", long_lists)
+    pm._JOB.start()
+    assert pm._JOB.join(60) and looks
+    assert pm._JOB.status()["result"]["ended"] == "gave_way" and _numbers(con) == [1, 2]
+    assert "free memory" in pm.waiting_line()
+    assert m._folder(tmp_path) == ["seg-1.db", "seg-2.db"]
+
+
+def test_a_wait_that_lasts_ends_the_join(tmp_path, monkeypatch):
+    con = _library(tmp_path, monkeypatch)
+    monkeypatch.setattr(pm, "_collecting", lambda: True)
+    monkeypatch.setattr(pm, "GIVE_UP_S", 0.2)
+    pm._JOB.start()
+    assert pm._JOB.join(30) and pm._JOB.status()["result"]["ended"] == "gave_way"
+    assert corpus_lease.active_leases() == [] and _numbers(con) == [1, 2] and m._folder(tmp_path) == ["seg-1.db", "seg-2.db"]
+
+
+def test_a_damaged_pair_is_tried_twice_and_the_others_are_joined(tmp_path, monkeypatch):
+    con = _library(tmp_path, monkeypatch, parts=4)
+    real, tried = m.sm._build, []
+
+    def build(a, b, *rest):
+        tried.append((a.seg_no, b.seg_no))
+        if a.seg_no == 1:
+            raise sqlite3.DatabaseError("database disk image is malformed")
+        return real(a, b, *rest)
+
+    monkeypatch.setattr(m.sm, "_build", build)
+    for _ in range(3):
+        if pm.look():
+            assert pm._JOB.join(60) and pm._JOB.status()["state"] == "done"
+    assert _numbers(con) == [1, 2]
+    assert tried.count((1, 2)) == 2 and pm._skip == {(1, 2)}
+
+
+def test_a_backup_reading_the_parts_is_not_a_failed_job(tmp_path, monkeypatch):
+    con = _library(tmp_path, monkeypatch)
+    monkeypatch.setattr(segment_open, "GATE_HOLDER_WAIT_S", 0.1)
+    done = threading.Event()
+    taken = threading.Event()
+
+    def freeze():
+        with segment_open.frozen_files():
+            taken.set()
+            done.wait(30)
+
+    t = threading.Thread(target=freeze)
+    t.start()
+    try:
+        assert taken.wait(10)
+        pm._JOB.start()
+        assert pm._JOB.join(60)
+    finally:
+        done.set()
+        t.join(10)
+    assert pm._JOB.status()["state"] == "done" and pm._JOB.status()["result"]["ended"] == "busy"
+    assert _numbers(con) == [1, 2] and m._folder(tmp_path) == ["seg-1.db", "seg-2.db"]
+
+
+def test_an_operation_that_owns_the_machine_is_seen(monkeypatch):
+    from src.scheduler import runner
+
+    monkeypatch.undo()
+    monkeypatch.setattr(runner, "owns_the_machine", lambda: False)
+    assert pm._taken() is False
+    monkeypatch.setattr(corpus_lease, "someone_waits", lambda: True)
+    assert pm._taken() is True
+    monkeypatch.setattr(corpus_lease, "someone_waits", lambda: False)
+    monkeypatch.setattr(runner, "owns_the_machine", lambda: True)
+    assert pm._taken() is True
+    monkeypatch.setattr(runner, "owns_the_machine", lambda: 1 / 0)
+    assert pm._taken() is True, "unknown is not this job's turn"
+    monkeypatch.setattr(runner, "get_scheduler", lambda: SimpleNamespace(_state_lock=threading.Lock(), _active=True))
+    assert pm._collecting() is True
+
+
+def test_a_shutdown_during_the_look_is_not_followed_by_a_start(tmp_path, monkeypatch):
+    from src.jobs import background
+
+    con = _library(tmp_path, monkeypatch)
+    real = pm._due
+
+    def due(*a):
+        background.stop_all_jobs(0.0)
+        return real(*a)
+
+    monkeypatch.setattr(pm, "_due", due)
+    assert pm.look() is False and not pm._JOB.status()["running"] and _numbers(con) == [1, 2]
+
+
+def test_nothing_is_due_while_a_delete_or_an_unfinished_join_holds_every_join_back(tmp_path, monkeypatch):
+    con = _library(tmp_path, monkeypatch)
+    con.execute("INSERT INTO derived_meta (key, value, updated_at) VALUES ('segment_delete.source.7', '{}', '2026-12-24')")
+    assert pm._due() is None and pm.look() is False
+
+
+def test_a_timer_that_is_still_ending_does_not_keep_a_new_one_away(monkeypatch):
+    monkeypatch.setenv("OO_PART_MERGE_AUTOSTART", "1")
+    monkeypatch.setattr(pm, "START_DELAY_S", 0.0)
+    inside, go = threading.Event(), threading.Event()
+    monkeypatch.setattr(pm, "look", lambda: (inside.set(), go.wait(10)))
+    try:
+        assert pm.start() is True and inside.wait(10)
+        first = pm._THREAD
+        assert pm.start() is False, "one timer"
+        pm.stop()
+        assert first.is_alive() and pm.start() is True and pm._THREAD is not first
+    finally:
+        go.set()
+        pm.stop()
+        pm._THREAD.join(10)
+        first.join(10)

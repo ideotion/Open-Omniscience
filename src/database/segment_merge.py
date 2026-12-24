@@ -35,7 +35,8 @@ HOW, for two neighbouring closed parts ``a`` and ``b`` (``a`` below ``b``, :func
    ======  ==========================================================  =====================================
 
    :func:`settle` does the rolling back and the finishing. It runs inside the same hold when a step fails, and at start
-   before the registry is read. Every file is recognised by its content's SHA-256, never by its name.
+   before the registry is read. Undoing recognises every file by its content's SHA-256; finishing opens the joined part and
+   ``b`` with every reader check instead (a delete may have changed them since), and ``a``'s copy by its SHA-256.
 4. RETIRE. Both old copies now carry the name of a copy that part ``a``'s file replaced, which is what they are, so the one
    rule for retired copies (R1042: the swap's own record, and the replacement open and checked) overwrites and removes them:
    at once, and otherwise at the next start. Until then the Storage panel lists them, and an erase takes them like any other.
@@ -76,8 +77,17 @@ _SPARE_BYTES = 1024 * 1024 * 1024
 #: Bytes of a part's first page (``segment_open.SEGMENT_PAGE_SIZE``), read for :class:`Seen`.
 _FIRST_PAGE = 16384
 
-#: How long :func:`settle` waits at start for the app's write gate.
+#: The bytes of text a page may hold before the next ones are made shorter (a part with few but very long articles).
+_PAGE_BYTES = 32 * 1024 * 1024
+
+#: With more parts than this, two neighbours are joined whatever their sizes; below it only parts of comparable size are, so a
+#: growing part is not copied again for every small import.
+MANY_PARTS = 8
+_COMPARABLE = 4
+
+#: How long :func:`settle` waits at start for the app's write gate, and how long a swap does.
 SETTLE_GATE_WAIT_S = 30.0
+SWAP_GATE_WAIT_S = 10.0
 
 #: Held for the renames of a swap and its recovery. An erase takes it for a moment (:func:`halt`), so it never lists the
 #: folder between two of them.
@@ -95,6 +105,13 @@ class MergeRefused(SegmentError):
 
 class MergeStopped(SegmentError):
     """The caller asked the join to stop; nothing was changed."""
+
+
+class MergeUnfinished(SegmentError):
+    """The swap could neither be finished nor undone here: its record stays, no other join runs, the next start looks again."""
+
+    def __init__(self) -> None:
+        super().__init__("the join of two library parts could not be finished; it is looked at again at the next start")
 
 
 @dataclass(frozen=True)
@@ -120,7 +137,8 @@ class Merged:
 
 def pick_pair(registry: list[Segment], counts: dict[int, int], *, small: int | None = None, skip: frozenset = frozenset()) -> tuple[Segment, Segment] | None:
     """The neighbouring closed parts to join next: both under ``small`` articles, together at most a part's normal size,
-    the pair with the fewest articles first (so rows are copied as few times as possible). None when there is none. A part
+    the pair with the fewest articles first, and of comparable size (within :data:`_COMPARABLE` times) unless there are more than
+    :data:`MANY_PARTS` parts, so rows are copied few times. None when there is none. A part
     whose count is not known is never picked, and neither is one beside a part still open or being loaded: "neighbouring"
     is in the registry's order of ranges, with nothing but abandoned and already joined rows between."""
     from src.database.segments import DEFAULT_SEGMENT_SIZE
@@ -130,6 +148,7 @@ def pick_pair(registry: list[Segment], counts: dict[int, int], *, small: int | N
         (s for s in registry if not s.implicit and s.seg_no >= 1 and s.state not in ("abandoned", "merged")),
         key=lambda s: s.id_lo,
     )
+    crowded = len(rows) > MANY_PARTS
     best: tuple[int, Segment, Segment] | None = None
     for a, b in zip(rows, rows[1:], strict=False):
         if a.state != "closed" or b.state != "closed" or a.id_hi is None or b.id_hi is None:
@@ -138,6 +157,8 @@ def pick_pair(registry: list[Segment], counts: dict[int, int], *, small: int | N
             continue
         na, nb = counts.get(a.seg_no), counts.get(b.seg_no)
         if na is None or nb is None or na >= limit or nb >= limit or na + nb > DEFAULT_SEGMENT_SIZE:
+            continue
+        if not crowded and _COMPARABLE * min(na, nb) < max(na, nb):
             continue
         if best is None or na + nb < best[0]:
             best = (na + nb, a, b)
@@ -180,8 +201,14 @@ def look_at(path: Path) -> Seen | None:
     return Seen(before, int(st.st_size), hashlib.sha256(head).hexdigest())
 
 
-def _whole_digest(path: Path) -> str | None:
-    """The SHA-256 of the whole file at ``path``; None when it is not a regular single-named file or cannot be read."""
+def _refuse_if_halted() -> None:
+    if _HALTED.is_set():
+        raise MergeStopped("the library is being erased; the parts were not joined")
+
+
+def _whole_digest(path: Path, step: Callable[[int], None] = lambda _n: None) -> str | None:
+    """The SHA-256 of the whole file at ``path``; None when it is not a regular single-named file or cannot be read. Ends at
+    once when an erase began (:func:`halt`)."""
     from src.database.connect import read_at, store_reader
     from src.database.segment_open import _identity_of_name
 
@@ -195,6 +222,8 @@ def _whole_digest(path: Path) -> str | None:
                 return None
             at = 0
             while True:  # the guard-clause form (R161)
+                _refuse_if_halted()
+                step(0)
                 chunk = read_at(fd, 1 << 20, at)
                 if not chunk:
                     break
@@ -220,7 +249,7 @@ def _pages(con: Any, table: str, columns: tuple[str, ...], lo: int | None = None
     key = _row_key(table, columns)
     k = columns.index(key)
     names = ", ".join(columns)
-    last = lo
+    last, page = lo, min(500, _PAGE)
     while True:
         where, args = [], []
         if last is not None:
@@ -230,11 +259,13 @@ def _pages(con: Any, table: str, columns: tuple[str, ...], lo: int | None = None
             where.append(f"{key} <= ?")
             args.append(hi)
         clause = f" WHERE {' AND '.join(where)}" if where else ""
-        rows = con.execute(f"SELECT {names} FROM {table}{clause} ORDER BY {key} LIMIT ?", (*args, _PAGE)).fetchall()  # noqa: S608  # nosec B608 # table and column names come from the checked schema
+        rows = con.execute(f"SELECT {names} FROM {table}{clause} ORDER BY {key} LIMIT ?", (*args, page)).fetchall()  # noqa: S608  # nosec B608 # table and column names come from the checked schema
         if not rows:
             return
         yield rows
         last = rows[-1][k]
+        size = sum(len(v) for r in rows for v in r if isinstance(v, (str, bytes)))
+        page = max(1, page // 4) if size > _PAGE_BYTES else min(_PAGE, page * 2) if size < _PAGE_BYTES // 4 else page
 
 
 def _hash_rows(h: Any, rows: list[tuple]) -> None:
@@ -283,6 +314,7 @@ class _Built:
     b: Segment
     seen_a: Seen
     seen_b: Seen
+    seen_new: Seen
     name: str
     ident: tuple[int, int]
     identity: dict[str, Any]
@@ -332,6 +364,7 @@ def _fill(src_a: Any, src_b: Any, dest: Any, identity: dict[str, Any], step: Cal
                 shift = int(dest.execute(f"SELECT coalesce(max(id), 0) FROM {table}").fetchone()[0])  # noqa: S608  # nosec B608 # a module constant
             n += _copy_table(src_b, dest, table, columns, shift, h, step)
             want[table] = (n, h.hexdigest())
+        want[_TITLES] = _titles(src_a, src_b)
         for ddl in bulk_split(segment_ddl())[1]:
             step(0)
             dest.execute(ddl)
@@ -356,6 +389,19 @@ def _fill(src_a: Any, src_b: Any, dest: Any, identity: dict[str, Any], step: Cal
     return want, want["articles"][0]
 
 
+#: The title index's own list of the articles it holds: an article may be in it or not, and the joined part must agree.
+_TITLES = "article_fts_title_docsize"
+
+
+def _titles(*cons: Any) -> tuple[int, str]:
+    h, n = hashlib.sha256(), 0
+    for con in cons:
+        for rows in _pages(con, _TITLES, ("id",)):
+            _hash_rows(h, rows)
+            n += len(rows)
+    return n, h.hexdigest()
+
+
 def _verify(path: Path, ident: tuple[int, int], key: str | None, encrypted: bool, identity: dict[str, Any],
             want: dict[str, tuple[int, str]], step: Callable[[int], None]) -> None:
     """The new file read back through the reader's checks: identity, schema, every row of every table, the search index's
@@ -376,7 +422,7 @@ def _verify(path: Path, ident: tuple[int, int], key: str | None, encrypted: bool
         unindexed = con.execute(
             "SELECT count(*) FROM articles a WHERE NOT EXISTS (SELECT 1 FROM article_fts_docsize d WHERE d.id = a.id)"
         ).fetchone()[0]
-        if outside or unindexed or indexed != want["articles"][0]:
+        if outside or unindexed or indexed != want["articles"][0] or _titles(con) != want[_TITLES]:
             raise MergeRefused("verify_index")
         if [tuple(r) for r in con.execute("PRAGMA quick_check").fetchall()] != [("ok",)]:
             raise MergeRefused("verify_check")
@@ -406,6 +452,23 @@ def _handler(step: Callable[[int], None]) -> Callable[[], int]:
         return 0
 
     return tick
+
+
+def _sticky(step: Callable[[int], None]) -> Callable[[int], None]:
+    """``step``, whose first exception is raised again by every later call: one raised inside a long statement (and lost there,
+    :func:`_handler`) still ends the join, even when its cause was gone a moment later."""
+    raised: list[BaseException] = []
+
+    def ask(n: int) -> None:
+        if raised:
+            raise raised[0]
+        try:
+            step(n)
+        except BaseException as exc:
+            raised.append(exc)
+            raise
+
+    return ask
 
 
 def _build(a: Segment, b: Segment, key: str | None, step: Callable[[int], None]) -> _Built:
@@ -453,8 +516,8 @@ def _build(a: Segment, b: Segment, key: str | None, step: Callable[[int], None])
                     want, articles = _fill(src_a, src_b, dest, identity, step)
                 except BaseException as exc:
                     step(0)  # a statement the progress handler interrupted: the stop is the reason, not the interrupt
-                    if type(exc).__name__ == "IntegrityError":
-                        raise MergeRefused("same_article") from None  # a row both parts hold: one file refuses it
+                    if type(exc).__name__ == "IntegrityError":  # a row whose article is missing, or one both parts hold
+                        raise MergeRefused("orphan_rows" if "FOREIGN KEY" in str(exc) else "same_article") from None
                     raise
             finally:
                 dest.close()
@@ -466,10 +529,12 @@ def _build(a: Segment, b: Segment, key: str | None, step: Callable[[int], None])
             # The sources are the files that were read, from the first row to the last.
             if look_at(path_a) != seen_a or look_at(path_b) != seen_b:
                 raise MergeRefused("changed")
+            seen_new = look_at(path)
+            if seen_new is None or seen_new.ident != ident:
+                raise MergeRefused("changed")
             sha: dict[str, str] = {}
             for name, p in (("a", path_a), ("b", path_b), ("new", path)):
-                step(0)
-                got = _whole_digest(p)
+                got = _whole_digest(p, step)
                 if got is None:
                     raise MergeRefused("unreadable")
                 sha[name] = got
@@ -477,7 +542,7 @@ def _build(a: Segment, b: Segment, key: str | None, step: Callable[[int], None])
         finally:
             if not done and not _discard_rewrite(folder, path.name, ident):
                 _LOG.warning("an unfinished join of library parts could not be removed; it is removed at the next start")
-    return _Built(a, b, seen_a, seen_b, path.name, ident, identity, articles, sha, bool(encrypted))
+    return _Built(a, b, seen_a, seen_b, seen_new, path.name, ident, identity, articles, sha, bool(encrypted))
 
 
 # --- the intent and the registry ---------------------------------------------------------------------------------------
@@ -558,11 +623,14 @@ def _registry_joined(con: Any, rec: dict[str, Any]) -> bool | None:
 
 def _join_in_registry(con: Any, rec: dict[str, Any], generation: int) -> None:
     """Step 4, one shared-file transaction. ``b`` keeps its row (its number is never given out again), with an empty range."""
+    from src.database.segment_delete import deleting_source_ids
     from src.database.segments import _now
 
     a, b = rec["a"], rec["b"]
 
     def change() -> None:
+        if deleting_source_ids(con):  # another server's, recorded since step 1: it reaches a and b, never the joined part
+            raise MergeRefused("delete_pending")
         n = con.execute(
             "UPDATE corpus_segments SET id_hi = ?, generation = ?, state_at = ?"
             " WHERE seg_no = ? AND state = 'closed' AND id_lo = ? AND id_hi = ?",
@@ -607,24 +675,39 @@ def halt(wait_s: float = 2.0) -> None:
 @contextlib.contextmanager
 def _renaming() -> Iterator[None]:
     with _RENAMES:
-        if _HALTED.is_set():
-            raise MergeStopped("the library is being erased; the parts were not joined")
+        _refuse_if_halted()
         yield
 
 
+def _side_files(path: Path) -> bool:
+    """A journal or log beside the file: a write that did not end, which the file's own bytes do not show."""
+    return any(os.path.lexists(f"{path}{x}") for x in ("-journal", "-wal", "-shm"))
+
+
+@contextlib.contextmanager
+def _swap_hold() -> Iterator[None]:
+    """The write gate, a write section and the part files, each for a bounded wait: whatever else holds one of them is let
+    go first, and the join is tried again later."""
+    from src.database.segment_open import exclusive_files, write_section
+    from src.database.writer import WriteGateBusy, write_lock
+
+    inside = False
+    try:
+        with write_lock(timeout=SWAP_GATE_WAIT_S), write_section(), exclusive_files():
+            inside = True
+            yield
+    except (WriteGateBusy, SegmentError) as exc:
+        if inside or isinstance(exc, (MergeRefused, MergeStopped)):
+            raise
+        raise MergeRefused("busy") from None
+
+
 def _swap(con: Any, built: _Built, key: str | None, stopping: Callable[[], bool]) -> None:
-    """Steps 1 to 6 (module text). Raises with everything as it was, or with the join complete, never between: a step that
-    fails is settled before the hold ends."""
+    """Steps 1 to 6 (module text). Raises with everything as it was, or returns with the join complete: a step that fails is
+    settled before the hold ends. :class:`MergeUnfinished` when neither could be proved."""
     import secrets
 
-    from src.database.segment_open import (
-        _folder_fd,
-        _plain_at,
-        corpus_folder,
-        exclusive_files,
-        write_section,
-    )
-    from src.database.writer import write_lock
+    from src.database.segment_open import corpus_folder, open_segment
     from src.paths import refuse_if_erased
 
     folder = corpus_folder()
@@ -635,41 +718,48 @@ def _swap(con: Any, built: _Built, key: str | None, stopping: Callable[[], bool]
         "new": built.name, "old_a": f"{mine}.old-{secrets.token_hex(8)}", "old_b": f"{mine}.old-{secrets.token_hex(8)}",
         "sha": built.sha,
     }
-    with write_lock(), write_section(), exclusive_files():
+    seen = ((folder / mine, built.seen_a), (folder / str(b.file_name), built.seen_b), (folder / built.name, built.seen_new))
+
+    def begin() -> None:
+        # Inside the shared file's own write transaction, so another server on this data folder (which none of the holds above
+        # keeps out) cannot commit a delete between these looks and the record: its delete is recorded there first.
         why = _blocked(con)
         if why is not None:
             raise MergeRefused(why)
-        if stopping():
-            raise MergeStopped("the join of two library parts was stopped; nothing was changed")
         if _registry_joined(con, rec) is not False:
             raise MergeRefused("registry")
-        if look_at(folder / mine) != built.seen_a or look_at(folder / str(b.file_name)) != built.seen_b:
-            raise MergeRefused("changed")  # a delete reached one of them since it was read
-        dfd = _folder_fd(folder)
-        try:
-            if _plain_at(built.name, dfd, folder) != built.ident:
-                raise MergeRefused("changed")
-        finally:
-            if dfd is not None:
-                os.close(dfd)
+        if any(look_at(p) != was or _side_files(p) for p, was in seen):
+            raise MergeRefused("changed")  # a delete reached one of them since it was read, or a write to it did not end
+        _put_intent(con, rec)
+
+    with _swap_hold():
+        if stopping():
+            raise MergeStopped("the join of two library parts was stopped; nothing was changed")
         refuse_if_erased(folder)
         with _renaming():
-            _write(con, lambda: _put_intent(con, rec))
+            _write(con, begin)
             try:
                 _move(mine, rec["old_a"], folder)
                 _move(rec["new"], mine, folder)
+                # Opened under its own name with every reader check while the join can still be undone.
+                open_segment(Segment(a.seg_no, mine, "closed", a.id_lo, b.id_hi, generation=built.identity["generation"]), key=key).close()
                 _join_in_registry(con, rec, built.identity["generation"])
-            except BaseException:
+            except BaseException as exc:
                 # A commit that raised yet landed is finished here, not reported as a join that did not happen.
-                if _settle_locked(con, rec, key) != "finished":
+                how = _settle_locked(con, rec, key, fresh=True)
+                if how == "left":
+                    raise MergeUnfinished() from exc
+                if how != "finished":
                     raise
                 return
-            _settle_locked(con, rec, key)
+            if _settle_locked(con, rec, key, fresh=True) != "finished":
+                raise MergeUnfinished()
 
 
 def _move(old: str, new: str, folder: Path) -> None:
     from src.database.segment_open import _folder_fd, _rename, _sync_folder
 
+    _refuse_if_halted()
     dfd = _folder_fd(folder)
     try:
         _rename(old, new, dfd, folder)
@@ -695,29 +785,52 @@ def settle(con: Any, *, key: str | None = None) -> str | None:
         return None
     if there is None:
         return None
-    from src.database.segment_open import _FILES_LOCK, _REWRITE_SWEEP_LOCK
+    from src.database.corpus_lease import held_by_a_live_neighbour
+    from src.database.segment_open import (
+        _FILES_LOCK,
+        _REWRITE_SWEEP_LOCK,
+        FilesFrozen,
+        write_section,
+        writes_enabled,
+    )
 
-    if _FILES_LOCK.locked():
+    # Untouched by a build that writes no part, and while another server on this data folder is joining: the record is its.
+    if not writes_enabled() or _FILES_LOCK.locked() or held_by_a_live_neighbour("part-merge"):
         return "left"
     # Bounded: file work that holds the gate waits for the start to end, and this runs in the start. Refused (WriteGateBusy),
     # the caller logs it and the reopen after that file work settles instead.
-    with write_lock(timeout=SETTLE_GATE_WAIT_S), _REWRITE_SWEEP_LOCK, _renaming():
-        rec = read_intent(con)
-        if rec is None:
-            _LOG.warning("the record of an interrupted join of library parts cannot be read; nothing was changed")
-            return "left"
-        return _settle_locked(con, rec, key)
+    try:
+        with write_lock(timeout=SETTLE_GATE_WAIT_S), write_section(wait=False), _REWRITE_SWEEP_LOCK, _renaming():
+            rec = read_intent(con)
+            if rec is None:
+                _LOG.warning("the record of an interrupted join of library parts cannot be read; nothing was changed")
+                return "left"
+            return _settle_locked(con, rec, key)
+    except FilesFrozen:
+        return "left"  # a backup is reading the parts: nothing is renamed under it
 
 
-def _settle_locked(con: Any, rec: dict[str, Any], key: str | None) -> str:
+def _settle_locked(con: Any, rec: dict[str, Any], key: str | None, *, fresh: bool = False) -> str:
+    """``fresh``: the swap itself asks, a moment after it compared every file, so ``a``'s copy is not read whole again."""
     joined = _registry_joined(con, rec)
     if joined is None:
         _LOG.warning("an interrupted join of library parts does not match the list of parts; nothing was changed")
         return "left"
-    return _finish(con, rec, key) if joined else _roll_back(con, rec)
+    return _finish(con, rec, key, fresh=fresh) if joined else _roll_back(con, rec, key)
 
 
-def _roll_back(con: Any, rec: dict[str, Any]) -> str:
+def _opens_as(p: dict[str, int], hi: int, key: str | None) -> bool:
+    """Whether the file at part ``p``'s name opens as that part with the range up to ``hi`` (every reader check)."""
+    from src.database.segment_open import SegmentUnavailable, open_segment
+
+    try:
+        open_segment(Segment(p["no"], f"seg-{p['no']}.db", "closed", p["lo"], hi), key=key).close()
+        return True
+    except SegmentUnavailable:
+        return False
+
+
+def _roll_back(con: Any, rec: dict[str, Any], key: str | None) -> str:
     """Steps 1 to 3 undone: ``a``'s own file, recognised by its content, has its name again; the new file goes back to its
     working name, where the leftover sweep overwrites and removes it. ``b`` was never touched."""
     from src.database.segment_open import corpus_folder
@@ -736,6 +849,10 @@ def _roll_back(con: Any, rec: dict[str, Any]) -> str:
             _move(mine, rec["new"], folder)
         _move(rec["old_a"], mine, folder)
         _LOG.warning("an interrupted join of library parts %d and %d was undone", rec["a"]["no"], rec["b"]["no"])
+    elif not _opens_as(rec["a"], rec["a"]["hi"], key) and _whole_digest(folder / mine) != sha["a"]:
+        # Its own file is neither set aside nor at its name: the record is all that says what happened, so it stays.
+        _LOG.warning("library part %d's own file was not found; nothing was changed", rec["a"]["no"])
+        return "left"
     _drop_intent(con)
     return "rolled_back"
 
@@ -747,16 +864,15 @@ def _keep_quiet(name: str) -> None:
         segment_open._UNANNOUNCED.add(name)
 
 
-def _finish(con: Any, rec: dict[str, Any], key: str | None) -> str:
+def _finish(con: Any, rec: dict[str, Any], key: str | None, *, fresh: bool) -> str:
     """Steps 5 and 6: the joined part opens with every reader check first; then ``b``'s file takes its retired name and both
-    copies are recorded as replaced by the joined part's file."""
+    copies are recorded as replaced by the joined part's file (which may have changed since: a delete reaches it once it is in
+    the registry). A file at ``a``'s retired name that is not ``a``'s own is never recorded, so nothing removes it by itself."""
     from src.database.at_rest_state import forget_segment
     from src.database.segment_open import (
-        SegmentUnavailable,
         _identity_of_name,
         _note_retired,
         corpus_folder,
-        open_segment,
         record_keyed,
     )
     from src.database.segments import registry
@@ -765,33 +881,32 @@ def _finish(con: Any, rec: dict[str, Any], key: str | None) -> str:
     a, b = rec["a"], rec["b"]
     path = folder / f"seg-{a['no']}.db"
     seg = next(s for s in registry(con) if s.seg_no == a["no"])
-    try:
-        open_segment(seg, key=key).close()
-    except SegmentUnavailable as exc:
-        _LOG.warning("the joined library part %d does not open (%s); the parts it was made from are kept", a["no"], exc.reason)
+    if not _opens_as(a, b["hi"], key):
+        _LOG.warning("the joined library part %d does not open; the parts it was made from are kept", a["no"])
         return "left"
     ident = _identity_of_name(path)
     file_b = folder / f"seg-{b['no']}.db"
     if os.path.lexists(file_b):
-        was = Segment(b["no"], file_b.name, "closed", b["lo"], b["hi"])
-        try:
-            open_segment(was, key=key).close()  # the very part the registry had: its identity and range
-        except SegmentUnavailable:
-            if _whole_digest(file_b) != rec["sha"]["b"]:
-                _LOG.warning("library part %d's name holds another file; it is left in place", b["no"])
-                return "left"
+        if not _opens_as(b, b["hi"], key) and _whole_digest(file_b) != rec["sha"]["b"]:
+            _LOG.warning("library part %d's name holds another file; it is left in place", b["no"])
+            return "left"
         _move(file_b.name, rec["old_b"], folder)
     for old in (rec["old_a"], rec["old_b"]):
-        if os.path.lexists(folder / old):
-            _note_retired(folder / old, ident)  # unrecorded, it is only listed for the person (R1042)
-            _keep_quiet(old)
+        if not os.path.lexists(folder / old):
+            continue
+        if old == rec["old_a"] and not fresh and _whole_digest(folder / old) != rec["sha"]["a"]:
+            _LOG.warning("a file beside library part %d is not the copy the join set aside; it is left in place", a["no"])
+            continue
+        _note_retired(folder / old, ident)  # unrecorded, it is only listed for the person (R1042), and holds the next join back
+        _keep_quiet(old)
     try:
-        forget_segment(path)
-        forget_segment(file_b)
         from src.database.segment_open import _shared_is_encrypted
 
         if _shared_is_encrypted():
-            record_keyed(seg, path, key)
+            record_keyed(seg, path, key)  # in place of a's entry, in one write: an erase never finds the part unnamed
+        else:
+            forget_segment(path)
+        forget_segment(file_b)
     except Exception as exc:  # noqa: BLE001 - the join is done; an unnamed part is rewritten whole by an erase (fails closed)
         log_failure(_LOG, "a joined library part could not be named in the at-rest record", exc, level=logging.WARNING)
     _drop_intent(con)
@@ -811,12 +926,14 @@ def merge_pair(con: Any, a: Segment, b: Segment, *, key: str | None = None, step
     from src.database.segment_open import (
         _discard_rewrite,
         corpus_folder,
+        earlier_copies_of,
         require_writes,
         working_rewrite,
     )
     from src.database.segments import registry
 
     require_writes()
+    step = _sticky(step)
     rows = {s.seg_no: s for s in registry(con)}
     if rows.get(a.seg_no) != a or rows.get(b.seg_no) != b or a.state != "closed" or b.state != "closed":
         raise MergeRefused("registry")
@@ -825,6 +942,8 @@ def merge_pair(con: Any, a: Segment, b: Segment, *, key: str | None = None, step
     why = _blocked(con)
     if why is not None:
         raise MergeRefused(why)
+    if earlier_copies_of(str(a.file_name)) or earlier_copies_of(str(b.file_name)):
+        raise MergeRefused("copies_left")  # they are removed only beside the very file that replaced them, and joins never pile them up
     folder = corpus_folder()
     if shutil.disk_usage(folder).free < space_needed(a, b):
         raise MergeRefused("space")

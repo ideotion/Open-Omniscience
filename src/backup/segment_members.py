@@ -113,7 +113,7 @@ class Inventory:
             what = f"{n} article(s)" if isinstance(n, int) else "its articles could not be counted"
             out.append(f"corpus segment {m['seg_no']} is not in this backup ({m['reason']}); {what}")
         if self.not_corpus:
-            out.append("segment numbers reserved or abandoned, holding no corpus: " + ", ".join(map(str, self.not_corpus)))
+            out.append("segment numbers reserved, abandoned or joined into another part, holding no corpus: " + ", ".join(map(str, self.not_corpus)))
         if self.pending_deletes:
             out.append(
                 f"{len(self.pending_deletes)} source deletion(s) were pending; a restore leaves out their articles in the"

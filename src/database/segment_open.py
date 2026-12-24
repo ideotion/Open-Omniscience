@@ -2524,6 +2524,32 @@ def _is_working(name: str) -> bool:
         return name.removesuffix("-journal") in _WORKING_REWRITES
 
 
+def _joined_elsewhere() -> bool:
+    """Another server on this data folder is joining two parts now (row 1105 B): the rewrite in the folder is its."""
+    try:
+        from src.database.corpus_lease import held_by_a_live_neighbour
+
+        return held_by_a_live_neighbour("part-merge")
+    except Exception:  # noqa: BLE001 - unknown: the leftover waits for the next start
+        return True
+
+
+def _set_aside_by_a_join(name: str) -> bool:
+    """Whether the record of an unfinished join names this copy (it may be the only good one). A shared file that cannot be
+    asked answers no: the question "it may be the only copy" is then still put to the person, as before (R1042)."""
+    from src.database.segment_merge import INTENT_KEY
+
+    try:
+        con = _shared_read_only()
+        try:
+            row = con.execute("SELECT value FROM derived_meta WHERE key = ?", (INTENT_KEY,)).fetchone()
+        finally:
+            con.close()
+        return row is not None and name in str(row[0])
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def sweep_rewrite_leftovers() -> int:
     """R871: a ``seg-<n>.db.rw-<16 hex>`` (and its ``-journal``) that an interrupted rewrite left, overwritten in full and
     removed at unlock (it may hold plaintext pages), but only while ``seg-<n>.db`` itself is a regular single-named file:
@@ -2531,7 +2557,7 @@ def sweep_rewrite_leftovers() -> int:
     recovery's to use. A ``.old-`` name is never touched here (the encrypt's recovery overwrites it in full). Not while
     :func:`exclusive_files` is held, and an :func:`exclusive_files` that starts during the walk waits for it to end, so it
     never runs beside a rewrite; readers are never held by it. Makes nothing; returns how many rewrites were removed."""
-    if _FILES_LOCK.locked() or not _REWRITE_SWEEP_LOCK.acquire(blocking=False):
+    if _FILES_LOCK.locked() or _joined_elsewhere() or not _REWRITE_SWEEP_LOCK.acquire(blocking=False):
         return 0
     try:
         return _sweep_rewrites_locked()
@@ -2999,6 +3025,8 @@ def delete_earlier_copy(name: str, *, alone_acknowledged: bool = False) -> dict[
             ident = _plain_at(name, dfd, folder)
             if ident is None:
                 return {"removed": False, "reason": "not_a_plain_file"}
+            if _set_aside_by_a_join(name):
+                return {"removed": False, "reason": "busy"}
             if not alone_acknowledged and not _replacement_checked(folder, m.group(1), dfd):
                 return {"removed": False, "reason": "confirm_alone"}
             size = _copy_size(name, folder)

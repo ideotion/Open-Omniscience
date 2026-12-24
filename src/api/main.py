@@ -679,6 +679,7 @@ def _run_startup_upkeep() -> None:
         log_failure(logger, "search top lists not started", exc, level=logging.WARNING)
 
     # Row 1105 B (R1069): small library parts are joined while the machine is idle. Nothing happens for a library in one file.
+    _upkeep_gate()
     try:
         from src.jobs import part_merge as _part_merge
 

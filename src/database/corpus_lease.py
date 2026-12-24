@@ -167,6 +167,11 @@ def _foreign_leases() -> list[str]:
     return sorted({name for name, _f, _r, _s in _scan()})
 
 
+def held_by_a_live_neighbour(name: str) -> bool:
+    """Whether another process that is alive holds lease ``name`` on this data folder now (row 1105 B)."""
+    return any(n == name and state != "unknown" for n, _f, _r, state in _scan())
+
+
 def foreign_note(held: list[str]) -> str:
     """A sentence for a refusal whose holders include another server's lease file: it names the file and prints the lease's own owner fields unchanged, so the operator
     can tell a real neighbour from a lease that only looks foreign (a renamed host after a crash). ``""`` when every holder is this process's."""

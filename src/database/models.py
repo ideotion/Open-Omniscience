@@ -2682,7 +2682,8 @@ class CorpusSegment(Base):
 
     ``file_name`` NULL is the shared file itself (segment 0); any other value is an exact ``seg-<n>.db`` name in the
     corpus folder. ``state``: ``reserved`` (the range is committed here, the file is not proven yet), ``open``,
-    ``closed``, ``abandoned`` (a reservation whose segment never committed; its range is never given out again).
+    ``closed``, ``abandoned`` (a reservation whose segment never committed; its range is never given out again),
+    ``merged`` (joined into a neighbouring part, row 1105 B; its number is never given out again).
     ``id_hi`` NULL means the range is open-ended, which only segment 0 may be. The registry is never erase evidence by
     itself (R826 e)."""
 
