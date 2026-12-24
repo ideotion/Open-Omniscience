@@ -390,7 +390,7 @@ def _ids_by_hash(rows: Iterable[tuple[Any, Any]]) -> dict[str, list[int]]:
 
 
 # A part's own rows are not judged again here: a part is written only by the phase below, from articles the identity step found to
-# hold a hash of their own text (row 1313), and no released version ever wrote one (SEGMENT_WRITES_ENABLED).
+# hold a hash of their own text (row 1313), and no released version ever wrote one (the segment write switch of segment_open.py is off).
 def _found_in(part: Any, hashes: list[str], by_hash: dict[str, list[int]]) -> Iterator[int]:
     for i in range(0, len(hashes), _HASH_CHUNK):
         chunk = hashes[i : i + _HASH_CHUNK]

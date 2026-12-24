@@ -47,7 +47,7 @@ UNMATCHED_NOTE = (
 )
 MISMATCH_NOTE = "this value is not a hash of the article's text under any formula this app has used"
 TWO_TEXTS_NOTE = ("this value is not vouched for: the article holds two different texts, one that search and exports read and one that "
-                  "the app shows")
+                  "the app shows, or a second copy too large to check")
 UNREADABLE_NOTE = ("this value could not be checked: the article's compressed text cannot be read on this "
                    "computer, or is too large to check")
 

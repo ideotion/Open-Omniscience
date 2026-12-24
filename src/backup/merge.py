@@ -5671,7 +5671,7 @@ def _adopt_article_metadata(con) -> dict:
     (Reproduced with EXPLAIN QUERY PLAN on SQLite 3.46 and SQLCipher's 3.54; that the field run took this plan is inferred,
     its statistics are not in the diagnostics.) Even on the good plan every pair was read twice.
     Now each window is ONE pass with the order fixed by ``CROSS JOIN`` (the incoming rowid range outer, the local twin found
-    through ``idx_article_hash``, whatever the statistics say), which keeps only the rows that will change in a small temp
+    by its rowid through the checked pairs of row 1313, whatever the statistics say), which keeps only the rows that will change in a small temp
     table (window-bounded; ``temp_store`` is left as the merge set it, RAM on a keyed copy). The tally is read from that
     table and each row is updated by its rowid, a plan that cannot become a scan. Same rows, same values, same counts:
     ``tests/test_merge_article_metadata_row826.py`` compares it with the old two statements and pins the plan.
@@ -5680,7 +5680,7 @@ def _adopt_article_metadata(con) -> dict:
     for g, (anchor, cols) in enumerate(_ADOPTABLE_ARTICLE_COLUMNS):
         extra = _ADOPTION_EXTRA_GUARD.get(anchor)
         local_open = f'm."{anchor}" IS NULL' + (f" AND {extra}" if extra else "")
-        # Read ONCE, before the row is written: each local row has exactly one twin (``hash`` is unique on both sides), so
+        # Read ONCE, before the row is written: each local row has at most one twin (``_plan_article_identity``), so
         # nothing else changes it between this read and its UPDATE, and the CASE below sees what the old UPDATE saw.
         opens.append(f"({local_open})")
         flags.append(f'({local_open} AND i."{anchor}" IS NOT NULL)')  # the group adopts: the tally, and the row's guard
@@ -5892,7 +5892,8 @@ def _plan_article_identity(con, batch_id, results) -> None:
         if not repeats:
             return False
         if con.execute("INSERT OR IGNORE INTO temp.article_first (hash) VALUES (?)", (claimed,)).rowcount and not (
-                claimed.startswith("same:") and _q(con, "SELECT 1 FROM temp.article_first WHERE hash = ?", (claimed[5:],))):
+                claimed.startswith("same:") and _q(con, "SELECT 1 FROM temp.article_first f WHERE f.hash = ?"
+                                                   " AND NOT EXISTS (SELECT 1 FROM temp.article_rekeyed r WHERE r.was = f.hash)", (claimed[5:],))):
             return False
         con.execute("INSERT INTO temp.article_left (old) VALUES (?)", (old,))
         return True

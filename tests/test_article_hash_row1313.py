@@ -489,6 +489,17 @@ def test_a_copy_and_a_layout_variant_of_one_article_here_do_not_both_attach(tmp_
     assert counts["_article_hashes"]["left_out"] == 1 and len(_links(working)) == 1
 
 
+@pytest.mark.parametrize("order", [(TRUE, FALSE), (FALSE, TRUE)])
+def test_a_row_rekeyed_here_still_pairs_with_its_own_copy_in_the_backup(tmp_path, order):
+    working, staged = _stores(tmp_path, [_art(0, FALSE, H)], [_art(1, "x"), _art(2, "y")])
+    _orm(staged, lambda s: s.add_all([ArticleLink(article_id=n, url=f"https://l.example/{n}", normalized_url=f"https://l.example/{n}") for n in (1, 2)]))
+    _loose(staged)
+    _sql(staged, *(("UPDATE articles SET hash = ?, content = ? WHERE id = ?", (H, t, n)) for n, t in enumerate(order, 1)))
+    counts, batch = merge_corpus(staged, working, _BATCH_META)
+    _ok(working, staged, batch)
+    assert counts["_article_hashes"]["left_out"] == 0 and len(_links(working)) == 2
+
+
 def test_a_repeated_good_hash_against_a_bad_local_row(tmp_path):
     working, staged = _stores(tmp_path, [_art(0, FALSE, H)], [_art(1, FALSE, "h1"), _art(2, TRUE), _art(3, TRUE, "h3")])
     _loose(staged)

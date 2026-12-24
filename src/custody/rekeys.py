@@ -46,7 +46,7 @@ def _record(entries: list[tuple[str, str, dict]]) -> int:
     with CustodyLog(anchoring_mode="local") as log:
         for item_id, item_hash, metadata in entries:
             log.record(item_id, item_hash, CustodyAction.ANNOTATE, actor=prefs.default_actor or "ingest-pipeline",
-                       metadata={"reason": "article hash replaced by a neutral key", "note": _NOTE, **metadata})
+                       metadata={"reason": "article-hash-unmatched", "note": _NOTE, **metadata})
     return len(entries)
 
 
