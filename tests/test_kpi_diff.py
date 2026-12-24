@@ -84,6 +84,15 @@ def test_diff_snapshots_counts_and_no_score_key():
             assert not any(b in k.lower() for b in ("score", "ranking", "rating", "grade"))
 
 
+def test_a_wrong_schema_error_carries_no_control_characters(tmp_path):
+    bad = tmp_path / "bad.json"
+    bad.write_text(json.dumps({"schema": "\x1b[2J\nok", "metrics": []}), encoding="utf-8")
+    with pytest.raises(kd.KpiDiffError) as err:
+        kd.load_snapshot(str(bad))
+    assert "schema=?[2J?ok" in str(err.value)
+    assert str(err.value).isprintable()
+
+
 def test_load_rejects_wrong_schema_loud(tmp_path):
     bad = tmp_path / "bad.json"
     bad.write_text(json.dumps({"schema": "something-else", "metrics": []}), encoding="utf-8")
@@ -157,3 +166,145 @@ def test_the_report_names_same_measurement_in_its_method_and_counts():
     assert r["counts"] == {"same-measurement": 1}
     assert "same-measurement" in r["method"]
     assert "same-measurement" in kd.format_report(r)
+
+
+def test_a_bar_that_moved_is_listed_and_never_counted_as_a_change():
+    m = _mod()
+    old = _snap([dict(_m("K7", 0.5, "up", "measured-no-bar"), bar=None)])
+    new = _snap([dict(_m("K7", 0.5, "up", "measured-no-bar"),
+                      bar={"value": 0.6, "provenance": {"run": "r"}})])
+    row = m.diff_snapshots(old, new)["metrics"][0]
+    assert row["old_bar"] is None and row["new_bar"] == 0.6 and row["bar_changed"] is True
+    assert row["classification"] == "unchanged"
+    assert "[bar no bar -> 0.6]" in m.format_report(m.diff_snapshots(old, new))
+    same = m.diff_snapshots(old, old)["metrics"][0]
+    assert same["bar_changed"] is False and same["block_bars_changed"] == {}
+
+
+def test_a_k13_block_bar_that_moved_is_listed_and_a_reset_from_another_run_counts():
+    m = _mod()
+    prov_a, prov_b = {"run": "a"}, {"run": "b"}
+    def k13(law_bar, osm_bar):
+        return _snap([dict(_m("K13", 2, "up", "measured-no-bar"),
+                           verticals=[{"vertical": "law", "bar": law_bar}, {"vertical": "osm", "bar": osm_bar}])])
+    old = k13(None, {"value": 3, "provenance": prov_a})
+    new = k13({"value": 12, "provenance": prov_a}, {"value": 3, "provenance": prov_b})
+    row = m.diff_snapshots(old, new)["metrics"][0]
+    assert row["block_bars_changed"] == {
+        "law": {"old_bar": None, "new_bar": 12, "old_unit": None, "new_unit": "", "old_run": None, "new_run": "a"},
+        "osm": {"old_bar": 3, "new_bar": 3, "old_unit": "", "new_unit": "", "old_run": "a", "new_run": "b"}}
+    assert row["classification"] == "unchanged"
+    report = m.format_report(m.diff_snapshots(old, new))
+    assert "[law bar no bar -> 12]" in report and "[osm bar 3, set again by run b (was a)]" in report
+
+
+def test_a_nan_bar_in_a_hand_made_snapshot_is_no_bar():
+    m = _mod()
+    s = _snap([dict(_m("K7", 0.5, "up", "measured-no-bar"), bar={"value": float("nan")})])
+    row = m.diff_snapshots(s, s)["metrics"][0]
+    assert row["new_bar"] is None and row["bar_changed"] is False
+
+
+def _bar_snap(bar):
+    return _snap([dict(_m("K7", 0.5, "up", "measured-no-bar"), bar=bar)])
+
+
+def test_a_measure_bar_set_again_by_another_run_names_both_runs_in_the_json_and_the_report():
+    m = _mod()
+    old = _bar_snap({"value": 3, "unit": "s", "provenance": {"run": "a"}})
+    new = _bar_snap({"value": 3, "unit": "s", "provenance": {"run": "b"}})
+    report = m.diff_snapshots(old, new)
+    row = report["metrics"][0]
+    assert row["bar_changed"] is True and row["classification"] == "unchanged"
+    assert (row["old_bar_run"], row["new_bar_run"]) == ("a", "b")
+    assert (row["old_bar_unit"], row["new_bar_unit"]) == ("s", "s")
+    assert "[bar 3 s, set again by run b (was a)]" in m.format_report(report)
+
+
+def test_a_unit_only_change_names_both_units_and_claims_no_new_run():
+    m = _mod()
+    old = _bar_snap({"value": 3, "unit": "s", "provenance": {"run": "a"}})
+    new = _bar_snap({"value": 3, "unit": "ms", "provenance": {"run": "a"}})
+    text = m.format_report(m.diff_snapshots(old, new))
+    assert "[bar 3 s -> 3 ms]" in text
+    assert "set again" not in text and "set by run" not in text
+
+
+def test_a_unit_and_run_change_names_both():
+    m = _mod()
+    old = _bar_snap({"value": 3, "unit": "s", "provenance": {"run": "a"}})
+    new = _bar_snap({"value": 3, "unit": "ms", "provenance": {"run": "b"}})
+    assert "[bar 3 s -> 3 ms, set by run b (was a)]" in m.format_report(m.diff_snapshots(old, new))
+
+
+def test_a_bar_without_a_run_prints_a_question_mark():
+    m = _mod()
+    old = _bar_snap({"value": 3})
+    new = _bar_snap({"value": 3, "provenance": {"run": "b"}})
+    row = m.diff_snapshots(old, new)["metrics"][0]
+    assert row["old_bar_run"] == "" and row["new_bar_run"] == "b"
+    assert "[bar 3, set again by run b (was ?)]" in m.format_report(m.diff_snapshots(old, new))
+
+
+def test_a_bar_whose_run_vanished_never_claims_it_was_set_again():
+    m = _mod()
+    old = _bar_snap({"value": 3, "unit": "s", "provenance": {"run": "a"}})
+    new = _bar_snap({"value": 3, "unit": "s"})
+    text = m.format_report(m.diff_snapshots(old, new))
+    assert "[bar 3 s, setting run no longer recorded (was a)]" in text and "set again" not in text
+
+
+def test_a_unit_that_appears_is_shown_as_no_unit_before():
+    m = _mod()
+    old = _bar_snap({"value": 3, "provenance": {"run": "a"}})
+    new = _bar_snap({"value": 3, "unit": "s", "provenance": {"run": "a"}})
+    assert "[bar 3 (no unit) -> 3 s]" in m.format_report(m.diff_snapshots(old, new))
+
+
+def test_a_hand_made_unit_cannot_forge_a_report_row():
+    m = _mod()
+    old = _bar_snap({"value": 3, "unit": "s", "provenance": {"run": "a"}})
+    new = _bar_snap({"value": 3, "unit": "s\n  K9   improved    1 -> 2", "provenance": {"run": "a"}})
+    text = m.format_report(m.diff_snapshots(old, new))
+    assert len(text.splitlines()) == 5 and "\n  K9" not in text and "s?  K9" in text
+
+
+def test_hostile_numbers_and_shapes_are_no_bar_not_a_crash(tmp_path):
+    m = _mod()
+    huge = _bar_snap({"value": 10 ** 400})
+    assert m.diff_snapshots(huge, huge)["metrics"][0]["new_bar"] is None
+    odd = _snap([dict(_m("K13", 2, "up"), verticals=5)])
+    assert m.diff_snapshots(odd, odd)["metrics"][0]["block_bars_changed"] == {}
+    big = tmp_path / "big.json"
+    big.write_text('{"schema": "oo-kpi-1", "metrics": [], "x": ' + "9" * 5000 + "}", encoding="utf-8")
+    with pytest.raises(m.KpiDiffError):
+        m.load_snapshot(str(big))
+
+
+def test_the_text_report_prints_a_not_measured_or_missing_measure_without_crashing():
+    m = _mod()
+    old = _snap([_m("K1", None, "up", "not-measurable"), _m("K2", 1, "up")])
+    new = _snap([_m("K1", 5, "up")])
+    text = m.format_report(m.diff_snapshots(old, new))
+    assert "K1" in text and "None -> 5" in text and "1 -> None" in text
+
+
+def test_a_value_and_run_that_both_moved_name_the_run_too():
+    m = _mod()
+    old = _bar_snap({"value": 3, "unit": "s", "provenance": {"run": "a"}})
+    new = _bar_snap({"value": 4, "unit": "s", "provenance": {"run": "b"}})
+    assert "[bar 3 s -> 4 s, set by run b (was a)]" in m.format_report(m.diff_snapshots(old, new))
+
+
+def test_hostile_ids_nesting_and_dates_fail_loud_or_print_plain(tmp_path):
+    m = _mod()
+    bad_id = tmp_path / "id.json"
+    bad_id.write_text(json.dumps(_snap([{"id": ["x"], "value": 1}])), encoding="utf-8")
+    deep = tmp_path / "deep.json"
+    deep.write_text('{"schema": "oo-kpi-1", "metrics": [], "x": ' + "[" * 100000 + "]" * 100000 + "}",
+                    encoding="utf-8")
+    for p in (bad_id, deep):
+        with pytest.raises(m.KpiDiffError):
+            m.load_snapshot(str(p))
+    snap = dict(_snap([_m("K1", 1, "up")]), generated_at="x\n  K9   improved    1 -> 2")
+    assert len(m.format_report(m.diff_snapshots(snap, snap)).splitlines()) == 5
