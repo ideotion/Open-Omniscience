@@ -50,6 +50,7 @@ import anyio
 from fastapi import HTTPException, Request
 from fastapi.responses import StreamingResponse
 
+from src.api.ended_task import end
 from src.api.heavy import BUSY_DETAIL
 
 _LOG = logging.getLogger(__name__)
@@ -316,6 +317,7 @@ class Reader:
 
     def __init__(self) -> None:
         self._gone = threading.Event()
+        self._over = False
         self._raw: Any = None
 
     def reads_from(self, raw: Any) -> None:
@@ -332,8 +334,12 @@ class Reader:
                 raise ReaderGone
             yield row
 
+    def ends(self) -> None:
+        """The exchange is over: the watch stops at its next look, whatever becomes of its cancel."""
+        self._raw, self._over = None, True
+
     async def _watch(self, request: Request) -> None:
-        while True:
+        while not self._over:
             if not self._gone.is_set():
                 # Waiting for it, not polling: ``is_disconnected`` cancels its own read, and under the app's http middlewares that loses the message.
                 if (await request.receive()).get("type") == "http.disconnect":
@@ -358,7 +364,5 @@ async def export_reader(request: Request) -> AsyncIterator[Reader]:
             raise HTTPException(status_code=499, detail="The reader closed the connection.") from exc
         raise
     finally:
-        reader.reads_from(None)
-        task.cancel()
-        with contextlib.suppress(asyncio.CancelledError, Exception):
-            await task
+        reader.ends()
+        await end(task)  # not one cancel: it can be swallowed, and the answer then waited for this for ever

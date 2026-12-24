@@ -38,6 +38,8 @@ from concurrent.futures import Future
 import anyio
 from fastapi import HTTPException, Request
 
+from src.api.ended_task import end
+
 _LOG = logging.getLogger(__name__)
 
 
@@ -164,15 +166,19 @@ async def asker_has_gone(request: Request) -> bool:
     Its connection is closed by then, and that is what is looked at here. Read with a wait, not ``is_disconnected``, which loses the message under the app's http
     middlewares."""
 
+    gone = asyncio.Event()
+
     async def closed() -> None:
         while (await request.receive()).get("type") != "http.disconnect":
             pass  # what is left of a body the route does not read
+        gone.set()
 
+    watch = asyncio.ensure_future(closed())
     try:
-        await asyncio.wait_for(closed(), _GONE_WAIT_S)
-    except TimeoutError:
-        return False
-    return True
+        await asyncio.wait({watch}, timeout=_GONE_WAIT_S)
+        return gone.is_set()
+    finally:
+        await end(watch)  # not ``wait_for``: its one cancel can be swallowed, and the press would then wait for ever
 
 
 async def refuse_if_gone(request: Request) -> None:

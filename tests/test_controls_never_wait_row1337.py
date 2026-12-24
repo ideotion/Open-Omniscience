@@ -753,6 +753,79 @@ def test_an_export_whose_reader_has_gone_is_ended_and_frees_its_slot():
     assert asyncio.run(run()) == 499
 
 
+def _receive_that_loses_a_cancel(times: int = 1):
+    """What Starlette's ``receive_or_disconnect`` does to a cancel that lands while its own scope is being cancelled: it is swallowed, and an ordinary message is returned."""
+    state = {"lost": 0}
+
+    async def receive() -> dict:
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            if state["lost"] >= times:
+                raise
+            state["lost"] += 1
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    return receive, state
+
+
+class _Request:
+    def __init__(self, receive) -> None:
+        self.receive = receive
+
+
+@pytest.mark.parametrize("times", [0, 1, 3])
+def test_the_watch_for_a_gone_reader_ends_although_its_cancel_was_swallowed(times):
+    """The macOS run: a refused export was never answered, and kept the one slot."""
+    receive, state = _receive_that_loses_a_cancel(times)
+
+    async def run():
+        async def exchange():
+            watched = export_slots.export_reader(_Request(receive))
+            await anext(watched)
+            await asyncio.sleep(0.05)
+            with pytest.raises(ValueError, match="refused"):
+                await watched.athrow(ValueError("refused"))
+
+        await asyncio.wait_for(exchange(), 5)
+        return [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+
+    assert asyncio.run(run()) == [], "the watch is still running"
+    assert state["lost"] == min(times, 1), "once the exchange is over it asks for no other message"
+
+
+@pytest.mark.parametrize("times", [0, 1, 3])
+def test_a_press_to_go_online_is_answered_although_a_cancel_was_swallowed(times):
+    receive, _state = _receive_that_loses_a_cancel(times)
+
+    async def run():
+        return await asyncio.wait_for(control_lane.asker_has_gone(_Request(receive)), 5)
+
+    assert asyncio.run(run()) is False
+
+
+def test_a_refused_export_is_answered_whatever_the_event_loop_is_doing():
+    """The same through the whole app: a loop busy for a fraction of a millisecond at every turn made every one of these hang."""
+
+    async def run():
+        async def busy():
+            while True:
+                time.sleep(0.0002)
+                await asyncio.sleep(0)
+
+        noise = asyncio.create_task(busy())
+        try:
+            async with _client() as c:
+                for _ in range(15):
+                    answer = await asyncio.wait_for(c.get("/api/articles/export", params={"format": "xml"}), _WAIT_S)
+                    assert answer.status_code == 400, answer.text
+        finally:
+            noise.cancel()
+
+    asyncio.run(run())
+    assert not export_slots.held(export_slots.ARTICLES)
+
+
 def test_an_error_of_the_route_itself_is_not_hidden_while_the_reader_is_there():
     from fastapi import Request
 
