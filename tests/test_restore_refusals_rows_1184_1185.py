@@ -647,7 +647,7 @@ def test_a_window_bound_of_zero_is_a_bound(tmp_path):
     con.execute("ATTACH ':memory:' AS inc")
     con.execute("CREATE TABLE inc.t (id INTEGER PRIMARY KEY)")
     con.executemany("INSERT INTO inc.t VALUES (?)", [(i,) for i in range(-9, 11)])
-    assert merge_mod._keyset_hi(con, "t", "id", -10, 10, 10) == 0
+    assert merge_mod._keyset_hi(con, "t", "id", -10, 10, 10, "NOT INDEXED") == 0
     src = Path(merge_mod.__file__).read_text(encoding="utf-8")
     assert "_keyset_hi(" in src and ") or hi_max" not in src
 
@@ -894,3 +894,195 @@ def test_the_staged_copy_refusals_are_translated():
         d = json.loads(p.read_text(encoding="utf-8"))
         for k in keys:
             assert d.get(k), (p.name, k)
+
+
+# --- row 1552: the stored sizes never decide whether a key is in order ------------------------------------------------
+
+
+def _measured_apart(path: Path) -> None:
+    """The library as the app leaves it: measured at its first start, grown to 6 times that (below 10 times SQLite does not
+    measure again), then given the article list's indexes by an update, which measures those alone."""
+    from sqlalchemy.orm import sessionmaker
+
+    from src.database import article_indexes
+    from src.database.maintenance import optimize_at_boot
+    from src.database.models import Article
+    from tests._app_engine import app_sqlite_engine
+
+    _build(path, 300)
+    engine = app_sqlite_engine(path, future=True)
+    try:
+        assert optimize_at_boot(engine)["analyzed_fresh"]
+        with sessionmaker(bind=engine, future=True)() as s:
+            for i in range(300, 1800):
+                s.add(Article(url=f"https://s.example/{i}", canonical_url=f"https://s.example/{i}", source_id=1,
+                              title=f"t{i}", content=f"body {i}", hash=f"h{i}", language="en",
+                              created_at=datetime(2026, 1, 1, tzinfo=UTC)))
+            s.commit()
+        optimize_at_boot(engine)
+        article_indexes._refresh_stats(engine, list(article_indexes.ALL_NAMES))
+    finally:
+        engine.dispose()
+    con = sqlite3.connect(path)
+    con.execute("PRAGMA journal_mode=DELETE")
+    con.close()
+
+
+def test_a_sound_library_whose_indexes_were_measured_at_different_sizes_is_imported(tmp_path, monkeypatch):
+    from src.backup import merge as merge_mod
+
+    asked: list[tuple[str, str]] = []
+    bound = merge_mod._keyset_hi
+
+    def _seen(con, src, key, lo, hi_max, rows, walk):
+        asked.append((src, walk))
+        return bound(con, src, key, lo, hi_max, rows, walk)
+
+    monkeypatch.setattr(merge_mod, "_keyset_hi", _seen)
+    monkeypatch.setattr(merge_mod, "_window_ids_for", lambda *a, **k: 500)
+    work, inc = tmp_path / "work.db", tmp_path / "inc.db"
+    _build(work, 1)
+    _measured_apart(inc)
+    plan = " ".join(str(r[3]) for r in _rows(inc, "EXPLAIN QUERY PLAN SELECT id FROM articles ORDER BY id LIMIT 1"))
+    assert "TEMP B-TREE" in plan, "the scenario needs SQLite to choose a sort by itself"
+    merge_mod.merge_corpus(inc, work, _META, cache_mb=8)
+    assert _rows(work, "SELECT count(*) FROM articles") == [(1800,)]
+    windows = [a for a in asked if a[0] == "articles"]
+    assert len(windows) == 10, "two steps read the articles in windows: one look ahead and four bounds each"
+    assert {walk for _src, walk in asked} == {"NOT INDEXED"}, "every window names the order it is read in"
+
+
+def test_every_window_walks_its_key_whatever_sizes_are_stored(tmp_path):
+    """The bound of each window is read in the key's own order: a sort there would cost the whole table for every window."""
+    import random
+
+    from src.backup import merge as merge_mod
+
+    inc = tmp_path / "inc.db"
+    _build(inc, 1)
+    con = sqlite3.connect(inc)
+    con.execute("ANALYZE")
+    indexes = {t: [r[1] for r in con.execute(f'PRAGMA index_list("{t}")')] for t in merge_mod._WINDOW_KEYS}
+    width = {i: len(con.execute(f'PRAGMA index_info("{i}")').fetchall()) for names in indexes.values() for i in names}
+    rng, sorts = random.Random(1), 0
+    for _ in range(25):
+        con.execute("DELETE FROM sqlite_stat1")
+        con.executemany("INSERT INTO sqlite_stat1 VALUES (?, ?, ?)", [
+            (t, i, " ".join([str(rng.choice([0, 1, 3, 30, 900, 10**5, 10**7]))] + ["1"] * width[i]))
+            for t, names in indexes.items() for i in names])
+        con.commit()
+        m = sqlite3.connect(":memory:")
+        m.execute("ATTACH DATABASE ? AS inc", (str(inc),))
+        asked: list[str] = []
+        m.set_trace_callback(asked.append)
+        for table, key in merge_mod._WINDOW_KEYS.items():
+            walk = merge_mod._key_walk(m, table, key)
+            assert walk, table
+            merge_mod._keyset_hi(m, table, key, 0, 10, 2, walk)
+        m.set_trace_callback(None)
+        bounds = [a for a in asked if "OFFSET" in a]
+        assert len(bounds) == len(merge_mod._WINDOW_KEYS)
+        for sql in bounds:
+            plan = " ".join(str(r[3]) for r in m.execute("EXPLAIN QUERY PLAN " + sql))
+            assert "TEMP B-TREE" not in plan, (sql, plan)
+            left_free = re.sub(r"NOT INDEXED|INDEXED BY \S+", "", sql)
+            sorts += "TEMP B-TREE" in " ".join(str(r[3]) for r in m.execute("EXPLAIN QUERY PLAN " + left_free))
+        merge_mod._refuse_unwindowable_keys(m)
+        m.close()
+    con.close()
+    assert sorts, "the stored sizes must have made SQLite choose a sort somewhere, or this proves nothing"
+
+
+@pytest.mark.parametrize(("column", "index", "walks"), [
+    ("id INTEGER", "CREATE INDEX x ON articles (id)", True),
+    ("ID INTEGER", 'CREATE INDEX "x"" y" ON articles (id DESC, url)', True),
+    ("id INTEGER", "CREATE INDEX x ON articles (url, id)", False),
+    ("id INTEGER", "CREATE INDEX x ON articles (id) WHERE id > 5", False),
+    ("id INTEGER", "CREATE INDEX x ON articles (id COLLATE NOCASE)", False),
+    ("id INTEGER COLLATE NOCASE", "CREATE INDEX x ON articles (id COLLATE BINARY)", False),
+    ("id INTEGER", "CREATE INDEX x ON articles (id + 1)", False),
+    ("id INTEGER", None, False),
+])
+def test_a_table_without_its_row_id_key_needs_a_whole_index_that_starts_with_it(tmp_path, column, index, walks):
+    from src.backup import merge as merge_mod
+
+    inc = tmp_path / "inc.db"
+    con = sqlite3.connect(inc)
+    con.execute(f"CREATE TABLE articles ({column}, url TEXT)")
+    con.executemany("INSERT INTO articles VALUES (?, ?)", [(i, f"u{i}") for i in range(9, 0, -1)])
+    if index:
+        con.execute(index)
+    con.commit()
+    con.close()
+    m = sqlite3.connect(":memory:")
+    m.execute("ATTACH DATABASE ? AS inc", (str(inc),))
+    walk = merge_mod._key_walk(m, "articles", "id")
+    assert bool(walk) is walks
+    if walks:
+        assert merge_mod._keyset_hi(m, "articles", "id", 0, 9, 4, walk) == 4
+    m.close()
+
+
+def test_a_table_without_row_ids_is_walked_by_its_own_key(tmp_path):
+    from src.backup import merge as merge_mod
+
+    inc = tmp_path / "inc.db"
+    con = sqlite3.connect(inc)
+    con.execute("CREATE TABLE article_keywords (article_id INTEGER, keyword_id INTEGER, PRIMARY KEY (article_id, keyword_id)) WITHOUT ROWID")
+    con.execute("CREATE INDEX x ON article_keywords (keyword_id, article_id)")
+    con.commit()
+    con.close()
+    m = sqlite3.connect(":memory:")
+    m.execute("ATTACH DATABASE ? AS inc", (str(inc),))
+    assert merge_mod._key_walk(m, "article_keywords", "article_id") == 'INDEXED BY "sqlite_autoindex_article_keywords_1"'
+    m.close()
+
+
+def test_an_index_that_holds_other_values_than_its_table_is_refused_before_any_write(tmp_path):
+    """Both ends of the key are read in the order the windows read: SQLite, left to choose, takes the sound index here."""
+    from src.backup import merge as merge_mod
+
+    work, inc = tmp_path / "work.db", tmp_path / "inc.db"
+    _build(work, 1)
+    _build(inc, 3)
+    con = sqlite3.connect(inc)
+    con.executescript("""
+        INSERT INTO keywords (id, term, normalized_term) VALUES (1, 'word', 'word');
+        DROP TABLE article_keywords;
+    """)
+    from src.database.models import Base
+    columns = [c.name for c in Base.metadata.tables["article_keywords"].columns]
+    con.execute("CREATE TABLE article_keywords (" + ", ".join(f"{c} INTEGER" for c in columns) + ", words TEXT)")
+    con.execute("INSERT INTO article_keywords (article_id, keyword_id, words) VALUES (1, 1, 'text')")
+    con.execute("CREATE INDEX sound ON article_keywords (article_id)")
+    con.execute("CREATE INDEX other ON article_keywords (words)")
+    con.execute("ANALYZE")
+    con.execute("UPDATE sqlite_stat1 SET stat = '1000000 1000000' WHERE idx = 'other'")
+    con.commit()
+    con.close()
+    _rewrite_schema(inc, "other", lambda sql: sql.replace("(words)", "(article_id)"))
+    before = _merge_state(work)
+    with pytest.raises(merge_mod.MergeError, match="article_keywords holds a row whose article_id is not a whole number"):
+        merge_mod.merge_corpus(inc, work, _META, cache_mb=8)
+    assert _merge_state(work) == before
+
+
+@pytest.mark.parametrize("table", ["article_keywords", "article_keyword_association"])
+def test_stored_sizes_that_forbid_the_order_of_an_index_are_refused(tmp_path, table):
+    """``unordered`` in the stored sizes is a word SQLite obeys and never writes itself: the index is there, and every window would
+    sort the whole table."""
+    from src.backup import merge as merge_mod
+
+    work, inc = tmp_path / "work.db", tmp_path / "inc.db"
+    _build(work, 1)
+    _build(inc, 1)
+    con = sqlite3.connect(inc)
+    con.execute("ANALYZE")
+    con.executemany("INSERT INTO sqlite_stat1 VALUES (?, ?, '1000 10 1 unordered')",
+                    [(table, r[1]) for r in con.execute(f'PRAGMA index_list("{table}")').fetchall()])
+    con.commit()
+    con.close()
+    before = _merge_state(work)
+    with pytest.raises(merge_mod.MergeError, match=f"table {table} has no index on article_id"):
+        merge_mod.merge_corpus(inc, work, _META, cache_mb=8)
+    assert _merge_state(work) == before

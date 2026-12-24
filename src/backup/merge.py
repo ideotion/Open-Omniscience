@@ -2473,6 +2473,43 @@ def _window_table_columns(table: str) -> tuple[str, ...]:
 _WINDOW_TABLES_A_STEP_MAY_LACK = frozenset({"conflict_events"})
 
 
+#: What SQLite's plan says of a statement that sorts its rows first.
+_SORTS = "USE TEMP B-TREE"
+
+
+def _key_walk(con: sqlite3.Connection, table: str, key: str) -> str | None:
+    """Row 1552: the clause that makes a read of ``inc.<table>`` walk ``key`` in order (``NOT INDEXED``: the table itself, whose
+    order is its row id's; ``INDEXED BY``: an index that starts with ``key``), or ``None`` when nothing holds that order.
+
+    The structure decides, never the plan SQLite would choose for itself: that one also follows the sizes stored at the last
+    ``ANALYZE`` (``sqlite_stat1``), and where two indexes of a table were measured at different times it reads another index
+    whole and sorts it, although the key is there. A sound backup was refused for that, and each window would have sorted the
+    whole table."""
+    indexes = _q(con, f'PRAGMA inc.index_list("{table}")')
+    # A key that is the row id has no index of its own. A WITHOUT ROWID table always lists one ("pk"), which is named below: SQLCipher's
+    # SQLite reads its other indexes under NOT INDEXED all the same.
+    if not any(origin == "pk" for _seq, _name, _unique, origin, _partial in indexes):
+        plan = " ".join(
+            str(r[3]) for r in _q(con, f'EXPLAIN QUERY PLAN SELECT "{key}" FROM inc."{table}" NOT INDEXED ORDER BY "{key}" LIMIT 1')  # noqa: S608  # nosec B608 # table and key from the app's own fixed map, never input
+        )
+        if _SORTS not in plan:
+            return "NOT INDEXED"
+    # A partial index holds some of the rows only; an index under another collation, or on an expression, has another order.
+    for _seq, name, _unique, _origin, partial in indexes:
+        quoted = str(name).replace('"', '""')
+        columns = [] if partial else _q(con, f'PRAGMA inc.index_xinfo("{quoted}")')
+        if columns and str(columns[0][2]).lower() == key and str(columns[0][4]).upper() == "BINARY":
+            # Asked once more with the index named: a forged file can still make it useless (its column under another collation,
+            # or the word "unordered" in the stored sizes, which SQLite obeys).
+            walk = f'INDEXED BY "{quoted}"'
+            plan = " ".join(
+                str(r[3]) for r in _q(con, f'EXPLAIN QUERY PLAN SELECT "{key}" FROM inc."{table}" {walk} WHERE "{key}" > 0 ORDER BY "{key}" LIMIT 1')  # noqa: S608  # nosec B608 # as above; the index's own name is quoted
+            )
+            if _SORTS not in plan:
+                return walk
+    return None
+
+
 def _refuse_unwindowable_keys(con: sqlite3.Connection) -> None:
     """Refuse, before the merge writes anything, a staged table whose window key holds a value that is not a whole number
     (row 1184).
@@ -2509,20 +2546,18 @@ def _refuse_unwindowable_keys(con: sqlite3.Connection) -> None:
                     column=column,
                 ))
         # The windows walk the key in order (``_keyset_hi``): without an index on it (a forged table that drops its
-        # primary key) every window would scan and sort the whole table, quadratic in its rows. SQLite's own plan says.
-        # No WHERE in the probe: a partial index could serve a fixed bound and none of the windows' later ones.
-        plan = " ".join(
-            str(r[3]) for r in _q(con, f'EXPLAIN QUERY PLAN SELECT "{key}" FROM inc."{table}" ORDER BY "{key}" LIMIT 1')  # noqa: S608  # nosec B608 # table and key from the app's own fixed map above, never input
-        )
-        if "TEMP B-TREE" in plan:
+        # primary key) every window would scan and sort the whole table, quadratic in its rows.
+        walk = _key_walk(con, table, key)
+        if walk is None:
             raise MergeError(sentence.said(
                 "the backup's corpus table {table} has no index on {column}, which this app always makes; it was not read",
                 table=table,
                 column=key,
             ))
-        # One aggregate per statement: SQLite seeks for a lone MIN or MAX and scans the table for the two together.
-        lo, lo_value = _q(con, f'SELECT typeof(MIN("{key}")), MIN("{key}") FROM inc."{table}"')[0]  # noqa: S608  # nosec B608 # table and key from the app's own fixed map above, never input
-        hi = _q(con, f'SELECT typeof(MAX("{key}")) FROM inc."{table}"')[0][0]  # noqa: S608  # nosec B608 # table and key from the app's own fixed map above, never input
+        # One aggregate per statement: SQLite seeks for a lone MIN or MAX and scans the table for the two together. Both ends are read
+        # where the windows will read (``walk``): a forged index can hold other values than its table.
+        lo, lo_value = _q(con, f'SELECT typeof(MIN("{key}")), MIN("{key}") FROM inc."{table}" {walk}')[0]  # noqa: S608  # nosec B608 # table and key from the app's own fixed map above, never input
+        hi = _q(con, f'SELECT typeof(MAX("{key}")) FROM inc."{table}" {walk}')[0][0]  # noqa: S608  # nosec B608 # table and key from the app's own fixed map above, never input
         # The smallest whole number is refused too: the window's exclusive floor (MIN - 1) would not be a whole number.
         if lo not in ("integer", "null") or hi not in ("integer", "null") or lo_value == _INT64_MIN:
             raise MergeError(sentence.said(
@@ -3182,15 +3217,16 @@ def _insert_window(
     return int(n)
 
 
-def _keyset_hi(con: sqlite3.Connection, src: str, key: str, lo: int, hi_max: int, rows: int) -> int | None:
+def _keyset_hi(con: sqlite3.Connection, src: str, key: str, lo: int, hi_max: int, rows: int, walk: str) -> int | None:
     """Row 1193: the upper bound of a window that starts above ``lo`` and holds ``rows`` rows of ``inc.<src>``: the key of
     the ``rows``-th row past ``lo`` (KEYSET), so a gap in the keys costs nothing. ``None`` when fewer rows remain, i.e.
     one window to ``hi_max`` holds them all. The keys are whole numbers (``_refuse_unwindowable_keys``); a real between
-    two of them is carried by rounding the bound up, and the bound always moves forward. One index walk of ``rows``
-    entries; ``src`` and ``key`` come from the app's own fixed maps."""
+    two of them is carried by rounding the bound up, and the bound always moves forward. One walk of ``rows`` entries in the
+    key's own order, said in the statement by ``walk`` (:func:`_key_walk`, asked once per step); ``src`` and ``key`` come from the
+    app's own fixed maps."""
     found = _q(
         con,
-        f'SELECT "{key}" FROM inc."{src}" WHERE "{key}" > ? ORDER BY "{key}" LIMIT 1 OFFSET ?',  # noqa: S608  # nosec B608 # table/key names from the app's OWN fixed maps, never input
+        f'SELECT "{key}" FROM inc."{src}" {walk} WHERE "{key}" > ? ORDER BY "{key}" LIMIT 1 OFFSET ?',  # noqa: S608  # nosec B608 # table/key names from the app's OWN fixed maps, never input; the index's own name is quoted
         (lo, rows - 1),
     )
     if not found:
@@ -3306,18 +3342,19 @@ def _insert_tracked(
     # with an explicit id, and starting at 0 would silently skip every such row.
     # The floor is exclusive, hence -1.
     # One aggregate per statement (row 1184's reads): SQLite seeks for a lone MIN or MAX, and scans the table for the two together.
-    lo_min = int(_q(con, f'SELECT COALESCE(MIN("{src_key}"), 1) - 1 FROM inc."{src}"')[0][0])  # noqa: S608  # nosec B608 # table/column names come from the app's OWN fixed schema maps (design doc D3), never input; src_key is regex-validated above
-    hi_max = int(_q(con, f'SELECT COALESCE(MAX("{src_key}"), 0) FROM inc."{src}"')[0][0])  # noqa: S608  # nosec B608 # as above
+    walk = _key_walk(con, src, src_key) or ""  # never None here: the preflight refuses such a table
+    lo_min = int(_q(con, f'SELECT COALESCE(MIN("{src_key}"), 1) - 1 FROM inc."{src}" {walk}')[0][0])  # noqa: S608  # nosec B608 # table/column names come from the app's OWN fixed schema maps (design doc D3), never input; src_key is regex-validated above
+    hi_max = int(_q(con, f'SELECT COALESCE(MAX("{src_key}"), 0) FROM inc."{src}" {walk}')[0][0])  # noqa: S608  # nosec B608 # as above
     step = _window_ids_for(con, src, lo_min, hi_max, src_key)
     # Row 1193: a window ends at the key of the step-th row past its floor (KEYSET, ``_keyset_hi``), never at floor + step.
     # On a dense unique key the two are the same window; on a sparse one (a forged 1 and 2**62) the arithmetic span made
     # one empty window per step ids, an effectively endless loop, where the keyset makes one window per step ROWS.
-    if hi_max - lo_min <= step or _keyset_hi(con, src, src_key, lo_min, hi_max, step + 1) is None:
+    if hi_max - lo_min <= step or _keyset_hi(con, src, src_key, lo_min, hi_max, step + 1, walk) is None:
         return _insert_window(con, batch_id, table, sql, (lo_min, hi_max))  # one window holds every row
 
     total, lo = 0, lo_min
     while lo < hi_max:
-        hi = _keyset_hi(con, src, src_key, lo, hi_max, step)
+        hi = _keyset_hi(con, src, src_key, lo, hi_max, step, walk)
         hi = hi_max if hi is None else hi  # never ``or``: a bound of 0 is a bound
         total += _insert_window(con, batch_id, table, sql, (lo, hi))
         # Commit the window, then reopen. The step's progress-handler watcher
@@ -5769,12 +5806,13 @@ def _adopt_article_metadata(con) -> dict:
     # DROP) rather than dropped in a ``finally`` whose own error could mask the merge's.
     # Row 1193 (its security read): the same keyset windows as _insert_tracked, so a forged sparse id range (1 and 2**62)
     # takes one window per step rows here too, never one empty window per step ids.
-    if hi_max - lo_min <= step or _keyset_hi(con, "articles", "id", lo_min, hi_max, step + 1) is None:
+    walk = _key_walk(con, "articles", "id") or ""
+    if hi_max - lo_min <= step or _keyset_hi(con, "articles", "id", lo_min, hi_max, step + 1, walk) is None:
         _one(lo_min, hi_max)
     else:
         lo = lo_min
         while lo < hi_max:
-            hi = _keyset_hi(con, "articles", "id", lo, hi_max, step)
+            hi = _keyset_hi(con, "articles", "id", lo, hi_max, step, walk)
             hi = hi_max if hi is None else hi  # never ``or``: a bound of 0 is a bound
             _one(lo, hi)
             con.execute("COMMIT")
