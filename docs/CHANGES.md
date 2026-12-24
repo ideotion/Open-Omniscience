@@ -339,6 +339,9 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   at a time instead of every article at once, in the same order source qualification uses, so both draw the same
   sample. A source with more than 800 articles can draw a different sample once, which can shift other sources'
   furniture shares slightly once too. Affected: 0.2.0 to 0.6.0.
+- **The source report in the diagnostics files** (row 1291): making `source-audit.json` held about a kilobyte for
+  every article at once (more than 1 GB at 1.9 million articles); it now holds about 150 to 250 bytes per article,
+  with the same results, and can take up to about three times as long on a small library. Affected: 0.2.0 to 0.6.0.
 - **The whole-library source check** (row 1115): the check that decides which news sources are trustworthy enough to
   collect from held over a kilobyte for every article at once (more than 1 GB at 1.9 million articles); it now holds
   about 210 bytes per article, with the same results, and takes about one and a half times as long. Affected: 0.3.0 to
