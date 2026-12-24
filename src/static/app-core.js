@@ -1247,9 +1247,8 @@
     // A ONE-TIME, stepped GUI to a working app. SLICE 1: shell + Language step +
     // Finish/start-collecting step; Encryption + sources-by-theme are placeholder
     // steps for the next slices. INVITATION LAYER for the network: the wizard
-    // NEVER posts the network — "Go online & start collecting" closes the wizard
-    // and routes through the existing firstRun()/toggleNetwork() flow, so the ONE
-    // consent popup (ensureOnline) always fires. The one-time state is a
+    // NEVER posts the network — "Go online & start collecting" goes through
+    // ensureOnline, under THE consent popup's own disclosure on its last step. The one-time state is a
     // user-visible setting (Settings → General) + a localStorage flag, never hidden.
     // Zero-network on load by construction: it only reads localStorage and reuses
     // the in-memory LANGS_12 list (no fetch).
@@ -1321,24 +1320,16 @@
       if (step === "sources") _gwRenderSources();
       if (step === "finish") _gwRenderFinish();
     }
-    // The finish step's own informed-consent disclosure (product feedback 2026-07-17:
-    // the SAME local-interface-IP info used to appear only in the SEPARATE #net-consent
-    // dialog AFTER clicking "Go online" here -- two consecutive screens asking the same
-    // thing). Reads-only (GET /api/system/interfaces, no state change) so this is safe to
-    // fetch as soon as the step is shown, before the user has decided anything.
-    async function _gwRenderFinish() {
-      const box = $("gw-ifaces"); if (!box) return;
-      box.textContent = "…";
-      const t = _gwT;
-      try {
-        const d = await api("/api/system/interfaces");
-        const rows = (d.interfaces || []).map((i) => `${i.interface}: ${i.addresses.join(", ")}`);
-        // Held (row 367): the sentence follows a language switch; the addresses are data.
-        ooLive(box, () => (rows.length ? rows.join("\n") : t("No non-loopback network interfaces were found.")));
-      } catch (e) {
-        // A failed read is UNREAD, never "none were found" (2026-09-27 re-walk M-14).
-        ooLive(box, () => t("This machine's network interfaces could not be read just now."));
-      }
+    // The finish step shows THE consent popup's own disclosure (_netDisclose: every lane and its hosts, the transport, the
+    // local addresses, both caveats), drawn into this step, and "Go online" waits for it as the popup's button does. It used
+    // to draw a shorter one of its own, without the lanes, so the first consent a reader gave was the least informed.
+    // Reads only (loopback), so it is safe before the reader has decided anything.
+    // The popup keeps the disclosure while it is open (a late read or a slow save must never take the list out from under its
+    // live "Go online"); _wireGuide draws it here again when the popup closes.
+    function _gwRenderFinish() {
+      const dlg = $("guide-wizard"), pop = $("net-consent");
+      if (!dlg || !dlg.open || _GW_STEPS[_gwIdx] !== "finish" || (pop && pop.open)) return Promise.resolve();
+      return _netDisclose($("gw-disclosure"), $("gw-go-online"), { open: () => dlg.open });
     }
     // S4.7 sources-by-theme step. Real catalog tag taxonomy from the app's OWN loopback
     // /api/scheduler/coverage; the config is applied via a loopback PUT /config on leaving
@@ -1477,6 +1468,9 @@
     }
     function openGuide() {
       const dlg = $("guide-wizard"); if (!dlg) return;
+      // Never on top of an open network question: the reader answers that first, then the guide opens.
+      const pop = $("net-consent");
+      if (pop && pop.open) { pop.addEventListener("close", () => openGuide(), { once: true }); return; }
       _gwIdx = 0; _gwRenderStart(); _gwPaint();   // the start choice is set once per opening, so Back keeps a pick
       if (typeof dlg.showModal === "function" && !dlg.open) dlg.showModal();
       else dlg.setAttribute("open", "");
@@ -1521,27 +1515,29 @@
       if (next) next.onclick = async () => {
         if (_GW_STEPS[_gwIdx] === "depth") _gwApplyDepth();                // apply on leaving the step
         if (_GW_STEPS[_gwIdx] === "sources") await _gwApplySourcePrefs();  // apply on leaving the step
+        if (!$("guide-wizard").open) return;   // closed while the picks were being saved
         if (_gwIdx < _GW_STEPS.length - 1) { _gwIdx++; _gwPaint(); }
       };
       if (back) back.onclick = () => { if (_gwIdx > 0) { _gwIdx--; _gwPaint(); } };
       if (fin) fin.onclick = () => closeGuide(true);
       if (close) close.onclick = () => closeGuide(true);   // X also completes the one-time guide
       if (stay) stay.onclick = () => closeGuide(true);
-      // Product feedback 2026-07-17: this step's OWN screen now carries the informed-
-      // consent disclosure (local interface IPs, _gwRenderFinish) that used to only
-      // appear in a SEPARATE #net-consent dialog opened right after this click -- two
-      // consecutive screens confirming the same decision. ensureOnline(reason,
-      // {skipDialog:true}) still performs the ONLY POST /api/system/network in the
-      // whole app (invariant #14: it stays the ONE canonical consent-enforcing
-      // function) — it just skips re-opening its OWN dialog for a caller that has
-      // already shown the equivalent disclosure with its own confirming click.
+      // One screen, one decision (product feedback 2026-07-17): this step carries the popup's own disclosure, so its button
+      // is the consenting click and no second dialog opens on top of it. `shownIn` only NAMES the screen: ensureOnline checks
+      // that the complete disclosure really is on it, and opens the popup when it is not. It stays the ONE function that ever
+      // POSTs /api/system/network (invariant #14).
       if (go) go.onclick = async () => {
         const t = _gwT;
         go.disabled = true;
+        // This click stands only while the list it was made beside is still up. "Stay offline", Esc or Back while something
+        // slow is running takes it back for good: a list drawn again later (its number is a new one) needs a new click.
+        const drawn = _netConsentGen;
+        const still = () => $("guide-wizard").open && _GW_STEPS[_gwIdx] === "finish" && drawn === _netConsentGen;
         await _gwApplySourcePrefs();   // persist theme/emphasis picks before collecting (loopback, no egress)
-        const online = await ensureOnline(t("Go online & start collecting"), { skipDialog: true });
+        if (!still()) return;   // nothing is asked or sent
+        const online = await ensureOnline(t("Go online & start collecting"), { shownIn: $("gw-disclosure"), still });
         if (!online) {
-          go.disabled = false;
+          if (still()) _gwRenderFinish();   // the request failed: draws the disclosure again and gives the button back
           return;   // let the user retry or choose "Stay offline" instead of closing on failure
         }
         if (typeof _flashNet === "function") _flashNet(true);
@@ -1558,6 +1554,8 @@
       };
       const dlg = $("guide-wizard");
       if (dlg) dlg.addEventListener("cancel", () => closeGuide(true));   // Esc completes it too
+      const pop = $("net-consent");
+      if (pop) pop.addEventListener("close", () => _gwRenderFinish());   // the popup had the disclosure: back to this step
     })();
 
     // Read the CONFIRMED backend network state and paint it. A named helper
@@ -1571,6 +1569,14 @@
       const nm = await api("/api/system/network");
       _paintNetwork(nm.online);   // also confirms _netStateKnown
       return nm.online;
+    }
+
+    // The first answer, asked for as soon as the page's language is ready (app-boot.js) instead of waiting for the poll behind
+    // every other start-up request: until it lands the button carries the offline mark, which is wrong on a page reloaded
+    // while the app is online. An answer that something else confirmed first is never painted over.
+    async function _askFirstNetState() {
+      try { const nm = await api("/api/system/network"); if (!_netStateKnown) _paintNetwork(nm.online); }
+      catch (_e) { /* the poll asks again */ }
     }
 
     async function toggleNetwork() {
@@ -1814,17 +1820,12 @@
     // public-IP echo pre-consent would itself be a network call, so we never
     // do it — the popup says what the public IP is instead).
     //
-    // opts.skipDialog (product feedback 2026-07-17): for a caller that has ALREADY
-    // shown this exact disclosure (interfaces + wording) on its OWN screen with its
-    // own confirming click — today only the first-launch wizard's finish step
-    // (_gwRenderFinish) — skip re-opening #net-consent for the identical decision.
-    // This function REMAINS the only one that ever POSTs /api/system/network: a
-    // skipping caller still goes through the SAME POST + repaint below, just without
-    // a SECOND dialog on top of its own already-shown disclosure. Every other caller
-    // (the airplane toggle, collect start, wiki page add, dump start, market imports…)
-    // is unaffected — they never pass skipDialog and still get the full popup.
+    // opts.shownIn: for a caller whose OWN screen carries the disclosure (today only the first-launch guide's last step): the
+    // element that holds it. The popup is skipped only when _netDisclosureShown finds the complete disclosure visible there,
+    // so a caller that names a screen without it still gets the popup. This function REMAINS the only one that ever POSTs
+    // /api/system/network.
     // The single POST that ever flips the network online — shared by the dialog's
-    // "ok" button AND a skipDialog caller, so there is exactly ONE place in the app
+    // "ok" button AND a shownIn caller, so there is exactly ONE place in the app
     // that performs this request (never duplicated inline per-caller).
     async function _postGoOnline() {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
@@ -2121,43 +2122,18 @@
       });
     }
 
-    // R822: THE ONE consent gate every action that starts network activity awaits, and it fails CLOSED. Only an
-    // explicit yes (true) from the consent step lets the action start. A step that throws, or answers anything but
-    // true or false, starts nothing, and the reader is told why; "Stay offline" (false) is the reader's own answer and
-    // needs no message. A held job or queue stays held, with its partial kept: the caller simply does not resume it.
-    async function ensureOnline(reason, opts) {
-      let answer;
-      try { answer = await _ensureOnlineAsk(reason, opts); }
-      catch (_e) { answer = undefined; }
-      if (answer === true) return true;
-      if (answer !== false) {
-        const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
-        try { toast(t("The network consent step did not complete, so nothing was started."), "err"); } catch (_e) { /* no toast: still nothing started */ }
-      }
-      return false;
+    // THE network disclosure, one element (#net-disclosure in index.html) and this one function that draws it. It is MOVED into
+    // the screen that asks (the popup, or the first-launch guide's last step) rather than copied, so two screens can never
+    // tell the reader two different things. `okBtn` is that screen's consenting button.
+    let _netDisclosedIn = null;   // the screen the disclosure is COMPLETE in: what a shownIn caller is checked against
+    function _netDisclosureShown(host) {
+      const el = document.getElementById("net-disclosure");
+      return !!(el && host && _netDisclosedIn === host && host.contains(el) && el.getClientRects().length);
     }
-
-    // The consent step itself (the popup, the already-online confirmation, the skip-dialog go-online). Never called
-    // directly: every caller goes through ensureOnline above, so none can treat a failure here as a yes.
-    async function _ensureOnlineAsk(reason, opts) {
-      opts = opts || {};
-      try {
-        const nm = await api("/api/system/network");
-        _paintNetwork(nm.online);
-        // Already online: no popup to show. A caller whose request names something personal (a place,
-        // R683) passes confirmIfOnline, and that plain confirmation is asked here, on the SAME read that
-        // decided there was no popup, so no state change between two reads can skip both.
-        if (nm.online) return opts.confirmIfOnline ? window.confirm(opts.confirmIfOnline) : true;
-      } catch (_e) { /* fall through to consent — flipping online still asks */ }
-      if (opts.skipDialog) return _postGoOnline();
+    function _netDisclose(host, okBtn, o) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
-      const dlg = document.getElementById("net-consent");
-      dlg.querySelector("#net-consent-reason b").textContent = reason;
-      // A7: what this one request reveals to the host it asks (the metadata shadow),
-      // when the caller knows it. Cleared on every opening so a shadow never outlives
-      // the action it described.
-      const shadowEl = document.getElementById("net-consent-shadow");
-      if (shadowEl) { shadowEl.textContent = opts.shadow || ""; shadowEl.hidden = !opts.shadow; }
+      const el = document.getElementById("net-disclosure");
+      if (el && host && el.parentNode !== host) host.appendChild(el);
       const lanesBox = document.getElementById("net-consent-lanes");
       if (lanesBox) lanesBox.textContent = "…";
       // "Go online" stays disabled until the disclosure is COMPLETE -- the lanes and the
@@ -2165,15 +2141,15 @@
       // consent is never clickable beside a "…" (2026-09-27 re-walk M-14). Every read
       // below settles (the lane reads are bounded, the rest fall back to a sentence),
       // so the button cannot stay disabled for good. `gen` drops a late answer from an
-      // earlier opening of this same dialog.
+      // earlier opening, in the popup or in the guide.
       const gen = (_netConsentGen += 1);
-      const okBtn = document.getElementById("net-consent-ok");
+      _netDisclosedIn = null;
       if (okBtn) okBtn.disabled = true;
-      const current = () => gen === _netConsentGen && dlg.open;
-      // opts.enabling: the lane id this action turns on (see _laneState).
-      const lanesDone = _netConsentConfig((cfg) => { if (current()) _renderNetLanes(cfg, opts.enabling); })
-        .then((cfg) => { if (gen === _netConsentGen) _renderNetLanes(cfg, opts.enabling); })
-        .catch(() => { if (gen === _netConsentGen) _renderNetLanes({}, opts.enabling); });
+      const current = () => gen === _netConsentGen && o.open();
+      // o.enabling: the lane id this action turns on (see _laneState).
+      const lanesDone = _netConsentConfig((cfg) => { if (current()) _renderNetLanes(cfg, o.enabling); })
+        .then((cfg) => { if (gen === _netConsentGen) _renderNetLanes(cfg, o.enabling); })
+        .catch(() => { if (gen === _netConsentGen) _renderNetLanes({}, o.enabling); });
       const box = document.getElementById("net-consent-ifaces");
       box.textContent = "…";
       const ifacesRead = api("/api/system/interfaces").then(d => {
@@ -2195,14 +2171,63 @@
         }
         res();
       }, _NET_CONSENT_READ_MS))]);
-      Promise.all([lanesDone, ifacesDone]).then(() => {
-        if (gen === _netConsentGen && okBtn) okBtn.disabled = false;
+      return Promise.all([lanesDone, ifacesDone]).then(() => {
+        if (gen !== _netConsentGen) return;
+        _netDisclosedIn = host;
+        if (okBtn) okBtn.disabled = false;
       });
+    }
+
+    // R822: THE ONE consent gate every action that starts network activity awaits, and it fails CLOSED. Only an
+    // explicit yes (true) from the consent step lets the action start. A step that throws, or answers anything but
+    // true or false, starts nothing, and the reader is told why; "Stay offline" (false) is the reader's own answer and
+    // needs no message. A held job or queue stays held, with its partial kept: the caller simply does not resume it.
+    async function ensureOnline(reason, opts) {
+      let answer;
+      try { answer = await _ensureOnlineAsk(reason, opts); }
+      catch (_e) { answer = undefined; }
+      if (answer === true) return true;
+      if (answer !== false) {
+        const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+        try { toast(t("The network consent step did not complete, so nothing was started."), "err"); } catch (_e) { /* no toast: still nothing started */ }
+      }
+      return false;
+    }
+
+    // The consent step itself (the popup, the already-online confirmation, the go-online of a screen that shows the disclosure). Never called
+    // directly: every caller goes through ensureOnline above, so none can treat a failure here as a yes.
+    async function _ensureOnlineAsk(reason, opts) {
+      opts = opts || {};
+      // opts.still: the caller's screen says whether the click that asked still stands (the reader may have taken it back
+      // while the state was being read). A click taken back asks nothing and sends nothing.
+      const takenBack = () => !!opts.still && !opts.still();
+      try {
+        const nm = await api("/api/system/network");
+        _paintNetwork(nm.online);
+        if (takenBack()) return false;
+        // Already online: no popup to show. A caller whose request names something personal (a place,
+        // R683) passes confirmIfOnline, and that plain confirmation is asked here, on the SAME read that
+        // decided there was no popup, so no state change between two reads can skip both.
+        if (nm.online) return opts.confirmIfOnline ? window.confirm(opts.confirmIfOnline) : true;
+      } catch (_e) { /* fall through to consent — flipping online still asks */ }
+      if (takenBack()) return false;
+      if (opts.shownIn && _netDisclosureShown(opts.shownIn)) return _postGoOnline();
+      const dlg = document.getElementById("net-consent");
+      dlg.querySelector("#net-consent-reason b").textContent = reason;
+      // A7: what this one request reveals to the host it asks (the metadata shadow),
+      // when the caller knows it. Cleared on every opening so a shadow never outlives
+      // the action it described.
+      const shadowEl = document.getElementById("net-consent-shadow");
+      if (shadowEl) { shadowEl.textContent = opts.shadow || ""; shadowEl.hidden = !opts.shadow; }
+      const host = document.getElementById("net-consent-disclosure");
+      const disclose = () => _netDisclose(host, document.getElementById("net-consent-ok"), { open: () => dlg.open, enabling: opts.enabling });
+      disclose();
       return new Promise((resolve) => {
         const ok = document.getElementById("net-consent-ok");
         const cancel = document.getElementById("net-consent-cancel");
         const done = (val) => { dlg.close(); ok.onclick = cancel.onclick = dlg.oncancel = null; resolve(val); };
-        ok.onclick = async () => done(await _postGoOnline());
+        // The click counts only beside the complete list (#14g): with the list gone, it is drawn again and nothing is sent.
+        ok.onclick = async () => { if (_netDisclosureShown(host)) done(await _postGoOnline()); else disclose(); };
         cancel.onclick = () => done(false);
         dlg.oncancel = () => done(false); // Esc = stay offline
         dlg.showModal();
@@ -2353,7 +2378,7 @@
       // than duplicating the wording here: while a window is open the plain
       // "every new network request will be refused" line is false, and a hover
       // that lags the truth by a poll interval is still a hover that lies.
-      if (!!was !== open) _paintNetwork(_netOnline);
+      if (!!was !== open && _netStateKnown) _paintNetwork(_netOnline);
       const netBtn = $("net-toggle");
       if (netBtn) netBtn.classList.toggle("egress-open", open);
       if (was && !open) {

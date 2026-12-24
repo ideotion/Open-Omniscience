@@ -2555,6 +2555,10 @@ def test_ui_invariants():
         "background, per-ingest, RECURRING egress with no button click of its own, "
         "so the one-time consent must happen at save time (CLAUDE.md #14, extended #14f)"
     )
+    # 14g (audit A13a-4, 2026-12-24): the first-launch guide borrows THE popup's own disclosure element, so there is
+    #      one copy of it, and no option lets a caller skip it (tests/test_go_online_one_disclosure.py drives it).
+    assert html.count('id="net-disclosure"') == 1 and 'id="gw-disclosure"' in html, "one disclosure, borrowed by the guide (#14g)"
+    assert "skipDialog" not in app_js(), "a caller cannot switch the network disclosure off (CLAUDE.md #14g)"
     assert "st.online" in html, (
         "scheduler responses carry network state for the immediate repaint"
     )
@@ -3459,11 +3463,11 @@ def test_first_launch_guide_wizard():
     # 3. INFORMED CONSENT — the wizard NEVER posts the network itself; "Go online &
     #    start collecting" routes through ensureOnline (invariant #14), which stays
     #    the ONE function in the whole app that ever POSTs /api/system/network.
-    #    (product feedback 2026-07-17: the finish step's own screen now carries the
-    #    SAME disclosure #net-consent shows [_gwRenderFinish, local interface IPs],
-    #    so its call passes skipDialog:true to skip a now-redundant second dialog
-    #    for the identical decision — the actual POST still lives only inside
-    #    ensureOnline, never inlined into the wizard's own onclick body.)
+    #    (product feedback 2026-07-17: one screen, one decision. The finish step holds
+    #    THE popup's own disclosure element [_netDisclose], so its call names that
+    #    screen with shownIn and no second dialog opens; ensureOnline checks that the
+    #    complete disclosure is really there and opens the popup when it is not. See
+    #    tests/test_go_online_one_disclosure.py.)
     go_block = html.split('if (go) go.onclick', 1)[1].split("};", 1)[0]
     assert 'api("/api/system/network"' not in go_block, (
         "the wizard must NOT POST the network itself — it is the invitation layer "
@@ -3473,7 +3477,7 @@ def test_first_launch_guide_wizard():
         "the wizard's 'Go online' must route through ensureOnline (CLAUDE.md #14)"
     )
     # The actual go-ONLINE POST is factored into ONE shared helper (_postGoOnline),
-    # used by BOTH ensureOnline's dialog "ok" button and a skipDialog caller — never
+    # used by BOTH ensureOnline's dialog "ok" button and a shownIn caller — never
     # a second inlined copy (the SEPARATE go-OFFLINE POST in toggleNetwork, {online:
     # false}, is a different action and legitimately its own call site).
     assert html.count('body: JSON.stringify({online:true})') == 1, (
@@ -3481,8 +3485,8 @@ def test_first_launch_guide_wizard():
         "a second inlined copy would defeat the single-canonical-gate guarantee"
     )
     assert "async function _postGoOnline()" in html, "the shared go-online POST helper must exist"
-    assert "if (opts.skipDialog) return _postGoOnline();" in html, (
-        "ensureOnline's skipDialog path must reuse the shared helper, not a separate POST"
+    assert "if (opts.shownIn && _netDisclosureShown(opts.shownIn)) return _postGoOnline();" in html, (
+        "ensureOnline may skip its popup only where the complete disclosure is on the caller's screen (#14g)"
     )
     assert "done(await _postGoOnline())" in html, (
         "the dialog's own 'ok' button must also reuse the shared helper"
@@ -3510,22 +3514,26 @@ def test_guide_finish_step_shows_consent_disclosure_inline():
     when clicked, closed the wizard and opened a SEPARATE #net-consent dialog
     showing the local interface IPs + the informed-consent wording -- two
     consecutive screens for the same "go online" decision. The finish step's OWN
-    screen now shows that SAME disclosure inline (reusing #net-consent's exact,
-    already-×12-keyed strings verbatim, so no new locale work is needed), fetched
-    by _gwRenderFinish as soon as the step is shown."""
+    screen shows that SAME disclosure inline. Since #14g (audit A13a-4) it is the
+    popup's own element, moved there: the inline copy had fallen behind the popup and
+    never listed the hosts (tests/test_go_online_one_disclosure.py)."""
     html = _ui_source()
     gw = html.split('id="guide-wizard"', 1)[1].split("</dialog>", 1)[0]
     finish = gw.split('data-step="finish"', 1)[1].split("</section>", 1)[0]
-    assert 'id="gw-ifaces"' in finish, "the finish step must carry an inline interfaces box"
+    assert 'id="gw-disclosure"' in finish, "the finish step must hold the network disclosure"
+    shared = html.split('id="net-disclosure"', 1)[1].split('id="net-consent-cancel"', 1)[0]
     for phrase in (
+        "Where this will let the app connect:",
         "Your machine presents these local network addresses:",
         "Beyond these local addresses, the internet sees whatever",
         "Airplane mode here controls only this app's network",
     ):
-        assert phrase in finish, f"the finish step must show the same disclosure #net-consent uses: {phrase!r}"
-    assert "async function _gwRenderFinish()" in html, "the finish-step interfaces renderer must exist"
-    assert '"/api/system/interfaces"' in html.split("async function _gwRenderFinish(", 1)[1].split("\n    }\n", 1)[0], (
-        "_gwRenderFinish must fetch the real interfaces, not fabricate them"
+        assert phrase in shared, f"the shared disclosure must say: {phrase!r}"
+    assert "return _netDisclose($(\"gw-disclosure\")" in _js_function_body(app_js(), "_gwRenderFinish"), (
+        "the finish step must draw the shared disclosure"
+    )
+    assert '"/api/system/interfaces"' in _js_function_body(app_js(), "_netDisclose"), (
+        "the disclosure must read the real interfaces, not fabricate them"
     )
     assert 'if (step === "finish") _gwRenderFinish();' in html, (
         "_gwPaint must render the disclosure when the finish step is shown"

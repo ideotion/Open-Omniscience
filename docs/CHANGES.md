@@ -84,6 +84,15 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   had been changed, and could print a post-quantum signer key that the check had not covered after that half had been
   removed (even with --pin); 0.6.0 fixed both, and refuses bundles exported by 0.5.0 or earlier, which carry no signed
   head (export them again).
+- **The first-run guide shows what going online contacts** (row 1404, audit A13a-4): the guide's last step, "Go online & start
+  collecting", went online at once under a shorter text than the usual question: it listed this computer's local
+  addresses but not the sites the app would contact, nor whether they would see your address. It now shows the same
+  list as that question, from the same piece of the page, and its button waits until the list is complete. Affected:
+  0.4.0 to 0.6.0 (before 0.4.0 the usual question had no list either). Nothing was contacted before the click.
+- **The airplane button no longer says "online" before the app knows** (row 1405): for the first seconds after a start it could show
+  "online" while the app was offline, and a click then asked nothing and stayed offline. It now keeps the offline mark
+  until the app has answered, and asks for that answer at once. And "Run now" asks about running jobs first and the network last, so airplane mode
+  switched on in between is not undone by it. Affected: 0.6.0 and earlier.
 - **Search text out of the API log** (row 1237): searches and exports no longer write what you typed into
   `audit/api.log`, which now notes only the search's length and whether it used operators; at start-up, lines older
   versions wrote are rewritten without it, every other line kept. Affected: 0.2.0 to 0.6.0; copies of the log made
@@ -320,8 +329,10 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
 - **Conflict events in a country's dossier** (rows 1150 to 1152, 1186): a country's dossier has a Conflict events tab
   listing the UCDP events held for that country, GED (final) and Candidate (preliminary) apart and never added
   together, each with its version, load day and licence line; deaths are shown as a range, with the events left out of
-  the sums counted beside them, never read as 0. Diagnostics (K13) shows the release last loaded per dataset beside
-  the last attempt. A held release can be removed from Settings, Advanced, Conflict events, after a confirm that names
+  the sums counted beside them, never read as 0. The task manager's System tab (K13) counts the datasets with a release
+  loaded and shows GED and Candidate events apart; Settings, Diagnostics shows the block's load date beside its bar;
+  each release's version and load day, beside its last attempt, are in the diagnostics bundle. A held release can be
+  removed from Settings, Advanced, Conflict events, after a confirm that names
   it and its event count; nothing is removed in the background, and a fetch or import says when it would replace the
   release held. A restore's report names each reason it noted for conflict events it left behind, once each, instead
   of only the last. Stated limits: the counts are reports coded by one project, not a full count; a backup taken

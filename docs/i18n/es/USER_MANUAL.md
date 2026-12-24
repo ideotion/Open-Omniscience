@@ -139,9 +139,9 @@ de diagnóstico nombra el paso que falló.
 Una vez dentro, una **configuración guiada (guided setup)** única dentro de la aplicación (un
 cuadro de diálogo por pasos) puede acompañarle en sus primeras elecciones: se abre en un paso
 **Idioma** y termina en un paso **Finalizar** que indica que la aplicación **arranca sin conexión**
-y ofrece un botón *«Conectarse y empezar a recopilar»*. Conectarse siempre pasa por la ventana
-emergente de consentimiento de red (véase más abajo): la guía solo le invita; nunca se conecta
-por su cuenta. Puede volver a ejecutarla en cualquier momento desde **Ajustes → General → «Volver a
+y ofrece un botón *«Conectarse y empezar a recopilar»*. Ese paso muestra la misma lista de lo que la aplicación
+va a contactar que la ventana emergente de consentimiento de red (véase más abajo), y pulsar el botón es su
+consentimiento; la guía nunca se conecta por su cuenta. Puede volver a ejecutarla en cualquier momento desde **Ajustes → General → «Volver a
 ejecutar la guía de primer inicio».**
 
 Después, la aplicación se abre en **Inicio**, que empieza por su **Resumen**, un flujo de

@@ -2442,7 +2442,7 @@
       const ask = tf("Send the place {lat}, {lon} (rounded to 0.1 degree) and the dates to {host}",
         {lat: r1(lat), lon: r1(lon), host: OO_WEATHER_HOST});
       if (typeof ensureOnline !== "function") return false;  // fails closed: no popup, nothing sent
-      // Only these two options reach the popup (never skipDialog). ensureOnline asks the confirmation itself
+      // Only these two options reach the popup (never shownIn). ensureOnline asks the confirmation itself
       // when it finds the app already online, on the one read that decided there was no popup.
       const shadow = opts.shadow ? String(opts.shadow) : "";
       return !!(await ensureOnline(ask, {shadow: shadow, confirmIfOnline: shadow ? ask + "\n\n" + shadow : ask}));
