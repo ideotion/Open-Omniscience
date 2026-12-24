@@ -1151,7 +1151,17 @@ facultative, via l'extra spaCy `[nlp]`.)*
   - **Veilles** : vos conditions enregistrées « si ceci, alors surveiller » : une requête FTS locale + un
     seuil + une fenêtre. Lorsque le corpus gagne assez de nouveaux articles correspondants, une **piste
     de veille** apparaît sur l'Accueil. Uniquement locale, sans notifications, sans réseau, sans télémétrie ;
-    créer / activer / modifier / supprimer, avec un historique des correspondances.
+    créer / activer / modifier / supprimer, avec un historique des correspondances. **« Nouveaux
+    depuis le dernier déclenchement de la veille » compte les articles ajoutés à votre
+    bibliothèque depuis ce moment.** Une fois une veille déclenchée, un article mis à jour sur
+    place (une page Wikipédia, une loi, un aléa ou une série statistique qui a changé) garde sa
+    place et n'est pas compté comme nouveau : une révision seule ne la déclenche donc pas de
+    nouveau. Avant son premier déclenchement, après une modification de sa requête ou de ses
+    filtres, ou si elle provient d'une sauvegarde fusionnée (ses déclenchements antérieurs sont
+    conservés), chaque correspondance compte comme nouvelle. L'info-bulle de ce chiffre dans le
+    calcul exact de la carte dit la même chose. Une veille dont le dernier déclenchement est
+    antérieur à la version 0.7.0 a gardé un repère plus ancien ; pour elle, cela vaut donc à
+    partir de son premier déclenchement en 0.7.0.
 
 Chaque chiffre est un vrai agrégat, accompagné de la taille de son échantillon et d'une mise en garde. Voir
 [`docs/USER_MANUAL.md`](USER_MANUAL.md). Pour régler les mots-clés qui apparaissent, utilisez le
@@ -2204,6 +2214,34 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
     les détruire) ; le dossier de l'application est laissé en place, à supprimer manuellement. Équivalent à
     `./install.sh --uninstall` ou à l'icône de bureau **« Uninstall Open Omniscience »** que
     l'installateur crée à côté des deux lanceurs de l'application.
+    Les modes qui suppriment le dossier de l’application ne le suppriment que s’il s’agit du
+    propre dossier d’installation de l’application. Autrement dit : il contient le `install.sh`
+    de l’application, son code et un `pyproject.toml` qui nomme `open-omniscience` ; il n’est
+    pas, et ne contient pas, un dossier de paquets Python ni un autre environnement Python ; il
+    ne se trouve pas dans le dossier d’une installation de Python ; et il n’est pas, et ne
+    contient pas, votre dossier personnel ni la racine d’un disque. Sinon, le dossier est
+    conservé. Le virtualenv qu’il contient est conservé aussi, sauf si le dossier remplit toutes
+    ces conditions : il contient les propres fichiers de l’application ; il n’est pas un dossier
+    de paquets Python, ne se trouve pas dans un tel dossier et n’en contient pas ; et il n’est
+    pas, et ne contient pas, votre dossier personnel ni la racine d’un disque. L’aperçu et le
+    résultat disent pourquoi (tant que l’application est verrouillée, il n’y a pas d’aperçu :
+    c’est le résultat qui le dit). Un `.venv` qui est un lien est supprimé en tant que lien : le
+    virtualenv vers lequel il pointe n’est supprimé que s’il se trouve dans le dossier de
+    l’application en cours de suppression. Si vous avez installé l’application avec pip à partir
+    d’une wheel ou d’une archive source de la page Releases, supprimez-la avec
+    `pip uninstall open-omniscience` (0.7, ligne 1288 ; les versions précédentes y supprimaient
+    tout le dossier de paquets).
+    La désinstallation ne passe jamais sur un autre disque : tout ce qui, dans un dossier
+    qu’elle supprime, se trouve sur un autre disque ou système de fichiers, est un point de
+    montage ou, sous Windows, est une jonction ou un point de montage de volume, est conservé
+    intact, et l’aperçu et le journal de désinstallation le nomment (0.7, ligne 1289).
+    Votre dossier de données et votre magasin en colonnes eux-mêmes sont effacés en mode
+    sécurisé où qu’ils se trouvent, même sur un autre disque, puisque vous les avez choisis
+    ainsi.
+    Sous Windows, un fichier OneDrive à la demande, un fichier dédupliqué ou un fichier
+    compressé compte comme un fichier ordinaire : l’écrasement sécurisé d’un fichier synchronisé
+    avec le cloud peut n’atteindre que la copie locale, et les copies déjà synchronisées dans le
+    cloud ne sont pas touchées.
     Si vous choisissez un mode qui efface aussi vos données, cet effacement s’exécute après l’arrêt de l’application et consigne ce qu’il a fait dans `.open-omniscience-uninstall.log`, dans votre dossier personnel. Lui aussi n’est complet que si aucun autre programme n’a la base de données ouverte : le journal indique quand un autre programme l’avait encore ouverte, ou quand l’effacement n’a pas pu le vérifier (il ne le peut jamais sous Windows). Un programme qui a la base de données ouverte mais ne détient aucun verrou dessus à ce moment-là ne peut pas être vu, donc la vérification peut le manquer.
 
   **Les deux fonctionnent aussi lorsque l’application est verrouillée, sans la phrase de passe** (0.7, R1032) : l’écran

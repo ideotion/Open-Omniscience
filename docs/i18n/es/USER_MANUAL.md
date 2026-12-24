@@ -1071,7 +1071,16 @@ opcional mediante el extra `[nlp]` de spaCy.)*
   - **Vigilancias**: sus condiciones guardadas de tipo «si ocurre esto, vigilar»: una consulta FTS local + un
     umbral + una ventana. Cuando el corpus incorpora suficientes artículos nuevos que coinciden, aparece una **Pista
     de vigilancia** en Inicio. Solo local, sin notificaciones, sin red, sin telemetría;
-    crear / activar / editar / eliminar, con un historial de coincidencias.
+    crear / activar / editar / eliminar, con un historial de coincidencias. **«Nuevos desde la
+    última activación de la vigilancia» cuenta los artículos añadidos a su biblioteca desde
+    entonces.** Una vez que una vigilancia se ha activado, un artículo actualizado en su sitio
+    (una página de Wikipedia, una ley, un riesgo o una serie estadística que cambió) conserva su
+    lugar y no cuenta como nuevo, así que una revisión por sí sola no vuelve a activarla. Antes
+    de su primera activación, después de editar su consulta o sus filtros, o si procede de una
+    copia de seguridad fusionada (sus activaciones anteriores se conservan), cada coincidencia
+    cuenta como nueva. El texto emergente de esa cifra en el cálculo exacto de la tarjeta dice
+    lo mismo. Una vigilancia que se activó por última vez antes de la versión 0.7.0 conservó una
+    marca más antigua, así que para ella esto rige a partir de su primera activación en 0.7.0.
 
 Cada cifra es un agregado real con su tamaño de muestra y una advertencia. Consulte
 [`docs/USER_MANUAL.md`](USER_MANUAL.md). Para ajustar qué palabras clave aparecen, use el
@@ -2125,6 +2134,31 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
     destruirlos); la carpeta de la aplicación se deja en su sitio para que la borre manualmente. Equivale a
     `./install.sh --uninstall` o al icono de escritorio **“Desinstalar Open Omniscience”** (Uninstall Open Omniscience) que el
     instalador crea junto a los dos lanzadores de la aplicación.
+    Los modos que borran la carpeta de la aplicación solo la borran cuando es la carpeta de
+    instalación propia de la aplicación. Es decir: contiene el `install.sh` de la aplicación, su
+    código y un `pyproject.toml` que nombra `open-omniscience`; no es, ni contiene, una carpeta
+    de paquetes de Python ni otro entorno de Python; no está dentro de la carpeta de una
+    instalación de Python; y no es, ni contiene, su carpeta personal ni la raíz de una unidad.
+    En caso contrario, la carpeta se conserva. También se conserva el entorno virtual que hay en
+    ella, salvo que la carpeta cumpla todas estas condiciones: contiene los archivos propios de
+    la aplicación; no es una carpeta de paquetes de Python, ni está dentro de una, ni contiene
+    una; y no es, ni contiene, su carpeta personal ni la raíz de una unidad. La vista previa y
+    el resultado dicen por qué (mientras la aplicación está bloqueada no hay vista previa: lo
+    dice el resultado). Un `.venv` que es un enlace se elimina como enlace: el entorno virtual
+    al que apunta solo se borra cuando está dentro de la carpeta de la aplicación que se está
+    borrando. Si instaló la aplicación con pip desde un wheel o un archivo de código fuente de
+    la página Releases, elimínela con `pip uninstall open-omniscience` (0.7, fila 1288; las
+    versiones anteriores borraban allí toda la carpeta de paquetes).
+    La desinstalación nunca pasa a otro disco: todo lo que, dentro de una carpeta que elimina,
+    esté en otro disco o sistema de archivos, sea un punto de montaje o, en Windows, sea una
+    unión (junction) o un punto de montaje de volumen se conserva intacto, y la vista previa y
+    el registro de desinstalación lo nombran (0.7, fila 1289).
+    Su carpeta de datos y su almacén columnar en sí se borran en el modo seguro estén donde
+    estén, incluso en otro disco, ya que usted los eligió así.
+    En Windows, un marcador de posición de OneDrive, un archivo deduplicado o uno comprimido
+    cuentan como un archivo normal: es posible que la sobrescritura segura de un archivo
+    sincronizado con la nube solo alcance la copia local, y las copias ya sincronizadas con la nube no se
+    tocan.
     Si elige un modo que también borra sus datos, ese borrado se ejecuta después de que la aplicación se haya detenido y registra lo que hizo en `.open-omniscience-uninstall.log`, en su carpeta personal. También él solo es completo cuando ningún otro programa tiene la base de datos abierta: el registro dice cuándo otro programa aún la tenía abierta, o cuándo el borrado no pudo comprobarlo (en Windows nunca puede). Un programa que tiene la base de datos abierta pero no tiene ningún bloqueo sobre ella en ese momento no se puede ver, así que la comprobación puede pasarlo por alto.
 
   **Ambas funcionan también mientras la aplicación está bloqueada, sin la frase de contraseña** (0.7, R1032): la

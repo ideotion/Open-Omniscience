@@ -1040,7 +1040,15 @@ opsional melalui komponen tambahan spaCy `[nlp]`.)*
   - **Pemantauan** — kondisi "jika-ini-maka-pantau" yang Anda simpan: kueri FTS lokal + sebuah
     ambang batas + sebuah jendela. Ketika korpus memperoleh cukup banyak artikel baru yang cocok, sebuah **Petunjuk
     pemantauan** muncul di Beranda. Hanya lokal, tanpa notifikasi, tanpa jaringan, tanpa telemetri;
-    buat / aktifkan / sunting / hapus, dengan riwayat kecocokan.
+    buat / aktifkan / sunting / hapus, dengan riwayat kecocokan. **"Baru sejak pantauan terakhir
+    terpicu" menghitung artikel yang ditambahkan ke pustaka Anda sejak saat itu.** Setelah sebuah
+    pantauan pernah terpicu, artikel yang diperbarui di tempat (halaman Wikipedia, undang-undang, bahaya,
+    atau seri statistik yang berubah) tetap di tempatnya dan tidak dihitung sebagai baru, jadi revisi saja
+    tidak memicunya lagi. Sebelum pemicuan pertamanya, setelah kueri atau filternya diubah, atau jika
+    pantauan itu berasal dari cadangan yang digabungkan (pemicuan sebelumnya tetap disimpan), setiap
+    kecocokan dihitung sebagai baru. Keterangan hover pada angka itu di perhitungan persis kartu
+    menyatakan hal yang sama. Pantauan yang terakhir terpicu sebelum versi 0.7.0 menyimpan penanda yang
+    lebih lama, jadi untuk pantauan itu hal ini berlaku sejak pemicuan pertamanya di 0.7.0.
 
 Setiap angka adalah agregat nyata beserta ukuran sampel dan catatan kehati-hatiannya. Lihat
 [`docs/USER_MANUAL.md`](USER_MANUAL.md). Untuk mengatur kata kunci mana yang muncul, gunakan
@@ -2092,6 +2100,27 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
     memusnahkannya); folder aplikasi dibiarkan di tempatnya untuk dihapus secara manual. Setara dengan
     `./install.sh --uninstall` atau ikon desktop **“Copot Open Omniscience” (“Uninstall Open Omniscience”)** yang dibuat
     pemasang di samping dua peluncur aplikasi.
+    Mode yang menghapus folder aplikasi hanya menghapusnya bila folder itu adalah folder pemasangan milik
+    aplikasi sendiri. Artinya, folder itu berisi `install.sh` aplikasi, kodenya, dan sebuah `pyproject.toml`
+    yang menyebut `open-omniscience`; folder itu bukan, dan tidak berisi, folder paket Python atau lingkungan
+    Python lain; tidak berada di dalam folder suatu instalasi Python; dan bukan, serta tidak berisi, folder
+    rumah Anda atau akar sebuah drive. Jika tidak demikian, folder itu dipertahankan. Virtualenv di dalamnya
+    juga dipertahankan, kecuali bila folder itu berisi berkas milik aplikasi sendiri, bukan folder paket Python,
+    tidak berada di dalamnya dan tidak berisi folder semacam itu, serta bukan dan tidak berisi folder rumah
+    Anda atau akar sebuah drive. Pratinjau dan hasilnya menyatakan alasannya (saat aplikasi terkunci
+    tidak ada pratinjau: hasilnya yang menyatakannya). `.venv` yang berupa tautan dihapus sebagai tautan:
+    virtualenv yang ditunjuknya hanya ikut terhapus bila berada di dalam folder aplikasi yang sedang dihapus.
+    Jika Anda memasang aplikasi dengan pip dari wheel atau arsip sumber di halaman Releases, hapus dengan
+    `pip uninstall open-omniscience` (0.7, baris 1288; rilis sebelumnya menghapus seluruh folder paket
+    di sana).
+    Pencopotan tidak pernah masuk ke disk lain: apa pun di dalam folder yang dihapusnya yang berada di disk atau
+    sistem berkas lain, yang merupakan titik kait (mount point), atau yang di Windows merupakan junction atau titik
+    kait volume, dipertahankan tanpa disentuh, dan pratinjau serta log pencopotan menyebutkannya (0.7, baris 1289).
+    Folder data dan penyimpanan kolom Anda sendiri dihapus dalam mode Aman di mana pun letaknya, bahkan di disk lain,
+    karena Anda sendiri yang memilihnya.
+    Di Windows, placeholder OneDrive, berkas yang dideduplikasi, atau berkas terkompresi dihitung sebagai berkas biasa:
+    penimpaan mode Aman atas berkas yang disinkronkan ke cloud mungkin hanya menjangkau salinan lokal, dan salinan yang
+    sudah disinkronkan ke cloud tidak disentuh.
     Jika Anda memilih mode yang juga menghapus data Anda, penghapusan itu berjalan setelah aplikasi berhenti dan mencatat apa yang dilakukannya di `.open-omniscience-uninstall.log` di folder rumah Anda. Penghapusan itu juga hanya lengkap bila tidak ada program lain yang membuka basis data: log menyatakan kapan program lain masih membukanya, atau kapan penghapusan tidak dapat memeriksanya (di Windows tidak pernah bisa). Program yang membuka basis data tetapi tidak memegang kunci apa pun padanya pada saat itu tidak dapat terlihat, jadi pemeriksaan dapat melewatkannya.
 
   **Keduanya juga berfungsi saat aplikasi terkunci, tanpa frasa sandi** (0.7, R1032): layar

@@ -1043,7 +1043,15 @@ opcional, via o extra `[nlp]` do spaCy.)*
   - **Monitoramentos** — suas condições salvas do tipo "se isto, então vigiar": uma consulta FTS local + um
     limiar + uma janela. Quando o corpus ganha artigos novos correspondentes suficientes, uma **pista de
     monitoramento** (watch Lead) aparece no Início. Somente local, sem notificações, sem rede, sem telemetria;
-    criar / ativar / editar / excluir, com um histórico de correspondências.
+    criar / ativar / editar / excluir, com um histórico de correspondências. **"Novos desde o
+    último disparo da vigilância" conta os artigos adicionados à sua biblioteca desde então.** Depois que um
+    monitoramento já disparou, um artigo atualizado no lugar (uma página da Wikipédia, uma lei, um risco ou uma
+    série estatística que mudou) mantém o seu lugar e não conta como novo, por isso uma revisão sozinha não o
+    dispara de novo. Antes do primeiro disparo, depois de editar a consulta ou os filtros, ou quando ele veio
+    de um backup mesclado (que mantém os disparos anteriores), cada correspondência conta como nova. O texto
+    ao passar o mouse sobre esse número, no cálculo exato do cartão, diz o mesmo. Um monitoramento cujo último
+    disparo foi antes da versão 0.7.0 guardou uma marca mais antiga; para ele, portanto, isto vale a partir do
+    seu primeiro disparo na 0.7.0.
 
 Todo número é um agregado real com seu tamanho de amostra e um aviso. Veja
 [`docs/USER_MANUAL.md`](USER_MANUAL.md). Para ajustar quais palavras-chave aparecem, use o
@@ -2096,6 +2104,26 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
     destruí-los); a pasta do app fica no lugar para ser excluída manualmente. Equivale a
     `./install.sh --uninstall` ou ao ícone **“Desinstalar o Open Omniscience” [Uninstall Open Omniscience]** na área de trabalho que o
     instalador cria ao lado dos dois atalhos do app.
+    Os modos que excluem a pasta do app só a excluem quando ela é a pasta de instalação do próprio app. Ou seja:
+    ela contém o `install.sh` do app, o código dele e um `pyproject.toml` que nomeia `open-omniscience`; não é,
+    nem contém, uma pasta de pacotes Python ou outro ambiente Python; não fica dentro da pasta de uma instalação
+    do Python; e não é, nem contém, a sua pasta pessoal ou a raiz de uma unidade. Caso contrário, a pasta é
+    mantida. O virtualenv dentro dela também é mantido, a menos que a pasta contenha os arquivos do próprio app,
+    não seja uma pasta de pacotes Python, não fique dentro de uma nem contenha uma, e não seja nem contenha a sua
+    pasta pessoal ou a raiz de uma unidade. A prévia e o resultado dizem o motivo (enquanto o app está bloqueado
+    não há prévia: é o resultado que o diz). Um `.venv` que é um link é removido como link: o virtualenv para o
+    qual ele aponta só é removido quando está dentro da pasta do app que está sendo excluída.
+    Se você instalou o app com pip a partir de um wheel ou de um arquivo de código-fonte da página Releases,
+    remova-o com `pip uninstall open-omniscience` (0.7, linha 1288; as versões anteriores excluíam a pasta de
+    pacotes inteira nesse caso).
+    A desinstalação nunca passa para outro disco: tudo o que, dentro de uma pasta que ela remove, estiver em outro
+    disco ou sistema de arquivos, for um ponto de montagem ou, no Windows, for uma junção (junction) ou um ponto de
+    montagem de volume é mantido intacto, e a prévia e o registro de desinstalação o nomeiam (0.7, linha 1289).
+    A sua pasta de dados e o seu armazenamento colunar em si são apagados no modo seguro onde quer que estejam, mesmo
+    em outro disco, pois foi você quem os escolheu.
+    No Windows, um espaço reservado do OneDrive, um arquivo desduplicado ou um arquivo compactado conta como um arquivo
+    comum: a sobrescrita do modo seguro em um arquivo sincronizado com a nuvem pode alcançar apenas a cópia local, e as
+    cópias já sincronizadas com a nuvem não são tocadas.
     Se escolher um modo que também apaga os seus dados, esse apagamento corre depois de a aplicação parar e regista o que fez em `.open-omniscience-uninstall.log`, na sua pasta pessoal. Também ele só é completo quando nenhum outro programa tem a base de dados aberta: o registo diz quando outro programa ainda a tinha aberta, ou quando o apagamento não conseguiu verificá-lo (em Windows nunca consegue). Um programa que tem a base de dados aberta mas não detém nenhum bloqueio sobre ela nesse momento não pode ser visto, por isso a verificação pode não o detetar.
 
   **Ambas também funcionam enquanto o app está bloqueado, sem a frase-senha** (0.7, R1032): a

@@ -1050,7 +1050,17 @@ optional über das spaCy-Extra `[nlp]`.)*
   - **Beobachtungen** – Ihre gespeicherten „Wenn-dies-dann-beobachten“-Bedingungen: eine lokale FTS-Abfrage + ein
     Schwellenwert + ein Zeitfenster. Wenn der Korpus genug neue passende Artikel hinzugewinnt, erscheint eine **Beobachtungs-Spur**
     auf der Startseite. Nur lokal, keine Benachrichtigungen, kein Netzwerk, keine Telemetrie;
-    anlegen / aktivieren / bearbeiten / löschen, mit einem Trefferverlauf.
+    anlegen / aktivieren / bearbeiten / löschen, mit einem Trefferverlauf. **„Neu seit dem
+    letzten Auslösen der Beobachtung“ zählt Artikel, die seitdem zu Ihrer Bibliothek
+    hinzugekommen sind.** Nachdem eine Beobachtung ausgelöst hat, behält ein an Ort und Stelle
+    aktualisierter Artikel (eine geänderte Wikipedia-Seite, ein Gesetz, eine Gefahrenmeldung
+    oder eine Statistikreihe) seinen Platz und zählt nicht als neu; eine Überarbeitung allein
+    löst die Beobachtung also nicht erneut aus. Vor dem ersten Auslösen, nach einer Änderung der
+    Abfrage oder der Filter oder wenn sie aus einer zusammengeführten Sicherung stammt (ihre
+    früheren Auslösungen bleiben dabei erhalten), zählt jeder Treffer als neu. Der Hover-Text zu
+    dieser Zahl in der genauen Rechnung der Karte sagt dasselbe. Eine Beobachtung, die zuletzt
+    vor Version 0.7.0 ausgelöst hat, hat eine ältere Markierung behalten; für sie gilt dies
+    daher ab ihrem ersten Auslösen in 0.7.0.
 
 Jede Zahl ist ein echtes Aggregat mit ihrer Stichprobengröße und einem Vorbehalt. Siehe
 [`docs/USER_MANUAL.md`](USER_MANUAL.md). Um festzulegen, welche Schlüsselwörter erscheinen, verwenden Sie den
@@ -2105,6 +2115,33 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
     sie zu vernichten); der App-Ordner bleibt bestehen und muss von Hand gelöscht werden. Gleichwertig mit
     `./install.sh --uninstall` oder dem Desktop-Symbol **„Open Omniscience deinstallieren“** (Uninstall Open Omniscience), das das
     Installationsprogramm neben den beiden App-Startern anlegt.
+    Die Modi, die den App-Ordner löschen, löschen ihn nur, wenn er der eigene
+    Installationsordner der App ist. Das heißt: Er enthält die `install.sh` der App, ihren Code
+    und eine `pyproject.toml`, die `open-omniscience` nennt; er ist weder ein Python-Paketordner
+    noch eine andere Python-Umgebung und enthält auch nichts davon; er liegt nicht im Ordner
+    einer Python-Installation; und er ist weder Ihr Benutzerordner noch das Stammverzeichnis
+    eines Laufwerks und enthält auch nichts davon. Andernfalls bleibt der Ordner erhalten. Auch
+    die virtuelle Umgebung darin bleibt dann erhalten, es sei denn, der Ordner erfüllt alle
+    diese Bedingungen: Er enthält die eigenen Dateien der App; er ist kein Python-Paketordner,
+    liegt nicht in einem solchen und enthält keinen; und er ist weder Ihr Benutzerordner noch
+    das Stammverzeichnis eines Laufwerks und enthält auch nichts davon. Die Vorschau und das
+    Ergebnis nennen den Grund (während die App gesperrt ist, gibt es keine Vorschau: dann nennt
+    ihn das Ergebnis). Ein `.venv`, das ein Link ist, wird als Link entfernt: Die virtuelle
+    Umgebung, auf die er zeigt, wird nur gelöscht, wenn sie innerhalb des App-Ordners liegt, der
+    gelöscht wird. Wenn Sie die App mit pip aus einem Wheel oder Quellarchiv von der
+    Releases-Seite installiert haben, entfernen Sie sie mit `pip uninstall open-omniscience`
+    (0.7, Zeile 1288; frühere Versionen löschten dort den gesamten Paketordner).
+    Die Deinstallation greift nie auf einen anderen Datenträger über: Alles in einem von ihr
+    entfernten Ordner, was auf einem anderen Datenträger oder Dateisystem liegt, ein
+    Einhängepunkt ist oder unter Windows eine Verbindung (Junction) oder ein
+    Volume-Bereitstellungspunkt ist, bleibt unberührt erhalten, und die Vorschau und das
+    Deinstallationsprotokoll nennen es (0.7, Zeile 1289).
+    Ihr Datenordner und Ihr Spaltenspeicher selbst werden im sicheren Modus gelöscht, wo immer
+    sie liegen, auch auf einem anderen Datenträger, da Sie sie so gewählt haben.
+    Unter Windows gilt ein OneDrive-Platzhalter, eine deduplizierte oder eine komprimierte Datei
+    als gewöhnliche Datei: Das sichere Überschreiben einer mit der Cloud synchronisierten Datei
+    erreicht möglicherweise nur die lokale Kopie, und bereits in die Cloud synchronisierte
+    Kopien werden nicht angetastet.
     Wenn Sie einen Modus wählen, der auch Ihre Daten löscht, läuft diese Löschung, nachdem die App beendet ist, und hält in `.open-omniscience-uninstall.log` in Ihrem Benutzerordner fest, was sie getan hat. Auch sie ist nur vollständig, wenn kein anderes Programm die Datenbank geöffnet hat: Das Protokoll sagt, wenn ein anderes Programm sie noch geöffnet hatte oder wenn die Löschung das nicht prüfen konnte (unter Windows kann sie es nie). Ein Programm, das die Datenbank geöffnet hat, aber in diesem Moment keine Sperre auf ihr hält, ist nicht zu sehen, daher kann die Prüfung es übersehen.
 
   **Beide funktionieren auch, während die App gesperrt ist, ohne die Passphrase** (0.7, R1032): Der
