@@ -141,6 +141,7 @@
     drive_root: "Your data folder is the root of a drive.",
     mount_point: "Your data folder is the top of a mounted drive.",
     shared_folder: "Your data folder also holds files this app did not write.",
+    linked_folder: "Your data folder is a link to a folder elsewhere.",
     unlistable: "The app cannot list your data folder."
   };
 

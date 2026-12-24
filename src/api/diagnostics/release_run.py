@@ -70,15 +70,35 @@ _RELEASE_RUN_JOB = register_job(
 )
 
 
+#: The answer to a start or resume while airplane mode is on. A locale key.
+_AIRPLANE_FIRST = "Airplane mode is on, so the run did not start. Go online first."
+
+
+def _press() -> int:
+    """The engagement count at the person's press: airplane mode engaged later wins over their yes, hours later too.
+
+    The page goes online BEFORE it sends the request, so a switch that is on by now was engaged after the person answered: refused,
+    never read as "nothing since". The count is read first, so an engagement between the two reads is caught by one of them."""
+    from src.ingest import kill_switch_active, kill_switch_epoch
+
+    epoch = kill_switch_epoch()
+    if kill_switch_active():
+        raise HTTPException(status_code=409, detail=_AIRPLANE_FIRST)
+    return epoch
+
+
 @router.post("/release-run")
 def release_run_start(body: ReleaseRunBody) -> JSONResponse:
     """Start the 0.4 release acceptance run as a BACKGROUND job. Returns immediately;
-    poll ``/release-run/status`` (or the task manager). 409-free: an already-running
-    run is returned with ``started:false``. The destination is validated up front (400):
+    poll ``/release-run/status`` (or the task manager). An already-running
+    run is returned with ``started:false``; 409 while airplane mode is on. The destination is validated up front (400):
     a separate, writable directory that does not overlap the live data dir."""
     from src.monitoring.p0_validation import validate_dest_dir
     from src.monitoring.release_run import PROFILES
 
+    if _RELEASE_RUN_JOB.status().get("state") == "running":
+        return JSONResponse({"started": False, "job": _p0_scrub(_RELEASE_RUN_JOB.status())})
+    press_epoch = _press()
     if not body.passphrase:
         raise HTTPException(status_code=400, detail="a backup passphrase is required")
     try:
@@ -92,7 +112,7 @@ def release_run_start(body: ReleaseRunBody) -> JSONResponse:
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=http_detail(exc, "", body.passphrase, withheld=UNREADABLE_TEXT)) from None
     try:
-        job = _RELEASE_RUN_JOB.start(**body.model_dump())
+        job = _RELEASE_RUN_JOB.start(press_epoch=press_epoch, **body.model_dump())
         return JSONResponse({"started": True, "job": _p0_scrub(job)})
     except RuntimeError:
         return JSONResponse({"started": False, "job": _p0_scrub(_RELEASE_RUN_JOB.status())})
@@ -172,19 +192,20 @@ def release_run_resume(body: ResumeBody | None = None) -> JSONResponse:
     measured phase kept, the backup and the restore never redone once they finished (a
     restore that failed or was not committed is retaken, and needs the passphrase), the
     soak started as a NEW stretch because the bar is continuous. 400 when there is nothing
-    to resume or the passphrase is still needed (the detail says which); 409-free like start."""
+    to resume or the passphrase is still needed (the detail says which); 409 while airplane mode is on, like start."""
     from src.monitoring.release_run import resume_preflight
 
     st = _RELEASE_RUN_JOB.status()
     if st.get("state") == "running":
         return JSONResponse({"started": False, "reason": "a run is in progress", "job": _p0_scrub(st)})
+    press_epoch = _press()  # a resume is a new press
     passphrase = (body.passphrase if body else "") or ""
     try:
         plan = resume_preflight(passphrase)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=http_detail(exc, "", passphrase, withheld=UNREADABLE_TEXT)) from None
     try:
-        job = _RELEASE_RUN_JOB.start(resume=True, passphrase=passphrase)
+        job = _RELEASE_RUN_JOB.start(resume=True, press_epoch=press_epoch, passphrase=passphrase)
         return JSONResponse({"started": True, "resume": _p0_scrub(plan), "job": _p0_scrub(job)})
     except RuntimeError:
         return JSONResponse({"started": False, "job": _p0_scrub(_RELEASE_RUN_JOB.status())})

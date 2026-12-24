@@ -108,10 +108,11 @@ KEYS_PENDING_RE = (
 )
 
 
-def keys_folder_state(keys_dir: Path) -> str:
+def keys_folder_state(keys_dir: Path, *, ignore=None) -> str:
     """R806 (2): ``absent``, ``app`` (a real folder holding only :data:`APP_KEY_NAMES` and a real ``.pending`` folder holding
     only private copies), ``foreign`` (anything else: a link, a junction, a file, an entry the app does not write) or
-    ``unlisted`` (it, or its ``.pending``, could not be listed: R798, "could not check"). Never follows a link; never raises."""
+    ``unlisted`` (it, or its ``.pending``, could not be listed: R798, "could not check"). Never follows a link; never raises. ``ignore``: a test of an entry's path that is passed over (the installer
+    scripts' question only, src/safety/script_uninstall_data.py)."""
     import stat as _stat
 
     def kind(p: Path) -> str:
@@ -143,6 +144,8 @@ def keys_folder_state(keys_dir: Path) -> str:
         except OSError:
             return "unlisted"
         for name in names:
+            if ignore is not None and ignore(keys_dir / name):
+                continue
             if name == KEYS_PENDING:
                 if kind(keys_dir / name) != "dir":
                     return "foreign"
@@ -344,9 +347,34 @@ def _same(a: Path, b: Path) -> bool:
         return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
 
 
+def _leads_elsewhere(folder: Path) -> bool:
+    """Whether the folder's own name is a link or a junction (a link higher up its path does not count). Read on the
+    path as written: taking ``..`` out of it as text would name another folder when it follows a link."""
+    return os.path.normcase(os.path.realpath(folder)) != os.path.normcase(os.path.join(os.path.realpath(folder.parent), folder.name))
+
+
+def _default_is_a_link(base: Path) -> bool:
+    """Whether ``base`` is the default location (no ``OO_DATA_DIR``) and that name leads to a folder elsewhere (row 1352)."""
+    from src.paths import data_dir_path
+
+    if os.getenv("OO_DATA_DIR"):
+        return False
+    default = data_dir_path()
+    return _same(base, default) and _leads_elsewhere(default)
+
+
+def _in_mount_table(real: Path) -> bool:
+    """Whether the system's mount table lists the folder: a folder of the same disk mounted there (a bind mount) shows no other
+    device number, so ``os.path.ismount`` does not see it (rows 1326 and 1352)."""
+    from src.safety import uninstall
+
+    return os.fspath(real) in uninstall._mount_points()
+
+
 def chosen_by_app(base: Path) -> bool:
     """Whether the app chose this folder itself: the first-launch step's ``OOS data`` folder, or the default location (no
-    ``OO_DATA_DIR``), which is a folder of the app's own name."""
+    ``OO_DATA_DIR``), which is a folder of the app's own name, unless that name is a link or a junction to a folder elsewhere
+    (row 1352)."""
     from src.safety.data_location import DATA_SUBDIR
 
     try:
@@ -358,9 +386,10 @@ def chosen_by_app(base: Path) -> bool:
     if os.getenv("OO_DATA_DIR"):
         return False
     try:
-        from src.paths import data_dir
+        from src.paths import data_dir_path
 
-        return _same(base, data_dir())
+        default = data_dir_path()  # not data_dir(): that one refuses once an erase has started on the folder (row 1352)
+        return _same(base, default) and not _default_is_a_link(base)
     except Exception:  # noqa: BLE001 - an unanswerable question is answered "not chosen": the erase then keeps to the app's names
         return False
 
@@ -443,7 +472,7 @@ def _folder_scope(base: Path) -> dict:
             reason = "home_folder"
     if reason is None:
         try:
-            if os.path.ismount(real):
+            if os.path.ismount(real) or _in_mount_table(real):
                 reason = "mount_point"
         except (OSError, ValueError):
             pass
@@ -454,6 +483,8 @@ def _folder_scope(base: Path) -> dict:
             reason = "unlistable"
         elif other:
             reason = "shared_folder"
+            if _default_is_a_link(base) and _scan_for_other(os.scandir(real), owned_spec()) is False:
+                reason = "linked_folder"  # nothing in it but the app's names, and yet not a folder the app may remove whole
     return {"broad": reason is not None, "reason": reason}
 
 
@@ -465,6 +496,7 @@ REASON_TEXT = {
     "drive_root": "the root of a drive",
     "mount_point": "the top of a mounted drive",
     "shared_folder": "a folder that also holds files this app did not write",
+    "linked_folder": "a link to a folder elsewhere",
     "unlistable": "a folder the app cannot list",
 }
 

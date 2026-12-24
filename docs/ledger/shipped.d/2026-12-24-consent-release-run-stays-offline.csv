@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-24,consent/network,Row 1410: the release run no longer turns airplane mode off again,shipped,PR pending,src/monitoring/release_run.py; src/api/system.py; src/api/diagnostics/release_run.py; src/static/app-diagnostics.js; tests/test_release_run_stays_offline.py,"Its arming step, hours after the press, cleared the kill switch whatever had happened since. It now compares the engagement count read at the press; engaged since, it stays offline and the soak and probes are skipped with the reason."

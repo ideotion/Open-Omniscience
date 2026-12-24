@@ -21,6 +21,7 @@ platform cannot supply are returned as ``null`` (honest "unknown", never a guess
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import time
@@ -317,12 +318,7 @@ def set_network_mode(payload: dict) -> dict:
     immediately; one already-in-flight HTTP request may still complete (an
     open socket cannot be honestly un-sent) — the UI says so.
     """
-    from src.ingest import (
-        activate_kill_switch,
-        clear_kill_switch,
-        kill_switch_active,
-        note_operator_crossed_online,
-    )
+    from src.ingest import activate_kill_switch, clear_kill_switch, note_operator_crossed_online
 
     online = bool(payload.get("online"))
     if online:
@@ -333,6 +329,48 @@ def set_network_mode(payload: dict) -> dict:
         note_operator_crossed_online()
     else:
         activate_kill_switch()
+    return _follow_network_mode(online)
+
+
+def go_online_unless_stopped_since(epoch: int) -> dict | None:
+    """Go online for a decision made EARLIER (``epoch`` = :func:`src.ingest.kill_switch_epoch` read at the press), as
+    :func:`set_network_mode` does; ``None``, with nothing opened or started, when airplane mode was engaged at any time since.
+
+    For a job that opens the network long after the person agreed to it (the release run, hours of backup and restores later): the
+    person's later word wins. It then does what the toggle does, and clears the switch only this once."""
+    from src.ingest import clear_kill_switch_unless_engaged_since, note_operator_crossed_online
+
+    if not clear_kill_switch_unless_engaged_since(epoch):
+        return None
+    note_operator_crossed_online()
+    return _follow_network_mode(True)
+
+
+def stand_down(reason: str) -> None:
+    """Undo an unattended arming the person stopped by going offline: its log is disarmed with ``reason`` and its qualification
+    drain, the collector and the Wikipedia lane are stopped. The switch is theirs and is not touched: when they are online again, or
+    come back while this stops things, what going online starts is started (their own start may have found the old loop still ending)."""
+    from src.ingest import kill_switch_active
+    from src.monitoring import expedition
+
+    if kill_switch_active():
+        _follow_network_mode(False)
+        with contextlib.suppress(Exception):  # the drain is a job of its own; a refused cancel leaves it behind the engaged switch
+            from src.api.source_management import _BULK_QUALIFICATION_JOB
+
+            _BULK_QUALIFICATION_JOB.cancel()
+        if not kill_switch_active():
+            _follow_network_mode(True)
+    try:
+        expedition.disarm(reason)
+    except Exception as exc:  # noqa: BLE001 - the log must never decide what the network does
+        log_failure(_LOG, "unattended log: could not be disarmed", exc, level=logging.WARNING)
+
+
+def _follow_network_mode(online: bool) -> dict:
+    """What follows the switch once it is set: the collector and the Wikipedia lane start or stop, and the crossing is recorded."""
+    from src.ingest import kill_switch_active
+
     # Online ⟺ collecting (maintainer 2026-06-18): crossing online immediately
     # starts the continuous background collector (articles + markets/indices +
     # calendars + watched Wikipedia + …); crossing offline (airplane) stops it —
@@ -492,19 +530,34 @@ def unattended_start(payload: dict | None = None) -> dict:
     off explicitly. The decision and its basis are always recorded in the log, so a run
     that declined to qualify says so rather than looking like one that simply found
     nothing to do."""
-    payload = payload or {}
-    force = payload.get("qualify")
-    note = str(payload.get("note") or "")[:200]
-
-    from src.database.session import session_scope
-    from src.ingest import clear_kill_switch, kill_switch_active, note_operator_crossed_online
-    from src.monitoring import expedition
+    from src.ingest import clear_kill_switch, note_operator_crossed_online
 
     # 1. Online. Same two calls the top-bar toggle makes, in the same order, so the
     #    consent semantics and the crossed-online record are identical -- this button
     #    is a composition of the ruled path, never a second way in.
     clear_kill_switch()
     note_operator_crossed_online()
+    return arm_unattended(payload)
+
+
+def arm_unattended(payload: dict | None = None, *, epoch: int | None = None) -> dict:
+    """Everything the unattended start does after going online. It never touches the kill switch, so a job that calls it later than
+    the person's press (the release run) cannot undo an airplane mode engaged in between. Such a job gives the ``epoch`` it read at
+    the press: engaged since, no step still to come is started, and the answer says ``armed: false``."""
+    payload = payload or {}
+    force = payload.get("qualify")
+    note = str(payload.get("note") or "")[:200]
+
+    from src.database.session import session_scope
+    from src.ingest import kill_switch_active, kill_switch_engaged_since
+    from src.monitoring import expedition
+
+    def stopped() -> bool:
+        return epoch is not None and kill_switch_engaged_since(epoch)
+
+    not_armed = {"armed": False, "online": False, "reason": "airplane_mode_turned_on"}
+    if stopped():
+        return not_armed
 
     # 2. Collection. Idempotent; gated exactly like the network toggle.
     collecting = None
@@ -527,6 +580,8 @@ def unattended_start(payload: dict | None = None) -> dict:
         safety = {**safety, "safe": bool(force), "basis": "operator override",
                   "reason": f"operator set qualify={bool(force)} explicitly"}
 
+    if stopped():  # that read can take minutes on a large library
+        return not_armed
     qualification = {"started": False, "reason": safety["reason"]}
     if safety["safe"]:
         try:

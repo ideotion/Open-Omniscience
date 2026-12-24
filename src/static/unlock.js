@@ -328,7 +328,7 @@
       const segShort = Math.max(n(seg.partially_overwritten) + n(seg.not_overwritten) + n(seg.left),
         (seg.corpus === "not_overwritten" || seg.corpus === "partially_overwritten") ? 1 : 0);
       const shapedN = Object.keys(shaped).filter((f) => n(shaped[f]) > 0).reduce((a, f) => a + n(shaped[f]), 0);
-      return (r.other_holder || "unknown") === "none" && n(r.unlisted_folders) === 0 && n(r.partially_overwritten) === 0
+      return (r.other_holder || "unknown") === "none" && n(r.unlisted_folders) === 0 && !(Array.isArray(r.mounts_left) && r.mounts_left.length) && n(r.partially_overwritten) === 0
         && n(r.not_overwritten) === 0 && !back && !notRemoved && r.keys_link !== true
         && !((r.not_removed || []).length > 0 || n(r.keys_left) > 0) && !shapedN
         && !(Array.isArray(r.hf_token_left) && r.hf_token_left.length) && !n(lf.left) && !n(lf.refused) && !n(lf.keys)
@@ -371,6 +371,10 @@
           + (left.length ? " " + t("These are still in it, so the erase of the logs is not complete: remove them by hand.") + " " + names(left) : "")
           + (kept.length ? " " + t("Not the app’s, left untouched:") + " " + names(kept) : ""));
       }
+      // Row 1326: what is mounted inside the data folder from another place, left alone and named (at most 20, then how many more)
+      const mountsLeft = Array.isArray(r.mounts_left) ? r.mounts_left.map(String) : [];
+      if (mountsLeft.length) lines.push(t("These are mounted inside the data folder from another place, so the erase did not remove them. It erased in them only files it knows by the app’s own names: check them by hand.") + " \u2066" + mountsLeft.slice(0, 20).join(", ") + "\u2069"
+        + (mountsLeft.length > 20 ? " " + tfl("+ {n} more (not shown)", { n: String(mountsLeft.length - 20) }) : ""));
       if (r.drive_lost === true) lines.push(t("The data drive disconnected during the erase: it was only partially erased, and what was left on it could not be checked."));
       const enc = {
         encrypted: "The main database was encrypted, and its key was destroyed.",
