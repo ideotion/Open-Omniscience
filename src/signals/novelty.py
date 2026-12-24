@@ -22,9 +22,13 @@ Pure: an incremental in-memory index of shingle hashes; no DB, no network, unit-
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
+from datetime import datetime
+from itertools import groupby
 
 from src.signals.near_dup import shingles
+from src.utils.publish_day import is_day_only
 
 _CAVEAT = (
     "Novelty is the share of a document's word-shingles not already in the corpus — "
@@ -96,3 +100,34 @@ def novelty_scores(documents: list[tuple[str, str]], *, k: int = 5) -> dict[str,
     """
     index = NoveltyIndex(k=k)
     return {doc_id: index.measure_and_add(text) for doc_id, text in documents}
+
+
+def novelty_scores_by_day(
+    documents: list[tuple[str, str, datetime]], *, k: int = 5
+) -> dict[str, NoveltyResult | None]:
+    """:func:`novelty_scores` for ``[(id, text, when), ...]``, oldest first, where ``when`` can be a day without a time.
+
+    Within one day a day-only document has no known place. Each document is measured twice: against what certainly came
+    before it, and against that plus every same-day document that MAY have come before it. Equal: that is its novelty, whatever
+    the order was. Different: the answer depends on an order nobody knows, and the document maps to None.
+    """
+    seen: set[int] = set()
+    out: dict[str, NoveltyResult | None] = {}
+    for _day, group in groupby(documents, key=lambda d: d[2].date()):
+        day = [(doc_id, shingles(text, k), is_day_only(when)) for doc_id, text, when in group]
+        everyone = Counter(s for _id, sh, _only in day for s in sh)
+        untimed = Counter(s for _id, sh, only in day if only for s in sh)
+        before = set(seen)  # prior days, then this day's timed documents in their own order
+        for doc_id, sh, only in day:
+            if not sh:
+                out[doc_id] = NoveltyResult(ratio=None, n_shingles=0, new_shingles=0)
+                continue
+            certain = seen if only else before
+            new = [s for s in sh if s not in certain]
+            unsure = sum(1 for s in new if (everyone[s] > 1 if only else untimed[s] > 0))
+            out[doc_id] = None if unsure else NoveltyResult(ratio=len(new) / len(sh), n_shingles=len(sh), new_shingles=len(new))
+            if not only:
+                before |= sh
+        for _id, sh, _only in day:
+            seen |= sh
+    return out

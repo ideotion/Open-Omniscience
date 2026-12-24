@@ -25,7 +25,8 @@ from sqlalchemy import func
 from src.database.models import Article, Source
 from src.database.source_lookup import source_for_domain
 from src.integrity.actors import corpus_actors
-from src.signals.novelty import novelty_scores
+from src.signals.novelty import novelty_scores_by_day
+from src.utils.publish_day import order_note
 
 _PROFILE_DAYS = 30
 _MAX_ARTICLES = 2000
@@ -79,20 +80,26 @@ def source_profile(session, source_name: str, *, days: int = _PROFILE_DAYS) -> d
     # Novelty of this source's pieces against the *whole* recent corpus (oldest-first),
     # so a source that mostly reposts what others already published scores low.
     corpus = (
-        session.query(Article.id, Article.source_id, Article.content, Article.title)
+        session.query(Article.id, Article.content, Article.title, Article.published_at, Article.created_at, Article.url,
+                      Article.canonical_url)
         .filter(func.coalesce(Article.published_at, Article.created_at) >= cutoff)
         .order_by(func.coalesce(Article.published_at, Article.created_at).asc())
         .limit(_MAX_ARTICLES)
         .all()
     )
-    docs = [(str(aid), (content or title or "")) for aid, _sid, content, title in corpus]
-    scores = novelty_scores(docs)
+    # An article that gives a day but no time cannot be placed among its day's articles, so whether its wording was new or an
+    # echo can depend on an order nobody knows. Those are left out of the mean and counted (src/utils/publish_day.py).
+    scores = novelty_scores_by_day(
+        [(str(aid), content or title or "", pub or created) for aid, content, title, pub, created, _u, _c in corpus]
+    )
     own_ids = {str(a.id) for a in arts}
-    ratios = [r for i in own_ids if i in scores and (r := scores[i].ratio) is not None]
+    ratios = [r for i in own_ids if (s := scores.get(i)) is not None and (r := s.ratio) is not None]
     mean_novelty = sum(ratios) / len(ratios) if ratios else None
     dimensions["novelty"] = {
         "mean_ratio": None if mean_novelty is None else round(mean_novelty, 3),
         "n": len(ratios),
+        "n_order_unknown": sum(1 for i in own_ids if i in scores and scores[i] is None),
+        "order_note": order_note([(pub, (url, canonical)) for _a, _t, _ti, pub, _cr, url, canonical in corpus]),
         "method": "mean share of word-shingles new to the corpus across this source's recent articles",
         "caveat": (
             "Originality vs derivation, not truth or quality. A low ratio means this "

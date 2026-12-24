@@ -2655,6 +2655,12 @@
       catch (e) { toast(e.message, "err"); }
     }
 
+    // The articles left out of the novelty mean because a same-day article without a time could have come first, and why.
+    function _profileOrderNote(nv) {
+      const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((x, v) => x.replace(/\{(\w+)\}/g, (m, k) => (k in v ? v[k] : m)));
+      return (nv.n_order_unknown ? `<br>${esc(tf("Articles left out because their order within a day is not known: {n}.", {n: nv.n_order_unknown}))}` : "")
+        + (nv.order_note ? `<div class="hint">${esc(tf(nv.order_note.template, nv.order_note.vars))}</div>` : "");
+    }
     async function loadProfile() {
       const src = $("prof-source").value.trim(); if (!src) return;
       const out = $("profile-out");
@@ -2669,7 +2675,7 @@
         out.innerHTML =
           `<p class="hint"><b>No composite score</b> — these are independent measured dimensions you weigh yourself.</p>` +
           dim("Coordination", co.is_member ? `Member of ${co.actors.length} detected actor(s).` : "No coordination detected.", co.method, co.caveat) +
-          dim("Novelty (originates vs echoes)", nv.mean_ratio==null ? "Not enough data." : `Mean novelty <b>${nv.mean_ratio}</b> over ${nv.n} articles.`, nv.method, nv.caveat) +
+          dim("Novelty (originates vs echoes)", (nv.mean_ratio==null ? "Not enough data." : `Mean novelty <b>${nv.mean_ratio}</b> over ${nv.n} articles.`) + _profileOrderNote(nv), nv.method, nv.caveat) +
           dim("Output capacity", `${oc.articles} articles · ~${oc.per_day}/day (corpus median ${oc.corpus_median_per_day}/day).`, oc.method, oc.caveat) +
           dim("Transparency", `${tr.country?ooCountryCell(tr.country):"?"} · ${tr.language?ooLangCell(tr.language):"?"} · ownership: ${(tr.ownership_tags||[]).map(esc).join(", ")||"—"} · leaning: ${(tr.leaning_tags||[]).map(esc).join(", ")||"—"}`, tr.method, tr.caveat) +
           dim("Track record", `${rec.total_articles} articles in your corpus.`, rec.method, rec.caveat);

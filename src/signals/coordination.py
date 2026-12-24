@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from src.signals.near_dup import near_duplicate_clusters
+from src.utils.publish_day import is_day_only
 
 _CAVEAT = (
     "Coordination here means a *structural* pattern — the same text across several "
@@ -50,7 +51,7 @@ class CoordinationEvent:
     representative: str  # a member document id
     sources: list[str]
     documents: list[str]
-    span_hours: float | None  # max-min publish time across members (None if unknown)
+    span_hours: float | None  # max-min publish time across members (None if unknown, or if an end gives a day without a time)
     avg_similarity: float
 
     def to_dict(self) -> dict:
@@ -163,6 +164,10 @@ def detect_coordination(
             span = (max(times) - min(times)).total_seconds() / 3600.0
         if require_timing and span is not None and span > window_hours:
             continue  # near-dup but spread out — not lockstep
+        # The window above still reads a day-only copy at its midnight, as before; but hours between a day and a moment are
+        # not a measurement, so no span is REPORTED when the first or last day holds a copy without a time.
+        if span is not None and any(is_day_only(t) and t.date() in (min(times).date(), max(times).date()) for t in times):
+            span = None
         events.append(
             CoordinationEvent(
                 representative=cluster.representative,

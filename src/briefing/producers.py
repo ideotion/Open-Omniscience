@@ -39,6 +39,7 @@ from src.database.models import (
 from src.database.outlet import OutletMap, outlet_key
 from src.database.stand_in import not_a_stand_in_article_id
 from src.monitoring.secret_scrub import log_failure
+from src.utils.publish_day import order_note
 
 _LOG = logging.getLogger(__name__)
 
@@ -2028,7 +2029,7 @@ def story_lineage(session) -> list[Card]:
     cutoff = datetime.now(UTC) - timedelta(days=_LINEAGE_DAYS)
     rows = (
         session.query(Article.id, Source.name, Article.title, Article.content, Article.published_at,
-                      Article.source_id, Source.domain)
+                      Article.source_id, Source.domain, Article.url, Article.canonical_url)
         .outerjoin(Source, Source.id == Article.source_id)
         .filter(func.coalesce(Article.published_at, Article.created_at) >= cutoff)
         .order_by(Article.id.desc())
@@ -2037,14 +2038,14 @@ def story_lineage(session) -> list[Card]:
     )
     by_id = {}
     texts = {}
-    for aid, name, title, content, pub, source_id, domain in rows:
+    for aid, name, title, content, pub, source_id, domain, url, canonical in rows:
         text = content or title or ""
         if len(text) < 200:
             continue
         sid = str(aid)
         texts[sid] = text
         by_id[sid] = {"id": sid, "source": name, "outlet": outlet_key(source_id, domain), "text": text,
-                      "published_at": pub}
+                      "published_at": pub, "addresses": (url, canonical)}
     if len(texts) < _LINEAGE_MIN_SOURCES:
         return []
     nd = near_duplicate_clusters(texts, threshold=0.6)
@@ -2055,8 +2056,17 @@ def story_lineage(session) -> list[Card]:
         if len(sources) < _LINEAGE_MIN_SOURCES:
             continue
         lin = trace_lineage(docs)
-        if lin.primary is None:
+        # Copies that share the earliest day and cannot be ordered within it (one gives no time): the sentence then names them
+        # all and no first. Two of them from ONE outlet still say which outlet was first.
+        tied: list[str] = []
+        first = lin.primary
+        if first is None and lin.firsts:
+            first = lin.firsts[0]
+            if len({by_id[i.doc_id]["outlet"] for i in lin.firsts}) > 1:
+                tied = sorted({i.source or "?" for i in lin.firsts})
+        if first is None:
             continue
+        note = order_note([(d["published_at"], d["addresses"]) for d in docs])
         ev = _articles_by_id(session, [i.doc_id for i in lin.chain[:5]])
         evidence = [ev[i.doc_id] for i in lin.chain[:5] if i.doc_id in ev]
         # The four shapes of the lineage sentence as whole keyed frames: dated or not
@@ -2064,12 +2074,22 @@ def story_lineage(session) -> list[Card]:
         # name is the keyed phrase "an unknown source", not data.
         lineage_vars = {
             "n": len(sources),
-            "source": lin.primary.source or "an unknown source",
+            "source": first.source or "an unknown source",
         }
-        lineage_tr = () if lin.primary.source else ("source",)
+        lineage_tr = () if first.source else ("source",)
         if lin.wire_origin:
             lineage_vars["wire"] = lin.wire_origin
-        if lin.primary.published_at is not None:
+        if tied:
+            lineage_vars = {k: v for k, v in lineage_vars.items() if k != "source"}
+            lineage_vars["names"] = ", ".join(tied[:5]) + (", …" if len(tied) > 5 else "")
+            lineage_tr = ()
+            lineage_template = (
+                "A story echoed across {n} sources, attributed to the wire **{wire}**. Its earliest copies share a day and "
+                "their order is not known: {names}."
+                if lin.wire_origin
+                else "A story echoed across {n} sources. Its earliest copies share a day and their order is not known: {names}."
+            )
+        elif first.published_at is not None:
             lineage_template = (
                 "A story echoed across {n} sources traces earliest to {source}, attributed to "
                 "the wire **{wire}**."
@@ -2095,11 +2115,16 @@ def story_lineage(session) -> list[Card]:
             ("Minimum similarity to cluster", f"≥ {nd.threshold:.2f}"),
             ("Attributed to a named wire agency", "✓" if lin.wire_origin else "—"),
         ]
+        if tied:
+            math_rows.append(("Copies that may be the earliest", str(len(lin.firsts))))
         return [
             Card(
                 type="story_lineage",
                 article_ids=[int(m) for m in cluster.members],  # F1: carry the echoed cluster so the click opens it
                 trigger=_trigger(
+                    "Many of your outlets ran near-identical text on one story. Several copies share the earliest day and "
+                    "their order within it is not known, so no single earliest copy is named."
+                    if tied else
                     "Many of your outlets ran near-identical text on one story. Ordering the "
                     "copies by publication time points back toward the earliest one — a "
                     "candidate origin to foreground, not a proven first source.",
@@ -2111,20 +2136,20 @@ def story_lineage(session) -> list[Card]:
                         frame(lineage_template, tr=lineage_tr, **lineage_vars),
                         frame("Foreground the original; weigh the echoes."),
                     ],
+                    caveat=[frame(lin.caveat)] + ([frame(note["template"], **note["vars"])] if note else []),
                 ),
                 bucket="context",
                 signal={
                     "metric": "echoing_sources",
                     "value": len(sources),
-                    "primary_source": lin.primary.source,
+                    "primary_source": None if tied else first.source,
                     "wire_origin": lin.wire_origin,
                     "chain": [i.to_dict() for i in lin.chain[:20]],
                 },
                 method=lin.method,
-                caveat=lin.caveat,
                 evidence=evidence,
                 n=len(sources),
-                key=f"lineage:{lin.primary.doc_id}",
+                key=f"lineage:{first.doc_id}",
             )
         ]
     return []
@@ -3419,6 +3444,8 @@ def story_propagation(session) -> list[Card]:
     cards: list[Card] = []
     for it in found.get("items", [])[:_MAX_PROPAGATION]:
         cascade = it["cascade"]
+        firsts, note = it["first_sources"], it["order_note"]
+        first_names = ", ".join(firsts[:5]) + (", …" if len(firsts) > 5 else "")
         cards.append(
             Card(
                 type="story_propagation",
@@ -3436,7 +3463,16 @@ def story_propagation(session) -> list[Card]:
                             term=it["term"], n=it["distinct_sources"], days=it["span_days"],
                             source=it["first_source"], date=it["first_seen"],
                         )
+                        if it["first_source"] is not None
+                        else frame(
+                            "Coverage of “{term}” propagated across {n} sources over {days} days. The first to carry it "
+                            "share one day, {date}, and their order is not known: {names}. A shared wire or independent "
+                            "coverage can look the same — a shape to read, never a cause.",
+                            term=it["term"], n=it["distinct_sources"], days=it["span_days"],
+                            names=first_names, date=it["first_seen"],
+                        )
                     ],
+                    caveat=[frame(STORY_PROPAGATION_CAVEAT)] + ([frame(note["template"], **note["vars"])] if note else []),
                 ),
                 bucket="context",
                 signal={
@@ -3444,22 +3480,26 @@ def story_propagation(session) -> list[Card]:
                     "value": it["distinct_sources"],
                     "span_days": it["span_days"],
                     "first_source": it["first_source"],
+                    "first_sources": firsts,
                     "first_seen": it["first_seen"],
                     "cascade": cascade,
                 },
                 method=found.get("method", ""),
-                caveat=STORY_PROPAGATION_CAVEAT,
                 article_ids=list(it.get("article_ids", [])),
                 n=it["n_articles"],
                 key=f"propagation:{it['keyword_id']}:{it['first_seen']}",
                 trigger=_trigger(
+                    "A topic showed up in several sources on one day, then rippled out to others over "
+                    "the following days. That spread is a shape to read — a shared newswire or "
+                    "independent coverage both look like this, and it is never proof of a cause."
+                    if it["first_source"] is None else
                     "A topic showed up in one source first, then rippled out to others over "
                     "the following days. That spread is a shape to read — a shared newswire or "
                     "independent coverage both look like this, and it is never proof of a cause.",
                     [
                         ("Distinct sources reached", str(it["distinct_sources"])),
                         ("Days from first to last source", str(it["span_days"])),
-                        ("First carried by", f"{it['first_source']} ({it['first_seen']})"),
+                        ("First carried by", f"{first_names} ({it['first_seen']})"),
                         ("Sources in the cascade", str(len(cascade))),
                     ],
                 ),

@@ -14,6 +14,7 @@ explicit extraction failure -- it never fabricates a placeholder article.
 
 from __future__ import annotations
 
+import logging
 import os
 import threading
 import traceback
@@ -25,7 +26,12 @@ from dateutil import parser as date_parser
 from trafilatura.settings import Document, set_date_params
 
 from src.ingest import lock_stats
+from src.ingest.stated_time import stated_publication
 from src.monitoring.native_inflight import native_call
+from src.monitoring.secret_scrub import log_failure
+from src.utils.publish_day import is_day_only
+
+_LOG = logging.getLogger(__name__)
 
 
 @dataclass
@@ -145,7 +151,7 @@ def extract_article(html: str, *, url: str | None = None) -> ExtractedDoc | None
                 # of them. Never raises, never swallows the body's exception.
                 with native_call("lxml"):
                     try:
-                        return _extract_locked(html, url=url)
+                        doc = _extract_locked(html, url=url)
                     except BaseException as exc:
                         _OUTCOME.value = "raised"
                         _release_frames(exc)
@@ -155,6 +161,27 @@ def extract_article(html: str, *, url: str | None = None) -> ExtractedDoc | None
     finally:
         # After the lock is given up, so the statistic adds nothing to a hold; numbers only, never the URL.
         lock_stats.record(asked=asked, got=got, released=released, html=html, outcome=getattr(_OUTCOME, "value", None))
+    # Outside the lock: plain text, no libxml2.
+    return doc if doc is None else _with_stated_time(doc, html, url)
+
+
+def _with_stated_time(doc: ExtractedDoc, html: str, url: str | None) -> ExtractedDoc:
+    """``doc`` with the publication time the page states about itself, where it states one.
+
+    htmldate returns a date in the ADDRESS before it reads the page, and reads only the day of a JSON-LD date, so the
+    stated time was lost and an address date that is not the publication day won (:mod:`src.ingest.stated_time`, which
+    also says why htmldate's own ``deferred_url_extractor`` is not the fix). A page that states nothing usable keeps the
+    reading it had. A fault in the reading never costs the article."""
+    try:
+        known = doc.published_at
+        day = known.date() if known is not None and doc.published_without_offset and is_day_only(known) else None
+        stated = stated_publication(html, url=url, known_day=day)
+    except Exception as exc:  # noqa: BLE001 - the date is metadata; the body is already extracted
+        log_failure(_LOG, "reading the page's stated publication time failed", exc, level=logging.WARNING)
+        return doc
+    if stated is not None:
+        doc.published_at, doc.published_without_offset = stated.moment, stated.without_offset
+    return doc
 
 
 def _release_frames(exc: BaseException) -> None:

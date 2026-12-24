@@ -187,6 +187,15 @@ assert.ok(!/href="https?:/.test(html), "a bare external link was drawn");
 assert.ok(seen.includes("CC(gb)") && seen.includes("LC(de)") && seen.includes("CC(jp)"), "Q302 helpers bypassed");
 
 // 4. The timeline: first-in-corpus marked once, the wire named, the no-sentence case said.
+// A13a-15: within a day where one article gives no time, nobody is called the first, and the count is said.
+{
+  const rows = WS.timeline.map((r, i) => Object.assign({}, r, { first_in_corpus: false, may_be_first: i < 2 }));
+  const note = { template: "date but no time: {n} of {total}; in the address: {address}", vars: { n: 1, total: 3, address: 1 } };
+  const out = visible(R.claimTimelineHtml(Object.assign({}, WS, { timeline: rows, timeline_order_note: note }), t, tf));
+  assert.ok(!/(^|[^e]) first in your corpus/.test(out.replace(/may be the first in your corpus/g, "")), "a first was named");
+  assert.strictEqual(out.split("may be the first in your corpus").length - 1, 2);
+  assert.ok(out.includes("date but no time: 1 of 3; in the address: 1"), out);
+}
 const tl = visible(R.claimTimelineHtml(WS, t, tf));
 assert.strictEqual((tl.match(/first in your corpus/g) || []).length, 1);
 assert.ok(tl.includes("attributes Reuters"));

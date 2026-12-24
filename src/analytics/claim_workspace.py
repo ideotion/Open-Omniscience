@@ -50,6 +50,7 @@ from functools import lru_cache
 from typing import Any
 
 from src.analytics.quarantine_scope import not_counted
+from src.utils.publish_day import order_note, possible_firsts
 
 #: The longest claim the workspace accepts (characters). A claim is a sentence or a short
 #: paragraph; anything longer is a document, and deriving a query from it would widen the
@@ -604,12 +605,16 @@ def build_workspace(session, claim: str, *, query: str | None = None,
     # ③ publication order; undated last, in the index's order among themselves.
     timeline = sorted(trail, key=lambda a: (a["published_at"] is None, a["published_at"] or "",
                                             a["position"]))
-    first_dated = next((a["id"] for a in timeline if a["published_at"]), None)
+    # "First" is said of one article only when nothing else can have come before it that day (src/utils/publish_day.py).
+    firsts = {
+        a["id"] for a in possible_firsts(trail, lambda a: datetime.fromisoformat(a["published_at"]) if a["published_at"] else None)
+    }
     timeline_rows = [
         {**{k: a[k] for k in ("id", "title", "url", "source", "published_at", "wire", "said",
                               "said_words", "language", "country", "source_type")},
          "path": path_of.get(a["id"]),
-         "first_in_corpus": a["id"] == first_dated}
+         "first_in_corpus": firsts == {a["id"]},
+         "may_be_first": len(firsts) > 1 and a["id"] in firsts}
         for a in timeline
     ]
 
@@ -649,6 +654,7 @@ def build_workspace(session, claim: str, *, query: str | None = None,
         },
         "independence": independence,
         "timeline": timeline_rows,
+        "timeline_order_note": order_note([(a.published_at, (a.url, a.canonical_url)) for a, _s in by_id.values()]),
         "corroboration": corroboration_offers(session, [a["id"] for a in trail]),
         "missing": missing,
         "steps_built": [1, 2, 3, 4, 5, 6],
