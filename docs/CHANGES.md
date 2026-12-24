@@ -307,8 +307,8 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
 - **Names looked up outside the proxy** (row 1327): in 0.2.0 to 0.5.0, website names could be looked up over your own
   connection, outside the proxy, even in protected mode: in 0.2.0 with any proxy, and from 0.3.0 with one typed as
   socks5://, socks4:// or http://. In protected mode the app now leaves every website name to the proxy. Until you
-  update: in 0.2.0 and 0.3.0, use airplane mode; in 0.4.0 and 0.5.0, for Tor, type socks5h://127.0.0.1:9050. Fixed in
-  this version.
+  update: in 0.2.0 to 0.4.0, use airplane mode; in 0.5.0, for Tor, type socks5h://127.0.0.1:9050. Fixed in this
+  version.
 - **A proxy that needs a password** (row 1327 follow-up): if you are on 0.2.0 to 0.5.0 and your proxy needs a user
   name and password, use airplane mode until you update, then change that proxy password, because others may have seen
   it. Fixed in this version.
