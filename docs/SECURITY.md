@@ -382,11 +382,12 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   contacted received that one, over plain http as well, and in protected mode too, where it could tell the sites who you are.
 - **The programs the app starts** (`pip` and `uv` for the vLLM install, the model weights' downloader, `pip` in an update) and the
   installers' own `pip` are given `NETRC` pointing at an empty file. So a package mirror that needs a login must have it in its address
-  in your pip settings (in uv's own, `UV_DEFAULT_INDEX` or `uv.toml`, for the vLLM install), not only in `.netrc`.
+  in your pip settings (and also in uv's own, `UV_DEFAULT_INDEX` or `uv.toml`, for the vLLM install), not only in `.netrc`.
 - **Not covered: `git`,** which fetches the app for the installers and for a source install's update. `git` reads the file itself and
   offers a login only when the server answers that it needs one; the app's public repository does not. Nor is `curl` in Ollama's own
-  install script, if your own `.curlrc` tells curl to read the file. A Hugging Face sign-in is kept in another file: if you have set
-  one up, the weights' downloader uses it, with Hugging Face only. The other clients read no such file:
+  install script, if your own `.curlrc` tells curl to read the file. A Hugging Face sign-in is
+  separate: the weights' downloader uses one only if your own settings lead to it (`HF_TOKEN`, `HF_TOKEN_PATH`, `HF_HOME` or
+  `HF_HUB_CACHE`), and sends it to Hugging Face, or to the mirror you set in `HF_ENDPOINT`. The other clients read no such file:
   `httpx` (this computer's AI engine only), Python's `urllib` and `http.client`, and the mail import.
   Enforced by `tests/test_no_saved_login_row1534.py`.
 
