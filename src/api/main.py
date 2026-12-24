@@ -925,7 +925,11 @@ def _run_startup_upkeep() -> None:
     # manage the kill switch themselves, are untouched.
     if os.getenv("OO_NO_SCHEDULER", "0") != "1":
         try:
-            from src.ingest import activate_kill_switch, crossed_online_since_boot, kill_switch_active
+            from src.ingest import (
+                activate_kill_switch,
+                crossed_online_since_boot,
+                kill_switch_active,
+            )
 
             if kill_switch_active():
                 # Row 1026 (R1050): already engaged (the unlock path engages it synchronously before this upkeep). Engaging it
@@ -1124,8 +1128,12 @@ async def lifespan(app: FastAPI):
         from src.safety.data_scope import startup_warning
 
         _scope_note = startup_warning(_scope_dir())
-        if _scope_note:
-            logger.warning("data folder: %s", _scope_note)
+        from src.launch_env import notice as _folder_notice
+        from src.paths import LAUNCH as _launch
+
+        for _note in (_scope_note, _folder_notice(_launch)):
+            if _note:
+                logger.warning("data folder: %s", _note)
     except Exception as exc:  # noqa: BLE001 - forensics must never block startup
         log_failure(logger, "could not stamp the session sentinel", exc, level=logging.WARNING)
 
@@ -5548,7 +5556,7 @@ def main() -> None:
             "Usage: open-omniscience [serve|doctor|panic|terms|accept-terms|migrate-countries] [--ephemeral]\n"
             "  serve        (default) run the local web app at http://127.0.0.1:8000\n"
             "  doctor       print a health-check report (Python, data, db, LLM, launcher)\n"
-            "  panic        irreversibly wipe the local data dir (asks to confirm)\n"
+            "  panic        irreversibly wipe the app's data folder, the one the app itself uses (asks to confirm)\n"
             "  migrate-countries  move the store's country codes to alpha-3 (app CLOSED; --estimate reads only)\n"
             "  terms        show the legal documents to accept (docs/legal/) and the consent status\n"
             "  accept-terms record explicit acceptance of the legal documents (asks to confirm)\n"
@@ -5576,7 +5584,8 @@ def main() -> None:
 
 def _panic_cli(*, force: bool) -> None:
     """Wipe the data dir from the CLI (confirmed unless --yes). R809: a marked data drive that is not there is a failure, said
-    as one, with exit status 2 (1 when it went away during the erase); never a traceback and never "wiped"."""
+    as one, with exit status 2 (1 when it went away during the erase); never a traceback and never "wiped". An erase that found
+    nothing to erase, or that left this install's library somewhere else, says so and ends with exit status 3."""
     import sys
 
     from src.paths import data_dir_path
@@ -5588,7 +5597,10 @@ def _panic_cli(*, force: bool) -> None:
     )
 
     target = data_dir_path()  # named, never made or checked: data_dir() raises when the marked drive is not there (R809)
+    elsewhere = _library_elsewhere(target)
     if not force:
+        for line in elsewhere:  # before the question: what this erase will not reach
+            print(line)
         try:
             main_db = crypto_erase._resolve(None).get("main_db")
         except Exception:  # noqa: BLE001 - the notice below is then said, never skipped on a doubt
@@ -5617,7 +5629,12 @@ def _panic_cli(*, force: bool) -> None:
         if report.get("plaintext_store"):
             print(_plain_sentence(report.get("encrypted_corpus")))  # R815 (3) / R819: plaintext, or could not be determined
         sys.exit(2)
-    if not report.get("drive_lost"):  # R809: a drive that went away is never "wiped"; its sentence leads report["limit"] below
+    nothing = not report.get("files_wiped") and not report.get("plaintext_store") and not report.get("drive_lost")
+    if nothing:
+        seen = report.get("files_seen") or 0
+        print("ERASE FAILED: " + (f"none of the {seen} files under {report['data_dir']} was erased." if seen else
+                                  f"nothing of this app's data was found under {report['data_dir']}, so nothing there was erased."))
+    elif not report.get("drive_lost"):  # R809: a drive that went away is never "wiped"; its sentence leads report["limit"] below
         print(f"Wiped {report['files_wiped']}/{report['files_seen']} files under {report['data_dir']}.")
     if (logs_line := crypto_erase.audit_logs_sentence(report)):
         print(logs_line)  # row 1238 (R1112): the log folder, and by name what is still there
@@ -5664,6 +5681,27 @@ def _panic_cli(*, force: bool) -> None:
     print(report["limit"])
     if report.get("drive_lost"):
         sys.exit(1)  # R809: the data drive went away during the erase (its sentence leads report["limit"] above)
+    for line in elsewhere:
+        print("THE ERASE IS NOT COMPLETE: " + line)
+    if nothing or elsewhere:
+        sys.exit(3)
+
+
+def _library_elsewhere(target: Path) -> list[str]:
+    """What an erase of ``target`` leaves on this install: the folder it records, or the default one with a library in it. Named
+    only, never erased."""
+    from src.launch_env import holds_library, same_folder
+    from src.paths import LAUNCH
+
+    lines: list[str] = []
+    if LAUNCH.file_unreadable:
+        lines.append(f"{LAUNCH.file} records where this install keeps its data and could not be read, so it is not known whether "
+                     f"{target} is that folder.")
+    if LAUNCH.recorded is not None and not same_folder(LAUNCH.recorded, target):
+        lines.append(f"This install records {LAUNCH.recorded} as its data folder, and this erase does not touch it.")
+    if LAUNCH.default is not None and holds_library(LAUNCH.default) and not same_folder(LAUNCH.default, target):
+        lines.append(f"There is also a library in the default folder, {LAUNCH.default}, and this erase does not touch it.")
+    return lines
 
 
 def _terms_cli() -> None:
@@ -5717,10 +5755,11 @@ def _run_ephemeral(argv: list[str]) -> None:
     import tempfile
 
     tmp = tempfile.mkdtemp(prefix="oo-ephemeral-")
+    # a process that is this program again: the passphrases taken out of this environment at start are handed over by name
+    from src.launch_env import without_data_location
     from src.monitoring.secret_scrub import taken_environment
 
-    # a process that is this program again: the passphrases taken out of this environment at start are handed over by name
-    env = {**os.environ, **taken_environment(), "OO_DATA_DIR": tmp, "OO_EPHEMERAL": "0"}
+    env = {**without_data_location(os.environ), **taken_environment(), "OO_DATA_DIR": tmp, "OO_EPHEMERAL": "0"}
     print(f"Ephemeral mode: data in {tmp} (wiped on exit). Ctrl-C to stop.")
     try:
         subprocess.run([sys.executable, "-m", "src.api.main", *(argv or ["serve"])], env=env)
@@ -5849,10 +5888,14 @@ def _serve() -> None:
         from src.safety.data_scope import startup_warning
 
         _scope_note = startup_warning(_scope_dir())
-        if _scope_note:
-            import sys as _sys
+        from src.launch_env import notice as _folder_notice
+        from src.paths import LAUNCH as _launch
 
-            print(f"WARNING: {_scope_note}", file=_sys.stderr)
+        for _note in (_scope_note, _folder_notice(_launch)):
+            if _note:
+                import sys as _sys
+
+                print(f"WARNING: {_note}", file=_sys.stderr)
     except Exception:  # noqa: BLE001 - a notice must never break startup
         pass
 

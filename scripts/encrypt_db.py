@@ -30,7 +30,12 @@ def main() -> int:
     from src.api.unlock import main_db_path
     from src.database.connect import is_encrypted_file
     from src.database.encrypt_tool import EncryptPartial, EncryptToolError, encrypt_all
+    from src.launch_env import refusal
+    from src.paths import LAUNCH
 
+    if (which := refusal(LAUNCH)):
+        print(which, file=sys.stderr)
+        return 1
     p = main_db_path()
     if p is None:
         print("non-SQLite backend: nothing to encrypt here")

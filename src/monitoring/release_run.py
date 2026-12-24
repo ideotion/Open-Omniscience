@@ -1193,8 +1193,10 @@ def _fresh_install_restore(
     dest = Path(run.params.dest_dir).expanduser().resolve()
     fresh = dest / f".restore-release-run-{label}-{os.getpid()}-{secrets.token_hex(4)}"
     out_json = fresh.with_suffix(".json")
+    from src.launch_env import without_data_location
+
     env = {
-        **os.environ,
+        **without_data_location(os.environ),  # never this install's database, columnar store or drive id
         "OO_DATA_DIR": str(fresh),
         "OO_DB_PASSPHRASE": run.params.passphrase,
         "OO_NO_SCHEDULER": "1",

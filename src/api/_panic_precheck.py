@@ -19,6 +19,7 @@ Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
 #: The CLI's own words (English, like the rest of the CLI). The sentences after "ERASE FAILED: " are the panic page's, as Plan
 #: passed them: S1 for a drive not there, S5 (R812 (a)) for one that is there and cannot be identified.
@@ -62,7 +63,25 @@ PLAINTEXT = ("If a store outside the data drive was not encrypted, no key was de
              "after the overwrite and delete. Full-disk encryption is the remedy.")
 
 
+def _refuse_unknown_folder(argv: list[str]) -> None:
+    """The terminal's erase, or a start of the app, on an install whose data folder is not known: said and stopped here, before
+    anything opens a folder. An erase never picks one of two (exit status 2, nothing touched)."""
+    from src import launch_env, paths
+
+    why = launch_env.refusal(paths.LAUNCH)
+    if why is None:
+        return
+    if argv[:1] == ["panic"]:
+        print("ERASE FAILED: nothing was erased. " + why)
+        sys.exit(2)
+    own = Path(sys.argv[0]).name.startswith("open-omniscience") or "src.api.main" in getattr(sys, "orig_argv", [])
+    if own and paths.LAUNCH.state == "unreadable" and argv[:1] not in (["-h"], ["--help"], ["help"]):
+        print(why, file=sys.stderr)
+        sys.exit(2)
+
+
 def precheck(argv: list[str]) -> None:
+    _refuse_unknown_folder(argv)
     sentence = drive_failure_for_panic(argv)
     if sentence is None:
         return

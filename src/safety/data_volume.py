@@ -293,9 +293,12 @@ def _restart_process() -> None:
     # The passphrases this process was started with left its environment at start (``take_from_environment``), and the process
     # that replaces it needs them to open the corpus as this one did: exactly those, handed to the program that IS this one and
     # to no other. (A key typed into the unlock page is not among them: it is in memory, and a restart asks for it again.)
+    from src.launch_env import READ_MARK
     from src.monitoring.secret_scrub import taken_environment
 
-    os.execve(sys.executable, [sys.executable, *argv[1:]], {**os.environ, **taken_environment()})
+    env = {**os.environ, **taken_environment()}
+    env.pop(READ_MARK, None)  # a fresh start of the app reads the recorded folder again
+    os.execve(sys.executable, [sys.executable, *argv[1:]], env)
 
 
 #: Row 1217: how many Accept-Language entries are looked at (a browser sends a handful; a long header is not a loop of file checks).

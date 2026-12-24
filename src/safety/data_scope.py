@@ -457,6 +457,22 @@ def _folder_scope(base: Path) -> dict:
     return {"broad": reason is not None, "reason": reason}
 
 
+def uninstall_probe() -> str:
+    """For the installers' uninstall, which removes the app before it asks about the data: three lines, ``state``, the data folder,
+    and a word. ``own`` (the folder is the app's alone and may be removed whole), ``shared`` (with the reason code), ``missing``
+    (not there now: an unplugged drive), or ``unknown`` (with the sentence to show). Makes nothing."""
+    from src.launch_env import refusal
+    from src.paths import LAUNCH, data_dir_path
+
+    if (why := refusal(LAUNCH)):
+        return f"unknown\n\n{why}"
+    base = data_dir_path()
+    if not base.is_dir():
+        return f"missing\n{base}\n"
+    scope = folder_scope(base)
+    return f"{'shared' if scope['broad'] else 'own'}\n{base}\n{scope['reason'] or ''}"
+
+
 #: The startup warning, in English for the log and the terminal; the UI writes it from ``reason`` in its own language.
 REASON_TEXT = {
     "home": "your home folder",

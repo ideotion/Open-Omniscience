@@ -1007,6 +1007,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--json", type=Path, default=None, help="also write the full report here")
     args = ap.parse_args(argv)
 
+    from src.launch_env import refusal
+    from src.paths import LAUNCH
+
+    if (which := refusal(LAUNCH)):
+        print(which, file=sys.stderr)
+        return 2
+
     from src.database.session import engine  # the live file, resolved like the app resolves it
 
     path = Path(engine.url.database) if engine.url.database else None

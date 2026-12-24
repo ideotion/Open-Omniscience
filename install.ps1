@@ -828,6 +828,15 @@ if ($Uninstall) {
     Write-Step "Uninstalling from $target"
     Initialize-OoFs
     $venvPath = Join-Path $target '.venv'
+    # Asked before the app is removed: a data folder recorded elsewhere is named below, never deleted here.
+    $probe = @()
+    $probePython = Join-Path $venvPath 'Scripts\python.exe'
+    if (Test-Path -LiteralPath $probePython) {
+        Push-Location -LiteralPath $target
+        try {
+            $probe = @(& $probePython -c 'from src.safety.data_scope import uninstall_probe; print(uninstall_probe())' 2>$null)
+        } catch { $probe = @() } finally { Pop-Location }
+    }
     $venvWant = Get-OoAskId $venvPath
     if ($venvWant -eq 'absent') {
         Write-Note 'No .venv to remove.'
@@ -872,6 +881,14 @@ if ($Uninstall) {
         } else {
             Write-Ok "Data kept at $dataPath"
         }
+    }
+    if ($probe.Count -ge 3 -and $probe[0] -eq 'unknown') {
+        Write-Caution $probe[2]
+    } elseif ($probe.Count -ge 2 -and $probe[1] -and ($probe[1] -ne $dataPath)) {
+        Write-Caution "Your data is kept in: $($probe[1])"
+        Write-Caution 'This script does not delete it. Remove that folder yourself if you no longer want it.'
+    } elseif ($probe.Count -eq 0 -and (Test-Path -LiteralPath (Join-Path $target 'oo.env'))) {
+        Write-Caution "Another data folder may be recorded in $(Join-Path $target 'oo.env'). Nothing there was removed."
     }
     Write-OoKept
     Write-Host ''
