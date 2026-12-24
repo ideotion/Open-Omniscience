@@ -2420,6 +2420,10 @@ def test_ui_invariants():
     assert 'e.type === "auxclick" && e.button !== 1' in html and 'e.type === "auxclick" && e.button !== 1' in _ext, (
         "only the middle button's auxclick is asked about (#7, row 1037)"
     )
+    # Row 1330: the readers' guard asks for every link to another host, never only for a class a link can lack, and a bulletin
+    # opened from the app carries it too.
+    assert 'closest("a[href]")' in _ext and 'closest("a.ext")' not in _ext, "the readers' guard covers every link (#7, row 1330)"
+    assert 'q.set("ask_links", "true")' in html and 'p.set("ask_links", "true")' in html, "both ways to open a bulletin ask (#7, row 1330)"
     # 9. evidence-tiered cards (ruled 2026-06-10): the trigger audit trail —
     #    plain words FIRST, the exact math beneath, both translatable.
     assert "Why am I seeing this?" in html, "cards must explain themselves (CLAUDE.md)"

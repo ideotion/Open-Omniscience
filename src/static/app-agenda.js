@@ -666,6 +666,7 @@
       if (!_bulFile) return;
       const q = _bulQuery();
       q.set("fmt", fmt);
+      if (fmt === "html") q.set("ask_links", "true");   // the page is opened in the app: its links ask first (#7, row 1330)
       window.open(`/api/bulletin/editions/${encodeURIComponent(_bulFile)}/render?${q}`, "_blank", "noopener");
     }
 
@@ -740,6 +741,7 @@
       const lang = _bulLang();
       if (lang) p.set("lang", lang);
       p.set("fmt", "html");
+      p.set("ask_links", "true");   // its links ask first (#7, row 1330)
       window.open(
         `/api/bulletin/editions/${encodeURIComponent(filename)}/render?${p}`, "_blank", "noopener");
     }

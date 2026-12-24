@@ -4327,7 +4327,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
             )
             if _oldid:
                 _bits.append(
-                    f"<a href='{_html.escape(_oldid)}' target='_blank' rel='noopener'>"
+                    f"<a class='ext' href='{_html.escape(_oldid)}' target='_blank' rel='noopener'>"
                     "view this revision ↗</a>"
                 )
         # THE WAY IN to the local history -- offered ONLY when this machine actually
