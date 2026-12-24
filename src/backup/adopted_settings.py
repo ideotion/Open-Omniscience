@@ -40,9 +40,14 @@ _FILES: dict[str, tuple[str, dict[str, str], str]] = {
 
 
 def _seen() -> set[str]:
-    from src.config.kv_store import kv_get_json_checked
+    from src.config.kv_store import KvReadError, is_damaged, kv_get_json_checked
 
-    rec = kv_get_json_checked(SEEN_KEY)
+    try:
+        rec = kv_get_json_checked(SEEN_KEY)
+    except KvReadError as exc:
+        if not is_damaged(exc):
+            raise
+        rec = None  # a record that holds no answer: ask again, and the answer replaces it
     files = rec.get("files") if isinstance(rec, dict) else None
     return {f for f in files if isinstance(f, str)} if isinstance(files, list) else set()
 
@@ -70,8 +75,8 @@ def _in_force(file: str) -> tuple[Any, Any]:
 
 
 def _changed_areas(file: str) -> set[str]:
-    """The areas of ``file`` whose settings are not the app's defaults; all of them when its settings cannot be loaded."""
-    from src.config.kv_store import KvReadError, kv_get_json_checked
+    """The areas of ``file`` whose settings are not the app's defaults; all of them when its settings cannot be loaded or its row is damaged."""
+    from src.config.kv_store import KvReadError, is_damaged, kv_get_json_checked
     from src.scheduler.settings import _REPAIR_NOTICE_UNCOUNTED
 
     row, own, rest = _FILES[file]
@@ -79,8 +84,10 @@ def _changed_areas(file: str) -> set[str]:
         kv_get_json_checked(row)  # a row that cannot be read reads as other settings below: raise instead
         now, default = (vars(s) for s in _in_force(file))
         changed = [n for n, value in default.items() if n not in _REPAIR_NOTICE_UNCOUNTED and now[n] != value]
-    except KvReadError:
-        raise
+    except KvReadError as exc:
+        if not is_damaged(exc):  # the store itself (locked, busy): the next page load may answer
+            raise
+        return {rest, *own.values()}  # a value no object: a file holding one is copied into its row and stays there
     except Exception:  # noqa: BLE001 - a crafted file that breaks its loader must not hide itself or the other files
         return {rest, *own.values()}
     return {next((area for start, area in own.items() if name.startswith(start)), rest) for name in changed}

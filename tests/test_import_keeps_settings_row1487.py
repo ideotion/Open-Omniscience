@@ -73,10 +73,14 @@ def test_the_four_settings_files_are_the_state_files_that_are_not_the_calendar()
     assert set(_STATE_FILES) - set(_SETTINGS_FILES) == {"calendar_feed_checks.json", "calendar_feed_imports.json"}
 
 
+@pytest.mark.parametrize("online", [True, False])
 @pytest.mark.parametrize("signature", ["verified", "unsigned"])
-def test_no_settings_file_is_placed_and_the_defaults_stay_in_force(tmp_path, live, signature):
+def test_no_settings_file_is_placed_and_the_defaults_stay_in_force(tmp_path, live, monkeypatch, signature, online):
+    """Online or in airplane mode: an import made while online would have applied the planted settings at once."""
+    from src import ingest
     from src.backup.merge import merge_side_files
 
+    monkeypatch.setattr(ingest, "kill_switch_active", lambda: not online)
     state = merge_side_files(_stage(tmp_path, PLANTED, signature_state=signature))["state"]
     assert {n: e["action"] for n, e in state.items()} == dict.fromkeys(PLANTED, "not_restored")
     assert not list(live.rglob("*settings.json"))
@@ -209,6 +213,19 @@ def test_an_import_by_this_version_does_not_bring_the_notice_back(live, tmp_path
     assert A.notice() == {"areas": [], "files": []}
 
 
+def test_two_answers_add_up_and_a_damaged_record_is_asked_again(live):
+    _files(live, {**SAFETY, "custody_settings.json": PLANTED["custody_settings.json"]})
+    A.dismiss(["safety_settings.json"])
+    A.dismiss(["custody_settings.json"])
+    assert A.notice()["areas"] == []
+    kv_store.kv_set_json(A.SEEN_KEY, [1])
+    kv_store.kv_invalidate()
+    assert A.notice()["areas"] == ["network", "discovery", "anchoring"]
+    A.dismiss(list(A._FILES))
+    kv_store.kv_invalidate()
+    assert A.notice()["areas"] == []
+
+
 def test_got_it_answers_only_for_the_files_the_notice_was_about(live):
     _files(live, SAFETY)
     shown = A.notice()["files"]
@@ -243,6 +260,33 @@ def test_a_file_that_breaks_its_loader_hides_neither_itself_nor_the_others(live,
 
     monkeypatch.setattr(A, "_in_force", broken)
     assert A.notice()["areas"] == ["network", "discovery", "ai", "preferences"]
+
+
+@pytest.mark.parametrize("name", ["custody_settings.json", "scheduler_settings.json", "app_settings.json", "safety_settings.json"])
+def test_a_damaged_row_hides_neither_itself_nor_the_other_files(live, name):
+    """An earlier version copied a file holding ``[1]`` into its row, which then reads as damaged for good."""
+    from src.safety.settings import load_settings
+
+    _files(live, {**PLANTED, name: "[1]"})
+    load_settings()
+    kv_store.kv_set_json(A._FILES[name][0], [1])
+    kv_store.kv_invalidate()
+    for _ in range(2):
+        areas = set(A.notice()["areas"])
+        assert {"network", "discovery", A._FILES[name][2]} <= areas
+
+
+@pytest.mark.parametrize("module", ["src.custody.settings", "src.scheduler.settings", "src.config.app_settings"])
+def test_a_settings_file_that_holds_no_object_is_not_copied_into_the_library(live, module):
+    import importlib
+
+    mod = importlib.import_module(module)
+    default = mod.load_settings()
+    name = mod._settings_path().name
+    _files(live, {name: "[1]"})
+    kv_store.kv_invalidate()
+    assert mod.load_settings() == default
+    assert kv_store.kv_get_json_checked(A._FILES[name][0]) is None
 
 
 def test_a_deeply_nested_value_is_no_error(live):
