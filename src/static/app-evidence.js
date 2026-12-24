@@ -131,7 +131,7 @@
     function evidenceFiltersHtml(plan, t, tf) {
       const SHOWN = ["source", "language", "start_date", "end_date", "langs", "lang_basis", "source_ids",
         "countries", "regions", "collected_from", "collected_to", "words_min", "words_max", "sentiments",
-        "mentions_from", "mentions_to"];
+        "mentions_from", "mentions_to", "provenance"];
       const f = plan && plan.filters;
       if (!f || typeof f !== "object") return "";
       // a value's own directional controls are removed first, so it cannot close its isolate early and reorder the
@@ -153,6 +153,9 @@
       if (has("words_min") || has("words_max")) parts.push(t("Words") + ": " + range("words_min", "words_max"));
       if (has("sentiments")) parts.push(t("Sentiment") + ": " + list(f.sentiments));
       if (has("mentions_from") || has("mentions_to")) parts.push(t("Mentions a date between") + ": " + range("mentions_from", "mentions_to"));
+      // row 1335: the analysis window's "Show" choice, in that control's own words (a kind with no button keeps its name)
+      const kinds = {wikipedia: "Wikipedia", web: t("Web articles"), newsletter: t("Newsletters"), statistics: t("Statistics"), cited: t("Cited sources")};
+      if (has("provenance")) parts.push(t("Show") + ": " + iso(kinds[f.provenance] || f.provenance));
       Object.keys(f).sort().forEach((k) => { if (!SHOWN.includes(k) && has(k)) parts.push(iso(k) + ": " + list(f[k])); });
       if (!parts.length) return "";
       return `<p class="muted">${esc(tf("Filters applied: {filters}", {filters: parts.join(" · ")}))}</p>`;

@@ -4,9 +4,8 @@ Persisted, GUI-editable scheduler configuration.
 Open Omniscience - Global Intelligence Platform for Investigative Journalism
 Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 
-Same small-JSON-file pattern as custody/app settings. ``autostart`` records
-whether the scheduler should begin running on app launch; the live running state
-is separate (the operator can start/stop without changing the preference).
+Same small-JSON-file pattern as custody/app settings. ``autostart`` is a
+retired preference, still read and kept (row 1312): nothing starts from it.
 """
 
 from __future__ import annotations
@@ -74,6 +73,8 @@ class _DamagedSchedulerSettingsError(SchedulerSettingsError):
 class SchedulerSettings:
     """Operator-controlled scheduling preferences."""
 
+    # Read, kept and accepted so an old settings file, a backup and an old caller still load; it starts nothing. The app
+    # always starts in airplane mode with collection off (src/api/main.py), so its box is gone (row 1312).
     autostart: bool = False
     interval_minutes: int = 60
     # Continuous collection (maintainer 2026-06-13: "scraping should never
@@ -511,7 +512,7 @@ _ONLINE_OFF_ON_REPLACE: tuple[str, ...] = (
 # NOT in the tuple, on purpose: the per-pass counts (``discovery_per_run``, ``world_discovery_per_pass``, ``country_data_per_pass``,
 # ``archive_backfill_per_pass``) and ``qualification_budget_auto`` are sizes of the work a pass does, not switches that begin one:
 # ``continuous`` only sets the gap between passes; a pass starts only when the scheduler is started (Start, going online,
-# ``autostart``, a resume) or on run-now, and the network is gated by the airplane state besides. Zeroing them would silently switch those lanes off for good.
+# a resume) or on run-now, and the network is gated by the airplane state besides. Zeroing them would silently switch those lanes off for good.
 
 
 def _require_wiki_lane_state(value) -> str:

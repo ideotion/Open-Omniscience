@@ -5785,7 +5785,6 @@
   "Start a dry run": "ड्राई रन शुरू करें",
   "Start anyway? (Cancel waits — the running task keeps the bandwidth and the database writer to itself.)": "फिर भी शुरू करें? (रद्द = प्रतीक्षा — चल रहा कार्य बैंडविड्थ और डेटाबेस लेखन अपने पास रखता है।)",
   "Start at part number": "भाग संख्या से शुरू करें",
-  "Start automatically on launch": "लॉन्च पर स्वतः शुरू करें",
   "Start background AI": "पृष्ठभूमि AI शुरू करें",
   "Start continuous background collection": "निरंतर पृष्ठभूमि संग्रह शुरू करें",
   "Start failed: {error}": "प्रारंभ विफल: {error}",

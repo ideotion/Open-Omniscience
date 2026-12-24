@@ -1053,7 +1053,7 @@
     function _reportFilters(p) {
       const KEYS = ["source", "language", "start_date", "end_date", "langs", "lang_basis", "sources",
         "countries", "regions", "collected_from", "collected_to", "words_min", "words_max", "sentiment",
-        "mentions_from", "mentions_to", "include_quarantined"];
+        "mentions_from", "mentions_to", "include_quarantined", "provenance"];
       const q = new URLSearchParams(p || "");
       const out = {};
       for (const k of KEYS) {
@@ -1081,7 +1081,9 @@
           // An id set has no query to name it, so the corpus's own visible label is
           // the honest case name -- never a fabricated one, and never the id list.
           const lab = ($("an-query") ? $("an-query").textContent : "").replace(/[“”"]/g, "").trim();
-          return {article_ids: ids, case_name: lab || null};
+          // Row 1335: the "Show" choice narrows a listed set in the list, so it travels with it; no other filter does.
+          const show = (arg.get("provenance") || "").trim();
+          return Object.assign({article_ids: ids, case_name: lab || null}, show ? {filters: {provenance: show}} : {});
         }
         const q = (arg.get("query") || "").trim();
         return q ? _withFilters(Object.assign({query: q, case_name: q}, _reportReading(arg)), arg) : null;

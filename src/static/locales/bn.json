@@ -5785,7 +5785,6 @@
   "Start a dry run": "ড্রাই রান শুরু করুন",
   "Start anyway? (Cancel waits — the running task keeps the bandwidth and the database writer to itself.)": "তবুও শুরু করবেন? (বাতিল মানে অপেক্ষা — চলমান কাজ ব্যান্ডউইথ ও ডেটাবেস লেখা নিজের কাছে রাখে।)",
   "Start at part number": "যে অংশ নম্বর থেকে শুরু",
-  "Start automatically on launch": "চালু হলে স্বয়ংক্রিয়ভাবে শুরু",
   "Start background AI": "ব্যাকগ্রাউন্ড AI চালু করুন",
   "Start continuous background collection": "নিরবচ্ছিন্ন ব্যাকগ্রাউন্ড সংগ্রহ শুরু করুন",
   "Start failed: {error}": "শুরু করা ব্যর্থ: {error}",

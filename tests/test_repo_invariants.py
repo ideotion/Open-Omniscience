@@ -4098,8 +4098,8 @@ def test_analysis_window_absorbs_exports():
     """
     html = _ui_source()
     assert "function anParams" in html and "function anQuery" in html, "analysis-scoped params required"
-    assert "exportResults('csv', anParams())" in html and "exportResults('json', anParams())" in html
-    assert "exportMethods(anParams())" in html and "exportEvidence(anParams())" in html
+    assert "exportResults('csv', anExportParams())" in html and "exportResults('json', anExportParams())" in html
+    assert "exportMethods(anExportParams())" in html and "exportEvidence(anExportParams())" in html
     # functions made scope-aware (back-compatible defaults)
     assert "function exportResults(fmt, p)" in html
     assert "function exportMethods(scope)" in html and "function exportEvidence(scope)" in html

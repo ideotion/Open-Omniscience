@@ -5785,7 +5785,6 @@
   "Start a dry run": "Probelauf starten",
   "Start anyway? (Cancel waits — the running task keeps the bandwidth and the database writer to itself.)": "Trotzdem starten? (Abbrechen wartet — die laufende Aufgabe behält Bandbreite und Datenbank-Schreibzugriff für sich.)",
   "Start at part number": "Beginnen bei Teilnummer",
-  "Start automatically on launch": "Beim Start automatisch beginnen",
   "Start background AI": "Hintergrund-KI starten",
   "Start continuous background collection": "Kontinuierliche Hintergrund-Sammlung starten",
   "Start failed: {error}": "Starten fehlgeschlagen: {error}",

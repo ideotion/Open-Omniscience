@@ -80,6 +80,7 @@ _FILTER_NAMES = (
     ("sentiments", "stored sentiment"),
     ("mentions_from", "mentions a date on or after"),
     ("mentions_to", "mentions a date on or before"),
+    ("provenance", "kind of source shown"),
 )
 
 
@@ -257,6 +258,7 @@ def build_methods_markdown(
     left_out: dict | None = None,
     reading: dict | None = None,
     filters: dict | None = None,
+    shown: int | None = None,
 ) -> str:
     """Render the appendix. ``articles`` are ORM Article rows (already selected), in id order, any iterable.
 
@@ -265,7 +267,8 @@ def build_methods_markdown(
     cannot hold, naming the count, rather than cutting it), so no "at least" figure is needed and none is printed.
     ``ids_given``: for an explicit id list, how many ids the request named, so ids that are not stored articles are
     accounted for rather than silently dropped. ``left_out`` (row 1178, R1097): listed articles left out because they are
-    quarantined or from a source being deleted, counted by reason; they are in neither the table nor the count."""
+    quarantined or from a source being deleted, counted by reason; they are in neither the table nor the count.
+    ``shown`` (row 1335): for an id list narrowed by ``filters`` (the "Show" choice), how many of its ids passed them."""
     now = datetime.now(UTC).isoformat(timespec="seconds")
     if isinstance(articles, list | tuple):
         articles = sorted(articles, key=lambda x: x.id)
@@ -295,6 +298,12 @@ def build_methods_markdown(
     else:
         given = ids_given if ids_given is not None else n
         lines.append(f"- **Selection:** {given} explicitly listed article id(s) (no query).")
+        if filters:
+            lines.append("- **Shown:** the list was narrowed to one kind of source before this was made:")
+            lines.extend(_filter_lines(filters)[1:])
+            passed = shown if shown is not None else n
+            lines.append(f"- **Not shown:** {given - passed} of the listed ids are of another kind, or name no stored article.")
+            given = passed
         lo = {k: int(v) for k, v in (left_out or {}).items()}
         n_out = sum(lo.values())
         lines.append(f"- **Articles selected:** {n} (exact: the listed ids that are stored articles"

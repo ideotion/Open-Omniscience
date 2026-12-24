@@ -720,10 +720,11 @@
       </div>
       <div class="an-export" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border,#3334);display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         <span class="muted">Export this analysis:</span>
-        <button class="ghost tiny" data-on-click="exportResults('csv', anParams())">Export CSV</button>
-        <button class="ghost tiny" data-on-click="exportResults('json', anParams())">Export JSON</button>
-        <button class="ghost tiny" data-on-click="exportMethods(anParams())" title="Signed, reproducible record of the query + method behind this analysis">Methods appendix</button>
-        <button class="ghost tiny" data-on-click="exportEvidence(anParams())" title="Signed, tamper-evident bundle of the analysed articles">Export signed evidence</button>
+        <span id="an-export-show" class="muted" hidden></span>
+        <button class="ghost tiny" data-on-click="exportResults('csv', anExportParams())">Export CSV</button>
+        <button class="ghost tiny" data-on-click="exportResults('json', anExportParams())">Export JSON</button>
+        <button class="ghost tiny" data-on-click="exportMethods(anExportParams())" title="Signed, reproducible record of the query + method behind this analysis">Methods appendix</button>
+        <button class="ghost tiny" data-on-click="exportEvidence(anExportParams())" title="Signed, tamper-evident bundle of the analysed articles">Export signed evidence</button>
         <button class="ghost tiny" data-on-click="synthesizeResults(this, anParams())" title="Synthesize a chosen set of these articles with your local model — shared facts, disagreements, open questions, citing article numbers. You pick the members; assistance, never a verdict.">Synthesize results</button>
         <button class="ghost tiny" data-on-click="bulkLlm('summarize','an')" title="Summarize every matched article with your local model — stored with its model and date, never analysed for keywords.">Summarize all</button>
         <button class="ghost tiny" data-on-click="bulkLlm('translate','an')" title="Translate every matched article with your local model — stored with its model and date, never analysed for keywords.">Translate all</button>
@@ -2851,7 +2852,8 @@
 
       <hr>
 
-      <div class="row">
+      <!-- Row 1312: shown only while the saved settings have continuous collection off; otherwise it changes nothing. -->
+      <div class="row" id="sch-interval-row" hidden>
         <div><label for="sch-interval">Interval (minutes)</label>
           <input id="sch-interval" type="number" min="1" max="10080" step="1"></div>
       </div>
@@ -2920,12 +2922,7 @@
       </div>
       <div id="sched-targets" class="hint" style="margin-top:6px"></div>
 
-      <div class="row" style="margin-top:8px">
-        <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
-          <input type="checkbox" id="sch-autostart" style="width:auto"> Start automatically on launch
-        </label>
-      </div>
-      <button data-on-click="saveScheduler()">Save schedule</button>
+      <button data-on-click="saveScheduler()" style="margin-top:8px">Save schedule</button>
       <div class="hint">Recursive crawl stays inside each source's own domain, honours robots.txt
         (fail-closed), is rate-limited, and is bounded by the depth / page caps above — it discovers
         articles, it does not mirror sites.</div>

@@ -107,6 +107,8 @@ class ScopeFilters(BaseModel):
     mentions_from: _DAY | None = None
     mentions_to: _DAY | None = None
     include_quarantined: bool = False
+    # row 1335: the "Show" choice above the analysis window's list (web, wikipedia, newsletter, ...)
+    provenance: Annotated[str, Field(max_length=20)] | None = None
 
 
 class SearchReading(BaseModel):
@@ -227,7 +229,8 @@ def plan_evidence(req: EvidenceRequest, db: Session = Depends(get_db)) -> dict:
         # row 1214 (R1101): how the query was read (cross-language expansion and its added forms), as the manifest records it
         **({"reading": scope["reading"]} if scope is not None else {}),
         # row 1223 (R1091): the filters that narrowed the search, as the manifest records them (absent when none did)
-        **({"filters": scope["filters"]} if scope is not None and scope.get("filters") else {}),
+        # row 1335: or that narrowed a listed set (the "Show" choice)
+        **({"filters": f} if (f := (scope or listed or {}).get("filters")) else {}),
         "sources": int(n_sources),
         "sources_note": FEEDS_NOT_OUTLETS,
         "item_fields": list(ITEM_FIELDS),
@@ -347,6 +350,31 @@ def _check_expected(req, ids, left_out, *, refused: str = LIST_CHANGED) -> None:
         raise HTTPException(status_code=409, detail=refused)
 
 
+def _shown_kind(req) -> str | None:
+    """Row 1335: the content class the view showed (``ScopeFilters.provenance``), None for all; an unknown one is a 400."""
+    f = getattr(req, "filters", None)
+    kind = ((f.provenance if f is not None else None) or "").strip().lower()
+    if not kind or kind == "all":
+        return None
+    from src.catalog.provenance import PROVENANCE_CLASSES
+
+    if kind not in PROVENANCE_CLASSES:
+        raise HTTPException(status_code=400, detail=f"provenance must be one of {sorted(PROVENANCE_CLASSES)}")
+    return kind
+
+
+def _keep_shown_kind(db, ids: list[int], kind: str) -> list[int]:
+    """The ids of ``ids`` whose source is of the class ``kind``, read in chunks with Search's own condition."""
+    from src.api.main import _provenance_filter
+
+    cond = _provenance_filter(db, kind)
+    out: list[int] = []
+    for start in range(0, len(ids), CHUNK):
+        part = ids[start : start + CHUNK]
+        out.extend(r[0] for r in db.query(Article.id).filter(Article.id.in_(part), cond))
+    return sorted(out)
+
+
 def _scope_filters(req, db) -> tuple[list, dict | None]:
     """Row 1223 (R1091): ``(conditions, record)`` for the filters a search scope carries: the SQLAlchemy conditions,
     built by the very functions ``/api/articles`` builds them with (``_structured_filters`` for source, language and the
@@ -379,7 +407,7 @@ def _scope_filters(req, db) -> tuple[list, dict | None]:
     _validate_date(_s(f.end_date), "end_date")
     try:
         conds = _structured_filters(db, source=_s(f.source), start_date=_s(f.start_date), end_date=_s(f.end_date),
-                                    language=_s(f.language), tags=None)
+                                    language=_s(f.language), tags=None, provenance=_shown_kind(req))
     except OverflowError as exc:   # "up to" 9999-12-31 has no next day to stop before
         raise HTTPException(status_code=400, detail="a filter date is out of range") from exc
     adv = advanced_search_params(
@@ -393,7 +421,8 @@ def _scope_filters(req, db) -> tuple[list, dict | None]:
     except OverflowError as exc:
         raise HTTPException(status_code=400, detail="a filter date is out of range") from exc
     record = {k: v for k, v in (("source", _s(f.source)), ("language", _s(f.language)),
-                                 ("start_date", _s(f.start_date)), ("end_date", _s(f.end_date))) if v}
+                                 ("start_date", _s(f.start_date)), ("end_date", _s(f.end_date)),
+                                 ("provenance", _shown_kind(req))) if v}
     # the advanced set as it was applied (its own normalised form); exact and NEAR are the reading's, recorded there
     record.update({k: v for k, v in adv.to_dict().items() if k not in ("exact", "near")})
     if not record.get("langs"):
@@ -420,15 +449,20 @@ def _selection(req, db) -> tuple[list[int], dict | None, dict | None]:
     with nothing to hold for that reason is refused (422), so nothing is written. A save that sends back what the review
     showed (``expected``) is refused (409) when the list no longer gives exactly that."""
     if req.article_ids:
-        if getattr(req, "filters", None) is not None:
+        kind = _shown_kind(req)
+        if getattr(req, "filters", None) is not None and (kind is None or req.filters.model_fields_set - {"provenance"}):
             # row 1223: a listed set is exported as listed; a filter beside it would be stated and not applied
             raise HTTPException(status_code=400, detail="Filters narrow a search: provide a query with them, or article_ids alone.")
         given = explicit_ids(req.article_ids)
+        if kind is not None:
+            # row 1335: but the "Show" choice narrows a listed set too, as the list does; the file states it
+            given = _keep_shown_kind(db, given, kind)
         ids, left_out = gate_listed_ids(db, given)
         if not ids and any(left_out.values()):
             raise listed_all_left_out(left_out)
         _check_expected(req, ids, left_out)
-        return ids, None, {"count": len(ids), "left_out": left_out}
+        return ids, None, {"count": len(ids), "left_out": left_out,
+                           **({"filters": {"provenance": kind}, "shown": len(given)} if kind is not None else {})}
     if req.query:
         # row 1214 (R1101): the query read as Search read it (cross-language expansion, NEAR, exact), recorded in the scope
         expander, near = _search_reading(req)
@@ -548,7 +582,8 @@ def export_methods(req: MethodsRequest, db: Session = Depends(get_db)) -> dict:
         ids_given=None if scope is not None else len(set(req.article_ids or [])),
         left_out=(listed or {}).get("left_out"),
         reading=(scope or {}).get("reading"),
-        filters=(scope or {}).get("filters"),
+        filters=(scope or listed or {}).get("filters"),
+        shown=(listed or {}).get("shown"),
     )
     if counted.n != len(ids):
         raise HTTPException(status_code=409, detail=SCOPE_CHANGED if scope is not None else LIST_CHANGED)

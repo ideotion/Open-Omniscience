@@ -5785,7 +5785,6 @@
   "Start a dry run": "Начать пробный прогон",
   "Start anyway? (Cancel waits — the running task keeps the bandwidth and the database writer to itself.)": "Всё равно начать? (Отмена — подождать: текущая задача сохраняет полосу и запись в базу за собой.)",
   "Start at part number": "Начать с номера части",
-  "Start automatically on launch": "Запускать автоматически при старте",
   "Start background AI": "Запустить фоновый ИИ",
   "Start continuous background collection": "Запустить непрерывный фоновый сбор",
   "Start failed: {error}": "Не удалось выполнить запуск: {error}",

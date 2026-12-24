@@ -674,12 +674,14 @@ Zeitabständen erfasst. Bedienelemente:
 - **Starten / Stoppen / Jetzt sammeln** – dauerhaft laufen lassen, anhalten oder sofort einen
   einzelnen Durchlauf ausführen. Die Statusanzeige zeigt `running` / `running — scrape in progress` /
   `stopped` sowie den Zeitpunkt des nächsten Laufs; die Zeile darunter zeigt die Bilanz des letzten Laufs.
-- **Intervall (Minuten)** und ein Schieberegler **Sammelgeschwindigkeit** (ein Zielwert für die Downloadrate). Die
+- Schieberegler **Sammelgeschwindigkeit** (ein Zielwert für die Downloadrate). Die
   App misst ihre eigene tatsächliche Downloadrate und erhöht oder senkt die Zahl der gleichzeitig
   angesprochenen Hosts, um Ihren Zielwert zu halten; sie drosselt automatisch, wenn CPU, Arbeitsspeicher oder der eine
   verschlüsselte Schreibvorgang zum Engpass werden. Die Rücksichtnahme pro Host wird nie gegen Geschwindigkeit eingetauscht.
   *(Es gibt keine Obergrenze „max. Quellen pro Lauf“ – mit der Zeit kommt jede Quelle an die Reihe, sodass keine
   zu kurz kommt.)*
+- **Intervall (Minuten)**: die Wartezeit zwischen zwei Durchläufen. Nur sichtbar, solange das kontinuierliche Sammeln
+  in den gespeicherten Einstellungen ausgeschaltet ist; standardmäßig folgen die Durchläufe direkt aufeinander, und der Wert gilt nicht.
 - **Modus:** *RSS-Feeds*, *Rekursives Crawling*, *Märkte (Preisregeln)* oder *Wikipedia
   (beobachtete Seiten)*. Wenn Sie **Crawling** wählen, erscheinen **Crawl-Tiefe** und **Max. Seiten /
   Quelle** (der Crawler bleibt innerhalb der Domain der jeweiligen Quelle, beachtet robots.txt
@@ -688,7 +690,8 @@ Zeitabständen erfasst. Bedienelemente:
 - **Ausrichtung:** **Sprachen**, **Quellentypen** und **Tags / Schlüsselwörter (eines genügt)**
   schränken ein, welche Quellen ein Lauf berührt. **Ziele vorschauen** zeigt genau, wie viele
   Quellen passen (aufgeschlüsselt nach Sprache und Typ), *bevor* Sie den Lauf starten.
-- **Beim Start automatisch beginnen** + **Zeitplan speichern** speichern die Konfiguration dauerhaft.
+- **Zeitplan speichern** behält diese Einstellungen. Die App startet immer im Flugmodus, das Sammeln ist
+  dann gestoppt: Gehen Sie online, um es zu starten.
 
 **B. Manuelle Erfassung.**
 
@@ -2052,9 +2055,9 @@ rohe API-Schema liegt unter `/openapi.json`.
 
 **Ein Themenfeld dauerhaft im Hintergrund beobachten**
 1. **Einstellungen → Erweitert → Erfassung** → Planer **Modus: RSS-Feeds**, **Sprachen**/**Tags** festlegen,
-   **Ziele vorschauen**, ein **Intervall** festlegen, **Beim Start automatisch beginnen** ankreuzen,
-   **Speichern (Save)**.
-2. Aktivieren Sie optional **Beweise & Verwahrung → Automatisch beim Erfassen protokollieren**, damit jede Erfassung
+   **Ziele vorschauen**, **Speichern (Save)**.
+2. Gehen Sie online: Das Sammeln läuft, bis Sie es stoppen oder offline gehen. Gehen Sie nach einem Neustart wieder online.
+3. Aktivieren Sie optional **Beweise & Verwahrung → Automatisch beim Erfassen protokollieren**, damit jede Erfassung
    beim Eintreffen signiert wird.
 
 **Einen vor Gericht bzw. gegenüber einer Redaktion belastbaren Nachweis eines Artikels erstellen**

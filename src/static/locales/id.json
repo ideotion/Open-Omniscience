@@ -5785,7 +5785,6 @@
   "Start a dry run": "Mulai uji coba",
   "Start anyway? (Cancel waits — the running task keeps the bandwidth and the database writer to itself.)": "Tetap mulai? (Batal berarti menunggu — tugas yang berjalan memegang bandwidth dan penulisan basis data.)",
   "Start at part number": "Mulai dari nomor bagian",
-  "Start automatically on launch": "Mulai otomatis saat diluncurkan",
   "Start background AI": "Mulai AI latar belakang",
   "Start continuous background collection": "Mulai pengumpulan latar belakang berkelanjutan",
   "Start failed: {error}": "Memulai gagal: {error}",

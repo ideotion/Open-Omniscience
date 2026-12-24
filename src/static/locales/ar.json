@@ -5785,7 +5785,6 @@
   "Start a dry run": "ابدأ تجربة جافة",
   "Start anyway? (Cancel waits — the running task keeps the bandwidth and the database writer to itself.)": "البدء على أي حال؟ (الإلغاء يعني الانتظار — تحتفظ المهمة الجارية بعرض النطاق والكتابة في القاعدة.)",
   "Start at part number": "ابدأ من رقم الجزء",
-  "Start automatically on launch": "البدء تلقائيًا عند التشغيل",
   "Start background AI": "بدء الذكاء الاصطناعي في الخلفية",
   "Start continuous background collection": "بدء الجمع المستمر في الخلفية",
   "Start failed: {error}": "فشل البدء: {error}",

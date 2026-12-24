@@ -46,12 +46,29 @@ def _key(value: object) -> str:
 
 #: Row 1214: the most expanded terms printed from a bundle's reading (the rest are counted).
 _READING_TERMS_SHOWN = 50
-#: Row 1223: the most filters printed from a bundle's scope (a bundle this app signs states at most 18).
+#: Row 1223: the most filters printed from a bundle's scope (a bundle this app signs states at most 19).
 _FILTERS_SHOWN = 30
 
 def _say(line: object, *, file=None) -> None:
     """Every line goes out through console_safe: a bundle's own text can never draw a second verdict (row 199)."""
     print(console_safe(line), file=file if file is not None else sys.stdout)
+
+
+def _say_filters(filters: object) -> None:
+    """The filters the signer states (row 1223: a search's; row 1335: a listed set's), each alone on its own line."""
+    if isinstance(filters, dict):
+        names = list(filters)[:_FILTERS_SHOWN]
+        for k in names:
+            _say(f"  filter       : {_value(k)}")
+            _say(f"    value      : {_value(filters[k])}")
+        if len(filters) > _FILTERS_SHOWN:
+            _say(f"  filter       : ... and {len(filters) - _FILTERS_SHOWN} more, not shown")
+    elif filters is not None:
+        _say("  filters      : present but not an object (not checked)")
+    else:
+        for line in console_wrap("none stated (the search alone, or a bundle made before 0.7.0's row 1223)",
+                                 first="  filters      : ", rest=" " * 17):
+            _say(line)
 
 
 def main(argv: list[str]) -> int:
@@ -108,20 +125,7 @@ def main(argv: list[str]) -> int:
         _say(f"  matched      : {_value(scope.get('match_count'))}")
         _say(f"  complete     : {_value(scope.get('complete'))}")
         # row 1223 (R1091): the filters the signer says narrowed the search, each alone at the end of its own line
-        filters = scope.get("filters")
-        if isinstance(filters, dict):
-            names = list(filters)[:_FILTERS_SHOWN]
-            for k in names:
-                _say(f"  filter       : {_value(k)}")
-                _say(f"    value      : {_value(filters[k])}")
-            if len(filters) > _FILTERS_SHOWN:
-                _say(f"  filter       : ... and {len(filters) - _FILTERS_SHOWN} more, not shown")
-        elif filters is not None:
-            _say("  filters      : present but not an object (not checked)")
-        else:
-            for line in console_wrap("none stated (the search alone, or a bundle made before 0.7.0's row 1223)",
-                                     first="  filters      : ", rest=" " * 17):
-                _say(line)
+        _say_filters(scope.get("filters"))
         # row 1214: how the signer's Search read the query (cross-language expansion and the forms it added)
         reading = scope.get("reading")
         if isinstance(reading, dict):
@@ -155,6 +159,9 @@ def main(argv: list[str]) -> int:
                                  first="scope          : ", rest=" " * 17):
             _say(line)
     # row 1178: a bundle made from a list of ids or a dossier says how many articles it left out and why
+    if "filters" in manifest:  # row 1335: a listed set the "Show" choice narrowed
+        _say("listed set     : narrowed before signing, as stated by the signer")
+        _say_filters(manifest["filters"])
     left_out = manifest.get("left_out")
     well_formed = (isinstance(left_out, dict) and set(left_out) == {"quarantined", "source_being_deleted"}
                    and all(type(v) is int and v >= 0 for v in left_out.values()))

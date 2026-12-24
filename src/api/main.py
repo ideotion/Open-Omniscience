@@ -78,7 +78,6 @@ from src.api.search_filters import (
 )
 from src.api.search_refusal import refuse_query_limits, search_query_http_error
 from src.catalog.provenance import (
-    NEWSLETTER_DOMAINS,
     PROVENANCE_CLASSES,
     provenance_of,
 )
@@ -2064,33 +2063,34 @@ def _validate_date(value: str | None, field_name: str) -> None:
 
 
 def _provenance_filter(session, provenance: str):
-    """A SQLAlchemy condition on Article for one content-provenance class, or None.
+    """A SQLAlchemy condition on Article for one content-provenance class.
 
-    Provenance is derived from the SOURCE (domain + type), so this is a source-level
-    filter -- it never reads the encrypted article rows (no codec-column-order decrypt
-    trap). ``wikipedia``/``newsletter``/``statistics`` select the sources in that class;
-    ``web`` is the catch-all (every source that is none of the above, plus source-less
-    articles, matching ``provenance_of(None) == "web"``).
+    Provenance is derived from the SOURCE (domain + type), so this is a source-level filter: it never reads the
+    encrypted article rows (no codec-column-order decrypt trap). The class is ``provenance_of``'s own answer, the one
+    each listed article carries, so the filter and the label cannot disagree (row 1335: "Cited sources", law and hazard
+    matched no branch here, so the filter was dropped and the list showed every article). The query below only leaves
+    out sources that are plainly web; ``web`` is every source that is none of the others, plus source-less articles.
     """
-    from sqlalchemy import false, func, or_
+    import json
 
-    from src.catalog.provenance import NEWSLETTER, STATISTICS, WEB, WIKIPEDIA
+    from sqlalchemy import func, or_, select
 
-    wiki = or_(Source.domain == "wikipedia.org", Source.domain.ilike("%.wikipedia.org"))
-    news = func.lower(Source.domain).in_(sorted(NEWSLETTER_DOMAINS))
-    stats = func.lower(Source.source_type) == STATISTICS
+    from src.catalog.provenance import WEB
 
+    st = func.lower(func.trim(Source.source_type))
+    maybe = or_(
+        Source.domain.ilike("%wikipedia.org%"), Source.domain.ilike("%.import.local%"),
+        Source.domain.ilike("%law.%.local%"), Source.domain.ilike("%hazard.%.local%"),
+        st.in_(["statistics", "cited", "law", "legal", "ip", "hazard"]),
+    )
+    special = {sid: provenance_of(domain, kind)
+               for sid, domain, kind in session.query(Source.id, Source.domain, Source.source_type).filter(maybe)}
+    want = [sid for sid, cls in special.items() if (cls != WEB if provenance == WEB else cls == provenance)]
+    # one bound JSON value, not one bind per source: the cited class alone can pass SQLite's bind limit
+    ids = select(func.json_each(json.dumps(want)).table_valued("value").c.value)
     if provenance == WEB:
-        special = [sid for (sid,) in session.query(Source.id).filter(or_(wiki, news, stats))]
-        if not special:
-            return None  # every source is web -> no narrowing
-        return or_(Article.source_id.is_(None), Article.source_id.notin_(special))
-
-    cond = {WIKIPEDIA: wiki, NEWSLETTER: news, STATISTICS: stats}.get(provenance)
-    if cond is None:
-        return None
-    ids = [sid for (sid,) in session.query(Source.id).filter(cond)]
-    return Article.source_id.in_(ids) if ids else false()
+        return or_(Article.source_id.is_(None), Article.source_id.notin_(ids))
+    return Article.source_id.in_(ids)
 
 
 def _structured_filters(
@@ -2114,9 +2114,7 @@ def _structured_filters(
     filters: list = []
 
     if provenance:
-        cond = _provenance_filter(session, provenance)
-        if cond is not None:
-            filters.append(cond)
+        filters.append(_provenance_filter(session, provenance))
 
     if source_type:
         # Slice by the raw content-provenance CHANNEL asserted on the source
@@ -4022,6 +4020,9 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             )
         }
         articles = [by_id[i] for i in id_list if i in by_id]
+        if provenance:  # row 1335: the list narrows a fixed set by the "Show" choice, so its file does too
+            articles = [a for a in articles if provenance_of(
+                a.source.domain if a.source else None, a.source.source_type if a.source else None) == provenance]
         # Row 1137 (R1080): an id set past the bound is cut (the file holds its first 1000 entries: a cap applied, unless
         # every entry past the bound repeats one already in); the file is the whole set only when nothing was cut and no
         # segment file exists (this path reads the main file only, so a set's articles in a part would be missing from

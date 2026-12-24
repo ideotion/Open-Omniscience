@@ -665,12 +665,14 @@ pengatur waktu. Kontrol:
 - **Mulai / Hentikan / Kikis sekarang** — berjalan terus-menerus, berhenti, atau menjalankan satu putaran
   segera. Pil status menampilkan `running` / `running — scrape in progress` /
   `stopped` dan waktu jalan berikutnya; baris di bawahnya menampilkan rekapitulasi putaran terakhir.
-- **Interval (menit)** dan penggeser **Kecepatan pengumpulan** (target laju unduh).
+- Penggeser **Kecepatan pengumpulan** (target laju unduh).
   Aplikasi mengukur laju unduhnya sendiri yang sebenarnya dan menaikkan atau menurunkan jumlah host
   yang dihubungi bersamaan untuk mengikuti target Anda, serta mundur secara otomatis ketika CPU, memori, atau
   satu-satunya penulis terenkripsi menjadi batasnya; kesopanan per host tidak pernah dikorbankan demi kecepatan.
   *(Tidak ada batas "sumber maksimum per putaran" — seiring waktu setiap sumber tercakup, sehingga tidak ada yang
   terabaikan.)*
+- **Interval (menit)**: jeda antara dua putaran. Hanya tampil selama pengumpulan berkelanjutan dimatikan dalam
+  pengaturan yang tersimpan; secara bawaan putaran berjalan beruntun dan nilai ini tidak berlaku.
 - **Mode:** *Umpan RSS*, *Perayapan rekursif*, *Pasar (aturan harga)*, atau *Wikipedia
   (halaman yang dipantau)*. Memilih **perayapan** memunculkan **Kedalaman perayapan** dan **Maks. halaman /
   sumber** (perayap tetap berada di dalam domain milik setiap sumber, mematuhi robots.txt
@@ -679,7 +681,8 @@ pengatur waktu. Kontrol:
 - **Penargetan:** **Bahasa**, **Jenis sumber**, dan **Tag / kata kunci (cocok salah satu)**
   mempersempit sumber mana yang disentuh oleh satu putaran. **Pratinjau target** menunjukkan dengan tepat berapa banyak
   sumber yang cocok (dengan rincian menurut bahasa dan jenis) *sebelum* Anda menjalankannya.
-- **Mulai otomatis saat diluncurkan** + **Simpan jadwal** menyimpan konfigurasi secara permanen.
+- **Simpan jadwal** menyimpan pengaturan ini. Aplikasi selalu mulai dalam mode pesawat dengan pengumpulan
+  berhenti: sambungkan ke internet untuk memulainya.
 
 **B. Penelanan manual.**
 
@@ -2037,9 +2040,9 @@ API mentah ada di `/openapi.json`.
 
 **Memantau suatu bidang liputan secara terus-menerus di latar belakang**
 1. **Pengaturan → Lanjutan → Pengumpulan** → penjadwal **Mode: Umpan RSS**, atur **Bahasa**/**Tag**,
-   **Pratinjau target**, atur **Interval**, centang **Mulai otomatis saat diluncurkan**,
-   **Simpan (Save)**.
-2. Jika mau, aktifkan **Bukti & kustodi → Catat otomatis saat menelan** agar setiap tangkapan
+   **Pratinjau target**, **Simpan (Save)**.
+2. Sambungkan ke internet: pengumpulan berjalan sampai Anda menghentikannya atau memutus sambungan. Setelah aplikasi dimulai ulang, sambungkan lagi.
+3. Jika mau, aktifkan **Bukti & kustodi → Catat otomatis saat menelan** agar setiap tangkapan
    ditandatangani begitu masuk.
 
 **Menghasilkan bukti suatu artikel yang dapat dipertanggungjawabkan di pengadilan atau di depan redaktur**

@@ -324,6 +324,8 @@ for (const want of ["Source: \u2068Le Monde\u2069", "Language: \u2068fr\u2069", 
   assert.ok(fr.includes(want), "missing " + JSON.stringify(want) + " in " + fr);
 assert.ok(fr.indexOf("passes every filter below") < fr.indexOf("Filters applied:"), fr);
 assert.strictEqual(R.evidenceFiltersHtml(PLAN, t, tf), "", "no filters, no line");
+for (const [k, said] of [["cited", "Cited sources"], ["wikipedia", "Wikipedia"], ["law", "law"]])   // row 1335
+  assert.ok(visible(R.evidenceFiltersHtml({ filters: { provenance: k } }, t, tf)).includes("Show: \u2068" + said + "\u2069"), k);
 const escF = R.evidenceFiltersHtml({ filters: { source: "<img src=x>" } }, t, tf);
 assert.ok(!escF.includes("<img") && escF.includes("&lt;img"), "a filter value is escaped, never markup");
 const qr = refusal(400, { reason: "quarantined_not_exported", error: "x" });

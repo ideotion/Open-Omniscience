@@ -1404,6 +1404,9 @@
 
     function applySchedConfig(c) {
       $("sch-interval").value = c.interval_minutes;
+      // Row 1312: passes run back to back while collection is continuous (the default), so the minutes between them mean
+      // nothing then: the field is there only when the saved settings turned that off.
+      $("sch-interval-row").hidden = c.continuous !== false;
       if ($("sch-market-rules")) $("sch-market-rules").checked = !!c.auto_run_market_rules;
       if ($("sch-stat-refresh")) $("sch-stat-refresh").checked = !!c.auto_refresh_stat_subscriptions;
       if ($("sch-auto-calendars")) $("sch-auto-calendars").checked = !!c.auto_import_calendars;
@@ -1413,7 +1416,6 @@
       renderSettingsRepair(c);
       $("sch-depth").value = c.crawl_max_depth;
       $("sch-pages").value = c.crawl_max_pages;
-      $("sch-autostart").checked = !!c.autostart;
       $("sch-langs").value = (c.select_languages || []).join(", ");
       $("sch-types").value = (c.select_source_types || []).join(", ");
       $("sch-tags").value = (c.select_tags || []).join(", ");
@@ -2223,7 +2225,7 @@
 
     async function saveScheduler() {
       const body = {
-        interval_minutes: Number($("sch-interval").value),
+        interval_minutes: $("sch-interval-row").hidden ? undefined : Number($("sch-interval").value),
         auto_run_market_rules: $("sch-market-rules") ? $("sch-market-rules").checked : undefined,
         auto_refresh_stat_subscriptions: $("sch-stat-refresh") ? $("sch-stat-refresh").checked : undefined,
         auto_import_calendars: $("sch-auto-calendars") ? $("sch-auto-calendars").checked : undefined,
@@ -2231,7 +2233,6 @@
         auto_track_signals: $("sch-auto-signals") ? $("sch-auto-signals").checked : undefined,
         crawl_max_depth: Number($("sch-depth").value),
         crawl_max_pages: Number($("sch-pages").value),
-        autostart: $("sch-autostart").checked,
         select_languages: _csv("sch-langs"),
         select_source_types: _csv("sch-types"),
         select_tags: _csv("sch-tags"),

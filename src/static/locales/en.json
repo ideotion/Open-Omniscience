@@ -5785,7 +5785,6 @@
   "Start a dry run": "Start a dry run",
   "Start anyway? (Cancel waits — the running task keeps the bandwidth and the database writer to itself.)": "Start anyway? (Cancel waits — the running task keeps the bandwidth and the database writer to itself.)",
   "Start at part number": "Start at part number",
-  "Start automatically on launch": "Start automatically on launch",
   "Start background AI": "Start background AI",
   "Start continuous background collection": "Start continuous background collection",
   "Start failed: {error}": "Start failed: {error}",

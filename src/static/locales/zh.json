@@ -5785,7 +5785,6 @@
   "Start a dry run": "开始试运行",
   "Start anyway? (Cancel waits — the running task keeps the bandwidth and the database writer to itself.)": "仍要开始吗？（取消即等待——运行中的任务独占带宽与数据库写入。）",
   "Start at part number": "从第几部分开始",
-  "Start automatically on launch": "启动时自动开始",
   "Start background AI": "启动后台 AI",
   "Start continuous background collection": "开始持续后台采集",
   "Start failed: {error}": "启动失败：{error}",

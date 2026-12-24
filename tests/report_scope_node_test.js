@@ -131,6 +131,17 @@ assert.strictEqual(build({})(new URLSearchParams("query=x&words_min=abc")).filte
   "a value that is not a number goes to the server to refuse, never silently dropped");
 assert.ok(!("filters" in build({"an-query": "x"})(new URLSearchParams("article_ids=4&source=Reuters"))),
   "an id set is exported as listed: no filter rides with it");
+// row 1335: but the "Show" choice narrows both kinds of scope, as it narrows the list
+assert.deepStrictEqual(build({"an-query": "x"})(new URLSearchParams("article_ids=4&source=Reuters&provenance=cited")),
+  {article_ids: [4], case_name: "x", filters: {provenance: "cited"}});
+assert.deepStrictEqual(build({})(new URLSearchParams("query=x&provenance=wikipedia")).filters, {provenance: "wikipedia"});
+{
+  const run = (kind) => new Function("const _anProvenance = " + JSON.stringify(kind) + ";\n" +
+    "function anParams() { return new URLSearchParams('query=x&langs=fr'); }\n" + extract("anExportParams") +
+    "\nreturn anExportParams().toString();")();
+  assert.strictEqual(run("cited"), "query=x&langs=fr&provenance=cited");
+  assert.strictEqual(run(""), "query=x&langs=fr", "All adds nothing");
+}
 
 // --- the keys sent are every filter the analysis window's builder can set (read o1): a filter added there later and
 // not here would make the file wider than the view, which the server cannot see --- //

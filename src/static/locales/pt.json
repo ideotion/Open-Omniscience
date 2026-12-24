@@ -5785,7 +5785,6 @@
   "Start a dry run": "Iniciar uma simulação",
   "Start anyway? (Cancel waits — the running task keeps the bandwidth and the database writer to itself.)": "Iniciar mesmo assim? (Cancelar aguarda — a tarefa em andamento mantém a banda e a escrita no banco para si.)",
   "Start at part number": "Começar na parte número",
-  "Start automatically on launch": "Iniciar automaticamente ao abrir",
   "Start background AI": "Iniciar a IA em segundo plano",
   "Start continuous background collection": "Iniciar a coleta contínua em segundo plano",
   "Start failed: {error}": "Falha em o arranque: {error}",

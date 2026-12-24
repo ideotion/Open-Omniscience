@@ -5785,7 +5785,6 @@
   "Start a dry run": "ドライランを開始",
   "Start anyway? (Cancel waits — the running task keeps the bandwidth and the database writer to itself.)": "それでも開始しますか？（キャンセル＝待機 — 実行中のタスクが帯域とデータベース書き込みを占有します。）",
   "Start at part number": "開始するパート番号",
-  "Start automatically on launch": "起動時に自動開始",
   "Start background AI": "バックグラウンド AI を開始",
   "Start continuous background collection": "継続的なバックグラウンド収集を開始",
   "Start failed: {error}": "開始に失敗しました: {error}",
