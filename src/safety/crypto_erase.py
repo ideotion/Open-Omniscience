@@ -1899,8 +1899,9 @@ def _rewrite_held(held: list[tuple[int, str, int]], *, close: bool, deadline: fl
                   bodies: set[int] | None = None, gen_of: dict[int, int] | None = None) -> int:
     done = 0
     # The salt-bearing heads first, as the watcher's rewrite_kept does: a long log must not use the whole bound before a main
-    # file's first page is reached; a recovery copy's log index (no page data, no salt) last of all (security read, R854).
-    for fd, kind, cap in sorted(held, key=lambda e: {"whole": 1, "shm_whole": 2}.get(e[1], 0)):
+    # file's first page is reached; a recovery copy's log index (no page data, no salt) last of all (security read, R854). The ones only
+    # kept come after them all: letting one go may drop this process's lock on a file still to be written (row 1105 B).
+    for fd, kind, cap in sorted(held, key=lambda e: {"whole": 1, "shm_whole": 2, "keep": 3, "park": 3}.get(e[1], 0)):
         try:
             if kind in ("keep", "park"):
                 continue  # a descriptor kept only so that closing it never drops the pool's locks (R789): never written, let go below
@@ -2787,9 +2788,14 @@ def _leftover_match(name: str) -> tuple[str, str] | None:
 def _named_set_aside(dfd: int, generation: int, names: list[str], named_by: list[bytes]) -> set[str]:
     """Row 1105 B, app-only scope: the segments whose own file, the very one a record names, now carries a retired name
     (``seg-<n>.db.old-<hex>``): a join of two parts was interrupted before its new file was recorded. The segment is the app's by that
-    evidence, so the file at its name and its leftovers are too. Reads 16 bytes of each; the descriptors are kept (R789). Never
-    raises."""
-    from src.database.at_rest_state import SEGMENT_PREFIX, record_names_identity
+    evidence, so the file at its name and its leftovers are too. Only a file with the very identity a record gives for its segment is
+    opened (one a segment at most, however many such names the folder holds), 16 bytes are read and the descriptor is kept (R789).
+    Never raises."""
+    from src.database.at_rest_state import (
+        SEGMENT_PREFIX,
+        record_names_identity,
+        recorded_identity,
+    )
 
     out: set[str] = set()
     for name in names:
@@ -2797,7 +2803,10 @@ def _named_set_aside(dfd: int, generation: int, names: list[str], named_by: list
         if hit is None or hit[0] != "retired":
             continue
         try:
-            if not stat.S_ISREG(os.lstat(name, dir_fd=dfd).st_mode):
+            pre = os.lstat(name, dir_fd=dfd)
+            if not stat.S_ISREG(pre.st_mode) or all(
+                recorded_identity(raw, SEGMENT_PREFIX + hit[1]) != (pre.st_dev, pre.st_ino) for raw in named_by
+            ):
                 continue
             fd = os.open(name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0),
                          dir_fd=dfd)

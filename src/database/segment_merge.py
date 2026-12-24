@@ -454,21 +454,26 @@ def _handler(step: Callable[[int], None]) -> Callable[[], int]:
     return tick
 
 
-def _sticky(step: Callable[[int], None]) -> Callable[[int], None]:
-    """``step``, whose first exception is raised again by every later call: one raised inside a long statement (and lost there,
-    :func:`_handler`) still ends the join, even when its cause was gone a moment later."""
-    raised: list[BaseException] = []
+class _Sticky:
+    """A step whose first exception is raised again by every later call: one raised inside a long statement (and lost there,
+    :func:`_handler`) still ends the join, even when its cause was gone a moment later. :meth:`forget` when the join is over:
+    the exception holds the frames it came through, a page of rows among them."""
 
-    def ask(n: int) -> None:
-        if raised:
-            raise raised[0]
+    def __init__(self, step: Callable[[int], None]) -> None:
+        self._step = step
+        self._raised: BaseException | None = None
+
+    def __call__(self, n: int) -> None:
+        if self._raised is not None:
+            raise self._raised
         try:
-            step(n)
+            self._step(n)
         except BaseException as exc:
-            raised.append(exc)
+            self._raised = exc
             raise
 
-    return ask
+    def forget(self) -> None:
+        self._raised = None
 
 
 def _build(a: Segment, b: Segment, key: str | None, step: Callable[[int], None]) -> _Built:
@@ -688,18 +693,47 @@ def _side_files(path: Path) -> bool:
 def _swap_hold() -> Iterator[None]:
     """The write gate, a write section and the part files, each for a bounded wait: whatever else holds one of them is let
     go first, and the join is tried again later."""
-    from src.database.segment_open import exclusive_files, write_section
+    from src.database.segment_open import (
+        exclusive_files,
+        start_background_open,
+        starting,
+        write_section,
+    )
     from src.database.writer import WriteGateBusy, write_lock
 
     inside = False
+    if starting():
+        raise MergeRefused("busy")  # its sweeps may take minutes; they are not waited for with the write gate held
     try:
-        with write_lock(timeout=SWAP_GATE_WAIT_S), write_section(), exclusive_files():
-            inside = True
-            yield
+        with write_lock(timeout=SWAP_GATE_WAIT_S), write_section():
+            if starting():
+                raise MergeRefused("busy")
+            with exclusive_files(reopen=False):
+                inside = True
+                yield
     except (WriteGateBusy, SegmentError) as exc:
         if inside or isinstance(exc, (MergeRefused, MergeStopped)):
             raise
         raise MergeRefused("busy") from None
+    finally:
+        if inside:
+            try:
+                start_background_open()  # after the gate: it takes a pooled connection, which a writer in the queue may hold
+            except Exception as exc:  # noqa: BLE001 - as exclusive_files does: the next start opens them
+                log_failure(_LOG, "the library parts could not be opened again", exc, level=logging.WARNING)
+
+
+def _busy_error(exc: BaseException) -> bool:
+    """SQLite's "database is locked" (either driver): somebody else is writing, nothing is wrong with the file."""
+    return type(exc).__name__ == "OperationalError" and ("locked" in str(exc) or "busy" in str(exc))
+
+
+def _settled(con: Any, rec: dict[str, Any], key: str | None) -> str:
+    """:func:`_settle_locked` for the swap itself: an error there means neither finished nor undone, as far as this can say."""
+    try:
+        return _settle_locked(con, rec, key, fresh=True)
+    except Exception as exc:
+        raise MergeUnfinished() from exc
 
 
 def _swap(con: Any, built: _Built, key: str | None, stopping: Callable[[], bool]) -> None:
@@ -737,8 +771,15 @@ def _swap(con: Any, built: _Built, key: str | None, stopping: Callable[[], bool]
             raise MergeStopped("the join of two library parts was stopped; nothing was changed")
         refuse_if_erased(folder)
         with _renaming():
-            _write(con, begin)
             try:
+                _write(con, begin)
+            except Exception as exc:
+                if _busy_error(exc) and not getattr(con, "in_transaction", False) and read_intent(con) is None:
+                    raise MergeRefused("busy") from None
+                raise
+            try:
+                if any(look_at(p) != was for p, was in seen):
+                    raise MergeRefused("changed")
                 _move(mine, rec["old_a"], folder)
                 _move(rec["new"], mine, folder)
                 # Opened under its own name with every reader check while the join can still be undone.
@@ -746,13 +787,13 @@ def _swap(con: Any, built: _Built, key: str | None, stopping: Callable[[], bool]
                 _join_in_registry(con, rec, built.identity["generation"])
             except BaseException as exc:
                 # A commit that raised yet landed is finished here, not reported as a join that did not happen.
-                how = _settle_locked(con, rec, key, fresh=True)
+                how = _settled(con, rec, key)
                 if how == "left":
                     raise MergeUnfinished() from exc
                 if how != "finished":
                     raise
                 return
-            if _settle_locked(con, rec, key, fresh=True) != "finished":
+            if _settled(con, rec, key) != "finished":
                 raise MergeUnfinished()
 
 
@@ -785,7 +826,7 @@ def settle(con: Any, *, key: str | None = None) -> str | None:
         return None
     if there is None:
         return None
-    from src.database.corpus_lease import held_by_a_live_neighbour
+    from src.database.corpus_lease import corpus_lease, held_by_a_live_neighbour
     from src.database.segment_open import (
         _FILES_LOCK,
         _REWRITE_SWEEP_LOCK,
@@ -800,7 +841,12 @@ def settle(con: Any, *, key: str | None = None) -> str | None:
     # Bounded: file work that holds the gate waits for the start to end, and this runs in the start. Refused (WriteGateBusy),
     # the caller logs it and the reopen after that file work settles instead.
     try:
-        with write_lock(timeout=SETTLE_GATE_WAIT_S), write_section(wait=False), _REWRITE_SWEEP_LOCK, _renaming():
+        # The lease first, then the look for a neighbour's: of two servers that start together, at most one settles.
+        with corpus_lease("part-merge"), write_lock(timeout=SETTLE_GATE_WAIT_S), write_section(wait=False), _REWRITE_SWEEP_LOCK, _renaming():
+            if held_by_a_live_neighbour("part-merge"):
+                return "left"
+            if con.execute("SELECT 1 FROM derived_meta WHERE key = ?", (INTENT_KEY,)).fetchone() is None:
+                return None
             rec = read_intent(con)
             if rec is None:
                 _LOG.warning("the record of an interrupted join of library parts cannot be read; nothing was changed")
@@ -830,6 +876,30 @@ def _opens_as(p: dict[str, int], hi: int, key: str | None) -> bool:
         return False
 
 
+def _is_own(path: Path, p: dict[str, int], key: str | None) -> bool:
+    """Whether the file at ``path`` opens, whatever its name, as part ``p`` with its old range, whole: a delete committed to it in
+    the moment before it was set aside changes its bytes, not what it is."""
+    from src.database.segment_open import (
+        SegmentUnavailable,
+        _shared_is_encrypted,
+        open_staged_segment,
+    )
+
+    encrypted = _shared_is_encrypted()
+    if encrypted is None:
+        return False
+    try:
+        con = open_staged_segment(path, (p["no"], p["lo"], p["hi"]), key=key, encrypted=encrypted)
+    except SegmentUnavailable:
+        return False
+    try:
+        return [tuple(r) for r in con.execute("PRAGMA quick_check").fetchall()] == [("ok",)]
+    except Exception:  # noqa: BLE001 - it does not read: not proven
+        return False
+    finally:
+        con.close()
+
+
 def _roll_back(con: Any, rec: dict[str, Any], key: str | None) -> str:
     """Steps 1 to 3 undone: ``a``'s own file, recognised by its content, has its name again; the new file goes back to its
     working name, where the leftover sweep overwrites and removes it. ``b`` was never touched."""
@@ -838,22 +908,39 @@ def _roll_back(con: Any, rec: dict[str, Any], key: str | None) -> str:
     folder = corpus_folder()
     mine = f"seg-{rec['a']['no']}.db"
     sha = rec["sha"]
-    if os.path.lexists(folder / rec["old_a"]):
-        if _whole_digest(folder / rec["old_a"]) != sha["a"]:
+    aside, new_there = os.path.lexists(folder / rec["old_a"]), False
+    if aside:
+        if _whole_digest(folder / rec["old_a"]) != sha["a"] and not _is_own(folder / rec["old_a"], rec["a"], key):
             _LOG.warning("library part %d's own file is not the one the join set aside; nothing was changed", rec["a"]["no"])
             return "left"
         if os.path.lexists(folder / mine):
             if _whole_digest(folder / mine) != sha["new"] or os.path.lexists(folder / rec["new"]):
                 _LOG.warning("library part %d has an unexpected file; nothing was changed", rec["a"]["no"])
                 return "left"
+            new_there = True
+
+    def undo() -> None:
+        # The files above were read for seconds or minutes: another server (one whose lease could not be judged) may have gone
+        # on with this very join meanwhile. Inside this transaction it cannot commit its step 4, and what it committed is seen.
+        if read_intent(con) != rec or _registry_joined(con, rec) is not False:
+            raise MergeRefused("registry")
+        if new_there:
             _move(mine, rec["new"], folder)
-        _move(rec["old_a"], mine, folder)
-        _LOG.warning("an interrupted join of library parts %d and %d was undone", rec["a"]["no"], rec["b"]["no"])
+        if aside:
+            _move(rec["old_a"], mine, folder)
+        con.execute("DELETE FROM derived_meta WHERE key = ?", (INTENT_KEY,))
+
+    if aside:
+        _LOG.warning("an interrupted join of library parts %d and %d is undone", rec["a"]["no"], rec["b"]["no"])
     elif not _opens_as(rec["a"], rec["a"]["hi"], key) and _whole_digest(folder / mine) != sha["a"]:
         # Its own file is neither set aside nor at its name: the record is all that says what happened, so it stays.
         _LOG.warning("library part %d's own file was not found; nothing was changed", rec["a"]["no"])
         return "left"
-    _drop_intent(con)
+    try:
+        _write(con, undo)
+    except MergeRefused:
+        _LOG.warning("an interrupted join of library parts went on elsewhere; it is looked at again")
+        return "left"
     return "rolled_back"
 
 
@@ -872,6 +959,7 @@ def _finish(con: Any, rec: dict[str, Any], key: str | None, *, fresh: bool) -> s
     from src.database.segment_open import (
         _identity_of_name,
         _note_retired,
+        _shared_is_encrypted,
         corpus_folder,
         record_keyed,
     )
@@ -885,6 +973,16 @@ def _finish(con: Any, rec: dict[str, Any], key: str | None, *, fresh: bool) -> s
         _LOG.warning("the joined library part %d does not open; the parts it was made from are kept", a["no"])
         return "left"
     ident = _identity_of_name(path)
+    # The at-rest record names the joined part before any old copy is listed for removal: until then a's copy, which the record
+    # still names, is what tells an erase in a shared folder that this part is the app's.
+    try:
+        if _shared_is_encrypted():
+            record_keyed(seg, path, key)  # in place of a's entry, in one write
+        else:
+            forget_segment(path)
+    except Exception as exc:  # noqa: BLE001 - tried again at the next start
+        log_failure(_LOG, "a joined library part could not be named in the at-rest record", exc, level=logging.WARNING)
+        return "left"
     file_b = folder / f"seg-{b['no']}.db"
     if os.path.lexists(file_b):
         if not _opens_as(b, b["hi"], key) and _whole_digest(file_b) != rec["sha"]["b"]:
@@ -899,16 +997,7 @@ def _finish(con: Any, rec: dict[str, Any], key: str | None, *, fresh: bool) -> s
             continue
         _note_retired(folder / old, ident)  # unrecorded, it is only listed for the person (R1042), and holds the next join back
         _keep_quiet(old)
-    try:
-        from src.database.segment_open import _shared_is_encrypted
-
-        if _shared_is_encrypted():
-            record_keyed(seg, path, key)  # in place of a's entry, in one write: an erase never finds the part unnamed
-        else:
-            forget_segment(path)
-        forget_segment(file_b)
-    except Exception as exc:  # noqa: BLE001 - the join is done; an unnamed part is rewritten whole by an erase (fails closed)
-        log_failure(_LOG, "a joined library part could not be named in the at-rest record", exc, level=logging.WARNING)
+    forget_segment(file_b)
     _drop_intent(con)
     return "finished"
 
@@ -933,7 +1022,7 @@ def merge_pair(con: Any, a: Segment, b: Segment, *, key: str | None = None, step
     from src.database.segments import registry
 
     require_writes()
-    step = _sticky(step)
+    asked = _Sticky(step)
     rows = {s.seg_no: s for s in registry(con)}
     if rows.get(a.seg_no) != a or rows.get(b.seg_no) != b or a.state != "closed" or b.state != "closed":
         raise MergeRefused("registry")
@@ -950,7 +1039,10 @@ def merge_pair(con: Any, a: Segment, b: Segment, *, key: str | None = None, step
     # The lease for the whole of it: a restore, an encrypt or a repair that swaps the library waits until the new file is in
     # place or gone, and the job stops as soon as one of them waits (``src/jobs/part_merge.py``).
     with corpus_lease("part-merge"):
-        built = _build(a, b, key, step)
+        try:
+            built = _build(a, b, key, asked)
+        finally:
+            asked.forget()
         placed = False
         try:
             with working_rewrite(built.name):

@@ -367,6 +367,17 @@ class CopyStopped(Exception):  # noqa: N818 - named for what happened, like Volu
     """The person stopped the backup while the segment files were copied."""
 
 
+def still_named(path: Path, fh: Any) -> bool:
+    """Whether the file open in ``fh`` is still the one at ``path``. Another server on this data folder can replace a part
+    while it is read here (a join of two parts, an encrypt) and then overwrites the old file in place: what was read of it
+    may be zeros, and is not a backup of anything."""
+    try:
+        now, had = os.lstat(path), os.fstat(fh.fileno())
+    except (OSError, ValueError):
+        return False
+    return (now.st_dev, now.st_ino) == (had.st_dev, had.st_ino)
+
+
 def copy_files(inv: Inventory, into: Path, should_stop: Any = None) -> int:
     """Copy each listed segment file into the private folder ``into`` (owner only, 0700; each copy 0600, created new,
     never through a link), read through the descriptor kept for a file SQLite may hold (R789), and point the inventory at
@@ -394,6 +405,8 @@ def copy_files(inv: Inventory, into: Path, should_stop: Any = None) -> int:
                         break
                     out.write(b)
                     total += len(b)
+                if not still_named(f.path, src):
+                    raise OSError("the part was replaced while it was copied")
         except OSError as exc:
             log_failure(_LOG, "backup: a corpus segment could not be copied", exc, level=logging.WARNING)
             with suppress(OSError):

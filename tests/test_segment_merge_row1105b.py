@@ -269,9 +269,7 @@ def test_a_file_the_record_does_not_name_is_never_moved_or_removed(tmp_path, mon
         _merge(con)
     folder = tmp_path / "lib" / "corpus"
     old = next(n for n in _folder(tmp_path) if ".old-" in n)
-    raw = bytearray((folder / old).read_bytes())
-    raw[-1] ^= 1
-    (folder / old).write_bytes(raw)
+    (folder / old).write_bytes((folder / "seg-2.db").read_bytes())  # a whole part of this library, and not part 1
     names = _folder(tmp_path)
     assert sm.settle(con) == "left"
     assert _folder(tmp_path) == names
@@ -539,7 +537,7 @@ def test_a_live_neighbour_that_joins_is_left_alone(tmp_path, monkeypatch):
     from src.database import corpus_lease
 
     con = _library(tmp_path, monkeypatch)
-    with _crash_before(monkeypatch, 3), pytest.raises(_Crash):
+    with _crash_before(monkeypatch, 2), pytest.raises(_Crash):  # both parts in place: the sweep would take the new file
         _merge(con)
     names = _folder(tmp_path)
     monkeypatch.setattr(corpus_lease, "_scan", lambda: [("part-merge", Path("x"), {}, "alive")])
@@ -708,10 +706,227 @@ def test_an_erase_reaches_every_file_of_an_interrupted_join(tmp_path, monkeypatc
         assert (report["scope"] == "app-only") is app_only
         for n, f in held.items():
             assert os.pread(f.fileno(), 4096, 0) != was[n], (n, "its first page is overwritten")
-        assert report["corpus_segments"]["foreign"] == 0
+        assert report["corpus_segments"]["foreign"] == 0 and report["corpus_segments"]["left"] == 0
         left = _folder(tmp_path) if (lib / "corpus").exists() else []
         assert left == []
         assert not app_only or (lib / "thesis.docx").read_bytes() == b"years of work"
     finally:
         for f in held.values():
             f.close()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="the segment sweep keeps descriptors through a folder handle (POSIX)")
+def test_a_joined_part_that_could_not_be_recorded_keeps_the_copy_that_names_it(tmp_path, monkeypatch):
+    from src.safety import crypto_erase
+
+    con = _library(tmp_path, monkeypatch, key=_KEY)
+    before = _rows(con, _KEY)
+
+    def full(*_a, **_k):
+        raise OSError("No space left on device")
+
+    with monkeypatch.context() as m:
+        m.setattr(segment_open, "record_keyed", full)
+        with pytest.raises(sm.MergeUnfinished):
+            _merge(con, _KEY)
+        assert sm.settle(con, key=_KEY) == "left"
+    _open_all(con, _KEY).close()
+    assert any(".old-" in n for n in _folder(tmp_path)), "the copy the record still names is not swept"
+    assert _rows(con, _KEY) == before
+    con.close()
+    segment_open.close_all()
+    lib = tmp_path / "lib"
+    (lib / "thesis.docx").write_bytes(b"years of work")
+    report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=lib)
+    assert report["scope"] == "app-only" and report["corpus_segments"]["foreign"] == report["corpus_segments"]["left"] == 0
+    assert not (lib / "corpus").exists() or _folder(tmp_path) == []
+
+
+@pytest.mark.skipif(os.name != "posix", reason="the segment sweep keeps descriptors through a folder handle (POSIX)")
+def test_retired_names_no_record_vouches_for_are_never_opened_by_the_first_look(tmp_path, monkeypatch):
+    from src.safety import crypto_erase
+
+    con = _library(tmp_path, monkeypatch, key=_KEY)
+    con.close()
+    corpus = tmp_path / "lib" / "corpus"
+    for n in range(40):
+        (corpus / f"seg-1.db.old-{n:016x}").write_bytes(b"x" * 64)
+    from src.database import at_rest_state
+
+    raw = (tmp_path / "lib" / at_rest_state.RECORD_NAME).read_bytes()
+    assert at_rest_state.recorded_identity(raw, "corpus:seg-1") == (
+        (corpus / "seg-1.db").stat().st_dev, (corpus / "seg-1.db").stat().st_ino)
+    dfd = os.open(corpus, os.O_RDONLY)
+    try:
+        assert crypto_erase._named_set_aside(dfd, 987654, os.listdir(corpus), [raw]) == set()
+        assert crypto_erase.held_count(987654) == 0
+    finally:
+        os.close(dfd)
+
+
+# --- second round of reads --------------------------------------------------------------------------------------------
+
+
+def test_the_parts_are_opened_again_after_the_write_gate_is_let_go(tmp_path, monkeypatch):
+    from src.database.writer import write_gate
+
+    con = _library(tmp_path, monkeypatch)
+    held = []
+    monkeypatch.setattr(segment_open, "start_background_open", lambda *_a, **_k: held.append(write_gate.held_by_current_thread()))
+    _merge(con)
+    assert held == [False]
+
+
+def test_a_stop_asked_at_the_last_moment_changes_nothing(tmp_path, monkeypatch):
+    con = _library(tmp_path, monkeypatch)
+    with pytest.raises(sm.MergeStopped):
+        _merge(con, stopping=lambda: True)
+    assert _folder(tmp_path) == ["seg-1.db", "seg-2.db"] and sm.read_intent(con) is None
+
+
+def test_a_start_that_is_running_is_not_waited_for_with_the_gate(tmp_path, monkeypatch):
+    con = _library(tmp_path, monkeypatch)
+    monkeypatch.setattr(segment_open, "starting", lambda: True)
+    with pytest.raises(sm.MergeRefused, match="busy"):
+        _merge(con)
+
+
+def test_another_writer_on_the_shared_file_is_busy_not_a_fault(tmp_path, monkeypatch):
+    con = _library(tmp_path, monkeypatch)
+    con.execute("PRAGMA busy_timeout = 50")
+    other = sqlite3.connect(tmp_path / "lib" / "open_omniscience.db", isolation_level=None)
+    with pytest.raises(sm.MergeRefused, match="busy"):
+        _merge(con, quiet=lambda: other.execute("BEGIN IMMEDIATE"))
+    other.execute("ROLLBACK")
+    other.close()
+    assert _folder(tmp_path) == ["seg-1.db", "seg-2.db"] and sm.read_intent(con) is None
+
+
+@pytest.mark.parametrize("fail", ["registry", "record"])
+def test_a_swap_that_fails_and_cannot_be_settled_says_so(tmp_path, monkeypatch, fail):
+    con = _library(tmp_path, monkeypatch)
+    before = _rows(con, None)
+
+    def broken(*_a, **_k):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    with monkeypatch.context() as m:
+        if fail == "registry":
+            m.setattr(sm, "_join_in_registry", broken)
+            m.setattr(sm, "_settle_locked", lambda *_a, **_k: "left")
+        else:
+            m.setattr(sm, "_drop_intent", broken)
+        with pytest.raises(sm.MergeUnfinished):
+            _merge(con)
+    assert sm.settle(con) == ("rolled_back" if fail == "registry" else "finished")
+    _open_all(con, None).close()
+    assert _rows(con, None) == before
+
+
+def test_a_joined_part_spoilt_before_the_finish_keeps_both_old_files(tmp_path, monkeypatch):
+    con = _library(tmp_path, monkeypatch)
+    with _crash_before(monkeypatch, 5), pytest.raises(_Crash):
+        _merge(con)
+    (tmp_path / "lib" / "corpus" / "seg-1.db").write_bytes(b"\0" * 65536)
+    names = _folder(tmp_path)
+    assert sm.settle(con) == "left"
+    _open_all(con, None).close()
+    assert _folder(tmp_path) == names and len(names) == 3
+
+
+def test_another_file_at_the_retired_name_is_never_removed(tmp_path, monkeypatch):
+    con = _library(tmp_path, monkeypatch)
+    with _crash_before(monkeypatch, 5), pytest.raises(_Crash):
+        _merge(con)
+    old = next(n for n in _folder(tmp_path) if ".old-" in n)
+    (tmp_path / "lib" / "corpus" / old).write_bytes(b"somebody's file" * 100)
+    assert sm.settle(con) == "finished"
+    _open_all(con, None).close()
+    assert _folder(tmp_path) == ["seg-1.db", old]
+
+
+def test_an_erase_that_begins_after_the_last_look_stops_the_first_rename(tmp_path, monkeypatch):
+    con = _library(tmp_path, monkeypatch)
+    with _crash_before(monkeypatch, 4), pytest.raises(_Crash):
+        _merge(con)
+    names, real, n = _folder(tmp_path), sm._whole_digest, [0]
+
+    def digest(*a, **k):
+        got = real(*a, **k)
+        n[0] += 1
+        if n[0] == 2:
+            sm._HALTED.set()
+        return got
+
+    monkeypatch.setattr(sm, "_whole_digest", digest)
+    with pytest.raises(sm.MergeStopped):
+        sm.settle(con)
+    assert n[0] == 2 and _folder(tmp_path) == names and sm.read_intent(con) is not None
+
+
+def test_an_undo_sees_that_another_server_went_on_with_the_join(tmp_path, monkeypatch):
+    con = _library(tmp_path, monkeypatch)
+    before = _rows(con, None)
+    with _crash_before(monkeypatch, 4), pytest.raises(_Crash):
+        _merge(con)
+    names, real, done = _folder(tmp_path), sm._whole_digest, []
+
+    def digest(*a, **k):
+        got = real(*a, **k)
+        if not done:
+            done.append(1)
+            other = sqlite3.connect(tmp_path / "lib" / "open_omniscience.db", isolation_level=None)
+            sm._join_in_registry(other, sm.read_intent(other), 9)
+            other.close()
+        return got
+
+    monkeypatch.setattr(sm, "_whole_digest", digest)
+    assert sm.settle(con) == "left" and _folder(tmp_path) == names
+    assert sm.settle(con) == "finished"
+    con.execute("UPDATE corpus_segments SET generation = NULL")
+    assert _rows(con, None) == before
+
+
+@pytest.mark.parametrize("key", [None, _KEY])
+def test_a_part_set_aside_with_a_delete_just_committed_to_it_goes_back(tmp_path, monkeypatch, key):
+    from src.database.connect import connect
+
+    con = _library(tmp_path, monkeypatch, key=key)
+    gone = _parts(con)[0].id_lo
+    with _crash_before(monkeypatch, 4), pytest.raises(_Crash):
+        _merge(con, key)
+    old = tmp_path / "lib" / "corpus" / next(n for n in _folder(tmp_path) if ".old-" in n)
+    c = connect(old, key=key) if key else sqlite3.connect(old)
+    for t in SEGMENT_TABLES[1:]:
+        c.execute(f"DELETE FROM {t} WHERE article_id = ?", (gone,))  # noqa: S608
+    c.commit()
+    c.close()
+    assert sm.settle(con, key=key) == "rolled_back"
+    _open_all(con, key).close()
+    assert _folder(tmp_path) == ["seg-1.db", "seg-2.db"]
+    assert gone not in {r[0] for r in _rows(con, key)["article_index_stamps"]}
+
+
+def test_a_backup_copy_of_a_part_replaced_meanwhile_is_said_not_backed_up(tmp_path):
+    from types import SimpleNamespace
+
+    from src.backup import segment_members
+
+    part = tmp_path / "seg-1.db"
+    part.write_bytes(os.urandom(3 * segment_members._COPY_CHUNK))
+    f = segment_members.SegmentFile(1, part, {"member": "m1", "articles": 7})
+    inv = SimpleNamespace(files=[f], not_backed_up=[])
+    n = [0]
+
+    def meanwhile():
+        n[0] += 1
+        if n[0] == 2:
+            with contextlib.suppress(PermissionError):  # Windows keeps the name of an open file: nothing can replace it
+                part.rename(tmp_path / "old")
+                part.write_bytes(b"new")
+        return False
+
+    segment_members.copy_files(inv, tmp_path / "into", should_stop=meanwhile)
+    if (tmp_path / "old").exists():
+        assert inv.files == [] and inv.not_backed_up == [{"seg_no": 1, "reason": "unreadable", "articles": 7}]
+        assert os.listdir(tmp_path / "into") == []

@@ -1459,9 +1459,11 @@ class SegmentSet:
         opening). Held for the block: no close, rollover or eviction closes it meanwhile, and no other reader uses it at the
         same time. ``background``: the app's own upkeep, not somebody reading (:func:`seconds_since_read`)."""
         con = None
+        reading = False
         try:
             if not background:
-                _READ_AT[0] = time.monotonic()
+                reading = True  # before the count: the finally gives back what may have been taken
+                _reading(1)
             with self._lock:
                 found = None if self._closed else self._cons.get(seg_no)
                 if found is not None:
@@ -1478,6 +1480,8 @@ class SegmentSet:
                     gone = self._closed or id(con) in self._retired
                 yield None if gone else con
         finally:
+            if reading:
+                _reading(-1)
             if con is not None:
                 self._give_back(con)
 
@@ -1613,11 +1617,22 @@ def _interrupt_quietly(con: Any) -> None:
 
 #: When a reader last asked for a part (``time.monotonic``); 0 before the first. The join of parts waits while they are read.
 _READ_AT: list[float] = [0.0]
+_READING = [0]
+_READING_LOCK = threading.Lock()
+
+
+def _reading(change: int) -> None:
+    with _READING_LOCK:
+        _READING[0] = max(0, _READING[0] + change)
+        _READ_AT[0] = time.monotonic()
 
 
 def seconds_since_read() -> float:
-    """Seconds since a reader (a search, a count, a page) last asked for a library part in this process."""
-    return time.monotonic() - _READ_AT[0] if _READ_AT[0] else float("inf")
+    """Seconds since a reader (a search, a count, a page) last held a library part in this process; 0 while one does."""
+    with _READING_LOCK:
+        if _READING[0]:
+            return 0.0
+        return time.monotonic() - _READ_AT[0] if _READ_AT[0] else float("inf")
 
 
 _CURRENT: SegmentSet | None = None

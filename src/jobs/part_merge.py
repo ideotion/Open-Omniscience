@@ -26,6 +26,7 @@ import logging
 import os
 import threading
 import time
+from collections.abc import Callable
 from typing import Any
 
 from src.jobs.background import (
@@ -72,7 +73,9 @@ _skip: set[tuple[int, int]] = set()
 #: Pairs whose join ended in an error, and how often: after the second one the pair is skipped as above.
 _failed: dict[tuple[int, int], int] = {}
 _FAILURES = 2
-_counts: dict[tuple[int, Any, int | None], int] = {}
+_settles = [0]
+_SETTLES = 3
+_counts: dict[tuple[int, Any, int | None], int | None] = {}
 _waiting: list[Framed | None] = [None]
 
 
@@ -173,11 +176,20 @@ def _due(later: frozenset[tuple[int, int]] = frozenset()) -> tuple[Any, Any, int
         if ident[1] is None:
             continue
         if ident not in _counts:
+            if segment_open.seconds_since_read() <= 0:
+                return None  # somebody holds a part: its connection is not waited for here
             with cur.borrow(s.seg_no, background=True) as con:
                 if con is None:
                     continue
-                _counts[ident] = int(con.execute("SELECT count(*) FROM articles").fetchone()[0])
-        counts[s.seg_no] = _counts[ident]
+                try:
+                    _counts[ident] = int(con.execute("SELECT count(*) FROM articles").fetchone()[0])
+                except Exception as exc:  # noqa: BLE001 - a damaged part, or a close that interrupted the count
+                    log_failure(_LOG, "library parts: a part could not be counted; it is not joined", exc, level=logging.WARNING)
+                    if cur.still_lent(con):
+                        _counts[ident] = None  # its own trouble: not asked again while the file is the same
+        known = _counts.get(ident)
+        if known is not None:
+            counts[s.seg_no] = known
     shared = _shared()
     try:
         from src.database.segments import registry
@@ -200,6 +212,8 @@ def _shared() -> Any:
         raise RuntimeError("the library is not a file of this app")
     con = connect(main, check_same_thread=False)
     con.isolation_level = None
+    con.execute("PRAGMA synchronous = FULL")  # the record of a join is on the disk before the first file is renamed
+    con.execute("PRAGMA busy_timeout = 5000")  # it waits with the write gate held: another server's writer is not waited for long
     return con
 
 
@@ -258,7 +272,13 @@ class _Pace:
 
 def _work(ctx: JobContext) -> dict[str, Any]:
     """Join pairs until none is due or something else needs the machine. Counts only."""
-    from src.database.segment_merge import MergeRefused, MergeStopped, MergeUnfinished, merge_pair
+    from src.database.segment_merge import (
+        MergeRefused,
+        MergeStopped,
+        MergeUnfinished,
+        _busy_error,
+        merge_pair,
+    )
 
     joined = articles = 0
     ended = "none_due"
@@ -267,13 +287,22 @@ def _work(ctx: JobContext) -> dict[str, Any]:
         if _taken():
             ended = "gave_way"
             break
-        pair = _due(frozenset(later))
+        try:
+            pair = _due(frozenset(later))
+        except Exception as exc:  # noqa: BLE001 - the shared file is busy, or the parts were closed meanwhile: another look
+            log_failure(_LOG, "library parts: the parts to join could not be read", exc, level=logging.WARNING)
+            ended = "busy"
+            break
         if pair is None:
             _waiting[0] = None
             break
         a, b, articles_due = pair
         both = (a.seg_no, b.seg_no)
-        _waiting[0] = _in_the_way(a, b)
+        try:
+            _waiting[0] = _in_the_way(a, b)
+        except OSError:
+            ended = "busy"  # one of the files was replaced since
+            break
         if _waiting[0] is not None:
             ended = "waiting"
             break
@@ -293,6 +322,7 @@ def _work(ctx: JobContext) -> dict[str, Any]:
                 ended = exc.code
                 break
             (_skip if exc.code in _LASTING else later).add(both)  # a delete landed, an old copy is still there: another look
+            _wait_until_open(str(a.file_name), pace.stopping, copies=False)
             continue
         except MergeUnfinished as exc:
             log_failure(_LOG, "library parts: a join was left for the next start", exc, level=logging.WARNING)
@@ -301,29 +331,36 @@ def _work(ctx: JobContext) -> dict[str, Any]:
         except Exception as exc:  # noqa: BLE001 - this pair's own trouble (a damaged page): the other pairs are still joined
             log_failure(_LOG, "library parts: two parts could not be joined", exc, level=logging.WARNING)
             later.add(both)
-            _failed[both] = _failed.get(both, 0) + 1
-            if _failed[both] >= _FAILURES:
-                _skip.add(both)
+            if getattr(exc, "reason", None) != "files_busy" and not _busy_error(exc):  # else somebody else's work, not the pair's
+                _failed[both] = _failed.get(both, 0) + 1
+                if _failed[both] >= _FAILURES:
+                    _skip.add(both)
+            _wait_until_open(str(a.file_name), pace.stopping, copies=False)
             continue
         finally:
             con.close()
         joined += 1
         articles += got.articles
         _LOG.info("library part %d was joined into part %d (%d articles)", got.absorbed, got.seg_no, got.articles)
-        _wait_until_open(str(a.file_name))
+        if not _wait_until_open(str(a.file_name), pace.stopping):
+            ended = "copies_left"  # they are still being overwritten, or could not be: the next look sees
+            break
     return {"joined": joined, "articles": articles, "ended": ended}
 
 
-def _wait_until_open(part: str, wait_s: float = 60.0) -> None:
+def _wait_until_open(part: str, stopping: Callable[[], bool], *, copies: bool = True, wait_s: float = 60.0) -> bool:
     """The parts are opened again in the background after a join, and then the two old copies are removed; the next pair is
-    picked from the open parts, and one beside an old copy is not joined."""
+    picked from the open parts, and none is joined while an old copy is left. ``copies=False`` after a refusal: only the parts
+    are waited for. False when it did not come to that, or something asked this job to stop."""
     from src.database import segment_open
 
     until = time.monotonic() + wait_s
-    cur = segment_open.current_set()
-    if cur is not None:
-        cur._done.wait(wait_s)
-    while segment_open.earlier_copies_of(part) and time.monotonic() < until and not _taken():
+    while True:
+        cur = segment_open.current_set()
+        if (cur is None or cur._done.is_set()) and not (copies and segment_open.earlier_copies_of(part)):
+            return True
+        if stopping() or time.monotonic() >= until:
+            return False
         time.sleep(_WAIT_S)
 
 
@@ -332,6 +369,25 @@ def _wait_until_open(part: str, wait_s: float = 60.0) -> None:
 _JOB = register_job(
     BackgroundJob(KIND, LABEL, _work, is_writer=True, cancellable=True, resume_after_import=lambda: look())
 )
+
+
+def _settle_again() -> None:
+    """A join that a crash interrupted and the start could not settle (the write gate was busy, a backup held the files) keeps
+    a part unread: the parts are opened again, which settles it first. At most :data:`_SETTLES` times in one run of the app:
+    what cannot be proved stays as it is."""
+    from src.database import segment_open
+    from src.database.segment_merge import read_intent
+
+    if _settles[0] >= _SETTLES:
+        return
+    con = _shared()
+    try:
+        there = read_intent(con) is not None
+    finally:
+        con.close()
+    if there and not segment_open.starting():
+        _settles[0] += 1
+        segment_open.start_in_background()
 
 
 def look() -> bool:
@@ -348,6 +404,7 @@ def look() -> bool:
             return False
         if _taken() or _collecting() or segment_open.seconds_since_read() < QUIET_S:
             return False
+        _settle_again()
         pair = _due()
         _waiting[0] = None if pair is None else _in_the_way(pair[0], pair[1])
         if pair is None or _waiting[0] is not None:

@@ -32,6 +32,7 @@ def _clean(monkeypatch):
     monkeypatch.setattr(pm, "MIN_FREE_MB", 0.0)
     pm._skip.clear()
     pm._failed.clear()
+    pm._settles[0] = 0
     pm._counts.clear()
     pm._waiting[0] = None
     yield
@@ -339,3 +340,78 @@ def test_a_timer_that_is_still_ending_does_not_keep_a_new_one_away(monkeypatch):
         pm.stop()
         pm._THREAD.join(10)
         first.join(10)
+
+
+def test_a_long_read_is_never_interrupted_by_a_swap(tmp_path, monkeypatch):
+    con = _library(tmp_path, monkeypatch)
+    monkeypatch.setattr(pm, "QUIET_S", 0.05)
+    monkeypatch.setattr(pm, "QUIET_BEFORE_SWAP_S", 0.05)
+    with segment_open.current_set().borrow(2) as c:
+        time.sleep(0.2)  # longer than the quiet asked for
+        assert segment_open.seconds_since_read() == 0.0
+        pm._JOB.start()
+        time.sleep(1.0)
+        assert _numbers(con) == [1, 2] and c.execute("SELECT count(*) FROM articles").fetchone()[0] == m._PER_PART
+    assert pm._JOB.join(60)
+    time.sleep(0.2)  # the quiet asked for, counted from the end of that read
+    pm.look()
+    pm._JOB.join(60)
+    assert _numbers(con) == [1]
+
+
+def test_a_part_that_cannot_be_counted_does_not_stop_the_others(tmp_path, monkeypatch):
+    con = _library(tmp_path, monkeypatch, parts=3)
+    cur, real, asked = segment_open.current_set(), segment_open.SegmentSet.borrow, []
+
+    @contextlib.contextmanager
+    def borrow(self, seg_no, **k):
+        with real(self, seg_no, **k) as c:
+            if seg_no == 1 and k.get("background"):
+                asked.append(1)
+                yield SimpleNamespace(execute=lambda *_a: (_ for _ in ()).throw(sqlite3.DatabaseError("malformed")))
+            else:
+                yield c
+
+    monkeypatch.setattr(segment_open.SegmentSet, "borrow", borrow)
+    monkeypatch.setattr(segment_open.SegmentSet, "still_lent", lambda *_a: True)
+    assert cur is not None and pm.look() is True and pm._JOB.join(60)
+    assert pm._JOB.status()["state"] == "done" and _numbers(con) == [1, 2]
+
+
+def test_a_cancel_after_a_join_is_seen_while_the_old_copies_are_waited_for(tmp_path, monkeypatch):
+    con = _library(tmp_path, monkeypatch, parts=3)
+    monkeypatch.setattr(segment_open, "sweep_retired_copies", lambda _s: 0)
+    assert pm.look() is True
+    deadline = time.monotonic() + 30
+    while _numbers(con) == [1, 2, 3] and time.monotonic() < deadline:
+        time.sleep(0.02)
+    pm._JOB.cancel()
+    assert pm._JOB.join(10) and len(_numbers(con)) == 2
+
+
+def test_an_interrupted_join_the_start_could_not_settle_is_settled_by_the_next_look(tmp_path, monkeypatch):
+    con = _library(tmp_path, monkeypatch)
+    before = m._rows(con, None)
+    segment_open.close_all()
+    with m._crash_before(monkeypatch, 4), pytest.raises(m._Crash):
+        m._merge(con)
+    with monkeypatch.context() as k:
+        k.setattr(m.sm, "settle", lambda *_a, **_k: "left")
+        segment_open.start_background_open()
+        assert segment_open.current_set()._done.wait(30) and segment_open.current_set().status()["unavailable"]
+    path = tmp_path / "lib" / "open_omniscience.db"
+    reopened = segment_open.start_background_open
+    monkeypatch.setattr(segment_open, "start_in_background", lambda: reopened())
+    pm.look()
+    pm._JOB.join(60)
+    assert m.sm.read_intent(sqlite3.connect(path)) is None
+    assert segment_open.current_set()._done.wait(30) and segment_open.current_set().status()["unavailable"] == []
+    assert m._rows(con, None) == before
+
+
+def test_a_rebuild_is_not_refused_because_of_a_join(monkeypatch):
+    from src.database import rebuild
+    from src.jobs import background
+
+    monkeypatch.setattr(background, "all_job_statuses", lambda: [{"kind": "part-merge", "state": "running", "label": pm.LABEL}])
+    assert pm.LABEL not in rebuild._others_running()
