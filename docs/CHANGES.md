@@ -212,9 +212,11 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
 - **Unencrypted copies left after encrypting a library** (rows 1390, 1497): If you encrypted a library that already
   had content, look in its data folder for older unencrypted copies: files named `pre-encrypt-….db` and
   `pre-restore-….db`. In this release the encryption panel's "Every store is encrypted" says too much: it covers the
-  app's own stores, not these copies, and it does not mention the `pre-restore` ones. Delete them once your library
-  opens with its passphrase. Do not delete `anchors.db` or the `keys` folder: the app uses them, and they can also be
-  unencrypted. The files are left in 0.2.0 to 0.6.0.
+  app's own stores, not these copies, and it does not mention the `pre-restore` ones. Delete a `pre-encrypt` file only
+  once your library opens with its passphrase and the panel shows every store as encrypted. Delete a `pre-restore`
+  file only if your last import finished and its check found no problem; otherwise keep the newest one. Do not delete
+  `anchors.db` or the `keys` folder: the app uses them, and they can also be unencrypted. The files are left in 0.2.0
+  to 0.6.0.
 - **A library kept elsewhere by hand after a Secure uninstall** (row 1499): If you set `DATABASE_URL` by hand so that
   your library is outside the data folder, the Secure uninstall does not erase it, and neither the page nor the
   uninstall log mentions it. The library file stays on the disk; if it is inside the app folder, it is deleted with
