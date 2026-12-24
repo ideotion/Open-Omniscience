@@ -591,9 +591,10 @@ jeden Eintrag. Solange er aus ist, leben Ihre offenen Suchreiter nur im Speicher
 schließen sich mit ihr, und Reiter, die eine frühere Version im Speicher des Browsers abgelegt
 hat, werden entfernt. Die einfache Ansicht behält dann nur die Ansicht, die Sortierung und die Länder- und Sprachbereiche, nicht Ihre Suchwörter.
 
-**Ein Link zu einer externen Seite fragt zuerst.** Ein Klick darauf, mit der linken oder der
-mittleren Taste, fragt zuerst *Diesen externen Link im Browser öffnen?* und zeigt die volle
-Adresse; die Artikel- und Gesetzesleser fragen ebenso vor jeder Live-Anfrage.
+**Ein Link zu einer externen Seite fragt zuerst.** Ein Klick darauf, mit der linken oder
+der mittleren Taste, fragt zuerst *Diesen externen Link im Browser öffnen?* und zeigt
+die volle Adresse; die Artikel- und Gesetzesleser und ein aus der App geöffnetes
+Bulletin fragen ebenso vor jeder Live-Anfrage.
 
 ### 3.1a Analyse — das Korpusfenster
 
@@ -677,8 +678,7 @@ die diese Zeile exportiert, nur diese Art; die Läufe des lokalen Modells umfass
 
 **Wofür es da ist:** Artikel in den Korpus bringen – automatisch oder manuell.
 
-**A. Automatische Erfassung (der Planer).** Ein Hintergrundprozess, der in festen
-Zeitabständen erfasst. Bedienelemente:
+**A. Automatische Erfassung (der Planer).** Ein Hintergrundprozess, der sammelt, solange Sie online sind, standardmäßig ein Durchlauf nach dem anderen. Bedienelemente:
 
 - **Starten / Stoppen / Jetzt sammeln** – dauerhaft laufen lassen, anhalten oder sofort einen
   einzelnen Durchlauf ausführen. Die Statusanzeige zeigt `running` / `running — scrape in progress` /
@@ -2261,6 +2261,11 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
     Standardordner (etwa Dokumente) und für einen Ordner, dessen Inhalt die App nicht auflisten
     kann. In einem Spaltenspeicher außerhalb des Datenordners werden nur die eigenen Dateien der App
     gelöscht.
+    Eine Ausnahme ist ein voreingestellter Datenordner, der ein Link auf einen Ordner an anderer Stelle ist: Auch er
+    verliert nur die Dateien und Ordner, die die Namen der App tragen. Hat diese Installation einen zweiten
+    Datenordner mit einer Bibliothek darin, erreicht eine Löschung in der App nur den verwendeten Ordner, mit allem,
+    was der App darin gehört. Um beide zu löschen, öffnen Sie ein Terminal im Ordner der App und führen Sie
+    `.venv/bin/open-omniscience panic --both` aus (unter Windows `.venv\Scripts\open-omniscience panic --both`).
     Unter Windows gilt ein OneDrive-Platzhalter, eine deduplizierte oder eine komprimierte Datei
     als gewöhnliche Datei: Das sichere Überschreiben einer mit der Cloud synchronisierten Datei
     erreicht möglicherweise nur die lokale Kopie, und bereits in die Cloud synchronisierte

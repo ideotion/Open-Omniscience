@@ -673,10 +673,11 @@ entrée. Tant qu'il est désactivé, vos onglets de recherche ouverts ne vivent 
 mémoire de la page : ils se ferment avec elle, et les onglets qu'une version antérieure avait
 enregistrés dans le stockage du navigateur sont supprimés. La vue simple ne garde alors que la vue, l'ordre de tri et les portées de pays et de langue, pas vos mots.
 
-**Un lien vers un site extérieur demande d'abord.** Un clic dessus, avec le bouton gauche ou
-celui du milieu, demande d'abord *Ouvrir ce lien externe dans votre navigateur ?* et montre
-l'adresse complète ; les lecteurs d'articles et de lois demandent de la même façon avant
-toute requête en direct.
+**Un lien vers un site extérieur demande d'abord.** Un clic dessus, avec le bouton
+gauche ou celui du milieu, demande d'abord *Ouvrir ce lien externe dans votre navigateur
+?* et montre l'adresse complète ; les lecteurs d'articles et de lois, ainsi qu'un
+bulletin ouvert depuis l'application, demandent de la même façon avant toute requête en
+direct.
 
 ### 3.1a Analyse — la fenêtre des corpus
 
@@ -779,8 +780,7 @@ toujours sur tout l'ensemble.
 
 **À quoi ça sert :** faire entrer des articles dans le corpus, automatiquement ou manuellement.
 
-**A. Ingestion automatique (le planificateur).** Une tâche de fond qui ingère à
-intervalles réguliers. Commandes :
+**A. Ingestion automatique (le planificateur).** Une tâche de fond qui collecte tant que vous êtes en ligne, par défaut une passe après l'autre. Commandes :
 
 - **Démarrer / Arrêter / Collecter maintenant** : tourner en continu, s'arrêter, ou lancer une seule passe
   immédiatement. La pastille d'état affiche `running` / `running — scrape in progress` /
@@ -2360,6 +2360,12 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
     au-dessus de lui ou l’un de ses dossiers standard (comme Documents), et pour un dossier dont
     l’application ne peut pas lister le contenu. Dans un magasin en colonnes situé hors du dossier
     de données, seuls les propres fichiers de l’application sont effacés.
+    Un dossier de données par défaut qui est un lien vers un dossier situé ailleurs fait exception : lui aussi ne
+    perd que les fichiers et dossiers qui portent les noms de l’application. Si cette installation a un second
+    dossier de données contenant une bibliothèque, un effacement lancé dans l’application n’atteint que le dossier
+    utilisé, avec tout ce que l’application y a mis. Pour effacer les deux, ouvrez un terminal dans le dossier de
+    l’application et lancez `.venv/bin/open-omniscience panic --both` (sous Windows,
+    `.venv\Scripts\open-omniscience panic --both`).
     Sous Windows, un fichier OneDrive à la demande, un fichier dédupliqué ou un fichier
     compressé compte comme un fichier ordinaire : l’écrasement sécurisé d’un fichier synchronisé
     avec le cloud peut n’atteindre que la copie locale, et les copies déjà synchronisées dans le

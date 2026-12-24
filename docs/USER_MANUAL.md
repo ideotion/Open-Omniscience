@@ -666,8 +666,7 @@ exports hold only that kind; the local-model runs still cover the whole set.
 
 **What it's for:** getting articles into the corpus — automatically or manually.
 
-**A. Automatic ingestion (the scheduler).** A background worker that ingests on a
-timer. Controls:
+**A. Automatic ingestion (the scheduler).** A background worker that collects while you are online, by default one pass after another. Controls:
 
 - **Start / Stop / Scrape now** — run continuously, halt, or run a single pass
   immediately. The status pill shows `running` / `running — scrape in progress` /
@@ -2227,6 +2226,11 @@ Official **figures** are not here at all — they are data, so they live under
     folder, a folder above it or one of its standard folders (such as Documents), and a folder the app cannot list, loses only the files
     and folders that carry the app's names (some of these folders, for example `diagnostics`, go with all they hold). In a columnar store
     kept outside the data folder, only the app's own files are wiped.
+    A default data folder that is a link to a folder elsewhere is the exception: it too loses only the files and
+    folders that carry the app's names. If this install has a second data folder with a library in it, an erase
+    inside the app reaches only the folder in use, with everything of the app inside it. To erase both, open a
+    terminal in the app's folder and run `.venv/bin/open-omniscience panic --both` (on Windows,
+    `.venv\Scripts\open-omniscience panic --both`).
     On Windows a OneDrive placeholder, a deduplicated or a compressed file counts as an ordinary file: a Secure overwrite of a
     cloud-synced file may reach only the local copy, and copies already synced to the cloud are not touched.
     If you choose a mode that also wipes your data, that erase runs after the app has stopped and records what it did in `.open-omniscience-uninstall.log` in your home folder. It too is complete only when no other program has the database open: the log says when another program still had it open, or when the erase could not check (it never can on Windows). A program that has the database open but holds no lock on it at that moment cannot be seen, so the check can miss it.

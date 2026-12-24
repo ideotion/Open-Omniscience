@@ -581,10 +581,10 @@ O **Histórico de pesquisa** fica desligado até você ligá-lo, na subaba **Ava
 pesquisa abertas vivem só na memória da página: fecham-se com ela, e as abas que uma
 versão anterior guardou no armazenamento do navegador são removidas. A visualização simples guarda então só a visualização, a ordem e os âmbitos de país e de idioma, não as suas palavras.
 
-**Um link para um site externo pergunta primeiro.** Um clique nele, com o botão esquerdo ou
-o do meio, pergunta primeiro *Abrir esta ligação externa no seu navegador?* e mostra o endereço
-completo; os leitores de artigos e de leis perguntam do mesmo modo antes de qualquer pedido ao
-vivo.
+**Um link para um site externo pergunta primeiro.** Um clique nele, com o botão esquerdo
+ou o do meio, pergunta primeiro *Abrir esta ligação externa no seu navegador?* e mostra
+o endereço completo; os leitores de artigos e de leis, e um boletim que você abre pelo
+aplicativo, perguntam do mesmo modo antes de qualquer pedido ao vivo.
 
 ### 3.1a Análise — a janela de corpora
 
@@ -668,8 +668,7 @@ exporta contêm só esse tipo; as execuções do modelo local continuam abrangen
 
 **Para que serve:** trazer artigos para o corpus — de forma automática ou manual.
 
-**A. Ingestão automática (o agendador).** Um processo em segundo plano que faz a ingestão
-em intervalos regulares. Controles:
+**A. Ingestão automática (o agendador).** Um processo em segundo plano que coleta enquanto você está online, por padrão uma passagem após a outra. Controles:
 
 - **Iniciar / Parar / Coletar agora** — executar continuamente, interromper ou fazer uma única passagem
   imediatamente. A etiqueta de status mostra `running` / `running — scrape in progress` /
@@ -2228,6 +2227,11 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
     montagem, a sua pasta pessoal, uma pasta acima dela ou uma das pastas padrão dela (como Documentos), e uma pasta cujo
     conteúdo o app não consegue listar. Em um armazenamento colunar mantido fora da pasta de dados, só são apagados os
     arquivos do próprio app.
+    A exceção é uma pasta de dados padrão que seja um link para uma pasta em outro lugar: dela também só são
+    apagados os arquivos e pastas que levam os nomes do app. Se esta instalação tem uma segunda pasta de dados com
+    uma biblioteca dentro, um apagamento feito no app só alcança a pasta em uso, com tudo o que é do app dentro
+    dela. Para apagar as duas, abra um terminal na pasta do app e execute `.venv/bin/open-omniscience panic --both`
+    (no Windows, `.venv\Scripts\open-omniscience panic --both`).
     No Windows, um espaço reservado do OneDrive, um arquivo desduplicado ou um arquivo compactado conta como um arquivo
     comum: a sobrescrita do modo seguro em um arquivo sincronizado com a nuvem pode alcançar apenas a cópia local, e as
     cópias já sincronizadas com a nuvem não são tocadas.

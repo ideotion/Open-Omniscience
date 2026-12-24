@@ -581,9 +581,10 @@ menghapus setiap entri. Selama mati, tab pencarian Anda yang terbuka hanya hidup
 tab itu tertutup bersama halaman, dan tab yang disimpan versi sebelumnya di penyimpanan peramban
 dihapus. Tampilan sederhana lalu hanya menyimpan tampilan, urutan, serta cakupan negara dan bahasa, bukan kata-kata Anda.
 
-**Tautan ke situs luar bertanya dulu.** Mengekliknya, dengan tombol kiri atau tengah, lebih dulu
-menanyakan *Buka tautan eksternal ini di peramban Anda?* dan menampilkan alamat lengkapnya; pembaca
-artikel dan pembaca hukum bertanya dengan cara yang sama sebelum permintaan langsung apa pun.
+**Tautan ke situs luar bertanya dulu.** Mengekliknya, dengan tombol kiri atau tengah,
+lebih dulu menanyakan *Buka tautan eksternal ini di peramban Anda?* dan menampilkan
+alamat lengkapnya; pembaca artikel dan pembaca hukum, serta buletin yang Anda buka dari
+aplikasi, bertanya dengan cara yang sama sebelum permintaan langsung apa pun.
 
 ### 3.1a Analisis — jendela korpus
 
@@ -667,8 +668,7 @@ baris ini hanya memuat jenis itu; proses model lokal tetap mencakup seluruh set.
 
 **Kegunaannya:** memasukkan artikel ke dalam korpus — secara otomatis atau manual.
 
-**A. Penelanan otomatis (penjadwal).** Pekerja latar belakang yang menelan artikel menurut
-pengatur waktu. Kontrol:
+**A. Penelanan otomatis (penjadwal).** Pekerja latar belakang yang mengumpulkan artikel selama Anda online, secara bawaan satu putaran demi satu putaran. Kontrol:
 
 - **Mulai / Hentikan / Kikis sekarang** — berjalan terus-menerus, berhenti, atau menjalankan satu putaran
   segera. Pil status menampilkan `running` / `running — scrape in progress` /
@@ -2231,6 +2231,11 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
     keadaannya, akar sebuah drive, titik kait, folder rumah Anda, folder di atasnya atau salah satu folder standarnya
     (seperti Dokumen), serta folder yang isinya tidak dapat didaftar aplikasi. Dalam penyimpanan kolom yang berada di luar
     folder data, hanya berkas milik aplikasi sendiri yang dihapus.
+    Pengecualiannya adalah folder data bawaan yang berupa tautan ke folder di tempat lain: folder itu pun hanya
+    kehilangan berkas dan folder yang memakai nama-nama aplikasi. Jika instalasi ini memiliki folder data kedua yang
+    berisi pustaka, penghapusan di dalam aplikasi hanya menjangkau folder yang sedang dipakai, beserta semua milik
+    aplikasi di dalamnya. Untuk menghapus keduanya, buka terminal di folder aplikasi lalu jalankan
+    `.venv/bin/open-omniscience panic --both` (di Windows, `.venv\Scripts\open-omniscience panic --both`).
     Di Windows, placeholder OneDrive, berkas yang dideduplikasi, atau berkas terkompresi dihitung sebagai berkas biasa:
     penimpaan mode Aman atas berkas yang disinkronkan ke cloud mungkin hanya menjangkau salinan lokal, dan salinan yang
     sudah disinkronkan ke cloud tidak disentuh.

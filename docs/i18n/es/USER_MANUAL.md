@@ -607,10 +607,10 @@ desactivado, sus pestañas de búsqueda abiertas viven solo en la memoria de la 
 cierran con ella, y las pestañas que una versión anterior guardó en el almacenamiento del
 navegador se eliminan. La vista simple guarda entonces solo la vista, el orden y los ámbitos de país e idioma, no sus palabras.
 
-**Un enlace a un sitio externo pregunta primero.** Un clic en él, con el botón izquierdo o el
-central, pregunta primero *¿Abrir este enlace externo en su navegador?* y muestra la dirección
-completa; los lectores de artículos y de leyes preguntan igual antes de cualquier petición en
-vivo.
+**Un enlace a un sitio externo pregunta primero.** Un clic en él, con el botón izquierdo
+o el central, pregunta primero *¿Abrir este enlace externo en su navegador?* y muestra
+la dirección completa; los lectores de artículos y de leyes, y un boletín que usted abra
+desde la aplicación, preguntan igual antes de cualquier petición en vivo.
 
 ### 3.1a Análisis: la ventana de corpus
 
@@ -697,8 +697,7 @@ esta fila contienen solo ese tipo; las ejecuciones del modelo local siguen abarc
 
 **Para qué sirve:** incorporar artículos al corpus, de forma automática o manual.
 
-**A. Ingesta automática (el planificador).** Un proceso en segundo plano que ingiere según un
-temporizador. Controles:
+**A. Ingesta automática (el planificador).** Un proceso en segundo plano que recopila mientras usted está en línea, por defecto una pasada tras otra. Controles:
 
 - **Iniciar / Detener / Recopilar ahora**: funcionar de forma continua, detenerse o ejecutar una sola pasada
   de inmediato. La etiqueta de estado muestra `running` / `running — scrape in progress` /
@@ -2275,6 +2274,12 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
     Documentos), y para una carpeta cuyo contenido la aplicación no puede enumerar. En un almacén
     columnar situado fuera de la carpeta de datos, solo se borran los archivos propios de la
     aplicación.
+    La excepción es una carpeta de datos predeterminada que sea un enlace a una carpeta situada en otro lugar:
+    también ella pierde solo los archivos y carpetas que llevan los nombres de la aplicación. Si esta instalación
+    tiene una segunda carpeta de datos con una biblioteca dentro, un borrado hecho en la aplicación solo alcanza la
+    carpeta en uso, con todo lo que hay de la aplicación en ella. Para borrar las dos, abra un terminal en la
+    carpeta de la aplicación y ejecute `.venv/bin/open-omniscience panic --both` (en Windows,
+    `.venv\Scripts\open-omniscience panic --both`).
     En Windows, un marcador de posición de OneDrive, un archivo deduplicado o uno comprimido
     cuentan como un archivo normal: es posible que la sobrescritura segura de un archivo
     sincronizado con la nube solo alcance la copia local, y las copias ya sincronizadas con la nube no se
