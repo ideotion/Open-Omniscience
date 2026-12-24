@@ -319,6 +319,22 @@ def measured_diff_costs(alpha3s: list[str]) -> dict[str, dict[str, Any]]:
     return out
 
 
+def _read_facts(row: dict[str, Any], readers: int, speed: float | None, waiting: set[str]) -> dict[str, Any]:
+    """Row 1365: what the two reading buttons need beside one chosen country. Nothing here opens the extract."""
+    from src.osm import read_cost, read_job
+
+    cc = row["cc"]
+    found = read_job.extract_on_disk(cc)
+    size = found[1].stat().st_size if found else (row.get("extract") or {}).get("size_estimate_bytes")
+    return {
+        "buildings": read_job.buildings_wanted(cc),
+        "read_after_download": cc in waiting,
+        "on_disk": found is not None,
+        "file_bytes": size if found else None,
+        "read_estimate": read_cost.estimate(cc, size, readers=readers, speed=speed),
+    }
+
+
 def picker_state(lang: str, law: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """Everything the Settings picker draws. Reads local files only (``law`` from the corpus; the measured change file
     costs from the OSM lane, in one session closed before this returns)."""
@@ -330,6 +346,18 @@ def picker_state(lang: str, law: list[dict[str, Any]] | None = None) -> dict[str
     everyone = sorted((_row(cc) for cc in ISO_3166_1_ALPHA2), key=lambda r: r["name"].casefold())
     rows = [_row(cc) for cc in chosen]
     measured = measured_diff_costs([r["alpha3"] for r in rows if r["alpha3"]])
+    if rows:
+        from src.config.app_settings import load_settings
+        from src.osm import read_cost, read_job
+
+        readers = read_job.readers_here()
+        try:
+            speed = read_cost.speed_here(readers)
+        except Exception as exc:  # noqa: BLE001 - a locked or unreadable store: the test computer's speeds stand
+            _LOG.warning("this computer's own map read times could not be read (%s)", type(exc).__name__)
+            speed = None
+        waiting = set(load_settings().osm_read_after_download or [])
+        rows = [{**r, **_read_facts(r, readers, speed, waiting)} for r in rows]
     return {
         "enabled": bool(chosen),
         "off": None if chosen else OFF,

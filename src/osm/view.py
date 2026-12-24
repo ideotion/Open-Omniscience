@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -57,7 +58,8 @@ SIMPLIFY_PX = 1600
 #: The finest (17) is about 0.0027 degrees, some 300 m; a view narrower than
 #: CLUSTER_GRID of those cells is clustered live from the R*Tree instead.
 PYRAMID_LEVELS = range(2, 18)
-BATCH = 5000
+#: Objects read, and boxes written, in one transaction of the index build.
+READ_PAGE = 20_000
 
 CLUSTER_EDGE = (
     "A cluster counts every object in its grid cell, so a cell on the edge of the view also "
@@ -106,11 +108,22 @@ def _box(lat, lon, geom) -> tuple[float, float, float, float] | None:
     return (lon, lon, lat, lat)
 
 
-def build_view_index(alpha3: str) -> dict:
-    """(Re)build one complete country's rows in the R*Tree. Reads ``osm.db``; opens nothing else."""
-    from sqlalchemy import select, text
+def build_view_index(alpha3: str, *, stopping: Callable[[], bool] | None = None) -> dict:
+    """(Re)build one complete country's rows in the R*Tree. Reads ``osm.db``; opens nothing else.
+
+    A page of objects at a time, each its own transaction (row 1365, as ``places.build_search_index``): a large country was read
+    whole into memory and held ``osm.db`` for the whole build. The country's index row goes first and comes back last."""
+    from src.osm.lane_work import lane_work
+
+    with lane_work(stopping):
+        return _build_view_index(alpha3, stopping or (lambda: False))
+
+
+def _build_view_index(alpha3: str, stopping: Callable[[], bool]) -> dict:
+    from sqlalchemy import literal_column, select, text
 
     from src.osm.lane_models import OsmCountry, OsmViewIndex, country_basis, osm_objects_table
+    from src.osm.lane_work import LaneStopped
     from src.versioned import store
 
     t0 = time.monotonic()
@@ -122,6 +135,7 @@ def build_view_index(alpha3: str) -> dict:
             raise ValueError("not-ingested")
         basis = country_basis(country)
         _ensure(s)
+        s.query(OsmViewIndex).filter_by(alpha3=alpha3).delete()
         # A re-ingest writes new row ids, so the old ones are cleared by absence as well as
         # by country: an id no object holds any more is never drawn.
         s.execute(text("DELETE FROM osm_rtree WHERE id NOT IN (SELECT id FROM osm_objects)"))
@@ -129,23 +143,31 @@ def build_view_index(alpha3: str) -> dict:
             text("DELETE FROM osm_rtree WHERE id IN (SELECT id FROM osm_objects WHERE country_alpha3 = :a)"),
             {"a": alpha3},
         )
+    # The unary plus: see ``places.build_search_index`` (the row id drives the page, not the country index).
+    country_col: Any = literal_column(f"+{t.name}.country_alpha3")
+    query = select(t.c.id, t.c.lat, t.c.lon, t.c.geom).where(country_col == alpha3)
+    last = -1
+    while True:
+        if stopping():
+            raise LaneStopped
         buf: list[dict] = []
-        for oid, lat, lon, geom in s.execute(
-            select(t.c.id, t.c.lat, t.c.lon, t.c.geom).where(t.c.country_alpha3 == alpha3)
-        ):
-            box = _box(lat, lon, geom)
-            if box is None:
-                no_box += 1
-                continue
-            buf.append({"i": oid, "a": box[0], "b": box[1], "c": box[2], "d": box[3]})
-            rows += 1
-            if len(buf) >= BATCH:
+        with store.lane_session("osm") as s:
+            page = s.execute(query.where(t.c.id > last).order_by(t.c.id).limit(READ_PAGE)).all()
+            for oid, lat, lon, geom in page:
+                box = _box(lat, lon, geom)
+                if box is None:
+                    no_box += 1
+                    continue
+                buf.append({"i": oid, "a": box[0], "b": box[1], "c": box[2], "d": box[3]})
+            if buf:
                 s.execute(text("INSERT INTO osm_rtree VALUES (:i, :a, :b, :c, :d)"), buf)
-                buf.clear()
-        if buf:
-            s.execute(text("INSERT INTO osm_rtree VALUES (:i, :a, :b, :c, :d)"), buf)
+        if not page:
+            break
+        last = page[-1][0]
+        rows += len(buf)
+    with store.lane_session("osm") as s:
         _build_pyramid(s, alpha3)
-        row = s.query(OsmViewIndex).filter_by(alpha3=alpha3).one_or_none() or OsmViewIndex(alpha3=alpha3)
+        row = OsmViewIndex(alpha3=alpha3)
         row.basis_ingest, row.rows, row.no_box = basis, rows, no_box
         row.built_at = datetime.now(UTC)
         row.seconds = round(time.monotonic() - t0, 3)
@@ -184,7 +206,7 @@ def _build_pyramid(s, alpha3: str) -> None:
         )
 
 
-def refresh_view_indexes() -> dict:
+def refresh_view_indexes(*, stopping: Callable[[], bool] | None = None) -> dict:
     """Build the view rows of every complete country whose rows do not match its ingest."""
     from src.osm.lane_models import OsmCountry, OsmViewIndex, country_basis
     from src.versioned import store
@@ -198,7 +220,7 @@ def refresh_view_indexes() -> dict:
             basis = country_basis(c)
             if built.get(c.alpha3, "-") != basis:
                 todo.append(c.alpha3)
-    return {a3: build_view_index(a3) for a3 in todo}
+    return {a3: build_view_index(a3, stopping=stopping) for a3 in todo}
 
 
 # --------------------------------------------------------------------------- #

@@ -291,6 +291,20 @@ def split_tags(tags: dict[str, str], *, extended: bool = True) -> tuple[dict[str
     return scalars, families, blob
 
 
+def tag_columns(tags: dict[str, str]) -> dict[str, str]:
+    """Every tag column of a row that holds something, by column name: the scalars, the families and the blob.
+
+    The ONE place an object's tags become columns: the cut, the daily update (``ingest.build_row``) and the reader processes
+    (``src/osm/block_child.py``, which may import nothing but this package's own plain modules) all come here."""
+    scalars, families, blob = split_tags(tags)
+    out = {column_name(k): v for k, v in scalars.items()}
+    for col, held in families.items():
+        out[col] = dumps(held)  # type: ignore[assignment]  # never empty: a family exists here only once a tag is in it
+    if blob:
+        out["other_tags"] = dumps(blob)  # type: ignore[assignment]
+    return out
+
+
 def join_tags(scalars: dict[str, str], families: dict[str, dict[str, str]], blob: dict[str, str]) -> dict[str, str]:
     """The inverse of :func:`split_tags`."""
     out = dict(blob)

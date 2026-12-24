@@ -47,7 +47,7 @@ import gzip
 import json
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -58,6 +58,7 @@ from sqlalchemy.orm import Session
 
 from src.monitoring.secret_scrub import log_failure, record_text
 from src.osm import tags as T
+from src.osm.block_read import can_read, forget, left_out, read_country, unfinished
 from src.osm.changes import OscChange, parse_osc, tag_changes
 from src.osm.geometry import (
     Border,
@@ -66,7 +67,8 @@ from src.osm.geometry import (
     encode_coords,
     representative_point,
 )
-from src.osm.ingest import _clear_derived, build_row, country_codes
+from src.osm.ingest import IngestReport, _clear_derived, build_row, country_codes
+from src.osm.lane_work import lane_work
 from src.osm.replication import (
     KILL_SWITCH_TEXT,
     DiffNotFound,
@@ -128,6 +130,8 @@ class DiffCounts:
     tags_unchanged: int = 0
     tags_unknown_before: int = 0
     version_absent: int = 0
+    #: A change to an object of a kind this country is read without (buildings, when the person left them out).
+    left_out: int = 0
 
     def as_dict(self) -> dict[str, int]:
         return dict(self.__dict__)
@@ -182,13 +186,16 @@ def _chunks(ids: list[int]):
 class _Ctx:
     """What one file's apply reads: the country, its border, and the table."""
 
-    def __init__(self, s: Session, alpha3: str, border: Border, relation_id: int | None, diff_timestamp: datetime | None = None) -> None:
+    def __init__(self, s: Session, alpha3: str, border: Border, relation_id: int | None, diff_timestamp: datetime | None = None,
+                 leave_out: Iterable[str] = ()) -> None:
         from src.osm.lane_models import osm_objects_table
 
         self.s = s
         self.alpha3 = alpha3
         self.border = border
         self.relation_id = relation_id
+        #: The kinds the person left out of this country when it was read (``block_read.OPTIONAL_KINDS``): a change to one is counted, never stored.
+        self.leave_out = frozenset(leave_out)
         self.t = osm_objects_table
         self._tag_columns = [
             osm_objects_table.c[name] for name in (*(T.column_name(k) for k in T.SCALAR_KEYS), *T.FAMILIES.values(), "other_tags")
@@ -313,6 +320,18 @@ def _skip(ctx: _Ctx, stored, c: OscChange, counts: DiffCounts) -> bool:
     return False
 
 
+def _left_out(ctx: _Ctx, c: OscChange, stored, kind: str | None, counts: DiffCounts) -> bool:
+    """True for an object of a kind this country is read without. One stored as another kind until now goes, its tag change recorded."""
+    if kind is None or kind not in ctx.leave_out:
+        return False
+    if stored is not None:
+        ctx.record_tags(c, stored, c.tags, counts)
+        _delete(ctx, stored.id)
+        counts.deleted += 1
+    counts.left_out += 1
+    return True
+
+
 def _apply_node(ctx: _Ctx, c: OscChange, counts: DiffCounts) -> None:
     stored = ctx.stored("n", c.osm_id)
     if _skip(ctx, stored, c, counts):
@@ -324,6 +343,8 @@ def _apply_node(ctx: _Ctx, c: OscChange, counts: DiffCounts) -> None:
             counts.deleted += 1
         return
     kind, pkey, pval, notable = T.classify(c.tags, is_way=False)
+    if _left_out(ctx, c, stored, kind, counts):
+        return
     if c.lat is None or c.lon is None:
         counts.unreadable_position += 1
         return
@@ -360,6 +381,8 @@ def _apply_way(ctx: _Ctx, c: OscChange, counts: DiffCounts) -> None:
             counts.deleted += 1
         return
     kind, pkey, pval, notable = T.classify(c.tags, is_way=True)
+    if _left_out(ctx, c, stored, kind, counts):
+        return
     if kind is None:
         if stored is not None:
             ctx.record_tags(c, stored, c.tags, counts, event="left_class")
@@ -412,6 +435,8 @@ def _apply_relation(ctx: _Ctx, c: OscChange, counts: DiffCounts) -> None:
             counts.deleted += 1
         return
     kind, pkey, pval, notable = T.classify(c.tags, is_way=False)
+    if _left_out(ctx, c, stored, kind, counts):
+        return
     if kind is None:
         if stored is not None:
             ctx.record_tags(c, stored, c.tags, counts, event="left_class")
@@ -422,7 +447,8 @@ def _apply_relation(ctx: _Ctx, c: OscChange, counts: DiffCounts) -> None:
             counts.other_class += 1
         return
     # The cut's rule: a relation is in the country when it IS the country's border relation or one of its node/way members already is.
-    if not (c.osm_id == ctx.relation_id or ctx.any_stored_member(c.members)):
+    # A country read without some kinds does not hold every member, so a relation it already has is not dropped for that.
+    if not (c.osm_id == ctx.relation_id or ctx.any_stored_member(c.members) or (stored is not None and ctx.leave_out)):
         if stored is not None:
             _delete(ctx, stored.id)
             counts.deleted += 1
@@ -440,7 +466,8 @@ def _apply_relation(ctx: _Ctx, c: OscChange, counts: DiffCounts) -> None:
 
 
 def apply_osc_file(
-    s: Session, alpha3: str, border: Border, relation_id: int | None, path: Path, *, diff_timestamp: datetime | None = None
+    s: Session, alpha3: str, border: Border, relation_id: int | None, path: Path, *, diff_timestamp: datetime | None = None,
+    leave_out: Iterable[str] = (),
 ) -> DiffCounts:
     """Apply one gzipped ``.osc`` to ``alpha3``'s objects inside the caller's transaction. Raises on a file that will not parse.
 
@@ -448,7 +475,7 @@ def apply_osc_file(
     the second applies each object in file order, holding the kept relations back until every node and way has been applied (a relation
     is placed by its members, and a member created in the same file must be stored first).
     """
-    ctx = _Ctx(s, alpha3, border, relation_id, diff_timestamp)
+    ctx = _Ctx(s, alpha3, border, relation_id, diff_timestamp, leave_out)
     # Pass 1a: the vertices the file's own kept-class ways name. Pass 1b: where the file puts exactly those nodes (not "the nodes inside the
     # bounding box": a way with one vertex just outside the box is still placed, as the cut places it). Memory follows the file's way
     # vertices, never its node count.
@@ -648,7 +675,12 @@ def update_country(
     assert plan.first is not None and plan.last is not None
 
     with store.lane_session("osm") as s:
-        _sync_cursor(s, alpha3, s.query(OsmCountry).filter_by(alpha3=alpha3).one())
+        country_row = s.query(OsmCountry).filter_by(alpha3=alpha3).one()
+        _sync_cursor(s, alpha3, country_row)
+        half_read = unfinished(country_row) is not None
+    if half_read:
+        # A second read of the extract stopped part way. The objects are about to move, so what it had compared no longer stands.
+        forget(alpha3)
     border = Border(decode_rings(rings))
     work.mkdir(parents=True, exist_ok=True)
     seq = plan.first
@@ -700,7 +732,7 @@ def update_country(
             break
         try:
             t1 = time.monotonic()
-            with store.lane_session("osm") as s:
+            with lane_work(), store.lane_session("osm") as s:
                 country_row = s.query(OsmCountry).filter_by(alpha3=alpha3).one()
                 prior = _position(country_row)[0]
                 if country_row.status != "complete" or prior != seq - 1:
@@ -709,7 +741,7 @@ def update_country(
                     raise _Superseded
                 # The derived rows go BEFORE the objects change (row ids are reused once objects are deleted), in the same transaction.
                 _clear_derived(s, alpha3)
-                counts = apply_osc_file(s, alpha3, border, relation_id, dest, diff_timestamp=state.timestamp)
+                counts = apply_osc_file(s, alpha3, border, relation_id, dest, diff_timestamp=state.timestamp, leave_out=left_out(country_row))
                 apply_s = time.monotonic() - t1
                 country_row.diff_sequence = seq
                 country_row.diff_timestamp = state.timestamp
@@ -756,13 +788,19 @@ class RebaselineRefused(ValueError):
     """The extract offered cannot be a new baseline for the country; the text says why. Nothing was cut."""
 
 
-def rebaseline(country: str, extract_path: str | Path, *, reason: str, reader: str | None = None) -> dict:
+def rebaseline(
+    country: str, extract_path: str | Path, *, reason: str, reader: str | None = None, cut: Callable[[], IngestReport] | None = None
+) -> dict:
     """Cut ``country`` again from a fresh extract and PUBLISH that the change files between the old position and the new one were not applied.
 
     The download of the extract is the caller's (under the one online consent); this is the step after it. The extract is refused BEFORE
     the cut when it carries no replication sequence (no update could start from it) or is not newer than what is already applied
     (it would move the country backwards). After the cut, the stretch between the old and the new position is a ``retention`` gap in the
     substrate (the source's own limit is why), dated by when it was detected, and the cursor stands at the new baseline.
+
+    The cut reads the file piece by piece (``block_read.read_country``: the country stays readable meanwhile) with the kinds this country
+    is read without left out again; a file that cannot be read that way, or a ``reader`` asked for by name, is cut whole. ``cut`` replaces
+    it for a caller with its own stop and progress.
 
     Returns ``{"alpha3", "from_sequence", "to_sequence", "reason", "report"}``; ``report`` is the cut's own :class:`IngestReport` dict.
     """
@@ -779,14 +817,21 @@ def rebaseline(country: str, extract_path: str | Path, *, reason: str, reader: s
         raise RebaselineRefused("this extract carries no replication sequence, so no update could start from it")
     old_pos: int | None = None
     old_ts: datetime | None = None
+    kinds_out: tuple[str, ...] = ()
     if store.lane_exists("osm"):
         with store.lane_session("osm") as s:
             row = s.query(OsmCountry).filter_by(alpha3=alpha3).one_or_none()
             if row is not None and row.status == "complete":
                 old_pos, old_ts = _position(row)
+                kinds_out = left_out(row)
     if old_pos is not None and hdr.replication_sequence <= old_pos:
         raise RebaselineRefused("this extract is not newer than the data already applied, so cutting it again would move the country back")
-    rep = ingest_country(extract_path, alpha3, reader=reader)
+    if cut is not None:
+        rep = cut()
+    elif reader is None and can_read(Path(extract_path)):
+        rep = read_country(extract_path, alpha3, leave_out=kinds_out)
+    else:
+        rep = ingest_country(extract_path, alpha3, reader=reader)
     with store.lane_session("osm") as s:
         feed = feed_name(alpha3)
         stored = feedmod.stored_token(s, feed)

@@ -1652,6 +1652,8 @@
       padding:7px 10px; border-bottom:1px solid var(--border-soft, var(--border)); }
     .osm-region-row:last-child { border-bottom:0; }
     .osm-region-name { overflow:hidden; text-overflow:ellipsis; }
+    .osm-read-cell { display:flex; align-items:center; flex-wrap:wrap; gap:6px 8px; }
+    .osm-read-buildings { display:inline-flex; align-items:center; gap:4px; margin:0; }
 
     /* ---- ooTimeScope: reusable time-range control ------------------- */
     /* From/To dates + a visual draggable range bar + quick presets. The

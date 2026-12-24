@@ -42,6 +42,7 @@ from bisect import bisect_left
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from src.monitoring.secret_scrub import log_failure, record_text
 from src.osm import tags as T
@@ -62,6 +63,9 @@ _LOG = logging.getLogger("osm.ingest")
 #: Rows per INSERT batch and per commit. A commit per batch keeps the WAL bounded on a
 #: country of tens of millions of rows.
 BATCH = 5_000
+
+#: Every column a tag can land in, in the table's own order (``tags.tag_columns`` names the ones an object fills).
+TAG_COLUMNS: tuple[str, ...] = (*T.FAMILIES.values(), *(T.column_name(k) for k in T.SCALAR_KEYS), "other_tags")
 
 #: ISO 3166-1 reserves ZZ for private use; the fixture's country. Its alpha-3 twin ``ZZZ`` is
 #: the law fixture's. Mapped here, by name, because ``catalog.countries`` rightly refuses it.
@@ -92,7 +96,7 @@ class IngestReport:
     alpha3: str
     reader: str
     status: str = "ingesting"
-    counts: dict[str, int] = field(default_factory=dict)
+    counts: dict[str, Any] = field(default_factory=dict)
     blob: dict[str, int] = field(default_factory=dict)
     border: dict = field(default_factory=dict)
     seconds: float | None = None
@@ -195,7 +199,6 @@ def build_row(
     The ONE place a row's columns are assembled: the cut (``ingest_country``) and the daily update (``src/osm/apply.py``) both come here,
     because two copies of this assembly are how a tag lands in the blob on one path and in a column on the other.
     """
-    scalars, families, blob = T.split_tags(tags)
     row = {
         "osm_type": osm_type,
         "osm_id": osm_id,
@@ -211,12 +214,9 @@ def build_row(
         "geom": geom,
         "node_count": node_count,
         "members": members,
-        "other_tags": T.dumps(blob),
+        **dict.fromkeys(TAG_COLUMNS),
     }
-    for col in T.FAMILIES.values():
-        row[col] = T.dumps(families.get(col, {}))
-    for k in T.SCALAR_KEYS:
-        row[T.column_name(k)] = scalars.get(k)
+    row.update(T.tag_columns(tags))
     return row
 
 
@@ -290,12 +290,23 @@ def ingest_country(
             _clear_derived(s, alpha3)
             s.execute(delete(osm_objects_table).where(osm_objects_table.c.country_alpha3 == alpha3))
         batch: list[dict] = []
+        shared: dict[str, dict] = {}
 
         def flush() -> None:
-            if batch:
-                with store.lane_session("osm") as s:
-                    s.execute(insert(osm_objects_table), batch)
-                batch.clear()
+            # Two countries can keep the same object: a border relation, a road that runs through both. The table holds it once, for
+            # the country read first; the other counts it under "shared" (a plain insert ended the whole cut there, 2026-12-24).
+            if not batch:
+                return
+            from src.osm.block_read import count_shared, runner
+
+            with store.lane_session("osm") as s:
+                done = s.execute(insert(osm_objects_table).prefix_with("OR IGNORE"), batch)
+                if done.rowcount != len(batch):  # type: ignore[attr-defined]
+                    for osm_type in "nwr":
+                        kinds = {r["osm_id"]: r["kind"] for r in batch if r["osm_type"] == osm_type}
+                        if kinds:
+                            count_shared(runner(s), osm_type, kinds, alpha3, counts, shared)
+            batch.clear()
 
         lat: float | None
         lon: float | None
@@ -359,7 +370,7 @@ def ingest_country(
             flush()
         flush()
         kept = sum(counts[k] for k in T.KINDS)
-        report.counts = counts
+        report.counts = {**counts, "shared": shared} if shared else counts
         report.id_sets = {"nodes": len(kept_nodes), "ways": len(kept_ways),
                           "out_of_order": kept_nodes.out_of_order + kept_ways.out_of_order}
         report.location_index = locations.describe()

@@ -11,7 +11,7 @@ It makes NO network request. Download the full-history planet first (Settings ->
 -> Full history, under the online consent), and cut the country from its continent extract
 first (``scripts/osm_ingest.py``): the history follows that cut's border and objects.
 
-    OO_DATA_DIR=... python scripts/osm_history_ingest.py --history PATH --extract PATH --country FR
+    python scripts/osm_history_ingest.py --history PATH --extract PATH --country FR
 
 The planet-wide file needs the ``[geo]`` extra (pyosmium); the pure-Python reader refuses it
 by name. An encrypted install needs ``OO_DB_PASSPHRASE`` set for the run (Q825), and the app
@@ -36,17 +36,23 @@ def _main() -> int:
     ap.add_argument("--reader", choices=("pyosmium", "python"), default=None)
     args = ap.parse_args()
 
-    from src.database.connect import get_passphrase, is_encrypted_file, plaintext_mode
     from src.monitoring.secret_scrub import exception_text
+    from src.osm.hand_run import HandRunRefused, refuse_a_wrong_passphrase, use_the_apps_folder
+
+    try:
+        print(f"data folder: {use_the_apps_folder()}", file=sys.stderr)  # stderr: stdout is the recorded row alone
+        note = refuse_a_wrong_passphrase()
+    except HandRunRefused as exc:
+        print(f"refused: {exception_text(exc, typed=False)}")
+        return 2
+    if note:
+        print(f"note: {note}", file=sys.stderr)
+
+    # After the folder is settled: a module that reads it as it loads must read this one.
     from src.osm.history import HistoryError, ingest_history
     from src.osm.reader import GeoExtraMissing
-    from src.paths import data_dir
     from src.versioned.store import lane_file_bytes
 
-    corpus = data_dir() / "open_omniscience.db"
-    if not get_passphrase() and not plaintext_mode() and is_encrypted_file(corpus) is not False:
-        print("refused: the corpus is encrypted (or not created yet); set OO_DB_PASSPHRASE for this run")
-        return 2
     before = lane_file_bytes("osm")
     try:
         report = ingest_history(args.history, args.extract, args.country, reader=args.reader)

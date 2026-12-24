@@ -282,6 +282,37 @@ def _osm_update_jobs() -> list[dict]:
     return rows
 
 
+def _osm_read_jobs() -> list[dict]:
+    """Row 1365: the countries being read from their extract (``src/osm/read_job.py``), one row each: running, waiting, or ended badly.
+    Local work. Cancel is that country's own Stop: what was read is kept, and Settings goes on from there."""
+    from src.catalog.countries import country_display_name
+    from src.osm.read_job import jobs as read_jobs
+
+    rows = []
+    for j in read_jobs():
+        ended_well = j["outcome"] in ("read", "stopped", "removed")
+        if j["state"] == "done" and ended_well:
+            continue
+        name = country_display_name(j["alpha2"])
+        removing = j["what"] == "clear"
+        frame = "Removing the unfinished read of {country}" if removing else "Reading {country} into the map data"
+        plain = "Removing an unfinished map read" if removing else "Reading a country into the map data"
+        row = {
+            "id": f"osm-read:{j['alpha3']}",
+            "kind": "osm-read",
+            **({"label": frame.replace("{country}", name), **_label_frame(frame, country=name)} if name else {"label": plain, "label_i18n": plain}),
+            "state": "failed" if j["state"] == "done" else j["state"],
+            "progress": (
+                {"done": j["done"], "total": j["total"], "unit": "bytes", "percent": j["percent"]} if j.get("percent") is not None else None
+            ),
+            "actions": [] if j["state"] == "done" else ["cancel"],
+        }
+        if j["state"] == "done":
+            row["detail"] = j["sentence"]
+        rows.append(row)
+    return rows
+
+
 def _collect_job() -> dict | None:
     from src.scheduler.runner import get_scheduler
 
@@ -926,7 +957,7 @@ def jobs_ledger(limit: int = 200) -> dict:
 
 #: Registered jobs whose rows their owner draws: the bulk queue's running run is already its ``llm`` task row (with its Stop), and
 #: a second row for the drain around it would show one run twice.
-_OWN_ROW_KINDS = frozenset({"llm-bulk-queue"})
+_OWN_ROW_KINDS = frozenset({"llm-bulk-queue", "osm-read"})
 
 
 #: The import re-index backlog read is linear in the pending articles. Measured at ~100 ms at a million on a plaintext fixture
@@ -1279,6 +1310,7 @@ def list_jobs() -> dict:
     jobs.extend(_dump_jobs())
     jobs.extend(_osm_jobs())
     jobs.extend(_osm_update_jobs())
+    jobs.extend(_osm_read_jobs())
     jobs.extend(_folder_backup_jobs())
     jobs.extend(_volume_backup_jobs())
     jobs.extend(_import_queue_jobs())
@@ -1419,6 +1451,16 @@ def cancel_job(job_id: str) -> dict:
         if not ok:
             raise HTTPException(status_code=404, detail=f"unknown OSM download {key!r}")
         return {"cancelled": job_id, "detail": "download paused (resumable; delete it in Settings → OpenStreetMap)"}
+    if job_id.startswith("osm-read:"):
+        from src.osm.read_job import stop as stop_read
+
+        try:
+            stopped = stop_read(job_id.split(":", 1)[1])
+        except ValueError:
+            stopped = False
+        if not stopped:
+            raise HTTPException(status_code=404, detail="nothing is being read for that country")
+        return {"cancelled": job_id, "detail": "stopped (what was read is kept; continue in Settings → OpenStreetMap)"}
     if job_id.startswith("llm-bulk:") or job_id == "llm-bulk-queue":
         # The server-side bulk queue: a waiting run is dropped before it starts; the paused queue's Cancel drops every run a
         # restart left waiting (the articles they already stored stay stored).

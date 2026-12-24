@@ -161,13 +161,15 @@ def _deltas(values: list[int]) -> list[int]:
 
 
 # --- the two blocks ---------------------------------------------------------- #
-def _header_block(replication: tuple[int, int] | None = None) -> bytes:
+def _header_block(replication: tuple[int, int] | None = None, *, in_order: bool = False) -> bytes:
     # HeaderBlock{ 4: required_features, 16: writingprogram, 32: osmosis_replication_timestamp (seconds),
     # 33: osmosis_replication_sequence_number }. The last two only when a variant asks for them: the committed
     # fixture carries neither, so its digest (and the tests pinned to it) are unchanged.
+    # ``in_order`` adds 5: optional_features "Sort.Type_then_ID", as every published extract carries it.
     out = (
         _len(4, b"OsmSchema-V0.6")
         + _len(4, b"DenseNodes")
+        + (_len(5, b"Sort.Type_then_ID") if in_order else b"")
         + _len(16, b"open-omniscience scripts/make_osm_fixture.py")
     )
     if replication is not None:
@@ -176,7 +178,14 @@ def _header_block(replication: tuple[int, int] | None = None) -> bytes:
     return out
 
 
-def _primitive_block() -> bytes:
+def _all_nodes() -> list[tuple[int, float, float, dict[str, str]]]:
+    return [(nid, lat, lon, {}) for nid, lat, lon in NODES] + LANE_NODES
+
+
+def _primitive_block(all_nodes=None, all_ways=None, relations=None) -> bytes:
+    """One block. With no argument: every object of the fixture, a group per kind; with lists, those objects only."""
+    if all_nodes is None and all_ways is None and relations is None:
+        all_nodes, all_ways, relations = _all_nodes(), WAYS + LANE_WAYS, [RELATION, *LANE_RELATIONS]
     strings = [""]  # index 0 is reserved as the empty string by the format
 
     def sid(s: str) -> int:
@@ -187,7 +196,7 @@ def _primitive_block() -> bytes:
     def units(deg: float) -> int:
         return round(deg * 1e9 / GRANULARITY)
 
-    all_nodes = [(nid, lat, lon, {}) for nid, lat, lon in NODES] + LANE_NODES
+    all_nodes = all_nodes or []
     keys_vals: list[int] = []
     for _nid, _lat, _lon, tags in all_nodes:
         for k, v in tags.items():
@@ -214,7 +223,7 @@ def _primitive_block() -> bytes:
     # Info{ 1: version, 2: timestamp } for a way or relation; the rest stripped.
     info = _len(4, _uint(1, VERSION) + _uint(2, TIMESTAMP))
     ways = b""
-    for wid, refs, tags in WAYS + LANE_WAYS:
+    for wid, refs, tags in all_ways or []:
         # An untagged way writes NO key/value fields: an empty packed field is legal
         # but a real writer omits it, and the reader must cope with its absence.
         kv = (
@@ -223,7 +232,7 @@ def _primitive_block() -> bytes:
         ) if tags else b""
         ways += _len(3, _uint(1, wid) + kv + info + _packed(8, _deltas(refs), signed=True))
     relation = b""
-    for rid, rtags, members in [RELATION, *LANE_RELATIONS]:
+    for rid, rtags, members in relations or []:
         relation += _len(
             4,
             _uint(1, rid)
@@ -235,7 +244,7 @@ def _primitive_block() -> bytes:
             + _packed(10, [1 for _ in members], signed=False),  # 1 = way
         )
     # One PrimitiveGroup per kind, as a real writer emits them.
-    groups = _len(2, _len(2, dense)) + _len(2, ways) + _len(2, relation)
+    groups = (_len(2, _len(2, dense)) if all_nodes else b"") + (_len(2, ways) if ways else b"") + (_len(2, relation) if relation else b"")
     table = _len(1, b"".join(_len(1, s.encode("utf-8")) for s in strings))
     return table + groups + _uint(17, GRANULARITY)
 
@@ -249,6 +258,22 @@ def _fileblock(kind: str, block: bytes) -> bytes:
 def build(replication: tuple[int, int] | None = None) -> bytes:
     """The fixture's bytes. ``replication=(epoch seconds, sequence number)`` stamps the header the way a Geofabrik extract is; None writes the committed file."""
     return _fileblock("OSMHeader", _header_block(replication)) + _fileblock("OSMData", _primitive_block())
+
+
+def build_in_blocks(
+    size: int = 3, *, nodes=None, ways=None, relations=None, replication: tuple[int, int] | None = None, in_order: bool = True
+) -> bytes:
+    """The same objects as a published extract lays them out: ascending ids, one kind after another, ``size`` objects to a block.
+
+    What the piece-by-piece reader (``src/osm/block_read.py``) is tested on; ``nodes``, ``ways`` and ``relations`` replace the lists."""
+    nodes = _all_nodes() if nodes is None else nodes
+    ways = WAYS + LANE_WAYS if ways is None else ways
+    relations = [RELATION, *LANE_RELATIONS] if relations is None else relations
+    out = _fileblock("OSMHeader", _header_block(replication, in_order=in_order))
+    for name, objects in (("all_nodes", nodes), ("all_ways", ways), ("relations", relations)):
+        for i in range(0, len(objects), size):
+            out += _fileblock("OSMData", _primitive_block(**{name: objects[i : i + size]}))
+    return out
 
 
 def main() -> int:

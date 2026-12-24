@@ -533,7 +533,9 @@ def test_only_the_cut_and_the_apply_write_osm_objects():
     # a write is an insert/update/delete of the table object, spelled directly (the cut) or through the apply's context (``ctx.t`` / ``self.t``), or raw SQL
     write = re.compile(r"\b(insert|update|delete)\((osm_objects_table|ctx\.t|self\.t)\b|osm_objects_table\.(insert|update|delete)\(|\b(UPDATE|INSERT INTO|DELETE FROM) osm_objects\b")
     writers = sorted(p.name for p in (ROOT / "src").rglob("*.py") if p.name != "lane_models.py" and write.search(p.read_text(encoding="utf-8")))
-    assert writers == ["apply.py", "ingest.py"], f"another module writes osm_objects, so a stored summary can go stale unseen: {writers}"
+    # block_read.py (row 1365): a first read is hidden until its last transaction, and a second read's last transaction moves ``finished_at``,
+    # so a summary built from half of either never reads as current once the read has ended.
+    assert writers == ["apply.py", "block_read.py", "ingest.py"], f"another module writes osm_objects, so a stored summary can go stale unseen: {writers}"
 
 
 def test_the_page_asks_for_a_build_once_for_each_part_in_node():

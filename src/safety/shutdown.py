@@ -43,6 +43,12 @@ def _reap_worker_processes() -> None:
         terminate_live_pools()
     except Exception as exc:  # noqa: BLE001 - best-effort; never block the shutdown
         log_failure(_LOG, "shutdown: reaping worker processes failed", exc, level=logging.DEBUG)
+    try:
+        from src.osm.block_read import kill_live_readers
+
+        kill_live_readers()
+    except Exception as exc:  # noqa: BLE001 - likewise
+        log_failure(_LOG, "shutdown: ending the map readers failed", exc, level=logging.DEBUG)
 
 
 def _note_download_retries() -> None:

@@ -152,6 +152,7 @@ DAY1_EXPECTED_COUNTS = {
     "ways_not_placed": 1, "geometry_kept": 1, "relations_not_placed": 1, "older_than_stored": 1, "other_country": 0,
     # tag rows (S2): 3 + 9 + 3 + 3 + 2 -- written out in tests/test_osm_tag_rows.py
     "tag_rows": 20, "tags_unchanged": 0, "tags_unknown_before": 0, "version_absent": 0,
+    "left_out": 0,  # row 1365: a country read without its buildings (tests/test_osm_read_job.py)
 }
 
 

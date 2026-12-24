@@ -3484,6 +3484,7 @@
           api("/api/osm/lane").catch(() => null),
         ]);
         _osmPicker = p; _osmLane = lane;
+        await _osmLoadReads().catch(() => {});   // the buttons still draw; the next tick or press asks again
         _renderOsmPicker();
         loadOsmHistory();
       } catch (e) { host.innerHTML = `<div class="muted">${esc(t("Could not load the country choice."))}</div>`; }
@@ -3565,11 +3566,55 @@
       const label = d.status === "error" ? t("Failed") : t("Paused");
       return `<span class="pill ${d.status === "error" ? "err" : "warn"}" title="${esc(d.error || "")}">${esc(label)}</span> ${btn("Resume", "resumeOsm")}`;
     }
-    function _osmPickLaneCell(r) {
-      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
-      const osmTf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((s, v) => s.replace(/\{(\w+)\}/g, (m, k) => (v[k] == null ? m : v[k])));
-      const c = _osmLaneByA3()[r.alpha3];
-      if (!c) return `<span class="muted" title="${esc(t("The continent extract is downloaded first, then read into the map data."))}">${esc(t("Not read yet"))}</span>`;
+    // -- Reading a country into the map data (row 1365) ------------------------------------ //
+    // Two buttons, and nothing starts by itself: "Read into the map" for a file that is here, "Download and read"
+    // for one that is not (the region download above, behind the one online consent, with the wish to read it noted
+    // beside it). The time and the disk are shown before either is pressed, as the estimates they are. A read stops
+    // on its own button and goes on from there; an unfinished first read can be removed.
+    let _osmReads = {}, _osmReadTimer = null;
+    function _osmReadLive(j) { return !!j && (j.state === "running" || j.state === "queued"); }
+    async function _osmLoadReads() {
+      const before = Object.values(_osmReads).some(_osmReadLive);
+      const got = await api("/api/osm/reads");
+      _osmReads = {};
+      for (const j of got.jobs || []) _osmReads[j.alpha3] = j;
+      const live = Object.values(_osmReads).some(_osmReadLive);
+      if (live && !_osmReadTimer) _osmReadTimer = setInterval(_osmReadTick, 2000);
+      if (!live && _osmReadTimer) { clearInterval(_osmReadTimer); _osmReadTimer = null; }
+      return before && !live;
+    }
+    async function _osmReadTick() {
+      const host = $("osm-pick-state");
+      if (!host || host.offsetParent === null) return;   // Settings is not on screen: ask nothing
+      // Redrawn only when a figure moved, so a button under the keyboard or an open hover is not replaced every two seconds.
+      const drawn = () => JSON.stringify(Object.values(_osmReads).map((j) => [j.alpha3, j.state, j.phase, Math.floor(j.percent || 0)]));
+      const before = drawn();
+      try {
+        if (await _osmLoadReads()) loadOsmPicker(); else if (drawn() !== before) _renderOsmPicker();
+      } catch (e) { /* the next tick asks again; the pill keeps its last figure */ }
+    }
+    function _osmDuration(seconds, tf) {
+      const m = Math.round(seconds / 60);
+      if (m < 1) return tf("under a minute", {});
+      return m < 90 ? tf("{n} min", { n: m }) : tf("{n} h", { n: Math.round(m / 6) / 10 });
+    }
+    function _osmReadEstimate(r, t, osmTf) {
+      const e = r.read_estimate;
+      if (!e) return `<span class="hint">${esc(t("How long it takes and how much disk it uses cannot be estimated for this country."))}</span>`;
+      return `<span class="hint" title="${esc(t(e.method))}">${esc(osmTf("Reading takes about {time} and {size} of disk (estimate).", { time: _osmDuration(e.seconds, osmTf), size: humanBytes(e.disk_bytes) }))}</span>`;
+    }
+    function _osmReadPill(r, c, j, t, osmTf) {
+      const waiting = `<span class="pill">${esc(t("Waiting its turn"))}</span>`;
+      if (j && j.state === "queued") return waiting;
+      if (j && j.state === "running") {
+        const text = j.phase === "clear" ? t("Removing…")
+          : j.phase === "index" ? t("Preparing the search and the map…")
+          : j.percent != null ? osmTf("Reading {percent}", { percent: ooLtrIsolate(Math.floor(j.percent) + "%") }) : t("Reading…");
+        const hover = j.kept ? osmTf("{n} objects kept so far", { n: fmtNum(j.kept, 0) }) : "";
+        return `<span class="pill" title="${esc(hover)}">${esc(text)}</span>`;
+      }
+      if (c && c.unfinished) return `<span class="pill warn">${esc(c.percent_read != null ? osmTf("Stopped at {percent}", { percent: ooLtrIsolate(Math.floor(c.percent_read) + "%") }) : t("Stopped"))}</span>`;
+      if (!c) return `<span class="muted">${esc(t("Not read yet"))}</span>`;
       if (c.status === "complete") {
         // Row 286: once a daily change file was applied the extract's date is named as the extract's, never as the data's.
         const read = !c.vintage ? t("Read · the extract states no date")
@@ -3577,8 +3622,81 @@
           : osmTf("Read · data as of {date}", { date: ooIsoDate(c.vintage) });
         return `<span class="pill ok">${esc(read)}${ooOsmUpdatesHtml(c.data_date)}</span>`;
       }
-      if (c.status === "ingesting") return `<span class="pill">${esc(t("Reading…"))}</span>`;
+      if (c.status === "ingesting") return `<span class="pill warn">${esc(t("Not finished"))}</span>`;
       return `<span class="pill err" title="${esc(c.error || "")}">${esc(t("Reading failed"))}</span>`;
+    }
+    function _osmReadButtons(r, c, j, t) {
+      const code = esc(JSON.stringify(r.cc));
+      const btn = (label, fn, kind, title) => `<button class="tiny${kind || ""}"${title ? ` title="${esc(t(title))}"` : ""} data-on-click="${fn}(${code}, this)">${esc(t(label))}</button>`;
+      if (_osmReadLive(j)) return btn("Stop", "osmReadStop", " secondary", "What was read is kept; reading goes on from there.");
+      if (r.read_after_download) return `<span class="hint">${esc(t("It is read when the download has finished."))}</span> ${btn("Do not read it", "osmReadStop", " secondary")}`;
+      const out = [];
+      const unfinished = c && c.unfinished;
+      const first = c && c.status !== "complete";
+      // A country already read is offered again only when that would change something: another file, the other choice, objects gone.
+      const same = c && !first && !unfinished && !c.missing && c.extract_bytes === r.file_bytes
+        && (c.left_out || []).includes("building") === (r.buildings === false);
+      if (r.on_disk && !same) out.push(btn(unfinished ? "Continue reading" : c && !first ? "Read again" : "Read into the map", "osmReadStart", c && !first && !unfinished ? " secondary" : ""));
+      else if (!r.on_disk && r.extract && !(c && !first)) {
+        const d = _osmDlByCode()[r.extract.code];
+        if (!d || d.status !== "error") out.push(btn("Download and read", "osmDownloadAndRead", ""));
+      }
+      if (first) out.push(btn("Remove what was read", "osmReadClear", " secondary", "Removes the unfinished read of this country and frees the disk it uses."));
+      return out.join(" ");
+    }
+    function _osmReadNotes(r, c, j, t, osmTf) {
+      const out = [];
+      if (j && j.state === "done" && j.sentence && !["read", "stopped", "removed"].includes(j.outcome)) out.push(t(j.sentence));
+      if (c && c.missing) out.push(osmTf("{n} objects went with a country that was removed. Read this one again to bring them back.", { n: fmtNum(c.missing, 0) }));
+      const shared = (c && c.status === "complete" && c.counts && c.counts.shared) || {};
+      for (const a3 of Object.keys(shared)) {
+        const n = (shared[a3].n || 0) + (shared[a3].w || 0) + (shared[a3].r || []).length;
+        if (n) out.push(osmTf("{n} objects on the border are stored with {country}.", { n: fmtNum(n, 0), country: _osmPickLabel(a3, a3) }));
+      }
+      return out.map((s) => `<div class="hint">${esc(s)}</div>`).join("");
+    }
+    function _osmPickLaneCell(r) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const osmTf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((s, v) => s.replace(/\{(\w+)\}/g, (m, k) => (v[k] == null ? m : v[k])));
+      const c = _osmLaneByA3()[r.alpha3], j = _osmReads[r.alpha3], live = _osmReadLive(j);
+      const settled = c && c.status === "complete" && !c.unfinished;
+      const tick = `<label class="hint osm-read-buildings" title="${esc(t("Buildings are about half of a country's objects. Without them the map data is smaller and has no building outlines or addresses kept on buildings. The choice counts from the next read."))}">`
+        + `<input type="checkbox" ${r.buildings === false ? "" : "checked"} ${live ? "disabled" : ""} data-on-change="osmReadBuildings(${esc(JSON.stringify(r.cc))}, this)"> ${esc(t("Buildings"))}</label>`;
+      return `<div class="osm-read-cell">${_osmReadPill(r, c, j, t, osmTf)} ${_osmReadButtons(r, c, j, t)} ${tick}</div>`
+        + (settled || live || !r.extract ? "" : _osmReadEstimate(r, t, osmTf)) + _osmReadNotes(r, c, j, t, osmTf);
+    }
+    async function _osmReadAct(btn, url, body) {
+      if (btn) btn.disabled = true;
+      try { await api(url, { method: "POST", body: JSON.stringify(body || {}) }); }
+      catch (e) { toast(_failMsg("Reading failed: {error}", e), "err"); }
+      loadOsmPicker();
+    }
+    function osmReadStart(cc, btn) { return _osmReadAct(btn, `/api/osm/countries/${encodeURIComponent(cc)}/read`); }
+    function osmReadStop(cc, btn) { return _osmReadAct(btn, `/api/osm/countries/${encodeURIComponent(cc)}/read/stop`); }
+    function osmReadClear(cc, btn) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      if (!confirm(t("Remove what was read of this country? The downloaded file stays."))) return;
+      return _osmReadAct(btn, `/api/osm/countries/${encodeURIComponent(cc)}/read/clear`);
+    }
+    async function osmReadBuildings(cc, box) {
+      try { await api(`/api/osm/countries/${encodeURIComponent(cc)}/buildings`, { method: "PUT", body: JSON.stringify({ buildings: !!box.checked }) }); }
+      catch (e) { toast(_failMsg("Save failed: {error}", e), "err"); }
+      loadOsmPicker();
+    }
+    // The consent comes first and covers the download; the wish to read is noted only once that download was taken.
+    async function osmDownloadAndRead(cc, btn) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const r = ((_osmPicker || {}).selected || []).find((x) => x.cc === cc);
+      if (!r || !r.extract) return;
+      const d = _osmDlByCode()[r.extract.code];
+      if (!d || !["queued", "downloading"].includes(d.status)) {
+        if (btn) btn.disabled = true;
+        if (!await ensureOnline(t("Download an offline map region"))) { loadOsmPicker(); return; }
+        try { await api("/api/geo/downloads/start", { method: "POST", body: JSON.stringify({ code: r.extract.code }) }); }
+        catch (e) { toast(_failMsg("Start failed: {error}", e), "err"); loadOsmPicker(); return; }
+      }
+      await _osmReadAct(btn, `/api/osm/countries/${encodeURIComponent(cc)}/read`, { after_download: true });
+      _osmPoll();
     }
     function _renderOsmPicker() {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);

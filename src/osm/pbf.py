@@ -106,6 +106,8 @@ class Header:
     replication_sequence: int | None = None
     bbox: tuple[float, float, float, float] | None = None  # (min_lon, min_lat, max_lon, max_lat)
     required_features: list[str] = field(default_factory=list)
+    #: ``Sort.Type_then_ID`` here is the file saying it lists nodes, ways and relations in that order, each by ascending id.
+    optional_features: list[str] = field(default_factory=list)
 
 
 # --- protobuf wire decoding ------------------------------------------------ #
@@ -266,6 +268,8 @@ def read_header(path: str | Path) -> Header:
                     hdr.bbox = (box[1] / 1e9, box[4] / 1e9, box[2] / 1e9, box[3] / 1e9)
             elif f == 4:
                 hdr.required_features.append(bytes(v).decode("utf-8", "replace"))  # type: ignore[arg-type]
+            elif f == 5:
+                hdr.optional_features.append(bytes(v).decode("utf-8", "replace"))  # type: ignore[arg-type]
             elif f == 16:
                 hdr.writing_program = bytes(v).decode("utf-8", "replace")  # type: ignore[arg-type]
             elif f == 17:

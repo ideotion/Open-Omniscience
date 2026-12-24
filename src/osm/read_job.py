@@ -1,0 +1,471 @@
+"""Row 1365: reading a downloaded extract into the map data, as a job a person starts, watches and stops.
+
+Open Omniscience - Global Intelligence Platform for Investigative Journalism
+Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
+
+TWO WAYS IN, NOTHING ELSE (the coordinator's ruling A of 2026-12-24). "Read into the map" reads a file that is already on this
+computer. "Download and read" is the existing download, behind the one online consent, with the wish to read it noted beside it:
+the read starts when that download finishes. Nothing starts at app start, and nothing here touches the network.
+
+ONE COUNTRY AT A TIME, in the order asked. The piece-by-piece reader (``src/osm/block_read.py``) does the work and keeps its place in
+``osm.db``, so nothing of the job is persisted here: after a stop or a restart the country's own row says how far it got, and asking
+again goes on from there.
+
+AN IMPORT GOES FIRST (row 1110). The job pauses at its next safe point, a few seconds away, and goes on when the import ends.
+
+A DAILY UPDATE AND A READ OF THE SAME COUNTRY never run together: each refuses, or waits for, the other. Of two countries they may;
+every long write takes its turn (``src/osm/lane_work.py``).
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import threading
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from src.jobs.background import BackgroundJob, JobContext, StartHeldForRestore, register_job
+from src.monitoring.secret_scrub import log_failure
+
+_LOG = logging.getLogger(__name__)
+
+KIND = "osm-read"
+LABEL = "Reading map data"
+
+#: The sentences the page shows, each a locale key (x12). The specific words of a failure are in the log, never here.
+OUTCOME_SENTENCES = {
+    "read": "Read into the map.",
+    "removed": "The unfinished read was removed.",
+    "stopped": "Stopped. What was read is kept; reading goes on from there.",
+    "disk-full": "Stopped: the disk is almost full. Free some space, then continue.",
+    "not-in-order": "This file does not list its objects in the usual order, so the app cannot read it.",
+    "not-in-file": "The downloaded file does not hold this country.",
+    "file-damaged": "The downloaded file is damaged or incomplete. Delete it, download it again, then read it.",
+    "file-changed": "The downloaded file changed while it was being read. Read it again.",
+    "failed": "Reading failed. What was read before is unchanged; try again.",
+}
+REFUSALS = {
+    "no-file": "No finished download on this computer holds this country yet.",
+    "updating": "This country is being updated with the daily files. Read it when that has ended.",
+    "older": "The map data already stands at a later date than this file. Download the file again to read a newer one.",
+    "reading": "This country is being read from its file. Update it when that has ended.",
+    "nothing": "There is nothing unfinished to remove for this country.",
+}
+
+
+class ReadNotStarted(Exception):  # noqa: N818 - a refusal, named by its reason
+    """Refused before any job existed. ``kind`` is a key of :data:`REFUSALS` or :data:`OUTCOME_SENTENCES`; ``str(exc)`` its sentence."""
+
+    def __init__(self, kind: str) -> None:
+        self.kind = kind
+        super().__init__(REFUSALS.get(kind) or OUTCOME_SENTENCES[kind])
+
+
+_LOCK = threading.Lock()
+_JOBS: dict[str, dict[str, Any]] = {}
+_QUEUE: list[str] = []
+#: Countries whose running read was asked to stop, by the person, on its own button.
+_STOP: set[str] = set()
+#: True while the worker may still take another country from the queue.
+_ACTIVE = False
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+# --------------------------------------------------------------------------- #
+#  the file
+# --------------------------------------------------------------------------- #
+def extract_on_disk(alpha2: str) -> tuple[str, Path] | None:
+    """``(region code, file)`` of the finished download that holds the country, or None."""
+    from src.geo.osm_downloads import get_manager
+    from src.osm.picker import extract_for
+
+    code, _reason = extract_for(alpha2)
+    if code is None:
+        return None
+    for entry in get_manager().list():
+        if entry.get("key") == code and entry.get("status") == "done":
+            path = Path(entry.get("dest") or "")
+            return (code, path) if path.is_file() else None
+    return None
+
+
+# --------------------------------------------------------------------------- #
+#  the choices, kept in the settings
+# --------------------------------------------------------------------------- #
+def _in_list(setting: str, cc: str) -> bool:
+    from src.config.app_settings import load_settings
+
+    return cc in (getattr(load_settings(), setting) or [])
+
+
+def _set_in_list(setting: str, cc: str, on: bool) -> None:
+    from src.config.app_settings import load_settings, save_settings
+
+    now = list(getattr(load_settings(), setting) or [])
+    want = [c for c in now if c != cc] + ([cc] if on else [])
+    if (cc in now) != on:
+        save_settings({setting: want})
+
+
+def buildings_wanted(cc: str) -> bool:
+    """The tick beside a country: on unless the person took it off (Q809, the coordinator's ruling E)."""
+    return not _in_list("osm_no_buildings", cc)
+
+
+def set_buildings(cc: str, on: bool) -> None:
+    _set_in_list("osm_no_buildings", cc, not on)
+
+
+def waits_for_download(cc: str) -> bool:
+    return _in_list("osm_read_after_download", cc)
+
+
+# --------------------------------------------------------------------------- #
+#  asking
+# --------------------------------------------------------------------------- #
+def is_reading(alpha3: str) -> bool:
+    """A read of this country is queued or running."""
+    with _LOCK:
+        job = _JOBS.get(alpha3)
+        return job is not None and job["state"] in ("queued", "running")
+
+
+def _being_updated(alpha3: str) -> bool:
+    from src.osm.update_job import jobs
+
+    return any(j["alpha3"] == alpha3 and j["state"] in ("queued", "running") and not j.get("held_by") for j in jobs())
+
+
+def request_read(country: str, *, buildings: bool | None = None) -> dict[str, Any]:
+    """Read ``country`` from the extract already on this computer, or go on with a read that stopped. Returns the job's record.
+
+    Raises :class:`ReadNotStarted` with the reason, or ``ValueError`` for a code that names no country."""
+    from src.osm import block_read, pbf
+    from src.osm.ingest import country_codes
+
+    alpha2, alpha3 = country_codes(country)
+    cc = alpha2.lower()
+    if is_reading(alpha3):
+        return {**_public(alpha3), "started": False}
+    found = extract_on_disk(cc)
+    if found is None:
+        raise ReadNotStarted("no-file")
+    if _being_updated(alpha3):
+        raise ReadNotStarted("updating")
+    if buildings is not None:
+        set_buildings(cc, buildings)
+    leave_out = () if buildings_wanted(cc) else ("building",)
+    try:
+        if found[1].stat().st_size == 0:
+            raise ReadNotStarted("file-damaged")
+        if not block_read.can_read(found[1]):
+            raise ReadNotStarted("not-in-order")
+        if _file_is_older(alpha3, pbf.read_header(found[1]).replication_sequence, leave_out):
+            raise ReadNotStarted("older")
+    except (pbf.PbfError, OSError):
+        raise ReadNotStarted("file-damaged") from None
+    _set_in_list("osm_read_after_download", cc, False)
+    return _enqueue(alpha2, alpha3, "read", path=found[1], leave_out=leave_out)
+
+
+def request_after_download(country: str, *, buildings: bool | None = None) -> dict[str, Any]:
+    """Note that ``country`` is to be read when its download finishes; read it now when that download is already here."""
+    from src.osm.ingest import country_codes
+
+    alpha2, _alpha3 = country_codes(country)
+    cc = alpha2.lower()
+    if buildings is not None:
+        set_buildings(cc, buildings)
+    _set_in_list("osm_read_after_download", cc, True)
+    # After the note: a download that ends between the two finds the note, or is found here.
+    if extract_on_disk(cc) is not None:
+        return request_read(country)
+    return {"alpha2": alpha2, "state": "waiting", "started": False}
+
+
+def request_clear(country: str) -> dict[str, Any]:
+    """Remove a first read that did not finish: its rows and its work files. A country already read is not touched."""
+    from src.osm.ingest import country_codes
+    from src.osm.lane_models import OsmCountry
+    from src.versioned import store
+
+    alpha2, alpha3 = country_codes(country)
+    if is_reading(alpha3):
+        return {**_public(alpha3), "started": False}
+    status = None
+    if store.lane_exists("osm"):
+        with store.lane_session("osm") as s:
+            status = s.query(OsmCountry.status).filter_by(alpha3=alpha3).scalar()
+    if status is None or status == "complete":
+        raise ReadNotStarted("nothing")
+    return _enqueue(alpha2, alpha3, "clear")
+
+
+def stop(country: str) -> bool:
+    """The Stop button: a queued read leaves the queue, a running one stops at its next safe point. Also forgets a read still waiting for
+    its download. False when there was nothing to stop."""
+    from src.osm.ingest import country_codes
+
+    alpha2, alpha3 = country_codes(country)
+    waited = waits_for_download(alpha2.lower())
+    _set_in_list("osm_read_after_download", alpha2.lower(), False)
+    with _LOCK:
+        job = _JOBS.get(alpha3)
+        if job is None or job["state"] not in ("queued", "running"):
+            return waited
+        if job["state"] == "queued":
+            _QUEUE.remove(alpha3)
+            job.update(state="done", outcome="stopped", finished_at=_now())
+        else:
+            _STOP.add(alpha3)
+        return True
+
+
+def note_download_done(code: str) -> list[str]:
+    """A download finished: read the countries it holds that a person asked to have read after it, and no others. Never raises."""
+    from src.config.app_settings import load_settings
+    from src.osm.picker import extract_for
+
+    started = []
+    try:
+        waiting = [cc for cc in load_settings().osm_read_after_download or [] if extract_for(cc)[0] == code]
+    except Exception as exc:  # noqa: BLE001 - the download is done either way; the button is still there
+        log_failure(_LOG, "osm: the countries waiting for a download could not be read", exc, level=logging.WARNING)
+        return []
+    for cc in waiting:
+        try:
+            request_read(cc)
+            started.append(cc)
+        except ReadNotStarted as exc:
+            _LOG.info("osm: %s was not read after its download: %s", cc.upper(), exc.kind)
+        except Exception as exc:  # noqa: BLE001 - one country must not keep the others from starting
+            log_failure(_LOG, f"osm: {cc.upper()} could not be read after its download", exc, level=logging.WARNING)
+    return started
+
+
+def _file_is_older(alpha3: str, sequence: int | None, leave_out: tuple[str, ...]) -> bool:
+    """The country already stands later than the file and nothing else would change by reading it: refused, not run for nothing."""
+    from src.osm import block_read
+    from src.osm.lane_models import OsmCountry
+    from src.versioned import store
+
+    if sequence is None or not store.lane_exists("osm"):
+        return False
+    with store.lane_session("osm") as s:
+        row = s.query(OsmCountry).filter_by(alpha3=alpha3).one_or_none()
+        if row is None or row.status != "complete" or block_read.unfinished(row) is not None:
+            return False
+        stands = row.diff_sequence if row.diff_sequence is not None else row.extract_sequence
+        return stands is not None and sequence < stands and block_read.left_out(row) == leave_out
+
+
+# --------------------------------------------------------------------------- #
+#  the queue and the worker
+# --------------------------------------------------------------------------- #
+def _enqueue(alpha2: str, alpha3: str, what: str, **args: Any) -> dict[str, Any]:
+    with _LOCK:
+        job = _JOBS.get(alpha3)
+        if job is None or job["state"] not in ("queued", "running"):
+            _STOP.discard(alpha3)
+            _JOBS[alpha3] = {
+                "alpha2": alpha2, "alpha3": alpha3, "what": what, "state": "queued", "queued_at": _now(), "started_at": None,
+                "finished_at": None, "phase": None, "done": 0, "total": None, "kept": 0, "outcome": None, "_args": args,
+            }
+            _QUEUE.append(alpha3)
+    start_if_needed()
+    return {**_public(alpha3), "started": True}
+
+
+def start_if_needed() -> bool:
+    """Start the worker when a country waits and none is running. True when it runs or will: an import holds it until it ends."""
+    from src.jobs.background import get_job
+
+    for _ in range(3):
+        with _LOCK:
+            if not _QUEUE:
+                return False
+            if _ACTIVE:
+                return True
+        job = get_job(KIND)
+        assert job is not None
+        try:
+            job.start()
+            return True
+        except StartHeldForRestore:
+            return True
+        except RuntimeError:
+            job.join(5)  # the last run took its last look at the queue just before this country came: it is ending
+    return False
+
+
+def _worker(ctx: JobContext) -> dict[str, int]:
+    global _ACTIVE
+    ended = 0
+    with _LOCK:
+        _ACTIVE = True
+    try:
+        while True:
+            with _LOCK:
+                if ctx.stopping or not _QUEUE:
+                    _ACTIVE = False
+                    if ctx.stopping and not ctx.pausing_for_import:
+                        # The task manager's Cancel, or the app is closing: the whole queue ends; each country keeps its place.
+                        for a in _QUEUE:
+                            _JOBS[a].update(state="done", outcome="stopped", finished_at=_now())
+                        _QUEUE.clear()
+                    return {"countries": ended}
+                alpha3 = _QUEUE.pop(0)
+                job = _JOBS[alpha3]
+                job.update(state="running", started_at=_now())
+            outcome = "failed"
+            try:
+                outcome = _one(ctx, job)
+            finally:
+                with _LOCK:
+                    _STOP.discard(alpha3)
+                    if outcome == "stopped" and ctx.pausing_for_import:
+                        job.update(state="queued", phase=None)
+                        _QUEUE.insert(0, alpha3)
+                    else:
+                        job.update(state="done", outcome=outcome, phase=None, finished_at=_now())
+                        ended += 1
+    finally:
+        with _LOCK:
+            _ACTIVE = False
+
+
+def _one(ctx: JobContext, job: dict[str, Any]) -> str:
+    """One country, to its end or its stop. Returns a key of :data:`OUTCOME_SENTENCES`."""
+    from src.osm import block_read, pbf
+    from src.osm.geometry import BorderError
+    from src.osm.lane_work import LaneStopped
+
+    alpha3 = job["alpha3"]
+
+    def stopping() -> bool:
+        return ctx.stopping or alpha3 in _STOP
+
+    def progress(phase: str, done: int, total: int, kept: int) -> None:
+        with _LOCK:
+            job.update(phase=phase, done=done, total=total, kept=kept)
+        ctx.set_progress(done=done, total=total)
+
+    try:
+        while _being_updated(alpha3):  # asked for between this read's own check and now
+            if stopping():
+                return "stopped"
+            time.sleep(0.5)
+        if job["what"] == "clear":
+            with _LOCK:
+                job["phase"] = "clear"
+            block_read.clear(alpha3, stopping=stopping)
+            return "removed"
+        _read(job, stopping, progress)
+        return "read"
+    except (block_read.ReadStopped, LaneStopped):
+        return "stopped"
+    except block_read.DiskFull:
+        return "disk-full"
+    except block_read.FileChanged:
+        return "file-changed"
+    except block_read.NotInOrder:
+        return "not-in-order"
+    except BorderError as exc:
+        log_failure(_LOG, f"osm: {alpha3} is not in the file", exc, level=logging.INFO)
+        return "not-in-file"
+    except pbf.PbfError as exc:
+        log_failure(_LOG, f"osm: the file {alpha3} was read from is damaged", exc, level=logging.WARNING)
+        return "file-damaged"
+    except Exception as exc:  # noqa: BLE001 - one country's failure must not end the queue; the row and the log say what it was
+        log_failure(_LOG, f"osm: reading {alpha3} failed", exc, level=logging.WARNING)
+        return "failed"
+
+
+def _read(job: dict[str, Any], stopping, progress) -> None:
+    from src.osm import apply, block_read, pbf
+    from src.osm.lane_models import OsmCountry
+    from src.osm.places import refresh_indexes
+    from src.versioned import store
+
+    alpha3, path = job["alpha3"], job["_args"]["path"]
+    leave_out = tuple(job["_args"]["leave_out"])
+    sequence = pbf.read_header(path).replication_sequence
+    stands: tuple[int | None, bool, bool] | None = None
+    if store.lane_exists("osm"):
+        with store.lane_session("osm") as s:
+            row = s.query(OsmCountry).filter_by(alpha3=alpha3).one_or_none()
+            if row is not None and row.status == "complete":
+                same = (
+                    row.extract_name == path.name and row.extract_sequence == sequence and row.extract_bytes == path.stat().st_size
+                    and row.diff_sequence is None and block_read.left_out(row) == leave_out and block_read.unfinished(row) is None
+                    and block_read.missing(row) == 0
+                )
+                position = row.diff_sequence if row.diff_sequence is not None else row.extract_sequence
+                stands = (position, same, row.finished_at is not None)
+
+    def cut():
+        return block_read.read_country(path, alpha3, leave_out=leave_out, stopping=stopping, on_progress=progress)
+
+    if stands is not None and stands[1]:
+        # Read already, whole: only the indexes can be missing (the read was stopped while it built them).
+        progress("index", 0, 0, 0)
+        refresh_indexes(stopping=stopping)
+    elif stands is not None and stands[0] is not None and sequence is not None and sequence > stands[0]:
+        # The days between were not seen as changes, and that is published with the cut (row 783).
+        apply.rebaseline(alpha3, path, reason="read again from a newer file", cut=cut)
+    else:
+        cut()
+
+
+# --------------------------------------------------------------------------- #
+#  what the page reads
+# --------------------------------------------------------------------------- #
+def _public(alpha3: str) -> dict[str, Any]:
+    with _LOCK:
+        job = dict(_JOBS[alpha3])
+    out = {k: v for k, v in job.items() if not k.startswith("_")}
+    if out["outcome"]:
+        out["sentence"] = OUTCOME_SENTENCES[out["outcome"]]
+    if out["phase"] == "read" and out["total"]:
+        out["percent"] = round(100.0 * out["done"] / out["total"], 1)
+    return out
+
+
+def jobs() -> list[dict[str, Any]]:
+    """Every record: the running one, the waiting ones in order, then the ended ones, newest first."""
+    with _LOCK:
+        order = {a: i for i, a in enumerate(_QUEUE)}
+        names = sorted(
+            _JOBS, key=lambda a: (0, 0) if _JOBS[a]["state"] == "running" else (1, order.get(a, 0)) if a in order else (2, 0)
+        )
+    out = [_public(a) for a in names]
+    live = [r for r in out if r["state"] != "done"]
+    return live + sorted((r for r in out if r["state"] == "done"), key=lambda r: r["finished_at"] or "", reverse=True)
+
+
+def readers_here() -> int:
+    """How many reader processes a read would use on this machine now."""
+    from src.osm.block_read import readers_for
+    from src.osm.reader import memory_room
+
+    return readers_for(memory_room()["room_bytes"], os.cpu_count())
+
+
+register_job(
+    BackgroundJob(KIND, LABEL, _worker, cancellable=True, resume_after_import=start_if_needed)
+)
+
+
+def _reset_for_tests() -> None:
+    global _ACTIVE
+    with _LOCK:
+        _JOBS.clear()
+        _QUEUE.clear()
+        _STOP.clear()
+        _ACTIVE = False

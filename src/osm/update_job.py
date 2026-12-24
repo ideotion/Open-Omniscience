@@ -149,6 +149,10 @@ def request_update(
         raise ConsentRefused("this fetch needs the online consent; it was not given")
     if (kill_switch or kill_switch_active)():
         raise KillSwitchRefused(KILL_SWITCH_TEXT)
+    from src.osm.read_job import REFUSALS, is_reading
+
+    if is_reading(alpha3):
+        raise UpdateRefused("reading", REFUSALS["reading"])
     from src.safety.transport_watch import queue_mode
 
     qmode = queue_mode()  # R768/R772: the transport this click approved, read before the lock

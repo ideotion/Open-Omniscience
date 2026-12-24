@@ -1807,6 +1807,16 @@ Official **figures** are not here at all — they are data, so they live under
   transport and is refused under airplane mode.
 - **OpenStreetMap:** pick a map region (with a dated `~GB` estimate) and download
   it as a resumable, pausable task-manager job (gated by the one network-consent popup).
+  - **Read a country into the map:** choose countries under **Countries for the map data**, then press **Read into the
+    map** beside one whose region is already downloaded, or **Download and read** (the download asks for the network
+    consent; the reading itself sends nothing). Nothing is read until you press a button.
+  - The row says about how long the reading takes and how much disk it needs before you start. A large country out of a
+    whole continent's file can take hours. You can keep using the app; an import pauses it.
+  - **Stop** keeps what was read, and **Continue reading** goes on from there, also after a restart. **Remove what was
+    read** frees the disk of a first read you do not want to finish.
+  - Untick **Buildings** for smaller map data without building outlines or the addresses kept on buildings.
+  - An object that crosses a border is stored once, with the country read first; the other country's row says how many.
+  - Reading a country again from a newer download changes only what differs, and its map stays usable meanwhile.
 - **Newsletters:** import newsletters as articles — **anonymised at ingest** (the
   recipient is never stored, recipient echoes are redacted, known tracker parameters are
   stripped (per-recipient tokens can remain in a link) and server-side tracker wrappers are flagged; **nothing is ever fetched**, so importing

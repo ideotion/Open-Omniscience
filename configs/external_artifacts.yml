@@ -347,6 +347,21 @@ artifacts:
     freshness: {max_age_months: 12}
     last_verified: "2026-06-16"
 
+  - id: osm-country-share
+    title: How much of the OpenStreetMap planet file each country holds (the reading time and disk estimate)
+    kind: dated-data
+    description: >-
+      Parts per million of the planet file's node bytes inside each country, SAMPLED: 2,500 evenly spread ranges of 6 MB of the
+      planet of 2026-12-17 (the public OpenStreetMap copy on AWS), each complete node block shared among the countries its nodes
+      fall in (the shipped country polygons). Shown only as an estimate, before a country is read (row 1365).
+    upstream: https://planet.openstreetmap.org/pbf/
+    check_upstream: "the shares move slowly; sample a newer planet the same way"
+    license: ODbL (shares are facts)
+    pin: {file: src/osm/read_cost.py, const: OSM_COUNTRY_SHARE_AS_OF}
+    refresh: "sample a newer planet file; update SHARE_PPM, PLANET_BYTES and OSM_COUNTRY_SHARE_AS_OF"
+    freshness: {max_age_months: 24}
+    last_verified: "2026-12-24"
+
   - id: osm-history-size-estimate
     title: OSM full-history planet size estimate (the history download's row)
     kind: dated-data

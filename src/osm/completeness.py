@@ -44,6 +44,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import sqlalchemy as sa
+
 from src.monitoring.secret_scrub import log_failure, record_text
 from src.osm.tags import column_name
 
@@ -221,7 +223,13 @@ def count_admin1(alpha3: str, *, path: Path | None = None) -> dict:
     """
     from sqlalchemy import select
 
-    from src.osm.lane_models import OsmAdmin1Split, OsmCountry, country_basis, country_reference, osm_objects_table
+    from src.osm.lane_models import (
+        OsmAdmin1Split,
+        OsmCountry,
+        country_basis,
+        country_reference,
+        osm_objects_table,
+    )
     from src.versioned import store
 
     doc = load_outlines(path)
@@ -394,6 +402,7 @@ def admin1_state(alpha3: str, *, path: Path | None = None) -> dict:
 
 def countries() -> list[dict]:
     """Every country the lane holds, with its recorded measurements. ``[]`` when the lane is absent."""
+    from src.osm.block_read import STATE_KEY, left_out, missing, percent_read, unfinished
     from src.osm.lane_models import OsmCountry, country_data_date
     from src.versioned import store
 
@@ -401,6 +410,8 @@ def countries() -> list[dict]:
         return []
     out = []
     with store.lane_session("osm") as s:
+        if not sa.inspect(s.connection()).has_table(OsmCountry.__tablename__):
+            return []  # row 1365: a first read has just made the file and is still laying its tables
         for r in s.query(OsmCountry).order_by(OsmCountry.alpha3):
             out.append(
                 {
@@ -417,7 +428,13 @@ def countries() -> list[dict]:
                     "finished_at": r.finished_at.isoformat() if r.finished_at else None,
                     "ingest_seconds": r.ingest_seconds,
                     "counts": json.loads(r.counts_json) if r.counts_json else None,
-                    "blob": json.loads(r.blob_json) if r.blob_json else None,
+                    "blob": {k: v for k, v in json.loads(r.blob_json).items() if k != STATE_KEY} if r.blob_json else None,
+                    # Row 1365: a read that did not finish (how much of the file it has been through), the kinds left out, and the
+                    # objects that went when the country holding them was removed.
+                    "unfinished": unfinished(r) is not None,
+                    "percent_read": percent_read(unfinished(r)),
+                    "left_out": list(left_out(r)),
+                    "missing": missing(r),
                     "border": json.loads(r.border_json) if r.border_json else None,
                     "error": r.error,
                     "extract_sequence": r.extract_sequence,
