@@ -11,8 +11,10 @@ So those four routes are ``async``: what must happen at once (the kill switch's 
 takes time runs here, on threads no other route can take:
 
 * :func:`in_order` -- one thread, for the network toggle and Stop: they start and stop the collector, so they run one after the other, in the order they arrived.
-* :func:`at_once` -- a few threads, for what ends work under way and for the power button. Nothing here waits for the collector.
-* :func:`wipe` -- the emergency wipe's own, so nothing above can hold it up.
+* :func:`at_once` -- a few threads, for what ends work under way. Nothing here waits for the collector.
+* :func:`power_off` -- the power button's own.
+* :func:`wipe` -- the emergency wipe's own, so nothing above can hold it up. A wipe still erasing when the app is closed is finished first (:func:`finish_wipes`).
+* :func:`say_if_an_install_goes_on` -- the wait for a stopping AI install, which only the answer of an airplane press or a Stop is late for.
 
 A job handed over always runs, also when the page that asked has gone: the wait is shielded, so a closed tab never takes an accepted wipe or Stop back.
 
@@ -26,6 +28,7 @@ import contextvars
 import logging
 import queue
 import threading
+import time
 from collections.abc import Awaitable, Callable
 from concurrent.futures import Future
 
@@ -35,13 +38,15 @@ _LOG = logging.getLogger(__name__)
 
 
 class _Lane:
-    """A few threads of its own, started with the first jobs. Daemon threads, as the shared ones are: a wipe stuck on a dead drive must not keep the app from closing."""
+    """A few threads of its own, started with the first jobs. Daemon threads, because they wait for work for ever and must not keep the closed app alive; unlike the
+    shared ones, Python does not wait for them at the end, so what must be finished then is waited for by name (:func:`finish_wipes`)."""
 
     def __init__(self, name: str, threads: int) -> None:
         self._name, self._want = name, threads
         self._jobs: queue.SimpleQueue[tuple[Future, Callable[[], object]]] = queue.SimpleQueue()
         self._threads: list[threading.Thread] = []
         self._lock = threading.Lock()
+        self._open: set[Future] = set()  # handed over, not answered
 
     def submit[T](self, fn: Callable[[], T]) -> Future[T]:
         """Hand ``fn`` over. RuntimeError when not even one thread can be started."""
@@ -55,8 +60,19 @@ class _Lane:
                     if not self._threads:
                         raise  # with one or more running, the job waits for them instead
         done: Future[T] = Future()
+        with self._lock:
+            self._open.add(done)
+        done.add_done_callback(self._answered)
         self._jobs.put((done, fn))
         return done
+
+    def _answered(self, done: Future) -> None:
+        with self._lock:
+            self._open.discard(done)
+
+    def busy(self) -> bool:
+        with self._lock:
+            return bool(self._open)
 
     def _work(self) -> None:
         while True:
@@ -69,8 +85,10 @@ class _Lane:
 
 
 _IN_ORDER = _Lane("oo-control-order", 1)
-#: Four: the end of what was under way for an airplane press, a Stop and a wipe, and the power button, all at the same moment.
+#: Four: the end of what was under way for an airplane press, a Stop and a wipe (before and after), all at the same moment.
 _AT_ONCE = _Lane("oo-control-now", 4)
+_POWER = _Lane("oo-control-power", 1)
+_ANSWER = _Lane("oo-control-answer", 4)
 #: Two: a second press of the wipe, while one is stuck on a dead drive, always could run.
 _WIPE = _Lane("oo-control-wipe", 2)
 
@@ -102,3 +120,28 @@ def at_once[T](fn: Callable[[], T]) -> Awaitable[T]:
 def wipe[T](fn: Callable[[], T]) -> Awaitable[T]:
     """Run the emergency wipe."""
     return _hand_over(_WIPE, fn)
+
+
+def power_off[T](fn: Callable[[], T]) -> Awaitable[T]:
+    """Run the power button's work."""
+    return _hand_over(_POWER, fn)
+
+
+async def say_if_an_install_goes_on(out: dict, **also: object) -> dict:
+    """Row 1026 (R1023): the answer that says "offline" waits, within a bound (20 s), until no AI install the app started is still downloading, and says so when one is
+    (with ``also``). Its own lane: the wait never holds a later press."""
+    from src.llm.install_transport import offline_answer_wait
+
+    if await _hand_over(_ANSWER, offline_answer_wait):
+        out.update(also, ai_install_still_running=True)
+    return out
+
+
+def finish_wipes(say: Callable[[str], None]) -> None:
+    """Called once the server has ended: let an emergency wipe that is still erasing finish, however long it takes, as it did when it ran on a shared thread. Another
+    Ctrl-C ends the wait."""
+    if not _WIPE.busy():
+        return
+    say("The emergency wipe is still erasing. The app closes when it has finished; press Ctrl-C again to stop it now.")
+    while _WIPE.busy():
+        time.sleep(0.2)  # a sleep, so Ctrl-C is heard on Windows too

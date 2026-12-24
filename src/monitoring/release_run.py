@@ -1375,9 +1375,9 @@ def _arm_soak(run: _Run) -> dict[str, Any]:
         with decided_at(epoch):
             net = set_network_mode({"online": True})
             armed = unattended_start({"note": run.params.note or f"0.4 release run ({run.params.profile})"})
-    except HTTPException as exc:
+    except HTTPException:
         if kill_switch_engaged_since(epoch):  # sent offline while this was going online
-            raise _PhaseError(_SENT_OFFLINE, partial={}, status="refused") from exc
+            raise _PhaseError(_SENT_OFFLINE, partial={}, status="refused") from None
         raise
     return {"network": net, "unattended": armed, "after": _network_state()}
 

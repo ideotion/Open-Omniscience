@@ -294,6 +294,10 @@ def _read_in_child(data: bytes, *, fetched: bool = True) -> dict:
             with _LIVE_LOCK:
                 _LIVE[child] = fetched
             try:
+                from src.ingest import kill_switch_active
+
+                if fetched and kill_switch_active():
+                    child.kill()  # it waited for its turn while the app went offline; registered first, so a press from here on finds it (row 1337)
                 return _run_child(child, child_job, data, header, limits, max_output)
             finally:
                 with _LIVE_LOCK:

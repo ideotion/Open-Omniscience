@@ -1406,16 +1406,32 @@ async def cancel_job_route(job_id: str) -> dict:
     if job_id != "collect:current":
         return await anyio.to_thread.run_sync(cancel_job, job_id)
     from src.ingest import end_what_the_switch_stops, engage_kill_switch
+    from src.llm.install_transport import AI_INSTALL_STILL_RUNNING
 
     engage_kill_switch()
     ended = control_lane.at_once(end_what_the_switch_stops)
-    done = control_lane.in_order(lambda: cancel_job(job_id, engaged=True))
+    done = control_lane.in_order(lambda: _stop_collection(job_id))
     await ended
-    return await done
+    return await control_lane.say_if_an_install_goes_on(await done, detail=AI_INSTALL_STILL_RUNNING)
 
 
-def cancel_job(job_id: str, *, engaged: bool = False) -> dict:
-    """Cancel/stop a job via its OWNING system, honestly named per kind. ``engaged``: the route has set the kill switch already."""
+def _stop_collection(job_id: str) -> dict:
+    """The Stop-button semantics exactly (§0.5), once the kill switch is engaged: stop the loop -- and SAY so (informed consent: stopping collection takes the app
+    offline; the airplane toggle will show it)."""
+    from src.ingest import kill_switch_active
+    from src.scheduler.runner import get_scheduler
+
+    stopped = get_scheduler().stop()
+    return {
+        "cancelled": job_id,
+        "stopped": stopped,
+        "online": not kill_switch_active(),
+        "detail": "collection stopped; the network kill switch is now engaged",
+    }
+
+
+def cancel_job(job_id: str) -> dict:
+    """Cancel/stop a job via its OWNING system, honestly named per kind."""
     if job_id.startswith("dump:"):
         from src.wiki.dumps import get_manager
 
@@ -1530,27 +1546,15 @@ def cancel_job(job_id: str, *, engaged: bool = False) -> dict:
         get_pull_manager().cancel(job_id.split(":", 1)[1])
         return {"cancelled": job_id, "detail": "model download cancelled"}
     if job_id == "collect:current":
-        from src.ingest import activate_kill_switch, kill_switch_active
-        from src.scheduler.runner import get_scheduler
+        from src.ingest import activate_kill_switch
 
-        # The Stop-button semantics exactly (§0.5): refuse every further fetch
-        # FIRST, then stop the loop — and SAY so (informed consent: stopping
-        # collection takes the app offline; the airplane toggle will show it).
-        if not engaged:
-            activate_kill_switch()
-        stopped = get_scheduler().stop()
+        activate_kill_switch()  # refuse every further fetch FIRST
+        out = _stop_collection(job_id)
         # Row 1026 (R1023): the answer that says offline waits for the AI install it stopped, and says so when one is still going
         from src.llm.install_transport import AI_INSTALL_STILL_RUNNING, offline_answer_wait
 
-        still = offline_answer_wait()
-        out = {
-            "cancelled": job_id,
-            "stopped": stopped,
-            "online": not kill_switch_active(),
-            "detail": AI_INSTALL_STILL_RUNNING if still else "collection stopped; the network kill switch is now engaged",
-        }
-        if still:
-            out["ai_install_still_running"] = True
+        if offline_answer_wait():
+            out.update(detail=AI_INSTALL_STILL_RUNNING, ai_install_still_running=True)
         return out
     # Generic background jobs (governments / enrich-source-types / keyword-tags-backfill).
     # The id IS the kind. Only a cooperatively-cancellable worker actually stops early; the

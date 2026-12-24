@@ -51,7 +51,7 @@ class EgressWindowBody(BaseModel):
 @router.post("/shutdown")
 async def system_shutdown_route(body: ShutdownBody) -> dict:
     """The power button. On its own thread, so it never waits behind slow reads (row 1337, :mod:`src.api.control_lane`)."""
-    return await control_lane.at_once(lambda: system_shutdown(body))
+    return await control_lane.power_off(lambda: system_shutdown(body))
 
 
 def system_shutdown(body: ShutdownBody) -> dict:
@@ -326,7 +326,7 @@ async def set_network_mode_route(payload: dict) -> dict:
     ended = control_lane.at_once(end_what_the_switch_stops)
     done = control_lane.in_order(lambda: set_network_mode(payload, engaged=True))
     await ended
-    return await done
+    return await control_lane.say_if_an_install_goes_on(await done)
 
 
 def set_network_mode(payload: dict, *, engaged: bool = False) -> dict:
@@ -337,7 +337,8 @@ def set_network_mode(payload: dict, *, engaged: bool = False) -> dict:
     immediately; one already-in-flight HTTP request may still complete (an
     open socket cannot be honestly un-sent) — the UI says so.
 
-    ``engaged``: the route has set the switch already. Setting it again here, later, would undo a press to go online made in between.
+    ``engaged``: the route has set the switch already. Setting it again here, later, would undo a press to go online made in between. The route also waits for a
+    stopping AI install itself, so that this wait does not hold the next press.
 
     Offline always wins over an EARLIER press to go online that was still waiting for its turn (row 1337): such a press opens nothing and
     starts nothing, and its answer says ``online: false``.
@@ -413,7 +414,7 @@ def set_network_mode(payload: dict, *, engaged: bool = False) -> dict:
     except Exception as exc:  # noqa: BLE001
         log_failure(_LOG, "session ledger: network event failed", exc, level=logging.DEBUG)
     out = {"online": not kill_switch_active()}
-    if not online:
+    if not online and not engaged:
         # Row 1026 (R1023): the kill switch above asked every AI install to stop; the answer that says "offline" waits, within a
         # bound, until no child the app started is still downloading, and says so when one is.
         from src.llm.install_transport import offline_answer_wait

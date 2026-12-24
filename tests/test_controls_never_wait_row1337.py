@@ -310,6 +310,63 @@ def test_a_release_run_is_told_the_count_when_its_request_arrived(monkeypatch, t
     assert ingest.arrival_epoch() == ingest.kill_switch_epoch(), "outside, there is no earlier decision"
 
 
+def test_a_slow_install_holds_only_the_answer_of_the_press_that_stopped_it(monkeypatch):
+    """The offline answer waits up to 20 s for a stopping AI install; a later press to go online, a second airplane press's effect and the power button do not."""
+    from src.api import system
+    from src.llm import install_transport
+
+    gone = threading.Event()
+    monkeypatch.setattr(install_transport, "offline_answer_wait", lambda: not gone.wait(30) or True)
+    monkeypatch.setattr(system, "system_shutdown", lambda _b: {"stopping": True})
+
+    async def run() -> None:
+        async with _client() as c:
+            for path in ("/api/system/network", "/api/scheduler/stop", "/api/jobs/collect:current/cancel"):
+                gone.clear()
+                off = [asyncio.ensure_future(c.post(path, json={"online": False})) for _ in range(4)]
+                await asyncio.sleep(0.3)
+                assert ingest.kill_switch_active() and not any(o.done() for o in off)
+                on = await asyncio.wait_for(c.post("/api/system/network", json={"online": True}), _WAIT_S)
+                assert on.json() == {"online": True}
+                assert (await asyncio.wait_for(c.post("/api/system/shutdown", json={"confirm": True}), _WAIT_S)).json() == {"stopping": True}
+                gone.set()
+                for answer in await asyncio.gather(*off):
+                    assert answer.json()["ai_install_still_running"] is True
+
+    asyncio.run(run())
+
+
+def test_a_wipe_still_erasing_when_the_server_ends_is_finished_first():
+    """The lanes' threads are daemons, so the end of the process would cut an erase short; ``main()`` waits for it."""
+    import re
+
+    said: list[str] = []
+    control_lane.finish_wipes(said.append)
+    assert said == [], "without a wipe there is nothing to wait for"
+
+    erasing, erased = threading.Event(), []
+
+    def erase() -> None:
+        erasing.set()
+        time.sleep(1.0)
+        erased.append(True)
+
+    async def the_request_is_cancelled() -> None:
+        press = asyncio.ensure_future(control_lane.wipe(erase))
+        while not erasing.is_set():
+            await asyncio.sleep(0.01)
+        press.cancel()
+
+    asyncio.run(the_request_is_cancelled())
+    assert not erased
+    control_lane.finish_wipes(said.append)
+    assert erased and len(said) == 1
+
+    source = (_ROOT / "src/api/main.py").read_text(encoding="utf-8")
+    serve = source[source.index("        uvicorn.run(\n") :]
+    assert re.search(r"\n    finally:\n(?:        .*\n|\n)*?        control_lane\.finish_wipes\(", serve[: serve.index("\n\n\n")])
+
+
 def test_the_late_half_of_going_offline_never_engages_the_switch():
     ingest.engage_kill_switch()
     ingest.clear_kill_switch()
@@ -349,6 +406,16 @@ def test_airplane_ends_the_readers_of_fetched_documents_and_the_wipe_ends_them_a
         for p in (fetched, own):
             p.kill()
             p.wait()
+
+
+def test_a_reader_that_waited_its_turn_while_the_app_went_offline_does_not_run():
+    from src.ingest import pdf
+
+    data = b"%PDF-1.4\n" + b"x" * 2000
+    ingest.activate_kill_switch()
+    assert pdf._refusal_reason(pdf._read_in_child(data, fetched=True)).startswith(pdf.REASON_READER_ENDED)
+    own = pdf._refusal_reason(pdf._read_in_child(data, fetched=False)) or ""
+    assert not own.startswith(pdf.REASON_READER_ENDED), "a file of the person's own is read offline as ever"
 
 
 def test_a_child_that_just_ended_or_may_not_be_read_does_not_save_the_ones_after_it(monkeypatch):
@@ -492,7 +559,7 @@ def test_an_error_of_the_route_itself_is_not_hidden_while_the_reader_is_there():
 def test_the_page_keeps_a_connection_free_for_a_control():
     out = subprocess.run(["node", str(_ROOT / "tests" / "oo_make_room_node_test.js")], capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert out.returncode == 0, out.stdout + out.stderr
-    assert "12 groups passed" in out.stdout
+    assert "13 groups passed" in out.stdout
 
 
 def test_both_pages_say_the_app_stayed_offline_after_a_wipe_that_did_not_end_clean():

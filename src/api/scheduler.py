@@ -548,11 +548,12 @@ async def scheduler_stop_route() -> dict:
     ended = control_lane.at_once(end_what_the_switch_stops)
     done = control_lane.in_order(lambda: scheduler_stop(engaged=True))
     await ended
-    return await done
+    return await control_lane.say_if_an_install_goes_on(await done)
 
 
 def scheduler_stop(*, engaged: bool = False) -> dict:
-    """Stop the background ingestion loop. ``engaged``: the route has set the switch already (set again here it would undo a later press to go online)."""
+    """Stop the background ingestion loop. ``engaged``: the route has set the switch already (set again here it would undo a later press to go online) and waits for a
+    stopping AI install itself."""
     # KILL SWITCH (§0.5): refuse every further fetch immediately, then stop the
     # loop. The one in-flight request finishes; nothing else leaves the machine.
     from src.ingest import activate_kill_switch
@@ -564,7 +565,7 @@ def scheduler_stop(*, engaged: bool = False) -> dict:
     # Row 1026 (R1023): the Stop button goes offline, so its answer waits for the AI install it stopped, as the airplane toggle does
     from src.llm.install_transport import offline_answer_wait
 
-    if offline_answer_wait():
+    if not engaged and offline_answer_wait():
         out["ai_install_still_running"] = True
     return out
 

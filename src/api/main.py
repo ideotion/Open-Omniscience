@@ -5948,6 +5948,10 @@ def _serve() -> None:
 
         note_fatal_exception(exc)
         raise
+    finally:
+        from src.api import control_lane
+
+        control_lane.finish_wipes(lambda text: print(text, flush=True))  # row 1337
 
 
 # Row 1119: memory snapshots name the route TEMPLATE a request thread is serving (never a value of the request). Here,

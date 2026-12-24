@@ -17,12 +17,12 @@
  * goes with one) every tab drops the reads it is still waiting for, the control goes out on a free connection, and the dropped
  * reads are sent again as soon as it has answered, or after HOLD_MS. The code that asked for a read sees none of this: it gets
  * the second answer. (A dropped read may still be running on the server, which can then call itself busy to the second one: api() in
- * app-core.js tries again, as it does for any busy answer.) Only a GET or HEAD whose answer has not begun is dropped; a write never is, nor the few exports the server makes one
- * at a time (KEPT).
+ * app-core.js tries again, as it does for any busy answer.) Only a GET or HEAD whose answer has not begun is dropped; a write is not (one exception: OPENS), nor the few
+ * exports the server makes one at a time (KEPT).
  *
  * Going offline also ends what was asked for BEFORE it and could still open the network (OPENS): such a request may be waiting inside
  * the browser, where the server cannot tell that it is the older one, so every tab drops the ones it is waiting for and answers their
- * callers as the server answers a start that a Stop overtook.
+ * callers with a refusal (OVERTAKEN).
  *
  * The token is kept in this closure only: never in a URL, storage, the console or the DOM.
  */
@@ -41,8 +41,8 @@
   // The server runs one of each at a time and refuses the next at once, so in all tabs together they cannot take all six.
   var KEPT = { "/api/articles/export": 1, "/api/diagnostics/source-quality": 1, "/api/diagnostics/keywords": 1 };
   var OPENS = { "/api/system/network": 1, "/api/scheduler/start": 1, "/api/scheduler/run-now": 1, "/api/system/unattended/start": 1, "/api/system/egress-window": 1, "/api/diagnostics/release-run": 1, "/api/diagnostics/release-run/resume": 1 };
-  // the server's own two sentences for it (src/api/scheduler.py), which the pages translate
-  var OVERTAKEN = { detail: { error: "Collection was stopped while it was starting, so the network was not opened.", kill_switch: "engaged", network: "Airplane mode is on: the Stop is kept." } };
+  // two sentences the pages translate; they say what was pressed, not that the server has accepted it, which is not known yet
+  var OVERTAKEN = { detail: { error: "Cancelled.", network: "Going offline — cutting new network requests…" } };
   var HOLD_MS = 1500;
   var waiting = new Set();   // the reads whose answer has not begun
   var opening = new Set();   // the requests that open the network and have no answer yet
@@ -77,15 +77,11 @@
 
   // A request that opens the network: an answer, or OVERTAKEN when the app is sent offline from a page before there is one.
   function open(send, init) {
-    var own = new AbortController(), theirs = init && init.signal, overtaken = false;
-    if (theirs) {
-      if (theirs.aborted) own.abort(theirs.reason);
-      else theirs.addEventListener("abort", function () { own.abort(theirs.reason); }, { once: true });
-    }
+    var own = new AbortController(), overtaken = false;
     var mine = { drop: function () { overtaken = true; own.abort(); } };
     var next = {};
     if (init) for (var k in init) next[k] = init[k];
-    next.signal = own.signal;
+    next.signal = both(init && init.signal, own);
     opening.add(mine);
     return send(next).then(function (res) { opening.delete(mine); return res; }, function (e) {
       opening.delete(mine);
@@ -105,20 +101,35 @@
     return p;
   }
 
+  // The caller's signal (if any) and ours: either ends the request, its body too. AbortSignal.any leaves nothing behind on a signal that outlives the request.
+  function both(signal, own) {
+    if (!signal) return own.signal;
+    if (typeof AbortSignal !== "undefined" && AbortSignal.any) return AbortSignal.any([signal, own.signal]);
+    if (signal.aborted) own.abort(signal.reason);
+    else signal.addEventListener("abort", function () { own.abort(signal.reason); }, { once: true });
+    return own.signal;
+  }
+
   // what a fetch the caller aborted fails with; older browsers keep no reason on the signal
   function why(signal, e) { return signal.reason !== undefined ? signal.reason : (e || new DOMException("The operation was aborted.", "AbortError")); }
 
   function read(input, init, signal) {
-    function left() { return new Promise(function (go) { if (signal) signal.addEventListener("abort", go, { once: true }); }); }
+    // resolves when `on` does, or as soon as the caller aborts; no listener stays behind on a signal that outlives the read
+    function orLeft(on) {
+      if (!signal) return on;
+      return new Promise(function (go) {
+        signal.addEventListener("abort", go, { once: true });
+        on.then(function () { signal.removeEventListener("abort", go); go(); });
+      });
+    }
     function go() {
       if (signal && signal.aborted) return Promise.reject(why(signal));
-      if (hold) return Promise.race([hold.over, left()]).then(go);
+      if (hold) return orLeft(hold.over).then(go);
       var own = new AbortController(), dropped = false;
       var mine = { drop: function () { dropped = true; own.abort(); } };
-      if (signal) signal.addEventListener("abort", function () { own.abort(signal.reason); }, { once: true });
       var next = {};
       if (init) for (var k in init) next[k] = init[k];
-      next.signal = own.signal;
+      next.signal = both(signal, own);
       waiting.add(mine);
       return plain(input, next).then(function (res) {
         waiting.delete(mine);

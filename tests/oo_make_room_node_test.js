@@ -37,13 +37,13 @@ function makeBrowser() {
     b.line.push(start); pump();
   });
   b.letGo = () => { const h = b.held || []; b.held = []; h.forEach((f) => f()); };
-  b.tab = (withChannel) => {
+  b.tab = (withChannel, more) => {
     const window = { fetch: b.fetch, location: { href: BASE + "/", origin: BASE } };
     class BroadcastChannel {
       constructor(name) { this.name = name; b.channels.push(this); }
       postMessage(data) { for (const c of b.channels) if (c !== this && c.name === this.name) setTimeout(() => c.onmessage && c.onmessage({ data }), 0); }
     }
-    const ctx = { window, Headers, Request, Response, ReadableStream, URL, Promise, String, Object, Set, Array, AbortController, setTimeout, clearTimeout };
+    const ctx = { window, Headers, Request, Response, ReadableStream, URL, Promise, String, Object, Set, Array, AbortController, setTimeout, clearTimeout, ...more };
     if (withChannel !== false) ctx.BroadcastChannel = BroadcastChannel;
     vm.runInContext(SRC, vm.createContext(ctx));
     return window;
@@ -191,7 +191,7 @@ const within = (p, ms) => Promise.race([p, tick(ms).then(() => { throw new Error
           const off = two.fetch(stop, { method: "POST", body: how });
           const res = await within(go, 300);
           assert.strictEqual(res.status, 409, p);
-          assert.ok(/was not opened/.test((await res.json()).detail.error));
+          assert.strictEqual((await res.json()).detail.error, "Cancelled.");
           b.slow = {}; b.letGo();
           assert.strictEqual((await within(off, 500)).status, 200);
           await Promise.all(writes);
@@ -241,6 +241,28 @@ const within = (p, ms) => Promise.race([p, tick(ms).then(() => { throw new Error
     assert.deepStrictEqual(log, ["question", "consent false"]);
     assert.strictEqual(online, false);
   }
-  console.log("oo-make-room node suite: 12 groups passed");
+  // 13. nothing is left on a caller's signal that outlives its reads, and an abort still reaches a read, held or under way
+  {
+    const { getEventListeners } = require("events");
+    const b = makeBrowser(); const tab = b.tab(true, { AbortSignal });
+    const mine = new AbortController();
+    for (let i = 0; i < 20; i++) await tab.fetch("/api/x", { signal: mine.signal });
+    b.slow["/api/slow"] = 1;
+    const slow = [tab.fetch("/api/slow", { signal: mine.signal }), tab.fetch("/api/slow", { signal: mine.signal })];
+    await tick(5);
+    b.slow["/api/scheduler/stop"] = 1;
+    const stop = tab.fetch("/api/scheduler/stop", { method: "POST" });   // the reads are dropped and wait
+    await tick(5);
+    assert.ok(getEventListeners(mine.signal, "abort").length <= 2);
+    b.slow = {}; b.letGo();
+    await stop; await Promise.all(slow);
+    assert.strictEqual(getEventListeners(mine.signal, "abort").length, 0);
+    b.slow["/api/slow"] = 1;
+    const last = tab.fetch("/api/slow", { signal: mine.signal });
+    await tick(5);
+    mine.abort(new Error("mine"));
+    await assert.rejects(within(last, 300), /mine/);
+  }
+  console.log("oo-make-room node suite: 13 groups passed");
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });
