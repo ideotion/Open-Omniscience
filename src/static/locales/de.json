@@ -1626,7 +1626,7 @@
   "Counters, summaries, orphan keyword rows, free pages": "Zähler, Zusammenfassungen, verwaiste Schlagwortzeilen, freie Seiten",
   "Counting every keyword mention in the background since {t}; the other figures are exact now.": "Alle Schlüsselwort-Treffer werden seit {t} im Hintergrund gezählt; die übrigen Zahlen sind bereits exakt.",
   "Counting keyword mentions per day: {day} of {days}": "Schlagworterwähnungen pro Tag werden gezählt: {day} von {days}",
-  "Counting the articles this search matches took too long, so nothing was written. Narrow the search (more words, or source: for one source) and try again.": "Das Zählen der Artikel, auf die diese Suche zutrifft, hat zu lange gedauert, daher wurde nichts geschrieben. Grenzen Sie die Suche ein (weitere Wörter oder source: für eine Quelle) und versuchen Sie es erneut.",
+  "Counting the articles this search matches took too long, so nothing was written. Narrow the search (more words, or source: for one source) and try again.": "Das Zählen der Artikel, die diese Suche findet, hat zu lange gedauert, daher wurde nichts geschrieben. Grenzen Sie die Suche ein (weitere Wörter oder source: für eine Quelle) und versuchen Sie es erneut.",
   "Counting…": "Zählt…",
   "Countries": "Länder",
   "Countries / floor": "Länder / Schwelle",

@@ -346,14 +346,42 @@ def test_a_refused_trail_leaves_no_new_custody_key(library, monkeypatch):
 
     monkeypatch.setattr(signing, "HybridSigner", lambda *a, **k: pytest.fail("a key was looked for"))
 
+    looks: list[int] = []
+
     def late(*_a, **_k):
-        raise StatementTimeout("late")
+        looks.append(1)
+        if len(looks) == 2:  # the first look is the route's own, after the trail; the second is the one before the key
+            raise StatementTimeout("late")
 
     monkeypatch.setattr(signed_read.SignedRead, "check", late)
     monkeypatch.setattr(claim_bundle, "sample_checked_ids", lambda *_a: set())
     with TestClient(app) as client:
         r = client.post("/api/claims/trail-bundle", json={"claim": WORD, "query": WORD, "expand": False})
     assert r.status_code == 503 and r.json()["detail"] == signed_read.READ_TIMEOUT, r.text
+    assert len(looks) == 2
+
+
+@pytest.mark.parametrize("path", ["/api/reports/evidence", "/api/reports/methods"])
+def test_a_listed_read_is_stopped_between_its_chunks(key_path, library, monkeypatch, path):
+    monkeypatch.setattr(evidence_scope, "deadline_expired", lambda _db: True)
+    with TestClient(app) as client:
+        r = client.post(path, json={"article_ids": library[:1]})
+    assert r.status_code == 503 and r.json()["detail"] == signed_read.READ_TIMEOUT, r.text
+    assert not key_path.exists()
+    _assert_nothing_held()
+
+
+def test_the_review_is_refused_past_the_limit_too(key_path, library, monkeypatch):
+    from src.database.maintenance import StatementTimeout
+
+    def late(*_a, **_k):
+        raise StatementTimeout("late")
+
+    monkeypatch.setattr(signed_read.SignedRead, "check", late)
+    with TestClient(app) as client:
+        r = client.post("/api/reports/evidence/plan", json={"article_ids": library[:1]})
+    assert r.status_code == 503 and r.json()["detail"] == signed_read.READ_TIMEOUT, r.text
+    _assert_nothing_held()
 
 
 @pytest.mark.parametrize("held_now", [True, False])

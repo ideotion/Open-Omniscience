@@ -191,7 +191,7 @@ def test_control_characters_are_shown_and_the_appendix_says_what_the_table_chang
     assert "a\\<U+001B\\>\\[2Kb\\<U+0000\\> c" in row and "`https://e.example/<U+0008>x`" in row, row
     assert not any(ord(c) < 32 for c in row)
     assert ("In this table, line breaks and tabs are shown as spaces, and any other invisible "
-            "character is shown as `<U+code>`. A signed evidence bundle of the same selection holds the title, "
+            "character is shown as `<U+code>`, except the joiners and selectors that shape letters and emoji. A signed evidence bundle of the same selection holds the title, "
             "the address and the kept hash as stored, and each source by its id.") in md
 
 

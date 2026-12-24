@@ -383,7 +383,7 @@ def build_methods_markdown(
     lines.append("")
     lines.append("## Selection")
     if query:
-        lines.append(f"- **Query (as entered, line breaks and tabs shown as spaces, invisible characters shown as <U+code>; "
+        lines.append(f"- **Query (as entered, line breaks and tabs shown as spaces, invisible characters shown as <U+code> except those that shape letters and emoji; "
                      f"the evidence bundle holds the exact text; Boolean FTS):** {_code_span(query)}")
         lines.extend(_reading_lines(reading))
         lines.extend(_filter_lines(filters))
@@ -426,7 +426,8 @@ def build_methods_markdown(
     lines.extend(rows)
     lines.append("")
     lines.append(
-        "In this table, line breaks and tabs are shown as spaces, and any other invisible character is shown as `<U+code>`. "
+        "In this table, line breaks and tabs are shown as spaces, and any other invisible character is shown as `<U+code>`, "
+        "except the joiners and selectors that shape letters and emoji. "
         "A signed evidence bundle of the same selection "
         "holds the title, the address and the kept hash as stored, and each source by its id."
     )

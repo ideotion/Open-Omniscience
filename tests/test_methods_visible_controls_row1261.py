@@ -67,7 +67,7 @@ def test_invisible_letters_and_fetched_provenance_cells_are_shown_too():
     assert "So\\<U+202E\\>urce" in row and "/<U+2066>x`" in row
     assert len(re.findall(r"(?<!\\)\|", row)) == 8, "seven cells: a backslash or pipe in a title cannot add a column"
     assert not any(x.startswith("| 2 |") for x in md.splitlines()), "a title cannot add a table row"
-    assert "invisible characters shown as <U+code>; the evidence bundle holds the exact text" in md
+    assert "invisible characters shown as <U+code> except those that shape letters and emoji; the evidence bundle holds the exact text" in md
 
 
 def test_hidden_fillers_and_misplaced_selectors_are_shown_and_real_ones_kept():

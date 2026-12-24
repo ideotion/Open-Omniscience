@@ -904,6 +904,23 @@ function Write-OoDataFolder {   # where the data is and what this script will do
     }
 }
 
+# Row 1506: a library or data folder placed by hand inside the .venv would go with it. The first one found, or $null: a place
+# Get-OoDataFolder named, or a library file by its name, so that it is found also when the app's Python could not answer.
+function Get-OoDataInVenv {
+    param([string] $Venv, $Data)
+    if (-not (Test-Path -LiteralPath $Venv -PathType Container)) { return $null }
+    $top = [System.IO.Path]::GetFullPath($Venv).TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
+    foreach ($p in @($Data.path) + @($Data.also)) {
+        if (-not $p) { continue }
+        try { $full = [System.IO.Path]::GetFullPath([string] $p) } catch { continue }   # words, not a path
+        if (($full + [System.IO.Path]::DirectorySeparatorChar).StartsWith($top, [System.StringComparison]::OrdinalIgnoreCase) -and
+            (Test-Path -LiteralPath $full)) { return $full }
+    }
+    $found = Get-ChildItem -LiteralPath $Venv -Filter 'open_omniscience.db' -Recurse -Force -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($found) { return $found.FullName }
+    return $null
+}
+
 if ($Uninstall) {
     $target = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($target)
     Write-Step "Uninstalling from $target"
@@ -916,13 +933,21 @@ if ($Uninstall) {
     $data = Get-OoDataFolder $target
     $dataWant = if ($data.state -eq 'own') { Get-OoAskId $data.path } else { 'absent' }   # which folder it is now, before any question
     Write-OoDataFolder $data
-    if (-not (Confirm-Action -Question 'Remove the .venv and the shortcuts?' -DefaultYes $true)) {
+    $venvPath = Join-Path $target '.venv'
+    $venvWant = Get-OoAskId $venvPath
+    $venvData = if ($venvWant -in @('absent', 'link', 'reparse')) { $null } else { Get-OoDataInVenv $venvPath $data }
+    $question = 'Remove the .venv and the shortcuts?'
+    if ($venvData) {
+        Write-Caution "The .venv is kept, because data of the app is inside it: $($venvData -replace '\p{Cc}', '?')"
+        $question = 'Remove the shortcuts?'
+    }
+    if (-not (Confirm-Action -Question $question -DefaultYes $true)) {
         Write-Ok 'Stopped. Nothing was removed.'
         exit 0
     }
-    $venvPath = Join-Path $target '.venv'
-    $venvWant = Get-OoAskId $venvPath
-    if ($venvWant -eq 'absent') {
+    if ($venvData) {
+        Write-Caution 'The .venv was kept. Move that data out and run this again to remove it.'
+    } elseif ($venvWant -eq 'absent') {
         Write-Note 'No .venv to remove.'
     } elseif (Remove-OoBounded -Path $venvPath -Want $venvWant) {
         Write-Ok 'Removed .venv'

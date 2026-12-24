@@ -923,13 +923,6 @@ rec("uninstall watcher start")
 for f in plan.get("files", []):
     try: os.remove(f); rec("removed launcher " + tok(f))
     except OSError as e: rec("launcher kept " + tok(f) + " (" + (e.strerror or type(e).__name__) + ")")   # str(e) names the path
-v = plan.get("venv")
-if v:
-    rmtree_bounded(v, "venv")   # row 1289: never across a device boundary
-    rec(("removed venv " if not os.path.lexists(v) else
-         "venv KEPT untouched (named below) " if any(c[1] == v for c in crossed) else
-         "removed the venv except what is kept untouched in it (named below) " if any(c[0] == "venv" for c in crossed) else
-         "venv KEPT (in use?) ") + tok(v))
 wd = plan.get("wipe_data_dir")
 # R711: a data folder the app does not own (a home folder, a drive root...) is never walked whole or removed. The plan then
 # carries the app's own NAMES (decided in-process, src/safety/data_scope.py, its common names such as "models" left out),
@@ -1471,6 +1464,14 @@ elif sd and os.path.isdir(sd):
         ("; %d not overwritten%s" % (sd_bad, " (%d held by another name, which still holds its data), THE ERASE IS NOT COMPLETE"
                                        % sd_linked if sd_linked else ", THE ERASE MAY BE INCOMPLETE"))
         if sd_bad else ""))
+# Row 1506: after the wipes, so that a data folder or a store inside the venv is overwritten before anything removes its name.
+v = plan.get("venv")
+if v:
+    rmtree_bounded(v, "venv")   # row 1289: never across a device boundary
+    rec(("removed venv " if not os.path.lexists(v) else
+         "venv KEPT untouched (named below) " if any(c[1] == v for c in crossed) else
+         "removed the venv except what is kept untouched in it (named below) " if any(c[0] == "venv" for c in crossed) else
+         "venv KEPT (in use?) ") + tok(v))
 af = plan.get("app_folder")
 # Row 524 (R867): a data folder or columnar store inside the app folder (a source checkout keeps its data in <repo>/data) is
 # never removed with it. The plan names each with the identity it had then. Whether it is inside is decided by identity (each
@@ -1831,9 +1832,14 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
     # kept whole too when what is kept is the app folder itself: nothing can then be deleted around it
     app_folder_kept = bool(kept_inside) and (not _folder_handles() or any(_inside(str(app_folder), k["path"]) for k in kept_inside))
     folder_goes = bool(app_folder) and not app_folder_kept
-    # Row 1506: the .venv is removed whole and first, in every mode. With this install's data inside it (put there by hand) it is not:
+    # Row 1506: the .venv is removed whole, in every mode. With this install's data inside it (put there by hand) it is not:
     # it stays, or, when the app folder goes, the rest of it goes with that folder, around the data.
     kept_in_venv = kept_in(str(venv)) if venv_ok else []
+    if venv_ok and wipe_data and not folder_goes and not kept_in_venv:
+        # an erase that leaves the app folder (Customize) leaves a library that DATABASE_URL puts elsewhere in it: here too
+        used = _open_database_folder()
+        if used and _inside(used, str(venv)) and not any(d and _inside(used, d) for d in (wipe_data_dir, wipe_store_dir)):
+            kept_in_venv = [{"what": "data", "path": used, "wiped": False}]
     venv_ok = venv_ok and not kept_in_venv
     venv_around = bool(kept_in_venv) and folder_goes and not any(_inside(str(venv), k["path"]) for k in kept_in_venv)
     venv_link = _venv_link(venv, root, folder_goes, [k["path"] for k in kept_inside])

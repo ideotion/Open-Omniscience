@@ -445,11 +445,43 @@ def test_install_sh_deletes_no_data_when_it_cannot_tell(copy, tmp_path, broken):
     assert str(away) in said and str(copy / "data") in said
 
 
-_NOT_TYPED = "    if ([Console]::IsInputRedirected) { return $false }\n"
-
-
 def _powershell() -> str | None:
     return shutil.which("pwsh") or shutil.which("powershell")
+
+
+@_POSIX
+@pytest.mark.parametrize("how", ["recorded", "database url", "no python"])
+def test_install_sh_keeps_a_virtualenv_with_data_inside(copy, tmp_path, how):
+    """Row 1506: the script said "kept" of the library and then removed the .venv with it."""
+    inside = _library(copy / ".venv" / "OOS data")
+    more = {}
+    if how == "no python":
+        _choose(copy, tmp_path / "elsewhere")
+    else:
+        _venv(copy)
+        if how == "recorded":
+            _choose(copy, inside)
+        else:
+            (inside / "open_omniscience.db").rename(inside / "mine.sqlite")
+            more["DATABASE_URL"] = f"sqlite:///{inside / 'mine.sqlite'}"
+    said = _sh(copy, tmp_path, "yn", **more)
+    assert (inside / "keys" / "custody_ed25519.pem").exists() and len(list(inside.iterdir())) == 2, said
+    assert "Proceed with removing the launcher?" in said and "The virtualenv was kept, because data of the app is inside it" in said, said
+    assert "Removed virtualenv" not in said and said.index("data of the app is inside it") < said.index("Proceed with removing"), said
+
+
+@pytest.mark.skipif(_powershell() is None, reason="needs pwsh/powershell")
+@pytest.mark.parametrize("answered", [True, False])
+def test_install_ps1_keeps_a_virtualenv_with_data_inside(copy, tmp_path, answered):
+    inside = _library(copy / ".venv" / "OOS data")
+    if answered:
+        _venv(copy)
+        _choose(copy, inside)
+    said = _ps(copy, tmp_path, "-Yes")
+    assert (inside / "open_omniscience.db").exists() and "The .venv was kept" in said and "Removed .venv" not in said, said
+
+
+_NOT_TYPED = "    if ([Console]::IsInputRedirected) { return $false }\n"
 
 
 def _ps(root: Path, tmp_path: Path, *args: str, answers: str = "", **more: str) -> str:

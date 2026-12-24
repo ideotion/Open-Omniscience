@@ -28,6 +28,16 @@ if [ -f "$DIR/oo.env" ] && "$BASH" -n "$DIR/oo.env" 2>/dev/null; then
     # shellcheck disable=SC1091
     . "$DIR/oo.env" || true
     export OO_LAUNCH_ENV_READ=shell  # the app takes what this shell read and does not read the file again (src/launch_env.py)
+    # A file can parse and still not say what was meant: "OO_DATA_DIR = /x" or "expor OO_DATA_DIR=/x" sets nothing, and a Windows
+    # line end or two missing quotes make a name with a control character in it, a new folder. The app then reads the file itself,
+    # and does not start when it cannot tell the folder. A folder that is there under such a name is somebody's library: kept in use.
+    if [ -z "${OO_DATA_DIR:-}" ]; then
+        if LC_ALL=C grep '^[^#]*OO_DATA_DIR' "$DIR/oo.env" >/dev/null 2>&1; then unset OO_LAUNCH_ENV_READ; fi
+    else
+        case "$OO_DATA_DIR" in
+            *[[:cntrl:]]*) if [ ! -d "$OO_DATA_DIR" ]; then unset OO_LAUNCH_ENV_READ OO_DATA_DIR; fi ;;
+        esac
+    fi
 elif [ -f "$DIR/oo.env" ]; then
     # Damaged (a quote never closed, say): the shell would stop part way and the app would open the default folder in place of the
     # recorded one. Nothing in it is used, and the app reads it itself: it does not start when a data folder is named there.

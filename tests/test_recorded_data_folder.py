@@ -174,6 +174,10 @@ def test_what_the_launchers_shell_read_is_not_read_again(tmp_path):
     ("export OO_PORT=1\nfalse\nexport OO_DATA_DIR=/x\n", "shell", "/x", False),         # a command that fails is no damage
     ("export OO_DATA_DIR='/x\n", "", "", True),                                          # a quote never closed
     ("export OO_DATA_DIR=/x\nexport DATABASE_URL='sqlite:////lib.db\n", "", "", True),  # nothing is taken from a damaged file
+    ("OO_DATA_DIR = '/x'\n", "", "", None), ("expor OO_DATA_DIR='/x'\n", "", "", None),  # it parses, and sets nothing
+    ("export OO_DATA_DIR=/nowhere/x\r\n", "", "", None),                                # a Windows line end is part of the name
+    ("export OO_DATA_DIR='/nowhere/x\nexport OO_PORT='8001\n", "", "", None),           # two missing quotes that pair up
+    ("export OO_PORT=1 # OO_DATA_DIR\n# export OO_DATA_DIR=/x\n", "shell", "", False),
 ])
 def test_the_launcher_never_goes_on_with_part_of_a_damaged_file(tmp_path, body, mark, folder, said):
     """The shell stopped at the damage and the app then opened the default folder in place of the recorded one. Now the launcher
@@ -186,10 +190,24 @@ def test_the_launcher_never_goes_on_with_part_of_a_damaged_file(tmp_path, body, 
     script.write_text("set -euo pipefail\nDIR=\"$1\"\n" + block + 'printf "%s|%s" "${OO_LAUNCH_ENV_READ:-}" "${OO_DATA_DIR:-}"\n', encoding="utf-8")
     env = {k: v for k, v in os.environ.items() if k not in (*launch_env.NAMES, READ_MARK)}
     r = subprocess.run(["bash", str(script), str(tmp_path)], capture_output=True, text=True, timeout=60, env=env)
-    assert (r.returncode, r.stdout, "is damaged" in r.stderr) == (0, f"{mark}|{folder}", said), r
-    if said:
+    assert (r.returncode, r.stdout, "is damaged" in r.stderr) == (0, f"{mark}|{folder}", bool(said)), r
+    if said is not False:
         got = settle(tmp_path / "oo.env", lambda _x: tmp_path / "data", {})
         assert got.state == "unreadable" and "could not be read" in (refusal(got) or "")
+
+
+@pytest.mark.skipif(os.name != "posix", reason="the launcher is a shell script")
+def test_the_launcher_goes_on_with_a_folder_that_is_there_under_an_odd_name(tmp_path):
+    """A Windows line end made a folder called "lib\\r" on the first start: that library is the one in use, and stays it."""
+    (tmp_path / "lib\r").mkdir()
+    text = (REPO / "scripts" / "launch.sh").read_text(encoding="utf-8")
+    start = text.index('if [ -f "$DIR/oo.env" ]')
+    _file(tmp_path, f"export OO_DATA_DIR={shlex.quote(str(tmp_path / 'lib'))}\r\n")
+    script = tmp_path / "part.sh"
+    script.write_text("DIR=\"$1\"\n" + text[start:text.index("\nfi\n", start) + 4] + 'printf "%s|%q" "$OO_LAUNCH_ENV_READ" "$OO_DATA_DIR"\n', encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if k not in (*launch_env.NAMES, READ_MARK)}
+    r = subprocess.run(["bash", str(script), str(tmp_path)], capture_output=True, text=True, timeout=60, env=env)
+    assert r.stdout.startswith("shell|") and "\\r" in r.stdout, r
 
 
 def test_a_library_where_a_plain_start_finds_it_is_kept_when_the_file_moves_the_users_data_folder(tmp_path):

@@ -113,6 +113,53 @@ def test_without_folder_handles_the_whole_app_folder_stays(tmp_path, monkeypatch
     assert plan["app_folder_kept"] is True and plan["venv"] is None and plan["venv_data"] == str(app / ".venv"), plan
 
 
+def test_a_venv_on_another_disk_with_data_inside_is_said_as_that(tmp_path, monkeypatch):
+    app, folder = _install(tmp_path, monkeypatch)
+    monkeypatch.setattr(U, "_mount_points", lambda: {str(app / ".venv")})
+    plan = U.plan_uninstall(app, remove_folder=True)
+    assert plan["venv"] is None and plan["venv_in_folder"] is None, plan
+    if plan["app_folder_kept"]:
+        assert plan["venv_data"] == str(app / ".venv"), plan   # no folder handles (Windows): the whole folder stays
+    else:
+        assert plan["venv_boundary"] == str(app / ".venv") and plan["venv_data"] is None, plan
+    assert (folder / "open_omniscience.db").exists()
+
+
+@posix_only
+@pytest.mark.parametrize("full", [True, False])
+def test_an_erase_overwrites_the_data_in_the_venv_before_the_venv_goes(tmp_path, monkeypatch, watcher_popen, fake_watcher_spawn, full):
+    """The watcher removed the .venv first, so the library in it was only unlinked while the page said "overwritten"."""
+    app, folder = _install(tmp_path, monkeypatch)
+    monkeypatch.setattr(U, "_open_database_folder", lambda: None)
+    monkeypatch.setenv("OO_DATA_DIR", str(folder))
+    held = open(folder / "open_omniscience.db", "rb")  # noqa: SIM115 - the file's own bytes, whatever happens to its name
+    before = held.read()
+    held.seek(0)
+    plan = U.plan_uninstall(app, remove_folder=full, wipe_data=True)
+    assert plan["venv"] == str(app / ".venv") and plan["wipe_data_dir"] == str(folder), plan
+    U._default_spawn(plan, 1)
+    dead = subprocess.Popen(["true"])
+    dead.wait()
+    home = tmp_path / "home"
+    home.mkdir()
+    payload = {**watcher_popen["plan"], "audit_log": str(tmp_path / "audit.log")}
+    subprocess.run([sys.executable, watcher_file(U._WATCHER_SRC), str(dead.pid)], input=(json.dumps(payload) + "\n").encode("ascii") + U._GO,
+                   timeout=120, check=True, env={**os.environ, "HOME": str(home), "USERPROFILE": str(home)})
+    text = (tmp_path / "audit.log").read_text(encoding="utf-8")
+    after = held.read()
+    held.close()
+    assert after != before and b"d" * 50 not in after, text
+    assert "wiped data" in text and "was not there when the erase ran" not in text and "removed venv" in text, text
+    assert not (app / ".venv").exists() and app.exists() is not full, text
+
+
+def test_an_erase_that_keeps_the_app_folder_keeps_a_library_it_does_not_erase(tmp_path, monkeypatch):
+    """Customize, "wipe data" without "delete the app folder": a library that DATABASE_URL puts in the .venv is not in what is wiped."""
+    app, _folder = _install(tmp_path, monkeypatch)
+    plan = U.plan_uninstall(app, wipe_data=True)
+    assert plan["mode"] == "custom" and plan["venv"] is None and plan["venv_data"] == str(app / ".venv"), plan
+
+
 def test_a_venv_without_data_still_goes(tmp_path, monkeypatch):
     app, _folder = _install(tmp_path, monkeypatch)
     monkeypatch.setattr(U, "_open_database_folder", lambda: str(tmp_path / "elsewhere"))

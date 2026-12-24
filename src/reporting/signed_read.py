@@ -54,7 +54,8 @@ _LIMIT_RANGE_S = (10.0, 3600.0)
 
 
 def read_limit_s() -> float:
-    """The longest one file's read may hold its snapshot (``OO_EVIDENCE_READ_LIMIT_S``, default 600 s, 10 to 3600). Never off:
+    """The time after which one file's read is refused and its snapshot let go (``OO_EVIDENCE_READ_LIMIT_S``, default 600 s, 10 to
+    3600). Checked by SQLite's own handler and between reads: full-text work inside one match can pass it. Never off:
     the write-ahead log cannot be emptied while the snapshot is held, so any other value is the default, and is logged."""
     raw = os.environ.get("OO_EVIDENCE_READ_LIMIT_S", "").strip()
     if not raw:
