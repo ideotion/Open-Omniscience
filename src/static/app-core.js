@@ -1069,7 +1069,7 @@
         ? i18n.tf
         : ((s, v) => s.replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null ? String(v[k]) : m)));
       const detail = (err && err.message) ? err.message : String(err == null ? "" : err);
-      return F(template, { error: detail });
+      return F(template, { error: typeof ooFetchModeWords === "function" ? ooFetchModeWords(detail) : detail });
     }
 
     function toast(msg, kind="ok", onClick=null) {

@@ -42,6 +42,7 @@ from src.ingest import (
     kill_switch_engaged_since,
     kill_switch_epoch,
 )
+from src.ingest.fetch_verdict import TRANSPORT_CHANGE_REFUSAL
 from src.markets.extract import parse_number
 from src.monitoring.secret_scrub import record_text
 
@@ -199,7 +200,7 @@ class FeedImportResult:
 # verdicts kept as they are under the switch: offline already is; a robots disallow and an HTTP status are answers the host really gave, which a Stop (a cut connection) cannot have produced
 _HOST_ANSWERS = frozenset({"offline", "robots-disallowed", "dead-series", "http-error"})
 _OFFLINE = ("offline", "the network kill switch is engaged — go online first", False)
-_MODE_CHANGED = ("offline", "the fetch mode was changed while this ran — start it again", False)
+_MODE_CHANGED = ("offline", TRANSPORT_CHANGE_REFUSAL, False)  # the fetcher's own sentence, which the page puts into words (x12)
 
 
 def classify_fetch_failure(exc: Exception) -> tuple[str, str, bool]:

@@ -50,12 +50,15 @@ _MAX_CONSECUTIVE_FAILURES = 5  # all-specs-failed countries in a row before an h
 _MAX_RECORDED_ERRORS = 30  # keep the newest N error strings in the state file
 
 
+_MODE_CHANGED = "the fetch mode was changed — progress is saved, start again to resume"
+
+
 def _stopped_words(epoch: int) -> str:
     """Why the run paused, for a window in which a request was refused: the fetch mode, or airplane mode (row 1349)."""
     from src.ingest import fetch_mode_changed_since
 
     if fetch_mode_changed_since(epoch):
-        return "the fetch mode was changed — progress is saved, start again to resume"
+        return _MODE_CHANGED
     return "airplane mode engaged — progress is saved; start again to resume"
 
 
@@ -303,6 +306,8 @@ def run_world_discovery(
         summary["held_countries"] = held
     if paused_reason:
         summary["paused_reason"] = paused_reason
+        if paused_reason == _MODE_CHANGED:
+            summary["paused_reason_i18n"] = paused_reason  # a fixed sentence is its own frame: shown in the page's language
     return summary
 
 

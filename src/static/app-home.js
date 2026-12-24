@@ -2505,7 +2505,7 @@
     function renderWeatherContext(box, d, sig) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((x) => x);
       if (!d || !d.ok) {
-        const verdict = d ? `${_wxVerdictLabel(d.verdict, t)} — ${d.verdict_note || ""}` : "";
+        const verdict = d ? `${_wxVerdictLabel(d.verdict, t)} — ${ooFetchModeWords(d.verdict_note || "")}` : "";
         box.innerHTML = `<div class="note err"><b>${esc(t("Weather fetch refused:"))}</b> <span>${esc(verdict)}</span></div>`;
         return;
       }

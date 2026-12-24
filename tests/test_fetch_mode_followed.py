@@ -382,14 +382,37 @@ def test_a_statistics_refresh_names_the_change(mode, monkeypatch):
     assert all(s.last_status is None for s in due)
 
 
-def test_a_health_check_does_not_call_the_sources_down(mode):
-    from src.ingest.fetch_verdict import is_transport_change_refusal
-    from src.monitoring.health import check_source
+def test_a_health_check_does_not_call_the_sources_down(mode, monkeypatch):
+    from sqlalchemy.orm import Session
+
+    from src.api import monitoring
+    from src.database.models import Source
 
     f, _rec = _fetcher()
     mode("protected")
-    got = check_source(SimpleNamespace(id=1, name="s", domain="s.example.org", rss_url="https://s.example.org/rss"), fetcher=f)
-    assert is_transport_change_refusal(got.detail)
+    with Session(_engine()) as db:
+        db.add_all([Source(name=f"s{i}", domain=f"s{i}.example.org", enabled=True, rss_url=f"https://s{i}.example.org/rss") for i in range(3)])
+        db.commit()
+        got = monitoring.sources_health(limit=10, db=db, fetcher=f)
+    assert got["summary"] == {"refused_by_fetch_mode_change": 3}
+
+
+def test_a_source_search_by_country_pauses_and_says_why(mode, monkeypatch, tmp_path):
+    from contextlib import nullcontext
+
+    from src.catalog import discover_job
+
+    def refused(*_a, **_k):
+        ingest.note_transport_refusal()
+        raise tw.TransportStopped("protected")
+
+    monkeypatch.setattr(discover_job, "discover_sources", refused, raising=False)
+    monkeypatch.setattr("src.catalog.discover.discover_sources", refused)
+    out = discover_job.run_world_discovery(
+        SimpleNamespace(stopping=False, set_progress=lambda **_k: None), countries=["FR", "DE"], run_query=lambda *a, **k: [],
+        session_factory=lambda: nullcontext(None), state_path=tmp_path / "state.json", sleep_s=0.0)
+    assert out["countries_done"] == 0 and out["errors"] == []
+    assert out["paused_reason"] == out["paused_reason_i18n"] == "the fetch mode was changed — progress is saved, start again to resume"
 
 
 def test_every_language_has_the_words():
