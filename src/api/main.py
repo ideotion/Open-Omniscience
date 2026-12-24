@@ -4301,6 +4301,10 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             headers={
                 # R1080: a capped file says so in its name too.
                 "Content-Disposition": "attachment; filename=" + ("articles-capped.csv" if file_capped else "articles.csv"),
+                # Row 1259: the two columns' values on every response, so a file with no row (a filter that left none of the
+                # capped candidates) still says it, beside its name. Never a row of its own: a row reads as an article.
+                "X-OO-Cap-Applied": cap_applied,
+                "X-OO-Matches-Total": matches_total,
                 # Versioned export contract (WP2/RM-15): provenance travels as
                 # headers so the CSV body stays plain columns.
                 **envelope_headers(kind="articles", query=envelope_query),
