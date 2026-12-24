@@ -1,4 +1,6 @@
 {
+  "Offline for this app, but the collection has not finished stopping yet. Check the task manager.": "Приложение отключено от сети, но сбор ещё не остановился полностью. Проверьте диспетчер задач.",
+  "The app is still starting or stopping its collection, so nothing was opened to the network. Try again in a moment.": "Приложение ещё запускает или останавливает сбор, поэтому выход в сеть не был открыт. Повторите попытку чуть позже.",
   "_meta": {
     "name": "Russian",
     "native": "Русский",

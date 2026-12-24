@@ -334,7 +334,9 @@ async def set_network_mode_route(payload: dict, request: Request) -> dict:
     What it ends is ended at once, on a thread; the collector's start and stop run one after the other, in the order they were asked for."""
     if payload.get("online"):
         await control_lane.refuse_if_gone(request)
-        return await control_lane.in_order(lambda: set_network_mode(payload))
+        from src.ingest import kill_switch_active
+
+        return await control_lane.in_turn(lambda: set_network_mode(payload), lambda: {"online": not kill_switch_active()})
     return await go_offline_route()
 
 
@@ -348,7 +350,7 @@ async def go_offline_route() -> dict:
     ended = control_lane.at_once(end_what_the_switch_stops)
     done = control_lane.in_order(lambda: set_network_mode({"online": False}, engaged=True))
     await ended
-    return await control_lane.say_if_an_install_goes_on(await done)
+    return await control_lane.say_if_an_install_goes_on(await control_lane.within(done, {"online": False}))
 
 
 def set_network_mode(payload: dict, *, engaged: bool = False) -> dict:

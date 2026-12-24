@@ -234,3 +234,52 @@ def test_a_stop_before_the_server_has_a_pid_is_carried_out_once_it_has_one(tmp_p
             proc.kill()
         with contextlib.suppress(OSError, ValueError):
             os.kill(int((tmp_path / "server.pid").read_text(encoding="utf-8").strip()), signal.SIGKILL)
+
+
+# Row 1496: the server before uvicorn has taken the signals: a start that waits for the old server, or prepares the library.
+_WAITING = '''
+import os, pathlib, signal, time
+
+D = pathlib.Path(os.environ["OO_TEST_DIR"])
+(D / "sigint").write_text("ignored" if signal.getsignal(signal.SIGINT) is signal.SIG_IGN else "heard")
+(D / "ready").write_text("1")
+time.sleep(60)
+'''
+
+
+def test_a_ctrl_c_is_heard_while_the_server_has_not_taken_the_signals_yet(tmp_path):
+    root, env = _launcher_tree(tmp_path, "")
+    work = tmp_path / "work"
+    work.mkdir()
+    stub = tmp_path / "stub.py"
+    stub.write_text(_WAITING, encoding="utf-8")
+    server = tmp_path / "bin" / "open-omniscience"
+    server.write_text(f'#!/usr/bin/env bash\necho $$ > "$OO_TEST_PIDFILE"\nexec "{sys.executable}" "{stub}"\n', encoding="utf-8")
+    opened = tmp_path / "opened"
+    for name in ("xdg-open", "open"):
+        browser = tmp_path / "bin" / name
+        browser.write_text(f'#!/usr/bin/env bash\n: > "{opened}"\n', encoding="utf-8")
+        browser.chmod(0o755)
+    curl = tmp_path / "bin" / "curl"
+    curl.write_text("#!/usr/bin/env bash\nsleep 3\nexit 7\n", encoding="utf-8")  # the server has not answered yet, and the Ctrl-C lands while it is asked
+    curl.chmod(0o755)
+    env.update(OO_TEST_DIR=str(work))
+    proc = subprocess.Popen(["bash", str(root / "scripts" / "launch.sh")], cwd=str(root), env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, start_new_session=True, preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+    server_pid = None
+    try:
+        assert _wait(work / "ready", 30)
+        server_pid = int((tmp_path / "server.pid").read_text(encoding="utf-8").strip())
+        assert (work / "sigint").read_text() == "ignored", "what this test is about: bash starts it with SIGINT ignored"
+        os.killpg(proc.pid, signal.SIGINT)  # the terminal's Ctrl-C: to the whole group, at once
+        assert proc.wait(timeout=10) in (130, 143, 0)
+        with contextlib.suppress(ProcessLookupError):  # the launcher waits for the server's end, so it is gone by now
+            os.kill(server_pid, 0)
+            raise AssertionError("the server outlived the launcher")
+        assert not opened.exists(), "a start that was stopped opens no browser"
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        if server_pid is not None:
+            with contextlib.suppress(OSError):
+                os.kill(server_pid, signal.SIGKILL)

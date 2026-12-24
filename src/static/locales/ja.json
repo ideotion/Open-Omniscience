@@ -1,4 +1,6 @@
 {
+  "Offline for this app, but the collection has not finished stopping yet. Check the task manager.": "このアプリはオフラインですが、収集はまだ完全には止まっていません。タスクマネージャーを確認してください。",
+  "The app is still starting or stopping its collection, so nothing was opened to the network. Try again in a moment.": "アプリがまだ収集を開始または停止している途中のため、ネットワークへの接続は何も開いていません。少し待ってからもう一度お試しください。",
   "_meta": {
     "name": "Japanese",
     "native": "日本語",

@@ -1,4 +1,6 @@
 {
+  "Offline for this app, but the collection has not finished stopping yet. Check the task manager.": "O aplicativo está offline, mas a coleta ainda não terminou de parar. Verifique o gerenciador de tarefas.",
+  "The app is still starting or stopping its collection, so nothing was opened to the network. Try again in a moment.": "O aplicativo ainda está iniciando ou parando a coleta, por isso nada foi aberto para a rede. Tente novamente daqui a pouco.",
   "_meta": {
     "name": "Portuguese",
     "native": "Português",

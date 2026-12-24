@@ -1412,7 +1412,8 @@ async def cancel_job_route(job_id: str) -> dict:
     ended = control_lane.at_once(end_what_the_switch_stops)
     done = control_lane.in_order(lambda: _stop_collection(job_id))
     await ended
-    return await control_lane.say_if_an_install_goes_on(await done, detail=AI_INSTALL_STILL_RUNNING)
+    late = {"cancelled": job_id, "stopped": False, "still_stopping": True, "online": False, "detail": control_lane.STILL_STOPPING}
+    return await control_lane.say_if_an_install_goes_on(await control_lane.within(done, late), detail=AI_INSTALL_STILL_RUNNING)
 
 
 def _stop_collection(job_id: str) -> dict:

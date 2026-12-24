@@ -1573,6 +1573,19 @@
       return nm.online;
     }
 
+    // Row 1495: the answer to an airplane press also waits for the collector's loop to end (up to 10 s, or more when it is stuck), while the switch itself was set
+    // when the press arrived. So the state is asked for meanwhile, and `seen` is told once the app says it is offline. `asking()` ends the asking.
+    async function _whenOffline(asking, seen) {
+      while (true) {
+        await new Promise((r) => setTimeout(r, 400));
+        if (!asking()) return;
+        let nm = null;
+        try { nm = await api("/api/system/network", {ooNow: true}); } catch (_e) { /* asked again */ }
+        if (!asking()) return;
+        if (nm && !nm.online) { seen(nm.online); return; }
+      }
+    }
+
     async function toggleNetwork() {
       const btn = $("net-toggle");
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
@@ -1606,21 +1619,27 @@
         // shows OFF only once the app has answered that it is offline (row 1491): painted
         // before, a reader could close the page on a state nothing had confirmed.
         _paintNetAsking(1);
+        let asking = true, flashed = false;
+        const asked = () => { if (asking) { asking = false; _paintNetAsking(-1); } };
+        const confirmed = (online) => {   // the app's own answer, whichever of the two comes first
+          asked();
+          _paintNetwork(online);
+          if (!online && !flashed) { flashed = true; _flashNet(false); }
+        };
         _airplanePopup(t("Entering airplane mode"));
         // Tentative until the POST that actually trips the kill switch resolves — don't
         // claim requests are refused BEFORE that is true (honesty by construction).
         toast(t("Going offline — cutting new network requests…"), "err");
         try {
+          _whenOffline(() => asking, confirmed);
           const r = await api("/api/system/network", {method:"POST", body: JSON.stringify({online:false})});
-          _paintNetAsking(-1);
-          _paintNetwork(r.online);  // the app's own answer
-          if (!r.online) _flashNet(false);
+          confirmed(r.online);
           // The stream stops with this POST: read the Wikipedia toggle again now that it has.
           if (typeof _wikiLaneRefreshSoon === "function") _wikiLaneRefreshSoon();
           if (!r.online && r.ai_install_still_running) toast(t("Offline for this app, but the AI install it started has not stopped yet: it may still be downloading. Check the task manager."), "err");
           else if (!r.online) toast(t("Offline — every new network request is refused. One in-flight request may finish."), "err");
         } catch (e) {
-          _paintNetAsking(-1);
+          asked();
           toast(e.message, "err");
           try { await _resolveNetState(); } catch (_e) { /* no answer: the button keeps the last state the app confirmed */ }
         }

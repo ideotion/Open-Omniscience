@@ -1,4 +1,6 @@
 {
+  "Offline for this app, but the collection has not finished stopping yet. Check the task manager.": "यह ऐप ऑफ़लाइन है, पर संग्रह अभी पूरी तरह रुका नहीं है। टास्क मैनेजर देखें।",
+  "The app is still starting or stopping its collection, so nothing was opened to the network. Try again in a moment.": "ऐप अभी अपना संग्रह शुरू या बंद कर रहा है, इसलिए नेटवर्क के लिए कुछ भी नहीं खोला गया। थोड़ी देर में फिर कोशिश करें।",
   "_meta": {
     "name": "Hindi",
     "native": "हिन्दी",

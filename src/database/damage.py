@@ -99,6 +99,7 @@ from pathlib import Path
 from typing import Any
 
 from src.monitoring.secret_scrub import scrubbed_name
+from src.safety.process_owner import own_mark
 from src.utils.drive_flush import drive_flush
 
 _LOG = logging.getLogger(__name__)
@@ -438,6 +439,17 @@ def _sizes(path: Path | None) -> dict[str, Any]:
     except Exception:  # noqa: BLE001
         pass
     return out
+
+
+def under_way_elsewhere(record: dict[str, Any] | None) -> bool:
+    """Row 1360: whether ``record`` (a check's or a repair's) belongs to another server on this data folder that is running now (R176 allows several): what it says is
+    "running" or "owed" is then going on, not cut short. A record of an older version names no process, and is read as before. Never raises."""
+    try:
+        from src.monitoring import session_claim
+
+        return record is not None and session_claim.runs_elsewhere(record.get("owner"))
+    except Exception:  # noqa: BLE001 - not known: read as before
+        return False
 
 
 def _previous_end() -> dict[str, Any] | None:
@@ -1392,6 +1404,7 @@ class DamageRegistry:
                 "session_id": _current_session_id(),
                 "trigger": trigger,
                 "state": "running",
+                "owner": own_mark(),  # row 1360: a second server on this folder must not read a check under way as one a crash cut
                 "attempts": int(attempts),
                 "started_at": at,
                 "tables_total": int(tables_total),
@@ -1420,6 +1433,7 @@ class DamageRegistry:
                 "session_id": _current_session_id(),
                 "trigger": trigger,
                 "state": "owed",
+                "owner": own_mark(),
                 "attempts": int(attempts),
                 "owed_at": at,
             }
@@ -1667,7 +1681,7 @@ class DamageRegistry:
             with self._lock:
                 rec = _repair_named(self._repairs, rec_id)
                 if rec is None:
-                    self._repairs.append({"id": rec_id, "process": self._process, **fields})
+                    self._repairs.append({"id": rec_id, "process": self._process, "owner": own_mark(), **fields})
                 else:
                     rec.update(fields)
             self._single_flight(_FLUSH_JOB, self._flush_latest, rerun=True)
@@ -1696,7 +1710,7 @@ class DamageRegistry:
             changed = 0
             with self._lock:
                 for rec in self._repairs:
-                    if rec.get("state") != "running" or rec.get("process") == self._process:
+                    if rec.get("state") != "running" or rec.get("process") == self._process or under_way_elsewhere(rec):
                         continue
                     rec.update(state="interrupted", finished_at=at)
                     changed += 1

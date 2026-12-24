@@ -10,7 +10,8 @@ wipe each waited for one of them to end: 25 to 73 seconds measured on a small li
 So those four routes are ``async``: what must happen at once (the kill switch's flag) is done on the event loop the moment the request has passed its checks, and what
 takes time runs here, on threads no other route can take:
 
-* :func:`in_order` -- one thread, for the network toggle and Stop: they start and stop the collector, so they run one after the other, in the order they arrived.
+* :func:`in_order` -- one thread, for the network toggle and Stop: they start and stop the collector, so they run one after the other, in the order they arrived. An
+  answer waits for that within a limit (:func:`within`, :func:`in_turn`): a collector that hangs holds up nothing but itself.
 * :func:`at_once` -- a few threads, for what ends work under way. Nothing here waits for the collector.
 * :func:`power_off` -- the power button's own.
 * :func:`wipe` -- the emergency wipe's own, so nothing above can hold it up. A wipe still erasing when the app is closed is finished first (:func:`finish_wipes`).
@@ -37,6 +38,8 @@ from concurrent.futures import Future
 
 import anyio
 from fastapi import HTTPException, Request
+
+from src.monitoring.secret_scrub import log_failure
 
 _LOG = logging.getLogger(__name__)
 
@@ -81,6 +84,8 @@ class _Lane:
     def _work(self) -> None:
         while True:
             done, fn = self._jobs.get()
+            if not done.set_running_or_notify_cancel():
+                continue  # taken back while it waited for its turn (:func:`in_turn`)
             try:
                 done.set_result(fn())
             except BaseException as exc:  # noqa: BLE001 - the caller's to see, as from any thread
@@ -114,6 +119,52 @@ def _hand_over[T](lane: _Lane, fn: Callable[[], T]) -> Awaitable[T]:
 def in_order[T](fn: Callable[[], T]) -> Awaitable[T]:
     """Run ``fn`` after every earlier :func:`in_order` job. Handed over now; awaiting it waits for its answer."""
     return _hand_over(_IN_ORDER, fn)
+
+
+#: Row 1495: how long an answer waits for the collector, in seconds. A stop waits up to 10 s for the loop's thread (``Scheduler.stop``), then the Wikipedia lane's: that is
+#: the ordinary slow case and is waited for. Past this something is stuck, and what the person asked for has happened already or will not.
+ANSWER_WITHIN_S = 15.0
+
+#: What an answer says when a stop went that far without finishing: the network half is done.
+STILL_STOPPING = "Offline for this app, but the collection has not finished stopping yet. Check the task manager."
+#: What a press to go online is told when its turn did not come.
+NOT_OPENED = "The app is still starting or stopping its collection, so nothing was opened to the network. Try again in a moment."
+
+
+async def within[T](done: Awaitable[T], late: T) -> T:
+    """The answer of a job handed over, or ``late`` when it takes longer than :data:`ANSWER_WITHIN_S` (row 1495: a collector that hangs held the answer of every later
+    press). The job goes on; what goes wrong in it then is logged, since nobody waits for it any more."""
+    job = asyncio.ensure_future(done)
+    await asyncio.wait({job}, timeout=ANSWER_WITHIN_S)
+    if job.done():
+        return job.result()
+    _LOG.warning("a control's job has not finished after %.0f s: it is answered without it", ANSWER_WITHIN_S)
+    job.add_done_callback(_say_what_went_wrong)
+    return late
+
+
+def _say_what_went_wrong(job: asyncio.Future) -> None:
+    if not job.cancelled() and (exc := job.exception()) is not None:
+        log_failure(_LOG, "a control's job failed after it had been answered", exc, level=logging.WARNING)
+
+
+async def in_turn[T](fn: Callable[[], T], late: Callable[[], T]) -> T:
+    """:func:`in_order` for a press that OPENS something: when its turn has not come after :data:`ANSWER_WITHIN_S` it is taken back, for good, and refused (503), so a
+    person told "nothing was opened" is never contradicted later. Once its turn has come it runs to its end, and an answer it is late for is ``late()``."""
+    context = contextvars.copy_context()
+    try:
+        handed = _IN_ORDER.submit(lambda: context.run(fn))
+    except RuntimeError:
+        return await in_order(fn)  # which takes a shared thread, and says so
+    job = asyncio.wrap_future(handed)
+    await asyncio.wait({job}, timeout=ANSWER_WITHIN_S)
+    if job.done():
+        return job.result()
+    if handed.cancel():
+        _LOG.warning("a request to go online was dropped: its turn did not come within %.0f s", ANSWER_WITHIN_S)
+        raise HTTPException(status_code=503, detail=NOT_OPENED)
+    job.add_done_callback(_say_what_went_wrong)
+    return late()
 
 
 def at_once[T](fn: Callable[[], T]) -> Awaitable[T]:

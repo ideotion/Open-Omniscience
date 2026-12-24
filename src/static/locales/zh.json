@@ -1,4 +1,6 @@
 {
+  "Offline for this app, but the collection has not finished stopping yet. Check the task manager.": "本应用已离线，但采集尚未完全停止。请查看任务管理器。",
+  "The app is still starting or stopping its collection, so nothing was opened to the network. Try again in a moment.": "本应用仍在启动或停止采集，因此没有打开任何网络访问。请稍后再试。",
   "_meta": {
     "name": "Chinese (Mandarin)",
     "native": "中文",

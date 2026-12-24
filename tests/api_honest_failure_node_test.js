@@ -273,7 +273,7 @@ function makeNetSandbox({apiImpl, ensureOnlineImpl} = {}) {
   const paintSrc = extract("_paintNetwork");
   const bootSrc = extract("_paintNetToggleBootDefault");
   const resolveSrc = extract("_resolveNetState", "async function _resolveNetState(");
-  const toggleSrc = extract("toggleNetwork", "async function toggleNetwork(");
+  const toggleSrc = extract("_whenOffline", "async function _whenOffline(") + "\n" + extract("toggleNetwork", "async function toggleNetwork(");
   const src = `
     const document = this.document, window = {};
     function $(id) { return document.getElementById(id); }
@@ -398,6 +398,28 @@ async function runToggleTests() {
     done = sandbox.toggleNetwork();
     answer.no(new Error("no answer")); await done;
     assert(!btn.classList.contains("asking") && !btn.classList.contains("off") && sandbox.getNetOnline() === true, "a press with no answer leaves the state the app confirms");
+  });
+
+  await test("row 1495: while the answer waits for the collector, the button shows OFF as soon as the app says it is offline", async () => {
+    let answer, state = true, asked = 0;
+    const sandbox = makeNetSandbox({apiImpl: (_path, opts) => {
+      if (opts && opts.method) return new Promise((ok) => { answer = ok; });
+      asked++;
+      return Promise.resolve({online: state});
+    }});
+    const btn = sandbox.netToggleEl;
+    sandbox._paintNetwork(true);
+    const done = sandbox.toggleNetwork();
+    await new Promise((r) => setTimeout(r, 500));
+    assert(asked === 1 && btn.classList.contains("asking") && !btn.classList.contains("off"), "still online: still asking");
+    state = false;
+    await new Promise((r) => setTimeout(r, 450));
+    assert(btn.classList.contains("off") && !btn.classList.contains("asking") && sandbox.getNetOnline() === false, "confirmed by the state itself");
+    const before = asked;
+    await new Promise((r) => setTimeout(r, 450));
+    assert(asked === before, "and it is not asked again");
+    answer({online: false}); await done;
+    assert(btn.classList.contains("off") && !btn.classList.contains("asking"), "the answer changes nothing more");
   });
 
   await test("the boot-time default paints the toggle offline instantly, with zero network calls", async () => {

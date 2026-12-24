@@ -398,7 +398,7 @@ def _write_state(state: dict[str, Any]) -> None:
         return  # before the lock, whose file is the other server's too
     try:
         path = _state_path()
-        with file_lock(path):  # the look and the swap in one hold, as a claim takes it: a closing session never puts its own end over a claim made in between
+        with file_lock(path, patience=session_claim.LOCK_PATIENCE_S):  # the look and the swap in one hold, as a claim takes it: a closing session never puts its own end over a claim made in between
             if session_claim.may_write(_read_state()):
                 atomic_replace(path, json.dumps(state, indent=1), fsync=False)
     except OSError as exc:

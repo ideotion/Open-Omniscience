@@ -1,4 +1,6 @@
 {
+  "Offline for this app, but the collection has not finished stopping yet. Check the task manager.": "التطبيق غير متصل، لكن الجمع لم يتوقف تمامًا بعد. راجع مدير المهام.",
+  "The app is still starting or stopping its collection, so nothing was opened to the network. Try again in a moment.": "لا يزال التطبيق يبدأ الجمع أو يوقفه، لذلك لم يُفتح أي شيء على الشبكة. حاول مجددًا بعد قليل.",
   "_meta": {
     "name": "Arabic",
     "native": "العربية",

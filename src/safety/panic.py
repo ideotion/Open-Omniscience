@@ -351,7 +351,7 @@ def exit_after_panic(*, delay: float = PANIC_EXIT_DELAY_S, hard_after: float = P
     close on the way out); if the process is still running ``hard_after`` seconds later, it ends without it, the operating system
     then releasing the descriptors without SQLite's own close. Never raises."""
     from src.monitoring.secret_scrub import log_failure
-    from src.safety.shutdown import _default_arm, _reap_worker_processes
+    from src.safety.shutdown import _default_arm, reap_worker_processes_within
 
     try:
         (_arm or _default_arm)(delay)
@@ -360,8 +360,8 @@ def exit_after_panic(*, delay: float = PANIC_EXIT_DELAY_S, hard_after: float = P
 
     def _watchdog() -> None:
         time.sleep(delay + hard_after)
-        _LOG.warning("panic: the app did not stop within %.0f s; ending the process", delay + hard_after)
-        _reap_worker_processes()
+        # row 1361: whatever is stuck in the app may hold a lock these two need, so both have a time limit and the exit has none before it
+        reap_worker_processes_within(first=lambda: _LOG.warning("panic: the app did not stop within %.0f s; ending the process", delay + hard_after))
         _exit()
 
     try:
