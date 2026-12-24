@@ -194,11 +194,11 @@ def read_separately(block: dict) -> list[str]:
     rails = {r.get("key"): r for r in block.get("rails") or [] if isinstance(r, dict)}
     out = []
     if "lane" in rails.get("wikipedia", {}):
-        out.append("the Wikipedia pages listed, or that none are (the Wikipedia lane's own store)")
+        out.append("Wikipedia lane's own store: the pages listed, or none")
     if "lane" in rails.get("map", {}):
-        out.append("the map objects listed, or that none are (the OpenStreetMap lane's own store)")
+        out.append("OpenStreetMap lane's own store: the map objects, or none")
     if "agenda" in rails or "elections" in rails:
-        out.append("the agenda and election dates (the app's event catalogue)")
+        out.append("the app's event catalogue: agenda and election dates")
     return out
 
 

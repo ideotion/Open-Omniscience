@@ -119,14 +119,14 @@ def signed_read(db: Session, *, mentions_view: bool = False) -> Iterator[SignedR
 
     slot = None
     try:
-        slot = export_slots.claim(export_slots.SIGNED_READ, busy=ANOTHER_READ)
         bind = db.get_bind()
         own = bind is main_engine and getattr(bind.dialect, "name", "") == "sqlite"
-        if own:
-            if mentions_view:
-                from src.database.derived_views import require_mentions_view
+        if own and mentions_view:
+            from src.database.derived_views import require_mentions_view
 
-                require_mentions_view(db)
+            require_mentions_view(db)  # before the slot: making the view can wait for a writer
+        slot = export_slots.claim(export_slots.SIGNED_READ, busy=ANOTHER_READ)
+        if own:
             db.close()
             with read_snapshot_session() as snap:
                 yield from _reading(snap, one_state=True)
@@ -146,5 +146,7 @@ def _reading(session: Session, *, one_state: bool) -> Iterator[SignedRead]:
         if one_state:
             session.execute(text("SELECT count(*) FROM sqlite_master")).scalar()
         after = datetime.now(UTC)
-        within = max(1, math.ceil(abs((after - before).total_seconds())))
+        # "at" is cut to whole seconds, up to one second early: on a clock that was set back meanwhile that adds up
+        gap = (after - before).total_seconds()
+        within = max(1, math.ceil(abs(gap)) + (1 if gap < 0 else 0))
         yield SignedRead(db=session, at=after.isoformat(timespec="seconds"), within_s=within, one_state=one_state)

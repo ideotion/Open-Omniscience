@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 from collections.abc import Iterator, Sequence
 
@@ -155,7 +156,7 @@ def _count_limit_s(db: Session) -> float:
         return own
     if left <= 0:
         raise StatementTimeout("the read of a signed file ran past its limit")
-    return min(own, left)
+    return min(own, left) if math.isfinite(own) else left
 
 
 def _scope_deadline_refusal(exc: StatementTimeout, said: str = SCOPE_COUNT_TIMEOUT) -> HTTPException:

@@ -186,9 +186,9 @@ def test_a_dossier_file_holds_one_state_and_names_what_was_read_apart(key_path, 
     m = r.json()["manifest"]
     _assert_old_state(m, library)
     assert m["library_read"]["read_separately"] == [
-        "the Wikipedia pages listed, or that none are (the Wikipedia lane's own store)",
-        "the map objects listed, or that none are (the OpenStreetMap lane's own store)",
-        "the agenda and election dates (the app's event catalogue)"]
+        "Wikipedia lane's own store: the pages listed, or none",
+        "OpenStreetMap lane's own store: the map objects, or none",
+        "the app's event catalogue: agenda and election dates"]
     assert ev.verify_bundle(r.json())[0]
 
 
@@ -268,12 +268,34 @@ def test_the_search_count_never_outlasts_the_whole_read(monkeypatch):
         assert evidence_scope._count_limit_s(db) == 3600.0
         with statement_deadline(db, seconds=20):
             assert 0 < evidence_scope._count_limit_s(db) <= 20
+        monkeypatch.setenv("OO_STATEMENT_TIMEOUT_S", "nan")
+        with statement_deadline(db, seconds=20):
+            assert 0 < evidence_scope._count_limit_s(db) <= 20
         monkeypatch.setenv("OO_STATEMENT_TIMEOUT_S", "0")
         with statement_deadline(db, seconds=20):
             assert evidence_scope._count_limit_s(db) == 0, "no inner block: the enclosing one stays in force"
         monkeypatch.setenv("OO_STATEMENT_TIMEOUT_S", "5")
         with statement_deadline(db, seconds=0.000001), pytest.raises(StatementTimeout):
             evidence_scope._count_limit_s(db)
+
+
+@pytest.mark.parametrize("steps,within", [((0.0, 0.2), 1), ((0.0, 2.4), 3), ((3.0, 0.0), 4)])
+def test_the_margin_covers_the_clock_even_when_it_is_set_back(monkeypatch, steps, within):
+    from datetime import UTC, datetime, timedelta
+
+    init_db()
+    start, looks = datetime(2026, 12, 24, 20, 0, 0, 900000, tzinfo=UTC), list(steps)
+
+    class Clock:
+        @staticmethod
+        def now(_tz):
+            return start + timedelta(seconds=looks.pop(0))
+
+    monkeypatch.setattr(signed_read, "datetime", Clock)
+    with SessionLocal() as db, signed_read.signed_read(db) as read:
+        said = datetime.fromisoformat(read.at)
+    assert read.within_s == within
+    assert all(abs((start + timedelta(seconds=s) - said).total_seconds()) <= within for s in steps)
 
 
 def test_one_such_read_at_a_time(key_path, library, monkeypatch):
@@ -370,6 +392,13 @@ def test_the_offline_check_prints_what_was_read_and_when(key_path, library, tmp_
     script = Path(signed_read.__file__).resolve().parents[2] / "scripts" / "verify_evidence.py"
     out = subprocess.run([sys.executable, str(script), str(path)], capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert out.returncode == 0 and bundle["manifest"]["library_read"]["library_as_of"] in out.stdout, out.stdout + out.stderr
+
+
+def test_what_a_dossier_read_apart_fits_the_offline_checks_lines():
+    from src.reporting.dossier_evidence import read_separately
+
+    said = read_separately({"rails": [{"key": "wikipedia", "lane": {}}, {"key": "map", "lane": {}}, {"key": "agenda"}]})
+    assert len(said) == 3 and all(len(s) <= 62 for s in said), "scripts/verify_evidence.py cuts a longer value"
 
 
 def test_the_refusals_are_ones_the_pages_translate():

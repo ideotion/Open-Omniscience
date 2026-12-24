@@ -19,6 +19,7 @@
     let _evDone = null;       // {filename, bytes, count, pub} once saved
     let _evWired = false;
     let _evSeq = 0;
+    let _evAsking = null;   // row 1525: the review being asked for, {key, done}; the server makes one at a time
 
     // digit grouping like the rest of the app (fmtNum lives in another module; plain in node)
     function _evNum(n) { return (typeof fmtNum === "function") ? fmtNum(n, 0) : String(n); }
@@ -362,10 +363,23 @@
       const t = _evT();
       if (!sel) { toast(t("Enter a search query to scope the evidence bundle."), "err"); return; }
       _evidenceWire();
+      // a second click on the same selection waits for the answer already asked for; another selection is asked next
+      const key = JSON.stringify(sel);
+      if (_evAsking && _evAsking.key === key && _evAsking.seq === _evSeq) return;
       const seq = ++_evSeq;
-      let plan;
+      while (_evAsking) {
+        await _evAsking.done;
+        if (seq !== _evSeq) return;
+      }
+      let plan, answered;
+      _evAsking = {key, seq, done: new Promise((r) => { answered = r; })};
       try {
-        plan = await api("/api/reports/evidence/plan", {method: "POST", body: JSON.stringify(sel)});
+        try {
+          plan = await api("/api/reports/evidence/plan", {method: "POST", body: key});
+        } finally {
+          _evAsking = null;
+          answered();
+        }
       } catch (e) {
         if (seq === _evSeq) toast(evidenceScopeRefusal(e, _evTf()) || _failMsg("Evidence export: {error}", e), "err");
         return;

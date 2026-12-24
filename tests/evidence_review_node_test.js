@@ -244,6 +244,43 @@ console.log("evidence review node test: all checks passed");
 // Row 1178: a save refused because the list changed reads the review again, so the next save sends the current
 // counts; a save of a closed review touches nothing. Run as real code with a stub page and server.
 (async () => {
+  // Row 1525: the server makes one review at a time, so a second click on the same selection asks nothing more and the first
+  // answer opens the review; another selection is asked when the first answer is in, and only its review is shown.
+  const page = () => {
+    const sent = [], said = [], waits = [], shown = [], dlg = { open: false, showModal() { this.open = true; shown.push(m.scope()); } };
+    const api = (url, opts) => { sent.push(JSON.parse(opts.body)); return new Promise((ok, no) => waits.push([ok, no])); };
+    const m = new Function("$", "api", "_evT", "_evTf", "_evPaint", "_evidenceWire", "toast", "_failMsg", "evidenceScopeRefusal",
+      "let _evScope = null, _evPlan = null, _evDone = null, _evSeq = 0, _evAsking = null;\nasync " + extract("openEvidenceReview") +
+      "\nreturn { open: openEvidenceReview, scope: () => _evScope };")(
+      (id) => (id === "evidence-review" ? dlg : null), api, () => t, () => tf, () => {}, () => {}, (x) => said.push(x), (x) => x, () => null);
+    return { m, sent, said, waits, shown };
+  };
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  let q = page();
+  const first = q.m.open({ query: "a" });
+  await q.m.open({ query: "a" });
+  assert.strictEqual(q.sent.length, 1, "the second click asks nothing more");
+  q.waits[0][0]({ articles: 1 });
+  await first;
+  assert.deepStrictEqual([q.shown, q.said], [[{ query: "a" }], []]);
+  q = page();
+  const left = q.m.open({ query: "a" }), next = q.m.open({ query: "b" }), last = q.m.open({ query: "c" });
+  await tick();
+  assert.strictEqual(q.sent.length, 1, "asked one after the other");
+  q.waits[0][1](new Error("x"));
+  await left; await next; await tick();
+  assert.deepStrictEqual(q.sent, [{ query: "a" }, { query: "c" }], "a selection left behind is not asked for");
+  q.waits[1][0]({ articles: 1 });
+  await last;
+  assert.deepStrictEqual([q.shown, q.said], [[{ query: "c" }], []], "and its failure is not said");
+  q.waits.length = 0;
+  const again = q.m.open({ query: "c" });
+  await tick();
+  assert.strictEqual(q.sent.length, 3, "once answered, the same selection can be asked again");
+  q.waits[0][1](new Error("x"));
+  await again;
+  assert.strictEqual(q.said.length, 1);
+
   const names = ["_evNum", "_evListChanged", "_evChangedPart", "evidenceScopeRefusal", "evidenceSaveBody", "evidenceSave"];
   const LC = "refused: the library changed while this was being made (a listed article was removed, set aside or brought back), so the file would not hold what the review showed. Nothing was written; try again.";
   const make = (replies) => {

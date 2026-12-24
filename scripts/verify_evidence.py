@@ -159,7 +159,8 @@ def main(argv: list[str]) -> int:
         _say("library read   : one state of it, as stated by the signer" if read.get("one_state") is True
              else "library read   : not stated to be of one state")
         _say(f"  at           : {_value(read.get('library_as_of'))}")
-        _say(f"  within (s)   : {_value(read.get('library_as_of_within_s'))}")
+        if "library_as_of_within_s" in read:
+            _say(f"  within (s)   : {_value(read.get('library_as_of_within_s'))}")
         apart = read.get("read_separately")
         if apart is not None and not isinstance(apart, list):
             _say("  read apart   : present but malformed (not a list)")
