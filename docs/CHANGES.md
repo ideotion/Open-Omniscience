@@ -136,10 +136,10 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   in the backup or in the library receiving it. Rename one of them in that library (and make the backup again if the
   pair is in the backup). Nothing is lost: the import stops before it changes anything. This is in 0.3.0 to 0.6.0. A
   fix is planned for 0.7.0.
-- **A crafted backup can carry wrong article hashes** (row 1313): a restore accepts any text as an article's stored
-  hash. A backup made to mislead can therefore make the methods appendix print a wrong "Content SHA-256", and can make
-  a genuine text look already stored, so that it is skipped (0.2.0 on). "Record gaps" in the custody log signs such a
-  hash without checking it (0.4.0 on). No verification passes falsely. Restore only backups you trust.
+- **A crafted backup can carry wrong article hashes** (row 1313): after you restore a backup made to mislead, the
+  methods appendix can print a wrong "Content SHA-256", and a genuine text can be skipped as already stored (0.2.0
+  on). "Record gaps" in the custody log can then sign a wrong hash (0.4.0 on). No verification passes falsely. Restore
+  only backups you trust.
 - **A dossier's signed file can be newer than its review** (row 1319): when the signed evidence file of an item's
   dossier is saved, only its articles are compared with the review. If the dossier's own names, totals or places
   change between the review and the save, the file holds the newer ones. Nor does the save notice a signing key that
@@ -167,8 +167,8 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   14 hours late to 36 hours early, and where the date in the address is not the publication day, the article is filed
   under the wrong day. A page that gives its time only in JSON-LD or a `<time>` element also loses the time and keeps
   the day. "Who was first" statements (the echoed-story card, a source's novelty, a claim's timeline) can therefore
-  name the wrong outlet: do not rely on them for articles of the same day. In 0.2.0 to 0.5.0 every publication time is
-  00:00.
+  name the wrong outlet: do not rely on them for articles of the same day. In 0.2.0 to 0.5.0 the publication time of
+  every web article is 00:00.
 - **Near-identical text is misjudged**: The app can say that articles carry near-identical text when they share only a
   passage, and can miss real copies. In our test at the level the Latest list uses, it joined 3 % of pairs with an
   overlap of 10 % and 32 % of pairs with an overlap of 50 %, and missed 11 % of pairs with an overlap of 90 % (the
@@ -184,16 +184,23 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
 - **The first-run guide goes online without the list of sites**: On a first run, the guide's last step, "Go online &
   start collecting", goes online with one click without listing the sites the app will contact or saying whether they
   see your address. It lists only this computer's local network addresses. The airplane button's own question shows
-  the full list: to read it first, choose "Stay offline" in the guide, then press the airplane button. Present in
-  0.4.0 to 0.6.0; nothing is contacted before the click. A fix is planned for 0.7.0.
+  the full list: to read it first, choose "Stay offline" in the guide, then press the airplane button. This step is in
+  0.2.0 to 0.6.0; the button's full list exists from 0.4.0. Nothing is contacted before the click. A fix is planned
+  for 0.7.0.
 - **A saved proxy password that never worked**: If you ever saved a proxy address with a password that never worked,
   change that password if you have shared a diagnostics file since. This is in 0.2.0 to 0.6.0.
 - **Importing a large analysed backup is slow** (row 1381): Importing a backup that carries its own analysis takes
   longer than it should, and more so the larger the backup: on synthetic unencrypted data, 30,000 articles took about
   14 minutes where a corrected version takes about 2. The imported data is not affected. The fix is planned for 0.7.0.
   Affected: 0.6.0.
+- **Prepared pages can freeze or close the app** (rows 1387 to 1389): A specially prepared web page, article or
+  Wikipedia page can make the app stop answering for a while, or run out of memory and close. No stored data is lost.
+  If it happens, start the app again. A fix is planned for a later version. Affected: 0.5.0 and 0.6.0 were checked;
+  earlier versions may be affected too.
 - **Search text in a local log** (row 1237): searches and exports write the search text into the local log file
-  `audit/api.log` (a fix that also removes past lines is planned for 0.7.0). This is in 0.2.0 to 0.6.0.
+  `audit/api.log` in the app's own folder, which is not encrypted, with up to five older copies beside it (`api.log.1`
+  to `api.log.5`). A panic wipe does not remove them. To remove them, close the app and delete those files. A fix that
+  also removes past lines is planned for 0.7.0. This is in 0.2.0 to 0.6.0.
 - **Offline checkers misled on screen** (rows 1227, 1228): the offline checkers can be misled on screen by a crafted
   bundle. In 0.2.0 to 0.6.0 (`scripts/verify_custody.py`, `scripts/verify_evidence.py`) and in 0.5.0 and 0.6.0
   (`scripts/verify_claim_trail.py`), a crafted bundle can make the output show a line that reads "VERIFIED : True",
