@@ -77,6 +77,16 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   the day. "Who was first" statements (the echoed-story card, a source's novelty, a claim's timeline) can therefore
   name the wrong outlet: do not rely on them for articles of the same day. In 0.2.0 to 0.5.0 every publication time is
   00:00.
+- **Near-identical text is misjudged**: The app can say that articles carry near-identical text when they share only a
+  passage, and can miss real copies. In our test at the level the Latest list uses, it joined 3 % of pairs that shared
+  10 % of their text and 32 % of pairs that shared half, and missed 11 % of pairs that shared 90 %. This affects: how
+  the Latest list folds copies ("also reported by N more"); the Home cards Echo chamber, One story N outlets, Lonely
+  signal, Recycled claim, Disputed chronology, Copypasta and Model legislation; the source-integrity desk, story
+  prominence and the coordination line of a source profile; the near-identical groups in Explore; near-identical laws;
+  and, from 0.5.0, the number of independent paths in Claims, including in a signed trail bundle. The "sharing host X"
+  words on the Echo chamber card and the desk are also wrong: X is one member's own website, not a shared one. Until
+  you have the fix, open the articles before you rely on any of these. The "near-identical copies" note at the top of
+  an article you open is not affected: it compares the texts exactly. Present in 0.2.0 to 0.7.0.
 - **Windows shortcuts after an uninstall** (row 1296): On Windows, the app's own uninstall (from Settings, or by
   declining the legal terms at first launch) leaves the two shortcuts the installer made, Open Omniscience on the
   Desktop and in the Start menu. They point at the removed folder and can be deleted by hand; running install.ps1
