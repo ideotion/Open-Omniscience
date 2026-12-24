@@ -2898,7 +2898,13 @@ class EthicalFetcher:
                 f"body read exceeded {self.body_deadline_s:.0f}s for {failure_url(url)} "
                 "(a slow or trickling response)"
             )
-            broke: requests.RequestException | None = None
+
+            def ended() -> bool:
+                return (
+                    _switch_itself_engaged_since(epoch) or time.monotonic() > until
+                    or any(watch.stop_reason() is not None for watch in self._transport_watches())
+                )
+
             with _held_to_time(self, response, until) if streamed else contextlib.nullcontext():
                 try:
                     for chunk in response.iter_content(chunk_size=16384):
@@ -2912,16 +2918,15 @@ class EthicalFetcher:
                             response.close()
                             raise FetchFailed(f"response exceeds {self.max_bytes} bytes for {failure_url(url)}")
                         chunks.append(chunk)
-                except requests.RequestException as exc:
-                    broke = exc
+                except requests.RequestException:
+                    if not (streamed and ended()):
+                        raise
             if streamed:  # a connection shut by the watching thread reads as an ordinary end or as a broken transfer (row 1355)
                 if _switch_itself_engaged_since(epoch):
                     raise FetchFailed(KILL_SWITCH_REFUSAL)
                 self.refuse_changed_transport()
                 if time.monotonic() > until:
                     raise slow
-            if broke is not None:
-                raise broke
             raw = b"".join(chunks)
             activity_monitor.fetch_bytes(total, token)  # real, app-attributed download size
             # Pick a text encoding WITHOUT touching response.apparent_encoding: on a
