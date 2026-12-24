@@ -5836,7 +5836,7 @@ def _serve() -> None:
     port = int(os.getenv("OO_PORT", "8000"))
     from src.monitoring.forensics import claim_session
 
-    running = claim_session(host, port)
+    running = claim_session(host, port, say=lambda text: print(text, flush=True))
     if running is not None:
         print(f"Open Omniscience is already running at http://{host}:{port} (process {running['pid']}). Nothing was started.")
         return

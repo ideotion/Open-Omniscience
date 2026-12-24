@@ -165,14 +165,13 @@ def test_a_start_waits_for_a_server_whose_port_is_already_closed(folder, holder,
     monkeypatch.setattr(session_claim, "PATIENCE_S", 60.0)
     said: list[str] = []
 
-    def closes(text: str, **_k) -> None:
+    def closes(text: str) -> None:
         said.append(text)
         first.stdin.write("finish\n")
         first.stdin.flush()
         first.stdin.close()
 
-    monkeypatch.setattr("builtins.print", closes)
-    assert forensics.claim_session("127.0.0.1", _moved_to_a_free_port(folder)) is None
+    assert forensics.claim_session("127.0.0.1", _moved_to_a_free_port(folder), say=closes) is None
     first.wait(30)
     assert len(said) == 1 and str(first.pid) in said[0]
     prev = forensics.record_session_start()
@@ -196,14 +195,15 @@ def test_a_server_that_never_answers_does_not_keep_the_app_closed(folder, holder
     assert _sentinel(folder)["pid"] == first.pid
 
 
-def test_the_wait_has_one_limit_and_one_message(folder, holder, monkeypatch, capsys):
+def test_the_wait_has_one_limit_and_one_message(folder, holder, monkeypatch):
     holder()
     port = _moved_to_a_free_port(folder)
     monkeypatch.setattr(session_claim, "PATIENCE_S", 1.0)
     started = time.monotonic()
-    assert forensics.claim_session("127.0.0.1", port) is None
+    said: list[str] = []
+    assert forensics.claim_session("127.0.0.1", port, say=said.append) is None
     assert 1.0 <= time.monotonic() - started < 1.9, "three rounds share one limit"
-    assert capsys.readouterr().out.count("Waiting for it") == 1
+    assert ["Waiting for it" in line for line in said] == [True]
 
 
 LISTENER = """

@@ -38,6 +38,7 @@ import re
 import stat
 import threading
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -355,15 +356,16 @@ def _read_state() -> dict[str, Any] | None:
         return None
 
 
-def claim_session(host: str, port: int) -> dict[str, Any] | None:
+def claim_session(host: str, port: int, *, say: Callable[[str], None] = _LOG.info) -> dict[str, Any] | None:
     """Claim this data folder's session records for the server about to start on ``host``:``port`` (row 1336). Returns the running session that already SERVES that
-    address, and claims nothing then, or ``None``: start. Called first in ``serve``, before anything else is written. Never raises."""
+    address, and claims nothing then, or ``None``: start. Called first in ``serve``, before anything else is written; ``say`` tells the person
+    that the start is waiting, once. Never raises."""
     said: list[str] = []
 
     def say_once(text: str) -> None:
         if not said:
             said.append(text)
-            print(text, flush=True)
+            say(text)
 
     try:
         path = _state_path()
