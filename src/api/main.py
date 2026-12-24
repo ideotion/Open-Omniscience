@@ -5741,6 +5741,11 @@ def _panic_cli(*, force: bool, one_of_both: bool = False) -> None:
         # R798: the files in a folder the erase could not list were never checked.
         print(f"THE ERASE MAY BE INCOMPLETE: it could not list {report['unlisted_folders']} of the folders it was to erase, so it "
               "could not check the files in them. Make those folders readable (the app log names them), then run the wipe again.")
+    if report.get("mounts_left"):
+        # Row 1326: mounted inside the data folder from another place: not removed, and named.
+        print("THE ERASE MAY BE INCOMPLETE: these are mounted inside the data folder from another place, so they were not "
+              "removed, and only files known by the app's own names were erased in them: " + ", ".join(ascii(p) for p in report["mounts_left"][:20])
+              + (f" and {len(report['mounts_left']) - 20} more" if len(report["mounts_left"]) > 20 else ""))
     if report.get("scope") == "data-folder" and report.get("removed") is False and not report.get("folder_back") and not report.get("drive_lost"):
         print("The data folder itself could not be removed, so something may be left in it: check it and remove it by hand.")
     if report.get("folder_back"):
@@ -5756,7 +5761,7 @@ def _panic_cli(*, force: bool, one_of_both: bool = False) -> None:
     for line in left:
         print("THE ERASE IS NOT COMPLETE: " + line)
     doubt = holder == "held" or any(report.get(k) for k in (
-        "partially_overwritten", "not_overwritten", "unlisted_folders", "folder_back"))
+        "partially_overwritten", "not_overwritten", "unlisted_folders", "mounts_left", "folder_back"))
     if report.get("scope") == "data-folder" and not nothing and not kept_db and stores_in(target) != []:
         doubt = True
         print(f"THE ERASE IS NOT COMPLETE: files of the app are still in {target}.")

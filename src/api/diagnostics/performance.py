@@ -551,6 +551,7 @@ def llm_throughput_selftest() -> dict:
 
 def _bulletin_layer_a_payload(db: Session, cadence: str, omit_sections: dict[str, str] | None = None) -> dict:
     """Layer A for one cadence, or the gate's refusal: the body of ``bulletin_preview``, shared with the bundle."""
+    from src.briefing.typed_text import edition_without_typed_text
     from src.bulletin.facts import layer_a
     from src.bulletin.gate import bulletin_available
     from src.bulletin.period import resolve_period
@@ -563,6 +564,8 @@ def _bulletin_layer_a_payload(db: Session, cadence: str, omit_sections: dict[str
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=http_detail(exc)) from exc
     payload = layer_a(db, period, omit_sections=omit_sections)
+    # Row 1234: this copy is made to be sent, so a fired watch's name and query stay out of it (the user's own Bulletin has them).
+    payload = edition_without_typed_text(payload)
     payload["available"] = True
     payload["gate"] = gate
     return payload

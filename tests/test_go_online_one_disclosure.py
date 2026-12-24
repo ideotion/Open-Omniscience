@@ -30,10 +30,11 @@ _STATIC = _ROOT / "src" / "static"
 _SERVER = {
     ("src/api/system.py", "set_network_mode"), ("src/api/system.py", "unattended_start"),
     ("src/api/system.py", "set_network_mode_route"),   # row 1337: the same address, which hands on to set_network_mode
+    ("src/api/system.py", "go_online_unless_stopped_since"),   # row 1410: the release run, refused once airplane mode was asked for
     ("src/api/scheduler.py", "_start_opening_the_network"), ("src/api/scheduler.py", "scheduler_start"),
     ("src/api/scheduler.py", "scheduler_run_now"), ("src/monitoring/release_run.py", "_arm_soak"),
 }
-_OPENERS = re.compile(r"clear_kill_switch\w*|_start_opening_the_network|set_network_mode|unattended_start")
+_OPENERS = re.compile(r"clear_kill_switch\w*|_start_opening_the_network|set_network_mode|unattended_start|go_online_unless_stopped_since")
 #: The addresses that reach them, and the AI-install window's (a question of its own, airplane mode stays on).
 _ADDRESS = re.compile(r"/api/(?:(system/network|system/unattended/start|scheduler/start|scheduler/run-now|system/egress-window)"
                       r"|diagnostics/(release-run(?:/resume)?))(?![\w/-])")
@@ -116,6 +117,8 @@ def _page_sites() -> dict[tuple[str, str, str], list[str]]:
     sites: dict[tuple[str, str, str], list[str]] = {}
     for rel, js in _scripts().items():
         for m in _ADDRESS.finditer(js):
+            if rel == "oo-token.js" and re.match(r"""["']: 1\b|["'] (?:&&|\?)""", js[m.end():]):
+                continue   # it passes on what another script asks for: the address is a table's key or a comparison there, never a call
             names = re.findall(r"function (\w+)\s*\(", js[: m.start()])
             sites.setdefault((rel, names[-1] if names else "?", m.group(1) or m.group(2)), []).append(js[m.start(): m.start() + 170])
     return sites

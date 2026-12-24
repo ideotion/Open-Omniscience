@@ -46,6 +46,22 @@ APP_DIRNAME = "open-omniscience"
 # src/paths.py -> parents[1] is the repo root (where pyproject.toml lives).
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 
+try:
+    #: The folder this process was started in: what a data folder written without a full path is read against (row 1391).
+    _START_DIR: str | None = os.getcwd()
+except OSError:  # that folder is gone
+    _START_DIR = None
+
+
+def from_start(path: Path) -> Path:
+    """``path`` as a full path, read against the folder the app was started in (row 1391).
+
+    A relative ``OO_DATA_DIR`` was handed on as written, and the uninstall's watcher, which works from the home folder, looked for
+    it there. Joined, never normalised: ``..`` after a link is another folder."""
+    if path.is_absolute() or _START_DIR is None:
+        return path
+    return Path(os.path.abspath(path)) if os.name == "nt" else Path(_START_DIR, path)  # Windows: "D:data" and "\\data" too
+
 
 class DataVolumeMissing(OSError):
     """The chosen data folder (on a drive the first-launch step marked) is not there.
@@ -81,7 +97,7 @@ def _default_dir(xdg: str | None) -> Path:
 
 
 #: What the recorded folder came to, settled before anything asks for the data folder.
-if "panic" in getattr(sys, "orig_argv", [])[1:]:
+if {"panic", "src.safety.script_uninstall_data"} & set(getattr(sys, "orig_argv", [])[1:]):
     os.environ.pop(launch_env.READ_MARK, None)  # an erase takes nobody's word for which folder: it reads the file
 LAUNCH = launch_env.settle(_REPO_ROOT / launch_env.ENV_FILE, _default_dir,
                            command=launch_env.own_command(list(getattr(sys, "orig_argv", []))))
@@ -309,14 +325,20 @@ def _reset_erased_for_tests() -> None:
         _memo = None
 
 
-def data_dir_path() -> Path:
-    """Where :func:`data_dir` would answer, WITHOUT making it or checking it (R802): for a reader, and for the error journal,
-    which never makes a missing data folder. Not for a writer."""
+def data_dir_as_set() -> Path:
+    """The data folder exactly as the settings name it, a relative one still relative (the uninstall scripts' question only: they
+    run in another folder than the app, src/safety/script_uninstall_data.py)."""
     override = os.getenv("OO_DATA_DIR")
     if override:
         return Path(override).expanduser()
     _refuse_unreadable()
     return _default_dir(os.getenv("XDG_DATA_HOME"))
+
+
+def data_dir_path() -> Path:
+    """Where :func:`data_dir` would answer, WITHOUT making it or checking it (R802): for a reader, and for the error journal,
+    which never makes a missing data folder. Not for a writer. Always a full path (row 1391)."""
+    return from_start(data_dir_as_set())
 
 
 def data_dir() -> Path:
@@ -336,7 +358,7 @@ def data_dir() -> Path:
         # the check must run every time (the drive can be unplugged mid-session).
         from src.safety.data_volume import guard_data_dir
 
-        guard_data_dir(Path(override).expanduser())
+        guard_data_dir(from_start(Path(override).expanduser()))
 
     key = _memo_key()
     memo = _memo

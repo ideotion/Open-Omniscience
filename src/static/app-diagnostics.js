@@ -1848,6 +1848,13 @@
       if (!settled) set(() => t("Still running — check the task manager."));
     }
 
+    // The run opens the network long after this press (the backup and the restores come first), so the popup says so, and an app
+    // that is online already, which gets no popup, is asked in a plain confirmation. Airplane mode in between wins (release_run.py).
+    function _rrLater(what, t) {
+      const later = t("A backup and test restores may come first, so this run may go online hours after this press, without asking again. If you turn airplane mode on in the meantime, it stays offline.");
+      return {shadow: later, confirmIfOnline: what + "\n\n" + later};
+    }
+
     async function releaseRunStart(btn, profile) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const el = $("rr-status"); const out = $("rr-result");
@@ -1855,8 +1862,8 @@
       const params = _rrParams(profile || "release-scale");
       if (!params.dest_dir || !params.passphrase) { set(() => t("Enter a destination directory and a backup passphrase first.")); return; }
       // The consent, at the press: the run goes online for the soak.
-      if (typeof ensureOnline !== "function"
-          || !await ensureOnline(t("Run the 0.4 release run (goes online for the collection soak, the Wikipedia lane and the probes)"))) return;
+      const what = t("Run the 0.4 release run (goes online for the collection soak, the Wikipedia lane and the probes)");
+      if (typeof ensureOnline !== "function" || !await ensureOnline(what, _rrLater(what, t))) return;
       if (btn) btn.disabled = true;
       ooLiveHtml(out, () => "");
       set(() => t("Starting…"));
@@ -1864,7 +1871,7 @@
         try {
           await api("/api/diagnostics/release-run", { method: "POST", body: JSON.stringify(params) });
         } catch (e) {
-          set(() => t("Could not start:") + " " + ((e && e.message) || t("check the destination path.")));
+          set(() => t("Could not start:") + " " + ((e && e.message) ? t(e.message) : t("check the destination path.")));
           return;
         }
         // Hand-off done: the passphrase leaves the DOM now.
@@ -1927,15 +1934,15 @@
       const pass = ($("rr-pass") && $("rr-pass").value) || "";
       if (plan.unlock_needed && !pass) { set(() => t("Enter the backup passphrase to resume: the backup or the restore is still owed.")); return; }
       // The consent, at the press: a resume goes online again for the soak.
-      if (typeof ensureOnline !== "function"
-          || !await ensureOnline(t("Resume the 0.4 release run (goes online again for the collection soak, the Wikipedia lane and the probes)"))) return;
+      const what = t("Resume the 0.4 release run (goes online again for the collection soak, the Wikipedia lane and the probes)");
+      if (typeof ensureOnline !== "function" || !await ensureOnline(what, _rrLater(what, t))) return;
       if (btn) btn.disabled = true;
       set(() => t("Resuming…"));
       try {
         try {
           await api("/api/diagnostics/release-run/resume", { method: "POST", body: JSON.stringify({ passphrase: pass }) });
         } catch (e) {
-          set(() => t("Could not resume:") + " " + ((e && e.message) || ""));
+          set(() => t("Could not resume:") + " " + ((e && e.message) ? t(e.message) : ""));
           return;
         }
         if ($("rr-pass")) $("rr-pass").value = "";

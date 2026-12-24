@@ -27,6 +27,7 @@ from sqlalchemy import func, true
 from src.analytics.quarantine_scope import not_counted
 from src.analytics.queries import resolve_keyword
 from src.briefing.card import Card, frame, frames_text, numeric_frames
+from src.briefing.typed_text import WATCH_EVIDENCE, WATCH_EVIDENCE_URL
 from src.database.derived_views import KeywordMentionRead
 from src.database.models import (
     Article,
@@ -3314,7 +3315,7 @@ def severity_alerts(session) -> list[Card]:
                 }
             )
         for w in watches[:4]:
-            evidence.append({"title": f"Watch: {w.get('name')}", "url": "/#home", "source": None})
+            evidence.append({"title": f"{WATCH_EVIDENCE}{w.get('name')}", "url": WATCH_EVIDENCE_URL, "source": None})
         for c in convergences[:4]:
             place = c.get("place") or "a place"
             evidence.append(

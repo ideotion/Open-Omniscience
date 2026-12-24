@@ -129,7 +129,7 @@ def test_the_default_location_is_the_app_s(home, monkeypatch):
     default = home / "xdg" / "open-omniscience"
     default.mkdir(parents=True)
     (default / "stray.bin").write_bytes(b"x")
-    monkeypatch.setattr(paths, "data_dir", lambda: default)
+    monkeypatch.setattr(paths, "data_dir_path", lambda: default)
     assert folder_scope(default)["broad"] is False
 
 

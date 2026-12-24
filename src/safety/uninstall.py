@@ -325,7 +325,7 @@ DIRF = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0
 def _mount_points():
     out = set()
     try:
-        with open("/proc/self/mountinfo", encoding="utf-8", errors="surrogateescape") as f_:
+        with open("/proc/self/mountinfo", encoding="utf-8", errors="surrogateescape", newline="\n") as f_:
             for ln in f_:
                 parts_ = ln.split(" ")
                 if len(parts_) > 4:
@@ -1088,8 +1088,11 @@ def roots():
     except FileNotFoundError: tops = []
     except OSError as e: unlisted(e); tops = []
     return app_keys(os.path.join(wd, "keys")) + hf_tokens() + tops + shaped_roots()   # R807 (3): in shared scope too, exact names only, never a suffix
+store_was_there = os.path.isdir(plan.get("wipe_store_dir") or "")   # row 1391: before a data folder it may be in goes whole
 if wd and not os.path.isdir(wd) and there(wd):
     rec("could not check the data folder %s: THE ERASE MAY BE INCOMPLETE" % tok(wd))   # there, but not a folder it can look at
+elif wd and not os.path.isdir(wd):   # row 1391: it was there when the uninstall was asked for; never passed over in silence
+    rec("the data folder %s was not there when the erase ran: nothing in it was overwritten or removed; THE ERASE MAY BE INCOMPLETE" % tok(wd))
 if kstate == "unlisted":
     unlisted(OSError(13, "could not list the keys folder", os.path.join(wd, "keys")))
 if wd and os.path.isdir(wd) and planned_elsewhere(wd):
@@ -1414,7 +1417,9 @@ elif wd and os.path.isdir(wd):
 # the plan when it actually differs from wd -- head-wipe the two known files there (never
 # rmtree an externally-configured directory we don't otherwise own).
 sd = plan.get("wipe_store_dir")
-if sd and os.path.isdir(sd) and planned_elsewhere(sd):
+if sd and not store_was_there:   # row 1391
+    rec("the columnar store's folder %s was not there when the erase ran: nothing in it was overwritten or removed; THE ERASE MAY BE INCOMPLETE" % tok(sd))
+elif sd and os.path.isdir(sd) and planned_elsewhere(sd):
     say_changed(sd)
 elif sd and os.path.isdir(sd):
     sd_wiped = sd_failed = sd_linked = sd_elsewhere = sd_keyed = sd_parent = sd_gone = 0; sd_nonreg = {"link": 0, "other": 0}
@@ -1898,15 +1903,16 @@ _BOUNDARY_MAX_SECONDS = 2.0
 def _mount_points() -> set[str]:
     """Row 1289: the system's mount points from /proc/self/mountinfo (none where it is not there); a mount of the same disk shows no
     other device, so it is found here only."""
-    out: set[str] = set()
     try:
-        with open("/proc/self/mountinfo", encoding="utf-8", errors="surrogateescape") as f:
-            for line in f:
-                parts = line.split(" ")
-                if len(parts) > 4:
-                    out.add(re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), parts[4]))
+        with open("/proc/self/mountinfo", encoding="utf-8", errors="surrogateescape", newline="\n") as f:
+            text = f.read()
     except OSError:
-        pass
+        return set()
+    out: set[str] = set()
+    for line in text.split("\n"):
+        parts = line.split(" ")
+        if len(parts) > 4:
+            out.add(re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), parts[4]))
     out.discard("/")
     return out
 
@@ -2528,6 +2534,9 @@ def _confirm_on_its_own(proc, wait_s: float = _ON_ITS_OWN_WAIT_S) -> bool:
 
 def _default_spawn(plan: dict, server_pid: int) -> None:
     """Launch the detached watcher that removes the planned paths after the server exits."""
+    if any(p and not os.path.isabs(p) for p in (plan.get("wipe_data_dir"), plan.get("wipe_store_dir"))):
+        # row 1391: the watcher works from the home folder, so it would look for such a folder there, or not find it
+        raise RuntimeError("the uninstall watcher cannot be started: a folder to erase has no full path; nothing was erased or removed")
     payload = {
         "files": plan["launchers"],
         "venv": plan["venv"],

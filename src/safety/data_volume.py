@@ -317,7 +317,7 @@ def _restart_process(*, wait: bool = False) -> None:
             raise OSError("Windows cannot replace a running process")
         import subprocess  # nosec B404
 
-        child = subprocess.Popen([sys.executable, *argv[1:]], env=env)  # noqa: S603  # nosec B603 - this same command line
+        child = subprocess.Popen([sys.executable, *argv[1:]], env=env)  # noqa: S603  # nosec B603 # this same command line
         while True:
             try:
                 os._exit(child.wait())

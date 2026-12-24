@@ -246,7 +246,9 @@ def panic(body: PanicBody) -> dict:
 
         limit = str(report.get("limit") or "").replace(S7, S7.split(": ")[0] + ".")
         report["limit"] = f"{limit} {APP_CLOSING_SENTENCE}".strip()
-    return report
+    from src.safety.crypto_erase import answerable
+
+    return answerable(report)
 
 
 @router.post("/secure-erase")

@@ -306,13 +306,17 @@ def _write_state(state: dict[str, Any]) -> None:
         log_failure(_LOG, "could not persist release-run state", exc, level=logging.WARNING)
 
 
+def _kill_switch_epoch() -> int:
+    from src.ingest import kill_switch_epoch
+
+    return kill_switch_epoch()
+
+
 class _Run:
     """One run's mutable record: phases, heartbeats, artifacts. Thread-safe enough for
     a job thread writing and a status route reading the file it persists."""
 
     def __init__(self, params: RunParams) -> None:
-        from src.ingest import kill_switch_epoch
-
         self.params = params
         self.started_at = _now_iso()
         self.run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
@@ -331,14 +335,15 @@ class _Run:
         self.sessions: list[dict[str, Any]] = [{"pid": os.getpid(), "started_at": self.started_at, "kind": "start"}]
         self.soak_stretches: list[dict[str, Any]] = []
         self.resumed = 0
-        #: How often the app had been sent offline when the person agreed to this run going online (row 1337).
-        self.consent_epoch = kill_switch_epoch()
         # RR-4: what the clocks did during the run -- a wall-clock change beside a phase,
         # a suspend inside the soak. Every duration is monotonic; these explain why a
         # wall stamp pair may disagree with it.
         self.clock_adjustments: list[dict[str, Any]] = []
         self.suspends: list[dict[str, Any]] = []
         self._current_mono: float | None = None
+        #: How often airplane mode had been engaged when the person pressed Start or Resume (:func:`_arm_soak` compares it).
+        #: Never persisted: it counts one process's engagements, and a resume is a new press.
+        self.press_epoch = _kill_switch_epoch()
 
     # -- persistence ------------------------------------------------------ #
     def snapshot(self) -> dict[str, Any]:
@@ -457,7 +462,9 @@ class _Run:
         redo = () if soak_complete else _REDONE_ON_RESUME
         kept, dropped = [], []
         for ph in phases:
-            if _phase_done(ph) and ph.get("name") not in redo:
+            # Probes skipped because the run stayed offline are owed again: the resume's press agrees anew.
+            owed = ph.get("name") == "online_probes" and ph.get("detail") == STAYED_OFFLINE and not soak_complete
+            if _phase_done(ph) and ph.get("name") not in redo and not owed:
                 kept.append(ph)
             else:
                 # A restore recorded as done that is not counted as one (its child failed, did not end
@@ -468,7 +475,7 @@ class _Run:
         run.heartbeats = [dict(h) for h in (state.get("heartbeats") or []) if isinstance(h, dict)]
         run.heartbeats_dropped = int(state.get("heartbeats_dropped") or 0)
         run.artifacts = dict(state.get("artifacts") or {})
-        run.warnings = list(state.get("warnings") or [])
+        run.warnings = [w for w in (state.get("warnings") or []) if w != STAYED_OFFLINE]  # said again if this session stays offline too
         run.soak_stretches = [dict(s) for s in (state.get("soak_stretches") or []) if isinstance(s, dict)]
         run.sessions = [dict(s) for s in (state.get("sessions") or []) if isinstance(s, dict)] or run.sessions
         run.clock_adjustments = [dict(c) for c in (state.get("clock_adjustments") or []) if isinstance(c, dict)]
@@ -1355,36 +1362,34 @@ def _fresh_install_restore(
 # --------------------------------------------------------------------------- #
 
 
-_SENT_OFFLINE = "the app was sent offline after this run was started; start a run again to go online"
+#: Why the soak and the probes of such a run were not done: the words each of their records carries.
+STAYED_OFFLINE = (
+    "airplane mode was turned on after this run was started, so the run stayed offline; "
+    "to do the parts that need the network, start a new run and leave airplane mode off"
+)
 
 
 def _arm_soak(run: _Run) -> dict[str, Any]:
-    """The ONE seam in (the network toggle's own function: collector + wiki lane), then
+    """The ONE seam in (the network toggle's own steps: collector + wiki lane), then
     the unattended kit (the measured drain decision + the expedition log). Never a
-    second way to go online."""
-    from fastapi import HTTPException
+    second way to go online.
 
-    from src.api.system import set_network_mode, unattended_start
-    from src.ingest import (
-        decided_at,
-        kill_switch_active,
-        kill_switch_epoch,
-        switch_engaged_after,
-    )
+    The person agreed to it at the PRESS, and the backup and the restores before this phase can take hours. Airplane mode
+    engaged at any time since the press is the later word: nothing is opened, armed or started, and the phase is refused. Engaged
+    while the arming itself works, it is the later word too: what the arming started is stopped again, the switch is not touched."""
+    from src.api.system import arm_unattended, go_online_unless_stopped_since, stand_down
+    from src.ingest import kill_switch_active, switch_engaged_after
 
-    # The consent was given when the run was started, hours ago perhaps: an airplane press, a Stop or a wipe since then wins over it (row 1337),
-    # unless the person has gone online again themselves. The count is read BEFORE the switch, so a press between the two still wins below.
-    epoch = kill_switch_epoch()
-    if switch_engaged_after(run.consent_epoch) and kill_switch_active():
-        raise _PhaseError(_SENT_OFFLINE, partial={}, status="refused")
+    net = go_online_unless_stopped_since(run.press_epoch)
+    if net is None:
+        raise _PhaseError(STAYED_OFFLINE, partial={}, status="refused")
+    armed: dict[str, Any] = {}
     try:
-        with decided_at(epoch):
-            net = set_network_mode({"online": True})
-            armed = unattended_start({"note": run.params.note or f"0.4 release run ({run.params.profile})"})
-    except HTTPException:
-        if switch_engaged_after(epoch) or kill_switch_active():  # sent offline while this was going online
-            raise _PhaseError(_SENT_OFFLINE, partial={}, status="refused") from None
-        raise
+        armed = arm_unattended({"note": run.params.note or f"0.4 release run ({run.params.profile})"}, epoch=run.press_epoch)
+    finally:  # an arming that failed half way is asked the same question
+        if kill_switch_active() or switch_engaged_after(run.press_epoch):  # the switch only, not a changed fetch mode (row 1349)
+            stand_down(STAYED_OFFLINE)
+            raise _PhaseError(STAYED_OFFLINE, partial={}, status="refused")
     return {"network": net, "unattended": armed, "after": _network_state()}
 
 
@@ -1674,7 +1679,9 @@ def _collect(ctx: Any, run: _Run) -> dict[str, Any]:
     with contextlib.suppress(Exception):
         # scrubbed where it enters the report: kernel-log and journal text are in it, and this block is carried verbatim
         out["session_forensics"] = _scrubbed_forensics(run, session_forensics())
-    if run.params.online_probes and not ctx.stopping:
+    if run.params.online_probes and _stayed_offline(run):
+        out["ores_probe"] = {"measured": False, "reason": "stayed-offline", "detail": STAYED_OFFLINE}
+    elif run.params.online_probes and not ctx.stopping:
         ctx.set_progress(detail="collect: scoring endpoint probe")
         try:
             out["ores_probe"] = _ores_probe()
@@ -2103,7 +2110,7 @@ def board_rows(run: _Run) -> list[dict[str, Any]]:  # noqa: C901 - one branch pe
     law = probes.get("law") or {}
     rows.append(_row(
         "Q", "the live checks against the three priority hosts (Q924's verified tier)",
-        "measured" if any((v or {}).get("measured") for v in law.values()) else ("skipped" if not p.online_probes else "not-measurable-here"),
+        "measured" if any((v or {}).get("measured") for v in law.values()) else ("skipped" if not p.online_probes or _stayed_offline(run) else "not-measurable-here"),
         law, "the 44-row vetting board and the adapter ORDER (Q925 ⛔) stay the maintainer's",
     ))
 
@@ -2529,11 +2536,18 @@ def _soak(ctx: Any, run: _Run) -> None:
     _interim(run)
 
 
+def _stayed_offline(run: _Run) -> bool:
+    return _phase(run, "arm_soak").get("status") == "refused"
+
+
 def run_release_run(ctx: Any, **kwargs: Any) -> dict:  # noqa: C901 - the sequence IS the module
     """BackgroundJob worker. Returns ``{path, filename, report}``; the passphrase never
     lands in the returned dict."""
     resume = bool(kwargs.pop("resume", False))
-    consent_epoch = kwargs.pop("consent_epoch", None)
+    # Read by the route at the press, before the job's thread exists; a caller without one is answered from now.
+    press_epoch = kwargs.pop("press_epoch", None)
+    if press_epoch is None:
+        press_epoch = _kill_switch_epoch()
     _COLLECT_NOW.clear()
     if resume:
         plan = resume_preflight(str(kwargs.get("passphrase") or ""))  # ValueError -> the job records it
@@ -2545,8 +2559,7 @@ def run_release_run(ctx: Any, **kwargs: Any) -> dict:  # noqa: C901 - the sequen
         params.validate()
         run = _Run(params)
         _ledger_event("release-run", action="start", run_id=run.run_id, profile=params.profile)
-    if consent_epoch is not None:
-        run.consent_epoch = int(consent_epoch)
+    run.press_epoch = press_epoch
     params = run.params
     run.persist()
     total_phases = 8
@@ -2610,8 +2623,14 @@ def run_release_run(ctx: Any, **kwargs: Any) -> dict:  # noqa: C901 - the sequen
     if not ctx.stopping:
         if not _kept("arm_soak"):
             _run_phase(run, ctx, "arm_soak", lambda: _arm_soak(run))
+        stayed_offline = _stayed_offline(run)
+        if stayed_offline and STAYED_OFFLINE not in run.warnings:
+            run.warnings.append(STAYED_OFFLINE)  # the page draws the warnings, not the phases
         if _kept("online_probes"):
             pass
+        elif params.online_probes and stayed_offline:
+            run.begin("online_probes")
+            run.end("skipped", STAYED_OFFLINE)
         elif params.online_probes:
             def _probes() -> dict[str, Any]:
                 out: dict[str, Any] = {}
@@ -2634,7 +2653,7 @@ def run_release_run(ctx: Any, **kwargs: Any) -> dict:  # noqa: C901 - the sequen
         _soak(ctx, run)
     else:
         run.begin("soak")
-        run.end("skipped", "the soak was not armed")
+        run.end("skipped", STAYED_OFFLINE if _stayed_offline(run) else "the soak was not armed")
     step("soak")
 
     # 5 -- collect (also after a cancel: whatever the window gave is worth reading)

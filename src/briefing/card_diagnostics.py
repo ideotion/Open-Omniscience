@@ -63,6 +63,7 @@ def card_click_diagnostics(session) -> dict:
     # ``get_briefing(force=False)`` is NOT a substitute: it recomputes on an absent
     # or stale cache, and a recompute writes.
     from src.briefing import service
+    from src.briefing.typed_text import QUERY_LEFT_OUT, without_typed_text
     from src.database.fts import SearchQueryError, search_total
 
     cached = service._read_cache() or {}  # noqa: SLF001 - read, never recompute
@@ -75,14 +76,15 @@ def card_click_diagnostics(session) -> dict:
         ctype = c.get("type") or "?"
         ids = c.get("article_ids") or []
         has_ids = bool(ids)
+        shown = without_typed_text(c)  # row 1234: a watch's name and query are the person's words, and this report is made to be sent
         n = c.get("n")
         rec: dict = {
             "type": ctype,
-            "title": c.get("title"),
+            "title": shown.get("title"),
             "bucket": c.get("bucket"),
             "id": c.get("id"),
             "n": n,                                  # the corpus size the card CLAIMS
-            "signal": c.get("signal"),               # what the card is about (metric/value)
+            "signal": shown.get("signal"),               # what the card is about (metric/value)
             "has_article_ids": has_ids,
             "article_ids_n": len(ids),
         }
@@ -116,6 +118,8 @@ def card_click_diagnostics(session) -> dict:
                 search_n = (search_total(session, seed, exclude_quarantined=True) or 0) if seed else 0
             except SearchQueryError as exc:
                 err = record_text(exc)
+            if shown is not c:  # searched with the real words above, reported without them
+                seed, err = QUERY_LEFT_OUT, (err and "SearchQueryError")
             # MISMATCH = the fuzzy search loads a wildly different count than the card's n
             # (or zero), i.e. clicking does NOT reproduce the card's corpus.
             mm = bool(

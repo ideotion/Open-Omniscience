@@ -37,6 +37,7 @@ import contextvars
 import errno
 import functools
 import glob
+import hashlib
 import heapq
 import json
 import logging
@@ -3567,7 +3568,18 @@ def _build_map(con: sqlite3.Connection, name: str, select_old_new: str) -> None:
     """Create temp mapping table ``name(old -> new)`` from a SELECT old, new."""
     con.execute(f'DROP TABLE IF EXISTS temp."{name}"')
     con.execute(f'CREATE TEMP TABLE "{name}" (old INTEGER PRIMARY KEY, new INTEGER NOT NULL)')
-    con.execute(f'INSERT INTO temp."{name}" (old, new) {select_old_new}')  # noqa: S608
+    try:
+        con.execute(f'INSERT INTO temp."{name}" (old, new) {select_old_new}')  # noqa: S608
+    except Exception:
+        if not _q(con, f"SELECT old FROM (SELECT NULL AS old, NULL AS new UNION ALL {select_old_new}) GROUP BY old HAVING COUNT(*) > 1 LIMIT 1"):  # noqa: S608  # nosec B608 # as above
+            raise
+        # Every other map matches on a key both schemas keep unique, so this is a store whose unique index is gone, not a user's data.
+        raise MergeError(
+            sentence.said(
+                "one row of the backup matches two rows here ({table}), so it cannot be said which it is; nothing was imported",
+                table=sentence.judged(name.removeprefix("map_")),
+            )
+        ) from None
 
 
 # --------------------------------------------------------------------------- #
@@ -8391,6 +8403,70 @@ def _merge_law_format_changes(con, batch_id) -> DomainResult:
     return fc
 
 
+#: More watches than this in one backup were not made by a person: refused by name, before their keys are held in memory.
+_WATCHES_MAX = 100_000
+
+
+def _refuse_unreadable_watches(con) -> None:
+    held, ids, whole = con.execute(
+        "SELECT COUNT(*), COUNT(DISTINCT id), COALESCE(SUM(typeof(id) = 'integer'), 0) FROM inc.watches"
+    ).fetchone()
+    if held > _WATCHES_MAX:
+        raise MergeError(sentence.said("the backup lists {n} watches, more than this app reads from one backup", n=sentence.judged(int(held))))
+    if ids != held or whole != held:
+        raise MergeError("the backup's watches do not each have a number of their own, so their history cannot be placed")
+
+
+def _watch_keys(con, schema: str) -> dict[bytes, list[tuple]]:
+    """Every watch of one side by name, each as (id, then its keys from the narrowest to the widest). Digests, never the texts: a backup
+    is not trusted, so neither the size of what it wrote there nor bytes that are no text may stop the import."""
+    def mark(*parts) -> bytes:
+        h = hashlib.blake2b(digest_size=16)
+        for part in parts:
+            h.update(b"-" if part is None else b"%d:" % len(part) + part)
+        return h.digest()
+
+    out: dict[bytes, list[tuple]] = {}
+    for wid, name, query, filters, made, threshold, window, saved_only in con.execute(
+        "SELECT id, CAST(name AS BLOB), CAST(COALESCE(query,'') AS BLOB), CAST(NULLIF(filters,'') AS BLOB), CAST(created_at AS BLOB),"  # noqa: S608  # nosec B608 # ``schema`` is one of two literals
+        " CAST(CAST(threshold AS NUMERIC) AS BLOB), CAST(CAST(window_days AS NUMERIC) AS BLOB), CAST(threshold AS NUMERIC) <= 0"
+        f" FROM {schema}.watches ORDER BY id"
+    ):
+        same = (query, filters, b"saved" if saved_only else b"fires")
+        out.setdefault(mark(name), []).append((wid, mark(*same, made), mark(*same, threshold, window), mark(*same)))
+    return out
+
+
+def _watch_homes(con) -> dict[int, int | None]:
+    """Which watch here each incoming watch IS, or None when it becomes a new one. Never two incoming watches to one, never one to two.
+
+    The name decides (the 2026-08-03 ruling below) while one watch on each side holds it. Nothing makes a name unique, though (every
+    search saved with filters only is first called "Filtered search"): once either library holds SEVERAL watches of a name, the name no
+    longer says which one is meant. An incoming one is then the watch of that name with its own query and filters, and one no watch here
+    equals in those is a watch of its own; a saved search (threshold 0, it never fires) is never a watch that fires. Among several that
+    qualify: the one made at the same time, then the one with the same threshold and window, then any not taken yet, in id order."""
+    here = _watch_keys(con, "main")
+    homes: dict[int, int | None] = {}
+    for name, rows in _watch_keys(con, "inc").items():
+        local = here.get(name, [])
+        homes.update((r[0], None) for r in rows)
+        if len(rows) == 1 and len(local) == 1:
+            homes[rows[0][0]] = local[0][0]
+            continue
+        taken: set[int] = set()
+        for key in (1, 2, 3):
+            free: dict[bytes, list[int]] = {}
+            for m in reversed(local):
+                if m[0] not in taken:
+                    free.setdefault(m[key], []).append(m[0])
+            for r in rows:
+                if homes[r[0]] is None and free.get(r[key]):
+                    home = free[r[key]].pop()
+                    homes[r[0]] = home
+                    taken.add(home)
+    return homes
+
+
 def _merge_watches(con, batch_id, results) -> None:
     """The user's saved watch conditions and the history of when they fired.
 
@@ -8406,27 +8482,29 @@ def _merge_watches(con, batch_id, results) -> None:
     These are hand-authored content -- a saved condition is something the user wrote, not
     something the app can recompute -- and a fresh-install restore dropped them entirely.
     """
+    _refuse_unreadable_watches(con)
+    homes = _watch_homes(con)
+    con.execute("DROP TABLE IF EXISTS temp.map_watches")
+    con.execute('CREATE TEMP TABLE "map_watches" (old INTEGER PRIMARY KEY, new INTEGER NOT NULL)')
+    con.executemany("INSERT INTO temp.map_watches (old, new) VALUES (?, ?)", [(o, n) for o, n in homes.items() if n is not None])
     w = DomainResult()
-    w.duplicate = _count(
-        con,
-        "SELECT COUNT(*) FROM inc.watches i"
-        " WHERE EXISTS (SELECT 1 FROM watches m WHERE m.name = i.name)",
-    )
+    w.duplicate = _count(con, "SELECT COUNT(*) FROM temp.map_watches")
     # Local wins, the merge's standing policy: a watch that already exists here keeps ITS
-    # query/threshold/window. The incoming differences are reported rather than applied.
-    for row in _q(
-        con,
-        "SELECT i.name, i.query, m.query FROM inc.watches i"  # nosec B608 # table/column names come from the app's OWN fixed schema maps (design doc D3), never input
-        " JOIN watches m ON m.name = i.name"
-        " WHERE COALESCE(i.query,'') <> COALESCE(m.query,'')"
-        f" LIMIT {_SAMPLE_LIMIT}",
-    ):
-        w.conflicts.append({"name": row[0], "incoming_query": row[1], "local_query": row[2]})
-    w.conflict = _count(
-        con,
-        "SELECT COUNT(*) FROM inc.watches i JOIN watches m ON m.name = i.name"
-        " WHERE COALESCE(i.query,'') <> COALESCE(m.query,'')",
+    # query/filters/threshold/window. A difference in what it searches, or in whether it fires at all, is reported rather than
+    # applied; another threshold or window alone is not reported.
+    other_kind = "(CAST(i.threshold AS NUMERIC) <= 0) IS NOT (m.threshold <= 0)"   # a saved search against a watch that fires
+    other_filters = "COALESCE(i.filters,'') <> COALESCE(m.filters,'')"
+    differs = (
+        " FROM inc.watches i JOIN temp.map_watches mw ON mw.old = i.id JOIN watches m ON m.id = mw.new"
+        f" WHERE COALESCE(i.query,'') <> COALESCE(m.query,'') OR {other_filters} OR {other_kind}"
     )
+    for row in _q(con, "SELECT CAST(i.name AS BLOB), CAST(i.query AS BLOB), CAST(m.query AS BLOB),"  # noqa: S608  # nosec B608 # module literals only
+                       f" {other_filters}, {other_kind}{differs} LIMIT {_SAMPLE_LIMIT}"):
+        name, theirs, ours = (None if t is None else bytes(t).decode("utf-8", "replace") for t in row[:3])
+        w.conflicts.append({"name": name, "incoming_query": theirs, "local_query": ours,
+                            **{k: True for k, on in (("filters_differ", row[3]), ("kind_differs", row[4])) if on}})
+    w.conflict = _count(con, "SELECT COUNT(*)" + differs)
+    before = con.execute("SELECT COALESCE(MAX(id), 0) FROM main.watches").fetchone()[0]
     w.new = _insert_tracked(
         con, batch_id, "watches",
         "INSERT INTO main.watches (name, query, threshold, window_days, enabled, created_at,"
@@ -8436,18 +8514,18 @@ def _merge_watches(con, batch_id, results) -> None:
         # 1146): meaningless against this corpus's ids, so a merged watch starts with none and counts all it matches
         " i.last_evaluated_at, i.last_matched_at, NULL, i.filters"
         " FROM inc.watches i"
-        " WHERE NOT EXISTS (SELECT 1 FROM watches m WHERE m.name = i.name)",
+        " WHERE i.id NOT IN (SELECT old FROM temp.map_watches) ORDER BY i.id",
     )
     results["watches"] = w
+    # The ones just added, in the order they were added: each new row is the home of the incoming watch it came from.
+    added = [r[0] for r in _q(con, f"SELECT id FROM main.watches WHERE id > {int(before)} ORDER BY id")]  # noqa: S608  # nosec B608 # an integer
+    con.executemany("INSERT INTO temp.map_watches (old, new) VALUES (?, ?)",
+                    list(zip(sorted(o for o, n in homes.items() if n is None), added, strict=True)))
 
     # Follows the watch ruling with no separate decision: once a watch has a stable
     # cross-corpus identity, a firing is identified by (that watch, when it fired).
     # ``matched_at`` is a real event timestamp, so two genuine firings of one watch are
     # never the same row, and re-importing the same backup collapses correctly.
-    _build_map(
-        con, "map_watches",
-        "SELECT i.id, m.id FROM inc.watches i JOIN watches m ON m.name = i.name",
-    )
     wm = DomainResult()
     wm_key = "t.watch_id = mw.new AND t.matched_at IS i.matched_at"
     wm.duplicate = _count(
