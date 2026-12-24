@@ -2100,15 +2100,12 @@ Official **figures** are not here at all — they are data, so they live under
     `./install.sh --uninstall` or the **“Uninstall Open Omniscience”** desktop icon the
     installer creates next to the two app launchers.
     The modes that delete the app folder delete it only when it is the app's own install folder
-    (it holds the app's `install.sh`, its code and a `pyproject.toml` naming `open-omniscience`, and no
-    installed package's metadata at its top; it is not, and does not sit in, a folder named `site-packages`
-    or `dist-packages`; it is not, does not hold and does not sit in the installation or packages folders of
-    the Python running the app, its own `.venv` and the installer's bundled Python that `.venv` was built on
-    (`.python-runtime`, `.python-x64`) aside; and it is not and does not hold your home folder or a
-    drive's root). Other Python installations or environments on the computer are not looked for: one you
-    placed inside the app folder is deleted with it. Otherwise the folder is kept (and the virtualenv in it
-    too, unless the folder holds the app's own files and was kept only for sitting in or holding the running
-    Python's installation folder), and the preview and the result say why (while the app is
+    (it holds the app's `install.sh`, its code and a `pyproject.toml` naming `open-omniscience`, and is
+    not, nor holds, a Python packages folder or another Python environment, nor sits inside a Python
+    installation's folder, nor is or holds your home folder or a drive's root). Otherwise the folder is
+    kept (and the virtualenv in it too, unless the folder holds the app's own files, is not, does not sit
+    in and does not hold a Python packages folder, and is not and does not hold your home folder or a
+    drive's root), and the preview and the result say why (while the app is
     locked there is no preview: the result says it). A `.venv` that is a link is removed as a link: the
     virtualenv it points to goes only when it is inside the app folder being deleted. If you
     installed the app with pip from a wheel or source archive on the Releases page, remove it with
@@ -2117,13 +2114,6 @@ Official **figures** are not here at all — they are data, so they live under
     The uninstall never crosses into another disk: anything inside a folder it removes that is on another disk or file system,
     a mount point, or on Windows a junction or volume mount point, is kept untouched, and the preview and the uninstall log name it (0.7, row 1289).
     Your data folder and columnar store themselves are wiped in Secure mode wherever they are, even on another disk, as you chose them.
-    `./install.sh --uninstall` (and its desktop icon) and `install.ps1 -Uninstall` follow the same rule (0.7, row 1305): in the
-    virtualenv, the bundled Windows interpreter and the data folder you choose to delete, anything on another disk, a mount
-    point (on Linux, from the system's mount table), on Windows a junction or volume mount point, and anything whose identity
-    cannot be read is kept with the folders holding it, a link is removed as a link, and the script lists what it kept and why
-    at the end. A data folder that is itself a link (or on Windows a junction) is not followed: the folder it leads to is kept.
-    The app folder itself is never removed by them; to delete it by hand, check first that nothing in it is yours or is a disk
-    mounted there, since a plain `rm -rf` goes into those (on Linux `rm -rf --one-file-system` stops at them).
     On Windows a OneDrive placeholder, a deduplicated or a compressed file counts as an ordinary file: a Secure overwrite of a
     cloud-synced file may reach only the local copy, and copies already synced to the cloud are not touched.
     If you choose a mode that also wipes your data, that erase runs after the app has stopped and records what it did in `.open-omniscience-uninstall.log` in your home folder. It too is complete only when no other program has the database open: the log says when another program still had it open, or when the erase could not check (it never can on Windows). A program that has the database open but holds no lock on it at that moment cannot be seen, so the check can miss it.
