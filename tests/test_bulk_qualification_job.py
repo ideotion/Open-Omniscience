@@ -14,8 +14,8 @@ from __future__ import annotations
 import re
 import uuid
 from contextlib import contextmanager
-from types import SimpleNamespace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy.orm import sessionmaker

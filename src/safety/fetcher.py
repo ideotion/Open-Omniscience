@@ -34,7 +34,12 @@ from src.ingest import (
     kill_switch_active,
 )
 from src.ingest.fetch_verdict import KILL_SWITCH_REFUSAL
-from src.ingest.ssrf_guard import BlockedConnectTarget, connect_scope, names_at_proxy, refuse_local_through_proxy
+from src.ingest.ssrf_guard import (
+    BlockedConnectTarget,
+    connect_scope,
+    names_at_proxy,
+    refuse_local_through_proxy,
+)
 from src.monitoring.secret_scrub import record_text
 from src.safety.settings import GENERIC_USER_AGENT, SafetySettings, load_settings
 from src.safety.transport_watch import TransportStopped, TransportWatch, current_run  # noqa: F401 - TransportStopped re-exported for the downloads
@@ -921,11 +926,10 @@ def following_fetcher(owner: str) -> EthicalFetcher:
     key = _transport_key(s)
     with _FOLLOWING_LOCK:
         held = _FOLLOWING.get(owner)
-        watch = held[1].transport_watch if held is not None else None
         if getattr(s, "read_failed", False) and held is not None:
-            watch.bind(s)  # the setting could not be read: this fetcher refuses from now on, whatever it was built with (row 1349)
+            held[1].transport_watch.bind(s)  # the setting could not be read: this fetcher refuses from now on, whatever it was built with (row 1349)
             return held[1]
-        if held is None or held[0] != key or (watch.latched and not getattr(s, "store_unreadable", False)):
+        if held is None or held[0] != key or (held[1].transport_watch.latched and not getattr(s, "store_unreadable", False)):
             # Once stopped it never goes on; when the settings read again, a fresh one is built under them (as ``following_session``).
             held = (key, _fetcher_for(s))
             _FOLLOWING[owner] = held

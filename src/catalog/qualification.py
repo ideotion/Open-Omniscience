@@ -2267,7 +2267,12 @@ def run_qualification_pass(
     trial_errors = 0
     deferred = 0
     if fetcher is not None:
-        from src.ingest import kill_switch_active, kill_switch_engaged_since, kill_switch_epoch, transport_stopped
+        from src.ingest import (
+            kill_switch_active,
+            kill_switch_engaged_since,
+            kill_switch_epoch,
+            transport_stopped,
+        )
 
         started = time.monotonic()
         # R728 C: judged from what is stored, so no request is made for them and no budget, pause or

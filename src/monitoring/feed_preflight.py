@@ -31,7 +31,13 @@ from pathlib import Path
 from urllib.parse import urlparse
 from urllib.robotparser import RobotFileParser
 
-from src.ingest import EthicalFetcher, _host_netloc, kill_switch_engaged_since, kill_switch_epoch, transport_stopped
+from src.ingest import (
+    EthicalFetcher,
+    _host_netloc,
+    kill_switch_engaged_since,
+    kill_switch_epoch,
+    transport_stopped,
+)
 from src.ingest.fetch_verdict import is_kill_switch_refusal
 from src.monitoring.preflight import MODE_CHANGED_STOP
 from src.monitoring.secret_scrub import log_failure, record_text

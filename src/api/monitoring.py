@@ -18,7 +18,11 @@ from src.api.ingestion import get_fetcher
 from src.database.models import Source
 from src.database.session import get_db
 from src.ingest import EthicalFetcher, kill_switch_engaged_since, kill_switch_epoch
-from src.ingest.fetch_verdict import KILL_SWITCH_REFUSAL, is_kill_switch_refusal, is_transport_change_refusal
+from src.ingest.fetch_verdict import (
+    KILL_SWITCH_REFUSAL,
+    is_kill_switch_refusal,
+    is_transport_change_refusal,
+)
 from src.monitoring.anomaly import volume_anomalies
 from src.monitoring.health import check_source
 

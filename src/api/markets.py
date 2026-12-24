@@ -282,7 +282,12 @@ def import_all_feeds(
     the feed the Stop cut and the ones after it are not results and not failures;
     ``skipped_offline`` (present only then) says how many were not answered (R377).
     """
-    from src.ingest import kill_switch_active, kill_switch_engaged_since, kill_switch_epoch, stopped_by_field
+    from src.ingest import (
+        kill_switch_active,
+        kill_switch_engaged_since,
+        kill_switch_epoch,
+        stopped_by_field,
+    )
     from src.markets.csv_feeds import import_feed
     from src.markets.feed_catalog import feeds_for_category
 

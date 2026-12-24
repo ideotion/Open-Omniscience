@@ -1104,7 +1104,7 @@ def clear_kill_switch_unless_engaged_since(epoch: int) -> bool:
     the switch again) -- never between them.
     """
     with _KILL_EPOCH_LOCK:
-        if _LAST_ENGAGED > epoch:
+        if epoch < _LAST_ENGAGED:
             return False
         _KILL.clear()
         return True

@@ -147,7 +147,12 @@ def refresh_due(
     when the kill switch is engaged (returns ``skipped_offline`` = number due). One bad
     subscription is recorded in ``last_status`` and never breaks the others.
     """
-    from src.ingest import kill_switch_active, kill_switch_engaged_since, kill_switch_epoch, stopped_by_field
+    from src.ingest import (
+        kill_switch_active,
+        kill_switch_engaged_since,
+        kill_switch_epoch,
+        stopped_by_field,
+    )
     from src.stats import fetch as statfetch
     from src.stats.store import store_figures
 

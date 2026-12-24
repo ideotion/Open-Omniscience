@@ -67,7 +67,12 @@ def _step_done(step: str) -> bool:
 
 
 def _run_step(step: str, fn) -> None:
-    from src.ingest import fetch_mode_changed_since, kill_switch_active, kill_switch_engaged_since, kill_switch_epoch
+    from src.ingest import (
+        fetch_mode_changed_since,
+        kill_switch_active,
+        kill_switch_engaged_since,
+        kill_switch_epoch,
+    )
 
     rec: dict[str, Any] = {"step": step, "at": datetime.now(UTC).isoformat(timespec="seconds")}
     epoch = kill_switch_epoch()  # the step's window (R617, R614): a Stop pressed, or pressed and cleared again, inside it
