@@ -99,7 +99,7 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
     # row 1365: ``_ask_stoppable`` hands an exception from its thread to the waiting caller, which raises it unchanged (as src/api/llm.py's)
     "src/osm/block_read.py": {"the caught exception 'exc' is used outside a scrubbing call": 1},
     # row 1365: ``ReadNotStarted.kind``, one of the module's own fixed words for why a read did not start; never the exception's text
-    "src/osm/read_job.py": {"the caught exception 'exc' is used outside a scrubbing call": 3},
+    "src/osm/read_job.py": {"the caught exception 'exc' is used outside a scrubbing call": 2},
     # R689 (1): ``_await_unless_stopped`` hands a queued generation's exception from its thread to the waiting caller, which
     # raises it unchanged, exactly as a direct call would; it reads no text, stores nothing and logs nothing
     "src/api/llm.py": {"the caught exception 'exc' is used outside a scrubbing call": 1},

@@ -701,7 +701,7 @@ def test_a_version_the_store_cannot_hold_is_kept_as_not_known():
 
 def test_a_work_folder_that_is_a_link_is_refused_and_what_it_leads_to_is_left_alone(osm_lane_dir, tmp_path_factory):
     outside = tmp_path_factory.mktemp("outside")
-    (outside / "ZZZ-nodes.ids").write_text("keep")
+    (outside / "ZZZ-nodes.ids").write_text("keep", encoding="utf-8")
     try:
         (osm_lane_dir / "osm_work").symlink_to(outside, target_is_directory=True)
     except OSError:
@@ -709,12 +709,12 @@ def test_a_work_folder_that_is_a_link_is_refused_and_what_it_leads_to_is_left_al
     with pytest.raises(B.ReadRefused, match="is a link"):
         B.read_country(_file(osm_lane_dir), "ZZ")
     B.forget("ZZZ")
-    assert [p.name for p in outside.iterdir()] == ["ZZZ-nodes.ids"] and (outside / "ZZZ-nodes.ids").read_text() == "keep"
+    assert [p.name for p in outside.iterdir()] == ["ZZZ-nodes.ids"] and (outside / "ZZZ-nodes.ids").read_text(encoding="utf-8") == "keep"
 
 
 def test_a_link_in_the_work_folder_is_replaced_and_never_written_through(osm_lane_dir, small_pieces):
     mine = osm_lane_dir / "mine.txt"
-    mine.write_text("keep")
+    mine.write_text("keep", encoding="utf-8")
     work = osm_lane_dir / "osm_work"
     work.mkdir()
     try:
@@ -722,7 +722,7 @@ def test_a_link_in_the_work_folder_is_replaced_and_never_written_through(osm_lan
     except OSError:
         pytest.skip("this system does not let the test make a link")
     B.read_country(_file(osm_lane_dir), "ZZ")
-    assert mine.read_text() == "keep"
+    assert mine.read_text(encoding="utf-8") == "keep"
 
 
 # --------------------------------------------------------------------------- #
