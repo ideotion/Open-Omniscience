@@ -44,7 +44,7 @@ import logging
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, defer, object_session
 
-from src.database.models import Article, LawDocument, Source
+from src.database.models import Article, LawDocument, LawRevision, Source
 from src.database.source_lookup import source_for_domain
 from src.database.write import is_integrity_error
 from src.monitoring.secret_scrub import log_failure
@@ -78,32 +78,57 @@ def law_canonical_url(doc: LawDocument) -> str:
     return doc.url if shared is not None else official
 
 
+def _own_hashes(session: Session, doc: LawDocument) -> set[str]:
+    """The hashes of every text this law was ever read with: how an article is known to be this law's."""
+    seen = {h for (h,) in session.query(LawRevision.content_hash).filter(LawRevision.document_id == doc.id)}
+    return {h for h in seen | {doc.baseline_hash, doc.last_hash} if h}
+
+
+def _article_at(session: Session, url: str) -> tuple[Article, bool] | None:
+    """The article at this address, and whether it is filed under a law source."""
+    found = session.query(Article, Source.domain).outerjoin(Source, Source.id == Article.source_id).filter(Article.canonical_url == url).first()
+    if found is None:
+        return None
+    domain = found[1] or ""
+    return found[0], domain.startswith("law.") and domain.endswith(".local")
+
+
+def law_article_key(session: Session, doc: LawDocument) -> str:
+    """Where this law's library copy is kept: :func:`law_canonical_url`, except that a copy already at the address the app reads stays
+    there, and an ordinary article saved at the official address (a page the collector or the reader kept) is never written over."""
+    key = law_canonical_url(doc)
+    if key == doc.url:
+        return key
+    here = _article_at(session, doc.url)
+    if here is not None and here[1]:
+        return doc.url
+    official = _article_at(session, key)
+    if official is not None and not official[1] and official[0].hash not in _own_hashes(session, doc):
+        return doc.url
+    return key
+
+
 def _library_copy(session: Session, doc: LawDocument, url: str) -> Article | None:
     """This law's own article, under its key; or, where the key moved off a shared official address, the article left there if
-    it is this law's (its title), which then takes the new key. Nothing is indexed again for that: its words are the same."""
-    art = session.query(Article).filter(Article.canonical_url == url).first()
-    if art is not None and url == doc.url and art.title != doc.title:
+    it holds this law's text, which then takes the new key. Nothing is indexed again for that: its words are the same."""
+    found = _article_at(session, url)
+    if found is not None and found[1] and url == doc.url and found[0].hash not in _own_hashes(session, doc):
         # The address this law is read at was another law's official one, and that law's article sits here: it moves to its own.
-        other = (
-            session.query(LawDocument).options(defer(LawDocument.baseline_text), defer(LawDocument.latest_text))
-            .filter(LawDocument.official_url == url, LawDocument.url != url, LawDocument.title == art.title).first()
-        )
-        if other is not None and session.query(Article.id).filter(Article.canonical_url == other.url).first() is None:
-            art.url = art.canonical_url = other.url
-            session.commit()
-            return None
-    if art is not None or not doc.official_url or url == doc.official_url:
-        return art
-    left = (
-        session.query(Article)
-        .join(Source, Source.id == Article.source_id)
-        .filter(Article.canonical_url == doc.official_url, Article.title == doc.title, Source.domain == _law_domain(doc.jurisdiction))
-        .first()
-    )
-    if left is not None:
-        left.url = left.canonical_url = url
-        session.commit()
-    return left
+        others = session.query(LawDocument).options(defer(LawDocument.baseline_text), defer(LawDocument.latest_text))
+        for other in others.filter(LawDocument.official_url == url, LawDocument.url != url):
+            if found[0].hash in _own_hashes(session, other) and _article_at(session, other.url) is None:
+                found[0].url = found[0].canonical_url = other.url
+                session.commit()
+                return None
+    official = (doc.official_url or "").strip()
+    if found is not None or not official or url == official:
+        return found[0] if found is not None else None
+    left = _article_at(session, official)
+    if left is None or not left[1] or left[0].hash not in _own_hashes(session, doc):
+        return None
+    left[0].url = left[0].canonical_url = url
+    session.commit()
+    return left[0]
 
 
 def ensure_law_source(session: Session, jurisdiction: str) -> Source:
@@ -172,7 +197,7 @@ def upsert_law_corpus_article(
 ) -> dict:
     """Upsert ONE law document's newest text as a corpus Article and index it.
 
-    Keyed on :func:`law_canonical_url`; idempotent on the content hash
+    Keyed on :func:`law_article_key`; idempotent on the content hash
     (unchanged text is skipped — no duplicate Article, no re-index). Routes
     through the SINGLE ``index_article`` hook so laws get keywords +
     When×Where×Who exactly like any scraped article.
@@ -181,7 +206,7 @@ def upsert_law_corpus_article(
     if not text:
         return {"document_id": doc.id, "status": "skipped-no-text"}
     content_hash = hashlib.sha256(text.encode()).hexdigest()
-    url = law_canonical_url(doc)
+    url = law_article_key(session, doc)
 
     art = _library_copy(session, doc, url)
     created = False

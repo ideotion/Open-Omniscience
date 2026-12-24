@@ -578,11 +578,11 @@ def register_documents(
                 # document itself is healed.
                 if row.language:
                     from src.database.models import Article
-                    from src.law.corpus import law_canonical_url
+                    from src.law.corpus import law_article_key
 
                     art = (
                         session.query(Article)
-                        .filter(Article.canonical_url == law_canonical_url(row))
+                        .filter(Article.canonical_url == law_article_key(session, row))
                         .first()
                     )
                     if art is not None and art.language != row.language:

@@ -29,6 +29,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from array import array
 from collections import OrderedDict
 from datetime import date
 from typing import Any
@@ -48,12 +49,13 @@ _CHUNK = 900
 #: From this many law texts on, a window's share is kept in memory for a while. Measured 2026-12-24 on 10,000 synthetic laws of 200
 #: words: 2.4 s a window, and one Home read asks for six; below it the read is not worth a cache that could be wrong.
 MEMO_FROM_TEXTS = 500
-#: What is kept: the least recently read window goes first, past this many windows or this many words in all (about 150 bytes a
-#: word). Two minutes, because a re-analysis of the library rewrites the laws' words without saying so here.
+#: What is kept: the least recently read window goes first, past this many windows or this many words in all (20 bytes a word: 6,155
+#: synthetic laws put about 200,000 words in a window). Two minutes, because a re-analysis of the library rewrites the laws' words without saying so here.
 _MEMO_WINDOWS = 12
-_MEMO_WORDS = 400_000
+_MEMO_WORDS = 1_500_000
 _MEMO_S = 120.0
-_MEMO: OrderedDict[tuple, tuple[float, dict[int, tuple[int, int]]]] = OrderedDict()
+_MEMO: OrderedDict[tuple, tuple[float, tuple[array, array, array]]] = OrderedDict()
+_TOP: dict[tuple, tuple[float, int]] = {}
 _MEMO_LOCK = threading.Lock()
 _GENERATION = 0
 
@@ -64,6 +66,7 @@ def forget_window_counts() -> None:
     with _MEMO_LOCK:
         _GENERATION += 1
         _MEMO.clear()
+        _TOP.clear()
 
 
 def law_sources_select():
@@ -86,14 +89,34 @@ def dated_by_day(article_id_column: Any):
     return not_counted(article_id_column) & not_a_law_text(article_id_column)
 
 
+def _newest_law_mention(session, base: tuple, ids: list[int]) -> int:
+    """The newest mention id of the law texts, kept as long as the windows are. A store built past it holds every law mention, so its
+    share is the same whatever ordinary articles arrive afterwards."""
+    from src.database.derived_views import KeywordMentionRead
+
+    generation = _GENERATION
+    with _MEMO_LOCK:
+        kept = _TOP.get(base)
+    if kept is not None and time.monotonic() - kept[0] < _MEMO_S:
+        return kept[1]
+    top = 0
+    for i in range(0, len(ids), _CHUNK):
+        found = session.query(func.max(KeywordMentionRead.id)).filter(KeywordMentionRead.article_id.in_(ids[i : i + _CHUNK])).scalar()
+        top = max(top, int(found or 0))
+    with _MEMO_LOCK:
+        if generation == _GENERATION:
+            _TOP.clear()
+            _TOP[base] = (time.monotonic(), top)
+    return top
+
+
 def law_window_counts(
     session, *, lo: date, hi: date, max_mention_id: int | None = None, deadline: float | None = None
 ) -> dict[int, tuple[int, int]]:
     """``{keyword_id: (mentions, articles)}`` the law texts put in the INCLUSIVE day range ``[lo, hi]``.
 
     Read article by article through the mentions' ``article_id`` index, never by scanning the window's days: the law texts are few
-    beside a news library. With none it is one index probe; the dict is shared between calls
-    and never changed by a caller. ``max_mention_id`` leaves out the mentions a store built up to
+    beside a news library. With none it is one index probe. ``max_mention_id`` leaves out the mentions a store built up to
     that id does not hold. ``deadline`` (``time.monotonic()``) raises :class:`src.database.query.ReadBudgetExceeded`."""
     from src.analytics.corpus_epoch import get_corpus_epoch
     from src.database.derived_views import KeywordMentionRead
@@ -103,13 +126,17 @@ def law_window_counts(
     ids = [int(i) for (i,) in session.execute(law_ids_select())]
     key = None
     if len(ids) >= MEMO_FROM_TEXTS:
-        key = (str(session.get_bind().url), get_corpus_epoch(session), len(ids), max(ids), lo, hi, max_mention_id)
+        base = (str(session.get_bind().url), get_corpus_epoch(session), len(ids), max(ids))
+        if max_mention_id is not None and max_mention_id >= _newest_law_mention(session, base, ids):
+            max_mention_id = None  # nothing to leave out
+        key = (*base, lo, hi, max_mention_id)
         with _MEMO_LOCK:
             kept = _MEMO.get(key)
             if kept is not None:
                 _MEMO.move_to_end(key)
         if kept is not None and time.monotonic() - kept[0] < _MEMO_S:
-            return kept[1]
+            kids, mentions_of, articles_of = kept[1]
+            return dict(zip(kids, zip(mentions_of, articles_of, strict=True), strict=True))
     out: dict[int, tuple[int, int]] = {}
     # coalesce(x, x) keeps the planner from walking the DATE index instead: every other article's mentions are on those days.
     day = func.coalesce(KeywordMentionRead.observed_on, KeywordMentionRead.observed_on, type_=Date)
@@ -127,10 +154,11 @@ def law_window_counts(
             held = out.get(int(kid), (0, 0))
             out[int(kid)] = (held[0] + int(mentions or 0), held[1] + int(articles or 0))
     if key is not None:
+        packed = array("q", out), array("q", (m for m, _ in out.values())), array("i", (a for _, a in out.values()))
         with _MEMO_LOCK:
             if generation == _GENERATION:
-                _MEMO[key] = (time.monotonic(), out)
-            while len(_MEMO) > _MEMO_WINDOWS or (len(_MEMO) > 1 and sum(len(v[1]) for v in _MEMO.values()) > _MEMO_WORDS):
+                _MEMO[key] = (time.monotonic(), packed)
+            while len(_MEMO) > _MEMO_WINDOWS or (len(_MEMO) > 1 and sum(len(v[1][0]) for v in _MEMO.values()) > _MEMO_WORDS):
                 _MEMO.popitem(last=False)
     return out
 

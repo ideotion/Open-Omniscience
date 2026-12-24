@@ -14,7 +14,7 @@ import time
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
-from sqlalchemy import event
+from sqlalchemy import event, func
 from sqlalchemy.orm import sessionmaker
 
 from src.analytics import (
@@ -245,8 +245,14 @@ def test_a_kept_share_is_dropped_when_a_law_is_read(pair, monkeypatch):
     law_slice.forget_window_counts()
     (_, s), _ = pair
     today = date.today()
-    first = law_slice.law_window_counts(s, lo=today, hi=today)
-    assert law_slice.law_window_counts(s, lo=today, hi=today) is first, "the second read of one window is the kept one"
+    newest = s.query(func.max(KeywordMention.id)).scalar()
+    first = law_slice.law_window_counts(s, lo=today, hi=today, max_mention_id=newest)
+    with monkeypatch.context() as again:
+        again.setattr(law_slice, "not_counted", lambda c: pytest.fail("read again"))
+        assert law_slice.law_window_counts(s, lo=today, hi=today, max_mention_id=newest) == first
+        assert law_slice.law_window_counts(s, lo=today, hi=today, max_mention_id=newest + 500) == first, "news that came since changes no law"
+    assert not law_slice.law_window_counts(s, lo=today, hi=today, max_mention_id=1).keys() - first.keys()
+    assert law_slice.law_window_counts(s, lo=today, hi=today, max_mention_id=0) == {}, "a store that has read none of them takes none off"
     _law(s, "more")
     assert sum(m for m, _ in law_slice.law_window_counts(s, lo=today, hi=today).values()) > sum(m for m, _ in first.values())
     law_slice.forget_window_counts()

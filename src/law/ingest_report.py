@@ -127,9 +127,9 @@ def law_ingest_report(session: Session) -> dict:
     # One query for the law corpus articles, keyed by canonical URL, rather than one per
     # document: the article rows carry full text, and pulling them one at a time is the
     # per-row codec cost this codebase has been bitten by before.
-    from src.law.corpus import law_canonical_url
+    from src.law.corpus import law_article_key
 
-    urls = {law_canonical_url(d): d.id for d in docs}
+    urls = {law_article_key(session, d): d.id for d in docs}
     dated: dict[int, object] = {}
     if urls:
         rows = (

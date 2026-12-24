@@ -13,9 +13,16 @@ Pure: this module reads bytes it is given and opens nothing.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 from urllib.parse import urlsplit
+
+
+def _plain(text: str) -> str:
+    """One line of visible text, at most 512 characters: no control or direction character a file could hide in a title."""
+    line = " ".join(text.split())[:2048]
+    return "".join(c for c in line if unicodedata.category(c) not in ("Cc", "Cf"))[:512].strip()
 
 
 class ListRefusal(ValueError):
@@ -61,13 +68,14 @@ class Collection:
 #: How a German title says what it is: the FIRST of these words decides ("Verordnung zur Durchführung des ...gesetzes" is a
 #: regulation). The list itself states no kind. Measured on the 6,155 titles of 2026-12: 14 carry none of these words.
 _DE_KIND_RE = re.compile(
-    r"(?P<regulation>\w*verordnung\w*|\w*anordnung\w*|\w*bekanntmachung\w*|\w*satzung\b|\w*richtlinien?\b|\w*erla(?:ß|ss)\b"
+    # \b first: without it a title of one very long word costs the square of its length, and the whole app waits
+    r"\b(?:(?P<regulation>\w*verordnung\w*|\w*anordnung\w*|\w*bekanntmachung\w*|\w*satzung\b|\w*richtlinien?\b|\w*erla(?:ß|ss)\b"
     r"|\w*entscheidung\w*|\w*beschlu(?:ß|ss)\b|\w*vorschrift\w*|\w*formel\w*"
     # an "-ordnung" is an act (Zivilprozessordnung, Insolvenzordnung) except for these, issued under one
     r"|\w*(?:wahl|approbations|gebühren|prüfungs|ausbildungs|geschäfts|haus|betriebs|signal|kosten|straßen-|verkehrs-|zulassungs-"
     r"|untersuchungs|lotsen|geheimschutz)ordnung\w*)"
     r"|(?P<act>\w*gesetz(?:e|es|buch|buches|bücher)?\b|\w*ordnung\b)"
-    r"|(?P<treaty>\w*abkommen\w*|\w*vertrag\w*|\w*übereinkommen\w*|\w*vereinbarung\w*|\w*protokoll\w*|\w*konvention\w*)",
+    r"|(?P<treaty>\w*abkommen\w*|\w*vertrag\w*|\w*übereinkommen\w*|\w*vereinbarung\w*|\w*protokoll\w*|\w*konvention\w*))",
     re.IGNORECASE,
 )
 
@@ -102,7 +110,7 @@ def parse_gii_toc(data: bytes) -> ParsedList:
     laws: dict[str, ListedLaw] = {}
     unreadable = 0
     for item in root:
-        title = " ".join((item.findtext("title") or "").split())
+        title = _plain(item.findtext("title") or "")
         try:
             parts = urlsplit((item.findtext("link") or "").strip())
         except ValueError:  # an address that is none, such as an unclosed bracket
@@ -113,7 +121,7 @@ def parse_gii_toc(data: bytes) -> ParsedList:
             unreadable += 1
             continue
         key = m.group(1)
-        laws.setdefault(key, ListedLaw(key, title[:512], f"https://{_GII_HOST}/{key}/xml.zip", german_kind(title)))
+        laws.setdefault(key, ListedLaw(key, title, f"https://{_GII_HOST}/{key}/xml.zip", german_kind(title)))
     if not laws:
         raise ListRefusal("the publisher's list names no law this app can read")
     return ParsedList(tuple(laws.values()), unreadable)

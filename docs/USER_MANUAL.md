@@ -3436,8 +3436,8 @@ the list was read. A law that could not be read is shown with the reason and is 
 later, then after longer and longer waits, up to a month. A law that leaves the list is kept, and the page does not say that it was repealed.
 
 This app's readers were tested on copies of this publisher's files, never on its live site. Until you
-have read a first law, treat this as untested. A library restored on another computer asks the
-publisher for nothing until you start collecting there.
+have read a first law, treat this as untested. A library restored from a backup on another
+computer collects nothing until you start collecting there.
 
 ### How tracking works (reuses the Wikipedia engine)
 

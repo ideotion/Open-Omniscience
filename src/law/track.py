@@ -481,13 +481,11 @@ def _ingest_to_corpus(session, doc: LawDocument, extractor) -> None:
 
 
 def _lost_its_copy(session, doc: LawDocument) -> bool:
-    """Did another law with the same official address take over this one's library article (row 1373)? Then its own key, the
-    address the app reads, holds none, and this unchanged poll gives the law its article back."""
-    from src.law.corpus import law_canonical_url
+    """Has this law's key no article? Another law with the same official address took it over (row 1373), or the text was stored and
+    the library copy failed or the app was closed in between. Then this unchanged poll gives the law its article back."""
+    from src.law.corpus import law_article_key
 
-    key = law_canonical_url(doc)
-    if not doc.official_url or key == doc.official_url.strip():
-        return False
+    key = law_article_key(session, doc)
     return session.query(Article.id).filter(Article.canonical_url == key).first() is None
 
 
@@ -532,7 +530,9 @@ def _got_no_answer(detail: str) -> bool:
     return _no_answer_text(detail) and not _network_seen_working()
 
 
-def track_document(session, fetcher, doc: LawDocument, *, extractor=None, move_to: str | None = None, only_format: str | None = None) -> dict:
+def track_document(
+    session, fetcher, doc: LawDocument, *, extractor=None, move_to: str | None = None, only_format: str | None = None, redirect_scope=None
+) -> dict:
     """Fetch one tracked legal document and record a baseline or a change. Honest status.
 
     On a successful baseline / change / revert (and a first-time backfill on an
@@ -546,6 +546,7 @@ def track_document(session, fetcher, doc: LawDocument, *, extractor=None, move_t
     :func:`_move_format`); the batch trackers read it from ``previous_urls`` once per pass.
     ``only_format`` (``"gii"``) refuses anything that format's own reader did not read: a law collected in number is never
     stored from a web page, so an error page cannot become one (:mod:`src.law.collect`).
+    ``redirect_scope`` is the fetcher's: which addresses a redirect may lead to.
     """
     from src.ingest import (
         CrawlDelayDeferred,
@@ -580,7 +581,8 @@ def track_document(session, fetcher, doc: LawDocument, *, extractor=None, move_t
         # keep_bytes so the PDF extractor sees the real bytes (the text decode
         # destroys them). Both are additive — a fetcher double without keep_bytes
         # simply won't set raw_content, and the HTML path is unchanged.
-        result = fetcher.fetch(doc.url, require_html=False, keep_bytes=True)
+        kept_to = {} if redirect_scope is None else {"redirect_scope": redirect_scope}
+        result = fetcher.fetch(doc.url, require_html=False, keep_bytes=True, **kept_to)
     # BEFORE FetchError, which it inherits from: a deferral is not a failure (S04-13 S2, Q1013 = a).
     except CrawlDelayDeferred as exc:
         doc.last_checked_at = prior_checked_at

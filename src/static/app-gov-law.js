@@ -1330,8 +1330,8 @@
         failed.map((k) => `${esc(_lawOutcomeWords(k, t))} <b>${esc(n(b.failures[k]))}</b>`).join(" · "))}</p>`);
       if (b.collecting) {
         const paused = b.paused_until && new Date(b.paused_until) > new Date();
-        parts.push(`<p><span class="pill ok">${esc(t("collecting"))}</span> ${esc(b.waiting
-          ? tf("{n} chosen laws are still to be read, at most {per} in each collection pass.", { n: n(b.waiting), per: n(b.per_pass) })
+        parts.push(`<p><span class="pill ok">${esc(t("collecting"))}</span> ${esc(!_lawScopeCount(b, b.scope) ? t("No law is chosen yet. Pick laws in the search below, or choose something else to collect.")
+          : b.waiting ? tf("{n} chosen laws are still to be read, at most {per} in each collection pass.", { n: n(b.waiting), per: n(b.per_pass) })
           : t("Every chosen law is held. Each one is read again about once a month, the list every week."))}</p>`);
         if (paused) parts.push(`<p class="card-caveat">${ooLabelHtml(esc(tf("Paused until {date}", { date: fmtDateTime(b.paused_until) })), text(b.pause_reason || ""))}</p>`);
       }
@@ -1387,6 +1387,7 @@
       const b = ((_lawCollect || {}).collections || []).find((x) => x.key === key), sel = $(`law-scope-${key}`), msg = $("law-collect-msg");
       if (!b || !sel) return;
       const scope = sel.value, what = sel.options[sel.selectedIndex].textContent;
+      if (!_lawScopeCount(b, scope)) { ooLive(msg, () => t("No law is chosen yet. Pick laws in the search below, or choose something else to collect.")); return; }
       // The one moment to ask (#14f): from here on every pass sends requests with no further click.
       if (!confirm(what + "\n\n" + _govTf("Collect laws from {host}? While this stays on, every collection pass asks this site for up to {per} laws until the {n} you chose are held. Then each law is read again about once a month and the list every week. The site sees your address, or the proxy's, each time.",
         { host: b.host, per: fmtNum(b.per_pass || 0, 0), n: fmtNum(_lawScopeCount(b, scope), 0) }))) return;

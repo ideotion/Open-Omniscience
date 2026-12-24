@@ -3284,8 +3284,8 @@ lagi sehari kemudian, lalu setelah jeda yang makin lama, paling lama sebulan. Un
 bahwa itu dicabut.
 
 Pembaca aplikasi ini diuji pada salinan berkas penerbit ini, belum pernah pada situs aslinya. Sampai Anda
-membaca undang-undang pertama, anggap ini belum teruji. Pustaka yang dipulihkan di komputer lain tidak
-meminta apa pun dari penerbit sampai Anda mulai mengumpulkan di sana.
+membaca undang-undang pertama, anggap ini belum teruji. Pustaka yang dipulihkan dari cadangan di komputer lain tidak
+mengumpulkan apa pun sampai Anda mulai mengumpulkan di sana.
 
 ### Cara kerja pelacakan (memakai ulang mesin Wikipedia)
 

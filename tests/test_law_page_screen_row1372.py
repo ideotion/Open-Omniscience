@@ -184,15 +184,14 @@ def test_two_laws_on_one_official_address_are_two_articles(db):
 
 
 def test_the_copy_the_second_law_had_taken_over_goes_back_to_it_and_the_first_gets_its_own(db):
-    """A store the fault already touched: one article under the shared address, titled after the last law tracked."""
+    """A store the fault already touched: one article under the shared address, holding the last law tracked."""
     portal = "https://www.legifrance.test"
-    a = _doc(db, url=f"{portal}/codes/civil", title="Code civil", official_url=portal)
-    track_document(db, _Site(ACT), a)
-    art = db.query(Article).one()
-    art.title = "Code pénal"
+    second = _Site(ACT.replace("liberty", "a trial"))
     b = _doc(db, url=f"{portal}/codes/penal", title="Code pénal", official_url=portal)
-    db.commit()
-    track_document(db, _Site(ACT.replace("liberty", "a trial")), b)
+    track_document(db, second, b)
+    art = db.query(Article).one()
+    a = _doc(db, url=f"{portal}/codes/civil", title="Code civil", official_url=portal)
+    assert track_document(db, second, b)["status"] == "unchanged"
     assert db.query(Article).one().id == art.id and art.canonical_url == b.url
     track_document(db, _Site(ACT), a)
     assert {x.title: x.canonical_url for x in db.query(Article).all()} == {"Code civil": a.url, "Code pénal": b.url}

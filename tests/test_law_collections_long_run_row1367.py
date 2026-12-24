@@ -9,17 +9,19 @@ counted as the whole law; a broken address in the list ended every later pass wi
 
 from __future__ import annotations
 
+import hashlib
 from collections import Counter
 from datetime import timedelta
 
 import pytest
 from sqlalchemy import event
 
-from src.database.models import Article, LawDocument
+from src.database.models import Article, LawDocument, Source
 from src.ingest import FetchFailed, RobotsDisallowed
 from src.law import collect
 from src.law.corpus import sync_law_to_corpus
 from src.law.lists import parse_gii_toc
+from src.versioned.store import create_lane, lane_session
 from tests.test_law_collections_row1367 import BDSG, GG, HOST, KEY, T0, _on, _Site, db  # noqa: F401 - db is the fixture
 
 
@@ -162,3 +164,162 @@ def test_starting_with_thousands_of_collected_laws_reads_none_of_their_texts(db)
     finally:
         event.remove(LawDocument, "load", _seen)
     assert loaded and not [u for u in loaded if u.startswith(f"{HOST}/x")]
+
+
+# ---------------------------------------------------------------- the second review
+
+
+def test_a_library_from_the_version_before_opens_the_page_and_starts_nothing(db):  # noqa: F811
+    """Its law.db exists without the two tables: no error, no write, and reading the list adds them."""
+    from sqlalchemy import inspect, text
+
+    from src.api import law_collections as api
+    from src.api.law import law_documents
+
+    create_lane("law")
+    with lane_session("law") as lane:
+        for table in ("law_list_entries", "law_collections"):
+            lane.execute(text(f"DROP TABLE {table}"))
+    assert collect.report(db)["collections"][0]["listed"] is None
+    assert law_documents(jurisdiction=None, db=db) is not None and collect.collected_ids(db) == set() and collect.entries(db, KEY)["total"] == 0
+    site = _Site()
+    assert collect.collect_due(db, site, now=T0) == {} and site.asked == []
+    for call in (lambda: collect.start(KEY, "all"), lambda: collect.pick(KEY, "gg", True)):
+        with pytest.raises(collect.CollectError):
+            call()
+    api.stop_law_collection(KEY, db=db)
+    with lane_session("law") as lane:
+        assert not inspect(lane.connection()).has_table("law_collections")
+    assert collect.read_list(site, KEY, now=T0)["status"] == "read" and collect.report(db)["collections"][0]["listed"] == 16
+
+
+def test_a_law_whose_library_copy_failed_gets_it_at_the_next_reading(db, monkeypatch):  # noqa: F811
+    site = _on(db, "picked")
+    collect.pick(KEY, "gg", True)
+    with monkeypatch.context() as broken:
+        broken.setattr("src.law.corpus.sync_law_to_corpus", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("database is locked")))
+        collect.collect_due(db, site, now=T0)
+    assert db.query(LawDocument).one().baseline_text and db.query(Article).count() == 0
+    db.query(LawDocument).update({"last_checked_at": T0})
+    db.commit()
+    collect.collect_due(db, site, now=T0 + timedelta(days=31))
+    assert db.query(Article).one().canonical_url == f"{HOST}/gg/"
+
+
+def test_two_laws_of_one_title_at_one_address_keep_a_copy_each(db):  # noqa: F811
+    from tests.test_law_page_screen_row1372 import ACT
+    from tests.test_law_page_screen_row1372 import _Site as _Page
+
+    a = LawDocument(jurisdiction="fr", title="Code civil", url="https://api.test/civil", official_url="https://gov.test/civil", watched=True)
+    db.add(a)
+    db.commit()
+    one, two = _Page(ACT), _Page(ACT.replace("liberty", "a trial"))
+    from src.law.track import track_document as collect_track
+
+    collect_track(db, one, a)
+    b = LawDocument(jurisdiction="fr", title="Code civil", url="https://gov.test/civil", watched=True)
+    db.add(b)
+    db.commit()
+    for _ in range(3):
+        collect_track(db, two, b)
+        collect_track(db, one, a)
+    held = {x.canonical_url: x.content for x in db.query(Article)}
+    assert set(held) == {a.url, b.url} and "a trial" in held[b.url] and "a trial" not in held[a.url]
+
+
+def test_an_article_the_reader_saved_at_the_publishers_page_is_left_as_it_is(db):  # noqa: F811
+    web = Source(name="Site", domain="www.gesetze-im-internet.de")
+    db.add(web)
+    db.flush()
+    db.add(Article(url=f"{HOST}/gg/", canonical_url=f"{HOST}/gg/", source_id=web.id, title="My page", content="kept text", hash="mine"))
+    db.commit()
+    site = _on(db, "picked")
+    collect.pick(KEY, "gg", True)
+    for days in (0, 31, 62):
+        collect.collect_due(db, site, now=T0 + timedelta(days=days))
+        db.query(LawDocument).update({"last_checked_at": T0 + timedelta(days=days)})
+        db.commit()
+    arts = {x.canonical_url: x for x in db.query(Article)}
+    assert set(arts) == {f"{HOST}/gg/", _law("gg")}
+    assert (arts[f"{HOST}/gg/"].title, arts[f"{HOST}/gg/"].content, arts[f"{HOST}/gg/"].source_id) == ("My page", "kept text", web.id)
+
+
+def test_a_section_added_by_hand_keeps_its_library_copy(db):  # noqa: F811
+    site = _on(db, "picked")
+    collect.pick(KEY, "gg", True)
+    title = next(e["title"] for e in collect.entries(db, KEY)["entries"] if e["key"] == "gg")
+    text = "Art 1 only. " * 40
+    db.add(LawDocument(jurisdiction="de", title=title, url=f"{HOST}/gg/art_1.html", official_url=f"{HOST}/gg/", watched=True,
+                       baseline_text=text, latest_text=text, baseline_hash=hashlib.sha256(text.encode()).hexdigest()))
+    db.commit()
+    sync_law_to_corpus(db, db.query(LawDocument).one())
+    collect.collect_due(db, site, now=T0)
+    assert text in {x.content for x in db.query(Article)} and db.query(Article).count() == 2
+
+
+def test_every_request_stays_on_the_publishers_own_host_over_https(db):  # noqa: F811
+    from src.law.lane_models import LawListEntry
+
+    site = _on(db, "picked")
+    scopes = []
+    real = site.fetch
+    site.fetch = lambda url, *, redirect_scope, **kw: (scopes.append(redirect_scope), real(url, **kw))[1]
+    collect.pick(KEY, "gg", True)
+    collect.read_list(site, KEY, now=T0)
+    collect.collect_due(db, site, now=T0)
+    assert len(scopes) == 2 and not hasattr(LawListEntry, "url"), "no address is stored that a changed file could turn elsewhere"
+    for allowed in scopes:
+        assert allowed(f"{HOST}/gg/xml.zip")
+        for other in ("https://other.example/gg/xml.zip", "http://www.gesetze-im-internet.de/gg/xml.zip", "https://x@www.gesetze-im-internet.de/", "nonsense"):
+            assert not allowed(other)
+
+
+@pytest.mark.parametrize("leftover", [True, False])
+def test_what_a_crash_left_is_cleared_and_what_a_person_added_is_not(db, leftover):  # noqa: F811
+    site = _on(db, "picked")
+    collect.pick(KEY, "bgb", True)
+    title = next(e["title"] for e in collect.entries(db, KEY)["entries"] if e["key"] == "bgb")
+    db.add(LawDocument(jurisdiction="de", title=title, url=_law("bgb"), official_url=f"{HOST}/bgb/" if leftover else None,
+                       consolidated=leftover, watched=False, last_checked_at=T0 if leftover else None))
+    db.commit()
+    collect.collect_due(db, site, now=T0)
+    assert site.asked == [_law("bgb")] and db.query(LawDocument).count() == (0 if leftover else 1)
+
+
+def test_laws_never_asked_for_come_before_the_ones_that_failed(db, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(collect, "FAILURES_IN_A_ROW", 99)
+    site = _on(db, "all")
+    collect.collect_due(db, site, now=T0, limit=12)
+    first = list(site.asked)
+    site.asked.clear()
+    collect.collect_due(db, site, now=T0 + timedelta(days=2), limit=5)
+    assert len(first) == 12 and not set(site.asked[:4]) & set(first) and site.asked[4] in first
+
+
+def test_a_hostile_title_costs_no_time_and_hides_nothing():
+    import time
+
+    from src.law.lists import german_kind
+
+    began = time.monotonic()
+    assert german_kind("a" * 200_000) == "other"
+    long = "b" * 60_000
+    body = f"<items><item><title>Gesetz\u202e\u2066 über\u0085 {long}</title><link>{HOST}/x/xml.zip</link></item></items>"
+    law = parse_gii_toc(body.encode()).laws[0]
+    assert time.monotonic() - began < 5 and law.title.startswith("Gesetz über b") and len(law.title) <= 512 and law.kind == "act"
+
+
+def test_the_near_identical_laws_card_and_the_ingest_report_leave_collected_laws_out(db):  # noqa: F811
+    from src.briefing.producers import model_legislation
+    from src.law.ingest_report import law_ingest_report
+
+    text = " ".join(f"word{i} of the act" for i in range(200))
+    for j in ("de", "fr"):
+        db.add(LawDocument(jurisdiction=j, title=f"T {j}", url=f"https://{j}.test/a", watched=False, baseline_text=text, latest_text=text))
+    db.commit()
+    assert model_legislation(db) == []
+    report = law_ingest_report(db)
+    assert (report["documents"], report["not_watched"]) == (0, 2)
+    db.query(LawDocument).update({"watched": True})
+    db.commit()
+    assert len(model_legislation(db)) == 1

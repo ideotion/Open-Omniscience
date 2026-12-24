@@ -3287,8 +3287,8 @@ depois após esperas cada vez maiores, de até um mês. Uma
 lei que sai da lista é mantida, e a página não diz que foi revogada.
 
 Os leitores deste aplicativo foram testados com cópias dos arquivos deste editor, nunca com o site real.
-Até você ler uma primeira lei, considere isto não testado. Uma biblioteca restaurada em outro computador
-não pede nada ao editor até você começar a coletar lá.
+Até você ler uma primeira lei, considere isto não testado. Uma biblioteca restaurada de um backup em outro computador
+não coleta nada até você começar a coletar lá.
 
 ### Como funciona o acompanhamento (reaproveita o motor da Wikipedia)
 

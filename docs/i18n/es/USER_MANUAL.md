@@ -3340,7 +3340,7 @@ después, y luego tras esperas cada vez más largas, de hasta un mes. Una ley qu
 
 Los lectores de esta aplicación se probaron con copias de los archivos de este editor, nunca con su
 sitio real. Hasta que haya leído una primera ley, considérelo sin probar. Una biblioteca restaurada en
-otro ordenador no pide nada al editor hasta que empiece a recopilar allí.
+otro ordenador desde una copia de seguridad no recopila nada hasta que empiece a recopilar allí.
 
 ### Cómo funciona el seguimiento (reutiliza el motor de Wikipedia)
 

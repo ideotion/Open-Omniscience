@@ -271,7 +271,7 @@ class LawCollection(LaneBase):
 
 
 class LawListEntry(LaneBase):
-    """One law the publisher's list names: its address and title as listed, and how the last attempt to read it ended.
+    """One law the publisher's list names: its key (which gives its address) and title as listed, and how the last attempt to read it ended.
 
     Whether a law is HELD is not stored here: that is the library's own fact (``law_documents``), and a copy would go stale the
     day the document is deleted.
@@ -284,7 +284,6 @@ class LawListEntry(LaneBase):
     #: The publisher's own name for the law (Germany: the folder in its address).
     entry_key: Mapped[str] = mapped_column(String(200), nullable=False)
     title: Mapped[str] = mapped_column(String(512), nullable=False)
-    url: Mapped[str] = mapped_column(String(1000), nullable=False)
     #: ``act`` | ``regulation`` | ``treaty`` | ``other``, read from the title where the list states no kind.
     kind: Mapped[str] = mapped_column(String(16), nullable=False, default="other")
     first_listed_at: Mapped[datetime] = mapped_column(LaneUTCDateTime, nullable=False)

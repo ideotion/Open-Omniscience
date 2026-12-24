@@ -558,6 +558,7 @@ def _windowed(
 ) -> tuple[dict[int, int], int] | None:
     """The serve behind :func:`windowed_counts` and :func:`windowed_kept_counts`: ``(kept, groups)`` or ``None``."""
     from src.database.maintenance import StatementTimeout, deadline_expired
+    from src.database.query import ReadBudgetExceeded
 
     if deadline is not None and time.monotonic() >= deadline:
         return None  # trending's own budget is spent: its live path reports the window as over budget
@@ -640,7 +641,10 @@ def _windowed(
         # rebuild), so their share of the window is taken off here, before ``keep`` is asked, and a keyword only laws use leaves it.
         from src.analytics.law_slice import law_window_counts
 
-        laws = law_window_counts(session, lo=lo, hi=hi, max_mention_id=m)  # as far as the counts above were read
+        try:
+            laws = law_window_counts(session, lo=lo, hi=hi, max_mention_id=m, deadline=deadline)  # as far as the counts above were read
+        except ReadBudgetExceeded:
+            return None  # over trending's own budget, as above
         out: dict[int, int] = {}
         groups = 0
         seen_live: set[int] = set()

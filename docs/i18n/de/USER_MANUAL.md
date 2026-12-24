@@ -3298,7 +3298,7 @@ und die Seite behauptet nicht, es sei aufgehoben.
 
 Die Leseprogramme dieser App wurden an Kopien der Dateien dieses Herausgebers getestet, nie an seiner
 echten Website. Bis Sie ein erstes Gesetz eingelesen haben, gilt das als ungetestet. Eine auf einem
-anderen Computer wiederhergestellte Bibliothek fragt beim Herausgeber nichts an, bis Sie dort das
+anderen Computer aus einer Sicherung wiederhergestellte Bibliothek sammelt nichts, bis Sie dort das
 Sammeln starten.
 
 ### Wie die Verfolgung funktioniert (nutzt den Wikipedia-Motor erneut)

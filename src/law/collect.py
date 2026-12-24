@@ -12,7 +12,7 @@ Two steps, each behind the operator's own click and the one consent popup (invar
 
 A law collected here is an ordinary tracked law (``law_documents``: versions, sections, reader, search) with ``watched`` off: this
 module asks for it again, about once a month, and the daily tracking of laws picked one by one never sees it. So a library restored
-on another machine asks a publisher for nothing until collecting is turned on there.
+from a backup on another machine collects nothing until collecting is turned on there.
 
 WHAT IS COUNTED. "held of listed": laws whose text is in the library, over the laws the publisher's list named on the day it was read.
 A law the list stops naming keeps its text and is said to be no longer listed, never repealed. A law that could not be read keeps
@@ -24,11 +24,12 @@ from __future__ import annotations
 import hashlib
 import logging
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
-from sqlalchemy import func, select
+from sqlalchemy import func, inspect, select
 from sqlalchemy.orm import Session
 
 from src.database.models import LawDocument
@@ -67,6 +68,26 @@ class CollectError(ValueError):
 
 def _now() -> datetime:
     return datetime.now(UTC)
+
+
+def _has_lists() -> bool:
+    """Was a list ever read here? A law.db written by an earlier version exists without these two tables, and only
+    :func:`read_list` adds them: until then there is no collection, and nothing is written to find that out."""
+    if not lane_exists("law"):
+        return False
+    with lane_session("law") as lane:
+        found = inspect(lane.connection())
+        return all(found.has_table(t.__tablename__) for t in (LawCollection, LawListEntry))
+
+
+def _on_host(coll: Collection) -> Callable[[str], bool]:
+    """Keeps a request, and every redirect it is answered with, on the publisher the operator agreed to ask, over https."""
+
+    def allowed(url: str) -> bool:
+        parts = urlsplit(url)
+        return parts.scheme == "https" and parts.netloc.lower() == coll.host
+
+    return allowed
 
 
 def _definition(key: str) -> Collection:
@@ -121,7 +142,7 @@ def read_list(fetcher, key: str, *, now: datetime | None = None) -> dict:
         return {"status": "error", "detail": detail}
 
     try:
-        result = fetcher.fetch(coll.list_url, require_html=False, keep_bytes=True)
+        result = fetcher.fetch(coll.list_url, require_html=False, keep_bytes=True, redirect_scope=_on_host(coll))
     except CrawlDelayDeferred as exc:
         return {"status": "deferred", "detail": record_text(exc)}  # the host asked us to wait: not a failure, nothing recorded
     except (RobotsDisallowed, RobotsUnavailable) as exc:
@@ -132,6 +153,8 @@ def read_list(fetcher, key: str, *, now: datetime | None = None) -> dict:
         return failed(record_text(exc, limit=250), pause=PAUSE_NO_ANSWER)
     raw = getattr(result, "raw_content", None)
     data = bytes(raw) if raw is not None else str(result.content or "").encode()
+    with lane_session("law") as lane:
+        _row(lane, key).list_tried_at = stamp  # before it is parsed: a file that ends the app is not asked for again at the next start
     try:
         parsed = coll.parse(data)
     except ListRefusal as exc:
@@ -153,10 +176,10 @@ def read_list(fetcher, key: str, *, now: datetime | None = None) -> dict:
         for law in parsed.laws:
             entry = entries.pop(law.key, None)
             if entry is None:
-                lane.add(LawListEntry(collection_key=key, entry_key=law.key, title=law.title, url=law.url, kind=law.kind, first_listed_at=stamp))
+                lane.add(LawListEntry(collection_key=key, entry_key=law.key, title=law.title, kind=law.kind, first_listed_at=stamp))
                 added += 1
                 continue
-            entry.title, entry.url, entry.kind, entry.unlisted_at = law.title, law.url, law.kind, None
+            entry.title, entry.kind, entry.unlisted_at = law.title, law.kind, None
         gone = 0
         for entry in entries.values():
             if entry.unlisted_at is None:
@@ -175,7 +198,7 @@ def start(key: str, scope: str, *, now: datetime | None = None) -> None:
     _definition(key)
     if scope not in SCOPES:
         raise CollectError("Choose what to collect: acts and codes, everything listed, or only the laws you pick.")
-    if not lane_exists("law"):
+    if not _has_lists():
         raise CollectError("Read the publisher's list first.")
     with lane_session("law") as lane:
         row = _row(lane, key)
@@ -187,7 +210,7 @@ def start(key: str, scope: str, *, now: datetime | None = None) -> None:
 def stop(key: str) -> None:
     """Turn collecting off. What was collected stays; nothing more is asked of the publisher."""
     _definition(key)
-    if lane_exists("law"):
+    if _has_lists():
         with lane_session("law") as lane:
             _row(lane, key).collecting = False
 
@@ -196,7 +219,7 @@ def pick(key: str, entry_key: str, picked: bool) -> None:
     """Pick one listed law, or take the pick back. Asks nothing of the network: a picked law is read once collecting is on."""
     _definition(key)
     entry = None
-    if lane_exists("law"):
+    if _has_lists():
         with lane_session("law") as lane:
             entry = lane.execute(
                 select(LawListEntry).where(LawListEntry.collection_key == key, LawListEntry.entry_key == entry_key)
@@ -262,7 +285,7 @@ def _queue(session: Session, coll: Collection, row: LawCollection, entries: list
     for e in entries:
         if e.unlisted_at is not None or not _in_scope(e.kind, e.picked, row.scope):
             continue
-        item = (e.entry_key, e.title, e.url)
+        item = (e.entry_key, e.title, coll.law_url(e.entry_key))  # never an address read back from the file: always this publisher
         have = held.get(e.entry_key)
         asked = _aware(e.asked_at)
         failed = asked is not None and e.outcome not in (None, "held")
@@ -270,7 +293,7 @@ def _queue(session: Session, coll: Collection, row: LawCollection, entries: list
             continue
         if have is None:
             out.append(((2, 0, asked) if failed else (0, int(not e.picked), first, e.id), item))
-        elif not have["watched"] and have["url"] == e.url and (failed or have["checked_at"] is None or now - have["checked_at"] >= REREAD_EVERY):
+        elif not have["watched"] and have["url"] == item[2] and (failed or have["checked_at"] is None or now - have["checked_at"] >= REREAD_EVERY):
             out.append(((2 if failed else 1, 0, asked if failed else have["checked_at"] or first), item))
     return [item for _order, item in sorted(out, key=lambda x: x[0])]
 
@@ -281,7 +304,8 @@ def _collect_one(session: Session, fetcher, coll: Collection, item: tuple[str, s
 
     entry_key, title, url = item
     doc = session.query(LawDocument).filter(LawDocument.url == url).first()
-    ours = doc is None or (not doc.watched and doc.last_checked_at is None)  # or left by a pass that a crash ended
+    # or left by a pass that a crash ended: a row in every way like the ones made below, so never one a person added
+    ours = doc is None or (not doc.watched and doc.title == title and doc.official_url == coll.page_url(entry_key) and bool(doc.consolidated))
     if doc is None:
         doc = LawDocument(
             jurisdiction=coll.jurisdiction, country=coll.country, language=coll.language, title=title, url=url,
@@ -291,7 +315,7 @@ def _collect_one(session: Session, fetcher, coll: Collection, item: tuple[str, s
         session.commit()
     doc_id = doc.id
     try:
-        return track_document(session, fetcher, doc, extractor=extractor, only_format=coll.act_format)
+        return track_document(session, fetcher, doc, extractor=extractor, only_format=coll.act_format, redirect_scope=_on_host(coll))
     finally:
         session.rollback()  # whatever a failure left half done; a good read has committed already
         left = session.get(LawDocument, doc_id)
@@ -378,7 +402,7 @@ def collect_due(
 ) -> dict:
     """Read a few laws for every collection that is on. ``{}`` when none is. Rides the law step of a collection pass, so
     ``auto_track_law`` off stops it too."""
-    if not lane_exists("law"):
+    if not _has_lists():
         return {}
     with lane_session("law") as lane:
         on = [k for (k,) in lane.execute(select(LawCollection.key).where(LawCollection.collecting.is_(True))) if k in COLLECTIONS]
@@ -430,7 +454,7 @@ def report(session: Session) -> dict:
             "list_tried_at": None, "list_error": None, "paused_until": None, "pause_reason": None, "listed": None,
         }
         out.append(block)
-        if not lane_exists("law"):
+        if not _has_lists():
             continue
         with lane_session("law") as lane:
             row = lane.execute(select(LawCollection).where(LawCollection.key == coll.key)).scalar_one_or_none()
@@ -478,7 +502,7 @@ def report(session: Session) -> dict:
 def entries(session: Session, key: str, *, q: str = "", state: str = "all", limit: int = 50, offset: int = 0) -> dict:
     """One page of a publisher's list. ``state``: all | held | missing | failed | unlisted."""
     coll = _definition(key)
-    if not lane_exists("law"):
+    if not _has_lists():
         return {"total": 0, "entries": []}
     held = held_documents(session, coll)
     words = q.casefold().split()
@@ -497,7 +521,7 @@ def entries(session: Session, key: str, *, q: str = "", state: str = "all", limi
             if not all(w in hay for w in words):
                 continue
             found.append({
-                "key": e.entry_key, "title": e.title, "kind": e.kind, "url": e.url, "page": coll.page_url(e.entry_key), "picked": bool(e.picked),
+                "key": e.entry_key, "title": e.title, "kind": e.kind, "url": coll.law_url(e.entry_key), "page": coll.page_url(e.entry_key), "picked": bool(e.picked),
                 "document_id": have["id"] if have else None, "outcome": e.outcome if failed else None, "detail": e.detail if failed else None,
                 "asked_at": _iso(e.asked_at), "unlisted_at": _iso(e.unlisted_at),
             })
@@ -510,7 +534,7 @@ def entries(session: Session, key: str, *, q: str = "", state: str = "all", limi
 def collected_ids(session: Session) -> set[int]:
     """The library's law documents that a collection keeps (read again by :func:`collect_due`, not by the daily tracking)."""
     out: set[int] = set()
-    if not lane_exists("law"):
+    if not _has_lists():
         return out
     for coll in COLLECTIONS.values():
         with lane_session("law") as lane:

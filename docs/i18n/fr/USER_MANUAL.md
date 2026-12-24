@@ -3399,7 +3399,7 @@ plus tard, puis après des attentes de plus en plus longues, jusqu'à un mois. U
 
 Les lecteurs de cette application ont été testés sur des copies des fichiers de cet éditeur, jamais sur
 son site réel. Tant que vous n'avez pas lu une première loi, considérez cela comme non testé. Une
-bibliothèque restaurée sur un autre ordinateur ne demande rien à l'éditeur tant que vous n'y lancez pas
+bibliothèque restaurée depuis une sauvegarde sur un autre ordinateur ne collecte rien tant que vous n'y lancez pas
 la collecte.
 
 ### Fonctionnement du suivi (réutilise le moteur Wikipédia)
