@@ -391,6 +391,48 @@ def sweep_remembered_destinations() -> int:
     return removed
 
 
+def sweep_neighbour_exports(dest: Path | str) -> list[str]:
+    """Row 1331: the build folders that interrupted exports left in the OTHER dated export folders beside ``dest``. Up to 0.6.0 such a
+    folder could hold the signing key and the annotations in clear, and nothing ever looked for it: each export makes its own dated folder.
+
+    One level deep, and only in folders that carry an export's own dated name. A build folder is removed only when its marker names a
+    dead process of THIS computer by its machine tag (the host name alone is not proof); nothing is followed through a link. Any other
+    one is left as it is and returned, to be named to the person, except one that a live export of this computer is using. Never raises."""
+    from src.backup.export_folder import is_export_folder_name
+
+    own = Path(dest).resolve()
+    if not is_export_folder_name(own.name):
+        return []
+    left: list[str] = []
+    for folder in _entries(own.parent):
+        if folder == own or not is_export_folder_name(folder.name) or not _sweepable_restore_staging(folder):
+            continue
+        for p in _entries(folder):
+            if not p.name.startswith(".bak-build-") or is_active_staging(p):
+                continue
+            if _sweepable_restore_staging(p):
+                state = _owner_state(p)
+                if state == "alive" or (state == "dead" and _names_this_machine(p) and _remove_staging_tree(p)):
+                    continue
+            left.append(str(p))
+    return left
+
+
+def _entries(folder: Path) -> list[Path]:
+    try:
+        return sorted(folder.iterdir())
+    except OSError:
+        return []
+
+
+def _names_this_machine(staging: Path) -> bool:
+    tag = _machine_tag()
+    try:
+        return tag is not None and json.loads((staging / _OWNER_MARKER).read_text(encoding="utf-8")).get("machine") == tag
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 _REMEMBERED_SWEEP_LOCK = threading.Lock()
 _REMEMBERED_SWEEP: threading.Thread | None = None
 
@@ -1473,12 +1515,42 @@ def collect_lane_members(tmp_dir: Path) -> list[tuple[MemberFile, dict[str, Any]
     return out
 
 
+@contextmanager
+def _private_staging() -> Iterator[Path]:
+    """The folder an export stages its small private members in: the signing keys, the annotations, the settings, the logs, the custody
+    log and the inner manifest. In the DATA folder, which holds them in the same form already, never on the destination, where a killed
+    export left them in clear and even a finished one had written them (row 1331). Removed when the export ends, whatever way; a kill's
+    leftover goes at the next start (its marker names a dead process), and the panic wipe covers its name."""
+    folder = make_restore_staging(data_dir(), ".bak-build-")
+    try:
+        with active_staging(folder):
+            write_owner_marker(folder)
+            yield folder
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+@contextmanager
+def _drive_staging(dest: Path) -> Iterator[Path]:
+    """The folder on the DESTINATION for what is too large for the data folder's drive: the copies of the library and of the
+    living-source stores, each keeping the encryption of the store it is made from. The destination is remembered before the folder is
+    made, whatever will be put in it, so the next start sweeps a kill's leftover (row 1331)."""
+    remember_snapshot_destination(dest)
+    folder = dest / f".bak-build-{secrets.token_hex(6)}"
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        with active_staging(folder):
+            write_owner_marker(folder)  # a crash's leftover is told from a live job's dir by its owner
+            yield folder
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def _collect_side_members(tmp_dir: Path) -> list[MemberFile]:
-    """Stage every non-corpus member into ``tmp_dir`` (small copies, stable while
-    they hash + encrypt). Custody is snapshotted PRESERVING its encryption state —
-    plaintext never touches disk at backup time. Keys are always included (the
+    """Stage every non-corpus member into ``tmp_dir``, a :func:`_private_staging` folder (small copies, stable while
+    they hash + encrypt). Custody is snapshotted PRESERVING its encryption state. Keys are always included (the
     volume backup is always encrypted; D2)."""
-    from src.backup.artifact import _ANNOTATIONS_DIR, _CUSTODY_DB, _KEYS_DIR, annotation_files
+    from src.backup.artifact import _ANNOTATIONS_DIR, _CUSTODY_DB, _KEYS_DIR, _store_bytes, annotation_files, preflight_free_space
     from src.backup.artifact import _LOG_FILES as LOG_FILES
     from src.backup.artifact import _STATE_FILES as STATE_FILES
     from src.database.connect import snapshot_preserving
@@ -1486,6 +1558,10 @@ def _collect_side_members(tmp_dir: Path) -> list[MemberFile]:
 
     base = data_dir()
     members: list[MemberFile] = []
+    ann, keys = base / _ANNOTATIONS_DIR, base / _KEYS_DIR
+    sources = [base / n for n in (*STATE_FILES, *LOG_FILES)] + (annotation_files(ann) if ann.is_dir() else [])  # never the held file (row 1079)
+    preflight_free_space(tmp_dir, _store_bytes(base / _CUSTODY_DB) + sum(p.stat().st_size for p in sources if p.exists()),
+                         what="volume backup", suggest_volume=False)
 
     custody_src = base / _CUSTODY_DB
     if custody_src.exists():
@@ -1511,11 +1587,9 @@ def _collect_side_members(tmp_dir: Path) -> list[MemberFile]:
         p = base / name
         if p.exists():
             _stage(f"logs/{name}", "logs", p)
-    ann = base / _ANNOTATIONS_DIR
     if ann.is_dir():
-        for p in annotation_files(ann):  # row 1079: never the held file
+        for p in annotation_files(ann):
             _stage(p.relative_to(base).as_posix(), "annotations", p)
-    keys = base / _KEYS_DIR
     if keys.is_dir():
         for p in sorted(keys.iterdir()):
             if p.is_file():
@@ -1915,11 +1989,9 @@ def write_stream_backup(
     notes.extend(pool_notes)
     resumed = bool(pool) and (dest / BUILDING_NAME).exists()
 
-    tmp_dir = dest / f".bak-build-{secrets.token_hex(6)}"
-    tmp_dir.mkdir(parents=True, exist_ok=True)
-    write_owner_marker(tmp_dir)  # a crash's leftover is told from a live job's dir by its owner
+    leftovers = sweep_neighbour_exports(dest)
     gate_held_s = 0.0
-    with active_staging(tmp_dir):
+    with _private_staging() as private_dir, _drive_staging(dest) as tmp_dir:
         try:
             st = _EmitState(
                 dest=dest,
@@ -1956,7 +2028,7 @@ def write_stream_backup(
             from src.reporting.evidence import load_or_create_signing_key
 
             load_or_create_signing_key()
-            side = side_members if side_members is not None else _collect_side_members(tmp_dir)
+            side = side_members if side_members is not None else _collect_side_members(private_dir)
             # Blobs ride the SAME emit path as any other member -- sliced, encrypted,
             # parity-covered, checksum-verified on reassembly -- so nothing about the
             # artifact's guarantees is special-cased for them. They are collected apart
@@ -2181,7 +2253,7 @@ def write_stream_backup(
             if seg_inv is not None:
                 notes.extend(seg_inv.notes())
             envelope = _build_envelope(members_out, src, stats, arev, notes, segments=seg_inv)
-            env_path = tmp_dir / "manifest.json"
+            env_path = private_dir / "manifest.json"
             env_path.write_text(
                 json.dumps(envelope, ensure_ascii=False, indent=1), encoding="utf-8"
             )
@@ -2275,6 +2347,7 @@ def write_stream_backup(
                 "snapshot_bytes": snap.bytes if snap is not None else None,
                 "wall_s": round(time.monotonic() - t0, 3),
                 "notes": notes,
+                "leftover_build_folders": leftovers,
             }
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)

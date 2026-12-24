@@ -232,7 +232,11 @@ def backup_inventory(session=None) -> dict:
             "dates": _count(ArticleMentionedDate),
             "keywords": _count(Keyword),
         }
+    from src.versioned.store import _corpus_is_encrypted
+
     return {
+        # Row 1331: False = the export dialog says that a temporary copy of the library may lie in clear on the drive while it runs.
+        "library_encrypted": _corpus_is_encrypted(),
         "corpus": corpus,  # articles, sources, dates, agenda, law, markets, annotations, settings…
         "members": members,
         # The flat per-member keys stay beside the list. They are what every existing

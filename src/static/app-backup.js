@@ -327,7 +327,11 @@
           ? `<div class="muted" style="margin-top:4px;font-size:11px;overflow-wrap:anywhere">${esc(t("A summary of these facts was written beside the backup:"))} <code dir="ltr">${esc(facts.summary_path)}</code></div>`
           : (facts.summary_error
             ? `<div style="color:var(--err);margin-top:4px;font-size:11px;overflow-wrap:anywhere">${esc(t("The backup is written, but its summary file could not be:"))} ${esc(facts.summary_error)}</div>`
-            : ""));
+            : "")) +
+        // Row 1331: build folders of earlier exports that the app left alone, each named.
+        ((facts.leftover_build_folders || []).length
+          ? `<div class="card-caveat" id="ux-export-left" style="margin-top:6px;overflow-wrap:anywhere">${esc(t("An earlier export left temporary files on this drive. The app did not delete them, because it cannot tell whether another computer is still using them. They may hold unencrypted files, your signing key and annotations among them. If no export is running, delete these folders yourself:"))}${facts.leftover_build_folders.map((p) => ` <code dir="ltr">${esc(p)}</code>`).join("")}</div>`
+          : "");
       // A listener, not an inline handler: the button is re-drawn on every repaint.
       const again = host.querySelector ? host.querySelector("[data-ux-complete]") : null;
       if (again) again.addEventListener("click", () => _uxCompleteExport(again));
@@ -399,6 +403,8 @@
       const box = document.getElementById("ux-checklist");
       if (!box || !inv) return;
       _uxInv = inv;
+      const plain = document.getElementById("ux-export-plain");
+      if (plain) plain.hidden = inv.library_encrypted !== false;
       const kept = {};
       for (const el of (keep ? Array.from(box.querySelectorAll("input[type=checkbox]")) : [])) {
         if (el.id) kept[el.id] = el.checked;
