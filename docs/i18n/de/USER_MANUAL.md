@@ -2264,8 +2264,10 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
     Eine Ausnahme ist ein voreingestellter Datenordner, der ein Link auf einen Ordner an anderer Stelle ist: Auch er
     verliert nur die Dateien und Ordner, die die Namen der App tragen. Hat diese Installation einen zweiten
     Datenordner mit einer Bibliothek darin, erreicht eine Löschung in der App nur den verwendeten Ordner, mit allem,
-    was der App darin gehört. Um beide zu löschen, öffnen Sie ein Terminal im Ordner der App und führen Sie
-    `.venv/bin/open-omniscience panic --both` aus (unter Windows `.venv\Scripts\open-omniscience panic --both`).
+    was der App darin gehört. Um beide zu löschen, beenden Sie die App, öffnen Sie ein Terminal im Ordner der App
+    und führen Sie `.venv/bin/open-omniscience panic --both` aus (unter Windows
+    `.venv\Scripts\open-omniscience panic --both`). Die Löschung beginnt sofort, ohne Rückfrage, und lässt sich
+    nicht rückgängig machen; ohne `--both` fragt der Befehl, welcher Ordner gelöscht werden soll.
     Unter Windows gilt ein OneDrive-Platzhalter, eine deduplizierte oder eine komprimierte Datei
     als gewöhnliche Datei: Das sichere Überschreiben einer mit der Cloud synchronisierten Datei
     erreicht möglicherweise nur die lokale Kopie, und bereits in die Cloud synchronisierte

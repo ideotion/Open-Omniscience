@@ -2363,9 +2363,10 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
     Un dossier de données par défaut qui est un lien vers un dossier situé ailleurs fait exception : lui aussi ne
     perd que les fichiers et dossiers qui portent les noms de l’application. Si cette installation a un second
     dossier de données contenant une bibliothèque, un effacement lancé dans l’application n’atteint que le dossier
-    utilisé, avec tout ce que l’application y a mis. Pour effacer les deux, ouvrez un terminal dans le dossier de
-    l’application et lancez `.venv/bin/open-omniscience panic --both` (sous Windows,
-    `.venv\Scripts\open-omniscience panic --both`).
+    utilisé, avec tout ce que l’application y a mis. Pour effacer les deux, quittez l’application, ouvrez un
+    terminal dans le dossier de l’application et lancez `.venv/bin/open-omniscience panic --both` (sous Windows,
+    `.venv\Scripts\open-omniscience panic --both`). L’effacement commence aussitôt, sans demander de confirmation,
+    et il est irréversible ; sans `--both`, la commande demande quel dossier effacer.
     Sous Windows, un fichier OneDrive à la demande, un fichier dédupliqué ou un fichier
     compressé compte comme un fichier ordinaire : l’écrasement sécurisé d’un fichier synchronisé
     avec le cloud peut n’atteindre que la copie locale, et les copies déjà synchronisées dans le

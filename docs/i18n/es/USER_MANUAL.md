@@ -2277,9 +2277,10 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
     La excepción es una carpeta de datos predeterminada que sea un enlace a una carpeta situada en otro lugar:
     también ella pierde solo los archivos y carpetas que llevan los nombres de la aplicación. Si esta instalación
     tiene una segunda carpeta de datos con una biblioteca dentro, un borrado hecho en la aplicación solo alcanza la
-    carpeta en uso, con todo lo que hay de la aplicación en ella. Para borrar las dos, abra un terminal en la
-    carpeta de la aplicación y ejecute `.venv/bin/open-omniscience panic --both` (en Windows,
-    `.venv\Scripts\open-omniscience panic --both`).
+    carpeta en uso, con todo lo que hay de la aplicación en ella. Para borrar las dos, cierre la aplicación, abra un
+    terminal en la carpeta de la aplicación y ejecute `.venv/bin/open-omniscience panic --both` (en Windows,
+    `.venv\Scripts\open-omniscience panic --both`). El borrado empieza de inmediato, sin pedir confirmación, y no se
+    puede deshacer; sin `--both`, la orden pregunta qué carpeta borrar.
     En Windows, un marcador de posición de OneDrive, un archivo deduplicado o uno comprimido
     cuentan como un archivo normal: es posible que la sobrescritura segura de un archivo
     sincronizado con la nube solo alcance la copia local, y las copias ya sincronizadas con la nube no se

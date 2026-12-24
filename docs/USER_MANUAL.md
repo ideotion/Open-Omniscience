@@ -2228,9 +2228,10 @@ Official **figures** are not here at all — they are data, so they live under
     kept outside the data folder, only the app's own files are wiped.
     A default data folder that is a link to a folder elsewhere is the exception: it too loses only the files and
     folders that carry the app's names. If this install has a second data folder with a library in it, an erase
-    inside the app reaches only the folder in use, with everything of the app inside it. To erase both, open a
-    terminal in the app's folder and run `.venv/bin/open-omniscience panic --both` (on Windows,
-    `.venv\Scripts\open-omniscience panic --both`).
+    inside the app reaches only the folder in use, with everything of the app inside it. To erase both, quit the
+    app, open a terminal in the app's folder and run `.venv/bin/open-omniscience panic --both` (on Windows,
+    `.venv\Scripts\open-omniscience panic --both`). It starts at once, without asking you to confirm, and cannot be
+    undone; without `--both`, it asks which folder to erase.
     On Windows a OneDrive placeholder, a deduplicated or a compressed file counts as an ordinary file: a Secure overwrite of a
     cloud-synced file may reach only the local copy, and copies already synced to the cloud are not touched.
     If you choose a mode that also wipes your data, that erase runs after the app has stopped and records what it did in `.open-omniscience-uninstall.log` in your home folder. It too is complete only when no other program has the database open: the log says when another program still had it open, or when the erase could not check (it never can on Windows). A program that has the database open but holds no lock on it at that moment cannot be seen, so the check can miss it.

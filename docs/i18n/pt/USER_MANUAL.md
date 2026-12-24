@@ -2230,8 +2230,10 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
     A exceção é uma pasta de dados padrão que seja um link para uma pasta em outro lugar: dela também só são
     apagados os arquivos e pastas que levam os nomes do app. Se esta instalação tem uma segunda pasta de dados com
     uma biblioteca dentro, um apagamento feito no app só alcança a pasta em uso, com tudo o que é do app dentro
-    dela. Para apagar as duas, abra um terminal na pasta do app e execute `.venv/bin/open-omniscience panic --both`
-    (no Windows, `.venv\Scripts\open-omniscience panic --both`).
+    dela. Para apagar as duas, feche o app, abra um terminal na pasta do app e execute
+    `.venv/bin/open-omniscience panic --both` (no Windows, `.venv\Scripts\open-omniscience panic --both`). O
+    apagamento começa na hora, sem pedir confirmação, e não pode ser desfeito; sem `--both`, o comando pergunta qual
+    pasta apagar.
     No Windows, um espaço reservado do OneDrive, um arquivo desduplicado ou um arquivo compactado conta como um arquivo
     comum: a sobrescrita do modo seguro em um arquivo sincronizado com a nuvem pode alcançar apenas a cópia local, e as
     cópias já sincronizadas com a nuvem não são tocadas.

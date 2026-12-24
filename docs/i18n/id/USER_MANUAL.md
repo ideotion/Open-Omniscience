@@ -2234,8 +2234,10 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
     Pengecualiannya adalah folder data bawaan yang berupa tautan ke folder di tempat lain: folder itu pun hanya
     kehilangan berkas dan folder yang memakai nama-nama aplikasi. Jika instalasi ini memiliki folder data kedua yang
     berisi pustaka, penghapusan di dalam aplikasi hanya menjangkau folder yang sedang dipakai, beserta semua milik
-    aplikasi di dalamnya. Untuk menghapus keduanya, buka terminal di folder aplikasi lalu jalankan
+    aplikasi di dalamnya. Untuk menghapus keduanya, tutup aplikasi, buka terminal di folder aplikasi lalu jalankan
     `.venv/bin/open-omniscience panic --both` (di Windows, `.venv\Scripts\open-omniscience panic --both`).
+    Penghapusan langsung dimulai tanpa meminta konfirmasi dan tidak dapat dibatalkan; tanpa `--both`, perintah itu
+    menanyakan folder mana yang akan dihapus.
     Di Windows, placeholder OneDrive, berkas yang dideduplikasi, atau berkas terkompresi dihitung sebagai berkas biasa:
     penimpaan mode Aman atas berkas yang disinkronkan ke cloud mungkin hanya menjangkau salinan lokal, dan salinan yang
     sudah disinkronkan ke cloud tidak disentuh.
