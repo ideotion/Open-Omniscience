@@ -900,8 +900,8 @@ def test_the_staged_copy_refusals_are_translated():
 
 
 def _measured_apart(path: Path) -> None:
-    """The library as the app leaves it: measured at its first start, grown to 6 times that (SQLite measures again at 10),
-    then given the article list's indexes by an update, which measures those alone."""
+    """The library as the app leaves it: measured at its first start, grown to 6 times that (below 10 times SQLite does not
+    measure again), then given the article list's indexes by an update, which measures those alone."""
     from sqlalchemy.orm import sessionmaker
 
     from src.database import article_indexes
@@ -928,9 +928,18 @@ def _measured_apart(path: Path) -> None:
     con.close()
 
 
-def test_a_sound_library_whose_indexes_were_measured_at_different_sizes_is_imported(tmp_path):
+def test_a_sound_library_whose_indexes_were_measured_at_different_sizes_is_imported(tmp_path, monkeypatch):
     from src.backup import merge as merge_mod
 
+    asked: list[tuple[str, str]] = []
+    bound = merge_mod._keyset_hi
+
+    def _seen(con, src, key, lo, hi_max, rows, walk):
+        asked.append((src, walk))
+        return bound(con, src, key, lo, hi_max, rows, walk)
+
+    monkeypatch.setattr(merge_mod, "_keyset_hi", _seen)
+    monkeypatch.setattr(merge_mod, "_window_ids_for", lambda *a, **k: 500)
     work, inc = tmp_path / "work.db", tmp_path / "inc.db"
     _build(work, 1)
     _measured_apart(inc)
@@ -938,6 +947,9 @@ def test_a_sound_library_whose_indexes_were_measured_at_different_sizes_is_impor
     assert "TEMP B-TREE" in plan, "the scenario needs SQLite to choose a sort by itself"
     merge_mod.merge_corpus(inc, work, _META, cache_mb=8)
     assert _rows(work, "SELECT count(*) FROM articles") == [(1800,)]
+    windows = [a for a in asked if a[0] == "articles"]
+    assert len(windows) == 10, "two steps read the articles in windows: one look ahead and four bounds each"
+    assert {walk for _src, walk in asked} == {"NOT INDEXED"}, "every window names the order it is read in"
 
 
 def test_every_window_walks_its_key_whatever_sizes_are_stored(tmp_path):
@@ -1009,6 +1021,50 @@ def test_a_table_without_its_row_id_key_needs_a_whole_index_that_starts_with_it(
     if walks:
         assert merge_mod._keyset_hi(m, "articles", "id", 0, 9, 4, walk) == 4
     m.close()
+
+
+def test_a_table_without_row_ids_is_walked_by_its_own_key(tmp_path):
+    from src.backup import merge as merge_mod
+
+    inc = tmp_path / "inc.db"
+    con = sqlite3.connect(inc)
+    con.execute("CREATE TABLE article_keywords (article_id INTEGER, keyword_id INTEGER, PRIMARY KEY (article_id, keyword_id)) WITHOUT ROWID")
+    con.execute("CREATE INDEX x ON article_keywords (keyword_id, article_id)")
+    con.commit()
+    con.close()
+    m = sqlite3.connect(":memory:")
+    m.execute("ATTACH DATABASE ? AS inc", (str(inc),))
+    assert merge_mod._key_walk(m, "article_keywords", "article_id") == 'INDEXED BY "sqlite_autoindex_article_keywords_1"'
+    m.close()
+
+
+def test_an_index_that_holds_other_values_than_its_table_is_refused_before_any_write(tmp_path):
+    """Both ends of the key are read in the order the windows read: SQLite, left to choose, takes the sound index here."""
+    from src.backup import merge as merge_mod
+
+    work, inc = tmp_path / "work.db", tmp_path / "inc.db"
+    _build(work, 1)
+    _build(inc, 3)
+    con = sqlite3.connect(inc)
+    con.executescript("""
+        INSERT INTO keywords (id, term, normalized_term) VALUES (1, 'word', 'word');
+        DROP TABLE article_keywords;
+    """)
+    from src.database.models import Base
+    columns = [c.name for c in Base.metadata.tables["article_keywords"].columns]
+    con.execute("CREATE TABLE article_keywords (" + ", ".join(f"{c} INTEGER" for c in columns) + ", words TEXT)")
+    con.execute("INSERT INTO article_keywords (article_id, keyword_id, words) VALUES (1, 1, 'text')")
+    con.execute("CREATE INDEX sound ON article_keywords (article_id)")
+    con.execute("CREATE INDEX other ON article_keywords (words)")
+    con.execute("ANALYZE")
+    con.execute("UPDATE sqlite_stat1 SET stat = '1000000 1000000' WHERE idx = 'other'")
+    con.commit()
+    con.close()
+    _rewrite_schema(inc, "other", lambda sql: sql.replace("(words)", "(article_id)"))
+    before = _merge_state(work)
+    with pytest.raises(merge_mod.MergeError, match="article_keywords holds a row whose article_id is not a whole number"):
+        merge_mod.merge_corpus(inc, work, _META, cache_mb=8)
+    assert _merge_state(work) == before
 
 
 @pytest.mark.parametrize("table", ["article_keywords", "article_keyword_association"])
