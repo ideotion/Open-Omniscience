@@ -1056,7 +1056,8 @@ optional über das spaCy-Extra `[nlp]`.)*
     aktualisierter Artikel (eine geänderte Wikipedia-Seite, ein Gesetz, eine Gefahrenmeldung
     oder eine Statistikreihe) seinen Platz und zählt nicht als neu; eine Überarbeitung allein
     löst die Beobachtung also nicht erneut aus. Vor dem ersten Auslösen, nach einer Änderung der
-    Abfrage oder der Filter oder wenn sie aus einer zusammengeführten Sicherung stammt (ihre
+    Abfrage oder der Filter oder wenn die Beobachtung aus einer
+    zusammengeführten Sicherung stammt (ihre
     früheren Auslösungen bleiben dabei erhalten), zählt jeder Treffer als neu. Der Hover-Text zu
     dieser Zahl in der genauen Rechnung der Karte sagt dasselbe. Eine Beobachtung, die zuletzt
     vor Version 0.7.0 ausgelöst hat, hat eine ältere Markierung behalten; für sie gilt dies

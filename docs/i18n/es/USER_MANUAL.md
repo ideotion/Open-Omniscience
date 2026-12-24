@@ -1073,7 +1073,9 @@ opcional mediante el extra `[nlp]` de spaCy.)*
     de vigilancia** en Inicio. Solo local, sin notificaciones, sin red, sin telemetría;
     crear / activar / editar / eliminar, con un historial de coincidencias. **«Nuevos desde la
     última activación de la vigilancia» cuenta los artículos añadidos a su biblioteca desde
-    entonces.** Una vez que una vigilancia se ha activado, un artículo actualizado en su sitio
+    entonces.**
+    (Aquí «activarse» significa que se cumple la condición y
+    aparece la pista en Inicio, no que usted la habilite.) Una vez que una vigilancia se ha activado, un artículo actualizado en su sitio
     (una página de Wikipedia, una ley, un riesgo o una serie estadística que cambió) conserva su
     lugar y no cuenta como nuevo, así que una revisión por sí sola no vuelve a activarla. Antes
     de su primera activación, después de editar su consulta o sus filtros, o si procede de una

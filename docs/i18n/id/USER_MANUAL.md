@@ -2116,7 +2116,7 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
     Pencopotan tidak pernah masuk ke disk lain: apa pun di dalam folder yang dihapusnya yang berada di disk atau
     sistem berkas lain, yang merupakan titik kait (mount point), atau yang di Windows merupakan junction atau titik
     kait volume, dipertahankan tanpa disentuh, dan pratinjau serta log pencopotan menyebutkannya (0.7, baris 1289).
-    Folder data dan penyimpanan kolom Anda sendiri dihapus dalam mode Aman di mana pun letaknya, bahkan di disk lain,
+    Folder data dan penyimpanan kolom Anda itu sendiri dihapus dalam mode Aman di mana pun letaknya, bahkan di disk lain,
     karena Anda sendiri yang memilihnya.
     Di Windows, placeholder OneDrive, berkas yang dideduplikasi, atau berkas terkompresi dihitung sebagai berkas biasa:
     penimpaan mode Aman atas berkas yang disinkronkan ke cloud mungkin hanya menjangkau salinan lokal, dan salinan yang
