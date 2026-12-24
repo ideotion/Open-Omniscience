@@ -157,7 +157,7 @@ _GONE_WAIT_S = 0.05
 
 
 async def asker_has_gone(request: Request) -> bool:
-    """Whether the page that sent this request has closed the connection: a FastAPI dependency for the routes that open the network, which then open nothing.
+    """Whether the page that sent this request has closed the connection. The routes that open the network ask, and then open nothing.
 
     A press to go offline makes every open page drop its unanswered requests to go online (``src/static/oo-token.js``). While the event loop is stalled the server can
     read the offline press FIRST, on a connection already open, and the older request after it, on a new one; that one would then look like a new, deliberate act.
@@ -175,9 +175,9 @@ async def asker_has_gone(request: Request) -> bool:
     return True
 
 
-def refuse_if_gone(gone: bool) -> None:
-    """The answer of such a route, to nobody: 499, as for an export whose reader has left."""
-    if gone:
+async def refuse_if_gone(request: Request) -> None:
+    """The FastAPI dependency of such a route: 499, to nobody, as for an export whose reader has left."""
+    if await asker_has_gone(request):
         _LOG.warning("a request to go online was dropped: its page had closed the connection")
         raise HTTPException(status_code=499, detail="The page that asked for this has closed the connection: nothing was opened to the network.")
 

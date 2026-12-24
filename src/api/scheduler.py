@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
@@ -514,10 +513,9 @@ def _start_opening_the_network(call: Callable[[StartGate], bool], refused: str) 
     return started
 
 
-@router.post("/start")
-def scheduler_start(gone: Annotated[bool, Depends(control_lane.asker_has_gone)] = False) -> dict:
+@router.post("/start", dependencies=[Depends(control_lane.refuse_if_gone)])
+def scheduler_start() -> dict:
     """Start the background ingestion loop (the first run begins immediately)."""
-    control_lane.refuse_if_gone(gone)
     from src.scheduler import memguard
 
     # An explicit start is a USER ACTION: release a paused-low-memory latch and
@@ -572,10 +570,9 @@ def scheduler_stop(*, engaged: bool = False) -> dict:
     return out
 
 
-@router.post("/run-now")
-def scheduler_run_now(gone: Annotated[bool, Depends(control_lane.asker_has_gone)] = False) -> dict:
+@router.post("/run-now", dependencies=[Depends(control_lane.refuse_if_gone)])
+def scheduler_run_now() -> dict:
     """Trigger one immediate run. Returns started=False if a run is already active."""
-    control_lane.refuse_if_gone(gone)
     from src.scheduler import memguard
 
     # A user-triggered run releases a paused-low-memory latch (see /start).

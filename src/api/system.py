@@ -24,7 +24,6 @@ from __future__ import annotations
 import logging
 import os
 import time
-from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
@@ -322,7 +321,7 @@ async def set_network_mode_route(payload: dict, request: Request) -> dict:
     from src.ingest import end_what_the_switch_stops, engage_kill_switch
 
     if payload.get("online"):
-        control_lane.refuse_if_gone(await control_lane.asker_has_gone(request))
+        await control_lane.refuse_if_gone(request)
         return await control_lane.in_order(lambda: set_network_mode(payload))
     engage_kill_switch()
     ended = control_lane.at_once(end_what_the_switch_stops)
@@ -464,8 +463,14 @@ def _ai_install_blocked() -> str | None:
     return ai_install_block_reason()
 
 
-@router.post("/egress-window")
-def set_egress_window(body: EgressWindowBody, gone: Annotated[bool, Depends(control_lane.asker_has_gone)] = False) -> dict:
+async def _opening_asker_is_here(body: EgressWindowBody, request: Request) -> None:
+    """``control_lane.refuse_if_gone`` for an opening only: a page that is closing the window need not wait for the answer."""
+    if body.open:
+        await control_lane.refuse_if_gone(request)
+
+
+@router.post("/egress-window", dependencies=[Depends(_opening_asker_is_here)])
+def set_egress_window(body: EgressWindowBody) -> dict:
     """Open (the consented act) or close the AI-install egress window.
 
     NEVER touches the scheduler -- that is the whole point, and the reason this
@@ -476,7 +481,6 @@ def set_egress_window(body: EgressWindowBody, gone: Annotated[bool, Depends(cont
     from src.ingest import egress_window as ew
 
     if body.open:
-        control_lane.refuse_if_gone(gone)
         try:
             opened = ew.open_window(ew.PURPOSE_AI_INSTALL, ttl_s=body.ttl_s)
         except ew.EgressWindowError as exc:
@@ -522,8 +526,8 @@ def _went_offline_meanwhile() -> HTTPException:
     return _refusal(_STOPPED_DURING_START, True, _STOP_KEPT)
 
 
-@router.post("/unattended/start")
-def unattended_start(payload: dict | None = None, gone: Annotated[bool, Depends(control_lane.asker_has_gone)] = False) -> dict:
+@router.post("/unattended/start", dependencies=[Depends(control_lane.refuse_if_gone)])
+def unattended_start(payload: dict | None = None) -> dict:
     """Arm an unattended run: go online (which starts continuous collection, per the
     ruled online-implies-collecting semantics), optionally start the bulk qualification
     drain, and arm the expedition log.
@@ -536,7 +540,6 @@ def unattended_start(payload: dict | None = None, gone: Annotated[bool, Depends(
     off explicitly. The decision and its basis are always recorded in the log, so a run
     that declined to qualify says so rather than looking like one that simply found
     nothing to do."""
-    control_lane.refuse_if_gone(gone)
     payload = payload or {}
     force = payload.get("qualify")
     note = str(payload.get("note") or "")[:200]

@@ -329,7 +329,7 @@ def test_every_way_online_the_page_drops_is_one_the_server_checks(way):
 
     routes = [*scheduler.router.routes, *system.router.routes, *router.routes]
     route = next(r for r in routes if way.endswith(r.path) and r.path.count("/") > 1 and "POST" in r.methods)
-    assert any(d.call is control_lane.asker_has_gone for d in route.dependant.dependencies)
+    assert {d.call for d in route.dependant.dependencies} & {control_lane.refuse_if_gone, system._opening_asker_is_here}
 
 
 def test_an_airplane_press_while_the_unattended_run_starts_arms_nothing(monkeypatch):

@@ -485,7 +485,7 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   again after (`src/static/oo-token.js`; a heavy one may then be told that the server is busy); a write is not dropped, nor one of the three exports the server makes one at a time. The one
   exception: going offline from a page also drops an unanswered request to go online asked for earlier in any open page, because the
   server could not tell that it is the older one, and a request to go online whose page has closed the connection opens nothing. Limits: while the
-  server is stalled, two presses made in two different programs can be read in the other order; six exports or writes that all
+  server is stalled, two presses made in two different programs can be read in the other order, and a connection closed a moment ago may not be noticed; six exports or writes that all
   stall still hold the browser's connections, and a computer that is out of memory or whose drive does not answer can still delay a press.
 - **Airplane mode is a socket-level kill switch, not just a per-call convention.** When
   offline is engaged, `src/ingest/airplane.py` installs a process-wide guard over
