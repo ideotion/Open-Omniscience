@@ -1207,12 +1207,13 @@
     function toggleLangMenu(ev) {
       ev.stopPropagation();
       const menu = document.getElementById("lang-menu");
-      if (!menu.hidden) { menu.hidden = true; return; }
+      const button = document.getElementById("lang-switch");
+      if (!menu.hidden) { ooLangMenuKeys(menu, button, false); menu.hidden = true; return; }
       const cur = (window.OOI18N && OOI18N.current()) || "en";
       menu.innerHTML = LANGS_12.map(([code, flag, native]) =>
-        `<div role="menuitem" tabindex="0" data-lang="${code}"
+        `<div role="menuitem" tabindex="-1" data-lang="${code}"${code === cur ? ' aria-current="true"' : ""}
               style="display:flex;align-items:center;gap:9px;padding:7px 12px;border-radius:7px;cursor:pointer${code === cur ? ";font-weight:700" : ""}"
-              data-on-click="pickLang('${code}')" data-on-key="Enter" data-on-keydown="pickLang('${code}')">
+              data-on-click="pickLang('${code}')" data-on-key="Enter Space" data-on-keydown="pickLang('${code}')">
            <span aria-hidden="true">${flag}</span><span>${esc(native)}</span>
            ${code === cur ? '<span style="margin-inline-start:auto">\u2713</span>' : ""}</div>`).join("");
       const r = ev.currentTarget.getBoundingClientRect();
@@ -1221,11 +1222,15 @@
       menu.style.left = rtl ? (r.left) + "px" : "";
       menu.style.right = rtl ? "" : (window.innerWidth - r.right) + "px";
       menu.hidden = false;
-      const closer = (e) => { if (!menu.contains(e.target)) { menu.hidden = true; document.removeEventListener("click", closer, true); } };
+      ooLangMenuKeys(menu, button, true);
+      // The button closes it itself (toggle), so a click there is not an outside one: closing here made the toggle open it again.
+      const closer = (e) => { if (menu.hidden || !(menu.contains(e.target) || button.contains(e.target))) { if (!menu.hidden) ooLangMenuKeys(menu, button, false); menu.hidden = true; document.removeEventListener("click", closer, true); } };
       document.addEventListener("click", closer, true);
     }
     async function pickLang(code) {
-      document.getElementById("lang-menu").hidden = true;
+      const menu = document.getElementById("lang-menu");
+      if (!menu.hidden) ooLangMenuKeys(menu, document.getElementById("lang-switch"), false);
+      menu.hidden = true;
       if (window.OOI18N) await OOI18N.setLang(code);
       const sel = document.getElementById("oo-lang-select");
       if (sel) sel.value = code;   // Settings stays in sync
@@ -1409,7 +1414,7 @@
       const all = Object.keys(_gwSrc.picked), on = all.filter((k) => _gwSrc.picked[k]);
       note.textContent = (on.length === 0 || on.length === all.length)
         ? _gwT("Collecting from every source (all themes).")
-        : _gwT("Focusing your first collection on the selected themes. You can widen it anytime in Settings → Collect.");
+        : _gwT("Focusing your first collection on the selected themes. You can widen it anytime in Settings → Advanced → Collection.");
     }
     // Apply the picks as scheduler config (a LOOPBACK settings write — never egress, never
     // starts a collection). All-or-none themes => NO filter (collect everything). Best-effort:

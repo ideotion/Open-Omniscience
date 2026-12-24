@@ -182,7 +182,7 @@
       el.innerHTML = (entries.length && !allZero)
         ? entries.map(item).join("")
           + (note ? `<span class="s muted">${esc(note)}</span>` : "")
-        : `<div class="muted">${esc(t("Your library is empty — head to Collect to gather your first material."))}</div>`;
+        : `<div class="muted">${esc(t("Your library is empty — open Settings → Advanced → Collection to gather your first material."))}</div>`;
       // Q714 = a: the Wikipedia lane gets "its own figure" on the strip, appended
       // rather than merged. Its own, because a page this lane FOLLOWS is not an
       // article in the press corpus unless its text was stored -- adding it to the

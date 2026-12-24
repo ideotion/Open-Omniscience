@@ -1015,11 +1015,11 @@
   function toggleLangMenu(ev) {
     ev.stopPropagation();
     var menu = $("lang-menu"); if (!menu) return;
-    if (!menu.hidden) { menu.hidden = true; return; }
+    if (!menu.hidden) { ooLangMenuKeys(menu, $("lang-switch"), false); menu.hidden = true; return; }
     var cur = _langCur();
     menu.innerHTML = TM_LANGS.map(function (l) {
       var on = l[0] === cur;
-      return '<div role="menuitem" tabindex="0" data-lang="' + l[0] + '"' +
+      return '<div role="menuitem" tabindex="-1" data-lang="' + l[0] + '"' + (on ? ' aria-current="true"' : "") +
         ' style="display:flex;align-items:center;gap:9px;padding:7px 12px;border-radius:7px;cursor:pointer' + (on ? ";font-weight:700" : "") + '"' +
         ">" +
         '<span aria-hidden="true">' + l[1] + "</span><span>" + esc(l[2]) + "</span>" +
@@ -1033,11 +1033,12 @@
     menu.style.left = rtl ? r.left + "px" : "";
     menu.style.right = rtl ? "" : (window.innerWidth - r.right) + "px";
     menu.hidden = false;
-    var closer = function (e) { if (!menu.contains(e.target)) { menu.hidden = true; document.removeEventListener("click", closer, true); } };
+    ooLangMenuKeys(menu, $("lang-switch"), true);
+    var closer = function (e) { if (menu.hidden || !(menu.contains(e.target) || $("lang-switch").contains(e.target))) { if (!menu.hidden) ooLangMenuKeys(menu, $("lang-switch"), false); menu.hidden = true; document.removeEventListener("click", closer, true); } };
     document.addEventListener("click", closer, true);
   }
   async function pickLang(code) {
-    var menu = $("lang-menu"); if (menu) menu.hidden = true;
+    var menu = $("lang-menu"); if (menu) { if (!menu.hidden) ooLangMenuKeys(menu, $("lang-switch"), false); menu.hidden = true; }
     try { if (window.OOI18N && OOI18N.setLang) await OOI18N.setLang(code); } catch (e) {}
     _paintLangButton();
   }

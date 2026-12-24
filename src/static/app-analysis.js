@@ -558,8 +558,8 @@
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const { kw, www, src, sent } = o;
       const topKw = kw && kw.terms && kw.terms.length ? kw.terms[0] : null;
-      const topPlace = www && www.where && www.where.length ? www.where[0] : null;
-      const topWho = www && www.who && www.who.length ? www.who[0] : null;
+      const topPlace = ((www && www.where && www.where.places) || [])[0];   // as _anWwwHtml reads them (row 1486, A13a-19)
+      const topWho = ((www && www.who && www.who.entities) || [])[0];
       const topSrc = src && src.sources && src.sources.length ? src.sources[0] : null;
       const tone = sent && (sent.summary || sent.mean != null) ? sent : null;
       const tile = (lens, headline, sub) =>
@@ -569,7 +569,8 @@
         + `<div class="an-ov-go muted">${esc(t("Open"))} →</div></button>`;
       const tiles = [];
       tiles.push(tile("keywords", t("Keywords"), topKw ? `${topKw.term} · ${kw.terms.length}+ ${t("Keywords").toLowerCase()}` : t("No keywords yet")));
-      tiles.push(tile("www", t("When/Where/Who"), [topPlace ? topPlace.name : null, topWho ? (topWho.name || topWho.term) : null].filter(Boolean).join(" · ") || t("Nothing extracted yet")));
+      tiles.push(tile("www", t("When/Where/Who"), [topPlace ? (topPlace.place_name || topPlace.name) : null,
+        topWho ? ((topWho.translation_tier === "verified" && topWho.translation) || topWho.name) : null].filter(Boolean).join(" · ") || t("Nothing extracted yet")));
       tiles.push(tile("sources", t("Sources"), topSrc ? `${topSrc.name || topSrc.domain}` : t("No sources yet")));
       tiles.push(tile("sentiment", t("Sentiment"), tone ? (tone.summary || "") : t("English-only (VADER) — see the tab")));
       tiles.push(tile("trend", t("Trend"), t("How coverage moved over time")));
@@ -1136,16 +1137,15 @@
           const voice = c.single_source
             ? _tfn("{n} near-identical copies from one source = one voice", { n: c.size })
             : _tfn("{n} near-identical copies across {m} sources = effectively one voice", { n: c.size, m: c.distinct_sources });
-          const ex = (c.members || []).slice(0, 6).map((m) =>
+          const ex = (c.members || []).map((m) =>
             `<li><a href="/api/articles/${m.id}/view" target="_blank" rel="noopener">${esc(m.title || t("(untitled)"))}</a>`
             + ` <span class="muted">· ${esc(m.source || "")}</span></li>`).join("");
-          const more = c.size > 6 ? `<li class="muted">${ooLtrIsolate("+" + (c.size - 6))} ${esc(t("more"))}</li>` : "";
           return `<div class="card" style="padding:10px;margin-top:8px">`
             + `<div class="row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">`
             + `<span style="display:flex;align-items:center;gap:6px"><input type="checkbox" class="an-rel-pick" data-kind="c" data-idx="${i}" data-on-change="anRelUpdateSel()" aria-label="${esc(t("Select for branching"))}"><b>${esc(voice)}</b></span>`
             + `<button class="secondary tiny" data-on-click="branchFromRelated(${i})" title="${esc(t("Open these articles as a new analysis corpus"))}">${esc(t("Branch into a new corpus →"))}</button></div>`
             + `<details style="margin-top:6px"><summary class="muted" style="cursor:pointer">${esc(t("Show all"))}</summary>`
-            + `<ul style="margin:6px 0 0">${ex}${more}</ul></details></div>`;
+            + `<ul style="margin:6px 0 0">${ex}</ul></details></div>`;
         }).join("") + `<p class="card-caveat" style="margin-top:8px">${esc((cd && cd.caveat) ? t(cd.caveat) : "")}</p>`;
       }
       // --- Shared origins: articles citing the SAME outbound page (one origin,

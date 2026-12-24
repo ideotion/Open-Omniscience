@@ -94,7 +94,7 @@ function harness(answers) {
     "const REBUILD_LO_S_PER_GB = 15, REBUILD_HI_S_PER_GB = 35;",
     // the wiring needs a page: it is not under test here
     "let _rebuildWired = true, _rebuildPoll = null, _rebuildSt = null, _rebuildNote = null; const _rbRemoving = new Set();",
-    "let _updCheck = null;",
+    "let _updCheck = null, _updLastResult = null;",
     ...["_confirmVacuum", "vacuumNow",
       "_rbT", "_rbTf", "_rbSettings", "_rbStatusText", "_rbResultText", "_rbRemoveDisabled", "_rbPaint", "_rbPaintLanes",
       "loadRebuild", "rebuildNow", "rebuildStoreNow", "rebuildRemoveKept",

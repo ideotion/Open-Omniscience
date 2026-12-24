@@ -214,7 +214,10 @@ def published_until(bound: str):
 def _day_after(iso: str) -> datetime:
     from datetime import timedelta
 
-    return datetime.fromisoformat(iso[:10]) + timedelta(days=1)
+    try:
+        return datetime.fromisoformat(iso[:10]) + timedelta(days=1)
+    except OverflowError as exc:  # row 1517: 9999-12-31 has no day after; refused, never a 500
+        raise HTTPException(status_code=400, detail="a filter date is out of range") from exc
 
 
 def _validated(a: AdvancedSearch) -> AdvancedSearch:
@@ -246,6 +249,8 @@ def _validated(a: AdvancedSearch) -> AdvancedSearch:
                 raise HTTPException(status_code=400, detail=f"{name} must be a whole number") from exc
             if v < 0:
                 raise HTTPException(status_code=400, detail=f"{name} must not be negative")
+            if v >= 2**63:  # row 1486 (A6b-8): a number SQLite cannot hold was a 500
+                raise HTTPException(status_code=400, detail=f"{name} is out of range")
             setattr(a, name, v)
     bad = [s for s in (a.sentiments or []) if s not in SENTIMENT_LABELS]
     if bad:

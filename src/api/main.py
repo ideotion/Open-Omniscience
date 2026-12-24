@@ -2255,9 +2255,12 @@ def _structured_filters(
     """Build the non-text SQLAlchemy filter conditions.
 
     All values are bound as parameters by SQLAlchemy -- no string interpolation
-    into SQL. Date strings are pre-validated by the caller.
+    into SQL. A date that is not one is refused here (400), for every caller (row 1517).
     """
     from sqlalchemy import false, func, or_
+
+    _validate_date(start_date, "start_date")
+    _validate_date(end_date, "end_date")
 
     filters: list = []
 
@@ -4280,7 +4283,7 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
                 "Feed Entry Date (no date of its own)",
                 # Row 1137 (R1080), last for the same reason: the file alone says whether it holds every match. "Cap
                 # Applied" is true when the search reached its cap (the file holds the most relevant candidates only,
-                # though filters may have left every match among them) or a chosen id set was cut at 1000 entries with
+                # though filters may have left every match among them) or a chosen id set was cut at its bound with
                 # a new id past the bound; "Matches Total" is the exact number of matching articles when it could be
                 # counted, empty otherwise.
                 "Cap Applied",
@@ -4358,7 +4361,9 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
     if cap_note:
         body["candidate_cap"] = export_capped["cap"]
         body["cap_note"] = cap_note
-    return JSONResponse(content=body)
+    # Saved as a file, like the CSV, never a tab of raw text (row 1486, A13a-20); a cut file says so in its name too.
+    return JSONResponse(content=body, headers={
+        "Content-Disposition": "attachment; filename=" + ("articles-capped.json" if file_capped else "articles.json")})
 
 
 @app.get("/api/articles/{article_id}/view", response_class=HTMLResponse)

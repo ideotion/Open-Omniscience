@@ -462,8 +462,8 @@ finding things, or it finds so much that every answer is the same answer).
    from /api/scheduler/activity (no new endpoint, no extra poll; only while the
    window is open); honest empty state ×12; +20 strings ×12. Enforced in
    test_ui_invariants (#20 + #20b + #20c). **COVERAGE SUBTAB SHIPPED
-   (2026-07-01/07-02, PR #534), moved to the task manager's own page `/tasks` (row 1468: the app opens THAT page since
-   2026-06-18, never this popover):** a tab (`#p-coverage` / `#cov-body`) surfaces per-tag scraping REACH — which
+   (2026-07-01/07-02, PR #534), a tab of the task manager's own page `/tasks` since row 1468: by the maintainer's choice of 2026-06-18 the pulse button opens THAT page, so the popover (`#vitals-pop`, with Active, Queue, Schedule and System) has no opener; its removal is proposed, not ruled:**
+   the tab (`#p-coverage` / `#cov-body`) surfaces per-tag scraping REACH — which
    catalog tags have been reached, how many sources remain, at what percentage —
    built ONLY from the collector's own fetch timestamps
    (`FeedFetchState.last_checked_at`/`last_status`/`skip_until`): reach/fresh/
