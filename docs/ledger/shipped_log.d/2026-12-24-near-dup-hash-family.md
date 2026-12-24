@@ -1,4 +1,4 @@
-## 2026-12-24 — near-identical text: the estimate corrected, its error measured, and what the earlier method made is marked
+## 2026-12-24 — near-identical text: the estimate corrected, its error measured, and what the earlier method made is marked (PR #2800)
 
 Measured on 3,000 pairs of invented 600-word texts per level (`scripts/near_dup_error_table.py`), before and after:
 

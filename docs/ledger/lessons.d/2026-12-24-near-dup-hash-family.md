@@ -11,3 +11,5 @@ THE RULE: an estimator is tested for its SPREAD, over a few hundred pairs at sev
 theoretical spread, not for one value. A speed change to a hash, a sample or a sketch is measured the same way before and
 after. Parity between two implementations proves that they agree, never that either is right.
 `tests/test_near_dup_error_rates.py` pins it; `scripts/near_dup_error_table.py` prints the table.
+
+(PR #2800.)
