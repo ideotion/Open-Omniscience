@@ -64,6 +64,12 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
 - **Annotations restored from a backup** (rows 1342, 1343): Treat the author shown for an annotation restored from a
   backup as unverified, and if you restored a backup that was not yours, do not export annotations from that
   installation until 0.8.
+- **Key file left by an interrupted export** (row 1331): An interrupted export could leave the signing key file and
+  your annotations unencrypted in a hidden folder on the backup drive. If an export was interrupted and none is
+  running, look in the export's dated folder for a hidden folder whose name starts with `.bak-build-` and delete it.
+  This is in 0.2.0 to 0.7.0.
+- **Airplane mode after pressing Update**: If you switch airplane mode on after pressing Update, the update still
+  downloads once the app closes. This is in 0.6.0 and 0.7.0. A fix is planned for 0.8.
 - **Windows shortcuts after an uninstall** (row 1296): On Windows, the app's own uninstall (from Settings, or by
   declining the legal terms at first launch) leaves the two shortcuts the installer made, Open Omniscience on the
   Desktop and in the Start menu. They point at the removed folder and can be deleted by hand; running install.ps1
@@ -592,7 +598,7 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
 - **Dossier evidence bundles that fail their own check** (row 1263; added after the release commit): a dossier
   evidence bundle whose places carry a country code fails its own signature check ("manifest altered"), although
   nothing was altered; the bundle is not evidence of tampering by itself; re-export and verify on 0.7.0. Fixed in
-  0.7.0 (row 1263).
+  0.7.0 (row 1263). This is in 0.6.0 only.
 - **Other security faults found later** (added after the release commit): the 0.7.0 section's "Security and privacy"
   list names the security faults fixed in 0.7.0, with the versions they affect where known; this list repeats only
   some of them.
