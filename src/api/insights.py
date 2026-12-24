@@ -1590,12 +1590,13 @@ def insights_backlog_start() -> dict:
 
 
 @router.get("/mention-places")
-def insights_mention_places(db: Session = Depends(get_db)) -> dict:
+def insights_mention_places(offer: bool = False, db: Session = Depends(get_db)) -> dict:
     """Whether keyword mentions lack their source's country (an import or a re-index of a version before 0.7.0 left it out, so the
-    per-country figures leave those articles out), and the state of the job that fills it in. A bounded read; starts nothing."""
+    per-country figures leave those articles out), and the state of the job that fills it in. A bounded read; starts nothing. ``offer=true`` also says (``offer``) whether the fill
+    could start now, for the pages that offer it once and must not beside an unfinished import."""
     from src.analytics.mention_places import status
 
-    return status(db.connection())
+    return status(db.connection(), offer=offer)
 
 
 @router.post("/mention-places")

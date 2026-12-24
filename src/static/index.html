@@ -339,6 +339,9 @@
       <!-- Row 1028 (R1024): a state file of the user's own (annotations, collapses, dismissed cards) that could not be read was kept
            aside under a dated name, never read as empty. Painted by loadSetAsideNotice() (app-home.js) until the copy is moved or deleted. -->
       <div id="home-set-aside" class="hint card-caveat" role="status" data-i18n-dyn hidden></div>
+      <!-- Keywords an earlier version left without the country of their source: offered here until dismissed, and never beside an
+           unfinished import (app-insights.js, loadMentionPlaces). The Insights page keeps the notice while any is missing. -->
+      <div id="home-places" class="hint card-caveat" role="status" data-i18n-dyn hidden></div>
 
       <!-- Severity alert layer (info / watch / urgent) — GET /api/signals/alerts, LOCAL,
            no network. 'Urgent' is ONLY ever a provider-declared RED hazard alert (never a
@@ -4096,6 +4099,8 @@
              keyed on ITEM STATE, never on a live phase, so nothing here rests on where
              a straddling phase is filed. -->
         <div id="ux-imp-statements" class="hint" style="margin-top:6px"></div>
+        <!-- The same offer once the import has finished (app-insights.js, loadMentionPlaces). -->
+        <div id="ux-imp-places" class="card-caveat" role="status" data-i18n-dyn hidden style="margin-top:6px"></div>
         <div class="imp-section-h imp-detail">Backups in this import</div>
         <div id="ux-imp-queue-rows" style="display:flex;flex-direction:column;gap:4px;margin-top:6px"></div>
         <div class="imp-section-h imp-detail">This import in figures</div>

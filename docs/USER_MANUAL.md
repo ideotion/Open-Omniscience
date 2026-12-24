@@ -3255,7 +3255,7 @@ ingest an article ──► extract (baseline / opt-in spaCy) ──► KeywordM
 | Trends | `GET /trending`, `GET /top` | Rising terms (recent-vs-prior **ratio**, a labelled measure) and top terms, filterable by window / kind / country |
 | Map | `GET /map?days=&kind=` | Top keywords **per country and per city** (source-based region signal) |
 | Indexing | `GET /status`, `POST /reindex?limit=` | Indexed/remaining counts; chunked corpus backfill |
-| Missing countries | `GET /mention-places`, `POST /mention-places` | Shown only when an import or a re-index made by a version before 0.7.0 left keywords without the country of their source: says which figures are affected and fills them in from what is stored (about 3 seconds per million keyword mentions measured on a fast disk; can be stopped and continued) |
+| Missing countries | `GET /mention-places`, `POST /mention-places` | Shown only when an import or a re-index made by a version before 0.7.0 left keywords without the country of their source: says which figures are affected and fills them in from what is stored (about 3 seconds per million keyword mentions measured on a fast disk; can be stopped and continued). Also offered on Home until dismissed, and when an import finishes |
 
 `kind` filters: `term`, `entity`, `person`, `org`, `location`.
 

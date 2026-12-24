@@ -51,6 +51,13 @@ def form(request):
     dc._FORM[0] = "alpha2"
 
 
+@pytest.fixture
+def alpha2():
+    """A test that names country codes says which form the store keeps, whatever ran before it."""
+    with writing_in("alpha2"):
+        yield
+
+
 def _library(path, per_source: int = 5) -> None:
     """A library as collection leaves it: no article has a country of its own, every mention its source's."""
     dc._schema(path)
@@ -151,6 +158,7 @@ def test_a_re_index_and_the_backfill_keep_the_per_country_figures(tmp_path, form
     assert _figures(path) == want
 
 
+@pytest.mark.usefixtures("alpha2")
 def test_a_mention_takes_its_articles_country_only_when_the_source_has_none(tmp_path):
     dc._schema(tmp_path / "a.db")
     engine, s = dc._session(tmp_path / "a.db")
@@ -211,7 +219,7 @@ def _fill(path, ctx=None) -> dict:
     engine, s = dc._session(path)
     s.close()
     try:
-        return mp.fill(engine, ctx)
+        return mp.fill_missing_places(engine, ctx)
     finally:
         engine.dispose()
 
@@ -239,6 +247,7 @@ def test_the_repair_gives_back_every_country_and_city_and_changes_nothing_else(t
     con.close()
 
 
+@pytest.mark.usefixtures("alpha2")
 def test_a_value_that_is_there_is_left_alone(tmp_path):
     path = tmp_path / "lib.db"
     _library(path)
@@ -264,6 +273,7 @@ def test_a_row_without_its_own_source_id_is_filled_through_its_article(tmp_path)
     assert _rows(path, "country, city") == want
 
 
+@pytest.mark.usefixtures("alpha2")
 def test_a_source_country_with_no_meaning_is_not_copied(tmp_path):
     path = tmp_path / "lib.db"
     _library(path)
@@ -415,12 +425,32 @@ def test_the_notice_says_what_the_status_says() -> None:
     assert "passed" in proc.stdout
 
 
-def test_the_notice_stands_on_the_insights_page_and_its_buttons_are_registered() -> None:
+def test_the_offer_is_only_made_when_the_fill_could_start(tmp_path, monkeypatch):
+    path = tmp_path / "lib.db"
+    _library(path)
+    _erase(path)
+    engine, s = dc._session(path)
+    try:
+        monkeypatch.setattr(mp, "busy_reason", lambda: "import_analysis_pending")
+        st = mp.status(s.connection(), offer=True)
+        assert st["needed"] and st["offer"] is False
+        monkeypatch.setattr(mp, "busy_reason", lambda: None)
+        assert mp.status(s.connection(), offer=True)["offer"] is True
+        assert "offer" not in mp.status(s.connection()), "the page that always shows the notice does not ask"
+    finally:
+        s.close()
+        engine.dispose()
+
+
+def test_the_notice_has_its_three_places_and_is_offered_when_an_import_ends() -> None:
     page = (_ROOT / "src/static/index.html").read_text(encoding="utf-8")
     insights = page[page.index('id="tab-insights"'):]
     assert insights.index('id="ins-places"') < insights.index('id="ins-subtabs"'), "above the subtabs, whichever is open"
-    on = (_ROOT / "src/static/oo-on.js").read_text(encoding="utf-8")
-    for handler in ("fillMentionPlaces", "stopMentionPlaces"):
-        assert on.count(f'"{handler}"') == 2, handler
+    home = page[page.index('id="tab-home"'):]
+    assert home.index('id="home-places"') < home.index('id="home-alerts-panel"')
+    assert page.index('id="ux-imp-statements"') < page.index('id="ux-imp-places"')
     for name in ("app-core.js", "taskmanager.js"):
         assert 'j.kind === "mention-places"' in (_ROOT / "src/static" / name).read_text(encoding="utf-8"), name
+    backup = (_ROOT / "src/static/app-backup.js").read_text(encoding="utf-8")
+    assert 'loadMentionPlaces("home"); loadMentionPlaces("import");' in backup, "offered when an import ends"
+    assert 'loadMentionPlaces("home")' in (_ROOT / "src/static/app-home.js").read_text(encoding="utf-8")

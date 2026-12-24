@@ -3459,6 +3459,7 @@
     // is the FIRST item of the status cluster, so appearing or leaving moves nothing to
     // its right.
     let _ooImpPillHideT = null;
+    let _ooImpRunSeen = false;  // a run was read as running on this page: its end is said once
     function _ooImportPillPaint(st, unread) {
       const pill = document.getElementById("imp-pill");
       if (!pill) return;
@@ -3483,6 +3484,12 @@
       }
       if (!st || !(st.items || []).length) { pill.hidden = true; return; }
       const m = _uxImRunModel(st);
+      if (m.running) _ooImpRunSeen = true;
+      else if (_ooImpRunSeen) {
+        _ooImpRunSeen = false;
+        // The import ended: if earlier ones left keywords without their country, offer the fill in this import's report and on Home.
+        if (typeof loadMentionPlaces === "function") { loadMentionPlaces("home"); loadMentionPlaces("import"); }
+      }
       if (!m.running && pill.hidden) return;        // a finished run never brings the pill back
       const tone = m.running ? "run" : (m.state === "done" && !m.tally.failed && !m.tally.unknown) ? (m.tally.leftOut ? "warn" : "ok") : m.state === "stopped" ? "warn" : "err";
       pill.className = "imp-pill imp-pill-" + tone;

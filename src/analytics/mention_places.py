@@ -3,7 +3,7 @@
 Open Omniscience - Global Intelligence Platform for Investigative Journalism
 Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 
-WHY. ``keyword_mentions.country`` and ``.city`` are copies of the mention's SOURCE's country and city, so the per-country
+WHY. A keyword mention's ``country`` and ``city`` are copies of its SOURCE's country and city, so the per-country
 trends, the Insights map, the map's country panel and the bulletin read one table. Collection wrote them; until 0.7.0 a
 re-index, the backfill and an import wrote the article's own country instead, which collection never sets, so they stored
 NULL and those articles left every per-country figure. The writers now share one rule (``store.mention_country``,
@@ -114,15 +114,15 @@ _MISSING_SQL = (
 )
 
 _FILL_SQL = (
-    "UPDATE keyword_mentions SET"  # nosec B608 # module constants only
+    "UPDATE keyword_mentions AS m SET"  # nosec B608 # module constants only
     f" country = COALESCE(country, (SELECT p.country FROM {_PLACE} p WHERE p.id = {_SOURCE})),"
     # A city only beside its own source's country: a source that moved country since must not give an old mention its new city.
     f" city = COALESCE(city, (SELECT p.city FROM {_PLACE} p WHERE p.id = {_SOURCE}"
-    " AND (keyword_mentions.country IS NULL OR p.country = keyword_mentions.country)))"
+    " AND (m.country IS NULL OR p.country = m.country)))"
     " WHERE id > ? AND id <= ? AND (country IS NULL OR city IS NULL)"
     f" AND EXISTS (SELECT 1 FROM {_PLACE} p WHERE p.id = {_SOURCE}"
-    " AND ((keyword_mentions.country IS NULL AND p.country IS NOT NULL) OR (keyword_mentions.city IS NULL AND p.city IS NOT NULL"
-    " AND (keyword_mentions.country IS NULL OR p.country = keyword_mentions.country))))"
+    " AND ((m.country IS NULL AND p.country IS NOT NULL) OR (m.city IS NULL AND p.city IS NOT NULL"
+    " AND (m.country IS NULL OR p.country = m.country))))"
 )
 
 
@@ -158,7 +158,7 @@ def _taken() -> str | None:
     return machine_taken_reason()
 
 
-def fill(engine: Engine, ctx: JobContext | None = None) -> dict[str, Any]:
+def fill_missing_places(engine: Engine, ctx: JobContext | None = None) -> dict[str, Any]:
     """Walk the mentions from the stored position to the end. ``ended``: ``filled`` (the whole library was read), ``stopping``, or
     the reason the walk gave way (its position kept)."""
     with engine.connect() as conn:
@@ -261,10 +261,14 @@ def _needed(conn: Connection, st: dict[str, Any] | None) -> bool:
     return found
 
 
-def status(conn: Connection) -> dict[str, Any]:
-    """The job, the stored walk and whether the fill is offered. Reads only."""
+def status(conn: Connection, *, offer: bool = False) -> dict[str, Any]:
+    """The job, the stored walk and whether anything is missing. Reads only. With ``offer``: also whether the fill could start
+    now, asked only when something is missing (it reads what the imports still owe)."""
     st = read_state(conn)
-    return {**JOB.status(), "walk": st, "needed": _needed(conn, st)}
+    out = {**JOB.status(), "walk": st, "needed": _needed(conn, st)}
+    if offer:
+        out["offer"] = bool(out["needed"]) and not out["running"] and busy_reason() is None
+    return out
 
 
 # ------------------------------------------------------------------------------------------------------------- the job
@@ -275,7 +279,7 @@ def _worker(ctx: JobContext, *, engine: Engine | None = None) -> dict[str, Any]:
         from src.database import session as _session
 
         engine = _session.engine
-    return fill(engine, ctx)
+    return fill_missing_places(engine, ctx)
 
 
 JOB = register_job(BackgroundJob(KIND, LABEL, _worker, is_writer=True, cancellable=True))

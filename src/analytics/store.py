@@ -96,7 +96,7 @@ def mention_country(source_country: str | None, article_country: str | None) -> 
     """The country a keyword mention carries, in canonical lowercase ISO-2: its SOURCE's, or the article's own when the
     source has none.
 
-    THE ONE RULE for every writer of ``keyword_mentions`` (collection, re-index, backfill, the import's carry, a library
+    THE ONE RULE for every writer of a keyword mention (collection, re-index, backfill, the import's carry, a library
     part). They used to differ: collection wrote the source's country, the others ``article.country``, which collection never
     sets, so a re-index or an import wrote NULL and those articles left every per-country figure."""
     from src.catalog.countries import normalize_country
