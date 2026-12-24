@@ -40,7 +40,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
-from cryptography.exceptions import InvalidSignature
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey,
@@ -49,7 +49,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
-from src.custody import keyfile
+from src.custody import keyfile, pem_bounds
 from src.monitoring.secret_scrub import env_secret, passphrase_bytes, record_text
 
 # --------------------------------------------------------------------------- #
@@ -145,6 +145,10 @@ PQC_AVAILABLE, PQC_REASON = _probe_mldsa(_mldsa)
 
 class SigningError(RuntimeError):
     """Raised when signing cannot proceed (e.g. a requested algorithm is absent)."""
+
+
+class NotEd25519KeyError(SigningError):
+    """Row 1293: the key file holds (or opened to) a key of another algorithm, refused before OpenSSL reads it."""
 
 
 class PostQuantumUnavailable(SigningError):
@@ -271,6 +275,13 @@ def parse_ed25519_key(
             f"{path.name} is empty (a creation that was cut short). Nothing is replaced for you: "
             "delete it and a new key is made the next time one is needed."
         )
+    try:
+        pem_bounds.check_size(raw)  # row 1293: before anything parses it, in any form
+    except pem_bounds.KeyTooLarge:
+        raise SigningError(
+            f"{path.name}: {pem_bounds.TOO_LARGE.format(cap=pem_bounds.ED25519_KEY_FILE_MAX)}. Nothing is replaced for "
+            "you: move it aside to have a new key made."
+        ) from None
     form = "wrapped"
     pem: object = None
     if _PEM_START in raw:
@@ -280,10 +291,13 @@ def parse_ed25519_key(
         form = "plaintext"
         unreadable = False
         try:
-            pem = serialization.load_pem_private_key(raw, password=None)
+            # row 1293: only the forms this app writes reach OpenSSL (src/custody/pem_bounds.py)
+            pem = pem_bounds.load_pem_private_key_bounded(raw, password=None)
         except TypeError:
             form = "pkcs8"  # a PEM that is itself password-protected
-        except ValueError:
+        except pem_bounds.NotEd25519:  # row 1293: refused before its parameters are read
+            raise NotEd25519KeyError(f"{path.name} does not hold an Ed25519 private key; this signer only uses Ed25519.") from None
+        except (ValueError, UnsupportedAlgorithm):  # row 1293: an algorithm the library has no code for, too
             unreadable = True  # truncated, or a PEM of another kind (a public key, a certificate)
         if unreadable:
             raise SigningError(
@@ -292,13 +306,36 @@ def parse_ed25519_key(
                 "(signatures made by the old key stay verifiable against its public key)."
             )
         if form == "pkcs8":
+            # row 1293: the protection's own form first, so a scheme this app never wrote or too many rounds is named
+            # as such, never as a missing or wrong passphrase
+            try:
+                pem_bounds.check_before_any_parse(raw)
+            except pem_bounds.KdfRefused:
+                raise SigningError(
+                    f"{path.name}: {pem_bounds.KDF_REFUSED}. Nothing is replaced for you: move it aside to have a new "
+                    "key made."
+                ) from None
+            except pem_bounds.Refused:
+                raise SigningError(
+                    f"{path.name} is password-protected in a form this app never wrote, so it was not read. Nothing is "
+                    "replaced for you: move it aside to have a new key made."
+                ) from None
             if not passphrase:
                 raise SigningError(
                     f"the signing key {path.name} is wrapped but no passphrase is held "
                     "(unlock the app first)"
                 )
             try:
-                pem = serialization.load_pem_private_key(raw, password=passphrase)
+                pem = pem_bounds.load_pem_private_key_bounded(raw, password=passphrase)
+            except pem_bounds.KdfRefused:  # row 1293: named, never read as a wrong passphrase
+                raise SigningError(
+                    f"{path.name}: {pem_bounds.KDF_REFUSED}. Nothing is replaced for you: move it aside to have a new "
+                    "key made."
+                ) from None
+            except pem_bounds.NotEd25519:
+                raise NotEd25519KeyError(
+                    f"{path.name} does not hold an Ed25519 private key; this signer only uses Ed25519."
+                ) from None
             except Exception:  # noqa: BLE001 - a wrong passphrase and a damaged file end here alike
                 pem = None
             if pem is None:

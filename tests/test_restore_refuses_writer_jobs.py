@@ -24,6 +24,7 @@ import pytest
 
 from src.jobs import background as bg
 from tests.js_source_helper import python_function_source
+from tests.node_program import node_file
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -378,7 +379,7 @@ def test_the_page_reads_the_refusal_back_in_the_operator_language():
         function_source(js, "ooServerText"),
         "process.stdout.write(JSON.stringify(ooServerText(" + json.dumps(message) + ")));",
     ])
-    proc = subprocess.run(["node", "-e", prog], capture_output=True, text=True, encoding="utf-8", check=False)
+    proc = subprocess.run(["node", node_file(prog)], capture_output=True, text=True, encoding="utf-8", check=False)
     assert proc.returncode == 0, proc.stderr
     out = json.loads(proc.stdout)
     frame, _, rest = out.partition(">")

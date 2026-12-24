@@ -21,6 +21,7 @@ import pytest
 import src.database.segment_search as segsearch
 from src.api.insights import total_flags
 from tests.js_source_helper import function_source, read_static
+from tests.node_program import node_file
 from tests.test_analysis_total_cap_row511 import _TOTAL_ROUTES, CAP, client  # noqa: F401  (the fixture)
 
 
@@ -128,7 +129,7 @@ def _seg_reason(d: dict) -> str:
         + function_source(js, "segReason")
         + f"\nprocess.stdout.write(JSON.stringify(segReason({json.dumps(d)})));\n"
     )
-    return json.loads(subprocess.run([node, "-e", prog], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
+    return json.loads(subprocess.run([node, node_file(prog)], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
 
 
 NOT_COVERED = "This kind of search does not cover the other parts of your corpus yet."

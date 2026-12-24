@@ -23,6 +23,7 @@ import pytest
 from src.civic.calendar_report import country_tier_report, load_snapshot, with_snapshot
 from src.civic.coverage_floor import load_floor as _load_floor
 from src.civic.elections import annotate, has_passed
+from tests.node_program import node_file
 
 TODAY = date(2026, 11, 13)
 
@@ -284,7 +285,7 @@ const us = {calendar: "elections", until_year: 2026};
 if (agInYear(us, 2025) || !agInYear(us, 2026) || agInYear(us, 2027)) process.exit(3);
 if (!agInYear({calendar: "observances", until_year: 2026}, 2020)) process.exit(4);
 """
-    assert subprocess.run(["node", "-e", probe], timeout=30).returncode == 0
+    assert subprocess.run(["node", node_file(probe)], timeout=30).returncode == 0
 
 
 def test_the_same_passed_election_from_the_snapshot_stays_shadowed(tmp_path):

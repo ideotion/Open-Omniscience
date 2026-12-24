@@ -375,6 +375,28 @@ def _sweep_due(path: Path, every_s: float) -> bool:
         return True
 
 
+#: Row 1063 (audit D4-12): Windows refuses to replace a file another program holds open without delete sharing (an indexer, an
+#: antivirus scan, a backup tool), with ERROR_ACCESS_DENIED (5) or ERROR_SHARING_VIOLATION (32). Such a hold is usually brief, so
+#: the move is tried again for at most this long, then the last error is raised (the temp is removed and the old file stays whole).
+_REPLACE_RETRY_S = 2.0
+_REPLACE_RETRY_WINERRORS = (5, 32)
+
+
+def _replace_with_retry(tmp: Path, path: Path, retry_s: float) -> None:
+    """``os.replace(tmp, path)``, tried again on Windows for up to ``retry_s`` while the target is held (see :data:`_REPLACE_RETRY_S`)."""
+    deadline = time.monotonic() + retry_s
+    delay = 0.02
+    while True:
+        try:
+            os.replace(tmp, path)
+            break  # R161-R165: a wait loop ends on a break
+        except OSError as fault:
+            if getattr(fault, "winerror", None) not in _REPLACE_RETRY_WINERRORS or time.monotonic() + delay > deadline:
+                raise
+        time.sleep(delay)
+        delay = min(delay * 2, 0.25)
+
+
 def atomic_replace(
     path: Path,
     data: str | bytes,
@@ -384,13 +406,17 @@ def atomic_replace(
     fsync: bool = True,
     sweep_every_s: float = 0.0,
     drive: bool = True,
+    replace_retry_s: float | None = None,
 ) -> None:
     """Write ``data`` to a unique temp beside ``path``, flush it, move it over ``path`` and flush the folder. The caller holds :func:`file_lock` when the new
     content depends on the old. A failure before the move leaves the old file whole and removes the temp; one of the folder's flush, after the move, is raised
     with the new file already in place (see :func:`_flush_directory`). ``fsync=False`` is for a state file rewritten every few seconds that is rebuilt after a
     power cut anyway: neither the file nor its folder is flushed. ``sweep_every_s`` limits the dead-temp sweep to once per that many seconds per file (0: after
     every replace). ``drive=False`` keeps the ``fsync`` but skips macOS's drive-cache flush (row 1074), for a small record written per batch that
-    is rebuilt or swept anyway, where the flush (tens of ms on an external drive) would buy nothing."""
+    is rebuilt or swept anyway, where the flush (tens of ms on an external drive) would buy nothing. On Windows the move may wait up to
+    :data:`_REPLACE_RETRY_S` while another program holds the target (row 1063), and any lock the caller holds is held that long too; a refusal that
+    never clears (a read-only file, a denied permission) is raised after that wait. ``replace_retry_s`` overrides that wait for a caller that bounds its
+    own retries under a lock (0: one try)."""
     from src.paths import refuse_if_erased
 
     refuse_if_erased(path)  # R802: never a temp, or a file, in a folder an erase in this process has started on
@@ -412,7 +438,7 @@ def atomic_replace(
                     # NOT on disk, and renaming it over the good file would replace it with something that may read back empty.
                     if not _fsync_unsupported(fault):
                         raise
-        os.replace(tmp, path)
+        _replace_with_retry(tmp, path, _REPLACE_RETRY_S if replace_retry_s is None else replace_retry_s)
         swap_s = time.perf_counter() - began
         if fsync:
             _flush_directory(path, drive=drive)

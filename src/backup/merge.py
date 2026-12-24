@@ -4267,6 +4267,12 @@ def _merge_steps() -> tuple[tuple[str, Callable[..., None]], ...]:
     )
 
 
+#: ASCII-only case fold, as SQLite folds identifiers (``str.lower`` also folds non-ASCII).
+_ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+#: Handled tables whose handler looks them up ignoring ASCII case (``_has_table_nocase``).
+_NOCASE_HANDLED = frozenset({"conflict_datasets", "conflict_events"})
+
+
 def _unmerged_tables(con: sqlite3.Connection) -> tuple[dict[str, int], list[str]]:
     """Tables present in the incoming corpus that no handler covered.
 
@@ -4285,6 +4291,12 @@ def _unmerged_tables(con: sqlite3.Connection) -> tuple[dict[str, int], list[str]
         "AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'article_fts%'",
     ):
         if name in _MERGE_HANDLED or name in _MERGE_IGNORED:
+            continue
+        # Row 1206: the conflict handler finds its tables as SQLite resolves names, ignoring
+        # ASCII case, so a table stored as ``Conflict_Events`` is carried and must not also be
+        # listed here. Only those two: every other handler checks for its table by exact case
+        # and skips a differently-cased one, which therefore still belongs in this report.
+        if name.translate(_ASCII_LOWER) in _NOCASE_HANDLED:
             continue
         if not _SAFE_TABLE_NAME.fullmatch(name):
             rejected.append(name)
@@ -8634,6 +8646,15 @@ def _tally_or_none(value):
     return value if all(type(v) is int and 0 <= v <= MAX_COUNT for v in got.values()) else None
 
 
+def _has_table_nocase(con: sqlite3.Connection, schema: str, name: str) -> bool:
+    """Whether ``schema`` holds table ``name`` as SQLite resolves it, ASCII case ignored (row 1206); schema is a literal."""
+    if schema not in ("main", "inc"):
+        raise ValueError("a conflict table is looked up in the main or the incoming schema only")
+    return bool(con.execute(
+        f"SELECT 1 FROM {schema}.sqlite_master WHERE type = 'table' AND name = ? COLLATE NOCASE", (name,)  # noqa: S608  # nosec B608 # schema checked against two literals
+    ).fetchone())
+
+
 def _merge_conflict_events(con, batch_id, results) -> None:
     """UCDP's conflict events (row 1149, 0.8 row A): each dataset's LIVE release is carried when this library holds none.
 
@@ -8651,11 +8672,18 @@ def _merge_conflict_events(con, batch_id, results) -> None:
 
     def note(reason: str) -> None:  # bounded by the fixed reasons, however many rows a forged table repeats
         notes[reason] = notes.get(reason, 0) + 1
-    if not (
-        _inc_has_table(con, "conflict_datasets") and _inc_has_table(con, "conflict_events")
-        and _local_has_table(con, "conflict_datasets") and _local_has_table(con, "conflict_events")
-    ):
+    # Row 1206: looked up as SQLite resolves a name (ASCII case ignored), so a table stored as "Conflict_Events" is read,
+    # never skipped; and a backup holding only one of the two tables is named in the report, never passed over in silence.
+    inc_has = [_has_table_nocase(con, "inc", t) for t in ("conflict_datasets", "conflict_events")]
+    local_has = [_has_table_nocase(con, "main", t) for t in ("conflict_datasets", "conflict_events")]
+    if not any(inc_has):
         results["conflict_events"] = d  # a backup written before the tables existed carries none
+        return
+    if not all(inc_has) or not all(local_has):
+        d.deferred += 1
+        d.note = ("incoming conflict events were not carried: the backup holds only one of the two conflict tables"
+                  if not all(inc_has) else "incoming conflict events were not carried: this library lacks a conflict table")
+        results["conflict_events"] = d
         return
     local = {r[0]: r[1] for r in _q(con, "SELECT dataset, version FROM main.conflict_datasets")}
     # Text read as bytes and decoded strictly here: a value that is not UTF-8 would otherwise abort the whole restore.
@@ -10459,6 +10487,19 @@ _KEY_KINDS: dict[str, frozenset[str]] = {
 _KEY_UNREADABLE = (
     "not a regular file, or larger than any key file, so it was not read; it is not written and stays in the backup"
 )
+#: Row 1293: a carried Ed25519 key file refused before it is parsed (src/custody/pem_bounds.py), once per backup, since
+#: no passphrase changes the answer
+_KEY_TOO_LARGE_TO_PARSE = (
+    "larger than any Ed25519 key file this app reads, so it was not read; it is not written and stays in the backup"
+)
+_KEY_KDF_REFUSED = (
+    "a password-protected key that asks for more key-derivation work than this app ever writes, so it was not read; it "
+    "is not written and stays in the backup"
+)
+_KEY_NOT_A_FORM_WRITTEN = (
+    "not one Ed25519 private key in a form this app writes (another kind of key, several in one file, a password "
+    "protection this app never used, or a damaged file), so it was not read; it is not written and stays in the backup"
+)
 _KEY_PAIR_LONE = "only one half of this key pair was in the backup; it is not written and stays in the backup"
 #: R811 (a security read of row 386): a manifest may list one name twice; no copy of it is placed, nor the rest of its pair
 _KEY_LISTED_TWICE = "the backup lists this key file more than once; no copy is written, and it stays in the backup"
@@ -10522,6 +10563,21 @@ def _reseal_key(
 
     if kind == "ml_dsa" and not signing.PQC_AVAILABLE:
         return _move_wrapped_mldsa(raw, candidates, held)
+    if kind == "ed25519":
+        from src.custody import pem_bounds
+
+        # row 1293: the refusals no passphrase changes are made once, before any parse; and a PEM that is not
+        # password-protected reads the same under every candidate, so it is parsed once
+        try:
+            pem_bounds.check_before_any_parse(raw)
+        except pem_bounds.KeyTooLarge:
+            return _KEY_TOO_LARGE_TO_PARSE
+        except pem_bounds.KdfRefused:
+            return _KEY_KDF_REFUSED
+        except pem_bounds.Refused:  # another algorithm, several blocks, a scheme this app never wrote, or damaged
+            return _KEY_NOT_A_FORM_WRITTEN
+        if signing._PEM_START in raw and not pem_bounds.needs_a_passphrase(raw):
+            candidates = candidates[:1]
     for i, cand in enumerate(candidates):
         try:
             if kind == "ed25519":
@@ -10530,6 +10586,8 @@ def _reseal_key(
             else:
                 pk, sk, form = signing.parse_mldsa_key(local, raw, cand)
                 public = None
+        except signing.NotEd25519KeyError:  # row 1293: opened, and of another algorithm (never "no passphrase opened it")
+            return _KEY_NOT_A_FORM_WRITTEN
         except Exception:  # noqa: BLE001 - SigningError, and what the library raises for a file it cannot read: not this passphrase
             continue
         if kind == "ml_dsa" and not _mldsa_halves_match(pk, sk):
