@@ -51,6 +51,9 @@ DRIVE_MARKER = ".oos-volume"
 
 _SET = re.compile(r"[ \t]*(?:(export)[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)", re.DOTALL)
 _MENTION = re.compile(rf"(?<![A-Za-z0-9_])(?:{'|'.join(NAMES)})(?![A-Za-z0-9_])")
+#: What may follow a ``=`` on the file's other lines when it is not one plain word: quoted text and plain ``$NAME`` values, nothing that
+#: starts, joins or ends a command.
+_HARMLESS = re.compile(r"""(?:[^\s;&|(){}<>`\\$"']|\$\w+|\$\{\w+\}|'[^']*'|"(?:[^"`\\$]|\$\w+|\$\{\w+\})*")*(?:[ \t]+#.*)?[ \t]*""")
 _ANSI = {"a": 7, "b": 8, "e": 27, "E": 27, "f": 12, "n": 10, "r": 13, "t": 9, "v": 11, "\\": 92, "'": 39, '"': 34, "?": 63}
 
 
@@ -75,6 +78,8 @@ class Settled:
     taken: tuple[str, ...] = field(default=())
     #: Names the file sets that were left aside because the default folder holds a library.
     left_aside: tuple[str, ...] = field(default=())
+    #: Where those lead: a database's file, a columnar store's folder, a default folder under another ``XDG_DATA_HOME``.
+    elsewhere: tuple[Path, ...] = field(default=())
     #: The recorded folder's drive id, when the file has one.
     drive_id: str | None = None
 
@@ -159,13 +164,13 @@ def _one_line(line: str) -> bool:
     """A line that sets one value and ends there. Anything else (``if``, ``return``, a text over several lines, a line that goes on
     in the next) can decide whether the lines around it run, which only a shell can say."""
     m = _SET.fullmatch(line)
-    if m is None or line.endswith("\\") or "<<" in line:
+    if m is None or m[2] == "HOME":  # another home folder changes what ~ means on the lines after it
         return False
     try:
         _word(m[3])
         return True
     except _NotPlain:
-        return line.count("'") % 2 == 0 and line.count('"') % 2 == 0
+        return _HARMLESS.fullmatch(m[3]) is not None
 
 
 def _place(name: str, value: str, folder: Path) -> str:
@@ -256,9 +261,30 @@ def inside(inner: Path | None, outer: Path | None) -> bool:
     return b in a.parents
 
 
-def settle(file: Path, default: Callable[[str | None], Path], env: MutableMapping[str, str] | None = None) -> Settled:
+def _elsewhere(names: tuple[str, ...], values: dict[str, str], base: Path, default: Callable[[str | None], Path]) -> tuple[Path, ...]:
+    """Where the file's ``names`` lead, for what an erase or an uninstall did not reach."""
+    out: list[Path] = []
+    for name in names:
+        value = values[name]
+        if name == "DATABASE_URL" and value.startswith("sqlite:///"):
+            out.append(Path(value[10:].split("?", 1)[0]))
+        elif name == "OO_COLUMNAR_DIR":
+            out.append(Path(value))
+        elif name == "XDG_DATA_HOME" and not same_folder(default(value), base):
+            out.append(default(value))
+    return tuple(out)
+
+
+def own_command(argv: list[str]) -> bool:
+    """``argv`` (``sys.orig_argv``) starts the app or one of its commands, and not a worker process of it."""
+    return any(Path(a).name.startswith("open-omniscience") for a in argv[1:4]) or any(a.startswith("src.api.main") for a in argv[1:])
+
+
+def settle(file: Path, default: Callable[[str | None], Path], env: MutableMapping[str, str] | None = None, *,
+           command: bool = False) -> Settled:
     """Read ``file`` and put what it records into ``env`` by the module's rules. ``default`` answers the default folder for an
-    ``XDG_DATA_HOME``."""
+    ``XDG_DATA_HOME``. ``command``: this is a start of the app or one of its commands (:func:`own_command`), which reads the file even
+    when the mark of another process reached it, through a browser or a terminal the app opened."""
     env = os.environ if env is None else env
     explicit = env.get(DATA_DIR)
     mark = env.get(READ_MARK)
@@ -267,7 +293,7 @@ def settle(file: Path, default: Callable[[str | None], Path], env: MutableMappin
         env[READ_MARK] = "1"
         recorded = Path(explicit).expanduser() if explicit else None
         return Settled("recorded" if recorded else "none", file, recorded, usual, drive_id=env.get("OO_DATA_VOLUME_ID") or None)
-    if mark and not explicit:
+    if mark and not explicit and not command:
         return Settled("inherited", file, default=usual)
     try:
         values = read(file)
@@ -278,16 +304,19 @@ def settle(file: Path, default: Callable[[str | None], Path], env: MutableMappin
     recorded = Path(named) if named else None
     base = usual if holds_library(usual) else default(env.get("XDG_DATA_HOME") or values.get("XDG_DATA_HOME"))
     others = tuple(name for name, value in values.items() if env.get(name) != value)
+    away = _elsewhere(others, values, base, default)
     if explicit and (recorded is None or not same_folder(explicit, recorded)):
-        return Settled("explicit", file, recorded, base, left_aside=others, drive_id=drive_id)
+        return Settled("explicit", file, recorded, base, left_aside=others, elsewhere=away, drive_id=drive_id)
     if not explicit and recorded is not None and holds_library(base) and not same_folder(base, recorded):
-        return Settled("two-libraries", file, recorded, base, left_aside=others, drive_id=drive_id)
+        return Settled("two-libraries", file, recorded, base, left_aside=others, elsewhere=away, drive_id=drive_id)
     if not explicit and recorded is None and values and holds_library(base):
-        return Settled("none", file, None, base, left_aside=others)
+        return Settled("none", file, None, base, left_aside=others, elsewhere=away)
     taken = tuple(name for name in values if not env.get(name))
+    others = tuple(name for name in others if name not in taken and name != DATA_DIR)  # the environment names another
     for name in taken:
         env[name] = values[name]
-    return Settled("recorded" if recorded is not None else "none", file, recorded, base, taken=taken, drive_id=drive_id)
+    return Settled("recorded" if recorded is not None else "none", file, recorded, base, taken=taken, left_aside=others,
+                   elsewhere=_elsewhere(others, values, base, default), drive_id=drive_id)
 
 
 def without_data_location(env: MutableMapping[str, str]) -> dict[str, str]:
@@ -302,8 +331,8 @@ def refusal(settled: Settled) -> str | None:
                 "folder is not known. Correct the file, or name the folder yourself: set OO_DATA_DIR to it and run this again.")
     if settled.state == "two-libraries" and may_hold_library(settled.recorded, settled.drive_id):
         return (f"This install records {settled.recorded} as its data folder (in {settled.file}), and there is also a library in "
-                f"the default folder, {settled.default}. A start from a terminal, and every start on Windows, opens the default one; "
-                "the desktop icon on Linux and macOS opens the recorded one. Name the one you mean: set OO_DATA_DIR to its folder "
+                f"the default folder, {settled.default}. The open-omniscience command, and every start on Windows, opens the default one; "
+                "scripts/launch.sh and the desktop icon on Linux and macOS open the recorded one. Name the one you mean: set OO_DATA_DIR to its folder "
                 "and run this again.")
     return None
 

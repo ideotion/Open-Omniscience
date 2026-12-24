@@ -50,6 +50,7 @@ def _file(folder: Path, body: str | bytes) -> Path:
     ("export OO_DATA_DIR=/old\nexport OO_DATA_DIR=/new", "/new"),
     ("# export OO_DATA_DIR=/no\nexport OO_PORT=$(echo 1)", None),
     ("export OO_DATA_DIR=", None),
+    ('export OO_EXTRA="$HOME/a b"\nOO_B=${HOME}\nexport OO_DATA_DIR=/x', "/x"),
     ("export OO_PORT=9000  # beside OO_DATA_DIR\nexport OO_DATA_DIR=/x", "/x"),
     ("", None),
 ])
@@ -72,7 +73,9 @@ def test_what_the_installer_and_the_app_write_reads_back_exactly(tmp_path, name)
 @pytest.mark.parametrize("line", [
     "export OO_DATA_DIR=$HOME/x", 'export OO_DATA_DIR="$HOME/x"', "export OO_DATA_DIR=`pwd`", "export OO_DATA_DIR='/unfinished",
     "OO_DATA_DIR=/not-exported", "export A=1 OO_DATA_DIR=/x", "export OO_DATA_DIR=/x B=2", "export OO_DATA_DIR=/x; rm y",
-    "declare -x OO_DATA_DIR=/x", "[ -d /x ] && export OO_DATA_DIR=/x", "export OO_DATA_DIR=/m{a,b}", "export OO_DATA_DIR=~+/x",
+    "declare -x OO_DATA_DIR=/x", "export A=1; return 0\nexport OO_DATA_DIR=/x", "A=1 exit 0\nexport OO_DATA_DIR=/x",
+    "A=1; if false; then\nexport OO_DATA_DIR=/x\nA=1; fi", "HOME=/other\nexport OO_DATA_DIR=~/x", "export A=(\nexport OO_DATA_DIR=/x\n)",
+    'export A="a\\"\nexport OO_DATA_DIR=/x', "A=1 &&\nexport OO_DATA_DIR=/x", "[ -d /x ] && export OO_DATA_DIR=/x", "export OO_DATA_DIR=/m{a,b}", "export OO_DATA_DIR=~+/x",
     "export OO_DATA_DIR=/m:~/y", "export OO_DATA_DIR=~nosuchuser0/x", "export OO_DATA_DIR='~nosuchuser0/x'",
     "export OO_DATA_DIR=$'/x\\ny'", "if false; then\nexport OO_DATA_DIR=/x\nfi", "return 0\nexport OO_DATA_DIR=/x",
     "export A='\nexport OO_DATA_DIR=/x\n'", "export A=b\\\nexport OO_DATA_DIR=/x",
@@ -153,6 +156,20 @@ def test_an_empty_place_where_the_marked_drive_is_mounted_may_hold_a_library(tmp
     from src.safety.data_volume import MARKER_NAME
 
     assert MARKER_NAME == launch_env.DRIVE_MARKER
+
+
+def test_a_mark_that_reached_a_command_from_another_process_is_not_believed(tmp_path):
+    env = {READ_MARK: "1"}
+    file = _file(tmp_path, f"export OO_DATA_DIR={shlex.quote(str(tmp_path / 'drive'))}\n")
+    assert settle(file, lambda _x: tmp_path / "data", env, command=True).state == "recorded"
+    assert launch_env.own_command(["python", "/v/bin/open-omniscience", "doctor"]) and launch_env.own_command(["python", "-m", "src.api.main"])
+    assert not launch_env.own_command(["python", "-c", "from multiprocessing.spawn import spawn_main"])
+
+
+def test_the_environment_and_the_file_naming_two_places_is_said(tmp_path):
+    env = {"OO_COLUMNAR_DIR": str(tmp_path / "c1")}
+    got = _settle(tmp_path, env, tmp_path / "drive", f"export OO_COLUMNAR_DIR={shlex.quote(str(tmp_path / 'c2'))}\n")
+    assert got.state == "recorded" and got.left_aside == ("OO_COLUMNAR_DIR",) and got.elsewhere == (tmp_path / "c2",)
 
 
 def test_a_folder_that_cannot_be_looked_into_holds_no_library():
@@ -245,9 +262,48 @@ def test_keys_or_stores_left_in_the_other_folder_are_never_a_success_and_small_f
     (install.default / "keys").mkdir(parents=True)
     (install.default / "keys" / "custody_ed25519.pem").write_text("k", encoding="utf-8")
     r = install.panic()
-    assert r.returncode == 3 and not db.exists() and "databases, copies or keys of the app in " + str(install.default) in r.stdout, r.stdout
+    assert r.returncode == 3 and not db.exists() and "keys, databases, notes or copies of the app in " + str(install.default) in r.stdout, r.stdout
     both = install.panic("--both", OO_DATA_DIR=str(install.chosen))
     assert not (install.default / "keys").exists() and "Erasing " + str(install.default) in both.stdout, both.stdout + both.stderr
+
+
+@pytest.mark.parametrize("name", ["annotations", "triage", "bulletin"])
+def test_notes_left_in_the_other_folder_are_never_small_files(install, name):
+    install.library(install.default)
+    (install.chosen / name).mkdir(parents=True)
+    (install.chosen / name / "a.json").write_text("{}", encoding="utf-8")
+    install.record(install.chosen)
+    r = install.panic()
+    assert r.returncode == 3 and str(install.chosen) in r.stdout and "small files" not in r.stdout, r.stdout
+
+
+def test_an_inherited_mark_never_hides_the_second_library(install):
+    a, b = install.library(install.chosen), install.library(install.default)
+    install.record(install.chosen)
+    for mark in ("1", launch_env.BY_SHELL):
+        r = install.panic(**{READ_MARK: mark})
+        assert r.returncode == 2 and a.exists() and b.exists(), r.stdout
+
+
+def test_both_with_an_empty_default_folder_is_one_complete_erase(install):
+    db = install.library(install.chosen)
+    install.default.mkdir()
+    install.record(install.chosen)
+    r = install.panic("--both")
+    assert r.returncode == 0 and not db.exists(), r.stdout + r.stderr
+    third = install.library(install.tmp / "third")
+    install.library(install.default)
+    r = install.panic("--both", OO_DATA_DIR=str(third.parent))
+    assert r.returncode == 2 and third.exists() and "neither of the two data folders" in r.stdout, r.stdout
+
+
+def test_a_folder_inside_a_shared_one_is_not_said_to_go_with_it(install):
+    db = install.library(install.default)
+    install.library(install.tmp / "x")
+    install.record(install.app)  # the app's own folder: shared with its code, so never erased whole
+    r = install.panic(OO_DATA_DIR=str(install.app))
+    assert db.exists() and r.returncode == 3 and "is erased with it" not in r.stdout and str(install.default) in r.stdout, r.stdout
+    assert (install.app / "src").is_dir()
 
 
 def test_one_folder_inside_the_other_is_said_and_never_erased_unsaid(install):
@@ -256,7 +312,7 @@ def test_one_folder_inside_the_other_is_said_and_never_erased_unsaid(install):
     install.record(install.chosen)
     r = install.panic()
     assert r.returncode == 2 and outer.exists() and inner.exists(), r.stdout + r.stderr
-    assert "Folder 1 is inside folder 2: erasing folder 2 erases both." in r.stdout
+    assert "Folder 1 is inside folder 2, so folder 2 is not offered alone." in r.stdout
     r = install.panic(OO_DATA_DIR=str(install.default))
     assert not outer.exists() and not inner.exists() and "is erased with it" in r.stdout and "does not touch" not in r.stdout, r.stdout
 
@@ -289,6 +345,7 @@ def test_a_library_file_still_there_after_the_erase_is_never_a_success(install):
     code = ("import sys\nfrom src.safety import crypto_erase\nimport os\nreal = os.path.lexists\n"
             "sys.argv = ['x', 'panic', '--yes']\nimport src.api.main as m\n"
             f"import pathlib\nm._main_db_file = lambda: pathlib.Path({str(db.parent.parent / 'pyproject.toml')!r})\nm.main()")
+    assert install.py("-c", "import src.api.main as m; print(m._main_db_file())").stdout.strip() == str(db)
     r = install.py("-c", code)
     assert r.returncode == 3 and "ERASE FAILED: the library's file is still there" in r.stdout and "Wiped" not in r.stdout, r.stdout + r.stderr
 
@@ -340,6 +397,13 @@ def test_the_uninstall_keeps_and_names_the_other_folder_inside_the_app(install):
         r = install.py("-c", code)
         said, kept = json.loads(r.stdout)
         assert {str(install.chosen), str(install.default)} <= set(said) and set(said) <= set(kept), r.stdout + r.stderr
+        inner = install.default / "OOS data"
+        install.library(inner)
+        install.record(inner)
+        code = ("import json; from src.safety import uninstall as u; "
+                "print(json.dumps(u.plan_uninstall(remove_folder=True, wipe_data=True)['also_wiped']))")
+        assert json.loads(install.py("-c", code).stdout) == [str(inner)], "named before anyone confirms"
+        assert "p.also_wiped" in (REPO / "src/static/app-backup.js").read_text(encoding="utf-8")
     finally:
         shutil.rmtree(install.chosen)
         script.unlink()
@@ -428,7 +492,21 @@ def test_windows_restarts_as_a_child_of_the_waiting_page_and_never_under_a_runni
         raise SystemExit(code)
 
     scope_os(monkeypatch, dv, name="nt", _exit=leave, execve=lambda *_a: ended.append("execve"))
-    monkeypatch.setattr(subprocess, "call", lambda argv, env: (READ_MARK in env, 7)[1])
+    monkeypatch.setenv(READ_MARK, "1")
+
+    class Child:
+        waits = 0
+
+        def __init__(self, argv, env):
+            assert READ_MARK not in env
+
+        def wait(self):
+            Child.waits += 1
+            if Child.waits == 1:
+                raise KeyboardInterrupt  # it reaches the app too, which is given its time to stop
+            return 7
+
+    monkeypatch.setattr(subprocess, "Popen", Child)
     with pytest.raises(SystemExit):
         dv._restart_process(wait=True)
     assert ended == [7]
@@ -445,7 +523,15 @@ def test_the_other_commands_and_the_probe_the_installers_use_answer_the_recorded
     assert install.py("-c", probe).stdout.splitlines()[:2] == ["own", str(install.chosen)]
     (install.chosen.parent / "holiday.jpg").write_bytes(b"x")
     install.record(install.chosen.parent)
-    assert install.py("-c", probe).stdout.splitlines() == ["shared", str(install.chosen.parent), "shared_folder"]
+    assert install.py("-c", probe).stdout.splitlines()[:3] == ["shared", str(install.chosen.parent), "shared_folder"]
+    install.record(install.default / "OOS data")
+    (install.default / "OOS data").mkdir(parents=True)
+    assert install.py("-c", probe).stdout.splitlines() == ["own", str(install.default / "OOS data"), "", "inside-default"]
+    assert "'inside-default'" in (REPO / "install.ps1").read_text(encoding="utf-8")
+    install.library(install.default)
+    install.library(install.default / "OOS data")
+    assert install.py("-c", probe).stdout.splitlines()[0] == "unknown"
+    shutil.rmtree(install.default)
     install.record(install.tmp / "unplugged")
     assert install.py("-c", probe).stdout.splitlines()[0] == "missing" and not (install.tmp / "unplugged").exists()
     url = "from src.database.session import DATABASE_URL; print(DATABASE_URL)"

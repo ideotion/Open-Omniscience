@@ -46,7 +46,7 @@ URL="${BASE}${UI_PATH}"
 OO_HELD_ENV_VARS="OO_DB_PASSPHRASE OO_KEY_PASSPHRASE"
 
 open_browser() {
-    local _drop=() _n
+    local _drop=(-u OO_LAUNCH_ENV_READ) _n  # what this shell read is the server's to know, not a terminal opened from the browser
     for _n in $OO_HELD_ENV_VARS; do _drop+=(-u "$_n"); done
     if   command -v xdg-open >/dev/null 2>&1; then env "${_drop[@]}" xdg-open "$1" >/dev/null 2>&1 || true
     elif command -v open     >/dev/null 2>&1; then env "${_drop[@]}" open "$1"     >/dev/null 2>&1 || true

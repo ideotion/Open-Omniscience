@@ -11,7 +11,7 @@ function node(tag) {
     replaceChildren(...k) { this.kids = k; this.text = ""; }, addEventListener(t, f) { this["on" + t] = f; }, remove() { for (const h of [body, ...body.kids]) h.kids = h.kids.filter((x) => x !== this); } };
 }
 let body;
-async function run(folders, page) {
+async function run(folders, page, win) {
   body = node("body");
   const holder = node("div");
   if (page !== "bare") body.kids.push(holder);
@@ -25,8 +25,8 @@ async function run(folders, page) {
     if (u.endsWith("/data-volume")) return { ok: true, json: async () => ({ watched: false, data_folder_scope: { broad: false }, other_data_folder: folders !== undefined }) };
     return folders ? { ok: true, json: async () => folders } : { ok: false };
   };
-  const window = {};
-  vm.runInNewContext(SRC, { window, document, fetch, setInterval, clearInterval, Array, String });
+  const window = {}, navigator = { platform: win ? "Win32" : "Linux" };
+  vm.runInNewContext(SRC, { window, navigator, document, fetch, setInterval, clearInterval, Array, String });
   for (let i = 0; i < 20; i++) await null;
   await new Promise((r) => setTimeout(r, 0));
   return { note: document.getElementById("data-other-notice"), asked, holder };
@@ -40,7 +40,9 @@ async function run(folders, page) {
   r.note.kids[r.note.kids.length - 1].onclick();
   assert.strictEqual(r.holder.kids.length, 0, "Hide takes it away for this page");
   assert.ok(!/fixed|absolute/.test(r.note.style.cssText), "never laid over a control");
-  assert.ok(r.note.textContent.includes("panic --both"));
+  assert.ok(r.note.textContent.includes("run .venv/bin/open-omniscience panic --both."), r.note.textContent);
+  assert.ok((await run(null, "lock", true)).note.textContent.includes(".venv\\Scripts\\open-omniscience panic --both"));
+  r = await run({ opened: "/a", recorded_not_opened: evil }, "app");
   r = await run(null, "app");
   assert.ok(!r.note.textContent.includes("once the library is unlocked"), "an open app never says it is locked");
   r = await run(null, "lock");

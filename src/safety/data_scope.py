@@ -25,7 +25,6 @@ The name list is kept complete by ``tests/test_data_scope.py``, which reads ever
 
 from __future__ import annotations
 
-import contextlib
 import os
 import re
 from pathlib import Path
@@ -487,16 +486,22 @@ def stores_in(folder: Path) -> list[str] | None:
     if names is None:
         return None
     found = [n for n in names if (".db" in n or ".duckdb" in n or n.startswith(("pre-restore-", "pre-encrypt-", ".restore-", ".oo-backup-")))]
-    for holder in ("keys", "corpus"):
-        with contextlib.suppress(OSError):
+    found += [n for n in names if n in ("at_rest_encryption.json", "custody_pending.jsonl")]
+    # the notes, AI runs and bulletins too: they hold what an erase exists to destroy (see COMMON_NAMES)
+    for holder in ("keys", "corpus", "annotations", "triage", "bulletin"):
+        try:
             if os.listdir(folder / holder):
                 found.append(holder)
+        except (FileNotFoundError, NotADirectoryError):
+            pass
+        except OSError:
+            return None
     return found
 
 
 def uninstall_probe() -> str:
-    """For the installers' uninstall, which removes the app before it asks about the data: three lines, ``state``, the data folder,
-    and a word. ``own`` (the folder is the app's alone and may be removed whole), ``shared`` (with the reason code), ``missing``
+    """For the installers' uninstall, which removes the app before it asks about the data: four lines, ``state``, the data folder,
+    a word, and ``inside-default`` when the folder is somewhere under the default one, which must then not be deleted. ``own`` (the folder is the app's alone and may be removed whole), ``shared`` (with the reason code), ``missing``
     (not there now: an unplugged drive), or ``unknown`` (with the sentence to show). Makes nothing."""
     from src.launch_env import inside, refusal
     from src.paths import LAUNCH, data_dir_path
@@ -512,7 +517,8 @@ def uninstall_probe() -> str:
     if not base.is_dir():
         return f"missing\n{base}\n"
     scope = folder_scope(base)
-    return f"{'shared' if scope['broad'] else 'own'}\n{base}\n{scope['reason'] or ''}"
+    nested = "inside-default" if inside(base, LAUNCH.default) else ""
+    return f"{'shared' if scope['broad'] else 'own'}\n{base}\n{scope['reason'] or ''}\n{nested}"
 
 
 #: The startup warning, in English for the log and the terminal; the UI writes it from ``reason`` in its own language.

@@ -227,7 +227,7 @@ def recorded_elsewhere(folder: Path) -> bool:
     try:
         named = read(env_file_path()).get(DATA_DIR)
     except (OSError, ValueError):
-        return False
+        return True  # not known whose id it is: kept, so that no other drive is ever taken for this one
     return bool(named) and not same_folder(str(named), folder)
 
 
@@ -311,13 +311,18 @@ def _restart_process(*, wait: bool = False) -> None:
     from src.monitoring.secret_scrub import taken_environment
 
     env = {**os.environ, **taken_environment()}
-    env.pop(READ_MARK, None)  # a fresh start of the app reads the recorded folder again
+    env.pop(READ_MARK, None)  # a fresh start of the app reads the record again (a folder already in the environment stays)
     if os.name == "nt":
         if not wait:
             raise OSError("Windows cannot replace a running process")
         import subprocess  # nosec B404
 
-        os._exit(subprocess.call([sys.executable, *argv[1:]], env=env))  # noqa: S603  # nosec B603 - this same command line
+        child = subprocess.Popen([sys.executable, *argv[1:]], env=env)  # noqa: S603  # nosec B603 - this same command line
+        while True:
+            try:
+                os._exit(child.wait())
+            except KeyboardInterrupt:  # Ctrl-C reaches the app too: it is given its time to stop
+                continue
     os.execve(sys.executable, [sys.executable, *argv[1:]], env)
 
 

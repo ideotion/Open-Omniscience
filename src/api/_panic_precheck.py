@@ -68,6 +68,15 @@ BOTH = "--both"
 ONE_OF_BOTH = "--one-of-both"
 
 
+def _identity(folder: Path) -> tuple[int, int] | None:
+    """The folder a name leads to now; None when there is none."""
+    try:
+        st = folder.stat()
+    except OSError:
+        return None
+    return st.st_dev, st.st_ino
+
+
 def _erase_of_two(argv: list[str], settled) -> int:
     """This install has two data folders, the one it records and its default one: ask which to erase, or erase both when ``--both``
     says so. Only these two are ever offered. Returns the exit status: 0 only when both were erased."""
@@ -85,7 +94,8 @@ def _erase_of_two(argv: list[str], settled) -> int:
     outer = "2" if inside(folders["1"], folders["2"]) else "1" if inside(folders["2"], folders["1"]) else None
     inner = {"1": "2", "2": "1", None: None}[outer]
     if outer:
-        print(f"Folder {inner} is inside folder {outer}: erasing folder {outer} erases both.")
+        print(f"Folder {inner} is inside folder {outer}, so folder {outer} is not offered alone.")
+    were = {which: _identity(folder) for which, folder in folders.items()}
     chosen = ["1", "2"]
     if BOTH not in argv:
         answer = ""
@@ -114,6 +124,10 @@ def _erase_of_two(argv: list[str], settled) -> int:
     worst = 0
     for done, which in enumerate(chosen):
         folder = folders[which]
+        if _identity(folder) != were[which] and not (done and outer):
+            print(f"ERASE FAILED: {folder} is not the folder it was when this erase started, so nothing in it was erased.")
+            worst = max(worst, 2)
+            continue
         print(f"Erasing {folder}", flush=True)
         args = [sys.executable, "-m", "src.api.main", "panic", "--yes", ONE_OF_BOTH]
         try:
@@ -143,8 +157,10 @@ def _refuse_unknown_folder(argv: list[str]) -> None:
 
     from src import launch_env, paths
 
+    from src.safety.data_scope import owned_names
+
     settled = paths.LAUNCH
-    if argv[:1] == ["panic"] and BOTH in argv and settled.recorded and settled.default and settled.default.is_dir() \
+    if argv[:1] == ["panic"] and BOTH in argv and settled.recorded and settled.default and owned_names(settled.default) != [] \
             and not launch_env.same_folder(settled.recorded, settled.default):
         named = os.environ.get("OO_DATA_DIR")
         if named and not any(launch_env.same_folder(named, f) for f in (settled.recorded, settled.default)):
@@ -162,7 +178,7 @@ def _refuse_unknown_folder(argv: list[str]) -> None:
         sys.exit(2)
     prog = Path(sys.argv[0]).name if sys.argv else ""
     own = prog.startswith("open-omniscience") or "src.api.main" in getattr(sys, "orig_argv", [])
-    if own and settled.state == "unreadable" and argv[:1] not in (["-h"], ["--help"], ["help"]):
+    if own and settled.state == "unreadable":
         print(why, file=sys.stderr)
         sys.exit(2)
 

@@ -847,6 +847,8 @@ if ($Uninstall) {
     }
     # The app keeps its data in one folder only when it says so: with a second one, or a folder it could not name, nothing is deleted.
     $probeUnknown = ($probe.Count -ge 3 -and $probe[0] -eq 'unknown')
+    # The data folder in use is inside target\data: deleting that one would delete it.
+    $probeInside = ($probe.Count -ge 4 -and $probe[3] -eq 'inside-default')
     $venvWant = Get-OoAskId $venvPath
     if ($venvWant -eq 'absent') {
         Write-Note 'No .venv to remove.'
@@ -881,6 +883,9 @@ if ($Uninstall) {
     } elseif ($dataWant -ne 'absent' -and $probeUnknown) {
         Write-Host ''
         Write-Caution "Nothing in $dataPath was deleted: $($probe[2])"
+    } elseif ($dataWant -ne 'absent' -and $probeInside) {
+        Write-Host ''
+        Write-Caution "Nothing in $dataPath was deleted: your data folder is inside it."
     } elseif ($dataWant -ne 'absent') {
         Write-Host ''
         Write-Caution "Your corpus, signing keys and settings are in: $dataPath"

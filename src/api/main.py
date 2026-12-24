@@ -5558,6 +5558,7 @@ def main() -> None:
             "  doctor       print a health-check report (Python, data, db, LLM, launcher)\n"
             "  panic        irreversibly wipe the app's data folder, the one the app itself uses (asks to confirm)\n"
             "               --yes  no question;  --both  erase both data folders when there are two\n"
+            "               (in a script give both: --yes --both)\n"
             "  migrate-countries  move the store's country codes to alpha-3 (app CLOSED; --estimate reads only)\n"
             "  terms        show the legal documents to accept (docs/legal/) and the consent status\n"
             "  accept-terms record explicit acceptance of the legal documents (asks to confirm)\n"
@@ -5591,6 +5592,7 @@ def _panic_cli(*, force: bool, one_of_both: bool = False) -> None:
 
     from src.paths import data_dir_path
     from src.safety import crypto_erase, panic_wipe
+    from src.safety.data_scope import stores_in
     from src.safety.crypto_erase import (
         CORPUS_ENCRYPTION,
         _plain_sentence,
@@ -5600,7 +5602,7 @@ def _panic_cli(*, force: bool, one_of_both: bool = False) -> None:
     target = data_dir_path()  # named, never made or checked: data_dir() raises when the marked drive is not there (R809)
     from src.api import _panic_precheck
 
-    there = _panic_precheck.target_was_there  # an unmarked drive that is not connected: what is erased elsewhere is never "wiped" for it
+    was_there = _panic_precheck.target_was_there  # an unmarked drive that is not connected: what is erased elsewhere is never "wiped" for it
     left, notes = ([], []) if one_of_both else _library_elsewhere(target)
     for line in [*notes, *([] if force else left)]:  # before anything is erased: what goes with it, and what it will not reach
         print(line)
@@ -5639,6 +5641,8 @@ def _panic_cli(*, force: bool, one_of_both: bool = False) -> None:
             print(_plain_sentence(report.get("encrypted_corpus")))  # R815 (3) / R819: plaintext, or could not be determined
         sys.exit(2)
     nothing = not report.get("files_wiped") and not report.get("plaintext_store") and not report.get("drive_lost")
+    # a database outside the folder that was erased is what the erase was for: the folder not being there is then no failure
+    there = was_there or (main_db is not None and not os.path.lexists(main_db))
     kept_db = main_db is not None and not report.get("drive_lost") and os.path.lexists(main_db)
     if kept_db:
         print(f"ERASE FAILED: the library's file is still there: {main_db}. Close every program that uses it and run this again.")
@@ -5704,6 +5708,9 @@ def _panic_cli(*, force: bool, one_of_both: bool = False) -> None:
         print("THE ERASE IS NOT COMPLETE: " + line)
     doubt = holder == "held" or any(report.get(k) for k in (
         "partially_overwritten", "not_overwritten", "unlisted_folders", "folder_back"))
+    if report.get("scope") == "data-folder" and not nothing and not kept_db and stores_in(target) != []:
+        doubt = True
+        print(f"THE ERASE IS NOT COMPLETE: files of the app are still in {target}.")
     if nothing or kept_db or left or doubt or not there:
         sys.exit(3)
 
@@ -5724,8 +5731,8 @@ def _library_elsewhere(target: Path, *, after: bool = False) -> tuple[list[str],
     ``left``: a library, keys or another store, which makes the erase not complete. ``notes``: what is only good to know. ``after``:
     asked again once the erase ran, when a folder inside ``target`` has gone with it. Named only, never erased."""
     from src.launch_env import DATA_DIR, holds_library, inside, may_hold_library, same_folder
-    from src.paths import LAUNCH
-    from src.safety.data_scope import owned_names, stores_in
+    from src.paths import APP_DIRNAME, LAUNCH
+    from src.safety.data_scope import folder_scope, owned_names, stores_in
 
     left: list[str] = []
     notes: list[str] = []
@@ -5735,13 +5742,13 @@ def _library_elsewhere(target: Path, *, after: bool = False) -> tuple[list[str],
     for folder, called in ((LAUNCH.recorded, f"the data folder recorded in {LAUNCH.file}"), (LAUNCH.default, "the default data folder")):
         if folder is None or same_folder(folder, target):
             continue
-        within = inside(folder, target)
+        within = inside(folder, target) and not folder_scope(target)["broad"]  # a shared folder is never erased whole
         stores = stores_in(folder)
         if within and not after:
             if folder.is_dir():
                 notes.append(f"{folder}, {called}, is inside {target} and is erased with it.")
         elif stores:
-            what = "is also a library" if holds_library(folder) else "are also databases, copies or keys of the app"
+            what = "is also a library" if holds_library(folder) else "are also keys, databases, notes or copies of the app"
             left.append(f"there {what} in {folder}, {called}, and this erase does not touch it.")
         elif stores is None or (folder == LAUNCH.recorded and not within and may_hold_library(folder, LAUNCH.drive_id)):
             left.append(f"{folder}, {called}, could not be looked into (its drive may not be connected), so a library there may be left.")
@@ -5752,6 +5759,10 @@ def _library_elsewhere(target: Path, *, after: bool = False) -> tuple[list[str],
         left.append(f"{LAUNCH.file} also sets {', '.join(others)}, which can put data in another place, and this erase does not touch it.")
     elif others:
         left.append(f"{LAUNCH.file} sets {', '.join(others)}, which was not used, and data there is not touched by this erase.")
+    if "XDG_DATA_HOME" in LAUNCH.left_aside:
+        for place in LAUNCH.elsewhere:
+            if place.name == APP_DIRNAME and not same_folder(place, target) and stores_in(place) != []:
+                left.append(f"there is also data of the app in {place}, where scripts/launch.sh keeps it, and this erase does not touch it.")
     return left, notes
 
 
