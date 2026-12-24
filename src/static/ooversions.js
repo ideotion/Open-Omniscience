@@ -379,6 +379,10 @@
         const i = st.d.versions.findIndex((v) => v === pinned);
         const older = st.d.versions.slice(i + 1).find((v) => v.has_text) || st.d.versions[i + 1];
         if (older) st.from = older.id;
+        else if (i > 0) {   // the oldest held: compare it with the version that followed, never with itself
+          st.from = pinned.id;
+          st.to = (st.d.versions.slice(0, i).reverse().find((v) => v.has_text) || st.d.versions[i - 1]).id;
+        }
       }
       if (st.d.versions.length < 2) { paint(); return; }
       compare();
