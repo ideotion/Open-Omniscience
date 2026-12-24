@@ -476,7 +476,7 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   Origin, token and confirmation checks, before anything that can take time. Going offline wins over every request to go online that
   reached the server earlier, however late that one is carried out; going online stays a later, deliberate act. A panic wipe sets the
   same switch first and never sets it back: if the erase fails or is refused, the app stays offline and says so. Ctrl-C during a wipe
-  closes the app once the erase has finished (once the app says that the erase is still running, another Ctrl-C ends it); a stop signal from the system, or the power button outside
+  closes the app once the erase has finished; a stop signal from the system, or the power button outside
   Windows, still ends the app after 30 seconds, whatever is running. The wipe also ends
   the child processes the app started (`src/safety/children.py`), because they hold article text (not an update's helper, the uninstaller's
   watcher or Python's own resource tracker, which hold none), and until the app is opened again it starts no new reader, re-index worker or model server, whether or not the erase succeeded; airplane mode ends the ones that

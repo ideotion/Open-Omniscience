@@ -29,6 +29,7 @@ import contextlib
 import contextvars
 import logging
 import queue
+import sys
 import threading
 import time
 from collections.abc import Awaitable, Callable
@@ -182,13 +183,14 @@ def refuse_if_gone(gone: bool) -> None:
 
 
 def finish_wipes(say: Callable[[str], None]) -> None:
-    """Called once the server has ended: let an emergency wipe that is still erasing finish, however long it takes, as it did when it ran on a shared thread. Another
-    Ctrl-C ends the wait."""
+    """Called once the server has ended: let an emergency wipe that is still erasing finish, however long it takes, as it did when it ran on a shared thread. A
+    stop signal ends the wait, and so does another Ctrl-C where the program hears it: started by the launcher, in the background of a script, it does so only while
+    uvicorn runs."""
     if not _WIPE.busy():
         return
     _WAITED.set()
     with contextlib.suppress(Exception):  # a closed terminal must not cost the wait
-        say("The emergency wipe is still erasing. The app closes when it has finished; press Ctrl-C again to stop it now.")
+        say("The emergency wipe is still erasing. The app closes when it has finished.")
     while _WIPE.busy():
         time.sleep(0.2)  # a sleep, so Ctrl-C is heard on Windows too
 
@@ -200,5 +202,10 @@ _WAITED = threading.Event()
 @atexit.register
 def _finish_wipes_at_exit() -> None:
     """For a server started another way than ``src.api.main``'s own ``serve`` (``python -m uvicorn``): Python ends the lanes' daemon threads right after this."""
+
+    def say(text: str) -> None:
+        sys.stdout.write(text + "\n")
+        sys.stdout.flush()
+
     if not _WAITED.is_set():
-        finish_wipes(lambda text: print(text, flush=True))
+        finish_wipes(say)
