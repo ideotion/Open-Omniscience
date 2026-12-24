@@ -491,7 +491,6 @@ def _conflict_rail(session, country: dict) -> dict:
 
     code = (country.get("iso2") or "").upper()
     datasets = []
-    total = 0
     for ds in CS.DATASETS:
         row = session.get(ConflictDataset, ds)
         if row is None:
@@ -517,7 +516,6 @@ def _conflict_rail(session, country: dict) -> dict:
             .where(*where).order_by(E.date_start.desc(), E.event_id.desc()).limit(_LIST_LIMIT)
         ).all()
         n = int(n or 0)
-        total += n
         datasets.append({
             "dataset": ds, "held": True, "status": CS.DATASETS[ds], "version": row.version,
             "loaded_at": row.loaded_at.isoformat() if row.loaded_at else None, "attribution": row.attribution,
@@ -529,7 +527,10 @@ def _conflict_rail(session, country: dict) -> dict:
                         "where": r.where_description or r.adm_1, "deaths_low": r.deaths_low,
                         "deaths_best": r.deaths_best, "deaths_high": r.deaths_high} for r in recent],
         })
-    return {"count": total, "datasets": datasets, "method": CS.METHOD, "caveat": CS.CAVEAT, "licence": CS.LICENCE,
+    # Row 1264: GED (final) and Candidate (preliminary) are never added together, here or in the signed file: each
+    # dataset's own count, and no rail-wide total.
+    return {"events_by_dataset": {b["dataset"]: b["events"] for b in datasets if b["held"]}, "datasets": datasets,
+            "method": CS.METHOD, "caveat": CS.CAVEAT, "licence": CS.LICENCE,
             "licence_url": CS.LICENCE_URL}
 
 
@@ -560,6 +561,8 @@ def rail_has_rows(rail: dict) -> bool:
         return key == "wikipedia" and bool((rail.get("lane") or {}).get("pages"))
     if key == "map":
         return bool((rail.get("lane") or {}).get("objects"))
+    if key == "conflict":  # row 1264: per dataset, never a sum
+        return any((rail.get("events_by_dataset") or {}).values())
     return bool(rail.get("count"))
 
 

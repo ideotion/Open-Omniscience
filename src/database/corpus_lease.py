@@ -114,7 +114,8 @@ def _write_file(name: str) -> None:
         # fsync: the file is created fresh at every first take, so a power cut before the data reached the disk would leave an empty file (rename-over-existing is the case the
         # filesystem protects); the file's flush was about 1 ms per first take when measured, and the folder's flush after the replace (audit 0.5.0 A-030) is a second one of the same order, per batch and not per article
         # drive=False (row 1074): no macOS drive-cache flush; a lost lease file is the same as a dead holder's, which is swept
-        atomic_replace(path, json.dumps({**_OWNER, "name": name, "process": _PROCESS}), fsync=True, drive=False)
+        # row 1063: one try; a lease file that cannot be written is best effort, never a wait under _FILE_LOCK
+        atomic_replace(path, json.dumps({**_OWNER, "name": name, "process": _PROCESS}), fsync=True, drive=False, replace_retry_s=0.0)
     except Exception as exc:  # noqa: BLE001
         _warn_once(exc)
 

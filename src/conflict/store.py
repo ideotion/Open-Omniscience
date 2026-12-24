@@ -329,7 +329,7 @@ def _sweep_unheld(session_factory: Callable[[], Session], dataset: str, stopping
                 gone = cast(CursorResult, s.execute(
                     delete(EventRow).where(EventRow.id.in_(ids), ~exists().where(ConflictDataset.dataset == dataset))))
                 s.commit()
-                if not gone.rowcount or gone.rowcount < 0:  # all guarded, or a count the driver did not give
+                if gone.rowcount is None or gone.rowcount <= 0:  # all guarded, or a count the driver did not give
                     break
                 removed += int(gone.rowcount)
     except Exception:  # noqa: BLE001 - the store locked, busy or swapped: reported, never raised past the removal

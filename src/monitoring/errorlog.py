@@ -172,7 +172,8 @@ def _trim(path: Path) -> None:
     the process and the thread, so two writers never share one; one a killed process left behind is swept when its process no longer runs."""
     with file_lock(path, create_folder=False):
         lines = path.read_text(encoding="utf-8").splitlines()[-_CAP:]
-        atomic_replace(path, "\n".join(lines) + "\n", newline="\n")  # LF on every OS: the kept lines are the bytes they were (row 109)
+        # row 1063: one try; a trim refused by a program holding the journal waits for the next one, never stalls the logging thread
+        atomic_replace(path, "\n".join(lines) + "\n", newline="\n", replace_retry_s=0.0)  # LF on every OS: the kept lines are the bytes they were (row 109)
 
 
 _IN_APPEND = threading.local()
