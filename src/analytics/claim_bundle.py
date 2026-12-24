@@ -579,7 +579,7 @@ def verify_trail_bundle(data: bytes, *, pinned: dict | None = None) -> dict:
 
     Also ``near_identical``, for a bundle that verifies (``None`` otherwise): how the trail's near-identical text was found,
     read from the signed manifest. ``this_version``, ``earlier`` (the manifest names no method) or ``other`` (a method this
-    version does not know, in ``near_identical_name``). ``notes`` says the last two as English lines.
+    version does not know). ``notes`` says the last two as English lines.
 
     ``pinned`` is the signer's public identity as the recipient knows it from elsewhere;
     without it the signature is checked against the key the bundle carries, which proves
