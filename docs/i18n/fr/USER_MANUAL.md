@@ -19,9 +19,10 @@ données, variables d'environnement, l'API HTTP complète) et d'une section de d
 
 - **Local d'abord et privé.** Tout fonctionne sur `127.0.0.1` (boucle locale
   uniquement). Aucun compte, aucune télémétrie, et votre bibliothèque n'est jamais
-  envoyée ailleurs. Rien ne se connecte avant que vous n'acceptiez de passer en ligne.
-  L'application récupère alors les sources que vous avez activées et, par défaut, des
-  services de données publiques (Wikidata, Wikipedia, statistiques, marchés,
+  envoyée ailleurs. Rien ne se connecte avant que vous n'acceptiez de passer en ligne
+  (ou, pour installer un modèle d'IA local, que vous ne l'acceptiez dans la fenêtre
+  prévue). L'application récupère alors les sources que vous avez activées et, par
+  défaut, des services de données publiques (Wikidata, Wikipedia, statistiques, marchés,
   calendriers, alertes de catastrophes, textes de loi). Quelques fonctions que vous
   lancez ou activez envoient aussi quelque chose, comme un sujet que vous saisissez
   (DuckDuckGo) ou les DOI des articles médicaux que vous conservez (Crossref). La

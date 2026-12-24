@@ -19,7 +19,8 @@ HTTP completa) y de la resolución de problemas.
 
 - **Local y privado.** Todo se ejecuta en `127.0.0.1` (solo loopback). Sin cuentas, sin
   telemetría, y su biblioteca nunca se sube a ningún sitio. Nada se conecta hasta que
-  usted acepta conectarse. Entonces la aplicación obtiene las fuentes que usted ha
+  usted acepte conectarse (o, para instalar un modelo de IA local, lo acepte en la
+  ventana prevista para ello). Entonces la aplicación obtiene las fuentes que usted ha
   activado y, de forma predeterminada, servicios de datos públicos (Wikidata, Wikipedia,
   estadísticas, mercados, calendarios, alertas de catástrofes, textos legales). Algunas
   funciones que usted inicia o activa también envían algo, como un tema que escribe

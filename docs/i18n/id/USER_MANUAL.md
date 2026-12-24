@@ -18,7 +18,8 @@ lengkap) dan pemecahan masalah.
 
 - **Mengutamakan lokal & privat.** Semuanya berjalan di `127.0.0.1` (hanya loopback).
   Tanpa akun, tanpa telemetri, dan pustaka Anda tidak pernah diunggah. Tidak ada yang
-  tersambung sebelum Anda setuju untuk online. Setelah itu aplikasi mengambil sumber
+  tersambung sebelum Anda setuju untuk online (atau, untuk memasang model AI lokal,
+  setuju di jendela yang disediakan untuk itu). Setelah itu aplikasi mengambil sumber
   yang telah Anda aktifkan dan, secara bawaan, layanan data publik (Wikidata, Wikipedia,
   statistik, pasar, kalender, peringatan bencana, teks hukum). Beberapa fungsi yang Anda
   jalankan atau aktifkan juga mengirim sesuatu, misalnya topik yang Anda ketik

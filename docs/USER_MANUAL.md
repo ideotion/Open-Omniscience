@@ -16,12 +16,13 @@ HTTP API) and troubleshooting.
 
 - **Local-first & private.** Everything runs on `127.0.0.1` (loopback only). No
   accounts, no telemetry, and your library is never uploaded. Nothing connects until you
-  agree to go online. The app then fetches the sources you have enabled and, by default,
-  public data services (Wikidata, Wikipedia, statistics, markets, calendars, hazard
-  alerts, legal texts). A few functions that you start or switch on also send something,
-  such as a topic you type (DuckDuckGo) or the DOIs of the medical papers you keep
-  (Crossref). The network consent window lists every kind of site, and
-  `docs/SECURITY.md` gives the complete list.
+  agree to go online (or, to install a local AI model, agree in the window provided for
+  that). The app then fetches the sources you have enabled and, by default, public data
+  services (Wikidata, Wikipedia, statistics, markets, calendars, hazard alerts, legal
+  texts). A few functions that you start or switch on also send something, such as a
+  topic you type (DuckDuckGo) or the DOIs of the medical papers you keep (Crossref). The
+  network consent window lists every kind of site, and `docs/SECURITY.md` gives the
+  complete list.
 - **Honest numbers only.** Every figure is a real `COUNT(*)`, a real on-disk byte
   size, or a real statistical aggregate with its sample size and caveat. The app
   would rather show an error than invent a value. (Several earlier "AI detection"

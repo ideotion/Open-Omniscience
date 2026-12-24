@@ -18,8 +18,9 @@ completa) e da solução de problemas.
 
 - **Local-first e privado.** Tudo roda em `127.0.0.1` (somente loopback). Sem contas,
   sem telemetria, e a sua biblioteca nunca é enviada para lugar nenhum. Nada se conecta
-  até você aceitar ficar online. O aplicativo então busca as fontes que você ativou e,
-  por padrão, serviços de dados públicos (Wikidata, Wikipedia, estatísticas, mercados,
+  até você aceitar ficar online (ou, para instalar um modelo de IA local, aceitar na
+  janela prevista para isso). O aplicativo então busca as fontes que você ativou e, por
+  padrão, serviços de dados públicos (Wikidata, Wikipedia, estatísticas, mercados,
   calendários, alertas de desastres, textos legais). Algumas funções que você inicia ou
   ativa também enviam algo, como um tema que você digita (DuckDuckGo) ou os DOIs dos
   artigos médicos que você guarda (Crossref). A janela de consentimento de rede lista
