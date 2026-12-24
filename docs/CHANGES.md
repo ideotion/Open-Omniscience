@@ -215,6 +215,19 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   app's own stores, not these copies, and it does not mention the `pre-restore` ones. Delete them once your library
   opens with its passphrase. Do not delete `anchors.db` or the `keys` folder: the app uses them, and they can also be
   unencrypted. The files are left in 0.2.0 to 0.6.0.
+- **A library kept elsewhere by hand after a Secure uninstall** (row 1499): If you set `DATABASE_URL` by hand so that
+  your library is outside the data folder, the Secure uninstall does not erase it, and neither the page nor the
+  uninstall log mentions it. The library file stays on the disk; if it is inside the app folder, it is deleted with
+  that folder but not overwritten first. The panic wipe (Settings) does erase it. The installer never sets this, so
+  most people are not concerned. Affected: 0.2.0 to 0.6.0.
+- **A data folder set without a full path after a Secure uninstall** (row 1391): If you set `OO_DATA_DIR` by hand
+  without a full path, the Secure uninstall does not erase your data folder, and the uninstall log does not say so.
+  Give it a full path, starting with `/` or a drive letter, before you uninstall. The installer always writes a full
+  path. Affected: 0.2.0 to 0.6.0.
+- **What the files made to be sent can hold** (row 1234): The files made to be sent (the diagnostics archive, the
+  Field data cards file, the Bulletin preview report) can hold the names and search text of your saved watches, the
+  keyword themes you made, newsletter senders and subjects, and folder paths with your computer's user name. Check
+  these files before sharing them. Affected: 0.2.0 to 0.6.0.
 - **Search text in a local log** (row 1237): searches and exports write the search text into the local log file
   `audit/api.log` in the app's own folder, which is not encrypted, with up to five older copies beside it (`api.log.1`
   to `api.log.5`). A panic wipe does not remove them. To remove them, close the app and delete those files. A fix that
