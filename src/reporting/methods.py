@@ -94,8 +94,9 @@ def _reading_lines(reading: dict | None) -> list[str]:
 
 
 #: Row 1181: the characters a table cell escapes (CommonMark lets a backslash escape any ASCII punctuation): ``|`` would
-#: split the cell; the rest would make scraped text a link, an image, raw HTML, an entity or emphasis instead of the text.
-_CELL_ESCAPED = frozenset("\\`*_[]()!<>#|~&")
+#: split the cell; the rest would make scraped text a link, an image, raw HTML, an entity or emphasis instead of the text. ``$``,
+#: ``^`` and ``@`` are active in some renderers (a ``$`` in two cells reads as one formula across them and shifts the row).
+_CELL_ESCAPED = frozenset("\\`*_[]()!<>#|~&$^@")
 
 
 #: Row 1181: bidirectional embedding, override and isolate controls, and the bidirectional marks (LRM, RLM, ALM). In a cell
@@ -104,17 +105,23 @@ _CELL_ESCAPED = frozenset("\\`*_[]()!<>#|~&")
 _BIDI_CONTROLS = frozenset("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\u200e\u200f\u061c")
 
 
+def _clean(text: str) -> str:
+    """A stored value on one line for a table cell: line breaks and tabs as spaces, bidirectional controls left out, any
+    other control character (an escape sequence could rewrite the row in a terminal) as a visible U+FFFD. The appendix
+    says so under its table."""
+    return "".join("\ufffd" if unicodedata.category(ch) == "Cc" else ch
+                   for ch in _one_line(text).replace("\t", " ") if ch not in _BIDI_CONTROLS)
+
+
 def _cell(text: str) -> str:
     """Row 1181: a value printed into one table cell, shown as written: on one line (a line break would end the row and
     start a broken one), without bidirectional controls, and with Markdown's active characters escaped, so a title or
     source name from a scraped page is never rendered as a link, an image, raw HTML or a second column. (A GFM viewer may
     still link a bare web address in the text; the link shows its own address.)"""
-    return "".join(
-        "\\" + ch if ch in _CELL_ESCAPED else ch for ch in _one_line(text) if ch not in _BIDI_CONTROLS
-    )
+    return "".join("\\" + ch if ch in _CELL_ESCAPED else ch for ch in _clean(text))
 
 
-_WEB_ADDRESS = re.compile(r"https?://[^\s<>\\\x00-\x1f\x7f]+", re.IGNORECASE)
+_WEB_ADDRESS = re.compile(r"https?://[^\s<>|`^$\\\x00-\x1f\x7f]+", re.IGNORECASE)
 _ENTITY = re.compile(r"&[#A-Za-z0-9]+;")
 
 
@@ -128,24 +135,27 @@ def _no_hidden(text: str) -> bool:
 def _code_cell(text: str) -> str:
     """Row 1181: a value printed into one table cell as a code span: shown as stored, on one line and without
     bidirectional controls or marks, never read as Markdown and never turned into a link, even by a viewer that links
-    bare web addresses; ``|`` is escaped for the table (GFM removes that backslash before it reads the span). An empty or
-    all-space value is an empty cell (an empty span would show its two backticks)."""
-    body = "".join(ch for ch in _one_line(text) if ch not in _BIDI_CONTROLS)
+    bare web addresses. A ``|``, a backtick or a ``$`` stands escaped BETWEEN spans, never inside one: inside, a backslash
+    stored just before a ``|`` would pair with the escaping backslash, and the bare ``|`` would end the cell and push the
+    rest of the value into the next column (the hash's); and some renderers pair a ``$`` or a backtick with one in a later
+    cell. An empty or all-space value is an empty cell (an empty span would show its two backticks)."""
+    body = _clean(text)
     if not body.strip():
         return ""
-    return _code_span(body).replace("|", "\\|")
+    return "".join("\\" + part if part in ("|", "`", "$") else _code_span(part) if part else ""
+                   for part in re.split(r"([|`$])", body))
 
 
 def _url_cell(url: str) -> str:
-    """Row 1181: the article's address as one link whose target and text are exactly the stored address (``<…>``, with
-    ``|`` escaped for the table). An address a renderer could read differently (a line break, a backslash, an entity, an
+    """Row 1181: the article's address as one link whose target and text are exactly the stored address
+    (``<…>``). An address a renderer could read differently (a line break, a ``|``, a backtick, a ``^``, a ``$``, a backslash, an entity, an
     invisible format character such as a bidirectional control or an invisible space, raw or percent-encoded) is shown as
     code instead (``_code_cell``), so no viewer can link it to another address. Some renderers show the link text
     percent-decoded or an internationalised host in Unicode; the target is the stored address either way."""
     one = str(url)
     if (_WEB_ADDRESS.fullmatch(one) and not _ENTITY.search(one) and _no_hidden(one)
             and _no_hidden(urllib.parse.unquote(one))):  # a renderer may show the link text percent-decoded
-        return "<" + one.replace("|", "\\|") + ">"
+        return "<" + one + ">"
     return _code_cell(url)
 
 
@@ -190,7 +200,7 @@ def build_methods_markdown(
         src = _cell(getattr(a.source, "name", "") or "")
         title = _cell(a.title or "(untitled)")
         url = _url_cell(a.url)
-        rows.append(f"| {i} | {title} | {src} | {pub} | {url} | `{a.hash}` |")
+        rows.append(f"| {i} | {title} | {src} | {pub} | {url} | {_code_cell(a.hash or '')} |")
     n = len(rows)
     lines: list[str] = []
     lines.append(f"# Methods appendix — {_one_line(case_name) if case_name else 'untitled analysis'}")
@@ -229,6 +239,11 @@ def build_methods_markdown(
     lines.append("| # | Title | Source | Published | URL | Content SHA-256 |")
     lines.append("|---|-------|--------|-----------|-----|-----------------|")
     lines.extend(rows)
+    lines.append("")
+    lines.append(
+        "In this table, line breaks and tabs are shown as spaces, invisible text-direction marks are left out, and any "
+        "other control character is shown as \ufffd. A signed evidence bundle holds the values as stored."
+    )
     lines.append("")
     lines.append("## Verification")
     lines.append("")

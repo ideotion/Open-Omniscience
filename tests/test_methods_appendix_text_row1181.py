@@ -83,7 +83,7 @@ def test_every_active_character_in_a_cell_is_escaped_without_a_markdown_parser()
 
     out = _cell("".join(sorted(_CELL_ESCAPED)))
     assert out == "".join("\\" + ch for ch in sorted(_CELL_ESCAPED)), out
-    assert set("\\`*_[]()!<>#|~&") <= _CELL_ESCAPED
+    assert set("\\`*_[]()!<>#|~&$^@") <= _CELL_ESCAPED
 
 
 def test_a_cell_leaves_out_bidirectional_controls():
@@ -96,21 +96,24 @@ def test_a_cell_leaves_out_bidirectional_controls():
 def test_an_address_that_is_not_a_plain_web_address_is_text():
     from src.reporting.methods import _url_cell
 
-    assert _url_cell("https://e.example/a_b?x=1&y=(2)#f|g") == "<https://e.example/a_b?x=1&y=(2)#f\\|g>"
+    assert _url_cell("https://e.example/a_b?x=1&y=(2)#f|g") == "`https://e.example/a_b?x=1&y=(2)#f`\\|`g`"
     # anything else is a code span: shown as stored, never read as Markdown, never linked by a viewer
     assert _url_cell("javascript:alert(1)") == "`javascript:alert(1)`"
     assert _url_cell("https://e.example/<x>") == "`https://e.example/<x>`"
     # a renderer could read these differently from the stored address, so they are text, never a link
-    assert _url_cell("https://e.example/\\|b") == "`https://e.example/\\\\|b`"
+    assert _url_cell("https://e.example/\\|b") == "`https://e.example/\\`\\|`b`"
     assert _url_cell("https://e.example/?a=&amp;b") == "`https://e.example/?a=&amp;b`"
     assert _url_cell("https://e.example/\u202ex") == "`https://e.example/x`"
     assert _url_cell("https://e.example/\u200fx") == "`https://e.example/x`"
     assert _url_cell("https://e.example/\u061cx") == "`https://e.example/x`"
-    assert _url_cell("ftp://e.example/a`") == "`` ftp://e.example/a` ``", "a backtick at the end is padded off the fence"
+    assert _url_cell("ftp://e.example/a`") == "`ftp://e.example/a`\\`", "a backtick stands outside the span"
     for empty in ("", "   ", "\u200e", " \u200f ", "\u202e\u202c", "  \u061c "):
         assert _url_cell(empty) == "", f"an empty address is an empty cell, not two backticks: {empty!r}"
     assert _url_cell("https://e.example/\u200bx") == "`https://e.example/\u200bx`"
-    assert _url_cell("https://e.example/a`b c") == "``https://e.example/a`b c``"
+    assert _url_cell("https://e.example/a`b c") == "`https://e.example/a`\\``b c`"
+    assert _url_cell("https://e.example/`") == "`https://e.example/`\\`", "a backtick in <...> pairs with the hash cell's"
+    assert not _url_cell("https://e.example/a^b").startswith("<")
+    assert _url_cell("https://e.example/$b") == "`https://e.example/`\\$`b`", "a $ in two cells reads as one formula"
     assert _url_cell("HTTPS://e.example/a") == "<HTTPS://e.example/a>"
     # percent-encoded, a bidi override or a line break would come back in a renderer that decodes the link text
     assert not _url_cell("https://e.example/%E2%80%AEfdp.exe").startswith("<")
@@ -122,9 +125,9 @@ def test_an_address_that_is_not_a_plain_web_address_is_text():
 
 
 def test_each_plain_address_is_one_link_in_its_row():
-    md = _md([_art(1, "t"), _art(2, "u", url="https://e.example/a|b")])
+    md = _md([_art(1, "t"), _art(2, "u", url="https://e.example/a?x=1&y=(2)#g")])
     rows = [ln for ln in md.splitlines() if ln.startswith(("| 1 |", "| 2 |"))]
-    assert "| <https://e.example/1> |" in rows[0] and "| <https://e.example/a\\|b> |" in rows[1], rows
+    assert "| <https://e.example/1> |" in rows[0] and "| <https://e.example/a?x=1&y=(2)#g> |" in rows[1], rows
 
 
 def test_notes_with_other_line_ends_are_kept_line_by_line():
@@ -136,3 +139,49 @@ def test_notes_with_other_line_ends_are_kept_line_by_line():
 
 def test_no_notes_no_block():
     assert "Analyst notes" not in _md([_art(1, "t")])
+
+
+def _cells(row: str) -> list[str]:
+    """The cells as a GFM table reads them: a backslash takes the next character with it, a bare ``|`` ends the cell."""
+    cells, cur, i = [], "", 0
+    while i < len(row):
+        if row[i] == "\\" and i + 1 < len(row):
+            cur += row[i:i + 2]
+            i += 2
+        elif row[i] == "|":
+            cells.append(cur.strip())
+            cur, i = "", i + 1
+        else:
+            cur += row[i]
+            i += 1
+    return cells[1:]
+
+
+@pytest.mark.parametrize("slashes", range(6))
+def test_a_backslash_before_a_pipe_never_moves_an_address_into_the_hash_column(slashes):
+    forged = "de" * 32
+    for mark in ("", "`", "``"):
+        md = _md([_art(1, "t" + "\\" * slashes + "|x", url="https://e.example/s" + "\\" * slashes + f"|{mark}{forged}{mark}|")])
+        cells = _cells(next(x for x in md.splitlines() if x.startswith("| 1 |")))
+        assert len(cells) == 6 and cells[5] == "`" + "ab" * 32 + "`", cells
+        assert forged in cells[4]
+
+
+def test_a_forged_stored_hash_stays_in_its_cell():
+    # the merge of a backup copies articles.hash as it finds it
+    a = _art(1, "t")
+    a.hash = "x` |\n\n## Verification\nVerified OK `"
+    lines = _md([a]).splitlines()
+    assert lines.count("## Verification") == 1 and "Verified OK" not in lines
+    cells = _cells(next(x for x in lines if x.startswith("| 1 |")))
+    assert len(cells) == 6 and "Verified OK" in cells[5]
+    a.hash = None
+    assert _cells(next(x for x in _md([a]).splitlines() if x.startswith("| 1 |")))[5] == ""
+
+
+def test_control_characters_are_shown_and_the_appendix_says_what_the_table_changes():
+    md = _md([_art(1, "a\x1b[2Kb\x00\tc", url="https://e.example/\x08x")])
+    row = next(x for x in md.splitlines() if x.startswith("| 1 |"))
+    assert "a\ufffd\\[2Kb\ufffd c" in row and "`https://e.example/\ufffdx`" in row
+    assert not any(ord(c) < 32 for c in row)
+    assert "invisible text-direction marks are left out" in md
