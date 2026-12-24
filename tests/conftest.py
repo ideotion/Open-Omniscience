@@ -380,6 +380,17 @@ def _no_background_open(main: object) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_proxy_password_held_over():
+    """A proxy address one test gives the settings stays held for the life of the process, as it should in the app; the next test starts
+    with none, so what it reads as held is its own."""
+    yield
+    scrub = sys.modules.get("src.monitoring.secret_scrub")
+    if scrub is not None and scrub._PROXY_HELD:
+        scrub._PROXY_HELD = ()
+        scrub.forget_held()
+
+
+@pytest.fixture(autouse=True)
 def _no_feed_read_held_over():
     """Row 454: a feed read in one test (``pipeline._note_feed_read``) is the evidence that lets a no-answer failure in the NEXT test
     advance its back-off. Cleared per test, so each test says for itself whether the network was seen working."""

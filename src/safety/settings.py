@@ -46,6 +46,11 @@ class SafetySettingsError(ValueError):
     """Raised when a safety settings update carries an invalid value."""
 
 
+class ProxyAddressError(SafetySettingsError):
+    """The proxy address cannot be used. Its words are one of ``proxy_address.PROBLEMS``: fixed, a key of every locale file, and
+    quoting nothing, so the answer carries them as they are."""
+
+
 class _DamagedSettings(SafetySettingsError):
     """The stored settings are there and cannot be parsed (as against a store that could not be opened). A save that supplies the
     whole connection choice replaces them: choosing the connection again is the remedy, and the user's own action."""
@@ -245,9 +250,13 @@ def _settings_from(raw: dict | None) -> SafetySettings:
     if env_discovery is not None:
         s.discovery_external_enabled = env_discovery.strip().lower() in ("1", "true", "yes")
     # The system's own proxy variables too: transparent mode's requests go through them, and an address there can hold a password.
-    system = (os.getenv(name) or os.getenv(name.upper()) or "" for name in ("http_proxy", "https_proxy", "all_proxy"))
+    system = (v for k, v in os.environ.items() if k.lower() in _SYSTEM_PROXY_NAMES)
     _hold_secrets(s.http_proxy, *s.http_proxies, *system)
     return s
+
+
+#: The system's proxy variables, in lower case: the network library reads them in any case.
+_SYSTEM_PROXY_NAMES = frozenset({"http_proxy", "https_proxy", "all_proxy"})
 
 
 def _hold_secrets(*addresses: str) -> None:
@@ -282,8 +291,9 @@ def save_settings(updates: dict) -> SafetySettings:
         typed = str(updates["http_proxy"]).strip()
         _hold_secrets(typed)
         why = proxy_address.problem_text(typed)
-        if why:
-            raise SafetySettingsError(why)
+        # The page sends the field with every save: a stored address that cannot be used must not keep the mode from being left.
+        if why and (current.is_protected or typed != current.http_proxy):
+            raise ProxyAddressError(why)
         current.http_proxy = typed
     if "http_proxies" in updates and updates["http_proxies"] is not None:
         pool_raw = updates["http_proxies"]

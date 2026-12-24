@@ -6574,7 +6574,7 @@
   "The principles this tool upholds, plus licensing and attributions.": "Принципы, которых придерживается этот инструмент, а также лицензии и указания авторства.",
   "The projected date has passed and no result is recorded here — status unknown. Check the official source.": "Расчётная дата прошла, и результат здесь не зафиксирован — статус неизвестен. Проверьте по официальному источнику.",
   "The proxy address cannot be read. Check it for typing errors. In a user name or password, write special characters as percent codes, for example %40 for @ and %2F for /.": "Не удаётся прочитать адрес прокси. Проверьте, нет ли в нём опечаток. В имени пользователя или пароле записывайте специальные символы процентными кодами, например %40 вместо @ и %2F вместо /.",
-  "The proxy address must start with its type, for example socks5h://127.0.0.1:9050.": "Адрес прокси должен начинаться с его типа, например socks5h://127.0.0.1:9050.",
+  "The proxy address must start with its type, for example socks5h://127.0.0.1:9050.": "Адрес прокси должен начинаться с типа прокси, например socks5h://127.0.0.1:9050.",
   "The proxy address starts with a type this app cannot use. Use socks5h://, socks5://, socks4a://, socks4://, http:// or https://.": "Адрес прокси начинается с типа, который это приложение не может использовать. Используйте socks5h://, socks5://, socks4a://, socks4://, http:// или https://.",
   "The published budget table could not be read, so no budgets are shown.": "Не удалось прочитать опубликованную таблицу бюджетов, поэтому бюджеты не показаны.",
   "The published budget table could not be read.": "Не удалось прочитать опубликованную таблицу бюджетов.",

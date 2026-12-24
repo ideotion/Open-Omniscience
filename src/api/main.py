@@ -693,11 +693,11 @@ def _run_startup_upkeep() -> None:
     # Rolling WARNING+ error log (the debug bundle's heart) — best-effort.
     _upkeep_gate()
     try:
-        from src.monitoring.errorlog import clear_proxy_passwords as _clear_proxy_passwords
         from src.monitoring.errorlog import install as _install_errorlog
+        from src.monitoring.errorlog import tidy_records as _tidy_error_log
 
         _install_errorlog()
-        _clear_proxy_passwords()
+        _tidy_error_log()
     except Exception as exc:  # noqa: BLE001 - logging must never block startup
         log_failure(logger, "could not install the error-log handler", exc, level=logging.WARNING)
     # Slow-query listener (recursive-augmentation log #3) — records statements slower
@@ -927,7 +927,11 @@ def _run_startup_upkeep() -> None:
     # manage the kill switch themselves, are untouched.
     if os.getenv("OO_NO_SCHEDULER", "0") != "1":
         try:
-            from src.ingest import activate_kill_switch, crossed_online_since_boot, kill_switch_active
+            from src.ingest import (
+                activate_kill_switch,
+                crossed_online_since_boot,
+                kill_switch_active,
+            )
 
             if kill_switch_active():
                 # Row 1026 (R1050): already engaged (the unlock path engages it synchronously before this upkeep). Engaging it

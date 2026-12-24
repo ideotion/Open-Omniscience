@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 import socket
+import time
 from pathlib import Path
 
 import pytest
@@ -36,6 +37,14 @@ MALFORMED = {
     "socks5h://bob:%s@": "unreadable",
     "http://bob:%s@[::1:8118": "unreadable",
     "http://bob:%s\n@192.0.2.1:8118": "unreadable",
+    "http://proxy.example:8080:bob:%s": "bad_port",
+    "http://bob:%s": "bad_port",
+    "http://x:y@%s/z@192.0.2.1:8118": "unreadable",
+    "socks5h://bob:%s[q@192.0.2.1:9050": "unreadable",
+    "socks5h://bob:%s\u2100q@192.0.2.1:9050": "unreadable",
+    "http://bob:%s\u20ac@192.0.2.1:8118": "unreadable",
+    "socks5h://socks5h://bob:%s@192.0.2.1:9050": "unreadable",
+    "socks5h://bob:%s@192.0.2.1;9050": "unreadable",
 }
 ADDRESSES = [shape % PASSWORD for shape in MALFORMED]
 
@@ -73,7 +82,9 @@ def test_a_stored_address_that_cannot_be_used_is_refused_in_the_apps_own_words(t
         assert str(refused.value) == f"{safe_fetcher.BAD_PROXY_REFUSAL} {proxy_address.problem_text(address)}"
     settings = safety_settings.load_settings()
     assert safe_fetcher.transport_summary(settings) == {"kind": "refused", "reason": "bad-address"}
-    assert secret_scrub.scrubbed(f"x {PASSWORD} y") == f"x {secret_scrub.REDACTED} y"
+    for secret in proxy_address.secrets_of(address):
+        if len(secret.strip()) >= secret_scrub.MIN_SECRET_CHARS:
+            assert secret not in secret_scrub.scrubbed(f"x {secret} y")
 
 
 def test_a_pool_entry_that_cannot_be_used_is_named_by_its_place(tmp_path):
@@ -83,16 +94,44 @@ def test_a_pool_entry_that_cannot_be_used_is_named_by_its_place(tmp_path):
         assert "192.0.2" not in str(refused.value)
 
 
-def test_an_address_in_a_kept_record_loses_its_name_and_password(tmp_path):
+def test_an_address_in_a_record_loses_its_name_and_password_and_nothing_else_changes(tmp_path):
     line = json.dumps({"level": "ERROR", "message": f"through http://bob:{PASSWORD}@192.0.2.1:8118 today"})
-    other = json.dumps({"level": "BOOT", "message": "started"})
+    others = [json.dumps({"level": "BOOT", "message": "started"}), "half a line", '["a",  "list"]', "[" * 5000]
     path = tmp_path / "errors.jsonl"
-    path.write_text(f"{other}\n{line}\n", encoding="utf-8")
-    assert errorlog.clear_proxy_passwords() == 1
-    first, second, _end = path.read_text(encoding="utf-8").split("\n")
-    assert first == other
-    assert json.loads(second)["message"] == "through http://***@192.0.2.1:8118 today"
-    assert errorlog.clear_proxy_passwords() == 0
+    path.write_bytes("\n".join([line, *others]).encode() + b"\n\xff\n")
+    assert errorlog.tidy_records() == 1
+    first, *rest = path.read_bytes().split(b"\n")
+    assert json.loads(first)["message"] == f"through http://{secret_scrub.REDACTED}@192.0.2.1:8118 today"
+    assert rest[: len(others) + 1] == [*(o.encode() for o in others), b"\xff"]
+    assert errorlog.tidy_records() == 0
+
+
+def test_the_labels_of_a_record_are_never_taken_for_a_password(tmp_path):
+    _stored(tmp_path, http_proxy="socks5h://bob:2026@192.0.2.1:9050")
+    entry = {"at": "2026-12-24T10:00:00+00:00", "level": "HTTP", "logger": "a.2026", "path_kind": "route", "path": "/api/2026", "message": "in 2026"}
+    path = tmp_path / "errors.jsonl"
+    path.write_text(json.dumps(entry) + "\n", encoding="utf-8")
+    assert errorlog.tidy_records() == 1
+    assert json.loads(path.read_text(encoding="utf-8").split("\n")[0]) == {**entry, "message": f"in {secret_scrub.REDACTED}"}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "GET https://medium.com:443/@bob/post failed", "http://localhost:8000/x?u=a@b.org refused", "Failed to parse: https://medium.com/@user/feed",
+        "Failed to parse: http://h.example:99999", "Failed to parse: http://[::1]:99999/a", "write to a@b.example",
+    ],
+)
+def test_an_address_with_no_name_and_password_stays_as_it_is(text):
+    assert secret_scrub.scrubbed(text) == text
+
+
+def test_a_long_text_is_read_in_a_time_that_grows_with_its_length():
+    for piece in ("://a:", "Failed to parse:", "http://h.org:80/x,", "@", "netloc 'a:"):
+        text = "@ " + piece * (400_000 // len(piece))
+        began = time.process_time()
+        secret_scrub.scrubbed(text)
+        assert time.process_time() - began < 5, piece
 
 
 @pytest.mark.parametrize(("shape", "code"), MALFORMED.items())
@@ -105,7 +144,7 @@ def test_each_malformed_address_has_its_reason(shape, code):
 
 @pytest.mark.parametrize(
     "address",
-    ["", "socks5h://127.0.0.1:9050", "SOCKS5://proxy.example", "socks4a://h:1", "http://u:p%40ss@h:8118/", "https://[2001:db8::1]:443", "socks5h://u:a b@h:1"],
+    ["", "socks5h://127.0.0.1:9050", "SOCKS5://proxy.example", "socks4a://h:1", "http://u:p%40ss@h:8118/", "https://[2001:db8::1]:443", "socks5h://u:a b@h:1", "http://b\u00fccher.example:8118", "socks5h://news_1.example.:9050", "http://[fe80::1%eth0]:8118/"],
 )
 def test_a_usable_address_passes(address):
     assert proxy_address.problem(address) is None
@@ -118,10 +157,18 @@ def test_saving_a_malformed_address_is_refused_with_the_plain_reason(address):
     assert str(refused.value) in proxy_address.PROBLEMS.values()
 
 
-def test_transparent_mode_and_an_emptied_address_can_still_be_saved_over_a_malformed_one(tmp_path):
-    _stored(tmp_path, http_proxy=ADDRESSES[0])
-    assert safety_settings.save_settings({"fetch_mode": "transparent"}).fetch_mode == "transparent"
-    assert safety_settings.save_settings({"http_proxy": ""}).http_proxy == ""
+def test_a_stored_address_that_cannot_be_used_can_be_left_as_the_page_posts_it(tmp_path):
+    """The page sends the mode and the field together."""
+    bad = ADDRESSES[0]
+    _stored(tmp_path, http_proxy=bad)
+    with pytest.raises(safety_settings.ProxyAddressError):
+        safety_settings.save_settings({"fetch_mode": "protected", "http_proxy": bad})
+    assert safety_settings.save_settings({"fetch_mode": "transparent", "http_proxy": bad}).fetch_mode == "transparent"
+    with pytest.raises(safety_settings.ProxyAddressError):
+        safety_settings.save_settings({"fetch_mode": "transparent", "http_proxy": ADDRESSES[1]})
+    assert safety_settings.save_settings({"fetch_mode": "transparent", "http_proxy": ""}).http_proxy == ""
+    good = "socks5h://127.0.0.1:9050"
+    assert safety_settings.save_settings({"fetch_mode": "protected", "http_proxy": good}).http_proxy == good
 
 
 def test_a_fetcher_given_a_malformed_address_refuses_without_quoting_it():
@@ -133,13 +180,13 @@ def test_a_fetcher_given_a_malformed_address_refuses_without_quoting_it():
         assert PASSWORD not in str(refused.value)
 
 
-def test_the_startup_clears_the_log():
+def test_the_startup_tidies_the_log():
     import inspect
 
     from src.api import main
 
     body = inspect.getsource(main)
-    assert body.index("        _install_errorlog()\n") < body.index("        _clear_proxy_passwords()\n")
+    assert body.index("        _install_errorlog()\n") < body.index("        _tidy_error_log()\n")
 
 
 def test_a_short_password_is_not_held_so_other_records_stay_readable(tmp_path):
@@ -148,11 +195,53 @@ def test_a_short_password_is_not_held_so_other_records_stay_readable(tmp_path):
     assert secret_scrub.scrubbed("the alphabet starts with abc") == "the alphabet starts with abc"
 
 
-def test_the_settings_answer_carries_the_reason(tmp_path):
+def test_the_settings_answer_carries_the_reason_for_what_protected_mode_would_use(tmp_path):
     from src.api import safety
 
+    def shown() -> str | None:
+        return safety._settings_payload(safety_settings.load_settings())["proxy_problem"]
+
     _stored(tmp_path, http_proxy=ADDRESSES[0])
-    assert safety._settings_payload(safety_settings.load_settings())["proxy_problem"] == proxy_address.PROBLEMS["unknown_scheme"]
+    assert shown() == proxy_address.PROBLEMS["unknown_scheme"]
+    _stored(tmp_path, http_proxy=ADDRESSES[0], http_proxies=["socks5h://192.0.2.9:9050"])
+    assert shown() is None
+    _stored(tmp_path, http_proxies=["socks5h://192.0.2.9:9050", "socks5h://192.0.2.9:99999"])
+    assert shown() == proxy_address.PROBLEMS["bad_port"]
+
+
+def test_the_refusal_is_answered_whole_even_when_the_password_is_one_of_its_words():
+    from fastapi import HTTPException
+
+    from src.api import safety
+
+    with pytest.raises(HTTPException) as refused:
+        safety.update_settings(safety.SettingsUpdate(http_proxy="http://bob:proxy@192.0.2.1:99999"))
+    assert refused.value.detail == proxy_address.PROBLEMS["bad_port"]
+
+
+def test_every_password_in_use_is_kept_out_of_records_and_the_system_variables_count(tmp_path, monkeypatch):
+    monkeypatch.setenv("Https_Proxy", "http://bob:SystemSecret@192.0.2.1:8118")
+    many = [f"PoolSecret{n:03}" for n in range(300)]
+    _stored(tmp_path, http_proxies=[f"socks5h://bob:{s}@192.0.2.1:9050" for s in many])
+    for _ in range(2):
+        safety_settings.load_settings()
+        out = secret_scrub.scrubbed(" ".join([*many, "SystemSecret"]))
+        assert "Secret" not in out
+    with pytest.raises(safety_settings.ProxyAddressError):
+        safety_settings.save_settings({"http_proxy": "http://bob:TypedSecret@192.0.2.1:0"})
+    assert "TypedSecret" not in secret_scrub.scrubbed("x TypedSecret y")
+
+
+def test_the_page_shows_the_reason_and_translates_the_refused_save():
+    page = Path("src/static/index.html").read_text(encoding="utf-8")
+    script = Path("src/static/app-backup.js").read_text(encoding="utf-8")
+    assert page.index('id="http-proxy"') < page.index('id="proxy-problem"') < page.index('id="proxy-in-use"')
+    assert '_proxyProblem = s.proxy_problem || "";' in script
+    paint = script[script.index("function _paintProxyInUse()") :][:900]
+    assert "bad.hidden = !_proxyProblem" in paint
+    assert "t(_proxyProblem)" in paint
+    save = script[script.index("async function saveFetchMode(") :][:2600]
+    assert "t(e && e.message ? e.message : String(e))" in save
 
 
 def test_every_reason_is_in_twelve_languages():

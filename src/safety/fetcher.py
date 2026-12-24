@@ -569,15 +569,14 @@ def _with_stream_isolation(proxy_url: str, token: str | None) -> str:
 
 
 def validate_socks_pool(proxies: list[str]) -> None:
-    """Raise ``ValueError`` naming the first non-SOCKS entry by its place -- never silently
+    """Raise ``ValueError`` naming by its place the first entry that is not SOCKS or cannot be used -- never silently
     drop or partially apply a pool with a bad member (transport honesty). The entry itself is
     never quoted: it can hold a password."""
     for n, p in enumerate(proxies, 1):
-        if not is_socks_proxy(p):
-            raise ValueError(f"proxy pool entry {n} is not a SOCKS proxy (refused, no downgrade)")
-        why = proxy_address.problem_text(p)
-        if why:
-            raise ValueError(f"proxy pool entry {n} cannot be used (refused, no downgrade). {why}")
+        why = proxy_address.problem_text(p) if is_socks_proxy(p) else ""
+        if why is not None:
+            what = f"cannot be used (refused, no downgrade). {why}" if why else "is not a SOCKS proxy (refused, no downgrade)"
+            raise ValueError(f"proxy pool entry {n} {what}")
 
 
 def shard_host_to_proxy(host: str, proxies: list[str]) -> str:

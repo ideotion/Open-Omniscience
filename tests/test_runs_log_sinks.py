@@ -263,6 +263,7 @@ def test_a_member_whose_failure_holds_a_unicode_error_gives_the_fixed_words(_dat
 _ALLOWED_HOLDERS = {
     # (module, name): why it holds the passphrase or its shapes
     ("src.database.connect", "_passphrase"): "the key the open store was unlocked with",
+    ("src.monitoring.secret_scrub", "_PROXY_HELD"): "the passwords of the proxy addresses, held on purpose so every record loses them",
     ("src.monitoring.secret_scrub", "_HELD_FORMS"): "the one cache of the scrub, emptied by forget_held()",
 }
 

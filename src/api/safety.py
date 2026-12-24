@@ -22,6 +22,7 @@ from pydantic import BaseModel
 from src.api.action_token import require_this_page
 from src.monitoring.secret_scrub import UNREADABLE_TEXT, http_detail, scrub_and_reraise
 from src.safety import settings as safety_settings
+from src.safety.proxy_address import pool_problem, problem_text
 
 _LOG = logging.getLogger("api.safety")
 
@@ -106,12 +107,11 @@ def _settings_payload(s: safety_settings.SafetySettings) -> dict:
     """The stored fields, the proxy note, ``transport``: how a fetch actually leaves, read
     through the fetch path's own reader (the consent popup's lane lines), and
     ``proxies_in_use``: the proxy address as protected mode uses it, beside the stored one, and
-    ``proxy_problem``: why the stored one cannot be used, or null."""
+    ``proxy_problem``: why the one (or the first of the pool) protected mode would use cannot be, or null."""
     from src.safety.fetcher import proxies_in_use, transport_summary
-    from src.safety.proxy_address import problem_text
 
     return {**s.to_dict(), "note": _PROXY_NOTE, "transport": transport_summary(s), "proxies_in_use": proxies_in_use(s),
-            "read_failed": bool(s.read_failed), "proxy_problem": problem_text(s.http_proxy)}
+            "read_failed": bool(s.read_failed), "proxy_problem": pool_problem(s.http_proxies or [s.http_proxy])}
 
 
 @router.get("/settings")
@@ -123,6 +123,9 @@ def get_settings() -> dict:
 def update_settings(body: SettingsUpdate) -> dict:
     try:
         s = safety_settings.save_settings(body.model_dump(exclude_unset=True))
+    except safety_settings.ProxyAddressError:
+        # One of the fixed sentences, whole: a scrub would take a password that is an ordinary word out of it.
+        raise HTTPException(status_code=400, detail=problem_text((body.http_proxy or "").strip())) from None
     except safety_settings.SafetySettingsError as exc:
         raise HTTPException(status_code=400, detail=http_detail(exc)) from exc
     # A damaged stored value was replaced by this save: the fields it did not supply are back at their defaults, and say so.

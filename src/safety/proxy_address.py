@@ -8,14 +8,15 @@ A proxy address can hold a password (``socks5h://user:password@host:port``). :fu
 transport is built, because an address can also come from an older version's settings or from the environment. :func:`secrets_of`
 names what ``src.monitoring.secret_scrub`` takes out of every record the app writes, whatever shape the address has.
 
-Pure and import-free (the standard library and urllib3's own parser): nothing here reads a setting, logs or raises, and no
+Pure, and the standard library's text functions only: nothing here reads a setting, logs or raises, and no
 answer quotes any part of the address.
 """
 
 from __future__ import annotations
 
 import re
-from urllib.parse import unquote
+from collections.abc import Iterable
+from urllib.parse import unquote, urlsplit
 
 SOCKS_SCHEMES = ("socks5", "socks5h", "socks4", "socks4a")
 SCHEMES = (*SOCKS_SCHEMES, "http", "https")
@@ -29,7 +30,17 @@ PROBLEMS = {
     "unreadable": "The proxy address cannot be read. Check it for typing errors. In a user name or password, write special characters as percent codes, for example %40 for @ and %2F for /.",
 }
 
+#: A user name this long is taken for a key: some proxies are used with one and no password, or any password.
+_KEY_CHARS = 12
+#: Where a piece of an address that cannot be used ends.
+_PIECES = re.compile(r"[/?#@:\x00-\x20\x7f]")
 _PORT = re.compile(r":([^:\]]*)\Z")
+#: A host as an address may write it: letters of any script, digits, dots, hyphens and underscores, or an IPv6 address in brackets.
+_HOST = re.compile(r"[\w.-]+|\[[0-9A-Fa-f:.]+(?:%[\w.%-]+)?\]")
+
+
+def _is_port(text: str) -> bool:
+    return re.fullmatch(r"[0-9]{1,5}", text) is not None and 1 <= int(text) <= 65535
 
 
 def problem(address: str | None) -> str | None:
@@ -39,23 +50,28 @@ def problem(address: str | None) -> str | None:
         return None
     try:
         scheme, sep, rest = address.partition("://")
-        if not sep or not scheme or not re.fullmatch(r"[A-Za-z][A-Za-z0-9+.-]*", scheme):
+        if not sep or not re.fullmatch(r"[A-Za-z][A-Za-z0-9+.-]*", scheme):
             return "no_scheme"
         if scheme.lower() not in SCHEMES:
             return "unknown_scheme"
-        if any(ord(c) < 0x20 or ord(c) == 0x7F for c in address) or "\\" in rest:
+        if any(ord(c) < 0x20 or ord(c) == 0x7F for c in address) or "\\" in rest or "://" in rest:
             return "unreadable"
         authority = re.split(r"[/?#]", rest, maxsplit=1)[0]
-        if "@" in rest[len(authority):]:  # a password with "/", "?" or "#" in it: the parsers would take a piece of it for the host
+        if "@" in rest[len(authority):]:  # these characters must be percent codes in a user name or password
             return "unreadable"
-        host_port = authority.rpartition("@")[2]
+        userinfo, _at, host_port = authority.rpartition("@")
         port = _PORT.search(host_port)
-        if port and port[1] and not (re.fullmatch(r"[0-9]{1,5}", port[1]) and 1 <= int(port[1]) <= 65535):
+        if port and port[1] and not _is_port(port[1]):
             return "bad_port"
-        from urllib3.util import parse_url
-
-        if not (host_port and parse_url(address).host):
+        host = host_port[: port.start()] if port else host_port
+        if not _HOST.fullmatch(host):
             return "unreadable"
+        if not host.startswith("["):
+            host.rstrip(".").encode("idna")  # raises for a name no resolver takes
+        # What the libraries do with it later, done here first: each raises when it could not.
+        if not urlsplit(address).hostname:
+            return "unreadable"
+        unquote(userinfo).encode("latin-1" if scheme.lower() in ("http", "https") else "utf-8")
         return None
     except Exception:  # noqa: BLE001 - only that it cannot be read leaves here
         return "unreadable"
@@ -67,20 +83,31 @@ def problem_text(address: str | None) -> str | None:
     return PROBLEMS[code] if code else None
 
 
+def pool_problem(addresses: Iterable[str]) -> str | None:
+    """The sentence of the first address of a pool that has one, or ``None``."""
+    return next((why for why in map(problem_text, addresses) if why), None)
+
+
 def secrets_of(address: str | None) -> tuple[str, ...]:
-    """The password ``address`` carries, as typed and with its percent codes read; both empty-free, and read from the LAST ``@`` so a
-    password with ``@``, ``/`` or ``#`` in it is taken whole. A user name with no password beside it counts as one when it is long
-    enough to be a token. Never raises."""
+    """What ``address`` carries that no record may keep: the password, as typed and with its percent codes read, taken up to the LAST
+    ``@``, and a user name long enough to be a key. For an address that cannot be used, where the password starts and ends is not
+    certain, so its pieces count too, in lower case as well. Never raises."""
     try:
         text = address or ""
         rest = text.partition("://")[2] or text
         userinfo, at, _host = rest.rpartition("@")
-        if not at:
-            return ()
-        user, colon, password = userinfo.partition(":")
-        secret = password if colon else (user if len(user) >= 12 else "")
-        # The pieces around a "/", "?", "#" or a control character count too: an address can be read as ending at one.
-        pieces = [secret, unquote(secret), *re.split(r"[/?#@\x00-\x1f\x7f]", secret)]
-        return tuple(dict.fromkeys(p for p in pieces if p))
+        found: list[str] = []
+        if at:
+            user, colon, password = userinfo.partition(":")
+            found = [password, unquote(password)] if colon else []
+            if len(user) >= _KEY_CHARS:
+                found += [user, unquote(user)]
+        if (at or ":" in rest) and problem(address):
+            carried = userinfo if at else rest
+            first, *others = _PIECES.split(carried)
+            if not carried.startswith(f"{first}:"):  # else it is the user name, or the host when there is no "@"
+                others.append(first)
+            found += [p for piece in others for p in (piece, unquote(piece), piece.lower()) if not _is_port(p)]
+        return tuple(dict.fromkeys(p for p in found if p))
     except Exception:  # noqa: BLE001
         return ()
