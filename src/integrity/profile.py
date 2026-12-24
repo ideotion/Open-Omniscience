@@ -115,7 +115,7 @@ def source_profile(session, source_name: str, *, days: int = _PROFILE_DAYS) -> d
     # Corpus-wide median per-source per-day, for context (not a threshold/verdict).
     totals = dict(
         session.query(Article.source_id, func.count(Article.id))
-        .filter(func.coalesce(Article.published_at, Article.created_at) >= cutoff)
+        .filter(func.coalesce(Article.published_at, Article.created_at) >= cutoff, not_counted(Article.id))
         .group_by(Article.source_id)
         .all()
     )
@@ -162,7 +162,7 @@ def source_profile(session, source_name: str, *, days: int = _PROFILE_DAYS) -> d
         "total_articles": int(total or 0),
         "first_seen": first_seen.isoformat() if first_seen else None,
         "last_seen": last_seen.isoformat() if last_seen else None,
-        "method": "counts over everything this source has contributed to your corpus",
+        "method": "counts over everything this source has contributed to your corpus",  # quarantined articles included
         "caveat": "Reflects your collection, not the source's full output.",
     }
 

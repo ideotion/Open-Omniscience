@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import time
-from datetime import date, datetime
+from datetime import datetime
 
 import pytest
 
@@ -50,7 +50,7 @@ TABLE = [
     ("JSON-LD time, plain address", LD, PLAIN, "2026-12-20 00:00", UTC_TIME),
     ("plain <time>, dated address", TIME, DATED, "2026-12-20 00:00", "2026-12-20 00:00"),
     ("plain <time>, plain address", TIME, PLAIN, "2026-12-20 00:00", "2026-12-20 00:00"),
-    ("<time datePublished>, dated address", MARKED, DATED, "2026-12-20 00:00", UTC_TIME),
+    ("<time datePublished>, dated address", MARKED, DATED, "2026-12-20 00:00", "2026-12-20 00:00"),
     ("<time datePublished>, a date in the slug", MARKED, SLUG, "2024-03-15 00:00", "2024-03-15 00:00"),
     ("only a day stated, dated address", DAY, DATED, "2026-12-20 00:00", "2026-12-20 00:00"),
     ("only a day stated, a date in the slug", DAY, SLUG, "2024-03-15 00:00", "2026-12-20 00:00"),
@@ -136,6 +136,44 @@ def test_a_date_that_may_be_about_something_else_changes_nothing(body):
     assert _stored(_page(body=body), DATED) == "2026-12-20 00:00"
 
 
+@pytest.mark.parametrize("own", ['<meta name="pubdate" content="2026-12-20T10:00:00">', '<meta name="sailthru.date" content="2026-12-20T10:00:00">'])
+@pytest.mark.parametrize("near", [
+    _ld({"@type": "NewsArticle", "url": "https://news.example/other", "datePublished": "2026-12-21T08:00:00Z"}),
+    '<aside itemscope itemtype="https://schema.org/NewsArticle"><meta itemprop="datePublished" content="2026-12-19T08:00:00Z"></aside>',
+    '<li itemprop="comment"><time itemprop="datePublished" datetime="2026-12-20T18:00:00Z">x</time></li>',
+])
+def test_a_nearby_storys_time_never_replaces_the_pages_own(own, near):
+    assert _stored(_page(own + near), PLAIN) == "2026-12-20 10:00"
+
+
+def test_two_own_times_that_differ_keep_the_first():
+    page = '<meta name="pubdate" content="2026-12-20T10:00:00">' + _ld({"@type": "NewsArticle", "datePublished": "2026-12-21T09:00:00Z"})
+    assert _moment(page) == datetime(2026, 12, 20, 10)
+
+
+def test_the_same_article_written_twice_is_one_time():
+    def two(a, b):
+        return _moment(_ld([{"@type": "NewsArticle", "datePublished": a}, {"@type": "NewsArticle", "datePublished": b}]))
+
+    assert two("2026-12-20T10:00:00", "2026-12-20T10:00:00+01:00") == datetime(2026, 12, 20, 9)
+    assert two("2026-12-20T23:30:00-05:00", "2026-12-21T04:30:00Z") == datetime(2026, 12, 21, 4, 30)
+    assert two("2026-12-20", "2026-12-20T10:00:00Z") == datetime(2026, 12, 20, 10)
+    assert two("2026-12-20T10:00:00Z", "2026-12-20T10:00:00+01:00") is None
+
+
+def test_the_web_pages_day_is_completed_by_the_article_and_not_overruled():
+    def graph(day):
+        return _ld([{"@type": "WebPage", "url": DATED, "datePublished": "2026-12-20"}, {"@type": "NewsArticle", "datePublished": day}])
+
+    assert _moment(graph("2026-12-20T09:00:00Z"), url=DATED) == datetime(2026, 12, 20, 9)
+    assert _moment(graph("2026-11-02T09:00:00Z"), url=DATED) == datetime(2026, 12, 20)
+
+
+def test_an_address_is_the_same_page_however_it_is_escaped():
+    ld = _ld({"@type": "NewsArticle", "url": "https://news.example/\u0438\u0442\u043e\u0433", "datePublished": "2026-12-20T09:00:00Z"})
+    assert _moment(ld, url="https://news.example/%d0%b8%D1%82%D0%BE%D0%B3") == datetime(2026, 12, 20, 9)
+
+
 def test_the_canonical_page_and_a_web_page_node_without_a_date():
     ld = _ld({"@type": "NewsArticle", "url": "https://news.example/other", "datePublished": _OTHER})
     assert _moment('<link rel="canonical" href="https://www.news.example/other/">' + ld, url=DATED) == datetime(2026, 11, 2, 8)
@@ -150,6 +188,8 @@ _FAKE = "<meta property='article:published_time' content='2019-01-02T03:04:05Z'>
     f"<script>var state = {json.dumps({'comment': _FAKE})};</script>", f'<img alt="{_FAKE}">', f"<textarea>{_FAKE}</textarea>",
     f"<template>{_FAKE}</template>", f"<noscript>{_FAKE}</noscript>", f"<!-- {_FAKE} -->", f"<title>{_FAKE}</title>",
     _ld({"@type": "NewsArticle", "articleBody": _FAKE, "datePublished": "2026-12-20T10:00:00Z"}),
+    f"<script>var s = '</\u017fcript>{_FAKE}</scr\u0131pt></script\u00a0>{_FAKE.replace(chr(39), chr(34))}';</script>",
+    f'<!x "{_FAKE[1:-1]}">', f'</p title="{_FAKE}">', f"<svg><![CDATA[{_FAKE}]]></svg>",
     "<textarea>" + _ld({"@type": "NewsArticle", "datePublished": "2019-01-02T03:04:05Z"}) + "</textarea>",
 ])
 def test_text_that_only_looks_like_a_tag_states_nothing(carrier):
@@ -162,11 +202,15 @@ def test_another_articles_date_is_never_taken():
     two = [{"@type": "NewsArticle", "url": "https://news.example/other", "datePublished": "2026-12-01T08:00:00Z"},
            {"@type": "NewsArticle", "url": PLAIN, "datePublished": "2026-12-20T09:00:00Z"}]
     assert _moment(_ld(two), url=PLAIN) == datetime(2026, 12, 20, 9)
-    assert _moment(_ld(two), url="https://news.example/third") is None  # neither names this page: no guess
+    assert _moment(_ld(two), url="https://news.example/third") is None  # neither names this page
     listed = {"@type": "ItemList", "itemListElement": [{"@type": "NewsArticle", "datePublished": "2026-12-01T08:00:00Z"}]}
     assert _moment(_ld(listed)) is None
     assert _moment(_ld({"@type": "VideoObject", "datePublished": "2026-12-01T08:00:00Z"})) is None
     assert _moment(_ld({"@type": "NewsArticle", "comment": {"@type": "Comment", "datePublished": "2026-12-01T08:00:00Z"}})) is None
+
+
+def test_a_title_inside_a_drawing_does_not_swallow_the_page():
+    assert _moment("<svg><title/></svg>" + _ld({"@type": "Article", "datePublished": "2026-12-20T10:00:00Z"})) == datetime(2026, 12, 20, 10)
 
 
 def test_one_bad_value_costs_only_itself():

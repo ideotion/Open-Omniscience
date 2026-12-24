@@ -14,19 +14,18 @@ page with a dated address that states only when it was last CHANGED would be sto
 htmldate's own reading is left exactly as it was, and this module answers one narrower question first: does the page
 state, in a field that means "published", when it was published?
 
-WHAT COUNTS, by how surely it is about THIS page:
+WHAT COUNTS is only what is surely about THIS page:
 
-1. A ``<meta name|property>`` that means published: it describes the page. Trusted.
-2. The ``datePublished`` of an article in JSON-LD. Trusted when the article names this page (its address or its canonical
-   one) or names none. Where one names this page, only it is read, even when its own date is missing or unreadable. An
-   article that names only ANOTHER page (a related story, the original of a syndicated one) may at most give the time of a
-   day already known.
-3. Microdata (``itemprop="datePublished"``, ``<time pubdate>``) marks up comments and related stories just as well, so it may
-   at most give the time of a day already known, and only when the page holds one such value, one article and no comment.
+1. A ``<meta name|property>`` that means published: it describes the page.
+2. The ``datePublished`` of the page's article in JSON-LD: one that names this page (its address or its canonical one), else
+   one that names none. Where an article names this page only it is read, even when its own date is missing or unreadable.
+   An article that names only another page is never read: it is a related story, or the original of this one.
 
-A plain ``<time>`` is never read: it does not say WHAT happened then, and an "updated" or a comment's time stored as the
-publication would be a wrong moment that looks exact. "A day already known" allows one day either way, the most a time zone
-can move it. A page that states nothing usable leaves htmldate's reading, the address's day included.
+NOT READ, though they are dates: microdata (``itemprop="datePublished"``, ``<time pubdate>``), which marks up comments and
+related stories just as well, and a plain ``<time>``, which does not say WHAT happened then. Both were tried within a day of
+the known day; a related story or a comment is often that close, and its time was stored as this article's: a wrong moment
+that looks exact, in place of a day that says it is only a day. A page that states nothing usable leaves htmldate's reading,
+the address's day included.
 
 One forward scan over the page's real tags: an attribute's value, a script, a comment or a text field that only LOOKS like a
 tag states nothing, whoever wrote it. Plain text, no parser: it runs outside the extraction lock
@@ -44,7 +43,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from itertools import islice
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 #: Meta names (``name`` or ``property``, lower case) that mean PUBLISHED. A subset of htmldate's
 #: ``DATE_ATTRIBUTES``: names that can as well mean created, changed or merely "a date" (``date``, ``created``,
@@ -66,18 +65,20 @@ _EARLIEST = datetime(1995, 1, 1)
 _FUTURE_SLACK = timedelta(days=1)
 #: Bounds on one page: tags looked at, attributes of one tag, attributes in all, characters of one value or address, JSON-LD
 #: scripts, characters of one of them, JSON nodes walked.
-_MAX_TAGS, _MAX_TAG_ATTRS, _MAX_ATTRS, _MAX_VALUE, _MAX_ADDRESS = 200_000, 40, 50_000, 256, 4_096
+_MAX_TAGS, _MAX_TAG_ATTRS, _MAX_ATTRS, _MAX_VALUE, _MAX_ADDRESS = 300_000, 40, 50_000, 256, 4_096
 _MAX_SCRIPTS, _MAX_SCRIPT_CHARS, _MAX_NODES = 40, 2_000_000, 5_000
 _ONE_DAY = timedelta(days=1)
 
-_OPENING = re.compile(r"<(?:(!--)|([a-zA-Z][a-zA-Z0-9:-]*+))")
+#: What can begin at a ``<``: a comment, a CDATA section, a declaration, a closing tag, an opening tag.
+_OPENING = re.compile(r"<(?:(!--)|(!\[CDATA\[)|([!?])|(/)?([a-zA-Z][a-zA-Z0-9:-]*+))")
 #: To the ``>`` that ends a tag; one inside a quoted value does not. No match: the tag never ends, and neither does the page's
 #: last tag for a browser, so the scan stops there.
 _TAG_END = re.compile(r"""(?:[^>=]++|=\s*+(?:"[^"]*+"|'[^']*+')?+)*+>""")
 _ATTR = re.compile(r"""([^\s=/>"']++)(?:\s*+=\s*+(?:"([^"]*+)"|'([^']*+)'|([^\s"'>]++)))?+""")
-#: Elements whose content is text, never tags of this page.
+#: Elements whose content is text, never tags of this page, and where each ends (ASCII letters and blanks only, as in a browser:
+#: ``</\u017fcript>`` ends nothing).
 _TEXT_CLOSE = {
-    name: re.compile(f"</{name}(?=[\\s/>])", re.I)
+    name: re.compile(f"</{name}(?=[\\t\\n\\f\\r />])", re.I | re.A)
     for name in ("script", "style", "textarea", "title", "template", "noscript", "iframe", "xmp", "noembed", "noframes")
 }
 _ISO_DAY = re.compile(r"\d{4}-\d{2}-\d{2}$")
@@ -91,9 +92,13 @@ class Stated:
     """One stated publication time. ``moment`` is naive: UTC when the page gave an offset, else as written."""
 
     moment: datetime
-    day: date  # the day as the page wrote it, before any offset is applied
+    written: datetime  # as the page wrote it, before any offset is applied
     has_time: bool
     without_offset: bool
+
+    @property
+    def day(self) -> date:
+        return self.written.date()
 
 
 def _parse(value: object) -> Stated | None:
@@ -128,7 +133,7 @@ def _parse(value: object) -> Stated | None:
         return None
     if not _EARLIEST <= moment <= datetime.now(UTC).replace(tzinfo=None) + _FUTURE_SLACK:
         return None
-    return Stated(moment=moment, day=written.date(), has_time=has_time, without_offset=not aware)
+    return Stated(moment=moment, written=written.replace(tzinfo=None), has_time=has_time, without_offset=not aware)
 
 
 @dataclass
@@ -136,11 +141,8 @@ class _Page:
     """What one scan of a page found."""
 
     metas: list[Stated] = field(default_factory=list)
-    marked: set[Stated] = field(default_factory=set)
     scripts: list[str] = field(default_factory=list)
     addresses: set[str] = field(default_factory=set)
-    articles: int = 0  # microdata items that are articles
-    comments: bool = False  # microdata items that are comments
 
 
 def _attributes(page: str, start: int, end: int) -> dict[str, str]:
@@ -158,18 +160,24 @@ def _tags(page: str) -> Iterator[tuple[str, int, int, str]]:
         if opening is None:
             return
         at = opening.end()
-        if opening[1]:
-            # A comment; ``<!-->`` and ``<!--->`` are empty ones. An unclosed comment ends the page.
-            closed = page.find("-->", at - 2)
+        if opening[1] or opening[2] or opening[3]:
+            # ``<!-->`` and ``<!--->`` are empty comments. One that never ends, ends the page.
+            closer = "-->" if opening[1] else "]]>" if opening[2] else ">"
+            closed = page.find(closer, at - 2 if opening[1] else at)
             if closed < 0:
                 return
-            at = closed + 3
+            at = closed + len(closer)
             continue
         end = _TAG_END.match(page, at)
         if end is None:
             return
-        name, start, at, text = opening[2].lower(), at, end.end(), ""
-        if (closing := _TEXT_CLOSE.get(name)) is not None:
+        name, start, at, text = opening[5].lower(), at, end.end(), ""
+        if opening[4]:
+            continue
+        if name == "plaintext":
+            return
+        drawn = name in ("title", "style") and page[at - 2] == "/"  # <title/> inside a drawing holds no text
+        if (closing := _TEXT_CLOSE.get(name)) is not None and not drawn:
             close = closing.search(page, at)
             stop = close.start() if close is not None else len(page)
             if name == "script" and stop - at <= _MAX_SCRIPT_CHARS:
@@ -182,8 +190,7 @@ def _scan(page: str, url: str | None) -> _Page:
     out = _Page(addresses={key for key in (_page_key(url),) if key})
     budget = _MAX_ATTRS
     for name, start, end, text in _tags(page):
-        # Attributes are read only where they can matter: these tags, and one that opens a microdata item.
-        if name not in ("meta", "time", "link", "script") and page.find("itemtype", start, min(end, start + 2_000)) < 0:
+        if name not in ("meta", "link", "script"):
             continue
         if name == "script" and ("datePublished" not in text or len(out.scripts) >= _MAX_SCRIPTS):
             continue
@@ -191,24 +198,15 @@ def _scan(page: str, url: str | None) -> _Page:
         budget -= len(attrs) + 1
         if budget < 0:
             break
-        kind = attrs.get("itemtype", "")[:_MAX_VALUE].rstrip("/").rsplit("/", 1)[-1]
-        if kind:
-            out.articles += _is_article(kind)
-            out.comments = out.comments or "Comment" in kind
         if name == "script":
             if attrs.get("type", "").split(";")[0].strip().lower() == "application/ld+json":
                 out.scripts.append(text)
         elif name == "link":
             if attrs.get("rel", "").strip().lower() == "canonical" and (key := _page_key(attrs.get("href"))):
                 out.addresses.add(key)
-        elif name in ("meta", "time"):
-            value = _parse(attrs.get("content") or attrs.get("datetime"))
-            if value is None:
-                continue
-            if name == "meta" and any(attrs.get(k, "").strip().lower() in PUBLISHED_META for k in ("property", "name")):
+        elif any(attrs.get(k, "").strip().lower() in PUBLISHED_META for k in ("property", "name")):
+            if (value := _parse(attrs.get("content"))) is not None:
                 out.metas.append(value)
-            elif "datepublished" in attrs.get("itemprop", "").lower().split() or (name == "time" and "pubdate" in attrs):
-                out.marked.add(value)
     return out
 
 
@@ -231,15 +229,41 @@ def _page_key(url: object) -> str | None:
         return None
     try:
         parts = urlsplit(url.strip())
-        host, path = (parts.hostname or "").removeprefix("www."), parts.path.rstrip("/")
+        host, path = (parts.hostname or "").removeprefix("www."), unquote(parts.path).rstrip("/")
     except ValueError:
         return None
     return f"{host}{path}" if host and path else None  # a bare site address names no page
 
 
-def _json_ld(page: _Page) -> tuple[Stated | None, bool]:
-    """``(the article's datePublished, whether it can be about another page)``; None when the page does not settle it."""
-    found: dict[str, list[tuple[int, Stated | None]]] = {"own": [], "unnamed": [], "other": []}
+def _with_time(values: list[Stated]) -> Stated | None:
+    """The first of these with a time of day; written again with its offset (the same clock time, or the same moment), that one:
+    a time with an offset is a moment, one without depends on where the source is."""
+    first = next((v for v in values if v.has_time), None)
+    if first is None or not first.without_offset:
+        return first
+    return next(
+        (v for v in values if v.has_time and not v.without_offset and first.moment in (v.moment, v.written)), first
+    )
+
+
+def _settled(values: list[Stated]) -> Stated | None:
+    """The one publication these state, or None when they state several."""
+    if not values:
+        return None
+    timed = _with_time(values)
+    if timed is None:
+        return values[0] if len({v.day for v in values}) == 1 else None
+    same = all(
+        v.moment == timed.moment or (v.day == timed.day and (not v.has_time or (v.without_offset and v.moment == timed.written)))
+        for v in values
+    )
+    return timed if same else None
+
+
+def _json_ld(page: _Page) -> Stated | None:
+    """The ``datePublished`` of the page's own article, or None when the page does not settle it."""
+    # (names this page, is an article): every value found, an unreadable or missing one as None.
+    found: dict[tuple[bool, bool], list[Stated | None]] = {}
     nodes = 0
     for script in page.scripts:
         body = script.strip().removeprefix("//<![CDATA[").removeprefix("<![CDATA[")
@@ -266,44 +290,27 @@ def _json_ld(page: _Page) -> tuple[Stated | None, bool]:
                 key for n in (node.get("url"), node.get("@id"), about.get("@id") if isinstance(about, dict) else about)
                 if (key := _page_key(n))
             }
-            whose = "own" if names & page.addresses else "other" if names else "unnamed"
-            value = _parse(node.get("datePublished"))
-            if rank == 0 or value is not None:  # the web page's own node often leaves the date to the article's
-                found[whose].append((rank, value))
-    # A node that names this page settles whose date counts, also when its own date cannot be read.
-    group = next((name for name in ("own", "unnamed", "other") if found[name]), "own")
-    dated = [(rank, value) for rank, value in found[group] if value is not None]
-    if not dated:
-        return None, False
-    best = min(rank for rank, _ in dated)
-    values = {value for rank, value in dated if rank == best}
-    if len(values) > 1:
-        # The same article written twice, once with its time: one day, one time. Anything else is not settled.
-        timed = {v for v in values if v.has_time}
-        if len(timed) != 1 or len({v.day for v in values}) != 1:
-            return None, False
-        values = timed
-    return values.pop(), group == "other"
+            own = bool(names & page.addresses)
+            if own or not names:
+                found.setdefault((own, rank == 0), []).append(_parse(node.get("datePublished")))
+
+    def settled(own: bool, article: bool) -> Stated | None:
+        return _settled([v for v in found.get((own, article), []) if v is not None])
+
+    if (True, True) in found:
+        return settled(True, True)
+    web_page, article = settled(True, False), settled(False, True)
+    # An article that names no page is this page's, unless the page's own node says another day.
+    if article is not None and (web_page is None or abs(article.day - web_page.day) <= _ONE_DAY):
+        return article
+    return web_page or (settled(False, False) if (False, True) not in found else None)
 
 
-def stated_publication(text: str, *, url: str | None = None, known_day: date | None = None) -> Stated | None:
-    """When the page itself says it was published, or None when it does not say (see the module docstring).
-
-    ``known_day`` is the day already read for the page. A statement that may be about something else on it counts only
-    within a day of the page's own first statement, or of ``known_day`` where it makes none.
-    """
+def stated_publication(text: str, *, url: str | None = None) -> Stated | None:
+    """When the page itself says it was published, or None when it does not say (see the module docstring)."""
     page = _scan(text, url)
-    statements = list(page.metas)
-    unsure: list[Stated] = []
-    article, other = _json_ld(page)
-    if article is not None:
-        (unsure if other else statements).append(article)
-    if len(page.marked) == 1 and page.articles <= 1 and not page.comments:
-        unsure.extend(page.marked)
-    day = statements[0].day if statements else known_day
-    if day is None:
+    statements = [*page.metas, *([own] if (own := _json_ld(page)) is not None else [])]
+    if not statements:
         return None
-    timed = [s for s in (*statements, *unsure) if s.has_time and abs(s.day - day) <= _ONE_DAY]
-    # A time with its offset is a moment; one without depends on where the source is.
-    best = next((s for s in timed if not s.without_offset), timed[0] if timed else None)
-    return best or (statements[0] if statements else None)
+    day = statements[0].day
+    return _with_time([s for s in statements if abs(s.day - day) <= _ONE_DAY]) or statements[0]

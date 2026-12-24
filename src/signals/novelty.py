@@ -116,29 +116,27 @@ def novelty_scores_by_day(
         day = [(doc_id, text, is_day_only(when)) for doc_id, text, when in group]
         # Which shingles MAY have come first that day. Shingles are computed again below rather than kept: on a busy library
         # every document of the call can fall on one day.
-        anyone: set[int] = set()
-        shared: set[int] = set()  # in two documents or more
+        timed: set[int] = set()
         untimed: set[int] = set()
+        shared: set[int] = set()  # in two documents of the day or more
         if any(only for _id, _text, only in day):
             for _id, text, only in day:
                 sh = shingles(text, k)
-                shared |= sh & anyone
-                anyone |= sh
-                if only:
-                    untimed |= sh
-        prior = seen
-        before = set(seen)  # prior days, then this day's timed documents in their own order
+                shared |= (sh & timed) | (sh & untimed)
+                (untimed if only else timed).update(sh)
+        today: set[int] = set()  # of this day's timed documents so far, in their own order
         for doc_id, text, only in day:
             sh = shingles(text, k)
             if not sh:
                 out[doc_id] = NoveltyResult(ratio=None, n_shingles=0, new_shingles=0)
                 continue
-            new = sh - (prior if only else before)
+            new = sh - seen if only else sh - seen - today
             out[doc_id] = (
                 None if new & (shared if only else untimed)
                 else NoveltyResult(ratio=len(new) / len(sh), n_shingles=len(sh), new_shingles=len(new))
             )
             if not only:
-                before |= sh
-        seen = before | anyone
+                today |= sh
+        seen |= today
+        seen |= untimed
     return out

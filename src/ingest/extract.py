@@ -174,7 +174,7 @@ def _with_stated_time(doc: ExtractedDoc, html: str, url: str | None) -> Extracte
     reading it had. A fault in the reading never costs the article."""
     known = doc.published_at
     try:
-        stated = stated_publication(html, url=url, known_day=known.date() if known is not None else None)
+        stated = stated_publication(html, url=url)
     except Exception as exc:  # noqa: BLE001 - the date is metadata; the body is already extracted
         log_failure(_LOG, "reading the page's stated publication time failed", exc, level=logging.WARNING)
         return doc
