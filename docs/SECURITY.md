@@ -80,6 +80,7 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   discovery, markets, hazard feeds, calendars, laws, links you paste) keep to the fetch mode they started under in the same way:
   the check runs at each name lookup, request, redirect hop and piece of a page, the job stops there and says why, no source is
   marked failed or put off for it, and the sources left go first in the next pass, which uses the settings then in force.
+  A page request already waiting for a silent site ends at its timeout (30 seconds by default).
   Downloads queued under the direct connection are held too, never started over the proxy
   unasked; one "Resume the queue" click, behind the consent popup, resumes them in order,
   and the button names the transport it resumes over before you click. The other direction
