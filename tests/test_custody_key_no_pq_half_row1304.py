@@ -43,7 +43,6 @@ from tests.test_restore_key_rewrap import (
     _wrapped,
 )
 
-ANNOTATIONS_ED = "keys/annotations_ed25519.pem"
 
 
 @pytest.fixture(autouse=True, params=["library absent", "library here, signing off"])
@@ -305,15 +304,6 @@ def test_beside_an_ml_dsa_file_alone_here_nothing_is_placed_and_it_is_said(tmp_p
     (live / CUSTODY_ML).write_bytes(b"mine")
     _refused(staged, live)
     assert (live / CUSTODY_ML).read_bytes() == b"mine"
-
-
-def test_only_the_custody_signer_is_covered(tmp_path, monkeypatch):
-    """R1142 names the custody key. The annotation signer's lone half keeps R811's refusal and its note."""
-    _hold(monkeypatch, HERE)
-    staged, _live = _stage(tmp_path, {ANNOTATIONS_ED: _wrapped(Ed25519PrivateKey.generate(), SOURCE)}, SOURCE)
-    out = merge.merge_side_files(staged)["keys"]
-    assert [e["reason"] for e in out["not_placed"]] == [merge._KEY_PAIR_LONE], out
-    assert "Signed by another installation" in out["notes"][0]["note"]
 
 
 def test_the_words_are_in_every_locale():

@@ -3147,6 +3147,7 @@ FUTURE_DEVELOPMENTS §6 запрещает единую автоматическ
 |---|---|
 | `GET /api/annotations/mine` · `POST` · `DELETE /mine/{i}` | созданные вами аннотации |
 | `POST /api/annotations/export` | подписанный переносимый пакет ваших аннотаций |
+| `GET /api/annotations/signing-key` · `POST /signing-key` | взят ли ключ, которым подписываются ваши аннотации, из резервной копии, и ваш выбор: подписывать им или создать новый |
 | `POST /api/annotations/import` | проверить и сохранить импортированный пакет (отклоняется, если недействителен) |
 | `GET /api/annotations/authors` · `PUT /authors/trust` · `DELETE /authors/{id}` | сеть доверия |
 | `GET /api/annotations/withheld-mine` · `POST /withheld-mine` | аннотации, удержанные из копии, не подписанной здесь: сколько, затем добавить с пометкой «импортировано» или отпустить |

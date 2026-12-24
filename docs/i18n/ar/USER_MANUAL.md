@@ -2982,6 +2982,7 @@ systemd-run --user --scope -p MemoryMax=3G -p MemorySwapMax=0 \
 |---|---|
 | `GET /api/annotations/mine` · `POST` · `DELETE /mine/{i}` | التعليقات التي ألّفتها |
 | `POST /api/annotations/export` | حزمة موقَّعة قابلة للنقل من تعليقاتك |
+| `GET /api/annotations/signing-key` · `POST /signing-key` | هل جاء المفتاح الذي يوقّع تعليقاتك من نسخة احتياطية، واختيارك التوقيع به أو إنشاء مفتاح جديد |
 | `POST /api/annotations/import` | التحقق من حزمة مستورَدة وتخزينها (تُرفض إن كانت غير صالحة) |
 | `GET /api/annotations/authors` · `PUT /authors/trust` · `DELETE /authors/{id}` | شبكة الثقة |
 | `GET /api/annotations/withheld-mine` · `POST /withheld-mine` | تعليقات محتجَزة من نسخة احتياطية لم تُوقَّع هنا: عددها، ثم إضافتها موسومةً بأنها مستوردة أو تركها |

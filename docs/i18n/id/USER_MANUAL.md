@@ -3032,6 +3032,7 @@ Mencabut kepercayaan dari seorang penulis mengecualikan anotasinya; menghapus pe
 |---|---|
 | `GET /api/annotations/mine` · `POST` · `DELETE /mine/{i}` | anotasi yang Anda tulis |
 | `POST /api/annotations/export` | bundel anotasi Anda yang bertanda tangan dan portabel |
+| `GET /api/annotations/signing-key` · `POST /signing-key` | apakah kunci yang menandatangani anotasi Anda berasal dari cadangan, dan pilihan Anda untuk menandatangani dengannya atau membuat kunci baru |
 | `POST /api/annotations/import` | verifikasi + simpan bundel yang diimpor (ditolak jika tidak sah) |
 | `GET /api/annotations/authors` · `PUT /authors/trust` · `DELETE /authors/{id}` | jaringan kepercayaan |
 | `GET /api/annotations/withheld-mine` · `POST /withheld-mine` | anotasi yang ditahan dari cadangan yang tidak ditandatangani di sini: berapa, lalu tambahkan bertanda diimpor atau lepaskan |

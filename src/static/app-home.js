@@ -2621,7 +2621,7 @@
       } catch (e) { toast(_failMsg("Could not update collapse: {error}", e), "err"); }
     }
 
-    function loadIntegrity() { loadMineAnnotations(); loadAuthors(); }
+    function loadIntegrity() { loadMineAnnotations(); loadAuthors(); loadAnnotationKeyNote(); }
 
     async function loadActors() {
       const box = $("actors-list");
@@ -2807,6 +2807,14 @@
     // click and never from a GET another page could fire. The signed JSON is saved as a file.
     async function exportAnnotations() {
       try {
+        // Row 1343: a key that came from a backup signs nothing until the person has said so; the server refuses it too.
+        const key = await api("/api/annotations/signing-key");
+        _annoKeySeq++;  // this answer is newer than any load still on its way
+        if (key.restored && key.ask) {
+          _annoKeyNote(key, true);
+          if (!key.key) toast(ooServerText(ANNO_KEY_NOT_OPENED), "err");
+          return;
+        }
         const bundle = await api("/api/annotations/export", {method: "POST"});
         const a = document.createElement("a");
         a.href = URL.createObjectURL(new Blob([JSON.stringify(bundle, null, 2)], {type: "application/json"}));
@@ -2820,7 +2828,96 @@
           const left = ((await api("/api/annotations/mine")).annotations || []).filter((x) => x && x.imported === true).length;
           if (left) toast(_annoTf("{count} annotations marked imported were left out of the signed bundle.", {count: left}));
         } catch (_e) { /* the bundle is saved; the count is only a note */ }
-      } catch (e) { toast(_failMsg("Export: {error}", e), "err"); }
+      } catch (e) { toast(_failMsg("Export: {error}", {message: ooServerText(e.message)}), "err"); }
+    }
+    // Rows 1307 and 1343: the mark on an annotation key that a restore placed, and the question before it first signs an
+    // export. Built as nodes with textContent. With `ask`, the choice is shown and nothing in it is preselected: the focus
+    // goes to the question, never to one of its buttons.
+    const ANNO_NO_PQ_HALF = "{name} was restored without a post-quantum half, because the backup holds none. What it signs is " +
+      "signed without a post-quantum half (Ed25519 only, not quantum-resistant) until this installation adds one.";
+    const ANNO_KEY_NOT_OPENED = "The annotation signing key that came from a backup could not be opened with the passphrase held here, so nothing was changed.";
+    let _annoKeySeq = 0;        // a load that answers after a newer one draws nothing
+    let _annoKeyBusy = false;   // an answer is on its way: its buttons stay off however the question is redrawn
+    async function loadAnnotationKeyNote() {
+      const mine = ++_annoKeySeq;
+      let key = null;
+      try { key = await api("/api/annotations/signing-key"); } catch (_e) { return; }
+      if (mine === _annoKeySeq) _annoKeyNote(key, false);
+    }
+    // The question is gone from the page: the focus goes back to the button that asked it.
+    function _annoKeyFocusBack() {
+      const b = document.querySelector('button[data-on-click="exportAnnotations()"]');
+      if (b) b.focus();
+    }
+    let _annoKeyLast = null;  // what is shown, for a language switch: a line with a key in it matches no locale key as it stands
+    function _annoKeyNote(key, ask, repaint) {
+      const box = $("anno-key");
+      if (!box) return;
+      _annoKeyLast = {key, ask};
+      box.textContent = "";
+      if (!key || key.restored !== true) return;
+      const line = (text, cls) => { const p = document.createElement("p"); p.className = cls; p.textContent = text; box.append(p); };
+      line(_annoT("The key that signs your annotations came from a backup that was restored here."), "card-caveat");
+      if (key.key) line(_annoTf("Its public key: {key}", {key: key.key}), "hint anno-key-id");
+      else line(_annoT("It cannot be opened with the passphrase held here, so nothing is signed with it."), "card-caveat");
+      line(key.backup_key ? _annoTf("That backup says it was signed by the key {key}.", {key: key.backup_key})
+        : _annoT("No record here says who signed that backup."), "hint anno-key-id");
+      if (key.no_post_quantum_half) line(_annoTf(ANNO_NO_PQ_HALF, {name: "annotations_ed25519.pem"}), "card-caveat");
+      if (!ask || !key.key) return;
+      const el = document.createElement("div");
+      el.className = "draft-item anno-key-choice";
+      el.setAttribute("role", "group");
+      el.tabIndex = -1;
+      const body = document.createElement("div");
+      body.className = "di-body";
+      const said = [];
+      const para = (text, cls) => {
+        const p = document.createElement("p");
+        if (cls) p.className = cls;
+        p.id = "anno-key-p" + said.length;
+        said.push(p.id);
+        p.textContent = text;
+        body.append(p);
+      };
+      para(_annoT("Sign your exports with the key from the backup, or make a new key?"));
+      para(_annoT("Sign with it only if the backup was yours: anyone who can open that backup can sign as the same author."), "hint");
+      para(_annoT("A new key makes you a new author to your readers. The key from the backup is removed from this installation; bundles exported earlier can still be verified."), "hint");
+      para(_annoT("Your choice is recorded in the custody log."), "hint");
+      if (key.timestamped_outside) para(_annoT("Your custody log uses OpenTimestamps, so a fingerprint of that entry is sent to its public servers."), "card-caveat");
+      el.setAttribute("aria-labelledby", said[0]);
+      el.setAttribute("aria-describedby", said.slice(1).join(" "));  // what each answer means is read with the question
+      const button = (text, act) => {
+        const b = document.createElement("button");
+        b.className = "secondary tiny";
+        b.textContent = _annoT(text);
+        b.disabled = _annoKeyBusy;
+        b.addEventListener("click", act);
+        return b;
+      };
+      el.append(body,
+        button("Sign with the key from the backup", () => answerAnnotationKey("use", key.key)),
+        button("Make a new key", () => answerAnnotationKey("new", key.key)),
+        button("Not now", () => { _annoKeyNote(key, false); _annoKeyFocusBack(); }));
+      box.append(el);
+      if (!repaint) el.focus();
+    }
+    function annoKeyRepaint() { if (_annoKeyLast) _annoKeyNote(_annoKeyLast.key, _annoKeyLast.ask, true); }
+    async function answerAnnotationKey(choice, key) {
+      if (_annoKeyBusy) return;  // one answer, once
+      _annoKeyBusy = true;
+      document.querySelectorAll("#anno-key button").forEach((b) => { b.disabled = true; });
+      let refused = null;
+      try {
+        await api("/api/annotations/signing-key", {method: "POST", body: JSON.stringify({choice, key})});
+      } catch (e) { refused = e; }
+      _annoKeyBusy = false;
+      if (refused) toast(ooServerText(refused.message), "err");
+      // the buttons are off while the answer is on its way, so a focus still on the page's body was theirs
+      const at = document.activeElement;
+      const theirs = !at || at === document.body || Boolean(at.closest("#anno-key"));
+      await loadAnnotationKeyNote();
+      if (theirs) _annoKeyFocusBack();  // someone who has moved on keeps their place
+      if (!refused) exportAnnotations();
     }
     async function importAnnotations(input) {
       const file = input.files && input.files[0]; if (!file) return;

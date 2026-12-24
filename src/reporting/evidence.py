@@ -287,7 +287,7 @@ _MARKER_LOCKS_HELD = threading.local()
 
 
 @contextlib.contextmanager
-def restored_marker_lock(path: Path | None = None) -> Iterator[None]:
+def restored_marker_lock(path: Path | None = None, *, key_files: bool = True) -> Iterator[None]:
     """Hold the R801 marker lock for the evidence key at ``path`` (row 370): in this process (``KEY_FILES_LOCK``) AND
     across processes on the same data folder (:func:`src.safety.file_lock.file_lock` on ``keys.lock`` beside the
     ``keys`` folder, never inside it, so the folder keeps holding only key files).
@@ -300,7 +300,11 @@ def restored_marker_lock(path: Path | None = None) -> Iterator[None]:
     waits on another process while holding the in-process lock, so a second server stopped inside its section never
     holds up this process's key changes or its emergency erase, which take ``KEY_FILES_LOCK`` alone (the security reads
     of row 370). The order is always the same, and no caller enters here holding ``KEY_FILES_LOCK``. Where the
-    filesystem cannot lock, ``file_lock`` runs the section unlocked and names the file once, as everywhere."""
+    filesystem cannot lock, ``file_lock`` runs the section unlocked and names the file once, as everywhere.
+
+    ``key_files=False`` leaves ``KEY_FILES_LOCK`` out, for a section that opens a key (an export, row 1343): every other
+    user of this lock is still kept out, and the emergency erase, which takes ``KEY_FILES_LOCK`` alone, never waits on a
+    key derivation."""
     from src.safety.file_lock import file_lock
 
     keys_dir = (path or _default_key_path()).parent
@@ -308,13 +312,13 @@ def restored_marker_lock(path: Path | None = None) -> Iterator[None]:
     _MARKER_LOCKS_HELD.paths = held
     key = os.path.realpath(keys_dir)
     if key in held:
-        with keyfile.KEY_FILES_LOCK:
+        with keyfile.KEY_FILES_LOCK if key_files else contextlib.nullcontext():
             yield
         return
     with file_lock(keys_dir):
         held.add(key)
         try:
-            with keyfile.KEY_FILES_LOCK:
+            with keyfile.KEY_FILES_LOCK if key_files else contextlib.nullcontext():
                 yield
         finally:
             held.discard(key)
@@ -380,10 +384,11 @@ def mark_key_as_restored(
     a marker that is there (any one, whatever it holds). ``OSError`` other than "already there" leaves, so the restore
     fails before it places a key it could not mark. ``no_pq_half`` (R1142) records that the backup held no post-quantum
     half for the key, which nothing beside the key could show later (:func:`restored_without_pq_half`). A marker left
-    beside no key describes a key that is gone: it stays, so nothing here is ever unmarked, and only that record is
-    brought up to date (a failure to do so costs a notice, never the marker)."""
+    beside no key describes a key that is gone: it stays, so nothing here is ever unmarked, and what it says is brought up to
+    date for the key about to be placed. A failure to do so costs a notice, never the marker; but one that still holds a
+    person's answer about the key that is gone (row 1343) is refused (``OSError``): an answer is for one key."""
     marker = restored_key_marker(path)
-    body: dict[str, object] = {"placed_by": "a restore", "backup_signing_key": str(backup_key) if backup_key else None}
+    body: dict[str, object] = {"placed_by": "a restore", "backup_signing_key": _one_spelling(backup_key)}
     if no_pq_half:
         body["no_post_quantum_half"] = True
     marker.parent.mkdir(parents=True, exist_ok=True)
@@ -391,28 +396,75 @@ def mark_key_as_restored(
         keyfile.create_new(marker, (json.dumps(body) + "\n").encode("utf-8"))
     except FileExistsError:
         key = path or _default_key_path()
-        if not os.path.lexists(key) and restored_without_pq_half(key) is not no_pq_half:
-            keyfile.replace_in_place(
+        old = restored_marker_body(key)
+        if not os.path.lexists(key) and old != body:
+            done = keyfile.replace_in_place(
                 marker, lambda: (json.dumps(body) + "\n").encode("utf-8"), lambda _sealed: None, None, "restored-key marker"
             )
+            if not done and ("chosen_to_sign" in old or "replaced_by" in old):
+                raise OSError("the restored-key marker still holds an answer about a key that is gone") from None
         return None
     return marker
+
+
+def _one_spelling(key: object) -> str | None:
+    """A public key as this app writes it (lower-case hex), or what was given when it is no hex at all."""
+    if not key:
+        return None
+    try:
+        return bytes.fromhex(str(key)).hex()
+    except ValueError:
+        return str(key)
 
 
 def restored_without_pq_half(path: Path) -> bool:
     """R1142 (row 1304): whether the marker beside the key at ``path`` records a restore that placed it alone because the
     backup held no post-quantum half. False when there is no marker, or it cannot be read: only a notice hangs on this,
     never whose the key is (that asks whether the marker is there, whatever it holds)."""
+    return restored_marker_body(path).get("no_post_quantum_half") is True
+
+
+def restored_marker_body(path: Path) -> dict:
+    """What the marker beside the key at ``path`` holds, or ``{}``: no marker, one that cannot be read, or no object."""
     try:
         body = json.loads(keyfile.read_settled(restored_key_marker(path))[0])
     except (OSError, ValueError, RecursionError):
-        return False
-    return isinstance(body, dict) and body.get("no_post_quantum_half") is True
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
+def restored_marker_present(path: Path) -> bool:
+    """Whether a restored-key marker stands beside the key at ``path``, whatever it holds (R801 (3))."""
+    return _marker_present(restored_key_marker(path))
+
+
+def restored_key_chosen(path: Path) -> str | None:
+    """Row 1343: the public key (hex) the person chose to sign with although a restore placed it, or None. The caller
+    compares it with the key that is there: the choice is for that key alone. It never makes the key count as this
+    installation's own (:func:`is_this_installations_key` asks only whether the marker is there)."""
+    chosen = restored_marker_body(path).get("chosen_to_sign")
+    return chosen if isinstance(chosen, str) else None
+
+
+def _with_fields(body: dict, fields: dict[str, str | None]) -> dict:
+    return {k: v for k, v in {**body, **fields}.items() if k not in fields or v is not None}
+
+
+def update_restored_marker(path: Path, **fields: str | None) -> bool:
+    """Row 1343: set ``fields`` in the marker beside ``path`` (None removes one); True when written. ``chosen_to_sign``: the
+    public key the person chose to sign with. ``replaced_by``: the one this installation is putting in its place. The rest of
+    the marker stays, and it is replaced whole, so there is no moment without it."""
+    marker = restored_key_marker(path)
+    with restored_marker_lock(path):
+        if not _marker_present(marker):
+            return False
+        sealed = (json.dumps(_with_fields(restored_marker_body(path), fields)) + "\n").encode("utf-8")
+        return keyfile.replace_in_place(marker, lambda: sealed, lambda _sealed: None, None, "restored-key marker")
 
 
 def _drop_restored_marker(path: Path) -> None:
-    """Remove the R801 marker: only :func:`load_or_create_signing_key` calls this, right after it made a NEW key, the one
-    moment a marker is known to describe a key that is gone. Whatever is at that name goes (a link is removed, never
+    """Remove the R801 marker: called right after a NEW key was made at ``path`` (by a signer that found none, or by the
+    person's choice of one, row 1343), the one moment a marker is known to describe a key that is gone. Whatever is at that name goes (a link is removed, never
     followed); a marker that cannot be removed stays and keeps counting, which only costs a click."""
     marker = restored_key_marker(path)
     with restored_marker_lock(path):

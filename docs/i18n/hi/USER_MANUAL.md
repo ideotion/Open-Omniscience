@@ -3003,6 +3003,7 @@ manifest पर एक हस्ताक्षर होता है। सत
 |---|---|
 | `GET /api/annotations/mine` · `POST` · `DELETE /mine/{i}` | आपके लिखे एनोटेशन |
 | `POST /api/annotations/export` | आपके एनोटेशन का एक हस्ताक्षरित, पोर्टेबल बंडल |
+| `GET /api/annotations/signing-key` · `POST /signing-key` | आपकी टिप्पणियों पर हस्ताक्षर करने वाली कुंजी बैकअप से आई है या नहीं, और उसी से हस्ताक्षर करने या नई कुंजी बनाने का आपका चुनाव |
 | `POST /api/annotations/import` | आयात किए गए बंडल का सत्यापन + संग्रहण (अमान्य होने पर अस्वीकार) |
 | `GET /api/annotations/authors` · `PUT /authors/trust` · `DELETE /authors/{id}` | web of trust |
 | `GET /api/annotations/withheld-mine` · `POST /withheld-mine` | यहाँ हस्ताक्षरित न हुए backup से रोकी गई टिप्पणियाँ: कितनी, फिर आयातित चिह्न के साथ जोड़ें या छोड़ दें |

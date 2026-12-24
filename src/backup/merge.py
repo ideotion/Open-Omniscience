@@ -10515,8 +10515,13 @@ _CUSTODY_KEY_NONE_HERE = (
     "This installation has no key named {name}, and none was restored from the backup. Whether custody records signed by "
     "the backup's key are your own cannot be checked here: key not restored."
 )
-#: The signers whose Ed25519 key a restore places alone when the backup's install never had the other half (R1142).
-_ED25519_ALONE_OK = frozenset({"custody"})
+#: R1144 (row 1307): the same note for the annotation key
+_ANNOTATIONS_KEY_NONE_HERE = (
+    "This installation has no key named {name}, and none was restored from the backup. Whether annotations signed by the "
+    "backup's key are your own cannot be checked here: key not restored."
+)
+#: The signers whose Ed25519 key a restore places alone when the backup's install never had the other half (R1142, R1144).
+_ED25519_ALONE_OK = frozenset({"custody", "annotations"})
 #: One restore of key files at a time in this process (R801): two at once could let one take back the marker the
 #: other relies on before it places a key.
 _KEY_RESTORE_LOCK = threading.Lock()
@@ -10712,8 +10717,9 @@ def _restore_key_members_now(staged: StagedArtifact, base: Path) -> dict:
     ``exists()`` and then replaced with ``os.replace``, which lost a key created in between). A signer's two files
     are ONE identity, so a pair is placed whole or not at all, and not at all when this install has either half:
     half of one grafted onto the other half would sign as neither install. A custody key made with post-quantum
-    signing off (the default), or without its library, never had a second half (R1142, row 1304): it is placed, with its restored-key marker, and listed
-    in ``no_post_quantum_half``; one the backup's log shows signing with both halves has LOST one, and is refused as before.
+    signing off (the default), or a custody or annotation key made without its library, never had a second half (R1142, row
+    1304; R1144, row 1307): it is placed, with its restored-key marker, and listed in ``no_post_quantum_half``; one the
+    backup shows signing with both halves has LOST one, and is refused as before.
 
     A carried key is wrapped under the passphrase of the install that wrote the backup. Placed as it was, it blocked
     every export and backup here until someone moved it aside. So each one is opened with the passphrases this
@@ -10753,7 +10759,7 @@ def _restore_key_members_now(staged: StagedArtifact, base: Path) -> dict:
         "not_placed": [],
         "written_as": "",
         "method": (
-            "a key this install has is kept, and a signer's key pair is placed whole or not at all (a custody key made "
+            "a key this install has is kept, and a signer's key pair is placed whole or not at all (a custody or annotation key made "
             "without a post-quantum half is whole on its own, and no_post_quantum_half names it); a carried key is "
             "opened with the passphrases this restore has and written the way this install writes its own; resealed "
             "names the ones written in another form than they were carried; still_encrypted names the ones placed "
@@ -10907,7 +10913,7 @@ def _restore_key_members_now(staged: StagedArtifact, base: Path) -> dict:
                 refused[name] = sealed
             else:
                 placeable.append((name, *sealed))
-        if ed25519_alone and not refused and _custody_key_had_pq_half(staged, placeable[0][3]):
+        if ed25519_alone and not refused and _KEY_HAD_PQ_HALF[who](staged, placeable[0][3]):
             # R811 still: this key signed with both halves, so the backup holds one half of it
             lone += 1
             refused[names[0]] = _KEY_PAIR_LONE
@@ -11040,6 +11046,8 @@ def _say_no_key_here(out: dict, who: str, keys_dir: Path) -> None:
     if not os.path.lexists(keys_dir / f"{who}_ed25519.pem"):
         if who == "custody":
             out.setdefault("notes", []).append(said("note", _CUSTODY_KEY_NONE_HERE, name=f"{who}_ed25519.pem"))
+        elif who == "annotations":
+            out.setdefault("notes", []).append(said("note", _ANNOTATIONS_KEY_NONE_HERE, name=f"{who}_ed25519.pem"))
         else:
             out.setdefault("notes", []).append(said("note", _KEY_NONE_HERE, name=f"{who}_ed25519.pem"))
 
@@ -11080,6 +11088,84 @@ def _custody_key_had_pq_half(staged: StagedArtifact, public: str | None) -> bool
             src.close()
     except unreadable:
         return True
+
+
+def _annotations_key_had_pq_half(staged: StagedArtifact, public: str | None) -> bool:
+    """R1144 (row 1307): whether the backup shows that this annotation key had an ML-DSA half, so it holds one half of an
+    identity. Two signs: the restored-key marker the backup's install kept beside the key, without the word that the key was
+    placed alone (a restore placed the whole pair there); and an imported author's record of this very key that names an
+    ML-DSA key. A marker or this key's record that cannot be read counts as a sign: a key that may have lost its other half
+    is not placed. It decides only whether the key is placed, never whose it is (a placed key counts as another
+    installation's, R816)."""
+    if not public:
+        return True
+    from src.custody.keyfile import MAX_KEY_FILE_BYTES
+    from src.reporting.evidence import RESTORED_KEY_MARKER_SUFFIX
+
+    marker = "keys/annotations_ed25519.pem" + RESTORED_KEY_MARKER_SUFFIX
+    try:
+        for name, path in staged.member_paths("keys", keep_links=True):
+            if PurePosixPath(name).as_posix().casefold().rstrip(" .") == marker:
+                body = _json_object(path, MAX_KEY_FILE_BYTES)
+                if body is None or body.get("no_post_quantum_half") is not True:
+                    return True
+        return _annotation_record_names_both_halves(staged, public)
+    except _MemberTooLargeError:
+        return True
+
+
+#: How much of an imported author's record is read to look for a second half (:func:`_annotations_key_had_pq_half`).
+_ANNOTATION_RECORD_READ_MAX = 32 * 1024 * 1024
+
+
+class _MemberTooLargeError(ValueError):
+    """A staged JSON member longer than what is read of one: what it says is not known."""
+
+
+def _annotation_record_names_both_halves(staged: StagedArtifact, public: str) -> bool:
+    for name, path in staged.member_paths("annotations", keep_links=True):
+        if PurePosixPath(name).as_posix() == "annotations/mine.json":
+            continue
+        record = _json_object(path, _ANNOTATION_RECORD_READ_MAX)
+        if record is None:
+            if PurePosixPath(name).stem.casefold().startswith(public[:32]):
+                return True
+            continue
+        identity = record.get("identity")
+        keys = [record.get("author_id"), identity.get("ed25519_pub") if isinstance(identity, dict) else None]
+        # blanks and case as the store reads a record's key (src/annotations/store.py _key_of)
+        if any(isinstance(k, str) and "".join(k.split()).casefold() == public for k in keys) and (
+            not isinstance(identity, dict) or identity.get("ml_dsa_pub") or identity.get("ml_dsa_variant")
+        ):
+            return True
+    return False
+
+
+def _json_object(path: Path, most: int) -> dict | None:
+    """The object a staged JSON file holds, or None: not a regular file, unreadable, damaged, or not an object. One longer
+    than ``most`` bytes raises :class:`_MemberTooLargeError`: whoever made the backup chose its size."""
+    from src.backup.regular_file import open_regular
+
+    try:
+        with open_regular(path) as f:
+            raw = f.read(most + 1)
+        if len(raw) > most:
+            raise _MemberTooLargeError("over the most that is read of one")
+        body = json.loads(raw)
+    except _MemberTooLargeError:
+        raise
+    except (OSError, ValueError, RecursionError):
+        return None
+    except MemoryError:
+        raise _MemberTooLargeError("not enough memory to read it") from None
+    return body if isinstance(body, dict) else None
+
+
+#: What tells, for each signer of :data:`_ED25519_ALONE_OK`, that its lone key once had its other half
+_KEY_HAD_PQ_HALF: dict[str, Callable[[StagedArtifact, str | None], bool]] = {
+    "custody": lambda staged, public: _custody_key_had_pq_half(staged, public),
+    "annotations": _annotations_key_had_pq_half,
+}
 
 
 def _settle_restore_marker(

@@ -585,6 +585,11 @@ def render_import_report_markdown(report: dict[str, Any]) -> str:
             "backup. What it signs from now on carries the public key below, the same value its evidence bundles "
             "and custody records show."
             + (" A key listed above as still encrypted signs only once it is unlocked." if still_encrypted else "")
+            + (
+                " The annotation key signs no export until you choose, in the annotations panel, to sign with it."
+                if any(isinstance(e, dict) and e.get("name") == "keys/annotations_ed25519.pem" for e in identities)
+                else ""
+            )
         )
         lines.append("")
         for entry in identities:

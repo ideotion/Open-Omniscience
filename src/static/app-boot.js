@@ -56,6 +56,8 @@
       try { if (typeof _wizShare === "function") _wizShare(); } catch (_e) {}
       // Row 1028: Home's kept-aside line, t()/tf() frames welded to file names. Redraws from the payload it holds; never fetches.
       try { if (typeof setAsideRepaint === "function") setAsideRepaint(); } catch (_e) {}
+      // Row 1343: the lines on an annotation key from a backup, tf() frames welded to a key. Same shape; an open question stays open.
+      try { if (typeof annoKeyRepaint === "function") annoKeyRepaint(); } catch (_e) {}
       // The Agenda's Elections coverage view: t()/tf() frames welded to the report's
       // counts inside a data-i18n-dyn host. Redraws from the payload it holds; never fetches.
       try { if (typeof _agCovRepaint === "function") _agCovRepaint(); } catch (_e) {}

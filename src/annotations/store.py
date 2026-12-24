@@ -21,6 +21,7 @@ import unicodedata
 from datetime import UTC, datetime
 from pathlib import Path
 
+from src.annotations import restored_key
 from src.annotations.bundle import (
     Annotation,
     annotation_signer,
@@ -317,7 +318,13 @@ def export_bundle() -> dict:
     installation did not sign) is never signed as yours: it is left out."""
     d = load_mine()
     annotations = [Annotation.from_dict(a) for a in d["annotations"] if not is_imported(a)]
-    return build_signed_bundle(d.get("author_name", _MINE_AUTHOR), annotations, annotation_signer())
+    # Row 1343: a key a restore placed signs only once the person chose it; asked before the signer is opened, and of it.
+    # Under the marker lock, so a new key made in another window is either not begun or whole: never one half of each.
+    with restored_key.signing_lock():
+        restored_key.refuse_without_choice()
+        signer = annotation_signer()
+        restored_key.refuse_without_choice(signer)
+    return build_signed_bundle(d.get("author_name", _MINE_AUTHOR), annotations, signer)
 
 
 # --------------------------------------------------------------------------- #

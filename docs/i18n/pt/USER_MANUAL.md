@@ -3038,6 +3038,7 @@ Deixar de confiar num autor exclui as anotações dele; remover um autor as apag
 |---|---|
 | `GET /api/annotations/mine` · `POST` · `DELETE /mine/{i}` | as anotações que você criou |
 | `POST /api/annotations/export` | um pacote assinado e portátil das suas anotações |
+| `GET /api/annotations/signing-key` · `POST /signing-key` | se a chave que assina suas anotações veio de um backup, e sua escolha de assinar com ela ou criar uma nova |
 | `POST /api/annotations/import` | verificar + armazenar um pacote importado (recusado se inválido) |
 | `GET /api/annotations/authors` · `PUT /authors/trust` · `DELETE /authors/{id}` | a rede de confiança |
 | `GET /api/annotations/withheld-mine` · `POST /withheld-mine` | anotações retidas de um backup não assinado aqui: quantas, depois adicioná-las marcadas como importadas ou deixá-las |

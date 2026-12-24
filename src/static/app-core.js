@@ -2591,6 +2591,13 @@
       if (s === "This file could not be read just now, so nothing was changed. Try again in a moment.") return t("This file could not be read just now, so nothing was changed. Try again in a moment.");
       // Row 1127: keep each entry byte-equal to its Python constant (the test reads both).
       const _OO_WHOLE_REFUSALS = [
+        "The key that signs your annotations came from a backup, so nothing was signed. Choose first whether to sign with it or to make a new key.",
+        "The key that signs your annotations is no longer the one shown, so nothing was changed. Try again.",
+        "The annotation signing key that came from a backup could not be opened with the passphrase held here, so nothing was changed.",
+        "The choice could not be written in the custody log, so nothing was changed.",
+        "The choice could not be saved, so the key that signs your annotations stays as it was. Try again.",
+        "Network is OFF (airplane mode), and your custody log asks for an outside timestamp on every entry. The choice was not recorded, so nothing was changed.",
+        "A file of the key from the backup could not be removed yet, so nothing was signed. Try again.",
         "This action is accepted only from the app's own page; reload the page and try again.",
         "This request did not carry the app's action token (X-OO-Action-Token): reload the page and try again. A script reads the token from GET /api/legal/action-token.",
         "The AI install window reached its deadline. The download that had already started was allowed to finish, but this new install step needs the network again: allow the AI install online to continue.",
@@ -2611,7 +2618,7 @@
       // REFUSED, and MISSING for any action sent without the token, row 1217), the AI install refusals (src/llm/install_transport.py PAST_DEADLINE_REFUSAL and the airplane-mode ones of
       // ollama.py, installer.py, vllm_lifecycle.py) and the refusals for encrypting a library stored in parts
       // (src/database/encrypt_segments.py), and an AI run's refusal when the search's cut left it nothing (src/api/selection_cut.py,
-      // rows 1140/1141).
+      // rows 1140/1141), and the choice about an annotation key that came from a backup (src/annotations/restored_key.py, row 1343).
       // A background job records its error with the exception's class in front ("VllmLifecycleError: ..."): that name is the
       // code's, not words for the reader, so it is left out when the rest is one of these refusals.
       const _bare = s.trim().replace(/^(?:VllmLifecycleError|LLMUnavailable|InstallerUnavailable|EncryptToolError): /, "");
